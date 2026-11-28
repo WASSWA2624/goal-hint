@@ -201,7 +201,17 @@ export async function verifyBestSlipsNavigation(page, origin) {
       if (fail) await page.context().addCookies([{ name: unavailableSeed, value: '1', url: origin }]);
       await page.goto(`${origin}/en/matches`);
       await page.waitForFunction(mode => document.querySelector('meta[name="color-scheme"]')?.content === mode, theme);
-      await page.evaluate(() => { window.fixtureArchiveHeader = document.querySelector('[data-app-header]'); });
+      await page.waitForFunction(() => {
+        const canonical = document.head.querySelector('link[rel="canonical"]');
+        return canonical && Object.keys(canonical).some(key => key.startsWith('__reactFiber$'));
+      });
+      await page.evaluate(() => {
+        window.fixtureArchiveHeader = document.querySelector('[data-app-header]');
+        // Reproduce the observed initial streaming orphan without modifying React's nodes.
+        for (const node of document.head.querySelectorAll('title, link[rel="canonical"], meta[name="description"], meta[property="og:url"]')) {
+          document.head.append(node.cloneNode(true));
+        }
+      });
       const requests = [];
       const { promise: held, resolve: release } = Promise.withResolvers();
       const committed = Promise.withResolvers();
@@ -234,6 +244,13 @@ export async function verifyBestSlipsNavigation(page, origin) {
         await pending.waitFor();
         const shellMs = Math.round(performance.now() - started);
         assert(await headerIsStable(), 'Best Slips must commit in the existing document and keep the shared header');
+        await page.waitForFunction(() => {
+          const canonical = document.head.querySelectorAll('link[rel="canonical"]');
+          return canonical.length === 1 && new URL(canonical[0].href).pathname === '/en/best-slips'
+            && document.head.querySelectorAll('title').length === 1 && document.title === 'Synthetic Best Slips loading'
+            && document.head.querySelectorAll('meta[name="description"]').length === 1
+            && document.head.querySelectorAll('meta[property="og:url"]').length === 1;
+        });
         await pending.locator('[data-slip-result="won"]').waitFor();
         assert(await pending.getAttribute('aria-busy') === 'true',
           'The held archive displays its filter shell with a busy state');

@@ -361,15 +361,17 @@ async function run() {
     const initialArchiveRoute = url => isInitialArchive(url, origin);
     if (option) await page.route(initialArchiveRoute,
       route => route.fulfill({ status: 503, json: { error: "unavailable" } }), { times: 1 });
+    await page.waitForFunction(() => Boolean(document.querySelector('meta[name="goal-hint-appearance"]')),
+      null, { timeout: documentStartupTimeout });
+    const matchesDocumentStart = await page.evaluate(() => performance.timeOrigin);
     const slips = await qualify(page, origin, observations, diagnostic, "best-slips-navigation", bestSlips,
       () => openBestSlips(page, origin));
+    requireReady(matchesDocumentStart === await page.evaluate(() => performance.timeOrigin),
+      "best-slips-navigation-reloaded");
     if (option) {
       requireReady(diagnostic.communityInvitationDismissed, "staged-community-invitation-not-dismissed");
-      // A completed Flight seed bypasses the initial archive GET. If the page
-      // did request it, exercise its injected fault and same-query retry.
-      if (diagnostic.apiResponses.some(item => item.path === "/api/best-slips"))
-        requireReady(observations.some(item => item.phase === "best-slips-navigation" && item.initialArchiveStatus === 503),
-          "staged-best-slips-initial-retry-not-observed");
+      requireReady(observations.some(item => item.phase === "best-slips-navigation" && item.initialArchiveStatus === 503),
+        "staged-best-slips-initial-retry-not-observed");
       await page.unroute(initialArchiveRoute);
       await page.unroute(communitySettings);
     }

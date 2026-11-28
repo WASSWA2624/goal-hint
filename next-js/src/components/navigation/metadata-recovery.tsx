@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { isOwnerPage } from "@/domain/private-paths";
+import { reconcileBestSlipsMetadata } from "./best-slips-metadata";
 import { watchNavigationMetadata } from "./watch-navigation-metadata";
 
 /** Recover Next's initial head-hydration race without changing normal navigation. */
@@ -25,9 +26,9 @@ export function MetadataRecovery() {
     navigated.current ||= from !== href;
     // Owner screens are never indexed; recovering their metadata must not discard in-progress admin work.
     if (!navigated.current || isOwnerPage(pathname)) return;
-    // A reload replaces this history entry and starts with server-owned metadata.
-    // The new document has no client navigation, so it cannot enter a reload loop.
-    return watchNavigationMetadata(document.head, () => window.location.reload(), () => window.location.pathname);
+    // The fallback reload replaces this history entry with server-owned metadata.
+    return watchNavigationMetadata(document.head, () => window.location.reload(), () => window.location.pathname,
+      () => reconcileBestSlipsMetadata(document.head));
   }, [pathname, search]);
   return null;
 }

@@ -2,10 +2,11 @@ import { createFeedRoute } from "@/app/_components/feed-route";
 import { cookies } from "next/headers";
 import { getReportingDate, utcInstantFromEpochMilliseconds } from "@/domain/calendar";
 import { parseFeedQuery } from "@/domain/feed-query";
+import { pageMetadata } from "@/server/seo/metadata";
 import { feedFixture, guestHistoryFixture, summaryFixture } from "../../feed-fixture";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Synthetic match loading", robots: { index: false } };
+export const metadata = pageMetadata({ title: "Synthetic match loading", description: "Synthetic Matches", path: "/en/matches" });
 
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { fail, ...input } = await searchParams;

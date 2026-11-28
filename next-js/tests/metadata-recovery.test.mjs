@@ -85,6 +85,23 @@ test("a later streamed duplicate triggers exactly one recovery across subsequent
   stop();
 });
 
+test("in-place reconciliation keeps the watcher available for later unresolved duplicates", t => {
+  const fixture = metadataHead(t, { title: 2 });
+  let recoveries = 0;
+  const stop = watchNavigationMetadata(fixture.head, () => recoveries++, undefined, () => {
+    if (fixture.head.querySelectorAll("title").length !== 2) return false;
+    fixture.set("title", 1);
+    return true;
+  });
+  assert.equal(recoveries, 0);
+  assert.equal(fixture.connected(), true);
+  fixture.set('link[rel="canonical"]', 2);
+  fixture.notify();
+  assert.equal(recoveries, 1);
+  assert.equal(fixture.connected(), false);
+  stop();
+});
+
 test("cleanup disconnects and makes a queued observer callback harmless", async (t) => {
   const fixture = metadataHead(t);
   let recoveries = 0;

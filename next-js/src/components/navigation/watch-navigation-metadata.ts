@@ -2,13 +2,15 @@ import { isOwnerPage } from "../../domain/private-paths.ts";
 
 const singletonSelectors = ["title", 'meta[name="description"]', 'link[rel="canonical"]', 'meta[property="og:url"]'] as const;
 
-/** Observe only head insertions; never edit nodes owned by React or add timers. */
-export function watchNavigationMetadata(head: HTMLHeadElement, recover: () => void, pathname?: () => string): () => void {
+/** Observe head insertions and retain the full-document fallback for unresolved duplicates. */
+export function watchNavigationMetadata(head: HTMLHeadElement, recover: () => void, pathname?: () => string,
+  reconcile?: () => boolean): () => void {
   let active = true;
   const stop = () => { active = false; observer.disconnect(); };
   const inspect = () => {
     // The URL can change before the previous page's effect cleanup, so check it at the point of recovery too.
     if (!active || pathname && isOwnerPage(pathname()) || !singletonSelectors.some((selector) => head.querySelectorAll(selector).length > 1)) return;
+    if (reconcile?.()) return;
     stop();
     recover();
   };

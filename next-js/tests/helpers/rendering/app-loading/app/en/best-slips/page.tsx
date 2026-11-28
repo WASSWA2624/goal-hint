@@ -2,10 +2,11 @@ import { cookies } from "next/headers";
 import { createBestSlipsRoute } from "@/app/_components/best-slips-route";
 import { getReportingDate, utcInstantFromEpochMilliseconds } from "@/domain/calendar";
 import { emptySlipBrowsePage } from "@/domain/slip-browse-window";
+import { pageMetadata } from "@/server/seo/metadata";
 import { archiveFixture } from "../../archive-fixture";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Synthetic Best Slips loading", robots: { index: false } };
+export const metadata = pageMetadata({ title: "Synthetic Best Slips loading", description: "Synthetic Best Slips", path: "/en/best-slips" });
 const route = createBestSlipsRoute({ access: async () => ({ tier: "free", signedIn: false, mode: "off" }),
   read: async query => {
     await new Promise(resolve => setTimeout(resolve, 1_800));
