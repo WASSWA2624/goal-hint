@@ -97,7 +97,7 @@ const source = new URL('../src/', import.meta.url).href;
 const navigation = new URL('../node_modules/next/dist/client/components/navigation.react-server.js', import.meta.url).href;
 const stubs = { './public-shell': 'data:text/javascript,export const getShellInstant = async () => globalThis.seoStatusInstant;',
   '@/components/navigation/navigation-progress': 'data:text/javascript,export function AppLoading() { return null; }',
-  './match-feed-page': 'data:text/javascript,export function MatchFeedPage() { return null; }',
+  './match-feed-page': 'data:text/javascript,export function MatchFeedPage() { return null; } export function MatchFeedLoading() { return null; }',
   './match-detail-page': 'data:text/javascript,export function MatchDetailPage() { return null; }' };
 registerHooks({
   resolve(specifier, context, next) {
@@ -126,6 +126,11 @@ const unavailable = async () => { throw new Error('mysql://private/connection-re
 const stored = (knownFixtures) => async () => ({ records: [], total: 0, state: knownFixtures ? 'no-filter-matches' : 'no-fixtures', coverage: { knownFixtures } });
 const props = (route, query = {}) => ({ params: Promise.resolve({ locale: 'en', ...route }), searchParams: Promise.resolve(query) });
 const view = (element, name) => [element.props.children].flat().find((child) => child?.type?.name === name)?.props;
+const boundary = (element) => [element.props.children].flat().find(child => child?.type === Symbol.for('react.suspense'));
+function readStreamedFeed(element) {
+  const content = boundary(element)?.props.children;
+  return content ? content.type(content.props) : element;
+}
 const missing = (error) => error?.digest === 'NEXT_HTTP_ERROR_FALLBACK;404';
 const failed = (error) => error instanceof PublicReadUnavailableError;
 function feed({ dated = false, read = unavailable, policy = indexing, document = fullDocument } = {}) {
@@ -222,8 +227,8 @@ test('browser metadata uses only the canonical route, while a crawler reads the 
   assert.equal(listReads, 0);
   assert.equal(accessReads, 0);
   const rendered = await browser.Page(props({}));
-  assert.equal(rendered.type, Symbol.for('react.suspense'));
-  const content = await rendered.props.children.type(rendered.props.children.props);
+  assert.ok(boundary(rendered));
+  const content = await readStreamedFeed(rendered);
   assert.equal(view(content, 'MatchFeedPage').result.error, 'unavailable');
   assert.equal(view(content, 'MatchFeedPage').retryInitial, true);
   await assert.rejects(feed().generateMetadata(props({})), failed);
@@ -236,9 +241,7 @@ test('browser HTML and client navigation reuse the verified list without awaitin
       resolveAccess: fullAccess, read: stored(12),
       readSummary: async () => { summaryReads++; throw new Error('The browser owns this read.'); } });
     const result = await page.Page(props({}));
-    const content = result.type === Symbol.for('react.suspense')
-      ? await result.props.children.type(result.props.children.props)
-      : result;
+    const content = await readStreamedFeed(result);
     const rendered = view(content, 'MatchFeedPage');
     assert.equal(rendered.result.error, null);
     assert.equal(rendered.result.data.coverage.knownFixtures, 12);
@@ -255,9 +258,9 @@ test('configured Matches Flight returns its loading boundary and metadata before
   const input = props({});
   const [metadata, rendered] = await Promise.all([page.generateMetadata(input), page.Page(input)]);
   assert.equal(metadata.alternates.canonical, 'https://goalhint.com/en/matches');
-  assert.equal(rendered.type, Symbol.for('react.suspense'));
+  assert.ok(boundary(rendered));
   assert.equal(reads, 0);
-  const content = await rendered.props.children.type(rendered.props.children.props);
+  const content = await readStreamedFeed(rendered);
   assert.equal(view(content, 'MatchFeedPage').result.data.coverage.knownFixtures, 12);
   assert.equal(reads, 1);
 });
@@ -270,7 +273,7 @@ test('only the transient initial browser document schedules a quiet retry', asyn
   ]) {
     const page = createFeedRoute({ browserDocument, document, read, instant: async () => at, policy: closed, resolveAccess: fullAccess });
     const rendered = await page.Page(props({}));
-    const content = rendered.type === Symbol.for('react.suspense') ? await rendered.props.children.type(rendered.props.children.props) : rendered;
+    const content = await readStreamedFeed(rendered);
     assert.equal(view(content, 'MatchFeedPage').result.error, code);
     assert.equal(view(content, 'MatchFeedPage').retryInitial, retryInitial);
   }
@@ -282,15 +285,15 @@ test('validated public filters can stream while redirects and data-dependent sta
     resolveAccess: fullAccess, read: async () => { listReads++; return stored(0)(); } });
   const filtered = props({}, { country: 'England', when: 'last-7-days' });
   assert.equal((await page.generateMetadata(filtered)).robots.index, false);
-  assert.equal((await page.Page(filtered)).type, Symbol.for('react.suspense'));
+  assert.ok(boundary(await page.Page(filtered)));
   assert.equal(listReads, 0, 'The validated browser variant can render its shell without reading stored fixtures');
   const malformed = props({}, { page: '0' });
   const distant = props({}, { date: '2099-01-01', country: 'England' });
   await assert.rejects(page.Page(malformed), missing);
   await assert.rejects(page.Page(distant), missing);
   await assert.rejects(page.Page(props({}, { status: 'live', when: 'yesterday' })), error => error.digest?.startsWith('NEXT_REDIRECT;'));
-  assert.notEqual((await page.Page(props({}, { picks: 'only' }))).type, Symbol.for('react.suspense'));
-  assert.notEqual((await page.Page(props({}, { page: '2' }))).type, Symbol.for('react.suspense'));
+  assert.equal(boundary(await page.Page(props({}, { picks: 'only' }))), undefined);
+  assert.equal(boundary(await page.Page(props({}, { page: '2' }))), undefined);
 });
 
 test('Matches and dated archives publish stable, distinct canonicals for each access tier', async () => {

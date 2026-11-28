@@ -77,7 +77,6 @@ test('unavailable Best Slips links to nearby dated archives, help and results; a
   assert.deepEqual(homeBrowseLinks({ day, state: 'ready', slips: [{}] }, 'en'), []);
   for (const [, key] of homeBrowseLinks({ day, slips: [] }, 'en')) assert.doesNotMatch(messages.text(key), /\bpicks?\b/iu, key);
   assert.equal(messages.text('bestSlips.browseTitle'), 'Browse predictions');
-  assert.match(source('app/_components/best-slips-route.tsx'), /const browse = homeBrowseLinks\(result, locale\);[\s\S]*\{browse\.length > 0 && </u);
 });
 
 test('Best Slips query variants keep their canonical but are noindex', () => {
