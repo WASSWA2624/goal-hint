@@ -131,3 +131,20 @@ Hosted staging verified `083351de`, Next build `niKtbZ2wfr1T06jOGZKe9`, from ZIP
 Hosted staging has no approved live odds or populated initial cohorts, so the Best Slips times measure the resolved archive state. The identical staging HTTP workload completed all 80 requests. Overall p50/p95/p99 moved from 326/354/727 ms to 329/360/1,216 ms. The slowest request in the updated sample was the Matches list.
 
 Production promoted that archive after staging. The provisional Chrome gate checked 50 Matches, valid counts, both continuations, 20 Best Slips on navigation and on a cold visit, and one archive continuation. Best Slips took 14.68 seconds during the provisional cutover. Later desktop and mobile checks saw Matches counts in 2.3–7.1 seconds, ahead of the list in every run. One throttled mobile transition showed 20 Best Slips in 3.08 seconds in the same document. Desktop checks also reproduced an automatic reload shortly after a successful in-app transition. The prior streamed Matches head nodes were still present without React ownership markers, beside the current Best Slips metadata. The duplicate-metadata recovery then fetched a second document, so the browser lost the in-flight archive result.
+
+The follow-up `29406d9e` repairs these recorded orphaned nodes in place after the Best Slips metadata commits. The fresh canonical, title and social tags stay in the document. The local production-mode Chrome fixture supplied the orphaned tags on purpose and checked the same header, correct metadata, one successful archive read, in-page retry and continuation in both themes. The hosted gate now also rejects an unexpected document reload during the Best Slips tab transition.
+
+Hosted staging verified Next build `LErr1OEhcZEtF83THg0PB` and ZIP SHA-256 `eaa1c8d34b7f88f0470c7fab312f6cfeb88bc0492d967a1b806f6d562f5ac3b1`. The cold Matches cards were ready in 2.56 seconds on desktop and 2.71 seconds on throttled mobile, before the list and with no separate summary request. Best Slips started one archive request 56–91 ms after the tab click and reached the staging ready state in 1.32–1.73 seconds in the same document. Mobile Chrome verified recovery from injected initial and filter-change 503 responses in 472 and 814 ms respectively. The matched workload completed 80 of 80 requests with p50/p95/p99 of 334/397/976 ms.
+
+Focused loading, metadata and theme checks passed. Three broader SEO assertions for privacy and terms indexing and the Match Details verdict reproduced against the pre-change source `fdf14c3b`. Those assertions concern separate release behavior.
+
+Production activated the same archive after the Chrome gate passed. The gate saw 50 Matches, coherent counts, two Matches continuations, 20 Best Slips and an archive continuation. That cutover run reached the Best Slips list in 17.62 seconds after starting the in-app step and in 4.13 seconds on a direct visit. Both environments' active receipts matched the build and archive, with no pending deployment journals, 95 verified migrations each, and both monitoring timers active.
+
+| Production after activation | Desktop Chrome | Throttled mobile Chrome |
+| --- | ---: | ---: |
+| Cold Matches cards ready | 3.05 s | 2.96 s |
+| Cold Matches rows ready | 9.04 s | 8.22 s |
+| Best Slips archive request began after click | 62 ms | 26 ms |
+| First 20 Best Slips ready after click | 3.46 s | 3.80 s |
+
+Both production browser profiles kept the same document and issued one Best Slips archive request. Each displayed the Matches counts before rows and issued no separate summary request. The change removes the duplicate document work on this transition. Slow archive and fixture reads can still vary with live data and server load.

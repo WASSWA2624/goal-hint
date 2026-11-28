@@ -34,6 +34,8 @@ The `fdf14c3b` promotion on 28 November verified build `Y6oFkddSijoo97YOQCwVC` i
 
 The initial-feed release `083351de`, Next build `niKtbZ2wfr1T06jOGZKe9`, passed staging Chrome, injected archive recovery and the matched 80-request workload. The identical archive passed the production Chrome gate, including populated lists, counts, history and available continuation. Both active receipts matched, with no pending deployment journals and all 95 migrations verified. [Initial-load comparisons and production observations](../next-js/docs/reports/interactive-feed-delivery-2026-11-28.md#initial-matches-cards-and-best-slips-navigation).
 
+Follow-up `29406d9e`, build `LErr1OEhcZEtF83THg0PB`, added a same-document Best Slips check to the Chrome gate. Desktop and mobile staging checks, both injected 503 recoveries and 80 HTTP checks passed. Production activated the same archive after its Chrome check passed with live data. Both receipts and build IDs matched, with no pending journals and all 95 migrations verified. [Same-document validation and timings](../next-js/docs/reports/interactive-feed-delivery-2026-11-28.md#initial-matches-cards-and-best-slips-navigation).
+
 [Local launcher](../next-js/scripts/development.py), [database target guards](../next-js/scripts/database.py), [VPS staging and production runbook](../next-js/docs/deployment/how-to-deploy.md#vps-staging-and-release-promotion), [Best Slips worker operations](../next-js/docs/daily-slip-publications.md).
 
 ## Git, checks and packaging
