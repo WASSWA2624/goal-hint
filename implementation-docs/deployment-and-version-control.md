@@ -4,6 +4,8 @@
 
 This document follows the shared web app through local development, GitHub, artifact packaging, database migration, incremental deployment, and recovery. The dated rollout entries record the hosting procedures used at the time.
 
+Web deployments, football worker releases, Best Slips publisher releases and VPS monitoring have separate release identities and recovery procedures. Use the active web receipt, the relevant worker selector or the monitoring instance to identify what is running. [Server management and worker optimization](server-management-and-worker-optimization.md).
+
 ## Environments and dependencies
 
 The Next.js application owns the shared web UI, routes, and server operations. The checked-in package pins Node.js 24.18.1 and npm 11.16.0. The scripts also require Python 3.11 or later. The app uses Prisma with MySQL for local development and MariaDB on the hosted VPS. Flutter releases build and distribute a separate host for the shared web application. [Package manifest](../next-js/package.json), [dependency lockfile](../next-js/package-lock.json), [development guide](../next-js/docs/deployment/development.md), [Flutter releases](../flutter/docs/releases.md), [UI implementation](ui-implementation.md).
@@ -34,7 +36,7 @@ The `fdf14c3b` promotion on 28 November verified build `Y6oFkddSijoo97YOQCwVC` i
 
 The initial-feed release `083351de`, Next build `niKtbZ2wfr1T06jOGZKe9`, passed staging Chrome, injected archive recovery and the matched 80-request workload. The identical archive passed the production Chrome gate, including populated lists, counts, history and available continuation. Both active receipts matched, with no pending deployment journals and all 95 migrations verified. [Initial-load comparisons and production observations](../next-js/docs/reports/interactive-feed-delivery-2026-11-28.md#initial-matches-cards-and-best-slips-navigation).
 
-Follow-up `29406d9e`, build `LErr1OEhcZEtF83THg0PB`, added a same-document Best Slips check to the Chrome gate. Desktop and mobile staging checks, both injected 503 recoveries and 80 HTTP checks passed. Production activated the same archive after its Chrome check passed with live data. Both receipts and build IDs matched, with no pending journals and all 95 migrations verified. [Same-document validation and timings](../next-js/docs/reports/interactive-feed-delivery-2026-11-28.md#initial-matches-cards-and-best-slips-navigation).
+Follow-up `29406d9e`, build `LErr1OEhcZEtF83THg0PB`, added a same-document Best Slips check to the Chrome gate. Desktop and mobile staging checks, both injected 503 recoveries and 80 HTTP checks passed. Production activated the same archive after its Chrome check passed with live data. Both receipts and build IDs matched, with no pending journals and all 95 migrations verified. Both monitoring timers were active. In the separate production retest, Matches counts appeared before rows on desktop and throttled mobile, and each Best Slips tab click used one archive request in the same document. [Same-document validation and timings](../next-js/docs/reports/interactive-feed-delivery-2026-11-28.md#initial-matches-cards-and-best-slips-navigation).
 
 [Local launcher](../next-js/scripts/development.py), [database target guards](../next-js/scripts/database.py), [VPS staging and production runbook](../next-js/docs/deployment/how-to-deploy.md#vps-staging-and-release-promotion), [Best Slips worker operations](../next-js/docs/daily-slip-publications.md).
 
