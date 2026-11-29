@@ -201,6 +201,12 @@ Production HTTPS returned HTTP 200 for Matches, Best Slips, Builder, Login, the 
 
 ## Users route compatibility
 
+The canonical Users source adds the nullable `MemberAccount.trialOverrideDays`
+column in migration `20261129120000_individual_trial_override`. Existing accounts
+use the global trial policy while this field is null. The release gate must
+verify the migration before activating a build that reads the column. This
+candidate has no hosted release receipt. [Migration](../next-js/prisma/migrations/20261129120000_individual_trial_override/migration.sql).
+
 The current source serves the renamed directory at `/admin/users` and its collection, detail and bulk endpoints under `/api/admin/users`. Permanent redirects preserve bookmarked queries and legacy API methods and bodies. The earlier rollout below predates this rename. [Route configuration](../next-js/next.config.ts).
 
 Local Chromium checks covered light and dark themes at desktop and phone widths, including the narrow desktop list pane. The directory fixture processed 201 selected users in three bounded requests. Isolated MySQL checks covered administrator authorization, grant retries, device logout, reset and data retention.

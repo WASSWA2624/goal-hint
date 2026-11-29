@@ -68,15 +68,32 @@ export function createCodesHandlers({ notifications }: { notifications?: Payment
   };
 }
 function paymentId(request: Request) { return new URL(request.url).pathname.match(/\/payments\/([^/]+)(?:\/screenshot)?$/u)?.[1]; }
+const unavailablePayment = () => json({ message: "This payment is unavailable for this user." }, 404);
+async function checkPaymentAccount(database: NonNullable<AdminContext["services"]["database"]>, request: Request, id: string) {
+  const accountId = new URL(request.url).searchParams.get("accountId");
+  if (accountId === null) return null;
+  if (!uuid(accountId)) return invalidAction();
+  const matches = await database.query(tx => tx.paymentSubmission.findUnique({
+    where: { id_accountId: { id, accountId: accountId.toLowerCase() } }, select: { id: true },
+  }));
+  return matches ? null : unavailablePayment();
+}
 export function createReviewHandlers({ notifications }: { notifications?: PaymentNotifications } = {}) {
   return {
     async GET({ services, request }: AdminContext) {
       if (!services.database) return storageUnavailable();
-      try { if (new URL(request.url).searchParams.has("count")) return json({ pendingCount: await services.database.query(tx => tx.paymentSubmission.count({ where: { status: { in: [...checkoutOpenStatuses] } } })),
-        reviewAlerts: await reviewAlertFeed(services.database, reviewSessionHash(request, services.config), services.config) });
-        const id = paymentId(request);
-        if (id && uuid(id)) return json(await createCheckoutReview(services.database).detail(id, new URL(request.url).searchParams.get("view") !== "compact"));
+      try {
         const params = new URL(request.url).searchParams;
+        const accountId = params.get("accountId");
+        const id = paymentId(request);
+        if (accountId !== null) {
+          if (!uuid(id) || !uuid(accountId)) return invalidAction();
+          const detail = await createCheckoutReview(services.database).detail(id.toLowerCase(), params.get("view") !== "compact", accountId.toLowerCase());
+          return detail ? json(detail) : unavailablePayment();
+        }
+        if (params.has("count")) return json({ pendingCount: await services.database.query(tx => tx.paymentSubmission.count({ where: { status: { in: [...checkoutOpenStatuses] } } })),
+        reviewAlerts: await reviewAlertFeed(services.database, reviewSessionHash(request, services.config), services.config) });
+        if (id && uuid(id)) return json(await createCheckoutReview(services.database).detail(id, params.get("view") !== "compact"));
         if (params.has("afterId") || params.has("afterAt")) {
           const id = params.get("afterId"), at = params.get("afterAt");
           if (!uuid(id) || at?.length !== 24 || !Number.isFinite(Date.parse(at))) return invalidAction();
@@ -95,6 +112,8 @@ export function createReviewHandlers({ notifications }: { notifications?: Paymen
       const id = paymentId(request); if (!uuid(id)) return invalidAction();
       if (!services.database) return storageUnavailable();
       try {
+        const refusal = await checkPaymentAccount(services.database, request, id);
+        if (refusal) return refusal;
         const evidenceId = new URL(request.url).searchParams.get("evidenceId");
         if (uuid(evidenceId)) {
           const evidence = await createCheckoutReview(services.database).evidence(id, evidenceId);
@@ -119,6 +138,8 @@ export function createReviewHandlers({ notifications }: { notifications?: Paymen
       const read = await readJsonBody(request); if ("refusal" in read) return read.refusal;
       const b = read.body, codes = createAccessCodes({ database: services.database, config: services.config, ...(notifications ? { notifications } : {}) });
       try {
+        const refusal = await checkPaymentAccount(services.database, request, id);
+        if (refusal) return refusal;
         if (["verify-receipt", "approve-checkout", "review-evidence", "reject-checkout", "request-correction", "mark-disputed", "resolve-dispute"].includes(String(b.action))) {
           const outcome = await createCheckoutReview(services.database).act(id, b, owner.username);
           return json(outcome, outcome.ok ? 200 : 409);

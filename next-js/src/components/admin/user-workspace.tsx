@@ -4,6 +4,7 @@ import { useCallback, useEffect, useEffectEvent, useId, useRef, useState, type M
 import { useRouter, useSearchParams } from "next/navigation";
 import styled from "styled-components";
 import { goHistoryBack, writeContextHistory } from "@/components/navigation/context-history";
+import { TextLink } from "@/components/ui/controls";
 import { UserIcon, UserPlusIcon } from "@/components/ui/icons";
 import { appendUniqueRecords, useAppendRequest } from "@/components/ui/use-append-request";
 import { startRequestDeadline } from "@/domain/request-deadline";
@@ -16,12 +17,12 @@ import { authCopy } from "@/i18n/messages/auth";
 import { media } from "@/styles/theme";
 import { ActionButton, FieldError, Hint } from "./admin-form";
 import { ActionNotices, ManualCodeForm, useCodeAction } from "./code-tools";
-import { RecordBack, RecordCard, RecordEmpty, RecordFeedback, RecordScroll } from "./record-workspace";
+import { RecordCard, RecordEmpty, RecordFeedback, RecordScroll } from "./record-workspace";
 import { UserDirectory } from "./user-directory";
 import { postUserAction } from "./user-bulk-actions";
 import { UserDirectoryFilters } from "./user-directory-parts";
 import { UserDetail } from "./user-detail";
-import { RecordFormDialog, RecordPrimaryAction } from "./record-toolbar";
+import { RecordFormDialog } from "./record-toolbar";
 import { AccountColumn, Workspace, WorkspaceTitle } from "./user-styles";
 
 type Props = {
@@ -44,7 +45,7 @@ type Props = {
 type DirectoryLocation = Readonly<{ query: UserDirectoryQuery; page: number }>;
 type RecordLocation = Readonly<{ accountId: string | null; action: UserIndividualAction | null }>;
 type DirectoryAppend = Readonly<{ scope: string; accounts: readonly UserDirectoryAccount[];
-  cursor: UserDirectoryAccount | null; hasMore: boolean; total: number }>;
+  cursor: UserDirectoryAccount | null; hasMore: boolean; total: number; batches: number }>;
 const directoryPath = "/admin/users";
 const directoryApi = "/api/admin/users";
 const queryKey = (query: UserDirectoryQuery) => JSON.stringify(parseUserDirectoryQuery(query) ?? emptyUserDirectoryQuery);
@@ -85,34 +86,40 @@ function isDirectoryPage(value: unknown): value is UserDirectoryPage {
     && (hasMore === undefined || typeof hasMore === "boolean");
 }
 
+async function requestDirectory(location: DirectoryLocation, signal: AbortSignal, after?: UserDirectoryAccount) {
+  return fetch(directoryApi, { method: "POST", cache: "no-store", signal,
+    headers: { ...requestHeaders, "Content-Type": "application/json" },
+    body: JSON.stringify({ ...location.query, page: location.page, ...(after ? { after: { id: after.id, lastSignInAt: after.lastSignInAt } } : {}) }) });
+}
+
 function useUserRead(error = "") {
-  const [status, setStatus] = useState({ busy: false, error });
+  const [status, setStatus] = useState({ busy: false, passive: false, error });
   const active = useRef<AbortController | null>(null);
   const cancel = useCallback((busy = false) => {
     active.current?.abort();
     active.current = null;
-    setStatus({ busy, error: "" });
+    setStatus({ busy, passive: false, error: "" });
   }, []);
   useEffect(() => () => {
     active.current?.abort();
     active.current = null;
   }, []);
 
-  async function read(load: (signal: AbortSignal) => Promise<void>, failed: string) {
+  async function read(load: (signal: AbortSignal) => Promise<void>, failed: string, passive = false) {
     active.current?.abort();
     const controller = new AbortController();
     active.current = controller;
     const clearDeadline = startRequestDeadline(controller, directoryReadDeadlineMs);
-    setStatus({ busy: true, error: "" });
+    setStatus({ busy: true, passive, error: "" });
     try {
       await load(controller.signal);
       if (active.current !== controller) return true;
       controller.signal.throwIfAborted();
-      setStatus({ busy: false, error: "" });
+      setStatus({ busy: false, passive: false, error: "" });
       return true;
     } catch (error) {
       if (active.current !== controller) return true;
-      setStatus({ busy: false, error: controller.signal.aborted ? "The request took too long. Try again."
+      setStatus({ busy: false, passive: false, error: controller.signal.aborted ? "The request took too long. Try again."
         : error instanceof UserReadError ? error.message : failed });
       return false;
     } finally {
@@ -156,8 +163,7 @@ export function UsersWorkspace({ accounts, detail: initialDetail, plans: seedPla
     setDetail(next);
   }
 
-  function checkSession(response: Response, signal: AbortSignal) {
-    if (signal.aborted || response.status !== 401) return;
+  function endSession() {
     clearTimeout(searchTimer.current);
     listRead.cancel(); detailRead.cancel(); plansRead.cancel(); append.cancel();
     replaceDetail(null);
@@ -170,10 +176,14 @@ export function UsersWorkspace({ accounts, detail: initialDetail, plans: seedPla
     router.refresh();
   }
 
+  function checkSession(response: Response, signal: AbortSignal) {
+    if (!signal.aborted && response.status === 401) endSession();
+  }
+
   function loadDetail(accountId: string) {
     detailTarget.current = accountId;
     return detailRead.read(async signal => {
-      const response = await fetch(`${directoryApi}/${encodeURIComponent(accountId)}`, { cache: "no-store", headers: requestHeaders, signal });
+      const response = await fetch(`${directoryApi}/${encodeURIComponent(accountId)}?view=workspace`, { cache: "no-store", headers: requestHeaders, signal });
       checkSession(response, signal);
       if (signal.aborted) return;
       if (response.status === 404) {
@@ -189,50 +199,64 @@ export function UsersWorkspace({ accounts, detail: initialDetail, plans: seedPla
     }, "Account details could not be loaded. Try again.");
   }
 
-  function loadDirectory() {
+  async function directoryBatch(requested: DirectoryLocation, signal: AbortSignal, after?: UserDirectoryAccount) {
+    const response = await requestDirectory(requested, signal, after);
+    checkSession(response, signal);
+    signal.throwIfAborted();
+    if ([502, 503, 504].includes(response.status)) throw new UserReadError("Users are temporarily unavailable. Try again.");
+    if (!response.ok) throw new Error();
+    const body: unknown = await response.json();
+    signal.throwIfAborted();
+    if (!isDirectoryPage(body) || after && (typeof body.hasMore !== "boolean" || body.hasMore && !body.accounts.length)) throw new Error();
+    const administratorPhone = "adminPhone" in body && typeof body.adminPhone === "string" ? body.adminPhone : null;
+    return { body, administratorPhone };
+  }
+
+  function loadDirectory(passive = false) {
     clearTimeout(searchTimer.current);
     append.cancel();
     const requested = currentLocation.current;
+    const requestedScope = locationKey(requested);
+    const loadedBatches = tail?.scope === requestedScope ? tail.batches : 0;
     return listRead.read(async signal => {
-      const response = await fetch(directoryApi, { method: "POST", cache: "no-store", signal,
-        headers: { ...requestHeaders, "Content-Type": "application/json" }, body: JSON.stringify({ ...requested.query, page: requested.page }) });
-      checkSession(response, signal);
-      if (signal.aborted) return;
-      if ([502, 503, 504].includes(response.status)) throw new UserReadError("Users are temporarily unavailable. Try again.");
-      if (!response.ok) throw new Error();
-      const body: unknown = await response.json();
-      if (signal.aborted) return;
-      if (!isDirectoryPage(body)) throw new Error();
+      const { body, administratorPhone } = await directoryBatch(requested, signal);
+      let fresh: DirectoryAppend | null = null;
+      let accounts: readonly UserDirectoryAccount[] = [];
+      let cursor = body.accounts.at(-1);
+      if (body.page === requested.page && body.page < body.pages) {
+        for (let batch = 0; batch < loadedBatches && cursor; batch++) {
+          const { body: continuation } = await directoryBatch(requested, signal, cursor);
+          cursor = continuation.accounts.at(-1) ?? cursor;
+          accounts = appendUniqueRecords(accounts, continuation.accounts, account => account.id);
+          fresh = { scope: requestedScope, accounts,
+            cursor, hasMore: continuation.hasMore === true, total: continuation.total, batches: batch + 1 };
+          if (!fresh.hasMore) break;
+        }
+      }
+      signal.throwIfAborted();
+      if (requestedScope !== locationKey(currentLocation.current)) return;
       setDirectory(body);
-      setAdded(null);
-      setAdminPhone("adminPhone" in body && typeof body.adminPhone === "string" ? body.adminPhone : null);
+      setAdded(fresh);
+      setAdminPhone(administratorPhone);
       if (body.page !== requested.page) {
         const accepted = { ...requested, page: body.page };
         currentLocation.current = accepted;
         setLocation(accepted);
         writeLocation(accepted, currentRecord.current);
       }
-    }, "Users could not be loaded. Try again.");
+    }, "Users could not be loaded. Try again.", passive);
   }
 
   function appendDirectory() {
     const frontier = tail ? tail.cursor : directory.accounts.at(-1);
     if (!hasMore || !frontier || listRead.busy || listRead.error || sessionEnded) return;
     const requested = currentLocation.current;
-    const { id, lastSignInAt } = frontier;
     void append.append(async signal => {
-      const response = await fetch(directoryApi, { method: "POST", cache: "no-store", signal,
-        headers: { ...requestHeaders, "Content-Type": "application/json" },
-        body: JSON.stringify({ ...requested.query, page: requested.page, after: { id, lastSignInAt } }) });
-      checkSession(response, signal);
-      if (signal.aborted) return;
-      if (!response.ok) throw new Error();
-      const batch: unknown = await response.json();
+      const { body: batch } = await directoryBatch(requested, signal, frontier);
       if (signal.aborted || scope !== locationKey(currentLocation.current)) return;
-      if (!isDirectoryPage(batch) || typeof batch.hasMore !== "boolean" || (batch.hasMore && !batch.accounts.length)) throw new Error();
-      const { hasMore } = batch;
       setAdded(current => ({
-        scope, hasMore, total: batch.total, cursor: batch.accounts.at(-1) ?? null,
+        scope, hasMore: batch.hasMore === true, total: batch.total, cursor: batch.accounts.at(-1) ?? frontier,
+        batches: (current?.scope === scope ? current.batches : 0) + 1,
         accounts: appendUniqueRecords(current?.scope === scope ? current.accounts : [], batch.accounts, account => account.id),
       }));
     });
@@ -251,11 +275,19 @@ export function UsersWorkspace({ accounts, detail: initialDetail, plans: seedPla
     }, "Subscription plans could not be loaded. Try again.");
   }
 
-  const action = useCodeAction(async () => {
+  const action = useCodeAction(async ({ body }) => {
     const accountId = detailTarget.current;
-    const results = await Promise.all([loadDirectory(), accountId ? loadDetail(accountId) : true]);
+    const fields = body && typeof body === "object" ? body as Record<string, unknown> : {};
+    const kind = String(fields.action);
+    const directoryChanged = !["credit-adjust", "sign-out-selected", "sign-out-all", "password-reset", "auto-renew-off"].includes(kind)
+      && (kind !== "note" || !!currentLocation.current.query.search)
+      && (kind !== "edit-login" || !!fields.change);
+    const accountIds = fields.accountIds;
+    const detailChanged = accountId && kind !== "password-reset" && (Array.isArray(accountIds) ? accountIds.includes(accountId) : kind !== "delete");
+    const results = await Promise.all([directoryChanged ? loadDirectory(true) : true,
+      detailChanged ? loadDetail(accountId) : true]);
     if (results.includes(false)) throw new Error("User data could not be refreshed.");
-  }, { request: postUserAction });
+  }, { request: postUserAction, refreshRoute: false });
 
   function updateLocation(next: DirectoryLocation, { write = true, debounce = false } = {}) {
     const changed = locationKey(next) !== locationKey(currentLocation.current);
@@ -320,9 +352,11 @@ export function UsersWorkspace({ accounts, detail: initialDetail, plans: seedPla
   useEffect(() => {
     const previous = lastOpened.current;
     lastOpened.current = record.accountId;
-    if (previous === record.accountId || window.matchMedia(media.desktop.replace(/^@media\s+/u, "")).matches) return;
+    if (previous === record.accountId) return;
     if (record.accountId) {
-      detailsPane.current?.querySelector<HTMLElement>("[data-record-back]")?.focus({ preventScroll: true });
+      if (!window.matchMedia(media.desktop.replace(/^@media\s+/u, "")).matches) {
+        detailsPane.current?.querySelector<HTMLElement>("[data-user-directory-home]")?.focus({ preventScroll: true });
+      }
     } else {
       const origin = openedFrom.current, list = listScroll.current;
       if (!list?.getClientRects().length) return;
@@ -376,29 +410,41 @@ export function UsersWorkspace({ accounts, detail: initialDetail, plans: seedPla
   const requestedDetail = !record.accountId || detail?.id === record.accountId;
   const detailsError = sessionEnded ? authCopy.administratorSessionEnded : detailRead.error;
   return <LiveWorkspace aria-busy={action.busy || undefined} $compact $detailOpen={!!record.accountId} data-user-workspace data-analytics-ignore>
-    <WorkspaceTitle><h1>Users</h1><UserDirectoryFilters query={query} plans={plans} onQueryChange={next => {
-      const current = currentLocation.current;
-      updateLocation({ query: next, page: queryKey(next) === queryKey(current.query) ? current.page : 1 }, { debounce: next.search !== current.query.search });
-    }} trailingAction={<RecordPrimaryAction label="Grant access / add user" icon={<UserPlusIcon />} disabled={action.busy || sessionEnded} aria-haspopup="dialog"
-      onClick={() => { action.clearFeedback(); setAdding(true); }} />} /></WorkspaceTitle>
     {(action.notice || action.message || plansRead.error) && <RecordFeedback>
       <ActionNotices action={action} />
       {plansRead.error && <ReadError message={plansRead.error} label="Retry subscription plans" onRetry={() => { void loadPlans(); }} />}
     </RecordFeedback>}
     <UserDirectory accounts={listed} asOf={directory.asOf} selectedId={record.accountId ?? detail?.id ?? null} query={query}
-      loading={listRead.busy} error={sessionEnded ? authCopy.administratorSessionEnded : listRead.error}
+      loading={listRead.busy} passive={listRead.passive} error={sessionEnded ? authCopy.administratorSessionEnded : listRead.error}
+      toolbar={manage => <WorkspaceTitle>{!record.accountId && <h1>Users</h1>}
+        <UserDirectoryFilters query={query} plans={plans} onQueryChange={next => {
+          const current = currentLocation.current;
+          updateLocation({ query: next, page: queryKey(next) === queryKey(current.query) ? current.page : 1 }, { debounce: next.search !== current.query.search });
+        }} trailingAction={<>{manage}<AddUserButton type="button" $variant="primary" disabled={action.busy || sessionEnded} aria-haspopup="dialog"
+          data-admin-primary onClick={() => { action.clearFeedback(); setAdding(true); }}><UserPlusIcon />Add User</AddUserButton></>} />
+      </WorkspaceTitle>}
       action={action} plans={plans} selectionScope={scope} listRef={listScroll}
       paging={{ hasMore, total: tail?.total ?? directory.total, loading: append.loading, failed: append.failed, onShowMore: appendDirectory }}
       adminPhone={adminPhone} accountHref={accountHref} onAccountClick={selectAccount} onRefresh={sessionEnded ? undefined : () => { void loadDirectory(); }} />
     <DetailColumn ref={detailsPane} aria-label="Account details" aria-busy={detailRead.busy || plansRead.busy || undefined}>
-      <RecordBack disabled={action.busy} onClick={backToDirectory}>Back to users</RecordBack>
+      {record.accountId && <DirectoryHeading><TextLink href={userDirectoryHref(location, { accountId: null, action: null })}
+        prefetch={false} scroll={false} data-user-directory-home onClick={event => {
+          if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+          event.preventDefault();
+          if (!action.busy) backToDirectory();
+        }}>Users</TextLink></DirectoryHeading>}
       <DetailContent>
         {detailsError && <ReadError message={detailsError} label="Retry account details" onRetry={sessionEnded ? undefined : () => {
           if (detailTarget.current) void loadDetail(detailTarget.current);
         }} />}
         {detail ? <DetailRecord inert={!requestedDetail || undefined}>
           <UserDetail key={detail.id} account={detail} plans={plans} action={action} presentation="workspace"
-            canManagePasswords={canManagePasswords} showNoteAction={!listed.some(account => account.id === detail.id)}
+            canManagePasswords={canManagePasswords}
+            onRefreshDetails={() => { if (detailTarget.current === detail.id) void loadDetail(detail.id); }} onSessionEnded={endSession}
+            onPaymentChanged={affectsAccess => {
+              if (detailTarget.current === detail.id) void loadDetail(detail.id);
+              if (affectsAccess) void loadDirectory(true);
+            }}
             {...(requestedDetail && record.action ? { initialAction: record.action, onInitialActionDismissed: dismissAction } : {})}
             onDeleted={() => removeAccount(detail.id)} />
         </DetailRecord> : <RecordCard><RecordScroll><RecordEmpty><UserIcon />
@@ -407,7 +453,7 @@ export function UsersWorkspace({ accounts, detail: initialDetail, plans: seedPla
         </RecordEmpty></RecordScroll></RecordCard>}
       </DetailContent>
     </DetailColumn>
-    {adding && <RecordFormDialog id={`${id}-grant-dialog`} title="Grant access / add user" submitLabel="Grant access" formId={formId}
+    {adding && <RecordFormDialog id={`${id}-grant-dialog`} title="Add User" submitLabel="Grant access" formId={formId}
       busy={action.busy} onClose={() => { if (!action.busy) setAdding(false); }}>
       <Hint as="p">A new number creates an account with access.</Hint>
       {action.message && <ActionNotices action={action} />}<ManualCodeForm formId={formId} plans={plans} action={action} externalActions compact onSaved={() => setAdding(false)} />
@@ -422,8 +468,17 @@ function ReadError({ message, label, onRetry }: { message: string; label: string
 }
 
 const DetailColumn = styled(AccountColumn)`
-  [data-record-workspace][data-record-detail-open] > & { grid-template-rows: auto minmax(0, 1fr); }
   ${media.desktop} { [data-record-workspace] > && { grid-template-rows: minmax(0, 1fr); } }
+  [data-record-workspace][data-record-detail-open] > && { grid-template-rows: auto minmax(0, 1fr); }
+`;
+const DirectoryHeading = styled.h1`
+  margin: 0; padding-inline: ${({ theme }) => theme.layout.sectionPadding};
+  font-size: var(--gh-font-page); line-height: var(--gh-leading-heading);
+  > a { display: inline-flex; align-items: center; min-block-size: var(--form-control-height); }
+`;
+const AddUserButton = styled(ActionButton)`
+  && { gap: var(--gh-spacing-1); padding-inline: var(--gh-spacing-2); font-size: var(--gh-font-secondary); white-space: nowrap; }
+  > svg { flex: none; }
 `;
 const LiveWorkspace = styled(Workspace)`
   &[data-record-compact] { --record-list-default: 37%; }

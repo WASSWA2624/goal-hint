@@ -6,6 +6,7 @@ import Link from "@/components/navigation/navigation-link";
 import { AlertIcon, CheckIcon, ChevronDownIcon, CloseIcon, InfoIcon, ShieldIcon, UserIcon } from "@/components/ui/icons";
 import { CriteriaDialogButton } from "@/components/ui/criteria-dialog";
 import { useDesktopLayout } from "@/components/ui/use-desktop-layout";
+import { ownerPaymentApi } from "@/domain/user-records";
 import { normalizeTransactionId, parseTransactionId } from "@/domain/payment";
 import { parsePaymentSms, type PaymentSms } from "@/domain/payment-sms";
 import { formatInternationalPhone } from "@/domain/phone-countries";
@@ -35,9 +36,9 @@ export const paymentWarnings = (p: OwnerPayment) => [...new Set(p.checks.filter(
  * Reported values remain editable; approval is an explicit administrative decision. A top-up has no plan: everything recorded as
  * received becomes credit. A plan payment's amount above its price becomes credit too.
  */
-export function PaymentReview({ payment: p, plans, action, recovery, hasNext, nextAcrossPages, onStart, onResolved, onRecovery }: {
+export function PaymentReview({ payment: p, plans, action, recovery, hasNext, nextAcrossPages, onStart, onResolved, onRecovery, accountId }: {
   payment: OwnerPayment; plans: readonly SubscriptionPlanView[]; action: CodeAction; recovery: PaymentRecovery | undefined;
-  hasNext: boolean; nextAcrossPages: boolean; onStart: () => void; onResolved: (approved: boolean) => void; onRecovery: (value: PaymentRecovery) => void;
+  hasNext: boolean; nextAcrossPages: boolean; onStart: () => void; onResolved: (approved: boolean) => void; onRecovery: (value: PaymentRecovery) => void; accountId?: string;
 }) {
   const desktop = useDesktopLayout();
   const [network, setNetwork] = useState(p.network), [id, setId] = useState(() => normalizeTransactionId(p.transactionId || "")), [amount, setAmount] = useState(String(p.amount));
@@ -54,8 +55,8 @@ export function PaymentReview({ payment: p, plans, action, recovery, hasNext, ne
     setRejecting(false); setSmsOpen(false); setDialog(null);
   }
   const pending = ["pending", "superseded"].includes(p.status), reversed = recovery?.reversed || p.status === "reversed";
-  const canReverse = p.status === "approved" && !reversed;
-  const canRecover = !!recovery?.recovery && !topUp;
+  const canReverse = !accountId && p.status === "approved" && !reversed;
+  const canRecover = !accountId && !!recovery?.recovery && !topUp;
   const warnings = paymentWarnings(p);
   const checks = [...new Map(p.checks.filter(check => check.tone !== "warning" && !warnings.includes(check.text)).map(check => [check.text, check])).values()];
   const allClear = !warnings.length && checks.every(check => check.tone === "good");
@@ -67,7 +68,8 @@ export function PaymentReview({ payment: p, plans, action, recovery, hasNext, ne
   const excess = !topUp && validAmount ? Number(amount) - price : 0;
   const confirmed = paymentReceiptChecks.every(([name]) => checked[name]);
   const canApprove = confirmed && !!p.accountPhone && !!parseTransactionId(id) && validAmount && ["mtn", "airtel"].includes(network) && validPlan && (topUp || Number(amount) >= price);
-  const shownNetwork = pending ? network : p.final?.network || p.network, screenshot = `/api/admin/payments/${p.id}/screenshot`;
+  const shownNetwork = pending ? network : p.final?.network || p.network;
+  const url = ownerPaymentApi(p.id, { accountId }), screenshot = ownerPaymentApi(p.id, { accountId, screenshot: true });
   const approvalId = `payment-approval-${p.id}`;
   function closeDialog() { action.clearFeedback(); setDialog(null); }
 
@@ -80,7 +82,7 @@ export function PaymentReview({ payment: p, plans, action, recovery, hasNext, ne
     event.preventDefault();
     if (action.busy || !canApprove) return;
     onStart();
-    await action.send(`/api/admin/payments/${p.id}`, { action: "approve", verified: true, network, transactionId: id, amount: Number(amount), ...(topUp ? {} : { planId }) },
+    await action.send(url, { action: "approve", verified: true, network, transactionId: id, amount: Number(amount), ...(topUp ? {} : { planId }) },
       "", !nextAcrossPages, () => onResolved(true));
   }
   const status = reversed ? "reversed" : p.status;
@@ -93,14 +95,14 @@ export function PaymentReview({ payment: p, plans, action, recovery, hasNext, ne
     <PaymentReviewScroll data-payment-review-scroll tabIndex={0} aria-label="Payment details">
     <ReviewHead data-payment-head>
       <PaymentAccountSummary payment={p} status={status} busy={action.busy} />
-      {!desktop &&
+      {!desktop && !accountId &&
         <TextAction as={Link} data-review-link href={`/admin/users?accountId=${encodeURIComponent(p.accountId)}`} prefetch={false}><UserIcon />View user</TextAction>
       }
     </ReviewHead>
     <ReviewZones data-payment-zones>
       <DecisionZone data-payment-zone="decision">
         {pending ?
-          <ApprovalForm id={approvalId} method="post" action={`/api/admin/payments/${p.id}`} onSubmit={approve} aria-labelledby={`${p.id}-decision`} data-payment-approval>
+          <ApprovalForm id={approvalId} method="post" action={url} onSubmit={approve} aria-labelledby={`${p.id}-decision`} data-payment-approval>
             <ReviewSectionHead><ZoneLabel as="h3" id={`${p.id}-decision`}>Transaction details</ZoneLabel>
               {desktop && <TextAction type="button" aria-expanded={smsOpen} aria-controls={`${p.id}-sms`} onClick={() => setSmsOpen(value => !value)}>Paste wallet SMS</TextAction>}
             </ReviewSectionHead>
@@ -183,13 +185,13 @@ export function PaymentReview({ payment: p, plans, action, recovery, hasNext, ne
       onCancel={() => { action.clearFeedback(); setRejecting(false); }}
       onReject={({ presets, text, deleteImage }) => {
         onStart();
-        void action.send(`/api/admin/payments/${p.id}`, { action: "reject", reason: presets[0] ?? "other", text, deleteImage },
+        void action.send(url, { action: "reject", reason: presets[0] ?? "other", text, deleteImage },
           `Rejected ${p.reference}.`, true, () => { setRejecting(false); onResolved(false); });
       }} />}
     {dialog === "reverse" && <PaymentReversalDialog busy={action.busy} error={action.message} topUp={topUp} onClose={closeDialog}
       onReverse={async ({ reasons, note }) => {
         onStart();
-        const reply = await action.send(`/api/admin/payments/${p.id}`, { action: "reverse", reasons, note, endAccess: true }, `Reversed ${p.reference}.`);
+        const reply = await action.send(url, { action: "reverse", reasons, note, endAccess: true }, `Reversed ${p.reference}.`);
         if (reply.ok) {
           setDialog(null);
           onRecovery({ reversed: true, carried: reply.body.carriedOtherDays === true, recovery: reasons.includes("wrong-account") });

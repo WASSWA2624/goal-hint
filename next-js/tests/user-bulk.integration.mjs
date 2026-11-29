@@ -229,4 +229,82 @@ test("user bulk actions and secure reset initiation use the existing account tra
     assert.equal(audit.length, 1);
     assert.deepEqual(audit[0].details, {});
   });
+
+  await t.test("Edit Login binds recovery to the confirmed destination and replays the move once", async () => {
+    const source = await account(), destination = await account();
+    const path = `/api/admin/users/${source.accountId}`;
+    assert.equal((await submit("grant", [source.accountId], { days: 7, note: "Synthetic access", requestId: randomUUID() })).status, 200);
+    const operation = { action: "edit-login", expectedPhone: source.phone, resetPassword: true,
+      change: { newPhone: destination.phone, verifiedBy: "old-number", requestId: randomUUID() }, confirmed: true };
+    assert.equal((await adminAction(context(path, { ...operation, confirmed: false }))).status, 400);
+    assert.equal((await adminAction(context(path, { ...operation, expectedPhone: destination.phone }))).status, 400);
+    const [first, second] = await Promise.all([adminAction(context(path, operation)), adminAction(context(path, operation))]);
+    assert.equal(first.status, 200);
+    assert.equal(second.status, 200);
+    const opened = await first.json();
+    assert.equal(opened.phoneChanged, true);
+    assert.deepEqual(opened, await second.json());
+    const stored = await database.query(tx => tx.memberPasswordResetRequest.findUniqueOrThrow({ where: { id: opened.requestId } }));
+    assert.equal(stored.accountId, destination.accountId);
+    assert.equal(stored.phone, destination.phone);
+    assert.equal(stored.ownershipVerifiedAt, null);
+    assert.equal(stored.tokenHash, null);
+    assert.equal(await database.query(tx => tx.accountMove.count({ where: { fromAccountId: source.accountId, toAccountId: destination.accountId } })), 1);
+  });
+
+  await t.test("Edit Login reports a completed transfer when the destination has no password", async () => {
+    const source = await account();
+    assert.equal((await submit("grant", [source.accountId], { days: 5, note: "Synthetic access", requestId: randomUUID() })).status, 200);
+    const response = await adminAction(context(`/api/admin/users/${source.accountId}`, {
+      action: "edit-login", expectedPhone: source.phone, resetPassword: true, confirmed: true,
+      change: { newPhone: "256700008888", verifiedBy: "payment-details", requestId: randomUUID() },
+    }));
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.phoneChanged, true);
+    assert.equal(result.requestId, undefined);
+    assert.match(result.recoveryError, /ineligible/u);
+    assert.equal(await database.query(tx => tx.accountMove.count({ where: { fromAccountId: source.accountId } })), 1);
+  });
+
+  await t.test("payment detail is account scoped and credit corrections replay without spending held funds", async () => {
+    const target = await account(), other = await account();
+    const id = randomUUID(), at = new Date();
+    const path = `/api/admin/users/${target.accountId}`;
+    const correction = { action: "credit-adjust", confirmed: true, amount: 5000, note: "Synthetic correction",
+      expectedBalanceUgx: 0, requestId: randomUUID() };
+    const send = body => adminAction(context(path, body));
+    const [first, replay] = await Promise.all([send(correction), send(correction)]);
+    assert.equal(first.status, 200);
+    assert.equal(replay.status, 200);
+    assert.equal((await replay.json()).balanceUgx, 5000);
+    assert.equal((await send({ ...correction, amount: 4000 })).status, 409);
+    assert.equal((await send({ ...correction, requestId: randomUUID() })).status, 409);
+    await database.query(tx => tx.paymentSubmission.create({ data: { id, accountId: other.accountId, reference: "V6XR",
+      source: "report", purpose: "topup", planName: "Credit top-up", priceUgx: 5000, claimedAmountUgx: 5000,
+      claimedNetwork: "mtn", status: "pending", submittedAt: at } }));
+    const planId = randomUUID();
+    await database.query(async tx => {
+      await tx.subscriptionPlan.create({ data: { id: planId, name: "Synthetic weekly", durationDays: 7, priceUgx: 5000, sortOrder: 0,
+        active: true, createdAt: at, updatedAt: at } });
+      await tx.paymentSubmission.create({ data: { id: randomUUID(), accountId: target.accountId, reference: "V6XS", planId, durationDays: 7,
+        source: "checkout", workflowVersion: 2, requestKey: randomUUID(), planName: "Synthetic weekly", priceUgx: 5000, claimedAmountUgx: 1000,
+        claimedNetwork: "mtn", method: "mtn", status: "pending", submittedAt: at, walletUgx: 4000,
+        reservationActive: true, reservationUntil: new Date(+at + 3_600_000) } });
+    });
+    const denied = await send({ ...correction, amount: -1500, requestId: randomUUID(), expectedBalanceUgx: 5000 });
+    assert.equal(denied.status, 409);
+    assert.match((await denied.json()).message, /unreserved/u);
+    const read = createUserHandlers().GET;
+    const { payments } = await (await read(context(`${path}?section=payments`))).json();
+    assert.equal(payments.length, 1);
+    assert.equal(payments[0].method, "mtn");
+    const wrong = await read(context(`${path}?section=payment&paymentId=${id}`));
+    assert.equal(wrong.status, 404);
+    const { payment } = await (await read(context(`/api/admin/users/${other.accountId}?section=payment&paymentId=${id}`))).json();
+    assert.equal(payment.accountId, other.accountId);
+    const { credit } = await (await read(context(`${path}?section=credit`))).json();
+    assert.deepEqual([credit.creditUgx, credit.reservedUgx, credit.correctedUgx, credit.creditedUgx], [5000, 4000, 5000, 0]);
+    assert.equal(await database.query(tx => tx.walletEntry.count({ where: { accountId: target.accountId } })), 1);
+  });
 });

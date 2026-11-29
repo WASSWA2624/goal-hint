@@ -51,6 +51,10 @@ export const DirectoryCheckbox = styled.input`
     margin: 0;
     border-radius: ${({ theme }) => theme.radius.small};
   }
+  &&:not(:checked):not(:indeterminate) {
+    border: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.controlBorder};
+    background-color: transparent;
+  }
 `;
 export const AccountColumn = styled(RecordDetails)`
   container-type: inline-size;

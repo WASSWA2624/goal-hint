@@ -89,11 +89,25 @@ export async function lastEntryNumber(tx: Pick<Prisma.TransactionClient, "$query
 
 /** The newest ledger rows of an account, newest first, with the payment and period they name. */
 export async function walletHistory(tx: Pick<Prisma.TransactionClient, "walletEntry">, accountId: string, take = 20): Promise<WalletEntryView[]> {
-  const rows = await tx.walletEntry.findMany({ where: { accountId }, orderBy: { entryNumber: "desc" }, take,
-    select: { id: true, kind: true, amountUgx: true, balanceAfter: true, createdAt: true, actor: true, note: true,
+  return (await walletHistoryRows(tx, accountId, take)).map(walletHistoryEntry);
+}
+
+function walletHistoryRows(tx: Pick<Prisma.TransactionClient, "walletEntry">, accountId: string, take: number, before?: number) {
+  return tx.walletEntry.findMany({ where: { accountId, ...(before === undefined ? {} : { entryNumber: { lt: before } }) },
+    orderBy: { entryNumber: "desc" }, take,
+    select: { id: true, entryNumber: true, kind: true, amountUgx: true, balanceAfter: true, createdAt: true, actor: true, note: true,
       paymentSubmission: { select: { reference: true } }, accessCode: { select: { reference: true } } } });
-  return rows.map((row) => ({ id: row.id, kind: row.kind as WalletKind, amountUgx: row.amountUgx, balanceAfter: row.balanceAfter,
+}
+
+function walletHistoryEntry(row: Awaited<ReturnType<typeof walletHistoryRows>>[number]): WalletEntryView {
+  return { id: row.id, kind: row.kind as WalletKind, amountUgx: row.amountUgx, balanceAfter: row.balanceAfter,
     createdAt: row.createdAt.toISOString(), actor: row.actor as WalletEntryView["actor"], note: row.note,
     payment: row.paymentSubmission ? formatPaymentReference(row.paymentSubmission.reference) : null,
-    period: row.accessCode ? `C-${row.accessCode.reference}` : null }));
+    period: row.accessCode ? `C-${row.accessCode.reference}` : null };
+}
+
+export async function walletHistoryPage(tx: Pick<Prisma.TransactionClient, "walletEntry">, accountId: string, take: number, before?: number) {
+  const rows = await walletHistoryRows(tx, accountId, take + 1, before);
+  const continuation = rows.length > take ? rows[take - 1]?.entryNumber ?? null : null;
+  return { entries: rows.slice(0, take).map(walletHistoryEntry), continuation };
 }

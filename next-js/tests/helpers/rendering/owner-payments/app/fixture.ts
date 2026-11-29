@@ -267,6 +267,33 @@ function auditRows(rows: FixtureAudit[], query: AuditQuery = {}) {
 }
 const ownedRows = <T extends { accountId: string }>(rows: T[], query?: OwnedQuery) => query?.where?.accountId
   ? rows.filter(row => row.accountId === query.where!.accountId) : rows;
+type PeriodQuery = OwnedQuery & { where?: {
+  source?: TextFilter; revokedAt?: null; startsAt?: { gt?: Date; lte?: Date }; endsAt?: { gt: Date };
+  createdAt?: Date | { lt?: Date; lte?: Date }; id?: TextFilter; OR?: NonNullable<PeriodQuery["where"]>[];
+}; take?: number; orderBy?: { startsAt?: "asc" | "desc"; endsAt?: "asc" | "desc"; createdAt?: "asc" | "desc"; id?: "asc" | "desc" }[] };
+function periodRows(rows: FixtureCode[], query: PeriodQuery = {}) {
+  const match = (row: FixtureCode, where: NonNullable<PeriodQuery["where"]>): boolean => (
+    (where.revokedAt === undefined || row.revokedAt === null) && matchesText(row.source, where.source) && matchesText(row.id, where.id)
+    && (!where.startsAt?.gt || row.startsAt > where.startsAt.gt) && (!where.startsAt?.lte || row.startsAt <= where.startsAt.lte)
+    && (!where.endsAt?.gt || row.endsAt > where.endsAt.gt)
+    && (!where.createdAt || (where.createdAt instanceof Date ? +row.createdAt === +where.createdAt
+      : (!where.createdAt.lt || row.createdAt < where.createdAt.lt) && (!where.createdAt.lte || row.createdAt <= where.createdAt.lte)))
+    && (!where.OR || where.OR.some(filter => match(row, filter))));
+  const matching = ownedRows(rows, query).filter(row => match(row, query.where ?? {}));
+  if (Array.isArray(query.orderBy)) {
+    matching.sort((a, b) => {
+      for (const order of query.orderBy!) {
+        const result = order.startsAt ? (+a.startsAt - +b.startsAt) * (order.startsAt === "asc" ? 1 : -1)
+          : order.endsAt ? (+a.endsAt - +b.endsAt) * (order.endsAt === "asc" ? 1 : -1)
+          : order.createdAt ? (+a.createdAt - +b.createdAt) * (order.createdAt === "asc" ? 1 : -1)
+          : a.id.localeCompare(b.id) * (order.id === "asc" ? 1 : -1);
+        if (result) return result;
+      }
+      return 0;
+    });
+  }
+  return matching.slice(0, query.take);
+}
 type PlanQuery = { where?: { id?: string | { in?: string[]; not?: string }; active?: boolean } };
 function planRows(rows: FixturePlan[], query: PlanQuery = {}) {
   const where = query.where;
@@ -277,6 +304,11 @@ function planRows(rows: FixturePlan[], query: PlanQuery = {}) {
 }
 function createClient(emptyUsers: boolean) {
   const state = fixtureState(), phoneFor = (id: string) => state.accounts.find(row => row.id === id)?.phone ?? null;
+  const wallet = Array.from({ length: 12 }, (_, index) => ({
+    id: `00000000-0000-4000-8000-0000000010${String(index).padStart(2, "0")}`, accountId, entryNumber: index + 1,
+    kind: "topup", amountUgx: 1000, balanceAfter: (index + 1) * 1000, actor: "admin", note: "Synthetic top-up",
+    createdAt: new Date(+at + index * 60_000), paymentSubmission: null, accessCode: null,
+  }));
   const recoveryAccount = (id: string) => {
     const row = state.accounts.find(item => item.id === id);
     return row ? { ...row, createdAt: at, passwordHash: "synthetic fixture hash", phoneVerifiedAt: null, passwordChangedAt: null } : null;
@@ -289,6 +321,7 @@ function createClient(emptyUsers: boolean) {
       const sql = parts.join("?");
       if (sql.includes("FROM SubscriptionPlan")) return state.plans.filter(plan => !values.length || plan.id === values[0]).map(({ id }) => ({ id }));
       if (sql.includes("FROM SubscriptionSettings")) return [{ id: 1 }];
+      if (sql.includes("AS credited")) return [{ credited: values[0] === accountId ? 12000 : 0, used: 0, reversed: 0, corrected: 0, transferred: 0 }];
       if (sql.includes("AS held")) return [{ held: null, owed: null }];
       return [{ total: 1n }];
     },
@@ -340,8 +373,9 @@ function createClient(emptyUsers: boolean) {
       } },
     paymentSubmission: {
       findFirst: async (query?: PaymentQuery) => paymentRows(state.payments, { ...query, take: 1 })[0] ?? null,
-      findUnique: async ({ where }: { where: { id: string } }) => {
-        const row = state.payments.find(payment => payment.id === where.id);
+      findUnique: async ({ where }: { where: { id?: string; id_accountId?: { id: string; accountId: string } } }) => {
+        const row = state.payments.find(payment => where.id_accountId
+          ? payment.id === where.id_accountId.id && payment.accountId === where.id_accountId.accountId : payment.id === where.id);
         return row ? { purpose: "plan", ...row, account: { phone: phoneFor(row.accountId), creditUgx: 0 } } : null;
       },
       findMany: async (query?: PaymentQuery) => paymentRows(state.payments, query).map(row => ({ purpose: "plan", ...row, account: { phone: phoneFor(row.accountId), creditUgx: 0 } })),
@@ -354,7 +388,7 @@ function createClient(emptyUsers: boolean) {
     memberAccount: { findUnique: async (query: { where: { id: string }; select?: { ownerNote?: boolean } }) => {
       if (state.userFailure === "detail" && query.select?.ownerNote) throw new Error("Synthetic user detail failure.");
       const row = recoveryAccount(query.where.id);
-      return row ? { creditUgx: 0, autoRenew: false, autoRenewPlan: null, ...row } : null;
+      return row ? { creditUgx: row.id === accountId ? 12000 : 0, autoRenew: false, autoRenewPlan: null, ...row } : null;
     },
       aggregate: async () => ({ _sum: { creditUgx: null } }),
       count: async (query: UserDirectoryFixtureQuery = {}) => {
@@ -375,11 +409,15 @@ function createClient(emptyUsers: boolean) {
     }, count: async (query?: AuditQuery) => auditRows(state.audits, query).length,
       create: async ({ data }: { data: Omit<FixtureAudit, "id"> }) => { const row = { ...data, id: BigInt(++state.counter) };state.audits.push(row);return row; } },
     rateLimitBucket: { findMany: async () => [] },
-    walletEntry: { findMany: async () => [] },
+    walletEntry: { findMany: async (query?: { where: { accountId: string; entryNumber?: { lt: number } }; take?: number }) =>
+      wallet.filter(row => row.accountId === query?.where.accountId && row.entryNumber < (query.where.entryNumber?.lt ?? Infinity))
+        .sort((a, b) => b.entryNumber - a.entryNumber).slice(0, query?.take) },
     // Overview inspection reads stored notices only; it never dispatches a message.
     paymentNotificationOutbox: { findMany: async () => (state.notices ?? []).map(row => ({ ...row, account: { phone: phoneFor(row.accountId) } })),
       count: async () => state.notices?.length ?? 0 },
-    accessCode: { findMany: async (query?: OwnedQuery) => ownedRows(state.codes, query).map(row => ({ ...row, account: { phone: phoneFor(row.accountId) } })),
+    accessCode: { findMany: async (query?: PeriodQuery) => periodRows(state.codes, query).map(row => ({
+      createdBy: "owner", note: null, amountReceivedUgx: 0, ...row, account: { phone: phoneFor(row.accountId) } })),
+      findFirst: async (query?: PeriodQuery) => periodRows(state.codes, { ...query, take: 1 })[0] ?? null,
       groupBy: async ({ where }: { where: { accountId: { in: string[] }; endsAt: { gt: Date } } }) => {
         const accountIds = new Set(where.accountId.in), grouped = new Map<string, Date>();
         for (const code of state.codes) {

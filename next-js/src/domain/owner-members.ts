@@ -1,5 +1,6 @@
 import type { PaymentCheck } from "./payment-checks.ts";
 import type { WalletEntryView } from "./wallet.ts";
+import type { UserAccessSummary } from "./user-access.ts";
 /** purpose `topup` is a credit top-up: no plan or days, and price is the amount the member chose to add. */
 export type OwnerPayment = Readonly<{ id: string; reference: string; accountId: string; accountPhone: string | null; payerPhone: string | null;
   workflowVersion?: number;
@@ -24,8 +25,9 @@ export type OwnerOverview = Readonly<{ pending: number; active: number; weekReve
   creditHeld: number; creditOwed: number }>;
 export type OwnerAccount = Readonly<{ id: string; phone: string | null; status: string; lastSignInAt: string }>;
 export type OwnerUser = Readonly<{ id: string; phone: string | null; blockedAt: string | null; blockedReason: string | null; ownerNote: string | null; erasedAt: string | null; lastSignInAt: string;
+  createdAt?: string; phoneVerifiedAt?: string | null;
   codes: readonly OwnerCode[]; submissions: readonly Readonly<{ id: string; reference: string; status: string; purpose: "plan" | "topup"; planName: string; claimedAmountUgx: number;
     amountReceivedUgx: number | null; submittedAt: string }>[];
   devices: readonly Readonly<{ id: string; createdAt: string; lastSeenAt: string; expiresAt: string }>[];
-  creditUgx: number; autoRenew: boolean; autoRenewPlanName: string | null; wallet: readonly WalletEntryView[] }>;
+  creditUgx: number; autoRenew: boolean; autoRenewPlanName: string | null; wallet: readonly WalletEntryView[]; access?: UserAccessSummary }>;
 export type OwnerAuditRow = Readonly<{ id: string; at: string; actor: string; action: string; accountId: string | null; targetType: string; targetId: string }>;

@@ -149,10 +149,11 @@ function detailClients({ missing = false, detailFails = false, plansFail = false
     memberAccount: { findUnique: async ({ where }) => {
       if (detailFails) throw new Error("Synthetic account read failure");
       return missing ? null : { id: where.id, phone: "256700000205", blockedAt: null, blockedReason: null,
-        erasedAt: null, lastSignInAt: new Date(now), ownerNote: "Private note", creditUgx: 0, autoRenew: false, autoRenewPlan: null };
+        erasedAt: null, createdAt: new Date(now), lastSignInAt: new Date(now), ownerNote: "Private note", creditUgx: 0, autoRenew: false, autoRenewPlan: null };
     } },
     subscriptionPlan: { findMany: async () => { if (plansFail) throw new Error("Synthetic plan read failure"); return []; } },
-    accessCode: empty, paymentSubmission: empty, memberSession: empty, walletEntry: empty,
+    subscriptionSettings: { findUnique: async () => null },
+    accessCode: { ...empty, findFirst: async () => null }, paymentSubmission: empty, memberSession: empty, walletEntry: empty,
   };
 }
 

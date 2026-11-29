@@ -25,6 +25,7 @@ import { rechainRewardPeriods } from "./referral-periods.ts";
 import { transferReferralReviewClaims } from "./referral-review-transfer.ts";
 import { checkoutOpenStatuses } from "../../domain/checkout.ts";
 import { invalidatePasswordResetRequests } from "./password-reset-state.ts";
+import { isMemberAdminPhone } from "./member-admin.ts";
 
 export const generateCode = () => Array.from({ length: 12 }, () => accessCodeAlphabet[randomInt(32)]).join("");
 export const newSalt = () => randomBytes(16);
@@ -57,12 +58,12 @@ export type AccessGrant = Readonly<{ id: string; accountId: string; reference: s
 export type CodeFailure = Readonly<{ status: "invalid" | "refused" | "duplicate" | "not-found" | "insufficient"; message: string; submissionId?: string }>;
 export type CodeOutcome = Readonly<{ status: "created"; grant: AccessGrant; notification?: PaymentNotificationStatus }>
   | Readonly<{ status: "credited"; accountId: string; credit: CreditChange; payment: string; paymentSubmissionId: string; notification?: PaymentNotificationStatus }>
-  | Readonly<{ status: "saved"; notification?: PaymentNotificationStatus }> | CodeFailure;
+  | Readonly<{ status: "saved"; notification?: PaymentNotificationStatus; balanceUgx?: number }> | CodeFailure;
 /** planId names the plan of a plan payment; a top-up report's approval takes none, since the report decides its purpose. */
 export type PaymentApproval = Readonly<{ network: "mtn" | "airtel"; transactionRef: string; amountReceivedUgx: number; planId?: string }>;
 export type ManualGrant = Readonly<{ planId?: string; durationDays?: number; amountReceivedUgx: number; note: string;
   network?: "mtn" | "airtel"; transactionRef?: string }>;
-type ManualGrantTarget = Readonly<{ phone: string }> | Readonly<{ accountId: string; requestId?: string }>;
+type ManualGrantTarget = Readonly<{ phone: string }> | Readonly<{ accountId: string; requestId?: string; freeGrant?: { after: string | null } }>;
 type Snapshot = Readonly<{ planId?: string | null; planName: string; durationDays: number; priceUgx: number; extensionDays?: number }>;
 type Creation = Snapshot & Readonly<{ source: string; paymentSubmissionId?: string; amountReceivedUgx?: number; note?: string; termsVersion?: string | null }>;
 type AccessAccount = Pick<MemberAccount, "id" | "phone" | "createdAt" | "trialEligibleAt" | "trialForfeitedAt">;
@@ -102,6 +103,19 @@ export { codeTransaction as accessCodeTransaction };
 const audit = (tx: Prisma.TransactionClient, accountId: string, id: string, action: OwnerAuditAction, actor: string, at: Date,
   details: Record<string, unknown> = {}, targetType: "access-code" | "member" | "payment" | "member-session" = "access-code") =>
   writeOwnerAudit(tx, { at, actor, action, accountId, targetType, targetId: id, details });
+
+/** End a period while retaining its original record. Callers hold the account lock. */
+export async function revokeAccessPeriod(tx: Prisma.TransactionClient, code: Pick<AccessCode, "id" | "accountId">, reason: string,
+  actor: string, at: Date, replacement?: string, details: Record<string, unknown> = {}) {
+  await tx.accessCode.update({ where: { id: code.id }, data: { revokedAt: at, revokedReason: reason, ...(replacement ? { replacedById: replacement } : {}) } });
+  await audit(tx, code.accountId, code.id, "code_revoked", actor, at, { reason, ...details });
+}
+
+export async function nextManualAccessAfter(tx: Prisma.TransactionClient, accountId: string, at: Date): Promise<string | null> {
+  const latest = await tx.accessCode.findFirst({ where: { accountId, revokedAt: null, endsAt: { gt: at } },
+    orderBy: { endsAt: "desc" }, select: { endsAt: true } });
+  return latest?.endsAt.toISOString() ?? null;
+}
 
 function trialStatus(account: Pick<AccessAccount, "trialEligibleAt" | "trialForfeitedAt">, trial: TrialPeriod | null | undefined, at: Date): TrialStatus | undefined {
   if (trial) return { state: !trial.revokedAt && trial.startsAt <= at && trial.endsAt > at ? "active" : "expired",
@@ -178,22 +192,18 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
   config?: Partial<Pick<AnalyticsConfig, "key" | "production">>;
 }) {
   const create = createAccessPeriod;
+  const revoke = revokeAccessPeriod;
 
   async function rechain(tx: Prisma.TransactionClient, accountId: string, at: Date) {
     const codes = await tx.accessCode.findMany({ where: { accountId, revokedAt: null, endsAt: { gt: at }, source: { not: "referral" } } });
-    for (const code of chainPeriods(codes, at)) {
+    for (const code of chainPeriods(codes, at, code => code.source === "trial" ? +code.endsAt - +code.startsAt
+      : (code.durationDays + code.extensionDays) * subscriptionDayMs)) {
       const old = codes.find((row) => row.id === code.id)!;
       if (+old.startsAt !== +code.startsAt || +old.endsAt !== +code.endsAt) {
         await tx.accessCode.update({ where: { id: code.id }, data: { startsAt: code.startsAt, endsAt: code.endsAt } });
       }
     }
     await rechainRewardPeriods(tx, accountId, at);
-  }
-
-  async function revoke(tx: Prisma.TransactionClient, code: AccessCode, reason: string, actor: string, at: Date, replacement?: string,
-    details: Record<string, unknown> = {}) {
-    await tx.accessCode.update({ where: { id: code.id }, data: { revokedAt: at, revokedReason: reason, ...(replacement ? { replacedById: replacement } : {}) } });
-    await audit(tx, code.accountId, code.id, "code_revoked", actor, at, { reason, ...details });
   }
 
   async function accountForPhone(tx: Prisma.TransactionClient, phone: string, at: Date) {
@@ -307,7 +317,7 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
         if (status?.state === "active") return status;
         if (status?.state !== "available") return rollback({ state: "unavailable" });
         const settings = await lockSettings(tx, "member", at);
-        const days = offeredTrialDays(settings);
+        const days = offeredTrialDays(settings, account.trialOverrideDays);
         if (!validDays(days)) return rollback({ state: "disabled" });
         const window = trialPeriod(account.createdAt, days);
         if (at < window.startsAt || at >= window.endsAt) return rollback({ state: "unavailable" });
@@ -322,11 +332,12 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
       if ("phone" in input && !phone || !note || note.length > 200 || !validAmount(input.amountReceivedUgx)
         || (!!input.network !== !!input.transactionRef) || input.transactionRef && !input.planId) return invalid();
       const batch = "accountId" in input && input.requestId ? { accountId: input.accountId, requestId: input.requestId } : null;
+      const freeGrant = "accountId" in input ? input.freeGrant : undefined;
       // Bind a retry without copying the private note into the audit.
       // Keep the original namespace so in-flight retries still match stored grant fingerprints.
       const fingerprint = batch ? config?.key?.("subscriber-bulk-grant",
         JSON.stringify([batch.accountId, batch.requestId, input.planId ?? null, input.durationDays ?? null, note])) : null;
-      if (batch && (!fingerprint || input.amountReceivedUgx !== 0 || input.network || input.transactionRef)) return invalid();
+      if (batch && (!fingerprint || input.amountReceivedUgx !== 0 || input.network || input.transactionRef) || freeGrant && !batch) return invalid();
       let recipient: string | null = null;
       const outcome = await codeTransaction<CodeOutcome>(database, async (tx, rollback) => {
         if (phone && !validMobilePhone(phone) && !await tx.memberAccount.findUnique({ where: { phone } })) return rollback(invalid(newNumberInvalid));
@@ -347,10 +358,14 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
           return outcome.status === "created" || outcome.status === "credited" ? outcome : rollback(outcome);
         }
         const plan = input.planId ? await tx.subscriptionPlan.findUnique({ where: { id: input.planId } }) : null;
-        const days = plan?.durationDays ?? input.durationDays ?? 0;
+        if (freeGrant && await nextManualAccessAfter(tx, account.id, at) !== freeGrant.after) {
+          return rollback({ status: "refused", message: "The access schedule changed. Refresh the account before reviewing this grant again." });
+        }
+        const days = (freeGrant ? input.durationDays ?? plan?.durationDays : plan?.durationDays ?? input.durationDays) ?? 0;
         if (!validDays(days) || input.planId && !plan) return rollback(invalid());
         const grant = await create(tx, account, { source: "manual", planId: plan?.id ?? null,
-          planName: plan?.name ?? "Manual", durationDays: days, priceUgx: plan?.priceUgx ?? 0, amountReceivedUgx: input.amountReceivedUgx, note }, actor, at);
+          planName: plan?.name ?? "Manual", durationDays: days, priceUgx: plan?.priceUgx ?? 0, amountReceivedUgx: input.amountReceivedUgx, note },
+        actor, at, { appendAfterCurrent: freeGrant !== undefined });
         if (batch) await writeOwnerAudit(tx, { at, actor, action: "member_bulk_grant", accountId: account.id,
           targetType: "member", targetId: batch.requestId, details: { fingerprint } });
         return { status: "created", grant };
@@ -375,28 +390,28 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
       return notifyApproval(outcome, phone);
     },
 
-    async revoke(id: string, reason: string, actor: string): Promise<CodeOutcome> {
+    async revoke(id: string, reason: string, actor: string, accountId?: string): Promise<CodeOutcome> {
       if (!reason.trim() || reason.length > 32 || auditTextErrors({ reason })) return invalid();
       return codeTransaction(database, async (tx, rollback) => {
         const initial = await tx.accessCode.findUnique({ where: { id } });
-        if (!initial) return rollback(refused());
+        if (!initial || accountId && initial.accountId !== accountId) return rollback(refused());
         await lockMemberAccount(tx, initial.accountId);
         const code = await tx.accessCode.findUniqueOrThrow({ where: { id } });
-        if (code.revokedAt) return rollback(refused());
+        if (code.revokedAt || accountId && code.accountId !== accountId) return rollback(refused());
         const at = new Date(now());
         await revoke(tx, code, reason.trim(), actor, at); await rechain(tx, code.accountId, at);
         return { status: "saved" };
       });
     },
 
-    async extend(id: string, days: number, actor: string): Promise<CodeOutcome> {
+    async extend(id: string, days: number, actor: string, accountId?: string): Promise<CodeOutcome> {
       if (!validDays(days, 60)) return invalid();
       return codeTransaction(database, async (tx, rollback) => {
         const initial = await tx.accessCode.findUnique({ where: { id } });
-        if (!initial) return rollback(refused());
+        if (!initial || accountId && initial.accountId !== accountId) return rollback(refused());
         await lockMemberAccount(tx, initial.accountId);
         const code = await tx.accessCode.findUniqueOrThrow({ where: { id } });
-        if (code.revokedAt || code.source === "referral" || code.extensionDays + days > 65_535) return rollback(refused());
+        if (code.revokedAt || accountId && code.accountId !== accountId || code.source === "referral" || code.extensionDays + days > 65_535) return rollback(refused());
         const at = new Date(now());
         const periods = await tx.accessCode.findMany({ where: { accountId: code.accountId, revokedAt: null, source: { not: "referral" } } });
         for (const period of extendPeriods(periods, id, days)) {
@@ -409,9 +424,14 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
       });
     },
 
-    async changeNumber(accountId: string, input: { newPhone: string; verifiedBy: "old-number" | "payment-details" }, actor: string): Promise<CodeOutcome> {
+    async changeNumber(accountId: string, input: { newPhone: string; verifiedBy: "old-number" | "payment-details";
+      loginChange?: { requestId: string; expectedPhone: string } }, actor: string): Promise<CodeOutcome & { destinationAccountId?: string }> {
       const phone = normalizePhone(input.newPhone);
       if (!phone || !["old-number", "payment-details"].includes(input.verifiedBy)) return invalid();
+      const loginChange = input.loginChange;
+      if (loginChange && (!validMobilePhone(phone) || isMemberAdminPhone(phone) || !uuid.test(loginChange.requestId))) {
+        return invalid("Enter a valid mobile number outside the administrator allowlist.");
+      }
       return codeTransaction(database, async (tx, rollback) => {
         const at = new Date(now());
         let destination = await tx.memberAccount.findUnique({ where: { phone } });
@@ -424,6 +444,15 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
         const old = await tx.memberAccount.findUnique({ where: { id: accountId } });
         destination = await tx.memberAccount.findUniqueOrThrow({ where: { id: destination.id } });
         if (!old || old.blockedAt || old.erasedAt || destination.blockedAt || destination.erasedAt) return rollback(refused());
+        if (loginChange) {
+          if (old.phone !== loginChange.expectedPhone || isMemberAdminPhone(old.phone) || destination.phone !== phone) {
+            return rollback({ status: "refused", message: "An account number changed. Reload the account and review the operation again." });
+          }
+          const prior = await tx.ownerAuditEvent.findFirst({ where: { accountId: destination.id, actor, action: "number_changed", AND: [
+            { details: { path: "$.requestId", equals: loginChange.requestId } }, { details: { path: "$.previousAccountId", equals: accountId } },
+          ] }, select: { id: true } });
+          if (prior) return { status: "saved", destinationAccountId: destination.id };
+        }
         if (await tx.paymentSubmission.count({ where: { accountId: { in: [accountId, destination.id] }, workflowVersion: 2, OR: [
           { status: { in: [...checkoutOpenStatuses] } }, { receiptClaims: { some: { receipt: { verifiedAt: { not: null }, allocatedSubmissionId: null } } } },
         ] } })) return rollback(invalid("Resolve open payment requests and unapplied receipts before changing the account number."));
@@ -470,8 +499,9 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
             autoRenewTermsVersion: old.autoRenewTermsVersion } });
         }
         await audit(tx, destination.id, grant?.id ?? destination.id, "number_changed", actor, at, { previousAccountId: accountId, verifiedBy: input.verifiedBy, days,
-          creditMovedUgx: credit }, grant ? "access-code" : "member");
-        return grant ? { status: "created", grant } : { status: "saved" };
+          creditMovedUgx: credit, ...(loginChange ? { requestId: loginChange.requestId } : {}) }, grant ? "access-code" : "member");
+        const confirmed = loginChange ? { destinationAccountId: destination.id } : {};
+        return grant ? { status: "created", grant, ...confirmed } : { status: "saved", ...confirmed };
       });
     },
 
@@ -641,19 +671,33 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
     },
 
     /** Owner correction of an account's credit, with a reason. It may lift a negative balance but never make one. */
-    async adjustCredit(accountId: string, amountUgx: number, note: string, actor: string): Promise<CodeOutcome> {
+    async adjustCredit(accountId: string, amountUgx: number, note: string, actor: string,
+      { requestId, expectedBalanceUgx }: Readonly<{ requestId?: string; expectedBalanceUgx?: number }> = {}): Promise<CodeOutcome> {
       const reason = typeof note === "string" ? note.trim() : "";
       if (!Number.isSafeInteger(amountUgx) || amountUgx === 0 || Math.abs(amountUgx) > walletRules.adjustmentMaxUgx || !validNote(reason)) {
         return invalid(`Enter a whole amount up to UGX ${walletRules.adjustmentMaxUgx.toLocaleString("en-UG")} and a short reason without long numbers.`);
       }
+      if (requestId !== undefined && !uuid.test(requestId) || expectedBalanceUgx !== undefined && !Number.isSafeInteger(expectedBalanceUgx)) return invalid();
+      const requestKey = requestId ? `ca:${accountId}:${requestId}` : undefined;
       return codeTransaction<CodeOutcome>(database, async (tx, rollback) => {
         const account = await lockMemberAccount(tx, accountId);
         if (!account || account.erasedAt) return rollback(refused());
+        const previous = requestKey ? await tx.walletEntry.findUnique({ where: { requestKey },
+          select: { accountId: true, amountUgx: true, balanceAfter: true, note: true, kind: true } }) : null;
+        if (previous) return previous.accountId === accountId && previous.kind === "adjustment" && previous.amountUgx === amountUgx && previous.note === reason
+          ? { status: "saved", balanceUgx: previous.balanceAfter }
+          : rollback({ status: "refused", message: "This correction request was already used. Review the balance before submitting again." });
+        if (expectedBalanceUgx !== undefined && expectedBalanceUgx !== account.creditUgx) {
+          return rollback({ status: "refused", message: "The credit balance changed. Reload the account and review the correction again." });
+        }
+        if (amountUgx < 0 && account.creditUgx + amountUgx < await reservedWalletCredit(tx, accountId)) {
+          return rollback(insufficient("This correction exceeds the unreserved balance."));
+        }
         const at = new Date(now());
         try {
-          const entry = await appendWalletEntry(tx, accountId, { kind: "adjustment", amountUgx, actor: "admin", at, note: reason });
+          const entry = await appendWalletEntry(tx, accountId, { kind: "adjustment", amountUgx, actor: "admin", at, note: reason, ...(requestKey ? { requestKey } : {}) });
           await audit(tx, accountId, accountId, "credit_adjusted", actor, at, { amountUgx, balanceUgx: entry.balanceAfter, walletEntryId: entry.id }, "member");
-          return { status: "saved" };
+          return { status: "saved", balanceUgx: entry.balanceAfter };
         } catch (error) {
           if (error instanceof InsufficientCredit) return rollback(insufficient("This adjustment would leave a negative balance."));
           throw error;
@@ -668,7 +712,7 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
         const at = new Date(now());
         const session = await tx.memberSession.findUnique({ where: { tokenHash: member.tokenHash }, select: {
           accountId: true, authenticatedAt: true, passwordResetAt: true, expiresAt: true,
-          account: { select: { blockedAt: true, erasedAt: true, createdAt: true, creditUgx: true, autoRenew: true, trialEligibleAt: true, trialForfeitedAt: true,
+          account: { select: { blockedAt: true, erasedAt: true, createdAt: true, creditUgx: true, autoRenew: true, trialEligibleAt: true, trialForfeitedAt: true, trialOverrideDays: true,
             autoRenewPlan: { select: { priceUgx: true, active: true } },
             codes: { where: { OR: [{ revokedAt: null, endsAt: { gt: at } }, { source: "trial" }] }, orderBy: { startsAt: "asc" },
               select: { startsAt: true, endsAt: true, revokedAt: true, source: true } },
@@ -693,10 +737,13 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
         const activeUntil = activeSubscriptionUntil(live, at);
         let trial = trialStatus(session.account, codes.find(code => code.source === "trial"), at);
         if (trial?.state === "available") {
-          const days = offeredTrialDays(await readAccessPolicy(tx));
+          const days = offeredTrialDays(await readAccessPolicy(tx), session.account.trialOverrideDays);
           if (validDays(days)) {
             const { startsAt, endsAt } = trialPeriod(session.account.createdAt, days);
             if (at >= endsAt) trial = { state: "expired", startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString() };
+            else if (session.account.trialOverrideDays != null) trial = { state: "available", days };
+          } else if (session.account.trialOverrideDays != null && session.account.trialOverrideDays <= 0) {
+            trial = undefined;
           }
         }
         return { activeUntil, paymentPending, creditUgx, autoRenew, renewsFromCredit,

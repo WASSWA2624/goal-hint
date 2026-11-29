@@ -37,7 +37,8 @@ export function UserDirectoryFilters({ query, plans, onQueryChange, trailingActi
   return <Filters data-user-review-filters data-user-search role="search" aria-label="Search and filter users">
     <SearchBar label="Search users" value={query.search} onChange={event => onQueryChange({ ...query, search: event.currentTarget.value })}
       placeholder="Phone, package, code or note" maxLength={120} autoComplete="off" trailingAction={trailingAction}
-      filters={{ label: "Advanced filters", dialogId, open, count: filterCount, onOpen: () => { setDraft(query); setOpen(true); } }} />
+      filters={{ label: "Filters", accessibleLabel: "Filter users", dialogId, open, count: filterCount, showLabel: true,
+        onOpen: () => { setDraft(query); setOpen(true); } }} />
     {open && <AdvancedFilterDialog id={dialogId} open onCancel={() => setOpen(false)} closeLabel="Close user filters"
       onApply={() => { onQueryChange({ ...draft, search: query.search }); setOpen(false); }}
       onReset={() => setDraft({ ...query, status: "all", access: "all", plan: "all", recent: "all" })}>
@@ -100,8 +101,13 @@ export function UserReviewAccountRow({ account, selected, onSelect }: {
 
 const Filters = styled.div`
   display: grid; min-inline-size: 0;
-  [data-admin-toolbar] & > [data-search-bar] { flex-wrap: wrap; }
-  [data-admin-toolbar] & > [data-search-bar] > [data-feed-search] { flex-basis: var(--gh-size-44); }
+  container: user-toolbar / inline-size;
+  [data-admin-toolbar] & > [data-search-bar] > :is(button, div:has(> button)) { white-space: nowrap; }
+  @container user-toolbar (max-width: ${({ theme }) => theme.viewport[36]}) {
+    [data-admin-toolbar] & > [data-search-bar] { flex-wrap: wrap; }
+    [data-admin-toolbar] & > [data-search-bar] > :is(button, div:has(> button)):not([data-feed-search]) { margin-block-start: 0; }
+    [data-admin-toolbar] & > [data-search-bar] > [data-feed-search] { flex: 0 0 100%; }
+  }
 `;
 const FilterFields = styled.div`
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gh-spacing-2_5) var(--gh-spacing-2); min-inline-size: 0;

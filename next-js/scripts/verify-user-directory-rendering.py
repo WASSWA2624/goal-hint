@@ -95,8 +95,9 @@ def page(origin: str, query=None) -> Element:
 def directory_rendering(origin: str) -> None:
     document = page(origin, {"accountId": PRIMARY})
     workspace = document.one(attribute="data-user-workspace")
-    add = [button for button in workspace.all("button") if button.text() == "Grant access / add user"]
-    assert len(add) == 1 and add[0].attributes.get("aria-haspopup") == "dialog"
+    home = workspace.one(tag="a", attribute="data-user-directory-home")
+    assert home.text() == "Users" and home.attributes.get("href") == "/admin/users"
+    assert not workspace.all(attribute="data-record-back")
     directory = workspace.one(attribute="data-user-directory")
     filters = workspace.one(attribute="data-user-review-filters")
     assert filters.attributes.get("role") == "search"
@@ -104,7 +105,10 @@ def directory_rendering(origin: str) -> None:
     search = filters.one(tag="input")
     assert search.attributes.get("type") == "search" and search.attributes.get("placeholder") == " "
     assert not filters.all("select") and not filters.all("form")
+    assert [button.text() for button in filters.all("button")] == ["Filters", "Manage", "Add User"]
     assert filters.one(attribute="data-search-filters").attributes.get("aria-haspopup") == "dialog"
+    assert filters.one(attribute="data-admin-primary").attributes.get("aria-haspopup") == "dialog"
+    assert "disabled" in next(button for button in filters.all("button") if button.text() == "Manage").attributes
     for control in filters.all("input") + filters.all("select"):
         assert "disabled" not in control.attributes
         assert any(label.attributes.get("for") == control.attributes.get("id") for label in filters.all("label"))
@@ -113,12 +117,11 @@ def directory_rendering(origin: str) -> None:
     tools = directory.one(attribute="data-record-list-tools")
     toolbar = tools.one(attribute="data-user-selection")
     assert directory.children.index(tools) < directory.children.index(results)
-    assert toolbar.one(tag="label").text() == "Select all"
+    assert toolbar.one(tag="label").text() == "Select All"
     select_all = toolbar.one(tag="input")
     assert select_all.attributes.get("type") == "checkbox" and "checked" not in select_all.attributes
-    manage = [button for button in toolbar.all("button") if button.text() == "Manage"]
-    assert len(manage) == 1 and "disabled" in manage[0].attributes
-    assert any(button.attributes.get("aria-label") == "Refresh user list" for button in tools.all("button"))
+    assert not toolbar.all("button")
+    assert not any(button.attributes.get("aria-label") == "Refresh user list" for button in workspace.all("button"))
     count = tools.one(attribute="data-user-count")
     assert count.attributes.get("aria-live") == "polite" and count.text() == "6 users"
     rows = results.all(attribute="data-user-row")
@@ -142,21 +145,26 @@ def directory_rendering(origin: str) -> None:
     assert "Erased account" in erased.one(attribute="data-user-open").text()
     detail = workspace.one(attribute="data-user-detail")
     summary = detail.one(attribute="data-user-summary")
-    assert "Last login" in summary.text() and not summary.all(attribute="data-user-stats")
     overview = [section for section in detail.all() if section.attributes.get("role") == "tabpanel" and "hidden" not in section.attributes]
     assert len(overview) == 1
-    for label in ("Credit balance", "Account ID", PRIMARY):
+    assert overview[0].one(attribute="data-user-summary") is summary
+    for label in ("Phone number", "Phone ownership", "Account status", "Registered", "Last login", "Active devices", "Account ID", PRIMARY):
         assert label in overview[0].text()
     assert "Synthetic owner note" not in overview[0].text()
     assert not any("Account ID" in disclosure.text() for disclosure in overview[0].all("summary"))
-    assert len([button for button in detail.all("button") if button.text() == "Delete or erase"]) == 1
-    actions = detail.one(attribute="data-record-footer").one(attribute="data-user-actions").all("button")
-    assert not summary.all(attribute="data-user-actions")
-    assert [button.text() for button in actions] == ["Grant access", "Change number", "Block account", "Log out devices", "Reset password"]
+    assert len([button for button in detail.all("button") if button.text() == "Delete or Erase"]) == 1
+    footer = detail.one(attribute="data-user-actions")
+    assert "data-record-footer" in footer.attributes
+    actions = footer.all("button")
+    assert [button.text() for button in actions] == ["Edit Login", "Delete or Erase"]
     assert all(button.attributes.get("aria-haspopup") == "dialog" and button.attributes.get("aria-expanded") != "true" for button in actions)
     tabs = detail.one(attribute="data-user-tabs")
-    assert [re.sub(r" \(\d+\)$", "", button.text()) for button in tabs.all("button")] == ["Overview", "Access", "Payments", "Credit", "Devices"]
-    assert sum(button.attributes.get("aria-selected") == "true" for button in tabs.all("button")) == 1
+    tabs_in_order = [button for button in tabs.all("button") if button.attributes.get("role") == "tab"]
+    assert [button.text() for button in tabs_in_order] == ["Overview", "Access", "Payments", "Credit", "Devices"]
+    assert sum(button.attributes.get("aria-selected") == "true" for button in tabs_in_order) == 1
+    for button in tabs_in_order:
+        assert any(panel.attributes.get("id") == button.attributes.get("aria-controls")
+            and panel.attributes.get("aria-labelledby") == button.attributes.get("id") for panel in detail.all())
     assert not detail.all(attribute="data-user-action-panel") and not detail.all(attribute="data-user-action-dialog")
     assert not document.all(attribute="data-user-dialog"), "Action dialogs start closed."
     assert not re.search(r"Set temporary password|temporary-password", detail.text(), re.I)
@@ -169,8 +177,9 @@ def directory_rendering(origin: str) -> None:
     assert empty.one(attribute="data-user-empty").text() == "No matching users."
     assert not empty.all(attribute="data-user-row")
     reset = page(origin, {"accountId": PRIMARY, "action": "password-reset"}).one(attribute="data-user-action-dialog")
-    assert reset.attributes.get("data-user-action-dialog") == "password-reset" and "one-time reset link" in reset.text()
-    assert not reset.all(tag="input")
+    assert reset.attributes.get("data-user-action-dialog") == "edit-login"
+    assert "Change Phone Number" in reset.text() and "Reset Password" in reset.text()
+    assert len(reset.all(tag="input")) == 2 and all(control.attributes.get("type") == "checkbox" for control in reset.all(tag="input"))
     for value in ("erase", "delete"):
         removal = page(origin, {"accountId": PRIMARY, "action": value}).one(attribute="data-user-removal")
         assert removal.attributes.get("data-user-removal") == value and removal.one(tag="input").attributes.get("type") == "checkbox"
@@ -242,7 +251,7 @@ def page_and_action_api(origin: str) -> None:
         show_more = rendered.all(attribute="data-show-more")
         assert len(show_more) == (1 if page_number < 3 else 0)
         if show_more:
-            assert show_more[0].text() == "Show More"
+            assert show_more[0].text() == "Load More"
     assert len(ids) == len(set(ids)) == 201
     def after(batch):
         anchor = {key: batch[-1][key] for key in ("id", "lastSignInAt")}
@@ -308,7 +317,7 @@ def verify(origin: str) -> None:
         page_and_action_api(origin)
     finally:
         assert fixture_json(origin, "/api/fixture/users", {})[0] == 200
-    print("PASS Users rows, 100-record windows, stable Show More boundaries, scoped failures, secure reset entry, removal confirmation, partial bulk results, filters and administrator guards.", flush=True)
+    print("PASS Users rows, 100-record windows, stable Load More boundaries, scoped failures, secure reset entry, removal confirmation, partial bulk results, filters and administrator guards.", flush=True)
 
 
 def main():

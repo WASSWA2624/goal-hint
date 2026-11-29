@@ -13,6 +13,8 @@ import type { OwnerPayment } from "@/domain/owner-members";
 import { paymentDateNotExtracted } from "@/domain/payment-evidence-date";
 import { formatInternationalPhone } from "@/domain/phone-countries";
 import { formatUgx } from "@/domain/subscription-plans";
+import { formatPeriodEnd } from "@/domain/subscription-period";
+import { ownerPaymentApi } from "@/domain/user-records";
 import { media } from "@/styles/theme";
 import { CheckField, FormStack } from "./admin-form";
 import type { CheckoutReviewDetail } from "./checkout-review";
@@ -86,8 +88,8 @@ function TransactionId({ claim, busy }: { claim: Claim; busy: boolean }) {
   </Identity>;
 }
 
-function ReceiptDetails({ claim, detail, url, showLegacy, editable, exception, busy, onAmount, act }: {
-  claim: Claim; detail: CheckoutReviewDetail; url: string; showLegacy: boolean; editable: boolean; exception: boolean;
+function ReceiptDetails({ claim, detail, paymentId, accountId, showLegacy, editable, exception, busy, onAmount, act }: {
+  claim: Claim; detail: CheckoutReviewDetail; paymentId: string; accountId?: string | undefined; showLegacy: boolean; editable: boolean; exception: boolean;
   busy: boolean; onAmount: (amount: number) => void; act: Act;
 }) {
   const received = claim.receipt.receivedAt ?? (paymentDateNotExtracted(claim.original) ? null : claim.paidAt);
@@ -100,9 +102,9 @@ function ReceiptDetails({ claim, detail, url, showLegacy, editable, exception, b
   const imageMessage = extracted && "messageSource" in extracted && extracted.messageSource === "image";
   const rawImageText = extracted && "screenshotText" in extracted && typeof extracted.screenshotText === "string" ? extracted.screenshotText : "";
   const images = claim.purgedAt ? [] : [
-    ...(claim.imageSha256 && !claim.imageIsLegacy ? [`${url}/screenshot?claimId=${claim.id}`] : []),
-    ...(claim.legacyImage && showLegacy ? [`${url}/screenshot`] : []),
-    ...claim.evidence.map(item => `${url}/screenshot?evidenceId=${item.id}`),
+    ...(claim.imageSha256 && !claim.imageIsLegacy ? [ownerPaymentApi(paymentId, { accountId, screenshot: true, claimId: claim.id })] : []),
+    ...(claim.legacyImage && showLegacy ? [ownerPaymentApi(paymentId, { accountId, screenshot: true })] : []),
+    ...claim.evidence.map(item => ownerPaymentApi(paymentId, { accountId, screenshot: true, evidenceId: item.id })),
   ];
   return <Receipt aria-label="Receipt">
     <TransactionId claim={claim} busy={busy} />
@@ -183,11 +185,15 @@ function ReceiptActionDialog({ selection, busy, error, act, onClose }: {
   </PaymentActionDialog>;
 }
 
-export function CheckoutReviewView({ payment, detail, busy, loading, hasNext, error, notice, act }: {
+export function CheckoutReviewView({ payment, detail, busy, loading, hasNext, error, notice, act, accountId, isProviderManaged, onReload }: {
   payment: OwnerPayment; detail: CheckoutReviewDetail | null; busy: boolean; loading: boolean; hasNext: boolean; error: string; notice: string; act: Act;
+  accountId?: string | undefined; isProviderManaged?: boolean; onReload?: (() => void) | undefined;
 }) {
+  const correctionForm = useId();
+  const [correctingId, setCorrectingId] = useState<string | null>(null);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const rejecting = rejectingId === payment.id;
+  const correcting = correctingId === payment.id;
   const [receiptDialog, setReceiptDialog] = useState<ReceiptDialog | null>(null);
   const [edits, setEdits] = useState<string[]>([]), [amounts, setAmounts] = useState<Record<string, number>>({});
   const reviewKey = `${payment.id}:${detail?.revision ?? ""}`;
@@ -195,16 +201,16 @@ export function CheckoutReviewView({ payment, detail, busy, loading, hasNext, er
   if (draftKey !== reviewKey) {
     setDraftKey(reviewKey);
     if (rejectingId && !rejecting) setRejectingId(null);
+    if (correctingId && !correcting) setCorrectingId(null);
     if (receiptDialog && !detail?.claims.some(claim => claim.id === receiptDialog.claim.id)) setReceiptDialog(null);
     setEdits([]); setAmounts({});
   }
-  const url = `/api/admin/payments/${payment.id}`;
   const claims = detail?.claims.filter(claim => !claim.withdrawn) ?? [], primary = claims[0];
   const legacyImageClaim = claims.find(claim => claim.imageIsLegacy) ?? primary;
-  const pending = openStatuses.includes(detail?.status ?? payment.status);
+  const pending = !isProviderManaged && openStatuses.includes(detail?.status ?? payment.status);
   const blocked = detail?.status === "disputed" || claims.some(claim => claim.receipt.disputed);
   const exception = !pending || !!blocked || !detail?.reservationActive;
-  const canEdit = (claim: Claim) => (!claim.receipt.allocatedSubmissionId || !claim.receipt.senderPhone)
+  const canEdit = (claim: Claim) => !isProviderManaged && (!claim.receipt.allocatedSubmissionId || !claim.receipt.senderPhone)
     && (pending || !claim.receipt.allocatedSubmissionId || claim.receipt.disputed);
   const editing = (claim: Claim) => canEdit(claim) && (!claim.receipt.verifiedAt || edits.includes(claim.id) || claim.receipt.disputed && !claim.receipt.senderPhone);
   const needsAnotherReceipt = !!detail && detail.remainingUgx > 0 && !claims.some(editing);
@@ -233,10 +239,13 @@ export function CheckoutReviewView({ payment, detail, busy, loading, hasNext, er
     if (pending && !claim.validation.reviewed && claim.validation.warnings.length) actions.push({
       id: `${claim.id}-evidence`, label: `Review evidence${suffix}`, run: () => setReceiptDialog({ kind: "evidence", claim }),
     });
-    if (claim.receipt.disputed && claim.receipt.verifiedAt && claim.receipt.senderPhone) actions.push({
+    if (!isProviderManaged && claim.receipt.disputed && claim.receipt.verifiedAt && claim.receipt.senderPhone) actions.push({
       id: `${claim.id}-ownership`, label: `Resolve receipt ownership${suffix}`, run: () => setReceiptDialog({ kind: "ownership", claim }),
     });
     return actions;
+  });
+  if (accountId && pending) receiptActions.push({
+    id: "request-correction", label: "Request correction", run: () => setCorrectingId(payment.id),
   });
 
   function approve() {
@@ -253,10 +262,14 @@ export function CheckoutReviewView({ payment, detail, busy, loading, hasNext, er
     <PaymentReviewScroll data-payment-review-scroll tabIndex={0} aria-label="Payment details">
       <ReviewHead data-payment-head><PaymentAccountSummary payment={payment} status={detail?.status ?? payment.status} busy={busy} /></ReviewHead>
       <Body>
-        {error && !rejecting && !receiptDialog && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
+        {error && !rejecting && !receiptDialog && !correcting && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
+        {onReload && <Button type="button" variant="secondary" onClick={onReload}>Reload payment details</Button>}
+        {isProviderManaged && <Muted>Flutterwave verifies and settles this payment.</Muted>}
         {detail &&
         <Transactions aria-label="Transaction details"><h3>Transaction details</h3>
         <PaymentFacts aria-label="Funding and days">
+          {accountId && typeof payment.final?.amount === "number" && <div><dt>Confirmed amount</dt><dd>{formatUgx(payment.final.amount)}</dd></div>}
+          {accountId && !payment.final && claims.length > 0 && <div><dt>Verified amount</dt><dd>{formatUgx(detail.verifiedUgx)}</dd></div>}
           {!topUp && payment.planId && <div><dt>Package price</dt><dd>{formatUgx(payment.price)}</dd></div>}
           {detail.walletUgx > 0 && <div><dt>Wallet used</dt><dd>{formatUgx(detail.walletUgx)}</dd></div>}
           {topUp ? <div><dt>Wallet credit</dt><dd>Full deposit</dd></div> : walletCredit > 0 && <div>
@@ -265,10 +278,16 @@ export function CheckoutReviewView({ payment, detail, busy, loading, hasNext, er
           {!!payment.durationDays && <div><dt>Purchased days</dt><dd>{payment.durationDays}</dd></div>}
           {detail.referralDays > 0 && <div><dt>Referral days</dt><dd>{detail.referralDays}</dd></div>}
         </PaymentFacts>
-        {claims.map(claim => <ReceiptDetails key={`${claim.id}:${detail.revision}`} claim={claim} detail={detail} url={url} showLegacy={claim === legacyImageClaim}
+        {claims.map(claim => <ReceiptDetails key={`${claim.id}:${detail.revision}`} claim={claim} detail={detail} paymentId={payment.id} accountId={accountId} showLegacy={claim === legacyImageClaim}
           busy={busy} editable={editing(claim)} exception={exception} act={act}
           onAmount={amount => setAmounts(current => ({ ...current, [claim.id]: amount }))} />)}
         </Transactions>}
+        {!!detail?.events?.length && <details><summary>Review history</summary>
+          <ol>{detail.events.map(event => <li key={event.id}>
+            {event.action.replaceAll("_", " ")} · {event.actor} · <time dateTime={event.createdAt}>{formatPeriodEnd(new Date(event.createdAt))} EAT</time>
+            {event.reason && <Muted>{event.reason}</Muted>}
+          </li>)}</ol>
+        </details>}
       </Body>
     </PaymentReviewScroll>
     {(pending || receiptActions.length > 0) && <PaymentReviewFooter>
@@ -279,5 +298,19 @@ export function CheckoutReviewView({ payment, detail, busy, loading, hasNext, er
     {receiptDialog && <ReceiptActionDialog selection={receiptDialog} busy={busy} error={error} act={act} onClose={() => setReceiptDialog(null)} />}
     {pending && rejecting && <PaymentRejectionDialog busy={busy} error={error} onCancel={() => setRejectingId(null)}
       onReject={({ presets, note }) => { void act({ action: "reject-checkout", presets, ...(note ? { reason: note } : {}) }, true); }} />}
+    {pending && correcting && <PaymentActionDialog title="Request correction" busy={busy} onClose={() => setCorrectingId(null)} footer={<>
+      <PaymentDialogCancel type="button" variant="secondary" onClick={() => setCorrectingId(null)}>Cancel</PaymentDialogCancel>
+      <CriteriaDialogButton type="submit" form={correctionForm} disabled={busy}>Request correction</CriteriaDialogButton>
+    </>}>
+      <form id={correctionForm} onSubmit={event => {
+        event.preventDefault();
+        const reason = String(new FormData(event.currentTarget).get("reason") ?? "").trim();
+        if (reason.length < 3 || busy) return;
+        void act({ action: "request-correction", reason }).then(saved => { if (saved) setCorrectingId(null); });
+      }}>
+        <TextInput name="reason" label="Reason" required minLength={3} maxLength={500} disabled={busy} />
+        {error && <p role="alert">{error}</p>}
+      </form>
+    </PaymentActionDialog>}
   </RecordCard>;
 }

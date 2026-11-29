@@ -10,12 +10,13 @@ export function codeStatus(code: Pick<SubscriptionPeriod, "startsAt" | "endsAt" 
 }
 
 /** Revoke/extend keep elapsed history; remaining queued periods follow the active end, or start now. */
-export function chainPeriods<T extends SubscriptionPeriod>(codes: readonly T[], now: Date): readonly T[] {
+export function chainPeriods<T extends SubscriptionPeriod>(codes: readonly T[], now: Date,
+  durationMs = (code: T) => (code.durationDays + code.extensionDays) * subscriptionDayMs): readonly T[] {
   let cursor = now.getTime();
   return [...codes].sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime() || a.id.localeCompare(b.id)).map((code) => {
     if (codeStatus(code, now) === "revoked" || code.endsAt <= now) return { ...code };
     const startsAt = code.startsAt <= now && cursor === now.getTime() ? new Date(code.startsAt) : new Date(cursor);
-    const endsAt = new Date(startsAt.getTime() + (code.durationDays + code.extensionDays) * subscriptionDayMs);
+    const endsAt = new Date(startsAt.getTime() + durationMs(code));
     cursor = Math.max(cursor, endsAt.getTime());
     return { ...code, startsAt, endsAt };
   });

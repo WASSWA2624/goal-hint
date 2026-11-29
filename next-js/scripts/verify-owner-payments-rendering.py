@@ -638,7 +638,7 @@ def main():
         overview_notices(server.origin)
         user_directory(server.origin)
         for path,labels in [("/admin/payments",["Payments"]),("/admin/codes",["Grant access manually","Extend","Revoke","Phone or reference"]),("/admin",["Users with active paid access","Revenue this week","Revenue this month","Pending payments","Trials this week",
-            "Upload alerts this week","Credit held by members","Message notices to check"]),("/admin/users?accountId=00000000-0000-4000-8000-000000000100",["Search users","Grant access / add user","Change number","Delete or erase"]),("/admin/audit",["Audit"])]:
+            "Upload alerts this week","Credit held by members","Message notices to check"]),("/admin/users?accountId=00000000-0000-4000-8000-000000000100",["Search users","Add User","Edit Login","Delete or Erase"]),("/admin/audit",["Audit"])]:
             response=request(server.origin,path);html=visible_html(response.text)
             assert response.status==200,(path,response.status)
             for label in labels:assert label in html,(path,label)

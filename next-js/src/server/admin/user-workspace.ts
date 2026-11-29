@@ -20,7 +20,7 @@ export async function readUserWorkspace(database: DatabaseRuntime | null, query:
     const plans = database ? Promise.race([plansServiceFor(database).list().catch(() => null), deadline]) : Promise.resolve(null);
     // An explicit account link still resolves when the filtered list cannot load.
     const target = id ?? (await directory)?.accounts[0]?.id;
-    const detail = target && database ? Promise.race([createUsers(database).detail(target).catch(() => undefined), deadline])
+    const detail = target && database ? Promise.race([createUsers(database).detail(target, { workspace: true }).catch(() => undefined), deadline])
       : Promise.resolve(target ? undefined : null);
     const [list, planList, account] = await Promise.all([directory, plans, detail]);
     const { accounts, adminPhone, asOf, ...initialPaging } = list ?? { accounts: [], adminPhone: undefined, asOf: undefined, page: 1, pages: 1, total: 0 };

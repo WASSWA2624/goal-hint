@@ -1,5 +1,5 @@
 import "server-only";
-import type { PaymentQueue, OwnerCode } from "../../domain/owner-members.ts";
+import type { OwnerPayment, PaymentQueue, OwnerCode } from "../../domain/owner-members.ts";
 import { paymentChecks } from "../../domain/payment-checks.ts";
 import { formatPaymentReference, normalizeTransactionId } from "../../domain/payment.ts";
 import { normalizePhone } from "../../domain/phone.ts";
@@ -66,10 +66,50 @@ function receiptSummary(row: PaymentRow) {
   };
 }
 
+type RelatedPayment = Pick<PaymentRow, "id" | "accountId" | "reference" | "status" | "claimedTxnKey" | "imageSha256"> & {
+  approvedTxnKey: string | null;
+};
+
+function ownerPayment(r: PaymentRow, related: readonly RelatedPayment[], payerAccount: boolean, includeDecision: boolean): OwnerPayment {
+  return { id: r.id, workflowVersion: r.workflowVersion, reference: formatPaymentReference(r.reference), accountId: r.accountId, accountPhone: r.account.phone,
+    payerPhone: r.payerPhone, network: r.claimedNetwork, transactionId: normalizeTransactionId(r.claimedTxnRef ?? ""), amount: r.claimedAmountUgx,
+    purpose: r.purpose === "topup" ? "topup" : "plan", accountCreditUgx: r.account.creditUgx, planId: r.planId,
+    planName: r.planName, durationDays: r.durationDays, price: r.priceUgx, submittedAt: r.submittedAt.toISOString(), status: r.status, hasImage: !!r.screenshot,
+    ...(includeDecision ? { decidedAt: r.decidedAt?.toISOString() ?? null,
+      ...(r.code ? { accessPeriod: { startsAt: r.code.startsAt.toISOString(), endsAt: r.code.endsAt.toISOString() } } : {}) } : {}),
+    ...(r.workflowVersion === 2 ? { receiptSummary: receiptSummary(r) } : {}),
+    final: r.transactionRef ? { network: r.network, transactionId: normalizeTransactionId(r.transactionRef), amount: r.amountReceivedUgx } : null,
+    checks: paymentChecks({ received: r.amountReceivedUgx, price: r.priceUgx, transactionId: !!r.claimedTxnKey,
+      approved: r.claimedTxnKey ? reference(related.find(s => s.id !== r.id && s.approvedTxnKey?.split(":")[1] === r.claimedTxnKey)) : null,
+      pending: r.claimedTxnKey ? reference(related.find(s => s.accountId !== r.accountId && s.status === "pending" && s.claimedTxnKey === r.claimedTxnKey)) : null,
+      image: r.imageSha256 ? reference(related.find(s => s.id !== r.id && s.imageSha256 === r.imageSha256)) : null,
+      payerAccount, payerDiffers: !!r.payerPhone && r.payerPhone !== r.account.phone,
+      ...(r.screenshot ? { screenshotAmount: r.screenshotAmountUgx } : {}), purpose: r.purpose === "topup" ? "topup" : "plan" }) };
+}
+
+const relatedPaymentSelect = { id: true, accountId: true, reference: true, status: true, claimedTxnKey: true, approvedTxnKey: true, imageSha256: true } as const;
+
 export function createPaymentReview(database: DatabaseRuntime, now = Date.now, { notifications = disabledMemberPaymentNotifications }: {
   notifications?: PaymentNotifications;
 } = {}) {
   return {
+    async forAccount(accountId: string, id: string) {
+      return database.query(async tx => {
+        const row = await tx.paymentSubmission.findUnique({ where: { id_accountId: { id, accountId } },
+          select: { ...paymentSelect, decidedBy: true, rejectText: true, rejectReason: true, reversedAt: true, reverseReason: true } });
+        if (!row) return null;
+        if (row.workflowVersion === 2) return { payment: ownerPayment(row, [], false, true), decision: null };
+        const [approved, pending, image, payer] = await Promise.all([
+          row.claimedTxnKey ? tx.paymentSubmission.findFirst({ where: { id: { not: id }, approvedTxnKey: { in: [`mtn:${row.claimedTxnKey}`, `airtel:${row.claimedTxnKey}`] } }, select: relatedPaymentSelect }) : null,
+          row.claimedTxnKey ? tx.paymentSubmission.findFirst({ where: { accountId: { not: accountId }, status: "pending", claimedTxnKey: row.claimedTxnKey }, select: relatedPaymentSelect }) : null,
+          row.imageSha256 ? tx.paymentSubmission.findFirst({ where: { id: { not: id }, imageSha256: row.imageSha256 }, select: relatedPaymentSelect }) : null,
+          row.payerPhone ? tx.memberAccount.findUnique({ where: { phone: row.payerPhone }, select: { id: true } }) : null,
+        ]);
+        return { payment: ownerPayment(row, [approved, pending, image].filter((match): match is RelatedPayment => !!match), !!payer && payer.id !== accountId, true),
+          decision: { decidedBy: row.decidedBy, reason: row.rejectText || row.rejectReason,
+            reversedAt: row.reversedAt?.toISOString() ?? null, reverseReason: row.reverseReason } };
+      });
+    },
     async list(tab = "pending", paymentId?: string, options: {
       page?: number; search?: string; filters?: PaymentFilters; focus?: string; appendable?: boolean; after?: { id: string; submittedAt: Date };
     } = {}): Promise<PaymentQueue & Readonly<{ tab?: string; targetFound?: boolean }>> {
@@ -116,7 +156,7 @@ export function createPaymentReview(database: DatabaseRuntime, now = Date.now, {
         const keys = [...new Set(rows.flatMap(r => r.claimedTxnKey ? [r.claimedTxnKey] : []))], hashes = [...new Set(rows.flatMap(r => r.imageSha256 ? [r.imageSha256] : []))], phones = [...new Set(rows.flatMap(r => r.payerPhone ? [r.payerPhone] : []))];
         const [related, payers, pendingCount, nextPending] = await Promise.all([
           keys.length || hashes.length ? tx.paymentSubmission.findMany({ where: { OR: [{ claimedTxnKey: { in: keys } }, { approvedTxnKey: { in: keys.flatMap(k => [`mtn:${k}`, `airtel:${k}`]) } }, { imageSha256: { in: hashes } }] },
-            select: { id: true, accountId: true, reference: true, status: true, claimedTxnKey: true, approvedTxnKey: true, imageSha256: true } }) : [],
+            select: relatedPaymentSelect }) : [],
           phones.length ? tx.memberAccount.findMany({ where: { phone: { in: phones } }, select: { id: true, phone: true } }) : [],
           tx.paymentSubmission.count({ where: { status: { in: [...checkoutOpenStatuses] } } }),
           filters && last && total > rows.length && filters.statuses.some(status => status === "pending" || status === "all" || status === "reconciliation")
@@ -127,20 +167,7 @@ export function createPaymentReview(database: DatabaseRuntime, now = Date.now, {
         return { pendingCount, page, pageSize, total, search, ...(paymentId ? { tab: selected, targetFound: !!target } : {}),
           ...(nextPending ? { nextPendingId: nextPending.id } : {}), ...(focus && rows.some(row => row.id === focus.id) ? { focusId: focus.id } : {}),
           ...(options.appendable ? { continuation: cursor && (hasNext || displaced) ? { id: cursor.id, submittedAt: cursor.submittedAt.toISOString() } : null } : {}),
-          payments: rows.map(r => ({ id: r.id, workflowVersion: r.workflowVersion, reference: formatPaymentReference(r.reference), accountId: r.accountId, accountPhone: r.account.phone,
-          payerPhone: r.payerPhone, network: r.claimedNetwork, transactionId: normalizeTransactionId(r.claimedTxnRef ?? ""), amount: r.claimedAmountUgx,
-          purpose: r.purpose === "topup" ? "topup" as const : "plan" as const, accountCreditUgx: r.account.creditUgx, planId: r.planId,
-          planName: r.planName, durationDays: r.durationDays, price: r.priceUgx, submittedAt: r.submittedAt.toISOString(), status: r.status, hasImage: !!r.screenshot,
-          ...(options.filters ? { decidedAt: r.decidedAt?.toISOString() ?? null,
-            ...(r.code ? { accessPeriod: { startsAt: r.code.startsAt.toISOString(), endsAt: r.code.endsAt.toISOString() } } : {}) } : {}),
-          ...(r.workflowVersion === 2 ? { receiptSummary: receiptSummary(r) } : {}),
-          final: r.transactionRef ? { network: r.network, transactionId: normalizeTransactionId(r.transactionRef), amount: r.amountReceivedUgx } : null,
-          checks: paymentChecks({ received: r.amountReceivedUgx, price: r.priceUgx, transactionId: !!r.claimedTxnKey,
-            approved: r.claimedTxnKey ? reference(related.find(s => s.id !== r.id && s.approvedTxnKey?.split(":")[1] === r.claimedTxnKey)) : null,
-            pending: r.claimedTxnKey ? reference(related.find(s => s.accountId !== r.accountId && s.status === "pending" && s.claimedTxnKey === r.claimedTxnKey)) : null,
-            image: r.imageSha256 ? related.filter(s => s.id !== r.id && s.imageSha256 === r.imageSha256).map(s => formatPaymentReference(s.reference))[0] ?? null : null,
-            payerAccount: payers.some(p => p.phone === r.payerPhone && p.id !== r.accountId), payerDiffers: !!r.payerPhone && r.payerPhone !== r.account.phone,
-            ...(r.screenshot ? { screenshotAmount: r.screenshotAmountUgx } : {}), purpose: r.purpose === "topup" ? "topup" : "plan" }) })) };
+          payments: rows.map(r => ownerPayment(r, related, payers.some(p => p.phone === r.payerPhone && p.id !== r.accountId), !!options.filters)) };
       });
     },
     async screenshot(id: string) { return database.query(tx => tx.paymentScreenshot.findUnique({ where: { submissionId: id }, select: { data: true } })); },

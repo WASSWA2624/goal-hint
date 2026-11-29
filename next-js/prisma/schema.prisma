@@ -1909,6 +1909,7 @@ model MemberAccount {
   trialDismissedAt DateTime?           @db.DateTime(3)
   trialEligibleAt  DateTime?           @db.DateTime(3)
   trialForfeitedAt DateTime?           @db.DateTime(3)
+  trialOverrideDays Int?               @db.SmallInt
   erasedAt         DateTime?           @db.DateTime(3)
   creditUgx        Int                 @default(0)
   autoRenew        Boolean             @default(false)

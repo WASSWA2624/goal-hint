@@ -163,11 +163,11 @@ export function createPasswordRecovery({ database, config, now = Date.now, admin
     },
 
     /** Open the same pending workflow from a verified admin action, without verifying ownership or issuing a token. */
-    async openForUser(accountId: string, actorId: string) {
+    async openForUser(accountId: string, actorId: string, expectedPhone?: string) {
       if (!isRequestId(accountId) || !isRequestId(actorId)) return missing;
       return decide(database, async tx => {
         const account = await lockMemberAccount(tx, accountId);
-        if (!account?.phone || !eligible(account, account.phone)) return missing;
+        if (!account?.phone || !eligible(account, account.phone) || (expectedPhone !== undefined && account.phone !== expectedPhone)) return missing;
         const at = new Date(now()), open = await openRequest(tx, account.id, account.phone, at);
         if (open.created) await auditChange(tx, { id: open.id, accountId }, actorId, at, "password_request_opened", {});
         return { status: "ok", requestId: open.id } as const;

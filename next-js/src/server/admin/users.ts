@@ -16,6 +16,7 @@ import { invalidatePasswordResetRequests } from "../members/password-reset-state
 import { decide } from "../members/settings.ts";
 import { appendWalletEntry, lockedCredit, walletHistory } from "../members/wallet.ts";
 import { createPaymentReview } from "./payment-review.ts";
+import { readUserAccessSummary, userAccessAccountSelect } from "./user-access.ts";
 import { auditTextErrors, ownerAuditActions, writeOwnerAudit } from "./audit.ts";
 import { deleteUser } from "./delete-user.ts";
 import { countedManualWhere, countedPaymentWhere } from "./revenue.ts";
@@ -79,21 +80,24 @@ export function createUsers(database: DatabaseRuntime, now = Date.now, config?: 
       return database.query(async tx => (await tx.memberAccount.findMany({ where: phone ? { phone } : {}, orderBy: { lastSignInAt: "desc" }, take: 100,
         select: { id: true, phone: true, blockedAt: true, erasedAt: true, lastSignInAt: true } })).map(r => ({ id: r.id, phone: r.phone, status: r.erasedAt ? "erased" : r.blockedAt ? "blocked" : "open", lastSignInAt: r.lastSignInAt.toISOString() })));
     },
-    async detail(id: string): Promise<OwnerUser | null> {
+    async detail(id: string, { workspace = false } = {}): Promise<OwnerUser | null> {
       return database.query(async tx => {
-        const account = await tx.memberAccount.findUnique({ where: { id }, select: { id: true, phone: true, blockedAt: true, blockedReason: true, ownerNote: true, erasedAt: true, lastSignInAt: true,
-          creditUgx: true, autoRenew: true, autoRenewPlan: { select: { name: true } } } });
+        const account = await tx.memberAccount.findUnique({ where: { id }, select: { ...userAccessAccountSelect, blockedReason: true, ownerNote: true,
+          lastSignInAt: true, creditUgx: true, autoRenew: true, autoRenewPlan: { select: { name: true } } } });
         if (!account) return null;
         const at = new Date(now());
-        const [codes, submissions, devices, wallet] = await Promise.all([
-          createPaymentReview(database, now).codes("", "all", id),
-          tx.paymentSubmission.findMany({ where: { accountId: id }, orderBy: { submittedAt: "desc" }, take: 100, select: { id: true, reference: true, status: true, purpose: true, planName: true, claimedAmountUgx: true, amountReceivedUgx: true, submittedAt: true } }),
+        const [access, codes, submissions, devices, wallet] = await Promise.all([
+          workspace ? readUserAccessSummary(tx, account, at).catch(() => undefined) : undefined,
+          workspace ? [] : createPaymentReview(database, now).codes("", "all", id),
+          workspace ? [] : tx.paymentSubmission.findMany({ where: { accountId: id }, orderBy: { submittedAt: "desc" }, take: 100, select: { id: true, reference: true, status: true, purpose: true, planName: true, claimedAmountUgx: true, amountReceivedUgx: true, submittedAt: true } }),
           tx.memberSession.findMany({ where: activeMemberSessionsWhere(id, at),
             select: { tokenHash: true, createdAt: true, lastSeenAt: true, expiresAt: true }, orderBy: [{ lastSeenAt: "desc" }, { tokenHash: "asc" }] }),
-          walletHistory(tx, id, 100),
+          workspace ? [] : walletHistory(tx, id, 100),
         ]);
-        const { autoRenewPlan, ...rest } = account;
-        return { ...rest, autoRenewPlanName: autoRenewPlan?.name ?? null, wallet,
+        return { id: account.id, phone: account.phone, blockedReason: account.blockedReason, ownerNote: account.ownerNote,
+          creditUgx: account.creditUgx, autoRenew: account.autoRenew, autoRenewPlanName: account.autoRenewPlan?.name ?? null, wallet, ...(workspace ? {
+          createdAt: account.createdAt.toISOString(), phoneVerifiedAt: account.phoneVerifiedAt?.toISOString() ?? null, ...(access ? { access } : {}),
+        } : {}),
           blockedAt: account.blockedAt?.toISOString() ?? null, erasedAt: account.erasedAt?.toISOString() ?? null, lastSignInAt: account.lastSignInAt.toISOString(), codes,
           submissions: submissions.map(r => ({ ...r, purpose: r.purpose === "topup" ? "topup" as const : "plan" as const, reference: formatPaymentReference(r.reference), submittedAt: r.submittedAt.toISOString() })),
           devices: devices.map(r => ({ id: userDeviceId(r.tokenHash), createdAt: r.createdAt.toISOString(), lastSeenAt: r.lastSeenAt.toISOString(), expiresAt: r.expiresAt.toISOString() })) };
@@ -173,7 +177,7 @@ export function createUsers(database: DatabaseRuntime, now = Date.now, config?: 
             }
             await tx.memberAccount.update({ where: { id }, data: { phone: null, passwordHash: null, phoneVerifiedAt: null, memberAdmittedAt: null, passwordChangedAt: null, whatsappNotificationsAt: null,
               communityJoinedAt: null, communityInvitedAt: null, communityInvitationId: null, communityAttemptId: null,
-              ownerNote: null, blockedReason: null, erasedAt: at, autoRenew: false, referralCode: null, legacyReferralCode: null } });
+              ownerNote: null, blockedReason: null, erasedAt: at, autoRenew: false, trialOverrideDays: null, referralCode: null, legacyReferralCode: null } });
             await tx.memberVerification.deleteMany({ where: { accountId: id } });
             await tx.memberPasswordResetRequest.deleteMany({ where: { accountId: id } });
             // Outbox rows hold no number, but an erased account is never notified again and keeps no delivery history.

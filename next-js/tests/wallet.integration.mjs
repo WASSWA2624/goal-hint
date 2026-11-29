@@ -329,7 +329,7 @@ test("account credit on restricted real MySQL", { timeout: 240000 }, async (t) =
       VALUES (?, ?, 2, 'adjustment', 1000, 2000, 'admin', 'Call 0772 123 456', NOW(3))`, [randomUUID(), who.accountId]), /check/iu);
   });
 
-  await t.test("the ledger refuses updates, deletes and unlinked rows; permanent deletion removes it by cascade", async () => {
+  await t.test("the ledger refuses edits and retains funded accounts under deletion policy", async () => {
     const who = await member(), { row } = await topUp(who, 2000);
     const [entry] = await ledger(who.accountId);
     await assert.rejects(db.query(tx => tx.walletEntry.update({ where: { id: entry.id }, data: { amountUgx: 9000 } })), "the application role cannot update");
@@ -339,8 +339,8 @@ test("account credit on restricted real MySQL", { timeout: 240000 }, async (t) =
       VALUES (?, ?, 2, 'topup', 1000, 3000, 'admin', NOW(3))`, [randomUUID(), who.accountId]), /links exactly/u);
     await assert.rejects(root.query(`INSERT INTO WalletEntry (id, accountId, entryNumber, kind, amountUgx, balanceAfter, paymentSubmissionId, actor, createdAt)
       VALUES (?, ?, 2, 'topup', 1000, 3000, ?, 'member', NOW(3))`, [randomUUID(), who.accountId, row.id]), /check/iu, "only the owner adds credit");
-    assert.equal((await users.action(who.accountId, "delete", undefined, "owner")).status, "saved");
-    assert.equal((await ledger(who.accountId)).length, 0);
-    assert.equal(await db.query(tx => tx.paymentSubmission.count({ where: { id: row.id } })), 0);
+    assert.equal((await users.action(who.accountId, "delete", undefined, "owner")).status, "refused");
+    assert.equal((await ledger(who.accountId)).length, 1);
+    assert.equal(await db.query(tx => tx.paymentSubmission.count({ where: { id: row.id } })), 1);
   });
 });

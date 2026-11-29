@@ -75,9 +75,12 @@ The live Users workspace and its ten design studies share
 `user-directory-parts.tsx`. Keep the floating search, four filters, account
 identity, status, and carrier treatment in those shared parts. Carrier artwork
 requires a configured phone-prefix match; unknown carriers use the globe icon.
-The `userPresentation` mixin in `user-presentation-styles.ts` applies
-the approved compact summary, statistics, actions, and tabs to both surfaces.
-Account actions reuse the existing forms inside `UserReviewDialog`.
+The live workspace keeps the directory mounted while an account is open.
+Its Users heading restores the query, appended rows, selection and scroll
+position. The measured tab row and contextual footer belong to the selected
+account. Access and payment history use the record pane on desktop and the
+shared `UserReviewDialog` on smaller screens. Individual wallet entries use the
+dialog at either width. The design studies retain their sample summary and controls.
 
 Run `python scripts/verify-user-directory-rendering.py` from `next-js/`
 for focused production rendering and API acceptance. Use `--origin` to check an

@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import styled, { css } from "styled-components";
+import styled from "styled-components";
 import Link from "@/components/navigation/navigation-link";
 import { authCopy } from "@/i18n/messages/auth";
 import type { OwnerUser } from "@/domain/owner-members";
@@ -14,12 +14,14 @@ import { formatCredit, formatCreditChange, walletKindLabels, walletRules } from 
 import { PhoneInput } from "@/components/ui/phone-input";
 import { MobileMoneyLogo } from "@/components/members/mobile-money-logo";
 import { media } from "@/styles/theme";
-import { ChevronDownIcon, GiftIcon, Icon, KeyIcon, MoreIcon, ShieldIcon, SignOutIcon, TrashIcon, type IconProps } from "@/components/ui/icons";
+import { ChevronDownIcon, GiftIcon, Icon, KeyIcon, ShieldIcon, SignOutIcon, TrashIcon, type IconProps } from "@/components/ui/icons";
 import { ActionButton, Badge, CheckField, DangerButton, FieldBlock, FieldRow } from "./admin-form";
 import { ActionNotices, CodeActions, ManualCodeForm, type CodeAction } from "./code-tools";
 import { Drawer, FactList, MetaLine, Panel, RowList, RowMeta, RowTitle, TextAction, ZoneLabel } from "./desk-styles";
-import { UserActionMenu, UserMenuButton } from "./user-action-menu";
 import { UserReviewDialog } from "./user-review-dialog";
+import { UserDetailTabs } from "./user-detail-tabs";
+import { UserAccess, UserAccessDialog } from "./user-access";
+import { UserCreditCorrection, UserCreditTab, UserDeviceLogoutConfirmation, UserDevicesTab, UserPaymentsTab } from "./user-records";
 import { RecordBody, RecordCard, RecordFooter, RecordScroll } from "./record-workspace";
 import { AccountStats, AccountTop, Badges, BlockedNote, CompactForm, DetailTabs, DrawerPanel, History, Mono, MutedText,
   NoteFooter, PlainDrawer, QuickActions, RecordRow, SensitiveOptions, SpreadRow, TabBody } from "./user-styles";
@@ -32,6 +34,7 @@ type FooterAction = Exclude<UserIndividualAction, Removal | "note">;
 type Tab = "overview" | "access" | "payments" | "credit" | "devices";
 const tabs: readonly Tab[] = ["overview", "access", "payments", "credit", "devices"];
 const tabLabels = { overview: "Overview", access: "Access", payments: "Payments", credit: "Credit", devices: "Devices" };
+const workspaceTabs = tabs.map(key => ({ key, label: tabLabels[key] }));
 const codeTones = { active: "good", queued: "warning" } as const;
 const paymentTones = { approved: "good", pending: "warning" } as const;
 const submitLabels: Partial<Record<UserIndividualAction, string>> = {
@@ -41,15 +44,23 @@ const submitLabels: Partial<Record<UserIndividualAction, string>> = {
 /**
  * The summary identifies the account, tabs show its records, and account actions return focus to their trigger.
  */
-export function UserDetail({ account, plans, action, onDeleted, back, presentation = "compact-dialog", network, initialAction, onInitialActionDismissed,
-  canManagePasswords = false, showNoteAction = false }: {
+type UserDetailProps = {
   account: OwnerUser; plans: readonly SubscriptionPlanView[]; action: CodeAction; onDeleted: () => void;
   back?: ReactNode;
   presentation?: "compact-dialog" | "workspace"; network?: MobileNetwork | null;
   initialAction?: UserIndividualAction; onInitialActionDismissed?: () => void; canManagePasswords?: boolean;
-  showNoteAction?: boolean;
-}) {
-  const router = useRouter(), workspace = presentation === "workspace";
+  onRefreshDetails?: () => void;
+  onPaymentChanged?: (affectsAccess: boolean) => void;
+  onSessionEnded?: () => void;
+};
+
+export function UserDetail(props: UserDetailProps) {
+  return props.presentation === "workspace" ? <WorkspaceUserDetail {...props} /> : <StudyUserDetail {...props} />;
+}
+
+function StudyUserDetail({ account, plans, action, onDeleted, back, network, initialAction, onInitialActionDismissed,
+  canManagePasswords = false }: UserDetailProps) {
+  const router = useRouter();
   const erased = !!account.erasedAt;
   const canReset = canManagePasswords && !account.blockedAt && !erased && account.phone !== null;
   const [tab, setTab] = useState<Tab>("overview");
@@ -167,7 +178,7 @@ export function UserDetail({ account, plans, action, onDeleted, back, presentati
       }}>Erase personal data instead</ActionButton></SensitiveOptions>}
   </div>;
   const login = <MetaLine>{authCopy.lastLogin} <time dateTime={account.lastSignInAt}>{formatPeriodEnd(new Date(account.lastSignInAt))}</time></MetaLine>;
-  const studySummary = !workspace && <Panel aria-label="User account" data-user-summary>
+  const studySummary = <Panel aria-label="User account" data-user-summary>
     <AccountTop>
       <div>
         <h2>{network && <MobileMoneyLogo network={network} />}{identity}</h2>
@@ -185,56 +196,31 @@ export function UserDetail({ account, plans, action, onDeleted, back, presentati
       <div><dt>Credit</dt><dd data-user-credit>{formatCredit(account.creditUgx)}</dd></div>
     </AccountStats>
   </Panel>;
-  const Tabs = workspace ? WorkspaceTabs : DetailTabs;
-  const accountTabs = <Tabs role="tablist" aria-label="User details" onKeyDown={tabKey} data-user-tabs>
+  const accountTabs = <DetailTabs role="tablist" aria-label="User details" onKeyDown={tabKey} data-user-tabs>
     {tabs.map(value => <button key={value} type="button" role="tab" id={`${id}-tab-${value}`} aria-controls={`${id}-view-${value}`}
       aria-selected={tab === value} tabIndex={tab === value ? 0 : -1} onClick={() => setTab(value)}>
-      {tabLabels[value]}{!workspace && value === "payments" && ` (${account.submissions.length})`}
+      {tabLabels[value]}{value === "payments" && ` (${account.submissions.length})`}
     </button>)}
-  </Tabs>;
-  return <DetailCard $workspace={workspace} data-user-detail={account.id} data-user-presentation={presentation}>
+  </DetailTabs>;
+  return <StudyDetailCard data-user-detail={account.id} data-user-presentation="compact-dialog">
     <RecordScroll>
     {back}
-    {workspace && <>
-      <WorkspaceAccountTop aria-label="User account" data-user-summary>
-        <div><h2>{identity}</h2>{login}</div>
-        {!erased && <NoteMenuSlot $onDesktop={showNoteAction}>
-          <UserActionMenu label={`More actions for ${identity}`} icon={<MoreIcon />} disabled={action.busy}>
-            {() => <UserMenuButton type="button" onClick={() => openAction("note")}>Edit admin note</UserMenuButton>}
-          </UserActionMenu>
-        </NoteMenuSlot>}
-      </WorkspaceAccountTop>
-      {accountTabs}
-    </>}
     <RecordBody>
     {studySummary}
-    {!workspace && accountTabs}
+    {accountTabs}
     <Panel as="div" role="tabpanel" id={`${id}-view-${tab}`} aria-labelledby={`${id}-tab-${tab}`} tabIndex={0} data-user-tab={tab}>
       {tab === "overview" && <TabBody>
-        {workspace ? <AccountFacts>
-          {(erased || account.blockedAt) && <div><dt>Account status</dt><dd>
-            <Badge $tone={erased ? "muted" : "warning"}>{erased ? "Erased" : "Blocked"}</Badge>
-            {account.blockedReason && <BlockedNote role="note">{account.blockedReason}</BlockedNote>}
-          </dd></div>}
-          <div><dt>Credit balance</dt><dd data-user-credit>{formatCredit(account.creditUgx)}</dd></div>
-          <div><dt>Account ID</dt><dd><Mono as="span">{account.id}</Mono></dd></div>
-        </AccountFacts> : <>
-          {!erased && <OwnerNote key={account.ownerNote} account={account} action={action} formId={`${id}-note`} />}
-          <PlainDrawer><summary>Account ID<ChevronDownIcon /></summary><div><Mono>{account.id}</Mono></div></PlainDrawer>
-        </>}
+        {!erased && <OwnerNote key={account.ownerNote} account={account} action={action} formId={`${id}-note`} />}
+        <PlainDrawer><summary>Account ID<ChevronDownIcon /></summary><div><Mono>{account.id}</Mono></div></PlainDrawer>
         {erased && <MutedText>Personal data has been erased. Accounting history is retained.</MutedText>}
       </TabBody>}
       {tab === "access" && <>
-        {workspace && <TabBody><AccountFacts>
-          <div><dt>Current access</dt><dd>{accessBadge}</dd></div>
-          <div><dt>Access periods</dt><dd>{account.codes.length}</dd></div>
-        </AccountFacts></TabBody>}
         {account.codes.length ? <RowList>{account.codes.map(code => <RecordRow key={code.id}>
         <div><RowTitle>{code.planName} · {code.reference}<Badge $tone={codeTones[code.status as keyof typeof codeTones] ?? "muted"}>{code.status}</Badge></RowTitle>
           <RowMeta>{code.status === "expired" ? `Ended ${formatPeriodEnd(new Date(code.endsAt))}` : code.status === "revoked" ? `Was due to end ${formatPeriodEnd(new Date(code.endsAt))}`
             : `${code.daysLeft} day${code.daysLeft === 1 ? "" : "s"} left · Until ${formatPeriodEnd(new Date(code.endsAt))}`}</RowMeta></div>
         {!erased && code.status !== "revoked" && <CodeActions code={code} action={action} compact />}
-        </RecordRow>)}</RowList> : !workspace && <TabBody><MutedText>No access periods.</MutedText></TabBody>}
+        </RecordRow>)}</RowList> : <TabBody><MutedText>No access periods.</MutedText></TabBody>}
       </>}
       {tab === "payments" && (account.submissions.length ? <RowList>{account.submissions.map(payment => <RecordRow key={payment.id}><div>
         <RowTitle>{action.localOnly ? payment.reference : <Link href={`/admin/payments?paymentId=${encodeURIComponent(payment.id)}`} prefetch={false}>{payment.reference}</Link>}
@@ -254,26 +240,23 @@ export function UserDetail({ account, plans, action, onDeleted, back, presentati
           <span>{formatCredit(entry.balanceAfter)}</span></li>)}</History> : <MutedText>No credit history.</MutedText>}
       </TabBody>}
       {tab === "devices" && <>
-        {workspace && <TabBody><AccountFacts><div><dt>{authCopy.signedInDevices}</dt><dd>{account.devices.length}</dd></div></AccountFacts></TabBody>}
         {account.devices.length ? <RowList>{account.devices.map((device, index) => <RecordRow key={device.id}><div>
           <DeviceDetails device={device} number={index + 1} />
-        </div></RecordRow>)}</RowList> : !workspace && <TabBody><MutedText>{authCopy.noSignedInDevices}</MutedText></TabBody>}
+        </div></RecordRow>)}</RowList> : <TabBody><MutedText>{authCopy.noSignedInDevices}</MutedText></TabBody>}
       </>}
     </Panel>
     {tabs.filter(value => value !== tab).map(value => <div key={value} role="tabpanel" hidden id={`${id}-view-${value}`} aria-labelledby={`${id}-tab-${value}`} />)}
-    {workspace ? <RemovalTrigger type="button" aria-haspopup="dialog" disabled={action.busy} onClick={() => openAction("delete")}>
-      <TrashIcon />{erased ? "Delete account" : "Delete or erase"}
-    </RemovalTrigger> : <DrawerPanel as="div">
+    <DrawerPanel as="div">
       <Drawer $tone="danger" open={false}>
         <summary aria-haspopup="dialog" onClick={event => {
           event.preventDefault();
           if (!action.busy) openAction("delete");
         }}><TrashIcon />{erased ? "Delete account" : "Delete or erase"}<ChevronDownIcon /></summary>
       </Drawer>
-    </DrawerPanel>}
+    </DrawerPanel>
     </RecordBody>
     </RecordScroll>
-    {accountActions && <AccountActionsFooter $workspace={workspace}>{accountActions}</AccountActionsFooter>}
+    {accountActions && <AccountActionsFooter>{accountActions}</AccountActionsFooter>}
     {active && <UserReviewDialog id={`${id}-action-panel`} open title={activeTitle}
       busy={action.busy} onClose={closeAction} footer={footer}>
       <div data-user-action-dialog={active}>
@@ -281,7 +264,285 @@ export function UserDetail({ account, plans, action, onDeleted, back, presentati
         {action.message && <ActionNotices action={action} />}{removal ? removalFields : actionFields}
       </div>
     </UserReviewDialog>}
-  </DetailCard>;
+  </StudyDetailCard>;
+}
+
+type WorkspaceDialog = "login" | "block" | "grant" | "reset" | "trial" | "credit" | "devices" | "note" | Removal;
+
+function workspaceAction(action: UserIndividualAction | undefined): { tab: Tab; dialog: WorkspaceDialog | undefined } {
+  if (action === "grant") return { tab: "access", dialog: action };
+  if (action === "number" || action === "password-reset") return { tab: "overview", dialog: "login" };
+  // A stale device deep link still opens the Devices tab. The administrator must select a current target there.
+  if (action === "devices") return { tab: "devices", dialog: undefined };
+  return { tab: "overview", dialog: action };
+}
+
+function WorkspaceUserDetail({ account, plans, action, onDeleted, initialAction, onInitialActionDismissed,
+  canManagePasswords = false, onRefreshDetails, onPaymentChanged, onSessionEnded }: UserDetailProps) {
+  const initial = workspaceAction(initialAction);
+  const [tab, setTab] = useState<Tab>(initial.tab);
+  const [visited, setVisited] = useState<ReadonlySet<Tab>>(() => new Set([initial.tab]));
+  const [dialog, setDialog] = useState(initial.dialog);
+  const [previousInitial, setPreviousInitial] = useState(initialAction);
+  const [confirmed, setConfirmed] = useState(false);
+  const [noteDirty, setNoteDirty] = useState(false);
+  const [creditRevision, setCreditRevision] = useState(0);
+  const [deviceSelection, setDeviceSelection] = useState<readonly string[]>([]);
+  const [deviceConfirmation, setDeviceConfirmation] = useState<{ devices: OwnerUser["devices"]; ids: readonly string[] }>();
+  const content = useRef<HTMLDivElement>(null);
+  const removalBody = useRef<HTMLDivElement>(null);
+  const id = useId();
+  const path = `/api/admin/users/${account.id}`;
+  const erased = !!account.erasedAt;
+  const blocked = !!account.blockedAt;
+  const canEditLogin = !!account.phone && !erased && !blocked;
+  const identity = account.phone ? `+${formatPhone(account.phone)}` : erased ? "Erased account" : account.id;
+  const liveDeviceIds = account.devices.map(device => device.id);
+  const deviceTargets = liveDeviceIds.length === 1 ? liveDeviceIds : deviceSelection.filter(value => liveDeviceIds.includes(value));
+
+  if (previousInitial !== initialAction) {
+    setPreviousInitial(initialAction);
+    if (initialAction) {
+      setTab(initial.tab);
+      setVisited(current => new Set([...current, initial.tab]));
+      setDialog(initial.dialog);
+      setConfirmed(false);
+      setNoteDirty(false);
+    }
+  }
+  function selectTab(value: Tab) {
+    if (value === tab) return;
+    setTab(value);
+    setVisited(current => current.has(value) ? current : new Set([...current, value]));
+    if (content.current) content.current.scrollTop = 0;
+    if (initialAction) onInitialActionDismissed?.();
+  }
+  function closeDialog() {
+    setDialog(undefined);
+    if (initialAction) onInitialActionDismissed?.();
+  }
+  function openDialog(value: WorkspaceDialog) {
+    action.clearFeedback();
+    setConfirmed(false);
+    setNoteDirty(false);
+    setDialog(value);
+  }
+  function footerButton(value: WorkspaceDialog, label: string, options: { disabled?: boolean; primary?: boolean; danger?: boolean } = {}) {
+    const Button = options.danger ? DangerButton : ActionButton;
+    return <Button type="button" aria-haspopup="dialog" disabled={action.busy || options.disabled}
+      {...(options.primary ? { $variant: "primary" as const } : {})} onClick={() => {
+        if (value === "devices") setDeviceConfirmation({ devices: account.devices, ids: deviceTargets });
+        openDialog(value);
+      }}>{label}</Button>;
+  }
+  const access = account.access;
+  const footer = tab === "overview" ? <>
+    {footerButton("login", "Edit Login", { disabled: !canEditLogin })}
+    {footerButton("delete", "Delete or Erase", { danger: true })}
+  </> : tab === "access" ? <>
+    {footerButton("grant", "Grant Access", { disabled: !access?.canManage, primary: true })}
+    {footerButton("reset", "Reset Access Settings", { disabled: !access?.canManage })}
+  </> : tab === "credit" ? footerButton("credit", "Correct Credit", { disabled: erased, primary: true })
+    : tab === "devices" ? footerButton("devices", "Log Out Devices", { disabled: !deviceTargets.length, primary: true }) : null;
+  const removal = dialog === "delete" || dialog === "erase" ? dialog : undefined;
+  const accessDialog = dialog === "grant" || dialog === "reset" || dialog === "trial" ? dialog : undefined;
+  const formId = `${id}-workspace-action`;
+  const logout = dialog === "devices" ? deviceConfirmation : undefined;
+  const validLogout = !!logout?.ids.length && logout.ids.every(value => liveDeviceIds.includes(value));
+
+  async function logOut(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!logout || !validLogout || action.busy) return;
+    const reply = await action.send(path, { action: "sign-out-selected", value: logout.ids, confirmed: true }, authCopy.selectedDevicesLoggedOut);
+    if (reply.ok || reply.status === 409) setDeviceSelection([]);
+    if (reply.ok) closeDialog();
+    else if (reply.status === 409) onRefreshDetails?.();
+  }
+  async function changeBlock(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (action.busy) return;
+    const reply = await action.send(path, { action: blocked ? "unblock" : "block", value: new FormData(event.currentTarget).get("reason") },
+      blocked ? "Account unblocked." : authCopy.blockedDevicesLoggedOut);
+    if (reply.ok) closeDialog();
+  }
+  function panel(value: Tab, children: ReactNode) {
+    return <WorkspacePanel as="div" key={value} role="tabpanel" id={`${id}-${value}-panel`} aria-labelledby={`${id}-${value}-tab`}
+      tabIndex={0} hidden={tab !== value} data-user-tab={value}>{visited.has(value) && children}</WorkspacePanel>;
+  }
+  return <CanonicalDetail data-user-detail={account.id} data-user-presentation="workspace">
+    <UserDetailTabs tabs={workspaceTabs} current={tab} id={id} onSelect={selectTab} />
+    <RecordScroll ref={content}>
+      <RecordBody>
+        {panel("overview", <AccountFacts aria-label="Account summary" data-user-summary>
+          <div><dt>Phone number</dt><dd>{account.phone ? identity : "Not available"}</dd></div>
+          <div><dt>Phone ownership</dt><dd>{account.phoneVerifiedAt ? <>Verified · <AccountDate value={account.phoneVerifiedAt} /></>
+            : account.phone ? "Unverified" : "Not available"}</dd></div>
+          <div><dt>Account status</dt><dd><AccountStatus>
+            <Badge $tone={erased ? "muted" : blocked ? "warning" : "good"}>{erased ? "Erased" : blocked ? "Blocked" : "Active"}</Badge>
+            {!erased && <TextAction type="button" aria-haspopup="dialog" disabled={action.busy} onClick={() => openDialog("block")}>{blocked ? "Unblock" : "Block"}</TextAction>}
+          </AccountStatus>{account.blockedReason && <BlockedNote role="note">{account.blockedReason}</BlockedNote>}</dd></div>
+          <div><dt>Registered</dt><dd><AccountDate value={account.createdAt} /></dd></div>
+          <div><dt>Last login</dt><dd><AccountDate value={account.lastSignInAt} /></dd></div>
+          <div><dt>Active devices</dt><dd>{account.devices.length} of 2</dd></div>
+          <div><dt>Access</dt><dd>{access?.paidAccess === "off" && !blocked && !erased ? "Paid Access is off"
+            : access?.current ? <>{access.current.sourceLabel} · Until <AccountDate value={access.current.endsAt} /></>
+            : access ? "No current access" : "Not available"}</dd></div>
+          <div><dt>Account ID</dt><dd><Mono as="span">{account.id}</Mono></dd></div>
+        </AccountFacts>)}
+        {panel("access", access ? <UserAccess accountId={account.id} summary={access} action={action} active={tab === "access"}
+          onAdjustTrial={() => openDialog("trial")} {...(onSessionEnded ? { onSessionEnded } : {})} /> : <MutedText>Access settings are temporarily unavailable.
+          {onRefreshDetails && <TextAction type="button" onClick={onRefreshDetails}>Retry</TextAction>}</MutedText>)}
+        {panel("payments", <UserPaymentsTab accountId={account.id} plans={plans} action={action} active={tab === "payments"}
+          onPaymentChanged={affectsAccess => {
+            setCreditRevision(revision => revision + 1);
+            if (onPaymentChanged) onPaymentChanged(affectsAccess);
+            else onRefreshDetails?.();
+          }}
+          {...(onSessionEnded ? { onSessionEnded } : {})} />)}
+        {panel("credit", <UserCreditTab account={account} active={tab === "credit"} revision={creditRevision}
+          {...(onSessionEnded ? { onSessionEnded } : {})} />)}
+        {panel("devices", <UserDevicesTab devices={account.devices} selectedIds={deviceTargets} onSelectionChange={setDeviceSelection} />)}
+      </RecordBody>
+    </RecordScroll>
+    {footer && <ContextFooter $pair={tab === "overview" || tab === "access"} role="group" aria-label={`${tabLabels[tab]} actions`} data-user-actions>{footer}</ContextFooter>}
+    {dialog === "login" && canEditLogin && account.phone && <EditLogin path={path} phone={account.phone} action={action}
+      canManagePasswords={canManagePasswords} from={initialAction} onClose={closeDialog} />}
+    {accessDialog && access && <UserAccessDialog mode={accessDialog} accountId={account.id} summary={access} plans={plans} action={action}
+      onClose={closeDialog} {...(onRefreshDetails ? { onConflict: onRefreshDetails } : {})}
+      {...(onSessionEnded ? { onSessionEnded } : {})} />}
+    {dialog === "credit" && !erased && <UserReviewDialog open title="Correct Credit" busy={action.busy} onClose={closeDialog}
+      footer={<><ActionButton type="button" disabled={action.busy} onClick={closeDialog}>Cancel</ActionButton>
+        <ActionButton type="submit" form={formId} disabled={action.busy} $variant="primary">Apply correction</ActionButton></>}>
+      <MutedText>Account {identity}</MutedText><ActionNotices action={action} />
+      <UserCreditCorrection account={account} action={action} formId={formId} onSaved={() => {
+        setCreditRevision(revision => revision + 1); closeDialog();
+      }} onConflict={() => {
+        setCreditRevision(revision => revision + 1); onRefreshDetails?.();
+      }} />
+    </UserReviewDialog>}
+    {logout && <UserReviewDialog open title="Log Out Devices" busy={action.busy} onClose={closeDialog} footer={<>
+      <ActionButton type="button" disabled={action.busy} onClick={closeDialog}>Cancel</ActionButton>
+      <ActionButton type="submit" form={formId} disabled={action.busy || !validLogout} $variant="primary">Log out</ActionButton>
+    </>}>
+      <CompactForm id={formId} method="post" action={path} onSubmit={logOut}>
+        <MutedText>Account {identity}</MutedText>
+        <ActionNotices action={action} />
+        <MutedText>Log out {logout.ids.length === 1 ? "this device" : `these ${logout.ids.length} devices`}?</MutedText>
+        <UserDeviceLogoutConfirmation devices={logout.devices} selectedIds={logout.ids} />
+      </CompactForm>
+    </UserReviewDialog>}
+    {dialog === "block" && !erased && <UserReviewDialog open title={blocked ? "Unblock account" : "Block account"}
+      busy={action.busy} onClose={closeDialog} footer={<>
+        <ActionButton type="button" disabled={action.busy} onClick={closeDialog}>Cancel</ActionButton>
+        <ActionButton type="submit" form={formId} disabled={action.busy} $variant="primary">{blocked ? "Unblock" : "Block"}</ActionButton>
+      </>}>
+      <CompactForm id={formId} method="post" action={path} onSubmit={changeBlock}>
+        <MutedText>Account {identity}</MutedText>
+        <ActionNotices action={action} />
+        <MutedText>{blocked ? authCopy.unblockHelp : authCopy.blockHelp}</MutedText>
+        <FieldBlock label="Reason"><input name="reason" required maxLength={200} disabled={action.busy} /></FieldBlock>
+      </CompactForm>
+    </UserReviewDialog>}
+    {removal && <UserReviewDialog open title={userActionLabel(removal)} busy={action.busy} onClose={closeDialog} footer={<>
+      <ActionButton type="button" disabled={action.busy} onClick={closeDialog}>Cancel</ActionButton>
+      <DangerButton type="submit" form={formId} disabled={action.busy || !confirmed}>{userActionLabel(removal)}</DangerButton>
+    </>}>
+      <div data-user-action-dialog={removal} ref={removalBody}>
+        <MutedText>Account {identity}</MutedText>
+        <ActionNotices action={action} />
+        <ConfirmedRemoval formId={formId} confirmed={confirmed} onConfirmedChange={setConfirmed}
+          kind={removal} account={account} action={action} onSaved={removal === "delete" ? onDeleted : closeDialog} />
+        {removal === "delete" && !erased && <SensitiveOptions>
+          <ActionButton type="button" disabled={action.busy} onClick={() => {
+            openDialog("erase"); requestAnimationFrame(() => removalBody.current?.querySelector("input")?.focus());
+          }}>Erase personal data instead</ActionButton>
+        </SensitiveOptions>}
+      </div>
+    </UserReviewDialog>}
+    {dialog === "note" && !erased && <UserReviewDialog open title="Edit admin note" busy={action.busy} onClose={closeDialog}
+      footer={<ActionButton type="submit" form={formId} disabled={action.busy || !noteDirty} $variant="primary">Save note</ActionButton>}>
+      <ActionNotices action={action} />
+      <OwnerNote account={account} action={action} formId={formId} onDirtyChange={setNoteDirty} onSaved={closeDialog} />
+    </UserReviewDialog>}
+  </CanonicalDetail>;
+}
+
+const accountDate = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Kampala", dateStyle: "medium", timeStyle: "short", hourCycle: "h23" });
+function AccountDate({ value }: { value: string | undefined }) {
+  return value ? <time dateTime={value}>{accountDate.format(new Date(value))} EAT</time> : "Not available";
+}
+
+type LoginReview = Readonly<{ change?: { newPhone: string; verifiedBy: string; requestId: string }; resetPassword: boolean }>;
+
+function EditLogin({ path, phone, action, canManagePasswords, from, onClose }: {
+  path: string; phone: string; action: CodeAction; canManagePasswords: boolean; from: UserIndividualAction | undefined; onClose: () => void;
+}) {
+  const id = useId();
+  const router = useRouter();
+  const [changeNumber, setChangeNumber] = useState(from === "number");
+  const [resetPassword, setResetPassword] = useState(from === "password-reset" && canManagePasswords);
+  const [newPhone, setNewPhone] = useState("256");
+  const [verifiedBy, setVerifiedBy] = useState("");
+  const [review, setReview] = useState<LoginReview>();
+  const [partial, setPartial] = useState<{ message: string; retry: boolean }>();
+  const [continuing, setContinuing] = useState(false);
+  const request = useRef<{ scope: string; id: string } | undefined>(undefined);
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
+  const busy = action.busy || continuing;
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    if (!review) {
+      if (!changeNumber && !resetPassword) return;
+      const scope = `${newPhone}:${verifiedBy}`;
+      if (changeNumber && request.current?.scope !== scope) request.current = { scope, id: crypto.randomUUID() };
+      setReview({ resetPassword, ...(changeNumber && request.current ? { change: { newPhone, verifiedBy, requestId: request.current.id } } : {}) });
+      requestAnimationFrame(() => reviewHeading.current?.focus());
+      return;
+    }
+    const reply = await action.send(path, { action: "edit-login", expectedPhone: phone, confirmed: true, ...review },
+      review.change ? "Remaining benefits moved to the new number." : "", !!review.change);
+    if (!reply.ok) return;
+    if (typeof reply.body.recoveryError === "string") {
+      setPartial({ message: reply.body.recoveryError, retry: reply.body.recoveryRetry === true });
+      return;
+    }
+    if (typeof reply.body.requestId === "string") {
+      setContinuing(true);
+      router.push(`/admin/password-requests?${new URLSearchParams({ requestId: reply.body.requestId })}`);
+    } else onClose();
+  }
+  return <UserReviewDialog open title="Edit Login" busy={busy} onClose={onClose} footer={<>
+    {!partial && review && <ActionButton type="button" disabled={busy} onClick={() => {
+      action.clearFeedback(); setReview(undefined);
+    }}>Back</ActionButton>}
+    <ActionButton type="button" disabled={busy} onClick={onClose}>{partial ? "Close" : "Cancel"}</ActionButton>
+    {(!partial || partial.retry) && <ActionButton $variant="primary" type="submit" form={id}
+      disabled={busy || !changeNumber && !resetPassword}>{partial ? "Retry password request" : review ? "Confirm" : "Review"}</ActionButton>}
+  </>}>
+    <CompactForm id={id} method="post" action={path} onSubmit={submit} data-user-action-dialog="edit-login">
+      <MutedText>Registered number +{formatPhone(phone)}</MutedText>
+      <ActionNotices action={action} />
+      {partial ? <MutedText role="alert">{partial.message}</MutedText> : review ? <>
+        <h3 ref={reviewHeading} tabIndex={-1}>Review login changes</h3>
+        {review.change && <MutedText>Move remaining access, credit, referral days, and any renewal setting to +{formatPhone(review.change.newPhone)}.
+          Existing reset authorizations for both accounts expire. The original account can still sign in without the transferred benefits.</MutedText>}
+        {review.resetPassword && <MutedText>Verify control of the {review.change ? "new" : "registered"} number in Password Requests before generating a
+          single-use 24-hour link. Completing the reset signs out existing sessions.</MutedText>}
+      </> : <>
+        <CheckField><input type="checkbox" checked={changeNumber} onChange={event => setChangeNumber(event.currentTarget.checked)} />
+          Change Phone Number</CheckField>
+        <CheckField><input type="checkbox" checked={resetPassword} disabled={!canManagePasswords}
+          onChange={event => setResetPassword(event.currentTarget.checked)} /> Reset Password</CheckField>
+        {changeNumber && <>
+          <PhoneInput label="New phone number" name="newPhone" required value={newPhone} onValueChange={setNewPhone} hint="" />
+          <FieldBlock label="Ownership verified by"><select value={verifiedBy} onChange={event => setVerifiedBy(event.currentTarget.value)} required>
+            <option value="">Choose verification</option><option value="old-number">Old number</option><option value="payment-details">Payment details</option>
+          </select></FieldBlock>
+        </>}
+      </>}
+    </CompactForm>
+  </UserReviewDialog>;
 }
 
 function DeviceDetails({ device, number }: { device: OwnerUser["devices"][number]; number: number }) {
@@ -289,17 +550,10 @@ function DeviceDetails({ device, number }: { device: OwnerUser["devices"][number
     <RowMeta>Last seen {formatPeriodEnd(new Date(device.lastSeenAt))} · Expires {formatPeriodEnd(new Date(device.expiresAt))}</RowMeta></>;
 }
 
-const AccountActionsFooter = styled(RecordFooter)<{ $workspace: boolean }>`
+const AccountActionsFooter = styled(RecordFooter)`
   && > [data-user-actions] { padding-inline: 0; }
   ${media.desktop} { && > [data-user-actions] { padding-block: 0; } }
   ${media.belowDesktop} { && { padding-block: 0; } }
-  ${({ $workspace }) => $workspace && css`
-    justify-content: flex-start;
-    && > [data-user-actions] {
-      gap: var(--gh-spacing-1_5);
-      > button { font-size: var(--gh-font-secondary); }
-    }
-  `}
 `;
 
 function OwnerNote({ account, action, formId, onDirtyChange, onSaved }: {
@@ -363,35 +617,9 @@ function ConfirmedRemoval({ kind, account, action, onSaved, formId, confirmed, o
   </CompactForm>;
 }
 
-const WorkspaceAccountTop = styled(AccountTop)`
-  flex-direction: row; justify-content: space-between; align-items: center;
-  gap: var(--gh-spacing-2);
-  > div:first-child { min-inline-size: 0; }
-  h2 { font-size: var(--gh-font-subheading); }
-  ${media.desktop} { padding-block: var(--gh-spacing-3); }
-`;
-const NoteMenuSlot = styled.div<{ $onDesktop: boolean }>`
-  flex: none;
-  ${({ $onDesktop }) => !$onDesktop && css`${media.desktop} { display: none; }`}
-`;
-const WorkspaceTabs = styled(DetailTabs)`
-  justify-self: stretch;
-  gap: var(--gh-spacing-1);
-  padding-inline: var(--gh-spacing-2);
-  border-block-end: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};
-  border-radius: ${({ theme }) => theme.radius.none};
-  > button, > button[aria-selected="true"] {
-    flex: 0 0 auto;
-    font-size: var(--gh-font-secondary);
-    background: transparent;
-    border-block-end: var(--gh-stroke-strong) solid transparent;
-  }
-  > button[aria-selected="true"] {
-    color: ${({ theme }) => theme.color.link};
-    border-block-end-color: currentColor;
-  }
-`;
 const AccountFacts = styled(FactList)`
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--gh-size-64)), 1fr));
   && > div {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
@@ -402,22 +630,39 @@ const AccountFacts = styled(FactList)`
   }
   dd { text-align: start; overflow-wrap: anywhere; }
 `;
-const RemovalTrigger = styled(DangerButton)`
-  justify-self: start;
+const AccountStatus = styled.span`
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--gh-spacing-1_5);
+  > button { padding-inline: var(--gh-spacing-1_5); }
 `;
-const DetailCard = styled(RecordCard)<{ $workspace: boolean }>`
-  ${({ $workspace }) => $workspace ? css`
+const CanonicalDetail = styled(RecordCard)`
+  &&& {
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    gap: 0;
     background: ${({ theme }) => theme.color.surface};
-    ${RecordBody} { gap: var(--gh-spacing-2_5); padding: var(--gh-spacing-2_5) ${({ theme }) => theme.layout.sectionPadding}; }
-    [data-user-tab] { border-radius: ${({ theme }) => theme.radius.none}; }
-    ${TabBody} { padding: var(--gh-spacing-1) 0 0; }
-    ${RecordRow} { padding-inline: 0; }
-    ${QuickActions} {
-      display: flex; flex-wrap: wrap;
-      > button { flex: 0 1 auto; inline-size: auto; padding-inline: var(--gh-spacing-2_5); }
-      ${media.belowDesktop} { > button { flex: 1 1 auto; } }
+  }
+  ${RecordBody} { padding: var(--gh-spacing-2_5) ${({ theme }) => theme.layout.sectionPadding}; }
+`;
+const WorkspacePanel = styled(Panel)`
+  && { padding: 0; min-inline-size: 0; border: 0; border-radius: ${({ theme }) => theme.radius.none}; }
+  &[hidden] { display: none; }
+`;
+const ContextFooter = styled(RecordFooter)<{ $pair: boolean }>`
+  &&& {
+    display: flex; flex-wrap: nowrap; align-items: center;
+    justify-content: ${({ $pair }) => $pair ? "space-between" : "flex-end"};
+    gap: var(--gh-spacing-1_5);
+    padding-block: var(--gh-spacing-1);
+    > button {
+      flex: 0 1 auto; min-inline-size: 0; min-block-size: var(--form-control-height);
+      padding-inline: var(--gh-spacing-2); white-space: nowrap;
+      font-size: var(--gh-font-secondary);
     }
-  ` : css`
+    ${media.belowDesktop} {
+      > button { flex: 1 1 auto; }
+    }
+  }
+`;
+const StudyDetailCard = styled(RecordCard)`
     ${AccountTop} {
       h2 { display: flex; align-items: center; gap: var(--gh-spacing-2); font-size: var(--gh-font-section); }
       [data-payment-logo] { inline-size: var(--gh-size-7); block-size: var(--gh-size-5); }
@@ -444,5 +689,4 @@ const DetailCard = styled(RecordCard)<{ $workspace: boolean }>`
     }
     ${TabBody} { gap: var(--gh-spacing-2_5); padding: var(--gh-spacing-2_5); }
     ${media.belowDesktop} { ${AccountTop} { align-items: stretch; } }
-  `}
 `;

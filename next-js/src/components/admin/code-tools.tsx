@@ -32,7 +32,8 @@ import { NetworkChoice } from "./network-choice";
 import { balancedCodePresentation, codePresentation } from "./code-presentation-styles";
 
 type CodeRequest = typeof postAdmin;
-type CodeActionOptions = Readonly<{ request: CodeRequest; localOnly?: boolean }>;
+type CodeActionOptions = Readonly<{ request: CodeRequest; localOnly?: boolean; refreshRoute?: boolean }>;
+type SavedAction = Readonly<{ path: string; body: unknown }>;
 /** Keep the access decision visible alongside the separate payment notification outcome. */
 export function grantNotice(body: AdminReply["body"]): string | null {
   const credit = typeof body.creditAddedUgx === "number" && typeof body.balanceUgx === "number"
@@ -42,7 +43,7 @@ export function grantNotice(body: AdminReply["body"]): string | null {
   const line = `${body.status === "approved" ? "Approved" : "Granted"} · access until ${formatPeriodEnd(new Date(body.endsAt))}`;
   return [line, credit, paymentNotificationNotice(body.notification)].filter(Boolean).join(" · ");
 }
-export function useCodeAction(onChanged?: () => Promise<void>, options?: CodeActionOptions) {
+export function useCodeAction(onChanged?: (saved: SavedAction) => Promise<void>, options?: CodeActionOptions) {
   const router = useRouter(), [busy, setBusy] = useState(false), [message, setMessage] = useState(""), [notice, setNotice] = useState(""), [duplicateId, setDuplicateId] = useState<string | null>(null);
   const inFlight = useRef(false), mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -61,12 +62,12 @@ export function useCodeAction(onChanged?: () => Promise<void>, options?: CodeAct
         if (mounted.current) onSaved?.();
         if (refresh) {
           if (onChanged) {
-            try { await onChanged(); }
+            try { await onChanged({ path, body }); }
             catch { setMessage("The change was saved, but the latest data could not be loaded. Refresh to update this screen."); }
           }
           if (!options?.localOnly && path.startsWith("/api/admin/payments/")) void refreshPendingPayments(true);
           // Invalidate server-seeded history entries while retaining the current view if revalidation fails.
-          if (!options?.localOnly) refreshAdmin();
+          if (!options?.localOnly && options?.refreshRoute !== false) refreshAdmin();
         }
       }
       else {
@@ -158,24 +159,27 @@ const GrantButton = styled(ActionButton)<{ $inline: boolean }>`
   ${({ $inline }) => $inline && css`${media.desktop} { inline-size: auto; justify-self: start; }`}
 `;
 /** One set of access-period actions for Codes and premium access history. */
-export function CodeActions({ code, action, onRevoked }: { code: OwnerCode; action: CodeAction; compact?: boolean; onRevoked?: () => void }) {
+export function CodeActions({ code, action, onRevoked, userPath }: { code: OwnerCode; action: CodeAction; compact?: boolean;
+  onRevoked?: () => void; userPath?: string }) {
   const [operation, setOperation] = useState<"extend" | "revoke" | null>(null), id = useId();
   const locked = action.busy || code.status === "revoked";
+  const path = userPath ?? "/api/admin/codes";
   function open(next: "extend" | "revoke") { action.clearFeedback(); setOperation(next); }
   function close() { if (!action.busy) setOperation(null); }
   async function save(input: { action: "extend"; days: number } | { action: "revoke"; reason: string }) {
     if (locked) return;
-    const reply = await action.send("/api/admin/codes", { id: code.id, ...input }, input.action === "extend" ? "Access period extended." : "Access period revoked.");
+    const reply = await action.send(path, { id: code.id, ...input, action: userPath ? `${input.action}-access-period` : input.action },
+      input.action === "extend" ? "Access period extended." : "Access period revoked.");
     if (reply.ok) {
       setOperation(null);
       if (input.action === "revoke") onRevoked?.();
     }
   }
   return <CodeTools role="group" aria-label={`Actions for ${code.reference}`} data-record-actions>
-    {code.source !== "referral" && <ActionButton type="button" disabled={locked} aria-haspopup="dialog" onClick={() => open("extend")}>Extend</ActionButton>}
+    {code.source !== "referral" && (!userPath || code.source !== "trial") && <ActionButton type="button" disabled={locked} aria-haspopup="dialog" onClick={() => open("extend")}>Extend</ActionButton>}
     <DangerButton type="button" disabled={locked} aria-haspopup="dialog" onClick={() => open("revoke")}>Revoke</DangerButton>
     {operation === "extend" && <RecordFormDialog id={`${id}-extend`} title="Extend access" submitLabel="Extend" formId={`${id}-days`} busy={action.busy} onClose={close}>
-      <form id={`${id}-days`} method="post" action={action.localOnly ? "#" : "/api/admin/codes"} onSubmit={event => {
+      <form id={`${id}-days`} method="post" action={action.localOnly ? "#" : path} onSubmit={event => {
         event.preventDefault(); void save({ action: "extend", days: Number(new FormData(event.currentTarget).get("days")) });
       }}><FormStack><FieldBlock label="Extend by (days)"><input type="number" name="days" inputMode="numeric" min={1} max={60} defaultValue={1} required disabled={locked} /></FieldBlock>
         {action.message && <ActionNotices action={action} />}</FormStack></form>

@@ -19,7 +19,8 @@ export function FreeTrialControl({ locale, trial, days, showHistory = false, act
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [activated, setActivated] = useState<Extract<TrialStatus, { state: "active" }> | null>(null);
   const status = trial?.state === "available" && activated ? activated : trial;
-  if (!status || status.state === "available" && days < 1 || !showHistory && (status.state === "expired" || status.state === "forfeited")) return null;
+  const offerDays = status?.state === "available" ? status.days ?? days : days;
+  if (!status || status.state === "available" && offerDays < 1 || !showHistory && (status.state === "expired" || status.state === "forfeited")) return null;
   async function activate() {
     if (inFlight.current) return;
     inFlight.current = true; setBusy(true); setError("");
@@ -34,7 +35,7 @@ export function FreeTrialControl({ locale, trial, days, showHistory = false, act
   return <AccountBlock aria-label={m.text("freeTrial.label")} aria-busy={busy || pending} data-free-trial={status.state}>
     <AccountBlockText>
       <AccountFine id={description} role="status">{status.state === "available"
-        ? m.plural("freeTrial.offer", days)
+        ? m.plural("freeTrial.offer", offerDays)
         : status.state === "active" ? m.text("freeTrial.activeUntil", { end: formatPeriodEnd(new Date(status.endsAt)) })
           : m.text(status.state === "expired" ? "freeTrial.expired" : "freeTrial.forfeited")}</AccountFine>
       {error && <AccountError role="alert">{error}</AccountError>}

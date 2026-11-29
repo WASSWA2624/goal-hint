@@ -30,7 +30,7 @@ const Status = styled.span`
   ${media.desktop} { max-inline-size: ${({ theme }) => theme.layout.readingMaxWidth}; }
 `;
 
-export function ShowMore({ hasMore, onShowMore, messages, loading = false, failed = false, disabled = false, className }: {
+export function ShowMore({ hasMore, onShowMore, messages, loading = false, failed = false, disabled = false, className, label, loadingLabel }: {
   hasMore: boolean;
   onShowMore: () => void;
   messages: Messages;
@@ -38,6 +38,8 @@ export function ShowMore({ hasMore, onShowMore, messages, loading = false, faile
   failed?: boolean;
   disabled?: boolean;
   className?: string;
+  label?: string;
+  loadingLabel?: string;
 }) {
   if (!hasMore) return null;
   const blocked = disabled || loading;
@@ -46,7 +48,8 @@ export function ShowMore({ hasMore, onShowMore, messages, loading = false, faile
     <Action variant="quiet" type="button" data-show-more aria-disabled={blocked || undefined} aria-busy={loading || undefined}
       onClick={() => { if (!blocked) onShowMore(); }}>
       {loading ? <Progress><path d="M12 3a9 9 0 1 1-9 9" /></Progress> : <ChevronDownIcon />}
-      <span aria-live="polite">{messages.text(loading ? "history.loading" : failed ? "pagination.retryMore" : "pagination.showMore")}</span>
+      <span aria-live="polite">{loading ? loadingLabel ?? messages.text("history.loading")
+        : failed ? messages.text("pagination.retryMore") : label ?? messages.text("pagination.showMore")}</span>
     </Action>
   </Frame>;
 }

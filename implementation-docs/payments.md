@@ -28,6 +28,8 @@ Changing the payment method or wallet contribution updates the Pay preview in pl
 
 The review shows the reported and verified values, evidence, amount due and expected wallet credit. It also exposes part-paid, disputed and unallocated-funds views. **Approve and next** advances through loaded pending requests or opens the next pending request by link. A payment link from Audit loads the exact report against its current status. On compact screens, **View user** opens that account in the Users workspace. [Receipt review](../next-js/src/components/admin/checkout-review-view.tsx), [payment detail](../next-js/src/components/admin/payment-review.tsx), [audit links](../next-js/src/domain/admin-audit-links.ts).
 
+The Payments tab in **Admin → Users** pages the selected account's records and opens an exact review inline on desktop or in a dialog on smaller screens. It reuses the owner review decisions and version checks. Row selection is available for inspection. [User payments tab](../next-js/src/components/admin/user-records.tsx), [account-scoped review reads](../next-js/src/server/admin/user-records.ts).
+
 The owner compares manual evidence with the actual transfer and records verified amount, receiving account and time. Flagged evidence needs a review finding before allocation. Ownership resolution requires the verified sender and confirmation of contact with that payer. Allocated receipts retain their original destination. The review API checks the request revision, so a concurrent decision requires refreshing before another write. [Owner action API](../next-js/src/app/api/admin/payments/[id]/route.ts), [verification and decision transaction](../next-js/src/server/admin/checkout-review.ts).
 
 ## Flutterwave hosted checkout

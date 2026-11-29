@@ -46,7 +46,7 @@ test("member write routes use the shared factories; sign-in and device managemen
   for (const [segment, factory] of [["sign-in", "createMemberSignInHandler"], ["sign-out", "createMemberSignOutHandler"], ["devices", "createMemberDevicesHandler"]]) {
     const route = `src/app/api/account/${segment}/route.ts`;
     assert.ok(memberRoutes.includes(route));
-    assert.match(await source(route), new RegExp(`export const POST = ${factory}\\(\\);`));
+    assert.match(await source(route), new RegExp(`export const POST = (?:${factory}\\(\\)|withRequestTiming\\("[^"]+", ${factory}\\(\\)\\));`));
   }
   for (const segment of ["payments", "checkout"]) assert.match(await source(`src/app/api/account/${segment}/route.ts`), /createCheckoutHandlers/);
   for (const mode of ["off", "on"]) for (const member of [null, { blocked: false }, { blocked: true }]) {
@@ -110,7 +110,7 @@ test("every /api/admin route except sign-in exports only handlers wrapped in the
       continue;
     }
     assert.match(text, /import \{[^}]*\badminRoute\b[^}]*\} from "(\.\.\/)+server\/admin\/admin-http\.ts";/, route);
-    for (const { name, value } of handlers) assert.match(value, /^adminRoute\(/, `${route}: ${name} uses the shared guard`);
+    for (const { name, value } of handlers) assert.match(value, /^(?:withRequestTiming\("[^"]+", )?adminRoute\(/, `${route}: ${name} uses the shared guard`);
     // Only sign-out may run without a verifiable session, so a lapsed session or a storage error can never keep the cookie.
     if (route === signOutRoute) assert.match(handlers[0].value, /, \{ session: "optional" \}\)$/, route);
     else assert.doesNotMatch(text, /\bsession:\s*["'`]optional/, `${route} requires an owner session`);

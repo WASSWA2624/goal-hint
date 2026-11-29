@@ -67,9 +67,10 @@ async function verifyReceipts(tx: Prisma.TransactionClient, row: { id: string; s
 
 export function createCheckoutReview(database: DatabaseRuntime, now = Date.now) {
   return {
-    async detail(id: string, includeEvents = true) {
+    async detail(id: string, includeEvents = true, accountId?: string) {
       return database.query(async tx => {
-        const row = await tx.paymentSubmission.findUnique({ where: { id }, select: { workflowVersion: true, revision: true, walletUgx: true,
+        const row = await tx.paymentSubmission.findUnique({ where: accountId ? { id_accountId: { id, accountId } } : { id },
+          select: { workflowVersion: true, revision: true, walletUgx: true,
           referralDays: true, receivingNumber: true, reservationActive: true, reservationUntil: true, priceUgx: true, status: true } });
         if (!row || row.workflowVersion !== 2) return null;
         const claims = await tx.paymentReceiptClaim.findMany({ where: { submissionId: id }, orderBy: [{ createdAt: "asc" }, { id: "asc" }],

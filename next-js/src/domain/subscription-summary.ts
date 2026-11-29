@@ -9,13 +9,13 @@ import type { SubscriptionPeriod } from "./subscription-period.ts";
  */
 export type SubscriptionSummary = Readonly<{ activeUntil: string | null; paymentPending: boolean; canSubscribe: boolean;
   creditUgx: number; autoRenew: boolean; renewsFromCredit: boolean; offer?: SubscriptionOffer; expired?: boolean }>;
-export type TrialStatus = Readonly<{ state: "available" | "forfeited" }>
+export type TrialStatus = Readonly<{ state: "available"; days?: number }> | Readonly<{ state: "forfeited" }>
   | (Readonly<{ state: "active" }> | Readonly<{ state: "expired" }>) & Readonly<{ startsAt: string; endsAt: string }>;
 export type SubscriptionStatus = Pick<SubscriptionSummary, "activeUntil" | "paymentPending" | "creditUgx" | "autoRenew" | "renewsFromCredit" | "expired">
   & Readonly<{ trial?: TrialStatus }>;
 
-export function offeredTrialDays(settings: Readonly<{ paywallMode: string; trialDays: number }> | null): number {
-  return settings?.paywallMode === "on" ? settings.trialDays : 0;
+export function offeredTrialDays(settings: Readonly<{ paywallMode: string; trialDays: number }> | null, overrideDays?: number | null): number {
+  return settings?.paywallMode === "on" ? Math.max(0, overrideDays ?? settings.trialDays) : 0;
 }
 
 /** An account with no credit or auto-renewal, as older servers and signed-out states report it. */
