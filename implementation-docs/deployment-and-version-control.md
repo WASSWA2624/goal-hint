@@ -40,6 +40,10 @@ Follow-up `29406d9e`, build `LErr1OEhcZEtF83THg0PB`, added a same-document Best 
 
 [Local launcher](../next-js/scripts/development.py), [database target guards](../next-js/scripts/database.py), [VPS staging and production runbook](../next-js/docs/deployment/how-to-deploy.md#vps-staging-and-release-promotion), [Best Slips worker operations](../next-js/docs/daily-slip-publications.md).
 
+### Matches and Slips staging release
+
+On 29 November 2026, staging activated `c3ce2538`, Next build `3AgFtcKnsj3OBqs-qguky`, from archive SHA-256 `58e120740861cf4fa568e5cbc2aabc8220d183bef4b44c1a440290e297caf3cf`. The first attempt restored the previous active release after the Chrome gate expected a combined Others card. The retry reused the same application build and checked the six current cards. HTTPS and Chrome passed, and the receiver verified all 95 required migrations. The hosted Chrome check covered both screens and browser history with staging's limited coverage. Both screens served HTTP 200 with `noindex` and six cards in two rows at 390px in light and dark mode. Local populated fixtures covered historical order and retained results during failed refreshes. The production receipt remained at `29406d9e` when checked after staging activation. [Browser gate](../next-js/scripts/verify-hosted-feed-browser.mjs), [Matches and display](markets-and-display.md), [Best Slips](automatic-slips.md).
+
 ## Git, checks and packaging
 
 - GitHub `origin` holds code history. Develop on `development`, fast-forward `staging` to the approved commit, then fast-forward `production` after the staging deployment passes. Local and automated SSH operators use the same deploy command and strict host verification. [GitHub repository](https://github.com/WASSWA2624/goal-hint), [release runbook](../next-js/docs/deployment/how-to-deploy.md#vps-staging-and-release-promotion).
