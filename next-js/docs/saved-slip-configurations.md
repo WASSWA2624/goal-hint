@@ -9,11 +9,12 @@ the next build and updates the summary. Closing Filters discards the draft.
 **Reset Filters** restores the form defaults and keeps the saved presets.
 
 The management dialog shows the selection from **Custom Filters** and how many
-records are saved. **Save as new** stores a snapshot of the current form under
+records are saved. **Create**, **Update**, **Rename** and **Delete** appear in
+one horizontal row on phones and desktop. Create saves the current form under
 a new name and is available below the limit, even with no preset selected.
-**Update selected** saves the current form values to the selected preset after
-confirmation. **Rename**, **Delete** and **Use as default** also target that
-selection. Rename asks for a name and Delete asks for explicit confirmation.
+Update saves the current form values to the selected preset after confirmation.
+Rename, Delete and **Use as default** also target that selection. Rename asks
+for a name and Delete asks for explicit confirmation.
 Escape closes the active dialog and returns focus to its opener. Deleting the
 applied record clears its ID and preserves the Builder values.
 

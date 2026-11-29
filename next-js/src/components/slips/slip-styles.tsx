@@ -69,7 +69,7 @@ export const BuilderPanel = styled(Surface)`
     background: ${({ theme }) => theme.color.surface};
     border-radius: ${({ theme }) => theme.radius.surface};
   }
-  > header svg, [data-settings-symbol] svg, [data-slip-builder-options] svg {
+  [data-slip-builder-options] svg {
     stroke-width: calc((var(--gh-stroke-thin) + var(--gh-stroke-strong)) / 2);
   }
   [data-criteria-dialog] { ${filterDialogSurface} }
@@ -119,7 +119,7 @@ export const CriteriaForm = styled.form`
   display: flex; flex-direction: column; gap: var(--gh-spacing-1_5);
   min-inline-size: 0;
   padding: var(--gh-spacing-2) var(--builder-panel-inset);
-  ${media.desktop} { padding-block: var(--gh-spacing-1_5) var(--gh-spacing-3); }
+  ${media.desktop} { padding-block: var(--gh-spacing-2); }
   > [role="alert"] { margin: 0; }
 `;
 export const FieldGroup = styled.fieldset`

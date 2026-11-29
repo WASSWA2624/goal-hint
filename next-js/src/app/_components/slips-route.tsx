@@ -3,7 +3,7 @@ import "server-only";
 import { Suspense, type ComponentProps } from "react";
 import { getReportingDate, utcInstantFromEpochMilliseconds } from "@/domain/calendar";
 import { validTimeZone } from "@/domain/device-calendar";
-import { isSlipMarketFamily, isSlipMarketSelection, slipMarketFamilies, slipMarketOutcomeMaximumLength, slipMarketSelections,
+import { isSlipMarketFamily, isSlipMarketSelection, slipMarketFamilies, slipMarketOutcomeMaximumLength, slipMarketSelections, slipTeamGoalSides,
   type SlipMarketFamily, type SlipMarketSelection } from "@/domain/slip-markets";
 import { slipsHref } from "@/domain/navigation";
 import { defaultSlipCriteria, parseSlipCriteria, serializeSlipCriteria, SlipCriteriaError, slipInputFields, type SlipInputs } from "@/domain/slip-builder";
@@ -100,21 +100,26 @@ export function createSlipsRoute({ read = readPublicSlipBuild, instant = getShel
         const choices = values.flatMap((value) => value.split(",")).filter((value): value is SlipMarketSelection => isSlipMarketSelection(family, value));
         if (choices.length) initialOutcomes[family] = choices;
       }
+      const teamAutomatic = query["auto.team-goals"];
+      const initialAutomaticTeamGoals = error && typeof teamAutomatic === "string" && teamAutomatic.length <= "home,away".length
+        ? slipTeamGoalSides.filter(side => teamAutomatic.split(",").includes(side)) : criteria.automaticTeamGoals;
       const initialReuse = query.reuse === "0" ? false : query.reuse === "1"
         || Array.isArray(query.reuse) && query.reuse.length === 2 && query.reuse[0] === "0" && query.reuse[1] === "1" ? true : criteria.reuse;
       let jointEstimates = false;
       try { const binding = jointModel(); jointEstimates = !!binding && approvedSlipJointModel(binding, at); }
       catch { /* An unavailable estimator offers no whole-slip limits. */ }
-      // A criteria change or browser history navigation resets uncontrolled inputs to this server-owned draft.
-      const key = `${Object.keys(query).length ? "draft" : "defaults"}|${serializeSlipCriteria(criteria)}|${JSON.stringify(initialInputs)}|${initialTimeZone ?? ""}|${initialMarkets?.join(",") ?? ""}|${JSON.stringify(initialOutcomes)}|${initialReuse}|${error?.code ?? ""}|${jointEstimates}|${configurationId ?? ""}`;
+      // Criteria and history changes replace the draft within the mounted Builder.
+      const routeDraftKey = JSON.stringify([Object.keys(query).length > 0, serializeSlipCriteria(criteria).toString(),
+        initialInputs, initialTimeZone, initialMarkets, initialOutcomes, initialAutomaticTeamGoals, initialReuse, error, configurationId]);
       const draft: BuilderDraft = { locale, today, criteria, providerOdds: publicOddsEnabled(), error, initialInputs,
-        ...(initialTimeZone ? { initialTimeZone } : {}), initialOutcomes, initialReuse, jointEstimates, configurationId,
+        ...(initialTimeZone ? { initialTimeZone } : {}), initialOutcomes, initialReuse, jointEstimates, configurationId, routeDraftKey,
+        ...(initialAutomaticTeamGoals ? { initialAutomaticTeamGoals } : {}),
         applyDefault: Object.keys(rawQuery).length === 0, ...(initialMarkets ? { initialMarkets } : {}) };
       return <PublicShell showAccount locale={locale} today={today} current="slips" app compact>
         <SlipStack $builderFrame>
           <SlipBuilderChrome locale={locale} showAccount />
           <Suspense fallback={<SlipBuilderLoading locale={locale} criteria={criteria} jointEstimates={jointEstimates} />}>
-            <ServerThemeUntilHydrated><Content key={key} draft={draft} at={at} build={!error && query.build === "1"} /></ServerThemeUntilHydrated>
+            <ServerThemeUntilHydrated><Content draft={draft} at={at} build={!error && query.build === "1"} /></ServerThemeUntilHydrated>
           </Suspense>
         </SlipStack>
       </PublicShell>;

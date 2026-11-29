@@ -30,21 +30,14 @@ navigation. Controls use shared themed components.
 
 ## Responsive criteria layout
 
-The settings panel shows the criteria for the next build beneath a softly shaded
-heading. Each tile aligns its thin-stroke icon with the stacked label and
-medium-weight value. On desktop, the summary tiles form a compact four-column
-grid, and **Filters** and **Build slips** stack to the right of a divider. On
-compact screens, the heading includes a subtitle above a row of three tiles and
-a row of two tiles. Match reuse, the date and time window, and Markets use
-full-width rows. Narrow phones rearrange the tiles and stack the date and time
-value beneath its label. The actions sit side by side at the bottom.
-**Build slips** uses a blue tint, and **Filters** uses the neutral section color.
-Combined probability appears when enabled or when the applied criteria include
-its bounds.
-
-Labels and values each use one line. When the Markets value exceeds the
-available width, the panel shortens it with an ellipsis and shows a trailing `+`.
-Assistive technology receives the full value.
+The compact settings panel pairs each label with its applied value. The layout
+adapts to desktop and narrow phones and keeps **Filters** and **Build slips**
+within reach of the summary. The requested slip count is an upper bound. Odds,
+match count and pick probability show their applied bounds, including exact
+values and unrestricted maxima. The kickoff window includes the selected time
+zone. Combined probability appears when enabled or when the applied criteria
+include its bounds. Long market values wrap in place, and editing a draft or
+staging Markets changes leaves the applied summary untouched.
 
 Filters uses one editable form across screen sizes. It groups
 slip targets, individual odds and probability limits, the kickoff window,
@@ -54,14 +47,15 @@ and desktop mouse steppers fit inside the shared field.
 
 Signed-in visitors see **Custom Filters** and **Manage Custom Filters** at the
 top of this dialog. Selecting a preset fills the editable form. Apply updates
-the next build settings. Saving or updating a preset is a separate action in
-Manage. See [saved filters](saved-slip-configurations.md).
+the next build settings. **Create**, **Update**, **Rename** and **Delete** share
+one row in the management dialog. [Saved filters](saved-slip-configurations.md).
 
-Markets opens a searchable child dialog. Enabled families use Automatic until
-the user picks specific outcomes. Match goal lines pair Over and Under in
-ascending order. Team goal lines are opt-in and group the same pairs by team.
-Restore automatic defaults selects the original four families and clears
-outcome restrictions. Markets Apply stages its changes in Filters.
+**Markets** opens a searchable child dialog. An enabled group in **Automatic**
+mode lets the Builder consider every eligible outcome in that group. Checking
+specific outcomes restricts eligibility to those selections. Match goal lines
+pair Over and Under, and each team goal group has its own Automatic control.
+**Reset** enables every supported market in Automatic mode. **Apply** stages
+the changes for **Apply Filters**, which updates the summary and the next build.
 
 Apply validates and retains the current dialog's changes. Reset restores its
 defaults. Cancel and Escape
@@ -87,8 +81,8 @@ from 0 to 100 and step by 0.001. Match counts accept correctly grouped pasted
 numbers and step by one. Apply, Build and saving filters validate canonical
 values. The same named fields serve native GET submission without JavaScript.
 
-Empty numeric ranges stay editable as Any, with blank minima using their
-configured defaults.
+Blank optional maxima stay editable as Any. Total odds require a minimum.
+Other blank numeric minima use their configured defaults.
 Native dates retain calendar selection with valid supported years, an ordered
 date window of at most 31 days and valid ordered minute-resolution times.
 Incomplete date segments remain editable. Field warnings and the shared parser
@@ -108,13 +102,12 @@ browser-safe `src/domain/slip-builder.ts` contract:
 
 | Criteria | Supported values | Default |
 | --- | --- | --- |
-| Kickoff date range | Inclusive reporting dates, up to 31 days | Today through today |
-| Kickoff time range | Inclusive daily minutes in Africa/Kampala (EAT) | 00:00–23:59, all day |
-| Markets | Match result, double chance, match total goals, both teams to score and team total goals | First four |
-| Market outcomes | Automatic or one or more supported results within each selected family | Any (Automatic) |
+| Kickoff window | Continuous From–To interval in the selected time zone, inclusive of the end minute and up to 31 days | Today, 00:00–23:59 in Africa/Kampala |
+| Markets | Match result, double chance, match total goals, both teams to score and team total goals | All enabled |
+| Market outcomes | Automatic or one or more supported results within each enabled group. Home and away goals can use separate modes. | Automatic |
 | Total odds | Inclusive minimum from 1.01; optional maximum | 5.00–10.00 |
 | Individual selection odds | Inclusive minimum from 1.01; optional maximum | 1.01–Any |
-| Selection probability | Inclusive unrounded percentage bounds, 0–100; the stored Builder requires at least 75% per pick | 75–100% |
+| Pick probability | Inclusive unrounded percentage bounds, 0–100. Additional eligibility floors apply to provisional and extended goal sources. | 75–100% |
 | Combined probability | Optional `totalProbMin` / `totalProbMax`, inclusive percentage bounds, 0–100; requires a verified joint model | Blank (no joint filter) |
 | Selection count | Whole match counts, minimum 1; optional maximum | 1–Any |
 | Number of slips | 1–100 | 5 |
@@ -130,21 +123,21 @@ including after loading a criteria query.
 Each dialog's Reset restores only that dialog's fields. Apply retains those
 defaults; Cancel restores the values from before the dialog opened.
 
-Blank numeric minima use their defaults: 5.00 total odds, 1.01 individual odds,
-1 match, or 75% selection probability. An omitted total-odds maximum uses 10.00;
-an explicitly blank maximum means Any. Saved presets with older odds bounds
-below 1.01 load those bounds at 1.01.
+Blank individual odds, match count and pick probability minima use 1.01, one
+match and 75%, respectively. An omitted or blank maximum means Any when a total
+odds minimum is supplied. A fresh Builder starts with 5.00–10.00. Saved presets
+with older odds bounds below 1.01 load those bounds at 1.01.
 The pure criteria contract omits unrestricted total-odds, individual-odds, and
 match-count maxima; canonical GET serialization preserves them as blank fields.
 Explicit odds bounds use exact two-decimal hundredths within the safe-integer
 range, and explicit match counts use positive safe integers. Match counts above
-eight are accepted. Blank from-date uses today; blank to-date uses the chosen
-from-date, retaining the 31-day limit for explicit ranges.
-A partially supplied, reversed or malformed time
-range is invalid; equal endpoints select one minute. The time range applies on
-every day in the date range, including all seconds of the final minute. It does
-not represent an overnight range. Date and time calculations use the reporting
-timezone rather than the visitor's or server's local timezone.
+eight are accepted. Explicit `start`, `end` and `tz` encode a continuous kickoff
+window. Equal endpoints select one minute. A partially supplied, reversed or
+malformed interval fails validation. Legacy date and time URLs use recurring
+daily ranges in Africa/Kampala. For those URLs a blank from-date uses today, and a
+blank to-date uses the chosen from-date. Both forms include the last minute.
+When a zone repeats the same local clock minute, an exact interval can match
+either occurrence of that minute.
 
 The selection count is the number of match picks, not the number of participating
 clubs. Every slip contains at most one pick from any fixture, even when several
@@ -171,16 +164,19 @@ version of the same account-aware guidance without a duplicate lower action.
 
 The optional `outcomes` mapping stores explicit arrays per market family. Missing
 families mean Automatic. Native fields `picks.<family>` accept `auto` alone or a
-CSV/repeated list of explicit selections; Automatic cannot mix with manual
-selections. Explicit arrays must be nonempty and belong to that family. Valid
-submitted choices for an unchecked market are inactive drafts and are omitted
+CSV/repeated list of explicit selections. Explicit arrays must be nonempty and
+belong to that family. Valid submitted choices for an unchecked market are
+inactive drafts and are omitted
 from the resulting criteria, so native forms can deselect a market without
 JavaScript updating its outcome controls. Invalid choices still fail validation.
 Canonical serialization omits Automatic and inactive fields and orders manual
 selections by the Builder catalog. Regulation match totals and home or away
 team totals support Over and Under at 1.5, 2.5, 3.5, 4.5 and 5.5. The original
 match totals retain their outcome keys. Team totals use side-qualified keys,
-such as `picks.team-goals=home-under-2.5`.
+such as `picks.team-goals=home-under-2.5`. With a team-goal restriction,
+`auto.team-goals=away` keeps away goals Automatic in this example. Older
+`picks.team-goals` lists retain their meaning when no team Automatic parameter
+is present. A fully Automatic team-goal group needs no outcome parameters.
 
 Submission parsing bounds the number and size of entries before joining
 repeated values. It accepts the full set of native checkboxes under the 2 KiB

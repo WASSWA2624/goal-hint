@@ -41,16 +41,19 @@ function service(read, overrides = {}) {
   return createSlipBuildService({ read, consume: async () => {}, providerOdds: true, clock, ...overrides });
 }
 
-test('individual picks require at least 75 percent before display rounding', async () => {
+test('qualified base picks use the requested probability range before display rounding', async () => {
   const records = [record('below', {}, 0.74999), record('boundary')];
   const reader = service(async parameters => page(parameters, records));
   const input = criteria({ probMin: 0, totalMin: 200, teamsMin: 1, teamsMax: 1, markets: ['match-result'] });
   const result = await reader.query(input);
   assert.equal(result.state, 'generated');
-  assert.equal(result.data.qualifyingMatches, 1);
+  assert.equal(result.data.qualifyingMatches, 2);
   assert.deepEqual(result.data.slips.map(slip => slip.selections.map(({ fixtureId, probability }) => [fixtureId, probability])),
-    [[['boundary', 0.75]]]);
-  for (const bounds of [{ probMax: 74.999 }, { probMin: 75.001 }]) {
+    [[['boundary', 0.75]], [['below', 0.74999]]]);
+  const belowDefault = await reader.query({ ...input, probMax: 74.999 });
+  assert.equal(belowDefault.state, 'generated');
+  assert.deepEqual(belowDefault.data.slips.map(slip => slip.selections[0].fixtureId), ['below']);
+  for (const bounds of [{ probMin: 74.99, probMax: 74.998 }, { probMin: 75.001 }]) {
     const empty = await reader.query({ ...input, ...bounds });
     assert.equal(empty.state, 'no-qualifying');
     assert.deepEqual(empty.data.slips, []);

@@ -24,7 +24,7 @@ async function shell(route, query) {
   assert.equal(boundary.type, Symbol.for('react.suspense'));
   assert.equal(boundary.props.fallback.type.name, 'SlipBuilderLoading');
   const content = boundary.props.children.props.children;
-  return { fallback: boundary.props.fallback.props, finish: async () => (await content.type(content.props)).props };
+  return { content, fallback: boundary.props.fallback.props, finish: async () => (await content.type(content.props)).props };
 }
 
 test('Builder returns parsed controls before resolving access or reading an authorized build', async () => {
@@ -76,4 +76,17 @@ test('invalid, idle, guest and unresolved Builder visits never read the stored b
     assert.equal(reads, 0);
     if (query.slips === 'invalid') assert.equal(ready.error.field, 'slips');
   }
+});
+
+test('the Builder route passes criteria revisions without remounting the controls', async () => {
+  const route = createSlipsRoute({ resolveAccess: async () => full });
+  const baseline = await shell(route, {});
+  const edited = await shell(route, { markets: 'team-goals', 'picks.team-goals': 'away-under-2.5', 'auto.team-goals': 'home' });
+  assert.equal(baseline.content.key, null);
+  assert.equal(edited.content.key, null);
+  assert.notEqual(baseline.content.props.draft.routeDraftKey, edited.content.props.draft.routeDraftKey);
+  assert.deepEqual(edited.fallback.criteria.automaticTeamGoals, ['home']);
+  const ready = await edited.finish();
+  assert.deepEqual(ready.initialAutomaticTeamGoals, ['home']);
+  assert.deepEqual(ready.criteria.outcomes, { 'team-goals': ['away-under-2.5'] });
 });

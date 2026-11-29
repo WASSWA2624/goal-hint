@@ -9,9 +9,9 @@ import { publicPolicy } from "./public-policy.ts";
 import type { SlipForecastReference } from "./slip-forecast-reference.ts";
 import { slipProbabilityLowerBound } from "./slip-probability.ts";
 import type { EditorialSlipOffer, SlipBookmaker } from "./slip-quote.ts";
-import { additionalSlipGoalMarket, isSlipGoalExtensionSelection, isSlipMarketFamily, isSlipMarketSelection, matchesSlipForecast,
+import { additionalSlipGoalMarket, allowedSlipMarketOutcomes, isSlipGoalExtensionSelection, isSlipMarketFamily, isSlipMarketSelection, matchesSlipForecast,
   slipMarketFamilies, slipMarketOutcomeMaximumLength, slipMarketSelections, type SlipAdditionalGoalForecast, type SlipMarketFamily, type SlipMarketSelection,
-  type SlipTotal15Forecast } from "./slip-markets.ts";
+  slipTeamGoalSides, type SlipTeamGoalSide, type SlipTotal15Forecast } from "./slip-markets.ts";
 export type { SlipForecastReference } from "./slip-forecast-reference.ts";
 
 const maximumCandidates = 800;
@@ -35,6 +35,8 @@ export type SlipCriteria = Readonly<{
   markets: readonly SlipMarketFamily[];
   /** Missing family means Automatic; explicit choices use their own published probabilities and prices. */
   outcomes?: Readonly<Partial<Record<SlipMarketFamily, readonly SlipMarketSelection[]>>>;
+  /** Independent Automatic sides when team goals uses a partial selection. */
+  automaticTeamGoals?: readonly SlipTeamGoalSide[];
   /** Inclusive decimal odds bounds in hundredths; an omitted maximum means unrestricted. */
   totalMin: number; totalMax?: number; oddsMin: number; oddsMax?: number;
   /** Optional whole-slip probability percentage bounds require a qualified joint estimator. */
@@ -102,7 +104,7 @@ function fail(field: keyof SlipCriteria | "query", code: SlipCriteriaErrorCode):
 
 export function defaultSlipCriteria(today: string): SlipCriteria {
   const from = parseReportingDate(today);
-  return { dateFrom: from, dateTo: from, timeFrom: "", timeTo: "", markets: [...publicPolicy.markets],
+  return { dateFrom: from, dateTo: from, timeFrom: "", timeTo: "", markets: [...slipMarketFamilies],
     totalMin: 500, totalMax: 1000, oddsMin: slipBuilderRules.minimumOddsHundredths,
     probMin: slipBuilderRules.minimumPickPercent, probMax: 100, teamsMin: 1, slips: 5, reuse: false };
 }
@@ -112,11 +114,13 @@ export function slipCriteriaRange({ dateFrom, dateTo, interval }: Pick<SlipCrite
 }
 
 const legacyDateTimeKeys = ["dateFrom", "dateTo", "timeFrom", "timeTo"] as const;
+const teamAutomaticKey = "auto.team-goals";
 const outcomeKeys = new Map(slipMarketFamilies.map((family) => [`picks.${family}`, family]));
 const keys = new Set([...legacyDateTimeKeys, "start", "end", "tz", "markets", "totalMin", "totalMax", "oddsMin", "oddsMax",
-  "probMin", "probMax", "totalProbMin", "totalProbMax", "teamsMin", "teamsMax", "slips", "reuse", "build", ...outcomeKeys.keys()]);
+  "probMin", "probMax", "totalProbMin", "totalProbMax", "teamsMin", "teamsMax", "slips", "reuse", "build", teamAutomaticKey, ...outcomeKeys.keys()]);
 const parameterLimits = Object.freeze({ maximumEntries: keys.size + slipMarketFamilies.length
-  + Object.values(slipMarketSelections).reduce((total, selections) => total + selections.length - 1, 0), maximumBytes: 2048, maximumValueLength: 256 });
+  + slipTeamGoalSides.length - 1 + Object.values(slipMarketSelections).reduce((total, selections) => total + selections.length - 1, 0),
+  maximumBytes: 2048, maximumValueLength: 256 });
 function parameters(input: FeedParameters): Map<string, string> {
   const result = new Map<string, string>();
   // Stream submitted entries: a large repeated key must not allocate an intermediate array or joined string.
@@ -126,10 +130,10 @@ function parameters(input: FeedParameters): Map<string, string> {
       if (!Object.hasOwn(input, key)) continue;
       const value = input[key];
       const family = outcomeKeys.get(key);
-      if (Array.isArray(value) && (key === "markets" || key === "reuse" || family)) {
-        const maximum = key === "markets" ? slipMarketFamilies.length : family ? slipMarketSelections[family].length : 2;
+      if (Array.isArray(value) && (key === "markets" || key === "reuse" || key === teamAutomaticKey || family)) {
+        const maximum = key === "markets" ? slipMarketFamilies.length : family ? slipMarketSelections[family].length : slipTeamGoalSides.length;
         if (value.length > maximum) fail("query", "invalid-query");
-        if (family && value.length === 0) fail("outcomes", "invalid-pick");
+        if ((family || key === teamAutomaticKey) && value.length === 0) fail("outcomes", "invalid-pick");
         for (const item of value) yield [key, item];
       } else yield [key, value];
     }
@@ -156,7 +160,9 @@ function parameters(input: FeedParameters): Map<string, string> {
     }
     const previous = result.get(key);
     if (key === "reuse" && previous === "0" && value === "1") { result.set(key, "1"); continue; }
-    if (previous !== undefined && (key !== "markets" && !family || previous === "" || value === "")) fail("query", "invalid-query");
+    if (previous !== undefined && (key !== "markets" && key !== teamAutomaticKey && !family || previous === "" || value === "")) {
+      fail("query", "invalid-query");
+    }
     result.set(key, previous === undefined ? value : `${previous},${value}`);
   }
   if (result.has("build") && result.get("build") !== "1") fail("query", "invalid-query");
@@ -216,9 +222,21 @@ export function parseSlipCriteria(input: FeedParameters, today: string): SlipCri
     if (!markets.includes(family)) continue;
     outcomes[family] = slipMarketSelections[family].filter((selection) => choices.includes(selection));
   }
-  const totalMin = get("totalMin") ? oddsBound(get("totalMin")!, "totalMin") : defaults.totalMin;
-  const totalMax = get("totalMax") === undefined ? defaults.totalMax
-    : get("totalMax") ? oddsBound(get("totalMax")!, "totalMax") : undefined;
+  const requestedAutomaticSides = get(teamAutomaticKey)?.split(",");
+  let automaticTeamGoals: readonly SlipTeamGoalSide[] | undefined;
+  if (requestedAutomaticSides) {
+    const sides = slipTeamGoalSides.filter((side) => requestedAutomaticSides.includes(side));
+    if (sides.length !== requestedAutomaticSides.length) fail("outcomes", "invalid-pick");
+    if (markets.includes("team-goals")) {
+      // A native checkbox edit takes precedence over the prior hidden side mode.
+      const remaining = sides.filter((side) => !outcomes["team-goals"]?.some((selection) => selection.startsWith(`${side}-`)));
+      if (remaining.length && remaining.length < slipTeamGoalSides.length) automaticTeamGoals = remaining;
+    }
+  }
+  const totalMinValue = get("totalMin"), totalMaxValue = get("totalMax");
+  const totalMin = totalMinValue === undefined ? defaults.totalMin : oddsBound(totalMinValue, "totalMin");
+  const totalMax = totalMaxValue ? oddsBound(totalMaxValue, "totalMax")
+    : totalMinValue === undefined && totalMaxValue === undefined ? defaults.totalMax : undefined;
   const oddsMin = get("oddsMin") ? oddsBound(get("oddsMin")!, "oddsMin") : defaults.oddsMin;
   const oddsMax = get("oddsMax") ? oddsBound(get("oddsMax")!, "oddsMax") : undefined;
   if (totalMax !== undefined && totalMin > totalMax) fail("totalMin", "invalid-odds-range");
@@ -235,6 +253,7 @@ export function parseSlipCriteria(input: FeedParameters, today: string): SlipCri
   const slips = integer(get("slips"), defaults.slips, slipBuilderRules.maximumSlips, "slips"), reuseValue = get("reuse") ?? (defaults.reuse ? "1" : "0");
   if (reuseValue !== "0" && reuseValue !== "1") fail("reuse", "invalid-query");
   return { dateFrom, dateTo, timeFrom, timeTo, ...(interval ? { interval } : {}), markets, ...(Object.keys(outcomes).length > 0 ? { outcomes } : {}),
+    ...(automaticTeamGoals ? { automaticTeamGoals } : {}),
     totalMin, ...(totalMax !== undefined ? { totalMax } : {}), oddsMin, ...(oddsMax !== undefined ? { oddsMax } : {}), probMin, probMax,
     ...(totalProbMin !== undefined ? { totalProbMin } : {}), ...(totalProbMax !== undefined ? { totalProbMax } : {}),
     teamsMin, ...(teamsMax !== undefined ? { teamsMax } : {}), slips, reuse: reuseValue === "1" };
@@ -264,6 +283,16 @@ export function serializeSlipCriteria(criteria: SlipCriteria): URLSearchParams {
       const choices = criteria.outcomes[family];
       if (choices) result.set(`picks.${family}`, slipMarketSelections[family].filter((selection) => choices.includes(selection)).join(","));
     }
+  }
+  const automaticSides = criteria.automaticTeamGoals;
+  if (automaticSides !== undefined) {
+    if (!criteria.markets.includes("team-goals") || !Array.isArray(automaticSides) || !automaticSides.length) {
+      fail("outcomes", "invalid-pick");
+    }
+    const sides = slipTeamGoalSides.filter((side) => automaticSides.includes(side));
+    if (sides.length !== automaticSides.length ||
+      sides.some((side) => criteria.outcomes?.["team-goals"]?.some((selection) => selection.startsWith(`${side}-`)))) fail("outcomes", "invalid-pick");
+    if (sides.length < slipTeamGoalSides.length) result.set(teamAutomaticKey, sides.join(","));
   }
   for (const field of ["totalMin", "totalMax", "oddsMin", "oddsMax"] as const) {
     if (criteria[field] === undefined && field.endsWith("Max")) { result.set(field, ""); continue; }
@@ -434,8 +463,15 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
   serializeSlipCriteria(criteria); utcInstantFromEpochMilliseconds(asOf);
   if (hasJointProbabilityBounds(criteria) && !ranking?.probability) throw new RangeError("Whole-slip probability bounds require a qualified joint estimator.");
   const range = slipCriteriaRange(criteria);
-  const timeWindows = criteria.interval || criteria.timeFrom === "" ? null : kickoffTimeWindows(range,
-    { from: criteria.timeFrom, to: criteria.timeTo, zone: publicPolicy.reportingTimeZone });
+  const interval = criteria.interval;
+  const repeatedMinute = interval && interval.from === interval.to &&
+    range.window.endExclusive - range.window.startInclusive > 60_000;
+  // A repeated local minute can have two distinct occurrences. Exclude the intervening clock values.
+  const timeWindows = repeatedMinute
+    ? kickoffTimeWindows(range, { from: interval.from.slice(11), to: interval.to.slice(11), zone: interval.zone })
+    : !interval && criteria.timeFrom !== ""
+      ? kickoffTimeWindows(range, { from: criteria.timeFrom, to: criteria.timeTo, zone: publicPolicy.reportingTimeZone })
+      : null;
   let candidates: Candidate[] = [];
   const considerAlternativePrices = criteria.totalMax !== undefined && criteria.teamsMax !== 1 && !ranking?.compare;
   const alternativePrices = new Map<Candidate, { pick: UnpricedPick; quotes: QuotedPrice[] }>();
@@ -446,6 +482,7 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
   const minimumOdds = BigInt(criteria.oddsMin) * 100n;
   const maximumOdds = Math.min(criteria.oddsMax ?? Infinity, criteria.totalMax ?? Infinity);
   const maximumScaledOdds = Number.isFinite(maximumOdds) ? BigInt(maximumOdds) * 100n : null;
+  const marketOutcomes = new Map(criteria.markets.map((family) => [family, allowedSlipMarketOutcomes(family, criteria)]));
   const isAboveMaximum = (scaled: bigint, maximum: bigint) => options.editorial?.exclusiveMaximum ? scaled >= maximum : scaled > maximum;
   for (const selection of options.editorial?.selections ?? []) {
     const { bookmaker, forecast, offer } = selection, scaled = parseDecimalOdds(selection.odds)?.scaled;
@@ -497,7 +534,7 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
     let hasRequestedForecast = false, missingOdds = false;
     for (const { family, probabilities } of available) {
       // The feed's featured recommendation does not constrain this custom search.
-      const requested = criteria.outcomes?.[family] ?? slipMarketSelections[family];
+      const requested = marketOutcomes.get(family)!;
       for (const selection of requested) {
         const probability = probabilities[selection];
         if (!isSlipMarketSelection(family, selection) || probability === undefined || !Number.isFinite(probability)) continue;

@@ -6,7 +6,7 @@ import type { MarketFilterMatches } from "@/domain/market-filter-search";
 import { publicPolicy } from "@/domain/public-policy";
 import { serializeSlipCriteria, slipBuilderRules, slipInputFields, type SlipCriteria, type SlipCriteriaErrorCode, type SlipInputs } from "@/domain/slip-builder";
 import { commitSlipNumber, slipDateBounds, slipNumberRangeIssue, type SlipDateTimeField, type SlipNumericField } from "@/domain/slip-input-guards";
-import type { SlipMarketFamily, SlipMarketSelection } from "@/domain/slip-markets";
+import type { SlipMarketFamily, SlipMarketSelection, SlipTeamGoalSide } from "@/domain/slip-markets";
 import { createMessages } from "@/i18n/messages";
 import { SlipMarketFilterFields } from "./slip-market-filter-fields";
 import { SlipNumericInput } from "./slip-numeric-input";
@@ -66,19 +66,19 @@ export { allSlipMarketsAutomatic, slipMarketFilterSummary } from "./slip-market-
 type CriteriaFieldsOptions = Readonly<{
   locale: string; prefix: string; draft: SlipInputs; resetDraft: SlipInputs; error: BuilderIssue | null; errorId: string;
   feedbackKey: number; enhanced: boolean; showJoint: boolean;
-  selectedMarkets: readonly SlipMarketFamily[]; outcomes: Outcomes; reuse: boolean;
+  selectedMarkets: readonly SlipMarketFamily[]; outcomes: Outcomes; automaticTeamGoals: readonly SlipTeamGoalSide[]; reuse: boolean;
   onFieldChange: (field: SlipInputField, value: string) => void;
   onKickoffChange: (endpoint: KickoffEndpoint, day: string, minute: string) => void;
   onMarketToggle: (family: SlipMarketFamily) => void;
   onOutcomesChange: (family: SlipMarketFamily, outcomes: readonly SlipMarketSelection[]) => void;
-  onAutomaticMarkets: () => void;
+  onTeamGoalsChange: (values: readonly SlipMarketSelection[], automaticSides: readonly SlipTeamGoalSide[]) => void;
   onReuseChange: (enabled: boolean) => void;
   resetKickoffOnFeedback?: boolean; timeZone?: string; interval?: boolean;
 }>;
 
 /** Builder and saved filters share field controls and validation feedback. */
 export function renderSlipCriteriaFields({ locale, prefix, draft, resetDraft, error, errorId, feedbackKey, enhanced, showJoint,
-  selectedMarkets, outcomes, reuse, onFieldChange, onKickoffChange, onMarketToggle, onOutcomesChange, onAutomaticMarkets, onReuseChange,
+  selectedMarkets, outcomes, automaticTeamGoals, reuse, onFieldChange, onKickoffChange, onMarketToggle, onOutcomesChange, onTeamGoalsChange, onReuseChange,
   resetKickoffOnFeedback = false, timeZone = publicPolicy.reportingTimeZone, interval = false }: CriteriaFieldsOptions) {
   const messages = createMessages(locale);
   const invalidField = error?.field;
@@ -130,7 +130,7 @@ export function renderSlipCriteriaFields({ locale, prefix, draft, resetDraft, er
       {field("slips", null, { min: 1, max: slipBuilderRules.maximumSlips, step: 1, inputMode: "numeric", required: true, "aria-label": messages.text("slips.count") })}
     </FilterSection>
     <FilterSection><legend>{messages.text("slips.mobile.totalOdds")}</legend><Fields>
-      {field("totalMin", messages.text("slips.minimum"), { ...oddsOptions, "aria-label": messages.text("slips.totalMin") })}
+      {field("totalMin", messages.text("slips.minimum"), { ...oddsOptions, required: true, "aria-label": messages.text("slips.totalMin") })}
       {field("totalMax", messages.text("slips.maximum"), { ...oddsOptions, "aria-label": messages.text("slips.totalMax") })}
     </Fields></FilterSection>
     <FilterSection><legend>{messages.text("slips.mobile.matches")}</legend><Fields>
@@ -144,7 +144,7 @@ export function renderSlipCriteriaFields({ locale, prefix, draft, resetDraft, er
       {field("oddsMin", messages.text("slips.minimum"), { ...oddsOptions, "aria-label": messages.text("slips.oddsMin") })}
       {field("oddsMax", messages.text("slips.maximum"), { ...oddsOptions, "aria-label": messages.text("slips.oddsMax") })}
     </Fields></FilterSection>
-    <FilterSection><legend>{messages.text("slips.probabilityPercent")}</legend><Fields>
+    <FilterSection><legend>{messages.text("slips.summary.pickProbability")}</legend><Fields>
       {field("probMin", messages.text("slips.minimum"), { min: 0, max: 100, step: "0.001", "aria-label": messages.text("slips.probMin") })}
       {field("probMax", messages.text("slips.maximum"), { min: 0, max: 100, step: "0.001", "aria-label": messages.text("slips.probMax") })}
     </Fields></FilterSection>
@@ -175,8 +175,8 @@ export function renderSlipCriteriaFields({ locale, prefix, draft, resetDraft, er
   </ReuseRow>;
 
   const markets = (matches: MarketFilterMatches | null) => <SlipMarketFilterFields
-    {...{ messages, prefix, matches, enhanced, selectedMarkets, outcomes, invalidField, errorId,
-      onMarketToggle, onOutcomesChange, onAutomaticMarkets }} />;
+    {...{ messages, matches, enhanced, selectedMarkets, outcomes, automaticTeamGoals, invalidField, errorId,
+      onMarketToggle, onOutcomesChange, onTeamGoalsChange }} />;
 
   return { targets, limits, kickoff, markets, reuse: reuseField };
 }

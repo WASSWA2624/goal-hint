@@ -7,10 +7,11 @@ export const total15SlipSelections = ["over-1.5", "under-1.5"] as const;
 export type Total15SlipSelection = typeof total15SlipSelections[number];
 const additionalMatchLines = [3.5, 4.5, 5.5] as const;
 const teamLines = [1.5, 2.5, ...additionalMatchLines] as const;
-const teams = ["home", "away"] as const;
+export const slipTeamGoalSides = ["home", "away"] as const;
+export type SlipTeamGoalSide = typeof slipTeamGoalSides[number];
 const additionalMatchGoalMarkets = additionalMatchLines.map((line) => ({ family: "total-goals", metric: "total", line,
   key: `goal:full-time:totals:total:${line}:binary`, over: `over-${line}`, under: `under-${line}` } as const));
-const teamGoalMarkets = teams.flatMap((metric) => teamLines.map((line) => ({ family: "team-goals", metric, line,
+const teamGoalMarkets = slipTeamGoalSides.flatMap((metric) => teamLines.map((line) => ({ family: "team-goals", metric, line,
   key: `goal:full-time:totals:${metric}:${line}:binary`, over: `${metric}-over-${line}`, under: `${metric}-under-${line}` } as const)));
 export const additionalSlipGoalMarkets = [...additionalMatchGoalMarkets, ...teamGoalMarkets] as const;
 
@@ -25,6 +26,32 @@ export const slipMarketSelections = {
   "total-goals": [...marketSelections["total-goals"], ...total15SlipSelections, ...additionalMatchSelections],
   "team-goals": teamSelections,
 } as const;
+
+const teamSelectionsBySide = {
+  home: teamSelections.filter((selection) => selection.startsWith("home-")),
+  away: teamSelections.filter((selection) => selection.startsWith("away-")),
+} as const;
+
+export function slipTeamGoalSelections(side: SlipTeamGoalSide): readonly SlipMarketSelection[] {
+  return teamSelectionsBySide[side];
+}
+
+export function slipTeamGoalMode(outcomes: readonly SlipMarketSelection[] | undefined,
+  automaticTeamGoals: readonly SlipTeamGoalSide[] | undefined, side: SlipTeamGoalSide): "automatic" | "manual" | "excluded" {
+  if (automaticTeamGoals?.includes(side) || !outcomes?.length && !automaticTeamGoals?.length) return "automatic";
+  return outcomes?.some((selection) => selection.startsWith(`${side}-`)) ? "manual" : "excluded";
+}
+
+export function allowedSlipMarketOutcomes(family: SlipMarketFamily, criteria: Readonly<{
+  outcomes?: Readonly<Partial<Record<SlipMarketFamily, readonly SlipMarketSelection[]>>>;
+  automaticTeamGoals?: readonly SlipTeamGoalSide[];
+}>): readonly SlipMarketSelection[] {
+  const choices = criteria.outcomes?.[family], automaticSides = criteria.automaticTeamGoals;
+  if (family !== "team-goals" || !automaticSides?.length) return choices ?? slipMarketSelections[family];
+  return slipMarketSelections[family].filter((selection) => choices?.includes(selection) ||
+    automaticSides.some((side) => selection.startsWith(`${side}-`)));
+}
+
 const teamOutcomeMaximumLength = teamSelections.join(",").length;
 export const slipMarketOutcomeMaximumLength = (family: SlipMarketFamily) => family === "team-goals" ? teamOutcomeMaximumLength : 256;
 

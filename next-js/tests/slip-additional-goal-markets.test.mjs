@@ -4,7 +4,7 @@ import { snapshotCardPrediction } from "../src/domain/match-card.ts";
 import { buildSlips, parseSlipCriteria, serializeSlipCriteria } from "../src/domain/slip-builder.ts";
 import { slipSelectionCard } from "../src/domain/slip-card.ts";
 import { canonicalSlipConfigurationParameters, slipConfigurationCriteria } from "../src/domain/slip-configurations.ts";
-import { slipMarketSelections } from "../src/domain/slip-markets.ts";
+import { additionalSlipGoalMarkets, allowedSlipMarketOutcomes, slipMarketSelections, slipTeamGoalMode } from "../src/domain/slip-markets.ts";
 import { slipMatchWatch, slipMatchWatchSchema } from "../src/domain/slip-match-refresh.ts";
 import { slipResultView, slipSnapshotSchema } from "../src/domain/slip-snapshot.ts";
 import { slipRevisionMatches } from "../src/server/slips/slip-forecast.ts";
@@ -22,6 +22,33 @@ test("all team-total outcomes round-trip in saved criteria without changing the 
   assert.deepEqual(restored.outcomes["team-goals"], [...slipMarketSelections["team-goals"]]);
   assert.equal(serializeSlipCriteria(restored).get("picks.total-goals"), "under-2.5,over-1.5");
   assert.throws(() => parseSlipCriteria({ markets: "team-goals", "picks.team-goals": "under-3.5" }, today));
+});
+
+test("team goals can keep either side Automatic while the other uses exact saved outcomes", async () => {
+  const { readCohort } = additionalGoalFixture();
+  const base = { markets: "team-goals", "picks.team-goals": "home-under-2.5", totalMin: "1.01", teamsMax: "1" };
+  const legacy = parseSlipCriteria(base, today);
+  assert.deepEqual(allowedSlipMarketOutcomes("team-goals", legacy), ["home-under-2.5"]);
+  assert.equal(slipTeamGoalMode(legacy.outcomes["team-goals"], legacy.automaticTeamGoals, "away"), "excluded");
+
+  const mixed = parseSlipCriteria({ ...base, "auto.team-goals": ["home", "away"] }, today);
+  assert.equal(slipTeamGoalMode(mixed.outcomes["team-goals"], mixed.automaticTeamGoals, "home"), "manual");
+  assert.equal(slipTeamGoalMode(mixed.outcomes["team-goals"], mixed.automaticTeamGoals, "away"), "automatic");
+  const stored = canonicalSlipConfigurationParameters(serializeSlipCriteria(mixed).toString(), today);
+  assert.deepEqual(slipConfigurationCriteria(stored, today).automaticTeamGoals, ["away"]);
+  assert.equal(serializeSlipCriteria(mixed).get("auto.team-goals"), "away");
+  assert.equal(serializeSlipCriteria(parseSlipCriteria({ markets: "team-goals", "auto.team-goals": "away,home" }, today)).has("auto.team-goals"), false);
+  assert.throws(() => parseSlipCriteria({ ...base, "auto.team-goals": "away,away" }, today), { code: "invalid-pick" });
+
+  const result = await createSlipBuildService({ consume: async () => {}, providerOdds: true, clock: { now: () => now },
+    readCohort: (parameters, context, clock) => {
+      assert.deepEqual(context.additionalGoals, { only: true, keys: additionalSlipGoalMarkets
+        .filter(({ metric, line }) => metric === "away" || metric === "home" && line === 2.5).map(({ key }) => key) });
+      return readCohort(parameters, context, clock);
+    },
+  }).query({ ...mixed, oddsMin: 140 });
+  assert.equal(result.state, "generated");
+  assert.equal(result.data.slips[0].selections[0].selection, "away-under-2.5");
 });
 
 test("explicit match and team totals build from their sealed event and exact bookmaker quote and settle from regulation scores", async () => {

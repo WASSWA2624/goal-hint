@@ -46,7 +46,9 @@ Matches reads current offers for the visible published forecasts in batches.
 The match detail Markets tab lists verified bookmaker groups and selections,
 including markets that have only a price. It labels pre-match, closing and
 in-play offers separately. Custom Builder selects exact current quotes across
-verified bookmakers for supported published outcomes at 75% or higher.
+verified bookmakers for supported published outcomes within the applied pick
+probability range. Provisional and extended goal forecasts retain their source
+eligibility floors.
 
 Each date sweep records the bookmaker scope in its job and stores
 the observed books and bet hashes in the sealed fixture receipt. The shared

@@ -20,6 +20,7 @@ import { bestSlipAppendBatchSize, bestSlipFixtureWindow, bestSlipKickoffBufferMs
 import { slipMarketFamilies } from "./slip-markets.ts";
 import { slipProbabilityLowerBound } from "./slip-probability.ts";
 import { isEditorialSlipOfferFresh } from "./slip-quote.ts";
+import { publicPolicy } from "./public-policy.ts";
 
 export const bestSlipsRules = Object.freeze({ minimumTotal: bestSlipBand().minimumTotal, maximumTotal: bestSlipBand().maximumTotal,
   count: bestSlipOddsBands.length * bestSlipBandLimit, perBand: dailyBestSlipBandLimit });
@@ -78,7 +79,7 @@ export type BestSlipsResult = SlipsBrowseResult<BestSlipView>;
 
 export function bestSlipCriteria(today: string, target: Readonly<{ minimumTotal: number; maximumTotal: number; count: number }>
   = { ...bestSlipBand(defaultBestSlipOddsBand), count: bestSlipBandLimit }): SlipCriteria {
-  return { ...defaultSlipCriteria(today), dateTo: today, totalMin: target.minimumTotal, totalMax: target.maximumTotal,
+  return { ...defaultSlipCriteria(today), dateTo: today, markets: publicPolicy.markets, totalMin: target.minimumTotal, totalMax: target.maximumTotal,
     oddsMin: oddsRules.minimumHundredths, oddsMax: oddsRules.maximumHundredths, teamsMax: 8, slips: target.count, reuse: false };
 }
 

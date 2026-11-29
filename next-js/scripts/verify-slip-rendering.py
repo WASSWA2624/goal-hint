@@ -153,7 +153,7 @@ NUMERIC_RANGE_DEFAULTS = {
     "oddsMin": "1.01", "oddsMax": "", "probMin": "75", "probMax": "100",
 }
 
-APPLIED_CRITERIA_LABELS = ["Total slips", "Total odds", "Matches per slip", "Individual odds", "Probability (%)", "Match reuse", "Date and time window", "Markets"]
+APPLIED_CRITERIA_LABELS = ["Total slips", "Total odds per slip", "Matches per slip", "Individual odds", "Pick probability (%)", "Match reuse", "Kickoff window", "Markets"]
 
 BUILDER_ICONS = {
     "markets": "M4 20V4M4 20h16M9 16v-5M14 16V8M19 16v-3",
@@ -334,8 +334,9 @@ def inspect(origin, path, directory, name, expected_state, expected_slips, selec
                   "probMin", "probMax", "teamsMin", "teamsMax", "slips", "reuse"]:
         assert any(node.attrs.get("name") == field for node in inputs), f"{path}: native GET field {field}"
     assert any(node.attrs.get("name") == "markets" for node in document.nodes()), f"{path}: market criteria"
-    outcomes = [node for node in inputs if (node.attrs.get("name") or "").startswith("picks.")]
-    assert len(outcomes) == 10 and all(node.attrs.get("type") == "checkbox" for node in outcomes), f"{path}: all 10 named outcome choices"
+    for family, count in (("match-result", 3), ("double-chance", 3), ("both-teams-to-score", 2), ("total-goals", 10), ("team-goals", 20)):
+        outcomes = [node for node in inputs if node.attrs.get("name") == f"picks.{family}" and node.attrs.get("type") == "checkbox"]
+        assert len(outcomes) == count, f"{path}: all {count} named {family} outcome choices"
     forms = document.nodes("form")
     assert any(node.attrs.get("method", "get").lower() == "get" and node.attrs.get("action") == "/en/slips" for node in forms), f"{path}: native GET action"
     links = [node for nav in document.nodes("nav") for node in nav.nodes("a") if node.attrs.get("href") == "/en/slips"]
@@ -462,8 +463,8 @@ def verify_builder_access(origin, directory):
         assert len(actions) == 1, f"{path}: one toolbar action group"
         toolbar, = document.nodes(attr="data-slip-builder-toolbar")
         summary = applied_criteria(toolbar, path)
-        assert summary["Total odds"] == "5.00–10.00" and summary["Match reuse"] == "Off", f"{path}: summary shows the default odds range and match reuse"
-        assert summary["Markets"] == "4 markets · Automatic results", f"{path}: summary shows the four default market selections"
+        assert summary["Total odds per slip"] == "5.00 – 10.00" and summary["Match reuse"] == "Off", f"{path}: summary shows the default odds range and match reuse"
+        assert summary["Markets"] == "5 markets · Automatic results", f"{path}: summary shows all five default market selections"
         account_actions = document.nodes(attr="data-slip-access-action")
         assert len(account_actions) == 1, f"{path}: one account-aware toolbar action without a duplicate below"
         account_action = account_actions[0]
@@ -668,7 +669,7 @@ def verify(origin, directory):
     member_overrides = {"slips": "2", "teamsMin": "2", "teamsMax": "2"}
     member_query = [(name, member_overrides.get(name, value)) for name, value in query if name != "reuse"] + [("reuse", "0")]
     member = inspect(origin, "/member?" + urlencode(member_query), directory, "route-member-build", "generated", 2)
-    assert "Probability (%)" in member.text and "75% minimum" not in member.text, "The probability controls show their units without labeling the default as a floor"
+    assert "Pick probability (%)" in member.text and "75% minimum" not in member.text, "The probability controls show their units without labeling the default as a floor"
     verify_generated_limits(member, total_min="3", total_max="6", odds_min="1.25", odds_max="2.60",
         prob_min="75", prob_max="100", selections=2, reuse=False)
     below_floor = [(name, "74.999" if name == "probMax" else value) for name, value in member_query]

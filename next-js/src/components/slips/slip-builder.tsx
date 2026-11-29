@@ -19,7 +19,7 @@ import { publicPolicy } from "@/domain/public-policy";
 import { fullDayKickoffTime } from "@/domain/kickoff-time";
 import { defaultSlipCriteria, parseSlipCriteria, serializeSlipCriteria, SlipCriteriaError, slipInputFields,
   type SlipCriteria, type SlipInputs } from "@/domain/slip-builder";
-import type { SlipMarketFamily } from "@/domain/slip-markets";
+import type { SlipMarketFamily, SlipTeamGoalSide } from "@/domain/slip-markets";
 import { createMessages } from "@/i18n/messages";
 import { useDeviceTimeZone } from "@/i18n/use-messages";
 import type { SlipBuildPageResult } from "@/domain/slip-page";
@@ -30,7 +30,7 @@ import { useDesktopLayout } from "@/components/ui/use-desktop-layout";
 import { allSlipMarketsAutomatic, commitNumericParameters, criteriaDraft, isDateTimeField, isNumericRange, renderSlipCriteriaFields, slipMarketFilterSummary,
   type BuilderIssue, type NumericRangeField, type SlipCriteriaIssue } from "./slip-criteria-fields";
 import { slipNumberErrorMessage } from "./slip-numeric-input";
-import { SlipCriteriaHeading, SlipCriteriaSummary } from "./slip-criteria-summary";
+import { SlipCriteriaSummary } from "./slip-criteria-summary";
 import { BuildButton, BuildLink, BuilderFilters, BuilderOptions, SettingsLayout } from "./slip-builder-settings-styles";
 import { SavedSlipConfigurations, type ConfigurationChoice } from "./saved-slip-configurations";
 import { canonicalSlipConfigurationParameters, datedSlipConfiguration, slipConfigurationCriteria, slipConfigurationHref, slipConfigurationIdSchema, type SlipConfiguration } from "@/domain/slip-configurations";
@@ -75,8 +75,7 @@ function SlipBuildActionLabel({ locale, restricted }: {
 export function SlipBuilderLoading({ locale, criteria, jointEstimates }: { locale: string; criteria: SlipCriteria; jointEstimates: boolean }) {
   const messages = createMessages(locale), id = useId();
   return <SlipStack data-slip-builder-page aria-busy="true">
-    <BuilderPanel data-slip-builder-loading aria-labelledby={`${id}-criteria`}>
-      <SlipCriteriaHeading id={`${id}-criteria`} locale={locale} />
+    <BuilderPanel data-slip-builder-loading aria-label={messages.text("slips.summary.label")}>
       <CriteriaForm as="div">
         <SettingsLayout>
           <SlipCriteriaSummary locale={locale} criteria={criteria}
@@ -115,6 +114,21 @@ function setExactKickoff(parameters: URLSearchParams, draft: SlipInputs, zone: s
   parameters.set("tz", zone);
 }
 
+type MarketDraft = Readonly<{
+  markets: readonly SlipMarketFamily[];
+  outcomes: NonNullable<SlipCriteria["outcomes"]>;
+  automaticTeamGoals: readonly SlipTeamGoalSide[];
+}>;
+
+function setMarketParameters(parameters: URLSearchParams, { markets, outcomes, automaticTeamGoals }: MarketDraft) {
+  parameters.set("markets", markets.join(","));
+  for (const market of markets) {
+    const selected = outcomes[market];
+    if (selected?.length) parameters.set(`picks.${market}`, selected.join(","));
+  }
+  if (markets.includes("team-goals") && automaticTeamGoals.length) parameters.set("auto.team-goals", automaticTeamGoals.join(","));
+}
+
 function issueGroup(issue: BuilderIssue | null): CriteriaGroup | null {
   if (!issue) return null;
   if (groupFields.targets.some((field) => field === issue.field)) return "targets";
@@ -124,6 +138,7 @@ function issueGroup(issue: BuilderIssue | null): CriteriaGroup | null {
 }
 
 function rangeValue(name: NumericRangeField, value: string | undefined, defaults: SlipCriteria) {
+  if (name === "totalMax" && value === "") return Infinity;
   const probability = name.startsWith("prob") || name.startsWith("totalProb");
   const bound = (defaults[name] ?? (name.endsWith("Min") ? 0 : probability ? 100 : Infinity))
     / (name === "totalMin" || name === "totalMax" || name.startsWith("odds") ? 100 : 1);
@@ -134,6 +149,7 @@ type Props = Readonly<{
   locale: string; today: ReportingDate; criteria: SlipCriteria; result: SlipBuildPageResult | null;
   error?: SlipCriteriaIssue | null; initialInputs?: SlipInputs; initialTimeZone?: string; initialMarkets?: readonly SlipMarketFamily[];
   initialOutcomes?: SlipCriteria["outcomes"];
+  initialAutomaticTeamGoals?: SlipCriteria["automaticTeamGoals"]; routeDraftKey?: string;
   initialReuse?: boolean; showAccount?: boolean; premiumOnly?: boolean; signedIn?: boolean;
   entryState?: "ready" | "access-unavailable"; hideChrome?: boolean;
   jointEstimates?: boolean;
@@ -143,7 +159,7 @@ type Props = Readonly<{
 
 /** The native GET form and enhanced navigation use the same strict criteria parser. */
 export function SlipBuilder({ locale, today, criteria, result: receivedResult, error: initialError = null, initialInputs = {}, initialTimeZone, initialMarkets,
-  initialOutcomes, initialReuse, showAccount = false, premiumOnly = false, signedIn = false, jointEstimates = false, configurationId = null,
+  initialOutcomes, initialAutomaticTeamGoals, routeDraftKey, initialReuse, showAccount = false, premiumOnly = false, signedIn = false, jointEstimates = false, configurationId = null,
   applyDefault = false, providerOdds = publicPolicy.features.providerOdds, entryState = "ready", hideChrome = false }: Props) {
   const messages = createMessages(locale), router = useRouter(), prefix = useId();
   const [clearedResult, setClearedResult] = useState<SlipBuildPageResult | null>(null);
@@ -171,6 +187,7 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
   const [feedbackKey, setFeedbackKey] = useState(0);
   const [selectedMarkets, setSelectedMarkets] = useState(initialMarkets ?? criteria.markets);
   const [outcomes, setOutcomes] = useState(initialOutcomes ?? criteria.outcomes ?? {});
+  const [automaticTeamGoals, setAutomaticTeamGoals] = useState(initialAutomaticTeamGoals ?? criteria.automaticTeamGoals ?? []);
   const [reuse, setReuse] = useState(initialReuse ?? criteria.reuse);
   const missingKickoff = groupFields.kickoff.find((name) => !draft[name]?.trim());
   const marketsId = `${prefix}-markets`, advancedId = `${prefix}-advanced`;
@@ -181,23 +198,43 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
       for (const field of slipInputFields) parameters.set(field, draft[field] ?? "");
       if (commitNumericParameters(parameters)) return null;
       setExactKickoff(parameters, draft, kickoffZone ?? publicPolicy.reportingTimeZone);
-      parameters.set("markets", selectedMarkets.join(",")); parameters.set("reuse", reuse ? "1" : "0");
-      for (const market of selectedMarkets) if (outcomes[market]?.length) parameters.set(`picks.${market}`, outcomes[market]!.join(","));
+      setMarketParameters(parameters, { markets: selectedMarkets, outcomes, automaticTeamGoals });
+      parameters.set("reuse", reuse ? "1" : "0");
       parameters.set("build", "1");
       const prepared = parseSlipCriteria(parameters, today);
       return canonicalSlipConfigurationParameters(serializeSlipCriteria(prepared).toString(), today);
     } catch { return null; }
-  }, [signedIn, missingKickoff, draft, selectedMarkets, outcomes, reuse, today, kickoffZone]);
+  }, [signedIn, missingKickoff, draft, selectedMarkets, outcomes, automaticTeamGoals, reuse, today, kickoffZone]);
   const [activeDialog, setDialogState] = useState<BuilderDialog | null>(() => {
     const group = issueGroup(initialError);
     return group === "markets" ? "markets" : group ? "advanced" : null;
   });
   const marketsOpen = activeDialog === "markets";
-  const snapshot = useRef<{ draft: SlipInputs; markets: typeof selectedMarkets; outcomes: typeof outcomes; reuse: boolean; kickoffZone: typeof kickoffZone } | null>(
-    activeDialog ? { draft, markets: selectedMarkets, outcomes, reuse, kickoffZone } : null);
-  const marketSnapshot = useRef<{ markets: typeof selectedMarkets; outcomes: typeof outcomes } | null>(
-    marketsOpen ? { markets: selectedMarkets, outcomes } : null);
+  const snapshot = useRef<(MarketDraft & { draft: SlipInputs; reuse: boolean; kickoffZone: typeof kickoffZone }) | null>(
+    activeDialog ? { draft, markets: selectedMarkets, outcomes, automaticTeamGoals, reuse, kickoffZone } : null);
+  const marketSnapshot = useRef<MarketDraft | null>(
+    marketsOpen ? { markets: selectedMarkets, outcomes, automaticTeamGoals } : null);
   const resetPending = useRef(false);
+  const [previousRouteDraftKey, setPreviousRouteDraftKey] = useState(routeDraftKey);
+  if (previousRouteDraftKey !== routeDraftKey) {
+    // Update the existing controls and summary together when a URL or history entry arrives.
+    setPreviousRouteDraftKey(routeDraftKey);
+    setDraft(criteriaDraft(criteria, initialInputs));
+    setAppliedCriteria(criteria);
+    setKickoffZone(criteria.interval?.zone ?? initialTimeZone);
+    setSelectedMarkets(initialMarkets ?? criteria.markets);
+    setOutcomes(initialOutcomes ?? criteria.outcomes ?? {});
+    setAutomaticTeamGoals(initialAutomaticTeamGoals ?? criteria.automaticTeamGoals ?? []);
+    setReuse(initialReuse ?? criteria.reuse);
+    const choice = configurationId ? { id: configurationId } : null;
+    setSelectedConfiguration(choice);
+    setDraftConfiguration(choice);
+    setError(initialError);
+    const issue = issueGroup(initialError);
+    setDialogState(issue === "markets" ? "markets" : issue ? "advanced" : null);
+    setClearedResult(null);
+    setFeedbackKey(value => value + 1);
+  }
   const removeConfiguration = useCallback((id: string) => {
     setSelectedConfiguration(current => current?.id === id ? null : current);
     setDraftConfiguration(current => current?.id === id ? null : current);
@@ -225,7 +262,8 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
     }
     const choice = { id: configuration.id, revision: configuration.revision };
     setKickoffZone(next.interval?.zone);
-    setDraft(criteriaDraft(next)); setSelectedMarkets(next.markets); setOutcomes(next.outcomes ?? {}); setReuse(next.reuse);
+    setDraft(criteriaDraft(next)); setSelectedMarkets(next.markets); setOutcomes(next.outcomes ?? {});
+    setAutomaticTeamGoals(next.automaticTeamGoals ?? []); setReuse(next.reuse);
     setDraftConfiguration(choice);
     setError(null); setFeedbackKey(value => value + 1);
     marketSnapshot.current = null; resetPending.current = false;
@@ -246,8 +284,8 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
   const showJoint = jointEstimates || criteria.totalProbMin !== undefined || criteria.totalProbMax !== undefined
     || initialInputs.totalProbMin !== undefined || initialInputs.totalProbMax !== undefined || Boolean(draft.totalProbMin || draft.totalProbMax);
   const invalidMarkets = error?.field === "markets" || error?.field === "outcomes";
-  const allAutomatic = allSlipMarketsAutomatic(selectedMarkets, outcomes);
-  const marketsSummary = slipMarketFilterSummary(messages, selectedMarkets, outcomes);
+  const allAutomatic = allSlipMarketsAutomatic(selectedMarkets, outcomes, automaticTeamGoals);
+  const marketsSummary = slipMarketFilterSummary(messages, selectedMarkets, outcomes, automaticTeamGoals);
   const errorGroup = issueGroup(error);
   const marketsTitle = messages.text("slips.dialog.markets"), filtersTitle = messages.text("filters.title");
   const issueDialog = (group: CriteriaGroup | null) => group === "markets" ? "markets" : group ? "advanced" : null;
@@ -261,10 +299,10 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
   function openDialog(group: BuilderDialog) {
     if (activeDialog === null) {
       setFeedbackKey((current) => current + 1);
-      snapshot.current = { draft, markets: selectedMarkets, outcomes, reuse, kickoffZone };
+      snapshot.current = { draft, markets: selectedMarkets, outcomes, automaticTeamGoals, reuse, kickoffZone };
       setDraftConfiguration(selectedConfiguration);
     }
-    if (group === "markets") marketSnapshot.current = { markets: selectedMarkets, outcomes };
+    if (group === "markets") marketSnapshot.current = { markets: selectedMarkets, outcomes, automaticTeamGoals };
     setDialogState(group);
   }
   function clearDialogIssue(dialog: BuilderDialog) {
@@ -275,7 +313,9 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
   }
   function cancelDialog(group: BuilderDialog) {
     const previous = group === "advanced" ? snapshot.current : marketSnapshot.current;
-    if (previous) { setSelectedMarkets(previous.markets); setOutcomes(previous.outcomes); }
+    if (previous) {
+      setSelectedMarkets(previous.markets); setOutcomes(previous.outcomes); setAutomaticTeamGoals(previous.automaticTeamGoals);
+    }
     if (group === "advanced") {
       setFeedbackKey((current) => current + 1);
       if (snapshot.current) {
@@ -307,11 +347,9 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
     const parameters = serializeSlipCriteria(resetCriteria);
     if (group === "advanced") {
       for (const name of slipInputFields) parameters.set(name, draft[name] ?? "");
-      if (kickoffZone) setExactKickoff(parameters, draft, kickoffZone);
+      setExactKickoff(parameters, draft, kickoffZone ?? publicPolicy.reportingTimeZone);
     }
-    parameters.delete("markets");
-    selectedMarkets.forEach((market) => parameters.append("markets", market));
-    for (const market of selectedMarkets) outcomes[market]?.forEach((value) => parameters.append(`picks.${market}`, value));
+    setMarketParameters(parameters, { markets: selectedMarkets, outcomes, automaticTeamGoals });
     parameters.set("reuse", reuse ? "1" : "0"); parameters.set("build", "1");
     const validation = validateCriteria(parameters, group === "advanced");
     if ("issue" in validation) {
@@ -322,6 +360,7 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
     clearDialogIssue(group);
     if (group === "advanced") {
       setAppliedCriteria(validation.criteria);
+      setKickoffZone(validation.criteria.interval?.zone);
       setSelectedConfiguration(draftConfiguration);
       setFeedbackKey((current) => current + 1); snapshot.current = null;
       const params = serializeSlipCriteria(validation.criteria);
@@ -345,6 +384,7 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
       resetPending.current = true;
     }
     setSelectedMarkets(resetCriteria.markets); setOutcomes(resetCriteria.outcomes ?? {});
+    setAutomaticTeamGoals(resetCriteria.automaticTeamGoals ?? []);
     clearDialogIssue(group);
   }
 
@@ -364,8 +404,7 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
       return;
     }
     const next = serializeSlipCriteria(validation.criteria);
-    setAppliedCriteria(validation.criteria);
-    setClearedResult(null);
+    if (next.toString() !== serializeSlipCriteria(appliedCriteria).toString()) setAppliedCriteria(validation.criteria);
     if (slipConfigurationIdSchema.safeParse(configuration).success) next.set("configuration", configuration!);
     next.set("build", "1"); setError(null); setFeedbackKey((current) => current + 1); trackEvent("slip_build");
     const href = `${action}?${next}`;
@@ -394,7 +433,7 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
   const emptyState = result?.state === "generated" ? "data-unavailable" : result?.state;
   const accessRequired = <UnlockPanel locale={locale} signedIn={signedIn} returnTo={action} guestView="login" label="paywall.unlockSlipBuilder" />;
   const { targets, limits: limitsFields, kickoff: kickoffFields, markets: marketFields, reuse: reuseField } = renderSlipCriteriaFields({
-    locale, prefix, draft, resetDraft, error, errorId, feedbackKey, enhanced, showJoint, selectedMarkets, outcomes, reuse,
+    locale, prefix, draft, resetDraft, error, errorId, feedbackKey, enhanced, showJoint, selectedMarkets, outcomes, automaticTeamGoals, reuse,
     ...(kickoffZone ? { timeZone: kickoffZone, interval: true } : {}),
     onFieldChange: updateField,
     onKickoffChange: (endpoint, day, minute) => {
@@ -404,20 +443,23 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
     onMarketToggle: family => {
       setSelectedMarkets(current => current.includes(family) ? current.filter(value => value !== family) : [...current, family]);
       setOutcomes(current => { const next = { ...current }; delete next[family]; return next; });
+      if (family === "team-goals") setAutomaticTeamGoals([]);
     },
     onOutcomesChange: (family, values) => setOutcomes(current => ({ ...current, [family]: values })),
-    onAutomaticMarkets: () => { setSelectedMarkets(resetCriteria.markets); setOutcomes({}); },
+    onTeamGoalsChange: (values, automatic) => {
+      setOutcomes(current => ({ ...current, "team-goals": values }));
+      setAutomaticTeamGoals(automatic);
+    },
     onReuseChange: setReuse,
     resetKickoffOnFeedback: true,
   });
-  const kickoffContents = <>{kickoffFields}{kickoffZone && enhanced && <Note>
-    {messages.text("slipConfigs.timeZone", { zone: kickoffZone.replaceAll("_", " ") })}
+  const kickoffContents = <>{kickoffFields}{enhanced && <Note>
+    {messages.text("slipConfigs.timeZone", { zone: (kickoffZone ?? publicPolicy.reportingTimeZone).replaceAll("_", " ") })}
   </Note>}{errorMessage("kickoff")}</>;
 
   return <SlipStack data-slip-builder-page aria-busy={pending} onInputCapture={markInteracted} onClickCapture={markInteracted} onKeyDownCapture={markInteracted}>
     {!hideChrome && <SlipBuilderChrome locale={locale} showAccount={showAccount} />}
-    <BuilderPanel data-slip-builder-toolbar aria-labelledby={`${prefix}-criteria`}>
-      <SlipCriteriaHeading id={`${prefix}-criteria`} locale={locale} />
+    <BuilderPanel data-slip-builder-toolbar aria-label={messages.text("slips.summary.label")}>
       <CriteriaForm id={formId} data-enhanced={enhanced} action={action} method="get" ref={formRef} onSubmit={submit} noValidate>
         <input type="hidden" name="build" value="1" />
         {selectedConfiguration && <input type="hidden" name="configuration" value={selectedConfiguration.id} />}

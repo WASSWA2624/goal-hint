@@ -34,7 +34,7 @@ test('numeric guards reject malformed values and precision or ceiling violations
   assert.equal(guardSlipNumber('totalMax', '90071992547409.92').issue, 'maximum');
 });
 
-test('intermediate decimal editing stays usable while commit validation enforces floors and required counts', () => {
+test('intermediate decimal editing stays usable while commit validation enforces floors and required fields', () => {
   for (const [raw, expected] of [['.', '0.'], ['0.', '0.'], ['000.01', '0.01'], ['.01', '0.01'], ['01.', '1.']]) {
     const result = guardSlipNumber('totalMin', raw);
     assert.equal(result.accepted, true);
@@ -49,11 +49,13 @@ test('intermediate decimal editing stays usable while commit validation enforces
   }
   assert.equal(guardSlipNumber('slips', '').complete, false);
   assert.equal(guardSlipNumber('slips', '', true).issue, 'minimum');
+  assert.equal(guardSlipNumber('totalMin', '').complete, false);
+  assert.equal(guardSlipNumber('totalMin', '', true).issue, 'minimum');
   assert.equal(guardSlipNumber('teamsMin', '0', true).issue, 'minimum');
   assert.equal(guardSlipNumber('totalMin', '0.00', true).issue, 'minimum');
   assert.deepEqual(guardSlipNumber('totalMin', '1.', true), { accepted: false, issue: 'minimum', limit: '1.01' });
   assert.deepEqual(guardSlipNumber('totalMin', '1.01', true), { accepted: true, value: '1.01', complete: true });
-  for (const field of ['teamsMin', 'teamsMax', 'totalMin', 'totalMax', 'oddsMax', 'probMin', 'probMax', 'totalProbMin']) {
+  for (const field of ['teamsMin', 'teamsMax', 'totalMax', 'oddsMax', 'probMin', 'probMax', 'totalProbMin']) {
     assert.deepEqual(guardSlipNumber(field, '', true), { accepted: true, value: '', complete: true }, `${field} preserves blank bounds`);
   }
 });
@@ -64,8 +66,8 @@ test('total odds commit to two decimal places without rounding exact large value
       assert.deepEqual(guardSlipNumber(field, input, true), { accepted: true, value: expected, complete: true });
     }
     assert.equal(guardSlipNumber(field, '5').value, '5', 'typing keeps the current edit state');
-    assert.equal(guardSlipNumber(field, '', true).value, '');
   }
+  assert.equal(guardSlipNumber('totalMax', '', true).value, '');
 });
 
 test('numeric commits validate raw edits and pasted text before using the criteria', () => {

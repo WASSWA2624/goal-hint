@@ -7,8 +7,8 @@ import { isMarketFamily } from "../../domain/markets.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
 import { isDevelopmentDemo } from "../../domain/development-demo.ts";
 import { scheduledSlipMatchStates } from "../../domain/slip-match-state.ts";
-import { buildSlips, hasJointProbabilityBounds, slipBuilderRules, slipCriteriaRange, type BuiltSlip, type SlipCriteria, type SlipMatchRecord } from "../../domain/slip-builder.ts";
-import { additionalSlipGoalMarkets, isSlipGoalExtensionSelection, isTotal15SlipSelection } from "../../domain/slip-markets.ts";
+import { buildSlips, hasJointProbabilityBounds, slipCriteriaRange, type BuiltSlip, type SlipCriteria, type SlipMatchRecord } from "../../domain/slip-builder.ts";
+import { additionalSlipGoalMarkets, allowedSlipMarketOutcomes, isSlipGoalExtensionSelection, isTotal15SlipSelection } from "../../domain/slip-markets.ts";
 import { jointSlipBuilder } from "../../domain/joint-slip-model.ts";
 import { slipPricePageSchema, type SlipPricePage } from "../../domain/slip-price-page.ts";
 import { slipCohortRules, slipCohortSchema } from "../../domain/slip-cohort.ts";
@@ -64,15 +64,16 @@ export function createSlipBuildService(options: Readonly<SlipReadSource & {
       let first: StoredMatchFeedResponse | null = null, partialCoverage = false, searchLimited = false;
       if (options.readCohort) {
         readStage = "read-cohort";
-        const goals = criteria.outcomes?.["total-goals"], primaryBookmakerOnly = !!(joint || options.build);
+        const goals = allowedSlipMarketOutcomes("total-goals", criteria), primaryBookmakerOnly = !!(joint || options.build);
+        const teamGoals = allowedSlipMarketOutcomes("team-goals", criteria);
         const additionalGoalKeys = primaryBookmakerOnly ? [] : additionalSlipGoalMarkets.flatMap((market) => {
           if (!criteria.markets.includes(market.family)) return [];
-          const choices = criteria.outcomes?.[market.family];
-          return !choices || choices.includes(market.over) || choices.includes(market.under) ? [market.key] : [];
+          const choices = market.family === "team-goals" ? teamGoals : goals;
+          return choices.includes(market.over) || choices.includes(market.under) ? [market.key] : [];
         });
         const extendedOnly = !coreMarkets.length || coreMarkets.length === 1 && coreMarkets[0] === "total-goals"
-          && goals?.every(isSlipGoalExtensionSelection) === true;
-        const total15 = !primaryBookmakerOnly && criteria.markets.includes("total-goals") && (!goals || goals.some(isTotal15SlipSelection))
+          && goals.every(isSlipGoalExtensionSelection);
+        const total15 = !primaryBookmakerOnly && criteria.markets.includes("total-goals") && goals.some(isTotal15SlipSelection)
           ? extendedOnly ? "only" : "include" : undefined;
         const cohort = slipCohortSchema.parse(await options.readCohort(parameters, {
           locale, ...(primaryBookmakerOnly ? { primaryBookmakerOnly: true } : {}), ...(total15 ? { total15 } : {}),
@@ -151,13 +152,9 @@ export function createSlipBuildService(options: Readonly<SlipReadSource & {
       const current = records.filter((record) => record.kickoffAt === null || completedAt < getPublicationDeadline(record.kickoffAt));
       if (joint && !approvedSlipJointModel(joint, completedAt)) return { ...base, state: "model-unavailable" };
       readStage = "build";
-      const minimum = slipBuilderRules.minimumPickPercent;
-      const canQualify = criteria.probMax >= minimum;
-      const buildCriteria = canQualify && criteria.probMin < minimum ? { ...criteria, probMin: minimum } : criteria;
-      const buildRecords = canQualify ? current : [];
       const build = joint ? jointSlipBuilder(joint.model, "exact-odds") : options.build;
-      let data = build ? build(buildCriteria, buildRecords, asOf)
-        : buildSlips(buildCriteria, buildRecords, asOf, undefined, { allowPublishedFallback: true });
+      let data = build ? build(criteria, current, asOf)
+        : buildSlips(criteria, current, asOf, undefined, { allowPublishedFallback: true });
       let checkedAt = completedAt;
       if (options.recheck && data.slips.length) {
         readStage = "recheck-selected-fixtures";

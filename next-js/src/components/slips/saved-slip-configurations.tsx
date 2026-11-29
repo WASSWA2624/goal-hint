@@ -19,6 +19,30 @@ const SavedDialog = styled(FilterDialogSurface)`
   }
   > header > h2 { min-inline-size: 0; overflow-wrap: anywhere; }
 `;
+const ManagementActions = styled.div`
+  container-type: inline-size;
+  display: grid;
+  flex: 1 1 100%;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--gh-spacing-1);
+  min-inline-size: 0;
+  ${controlRow}
+
+  && > button {
+    gap: var(--gh-spacing-1_5);
+    min-inline-size: 0;
+    padding-inline: var(--gh-spacing-1_5);
+    white-space: nowrap;
+  }
+
+  @container (inline-size < ${({ theme }) => theme.viewport[22.5]}) {
+    && > button {
+      padding-inline: var(--gh-spacing-0_5);
+      font-size: var(--gh-font-secondary);
+    }
+    > button > svg { display: none; }
+  }
+`;
 const Content = styled.div`
   display: grid; gap: var(--gh-spacing-2); min-inline-size: 0;
   p { margin: 0; font-size: var(--gh-font-body); line-height: var(--gh-leading-reading); overflow-wrap: anywhere; }
@@ -245,13 +269,15 @@ export function SavedSlipConfigurations({ id, locale, currentParameters, applied
     {manageOpen && <SavedDialog id={id} title={<CriteriaDialogTitle><ClipboardIcon />{manageTitle}</CriteriaDialogTitle>} open
       onCancel={closeManagement} closeLabel={m.text("slipConfigs.close")} closeButtonRef={closeButton} busy={busy || retrying}
       footer={<>
-        {(["create", "update", "rename", "delete"] as const).map(action => {
-          const Icon = actionIcons[action];
-          return <CriteriaDialogButton key={action} type="button" variant="secondary" data-saved-filter-action={action}
-            aria-haspopup="dialog" aria-controls={editor?.action === action ? editorId : undefined}
-            disabled={blocked || (action === "create" ? atCapacity : !selectedPreset || reviewRequired)}
-            onClick={event => edit(action, event.currentTarget)}><Icon />{m.text(`slipConfigs.${action}`)}</CriteriaDialogButton>;
-        })}
+        <ManagementActions>
+          {(["create", "update", "rename", "delete"] as const).map(action => {
+            const Icon = actionIcons[action];
+            return <CriteriaDialogButton key={action} type="button" variant="secondary" data-saved-filter-action={action}
+              aria-haspopup="dialog" aria-controls={editor?.action === action ? editorId : undefined}
+              disabled={blocked || (action === "create" ? atCapacity : !selectedPreset || reviewRequired)}
+              onClick={event => edit(action, event.currentTarget)}><Icon />{m.text(`slipConfigs.${action}`)}</CriteriaDialogButton>;
+          })}
+        </ManagementActions>
         {loadError && <CriteriaDialogButton type="button" variant="secondary" disabled={blocked}
           onClick={() => { setRetrying(true); setLoading(true); setReload(value => value + 1); }}>{m.text("slipConfigs.retry")}</CriteriaDialogButton>}
       </>}>

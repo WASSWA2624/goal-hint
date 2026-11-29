@@ -4,6 +4,7 @@ import { matchFeedRecordSchema } from '../src/domain/match-feed.ts';
 import { marketRules, marketSelections, validateMarketSnapshot } from '../src/domain/markets.ts';
 import { buildSlips, defaultSlipCriteria, parseSlipCriteria, serializeSlipCriteria, SlipCriteriaError, slipBuilderRules, slipCriteriaRange } from '../src/domain/slip-builder.ts';
 import { jointSlipBuilder } from '../src/domain/joint-slip-model.ts';
+import { slipMarketSelections } from '../src/domain/slip-markets.ts';
 
 const today = '2026-10-13', asOf = Date.parse('2026-10-13T07:00:00Z');
 const kickoffAt = Date.parse('2026-10-13T15:00:00Z');
@@ -104,7 +105,7 @@ test('generated slip identity retains the exact source cycle/revision/probabilit
 test('builder defaults and canonical native GET criteria round trip with two-place total odds', () => {
   const defaults = defaultSlipCriteria(today);
   assert.deepEqual(defaults, { dateFrom: today, dateTo: today, timeFrom: '', timeTo: '',
-    markets: ['match-result', 'double-chance', 'total-goals', 'both-teams-to-score'], totalMin: 500, totalMax: 1000, oddsMin: 101,
+    markets: ['match-result', 'double-chance', 'total-goals', 'both-teams-to-score', 'team-goals'], totalMin: 500, totalMax: 1000, oddsMin: 101,
     probMin: 75, probMax: 100, teamsMin: 1, slips: 5, reuse: false });
   assert.deepEqual(parseSlipCriteria({}, today), defaults);
   const serialized = serializeSlipCriteria(defaults);
@@ -154,12 +155,13 @@ test('omitting reuse builds separate slips while an explicit opt-in still allows
   assert.ok(new Set(repeated).size < repeated.length);
 });
 
-test('blank minimums use defaults while explicit blank maximums retain Any through serialization', () => {
-  const parsed = parseSlipCriteria({ totalMin: '', totalMax: '', oddsMin: '', oddsMax: '', probMin: '' }, today);
+test('total odds need a minimum and missing maxima retain Any through serialization', () => {
+  const parsed = parseSlipCriteria({ totalMax: '', oddsMin: '', oddsMax: '', probMin: '' }, today);
   assert.equal(parsed.totalMin, 500); assert.equal(parsed.totalMax, undefined);
   assert.equal(parsed.oddsMin, 101); assert.equal(parsed.oddsMax, undefined);
   assert.equal(parsed.probMin, 75);
-  assert.equal(parseSlipCriteria({ totalMin: '' }, today).totalMax, 1000);
+  assert.throws(() => parseSlipCriteria({ totalMin: '' }, today), { field: 'totalMin', code: 'invalid-odds-range' });
+  assert.equal(parseSlipCriteria({ totalMin: '10.05' }, today).totalMax, undefined);
   assert.equal(parseSlipCriteria({ totalMax: '' }, today).totalMax, undefined);
   assert.equal(parseSlipCriteria({ oddsMin: '' }, today).oddsMin, 101);
   const serialized = serializeSlipCriteria(parsed);
@@ -259,8 +261,8 @@ test('automatic outcomes canonicalize to omitted criteria and manual choices use
   assert.equal(serializeSlipCriteria(reversedMap).toString(), serializeSlipCriteria(manual).toString());
 });
 
-test('all ten manual outcome checkboxes fit the bounded full native GET contract', () => {
-  const outcomes = { ...marketSelections }, expected = { ...defaultSlipCriteria(today), outcomes, reuse: true };
+test('all 38 manual outcome checkboxes fit the bounded full native GET contract', () => {
+  const outcomes = { ...slipMarketSelections }, expected = { ...defaultSlipCriteria(today), outcomes, reuse: true };
   const form = serializeSlipCriteria(expected); form.delete('markets'); form.delete('reuse');
   for (const [family, choices] of Object.entries(outcomes)) {
     form.delete(`picks.${family}`);
@@ -268,7 +270,7 @@ test('all ten manual outcome checkboxes fit the bounded full native GET contract
     form.append('markets', family);
   }
   form.append('reuse', '0'); form.append('reuse', '1'); form.append('build', '1');
-  assert.equal([...form].length, 30); assert.deepEqual(parseSlipCriteria(form, today), expected);
+  assert.equal([...form].length, 59); assert.deepEqual(parseSlipCriteria(form, today), expected);
 });
 
 for (const input of [
@@ -565,6 +567,16 @@ test('continuous Builder intervals reject incomplete, mixed, reversed, excessive
   const repeated = parseSlipCriteria({ start: '2026-11-01T01:30', end: '2026-11-01T01:30', tz: interval.tz }, today);
   assert.deepEqual(slipCriteriaRange(repeated).window, { startInclusive: Date.parse('2026-11-01T05:30:00Z'),
     endExclusive: Date.parse('2026-11-01T06:31:00Z') });
+});
+
+test('equal kickoff endpoints only admit the selected local minute, including its two repeated occurrences', () => {
+  const input = parseSlipCriteria({ start: '2026-11-01T01:30', end: '2026-11-01T01:30', tz: 'America/New_York',
+    markets: 'match-result', totalMin: '1.01', teamsMax: '1' }, today);
+  const records = [
+    ['before', '2026-11-01T05:29:59.999Z'], ['first', '2026-11-01T05:30:00Z'], ['between', '2026-11-01T06:00:00Z'],
+    ['second', '2026-11-01T06:30:59.999Z'], ['after', '2026-11-01T06:31:00Z'],
+  ].map(([id, at]) => record(id, '2.00', 0.8, { kickoffAt: Date.parse(at) }));
+  assert.deepEqual(buildSlips(input, records, asOf).slips.flatMap(fixtureIds).sort(), ['first', 'second']);
 });
 
 test('small exhaustive oracle agrees with ranked exact two-pick combinations', () => {

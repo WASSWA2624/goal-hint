@@ -16,13 +16,15 @@ const countRule: SlipNumericRule = Object.freeze({ minimum: "1", maximum: String
 const slipRule: SlipNumericRule = Object.freeze({ ...countRule, maximum: String(slipBuilderRules.maximumSlips), grouped: false, required: true });
 const oddsRule: SlipNumericRule = Object.freeze({ minimum: formatOddsHundredths(slipBuilderRules.minimumOddsHundredths), maximum: formatOddsHundredths(slipBuilderRules.maximumOddsHundredths), precision: 2, step: "0.01", grouped: false, required: false });
 const totalOddsRule: SlipNumericRule = Object.freeze({ ...oddsRule, maximum: formatOddsHundredths(slipBuilderRules.maximumTotalOddsHundredths) });
+const minimumTotalOddsRule: SlipNumericRule = Object.freeze({ ...totalOddsRule, required: true });
 const probabilityRule: SlipNumericRule = Object.freeze({ minimum: "0", maximum: "100", precision: 3, step: "0.001", grouped: false, required: false });
 
 /** UI bounds mirror the shared parser; an unrestricted match ceiling is not an arbitrary UI cap. */
 export function slipNumericRule(field: SlipNumericField): SlipNumericRule {
   if (field === "slips") return slipRule;
   if (field.startsWith("teams")) return countRule;
-  if (field.startsWith("total") && !field.startsWith("totalProb")) return totalOddsRule;
+  if (field === "totalMin") return minimumTotalOddsRule;
+  if (field === "totalMax") return totalOddsRule;
   return field.startsWith("prob") || field.startsWith("totalProb") ? probabilityRule : oddsRule;
 }
 
