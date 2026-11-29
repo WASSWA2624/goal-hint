@@ -320,6 +320,18 @@ test('daily pages order by card probability across different odds and keep the c
   assert.deepEqual(won.slips.map(view => view.rank), [21, 25, 1, 5, 9, 13, 17]);
 });
 
+test('historical legacy slips keep their published rank across pages and outcome filters', async () => {
+  const { store } = fixture(2, 25, false, rank => ({ averageProbability: rank > 20 ? 0.9 : 0.7, totalOdds: '4.00' }));
+  const yesterday = addReportingDays(today, -1);
+  const first = await store.browse(parseBestSlipsQuery({ period: 'yesterday' }, today), today);
+  const second = await store.browse(parseBestSlipsQuery({ period: 'yesterday', page: '2' }, today), today);
+  const published = await store.day(yesterday);
+  assert.equal(first.browse.total, 25);
+  assert.deepEqual([...first.slips, ...second.slips].map(view => view.id), published.slips.map(view => view.id));
+  const won = await store.browse(query({ period: 'yesterday', status: 'won' }), today);
+  assert.deepEqual(won.slips.map(view => view.rank), [1, 5, 9, 13, 17, 21, 25]);
+});
+
 test('void, cancelled and pending progress categories filter before pagination with one whole-period denominator', async () => {
   const f = fixture(7, 28);
   const statuses = ['won', 'lost', 'void-abandoned', 'void', 'not-started', 'in-progress', 'unknown'];

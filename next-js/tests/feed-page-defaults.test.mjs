@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseReportingDate } from "../src/domain/calendar.ts";
-import { applyFeedDraft, resetFeedFilters } from "../src/domain/feed-controls.ts";
+import { applyFeedDraft, resetFeedFilters, selectFeedDates } from "../src/domain/feed-controls.ts";
+import { compileFeedFilterDraft, feedFilterDraft, selectFeedFilterDraftDays } from "../src/domain/feed-filter-draft.ts";
+import { feedPageApiHref } from "../src/domain/feed-pagination.ts";
 import { deviceFeedEntryHref } from "../src/domain/device-feed.ts";
 import { applyFeedPageDefaults, defaultMarkets, defaultMatchProbability, feedQueryHref, getFeedToday, parseFeedQuery, resolveFeedDates, serializeFeedQuery } from "../src/domain/feed-query.ts";
 
@@ -9,7 +11,7 @@ const today = parseReportingDate("2026-10-27");
 const parse = (parameters = "") => parseFeedQuery(new URLSearchParams(parameters), { today });
 const page = (parameters = "") => {
   const input = new URLSearchParams(parameters);
-  return applyFeedPageDefaults(parseFeedQuery(input, { today }), input);
+  return applyFeedPageDefaults(parseFeedQuery(input, { today }), input, today);
 };
 
 test("page defaults leave recommendations unrestricted across date and status filters", () => {
@@ -24,6 +26,7 @@ test("page defaults leave recommendations unrestricted across date and status fi
 test("Matches opens with today's fixtures, no probability or odds requirement, live games first and 50 items", () => {
   const query = page();
   assert.equal(query.status, "all");
+  assert.equal(query.result, "pending");
   assert.deepEqual(query.dates, { kind: "today" });
   assert.deepEqual(query.sort, { by: "live-first", direction: "desc" });
   assert.deepEqual(query.markets, defaultMarkets);
@@ -66,7 +69,7 @@ test("explicit dates and sorting survive Matches navigation, including API defau
     }
   }
   assert.deepEqual(page("dir=asc").sort, { by: "kickoff", direction: "asc" });
-  for (const parameters of ["when=yesterday", "when=today", "when=last-30-days", "when=next-7-days", "from=2026-10-27&to=2026-11-01"]) {
+  for (const parameters of ["when=today", "when=next-7-days", "from=2026-10-27&to=2026-11-01"]) {
     assert.deepEqual(page(parameters).sort, { by: "live-first", direction: "desc" });
   }
   assert.throws(() => parse("sort=live-first&dir=asc"));
@@ -74,15 +77,46 @@ test("explicit dates and sorting survive Matches navigation, including API defau
     assert.deepEqual(page(parameters).dates, parse(parameters).dates);
   }
   const archived = parseFeedQuery({}, { today, routeDate: "2026-10-20" });
-  const result = applyFeedPageDefaults(archived, {}, { dated: true });
+  const result = applyFeedPageDefaults(archived, {}, today, { dated: true });
   assert.deepEqual(result.dates, archived.dates);
-  assert.deepEqual(result.sort, { by: "live-first", direction: "desc" });
+  assert.deepEqual(result.sort, { by: "kickoff", direction: "desc" });
   assert.equal(result.picks, "all");
   const earliest = { ...result, sort: { by: "kickoff", direction: "asc" } };
   const archivedInput = new URL(feedQueryHref(earliest, today), "https://example.test").searchParams;
   assert.equal(archivedInput.get("sort"), "kickoff");
   assert.equal(archivedInput.get("dir"), "asc");
-  assert.deepEqual(applyFeedPageDefaults(parseFeedQuery(archivedInput, { today, routeDate: archived.dates.date }), archivedInput, { dated: true }), earliest);
+  assert.deepEqual(applyFeedPageDefaults(parseFeedQuery(archivedInput, { today, routeDate: archived.dates.date }), archivedInput, today, { dated: true }), earliest);
+});
+
+test("historical Matches defaults to all outcomes and latest kickoff across direct links and date controls", () => {
+  const historicalSort = { by: "kickoff", direction: "desc" };
+  for (const input of ["when=yesterday", "summary=yesterday", "when=last-30-days", "when=last-7-days",
+    "date=2026-10-26", "from=2026-10-20&to=2026-10-27", "start=2026-10-26T09%3A00&end=2026-10-26T18%3A00&tz=Africa%2FKampala"]) {
+    const historical = page(input);
+    assert.equal(historical.result, undefined, input);
+    assert.deepEqual(historical.sort, historicalSort, input);
+  }
+  const current = page();
+  const historical = selectFeedDates({ ...current, page: 4 }, { kind: "yesterday" }, today);
+  assert.equal(historical.result, undefined);
+  assert.deepEqual(historical.sort, historicalSort);
+  assert.equal(historical.page, 1);
+  const parameters = new URL(feedPageApiHref(historical, today, 2), "https://example.test").searchParams;
+  const continuation = parseFeedQuery(parameters, { today });
+  assert.equal(continuation.page, 2);
+  assert.equal(continuation.result, undefined);
+  assert.deepEqual(continuation.sort, historicalSort);
+  assert.deepEqual(selectFeedDates(historical, { kind: "today" }, today).sort, current.sort);
+  assert.equal(selectFeedDates(historical, { kind: "today" }, today).result, current.result);
+
+  const draft = feedFilterDraft(current, today, "Africa/Kampala");
+  const interval = compileFeedFilterDraft(selectFeedFilterDraftDays(draft, "2026-10-26", "2026-10-26"), today);
+  assert.equal(interval.result, undefined);
+  assert.deepEqual(interval.sort, historicalSort);
+  const explicit = page("when=yesterday&result=pending&sort=live-first");
+  const earlier = selectFeedDates(explicit, { kind: "date", date: "2026-10-25" }, today);
+  assert.equal(earlier.result, "pending");
+  assert.deepEqual(earlier.sort, { by: "live-first", direction: "desc" });
 });
 
 test("Today uses the browsing time zone without adding a kickoff constraint", () => {
@@ -103,10 +137,10 @@ test("explicit picks choices survive page defaults and navigation", () => {
   const href = feedQueryHref(original, today);
   const parameters = new URL(href, "https://example.test").searchParams;
   assert.equal(parameters.get("picks"), "all");
-  assert.deepEqual(applyFeedPageDefaults(parseFeedQuery(parameters, { today }), parameters), original);
+  assert.deepEqual(applyFeedPageDefaults(parseFeedQuery(parameters, { today }), parameters, today), original);
   assert.equal(applyFeedDraft({ ...original, search: "  Other   Club " }, today).picks, "all");
-  assert.equal(applyFeedPageDefaults(parse(), { picks: "all" }).picks, "all");
-  assert.equal(applyFeedPageDefaults(parse(), {}).picks, "all");
+  assert.equal(applyFeedPageDefaults(parse(), { picks: "all" }, today).picks, "all");
+  assert.equal(applyFeedPageDefaults(parse(), {}, today).picks, "all");
 });
 
 test("Reset restores today's forecasts without a recommendation filter", () => {

@@ -85,7 +85,7 @@ export function ResultsToolbar({ query, today, total, first, last, publishedAt =
       <h2><span data-header-mobile>{messages.text("navigation.matches")}</span><span data-header-desktop>{messages.text("feed.results.title")}</span></h2>{" "}
       <ResultsPeriod data-results-period data-from={range.startDate} data-to={range.endDate}
         title={publication === null ? undefined : messages.text("feed.results.latestPublication", { time: publication })}>
-        <span data-header-mobile>{messages.reportingDateRangeCompact(range.startDate, range.endDate, "numeric")}</span>
+        <span data-header-mobile>{period}</span>
         <span data-header-desktop>{weekday}{period}</span>
       </ResultsPeriod>
     </TitleLine>

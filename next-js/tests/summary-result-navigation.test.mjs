@@ -27,7 +27,7 @@ test('every Best Slips result chip retains its period and odds band and restarts
 
 test('Matches summary links retain their cohort filters and select the actual result before paging', () => {
   const input = new URLSearchParams('q=Club&country=England&market=total-goals&status=finished&tz=Africa%2FKampala&page=5');
-  const original = applyFeedPageDefaults(parseFeedQuery(input, { today }), input);
+  const original = applyFeedPageDefaults(parseFeedQuery(input, { today }), input, today);
   for (const result of predictionResultFilters) {
     const next = selectFeedSummaryResult(original, result);
     assert.equal(next.result, result); assert.equal(next.summary, undefined); assert.equal(next.page, 1);
@@ -46,28 +46,28 @@ test('Matches summary links retain their cohort filters and select the actual re
 test('Others groups only Void and Cancelled and desktop All survives a reload', () => {
   assert.deepEqual([...predictionResults, 'unavailable'].filter(result => matchesPredictionResult(result, 'others')), ['void', 'cancelled']);
   assert.equal(parseFeedQuery({ result: 'others' }, { today }).result, 'others');
-  const pending = applyFeedPageDefaults(parseFeedQuery({}, { today }), {});
+  const pending = applyFeedPageDefaults(parseFeedQuery({}, { today }), {}, today);
   assert.equal(pending.result, 'pending');
   const url = new URL(feedQueryHref(selectFeedSummaryResult(pending, undefined), today), 'https://goalhint.com');
   assert.equal(url.searchParams.get('result'), 'all');
-  assert.equal(applyFeedPageDefaults(parseFeedQuery(url.searchParams, { today }), url.searchParams).result, undefined);
+  assert.equal(applyFeedPageDefaults(parseFeedQuery(url.searchParams, { today }), url.searchParams, today).result, undefined);
 });
 
 test('today result navigation retains the browsing zone across a date boundary', () => {
   const localDay = parseReportingDate('2026-12-31'), instant = Date.parse('2026-12-31T22:00:00Z');
-  const original = applyFeedPageDefaults(parseFeedQuery({ tz: 'America/New_York' }, { today: localDay }), {});
+  const original = applyFeedPageDefaults(parseFeedQuery({ tz: 'America/New_York' }, { today: localDay }), {}, localDay);
   const next = selectFeedSummaryResult(original, 'won');
   assert.equal(resolveFeedDates(next, getFeedToday(next, instant)).startDate, localDay);
 });
 
 test('legacy summary-only links open the requested day, with explicit browsing dates taking precedence', () => {
   const input = new URLSearchParams('summary=yesterday');
-  const query = applyFeedPageDefaults(parseFeedQuery(input, { today }), input);
+  const query = applyFeedPageDefaults(parseFeedQuery(input, { today }), input, today);
   assert.equal(query.summary, undefined);
   assert.deepEqual(query.dates, { kind: 'yesterday' });
   assert.deepEqual(selectFeedSummaryResult(query, 'won').dates, query.dates);
   input.set('when', 'last-30-days');
-  assert.deepEqual(applyFeedPageDefaults(parseFeedQuery(input, { today }), input).dates, { kind: 'last-30-days' });
+  assert.deepEqual(applyFeedPageDefaults(parseFeedQuery(input, { today }), input, today).dates, { kind: 'last-30-days' });
 });
 
 test('invalid result filters fail strictly; All clears the result without changing the date', () => {
@@ -76,5 +76,5 @@ test('invalid result filters fail strictly; All clears the result without changi
   assert.equal(parseFeedQuery({ result: 'all' }, { today }).result, undefined);
   const parameters = { pageSize: '100' }, apiQuery = parseFeedQuery(parameters, { today });
   assert.equal(apiQuery.pageSize, 100, 'the transport still supports bounded batch readers');
-  assert.equal(applyFeedPageDefaults(apiQuery, parameters).pageSize, 50, 'the interface always shows one 50-item page');
+  assert.equal(applyFeedPageDefaults(apiQuery, parameters, today).pageSize, 50, 'the interface always shows one 50-item page');
 });

@@ -83,6 +83,16 @@ export async function verifyBrowserMatches(page, origin) {
         }
         await page.locator('[data-feed-performance-state="ready"]').waitFor();
         assert(await summary.locator('[data-summary-result="won"]').getAttribute('aria-label') === 'Won: 10', 'The cards must show the verified period counts');
+        const grid = await summary.locator('[data-performance-figures]').evaluate(figures => ({
+          columns: getComputedStyle(figures).gridTemplateColumns.split(' ').length,
+          rows: getComputedStyle(figures).gridTemplateRows.split(' ').length,
+          order: Array.from(figures.children, card => card.dataset.summaryCard).join(','),
+        }));
+        assert(grid.columns === (width === 390 ? 3 : 6) && grid.rows === (width === 390 ? 2 : 1)
+          && grid.order === 'all,won,lost,pending,void,cancelled', `${theme}/${width}: six performance cards in desktop order`);
+        const date = await list.locator(`[data-results-period] [data-header-${width === 390 ? 'mobile' : 'desktop'}]`).innerText();
+        assert((width === 390 ? /^\d{2}-[A-Za-z]{3}-\d{4}$/u : /^[A-Z]{3} \d{2}-[A-Za-z]{3}-\d{4}$/u).test(date),
+          `${theme}/${width}: unexpected Match results heading date ${date}`);
         assert(Math.abs((await summary.boundingBox()).height - height) < 1 && Math.abs((await list.boundingBox()).y - before.y) < 1,
           'The resolved counts must preserve the list position and card height');
         const stable = await page.evaluate(() => ({ header: window.fixtureHeader === document.querySelector('header'),

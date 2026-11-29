@@ -9,7 +9,7 @@ import { DateTimeField } from "@/components/ui/date-time-field";
 import { MutedText } from "@/components/ui/layout";
 import { useDesktopLayout } from "@/components/ui/use-desktop-layout";
 import { BestSlipsQueryError, bestSlipsPeriods, bestSlipsQueryRules, bestSlipsRangeFields, bestSlipsStatuses,
-  bestSlipsPageSearch, defaultBestSlipsQuery, parseBestSlipsQuery, resolveBestSlipsDates, selectBestSlipsDates, selectSlipSummaryResult,
+  bestSlipsPageSearch, defaultBestSlipsQuery, defaultBestSlipsStatus, parseBestSlipsQuery, resolveBestSlipsDates, selectBestSlipsDates, selectSlipSummaryResult,
   type BestSlipsDates, type BestSlipsPeriod, type BestSlipsQuery, type BestSlipsRangeField, type BestSlipsStatus } from "@/domain/best-slips-query";
 import { utcInstantFromEpochMilliseconds, type ReportingDate } from "@/domain/calendar";
 import type { PeriodPerformance } from "@/domain/browse-period";
@@ -31,12 +31,13 @@ const periodLabels = {
 } as const satisfies Record<BestSlipsPeriod, Parameters<Messages["text"]>[0]>;
 const numericFields = { probMin: "totalProbMin", probMax: "totalProbMax", matchesMin: "teamsMin", matchesMax: "teamsMax" } as const satisfies Record<BestSlipsRangeField, SlipNumericField>;
 
-type Draft = { period: BestSlipsPeriod; status: BestSlipsStatus; oddsBand: BestSlipOddsBand; from: string; to: string }
+type Draft = { period: BestSlipsPeriod; status: BestSlipsStatus | undefined; oddsBand: BestSlipOddsBand; from: string; to: string }
   & Record<BestSlipsRangeField, string>;
 
 function filterDraft(query: BestSlipsQuery, today: ReportingDate): Draft {
   const { from, to } = resolveBestSlipsDates(query, today);
-  return { period: query.period, status: query.status, oddsBand: query.oddsBand ?? defaultBestSlipOddsBand,
+  const status = query.status === defaultBestSlipsStatus(query, today) ? undefined : query.status;
+  return { period: query.period, status, oddsBand: query.oddsBand ?? defaultBestSlipOddsBand,
     from: from ?? today, to: to ?? today, probMin: query.probMin === undefined ? "" : formatProbabilityValue(query.probMin),
     probMax: query.probMax === undefined ? "" : formatProbabilityValue(query.probMax),
     matchesMin: String(query.matchesMin ?? ""), matchesMax: String(query.matchesMax ?? "") };
@@ -72,6 +73,7 @@ export function BestSlipsFilters({ query, appliedQuery = query, today, locale, b
   const [resetKey, setResetKey] = useState(0);
   const opener = useRef<HTMLButtonElement>(null);
   const dialogId = `${prefix}-filters`;
+  const draftStatus = draft.status ?? defaultBestSlipsStatus(draft, today);
 
   function openFilters() {
     setDraft(filterDraft(appliedQuery, today)); setOpen(true);
@@ -123,7 +125,7 @@ export function BestSlipsFilters({ query, appliedQuery = query, today, locale, b
     <PerformanceSummary locale={locale} kind="slips" title={m.text(todayScope ? "bestSlips.performance.today" : "performance.summary.title")} counts={statistics ?? null} period={desktop ? desktopPerformancePeriod : performancePeriod}
       compactHeader showCoverage={false} activeResult={appliedQuery.status === "all" ? undefined : appliedQuery.status}
       onResult={(result) => onChange(selectSlipSummaryResult(appliedQuery, result ?? "all"))}
-      onOthers={() => onChange(selectSlipSummaryResult(appliedQuery, "others"))} disabled={busy}
+      disabled={busy}
       resultAttributes={(result) => ({ "data-slip-result": result ?? "all" })} />
     <DateStrip locale={locale} today={today} {...bounds} label={m.text("bestSlips.filters.slipDate")}
       filters={<DateNavigationFilters locale={locale} ref={opener} aria-disabled={busy} data-best-slips-filter-trigger
@@ -156,9 +158,9 @@ export function BestSlipsFilters({ query, appliedQuery = query, today, locale, b
             onChange={event => edit("period", event.currentTarget.value as BestSlipsPeriod)}>
             {bestSlipsPeriods.map(period => <option key={period} value={period}>{m.text(periodLabels[period])}</option>)}
           </SelectInput>
-          <SelectInput label={m.text("slips.header.status")} name="status" value={draft.status}
+          <SelectInput label={m.text("slips.header.status")} name="status" value={draftStatus}
             onChange={event => edit("status", event.currentTarget.value as BestSlipsStatus)}>
-            {bestSlipsStatuses.filter(status => status !== "others" || draft.status === "others").map(status => <option key={status} value={status}>{m.text(`bestSlips.filters.${status}`)}</option>)}
+            {bestSlipsStatuses.filter(status => status !== "others" || draftStatus === "others").map(status => <option key={status} value={status}>{m.text(`bestSlips.filters.${status}`)}</option>)}
           </SelectInput>
         </FilterFieldRow>
         {draft.period === "custom" && <FilterSection>

@@ -26,7 +26,8 @@ export async function verifyBestSlipsFilters(page, origin, widths = [320, 360, 3
         }).length;
         const selection = bar.querySelector("[data-applied-selection]"), count = bar.querySelector("[data-best-slips-summary]").getBoundingClientRect();
         const heading = summary.querySelector("[data-performance-heading]"), title = heading.querySelector("h2").getBoundingClientRect();
-        const fiveDigitsFit = [...figures.children].filter(card => card.getClientRects().length).every(card => {
+        const visibleCards = [...figures.children].filter(card => card.getClientRects().length);
+        const fiveDigitsFit = visibleCards.every(card => {
           const label = card.querySelector("dt"), values = card.querySelector("dd"), count = values.firstElementChild, percentage = values.lastElementChild;
           const oldCount = count.textContent, oldPercentage = percentage.textContent;
           count.textContent = "15,000";
@@ -50,8 +51,9 @@ export async function verifyBestSlipsFilters(page, origin, widths = [320, 360, 3
         const gapBelow = scale * (frame.y + frame.height - halfStroke - baseline - ink.actualBoundingBoxDescent);
         return { sameRow: Math.abs(action.top - date.top) < 1 && Math.abs(date.top - list.top) < 1 && Math.abs(action.height - date.height) < 1,
           inOrder: summary.getBoundingClientRect().bottom <= list.top && list.right < date.left && date.right < action.left,
-          visibleTiles, calendarDay: calendar.textContent.trim(), columns: getComputedStyle(figures).gridTemplateColumns.split(" ").length, fiveDigitsFit,
-          order: [...figures.children].filter(card => card.getClientRects().length).map(card => card.dataset.summaryCard).join(","),
+          visibleTiles, calendarDay: calendar.textContent.trim(), columns: getComputedStyle(figures).gridTemplateColumns.split(" ").length,
+          rows: getComputedStyle(figures).gridTemplateRows.split(" ").length, fiveDigitsFit,
+          order: visibleCards.map(card => card.dataset.summaryCard).join(","),
           gapAbove, gapBelow, calendarStroke: glyph.getAttribute("stroke-width"),
           separation: bounds.top - cards.bottom, countAtEnd: bounds.right - count.right <= 9,
           firstSlipGap: document.querySelector("[data-slip-list]").getBoundingClientRect().top - bounds.bottom,
@@ -67,14 +69,15 @@ export async function verifyBestSlipsFilters(page, origin, widths = [320, 360, 3
       });
       assert(geometry.sameRow && geometry.inOrder && geometry.calendarDay === "13" && geometry.visibleTiles >= 3
         && (width !== 320 || geometry.visibleTiles === 3), `${mode}/${width}: date navigation layout ${JSON.stringify(geometry)}`);
-      assert(geometry.columns === (width >= 1024 ? 6 : 4) && geometry.fiveDigitsFit, `${mode}/${width}: performance cards fit two lines`);
+      assert(geometry.columns === (width >= 1024 ? 6 : 3) && geometry.rows === (width >= 1024 ? 1 : 2) && geometry.fiveDigitsFit,
+        `${mode}/${width}: six performance cards and their figures fit the shared grid ${JSON.stringify(geometry)}`);
       assert(geometry.fits && (width < 1024 || geometry.countAtEnd) && geometry.height >= geometry.controlHeight, "Controls and result counts fit shared metrics");
       assert(geometry.title === "Today’s performance" && geometry.titleAligned && geometry.labelsAligned, "Section labels align with the outer card rail");
       assert(geometry.headingGap <= 1.5 && geometry.headingGap >= 0 && geometry.headingPaddingEnd === 0, "The heading and date sit directly above the performance cards");
       assert(geometry.headingPaddingStart <= 4 && geometry.calendarStroke === "1.5", "Heading spacing and the light outline are preserved");
       assert(geometry.gapAbove >= 2 && geometry.gapBelow >= 2 && Math.abs(geometry.gapAbove - geometry.gapBelow) <= 2,
         `The numeral has balanced padding inside the calendar outline: ${geometry.gapAbove}px above, ${geometry.gapBelow}px below`);
-      assert(geometry.order === (width >= 1024 ? "all,won,lost,pending,void,cancelled" : "won,pending,lost,others"), "Result cards follow the visible layout order");
+      assert(geometry.order === "all,won,lost,pending,void,cancelled", "Result cards follow the same reading order at every width");
       assert(await page.locator("[data-best-slips-publication]").count() === 0, "The duplicate publication date is removed");
       if (width >= 1024) {
         assert(geometry.background === "rgba(0, 0, 0, 0)" && geometry.separation >= 15.5, "Desktop browsing labels sit on the page with a distinct gap below cards");
@@ -146,13 +149,7 @@ export async function verifyBestSlipsFilters(page, origin, widths = [320, 360, 3
         await page.locator('[data-slip-result="won"]').click(); await settled();
         await checkCount(1); await checkOutcomes("won");
         assert(await page.locator('[data-summary-count="all"]').textContent() === "3", "Today's performance denominator stays independent of the selected result");
-        if (width >= 1024) await page.locator('[data-slip-result="all"]').click();
-        else {
-          await open();
-          await dialog.getByRole("combobox", { name: /^Status:/ }).click();
-          await dialog.getByRole("option", { name: "All slips", exact: true }).click();
-          await apply();
-        }
+        await page.locator('[data-slip-result="all"]').click();
         await settled();
         assert(new URL(page.url()).searchParams.get("status") === "all", "All results is preserved in the shareable URL");
         await checkCount(3); await checkOutcomes("lost", "pending", "won");
@@ -177,6 +174,15 @@ export async function verifyBestSlipsFilters(page, origin, widths = [320, 360, 3
             await dialog.getByRole("option", { name: label, exact: true }).click();
           };
           await choose("Slip date", "Yesterday");
+          assert(await draftStatus() === "all", "A historical date defaults to All slips");
+          await apply(); await settled();
+          await checkCount(3); await checkOutcomes("lost", "pending", "won");
+          const todayLink = page.locator('[data-date-strip-days] li[data-date="2026-10-13"] > a');
+          await todayLink.click(); await settled();
+          assert(new URL(page.url()).search === "", "Returning from the historical default restores the Today defaults");
+          await checkPending();
+          await open();
+          await choose("Slip date", "Yesterday");
           await choose("Status", "Lost");
           await dialog.locator('[name="probMin"]').fill("80");
           await dialog.locator('[name="matchesMin"]').fill("2");
@@ -192,16 +198,12 @@ export async function verifyBestSlipsFilters(page, origin, widths = [320, 360, 3
           assert(new URL(page.url()).search === "", "Resetting and applying restores the clean today URL");
           await page.goBack(); await settled(); await checkCount(1);
           assert(new URL(page.url()).searchParams.get("status") === "lost", "Back restores the audited query and its count");
-          if (width < 1024) {
-            await page.goto(`${origin}/best-slips/browse?period=custom&from=2026-09-05&to=2026-09-05`);
-            await page.locator('[data-summary-result="others"]').click();
-            await settled();
-            assert(new URL(page.url()).searchParams.get("status") === "others", "The combined status is shareable");
-            const outcomes = await page.locator("[data-slip-key] [data-slip-status]").evaluateAll(items => items.map(item => item.dataset.slipStatusValue).sort());
-            assert(outcomes.join(",") === "cancelled,void", "Others preserves the two individual record statuses");
-            await page.setViewportSize({ width: 1440, height: 900 });
-            assert(await page.locator('[data-summary-result="void"]:visible, [data-summary-result="cancelled"]:visible').count() === 2, "Resizing restores both separate actions");
-            await page.setViewportSize({ width, height: 900 });
+          await page.goto(`${origin}/best-slips/browse?period=custom&from=2026-09-05&to=2026-09-05`);
+          for (const status of ["void", "cancelled"]) {
+            await page.locator(`[data-summary-result="${status}"]`).click(); await settled();
+            assert(new URL(page.url()).searchParams.get("status") === status, `${status} is a shareable filter`);
+            const outcomes = await page.locator("[data-slip-key] [data-slip-status]").evaluateAll(items => items.map(item => item.dataset.slipStatusValue));
+            assert(outcomes.join(",") === status, `${status} shows only its own slip status`);
           }
           await page.goto(`${origin}/best-slips/browse?period=all&status=all`);
           const firstBatch = await page.locator("[data-slip-key]").count(), archiveHref = page.url();
@@ -217,9 +219,11 @@ export async function verifyBestSlipsFilters(page, origin, widths = [320, 360, 3
         try {
           await open(); await chooseOdds("5.00–10.00"); await apply();
           await page.waitForFunction(() => document.querySelector("[data-best-slips-filters]")?.getAttribute("aria-busy") === "true", null, { timeout: 15_000 });
-          assert(await page.locator("[data-best-slips-updating]").count() === 0 && !(await bar.innerText()).includes("Updating slips"), "No inline updating message appears while the top loader owns loading feedback");
+          assert(await page.locator("[data-best-slips-updating], [data-best-slips-stale]").count() === 0
+            && !(await bar.innerText()).includes("Updating slips"), "No inline notice appears while the top loader owns loading feedback");
           releaseResponse(); await settled();
           assert(await bar.innerText() === retained, "A failed update retains the confirmed slips and applied labels");
+          assert(await page.locator("[data-best-slips-stale]").count() === 0, "Retained slips stay visible without a stale-data notice");
           assert(await page.locator("[data-best-slips-update-failed]").isVisible(), "A failed change identifies the retained list");
         } finally { releaseResponse(); await page.unroute("**/api/best-slips?**"); }
         await page.getByRole("button", { name: "Try again", exact: true }).click(); await settled();

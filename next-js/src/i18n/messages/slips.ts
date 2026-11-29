@@ -123,7 +123,6 @@ export const slipsMessages = {
   "bestSlips.filters.resultsChanged": "The requested slip results changed. Please try again.",
   "bestSlips.filters.updateUnavailable": "The requested slips could not be loaded. The previous results are still shown.",
   "bestSlips.filters.rateLimited": "Please wait before trying again. The previous results are still shown.",
-  "bestSlips.filters.stale": "Showing the last confirmed slips and performance figures. They may be out of date.",
   "bestSlips.filters.retry": "Try again",
   "bestSlips.filters.empty": "No slips match these filters",
   "bestSlips.filters.emptyBand": "No published slips in the {oddsRange} band for these dates",

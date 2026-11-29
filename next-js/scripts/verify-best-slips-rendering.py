@@ -6,12 +6,14 @@ from lib.runtime import ROOT, main_guard
 
 
 def verify(origin):
+    yesterday = "?period=yesterday"
+    yesterday_pending = "?period=yesterday&status=pending"
     archive = "?period=custom&from=2026-10-12&to=2026-10-12&probMin=80&matchesMin=2&status=lost"
     legacy = "?period=custom&from=2026-10-11&to=2026-10-11&status=all"
     all_results = "?status=all"
     all_dates = "?period=all&status=all"
     empty = "?oddsBand=100-200"
-    for suffix in ("", "?period=yesterday", all_results, all_dates, archive, legacy, empty):
+    for suffix in ("", yesterday, yesterday_pending, all_results, all_dates, archive, legacy, empty):
         response = request(origin, "/best-slips/browse" + suffix)
         assert response.status == 200
         html = visible_html(response.text)
@@ -38,7 +40,7 @@ def verify(origin):
             assert "0 of 10 slips published" in html and "every 30 minutes" in html
         else:
             assert "3 of 10 slips published" in html
-        if suffix in ("", "?period=yesterday"):
+        if suffix in ("", yesterday_pending):
             match(r'<span\b[^>]*\bdata-applied-result\b[^>]*>Pending</span>', html)
             match(r'<span\b[^>]*data-summary-count="all"[^>]*>3</span>', html)
             assert html.count("data-slip-key=") == 1
@@ -46,7 +48,7 @@ def verify(origin):
             assert "1 of 1 slip" in html
         if not suffix:
             assert "Average pick probability" in html and "Whole-slip win probability" not in html
-        elif suffix == all_results:
+        elif suffix in (yesterday, all_results):
             match(r'<span\b[^>]*\bdata-applied-result\b[^>]*>All slips</span>', html)
             assert html.count("data-slip-key=") == 3
             assert set(findall(r'data-slip-outcome="([^"]+)"', html)) == {"won", "lost", "pending"}

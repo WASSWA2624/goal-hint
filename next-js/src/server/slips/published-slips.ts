@@ -593,7 +593,8 @@ export function createPublishedSlips(database: DatabaseRuntime, {
         const batches = await timedRequestPhase("archive-append-batches", () => readAppendBatches(tx, parents, asOf));
         const dailyPublication = dailyView ? [...parents].find(([, parent]) => parent.day === dates.from && parent.version >= 3
           && parent.oddsBand === requestedBand) : undefined;
-        const legacyDailyOrder = dailyView && !dailyPublication;
+        // Archive days always use their original public ranks.
+        const legacyDailyOrder = dailyView && dates.from >= today && !dailyPublication;
         const statistics = { total: 0, won: 0, lost: 0, pending: 0, void: 0, cancelled: 0 };
         const views: BestSlipView[] = [];
         let total = 0, bandTotal = 0, hasOverlap = false;

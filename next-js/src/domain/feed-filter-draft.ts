@@ -108,6 +108,7 @@ export function compileFeedFilterDraft(draft: FeedFilterDraft, today: ReportingD
     const range = dateTimeIntervalRange(draft.dateTimes, draft.zone);
     const dates: FeedQuery["dates"] = range.startDate === range.endDate ? { kind: "date", date: parseReportingDate(range.startDate) }
       : { kind: "range", from: range.startDate, to: range.endDate };
-    return applyFeedDraft(selectFeedDateScope({ ...query, summary: undefined, time: null, interval: draft.dateTimes, zone: draft.zone, dates }, today), today, oddsEnabled);
+    const changed = { ...query, summary: undefined, time: null, interval: draft.dateTimes, zone: draft.zone, dates };
+    return applyFeedDraft(selectFeedDateScope(changed, today, query), today, oddsEnabled);
   } catch { return null; }
 }

@@ -161,7 +161,7 @@ test('applied instants prefill in the device zone and an unchanged draft preserv
 });
 
 test('editing a bound creates the requested continuous device-zone interval and keeps other criteria', () => {
-  const query = applyFeedPageDefaults(parse({ q: 'Club', country: 'Uganda', page: '4' }), {});
+  const query = applyFeedPageDefaults(parse({ q: 'Club', country: 'Uganda', page: '4' }), {}, today);
   const draft = { ...feedFilterDraft(query, today, zone), dateTimes: sample };
   const selected = compileFeedFilterDraft(draft, today);
   assert.deepEqual(selected.interval, sample); assert.equal(selected.zone, zone); assert.equal(selected.page, 1);
@@ -181,7 +181,7 @@ test('legacy daily-time links remain readable; editing their bounds opts into a 
 });
 
 test('advanced filters keep the legacy strict filter until a probability edit or a historical period', () => {
-  const query = applyFeedPageDefaults(parse({ status: 'live', prob: 'above-75' }), { prob: 'above-75' });
+  const query = applyFeedPageDefaults(parse({ status: 'live', prob: 'above-75' }), { prob: 'above-75' }, today);
   const draft = feedFilterDraft(query, today, zone);
   assert.deepEqual(compileFeedFilterDraft(draft, today).probability, { min: 75, max: 100, minExclusive: true });
   assert.deepEqual(compileFeedFilterDraft({ ...draft, probabilityEdited: true }, today).probability, { min: 75, max: 100 });
@@ -197,6 +197,6 @@ test('Live, Reset and date navigation clear interval bounds while the summary re
   const previous = new URL(feedDateNavigation(query, today).previous.href, 'https://goalhint.com');
   assert.equal(previous.searchParams.has('start'), false);
   assert.deepEqual(performanceFeedQuery(query).interval, query.interval);
-  assert.equal(applyFeedPageDefaults(parse({ pageSize: '100' }), { pageSize: '100' }).pageSize, 50);
+  assert.equal(applyFeedPageDefaults(parse({ pageSize: '100' }), { pageSize: '100' }, today).pageSize, 50);
   assert.equal(parse({ pageSize: '100' }).pageSize, 100, 'bounded API readers retain their separate limit');
 });

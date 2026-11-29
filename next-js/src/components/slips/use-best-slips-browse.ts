@@ -293,7 +293,6 @@ export function useBestSlipsBrowse(input: SlipsBrowseResult, onAccessChanged: ()
   return { displayQuery: accepted.browse.query, change, goToFirstPage, showMore, loadingMore,
     hasMore: nextSlipPageQuery(pages.at(-1)!) !== null, appendError: failed?.mode === "append",
     readError: failed?.mode === "replace" || failed?.mode === "refresh" ? failed.issue : null,
-    stale: failed?.mode === "background" && failed.issue !== "access" && !isSlipBrowseUnavailable(accepted),
     entitled: accepted.entitled === true, revokeAccess,
     result: accepted, initialLoading, updating: initialLoading || busy && !loadingMore,
     retry: () => {

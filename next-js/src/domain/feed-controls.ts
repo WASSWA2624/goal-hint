@@ -1,6 +1,6 @@
 import type { ReportingDate } from "./calendar.ts";
-import { anyProbability, defaultFeedDatePreset, defaultMarkets, matchFeedPageDefaults, parseFeedQuery, parseProbabilityValue, resolveFeedDates, serializeFeedQuery, validProbabilityRange,
-  type DateSelection, type FeedDatePreset, type FeedQuery, type FeedStatus, type ProbabilityRange } from "./feed-query.ts";
+import { anyProbability, defaultFeedDatePreset, defaultMarkets, defaultMatchFeedSort, matchFeedPageDefaults, parseFeedQuery, parseProbabilityValue, resolveFeedDates, serializeFeedQuery, validProbabilityRange,
+  type DateSelection, type FeedDatePreset, type FeedQuery, type FeedSort, type FeedStatus, type ProbabilityRange } from "./feed-query.ts";
 import { publicPolicy } from "./public-policy.ts";
 
 const upcomingPeriods: Partial<Record<FeedDatePreset, FeedDatePreset>> = {
@@ -9,6 +9,11 @@ const upcomingPeriods: Partial<Record<FeedDatePreset, FeedDatePreset>> = {
 const completedPeriods: Partial<Record<FeedDatePreset, FeedDatePreset>> = {
   "next-30-days": "last-30-days", "next-7-days": "last-7-days", "next-3-days": "last-3-days", tomorrow: "today",
 };
+
+function sortAfterDateChange(sort: FeedSort, previousStart: ReportingDate, nextStart: ReportingDate, today: ReportingDate): FeedSort {
+  const previousSort = defaultMatchFeedSort(previousStart, today);
+  return sort.by === previousSort.by && sort.direction === previousSort.direction ? defaultMatchFeedSort(nextStart, today) : sort;
+}
 
 /** Page controls coordinate status and dates; the low-level parser still supports historical API reads. */
 export function synchronizeFeedStatusDates(query: FeedQuery, today: ReportingDate): FeedQuery {
@@ -38,25 +43,33 @@ export function selectFeedStatus(query: FeedQuery, status: FeedStatus, today: Re
     if (period) dates = { kind: period };
   }
   const { result: _result, ...scope } = query; void _result;
-  return synchronizeFeedStatusDates({ ...scope, ...(dates !== query.dates ? { interval: undefined } : {}), summary: undefined, status, dates, page: 1 }, today);
+  const next = synchronizeFeedStatusDates({ ...scope, ...(dates !== query.dates ? { interval: undefined } : {}), summary: undefined, status, dates, page: 1 }, today);
+  if (next.dates === query.dates && next.interval === query.interval) return next;
+  return { ...next, sort: sortAfterDateChange(query.sort, resolveFeedDates(query, today).startDate, resolveFeedDates(next, today).startDate, today) };
 }
 
-/** An explicit period can leave Live. Historical dates clear the legacy above-75 preset. */
-export function selectFeedDateScope(query: FeedQuery, today: ReportingDate): FeedQuery {
+/** An explicit period can leave Live. A change between past and current dates follows each period's defaults. */
+export function selectFeedDateScope(query: FeedQuery, today: ReportingDate, previous: FeedQuery): FeedQuery {
   const range = resolveFeedDates(query, today);
   const includesHistory = range.startDate < today;
   const conflictsWithLive = query.status === "live" && (range.startDate !== today || range.endDate !== today);
   const conflictsWithUpcoming = query.status === "scheduled" && range.endDate < today;
-  if (!includesHistory && !conflictsWithLive) return query;
-  return { ...query,
+  const previousStart = resolveFeedDates(previous, today).startDate;
+  const next = { ...query,
     probability: includesHistory && query.probability.minExclusive ? anyProbability : query.probability,
-    status: conflictsWithLive || conflictsWithUpcoming ? "all" : query.status };
+    status: conflictsWithLive || conflictsWithUpcoming ? "all" as const : query.status,
+    sort: sortAfterDateChange(query.sort, previousStart, range.startDate, today) };
+  if (includesHistory && previousStart >= today && next.result === matchFeedPageDefaults.result) delete next.result;
+  if (previousStart < today && range.startDate === today && range.endDate === today && next.status === "all" && next.result === undefined) {
+    next.result = matchFeedPageDefaults.result;
+  }
+  return next;
 }
 
 export function selectFeedDates(query: FeedQuery, dates: DateSelection, today: ReportingDate): FeedQuery {
   const chosenStart = dates.kind === "date" ? dates.date : dates.kind === "range" ? dates.from : null;
   const status = query.status === "finished" && chosenStart && chosenStart > today ? "all" : query.status;
-  return synchronizeFeedStatusDates(selectFeedDateScope({ ...query, status, summary: undefined, interval: undefined, dates, page: 1 }, today), today);
+  return synchronizeFeedStatusDates(selectFeedDateScope({ ...query, status, summary: undefined, interval: undefined, dates, page: 1 }, today, query), today);
 }
 
 /** Draft text stays editable; normalization happens once, at submission. */

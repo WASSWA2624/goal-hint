@@ -115,3 +115,23 @@ test('the date picker keeps the filters, clears the archive cursor and links to 
     { period: 'today', status: 'lost', oddsBand: '5-10', page: 1, probMin: 80, matchesMax: 4 });
   assert.equal(bestSlipsPageSearch(selectBestSlipsDates(defaultBestSlipsQuery(), today, today, today)), '');
 });
+
+test('historical periods default to every outcome while Today and future dates still default to Pending', () => {
+  const yesterday = parseReportingDate('2026-10-28');
+  for (const period of ['yesterday', 'last3', 'last7', 'last30', 'all']) {
+    assert.equal(parseBestSlipsQuery({ period }, today).status, 'all');
+  }
+  for (const period of ['today', 'tomorrow', 'next3', 'next7', 'next30']) {
+    assert.equal(parseBestSlipsQuery({ period }, today).status, 'pending');
+  }
+  assert.equal(parseBestSlipsQuery({ period: 'custom', from: yesterday, to: today }, today).status, 'all');
+  assert.equal(parseBestSlipsQuery({ period: 'yesterday', status: 'pending' }, today).status, 'pending');
+  assert.equal(parseBestSlipsQuery({ period: 'today' }, today, 'all').status, 'all');
+
+  const past = selectBestSlipsDates(defaultBestSlipsQuery(), yesterday, yesterday, today);
+  assert.equal(past.status, 'all');
+  assert.equal(new URLSearchParams(bestSlipsPageSearch(past)).get('status'), 'all');
+  assert.deepEqual(selectBestSlipsDates(past, today, today, today), defaultBestSlipsQuery());
+  const pendingPast = selectSlipSummaryResult(past, 'pending');
+  assert.equal(selectBestSlipsDates(pendingPast, parseReportingDate('2026-10-27'), yesterday, today).status, 'pending');
+});

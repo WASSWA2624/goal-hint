@@ -15,7 +15,7 @@ import { resetFeedFilters, selectFeedStatus } from "@/domain/feed-controls";
 import type { FeedMarketPick } from "@/domain/feed-market-picks";
 import { compileFeedFilterDraft, feedFilterDraft, feedFilterDraftDays, feedFilterDraftIssues, feedFilterQueryTooLong, selectFeedFilterDraftDays, type FeedFilterDraft } from "@/domain/feed-filter-draft";
 import { countryOptions, leagueOptions } from "@/domain/feed-presentation";
-import { feedQueryRules, feedSortLabelKey, matchFeedPageDefaults, panelFilterCount, serializeFeedQuery, type FeedQuery } from "@/domain/feed-query";
+import { defaultMatchFeedSort, feedQueryRules, feedSortLabelKey, matchFeedPageDefaults, panelFilterCount, resolveFeedDates, serializeFeedQuery, type FeedQuery } from "@/domain/feed-query";
 import type { MatchFeedResponse } from "@/domain/match-feed";
 import { matchesHref } from "@/domain/navigation";
 import { formatOddsHundredths, oddsRules } from "@/domain/odds";
@@ -69,8 +69,9 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
   if (draftScope === scope && draft.zone !== deviceZone) setDraft({ ...feedFilterDraft(complete ?? draft.query, today, deviceZone), probability: draft.probability, odds: draft.odds });
   const leagueList = useMemo(() => leagueOptions(leagues, createMessages(query.locale).text("match.competitionUnknown")), [leagues, query.locale]);
   const countryList = useMemo(() => countryOptions(leagues), [leagues]);
-  const defaultSort = matchFeedPageDefaults.sort;
-  const count = panelFilterCount(query) + Number(query.status !== "all") + Number(!!query.result && query.result !== matchFeedPageDefaults.result)
+  const { startDate } = resolveFeedDates(query, today);
+  const defaultSort = defaultMatchFeedSort(startDate, today);
+  const count = panelFilterCount(query) + Number(query.status !== "all") + Number(!!query.result && (startDate < today || query.result !== matchFeedPageDefaults.result))
     + Number(query.dates.kind !== matchFeedPageDefaults.dates.kind)
     + Number(query.picks !== matchFeedPageDefaults.picks)
     + Number(query.sort.by !== defaultSort.by || query.sort.direction !== defaultSort.direction);
@@ -131,7 +132,7 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
         setLastOdds(field); setDraft(current => ({ ...current, odds: { ...current.odds, [field]: value } }));
       }} /></FloatingField>;
   }
-  const resultFilter = draft.query.result === matchFeedPageDefaults.result && draft.query.status === "all"
+  const resultFilter = draft.query.result === matchFeedPageDefaults.result && draft.query.status === "all" && resolveFeedDates(draft.query, today).startDate >= today
     ? undefined : draft.query.result;
   const native = useMemo(() => {
     const parameters = serializeFeedQuery({ ...(complete ?? query), search: "", page: 1 }, today);

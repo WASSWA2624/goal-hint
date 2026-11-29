@@ -91,6 +91,10 @@ export const matchFeedPageDefaults = Object.freeze({
   probability: anyProbability,
   result: "pending",
 } as const satisfies Pick<FeedQuery, "dates" | "sort" | "pageSize" | "picks" | "probability" | "result">);
+const historicalMatchSort: FeedSort = Object.freeze({ by: "kickoff", direction: "desc" });
+export function defaultMatchFeedSort(startDate: ReportingDate, today: ReportingDate): FeedSort {
+  return startDate < today ? historicalMatchSort : matchFeedPageDefaults.sort;
+}
 export const feedDefaults = Object.freeze({
   today: Object.freeze({ dayOffset: 0, status: "all" }),
   results: Object.freeze({ dayOffset: -1, status: "finished" }),
@@ -305,20 +309,20 @@ const sameList = (left: readonly string[], right: readonly string[]) =>
   left.length === right.length && left.every((item, index) => item === right[index]);
 
 /** Explicit filters and archive dates take precedence over Matches defaults. */
-export function applyFeedPageDefaults(query: FeedQuery, input: FeedParameters,
+export function applyFeedPageDefaults(query: FeedQuery, input: FeedParameters, today: ReportingDate,
   { dated = false }: { dated?: boolean } = {}): FeedQuery {
   const has = (key: string) => input instanceof URLSearchParams ? input.has(key) : input[key] !== undefined;
   const explicitDates = query.dates.kind === "date" || query.dates.kind === "range" || ["date", "from", "to", "when"].some(has);
   // A legacy summary-only link now sets the date for the entire view.
   const { summary, ...scope } = query;
   const dates: DateSelection = dated || explicitDates ? query.dates : summary ? { kind: summary } : matchFeedPageDefaults.dates;
+  const { startDate } = resolveFeedDates({ ...scope, dates }, today);
   return { ...scope,
     pageSize: matchFeedPageDefaults.pageSize,
-    ...(query.result === undefined && !dated && query.status === "all" && !has("result")
-      && (!explicitDates || dates.kind !== defaultFeedDatePreset)
+    ...(query.result === undefined && !dated && query.status === "all" && !has("result") && startDate >= today
       ? { result: matchFeedPageDefaults.result } : {}),
     dates,
-    sort: has("sort") || has("dir") ? query.sort : matchFeedPageDefaults.sort,
+    sort: has("sort") || has("dir") ? query.sort : defaultMatchFeedSort(startDate, today),
     picks: has("picks") ? query.picks : matchFeedPageDefaults.picks,
   };
 }

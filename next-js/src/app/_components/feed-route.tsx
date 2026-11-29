@@ -7,7 +7,7 @@ import { breadcrumbStructuredData, feedDiscovery, homeStructuredData, serializeS
 import { homeHref } from "@/domain/navigation";
 import { publicPolicy } from "@/domain/public-policy";
 import { createMessages } from "@/i18n/messages";
-import { applyFeedPageDefaults, getFeedToday, isFeedDatePreset, serializeFeedQuery } from "@/domain/feed-query";
+import { applyFeedPageDefaults, defaultMatchFeedSort, getFeedToday, isFeedDatePreset, resolveFeedDates, serializeFeedQuery } from "@/domain/feed-query";
 import { feedQueryHref } from "@/domain/feed-query";
 import { emptyFeedPerformanceReply, feedPerformanceApiHref, performanceFeedQuery, type FeedPerformanceSeed } from "@/domain/feed-performance-summary";
 import { synchronizeFeedStatusDates } from "@/domain/feed-controls";
@@ -47,8 +47,9 @@ export function createFeedRoute({ dated = false, read = readPublicMatchFeedList,
     if (parameters.period !== undefined) return null;
     const parsing = { locale, asOf: at, providerOdds: publicOddsEnabled() };
     try {
-      const query = applyFeedPageDefaults(parseMatchFeedQuery(parameters, getReportingDate(at), parsing), parameters);
-      const today = getFeedToday(query, at), discovery = feedDiscovery(query, today);
+      const parsed = parseMatchFeedQuery(parameters, getReportingDate(at), parsing);
+      const today = getFeedToday(parsed, at), query = applyFeedPageDefaults(parsed, parameters, today);
+      const discovery = feedDiscovery(query, today);
       if (usesPremiumFeedOracle(query) || emptyArchiveIsMissing(discovery.range, today, 0) || discovery.eligible && !discovery.home ||
           feedQueryHref(synchronizeFeedStatusDates(query, today), today) !== feedQueryHref(query, today)) return null;
       // The stored reader re-parses this exact bounded representation before reading.
@@ -100,11 +101,15 @@ export function createFeedRoute({ dated = false, read = readPublicMatchFeedList,
       query = parseMatchFeedQuery(parameters, getReportingDate(at), { locale: route.locale, asOf: at,
         providerOdds: providerOdds || access.tier === "free",
         ...(dated && (period === undefined || period === "custom") ? { routeDate: route.date } : {}) });
-      query = applyFeedPageDefaults(query, parameters, { dated });
       today = getFeedToday(query, at);
+      query = applyFeedPageDefaults(query, parameters, today, { dated });
       if (!dated || query.status === "live" || period !== undefined) {
         const synchronized = synchronizeFeedStatusDates(query, today);
-        if (period !== undefined || feedQueryHref(synchronized, today) !== feedQueryHref(query, today)) redirect(feedQueryHref(synchronized, today));
+        if (period !== undefined || feedQueryHref(synchronized, today) !== feedQueryHref(query, today)) {
+          const sort = parameters.sort === undefined && parameters.dir === undefined
+            ? defaultMatchFeedSort(resolveFeedDates(synchronized, today).startDate, today) : synchronized.sort;
+          redirect(feedQueryHref({ ...synchronized, sort }, today));
+        }
         query = synchronized;
       }
       result = await load(serializeFeedQuery(query, today).toString(), route.locale, at, providerOdds);
