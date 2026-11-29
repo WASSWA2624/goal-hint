@@ -201,19 +201,21 @@ Production HTTPS returned HTTP 200 for Matches, Best Slips, Builder, Login, the 
 
 ## Users route compatibility
 
-The canonical Users source adds the nullable `MemberAccount.trialOverrideDays`
-column in migration `20261129120000_individual_trial_override`. Existing accounts
-use the global trial policy while this field is null. The release gate must
-verify the migration before activating a build that reads the column. This
-candidate has no hosted release receipt. [Migration](../next-js/prisma/migrations/20261129120000_individual_trial_override/migration.sql).
-
-The current source serves the renamed directory at `/admin/users` and its collection, detail and bulk endpoints under `/api/admin/users`. Permanent redirects preserve bookmarked queries and legacy API methods and bodies. The earlier rollout below predates this rename. [Route configuration](../next-js/next.config.ts).
+The current source serves the renamed directory at `/admin/users` and its collection, detail and bulk endpoints under `/api/admin/users`. Permanent redirects preserve bookmarked queries and legacy API methods and bodies. The 26 November administration rollout predates this rename. [Route configuration](../next-js/next.config.ts).
 
 Local Chromium checks covered light and dark themes at desktop and phone widths, including the narrow desktop list pane. The directory fixture processed 201 selected users in three bounded requests. Isolated MySQL checks covered administrator authorization, grant retries, device logout, reset and data retention.
 
 On 28 November 2026, staging activated `3d1e6031` and served Next build `wOFTSVP5ET04G-Sywp862`. The release ZIP SHA-256 is `d4b025017a575e80563f0fc50a5bf3dac9391323f9fd986e10bae65df402ffa8`. The migration inventory was unchanged and MariaDB verified all 95 required migrations. Seventeen staging HTTPS checks verified the build, Matches, the bounded Matches API, the guest Account session, administrator guards and cache headers, legacy redirects, bookmarked queries and the public design gallery.
 
 After owner approval on 28 November, production activated `3d1e6031` from the same ZIP and served the same Next build. MariaDB verified all 95 required migrations with the unchanged inventory. All 17 production HTTPS checks passed, including Matches, the bounded Matches API, the guest session, administrator access and cache headers, legacy redirects, bookmarked queries and the design gallery.
+
+## Canonical Admin Users staging release
+
+On 29 November 2026, staging activated `95964698` and served Next build `4An0npjIwpn0yhOQ5btAT`. The staged archive SHA-256 is `dc1431999e68099cff315836d2afbd4b2d7daddf7c027084510f4b07affe30fc`. The release receipt, served build, HTTPS readiness, staging `noindex`, and Chrome Matches and Best Slips checks passed. Production promotion awaits owner approval. [Hosted release tool](../next-js/scripts/deploy-hosted.py), [Chrome gate](../next-js/scripts/verify-hosted-feed-browser.mjs).
+
+The receiver applied `20261129120000_individual_trial_override` to `ghprod_test` before activation. The ledger verified all 96 required migrations. A separate query confirmed a finished one-step ledger entry and `MemberAccount.trialOverrideDays` as a signed, nullable `SMALLINT` with a null default. A null override uses the global trial policy. The archive's 95 prior migration files matched the previous release byte for byte. [Migration](../next-js/prisma/migrations/20261129120000_individual_trial_override/migration.sql).
+
+The staging smoke verified TLS with the application and migration roles, guest and cross-origin guards, authenticated Users and scoped record reads, exact session revocation and stale replay refusal, free grant replay, and confirmed access reset. It deleted the disposable account and closed the smoke sessions. The staging account had no eligible active trial. Trial adjustment and preservation of consumed trials and paid and referral periods passed in isolated MySQL. [Users API](../next-js/src/server/admin/users-http.ts), [trial integration tests](../next-js/tests/user-access.integration.mjs).
 
 ## User administration staging verification
 
