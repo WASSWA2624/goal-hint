@@ -211,11 +211,19 @@ After owner approval on 28 November, production activated `3d1e6031` from the sa
 
 ## Canonical Admin Users staging release
 
-On 29 November 2026, staging activated `95964698` and served Next build `4An0npjIwpn0yhOQ5btAT`. The staged archive SHA-256 is `dc1431999e68099cff315836d2afbd4b2d7daddf7c027084510f4b07affe30fc`. The release receipt, served build, HTTPS readiness, staging `noindex`, and Chrome Matches and Best Slips checks passed. Production promotion awaits owner approval. [Hosted release tool](../next-js/scripts/deploy-hosted.py), [Chrome gate](../next-js/scripts/verify-hosted-feed-browser.mjs).
+On 29 November 2026, staging activated `95964698` and served Next build `4An0npjIwpn0yhOQ5btAT`. The staged archive SHA-256 is `dc1431999e68099cff315836d2afbd4b2d7daddf7c027084510f4b07affe30fc`. The release receipt, served build, HTTPS readiness, staging `noindex`, and Chrome Matches and Best Slips checks passed. [Hosted release tool](../next-js/scripts/deploy-hosted.py), [Chrome gate](../next-js/scripts/verify-hosted-feed-browser.mjs).
 
 The receiver applied `20261129120000_individual_trial_override` to `ghprod_test` before activation. The ledger verified all 96 required migrations. A separate query confirmed a finished one-step ledger entry and `MemberAccount.trialOverrideDays` as a signed, nullable `SMALLINT` with a null default. A null override uses the global trial policy. The archive's 95 prior migration files matched the previous release byte for byte. [Migration](../next-js/prisma/migrations/20261129120000_individual_trial_override/migration.sql).
 
 The staging smoke verified TLS with the application and migration roles, guest and cross-origin guards, authenticated Users and scoped record reads, exact session revocation and stale replay refusal, free grant replay, and confirmed access reset. It deleted the disposable account and closed the smoke sessions. The staging account had no eligible active trial. Trial adjustment and preservation of consumed trials and paid and referral periods passed in isolated MySQL. [Users API](../next-js/src/server/admin/users-http.ts), [trial integration tests](../next-js/tests/user-access.integration.mjs).
+
+## Canonical Admin Users production release
+
+On 29 November 2026, after owner approval, production activated `95964698` from the exact verified staging ZIP. Both active receipts and the served build files agreed on Next build `4An0npjIwpn0yhOQ5btAT` and archive SHA-256 `dc1431999e68099cff315836d2afbd4b2d7daddf7c027084510f4b07affe30fc`. [Staging release](#canonical-admin-users-staging-release), [hosted promotion runbook](../next-js/docs/deployment/how-to-deploy.md#vps-staging-and-release-promotion).
+
+Preflight found only `20261129120000_individual_trial_override` pending in `ghprod_prod`. The receiver applied it before activation and verified all 96 migrations. Postflight confirmed the completed one-step ledger entry and signed, nullable `MemberAccount.trialOverrideDays` with a null default. A zero-row read verified the production application role could select the new column over verified TLS. [Migration](../next-js/prisma/migrations/20261129120000_individual_trial_override/migration.sql), [MariaDB deploy tool](../next-js/scripts/deploy-mariadb.py).
+
+Production HTTPS and Chrome checks passed. Chrome verified populated Matches and Best Slips, in-app navigation, browser history, and continuation. Thirteen guest checks verified the Users and Password Requests login redirects, protected scoped APIs, cross-origin bulk rejection, and `Cache-Control: no-store` on refused API requests. Signed-in Users operations were verified on staging using the same archive. [Chrome gate](../next-js/scripts/verify-hosted-feed-browser.mjs), [owner guard](../next-js/src/server/admin/admin-http.ts).
 
 ## User administration staging verification
 
