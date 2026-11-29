@@ -1,6 +1,6 @@
 # Goal Hint — App Overview
 
-**Reviewed 29 November 2026.**
+**Reviewed 30 November 2026.**
 
 ## Purpose and users
 
@@ -10,7 +10,7 @@ Goal Hint helps adult football followers browse fixtures, understand predictions
 
 | Surface | Latest verification |
 | --- | --- |
-| Web | Production and staging serve the Admin Users release `95964698`, Next build `4An0npjIwpn0yhOQ5btAT`, from the same verified archive. Both databases verified all 96 required MariaDB migrations. Production passed Chrome checks for populated Matches and Best Slips and 13 Admin Users guest access checks. Staging passed the signed-in Users smoke, uses `noindex`, and has live provider jobs disabled. [Production verification](implementation-docs/deployment-and-version-control.md#canonical-admin-users-production-release), [staging verification](implementation-docs/deployment-and-version-control.md#canonical-admin-users-staging-release). |
+| Web | Production and staging serve the Slip Builder release `3ea7d30e`, Next build `8zIRuAuYDKVKkJIzFD8zD`, from the same verified archive. Both databases verified all 96 required MariaDB migrations. Staging uses `noindex` and has live provider jobs disabled. [Production verification](implementation-docs/deployment-and-version-control.md#slip-builder-production-release), [staging verification](implementation-docs/deployment-and-version-control.md#slip-builder-staging-release). |
 | Android | The production download page lists Android only and offers the signed universal APK `1.0.0+8` with its version, file size and checksum. The complete public download matched the signed artifact. A cold launch on a clean API 36 emulator rendered live production Matches in the app. Staging has an empty installer catalog. [Download Goal Hint](https://goalhint.com/en/download), [Android release record](implementation-docs/deployment-and-version-control.md#native-app-downloads). |
 | Scheduled jobs | The production football worker `c84cb0a8` and the dedicated Best Slips publisher `68436794` were verified independently on 27 November. The publisher’s first verified slot on that release appended two same-book slips and preserved the existing archive. [Football worker rollout](implementation-docs/deployment-and-version-control.md#football-worker-reliability), [publisher rollout](implementation-docs/deployment-and-version-control.md#distant-carryover-production-release). |
 
