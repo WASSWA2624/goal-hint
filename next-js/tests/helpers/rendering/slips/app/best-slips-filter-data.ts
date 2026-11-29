@@ -34,7 +34,8 @@ const publications: readonly BestSlipView[] = Array.from({ length: 41 }, (_, day
       score: outcome === "pending" || outcome === "void" ? null : { home: 2, away: 1 },
       outcome: outcome === "won" ? "correct" : outcome === "lost" ? "incorrect" : outcome,
     }));
-    return { ...bestSlipView(slip, bandIndex * 20 + index + 1, true, matchStates), id: slip.id, publicationDay, outcome };
+    return { ...bestSlipView(slip, bandIndex * 20 + index + 1, true, matchStates), id: slip.id, publicationDay, outcome,
+      ...(status === "void" || status === "cancelled" ? { status } : {}) };
   }));
 }).flat();
 

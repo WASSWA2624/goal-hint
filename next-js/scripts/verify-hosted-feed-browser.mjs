@@ -80,14 +80,13 @@ function feedState({ pathname, phase, staging, diagnose = false }) {
     ? '[data-feed-performance-state="ready"] [data-performance-summary="matches"]'
     : '[data-best-slips-page] [data-performance-summary="slips"]');
   if (!panel || panel.getAttribute("aria-busy") === "true") return false;
-  const outcomes = ["all", "won", "pending", "lost", "void", "cancelled", "others"];
+  const outcomes = ["all", "won", "lost", "pending", "void", "cancelled"];
   const figures = outcomes.map(outcome => panel.querySelector(`[data-summary-count="${outcome}"]`)?.textContent.trim()
     .replace(/[,  ]/gu, ""));
   // Authentic awaiting-publication pages have no values at all. Production also must qualify a populated cohort.
   if (noPublication && figures.every(value => value === "—")) return { summary: noPublication };
   if (figures.some(value => !value || !/^(0|[1-9][0-9]*)$/u.test(value) || !Number.isSafeInteger(Number(value)))) return false;
   const counts = Object.fromEntries(outcomes.map((outcome, index) => [outcome, Number(figures[index])]));
-  if (counts.others !== counts.void + counts.cancelled) return { failure: "inconsistent-other-count" };
   return { summary: "ready", counts };
 }
 
