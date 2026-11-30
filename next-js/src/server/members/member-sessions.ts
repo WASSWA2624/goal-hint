@@ -22,6 +22,7 @@ export const memberCookieName = (production: boolean) => `${production ? "__Host
 
 export type MemberIdentity = Readonly<{ tokenHash: string; accountId: string; phone: string; blocked: boolean;
   expiresAt: Date; administrator?: boolean; phoneVerified?: boolean; whatsappNotificationsAt?: Date | null; referralCode?: string }>;
+export type SessionVerificationOptions = Readonly<{ touch?: boolean }>;
 export type MemberSignIn = Readonly<{ status: "signed-in"; token: string }> | Readonly<{ status: "busy" }>;
 
 export const activeMemberSessionsWhere = (accountId: string, at: Date) => ({
@@ -84,7 +85,7 @@ export function createMemberSessions({ database, config, now = Date.now, adminPh
       });
     },
 
-    async verify(token?: string): Promise<MemberIdentity | null> {
+    async verify(token?: string, { touch = true }: SessionVerificationOptions = {}): Promise<MemberIdentity | null> {
       token = developmentMemberToken(token);
       if (!validMemberToken(token)) return null;
       const at = new Date(now()), hash = memberTokenHash(token);
@@ -96,7 +97,7 @@ export function createMemberSessions({ database, config, now = Date.now, adminPh
       const administrator = !!configured && adminPhone(row.account.phone) && row.adminPasswordVersion === config.key("admin-password-version", configured);
       if (adminPhone(row.account.phone) && !administrator) return null;
       if (!administrator && !hasMemberAdmission(row.account)) return null;
-      if (at.getTime() - row.lastSeenAt.getTime() >= memberSessionRules.touchAfterMs) {
+      if (touch && at.getTime() - row.lastSeenAt.getTime() >= memberSessionRules.touchAfterMs) {
         await timedRequestPhase("member-session-touch", () => database.query((tx) => tx.memberSession.updateMany({ where: { tokenHash: hash, expiresAt: { gt: at },
           lastSeenAt: { lte: new Date(at.getTime() - memberSessionRules.touchAfterMs) } },
         data: { lastSeenAt: at, expiresAt: new Date(at.getTime() + memberSessionRules.expiryMs) } })));

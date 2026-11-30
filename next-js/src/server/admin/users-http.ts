@@ -9,7 +9,8 @@ import { json } from "../http/private-http.ts";
 import { authCopy } from "../../i18n/messages/auth.ts";
 import { readJsonBody, type AdminContext } from "./admin-http.ts";
 import { createUsers } from "./users.ts";
-import { parseUserDirectoryCursor, parseUserDirectoryPage, parseUserDirectoryQuery, userDirectoryPageSize } from "../../domain/user-directory.ts";
+import { parseUserDirectoryCursor, parseUserDirectoryPage, parseUserDirectoryQuery, userDirectoryBackgroundRefreshHeader,
+  userDirectoryPageSize } from "../../domain/user-directory.ts";
 import { readUserDirectory } from "./user-directory.ts";
 import { codeAnswer, invalidAction, readManualGrant, storageUnavailable, uuid } from "./codes-http.ts";
 import { auditTextErrors } from "./audit.ts";
@@ -55,6 +56,9 @@ async function editLogin({ owner, services }: AdminContext, id: string, body: Re
   return json({ status: "saved", phoneChanged: true });
 }
 const userId = (request: Request) => new URL(request.url).pathname.match(/\/users\/([^/]+)$/u)?.[1];
+
+/** A background directory read verifies the current session without renewing it. */
+export const isBackgroundUserDirectoryRefresh = (request: Request) => request.headers.get(userDirectoryBackgroundRefreshHeader) === "background";
 
 export function createUserHandlers() {
   return {

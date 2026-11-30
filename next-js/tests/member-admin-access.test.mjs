@@ -4,9 +4,11 @@ import test from "node:test";
 import { adminRoute } from "../src/server/admin/admin-http.ts";
 import { createSettingsHandlers } from "../src/server/admin/settings-http.ts";
 import { createOwnerLogoutHandler, verifyOwner } from "../src/server/admin/owner-auth.ts";
+import { createUserHandlers, isBackgroundUserDirectoryRefresh } from "../src/server/admin/users-http.ts";
 import { createLogoutHandler, createSettingsHandlers as createAnalyticsSettingsHandlers, requireAdmin, verifyAdminSession } from "../src/server/analytics/analytics-http.ts";
 import { defaultSubscriptionSettings } from "../src/domain/subscription-settings.ts";
-import { createMemberSessions, memberTokenHash } from "../src/server/members/member-sessions.ts";
+import { userDirectoryBackgroundRefreshHeader } from "../src/domain/user-directory.ts";
+import { createMemberSessions, memberSessionRules, memberTokenHash } from "../src/server/members/member-sessions.ts";
 import { createSettingsService } from "../src/server/members/settings.ts";
 import { createViewerAccess } from "../src/server/members/viewer-access.ts";
 
@@ -31,7 +33,7 @@ const request = (method = "GET", headers = {}, body) => new Request("http://loca
 });
 
 function fixture() {
-  const at = new Date(), accountId = randomUUID(), audits = [], reads = [];
+  const at = new Date(), accountId = randomUUID(), audits = [], reads = [], touches = [];
   const row = { tokenHash: memberTokenHash(token), accountId, createdAt: at, lastSeenAt: at,
     authenticatedAt: at, adminPasswordVersion: key("admin-password-version", credential), expiresAt: new Date(+at + 86_400_000), codeEnteredAt: null, accessCodeId: null,
     account: { id: accountId, phone, passwordHash: null, blockedAt: null, erasedAt: null } };
@@ -39,12 +41,12 @@ function fixture() {
   const tx = { memberSession: {
     async findUnique({ where }) { reads.push(where.tokenHash); return present && where.tokenHash === row.tokenHash ? row : null; },
     async deleteMany({ where }) { if (where.tokenHash === row.tokenHash && present) { present = false; return { count: 1 }; } return { count: 0 }; },
-    async updateMany() { return { count: 1 }; },
+    async updateMany({ data }) { touches.push(data); return { count: 1 }; },
   } };
   const config = { production: false, cookies: { session: "owner", secure: false }, key };
   const database = { async query(run) { return run(tx); } };
   const services = { config, database, auth: null, collector: null, reporter: null, retention: null, limiter: {} };
-  return { row, services, reads, audits };
+  return { row, services, reads, audits, touches };
 }
 
 test("dashboard policy requires an authenticated, current, unblocked allowlisted account for pages and requests", () => allowlist(async () => {
@@ -97,6 +99,32 @@ test("both dashboard reads and writes use verified member authorization and reje
   process.env.GOAL_HINT_ADMIN_PHONES = "[]";
   assert.equal((await route(request())).status, 401);
   assert.equal((await route(request("POST", sameOrigin))).status, 401);
+}));
+
+test("background user directory reads check owner access without extending session inactivity", () => allowlist(async () => {
+  const { row, services, reads, touches } = fixture();
+  row.lastSeenAt = new Date(Date.now() - 2 * memberSessionRules.touchAfterMs);
+  services.database.transaction = async read => read({ memberAccount: { count: async () => 0 } });
+  const route = adminRoute(createUserHandlers().POST, { services: async () => services, passiveSession: isBackgroundUserDirectoryRefresh });
+  const background = { [userDirectoryBackgroundRefreshHeader]: "background" };
+  const send = (headers = {}) => route(new Request("http://localhost:3000/api/admin/users", {
+    method: "POST", headers: { cookie: `goal-hint-member=${token}`, ...sameOrigin, "content-type": "application/json", ...headers },
+    body: JSON.stringify({ search: "" }),
+  }));
+
+  const passive = await send(background);
+  assert.equal(passive.status, 200);
+  assert.equal(passive.headers.get("cache-control"), "no-store");
+  assert.deepEqual((await passive.json()).accounts, []);
+  assert.equal(reads.length, 1);
+  assert.equal(touches.length, 0);
+  assert.equal((await send({ ...background, "sec-fetch-site": "cross-site" })).status, 403);
+  assert.equal(reads.length, 1);
+  assert.equal((await send()).status, 200);
+  assert.equal(touches.length, 1, "a foreground read retains normal session activity");
+  row.expiresAt = new Date(0);
+  assert.equal((await send(background)).status, 401);
+  assert.equal(touches.length, 1);
 }));
 
 test("legacy owner sessions cannot authorize pages, requests or another member's session", () => allowlist(async () => {

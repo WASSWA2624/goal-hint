@@ -1,14 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useEffectEvent, useId, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import styled from "styled-components";
 import { goHistoryBack, writeContextHistory } from "@/components/navigation/context-history";
 import { TextLink } from "@/components/ui/controls";
 import { UserIcon, UserPlusIcon } from "@/components/ui/icons";
 import { appendUniqueRecords, useAppendRequest } from "@/components/ui/use-append-request";
+import { getReportingDate, utcInstantFromEpochMilliseconds } from "@/domain/calendar";
 import { startRequestDeadline } from "@/domain/request-deadline";
-import { emptyUserDirectoryQuery, parseUserDirectoryPage, parseUserDirectoryQuery, type UserDirectoryAccount,
+import { emptyUserDirectoryQuery, parseUserDirectoryPage, parseUserDirectoryQuery, userDirectoryBackgroundRefreshHeader, type UserDirectoryAccount,
   type UserDirectoryPage, type UserDirectoryPaging, type UserDirectoryQuery } from "@/domain/user-directory";
 import { parseUserIndividualAction, type UserIndividualAction } from "@/domain/user-actions";
 import type { OwnerUser } from "@/domain/owner-members";
@@ -46,12 +47,43 @@ type DirectoryLocation = Readonly<{ query: UserDirectoryQuery; page: number }>;
 type RecordLocation = Readonly<{ accountId: string | null; action: UserIndividualAction | null }>;
 type DirectoryAppend = Readonly<{ scope: string; accounts: readonly UserDirectoryAccount[];
   cursor: UserDirectoryAccount | null; hasMore: boolean; total: number; batches: number }>;
+type ReadMode = "foreground" | "passive" | "background";
+type ListPosition = Readonly<{ row: Element | null; offset: number; focus: HTMLElement | null }>;
 const directoryPath = "/admin/users";
 const directoryApi = "/api/admin/users";
 const queryKey = (query: UserDirectoryQuery) => JSON.stringify(parseUserDirectoryQuery(query) ?? emptyUserDirectoryQuery);
 const locationKey = ({ query, page }: DirectoryLocation) => `${queryKey(query)}:${page}`;
 const requestHeaders = { Accept: "application/json" };
 const directoryReadDeadlineMs = 15_000;
+const directoryRefreshIntervalMs = 30_000;
+
+function sameRows(current: readonly UserDirectoryAccount[], next: readonly UserDirectoryAccount[]) {
+  return current.length === next.length && current.every((account, index) => {
+    const updated = next[index]!;
+    return account.id === updated.id && account.phone === updated.phone && account.status === updated.status
+      && account.access === updated.access && account.lastSignInAt === updated.lastSignInAt;
+  });
+}
+
+function sameDirectory(current: UserDirectoryPage, next: UserDirectoryPage) {
+  return current.total === next.total && current.page === next.page && current.pages === next.pages && !!current.asOf
+    && getReportingDate(utcInstantFromEpochMilliseconds(Date.parse(current.asOf))) === getReportingDate(utcInstantFromEpochMilliseconds(Date.parse(next.asOf)))
+    && sameRows(current.accounts, next.accounts);
+}
+
+function sameTail(current: DirectoryAppend | null, next: DirectoryAppend | null) {
+  return current === next || !!current && !!next && current.total === next.total && current.hasMore === next.hasMore
+    && current.batches === next.batches && sameRows(current.accounts, next.accounts);
+}
+
+function captureListPosition(list: HTMLOListElement): ListPosition {
+  const { top, bottom } = list.getBoundingClientRect();
+  const row = list.scrollTop > 0 && bottom > top
+    ? Array.from(list.querySelectorAll("[data-user-row]")).find(element => element.getBoundingClientRect().bottom > top) ?? null : null;
+  const active = document.activeElement;
+  return { row, offset: row ? row.getBoundingClientRect().top - top : 0,
+    focus: active instanceof HTMLElement && list.contains(active) ? active : null };
+}
 
 function userDirectoryHref({ query, page }: DirectoryLocation, { accountId, action }: RecordLocation) {
   const params = new URLSearchParams();
@@ -86,48 +118,57 @@ function isDirectoryPage(value: unknown): value is UserDirectoryPage {
     && (hasMore === undefined || typeof hasMore === "boolean");
 }
 
-async function requestDirectory(location: DirectoryLocation, signal: AbortSignal, after?: UserDirectoryAccount) {
+async function requestDirectory(location: DirectoryLocation, signal: AbortSignal, after?: UserDirectoryAccount, background = false) {
   return fetch(directoryApi, { method: "POST", cache: "no-store", signal,
-    headers: { ...requestHeaders, "Content-Type": "application/json" },
+    headers: { ...requestHeaders, "Content-Type": "application/json", ...(background ? { [userDirectoryBackgroundRefreshHeader]: "background" } : {}) },
     body: JSON.stringify({ ...location.query, page: location.page, ...(after ? { after: { id: after.id, lastSignInAt: after.lastSignInAt } } : {}) }) });
 }
 
 function useUserRead(error = "") {
   const [status, setStatus] = useState({ busy: false, passive: false, error });
-  const active = useRef<AbortController | null>(null);
+  const active = useRef<{ controller: AbortController; mode: ReadMode } | null>(null);
   const cancel = useCallback((busy = false) => {
-    active.current?.abort();
+    active.current?.controller.abort();
     active.current = null;
     setStatus({ busy, passive: false, error: "" });
   }, []);
+  const cancelBackground = useCallback(() => {
+    if (active.current?.mode !== "background") return;
+    active.current.controller.abort();
+    active.current = null;
+  }, []);
   useEffect(() => () => {
-    active.current?.abort();
+    active.current?.controller.abort();
     active.current = null;
   }, []);
 
-  async function read(load: (signal: AbortSignal) => Promise<void>, failed: string, passive = false) {
-    active.current?.abort();
+  async function read(load: (signal: AbortSignal) => Promise<void>, failed: string, mode: ReadMode = "foreground") {
+    const background = mode === "background";
+    if (background && active.current) return true;
+    active.current?.controller.abort();
     const controller = new AbortController();
-    active.current = controller;
+    const request = { controller, mode };
+    active.current = request;
     const clearDeadline = startRequestDeadline(controller, directoryReadDeadlineMs);
-    setStatus({ busy: true, passive, error: "" });
+    if (!background) setStatus({ busy: true, passive: mode === "passive", error: "" });
     try {
       await load(controller.signal);
-      if (active.current !== controller) return true;
+      if (active.current !== request) return true;
       controller.signal.throwIfAborted();
-      setStatus({ busy: false, passive: false, error: "" });
+      if (background) setStatus(current => current.error ? { ...current, error: "" } : current);
+      else setStatus({ busy: false, passive: false, error: "" });
       return true;
     } catch (error) {
-      if (active.current !== controller) return true;
-      setStatus({ busy: false, passive: false, error: controller.signal.aborted ? "The request took too long. Try again."
+      if (active.current !== request) return true;
+      if (!background) setStatus({ busy: false, passive: false, error: controller.signal.aborted ? "The request took too long. Try again."
         : error instanceof UserReadError ? error.message : failed });
       return false;
     } finally {
       clearDeadline();
-      if (active.current === controller) active.current = null;
+      if (active.current === request) active.current = null;
     }
   }
-  return { ...status, read, cancel };
+  return { ...status, read, cancel, cancelBackground };
 }
 
 class UserReadError extends Error {}
@@ -150,6 +191,7 @@ export function UsersWorkspace({ accounts, detail: initialDetail, plans: seedPla
   const detailTarget = useRef(initialAccountId ?? initialDetail?.id ?? null);
   const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const detailsPane = useRef<HTMLElement>(null), listScroll = useRef<HTMLOListElement>(null);
+  const listPosition = useRef<ListPosition | null>(null);
   const openedFrom = useRef<{ id: string; url: string; scrollTop: number } | null>(null);
   const { query } = location, scope = locationKey(location);
   const append = useAppendRequest(scope, directoryReadDeadlineMs);
@@ -157,6 +199,18 @@ export function UsersWorkspace({ accounts, detail: initialDetail, plans: seedPla
   const listed = tail ? appendUniqueRecords(directory.accounts, tail.accounts, account => account.id) : directory.accounts;
   const hasMore = tail?.hasMore ?? directory.page < directory.pages;
   const formId = `${id}-add-user`;
+
+  useLayoutEffect(() => {
+    const position = listPosition.current, list = listScroll.current;
+    listPosition.current = null;
+    if (!position || !list) return;
+    if (position.row && list.contains(position.row)) {
+      list.scrollTop += position.row.getBoundingClientRect().top - list.getBoundingClientRect().top - position.offset;
+    }
+    if (position.focus && list.contains(position.focus) && document.activeElement === document.body) {
+      position.focus.focus({ preventScroll: true });
+    }
+  }, [directory, added]);
 
   function replaceDetail(next: OwnerUser | null) {
     displayedDetail.current = next;
@@ -199,8 +253,8 @@ export function UsersWorkspace({ accounts, detail: initialDetail, plans: seedPla
     }, "Account details could not be loaded. Try again.");
   }
 
-  async function directoryBatch(requested: DirectoryLocation, signal: AbortSignal, after?: UserDirectoryAccount) {
-    const response = await requestDirectory(requested, signal, after);
+  async function directoryBatch(requested: DirectoryLocation, signal: AbortSignal, after?: UserDirectoryAccount, background = false) {
+    const response = await requestDirectory(requested, signal, after, background);
     checkSession(response, signal);
     signal.throwIfAborted();
     if ([502, 503, 504].includes(response.status)) throw new UserReadError("Users are temporarily unavailable. Try again.");
@@ -212,20 +266,23 @@ export function UsersWorkspace({ accounts, detail: initialDetail, plans: seedPla
     return { body, administratorPhone };
   }
 
-  function loadDirectory(passive = false) {
-    clearTimeout(searchTimer.current);
-    append.cancel();
+  function loadDirectory(mode: ReadMode = "foreground") {
+    const background = mode === "background";
+    if (!background) {
+      clearTimeout(searchTimer.current);
+      append.cancel();
+    }
     const requested = currentLocation.current;
     const requestedScope = locationKey(requested);
     const loadedBatches = tail?.scope === requestedScope ? tail.batches : 0;
     return listRead.read(async signal => {
-      const { body, administratorPhone } = await directoryBatch(requested, signal);
+      const { body, administratorPhone } = await directoryBatch(requested, signal, undefined, background);
       let fresh: DirectoryAppend | null = null;
       let accounts: readonly UserDirectoryAccount[] = [];
       let cursor = body.accounts.at(-1);
       if (body.page === requested.page && body.page < body.pages) {
         for (let batch = 0; batch < loadedBatches && cursor; batch++) {
-          const { body: continuation } = await directoryBatch(requested, signal, cursor);
+          const { body: continuation } = await directoryBatch(requested, signal, cursor, background);
           cursor = continuation.accounts.at(-1) ?? cursor;
           accounts = appendUniqueRecords(accounts, continuation.accounts, account => account.id);
           fresh = { scope: requestedScope, accounts,
@@ -235,21 +292,25 @@ export function UsersWorkspace({ accounts, detail: initialDetail, plans: seedPla
       }
       signal.throwIfAborted();
       if (requestedScope !== locationKey(currentLocation.current)) return;
-      setDirectory(body);
-      setAdded(fresh);
+      const changedDirectory = !background || !sameDirectory(directory, body);
+      const changedTail = !background || !sameTail(tail, fresh);
+      if (background && (changedDirectory || changedTail) && listScroll.current) listPosition.current = captureListPosition(listScroll.current);
+      if (changedDirectory) setDirectory(body);
+      if (changedTail) setAdded(fresh);
       setAdminPhone(administratorPhone);
-      if (body.page !== requested.page) {
+      if (!background && body.page !== requested.page) {
         const accepted = { ...requested, page: body.page };
         currentLocation.current = accepted;
         setLocation(accepted);
         writeLocation(accepted, currentRecord.current);
       }
-    }, "Users could not be loaded. Try again.", passive);
+    }, "Users could not be loaded. Try again.", mode);
   }
 
   function appendDirectory() {
     const frontier = tail ? tail.cursor : directory.accounts.at(-1);
     if (!hasMore || !frontier || listRead.busy || listRead.error || sessionEnded) return;
+    listRead.cancelBackground();
     const requested = currentLocation.current;
     void append.append(async signal => {
       const { body: batch } = await directoryBatch(requested, signal, frontier);
@@ -284,10 +345,43 @@ export function UsersWorkspace({ accounts, detail: initialDetail, plans: seedPla
       && (kind !== "edit-login" || !!fields.change);
     const accountIds = fields.accountIds;
     const detailChanged = accountId && kind !== "password-reset" && (Array.isArray(accountIds) ? accountIds.includes(accountId) : kind !== "delete");
-    const results = await Promise.all([directoryChanged ? loadDirectory(true) : true,
+    const results = await Promise.all([directoryChanged ? loadDirectory("passive") : true,
       detailChanged ? loadDetail(accountId) : true]);
     if (results.includes(false)) throw new Error("User data could not be refreshed.");
   }, { request: postUserAction, refreshRoute: false });
+
+  const refreshVisibleDirectory = useEffectEvent(() => {
+    if (!sessionEnded && !listRead.busy && !append.loading && !action.busy) void loadDirectory("background");
+  });
+  const cancelBackground = listRead.cancelBackground;
+  useEffect(() => {
+    if (action.busy) cancelBackground();
+  }, [action.busy, cancelBackground]);
+  // Space out larger snapshots so loading more rows doesn't multiply the background request rate.
+  const refreshInterval = directoryRefreshIntervalMs * Math.ceil(((tail?.batches ?? 0) + 1) / 2);
+  useEffect(() => {
+    if (sessionEnded) return;
+    let due = Date.now() + refreshInterval;
+    const refresh = () => {
+      if (document.visibilityState !== "visible" || !navigator.onLine) { cancelBackground(); return; }
+      if (Date.now() < due) return;
+      due = Date.now() + refreshInterval;
+      refreshVisibleDirectory();
+    };
+    const timer = window.setInterval(refresh, directoryRefreshIntervalMs);
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
+    window.addEventListener("online", refresh);
+    window.addEventListener("offline", refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("online", refresh);
+      window.removeEventListener("offline", refresh);
+      cancelBackground();
+    };
+  }, [cancelBackground, refreshInterval, sessionEnded]);
 
   function updateLocation(next: DirectoryLocation, { write = true, debounce = false } = {}) {
     const changed = locationKey(next) !== locationKey(currentLocation.current);
@@ -295,6 +389,7 @@ export function UsersWorkspace({ accounts, detail: initialDetail, plans: seedPla
     setLocation(next);
     if (write && changed) writeLocation(next, currentRecord.current);
     if (!changed) return;
+    listRead.cancelBackground();
     append.cancel();
     setAdded(null);
     if (listScroll.current) listScroll.current.scrollTop = 0;
@@ -443,7 +538,7 @@ export function UsersWorkspace({ accounts, detail: initialDetail, plans: seedPla
             onRefreshDetails={() => { if (detailTarget.current === detail.id) void loadDetail(detail.id); }} onSessionEnded={endSession}
             onPaymentChanged={affectsAccess => {
               if (detailTarget.current === detail.id) void loadDetail(detail.id);
-              if (affectsAccess) void loadDirectory(true);
+              if (affectsAccess) void loadDirectory("passive");
             }}
             {...(requestedDetail && record.action ? { initialAction: record.action, onInitialActionDismissed: dismissAction } : {})}
             onDeleted={() => removeAccount(detail.id)} />

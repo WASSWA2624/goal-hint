@@ -17,7 +17,7 @@ import { createAnalyticsRetention, isRetentionDays, type AnalyticsRetention } fr
 import { memberLoginPath, signedOutPath } from "../../domain/member-navigation.ts";
 import { clientAddress, cookie, empty, isSameOrigin, json, privateHeaders, readCookie, readLimitedBody, redirect } from "../http/private-http.ts";
 import { readMemberAdminSession } from "../members/member-admin-access.ts";
-import { createMemberSessions, memberCookieName } from "../members/member-sessions.ts";
+import { createMemberSessions, memberCookieName, type SessionVerificationOptions } from "../members/member-sessions.ts";
 import { memberLogoutResponse, revokeLogoutSession } from "../members/member-logout.ts";
 
 // Moved to the shared private helpers; re-exported so analytics callers are unchanged.
@@ -58,8 +58,8 @@ export function getAnalyticsServices(): Promise<AnalyticsServices> {
 }
 
 /** Dashboard privileges come only from the current authenticated account, never a legacy owner cookie. */
-export async function readAdminSession(services: AnalyticsServices, memberToken: string | undefined): Promise<Admin | null> {
-  const member = await readMemberAdminSession(services, memberToken);
+export async function readAdminSession(services: AnalyticsServices, memberToken: string | undefined, options?: SessionVerificationOptions): Promise<Admin | null> {
+  const member = await readMemberAdminSession(services, memberToken, options);
   return member ? { username: `member-admin:${member.accountId}`, expiresAt: member.expiresAt, memberAccountId: member.accountId } : null;
 }
 

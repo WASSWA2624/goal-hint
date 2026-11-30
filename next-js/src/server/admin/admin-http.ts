@@ -18,11 +18,12 @@ import { verifyOwner, requireOwner, type Owner, type OwnerServices } from "./own
 export type AdminContext = Readonly<{ request: Request; owner: Owner; services: AnalyticsServices }>;
 /** Sign-out's context: the session may already have ended, so there is no owner to hand over. */
 export type SignOutContext = Readonly<{ request: Request; services: AnalyticsServices }>;
-type AdminRouteOptions = Readonly<{ services?: OwnerServices }>;
+type AdminRouteOptions = Readonly<{ services?: OwnerServices; passiveSession?: (request: Request) => boolean }>;
 type Route = (request: Request) => Promise<Response>;
 
 /**
  * Owner session for every request; same-origin (Fetch Metadata, then Origin) for every request that is not a read.
+ * A passive request still verifies the current owner session and skips its activity touch.
  * `session: "optional"` is for sign-out alone (the route-guard test allows it nowhere else): still same-origin only, but
  * it runs without checking or extending the session, so signing out always clears the cookie, even after the session
  * has lapsed or while storage is failing.
@@ -30,7 +31,7 @@ type Route = (request: Request) => Promise<Response>;
 export function adminRoute(handler: (context: AdminContext) => Promise<Response>, options?: AdminRouteOptions): Route;
 export function adminRoute(handler: (context: SignOutContext) => Promise<Response>, options: AdminRouteOptions & Readonly<{ session: "optional" }>): Route;
 export function adminRoute(handler: (context: AdminContext) => Promise<Response>,
-  { services = getAnalyticsServices, session }: AdminRouteOptions & Readonly<{ session?: "optional" }> = {}): Route {
+  { services = getAnalyticsServices, session, passiveSession }: AdminRouteOptions & Readonly<{ session?: "optional" }> = {}): Route {
   return async (request: Request): Promise<Response> => {
     // Checked first, so a cross-site request never reaches the database.
     if (request.method !== "GET" && request.method !== "HEAD" && !isSameOrigin(request)) {
@@ -42,7 +43,7 @@ export function adminRoute(handler: (context: AdminContext) => Promise<Response>
       return json({ error: "unavailable", message: authCopy.loginUnavailable }, 503);
     }
     let owner;
-    try { owner = await requireOwner(resolved, request); }
+    try { owner = await requireOwner(resolved, request, { touch: !passiveSession?.(request) }); }
     catch { return json({ error: "unavailable", message: authCopy.loginUnavailable }, 503); }
     if (!owner) return json({ error: "unauthorized", message: authCopy.administratorRequired }, 401);
     return handler({ request, owner, services: resolved });
