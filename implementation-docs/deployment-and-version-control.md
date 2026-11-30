@@ -6,7 +6,7 @@ This document follows the shared web app through local development, GitHub, arti
 
 Web deployments, football worker releases, Best Slips publisher releases and VPS monitoring have separate release identities and recovery procedures. Use the active web receipt, the relevant worker selector or the monitoring instance to identify what is running. [Server management and worker optimization](server-management-and-worker-optimization.md).
 
-The latest verified web release is `3ea7d30e` on staging and production, with Next build `8zIRuAuYDKVKkJIzFD8zD` and 96 completed MariaDB migrations on each host. The release branches point to the deployed source commit. Verification records can be added separately on `development`. [Staging receipt and checks](#slip-builder-staging-release), [production receipt and checks](#slip-builder-production-release).
+The latest verified web release is `268454ca` on staging and production, with Next build `ayK_SFn4FUf9VEsSPJjuO` and 96 completed MariaDB migrations on each host. The release branches point to the deployed source commit. Verification records can be added separately on `development`. [Staging and production verification](#admin-users-background-refresh-release).
 
 ## Environments and dependencies
 
@@ -145,7 +145,7 @@ The initial worker cleanup stopped when the live football worker held its lock a
 
 The follow-up audit matched 14 old database dumps to eight Goal Hint migration workspaces from the host cutover, operational slip windows, password recovery, and Community invitations. The operator verified filesystem ownership, recorded checksums, and current launcher references, then removed the 14 payloads. The operator also removed the superseded `ecd8d319` staging ZIP, archived production migration package, and its exact extracted source copy. These removals reclaimed 45,615,789 bytes. Both sites passed Matches, the bounded Matches API and the guest session API before and after removal. Both ledgers verified all 95 migrations afterward. The dated directories retain their private migration receipts and decryption material.
 
-The standard development launcher selects the owned `goal_hint_football_202611` MySQL snapshot. During the 27 November rollout, three pending migrations applied successfully. Prisma status and schema drift checks passed for all 95 migrations required by that release. Exact row counts matched in all 141 pre-existing application tables, totaling 4,602,266 records. A repeat deploy was a no-op. The rollout preserved the optional `.env.development` database and the primary snapshot's historical checksum discrepancy. [Latest hosted migration verification](#slip-builder-production-release).
+The standard development launcher selects the owned `goal_hint_football_202611` MySQL snapshot. During the 27 November rollout, three pending migrations applied successfully. Prisma status and schema drift checks passed for all 95 migrations required by that release. Exact row counts matched in all 141 pre-existing application tables, totaling 4,602,266 records. A repeat deploy was a no-op. The rollout preserved the optional `.env.development` database and the primary snapshot's historical checksum discrepancy. [Latest hosted migration verification](#admin-users-background-refresh-release).
 
 Schema, type, lint, theme and focused deployment checks passed. The full Python script suite passed 215 of 216 tests. Its historical November replay trigger assertion reproduced against the unchanged migration SQL.
 
@@ -211,6 +211,12 @@ On 28 November 2026, staging activated `3d1e6031` and served Next build `wOFTSVP
 
 After owner approval on 28 November, production activated `3d1e6031` from the same ZIP and served the same Next build. MariaDB verified all 95 required migrations with the unchanged inventory. All 17 production HTTPS checks passed, including Matches, the bounded Matches API, the guest session, administrator access and cache headers, legacy redirects, bookmarked queries and the design gallery.
 
+## Admin Users background refresh release
+
+On 30 November 2026, staging verified `268454ca`, Next build `ayK_SFn4FUf9VEsSPJjuO`. Production then activated the same archive with SHA-256 `e9d59c7fc220bcd43e47c26553b062063ab030761000c5fa7d32b3cecc402772`. Each environment transferred 3,743,271 compressed bytes for 213 files and verified all 96 required MariaDB migrations. The hosted Chrome gate reported zero page errors. Both hosts redirected guests to sign-in, rejected unauthenticated directory reads and cross-site requests, and returned private `no-store` and `noindex` headers. [Hosted promotion runbook](../next-js/docs/deployment/how-to-deploy.md#vps-staging-and-release-promotion), [browser gate](../next-js/scripts/verify-hosted-feed-browser.mjs).
+
+The isolated authenticated Chrome fixture verified the directory and matching count updating in place at 390px and 1440px, in light and dark themes. It kept the selected account, open tab, selection checkboxes, focus and scroll position during updates, and exercised intermittent failures, a search superseding a pending refresh, and a loaded continuation. All 111 targeted owner, directory and authentication tests passed. [Users administration](subscriptions.md#user-administration), [authorization regression](../next-js/tests/member-admin-access.test.mjs).
+
 ## Slip Builder staging release
 
 On 30 November 2026, staging activated `3ea7d30e`, Next build `8zIRuAuYDKVKkJIzFD8zD`, from archive SHA-256 `6a2af2e3d609bcfc89794e8021aef8a8c5c16e4e3c2220be8891db9e1960d46a`. The incremental release transferred 3,913,565 compressed bytes for 236 files. The receiver verified all 96 required MariaDB migrations, and the shared Chrome gate passed with staging's available feed coverage. [Hosted promotion runbook](../next-js/docs/deployment/how-to-deploy.md#vps-staging-and-release-promotion), [browser gate](../next-js/scripts/verify-hosted-feed-browser.mjs).
@@ -219,7 +225,7 @@ The Builder served HTTPS with `noindex` and the guest unlock action. Chrome exer
 
 ## Slip Builder production release
 
-On 30 November 2026, production activated `3ea7d30e` after staging passed. Both active receipts report Next build `8zIRuAuYDKVKkJIzFD8zD` and archive SHA-256 `6a2af2e3d609bcfc89794e8021aef8a8c5c16e4e3c2220be8891db9e1960d46a`. Production transferred 3,913,565 compressed bytes for 236 files and verified all 96 required MariaDB migrations. The feed Chrome gate passed with zero page errors. Matches expanded from 50 to 100 and then 140 fixtures. Best Slips showed Today's pending publication and loaded 20 of 90 slips for Yesterday. [Staging release](#slip-builder-staging-release), [hosted promotion runbook](../next-js/docs/deployment/how-to-deploy.md#vps-staging-and-release-promotion).
+On 30 November 2026, production activated `3ea7d30e` after staging passed. Both receipts recorded Next build `8zIRuAuYDKVKkJIzFD8zD` and archive SHA-256 `6a2af2e3d609bcfc89794e8021aef8a8c5c16e4e3c2220be8891db9e1960d46a`. Production transferred 3,913,565 compressed bytes for 236 files and verified all 96 required MariaDB migrations. The feed Chrome gate passed with zero page errors. Matches expanded from 50 to 100 and then 140 fixtures. Best Slips showed Today's pending publication and loaded 20 of 90 slips for Yesterday. [Staging release](#slip-builder-staging-release), [hosted promotion runbook](../next-js/docs/deployment/how-to-deploy.md#vps-staging-and-release-promotion).
 
 The production Builder passed the same guest Chrome smoke at both widths and themes, including applied summaries, market modes and stable Markets updates. No browser page errors were observed. [Slip Builder verification](slip-builder.md#results-and-match-updates).
 
