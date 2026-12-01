@@ -2,9 +2,15 @@
 
 Act as a senior Next.js performance engineer. **Audit the actual GoalHint code and deployment configuration, then implement verified improvements**—not just recommendations.
 
-**Context:** GoalHint uses Next.js for its UI and backend, with Flutter shells rendering the web app on Android, iOS, and Windows. Production runs on an Ubuntu VPS with **12 CPU cores, 24 GB RAM, and 500 GB SSD**.
+**Context:** GoalHint uses Next.js for its UI and backend, with Flutter shells rendering the web app on Android, iOS, macOS, Linux and Windows. Production runs on an Ubuntu VPS with **12 CPU cores, 24 GB RAM, and 500 GB SSD**.
 
 **Goal:** Fast, smooth, real-time interactions; efficient use of CPU, memory, database, and API resources; reliable scaling. **Preserve the current UI design, features, access rules, prediction accuracy, slip behavior, and payment security.**
+
+## Execution order and coordination
+
+**Step 01 of 04 — run first.** No screenshots will be provided. Inspect the actual repository, relevant implementation documentation, configuration, and observable app behavior; verify assumptions against code. This step establishes the measured performance, navigation, caching, worker, and real-time foundation. **Step 02** will reuse or extend the proven data-fetching, pagination, and live-update mechanisms for its specific admin/UI requirements; do not introduce competing event channels or parallel infrastructure. **Steps 03 and 04** handle market display and filtering respectively.
+
+Keep this step within its performance scope. In particular, do not pre-implement the specific UI redesigns, market-label changes, or market-filter controls requested by later steps. Preserve their ability to build on the implemented optimizations without rewriting them. Record any architectural decisions and interfaces that later steps should reuse.
 
 ## Required work
 

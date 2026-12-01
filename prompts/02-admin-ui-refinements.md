@@ -1,6 +1,12 @@
 # GoalHint: UI and admin refinements
 
-Implement the following changes in the existing GoalHint app. This specification is self-contained; screenshots, if supplied, are supplementary. Preserve unrelated features, permissions, business rules, themes and page content. Adapt the changes to mobile and desktop.
+Implement the following changes in the existing GoalHint app. This specification is self-contained. **No screenshots will be supplied:** inspect the actual routes, components, styles, running interfaces (where available), and relevant codebase documentation. Treat the descriptions of the desired appearance below as requirements, not evidence that the current code looks a particular way. Preserve unrelated features, permissions, business rules, themes and page content. Adapt the changes to mobile and desktop.
+
+## Execution order and coordination
+
+**Step 02 of 04 — run after `01-goalhint-performance.md`.** Review the changes completed in Step 01 and **reuse** its existing/optimized caching, fetch, realtime-update, routing, and process architecture; extend it only where the explicit behaviors below require it. Do not create duplicate SSE/event channels, pagination engines, caches, or workers. If the existing Payments search styling differs from the description below, inspect its real implementation and match the stated target without relying on screenshots.
+
+This step owns its explicit search, pagination, admin layout and access changes. Do not attempt app-wide market-label standardization (Step 03) or redesign the Markets dialogs/automatic market filters (Step 04). Shared search and pagination components established here must remain usable by those later steps.
 
 ## 1. Inspect and reuse the existing implementation
 
@@ -33,7 +39,7 @@ Find the actual routes, shared components, pagination utilities, data-fetching/c
 - Failure: show a concise message, keep existing rows visible and retry temporary failures automatically with increasing delays and a sensible maximum retry interval. Prevent rapid or overlapping requests; handle permanent errors appropriately.
 - End: hide Load More only when the server confirms there are no more records. A failed request must never be interpreted as an empty/end-of-list response.
 - Append batches without duplicate records, full-list flicker, lost selections or scroll jumps. Reset pagination correctly when search/filter criteria change, and ignore stale responses from previous criteria.
-- Stop obsolete observers, requests and retries when the list unmounts or its criteria change. New live records may still appear after pagination reaches the end.
+- Stop obsolete observers, requests and retries when the list unmounts or its criteria change. New live records may still appear after pagination reaches the end. Later market filters (Step 04) must reuse this pagination behavior rather than introduce a competing mechanism.
 - Use ordinary asynchronous fetching and the existing pagination architecture. Add a worker only if actual application work justifies it; a dedicated worker is not required solely for pagination.
 
 ## 4. Admin Users list, copying and export
@@ -72,7 +78,7 @@ Generate a real **.xlsx** file. Include the available user summary fields: Phone
 
 ### Real-time updates
 
-The user reports that the Users list/total may lag by roughly 30 seconds; that delay has not been measured. Inspect the existing update mechanism and fix the cause. The list and total must update together promptly after a user is added or relevant data changes, without manual refresh. Preserve search, filters, selection and scroll state. Keep this live-update requirement distinct from loading additional pages.
+The user reports that the Users list/total may lag by roughly 30 seconds; that delay has not been measured. Inspect the update mechanism **as optimized in Step 01**, reuse or minimally extend it, and fix the cause. The list and total must update together promptly after a user is added or relevant data changes, without manual refresh. Preserve search, filters, selection and scroll state. Keep this live-update requirement distinct from loading additional pages. Do not create a second competing real-time architecture.
 
 ## 5. Password Requests
 
@@ -84,7 +90,7 @@ The user reports that the Users list/total may lag by roughly 30 seconds; that d
 - Add the shared search input with its attached search-icon button and a Filters action alongside it.
 - Filters: **All** (default), **Link Generated**, **Completed**, **Expired**.
 - Use the shared automatic list-loading behaviour and the row-level copy control.
-- New requests and status changes must appear automatically while the screen is open, without refreshing or scrolling. Respect the active search/filter; update rows entering or leaving the filtered result correctly.
+- New requests and status changes must appear automatically while the screen is open, without refreshing or scrolling. Reuse the Step 01 live-update infrastructure; respect the active search/filter and update rows entering or leaving the filtered result correctly.
 
 ## 6. Individual user: common layout and fixed mobile footer
 
