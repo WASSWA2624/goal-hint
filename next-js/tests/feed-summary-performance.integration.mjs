@@ -35,7 +35,9 @@ test('compact summaries match full stored feed counts and invalidate on genuine 
       const input = { when: 'today' }, context = { publishedForecasts: true };
       const original = await summary.query(input, context);
       assert.equal(original.asOf, PUBLICATION_NOW);
-      assert.ok(original.performance.pending > 0);
+      assert.ok(original.performance.total > 0);
+      assert.equal(original.performance.pending, 0);
+      assert.equal(original.performance.unavailable, original.performance.total);
       const progressGeneration = async () => (await p.a.query((tx) => tx.publicCacheTag.findUniqueOrThrow({
         where: { tag: 'global:progress' }, select: { generation: true } }))).generation;
       const before = await progressGeneration();
@@ -147,10 +149,13 @@ test('compact summaries match full stored feed counts and invalidate on genuine 
       const clock = { now: () => p.now() }, cache = createMysqlPublicResponseCache(p.a, clock.now);
       const options = { database: p.a, competitionIds: [39], clock, cache };
       const list = createMatchFeedService({ ...options, includePerformance: false }), stats = createMatchFeedSummaryService(options);
-      const scope = { publishedForecasts: true }, full = { tier: 'full', signedIn: false };
+      const scope = { publishedForecasts: false }, officialScope = { publishedForecasts: true };
+      const full = { tier: 'full', signedIn: false };
       const all = { total: 348, won: 1, lost: 1, pending: 33, void: 1, cancelled: 1, unavailable: 311 };
       const { total, unavailable, ...outcomes } = all;
       assert.equal(total - unavailable, 37);
+      assert.deepEqual((await stats.query(dates, officialScope)).performance,
+        { total, won: 0, lost: 0, pending: 0, void: 0, cancelled: 0, unavailable: total });
       const comparedIds = new Set();
       for (const q of [undefined, 'Synthetic']) {
         const applied = { ...dates, ...(q === undefined ? {} : { q }) };
@@ -215,7 +220,7 @@ test('compact summaries match full stored feed counts and invalidate on genuine 
       const missing = 14_010 - (await coldList.query({}, scope)).coverage.knownFixtures;
       assert.ok(missing > 0);
       await addFixtures(missing, 62_000, '2026-09-21', 23);
-      const publicScope = { ...scope, predictedMatchesOnly: true };
+      const publicScope = { ...officialScope, predictedMatchesOnly: true };
       const samples = { day: [], broadList: [], broadStats: [] };
       const timed = async (group, read) => {
         const started = performance.now(), result = await read();
@@ -225,7 +230,7 @@ test('compact summaries match full stored feed counts and invalidate on genuine 
       for (let run = 0; run < 5; run++) {
         const day = await timed('day', () => coldList.query(largeDay, scope));
         const broadList = await timed('broadList', () => coldList.query({}, publicScope));
-        const broadStats = await timed('broadStats', () => coldStats.query({}, scope));
+        const broadStats = await timed('broadStats', () => coldStats.query({}, officialScope));
         assert.equal(day.total, 1_080);
         assert.equal(broadList.coverage.knownFixtures, 14_010);
         assert.equal(broadStats.performance.total, 14_010);
