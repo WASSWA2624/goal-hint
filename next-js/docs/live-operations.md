@@ -28,12 +28,17 @@ responses for worker qualification on staging. [Hosted worker runbook](deploymen
 1. Put the API-Football key (from dashboard.api-football.com) in `API_FOOTBALL_KEY` in `.env.development`.
 2. `npm run db:deploy` applies the migrations, including `20261010170000_fallback_only_refresh_intent`.
 3. `npm run live:status` checks configuration, owner approvals and the account without spending quota.
-4. `npm run live:competitions -- --write` records the competition list (one provider request).
+4. For online commands outside the production worker, set `GOAL_HINT_FOOTBALL_QUOTA_PROFILE` in the private operator environment to the existing approved production football database profile. The command needs authorized access to that database over verified TLS. `npm run live:competitions -- --write` uses at most one counted discovery request and records the verified competition list. [Shared quota](quota-limiter.md#account-and-evidence-identity)
 5. Restart `npm run dev` so the web app reads the new competition list.
 6. `npm run live` starts the runner. Keep it running; stop it with Ctrl+C.
 
 `.env.operations` (ignored) holds the runner-only settings: production scope, football enabled and
 the owner-approved references. The web dev server never loads it.
+
+On the shared ledger, off-host live workers, online trials and snapshot
+downloads take historical priority and use the same short-window limits as the
+hosted worker. Local result and archive data still use the owned snapshot
+database. Offline archive audits, replay and trial reports use saved evidence.
 
 ### OpenAI activation
 

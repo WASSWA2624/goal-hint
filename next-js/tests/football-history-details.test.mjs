@@ -22,8 +22,8 @@ function fixture(overrides = {}) {
   return row;
 }
 
-function harness(previousFacts = null, { eligible = true, onFinalDetails } = {}) {
-  let now = NOW, facts = previousFacts, archive = null;
+function harness(previousFacts = null, { eligible = true, onFinalDetails, previousArchive = null } = {}) {
+  let now = NOW, facts = previousFacts, archive = previousArchive;
   const provider = resultProvider({ now: () => now });
   const target = { fixtureId, externalId: 101n, competitionId: 39n, season: 2026, kickoffAt: new Date(KICKOFF),
     homeExternalId: 10n, awayExternalId: 20n, homeGoals: 1, awayGoals: 0,
@@ -38,8 +38,9 @@ function harness(previousFacts = null, { eligible = true, onFinalDetails } = {})
     const stored = { info: hasInfo, events: hasEvents || sections.events === "known-empty", statistics: hasStatistics, lineups: hasLineups, players: hasPlayers };
     if (Object.values(stored).every(Boolean)) return "storedComplete";
     if (Object.entries(stored).every(([name, available]) => available || sections[name] === "unsupported")) return "unsupported";
-    if (!archive || archive.nextCheckAt && archive.nextCheckAt <= now) return "due";
-    return archive.nextCheckAt === null ? "exhausted" : "delayed";
+    if (archive?.nextCheckAt === null) return "legacy-exhausted";
+    if (!archive || archive.nextCheckAt <= now) return "due";
+    return ["quota-delayed", "temporarily-failed"].includes(archive.state.retry) ? archive.state.retry : "delayed";
   };
   const tx = {
     async $queryRaw(statement, id) {
@@ -57,7 +58,7 @@ function harness(previousFacts = null, { eligible = true, onFinalDetails } = {})
         return [{ detailCoverage: bucket === "storedComplete" ? "stored-complete" : bucket, fixtureCount: 1n,
           nextCheckAt: archive?.nextCheckAt ?? null }];
       }
-      if (!eligible || statement.sql.includes("detail.nextCheckAt<=") && classify() !== "due") return [];
+      if (!eligible || statement.sql.includes("detail.nextCheckAt<=") && !["due", "legacy-exhausted"].includes(classify())) return [];
       return [{ ...target, ...flags(), archiveState: archive?.state ?? null, nextCheckAt: archive?.nextCheckAt ?? null }];
     },
     footballHistoryDetailState: {
@@ -81,7 +82,8 @@ test("historical detail preserves saved facts, adds missing team and fixture inf
   state.provider.state.rows = [fixture({ events: [event(24)], statistics: [statistics(20, 0), statistics(10, 9)], lineups: [], players: [] })];
   const result = await state.run({ maxRequests: 2 });
   assert.deepEqual(result, { status: "partial", requested: 1, received: 1, written: 1, completed: 1, deferred: 0, requests: 1, stopped: null,
-    passComplete: true, fullyCovered: false, coverage: { eligible: 1, storedComplete: 0, unsupported: 1, exhausted: 0, delayed: 0, due: 0, nextCheckAt: null } });
+    passComplete: true, fullyCovered: false, coverage: { eligible: 1, storedComplete: 0, unsupported: 1, exhausted: 0, delayed: 0, due: 0,
+      pending: 0, quotaDelayed: 0, temporarilyFailed: 0, incomplete: 0, nextCheckAt: null } });
   assert.equal(state.provider.network[0].url.searchParams.get("ids"), "101");
   assert.deepEqual(state.facts.events, retained.events);
   assert.deepEqual(state.facts.statistics, [statistics(10, 3), statistics(20, 0)]);
@@ -123,25 +125,25 @@ test("an uncorrelated fixture and a failed dispatch preserve facts and retry wit
   assert.equal(wrongTeam.received, 0);
   assert.equal(state.facts, null);
   assert.equal(state.archive.state.attempts, 1);
-  assert.equal(state.archive.state.observations, 1);
+  assert.equal(state.archive.state.observations, 0);
   assert.ok(Object.values(state.archive.state.sections).every((section) => section === "missing"));
   const waiting = await state.run({ maxRequests: 2 });
   assert.equal(waiting.requests, 0);
   assert.equal(waiting.passComplete, true);
   assert.equal(waiting.fullyCovered, false);
   assert.deepEqual(waiting.coverage, { eligible: 1, storedComplete: 0, unsupported: 0, exhausted: 0, delayed: 1, due: 0,
-    nextCheckAt: new Date(NOW + 86_400_000).toISOString() });
+    pending: 0, quotaDelayed: 0, temporarilyFailed: 1, incomplete: 0, nextCheckAt: new Date(NOW + 15 * 60_000).toISOString() });
 
-  state.advance(86_400_000);
+  state.advance(15 * 60_000);
   state.provider.state.status = 503;
   assert.equal((await state.run({ maxRequests: 2 })).written, 0);
   assert.equal(state.archive.state.attempts, 2);
-  assert.equal(state.archive.state.observations, 1);
+  assert.equal(state.archive.state.observations, 0);
   assert.ok(state.archive.nextCheckAt);
 
-  state.advance(15 * 60_000);
+  state.advance(30 * 60_000);
   state.provider.state.status = 200;
-  state.provider.state.rows = [fixture({ events: [], statistics: [statistics(10, 1), statistics(20, 0)] })];
+  state.provider.state.rows = [fixture({ events: [], statistics: [statistics(10, 1), statistics(20, 0)], lineups: [], players: [] })];
   assert.equal((await state.run({ maxRequests: 2 })).completed, 1);
   assert.equal(state.archive.state.sections.events, "known-empty");
   assert.equal(state.facts.events, undefined);
@@ -159,23 +161,43 @@ test("historical detail pauses after repeated provider transport failures", asyn
   assert.equal(state.provider.network.length, 3);
 });
 
-test("exhausted fixture details remain visible after a completed pass and do not dispatch again", async () => {
-  const state = harness();
-  state.provider.state.rows = [fixture({ awayId: 99 })];
-  await state.run({ maxRequests: 1 });
-  state.advance(86_400_000);
-  await state.run({ maxRequests: 1 });
-  state.advance(2 * 86_400_000);
-  await state.run({ maxRequests: 1 });
-  assert.equal(state.archive.state.observations, 3);
+test("legacy exhausted fixture details become retryable, and explicit empty sections can resolve them", async () => {
+  const state = harness(null, { previousArchive: { nextCheckAt: null, state: { version: 1, attempts: 3,
+    observations: 3, reservation: null, sections: { info: "missing", events: "missing", statistics: "missing", lineups: "missing", players: "missing" } } } });
+  const pending = await state.run({ maxRequests: 1 }, undefined, AbortSignal.abort());
+  assert.equal(pending.coverage.due, 1);
+  assert.equal(pending.coverage.exhausted, 1);
+  assert.equal(pending.coverage.unsupported, 0);
+  state.provider.state.rows = [fixture({ events: [], statistics: [statistics(10, 1), statistics(20, 0)], lineups: [], players: [] })];
+  assert.equal((await state.run({ maxRequests: 1 })).completed, 1);
+  assert.equal(state.archive.state.observations, 4);
   assert.equal(state.archive.nextCheckAt, null);
   const repeat = await state.run({ maxRequests: 1 });
   assert.equal(repeat.status, "partial");
   assert.equal(repeat.passComplete, true);
   assert.equal(repeat.fullyCovered, false);
-  assert.deepEqual(repeat.coverage, { eligible: 1, storedComplete: 0, unsupported: 0, exhausted: 1, delayed: 0, due: 0, nextCheckAt: null });
+  assert.equal(repeat.coverage.unsupported, 1);
   assert.equal(repeat.requests, 0);
-  assert.equal(state.provider.network.length, 3);
+  assert.equal(state.provider.network.length, 1);
+});
+
+test("quota deferral honors Retry-After and invalid or omitted blocks cannot establish provider unavailability", async () => {
+  const state = harness();
+  state.provider.state.respond = () => new Response(null, { status: 429, headers: { "Retry-After": "120" } });
+  const denied = await state.run({ maxRequests: 1 });
+  assert.equal(denied.stopped, "rate-limited");
+  assert.equal(denied.coverage.quotaDelayed, 1);
+  assert.equal(denied.coverage.nextCheckAt, new Date(NOW + 120_000).toISOString());
+  assert.equal(state.archive.state.observations, 0);
+
+  state.advance(120_000);
+  delete state.provider.state.respond;
+  state.provider.state.rows = [fixture({ events: [], statistics: [statistics(10, 1), statistics(20, 0)], players: [{}] })];
+  const incomplete = await state.run({ maxRequests: 1 });
+  assert.equal(incomplete.coverage.unsupported, 0);
+  assert.equal(incomplete.coverage.incomplete, 1);
+  assert.equal(state.archive.state.sections.lineups, "missing");
+  assert.equal(state.archive.state.sections.players, "missing");
 });
 
 test("stored facts and a confirmed empty timeline can fully cover every tracked section", async () => {
@@ -188,7 +210,8 @@ test("stored facts and a confirmed empty timeline can fully cover every tracked 
   assert.equal(result.fullyCovered, true);
   assert.equal(result.stopped, null);
   assert.equal(result.requests, 1);
-  assert.deepEqual(result.coverage, { eligible: 1, storedComplete: 1, unsupported: 0, exhausted: 0, delayed: 0, due: 0, nextCheckAt: null });
+  assert.deepEqual(result.coverage, { eligible: 1, storedComplete: 1, unsupported: 0, exhausted: 0, delayed: 0, due: 0,
+    pending: 0, quotaDelayed: 0, temporarilyFailed: 0, incomplete: 0, nextCheckAt: null });
   assert.equal((await state.run({ maxRequests: 1 })).requests, 0);
 });
 

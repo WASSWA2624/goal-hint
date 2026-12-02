@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { predictorHarness } from './helpers/predictor-service-fixtures.mjs';
 import { fallbackServiceSetup } from './helpers/fallback-service-fixtures.mjs';
 import { createEvidenceService } from '../src/server/evidence/evidence-service.ts';
+import { createPredictionRefreshService } from '../src/server/refresh/refresh-service.ts';
 import { evidenceAuthority, evidenceContext, evidenceHash, evidencePolicy, evidenceSource } from './helpers/evidence-fixtures.mjs';
 
 test('refresh cancellation stops primary AI before provider dispatch', async () => {
@@ -34,4 +35,35 @@ test('interrupted fallback composes valid AI through the shared resolver', () =>
   assert.equal(result.candidate.markets['match-result'].available, false);
   h.permissions.request = false;
   assert.equal(h.service.resolveWithoutProvider(h.request()).reason, 'not-authorized');
+});
+
+test('refresh settlement repairs only missing terminal outcomes and keeps progress reads explicit', async () => {
+  const calls = [];
+  let missing = [];
+  const service = createPredictionRefreshService({ type: 'prediction.daily-refresh', handlerVersion: 1,
+    costs: { ai: null, research: null },
+    selection: {
+      async inspect(runId) { calls.push(['inspect', runId]); return { manifest: {} }; },
+      async progress(runId) { calls.push(['progress', runId]); return { total: 2, terminal: 2 }; },
+    },
+    store: {
+      async unrecordedTerminal(runId) { calls.push(['missing', runId]); return missing; },
+      async reconcileTerminal(runId, summaries) { calls.push(['repair', runId, [...summaries.keys()]]); },
+    },
+  });
+  const runId = 'sealed-run';
+  const envelope = { refresh: { runId } };
+  await service.definition.settled({ state: 'pending', envelope });
+  assert.deepEqual(calls, []);
+  await service.definition.settled({ state: 'succeeded', envelope });
+  assert.deepEqual(calls, [['missing', runId]]);
+
+  missing = ['expired-job'];
+  calls.length = 0;
+  await service.definition.settled({ state: 'failed', envelope });
+  assert.deepEqual(calls, [['missing', runId], ['repair', runId, missing]]);
+  missing = [];
+  calls.length = 0;
+  assert.deepEqual(await service.reconcileRun(runId), { total: 2, terminal: 2, finished: true });
+  assert.deepEqual(calls, [['inspect', runId], ['missing', runId], ['progress', runId]]);
 });

@@ -71,6 +71,7 @@ import { createHourlyFixtureReconciler, HourlyScheduleQuotaUnavailable, type For
 import { HOURLY_SELECTION_TYPE } from "../selection/selection-trigger.ts";
 import { loadOwnerApprovals, missingOwnerApprovals, ownerEvidenceVerifier, type OwnerApprovals } from "./live-approvals.ts";
 import { createAccountStatusReader, createQuotaRouter, type QuotaDay } from "./live-account.ts";
+import { createSharedFootballQuotaDatabase } from "./football-quota-database.ts";
 import { createLiveAuthorities, LIVE_ACTOR } from "./live-authorities.ts";
 import { createLiveAiRuntime, type LiveAiRuntime } from "./live-ai.ts";
 import { liveAiModel, liveSourceOrder } from "./live-ai-model.ts";
@@ -195,21 +196,32 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
   }
   const fetcher = overrides.fetcher === undefined ? {} : { fetcher: overrides.fetcher };
   const database = createDatabase(policy, verify);
+  const sharedOperatorQuota = !productionTarget && !(overrides.fetcher && overrides.approvals);
+  let quotaDatabase = database;
+  let quotaCaps = settings;
+  const close = async () => {
+    await Promise.all(quotaDatabase === database ? [database.disconnect()] : [database.disconnect(), quotaDatabase.disconnect()]);
+  };
   try {
     if (await database.readiness() !== "ready") throw new LiveConfigurationError(["The application database is unavailable."]);
+    if (sharedOperatorQuota) {
+      try { ({ database: quotaDatabase, shortWindowCaps: quotaCaps } = createSharedFootballQuotaDatabase(verify)); }
+      catch { throw new LiveConfigurationError(["The off-host worker needs GOAL_HINT_FOOTBALL_QUOTA_PROFILE with approved access."]); }
+      if (await quotaDatabase.readiness() !== "ready") throw new LiveConfigurationError(["The shared football quota database is unavailable."]);
+    }
     const queue = createMysqlJobQueue(database, coordinated ? { forecast: { type: LIVE_REFRESH_TYPE, concurrency: forecastConcurrency } } : undefined);
     const providerCoverage = policy.choices.footballResponseArchive.enabled && privateRetention && (productionTarget || syntheticArchive || localFootball)
       ? createMysqlProviderCoverageStore(database) : null;
     const providerArchive = providerCoverage ? bindLiveProviderArchive(providerCoverage.archive) : null;
     let activeWorkload: LiveWorkload | null = null;
     let stableAccountKey: string | null = null;
-    const quota = createQuotaRouter({ store: createMysqlQuotaStore(database), readStatus: createAccountStatusReader({ policy, verifyEvidence: verify, ...fetcher,
+    const quota = createQuotaRouter({ store: createMysqlQuotaStore(quotaDatabase), readStatus: createAccountStatusReader({ policy, verifyEvidence: verify, ...fetcher,
       ...(providerArchive ? { observeStatus: providerArchive.observeStatus } : {}) }),
-      shortWindowCaps: settings,
+      shortWindowCaps: quotaCaps, reserveAsHistory: sharedOperatorQuota,
       admit: createLiveQuotaAdmission(() => activeWorkload, () => stableAccountKey, productionHistory || coordinated) });
     const day: QuotaDay = await quota.refresh();
     stableAccountKey = day.status.accountKey;
-    const baselineWorkload = liveWorkload(day.status.dailyLimit, day.status.secondLimit, day.status.plan, Math.min(day.status.minuteLimit, settings.minuteLimit),
+    const baselineWorkload = liveWorkload(day.status.dailyLimit, day.status.secondLimit, day.status.plan, Math.min(day.status.minuteLimit, quotaCaps.minuteLimit),
       policy.capabilities.ai, policy.choices.liveDetails.enabled);
     const oddsRecoveryCapable = privateRetention && (productionTarget || syntheticArchive || coordinated);
     const fullOddsHorizon = oddsRecoveryCapable && policy.choices.odds.enabled && baselineWorkload.odds.eligible;
@@ -782,9 +794,11 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
         },
         async details(signal) {
           const result = await historyDetails(archiveBatch, overrides.onHistoryDetailBatch, signal);
-          const { eligible, storedComplete, unsupported, exhausted, delayed, due } = result.coverage;
-          return { complete: result.passComplete && due + delayed + exhausted === 0, stopped: result.stopped,
-            coverage: { imported: storedComplete, remaining: eligible - storedComplete - unsupported, unavailable: unsupported } };
+          const { eligible, storedComplete, unsupported, exhausted, delayed, due, pending, quotaDelayed, temporarilyFailed, incomplete,
+            nextCheckAt } = result.coverage;
+          return { complete: result.passComplete && due + delayed === 0, stopped: result.stopped,
+            coverage: { imported: storedComplete, remaining: eligible - storedComplete - unsupported, unavailable: unsupported,
+              details: { pending, quotaDelayed, temporarilyFailed, incomplete, legacyExhausted: exhausted, nextCheckAt } } };
         },
         "half-statistics": referenceStep("half-statistics", "fixtureHalfStatistics"),
         "team-statistics": referenceStep("team-statistics", "teamStatistics"),
@@ -894,7 +908,7 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
         expire: (limit: number) => oddsService.expire(odds?.freshnessMs ?? ODDS_FRESHNESS_MS, limit) }),
       teamCodes: Object.freeze({ enabled: teamCodesEnabled, registry: teamCodesRegistry }),
       enrichment: Object.freeze({ registry: enrichmentRegistry, historyEnabled: productionHistory }),
-      now: () => utcInstantFromEpochMilliseconds(Date.now()), close: () => database.disconnect() });
-  } catch (error) { await database.disconnect().catch(() => {}); throw error; }
+      now: () => utcInstantFromEpochMilliseconds(Date.now()), close });
+  } catch (error) { await close().catch(() => {}); throw error; }
 }
 export type LiveRuntime = Awaited<ReturnType<typeof createLiveRuntime>>;

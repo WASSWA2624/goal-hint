@@ -145,13 +145,14 @@ export function createAccountRoute({ services = getMemberServices, plans = readP
         const mode = settings?.paywallMode, unavailable = mode === undefined;
         const canReadReferrals = member.phoneVerified === true, contact = contactFor(settings);
         const now = new Date();
+        const notificationBefore = typeof parameters.before === "string" && notificationCursor(parameters.before) ? parameters.before : null;
         const [view, paymentView, subscription, dashboard, referrals, notifications, referralReviews] = await Promise.all([
           summarySection || section === "devices" ? resolved.codes?.accountView(member).catch(() => null) ?? null : null,
           (walletSection || settings && (summarySection || section === "payments")) ? resolved.payments?.view(member).catch(() => null) ?? null : null,
           summarySection || section === "payments" || walletSection ? resolved.codes?.subscriptionStatus(member).catch(() => null) ?? null : null,
           summarySection || section === "payments" || section === "activity" ? resolved.dashboard?.read(member).catch(() => null) ?? null : null,
           canReadReferrals && (section === "overview" || section === "referrals") ? resolved.referrals?.read(member).catch(() => null) ?? null : null,
-          section === "notifications" ? resolved.notifications?.read(member, parameters.before).catch(() => null) ?? null : null,
+          section === "notifications" ? resolved.notifications?.read(member, notificationBefore).catch(() => null) ?? null : null,
           canReadReferrals && section === "referrals" ? resolved.referralReviews?.member(member, referralReviewCursor(parameters.reviewBefore) ? parameters.reviewBefore as string : undefined).catch(() => null) ?? null : null,
         ]);
         const queued = view?.codes.filter((code) => codeStatus(code, now) === "queued") ?? [];
@@ -230,7 +231,8 @@ export function createAccountRoute({ services = getMemberServices, plans = readP
               <AccountSecurityForm key={section} task={section} locale={locale} contact={contact} cancelHref={accountSectionHref(locale, "overview", returnTo)} />
             </AccountFormPanel>}
             {section === "devices" && <AccountDevices locale={locale} devices={view?.devices.map(device => ({ at: device.lastSeenAt.toISOString(), current: device.tokenHash === member.tokenHash })) ?? null} />}
-            {section === "notifications" && <AccountNotifications locale={locale} page={notifications} returnTo={returnTo} older={!!notificationCursor(parameters.before)} />}
+            {section === "notifications" && <AccountNotifications key={`${member.accountId}:${notificationBefore ?? ""}`}
+              locale={locale} initial={notifications} returnTo={returnTo} before={notificationBefore} />}
             {section === "activity" && <AccountActivity locale={locale} dashboard={dashboard} />}
         </>;
       }

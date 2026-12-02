@@ -31,7 +31,7 @@ export type FixtureQuery = Readonly<{ date?: string; live?: true; competitionId?
 export type FixtureHeadToHeadQuery = Readonly<{ teamIds: readonly [number, number] } & Pick<FixtureQuery, "competitionId" | "season" | "from" | "to" | "date">>;
 export type FixturePlayersQuery = Readonly<{ fixtureId: number; homeTeamId: number; awayTeamId: number }>;
 export type TeamQuery = Readonly<{ teamId: number }> | Readonly<{ competitionId: number; season: number }>;
-export type CompetitionQuery = Readonly<{ competitionId?: number; season?: number }>;
+export type CompetitionQuery = Readonly<{ competitionId?: number; season?: number; current?: true }>;
 export type PlayerStatisticsQuery = Readonly<{ competitionId: number; season: number; teamId?: number }>;
 export type OddsQuery = Readonly<{ date: string; bookmakerId: number }> | Readonly<{ fixtureId: number; bookmakerId: number }>;
 export type OddsSweepQuery = OddsQuery | Readonly<{ allBookmakers: true } & (
@@ -380,7 +380,9 @@ export function validateApiFootballEnvelope(endpoint: ApiFootballEndpoint, param
     (endpoint === "fixtureRounds" || endpoint === "playerStatistics" || endpoint === "playerProfiles");
   const paging = record(body) && record(body.paging) ? body.paging : null;
   const emptyPaging = rows?.length === 0 && paging?.current === 1 && paging.total === 0;
-  const validPaging = accountStatus && record(body) && body.paging === undefined || emptyPaging ||
+  const removedOddsPage = endpoint === "odds" && rows?.length === 0 && paging !== null && positive(paging.current) &&
+    paging.current > 1 && paging.current === Number(params.page) && nonnegative(paging.total) && paging.current > paging.total;
+  const validPaging = accountStatus && record(body) && body.paging === undefined || emptyPaging || removedOddsPage ||
     paging !== null && positive(paging.current) && positive(paging.total) && paging.current <= paging.total;
   if (!record(body) || body.get !== apiFootballEndpoints[endpoint].path.slice(1) ||
     !(record(body.parameters) || Array.isArray(body.parameters) && body.parameters.length === 0) ||
@@ -399,6 +401,7 @@ function validPagePosition(endpoint: ApiFootballEndpoint, params: Params, envelo
   const { currentPage, totalPages, rows } = envelope;
   if (currentPage === null || totalPages === null) return true;
   if (currentPage !== Number(params.page ?? "1")) return false;
+  if (currentPage > totalPages && !(currentPage === 1 && totalPages === 0)) return false;
   const definition = apiFootballEndpoints[endpoint];
   if (!definition.paginated) return totalPages === 1 || totalPages === 0;
   const pageSize = pageSizeOf(endpoint);
@@ -411,13 +414,17 @@ function quotaHeaders(response: Response, now: UtcInstant): Omit<QuotaFeedback, 
     const value = response.headers.get(header);
     if (value !== null && /^\d+$/u.test(value) && nonnegative(Number(value))) observation[field] = Number(value);
   }
-  const retryAfter = response.headers.get("retry-after");
-  if (retryAfter !== null) {
-    const delay = /^\d+(?:\.\d+)?$/u.test(retryAfter) ? Math.ceil(Number(retryAfter) * 1000)
-      : /GMT$/u.test(retryAfter) ? Math.max(0, Date.parse(retryAfter) - now) : NaN;
-    if (nonnegative(delay)) observation.retryAfterMs = delay;
-  }
+  const retryAfterMs = apiFootballRetryAfterMs(response.headers, now);
+  if (retryAfterMs !== undefined) observation.retryAfterMs = retryAfterMs;
   return observation;
+}
+
+export function apiFootballRetryAfterMs(headers: Headers, now: UtcInstant): number | undefined {
+  const retryAfter = headers.get("retry-after");
+  if (retryAfter === null) return undefined;
+  const delay = /^\d+(?:\.\d+)?$/u.test(retryAfter) ? Math.ceil(Number(retryAfter) * 1000)
+    : /GMT$/u.test(retryAfter) ? Math.max(0, Date.parse(retryAfter) - now) : NaN;
+  return nonnegative(delay) ? delay : undefined;
 }
 function bodyError(body: unknown): ApiFootballFailure | null {
   if (!record(body)) return null;
@@ -884,11 +891,12 @@ export function createApiFootballAdapter(options: ApiFootballAdapterOptions) {
         return run("teams", params ? [params] : null, bounds, normalizeTeam);
       },
       competitions(query: CompetitionQuery, bounds: ApiFootballBounds) {
-        const valid = keysAllowed(query, ["competitionId", "season"]) && (query.competitionId === undefined || positive(query.competitionId))
-          && (query.season === undefined || positive(query.season) && query.season <= 9999);
+        const valid = keysAllowed(query, ["competitionId", "season", "current"]) && (query.competitionId === undefined || positive(query.competitionId))
+          && (query.season === undefined || positive(query.season) && query.season <= 9999) && (query.current === undefined || query.current === true);
         const params: Record<string, string> = {};
         if (query?.competitionId !== undefined) params.id = String(query.competitionId);
         if (query?.season !== undefined) params.season = String(query.season);
+        if (query?.current === true) params.current = "true";
         return run("competitions", valid ? [params] : null, bounds, normalizeCompetition);
       },
       statistics: (fixtureId: number, bounds: ApiFootballBounds, workflow?: ApiFootballFallbackWorkflow) => run("statistics", positive(fixtureId) ? [{ fixture: String(fixtureId) }] : null, bounds, normalizeStatistics, undefined, workflow),

@@ -122,12 +122,16 @@ test('an unrestricted price sweep resumes sealed pages and withdraws only after 
   const request = oddsRequest('prices', NOW, { date: DATE, policy });
   const pages = new Map(), receipts = new Map(), withdrawals = [];
   const store = {
-    async pricePageBatches() { return [...pages.values()]; },
+    async pricePageBatches(_requestId, _policyHash, restarted = false) {
+      return [...pages.values()].filter(({ scopeKey }) => scopeKey.endsWith(':restart') === restarted);
+    },
+    async pricePageRestartRequested() { return [...receipts.values()].some(({ reasons }) => reasons.includes('pagination-incomplete')); },
     async resolveFixtures(ids) { return new Map(ids.includes(200) ? [[200, { fixtureId: '200', kickoff: KICKOFF, status: 'scheduled' }]] : []); },
     async saveAndApplyPricePage(batch, applications) {
       assert.ok(applications.every(({ fixtureId }) => fixtureId === '200'), 'unknown fixtures never become public offers');
-      assert.ok(batch.checkpoint && !pages.has(batch.checkpoint.page));
-      pages.set(batch.checkpoint.page, batch);
+      const key = `${batch.scopeKey}:${batch.checkpoint.page}`;
+      assert.ok(!pages.has(key));
+      pages.set(key, batch);
       return { batch, outcomes: [] };
     },
     async saveBatch(batch) { receipts.set(batch.id, batch); return batch; },
@@ -150,14 +154,18 @@ test('an unrestricted price sweep resumes sealed pages and withdraws only after 
   assert.equal(inconsistent.error.reason, 'pagination-incomplete');
   assert.equal(oddsJobOutcome(inconsistent).retryable, true);
   assert.equal(pages.size, 1, 'a changing provider listing cannot checkpoint the failed page');
-  h.odds.state.rows = initialRows;
   const complete = await service(2).importDate(request);
   assert.equal(complete.status, 'complete');
-  assert.equal(complete.outcomes['unknown-fixture'], 22);
+  assert.equal(complete.outcomes['unknown-fixture'], 19);
   assert.equal(complete.requestsDispatched, 2);
+  assert.equal(complete.timing.startedAt, NOW);
+  assert.equal(complete.timing.restarted, true);
+  assert.ok(complete.timing.adapterMs >= 0 && complete.timing.writeMs >= 0);
   assert.equal(withdrawals.length, 1);
+  assert.deepEqual([...receipts.get(complete.batchId).reasons], ['pagination-restarted']);
+  assert.equal(pages.size, 3, 'the abandoned page remains sealed with its observations');
   const queries = h.odds.network.map((entry) => new URL(entry.url ?? entry));
-  assert.deepEqual(queries.map((query) => query.searchParams.get('page')), ['1', '2', '2', '3']);
+  assert.deepEqual(queries.map((query) => query.searchParams.get('page')), ['1', '2', '1', '2']);
   assert.ok(queries.every((query) => !query.searchParams.has('bookmaker') && !query.searchParams.has('bet')));
   assert.equal((await service(2).importDate(request)).batchId, complete.batchId, 'successful retry reuses the exact terminal receipt');
   assert.equal(h.odds.network.length, 4);
@@ -169,6 +177,7 @@ test('a corrupt page is never checkpointed and a stale continuation cannot withd
   const rows = Array.from({ length: 11 }, (_, index) => row(200 + index));
   const store = {
     async pricePageBatches() { return [...pages]; },
+    async pricePageRestartRequested() { return false; },
     async resolveFixtures() { return new Map(); },
     async saveAndApplyPricePage(batch) { pages.push(batch); return { batch, outcomes: [] }; },
     async saveBatch(batch) { return batch; },
@@ -189,6 +198,7 @@ test('a corrupt page is never checkpointed and a stale continuation cannot withd
   const stale = await service.importDate(request);
   assert.equal(stale.status, 'partial');
   assert.equal(stale.error.reason, 'stale-page-checkpoint');
+  assert.equal(stale.continuation, true);
   assert.equal(stale.requestsDispatched, 0);
   assert.deepEqual(h.odds.network.map((url) => url.searchParams.get('page')), ['1', '1']);
 });
@@ -414,6 +424,11 @@ test('reconciliation distinguishes usable odds, missing bets, partial selections
   assert.equal(preMatchOddsCoverage(quote, true, NOW), 'complete');
   assert.equal(preMatchOddsCoverage({ ...quote, checkedAt: NOW - 3 * HOUR }, true, NOW), 'stale-near-kickoff');
   assert.equal(preMatchOddsCoverage({ ...quote, checkedAt: NOW - 3 * HOUR }, false, NOW), 'complete');
+  const providerStale = [{ ...offers[0], providerUpdatedAt: NOW - 3 * HOUR }, ...offers.slice(1)];
+  assert.equal(preMatchOddsCoverage({ ...quote, bookmakers: [{ offers: providerStale }] }, true, NOW), 'stale-near-kickoff',
+    'a recent fetch does not refresh the provider clock');
+  assert.equal(preMatchOddsCoverage({ ...quote, bookmakers: [{ offers: providerStale }, { offers: [offers[0]] }] }, true, NOW), 'complete',
+    'another fresh exact quote fills the same selection');
 });
 
 test('new fixtures are immediately due while empty odds and failures have independent retry pacing', () => {

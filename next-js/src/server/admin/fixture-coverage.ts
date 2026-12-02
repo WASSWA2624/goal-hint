@@ -2,12 +2,14 @@ import "server-only";
 
 import { z } from "zod";
 import { getReportingDayBounds, parseReportingDate, type ReportingDate, type UtcInstant } from "../../domain/calendar.ts";
+import type { FootballCoverage } from "../../domain/football-coverage.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import { catalogScopeKey } from "../football/catalog-input.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 import { displayedSet, publicFixtureScope } from "../matches/feed-read.ts";
 import { preMatchOddsFreshMs } from "../odds/odds-contract.ts";
 import { minimumFixturePrice } from "../odds/odds-read.ts";
+import { ODDS_RECONCILIATION_NEAR_KICKOFF_MS } from "../odds/odds-reconciliation.ts";
 import { historyJson } from "../predictions/history-read.ts";
 
 const maximumCoveragePage = 500;
@@ -17,6 +19,8 @@ const coverageCursor = z.uuid();
 export type FixtureCoverageTotals = Readonly<{
   stored: number; publicScope: number; published: number; forecastPublished: number; predictionReady: number;
   marketPredictions: number; priced: number; awaitingData: number; excluded: number; observedOdds: number; observedWithoutFreshPrice: number;
+  excludedBy: NonNullable<FootballCoverage["fixtures"]["excludedBy"]>;
+  nearKickoffOdds: NonNullable<FootballCoverage["fixtures"]["nearKickoffOdds"]>;
 }>;
 type CoverageTx = Pick<Prisma.TransactionClient, "$queryRaw">;
 const receiptIdentities = z.array(coverageCursor).max(10_000);
@@ -37,7 +41,7 @@ function classifyDay(date: ReportingDate, now: UtcInstant, ids: readonly number[
   const start = new Date(startInclusive), end = new Date(endExclusive), at = new Date(now);
   const filed = new Date(`${date}T00:00:00Z`);
   const inDay = Prisma.sql`f.kickoff>=${start} AND f.kickoff<${end}`;
-  const publicScope = ids.length ? publicFixtureScope(ids, false) : Prisma.sql`FALSE`;
+  const publicScope = publicFixtureScope(ids);
   const observedInReceipt = observedFixtureIds.length ? Prisma.sql`UNION DISTINCT SELECT id FROM FootballFixture
       WHERE provider='api-football' AND id IN (${Prisma.join(observedFixtureIds)})` : Prisma.empty;
   // Both date indexes are usable independently. This also keeps malformed/rescheduled filed rows available for an exclusion reason.
@@ -52,6 +56,8 @@ function classifyDay(date: ReportingDate, now: UtcInstant, ids: readonly number[
           WHEN NOT COALESCE((${publicScope}),FALSE) THEN 'outside-public-competition-scope' END AS exclusionReason,
         (f.kickoff<=${at} AND f.status IN ('scheduled','unknown')) AS awaiting,
         o.fixtureId IS NOT NULL AND o.lastRetrievedAt<=${at} AS observedOdds,
+        o.lastRetrievedAt AS oddsCheckedAt, o.lastProviderUpdatedAt AS oddsUpdatedAt,
+        f.status='scheduled' AND f.kickoff>${at} AND f.kickoff<=${new Date(now + ODDS_RECONCILIATION_NEAR_KICKOFF_MS)} AS nearKickoff,
         COALESCE(o.withdrawnAt IS NULL AND o.lastRetrievedAt<f.kickoff AND o.lastRetrievedAt<=${at} AND
           (o.lastProviderUpdatedAt IS NULL OR o.lastProviderUpdatedAt<=o.lastRetrievedAt) AND
           ((f.status='scheduled' AND f.kickoff>${at}) OR (f.status IN ('live','finished-regulation','finished-extra-time','finished-penalties','abandoned') AND f.kickoff<=${at})) AND
@@ -82,7 +88,11 @@ function classifyDay(date: ReportingDate, now: UtcInstant, ids: readonly number[
  * Forecast-ready requires an available market on the displayed revision. Priced and overdue are independent fixture counts. */
 export async function readFixtureCoverageTotals(tx: CoverageTx, date: ReportingDate, now: UtcInstant, ids: readonly number[],
   observedFixtureIds: readonly string[]): Promise<FixtureCoverageTotals> {
-  const [row] = await tx.$queryRaw<(Record<Exclude<keyof FixtureCoverageTotals, "stored" | "published">, bigint> & { storedCount: bigint })[]>(Prisma.sql`${classifyDay(date, now, ids, observedFixtureIds)}
+  type CountColumn = Exclude<keyof FixtureCoverageTotals, "stored" | "published" | "excludedBy" | "nearKickoffOdds"> |
+    "storedCount" | "missingKickoff" | "outsideDate" | "outsideCompetition" | "scheduledNearKickoff" | "checkedNearKickoff" | "providerStamped";
+  const checkedNearKickoff = Prisma.sql`exclusionReason IS NULL AND nearKickoff AND observedOdds`;
+  const providerStampedNearKickoff = Prisma.sql`${checkedNearKickoff} AND oddsUpdatedAt<=oddsCheckedAt`;
+  const [row] = await tx.$queryRaw<(Record<CountColumn, bigint> & { lastCheck: Date | null; meanAgeMs: bigint | null })[]>(Prisma.sql`${classifyDay(date, now, ids, observedFixtureIds)}
     SELECT COUNT(*) AS storedCount, COUNT(CASE WHEN exclusionReason IS NULL THEN 1 END) AS publicScope,
       COUNT(CASE WHEN exclusionReason IS NULL AND revisionId IS NOT NULL THEN 1 END) AS forecastPublished,
       COUNT(CASE WHEN exclusionReason IS NULL AND forecastReason IS NULL THEN 1 END) AS predictionReady,
@@ -90,8 +100,16 @@ export async function readFixtureCoverageTotals(tx: CoverageTx, date: ReportingD
       COUNT(CASE WHEN exclusionReason IS NULL AND priced THEN 1 END) AS priced,
       COUNT(CASE WHEN exclusionReason IS NULL AND awaiting THEN 1 END) AS awaitingData,
       COUNT(CASE WHEN exclusionReason IS NOT NULL THEN 1 END) AS excluded,
+      COUNT(CASE WHEN exclusionReason='missing-kickoff' THEN 1 END) AS missingKickoff,
+      COUNT(CASE WHEN exclusionReason='kickoff-outside-reporting-date' THEN 1 END) AS outsideDate,
+      COUNT(CASE WHEN exclusionReason='outside-public-competition-scope' THEN 1 END) AS outsideCompetition,
       COUNT(CASE WHEN exclusionReason IS NULL AND observedOdds THEN 1 END) AS observedOdds,
-      COUNT(CASE WHEN exclusionReason IS NULL AND observedOdds AND NOT priced THEN 1 END) AS observedWithoutFreshPrice
+      COUNT(CASE WHEN exclusionReason IS NULL AND observedOdds AND NOT priced THEN 1 END) AS observedWithoutFreshPrice,
+      COUNT(CASE WHEN exclusionReason IS NULL AND nearKickoff THEN 1 END) AS scheduledNearKickoff,
+      COUNT(CASE WHEN ${checkedNearKickoff} THEN 1 END) AS checkedNearKickoff,
+      MAX(CASE WHEN ${checkedNearKickoff} THEN oddsCheckedAt END) AS lastCheck,
+      COUNT(CASE WHEN ${providerStampedNearKickoff} THEN 1 END) AS providerStamped,
+      CAST(AVG(CASE WHEN ${providerStampedNearKickoff} THEN TIMESTAMPDIFF(MICROSECOND,oddsUpdatedAt,oddsCheckedAt) / 1000 END) AS UNSIGNED) AS meanAgeMs
     FROM classified`);
   if (!row) throw new Error("Fixture coverage is unavailable.");
   const value = { stored: Number(row.storedCount), publicScope: Number(row.publicScope), published: Number(row.publicScope),
@@ -104,7 +122,10 @@ export async function readFixtureCoverageTotals(tx: CoverageTx, date: ReportingD
     value.forecastPublished < value.predictionReady || value.marketPredictions < value.predictionReady ||
     value.observedOdds !== value.priced + value.observedWithoutFreshPrice)
     throw new Error("Fixture coverage totals do not reconcile.");
-  return value;
+  return { ...value, excludedBy: { missingKickoff: Number(row.missingKickoff), outsideDate: Number(row.outsideDate),
+    outsideCompetition: Number(row.outsideCompetition) }, nearKickoffOdds: { checkedAt: row.lastCheck?.getTime() ?? null,
+    checked: Number(row.checkedNearKickoff), scheduled: Number(row.scheduledNearKickoff), providerStamped: Number(row.providerStamped),
+    meanProviderAgeAtCheckMs: row.meanAgeMs === null ? null : Number(row.meanAgeMs) } };
 }
 
 export type FixtureCoverageGap = Readonly<{

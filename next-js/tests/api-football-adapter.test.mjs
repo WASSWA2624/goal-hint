@@ -1336,12 +1336,13 @@ test("odds pagination follows the documented 10-row page, reserving every page",
 
 test("odds pagination drift, short non-final pages and fixtures repeated across pages stay incomplete", async () => {
   for (const [problem, reason] of [["total-drift", "pagination-incomplete"], ["short-page", "pagination-incomplete"],
-    ["duplicate-fixture", "schema-error"], ["overlong-page", "pagination-incomplete"]]) {
+    ["duplicate-fixture", "schema-error"], ["overlong-page", "pagination-incomplete"], ["removed-page", "pagination-incomplete"]]) {
     const state = setup({ respond: (url) => {
       const current = Number(url.searchParams.get("page"));
       const rows = current === 1 ? oddsPage(1, problem === "short-page" ? 9 : problem === "overlong-page" ? 11 : 10)
-        : problem === "duplicate-fixture" ? [oddsRow(10)] : [oddsRow(12)];
-      return jsonResponse(url, rows, { paging: { current, total: current === 2 && problem === "total-drift" ? 3 : 2 } });
+        : problem === "duplicate-fixture" ? [oddsRow(10)] : problem === "removed-page" ? [] : [oddsRow(12)];
+      const total = current === 2 ? ({ "total-drift": 3, "removed-page": 1 }[problem] ?? 2) : 2;
+      return jsonResponse(url, rows, { paging: { current, total } });
     } });
     const result = await state.adapter.odds.prices({ date: "2026-10-08", bookmakerId: 8 }, bounds({ maxRows: 100 }));
     assert.notEqual(result.status, "complete", problem);

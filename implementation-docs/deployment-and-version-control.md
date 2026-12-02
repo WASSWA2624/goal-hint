@@ -468,6 +468,12 @@ Sixteen Chromium layout cases passed at 320px, 390px, 768px and 1440px on both p
 
 The release ZIP SHA-256 is `d4e210a36379b26eb929ddd47faf1e7d0e2b5c184ba238a2bc0d750309ac415d`.
 
+## Step 01 performance release
+
+Package the committed web build with Node 24.18.1 and npm 11.16.0. Keep the candidate archive and digest separately from prior release archives. Advance `development` and `staging` through the existing branch checks, preview the staged changes, and use the Chrome gate on apply. Repeat the same bounded HTTP workload and desktop and compact browser verification after the staged cutover. The candidate uses the existing 96-migration inventory. Hosted staging keeps live provider work disabled. [Release commands](../next-js/docs/deployment/how-to-deploy.md#vps-staging-and-release-promotion), [Measurement commands](../next-js/docs/operations-monitoring.md#vps-performance-measurements).
+
+Production needs separate owner approval. Promote the exact staged web archive and verify the HTTPS routes and migration ledger. Qualify the separate worker artifact against an isolated database and recorded or synthetic provider responses. Before switching the worker selector, qualify a rollback worker that can read any new detail checkpoint fields. Verify the inactive candidate with `--check`, drain the active process under the existing lock, and check readiness, quota headroom, both poller leases and the next paired Slips refresh. The updated Flutter shell requires its own signed native release. [Existing worker handoff](../next-js/docs/deployment/how-to-deploy.md#vps-live-football-worker), [Native release procedure](../flutter/docs/releases.md), [Step 01 audit](server-management-and-worker-optimization.md#step-01-performance-audit-2-december-2026).
+
 ## Verification limits
 
 The rollout entries record the build, environment and checks observed for each release. Use the checked-in scripts to establish the current deployment workflow, and verify the active receipt, migration ledger, worker launcher and applicable runtime settings for a new promotion. Staging fixture supply and provider approvals can differ from production. [Deploy client](../next-js/scripts/deploy-hosted.py), [VPS receiver](../next-js/scripts/receive-hosted.py), [release and worker runbooks](../next-js/docs/deployment/how-to-deploy.md).

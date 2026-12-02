@@ -50,7 +50,8 @@ function database({ catalog, fixtures = [], receipts = [], extraPages = [], upco
     footballFixture: { async count() { return details ? Number(details.eligible) : 3; } },
     footballCompetitionProvider: { async findMany() { return details ? [{ externalId: 39n }] : []; } },
     async $queryRaw(query) {
-      if (query.sql?.includes("AS fixtureCoverage")) return [details];
+      if (query.sql?.includes("AS fixtureCoverage")) return details ? [{ detailCoverage: "unsupported",
+        fixtureCount: BigInt(details.unsupported), nextCheckAt: null }] : [];
       if (Array.isArray(query) && query[0].includes("AS upcoming")) return upcoming;
       return [];
     },

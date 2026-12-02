@@ -367,7 +367,13 @@ class SystemWebViewAdapter extends WebViewAdapter {
     if (_disposed || !_ready) return;
     try {
       if (await _controller!.canGoBack()) {
-        await _load(() => _controller!.goBack());
+        if (_failure != null) {
+          _failure = null;
+          _notify();
+        }
+        // Same-document history has no page-finished callback. Only a new
+        // document's page-start callback sets native loading.
+        await _controller!.goBack();
         await _refreshHistory();
       }
     } catch (_) {

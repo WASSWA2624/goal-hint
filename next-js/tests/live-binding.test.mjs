@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createAccountStatusReader, createQuotaRouter, LiveAccountError, parseAccountStatus, planMinuteLimit,
   PROVIDER_DAY_SETTLE_MS } from '../src/server/live/live-account.ts';
+import { sharedFootballQuotaPolicy } from '../src/server/live/football-quota-database.ts';
 import { missingOwnerApprovals, OwnerApprovalError, ownerEvidenceVerifier, parseOwnerApprovals } from '../src/server/live/live-approvals.ts';
 import { assessLiveCapacity, liveWorkload, REFRESH_REQUESTS_PER_JOB, resultSyncPolicy, selectionPolicy, liveReferences, publicationPolicy,
   providerFallbackPolicy, cutoffPolicy, lifecyclePolicy, fallbackRefreshPlan, liveLocalFirstPlan, refreshEnvelopeFor, oddsPolicy, oddsImportBounds, oddsCatalogBounds,
@@ -159,6 +160,66 @@ test('the status reader enforces the football gate before sending the server-onl
   assert.deepEqual(seen, [{ url: 'https://v3.football.api-sports.io/status', key: 'synthetic-key' }]);
   const denied = createAccountStatusReader({ policy, verifyEvidence: () => false, fetcher: async () => assert.fail('no dispatch without approval') });
   await assert.rejects(denied());
+});
+
+test('operator quota profiles require the approved hosted database and verified TLS', () => {
+  assert.throws(() => sharedFootballQuotaPolicy({ GOAL_HINT_DEPLOYMENT_ENVIRONMENT: 'development',
+    DATABASE_URL: 'mysql://operator@example.test/goal_hint_football_261101' }), /approved production football quota database/u);
+  assert.throws(() => sharedFootballQuotaPolicy({ GOAL_HINT_DEPLOYMENT_ENVIRONMENT: 'production',
+    DATABASE_URL: 'mysql://operator@example.test/ghstage_localcopy' }), /approved production football quota database/u);
+  const policy = sharedFootballQuotaPolicy({ GOAL_HINT_DEPLOYMENT_ENVIRONMENT: 'production',
+    DATABASE_URL: 'mysql://operator@example.test/ghprod_prod', GOAL_HINT_DATABASE_TLS_MODE: 'disabled',
+    GOAL_HINT_DATABASE_ACCESS_REF: 'synthetic-football-db', GOAL_HINT_INFRASTRUCTURE_MONTHLY_BUDGET_USD_CENTS: '0',
+    GOAL_HINT_BUDGET_APPROVAL_REF: 'synthetic-budget' });
+  assert.equal(policy.choices.database.tlsMode, 'required');
+  assert.equal(policy.choices.database.poolLimit, 2);
+  assert.deepEqual([policy.choices.footballScheduler.secondLimit, policy.choices.footballScheduler.minuteLimit], [10, 600]);
+  assert.throws(() => sharedFootballQuotaPolicy({ GOAL_HINT_DEPLOYMENT_ENVIRONMENT: 'production',
+    DATABASE_URL: 'mysql://operator@example.test/ghprod_prod', GOAL_HINT_FOOTBALL_REQUESTS_PER_MINUTE: '900' }),
+  /GOAL_HINT_FOOTBALL_REQUESTS_PER_MINUTE/u);
+});
+
+test('status rate limits honor Retry-After, block traffic from another router and avoid repeat status probes', async () => {
+  const clock = { now: NOW }, store = memoryQuotaStore(clock);
+  const policy = parseRuntimePolicy(refsEnv);
+  let fetches = 0;
+  const readStatus = createAccountStatusReader({ policy, verifyEvidence: () => true, clock: { now: () => clock.now },
+    fetcher: async () => ++fetches === 1 ? Response.json(status()) : new Response(null, { status: 429, headers: { 'Retry-After': '120' } }) });
+  const router = createQuotaRouter({ store, readStatus, clock: { now: () => clock.now } });
+  const other = createQuotaRouter({ store, clock: { now: () => clock.now }, readStatus: async () => parseAccountStatus(status(), clock.now) });
+  await router.refresh();
+  await other.refresh();
+  clock.now += 30_000;
+  await assert.rejects(router.refresh(), (error) => error.reason === 'rate-limited' && error.retryAfterMs === 120_000);
+  await assert.rejects(router.refresh(), (error) => error.reason === 'rate-limited');
+  assert.equal(fetches, 2);
+  const request = { requestId: 'e'.repeat(64), workKey: 'b'.repeat(64), priority: 'results-cutoff',
+    deadlineAt: NOW + 180_000, timeoutMs: 1_000 };
+  assert.deepEqual(await other.limiter.reserve(request), { status: 'denied', reason: 'retry-delay', retryAt: NOW + 150_000 });
+  clock.now = NOW + 150_000;
+  assert.equal((await other.limiter.reserve(request)).status, 'reserved');
+});
+
+test('a stale prior-day usage sample cannot open a new UTC quota period', async () => {
+  const startsAt = Date.parse('2026-12-02T00:00:00Z');
+  const clock = { now: startsAt - 60_000 }, store = memoryQuotaStore(clock);
+  let usedToday = 44_360;
+  const readStatus = async () => parseAccountStatus(status({ subscription: { plan: 'Mega', active: true },
+    requests: { current: usedToday, limit_day: 150_000 } }), clock.now);
+  const router = createQuotaRouter({ store, readStatus, clock: { now: () => clock.now } });
+  const yesterday = await router.refresh();
+  assert.equal((await router.counters()).used, usedToday);
+  clock.now = startsAt + 84_000;
+  await assert.rejects(router.refresh(), (error) => error.reason === 'reset-unconfirmed');
+  assert.equal(router.current(), null);
+  assert.equal(store.periods.size, 1);
+  clock.now = startsAt + 70 * 60_000;
+  await assert.rejects(router.refresh(), (error) => error.reason === 'reset-unconfirmed');
+  usedToday = 24;
+  const today = await router.refresh();
+  assert.notEqual(today.periodId, yesterday.periodId);
+  assert.equal((await router.counters()).used, 24);
+  assert.equal(store.periods.get(yesterday.periodId).used, 44_360);
 });
 
 test('prepaid operation requires an active paid plan with a future expiry on every account check', async () => {

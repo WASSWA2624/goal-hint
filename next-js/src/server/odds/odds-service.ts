@@ -70,10 +70,11 @@ export function createOddsImportService(options: Readonly<{
   function completedRecovery(request: OddsImportRequest) {
     return options.store.completedRecoveryBatch({ requestId: request.id, scopeKey: oddsScopeKey(request), policyHash: oddsPolicyHash(request.policy) });
   }
-  function receiptBody(observation: ValidatedOddsObservation, fixtures: OddsBatchBody["fixtures"], checkpoint?: OddsBatchBody["checkpoint"]): OddsBatchBody {
+  function receiptBody(observation: ValidatedOddsObservation, fixtures: OddsBatchBody["fixtures"], checkpoint?: OddsBatchBody["checkpoint"],
+    restarted = false): OddsBatchBody {
     const valid = assertValidatedOdds(observation), { request } = valid;
     const content = { accountId: options.accountId(), kind: request.kind,
-      scopeKey: checkpoint ? oddsPricePageScopeKey(request.id) : valid.scopeKey, policyHash: valid.policyHash,
+      scopeKey: checkpoint ? oddsPricePageScopeKey(request.id, restarted) : valid.scopeKey, policyHash: valid.policyHash,
       status: valid.status, requestsDispatched: valid.requestsDispatched, receivedAt: valid.receivedAt, requestId: request.id, slot: request.slot,
       date: request.date, contractVersion: request.policy.contractVersion, reasons: valid.reasons,
       missingCoverage: valid.missingCoverage.slice(0, MAX_RETAINED_COVERAGE), pages: valid.provenance, fixtures,
@@ -102,11 +103,21 @@ export function createOddsImportService(options: Readonly<{
     signal?: AbortSignal, checkpoint?: () => Promise<void>): Promise<OddsImportSummary> {
     const readPage = options.adapter.pricesPage;
     if (!readPage) return oddsFail("unavailable");
-    const policyHash = oddsPolicyHash(request.policy), committed = [...await options.store.pricePageBatches(request.id, policyHash)];
+    const startedAt = clock.now();
+    let adapterMs = 0, writeMs = 0;
+    const policyHash = oddsPolicyHash(request.policy), accountId = options.accountId(), scopeKey = oddsScopeKey(request);
+    const broadSweep = !request.recovery && request.fixtureId === undefined;
+    const initial = await options.store.pricePageBatches(request.id, policyHash);
+    const first = initial.find(({ checkpoint }) => checkpoint?.page === 1);
+    // An unsettled provider listing can change total pages or move fixture IDs between them. Once that is
+    // observed, allow one fresh walk within the same slot. Previously verified quotes remain on their sealed pages.
+    const restarted = broadSweep && first !== undefined && initial.length < first.checkpoint!.totalPages &&
+      await options.store.pricePageRestartRequested({ requestId: request.id, accountId, scopeKey, policyHash, since: first.receivedAt });
+    const committed = [...(restarted ? await options.store.pricePageBatches(request.id, policyHash, true) : initial)];
     if (committed.some((batch) => !batch.checkpoint)) return oddsFail("invalid-state");
     committed.sort((left, right) => left.checkpoint!.page - right.checkpoint!.page);
     const previouslyCommitted = committed.length;
-    const accountId = options.accountId(), expected = committed[0]?.checkpoint?.totalPages;
+    const expected = committed[0]?.checkpoint?.totalPages;
     const known = new Set<number>();
     let repeatedHistoryFixture = false;
     for (const [index, batch] of committed.entries()) {
@@ -120,14 +131,14 @@ export function createOddsImportService(options: Readonly<{
     let totalPages = expected, requestsDispatched = 0, countedInPages = 0;
     let error: OddsImportSummary["error"] = null;
     if (committed.some(({ status }) => status !== "complete")) error = { reason: "pagination-incomplete", retryable: false };
+    const retryPageDrift = broadSweep && !restarted;
     if (!request.recovery && expected !== undefined && committed.length < expected &&
-      clock.now() - committed[0]!.receivedAt > ACTIVE_PAGE_MAX_AGE_MS) error = { reason: "stale-page-checkpoint", retryable: false };
+      clock.now() - committed[0]!.receivedAt > ACTIVE_PAGE_MAX_AGE_MS) error = { reason: "stale-page-checkpoint", retryable: retryPageDrift };
     let verifiedEmpty: ValidatedOddsObservation | null = null;
     const outcomes = emptyOutcomes();
     const providerWorkflow = workflow(bounds, signal);
     const publicDisplay = !request.recovery && verified(() => options.authority.verifyPublicDisplay());
     const catalog = publicDisplay ? await options.store.latestBetCatalog() : null;
-    const retryPageDrift = !request.recovery && request.fixtureId === undefined;
     while (error === null && (totalPages === undefined || committed.length < totalPages)) {
       if (signal?.aborted) return oddsFail("unavailable");
       if (clock.now() >= bounds.deadlineAt || requestsDispatched >= bounds.maxRequests || committed.length - previouslyCommitted >= bounds.maxPages) {
@@ -138,7 +149,9 @@ export function createOddsImportService(options: Readonly<{
       const page = committed.length + 1;
       const pageBounds = { ...bounds, maxRequests: Math.min(2, bounds.maxRequests - requestsDispatched), maxPages: 1,
         maxRows: Math.min(PRICE_PAGE_SIZE, bounds.maxRows), cacheMaxAgeMs: 0 };
+      const readStarted = performance.now();
       const result = await readPage(query, page, pageBounds, providerWorkflow);
+      adapterMs += performance.now() - readStarted;
       requestsDispatched += result.requestsDispatched;
       const observation = validateOddsObservation(request, result, pageBounds, options.authority, clock, page);
       const pages = observation.provenance[0]?.totalPages;
@@ -158,11 +171,13 @@ export function createOddsImportService(options: Readonly<{
       if (request.recovery && repeated) repeatedHistoryFixture = true;
       totalPages = pages;
       const classified = await classify(observation, options.recoverFromCurrentPages && request.fixtureId === undefined);
-      const batch = receiptBody(observation, fixturesOf(classified, request.policy.bookmakerId), { page, totalPages });
+      const batch = receiptBody(observation, fixturesOf(classified, request.policy.bookmakerId), { page, totalPages }, restarted);
       await checkpoint?.();
       if (signal?.aborted || batch.accountId !== accountId) return oddsFail("unavailable");
+      const pageWriteStarted = performance.now();
       const saved = await options.store.saveAndApplyPricePage(batch, classified.flatMap(({ row, target, outcome }) => outcome === "apply" || outcome === "recover" ?
         [{ batchId: batch.id, policy: request.policy, policyHash, fixtureId: target!.fixtureId, row, publicDisplay, catalog }] : []));
+      writeMs += performance.now() - pageWriteStarted;
       committed.push(saved.batch);
       countedInPages += saved.batch.requestsDispatched;
       for (const { externalId } of saved.batch.fixtures) known.add(externalId);
@@ -170,13 +185,14 @@ export function createOddsImportService(options: Readonly<{
     }
     if (error === null && repeatedHistoryFixture) error = { reason: "pagination-incomplete", retryable: false };
     const complete = error === null && committed.length === totalPages && committed.every(({ status }) => status === "complete");
-    const reasons = [...new Set([...committed.flatMap((batch) => batch.reasons), ...(error ? [error.reason] : [])])].sort();
+    const reasons = [...new Set([...committed.flatMap((batch) => batch.reasons), ...(error ? [error.reason] : []),
+      ...(restarted ? ["pagination-restarted"] : [])])].sort();
     // Per-offer manifests already live on the atomic pages. The terminal receipt only proves date coverage.
     const observations = committed.flatMap((batch) => batch.fixtures.map(({ externalId, outcome, observationHash }) =>
       ({ externalId, outcome, observationHash })));
     const fixtures = request.recovery && repeatedHistoryFixture
       ? [...new Map(observations.map((entry) => [entry.externalId, entry])).values()] : observations;
-    const content = { accountId, kind: "prices" as const, scopeKey: oddsScopeKey(request), policyHash,
+    const content = { accountId, kind: "prices" as const, scopeKey, policyHash,
       status: complete ? "complete" as const : committed.length === 0 ? "failed" as const : "partial" as const,
       // Atomic page receipts already count their physical attempts. Attribute only uncommitted requests here.
       requestsDispatched: requestsDispatched - countedInPages,
@@ -188,16 +204,21 @@ export function createOddsImportService(options: Readonly<{
       ...(request.recovery && { recovery: true as const }) };
     await checkpoint?.();
     if (signal?.aborted) return oddsFail("unavailable");
+    const receiptWriteStarted = performance.now();
     const batch = await options.store.saveBatch({ id: evidenceFingerprint(content), ...content });
+    writeMs += performance.now() - receiptWriteStarted;
     for (const { outcome } of fixtures) outcomes[outcome]++;
     if (complete && outcomes.apply > 0 && !request.recovery && request.fixtureId === undefined) {
       const targets = await options.store.resolveFixtures([...known]);
+      const withdrawalStarted = performance.now();
       outcomes.withdrawn = await options.store.markWithdrawn({ batchId: batch.id, date: request.date!,
         seenFixtureIds: [...targets.values()].map((target) => target.fixtureId) });
+      writeMs += performance.now() - withdrawalStarted;
     }
     const providerEmpty = verifiedEmpty || request.fixtureId !== undefined && outcomes["no-provider-odds"] > 0;
     return Object.freeze({ batchId: batch.id, status: batch.status, requestsDispatched, outcomes: Object.freeze(outcomes), error,
-      continuation: error?.retryable === true, ...(providerEmpty && { providerEmpty: true as const }) });
+      continuation: error?.retryable === true, ...(providerEmpty && { providerEmpty: true as const }),
+      timing: Object.freeze({ startedAt, adapterMs: Math.round(adapterMs), writeMs: Math.round(writeMs), restarted }) });
   }
   return Object.freeze({
     /** One bounded EAT date sweep. Returns counts only; prices stay in the store. */

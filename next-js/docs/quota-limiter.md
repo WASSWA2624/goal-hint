@@ -22,6 +22,16 @@ preserves its recorded usage. Existing hosted Mega ledgers retain their stored
 identifiers. Updated evidence can tighten an open day. A higher limit can take
 effect when the next provider day is verified.
 
+Competition discovery, online trials, snapshot downloads and off-host live
+workers use the same hosted quota database. Point the private
+`GOAL_HINT_FOOTBALL_QUOTA_PROFILE` setting at the existing, authorized production
+football database profile. The profile must declare production and target
+`ghprod_prod` with verified TLS and its approved database and budget references.
+It supplies the hosted short-window ceilings. The application ceilings of 10
+requests per second and 600 per minute also apply to these tools. A missing or
+unreachable profile stops counted requests. An online trial must also match its
+approved account identity, UTC day and limits. [Operator commands](live-operations.md#setup)
+
 `QuotaPeriodEvidence` supplies a unique period ID, absolute UTC start/end,
 subscription expiry, active daily/second/minute limits, daily remaining allowance
 and a private evidence reference. A required trusted verifier inspects the actual
@@ -153,6 +163,8 @@ these services. Structured denials include `pacing`, `priority-wait`,
 `storage-unavailable`. Callers may serve stored data while outbound work pauses.
 
 ## Provider period transition
+
+The direct dashboard runner also checks the opening `/status` count against the documented per-minute capacity elapsed from the UTC day boundary, with one full window allowed for alignment. After rejecting an implausibly high opening sample, it waits for a plausible decrease. This avoids starting the day with a possibly stale prior count. Throttling on the bootstrap request uses the provider retry time when available and local bounded backoff. Existing counted and uncertain work remains reserved. [Account router](../src/server/live/live-account.ts), [Dashboard UTC reset](https://www.api-football.com/terms), [Rate limits and pacing](https://www.api-football.com/news/post/how-ratelimit-works).
 
 Exhaustion before the verified boundary stops traffic. Reaching that boundary
 never opens a fresh daily allowance automatically, including at EAT midnight.

@@ -5,7 +5,7 @@ import { z } from "zod";
 import { utcInstantFromEpochMilliseconds, type Clock, type UtcInstant } from "../../domain/calendar.ts";
 import { assertOperationAllowed, type EvidenceVerifier, type RuntimePolicy } from "../config/runtime-policy.ts";
 import { evidenceFingerprint } from "../evidence/evidence-input.ts";
-import { apiFootballEnvelopeMayBeArchived, readApiFootballResponseBody, validateApiFootballEnvelope } from "../football/api-football-adapter.ts";
+import { apiFootballEnvelopeMayBeArchived, apiFootballRetryAfterMs, readApiFootballResponseBody, validateApiFootballEnvelope } from "../football/api-football-adapter.ts";
 import { API_FOOTBALL_ORIGIN } from "../football/api-football-contract.ts";
 import { providerResetGraceMs, unknownProviderRequestsPerMinute,
   type QuotaAdmission, type QuotaDecision, type QuotaDenialReason, type QuotaFeedback, type QuotaPeriodEvidence,
@@ -14,15 +14,19 @@ import type { GatewayQuotaLimiter } from "../football/quota-gateway.ts";
 import { createQuotaLimiter, type QuotaLimiter, type QuotaShortWindowCaps } from "../football/quota-limiter.ts";
 
 const DAY_MS = 86_400_000;
+const MINUTE_MS = 60_000;
 /** No new provider day opens until rolling minute windows from the old day have elapsed. */
 export const PROVIDER_DAY_SETTLE_MS = Math.max(60_000, providerResetGraceMs);
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 
 export class LiveAccountError extends Error {
-  readonly reason: "credential-failure" | "subscription-expired" | "subscription-inactive" | "prepaid-subscription-unverified" | "unavailable" | "settling";
-  constructor(reason: LiveAccountError["reason"]) {
+  readonly reason: "credential-failure" | "subscription-expired" | "subscription-inactive" | "prepaid-subscription-unverified" |
+    "unavailable" | "settling" | "rate-limited" | "reset-unconfirmed";
+  readonly retryAfterMs: number | undefined;
+  constructor(reason: LiveAccountError["reason"], retryAfterMs?: number) {
     super(`API-Football account check failed (${reason}); private provider diagnostics are withheld.`);
     this.name = "LiveAccountError"; this.reason = reason;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 const statusSchema = z.object({
@@ -49,6 +53,8 @@ export function parseAccountStatus(body: unknown, retrievedAt: UtcInstant, heade
   const parsed = statusSchema.safeParse(body);
   if (!parsed.success) throw new LiveAccountError("unavailable");
   const errors = parsed.data.errors;
+  if (!Array.isArray(errors) && Object.keys(errors).some((key) => /ratelimit|requests|quota/iu.test(key)))
+    throw new LiveAccountError("rate-limited");
   if (Array.isArray(errors) ? errors.length > 0 : Object.keys(errors).length > 0) throw new LiveAccountError("credential-failure");
   const response = parsed.data.response;
   if (Array.isArray(response)) throw new LiveAccountError("unavailable");
@@ -90,24 +96,30 @@ export function createAccountStatusReader(options: Readonly<{ policy: RuntimePol
       const response = await fetcher(new URL("/status", API_FOOTBALL_ORIGIN), { headers: { "x-apisports-key": credential },
         redirect: "error", signal });
       if (response.status === 401 || response.status === 403) throw new LiveAccountError("credential-failure");
+      if (response.status === 429) throw new LiveAccountError("rate-limited", apiFootballRetryAfterMs(response.headers, clock.now()));
       if (!response.ok) throw new LiveAccountError("unavailable");
       headers = response.headers;
-      if (options.observeStatus) {
-        const parsed = await readApiFootballResponseBody(response, 64 * 1024, signal);
-        if ("reason" in validateApiFootballEnvelope("accountStatus", {}, parsed.body) ||
-            !apiFootballEnvelopeMayBeArchived(parsed.body, credential)) throw new LiveAccountError("unavailable");
-        body = parsed.body;
-        original = parsed.bytes;
-      } else body = await response.json();
+      const parsed = await readApiFootballResponseBody(response, 64 * 1024, signal);
+      body = parsed.body;
+      if (options.observeStatus) original = parsed.bytes;
     } catch (error) { throw error instanceof LiveAccountError ? error : new LiveAccountError("unavailable"); }
-    const status = parseAccountStatus(body, clock.now(), headerCount(headers, "x-ratelimit-limit", 1), {
+    let status: AccountStatus;
+    const now = clock.now();
+    try { status = parseAccountStatus(body, now, headerCount(headers, "x-ratelimit-limit", 1), {
       limit: headerCount(headers, "x-ratelimit-requests-limit", 1), remaining: headerCount(headers, "x-ratelimit-requests-remaining", 0),
-    });
+    }); }
+    catch (error) {
+      if (error instanceof LiveAccountError && error.reason === "rate-limited")
+        throw new LiveAccountError(error.reason, apiFootballRetryAfterMs(headers, now));
+      throw error;
+    }
     if (options.policy.choices.football.existingPrepaid &&
       (!status.active || status.expiresAt === null || status.expiresAt <= status.retrievedAt || !paidPlanMinuteLimits.has(status.plan.toLowerCase()))) {
       throw new LiveAccountError("prepaid-subscription-unverified");
     }
     if (original && options.observeStatus) {
+      if ("reason" in validateApiFootballEnvelope("accountStatus", {}, body) || !apiFootballEnvelopeMayBeArchived(body, credential))
+        throw new LiveAccountError("unavailable");
       try { await options.observeStatus(status, original); }
       catch { throw new LiveAccountError("unavailable"); }
     }
@@ -121,10 +133,12 @@ export type QuotaDay = Readonly<{ accountId: string; periodId: string; startsAt:
 /** A provider account shares one limiter for the UTC day, including across plan changes.
  * Old days keep their counters and in-flight permits finish on their issuing limiter. */
 export function createQuotaRouter(options: Readonly<{ store: QuotaStore; readStatus: () => Promise<AccountStatus>;
-  clock?: Clock; admit?: QuotaAdmission; shortWindowCaps?: QuotaShortWindowCaps }>) {
+  clock?: Clock; admit?: QuotaAdmission; shortWindowCaps?: QuotaShortWindowCaps; reserveAsHistory?: boolean }>) {
   const clock = options.clock ?? { now: () => utcInstantFromEpochMilliseconds(Date.now()) };
   const observed = new Set<string>(), limiters = new Map<string, QuotaLimiter>();
   let active: Readonly<QuotaDay & { limiter: QuotaLimiter }> | null = null;
+  let throttledUntil: UtcInstant | null = null;
+  let unsettledDay: Readonly<{ startsAt: UtcInstant; priorUsage: number }> | null = null;
   function evidenceFor(status: AccountStatus, startsAt: UtcInstant): QuotaPeriodEvidence {
     // Keep the deployed Mega ledger identifier while removing the mutable plan from the key.
     const accountId = hash(`${status.accountKey}:mega:${startsAt}`);
@@ -140,9 +154,13 @@ export function createQuotaRouter(options: Readonly<{ store: QuotaStore; readSta
   const routed: GatewayQuotaLimiter = Object.freeze({
     reserve: async (request: QuotaRequest) => {
       const day = active;
-      return day && clock.now() < day.endsAt ? day.limiter.reserve(request) : deny("reset-unconfirmed");
+      if (throttledUntil !== null && clock.now() < throttledUntil)
+        return { status: "denied" as const, reason: "retry-delay" as const, retryAt: throttledUntil };
+      return day && clock.now() < day.endsAt ? day.limiter.reserve(options.reserveAsHistory ? { ...request, priority: "historical-backfill" } : request)
+        : deny("reset-unconfirmed");
     },
-    claimLaunch: async (permit: QuotaPermit) => (active ? limiters.get(permit.periodId) : undefined)?.claimLaunch(permit) ?? deny("dispatch-expired"),
+    claimLaunch: async (permit: QuotaPermit) => throttledUntil !== null && clock.now() < throttledUntil ? deny("retry-delay")
+      : (active ? limiters.get(permit.periodId) : undefined)?.claimLaunch(permit) ?? deny("dispatch-expired"),
     complete: async (permit: QuotaPermit, feedback: QuotaFeedback) => limiters.get(permit.periodId)?.complete(permit, feedback) ?? deny("dispatch-expired"),
     // Only the provider-day limiter that queued the request knows it; the others report unchanged.
     abandon: async (requestId: string) => {
@@ -154,18 +172,45 @@ export function createQuotaRouter(options: Readonly<{ store: QuotaStore; readSta
     /** Re-reads the account and initializes or tightens today's limiter. */
     async refresh(): Promise<QuotaDay> {
       const beforeStatus = clock.now();
+      if (throttledUntil !== null && beforeStatus < throttledUntil) throw new LiveAccountError("rate-limited", throttledUntil - beforeStatus);
       if (beforeStatus - Math.floor(beforeStatus / DAY_MS) * DAY_MS < PROVIDER_DAY_SETTLE_MS) throw new LiveAccountError("settling");
       let status: AccountStatus;
       try { status = await options.readStatus(); }
       catch (error) {
-        if (error instanceof LiveAccountError && error.reason === "prepaid-subscription-unverified") active = null;
+        if (error instanceof LiveAccountError && ["prepaid-subscription-unverified", "credential-failure"].includes(error.reason)) active = null;
+        if (error instanceof LiveAccountError && error.reason === "rate-limited") {
+          const delay = Math.max(1000, error.retryAfterMs ?? 60_000);
+          throttledUntil = utcInstantFromEpochMilliseconds(Math.min(253_402_300_799_000, clock.now() + delay));
+          const day = active;
+          if (day && clock.now() < day.endsAt) {
+            await options.store.transaction(day.accountId, async (tx) => {
+              const account = await tx.account();
+              if (!account) return;
+              const retryAt = Math.min(253_402_300_799_000, await tx.now() + delay);
+              await tx.saveAccount({ ...account, cooldownUntil: utcInstantFromEpochMilliseconds(Math.max(account.cooldownUntil, retryAt)) });
+            }).catch(() => { /* Keep this process paused when the durable account is unavailable. */ });
+          }
+        }
         throw error;
       }
       const now = clock.now();
-      if (!status.active) throw new LiveAccountError("subscription-inactive");
-      if (status.expiresAt !== null && status.expiresAt <= now) throw new LiveAccountError("subscription-expired");
+      if (!status.active) { active = null; throw new LiveAccountError("subscription-inactive"); }
+      if (status.expiresAt !== null && status.expiresAt <= now) { active = null; throw new LiveAccountError("subscription-expired"); }
       const startsAt = utcInstantFromEpochMilliseconds(Math.floor(now / DAY_MS) * DAY_MS);
       if (now < startsAt + PROVIDER_DAY_SETTLE_MS) throw new LiveAccountError("settling");
+      if (status.retrievedAt < startsAt || status.retrievedAt > now) throw new LiveAccountError("reset-unconfirmed");
+      // The provider can return the previous day's usage after midnight. Even with
+      // one extra minute for window alignment, the observed new day cannot have
+      // accumulated more traffic than its documented short-window limit allows.
+      const observedWindows = Math.ceil((status.retrievedAt - startsAt) / MINUTE_MS) + 1;
+      if (active?.startsAt !== startsAt && status.shortWindowKnown !== false && status.usedToday > observedWindows * status.minuteLimit) {
+        if (unsettledDay?.startsAt !== startsAt) unsettledDay = { startsAt, priorUsage: status.usedToday };
+        throw new LiveAccountError("reset-unconfirmed");
+      }
+      if (unsettledDay?.startsAt === startsAt && status.usedToday + status.minuteLimit > unsettledDay.priorUsage) {
+        throw new LiveAccountError("reset-unconfirmed");
+      }
+      unsettledDay = null;
       const evidence = evidenceFor(status, startsAt);
       observed.add(evidenceFingerprint(evidence));
       let limiter = limiters.get(evidence.periodId);

@@ -19,7 +19,9 @@ export { exactLegacyFeedPickSource, exactExtendedFeedPickSource } from "./feed-s
 type Tx = Prisma.TransactionClient;
 /** Shared indexed fixture cohort; aliases f/l/c denote fixture, competition and applicable cycle. */
 export function publicFixtureScope(competitionIds: readonly number[], completedOnly = false) {
-  return Prisma.sql`f.provider='api-football' AND (EXISTS (SELECT 1 FROM FootballCompetitionProvider cp WHERE cp.competitionId=l.id AND cp.provider='api-football' AND cp.externalId IN (${Prisma.join(competitionIds)}))
+  const configuredCompetition = competitionIds.length ? Prisma.sql`EXISTS (SELECT 1 FROM FootballCompetitionProvider cp
+    WHERE cp.competitionId=l.id AND cp.provider='api-football' AND cp.externalId IN (${Prisma.join(competitionIds)}))` : Prisma.sql`FALSE`;
+  return Prisma.sql`f.provider='api-football' AND (${configuredCompetition}
       OR (c.state IN ('closed','void') AND (c.lockedSetId IS NOT NULL OR c.currentSetId IS NOT NULL))
       OR (c.state='void' AND EXISTS (SELECT 1 FROM PredictionSet p WHERE p.cycleId=c.id)))
       ${completedOnly ? Prisma.sql`AND f.status IN (${Prisma.join(completedFixtureStatuses)})` : Prisma.empty}`;

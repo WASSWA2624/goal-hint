@@ -77,6 +77,14 @@ Across 918 latest final or abandoned snapshots whose first-final and collection 
 
 See [Odds and market updates](odds-and-market-updates.md) for price collection and [Markets and display](markets-and-display.md) for display and market identities.
 
+## Step 01 production baseline
+
+The 2 December date receipt was observed at 10:00:23 Kampala time and stored at 10:00:38. It received and imported all 284 fixtures, with zero rejected records or reported missing IDs. The public cohort contained 277 fixtures. Six were outside the configured public competition scope and lacked a retained eligible forecast exception. One had a kickoff outside the Kampala reporting day. The admin report now shows these exclusion reasons beside the totals. [Public fixture scope](../next-js/src/server/matches/feed-read.ts), [Coverage report](../next-js/src/server/admin/fixture-coverage.ts).
+
+The 10:30 archive checkpoint showed 3,152 detail imports, 757,425 remaining items and 6,798 previously classified as unavailable. The same run requested 20 details and deferred all 20 before dispatch. The older unavailable count describes stored classifications at that checkpoint. The new importer requires fixture-matched provider evidence and season coverage before assigning a terminal classification and preserves history that has already been accepted. Later imports must verify earlier ambiguous records. Pending and quota-delayed records remain eligible. The balance of historical requests is conditional on the daily reserve and shorter-window capacity, so the checkpoint gives no reliable completion date. [History detail worker](../next-js/src/server/football/history-details.ts), [Priority admission](../next-js/src/server/live/live-detail-quota.ts), [Forecast input requirements](prediction-engine.md#evidence-and-point-in-time-inputs).
+
+Once an archive phase for fixtures, details or odds mapping is caught up, subsequent jobs in that UTC provider day check the saved checkpoint without scanning the cohort or calling the provider. They recheck eligibility the next provider day. Rolling current fixtures and result work continue on their own schedules. Retained-response replay and reference phases can discover new eligible work on subsequent slots. [Archive job handler](../next-js/src/server/football/history-import-jobs.ts).
+
 ## Worker rollout, 27 November 2026
 
 The initial `db2f8ea5` worker narrowed the median completion gap from 91.1 seconds across 13 prior nonempty live batches to 15.48 seconds across its first nine. Provider receipt to database storage took 1.02 seconds at the median and 1.59 seconds at the 95th percentile in those first nine batches. They wrote ten changed event timelines. The recorded intervals apply to retained nonempty batches and include no browser refresh time.

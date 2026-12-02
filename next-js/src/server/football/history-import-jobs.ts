@@ -16,11 +16,13 @@ type WorkerPhase = HistoryImportPhase | "reference";
 const type = "football.history";
 const handlerVersion = 1;
 const intervalMs = 30 * 60_000;
+const providerDayMs = 24 * 60 * 60_000;
 const timeoutMs = 5 * 60_000;
 const payload = z.strictObject({ phase: z.enum(workerPhases), slot: jobInstant });
 const quotaStops = new Set(["quota-denied", "rate-limited", "provider-day-ended", "odds-mapping-quota-unavailable"]);
 const unavailableStops = new Set(["operation-not-authorized", "authentication-error", "invalid-credential", "subscription-expired", "unconfigured"]);
 const plannedStops = new Set(["request-budget", "target-limit", "chunk-budget", "interrupted", "shared-work-pending", "detail-work-busy"]);
+const recheckNextProviderDay = new Set<WorkerPhase>(["fixtures", "details", "odds-mapping"]);
 
 export function latestHistoryImportSlot(now: number) {
   return Math.floor(now / intervalMs) * intervalMs;
@@ -52,9 +54,15 @@ export function createHistoryImportJob({ database, queue, enabled, steps }: Read
   }
 
   return defineJob({ type, handlerVersion, payload, eligible: () => enabled,
-    async handle({ phase }, context): Promise<JobOutcome> {
-      await record(context, phase, "running");
+    async handle({ phase, slot }, context): Promise<JobOutcome> {
       const step = steps[phase];
+      if (step && recheckNextProviderDay.has(phase)) {
+        const checkpoint = await database.query((tx) => tx.footballHistoryImportStatus.findUnique({ where: { phase },
+          select: { status: true, updatedAt: true } }));
+        if (checkpoint?.status === "caught-up" && checkpoint.updatedAt.getTime() >= Math.floor(slot / providerDayMs) * providerDayMs)
+          return { status: "succeeded" };
+      }
+      await record(context, phase, "running");
       if (!step) {
         await record(context, phase, "unavailable");
         return { status: "succeeded" };

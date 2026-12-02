@@ -65,14 +65,17 @@ export function createPredictionRefreshService(options: Readonly<{
     const [ai, research] = await Promise.all([read(options.costs.ai), read(options.costs.research)]);
     return freezeEvidence({ ai, research });
   }
+  async function reconcileMissingOutcomes(runId: string) {
+    const missing = await options.store.unrecordedTerminal(runId);
+    if (missing.length === 0) return;
+    const summaries = new Map<string, RefreshOutcome["costs"]>();
+    for (const jobId of missing) summaries.set(jobId, await costs(jobId));
+    await options.store.reconcileTerminal(runId, summaries);
+  }
   async function reconcileRun(runId: string) {
     const selected = await options.selection.inspect(runId);
     if (!selected?.manifest) return refreshFail("invalid-request");
-    const summaries = new Map<string, RefreshOutcome["costs"]>();
-    for (const jobId of await options.store.unrecordedTerminal(runId)) {
-      summaries.set(jobId, await costs(jobId));
-    }
-    await options.store.reconcileTerminal(runId, summaries);
+    await reconcileMissingOutcomes(runId);
     const progress = await options.selection.progress(runId);
     return freezeEvidence({ ...progress, finished: progress.terminal === progress.total });
   }
@@ -360,7 +363,12 @@ export function createPredictionRefreshService(options: Readonly<{
         return skipped ? { status: "succeeded" } : { status: "failed", reason: "non-retryable", retryable: false };
       }
     },
-    settled: async (job) => { if (job.envelope.refresh) await reconcileRun(job.envelope.refresh.runId); },
+    settled: async (job) => {
+      const { refresh } = job.envelope;
+      if (refresh && (job.state === "succeeded" || job.state === "failed" || job.state === "expired")) {
+        await reconcileMissingOutcomes(refresh.runId);
+      }
+    },
   });
   return Object.freeze({ definition, reconcileRun, outcome: options.store.outcome });
 }

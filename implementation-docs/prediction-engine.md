@@ -167,6 +167,8 @@ Hourly forecast recovery reconciles sealed attempts and missing outcomes within 
 
 ## Operations, verification and rollout
 
+The forecast worker repairs missing terminal receipts from terminal callbacks. Pending retries stay on the original leased job. Explicit reconciliation still verifies the sealed run and returns current progress. Production showed a high volume of retries after a completed status observation. Reuse preserves the observation's original clock and stale evidence still prevents publication. [Forecast refresh](../next-js/src/server/refresh/refresh-service.ts), [Step 01 worker audit](server-management-and-worker-optimization.md#step-01-performance-audit-2-december-2026).
+
 This section separates checked-in configuration, ways to inspect the running system, and what dated release records establish.
 
 ### Runtime configuration

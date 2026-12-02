@@ -8,6 +8,7 @@ import { AppLoading } from "@/components/navigation/navigation-progress";
 import { formatUgx } from "@/domain/subscription-plans";
 import type { OwnerOverview } from "@/domain/owner-members";
 import type { FootballCoverage } from "@/domain/football-coverage";
+import { publicPolicy } from "@/domain/public-policy";
 import { media } from "@/styles/theme";
 
 type Report = Readonly<{ value: OwnerOverview; noticeCount: number | null; uploadAlertsHref: string }>;
@@ -21,6 +22,10 @@ type Metric = Readonly<{
 
 const numberFormat = new Intl.NumberFormat("en-UG");
 const coverageCount = (count: number | null | undefined) => count === null || count === undefined ? "Unknown" : numberFormat.format(count);
+const coverageDate = new Intl.DateTimeFormat("en-GB", { timeZone: publicPolicy.reportingTimeZone, day: "numeric", month: "short",
+  hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const checkedAt = (at: number | null | undefined) => at == null ? "Unknown" : `${coverageDate.format(at)} EAT`;
+const minutes = (milliseconds: number) => `${coverageCount(Math.round(milliseconds / 60_000))} min`;
 const archivePhase = {
   fixtures: "Historical league seasons", replay: "Deferred fixture imports", details: "Historical match details",
   "half-statistics": "Half statistics pages", "team-statistics": "Team statistics pages",
@@ -51,26 +56,63 @@ export function OverviewReport({ report }: { report: Report }) {
 }
 
 export function FootballCoverageReport({ report }: { report: FootballCoverage }) {
-  const { fixtures, archive, odds } = report;
+  const { fixtures, archive, odds, workers } = report;
   const oddsSummary = (isPrice: boolean) => {
     if (odds === null) return "Unavailable";
     const batches = odds.filter(({ kind }) => (kind === "prices") === isPrice);
     if (!batches.length) return "No recent imports";
-    const complete = batches.reduce((total, batch) => total + (batch.status === "complete" ? batch.batches : 0), 0);
-    const incomplete = batches.reduce((total, batch) => total + (batch.status === "complete" ? 0 : batch.batches), 0);
-    return `${coverageCount(complete)} complete · ${coverageCount(incomplete)} incomplete`;
+    const countStatus = (status: string) => batches.reduce((total, batch) => total + (batch.status === status ? batch.batches : 0), 0);
+    const count = (field: "receipts" | "providerEmpty" | "quotaDelayed" | "paginationIncomplete") =>
+      coverageCount(batches.reduce((total, batch) => total + batch[field], 0));
+    const latest = Math.max(...batches.map(({ lastCheckedAt }) => lastCheckedAt));
+    const summary = ["complete", "partial", "failed"].map(status => `${coverageCount(countStatus(status))} ${status}`);
+    if (isPrice) summary.push(`${count("providerEmpty")} provider empty`, `${count("quotaDelayed")} quota blocked`,
+      `${count("paginationIncomplete")} pagination incomplete`);
+    return [...summary, `${count("receipts")} receipts`, checkedAt(latest)].join(" · ");
   };
+  const excluded = fixtures.excludedBy;
+  const near = fixtures.nearKickoffOdds;
+  const quota = workers?.quota;
+  const accountWarning = quota?.accountStatus === "credential-failure" ? "Provider credentials refused" :
+    quota?.accountStatus === "subscription-expired" ? "Provider subscription expired" : null;
+  const lanes = workers?.lanes.reduce((totals, lane) => ({ ready: totals.ready + lane.ready, active: totals.active + lane.active,
+    stalled: totals.stalled + lane.stalled, age: Math.max(totals.age, lane.queueLagMs) }), { ready: 0, active: 0, stalled: 0, age: 0 });
   return <OverviewMetrics label="Football coverage" metrics={[
     { label: `Latest provider fixture receipt (${fixtures.date})`, icon: CalendarIcon,
       value: fixtures.receipt ? `${coverageCount(fixtures.receipt.receivedCount)} returned · ${coverageCount(fixtures.receipt.importedCount)} imported · ${coverageCount(fixtures.receipt.rejectedCount)} rejected (${fixtures.receipt.status})`
         : fixtures.attemptFailed ? "Import failed" : "No receipt" },
     { label: "Today's fixtures", icon: CalendarIcon,
       value: `${coverageCount(fixtures.stored)} stored · ${coverageCount(fixtures.publicScope)} in public scope · ${coverageCount(fixtures.published)} published` },
-    { label: "Odds catalogs in the last 24 hours", icon: ChartIcon, value: oddsSummary(false) },
-    { label: "Odds price batches in the last 24 hours", icon: ChartIcon, value: oddsSummary(true) },
-    ...archive.map(({ phase, status, coverage }) => ({ label: archivePhase[phase], icon: ChartIcon,
-      value: `${archiveStatus[status]} · ${coverageCount(coverage?.imported)} imported · ${coverageCount(coverage?.remaining)} remaining · ${coverageCount(coverage?.unavailable)} unavailable`,
-    })),
+    { label: "Today's fixture exclusions", icon: CalendarIcon, value: excluded
+      ? `${coverageCount(excluded.outsideCompetition)} outside competition scope · ${coverageCount(excluded.outsideDate)} outside date · ${coverageCount(excluded.missingKickoff)} without kickoff`
+      : "Unknown" },
+    { label: "Today's odds within 90 minutes of kickoff", icon: ChartIcon, value: near
+      ? `${coverageCount(near.checked)} of ${coverageCount(near.scheduled)} with stored odds observations · latest ${checkedAt(near.checkedAt)}${near.meanProviderAgeAtCheckMs === null ? "" :
+        ` · provider update to fetch averaged ${minutes(near.meanProviderAgeAtCheckMs)} (${coverageCount(near.providerStamped)} timed observations)`}` : "Unknown" },
+    { label: "Latest odds catalog results in the last 24 hours", icon: ChartIcon, value: oddsSummary(false) },
+    { label: "Latest odds price results in the last 24 hours", icon: ChartIcon, value: oddsSummary(true) },
+    { label: "Football queue", icon: ChartIcon, value: lanes
+      ? `${coverageCount(lanes.ready)} ready · ${coverageCount(lanes.active)} active · ${coverageCount(lanes.stalled)} stalled${lanes.ready ? ` · oldest ready ${minutes(lanes.age)}` : ""}` : "Unknown" },
+    { label: "Football collectors", icon: ChartIcon, value: `Last completed result sync ${checkedAt(workers?.lastCompletedResultAt)} · details lease expires ${checkedAt(workers?.detailsLeaseUntil)}` },
+    { label: "Football provider budget", icon: ChartIcon, value: quota
+      ? `${coverageCount(quota.remaining)} of ${coverageCount(quota.dailyLimit)} remaining · essential reserve ${coverageCount(quota.reserve)} · ${coverageCount(quota.minuteLimit)} per minute · ${quota.resetPending ? "Reset pending" : `resets ${checkedAt(quota.resetAt)}`}` : "Unknown",
+      attention: !!quota && quota.remaining <= quota.reserve },
+    { label: "Football provider warnings", icon: BellIcon, value: quota
+      ? `${coverageCount(quota.recentThrottles)} throttles in the last hour${quota.cooldownUntil === null ? "" : ` · pacing cooldown until ${checkedAt(quota.cooldownUntil)}`}${accountWarning ? ` · ${accountWarning}` : ""}` : "Unknown",
+      attention: !!quota && (quota.cooldownUntil !== null || (quota.recentThrottles ?? 0) > 1 || accountWarning !== null) },
+    ...archive.map(({ phase, status, coverage, checkpointAt }) => {
+      const details = coverage?.details;
+      const summary = [archiveStatus[status], `${coverageCount(coverage?.imported)} imported`, `${coverageCount(coverage?.remaining)} remaining`,
+        `${coverageCount(coverage?.unavailable)} ${details ? "provider unavailable" : "unavailable"}`];
+      if (details) {
+        summary.push(`${coverageCount(details.pending)} pending`, `${coverageCount(details.quotaDelayed)} quota delayed`,
+          `${coverageCount(details.temporarilyFailed)} temporarily failed`, `${coverageCount(details.incomplete)} incomplete`);
+        if (details.legacyExhausted) summary.push(`${coverageCount(details.legacyExhausted)} previously exhausted`);
+        if (details.nextCheckAt) summary.push(`next check ${checkedAt(Date.parse(details.nextCheckAt))}`);
+      }
+      if (checkpointAt != null) summary.push(`updated ${checkedAt(checkpointAt)}`);
+      return { label: archivePhase[phase], icon: ChartIcon, value: summary.join(" · ") };
+    }),
   ]} compact />;
 }
 

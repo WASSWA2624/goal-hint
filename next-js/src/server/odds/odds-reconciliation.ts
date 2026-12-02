@@ -17,7 +17,7 @@ import type { OddsImportService } from "./odds-service.ts";
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 const STAGGER_MS = 5 * MINUTE;
-const NEAR_KICKOFF_MS = 90 * MINUTE;
+export const ODDS_RECONCILIATION_NEAR_KICKOFF_MS = 90 * MINUTE;
 const PROVIDER_UPDATE_MS = 3 * HOUR;
 const PROVIDER_FAILURE_RETRY_MS = 30_000;
 const ODDS_RECONCILIATION_TYPE = "odds.reconcile";
@@ -58,11 +58,14 @@ export function preMatchOddsCoverage(quote: StoredCurrentBookmakerQuotes | undef
   const offers = quote.bookmakers.flatMap(book => book.offers);
   const available = requiredMarkets.map(({ betId, betName, labels }) => {
     const markets = offers.filter(offer => offer.betId === betId && offer.betName === betName);
-    return { present: markets.length > 0, priced: labels.every(label => markets.some(({ values }) => values.some(value => value.label === label))) };
+    const observations = labels.map(label => markets.filter(({ values }) => values.some(value => value.label === label)));
+    return { present: markets.length > 0, priced: observations.every(offers => offers.length > 0),
+      fresh: !nearKickoff || observations.every(offers => offers.some(({ providerUpdatedAt, checkedAt }) =>
+        now - Math.min(checkedAt ?? quote.checkedAt, providerUpdatedAt ?? Infinity) < PROVIDER_UPDATE_MS)) };
   });
   if (available.some(({ present }) => !present)) return "missing-market";
   if (available.some(({ priced }) => !priced)) return "missing-selection";
-  if (nearKickoff && now - quote.checkedAt >= PROVIDER_UPDATE_MS) return "stale-near-kickoff";
+  if (available.some(({ fresh }) => !fresh)) return "stale-near-kickoff";
   return "complete";
 }
 
@@ -70,7 +73,7 @@ type LastCheck = Readonly<{ receivedAt: Date; status: string; providerEmpty: unk
 type TargetTiming = Readonly<{ kickoffAt: number; observedAt: number | null; lastCheck?: LastCheck }>;
 
 export function oddsReconciliationDue(now: number, { kickoffAt, observedAt, lastCheck }: TargetTiming): boolean {
-  const near = kickoffAt - now <= NEAR_KICKOFF_MS;
+  const near = kickoffAt - now <= ODDS_RECONCILIATION_NEAR_KICKOFF_MS;
   if (kickoffAt <= now) return false;
   const checkedAt = lastCheck?.receivedAt.getTime() ?? -Infinity;
   if (lastCheck?.status !== undefined && lastCheck.status !== "complete" && checkedAt >= (observedAt ?? -Infinity)) {
@@ -133,7 +136,7 @@ export function createOddsReconciliationCandidates({ database, competitionIds, p
         for (const fixture of batch) {
           const { id, fixtureId, kickoffAt, date, scopeKey } = fixture;
           const stored = quotes.get(id), quote = stored?.policyHash === policyHash ? stored : undefined;
-          const reason = preMatchOddsCoverage(quote, kickoffAt - now <= NEAR_KICKOFF_MS, now);
+          const reason = preMatchOddsCoverage(quote, kickoffAt - now <= ODDS_RECONCILIATION_NEAR_KICKOFF_MS, now);
           coverage[reason]++;
           if (quote) {
             counts.captured++;
@@ -159,7 +162,8 @@ export function createOddsReconciliationCandidates({ database, competitionIds, p
         }
       }
       candidates.sort((left, right) => {
-        const leftNear = left.kickoffAt - now <= NEAR_KICKOFF_MS, rightNear = right.kickoffAt - now <= NEAR_KICKOFF_MS;
+        const leftNear = left.kickoffAt - now <= ODDS_RECONCILIATION_NEAR_KICKOFF_MS;
+        const rightNear = right.kickoffAt - now <= ODDS_RECONCILIATION_NEAR_KICKOFF_MS;
         return Number(rightNear) - Number(leftNear) || (leftNear ? left.kickoffAt - right.kickoffAt : left.checkedAt - right.checkedAt) ||
           left.kickoffAt - right.kickoffAt || left.fixtureId - right.fixtureId;
       });
@@ -172,6 +176,7 @@ export function createOddsReconciliationCandidates({ database, competitionIds, p
 
 export type OddsReconciliationReport = Omit<CandidateSelection, "candidates"> & Readonly<{
   slot: number; selected: number; completed: number; empty: number; failed: number; requests: number; durationMs: number;
+  slotToStartMs: number; candidateReadMs: number; adapterMs: number; writeMs: number;
 }>;
 
 export function createOddsReconciliationJob(dependencies: Readonly<{
@@ -184,10 +189,12 @@ export function createOddsReconciliationJob(dependencies: Readonly<{
     async handle({ slot, intervalMs }, context) {
       const startingAt = now();
       await context.checkpoint();
+      const candidateReadStarted = performance.now();
       const { candidates, ...selection } = await dependencies.candidates(startingAt, ODDS_RECONCILIATION_FIXTURE_LIMIT);
+      const candidateReadMs = Math.round(performance.now() - candidateReadStarted);
       const policy = dependencies.policy(), requestSlot = utcInstantFromEpochMilliseconds(slot);
       const reconciliationDeadlineAt = utcInstantFromEpochMilliseconds(slot + intervalMs);
-      const counts = { completed: 0, empty: 0, failed: 0, requests: 0 };
+      const counts = { completed: 0, empty: 0, failed: 0, requests: 0, adapterMs: 0, writeMs: 0 };
       let failure: JobOutcome | null = null;
       for (const { fixtureId, date, kickoffAt } of candidates) {
         await context.checkpoint();
@@ -216,6 +223,8 @@ export function createOddsReconciliationJob(dependencies: Readonly<{
         if (!summary) break;
         await recordUsage("completed", summary.requestsDispatched);
         counts.requests += summary.requestsDispatched;
+        counts.adapterMs += summary.timing?.adapterMs ?? 0;
+        counts.writeMs += summary.timing?.writeMs ?? 0;
         const outcome = summary.outcomes["invalid-provider-odds"] > 0
           ? { status: "failed", reason: "invalid-output", retryable: false } as const : oddsJobOutcome(summary);
         if (outcome.status === "succeeded") {
@@ -227,7 +236,8 @@ export function createOddsReconciliationJob(dependencies: Readonly<{
           if (outcome.retryable || outcome.reason === "rate-limited" || outcome.reason === "eligibility-expired" || outcome.reason === "non-retryable") break;
         }
       }
-      dependencies.report?.({ slot, selected: candidates.length, ...selection, ...counts, durationMs: Math.max(0, now() - startingAt) });
+      dependencies.report?.({ slot, selected: candidates.length, ...selection, ...counts, slotToStartMs: Math.max(0, startingAt - slot),
+        candidateReadMs, durationMs: Math.max(0, now() - startingAt) });
       await context.checkpoint();
       return failure ?? { status: "succeeded" };
     },

@@ -13,7 +13,8 @@ import { FIXTURE_FACTS_MAX_BYTES, saveFixtureFacts } from "./fixture-facts-store
 import type { FixtureDetailFacts, NormalizedFixtureMatchDetails } from "./fixture-match-details.ts";
 
 const MINUTE = 60_000, DAY = 24 * 60 * MINUTE;
-const stopReasons = new Set(["quota-denied", "rate-limited", "operation-not-authorized", "authentication-error",
+const quotaStops = new Set(["quota-denied", "rate-limited"]);
+const stopReasons = new Set([...quotaStops, "operation-not-authorized", "authentication-error",
   "invalid-credential", "subscription-expired", "shared-work-pending"]);
 const sectionNames = ["info", "events", "statistics", "lineups", "players"] as const;
 const sectionState = z.enum(["available", "known-empty", "unsupported", "partial", "missing"]);
@@ -21,6 +22,8 @@ type Section = typeof sectionNames[number];
 type SectionState = z.infer<typeof sectionState>;
 const stateSchema = z.strictObject({ version: z.literal(1), attempts: z.number().int().nonnegative(),
   observations: z.number().int().nonnegative(), reservation: z.uuid().nullable(),
+  retry: z.enum(["quota-delayed", "temporarily-failed", "incomplete"]).optional(),
+  failures: z.number().int().nonnegative().optional(),
   sections: z.record(z.enum(sectionNames), sectionState) });
 type DetailState = z.infer<typeof stateSchema>;
 type StoredFlags = Readonly<{ hasInfo: number; hasEvents: number; hasStatistics: number; hasLineups: number; hasPlayers: number }>;
@@ -29,7 +32,7 @@ type Target = Readonly<{ fixtureId: string; externalId: number; competitionId: n
   archiveState: unknown }> & StoredFlags;
 type ClaimedTarget = Readonly<{ target: Target; previous: DetailState; reservation: string }>;
 type BatchReport = Readonly<{ requested: number; received: number; written: number; completed: number; deferred: number; requests: number }>;
-type DetailCoverage = "stored-complete" | "unsupported" | "exhausted" | "delayed" | "due";
+type DetailCoverage = "stored-complete" | "unsupported" | "legacy-exhausted" | "quota-delayed" | "temporarily-failed" | "delayed" | "due";
 type CoverageRow = Readonly<{ detailCoverage: DetailCoverage; fixtureCount: bigint; nextCheckAt: Date | null }>;
 
 const eligibleFixture = Prisma.sql`f.provider='api-football' AND f.kickoff<=UTC_TIMESTAMP(3)
@@ -66,7 +69,9 @@ const unambiguous = Prisma.sql`NOT EXISTS (SELECT 1 FROM FootballTeamProvider m 
   AND m.provider='api-football' AND m.externalId<>cp.externalId)`;
 
 const withinScope = (ids: readonly number[]) => Prisma.sql`cp.externalId IN (${Prisma.join(ids)}) AND ${eligibleFixture} AND ${unambiguous}`;
-const retryDue = (at: number) => Prisma.sql`(detail.fixtureId IS NULL OR detail.nextCheckAt<=${new Date(at)})`;
+// Reopen old, unresolved rows that stopped after three attempts. Resolved rows
+// remain excluded by the separate evidence predicate.
+const retryDue = (at: number) => Prisma.sql`(detail.nextCheckAt IS NULL OR detail.nextCheckAt<=${new Date(at)})`;
 const hasSectionState = (name: Section, state: "known-empty" | "unsupported") => Prisma.sql`COALESCE(
   JSON_EXTRACT(detail.state,'$.version')=1 AND JSON_UNQUOTE(JSON_EXTRACT(detail.state,${`$.sections.${name}`}))=${state}, FALSE)`;
 const completeFacts = { ...storedFacts, events: Prisma.sql`(${storedFacts.events} OR ${hasSectionState("events", "known-empty")})` };
@@ -81,16 +86,24 @@ export async function readFootballHistoryDetailCoverage(database: DatabaseRuntim
     FROM (SELECT CASE
       WHEN ${storedComplete} THEN 'stored-complete'
       WHEN ${resolved} THEN 'unsupported'
+      WHEN detail.fixtureId IS NOT NULL AND detail.nextCheckAt IS NULL THEN 'legacy-exhausted'
       WHEN ${retryDue(at)} THEN 'due'
-      WHEN detail.nextCheckAt IS NOT NULL THEN 'delayed'
-      ELSE 'exhausted' END AS detailCoverage, detail.nextCheckAt
+      WHEN JSON_UNQUOTE(JSON_EXTRACT(detail.state,'$.retry'))='quota-delayed' THEN 'quota-delayed'
+      WHEN JSON_UNQUOTE(JSON_EXTRACT(detail.state,'$.retry'))='temporarily-failed' THEN 'temporarily-failed'
+      ELSE 'delayed' END AS detailCoverage, detail.nextCheckAt
       ${archiveFixtures} WHERE ${withinScope(ids)}) AS fixtureCoverage
     GROUP BY detailCoverage`));
   const counts = new Map(rows.map((row) => [row.detailCoverage, Number(row.fixtureCount)]));
+  const pending = counts.get("due") ?? 0, legacyExhausted = counts.get("legacy-exhausted") ?? 0;
+  const quotaDelayed = counts.get("quota-delayed") ?? 0, temporarilyFailed = counts.get("temporarily-failed") ?? 0;
+  const incomplete = counts.get("delayed") ?? 0;
+  const nextCheckAt = rows.filter((row) => ["delayed", "quota-delayed", "temporarily-failed"].includes(row.detailCoverage))
+    .map((row) => row.nextCheckAt?.getTime() ?? Infinity).reduce((first, time) => Math.min(first, time), Infinity);
   return { eligible: [...counts.values()].reduce((total, count) => total + count, 0),
     storedComplete: counts.get("stored-complete") ?? 0, unsupported: counts.get("unsupported") ?? 0,
-    exhausted: counts.get("exhausted") ?? 0, delayed: counts.get("delayed") ?? 0, due: counts.get("due") ?? 0,
-    nextCheckAt: rows.find((row) => row.detailCoverage === "delayed")?.nextCheckAt?.toISOString() ?? null };
+    exhausted: legacyExhausted, delayed: incomplete + quotaDelayed + temporarilyFailed, due: pending + legacyExhausted,
+    pending, quotaDelayed, temporarilyFailed, incomplete,
+    nextCheckAt: Number.isFinite(nextCheckAt) ? new Date(nextCheckAt).toISOString() : null };
 }
 
 function target(row: Target): Target {
@@ -154,10 +167,10 @@ function archiveSections(row: Target, flags: StoredFlags, state: DetailState, va
     if (!values || name === "info") continue;
     const entries = values[name];
     if (entries?.length) sections[name] = "partial";
-    else if (sections[name] === "missing") {
+    else if (sections[name] === "missing" && entries?.length === 0) {
       const advertised = coverage(row, sectionCoverage[name]);
       if (advertised === false) sections[name] = "unsupported";
-      else if (name === "events" && advertised === true && entries?.length === 0) sections.events = "known-empty";
+      else if (name === "events" && advertised === true) sections.events = "known-empty";
     }
   }
   return sections;
@@ -238,7 +251,7 @@ export function createFootballHistoryDetails(options: Readonly<{
   }
 
   async function save(claimed: readonly ClaimedTarget[], accepted: ReadonlyMap<number, NormalizedFixtureMatchDetails> | null,
-    requests: number, checkedAt: number): Promise<BatchReport> {
+    requests: number, checkedAt: number, quotaRetryAt: number | null): Promise<BatchReport> {
     let received = 0, written = 0, completed = 0;
     for (const item of claimed) {
       const result = await database.transaction(async (tx) => {
@@ -254,12 +267,17 @@ export function createFootballHistoryDetails(options: Readonly<{
         const saved = detail && values ? await saveFixtureFacts(tx, row, { values, retrievedAt: detail.source.retrievedAt }, new Date(checkedAt), false) : false;
         const [stored] = saved ? await tx.$queryRaw<StoredFlags[]>(Prisma.sql`SELECT ${factFlags} FROM FixtureFacts facts
           WHERE facts.fixtureId=${row.fixtureId}`) : [row];
-        const sections = archiveSections(row, stored ?? row, item.previous, values);
-        const observations = item.previous.observations + Number(accepted !== null);
+        const sections = archiveSections(row, stored ?? row, item.previous, detail?.facts ?? null);
+        const observations = item.previous.observations + Number(Boolean(detail));
         const done = Object.values(sections).every(resolvedSection);
-        const nextCheckAt = done || observations >= 3 ? null : new Date(checkedAt + (accepted === null ? 15 * MINUTE : observations * DAY));
+        const failures = detail ? 0 : (item.previous.failures ?? 0) + Number(quotaRetryAt === null);
+        const retry = quotaRetryAt !== null ? "quota-delayed" : detail ? "incomplete" : "temporarily-failed";
+        const nextCheckAt = done ? null : new Date(quotaRetryAt ?? checkedAt + (detail
+          ? Math.min(7, observations) * DAY
+          : Math.min(DAY, 15 * MINUTE * 2 ** Math.min(failures - 1, 7))));
         await tx.footballHistoryDetailState.update({ where: { fixtureId: row.fixtureId }, data: { checkedAt: new Date(checkedAt), nextCheckAt,
-          state: { version: 1, attempts: item.previous.attempts + requests, observations, reservation: null, sections } } });
+          state: { version: 1, attempts: item.previous.attempts + requests, observations, reservation: null, sections,
+            ...(done ? {} : { retry, failures }) } } });
         return { detail, saved, done };
       }, { isolationLevel: "ReadCommitted", timeout: 15_000 });
       if (result) {
@@ -303,10 +321,13 @@ export function createFootballHistoryDetails(options: Readonly<{
           cacheMaxAgeMs: 0 }, { signal: requestSignal, deadlineAt, check, beforeReserve: check, beforeDispatch: check });
       } catch { /* Unconfirmed work is deferred rather than recording it as an empty fixture. */ }
       const checkedAt = now(), requests = response?.requestsDispatched ?? 0;
-      const batch = await save(claimed, response ? acceptDetails(response, ids, started, checkedAt) : null, requests, checkedAt);
+      const error = response?.error, reason = error?.reason;
+      const quotaRetryAt = reason && quotaStops.has(reason)
+        ? Math.max(checkedAt + MINUTE, error?.retryAt ?? checkedAt, checkedAt + (error?.retryAfterMs ?? (error?.retryAt ? 0 : 15 * MINUTE)))
+        : null;
+      const batch = await save(claimed, response ? acceptDetails(response, ids, started, checkedAt) : null, requests, checkedAt, quotaRetryAt);
       for (const key of Object.keys(totals) as (keyof BatchReport)[]) totals[key] += batch[key];
       onBatch?.(batch);
-      const reason = response?.error?.reason;
       if (reason && stopReasons.has(reason)) { stopped = reason; break; }
       if (!requests) { stopped = requestSignal.aborted ? "interrupted" : reason ?? "detail-unavailable"; break; }
       const failedTransport = batch.received === 0 && (reason === "transport-error" || reason === "deadline-exceeded");

@@ -51,6 +51,8 @@ The owner compares manual evidence with the actual transfer and records verified
 
 ## Review alerts and member notices
 
+The payment correction card opens its in-app destination through the shared client navigation and retains the current app document. The payment request and notice remain scoped to the signed-in member. [Payment status card](../next-js/src/components/members/payment-status.tsx), [Account Notifications](ui-implementation.md#how-ui-updates-and-refreshes).
+
 Submitting or updating a report that needs review can create an owner review event. Signed-in, eligible review devices can receive it through the foreground review feed or configured push transport. The `payments:alerts` worker claims deliveries with expiring leases, rechecks the reviewer session and payment state before sending, and retries within the configured bounds. Resolving a report also lets the worker clear its delivered alert. Alert delivery and the payment decision have separate states. [Review events](../next-js/src/server/members/payment-review-events.ts), [review alert worker](../next-js/src/server/admin/payment-alert-worker.ts), [worker entry point](../next-js/src/workers/payment-review-alerts.ts).
 
 Members see payment decisions in the private Account inbox. The separate `payments:notifications` command retires historical outbound-message entries. It cancels queued entries and marks interrupted dispatches as uncertain without contacting a provider. [Account inbox](authentication.md#account-workspace-and-notices), [retired message cleanup](../next-js/src/server/members/payment-notification-outbox.ts), [worker entry point](../next-js/src/workers/payment-notifications.ts).

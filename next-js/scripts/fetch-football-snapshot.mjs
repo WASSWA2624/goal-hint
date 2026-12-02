@@ -5,9 +5,8 @@ import { addReportingDays, getReportingDate, parseReportingDate, utcInstantFromE
 import { parseRuntimePolicy } from "../src/server/config/runtime-policy.ts";
 import { createDatabase } from "../src/server/database/client.ts";
 import { createPolicyApiFootballAdapter } from "../src/server/football/api-football-adapter.ts";
-import { createMysqlQuotaStore } from "../src/server/football/quota-mysql-store.ts";
-import { createAccountStatusReader, createQuotaRouter } from "../src/server/live/live-account.ts";
 import { loadOwnerApprovals, ownerEvidenceVerifier } from "../src/server/live/live-approvals.ts";
+import { createOperatorFootballQuota, createSharedFootballQuotaDatabase } from "../src/server/live/football-quota-database.ts";
 
 const detailFields = ["events", "lineups", "statistics", "players"];
 const unplayed = new Set(["NS", "TBD", "PST", "CANC", "AWD", "WO"]);
@@ -61,7 +60,7 @@ async function main() {
   await mkdir(pages, { recursive: true });
   const lockPath = join(folder, "fetch.lock");
   const lock = await open(lockPath, "wx");
-  let database;
+  let database, quotaDatabase;
   try {
     database = stagingDatabase();
     if (await database.readiness() !== "ready") throw new Error("The isolated snapshot database is unavailable.");
@@ -70,8 +69,10 @@ async function main() {
     delete operationEnv.GOAL_HINT_LOCAL_FOOTBALL_DATADIR;
     const policy = parseRuntimePolicy(operationEnv);
     const verifyEvidence = ownerEvidenceVerifier(loadOwnerApprovals());
-    const readStatus = createAccountStatusReader({ policy, verifyEvidence });
-    const quota = createQuotaRouter({ store: createMysqlQuotaStore(database), readStatus });
+    const binding = createSharedFootballQuotaDatabase(verifyEvidence);
+    quotaDatabase = binding.database;
+    if (await quotaDatabase.readiness() !== "ready") throw new Error("The shared football quota database is unavailable.");
+    const quota = createOperatorFootballQuota(binding, policy, verifyEvidence);
     const day = await quota.refresh();
     let captured = null;
     const adapter = createPolicyApiFootballAdapter({
@@ -97,7 +98,7 @@ async function main() {
       if (remaining < 1) throw new Error("The snapshot request budget has been reached.");
       captured = null;
       const result = await operation({
-        priority: "enrichment", deadlineAt: utcInstantFromEpochMilliseconds(Math.min(day.endsAt, Date.now() + 120_000)),
+        priority: "historical-backfill", deadlineAt: utcInstantFromEpochMilliseconds(Math.min(day.endsAt, Date.now() + 120_000)),
         timeoutMs: 45_000, maxRequests: Math.min(2, remaining), maxPages: 1, maxRows: maximumRows,
         maxResponseBytes: 48 * 1024 * 1024, retry: { maxAttempts: 2, baseDelayMs: 1000, maxDelayMs: 5000 }, cacheMaxAgeMs: 0,
       });
@@ -183,7 +184,7 @@ async function main() {
     await save(join(folder, "fetch-summary.json"), JSON.stringify(summary, null, 2));
     console.log(JSON.stringify(summary, null, 2));
   } finally {
-    try { await database?.disconnect(); }
+    try { await Promise.all([database?.disconnect(), quotaDatabase?.disconnect()]); }
     finally { await lock.close(); await rm(lockPath, { force: true }); }
   }
 }

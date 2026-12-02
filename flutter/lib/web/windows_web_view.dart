@@ -365,10 +365,13 @@ class WindowsWebViewAdapter extends WebViewAdapter {
   @override
   Future<void> goBack() async {
     if (_disposed || !_canGoBack) return;
-    _failure = null;
-    _loading = true;
-    _notify();
+    if (_failure != null) {
+      _failure = null;
+      _notify();
+    }
     try {
+      // Same-document history only reports a history update. A new document
+      // sets native loading through onLoadStart.
       await _controller?.goBack();
       if (!_disposed) await _updateHistory();
     } catch (_) {

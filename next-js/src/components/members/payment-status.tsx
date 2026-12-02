@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
+import NavigationLink from "@/components/navigation/navigation-link";
 import { ChevronDownIcon, ClockIcon, InfoIcon, ResetIcon } from "@/components/ui/icons";
 import type { PaymentStatus } from "@/domain/payment";
 import { walletTopUpHref } from "@/domain/account-navigation";
@@ -89,7 +90,7 @@ export function PaymentStatusCard({ locale, status, settings, phone, heading = "
   if (!status) return null;
   if (["remaining", "disputed", "correction", "reconfirm", "cancelled"].includes(status.status)) return <PaymentReviewBox data-payment-status={status.status}>
     <StatusTitle as={heading}>{checkoutLabels[status.status]}</StatusTitle><p>Request {status.reference}{status.rejectText ? ` · ${status.rejectText}` : ""}</p>
-    <a href={status.purpose === "topup" ? walletTopUpHref(locale, returnTo) : returnTo ? memberNextPath("subscribe", returnTo, undefined, direct) : `/${locale}/subscribe`}>View payment status and corrections</a>
+    <NavigationLink prefetch={false} href={status.purpose === "topup" ? walletTopUpHref(locale, returnTo) : returnTo ? memberNextPath("subscribe", returnTo, undefined, direct) : `/${locale}/subscribe`}>View payment status and corrections</NavigationLink>
   </PaymentReviewBox>;
   const pending = status.status === "pending" || status.status === "superseded", rejected = status.status === "rejected", reversed = status.status === "reversed";
   if (!pending && !rejected && !reversed) return null;

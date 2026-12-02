@@ -99,13 +99,30 @@ async function dispatch(action, payload) {
       try { return await reconcilePublicCache(createMysqlPublicCacheStore(getDatabase()), { limit: payload.limit, all: payload.all === true }); }
       finally { await disconnectDatabase(); }
     }
-    case 'competition-access': {
+    case 'discover-competitions': {
       const { loadOwnerApprovals, ownerEvidenceVerifier } = await import('../live/live-approvals.ts');
       const { maximumCompetitionScope } = await import('../../domain/feed-query.ts');
-      const { API_FOOTBALL_ORIGIN } = await import('../football/api-football-contract.ts');
+      const { utcInstantFromEpochMilliseconds } = await import('../../domain/calendar.ts');
+      const { createOperatorFootballQuota, createSharedFootballQuotaDatabase } = await import('../live/football-quota-database.ts');
+      const { createPolicyApiFootballAdapter } = await import('../football/api-football-adapter.ts');
       const policy = parseRuntimePolicy({ ...process.env, GOAL_HINT_OPERATION_SCOPE: 'trial', GOAL_HINT_FOOTBALL_TRIAL_REQUEST_LIMIT: '1' });
-      assertOperationAllowed(policy, 'football', ownerEvidenceVerifier(loadOwnerApprovals()));
-      return { key: policy.secrets.footballKey?.read() ?? '', maximum: maximumCompetitionScope, origin: API_FOOTBALL_ORIGIN };
+      const verifyEvidence = ownerEvidenceVerifier(loadOwnerApprovals());
+      assertOperationAllowed(policy, 'football', verifyEvidence);
+      const binding = createSharedFootballQuotaDatabase(verifyEvidence), { database } = binding;
+      try {
+        if (await database.readiness() !== 'ready') throw new Error('Quota database unavailable.');
+        const quota = createOperatorFootballQuota(binding, policy, verifyEvidence, false);
+        const day = await quota.refresh();
+        const adapter = createPolicyApiFootballAdapter({ accountId: day.status.accountKey, policy, limiter: quota.limiter, verifyEvidence });
+        const result = await adapter.evidence.competitions({ current: true }, { priority: 'daily-inputs',
+          deadlineAt: utcInstantFromEpochMilliseconds(Math.min(day.endsAt, Date.now() + 40_000)), timeoutMs: 30_000,
+          maxRequests: 1, maxPages: 1, maxRows: maximumCompetitionScope, maxResponseBytes: 8_000_000,
+          retry: { maxAttempts: 1, baseDelayMs: 0, maxDelayMs: 0 } });
+        if (result.status !== 'complete') return { status: result.error?.reason ?? 'incomplete' };
+        const current = result.data.filter(({ seasons }) => seasons.some(season => season.current === true));
+        return { status: 'complete', ids: current.map(({ id }) => id).sort((a, b) => a - b),
+          coverage: current.filter(({ seasons }) => seasons.some(season => season.current === true && season.coverage.predictions === true)).length };
+      } finally { await database.disconnect(); }
     }
     case 'live-status': {
       const { readLiveStatus } = await import('../live/live-status-command.mjs');
@@ -142,6 +159,7 @@ try {
     'database-storage': 'Database storage measurement unavailable. Check private configuration, MySQL version and approved access.',
     'database-compaction-report': 'History compaction report unavailable. Check private configuration, schema visibility and approved SELECT access.',
     'football-trial': 'Provider trial unavailable; private input and storage diagnostics are withheld.',
+    'discover-competitions': 'Competition discovery needs the approved shared football quota profile and verified provider access.',
     'cache-reconcile': ['ERR_MODULE_NOT_FOUND', 'MODULE_NOT_FOUND'].includes(error?.code)
       ? 'Cache maintenance runtime is incomplete. Run npm ci from next-js/, then retry.'
       : 'Cache maintenance unavailable; check approved database access and the 031 migration. Private diagnostics are withheld.',

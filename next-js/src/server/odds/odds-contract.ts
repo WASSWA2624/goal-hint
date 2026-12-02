@@ -144,4 +144,6 @@ export type OddsImportSummary = Readonly<{
   continuation?: boolean;
   /** A verified successful provider response with no fixture prices. */
   providerEmpty?: true;
+  /** Private wall-clock start and monotonic phase durations for coordinated price collection. */
+  timing?: Readonly<{ startedAt: UtcInstant; adapterMs: number; writeMs: number; restarted: boolean }>;
 }>;

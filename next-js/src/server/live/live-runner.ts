@@ -37,6 +37,12 @@ const reason = (error: unknown) => error instanceof LiveAccountError ? error.rea
   : error instanceof Error && "reason" in error && typeof error.reason === "string" ? error.reason : "unavailable";
 async function pause(ms: number, signal: AbortSignal) { await sleep(ms, undefined, { signal }).catch(() => {}); }
 
+function accountRetryDelay(error: unknown, failures: number) {
+  if (reason(error) === "settling") return MAINTENANCE_INTERVAL_MS;
+  const backoff = Math.min(10 * MINUTE, MINUTE * 2 ** Math.min(failures - 1, 4));
+  return Math.max(Math.round(backoff * (0.75 + 0.25 * Math.random())), error instanceof LiveAccountError ? error.retryAfterMs ?? 0 : 0);
+}
+
 async function scheduleSlipOddsRefresh(runtime: LiveRuntime, now: number, previous: number | null, log: (event: LiveEvent) => void) {
   const slot = runtime.odds.slipRefreshEnabled ? dueSlipOddsRefreshSlot(now) : null;
   if (slot === null || slot === previous) return previous;
@@ -55,6 +61,7 @@ async function scheduleSlipOddsRefresh(runtime: LiveRuntime, now: number, previo
 async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () => void, log: (event: LiveEvent) => void,
   localFootball: boolean, slipOddsRefreshScheduled: number | null) {
   let accountCheckedAt = Date.now(), scheduled = 0, pollerCheckedAt = 0, oddsScheduled = 0, teamCodesScheduled = 0;
+  let accountRetryAt = 0, accountFailures = 0;
   let heartbeatAt = 0;
   let quotaObservation: Readonly<{ periodId: string; at: number; remaining: number; used: number }> | null = null;
   let hourlyScheduled: number | null = null, historyScheduled = 0;
@@ -82,9 +89,10 @@ async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () =
       }
       const now = Date.now(), day = runtime.quota.current();
       slipOddsRefreshScheduled = await scheduleSlipOddsRefresh(runtime, now, slipOddsRefreshScheduled, log);
-      if (!day || now - accountCheckedAt >= 10 * MINUTE) {
+      if (now >= accountRetryAt && (!day || now - accountCheckedAt >= 10 * MINUTE)) {
         try {
           const next = await runtime.quota.refresh(); accountCheckedAt = now;
+          accountFailures = 0;
           if (next.periodId !== day?.periodId) log({ event: "provider-day", plan: next.status.plan, dailyLimit: next.status.dailyLimit,
             usedToday: next.status.usedToday });
           // A plan change resizes the whole workload from the new verified limits.
@@ -92,7 +100,10 @@ async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () =
             next.status.minuteLimit !== runtime.day.status.minuteLimit || next.status.shortWindowKnown !== runtime.day.status.shortWindowKnown) {
             log({ event: "plan-changed", from: plan, to: next.status.plan, dailyLimit: next.status.dailyLimit }); rebuild(); return;
           }
-        } catch (error) { if (reason(error) !== "settling") log({ event: "account-check-failed", reason: reason(error) }); }
+        } catch (error) {
+          accountRetryAt = Date.now() + accountRetryDelay(error, ++accountFailures);
+          if (reason(error) !== "settling") log({ event: "account-check-failed", reason: reason(error), retryAt: accountRetryAt });
+        }
       }
       if (now - pollerCheckedAt >= POLLER_REVIEW_MS) {
         try {
@@ -287,6 +298,7 @@ async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () =
 /** Long-lived private process: one per shared provider account. */
 export async function runLive(policy: RuntimePolicy, signal: AbortSignal, log: (event: LiveEvent) => void,
   { localFootball = false }: { localFootball?: boolean } = {}) {
+  let startupFailures = 0;
   while (!signal.aborted) {
     let runtime: LiveRuntime;
     const pollerStates = new Map<string, string>();
@@ -298,6 +310,8 @@ export async function runLive(policy: RuntimePolicy, signal: AbortSignal, log: (
       onOddsReconciliation: ({ coverage, ...report }) => log({ event: "odds-reconciliation", ...report, ...coverage }),
       onOddsImport: (request, summary) => log({ event: "pre-match-odds-import", date: request.date, slot: request.slot,
         kind: request.kind, status: summary.status, reason: summary.error?.reason ?? null, requests: summary.requestsDispatched,
+        ...(summary.timing && { adapterMs: summary.timing.adapterMs, writeMs: summary.timing.writeMs,
+          slotToStartMs: Math.max(0, summary.timing.startedAt - request.slot), restarted: summary.timing.restarted }),
         continuation: summary.continuation ?? false, providerEmpty: summary.providerEmpty ?? false, ...summary.outcomes }),
       onResultPoll: (report) => log({ event: "result-poll", ...report }),
       onHistoricalOdds: (date, summary, state) => {
@@ -306,6 +320,7 @@ export async function runLive(policy: RuntimePolicy, signal: AbortSignal, log: (
           summary.outcomes["kickoff-mismatch"] + summary.outcomes.skipped : 0;
         log({ event: "historical-pre-match-odds", date, state, status: summary?.status ?? null,
           requests: summary?.requestsDispatched ?? 0, recovered: summary?.outcomes.recover ?? 0,
+          ...(summary?.timing && { adapterMs: summary.timing.adapterMs, writeMs: summary.timing.writeMs }),
           changed: summary?.outcomes.changed ?? 0, unavailable,
           reason: summary?.error?.reason ?? (summary?.status === "complete" && summary.outcomes.recover === 0 && unavailable === 0
             ? "no-provider-odds" : state === "deferred" ? "shared-quota" : null) });
@@ -322,8 +337,11 @@ export async function runLive(policy: RuntimePolicy, signal: AbortSignal, log: (
       if (error instanceof LiveConfigurationError) throw error;
       const why = reason(error);
       if (why === "credential-failure" || why === "subscription-expired" || why === "subscription-inactive") throw error;
-      log({ event: "start-delayed", reason: why }); await pause(why === "settling" ? 30_000 : MINUTE, signal); continue;
+      const delay = accountRetryDelay(error, ++startupFailures);
+      log({ event: "start-delayed", reason: why, retryAt: Date.now() + delay });
+      await pause(Math.min(delay, 2_147_483_647), signal); continue;
     }
+    startupFailures = 0;
     const epoch = new AbortController(), stop = AbortSignal.any([signal, epoch.signal]), { workload } = runtime;
     // The snapshot uses the same local MySQL server for reads, collection and publication.
     // Bound background claim concurrency so browsing can share it during a large catch-up.

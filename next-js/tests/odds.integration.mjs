@@ -431,6 +431,20 @@ test('odds import persistence on isolated genuine MySQL', { timeout: 300_000 }, 
         assert.equal(back.outcomes.withdrawn, 0);
         assert.equal((await state('B')).withdrawnAt, null);
         assert.equal((await prices('B')).filter((price) => !price.stale).length, 8, 'a reconfirmed fixture is fresh again');
+
+        advance(MINUTE);
+        const resumable = createOddsImportService({ adapter: odds.adapter.odds, store, authority, accountId: () => accountId,
+          bounds: () => oddsBounds(p.now(), { maxRequests: 1 }), clock, resumePricePages: true });
+        const dateSweep = oddsRequest('prices', slot(), { date: NEXT, policy, id: oddsHash('overlapping-date-sweep') });
+        sweep(['A', 'C', ...Array.from({ length: 9 }, (_, index) => [59100 + index, { kickoff: kickoffs.B }])]);
+        const broadRows = odds.state.rows;
+        assert.equal((await resumable.importDate(dateSweep)).status, 'partial');
+        advance(MINUTE); sweep(['B']);
+        const targeted = await resumable.importFixture({ ...dateSweep, id: oddsHash('overlapping-fixture-check'), fixtureId: ids.B });
+        assert.equal(targeted.status, 'complete');
+        advance(MINUTE); odds.state.rows = broadRows;
+        assert.equal((await resumable.importDate(dateSweep)).status, 'complete');
+        assert.equal((await state('B')).withdrawnAt, null, 'a broad sweep cannot withdraw a fixture reconfirmed after page one');
       });
 
       await t.test('write-time staleness stales unconfirmed prices and freezes the last valid closing price', async () => {
@@ -576,6 +590,18 @@ test('odds import persistence on isolated genuine MySQL', { timeout: 300_000 }, 
         assert.deepEqual(odds.network.slice(calls).map((url) => url.searchParams.get('page')), ['1', '1', '2']);
         assert.equal((await store.batch(rest.batchId)).requestsDispatched, 0, 'terminal receipts do not recount the page transports');
         assert.deepEqual(await untouched(), before);
+
+        advance(MINUTE);
+        const changedRequest = { ...request, id: oddsHash('resumable-drift') };
+        assert.equal((await createOddsImportService(options).importDate(changedRequest)).status, 'partial');
+        odds.state.rows = odds.state.rows.slice(0, 10);
+        const drift = await createOddsImportService({ ...options, store: otherStore }).importDate(changedRequest);
+        assert.equal(drift.continuation, true);
+        const recovered = await createOddsImportService(options).importDate(changedRequest);
+        assert.equal(recovered.status, 'complete');
+        assert.match((await store.batch(recovered.batchId)).reasons.join(','), /pagination-restarted/);
+        assert.equal((await store.pricePageBatches(changedRequest.id, policyHash)).length, 1);
+        assert.equal((await store.pricePageBatches(changedRequest.id, policyHash, true)).length, 1);
       });
 
       await t.test('fixture refreshes make fresh quotes available and cannot withdraw a reporting date', async () => {

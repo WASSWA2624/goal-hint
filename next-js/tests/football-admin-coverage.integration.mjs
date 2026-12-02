@@ -8,7 +8,8 @@ import { createFootballCatalogImporter } from '../src/server/football/catalog-se
 import { createMysqlOddsStore } from '../src/server/odds/odds-mysql-store.ts';
 import { createOddsImportService } from '../src/server/odds/odds-service.ts';
 import { catalogFixture, catalogRequest, createSyntheticCatalogAdapter } from './helpers/catalog-fixtures.mjs';
-import { createSyntheticOddsAdapter, launchBetCatalog, oddsAuthority, oddsBounds, oddsHash, oddsPolicy, oddsRequest, rawOddsRow } from './helpers/odds-fixtures.mjs';
+import { createSyntheticOddsAdapter, launchBetCatalog, oddsAuthority, oddsBounds, oddsHash, oddsPolicy, oddsRequest,
+  oddsResponse, offsetTime, rawOddsRow } from './helpers/odds-fixtures.mjs';
 import { PUBLICATION_NOW } from './helpers/publication-fixtures.mjs';
 import { catalogSelectionAuthority } from './helpers/selection-fixtures.mjs';
 import { withPredictionPipeline } from './prediction-pipeline.mjs';
@@ -45,8 +46,15 @@ test('private football coverage uses exact EAT fixture, forecast, price and work
     const importer = createOddsImportService({ adapter: odds.adapter.odds, store, authority: oddsAuthority({ publicDisplay: true }, policy),
       accountId: () => accountId, bounds: () => oddsBounds(clock.now()), clock });
     assert.equal((await importer.importCatalog(oddsRequest('bets', clock.now(), { policy }))).status, 'complete');
-    odds.state.rows = [rawOddsRow(8011, Date.parse(future))];
-    assert.equal((await importer.importDate(oddsRequest('prices', clock.now(), { date, policy }))).status, 'complete');
+    const update = offsetTime(clock.now() - 60_000);
+    odds.state.rows = [rawOddsRow(8011, Date.parse(future), { update })];
+    const request = oddsRequest('prices', clock.now(), { date, policy });
+    odds.state.respond = url => oddsResponse(url, [], { status: 429 });
+    assert.equal((await importer.importDate(request)).status, 'failed');
+    assert.equal((await importer.importDate({ ...request, id: oddsHash('latest-quota-denial') })).status, 'failed');
+    odds.state.respond = null;
+    assert.equal((await importer.importDate(request)).status, 'complete');
+    assert.equal((await importer.importFixture({ ...request, id: oddsHash('verified-empty-8010'), fixtureId: 8010 })).providerEmpty, true);
 
     // Read the exact source/SQL operations as well as the dashboard's redacted service boundary.
     const dateReceipt = await p.a.query(tx => readFixtureDiscoveryReceipt(tx, date, PUBLICATION_NOW));
@@ -64,6 +72,15 @@ test('private football coverage uses exact EAT fixture, forecast, price and work
     assert.equal(report.marketMapping['in-play'], null);
     assert.ok(report.workers.lanes.some(lane => lane.type === 'prediction.admin-coverage-test' && lane.lastSuccessAt === PUBLICATION_NOW));
     assert.equal(report.workers.quota, null, 'an unrelated odds account is not treated as the active result quota');
+    assert.deepEqual(report.fixtures.excludedBy, { missingKickoff: 1, outsideDate: 1, outsideCompetition: 1 });
+    const priceResults = report.odds.filter(({ kind }) => kind === 'prices').sort((a, b) => a.status.localeCompare(b.status));
+    assert.deepEqual(priceResults, [
+      { kind: 'prices', status: 'complete', batches: 2, receipts: 3, lastCheckedAt: clock.now(), quotaDelayed: 0, paginationIncomplete: 0, providerEmpty: 1 },
+      { kind: 'prices', status: 'failed', batches: 1, receipts: 1, lastCheckedAt: clock.now(), quotaDelayed: 1, paginationIncomplete: 0, providerEmpty: 0 },
+    ]);
+    const preKickoff = await readFootballCoverage(p.a, Date.parse(future) - 60 * 60_000, [39]);
+    assert.deepEqual(preKickoff.fixtures.nearKickoffOdds, { checkedAt: clock.now(), checked: 1, scheduled: 2,
+      providerStamped: 1, meanProviderAgeAtCheckMs: clock.now() - Date.parse(update) });
 
     const all = [];
     let after;

@@ -8,8 +8,7 @@ import { utcInstantFromEpochMilliseconds, type Clock } from "../../domain/calend
 import { getRuntimePolicy, assertOperationAllowed, type RuntimePolicy, type EvidenceVerifier } from "../config/runtime-policy.ts";
 import { createApiFootballAdapter, type ApiFootballAdapterOptions } from "./api-football-adapter.ts";
 import { createPolicyQuotaGateway } from "./quota-gateway.ts";
-import { createQuotaLimiter } from "./quota-limiter.ts";
-import { createMysqlQuotaStore } from "./quota-mysql-store.ts";
+import { createOperatorFootballQuota, createSharedFootballQuotaDatabase } from "../live/football-quota-database.ts";
 import type { QuotaEvidenceVerifier, QuotaPeriodEvidence } from "./quota-contract.ts";
 import { buildTrialReport, renderTrialReport } from "./provider-trial-evaluation.ts";
 import { withTrialJournal } from "./provider-trial-journal.ts";
@@ -72,11 +71,17 @@ async function liveRuntime(plan: TrialPlan, authority: TrialAuthority, policy: R
     || authority.quotaEvidence?.accountId !== plan.accountId) throw new TrialCommandError("live-blocked");
   assertOperationAllowed(policy, "football", authority.verifyRuntimeEvidence);
   assertOperationAllowed(policy, "database", authority.verifyRuntimeEvidence);
-  const { createDatabase } = await import("../database/client.ts");
-  const database = createDatabase(policy, authority.verifyRuntimeEvidence);
+  const binding = createSharedFootballQuotaDatabase(authority.verifyRuntimeEvidence), { database } = binding;
   try {
-    const limiter = createQuotaLimiter({ accountId: plan.accountId, store: createMysqlQuotaStore(database), verifyEvidence: authority.verifyQuotaEvidence });
-    if ((await limiter.initialize(authority.quotaEvidence)).status !== "initialized") throw new TrialCommandError("live-blocked");
+    const evidence = authority.quotaEvidence;
+    if (await database.readiness() !== "ready" || !authority.verifyQuotaEvidence(evidence, "initial-period") ||
+      evidence.subscriptionExpiresAt <= Date.now() || evidence.dailyRemaining < plan.maxRequests)
+      throw new TrialCommandError("live-blocked");
+    const quota = createOperatorFootballQuota(binding, policy, authority.verifyRuntimeEvidence);
+    const day = await quota.refresh();
+    if (![day.status.accountKey, day.accountId].includes(plan.accountId) || day.startsAt !== evidence.startsAt || day.endsAt !== evidence.endsAt ||
+      day.status.dailyLimit > evidence.providerDailyLimit || day.status.secondLimit > evidence.secondLimit || day.status.minuteLimit > evidence.minuteLimit)
+      throw new TrialCommandError("live-blocked");
     let currentTask: TrialTask | null = null;
     const authorize = () => {
       assertOperationAllowed(policy, "football", authority.verifyRuntimeEvidence);
@@ -86,11 +91,11 @@ async function liveRuntime(plan: TrialPlan, authority: TrialAuthority, policy: R
       const deadline = trialTaskDeadline(plan, currentTask, session.read(), { ...authority, source: "live-provider" }, clock);
       if (deadline === null || deadline <= clock.now()) throw new TrialCommandError("live-blocked");
     };
-    const gateway = createPolicyQuotaGateway({ limiter, policy, verifyEvidence: (_reference, requirement) => {
+    const gateway = createPolicyQuotaGateway({ limiter: quota.limiter, policy, verifyEvidence: (_reference, requirement) => {
       if (!currentTask) return false;
       try { authorize(); return authority.verifyRuntimeEvidence(_reference, requirement) === true; } catch { return false; }
     } });
-    const adapter = createApiFootballAdapter({ accountId: plan.accountId, credential: { read: () => policy.secrets.footballKey?.read() ?? "" }, gateway, authorize,
+    const adapter = createApiFootballAdapter({ accountId: day.status.accountKey, credential: { read: () => policy.secrets.footballKey?.read() ?? "" }, gateway, authorize,
       ...(authority.verifyLogo === undefined ? {} : { verifyLogo: authority.verifyLogo }),
       ...(authority.verifyRegulationScore === undefined ? {} : { verifyRegulationScore: authority.verifyRegulationScore }),
       ...(authority.batchEvidence === undefined ? {} : { batchEvidence: authority.batchEvidence }),

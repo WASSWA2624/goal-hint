@@ -42,8 +42,9 @@ const batchSchema = z.strictObject({
     !additionalQuoteManifests || !!quoteManifest && new Set([quoteManifest.bookmakerId, ...additionalQuoteManifests.map(({ bookmakerId }) => bookmakerId)]).size
       === additionalQuoteManifests.length + 1 && additionalQuoteManifests.every(({ kickoffAt }) => kickoffAt === quoteManifest.kickoffAt))).max(10_000),
   catalog: z.array(z.strictObject({ id: z.number().int().positive(), name: z.string().min(1).max(256) })).max(5_000),
-}).refine(({ checkpoint, kind, requestId, scopeKey, pages }) => !checkpoint || kind === "prices" &&
-  scopeKey === oddsPricePageScopeKey(requestId) && pages.length === 1 && checkpoint.page <= checkpoint.totalPages &&
+}).refine(({ checkpoint, kind, requestId, scopeKey, pages, recovery }) => !checkpoint || kind === "prices" &&
+  (scopeKey === oddsPricePageScopeKey(requestId) || !recovery && pages[0]?.requestParameters.date !== undefined &&
+    scopeKey === oddsPricePageScopeKey(requestId, true)) && pages.length === 1 && checkpoint.page <= checkpoint.totalPages &&
   pages[0]?.currentPage === checkpoint.page && pages[0].totalPages === checkpoint.totalPages)
   .refine(({ kind, recovery, fixtures, checkpoint, pages, scopeKey }) => (!recovery || kind === "prices" && fixtures.every(({ outcome }) => outcome !== "apply")) &&
     fixtures.every(({ outcome, quoteManifest }) => outcome !== "recover" || kind === "prices" && (!checkpoint || quoteManifest !== undefined)) &&
@@ -923,13 +924,23 @@ export function createMysqlOddsStore(database: DatabaseRuntime) {
       remember(result.batch);
       return result;
     },
-    pricePageBatches(requestId: string, policyHash: string): Promise<readonly OddsBatchBody[]> {
+    pricePageBatches(requestId: string, policyHash: string, restarted = false): Promise<readonly OddsBatchBody[]> {
       return read(async (tx) => {
         const rows = await tx.$queryRaw<SealedRow[]>`SELECT id, body, integrity = SHA2(CAST(body AS CHAR), 256) AS validIntegrity
-          FROM OddsImportBatch WHERE kind = 'prices' AND scopeKey = ${oddsPricePageScopeKey(requestId)} AND policyHash = ${policyHash}
+          FROM OddsImportBatch WHERE kind = 'prices' AND scopeKey = ${oddsPricePageScopeKey(requestId, restarted)} AND policyHash = ${policyHash}
           ORDER BY receivedAt, id LIMIT 1001`;
         if (rows.length > 1000) return oddsFail("invalid-state");
         return rows.map(parsedBatch);
+      });
+    },
+    pricePageRestartRequested(input: Readonly<{ requestId: string; scopeKey: string; accountId: string; policyHash: string; since: number }>): Promise<boolean> {
+      return read(async (tx) => {
+        const [row] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM OddsImportBatch WHERE kind='prices' AND status='partial'
+          AND scopeKey=${input.scopeKey} AND accountId=${input.accountId} AND policyHash=${input.policyHash} AND receivedAt>=${new Date(input.since)}
+          AND JSON_UNQUOTE(JSON_EXTRACT(body,'$.requestId'))=${input.requestId}
+          AND (JSON_CONTAINS(body,'"pagination-incomplete"','$.reasons') OR JSON_CONTAINS(body,'"stale-page-checkpoint"','$.reasons'))
+          AND integrity=SHA2(CAST(body AS CHAR),256) LIMIT 1`;
+        return row !== undefined;
       });
     },
     completedRecoveryBatch(input: Readonly<{ requestId: string; scopeKey: string; policyHash: string }>): Promise<OddsBatchBody | null> {
@@ -1049,16 +1060,19 @@ export function createMysqlOddsStore(database: DatabaseRuntime) {
           !batch.scopeKey.startsWith(`date:${input.date}:`)) return oddsFail("invalid-request");
         return { batch, candidates: await tx.$queryRaw<{ fixtureId: string }[]>`SELECT s.fixtureId FROM FixtureOddsState s
           JOIN FootballFixture f ON f.id = s.fixtureId
-          WHERE f.eatDate = ${input.date} AND s.withdrawnAt IS NULL AND f.kickoff > UTC_TIMESTAMP(3) ORDER BY s.fixtureId` };
+          WHERE f.eatDate = ${input.date} AND s.policyHash = ${batch.policyHash} AND s.withdrawnAt IS NULL
+            AND f.kickoff > UTC_TIMESTAMP(3) ORDER BY s.fixtureId` };
       });
+      const startedAt = Math.min(...batch.pages.map(({ retrievedAt }) => retrievedAt));
+      if (!Number.isFinite(startedAt)) return oddsFail("invalid-request");
       const seen = new Set(input.seenFixtureIds);
       let withdrawn = 0;
       for (const { fixtureId } of candidates.filter((candidate) => !seen.has(candidate.fixtureId))) {
         withdrawn += await write(async (tx) => {
           const state = await lockState(tx, fixtureId), at = await now(tx);
           const fixture = (await tx.$queryRaw<{ kickoff: Date | null }[]>`SELECT kickoff FROM FootballFixture WHERE id = ${fixtureId}`)[0];
-          // A later observation (another sweep) that reconfirmed the fixture wins over this sweep's absence.
-          if (!state || state.withdrawnAt !== null || state.lastRetrievedAt.getTime() > batch.receivedAt ||
+          // A reconfirmation at or after the first page wins over the date sweep's absence.
+          if (!state || state.policyHash !== batch.policyHash || state.withdrawnAt !== null || state.lastRetrievedAt.getTime() >= startedAt ||
             !fixture?.kickoff || fixture.kickoff.getTime() <= at) return 0;
           await bumpState(tx, fixtureId, { latestBatchId: input.batchId, withdrawnAt: new Date(at) }, await staleAll(tx, fixtureId) > 0);
           return 1;

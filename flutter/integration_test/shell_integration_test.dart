@@ -108,14 +108,14 @@ void main() {
         return;
       }
       await page.until(
-        'document.querySelector("[data-fixture-home]") !== null',
+        'document.querySelector("[data-fixture-feed]") !== null',
       );
 
       // Guard before any write: the synthetic fixture owns this marker and sends
       // no messages, writes no database, and uses no production account secrets.
       expect(
         await page.read('document.body.innerText'),
-        contains('Synthetic signup verification completed at the home page.'),
+        contains('Synthetic feed header preview.'),
       );
 
       if (Platform.isWindows) {
@@ -133,6 +133,41 @@ void main() {
           (await page.request('/api/account/session'))['body'],
           containsPair('phone', null),
         );
+        return;
+      }
+      if (phase == 'same_document_back') {
+        await adapter.load(
+          configuration.origin.resolve('/en/account?view=login'),
+        );
+        await page.until(
+          'document.querySelector("form[action\$=login]") !== null',
+        );
+        await page.documentReady();
+        await page.execute('''
+          window.shellHistoryProbe = 'same document';
+          const button = document.createElement('button');
+          button.id = 'shell-history-probe';
+          button.textContent = 'Open history entry';
+          button.onclick = () => history.pushState({}, '', '#shell-history-probe');
+          document.querySelector('main').prepend(button);
+          true;
+        ''');
+        await page.tap('#shell-history-probe');
+        await page.until('location.hash === "#shell-history-probe"');
+        await page.untilAdapter(() => adapter.canGoBack);
+        final loading = <bool>[];
+        void observeLoading() => loading.add(adapter.loading);
+        adapter.addListener(observeLoading);
+        try {
+          await page.nativeBack();
+          await page.until('location.hash === ""');
+          expect(await page.read('window.shellHistoryProbe'), 'same document');
+          expect(adapter.hasDocument, isTrue);
+          expect(adapter.loading, isFalse);
+          expect(loading, isNot(contains(true)));
+        } finally {
+          adapter.removeListener(observeLoading);
+        }
         return;
       }
       expect(phase, 'first');
@@ -226,7 +261,7 @@ void main() {
       await page.fill('input[name="password"]', 'Synthetic password');
       await page.submit('form[action\$=login]');
       await page.until(
-        'document.querySelector("[data-fixture-home]") !== null',
+        'document.querySelector("[data-fixture-feed]") !== null',
       );
       expect(
         (await page.request('/api/account/session'))['body'],
@@ -234,7 +269,7 @@ void main() {
       );
       await adapter.reload();
       await page.until(
-        'document.querySelector("[data-fixture-home]") !== null',
+        'document.querySelector("[data-fixture-feed]") !== null',
       );
       expect(
         (await page.request('/api/account/session'))['body'],
@@ -265,7 +300,7 @@ void main() {
       await page.fill('input[name="code"]', '123456');
       await page.submit('form[data-account-step-form=code]');
       await page.until(
-        'document.querySelector("[data-fixture-home]") !== null',
+        'document.querySelector("[data-fixture-feed]") !== null',
       );
       expect(
         (await page.request('/api/account/session'))['body'],

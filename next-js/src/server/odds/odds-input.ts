@@ -87,7 +87,7 @@ export function parseOddsRequest(value: unknown): OddsImportRequest {
   } catch { return oddsFail("invalid-request"); }
 }
 export const oddsPolicyHash = (policy: OddsPolicy) => evidenceFingerprint(parseOddsPolicy(policy));
-export const oddsPricePageScopeKey = (requestId: string) => `price-pages:${requestId}`;
+export const oddsPricePageScopeKey = (requestId: string, restarted = false) => `price-pages:${requestId}${restarted ? ":restart" : ""}`;
 export function oddsScopeKey(request: Pick<OddsImportRequest, "kind" | "date" | "policy" | "recovery" | "fixtureId">): string {
   if (request.kind !== "prices") return request.kind;
   const scope = request.fixtureId === undefined ? `${request.recovery ? "recovery:" : ""}date:${request.date}` :

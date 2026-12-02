@@ -1,64 +1,121 @@
-import { accountNotificationRules } from "../../domain/account-notifications.ts";
+import { accountNotificationRules, type AccountNotificationPage } from "../../domain/account-notifications.ts";
 import { startRequestDeadline } from "../../domain/request-deadline.ts";
-import { getAdminSessionSnapshot, getMemberSessionSnapshot, subscribeMemberSession } from "./member-session";
+import { getAdminSessionSnapshot, getMemberSessionSnapshot, refreshMemberSession, subscribeMemberSession } from "./member-session.ts";
 
-let unread: number | null = null, identity: string | null = null, generation = 0;
-let pending: Promise<void> | null = null, controller: AbortController | null = null, timer: ReturnType<typeof setTimeout> | undefined;
+type Inbox = Readonly<{ before: string | null; accept(page: AccountNotificationPage | null): void }>;
+let unread: number | null = null, identity: string | null = null, inbox: Inbox | undefined;
+let pending: { result: Promise<void>; controller: AbortController } | null = null;
+let timer: ReturnType<typeof setTimeout> | undefined;
 let unsubscribeSession: (() => void) | undefined;
 const listeners = new Set<() => void>();
 export const getNotificationUnread = () => unread;
 export const getServerNotificationUnread = () => null;
 function publish(value: number | null) { if (unread !== value) { unread = value; for (const listener of listeners) listener(); } }
 
-/** One private request/timer serves every header/sidebar. No private notification state enters browser storage. */
-export function refreshNotificationUnread(): Promise<void> {
-  if (!identity || getAdminSessionSnapshot() || document.visibilityState === "hidden") return Promise.resolve();
-  if (pending) return pending;
-  const epoch = generation, request = new AbortController(); controller = request;
+const online = () => document.visibilityState === "visible" && navigator.onLine;
+const hasConsumers = () => !!inbox || listeners.size > 0;
+
+function cancel() {
+  pending?.controller.abort();
+  pending = null;
+  clearTimeout(timer);
+}
+
+function schedule() {
+  clearTimeout(timer);
+  if (hasConsumers() && identity && online()) timer = setTimeout(onRefresh, accountNotificationRules.pollMs);
+}
+
+/** Use the inbox read for both records and badge when open, and just the count elsewhere. */
+export function refreshNotificationUnread({ afterMutation = false } = {}): Promise<void> {
+  if (afterMutation) cancel();
+  if (!hasConsumers() || !identity || !online()) return Promise.resolve();
+  if (pending) return pending.result;
+  const activeInbox = inbox, request = new AbortController();
+  const query = activeInbox ? (activeInbox.before ? `?${new URLSearchParams({ before: activeInbox.before })}` : "") : "?summary=1";
   const clearDeadline = startRequestDeadline(request);
-  pending = (async () => {
+  const result = Promise.resolve().then(async () => {
     try {
-      const response = await fetch("/api/account/notifications?summary=1", { cache: "no-store", credentials: "same-origin", headers: { Accept: "application/json" }, signal: request.signal });
-      if (epoch !== generation) return;
-      if (response.status === 403) { publish(null); return; }
+      request.signal.throwIfAborted();
+      const response = await fetch(`/api/account/notifications${query}`, { cache: "no-store", credentials: "same-origin", headers: { Accept: "application/json" }, signal: request.signal });
+      request.signal.throwIfAborted();
+      if (response.status === 401 || response.status === 403) {
+        publish(null);
+        activeInbox?.accept(null);
+        void refreshMemberSession();
+        return;
+      }
       if (!response.ok) return;
-      const body: unknown = await response.json();
-      if (epoch === generation && body && typeof body === "object" && "unread" in body && Number.isSafeInteger(body.unread) && (body.unread as number) >= 0) publish(body.unread as number);
+      const page: AccountNotificationPage = await response.json();
+      request.signal.throwIfAborted();
+      if (!Number.isSafeInteger(page?.unread) || page.unread < 0 || !Array.isArray(page.items)) return;
+      activeInbox?.accept(page);
+      publish(page.unread);
     } catch { /* Keep the last confirmed count during a temporary outage. */ }
     finally {
       clearDeadline();
-      if (epoch === generation) {
-        pending = null; controller = null; clearTimeout(timer);
-        if (listeners.size && identity && document.visibilityState !== "hidden") timer = setTimeout(() => { void refreshNotificationUnread(); }, accountNotificationRules.pollMs);
-      }
+      if (pending?.controller === request) { pending = null; schedule(); }
     }
-  })();
-  return pending;
+  });
+  pending = { result, controller: request };
+  return result;
 }
 
 function sessionChanged() {
   const next = getAdminSessionSnapshot() ? null : getMemberSessionSnapshot();
   if (identity !== next) {
-    identity = next; generation++; controller?.abort(); controller = null; pending = null; clearTimeout(timer); publish(null);
+    cancel();
+    if (identity !== null) inbox?.accept(null);
+    identity = next;
+    publish(null);
+    if (identity) void refreshNotificationUnread();
   }
-  if (identity) void refreshNotificationUnread();
 }
-const onVisible = () => { if (document.visibilityState === "visible") void refreshNotificationUnread(); else clearTimeout(timer); };
-const onFocus = () => { void refreshNotificationUnread(); };
+const onRefresh = () => { if (online()) void refreshNotificationUnread(); else cancel(); };
+
+function watch() {
+  if (unsubscribeSession) return;
+  unsubscribeSession = subscribeMemberSession(sessionChanged);
+  window.addEventListener("focus", onRefresh);
+  window.addEventListener("pageshow", onRefresh);
+  window.addEventListener("online", onRefresh);
+  window.addEventListener("offline", onRefresh);
+  document.addEventListener("visibilitychange", onRefresh);
+  sessionChanged();
+}
+
+function unwatchIfUnused() {
+  if (hasConsumers()) return;
+  unsubscribeSession?.(); unsubscribeSession = undefined;
+  window.removeEventListener("focus", onRefresh);
+  window.removeEventListener("pageshow", onRefresh);
+  window.removeEventListener("online", onRefresh);
+  window.removeEventListener("offline", onRefresh);
+  document.removeEventListener("visibilitychange", onRefresh);
+  cancel();
+  identity = null;
+  unread = null;
+}
 
 export function subscribeNotificationUnread(listener: () => void) {
   listeners.add(listener);
-  if (listeners.size === 1) {
-    unsubscribeSession = subscribeMemberSession(sessionChanged);
-    window.addEventListener("focus", onFocus); window.addEventListener("pageshow", onFocus);
-    document.addEventListener("visibilitychange", onVisible); sessionChanged();
-  }
+  watch();
   return () => {
     listeners.delete(listener);
-    if (listeners.size) return;
-    unsubscribeSession?.(); unsubscribeSession = undefined;
-    window.removeEventListener("focus", onFocus); window.removeEventListener("pageshow", onFocus);
-    document.removeEventListener("visibilitychange", onVisible);
-    generation++; controller?.abort(); controller = null; pending = null; clearTimeout(timer); identity = null; unread = null;
+    unwatchIfUnused();
+  };
+}
+
+export function subscribeNotificationPage(current: Inbox) {
+  cancel();
+  inbox = current;
+  watch();
+  void refreshNotificationUnread();
+  return () => {
+    if (inbox !== current) return;
+    inbox = undefined;
+    cancel();
+    unwatchIfUnused();
+    schedule();
   };
 }
