@@ -6,7 +6,7 @@ This document follows the shared web app through local development, GitHub, arti
 
 Web deployments, football worker releases, Best Slips publisher releases and VPS monitoring have separate release identities and recovery procedures. Use the active web receipt, the relevant worker selector or the monitoring instance to identify what is running. [Server management and worker optimization](server-management-and-worker-optimization.md).
 
-The latest verified web release is `268454ca` on staging and production, with Next build `ayK_SFn4FUf9VEsSPJjuO` and 96 completed MariaDB migrations on each host. The release branches point to the deployed source commit. Verification records can be added separately on `development`. [Staging and production verification](#admin-users-background-refresh-release).
+The latest verified web release is `15a11082` on staging and production, with Next build `NM9LO117luWRB7Kpmu0pr` and 96 completed MariaDB migrations on each host. The release branches point to the deployed source commit. Verification records can be added separately on `development`. [Staging and production verification](#localized-slips-builder-and-login-release).
 
 ## Environments and dependencies
 
@@ -212,6 +212,14 @@ Local Chromium checks covered light and dark themes at desktop and phone widths,
 On 28 November 2026, staging activated `3d1e6031` and served Next build `wOFTSVP5ET04G-Sywp862`. The release ZIP SHA-256 is `d4b025017a575e80563f0fc50a5bf3dac9391323f9fd986e10bae65df402ffa8`. The migration inventory was unchanged and MariaDB verified all 95 required migrations. Seventeen staging HTTPS checks verified the build, Matches, the bounded Matches API, the guest Account session, administrator guards and cache headers, legacy redirects, bookmarked queries and the public design gallery.
 
 After owner approval on 28 November, production activated `3d1e6031` from the same ZIP and served the same Next build. MariaDB verified all 95 required migrations with the unchanged inventory. All 17 production HTTPS checks passed, including Matches, the bounded Matches API, the guest session, administrator access and cache headers, legacy redirects, bookmarked queries and the design gallery.
+
+## Localized Slips, Builder and login release
+
+On 2 December 2026, staging activated `15a11082`, Next build `NM9LO117luWRB7Kpmu0pr`. Production activated the identical archive after staging passed. Its SHA-256 was `6498ec98076c4c7d8313735a202629075b4d11f8093bb4da4a5cbd1ae3aa72de`. Each rollout transferred 6,045,792 bytes for 779 changed or new files. Both verified the unchanged inventory of 96 required MariaDB migrations. [Hosted promotion runbook](../next-js/docs/deployment/how-to-deploy.md#vps-staging-and-release-promotion).
+
+Both hosts returned HTTP 200 for `/en/matches`, `/en/slips` and `/en/builder`. The public smoke confirmed the 2.50–5.00 Pending default, standard Builder criteria, and permanent redirects for former archive and rank URLs with their queries intact. The Chrome feed gate reported zero page errors on both hosts. Staging reported unavailable odds and zero fixture coverage in the sampled feed. Production verified one Pending slip in the active band and expanded Matches from 50 to 100 and then 150 fixtures. [Hosted browser gate](../next-js/scripts/verify-hosted-feed-browser.mjs), [Automatic slips](automatic-slips.md), [Slip Builder](slip-builder.md).
+
+Isolated signed-in Chrome checks exercised Builder defaults with a legacy default preset present, manual preset selection, and successful member and administrator login to localized Matches. The login and Builder checks covered desktop light and mobile dark. [Builder fixture](../next-js/scripts/verify-slip-configurations-rendering.py), [Authentication journeys](../next-js/scripts/verify-authentication-journeys.mjs), [Authentication](authentication.md).
 
 ## Admin Users background refresh release
 
