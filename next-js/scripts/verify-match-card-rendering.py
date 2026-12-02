@@ -72,7 +72,7 @@ def verify(origin, directory):
             assert article.count('data-probability-meter=""') == 1, "One decorative meter for the shown probability"
             no_match(r"Odds", header)
             picks = re.findall(r'data-pick-selection=""[^>]*>([^<]+)</span>', article)
-            assert len(picks) == 1 and re.fullmatch(r"1|X|2|1X|X2|12|[OU] \d+(?:\.\d+)?|Yes|No", picks[0]), "One recognized betting code per card, with the full meaning retained"
+            assert len(picks) == 1 and re.fullmatch(r"Home Win|Draw|Away Win|Home Or Draw|Draw Or Away|Home Or Away|(?:Over|Under) \d+(?:\.\d+)?|Yes|No", picks[0]), "Ordinary cards keep the full pick at every width."
             match(r'data-pick-selection=""[^>]*title="[^\"]+"', article)
             match(r'<span\b[^>]*data-pick-line=""[^>]*><span\b[^>]*data-pick-selection=""[^>]*>[^<]+</span>'
                   r'<small\b[^>]*data-forecast-source="[^"]+"[^>]*title="[^"]+"[^>]*>\s*<svg\b', article)
@@ -101,9 +101,8 @@ def verify(origin, directory):
         match(r'<b data-mobile-only=""[^>]*>No prediction</b>', by_id[card])
     for card, state in [("card-correct", "settled"), ("card-incorrect", "settled"), ("card-void", "settled"), ("card-pending", "open")]:
         match(f'data-pick-state="{state}"', by_id[card])
-    match(r'data-pick-selection=""[^>]*>1</span>', by_id["card-correct"])
-    match(r'data-mobile-only=""[^>]*>1X2</span>', by_id["card-unavailable"])
-    match(r'data-desktop-only=""[^>]*>Match result</span>', by_id["card-unavailable"])
+    match(r'data-pick-selection=""[^>]*>Home Win</span>', by_id["card-correct"])
+    match(r'data-ledger-field="market"[^>]*><span data-pick-value=""[^>]*>Match results</span>', by_id["card-unavailable"])
     match(r'data-card-odds[^>]*>1\.85</span>', by_id["card-correct"])
     match(r'data-card-odds="[^"]*"[^>]*data-pick-price=""[^>]*>1\.85</span>', by_id["card-correct"])
     assert by_id["card-correct"].count('data-pick-price=""') == 1, "One shared cell shows the original selected price"
@@ -117,13 +116,13 @@ def verify(origin, directory):
     no_match(r"Odds 2\.10|Odds 2\.25|data-selected-odds=", by_id["card-incorrect"])
     no_match(r"data-pick-odds=", by_id["card-incorrect"])
     match("Odds: Unavailable", by_id["card-incorrect"])
-    match(r'data-pick-selection=""[^>]*>U 2\.5</span>', by_id["card-long"])
+    match(r'data-pick-selection=""[^>]*>Under 2\.5</span>', by_id["card-long"])
     match(r'data-pick-selection=""[^>]*>No</span>', by_id["card-limited"])
     match(r'<span\b(?=[^>]*data-country-name)(?=[^>]*title="Bosnia and Herzegovina")[^>]*><span data-mobile-only[^>]*>BIH</span><span data-desktop-only[^>]*>Bosnia &amp; Herz\.</span>',
           by_id["card-long"])
     match(r'data-card-odds[^>]*>9999\.99</span>', by_id["card-long"])
     match(r'<article[^>]*data-fixture-id="card-any"[^>]*data-market="double-chance"', visible)
-    match("Double chance prediction: Home or draw, estimated probability 82%", by_id["card-any"])
+    match("Double chance prediction: Home Or Draw, estimated probability 82%", by_id["card-any"])
     no_match(r"data-selected-odds=|Odds: 1\.85|Odds: 2\.10", by_id["card-any"])
     no_match(r"Final score:|Live score:|data-live-minute=", by_id["card-delayed"])
     no_match(r">0</span><span>–</span><span>0<", by_id["card-delayed"])
@@ -132,7 +131,7 @@ def verify(origin, directory):
     no_match(r'data-result-badge="pending"', by_id["card-pending"])
     no_match(r">(?:vs|VS)<", by_id["card-pending"])
     checks = {
-        "card-correct": ["Final score: Example Home FC 2, Example Away FC 1", "Match result prediction: Home win, estimated probability 54%", ">FT<", "AI prediction"],
+        "card-correct": ["Final score: Example Home FC 2, Example Away FC 1", "Match results prediction: Home Win, estimated probability 54%", ">FT<", "AI prediction"],
         "card-pending": ['data-live-minute="67"', "Live, 2nd half, 67 minutes played", "Live score: Example Home FC 2, Example Away FC 0"],
         "card-delayed": ["Oct 9, 2026, 00:18 EAT"],
         "card-incorrect": ["API-Football fallback"], "card-limited": ["AI prediction"],
@@ -211,11 +210,12 @@ def verify_feed_cards(origin):
     match(r'data-match-status="upcoming"', cards["feed-upcoming"])
     no_match(r'data-score-(?:home|away)|Final score:|Live score:', cards["feed-upcoming"])
     match(r'data-score-home[^>]*>2</span>[\s\S]*?data-score-away[^>]*>1</span>', cards["feed-live"])
-    for key, market, selection, chance in [("missing-odds", "Match result", "Home win", "54%"),
-            ("double-chance", "Double chance", "Home or draw", "82%"), ("btts", "Both teams to score", "No", "55%"),
-            ("extended", "Full time · Home team goals 5.5", "Under 5.5", "96%"), ("replay-live", "Full time · Away team goals 5.5", "Under 5.5", "96%")]:
+    for key, market, selection, chance in [("missing-odds", "Match results", "Home Win", "54%"),
+            ("double-chance", "Double chance", "Home Or Draw", "82%"), ("btts", "Both teams to score", "No", "55%"),
+            ("extended", "Home team goals", "Under 5.5", "96%"), ("replay-live", "Away team goals", "Under 5.5", "96%"),
+            ("frozen-lost", "Match goals", "Under 4.5", "96%")]:
         body = cards[f"feed-{key}"]
-        match(re.escape(market), body)
+        match(r'data-ledger-field="market"[^>]*><span[^>]*>' + re.escape(market) + r'</span>', body)
         engine = match(r'<small\b[^>]*data-forecast-source="[^"]+"[^>]*>\s*<svg\b[^>]*>[\s\S]*?</svg></small>', body)
         pick = match(rf'<span\b[^>]*data-pick-selection[^>]*>{re.escape(selection)}</span>', body)
         probability = match(rf'<span\b[^>]*data-pick-probability[^>]*>\({re.escape(chance)}\)</span>', body)
@@ -233,6 +233,17 @@ def verify_feed_cards(origin):
     print("Matches card score, stoppage clock, market/pick/engine, and access rendering passed.")
 
 
+def verify_bookmaker_labels(origin):
+    visible = visible_html(request(origin, "/feed").text)
+    for market_id, display, pick, odds in [
+        (1, "Match results", "Away Win", "1.90"), (12, "Double chance", "Draw Or Away", "1.85"),
+        (16, "Home team goals", "Over 3.5", "2.25"), (17, "Total - Away", "Under 2.25", "2.10"),
+        (6, "First half · Match goals", "Under 1.5", "1.77"),
+    ]:
+        match(rf'data-bookmaker-market="{market_id}">{re.escape(display)}</dt><dd>[\s\S]*?data-bookmaker-selection[^>]*>{re.escape(pick)}[\s\S]*?{re.escape(odds)}', visible)
+    match(r'<dt>Match goals</dt><dd>Over 1\.5[\s\S]*?Under 1\.5', visible)
+
+
 def main():
     args = parse_args("match card")
     directory = create_fixture("match-card")
@@ -243,6 +254,7 @@ def main():
     with Server(directory) as server:
         verify(server.origin, directory)
         verify_feed_cards(server.origin)
+        verify_bookmaker_labels(server.origin)
         print(f"Fixture artifacts: {directory}", flush=True)
         if args.serve:
             server.serve()

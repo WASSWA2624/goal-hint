@@ -25,9 +25,14 @@ test("upcoming featured selection ranks priced outcomes and uses only the exact 
     markets: [{ betId: 1, name: "Match Winner", selections: [{ label: "Draw", line: null, price: "4" }] },
     { betId: 5, name: "Goals Over/Under", selections: [{ label: "Under 4.5", line: null, price: "1.2" }] }] }] };
   const priced = rankFixtureOutcomes(launch, [goals[0]], offers);
-  assert.deepEqual([priced.key, priced.odds], [goals[0].key, "1.2"]);
+  assert.deepEqual([priced.key, priced.label, priced.selectionLabel, priced.odds], [goals[0].key, "Match goals", "Under 4.5", "1.2"]);
   assert.equal(rankFixtureOutcomes(launch, [], offers), null);
   assert.equal(rankFixtureOutcomes(launch, goals, offers).key, goals[0].key);
+  const firstHalfOffers = { ...offers, books: [{ bookmakerId: 8, markets:
+    [{ betId: 6, name: "Goals Over/Under First Half", selections: [{ label: "Under 4.5", line: null, price: "1.4" }] }] }] };
+  const firstHalf = rankFixtureOutcomes(launch, goals, firstHalfOffers);
+  assert.deepEqual([firstHalf.key, firstHalf.label, firstHalf.selectionLabel, firstHalf.odds],
+    [goals[1].key, "First half · Match goals", "Under 4.5", "1.4"]);
   const [over, under] = goals[0].selections;
   const alternate = rankFixtureOutcomes(launch, [{ ...goals[0], selections: [
     { ...over, probability: 0.75 }, { ...under, probability: 0.25 },
@@ -48,7 +53,8 @@ test("upcoming tied outcomes within the same family can use an exact fresh price
   const offers = { fixtureId: "fixture", kind: "pre-match", checkedAt: 10, books: [{ bookmakerId: 8,
     markets: [{ betId: 1, name: "Match Winner", selections: [{ label: "Home", line: null, price: "2" },
       { label: "Away", line: null, price: "3" }, { label: "Draw", line: null, price: "6" }] }] }] };
-  assert.equal(rankFixtureOutcomes([{ market }], [], offers).selection, "away-win");
+  const featured = rankFixtureOutcomes([{ market }], [], offers);
+  assert.deepEqual([featured.selection, featured.label, featured.selectionLabel], ["away-win", "Match results", "Away Win"]);
   assert.equal(market.selection, "home-win");
 });
 

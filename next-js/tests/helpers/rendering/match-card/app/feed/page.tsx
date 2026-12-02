@@ -1,11 +1,15 @@
+"use client";
+
 import { MatchCard } from "@/components/match/match-card";
 import { MatchCardList } from "@/components/match/match-card-list";
+import { BookmakerOddsPanel, MarketOddsPanel } from "@/components/match/details/in-play-odds";
 import { PerformanceSummary } from "@/components/performance/performance-summary";
 import { Container, PageMain } from "@/components/ui/layout";
 import { utcInstantFromEpochMilliseconds } from "@/domain/calendar";
 import type { FeaturedPrediction } from "@/domain/extended-markets";
 import { parseFixtureSnapshot, type FixtureSnapshot } from "@/domain/fixture-snapshot";
 import type { MarketFamily } from "@/domain/markets";
+import { createMessages } from "@/i18n/messages";
 import examples from "../examples.json";
 
 const example = (id: string) => parseFixtureSnapshot(examples.find(({ fixture }) => fixture.fixtureId === id)!.fixture);
@@ -76,5 +80,18 @@ export default function FeedCardExamples() {
       </li>)}
     </MatchCardList>
     </section>
+    <BookmakerOddsPanel messages={createMessages("en")} search="" observation={{
+      kind: "pre-match", fixtureId: "00000000-0000-4000-8000-000000000001", kickoffAt, checkedAt: kickoffAt - 60_000,
+      version: "a".repeat(64), books: [{ bookmakerId: 1, name: "Synthetic bookmaker", markets: [
+        { betId: 1, name: "Match Winner", selections: [{ label: "Away", line: null, price: "1.9" }] },
+        { betId: 12, name: "Double Chance", selections: [{ label: "Draw/Away", line: null, price: "1.85" }] },
+        { betId: 16, name: "Total - Home", selections: [{ label: "Over 3.5", line: null, price: "2.25" }] },
+        { betId: 17, name: "Total - Away", selections: [{ label: "Under", line: "2.25", price: "2.1" },
+          { label: "Over 1.5", line: null, price: "1.8" }] },
+        { betId: 6, name: "Goals Over/Under First Half", selections: [{ label: "Under 1.5", line: null, price: "1.77" }] },
+      ] }],
+    }} />
+    <MarketOddsPanel messages={createMessages("en")} kind="in-play" observation={{ prices: { state: "available", markets: [],
+      total15Prices: [{ selection: "over", price: "1.65" }, { selection: "under", price: "2.25" }] } }} />
   </Container></PageMain>;
 }

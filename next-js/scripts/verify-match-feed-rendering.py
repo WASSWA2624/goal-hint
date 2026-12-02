@@ -12,8 +12,9 @@ from lib.rendering import ROOT, Server, build_fixture, create_fixture, environme
 from lib.runtime import main_guard
 
 PREDICTION_LABELS = {
-    "Home win", "Draw", "Away win", "Home or draw", "Away or draw", "Home or away",
-    "Over 2.5", "Under 2.5", "Yes", "No",
+    "home-win": "Home Win", "draw": "Draw", "away-win": "Away Win",
+    "home-or-draw": "Home Or Draw", "away-or-draw": "Draw Or Away", "home-or-away": "Home Or Away",
+    "over-2.5": "Over 2.5", "under-2.5": "Under 2.5", "yes": "Yes", "no": "No",
 }
 
 
@@ -150,7 +151,7 @@ def verify_feed(origin, directory, scenarios):
             prediction = match(r'<span\b[^>]*data-ledger-field="prediction"[^>]*>', article)
             pick = re.search(r'<span\b[^>]*data-pick-selection=""[^>]*>([^<]+)</span>', article)
             if pick:
-                assert pick.group(1) in PREDICTION_LABELS, name + ": full-word prediction"
+                assert pick.group(1) in PREDICTION_LABELS.values(), name + ": full-word prediction"
                 engine = match(r'<small\b[^>]*data-forecast-source="[^"]+"[^>]*>\s*<svg\b', article)
                 probability = match(r'<span\b[^>]*data-pick-probability[^>]*>\((?:&[lg]t;)?\d+%\)</span>', article)
                 assert prediction.end() <= engine.start() < pick.start() < probability.start(), name + ": engine, pick and inline probability"
@@ -338,9 +339,9 @@ def verify_history(origin, directory, scenarios):
         history = visible[visible.index('data-history-snapshot="'):]
         for item in data["snapshot"]["markets"]:
             prediction = re.escape(PREDICTION_LABELS[item["market"]["selection"]])
-            match(r'>Prediction: <strong>' + prediction + r'</strong>', history)
+            match(r'>Prediction: <strong><span\b[^>]*>' + prediction + r'</span></strong>', history)
             for alternative in item["alternatives"]:
-                match(r'>' + re.escape(PREDICTION_LABELS[alternative["selection"]]) + r'</p>', history)
+                match(r'>' + re.escape(PREDICTION_LABELS[alternative["selection"]]) + r'</span></p>', history)
         assert len(re.findall(r"<article\b", visible)) == 1
         match("noindex, follow", html)
         assert f'href="https://goalhint.com{path}"' in html

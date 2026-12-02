@@ -4,7 +4,7 @@ import styled from "styled-components";
 import { FilterFieldRow } from "@/components/ui/advanced-filter-dialog";
 import { EmptyState } from "@/components/ui/feedback";
 import { filterPanelColors } from "@/components/ui/filter-chrome";
-import { desktopContentPadding, desktopSectionFrame, joinedDesktopSections, PageHeading, Stack, Surface } from "@/components/ui/layout";
+import { contentGutter, desktopContentPadding, desktopSectionFrame, joinedDesktopSections, PageHeading, Stack, Surface } from "@/components/ui/layout";
 import { media } from "@/styles/theme";
 import { filterDialogSurface } from "@/components/ui/dialog-surfaces";
 
@@ -63,7 +63,6 @@ export const CriteriaPanel = styled(Surface)`
 `;
 export const BuilderPanel = styled(Surface)`
   ${filterPanelColors}
-  --builder-panel-inset: var(--gh-spacing-2);
   && {
     padding: 0;
     background: ${({ theme }) => theme.color.surface};
@@ -74,8 +73,9 @@ export const BuilderPanel = styled(Surface)`
   }
   [data-criteria-dialog] { ${filterDialogSurface} }
   ${media.desktop} {
-    --builder-panel-inset: var(--gh-spacing-4);
     && {
+      padding-inline: ${contentGutter};
+      margin-block: var(--gh-spacing-1);
       border: 0;
       border-radius: ${({ theme }) => theme.radius.none};
       background: transparent;
@@ -120,8 +120,8 @@ export const BuilderHeader = styled.div`
 export const CriteriaForm = styled.form`
   display: flex; flex-direction: column; gap: var(--gh-spacing-1_5);
   min-inline-size: 0;
-  padding: var(--gh-spacing-2) var(--builder-panel-inset);
-  ${media.desktop} { padding-block: var(--gh-spacing-2); }
+  padding: var(--gh-spacing-2);
+  ${media.desktop} { padding: 0; }
   > [role="alert"] { margin: 0; }
 `;
 export const FieldGroup = styled.fieldset`
