@@ -16,7 +16,7 @@ const panels = [
 const tolerance = 2;
 
 async function openAccount(page, origin, id) {
-  const response = await page.goto(`${origin}/admin/users?accountId=${id}`);
+  const response = await page.goto(`${origin}/admin/users?accountId=${id}`, { waitUntil: "domcontentloaded", timeout: 30_000 });
   assert.equal(response?.status(), 200, "The synthetic user detail route must load.");
   const detail = page.locator('[data-user-presentation="workspace"]');
   await detail.waitFor();
@@ -51,8 +51,10 @@ async function checkOverview(panel, profile) {
   assert.ok(labelBox && (profile.mobile ? labelBox.width <= tolerance : labelBox.width > 12),
     `${profile.label} Copy label must be ${profile.mobile ? "visually hidden" : "visible"}.`);
   const copyBox = await copy.boundingBox();
-  assert.ok(copyBox && copyBox.left >= fields[0].value.left - tolerance && copyBox.right <= fields[0].value.right + tolerance,
+  assert.ok(copyBox && copyBox.x >= fields[0].value.left - tolerance && copyBox.x + copyBox.width <= fields[0].value.right + tolerance,
     `${profile.label} copy action belongs in the phone number value.`);
+  await copy.click();
+  await copyLabel.filter({ hasText: /^Copied$/ }).waitFor();
 }
 
 async function checkTab(detail, profile, { name, label, checkbox, status, actions }) {
@@ -142,7 +144,8 @@ try {
   ];
   for (const profile of profiles) {
     const device = profile.mobile ? devices["Pixel 5"] : { viewport: { width: 1280, height: 820 } };
-    const context = await browser.newContext({ ...device, colorScheme: profile.colorScheme, serviceWorkers: "block" });
+    const context = await browser.newContext({ ...device, colorScheme: profile.colorScheme,
+      permissions: ["clipboard-write"], serviceWorkers: "block" });
     try {
       await context.addCookies([{ name: "goal-hint-member", value: "z".repeat(43), url: fixture.origin }]);
       const page = await context.newPage();
@@ -154,7 +157,7 @@ try {
       const empty = await openAccount(page, fixture.origin, withoutPayments);
       gaps.push(await checkTab(empty, profile, { name: "Payments", label: "No payment records.", actions: 0 }));
       if (profile.mobile) await checkScrollingFooter(page, fixture.origin, profile);
-      console.log(`PASS ${profile.label}: all five tabs, empty payments, and action footer placement (visible gaps ${Math.min(...gaps).toFixed(1)}–${Math.max(...gaps).toFixed(1)}px)`);
+      console.log(`PASS ${profile.label}: Overview fields and Copy, all five tabs, empty payments, and action footer placement (visible gaps ${Math.min(...gaps).toFixed(1)}–${Math.max(...gaps).toFixed(1)}px)`);
     } finally {
       await context.close();
     }
