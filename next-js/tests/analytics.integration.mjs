@@ -337,7 +337,7 @@ test("consent-gated analytics records, reports, authenticates and expires agains
       assert.deepEqual(transitions.filter(row => row.to === "/en/help").map(row => row.from).sort(), ["/en/builder", "/en/slips"]);
       assert.equal(journeys.find(row => row.journey === "Slips → Help").visits, 1);
       assert.equal(journeys.find(row => row.journey === "Builder → Help").visits, 1);
-      assert.deepEqual(clicks, [{ label: "open slips", target: "/en/slips", count: 2, visitors: 1 }]);
+      assert.deepEqual(clicks, [{ label: "Open slips", target: "/en/slips", count: 2, visitors: 1 }]);
       const live = await reporter.live();
       assert.equal(live.pages.find(row => row.path === "/en/slips").visitors, 1);
       assert.equal(live.pages.find(row => row.path === "/en/help").visitors, 2);
