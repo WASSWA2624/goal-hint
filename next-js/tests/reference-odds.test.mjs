@@ -65,6 +65,14 @@ test("exact phase, period, line, player and team cannot borrow prices, and suspe
   assert.equal(resolveReferenceOdds(under, [offer(8, 1), offer(8, 1, { price: "1.99" })], policy).state, "unavailable");
 });
 
+test("the best exact price rejects stale and mismatched offers and breaks ties by bookmaker ID", () => {
+  const offers = [offer(8), offer(12, 1000, { price: "2.15" }), offer(3, 10_000, { price: "2.15" }),
+    offer(7, 100_001, { price: "2.5" }), offer(9, 1000, { price: "2.9", line: "3.5" })];
+  const result = resolveReferenceOdds(under, offers, { ...policy, highestPrice: true });
+  assert.equal(result.actualBookmakerId, 3);
+  assert.equal(result.offer.price, "2.15");
+});
+
 test("the live source remains unbound and uses only reviewed market periods", () => {
   const target = { ...under, phase: "in-play", marketId: 36, marketName: "Over/Under Line", label: "Under" };
   const current = { fixtureId, kickoffAt: at - 60_000, checkedAt: at - 1000, providerUpdatedAt: null,

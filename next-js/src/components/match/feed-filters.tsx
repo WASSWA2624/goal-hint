@@ -5,7 +5,7 @@ import { FilterDateTimeRow, FilterDialogSection, FilterFieldRow, FiltersDialog, 
 import { SelectInput } from "@/components/ui/controls";
 import { DateTimeField } from "@/components/ui/date-time-field";
 import { FloatingField } from "@/components/ui/floating-field";
-import { MarketFilterControl } from "@/components/ui/market-filter-dialog";
+import { MarketFilterChoice, MarketFilterControl } from "@/components/ui/market-filter-dialog";
 import { SearchBar } from "@/components/ui/search-bar";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { UnavailableField } from "@/components/ui/unavailable-field";
@@ -72,7 +72,8 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
   const queryTooLong = useMemo(() => open && !!complete && feedFilterQueryTooLong(complete, today), [open, complete, today]);
   useEffect(() => { dispatch(queryApplied(query)); }, [dispatch, query]);
   useEffect(() => { if (complete) dispatch(draftChanged(complete)); }, [complete, dispatch]);
-  if (draftScope === scope && draft.zone !== deviceZone) setDraft({ ...feedFilterDraft(complete ?? draft.query, today, deviceZone), probability: draft.probability, odds: draft.odds });
+  if (draftScope === scope && draft.zone !== deviceZone) setDraft({ ...feedFilterDraft(complete ?? draft.query, today, deviceZone),
+    probability: draft.probability, confidence: draft.confidence, odds: draft.odds });
   const leagueList = useMemo(() => leagueOptions(leagues, createMessages(query.locale).text("match.competitionUnknown")), [leagues, query.locale]);
   const countryList = useMemo(() => countryOptions(leagues), [leagues]);
   const { startDate } = resolveFeedDates(query, today);
@@ -222,9 +223,26 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
           <legend>{messages.text("feed.filters.probabilityLabel")}</legend>
           <FilterFieldRow data-fields>{probabilityInput("min")}{probabilityInput("max")}</FilterFieldRow>
         </FilterSection></FilterDialogSection>
+        <FilterDialogSection><FilterSection disabled={locked}>
+          <FloatingField label={messages.text("feed.filters.minimumConfidence")}
+            error={issues.confidenceInvalid ? messages.text("feed.filters.invalidConfidence") : undefined}>
+            <input value={draft.confidence} inputMode="decimal" autoComplete="off" onChange={event => {
+              const confidence = event.currentTarget.value;
+              setDraft(current => ({ ...current, confidence }));
+            }} />
+          </FloatingField>
+        </FilterSection></FilterDialogSection>
         <FilterDialogSection><FilterSection data-odds-fields>
           <legend>{messages.text("feed.filters.oddsLabel")}</legend>
           <FilterFieldRow data-fields>{oddsInput("min")}{oddsInput("max")}</FilterFieldRow>
+          <MarketFilterChoice>
+            <input type="checkbox" checked={oddsEnabled && !!draft.query.oddsRequired} disabled={!oddsEnabled}
+              onChange={event => {
+                const oddsRequired = event.currentTarget.checked ? true : undefined;
+                setDraft(current => ({ ...current, query: { ...current.query, oddsRequired } }));
+              }} />
+            {messages.text("feed.filters.oddsRequired")}
+          </MarketFilterChoice>
         </FilterSection></FilterDialogSection>
         <FilterDialogSection>
           <MarketFilterControl dialogId={marketsId} open={marketsOpen} summary={marketSummary}

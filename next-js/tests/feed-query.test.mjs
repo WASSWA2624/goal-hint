@@ -7,6 +7,7 @@ import { parseReportingDate } from "../src/domain/calendar.ts";
 import { fullDayKickoffTime } from "../src/domain/kickoff-time.ts";
 import { feedAutomaticMarketFamilies, feedAutomaticMarketFamily, feedMarketPickId, feedMarketPickIdentity } from "../src/domain/feed-market-picks.ts";
 import { resetFeedFilters, resetFeedFilterSection } from "../src/domain/feed-controls.ts";
+import { usesPremiumFeedOracle, withoutPremiumFeedOracle } from "../src/domain/paywall.ts";
 import { query, today } from "./helpers/client-state-fixtures.mjs";
 
 test("URL queries round trip with one canonical order and explicit EAT context", () => {
@@ -40,6 +41,27 @@ test("default markets are Any; page links retain an explicit all-fixture choice"
   assert.equal(feedQueryHref(query("market=match-result"), today), "/en/matches?market=match-result&picks=all&when=last-30-days&sort=kickoff");
   assert.equal(panelFilterCount(defaults), 0); assert.equal(panelFilterCount(query("market=match-result")), 1);
   assert.notEqual(feedQueryKey(defaults, today), feedQueryKey(query("market=match-result"), today));
+});
+
+test("confidence and required odds round trip separately with the existing access rules", () => {
+  const filters = query("prob=60-100&confidence=81.5&oddsRequired=1", { providerOdds: true });
+  assert.equal(filters.minimumConfidence, 81.5);
+  assert.equal(filters.oddsRequired, true);
+  assert.equal(filters.odds, null);
+  assert.equal(filters.probability.min, 60);
+  assert.equal(filters.probability.minExclusive, undefined);
+  assert.equal(panelFilterCount(filters), 3);
+  assert.deepEqual(query(serializeFeedQuery(filters, today).toString(), { providerOdds: true }), filters);
+  assert.equal(usesPremiumFeedOracle(filters), true);
+  assert.equal(usesPremiumFeedOracle({ ...filters, status: "finished" }), false);
+  for (const cleared of [withoutPremiumFeedOracle(filters), resetFeedFilterSection(filters, "limits"), resetFeedFilters(filters)]) {
+    assert.equal(cleared.minimumConfidence, undefined);
+    assert.equal(cleared.oddsRequired, undefined);
+  }
+  assert.throws(() => query("oddsRequired=1", { providerOdds: false }), FeedQueryError);
+  for (const value of ["confidence=", "confidence=101", "oddsRequired=0", "oddsRequired=1&oddsRequired=1"]) {
+    assert.throws(() => query(value, { providerOdds: true }), FeedQueryError);
+  }
 });
 
 test("published outcome choices round trip separately from market families and reset with Markets", () => {

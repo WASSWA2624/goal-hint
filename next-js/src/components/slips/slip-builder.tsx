@@ -464,7 +464,7 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
         <MarketFilterDialog id={marketsId} locale={locale} group="markets" open={marketsOpen}
           summary={<span role="status">{messages.plural("feed.filters.marketSelected", marketSelectionCount)}</span>}
           onReset={() => resetDialog("markets")} onCancel={() => cancelDialog("markets")} onApply={() => applyDialog("markets")}>
-          {matches => <>{errorMessage("markets")}{marketFields(matches)}</>}
+          {(matches, query) => <>{errorMessage("markets")}{marketFields(matches, query)}</>}
         </MarketFilterDialog>
         {errorMessage(null)}
         <SettingsLayout>

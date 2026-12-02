@@ -1,9 +1,9 @@
 import "server-only";
 
-import { goalDefinitionsForLocalFirstProfile, isEligibleLocalFirstGoalDefinition, LEGACY_LOCAL_FIRST_GOAL_EVALUATION_PROFILE,
+import { COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, goalDefinitionsForLocalFirstProfile, isEligibleLocalFirstGoalDefinition, LEGACY_LOCAL_FIRST_GOAL_EVALUATION_PROFILE,
   LOCAL_FIRST_GOAL_EVALUATION_PROFILE, LOCAL_FIRST_SCORE_GOAL_EVALUATION_PROFILE, localFirstGoalEvaluationProfiles, registeredForecastGoalMarkets, type LocalFirstGoalEvaluationProfile,
   type RegisteredGoalMarketDefinition } from "../../domain/goal-market-definitions.ts";
-import { LEGACY_LOCAL_FIRST_MARKET_REGISTRY_VERSION, LOCAL_FIRST_MARKET_REGISTRY_VERSION, MARKET_REGISTRY_VERSION, marketRegistry,
+import { COMPLETE_LOCAL_FIRST_MARKET_REGISTRY_VERSION, LEGACY_LOCAL_FIRST_MARKET_REGISTRY_VERSION, LOCAL_FIRST_MARKET_REGISTRY_VERSION, MARKET_REGISTRY_VERSION, marketRegistry,
   SCORE_LOCAL_FIRST_MARKET_REGISTRY_VERSION, type RegisteredMarketFamily } from "../../domain/market-registry.ts";
 import { type MarketFamily, type MarketSource } from "../../domain/markets.ts";
 import { legacyFamilyByGoalKey as legacyByKey, legacyGoalMarketIdentities as legacy } from "../../domain/legacy-goal-market-identities.ts";
@@ -20,11 +20,13 @@ export const FORECAST_MARKET_EVALUATION_VERSION = "forecast-market-evaluation-v1
 export const LEGACY_LOCAL_FIRST_FORECAST_MARKET_EVALUATION_VERSION = "forecast-market-evaluation-v2";
 export const LOCAL_FIRST_FORECAST_MARKET_EVALUATION_VERSION = "forecast-market-evaluation-v3";
 export const SCORE_LOCAL_FIRST_FORECAST_MARKET_EVALUATION_VERSION = "forecast-market-evaluation-v4";
+export const COMPLETE_LOCAL_FIRST_FORECAST_MARKET_EVALUATION_VERSION = "forecast-market-evaluation-v5";
 
 const versionByProfile = {
   [LEGACY_LOCAL_FIRST_GOAL_EVALUATION_PROFILE]: [LEGACY_LOCAL_FIRST_FORECAST_MARKET_EVALUATION_VERSION, LEGACY_LOCAL_FIRST_MARKET_REGISTRY_VERSION],
   [LOCAL_FIRST_GOAL_EVALUATION_PROFILE]: [LOCAL_FIRST_FORECAST_MARKET_EVALUATION_VERSION, LOCAL_FIRST_MARKET_REGISTRY_VERSION],
   [LOCAL_FIRST_SCORE_GOAL_EVALUATION_PROFILE]: [SCORE_LOCAL_FIRST_FORECAST_MARKET_EVALUATION_VERSION, SCORE_LOCAL_FIRST_MARKET_REGISTRY_VERSION],
+  [COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE]: [COMPLETE_LOCAL_FIRST_FORECAST_MARKET_EVALUATION_VERSION, COMPLETE_LOCAL_FIRST_MARKET_REGISTRY_VERSION],
 } as const;
 
 export type QualifiedForecastGoalModel = Readonly<{
@@ -177,7 +179,8 @@ export function evaluateForecastMarkets(input: ForecastMarketEvaluatorInput) {
     const { definition, family } = row;
     const identity = { family, marketKey: definition.key, period: definition.period };
     if (profile && !isEligibleLocalFirstGoalDefinition(definition, profile)) return unavailable(identity, "outside-full-match-totals-range");
-    if (profile && (definition.key.startsWith("goal:full-time:goal-range:") || family === "clean-sheet" || family === "team-to-score"))
+    if (profile && profile !== COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE &&
+      (definition.key.startsWith("goal:full-time:goal-range:") || family === "clean-sheet" || family === "team-to-score"))
       return unavailable(identity, "unsupported-publication-projection");
     const legacyFamily = legacyByKey.get(definition.key);
     const local = localKeys?.has(definition.key) ? published.get(definition.key) : undefined;

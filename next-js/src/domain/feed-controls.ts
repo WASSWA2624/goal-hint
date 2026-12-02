@@ -104,7 +104,12 @@ export function resetFeedFilterSection(draft: FeedQuery, section: FeedFilterSect
       delete reset.marketAutomatic;
       return reset;
     }
-    case "limits": return { ...draft, probability: anyProbability, odds: null, page: 1 };
+    case "limits": {
+      const reset = { ...draft, probability: anyProbability, odds: null, page: 1 };
+      delete reset.minimumConfidence;
+      delete reset.oddsRequired;
+      return reset;
+    }
   }
 }
 
@@ -112,7 +117,7 @@ export function resetFeedFilterSection(draft: FeedQuery, section: FeedFilterSect
 export function resetFeedFilters(query: FeedQuery): FeedQuery {
   const reset = { ...query };
   delete reset.time; delete reset.result; delete reset.summary; delete reset.marketPicks; delete reset.marketAutomatic;
-  delete reset.interval;
+  delete reset.interval; delete reset.minimumConfidence; delete reset.oddsRequired;
   return { ...reset, ...matchFeedPageDefaults, status: "all", search: "", leagues: [], countries: [], markets: [...defaultMarkets],
     odds: null, page: 1 };
 }

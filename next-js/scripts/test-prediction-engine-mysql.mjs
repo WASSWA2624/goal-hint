@@ -7,13 +7,14 @@ const files = [
   "tests/prediction-refresh.integration.mjs",
   "tests/recommendation-refresh.integration.mjs",
   "tests/revision-publication.integration.mjs",
+  "tests/local-featured-display.integration.mjs",
   "tests/odds.integration.mjs",
   "tests/prediction-history.integration.mjs",
   "tests/prediction-quotes.integration.mjs",
 ];
 
 // This acceptance command requires MySQL: an unavailable dependency must not turn
-// all ten cases into a successful run consisting only of skips.
+// the acceptance cases into a successful run consisting only of skips.
 try {
   const { binary, version } = await discoverMysqlServer();
   process.stdout.write(`Disposable prediction-engine acceptance: ${version}\n`);

@@ -512,35 +512,38 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
       || !forecast || record.cycleId === null || forecast.provisional && (!options.allowPublishedFallback || ranking !== undefined)
       || forecast.updateDelayed || forecast.publishedAt > asOf
       || forecast.publishedAt >= kickoff - calendarRules.cutoffSecondsBeforeKickoff * 1000) { excludedMissingForecast++; continue; }
-    const requiredProbability = forecast.provisional ? Math.max(minimumProbability, slipBuilderRules.minimumPickPercent / 100) : minimumProbability;
+    const provisionalMinimum = Math.max(minimumProbability, slipBuilderRules.minimumPickPercent / 100);
     const quotes: readonly SlipSelectionPrice[] = record.selectionPrices ?? record.prices;
     const reference: SlipForecastReference = { cycleId: record.cycleId, revisionId: forecast.revisionId, publishedAt: forecast.publishedAt };
-    const available: { family: SlipMarketFamily; probabilities: Readonly<Record<string, number>> }[] = forecast.markets.flatMap(({ market, outcome }) =>
+    const available: { family: SlipMarketFamily; probabilities: Readonly<Record<string, number>>; minimum: number }[] =
+      forecast.markets.flatMap(({ market, outcome }) =>
       criteria.markets.includes(market.family) && (!outcome || outcome.status === "pending") && (!forecast.provisional || market.source !== "ai")
-        ? [{ family: market.family, probabilities: market.probabilities as Readonly<Record<string, number>> }] : []);
+        ? [{ family: market.family, probabilities: market.probabilities as Readonly<Record<string, number>>,
+          minimum: forecast.provisional && market.source !== "local-engine" ? provisionalMinimum : minimumProbability }] : []);
     const total15 = record.total15Forecast;
     if (options.allowPublishedFallback && ranking === undefined && criteria.markets.includes("total-goals") && total15
       && matchesSlipForecast(total15.reference, reference) && (!forecast.provisional || total15.source === "local-poisson")) {
-      available.push({ family: "total-goals", probabilities: total15.probabilities });
+      available.push({ family: "total-goals", probabilities: total15.probabilities,
+        minimum: total15.source === "local-poisson" ? minimumProbability : provisionalMinimum });
     }
     const additional = record.additionalGoalForecast;
     if (options.allowPublishedFallback && ranking === undefined && additional && matchesSlipForecast(additional.reference, reference)) {
       for (const { key, source, probabilities } of additional.markets) {
         const market = additionalSlipGoalMarket(key);
         if (!market || !criteria.markets.includes(market.family) || forecast.provisional && source !== "local-poisson") continue;
-        available.push({ family: market.family, probabilities: { [market.over]: probabilities.over, [market.under]: probabilities.under } });
+        available.push({ family: market.family, probabilities: { [market.over]: probabilities.over, [market.under]: probabilities.under },
+          minimum: source === "local-poisson" ? minimumProbability : provisionalMinimum });
       }
     }
     let hasRequestedForecast = false, missingOdds = false;
-    for (const { family, probabilities } of available) {
+    for (const { family, probabilities, minimum } of available) {
       // The feed's featured recommendation does not constrain this custom search.
       const requested = marketOutcomes.get(family)!;
       for (const selection of requested) {
         const probability = probabilities[selection];
         if (!isSlipMarketSelection(family, selection) || probability === undefined || !Number.isFinite(probability)) continue;
         hasRequestedForecast = true;
-        if (probability < requiredProbability || probability > maximumProbability ||
-          isSlipGoalExtensionSelection(selection) && probability < slipBuilderRules.minimumPickPercent / 100) continue;
+        if (probability < minimum || probability > maximumProbability) continue;
         let chosen: QuotedPrice | null = null, priced = false;
         const prices = considerAlternativePrices ? new Map<bigint, QuotedPrice>() : null;
         for (const quote of quotes) {

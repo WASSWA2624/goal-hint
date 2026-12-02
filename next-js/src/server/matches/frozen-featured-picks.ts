@@ -1,7 +1,8 @@
 import "server-only";
 
 import { z } from "zod";
-import { localFeaturedDecisionSchema, localFeaturedDecisionVersion, type LocalFeaturedDecision } from "../../domain/local-featured-decision.ts";
+import { localFeaturedDecisionVersion } from "../../domain/local-featured-decision.ts";
+import { featuredPickDecisionSchema, officialBestPickDecisionVersion, type FeaturedPickDecision } from "../../domain/official-best-pick.ts";
 import { isPlayedFinalStatus, type SettlementStatus } from "../../domain/market-settlement.ts";
 import { freezeEvidence } from "../evidence/evidence-input.ts";
 import { Prisma } from "../generated/prisma/client.ts";
@@ -12,9 +13,9 @@ import { assertHistorySeal, historyJson } from "../predictions/history-read.ts";
 export const frozenLocalFeaturedPickSchema = z.strictObject({
   fixtureId: historyId, cycleId: historyId, revisionId: historyId,
   homeTeamId: historyId, awayTeamId: historyId,
-  kickoffAt: historyInstant, decisionAt: historyInstant, decision: localFeaturedDecisionSchema,
+  kickoffAt: historyInstant, decisionAt: historyInstant, decision: featuredPickDecisionSchema,
 }).refine(({ homeTeamId, awayTeamId, kickoffAt, decisionAt, decision }) => homeTeamId !== awayTeamId &&
-  decisionAt < kickoffAt && (decision.status !== "priced" ||
+  decisionAt < kickoffAt && (decision.version !== officialBestPickDecisionVersion || decision.selectedAt === decisionAt) && (decision.status !== "priced" ||
     decision.quote.checkedAt <= decisionAt && Boolean(decision.quote.snapshotId && decision.quote.receiptId)));
 
 export type FrozenLocalFeaturedPick = Readonly<z.infer<typeof frozenLocalFeaturedPickSchema>>;
@@ -27,8 +28,8 @@ export function eligibleFrozenFeaturedStatus(status: SettlementStatus, cycleStat
 
 /** Read the active, locked occurrence in bulk, including an attributable void of that same occurrence. */
 export async function readFrozenLocalFeaturedPicks(tx: Prisma.TransactionClient, fixtureIds: readonly string[]):
-  Promise<ReadonlyMap<string, LocalFeaturedDecision>> {
-  const picks = new Map<string, LocalFeaturedDecision>();
+  Promise<ReadonlyMap<string, FeaturedPickDecision>> {
+  const picks = new Map<string, FeaturedPickDecision>();
   for (let offset = 0; offset < fixtureIds.length; offset += 500) {
     const batch = fixtureIds.slice(offset, offset + 500);
     const rows = await tx.$queryRaw<{
@@ -58,8 +59,11 @@ export async function readFrozenLocalFeaturedPicks(tx: Prisma.TransactionClient,
       if (pick.kickoffAt !== row.kickoffAt.getTime() || pick.homeTeamId !== row.homeTeamId || pick.awayTeamId !== row.awayTeamId) continue;
       // Corrected earlier play invalidates the display decision even when
       // the original forecast was published early enough to stay locked.
-      const decision = row.actualStartedAt && row.actualStartedAt.getTime() <= pick.decisionAt
-        ? { version: localFeaturedDecisionVersion, status: "abstained", reason: "invalid-decision-time" } as const : pick.decision;
+      const decision: FeaturedPickDecision = row.actualStartedAt && row.actualStartedAt.getTime() <= pick.decisionAt
+        ? pick.decision.version === officialBestPickDecisionVersion ? { version: pick.decision.version, selectedAt: pick.decision.selectedAt,
+          policy: pick.decision.policy, status: "abstained", code: "NO_ELIGIBLE_BEST_PICK", reason: "invalid-decision-time" }
+          : { version: localFeaturedDecisionVersion, status: "abstained", reason: "invalid-decision-time" }
+        : pick.decision;
       picks.set(row.fixtureId, freezeEvidence(decision));
     }
   }

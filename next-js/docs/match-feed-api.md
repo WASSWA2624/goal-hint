@@ -58,8 +58,10 @@ kickoff default. Explicit page choices remain authoritative.
 | `market` | Comma list of one or more of `match-result`, `double-chance`, `total-goals`, `both-teams-to-score`. Omitted means Any: all supported families, showing the highest-probability available pick. An explicit complete list is omitted from canonical URLs. Duplicates are rejected. |
 | `marketAuto` | Opts into unified published-selection filtering. A comma list of automatic categories uses the four base IDs and `team-goals`. An empty value selects manual-only mode and requires `marketPick`. A request using `marketAuto` cannot specify legacy `market`. |
 | `marketPick` | Comma list of exact registered outcome IDs, with existing aliases such as `total-goals:over-1.5`. In unified mode the IDs are alternatives to the Automatic categories, and a manual outcome cannot overlap an Automatic category. Without `marketAuto`, the existing `market` scope still applies to the selected IDs. |
-| `prob` | `MIN-MAX` inclusive percentage bounds, integers or plain decimals in 0–100, MIN ≤ MAX; equal bounds are valid. Signs, exponents, nonfinite values, leading zeros and incomplete decimals are rejected. It applies to the shown pick's unrounded probability (below). Canonical URLs remove unnecessary decimal zeros; `0-100` applies no filter and is omitted. |
-| `odds` | Prompt 052, **currently rejected**. `MIN-MAX` decimal prices with exactly two places, 1.01 ≤ MIN ≤ MAX ≤ 1000.00, no leading zeros, applied inclusively to the shown pick's own stored price (below). `1.01-1000.00` (both slider extremes; the top stop reads "20.00+") applies no filter and is omitted from canonical URLs. Accepted only while `publicPolicy.features.providerOdds` is on; it is off until the owner records odds display rights (OP-36), so today any `odds` value is an unknown key (400). |
+| `prob` | `MIN-MAX` inclusive percentage bounds for the pick's unrounded probability. It accepts plain decimals from 0 to 100 and equal bounds. Canonical URLs remove unnecessary decimal zeros and omit the unrestricted `0-100`. |
+| `confidence` | Inclusive evidence-quality floor as a plain decimal in 0–100. A pick must have a stored confidence score to pass this filter. |
+| `odds` | Inclusive `MIN-MAX` decimal-price bounds with exactly two places, 1.01 ≤ MIN ≤ MAX ≤ 1000.00. The unrestricted `1.01-1000.00` is omitted from canonical URLs. This filter requires provider odds display rights. |
+| `oddsRequired` | `1` requires a usable exact pre-match price for the pick without narrowing its price range. This filter requires provider odds display rights. Omit both odds parameters to include qualifying unpriced predictions. |
 | `picks` | `all` (default) or `only`, which keeps fixtures that have a shown pick. |
 | `status` | `all` (default), `scheduled`, `live`, `finished`, `postponed`, `canceled`, `abandoned`, `awarded`, `unknown`. `finished` includes regulation, extra-time and penalty finals. |
 | `sort` | `kickoff` (default), `probability` or `live-first`. |
@@ -149,8 +151,8 @@ Published-selection filters require a matching eligible stored pick before
 counts and pagination. Automatic categories match any saved selection in the
 requested regulation markets, including both sides for Team goals. Exact
 manual IDs match their specific market and outcome. This preserves the period,
-goal line and side. Other active criteria still apply, and probability and price
-limits use the chosen eligible displayed pick. The list, summaries and continuation
+goal line and side. Probability, confidence and price criteria apply to the
+same saved pick. The list, summaries and continuation
 use the same authorization rules. A free viewer can submit these constraints
 for `status=finished`, while unfinished scopes require full access.
 

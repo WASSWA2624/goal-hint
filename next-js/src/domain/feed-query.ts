@@ -65,9 +65,12 @@ export type FeedQuery = Readonly<{
   marketAutomatic?: FeedAutomaticMarketFamily[] | undefined;
   /** Unrounded percentage bounds on the shown pick. Custom bounds are inclusive; the page default is strict. */
   probability: ProbabilityRange;
+  /** Inclusive evidence-quality floor on the 0–100 scale. */
+  minimumConfidence?: number | undefined;
   /** Inclusive two-place price bounds (hundredths) on the shown pick's own market price; null applies no
    * filter. Accepted when the caller permits provider odds (052). */
   odds: OddsRange | null;
+  oddsRequired?: true | undefined;
   picks: PicksFilter;
   sort: FeedSort;
   page: number;
@@ -111,7 +114,7 @@ export function normalizeFeedSearch(value: string): string {
   if (value.length > feedQueryRules.maximumSearchLength || /[\u0000-\u001f\u007f]/u.test(value)) fail();
   return value.normalize("NFC").trim().replace(/\s+/gu, " ");
 }
-const keys = new Set(["result", "summary", "date", "from", "to", "when", "start", "end", "timeFrom", "timeTo", "tz", "q", "league", "country", "status", "market", "marketAuto", "marketPick", "prob", "odds", "picks", "sort", "dir", "page", "pageSize"]);
+const keys = new Set(["result", "summary", "date", "from", "to", "when", "start", "end", "timeFrom", "timeTo", "tz", "q", "league", "country", "status", "market", "marketAuto", "marketPick", "prob", "confidence", "odds", "oddsRequired", "picks", "sort", "dir", "page", "pageSize"]);
 export const feedQueryKeys: ReadonlySet<string> = keys;
 const leaguePattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u;
 const countryPattern = /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .'()&-]{0,127}$/u;
@@ -309,11 +312,16 @@ export function parseFeedQuery(input: FeedParameters, context: { today: Reportin
   const by = get("sort") ?? "kickoff", direction = get("dir");
   if (by !== "live-first" && by !== "kickoff" && by !== "probability" ||
       direction !== undefined && direction !== "desc" && (direction !== "asc" || by === "live-first")) fail();
+  const providerOdds = context.providerOdds ?? publicPolicy.features.providerOdds;
+  const confidence = get("confidence"), oddsRequired = get("oddsRequired");
+  if (oddsRequired !== undefined && (oddsRequired !== "1" || !providerOdds)) fail();
   return {
     locale: resolveLocale(context.locale), ...(summary ? { summary } : {}), ...(result && result !== "all" ? { result: result as PredictionResultFilter } : {}), dates, search, ...(zone === undefined ? {} : { zone }), ...(time ? { time } : {}), ...(interval ? { interval } : {}),
     leagues, countries, status: parseFeedStatus(get("status")), markets, ...(marketPicks.length ? { marketPicks } : {}),
     ...(marketAutomatic !== undefined ? { marketAutomatic } : {}),
-    probability: probabilityRange(get("prob")), odds: oddsRange(get("odds"), context.providerOdds ?? publicPolicy.features.providerOdds), picks,
+    probability: probabilityRange(get("prob")), odds: oddsRange(get("odds"), providerOdds), picks,
+    ...(confidence === undefined ? {} : { minimumConfidence: parseProbabilityValue(confidence) ?? fail() }),
+    ...(oddsRequired === undefined ? {} : { oddsRequired: true }),
     sort: { by, direction: direction ?? defaultSortDirection[by] },
     page: integer(get("page"), 1, feedQueryRules.maximumPage),
     pageSize: integer(get("pageSize"), feedQueryRules.pageSize, feedQueryRules.maximumPageSize),
@@ -392,11 +400,13 @@ export function serializeFeedQuery(query: FeedQuery, today: ReportingDate): URLS
   if (!validProbabilityRange(query.probability)) fail();
   if (!isAnyProbability(query.probability)) result.set("prob", query.probability.minExclusive ? defaultProbabilityParameter
     : `${formatProbabilityValue(query.probability.min)}-${formatProbabilityValue(query.probability.max)}`);
+  if (query.minimumConfidence !== undefined) result.set("confidence", formatProbabilityValue(query.minimumConfidence));
   const requested = query.odds ?? null;
   if (requested !== null && (![requested.min, requested.max].every((value) => Number.isSafeInteger(value) &&
     value >= oddsRules.minimumHundredths && value <= oddsRules.maximumHundredths) || requested.min > requested.max)) fail();
   const odds = isAnyOdds(requested) ? null : requested;
   if (odds !== null) result.set("odds", formatOddsRange(odds));
+  if (query.oddsRequired === true) result.set("oddsRequired", "1");
   if (query.picks === "only") result.set("picks", "only");
   else if (query.picks !== "all") fail();
   if (query.sort.by !== "kickoff") result.set("sort", query.sort.by);
@@ -405,12 +415,13 @@ export function serializeFeedQuery(query: FeedQuery, today: ReportingDate): URLS
   if (query.pageSize !== feedQueryRules.pageSize) result.set("pageSize", String(query.pageSize));
   // Validate callers as well as URL inputs; never silently normalize an invalid query.
   // An odds range can only exist in a query that parsed it, so the re-check accepts the key it serialized.
-  const checked = parseFeedQuery(result, { today, locale: query.locale, ...(odds === null ? {} : { providerOdds: true }) });
+  const checked = parseFeedQuery(result, { today, locale: query.locale, ...(odds === null && !query.oddsRequired ? {} : { providerOdds: true }) });
   if (checked.result !== query.result || checked.summary !== query.summary || checked.search !== query.search || checked.page !== query.page || checked.pageSize !== query.pageSize ||
       checked.locale !== query.locale || !sameList(checked.leagues, leagues) || !sameList(checked.countries, countries) ||
       checked.status !== query.status || !sameList(checked.markets, markets) || !sameList(checked.marketPicks ?? [], marketPicks) ||
       checked.probability.min !== query.probability.min || checked.probability.max !== query.probability.max ||
       checked.probability.minExclusive !== query.probability.minExclusive ||
+      checked.minimumConfidence !== query.minimumConfidence || checked.oddsRequired !== query.oddsRequired ||
       checked.odds?.min !== odds?.min || checked.odds?.max !== odds?.max || checked.picks !== query.picks ||
       checked.zone !== (query.zone ?? query.time?.zone)) fail();
   return result;
@@ -452,10 +463,12 @@ export function pinnedDateSelection(range: ReportingDateRange): DateSelection {
 
 /** Filters that narrow the cohort (dates and order excluded). */
 /** Choices made inside the filter panel itself: leagues, countries, markets, probability and odds. */
-export function panelFilterCount(query: Pick<FeedQuery, "leagues" | "countries" | "markets" | "probability" | "marketPicks" | "marketAutomatic"> & Partial<Pick<FeedQuery, "odds" | "time" | "interval">>): number {
+export function panelFilterCount(query: Pick<FeedQuery, "leagues" | "countries" | "markets" | "probability" | "marketPicks" | "marketAutomatic"> &
+  Partial<Pick<FeedQuery, "odds" | "oddsRequired" | "minimumConfidence" | "time" | "interval">>): number {
   return query.leagues.length + query.countries.length +
     Number(!isAnyMarkets(query.markets) || filtersPublishedFeedOutcomes(query)) + Number(!isAnyProbability(query.probability)) +
-    Number(!isAnyOdds(query.odds ?? null)) + Number(!!query.interval || !isAnyKickoffTime(query.time));
+    Number(query.minimumConfidence !== undefined) + Number(!!query.oddsRequired || !isAnyOdds(query.odds ?? null)) +
+    Number(!!query.interval || !isAnyKickoffTime(query.time));
 }
 
 export function activeFeedFilterCount(query: FeedQuery): number {

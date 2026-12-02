@@ -34,7 +34,7 @@ export function createFeedMarketEditor(value: FeedMarketDraft, remembered: reado
       marketAutomatic: locked ? undefined : value.marketAutomatic },
     enabled: feedAutomaticMarketFamilies.filter(family => automatic.includes(family) || manual.includes(family)),
     automatic: feedAutomaticMarketFamilies.filter(family => !manual.includes(family) || automatic.includes(family)),
-    picks: [...new Set([...(locked ? [] : remembered.filter(pick => feedMarketCategory(pick) !== null)), ...selected])],
+    picks: [...new Set([...(locked ? [] : remembered.filter(pick => feedMarketPickIdentity(pick) !== null)), ...selected])],
     edited: false,
   };
 }

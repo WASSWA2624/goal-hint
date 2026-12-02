@@ -2,12 +2,13 @@ import "server-only";
 import { createRecommendationQuoteLoader } from "../odds/recommendation-quotes.ts";
 import { legacyLocalFeaturedDecisionVersion, probabilityFirstTieredFeaturedDecisionVersion, type LocalFeaturedDecisionVersion } from "../../domain/local-featured-decision.ts";
 import { evidenceFirstRecommendationPolicy } from "../../domain/recommendation.ts";
-import { goalProfileForLocalFirstCascade, LEGACY_LOCAL_FIRST_FORECAST_CASCADE, LOCAL_FIRST_FORECAST_CASCADE,
+import { COMPLETE_LOCAL_FIRST_FORECAST_CASCADE, goalProfileForLocalFirstCascade, LEGACY_LOCAL_FIRST_FORECAST_CASCADE, LOCAL_FIRST_FORECAST_CASCADE,
   QUALIFIED_FORECAST_CASCADE, registryVersionForLocalFirstCascade, SCORE_LOCAL_FIRST_FORECAST_CASCADE,
   type LocalFirstForecastCascade } from "../fallback/fallback-contract.ts";
 
 import { getReportingDayBounds, utcInstantFromEpochMilliseconds } from "../../domain/calendar.ts";
-import { LEGACY_LOCAL_FIRST_MARKET_REGISTRY_VERSION, LOCAL_FIRST_MARKET_REGISTRY_VERSION, MARKET_REGISTRY_VERSION } from "../../domain/market-registry.ts";
+import { LEGACY_LOCAL_FIRST_MARKET_REGISTRY_VERSION, LOCAL_FIRST_MARKET_REGISTRY_VERSION, MARKET_REGISTRY_VERSION,
+  SCORE_LOCAL_FIRST_MARKET_REGISTRY_VERSION } from "../../domain/market-registry.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
 import { maximumCompetitionScope } from "../../domain/feed-query.ts";
 import { assertOperationAllowed, type RuntimePolicy, type EvidenceVerifier } from "../config/runtime-policy.ts";
@@ -52,6 +53,7 @@ import { ModelRegistryError } from "../predictor/predictor-registry.ts";
 import { createCutoffJob, createCutoffLockingService } from "../predictions/cutoff-service.ts";
 import { createScheduleLifecycleService } from "../predictions/lifecycle-service.ts";
 import { createRevisionPublicationService } from "../predictions/publication-service.ts";
+import { appendOfficialBestPickForOdds } from "../matches/official-best-pick-store.ts";
 import { createMysqlRefreshStore } from "../refresh/refresh-mysql-store.ts";
 import { createRefreshObservationCollector } from "../refresh/refresh-observation.ts";
 import { createPredictionRefreshService } from "../refresh/refresh-service.ts";
@@ -258,7 +260,7 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
     });
     const selection = Object.freeze({ ...selectionPolicy(policy, refs, workload), ...(coordinated || localFirstForecasts ? { forecastLifecycle: {
       // The featured policy changes selection at read and cutoff without changing the accepted forecast.
-      ...(localFirstForecasts ? localFirstLifecycle(SCORE_LOCAL_FIRST_FORECAST_CASCADE, probabilityFirstTieredFeaturedDecisionVersion) : {
+      ...(localFirstForecasts ? localFirstLifecycle(COMPLETE_LOCAL_FIRST_FORECAST_CASCADE) : {
         engineVersion: evidenceFingerprint([QUALIFIED_FORECAST_CASCADE, evidenceFirstRecommendationPolicy.version, aiModel,
           LOCAL_GOALS_VERSION, API_FOOTBALL_CONTRACT_VERSION]),
         marketRegistryVersion: MARKET_REGISTRY_VERSION,
@@ -289,9 +291,10 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
       observeCompetitionPage: async (rows, source) => {
         await historySource.savePage({ endpoint: "competitions", rows, parameters: source.requestParameters, retrievedAt: source.retrievedAt });
       } }) : null;
+    const officialBestPick = { policy: policy.choices.officialBestPick,
+      oddsPermitted: () => publicPolicy.features.providerOdds || approvedOddsDisplay(policy.choices.odds.rightsRef, verify) };
     const cutoff = createCutoffLockingService({ database, queue, policy: cutoffPolicy(refs), authority: authorities.cutoff,
-      featuredPicks: { extendedMarkets: localEvidence,
-        oddsPermitted: () => publicPolicy.features.providerOdds || approvedOddsDisplay(policy.choices.odds.rightsRef, verify) } });
+      featuredPicks: { extendedMarkets: localEvidence, officialPolicy: officialBestPick.policy, oddsPermitted: officialBestPick.oddsPermitted } });
     const forecastRecovery = coordinated ? createForecastRecovery({ database, queue, jobType: LIVE_REFRESH_TYPE,
       scheduleCutoff: (target, tx) => cutoff.scheduleCycle(target, undefined, tx) }) : null;
     const lifecycle = createScheduleLifecycleService({ database, cutoff, policy: lifecyclePolicy(refs), authority: authorities.lifecycle });
@@ -524,6 +527,7 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
     // Long-lived performance quotes also require the development-only capture policy.
     const publisher = createRevisionPublicationService({ database, queue, policy: publicationPolicy(refs), authority: authorities.publication,
       recordForecastDecision: coordinated,
+      officialBestPick,
       quotes: { verify: () => publicPolicy.features.providerOdds && authorities.odds.verifyPublicDisplay() === true,
         freshnessMs: odds?.freshnessMs ?? ODDS_FRESHNESS_MS } });
     const evidence = createEvidenceService({ authority: authorities.evidence, store: createMysqlEvidenceStore(database), research: null,
@@ -552,7 +556,9 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
     const refresh = createPredictionRefreshService({ type: LIVE_REFRESH_TYPE, handlerVersion: 1, store: refreshStore,
       selection: selectionStore, authority: authorities.refresh,
       ...(selection.forecastLifecycle ? { forecastLifecycle: selection.forecastLifecycle } : {}),
-      ...(localFirstForecasts ? { compatibleForecastLifecycles: [localFirstLifecycle(LOCAL_FIRST_FORECAST_CASCADE, legacyLocalFeaturedDecisionVersion),
+      ...(localFirstForecasts ? { compatibleForecastLifecycles: [
+        localFirstLifecycle(SCORE_LOCAL_FIRST_FORECAST_CASCADE, probabilityFirstTieredFeaturedDecisionVersion),
+        localFirstLifecycle(LOCAL_FIRST_FORECAST_CASCADE, legacyLocalFeaturedDecisionVersion),
         localFirstLifecycle(LOCAL_FIRST_FORECAST_CASCADE),
         localFirstLifecycle(LEGACY_LOCAL_FIRST_FORECAST_CASCADE)] } : {}),
       ...(!localFirstForecasts ? { prepare: async (member, context) => {
@@ -573,7 +579,8 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
         if (localFirstForecasts) {
           const cascade = planned?.marketRegistryVersion === LEGACY_LOCAL_FIRST_MARKET_REGISTRY_VERSION
             ? LEGACY_LOCAL_FIRST_FORECAST_CASCADE : planned?.marketRegistryVersion === LOCAL_FIRST_MARKET_REGISTRY_VERSION
-              ? LOCAL_FIRST_FORECAST_CASCADE : SCORE_LOCAL_FIRST_FORECAST_CASCADE;
+              ? LOCAL_FIRST_FORECAST_CASCADE : planned?.marketRegistryVersion === SCORE_LOCAL_FIRST_MARKET_REGISTRY_VERSION
+                ? SCORE_LOCAL_FIRST_FORECAST_CASCADE : COMPLETE_LOCAL_FIRST_FORECAST_CASCADE;
           return liveLocalFirstPlan(storedEvidence, apiFallbackEnabled, cascade);
         }
         const reviewed = ai?.configure(member, sources) ?? storedEvidence;
@@ -644,7 +651,7 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
     const slipOddsRefreshEnabled = oddsEnabled && policy.choices.odds.slipRefreshEnabled;
     const hostedOddsArchive = oddsEnabled && privateRetention && (productionTarget || syntheticArchive);
     const resumePricePages = oddsEnabled;
-    const oddsStore = createMysqlOddsStore(database);
+    const oddsStore = createMysqlOddsStore(database, { onPreMatchReceipt: (tx, receipt) => appendOfficialBestPickForOdds(tx, receipt, officialBestPick) });
     const oddsService = createOddsImportService({ adapter: adapter.odds, store: oddsStore, authority: authorities.odds,
       resumePricePages, recoverFromCurrentPages: oddsRecoveryEnabled,
       accountId: () => quota.current()?.accountId ?? oddsFail("unavailable"),

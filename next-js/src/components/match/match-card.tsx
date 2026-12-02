@@ -450,6 +450,13 @@ const PickLine = styled.span`
 const FeedPickLine = styled(PickLine)`
   > [data-forecast-source] { align-self: center; }
 `;
+const PickEvidence = styled.span`
+  color: ${({ theme }) => theme.color.mutedText};
+  flex: none;
+  font-size: var(--gh-font-micro);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--gh-weight-normal);
+`;
 const NoRecommendedPick = styled.span`
   display: inline-flex; align-items: center; flex: none;
   color: ${({ theme }) => theme.color.mutedText};
@@ -690,9 +697,18 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
       ? { minimumFractionDigits: 1, maximumFractionDigits: 1 } : undefined) })
     : messages.text(prediction.probability.labelKey === "probability.less-than-one" ? "probability.compact.less-than-one" : "probability.compact.more-than-ninety-nine"));
   const feedMarket = <FittedCardText full={family} />;
+  const confidence = featured?.confidence === undefined ? null : messages.number(featured.confidence);
+  const confidenceLabel = confidence === null ? null : messages.text("details.confidenceScore", { score: confidence });
+  const evidence = confidence !== null ? <PickEvidence data-pick-confidence title={confidenceLabel ?? undefined}>
+    <VisuallyHidden>{messages.text("details.confidence")} </VisuallyHidden>{confidence}/100
+  </PickEvidence> : null;
   const feedPick = pick && <FeedPickLine data-pick-line data-pick-label>
     {sourceMarker}
     <FittedCardText full={pick} probability={percent} />
+    {evidence}
+    {featured?.odds && confidence !== null && <PickEvidence data-card-odds title={oddsDescription}>
+      <VisuallyHidden>{messages.text("details.odds")} </VisuallyHidden>{displayMarketOddsPrice(featured.odds)}
+    </PickEvidence>}
   </FeedPickLine>;
   const unlockAction = gated && !offline ? <UnlockButton locale={locale} signedIn={signedIn} returnTo={unlockReturnTo}
     label={unlockLabel} {...(feedLocked ? { guestView: "login", cardTitle: title } : {})} /> : null;
@@ -757,7 +773,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
         : <>
         {prediction && <span data-market-label aria-hidden="true">{family}:</span>}
         {pick ? <PickLine as="strong" data-pick-line="" data-pick-label title={publication || undefined}>
-          <span data-pick-selection>{pick}</span>{sourceMarker}
+          <span data-pick-selection>{pick}</span>{sourceMarker}{evidence}
         </PickLine> : abstention ?? <strong data-pick-label data-no-pick={missing ?? undefined}>{noPickLabel}</strong>}
       </>}
       pick={phoneFeed && !offline && !gated ? feedPick
@@ -812,7 +828,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
       </> : <PredictionCell prediction={prediction} price={price} reason={reason} locale={locale}>
         <PickShort $family={coreFamily} $available={prediction !== null} data-ledger-field="prediction" aria-hidden={abstention ? undefined : true}
           data-no-pick={missing ?? undefined}>
-          {pick ? <PickLine data-pick-line="" data-pick-value=""><span data-pick-selection="" title={selectionDescription ?? undefined}>{pick}</span>{sourceMarker}</PickLine> : abstention ?? <>
+          {pick ? <PickLine data-pick-line="" data-pick-value=""><span data-pick-selection="" title={selectionDescription ?? undefined}>{pick}</span>{sourceMarker}{evidence}</PickLine> : abstention ?? <>
             {missing && <b data-mobile-only="">{noPickLabel}</b>}
             <span data-pick-value="" data-mobile-only="">{missing ? messages.text(`match.noPickReason.short.${missing}`) : noPickLabel}</span>
             <span data-pick-value="" data-desktop-only="">{noPickLabel}</span>

@@ -1,11 +1,45 @@
 import { z } from "zod";
 import { parseReportingDate } from "./calendar.ts";
+import { feedMarketPickId, feedMarketPickIdentity, type FeedMarketPick } from "./feed-market-picks.ts";
 import { marketFamilySchema, publicForecastSchema } from "./fixture-snapshot.ts";
-import { marketSelections, marketSources } from "./markets.ts";
+import { marketRegistry, type RegisteredMarketFamily } from "./market-registry.ts";
+import { isMarketFamily, marketSources, type MarketFamily } from "./markets.ts";
+import { feedPerformanceSchema } from "./match-feed.ts";
+import { predictionPickCatalogue } from "./prediction-pick-catalogue.ts";
+import { publicPolicy } from "./public-policy.ts";
 
 export const performanceRules = Object.freeze({ maximumDays: 31, defaultDays: 30, maximumFixtures: 1000, maximumCohortFixtures: 31_000,
   maximumStoredBytes: 16_777_216, maximumEvidenceLinks: 20, leaguePageSize: 10, maximumLeaguePage: 9999 });
-export const performanceFamilies = Object.keys(marketSelections) as (keyof typeof marketSelections)[];
+const predictionFamilies = new Set(predictionPickCatalogue.map(({ family }) => family));
+/** The family research report currently supports the published base-market result contract. */
+export const performanceFamilies = publicPolicy.markets.filter((family) => predictionFamilies.has(family));
+export const officialPerformanceMarketGroups = [...predictionFamilies].map((family) => ({
+  family,
+  label: marketRegistry[family].name,
+  picks: predictionPickCatalogue.filter((pick) => pick.family === family).map((pick) => ({
+    id: feedMarketPickId(pick.marketKey, pick.pickKey)!,
+    label: `${pick.definition.label} · ${pick.label}`,
+  })),
+}));
+export type PerformanceMarket = "all" | RegisteredMarketFamily | FeedMarketPick;
+export const performanceMarketSchema = z.custom<PerformanceMarket>((value) => typeof value === "string" &&
+  (value === "all" || predictionFamilies.has(value as RegisteredMarketFamily) || feedMarketPickIdentity(value) !== null))
+  .transform((value) => feedMarketPickIdentity(value)?.id ?? value);
+
+export function performanceResearchFamilies(market: PerformanceMarket): readonly MarketFamily[] {
+  if (market === "all") return performanceFamilies;
+  const family = isMarketFamily(market) ? market : feedMarketPickIdentity(market)?.legacy?.family;
+  return family ? [family] : [];
+}
+
+export function officialPerformanceMarketMatches(market: PerformanceMarket, marketKey: string, selection: string): boolean {
+  if (market === "all") return true;
+  const actual = feedMarketPickIdentity(`${marketKey}~${selection}`) ?? feedMarketPickIdentity(`${marketKey}:${selection}`);
+  if (!actual) return false;
+  const requested = feedMarketPickIdentity(market);
+  return requested ? actual.marketKey === requested.marketKey && actual.selection === requested.selection : actual.family === market;
+}
+
 export const performanceSources = ["combined", ...marketSources] as const;
 export const performanceSourceSchema = z.enum(performanceSources);
 const family = marketFamilySchema;
@@ -62,7 +96,8 @@ export const performanceLeagueSchema = z.strictObject({
   fixtureCount: count.max(performanceRules.maximumCohortFixtures), cells: z.array(performanceLeagueCellSchema).max(4),
 }).refine((v) => new Set(v.cells.map((cell) => cell.family)).size === v.cells.length && v.cells.every((cell) => cell.coverage.total === v.fixtureCount));
 export const performanceResponseSchema = z.strictObject({ asOf: instant,
-  filters: z.strictObject({ market: z.union([z.literal("all"), family]), source: performanceSourceSchema, model: hash.nullable(), version: label.nullable() }),
+  official: feedPerformanceSchema.optional(),
+  filters: z.strictObject({ market: performanceMarketSchema, source: performanceSourceSchema, model: hash.nullable(), version: label.nullable() }),
   cohort: z.strictObject({ from: date, to: date, startInclusive: instant, endExclusive: instant, timezone: z.literal("Africa/Kampala"),
     basis: z.literal("current-fixture-kickoff-applicable-cycle-locked-selection"), fixtureCount: count.max(performanceRules.maximumCohortFixtures),
     filterAccounting: z.literal("nonmatching-available-forecasts-are-filtered-out;unattributed-unavailable-and-void-remain"),

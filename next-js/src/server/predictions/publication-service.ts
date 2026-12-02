@@ -2,6 +2,7 @@ import "server-only";
 import { predictionRunOrder } from "../../domain/prediction-run-order.ts";
 
 import { isInWindow, utcInstantFromEpochMilliseconds } from "../../domain/calendar.ts";
+import { COMPLETE_LOCAL_FIRST_MARKET_REGISTRY_VERSION } from "../../domain/market-registry.ts";
 import type { SettlementStatus } from "../../domain/market-settlement.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import { evidenceFingerprint, evidenceSerialize, freezeEvidence } from "../evidence/evidence-input.ts";
@@ -10,6 +11,7 @@ import { isLocalFirstForecastCascade } from "../fallback/fallback-contract.ts";
 import type { Prisma } from "../generated/prisma/client.ts";
 import { JobQueueError, type JobLease, type JobQueue } from "../jobs/job-contract.ts";
 import { durableJobId, parseJobEnvelope } from "../jobs/job-input.ts";
+import { appendOfficialBestPickRevision, type OfficialBestPickOptions } from "../matches/official-best-pick-store.ts";
 import { projectBookmakerOdds } from "../odds/bookmaker-odds-read.ts";
 import { storedCurrentBookmakerQuotes } from "../odds/odds-mysql-store.ts";
 import { publicOddsEnabled } from "../odds/public-odds-policy.ts";
@@ -37,6 +39,7 @@ import { legacyMarketsFromScoreDistribution } from "../../domain/score-distribut
 import { validatePublishedRecommendation } from "./recommendation-publication.ts";
 import { storedRefreshStage } from "../refresh/refresh-mysql-store.ts";
 import { buildForecastDecision, buildLocalFirstForecastDecision, type ForecastDecision } from "./forecast-decision.ts";
+import { appendFixturePickPredictions } from "./fixture-pick-store.ts";
 
 type Transaction = Prisma.TransactionClient;
 async function serverNow(tx: Transaction) {
@@ -64,6 +67,7 @@ function authorized(authority: PublicationAuthority, policy: PublicationPolicy, 
 export function createRevisionPublicationService(options: Readonly<{
   database: DatabaseRuntime; queue: Pick<JobQueue, "assertOwned">; policy: unknown; authority: PublicationAuthority;
   quotes?: Readonly<{ verify: () => boolean; freshnessMs: number }>;
+  officialBestPick?: OfficialBestPickOptions;
   recordForecastDecision?: boolean;
 }>) {
   const { database, authority, queue } = options, policy = parsePublicationPolicy(options.policy);
@@ -243,6 +247,12 @@ export function createRevisionPublicationService(options: Readonly<{
             (id, requestHash, attemptKey, runId, runSequence, fixtureId, cycleId, jobId, fixtureVersion, outcome, reason, revisionId, at, integrity, resultJson)
             VALUES (${id}, ${requestHash}, ${input.attemptKey}, ${run.id}, ${run.sequence}, ${fixture.id}, ${cycle.id}, ${jobId}, ${version},
               ${outcome}, ${reason}, ${revision?.id ?? null}, ${new Date(now)}, SHA2(CAST(JSON_EXTRACT(${payload}, '$') AS CHAR), 256), JSON_EXTRACT(${payload}, '$'))`;
+          await appendFixturePickPredictions(tx, refresh);
+          if (revision && outcome === "published" && options.officialBestPick &&
+            forecastDecision?.registryVersion === COMPLETE_LOCAL_FIRST_MARKET_REGISTRY_VERSION) {
+            await appendOfficialBestPickRevision(tx, { fixtureId: fixture.id, cycleId: cycle.id, revisionId: revision.id,
+              kickoffAt: cycle.kickoffAt, decisionAt: now, triggerKey: refresh.id }, options.officialBestPick);
+          }
           await tx.predictionChangeEvent.create({ data: { fixtureId: fixture.id, version, resultId: id,
             kind: outcome === "published" ? "revision-published" : reason === "early-play" ? "eligibility-closed" : "refresh-result", at: new Date(now) } });
           const result = await publicationResult(tx, refresh);

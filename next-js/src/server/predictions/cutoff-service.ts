@@ -25,6 +25,7 @@ import { observationShowsPlay, statusShowsPlay } from "./publication-eligibility
 import { parsePublicationObservation } from "./publication-input.ts";
 import { storedPublicationBarrier, storedRefreshResult } from "./publication-read.ts";
 import type { FrozenLocalFeaturedPick } from "../matches/frozen-featured-picks.ts";
+import { storedFeaturedDecisionDocument } from "../matches/official-best-pick-store.ts";
 
 type Transaction = Prisma.TransactionClient;
 async function serverNow(tx: Transaction): Promise<UtcInstant> {
@@ -62,14 +63,14 @@ export function createCutoffLockingService(options: Readonly<{
   }
   async function save(tx: Transaction, operation: CutoffOperation, featured: FrozenLocalFeaturedPick | null = null) {
     const payload = evidenceSerialize(operation);
-    const featuredPayload = featured === null ? null : evidenceSerialize(featured);
+    const featuredPayload = storedFeaturedDecisionDocument(featured === null ? null : evidenceSerialize(featured), featured?.decision, "$.decision");
     await tx.$executeRaw`INSERT INTO PredictionCycleOperation
       (id, fixtureId, cycleId, kind, fixtureVersion, revisionId, at, integrity, operationJson,
         featuredDecisionJson, featuredDecisionIntegrity)
       VALUES (${operation.id}, ${operation.fixtureId}, ${operation.cycleId}, ${operation.kind}, ${operation.fixtureVersion},
         ${operation.cycle.lockedSetId}, ${new Date(operation.at)}, SHA2(CAST(JSON_EXTRACT(${payload}, '$') AS CHAR), 256),
-        JSON_EXTRACT(${payload}, '$'), JSON_EXTRACT(${featuredPayload}, '$'),
-        SHA2(CAST(JSON_EXTRACT(${featuredPayload}, '$') AS CHAR CHARACTER SET utf8mb4), 256))`;
+        JSON_EXTRACT(${payload}, '$'), ${featuredPayload},
+        SHA2(CAST(${featuredPayload} AS CHAR CHARACTER SET utf8mb4), 256))`;
     await tx.predictionChangeEvent.create({ data: { fixtureId: operation.fixtureId, version: operation.fixtureVersion,
       operationId: operation.id, kind: operation.kind === "close" ? "cycle-closed" : "cycle-voided", at: new Date(operation.at) } });
     return cutoffResult(tx, (await storedCutoffOperation(tx, operation.cycleId, operation.kind))!);

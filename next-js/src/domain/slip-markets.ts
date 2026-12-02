@@ -1,11 +1,14 @@
 import { marketSelections, type MarketSelection } from "./markets.ts";
 import { z } from "zod";
+import { binaryGoalLines } from "./goal-market-lines.ts";
 import { publicPolicy } from "./public-policy.ts";
 import type { SlipForecastReference } from "./slip-forecast-reference.ts";
 
 export const total15SlipSelections = ["over-1.5", "under-1.5"] as const;
 export type Total15SlipSelection = typeof total15SlipSelections[number];
-const additionalMatchLines = [3.5, 4.5, 5.5] as const;
+// Keep existing bookmark and preset ordering while adding the outer lines.
+const newLines = binaryGoalLines.filter((line) => line < 1.5 || line > 5.5);
+const additionalMatchLines = [...binaryGoalLines.filter((line) => line > 2.5 && line <= 5.5), ...newLines];
 const teamLines = [1.5, 2.5, ...additionalMatchLines] as const;
 export const slipTeamGoalSides = ["home", "away"] as const;
 export type SlipTeamGoalSide = typeof slipTeamGoalSides[number];

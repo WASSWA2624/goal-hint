@@ -263,6 +263,7 @@ function scoreSelectionMass(definition: GoalMarketDefinition, states: readonly S
 
 const localRegulationScores = new WeakMap<LocalPoissonRates, {
   home: number; away: number; homeMass: readonly number[]; awayMass: readonly number[]; marginStates?: readonly ScoreState[];
+  jointStates?: readonly ScoreState[];
 }>();
 const scoreState = (home: number, away: number, probability: number): ScoreState => ({ home, away, halfHome: null, halfAway: null, probability });
 
@@ -288,8 +289,23 @@ function scoreMarginStates(homeMass: readonly number[], awayMass: readonly numbe
   return masses.map((probability, index) => scoreState(Math.max(0, index - offset), Math.max(0, offset - index), probability / total));
 }
 
+function jointScoreStates(homeMass: readonly number[], awayMass: readonly number[]) {
+  const states = homeMass.flatMap((homeProbability, home) => awayMass.map((awayProbability, away) =>
+    scoreState(home, away, homeProbability * awayProbability)));
+  const mass = states.reduce((sum, state) => sum + state.probability, 0);
+  return states.map((state) => ({ ...state, probability: state.probability / mass }));
+}
+
+/** Reuse the exact marginals for simple markets and the joint score model for compounds. */
+export function deriveCompleteLocalRegulationMarket(rates: LocalPoissonRates, definition: GoalMarketDefinition): GoalDerivationResult {
+  if (definition.period !== "full-time") return { available: false, reason: "missing-half-time-distribution" };
+  const marginal = deriveLocalGoalMarket(rates, definition, "outright-win");
+  return !marginal.available && marginal.reason === "invalid-definition"
+    ? deriveLocalRegulationScoreMarket(rates, definition, "joint-score") : marginal;
+}
+
 function deriveLocalRegulationScoreMarket(rates: LocalPoissonRates, definition: GoalMarketDefinition,
-  support: NonNullable<ReturnType<typeof localRegulationScoreSupport>>): GoalDerivationResult {
+  support: NonNullable<ReturnType<typeof localRegulationScoreSupport>> | "joint-score"): GoalDerivationResult {
   let model = localRegulationScores.get(rates);
   if (!model || model.home !== rates.home || model.away !== rates.away) {
     if (!localPoissonRatesSchema.safeParse(rates).success) return { available: false, reason: "invalid-distribution" };
@@ -300,7 +316,8 @@ function deriveLocalRegulationScoreMarket(rates: LocalPoissonRates, definition: 
   }
   const { homeMass, awayMass } = model;
   const homeZero = homeMass[0]!, awayZero = awayMass[0]!;
-  const states = support === "margin" ? model.marginStates ??= scoreMarginStates(homeMass, awayMass)
+  const states = support === "joint-score" ? model.jointStates ??= jointScoreStates(homeMass, awayMass)
+    : support === "margin" ? model.marginStates ??= scoreMarginStates(homeMass, awayMass)
     : support === "exact-score" ? exactScoreStates(definition, homeMass, awayMass)
       : [scoreState(0, 0, homeZero * awayZero), scoreState(0, 1, homeZero * (1 - awayZero)),
         scoreState(1, 0, (1 - homeZero) * awayZero), scoreState(1, 1, (1 - homeZero) * (1 - awayZero))];

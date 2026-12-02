@@ -160,6 +160,9 @@ export const MatchPredictions = memo(function MatchPredictions() {
           <Values>
             <dl>
               <div><dt>{messages.text("details.probability")}</dt><dd>{percent(messages, featured.probability)}</dd></div>
+              {featured.forecast?.confidence !== undefined && <div>
+                <dt>{messages.text("details.confidence")}</dt><dd>{messages.number(featured.forecast.confidence)}/100</dd>
+              </div>}
               {featured.odds && <div>
                 <dt>{messages.text(featured.priceKind ? oddsLabels[featured.priceKind] : "feed.filters.oddsLabel")}</dt>
                 <dd title={quote ? bookmakerOddsSource(quote, messages) : undefined}>

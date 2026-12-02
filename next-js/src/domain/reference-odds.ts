@@ -20,7 +20,7 @@ export type ReferenceOddsOffer = ReferenceOddsSelection & ReferenceOddsSource & 
   state: "open" | "suspended" | "withdrawn"; price: string | null;
 }>;
 export type ReferenceBookmakerPolicy = Readonly<{ preferredBookmakerId?: number;
-  fallbackBookmakerIds?: readonly number[]; requestedBookmakerId?: number }>;
+  fallbackBookmakerIds?: readonly number[]; requestedBookmakerId?: number; highestPrice?: boolean }>;
 export type ReferenceOddsResult<Offer extends ReferenceOddsOffer> =
   | Readonly<{ state: "available"; offer: Offer; requestedBookmakerId: number | null;
     sourceId: string; actualBookmakerId: number | null; fallback: "none" | "configured" | "freshest" }>
@@ -80,11 +80,15 @@ export function resolveReferenceOdds<Offer extends ReferenceOddsOffer>(selection
   const fresh = exact.filter((offer) => policy.asOf - offer.checkedAt <= policy.freshnessMs &&
     (offer.providerUpdatedAt === null || policy.asOf - offer.providerUpdatedAt <= policy.freshnessMs));
   const valid = fresh.filter(({ state, price }) => state === "open" && price !== null && parseDecimalOdds(price) !== null);
-  const preferred = valid.find(({ bookmakerId }) => bookmakerId === policy.preferredBookmakerId);
-  const fallback = policy.fallbackBookmakerIds?.map((id) => valid.find(({ bookmakerId }) => bookmakerId === id)).find(Boolean);
+  if (policy.highestPrice) valid.sort((left, right) => {
+    const difference = parseDecimalOdds(right.price!)!.scaled - parseDecimalOdds(left.price!)!.scaled;
+    return difference < 0n ? -1 : difference > 0n ? 1 : sourcesInOrder(left, right);
+  });
+  const preferred = policy.highestPrice ? undefined : valid.find(({ bookmakerId }) => bookmakerId === policy.preferredBookmakerId);
+  const fallback = policy.highestPrice ? undefined : policy.fallbackBookmakerIds?.map((id) => valid.find(({ bookmakerId }) => bookmakerId === id)).find(Boolean);
   const offer = preferred ?? fallback ?? valid[0];
   if (offer) return { state: "available", offer, requestedBookmakerId: requested, sourceId: offer.sourceId,
-    actualBookmakerId: offer.bookmakerId, fallback: requested !== null || preferred ? "none" : fallback ? "configured" : "freshest" };
+    actualBookmakerId: offer.bookmakerId, fallback: requested !== null || preferred || policy.highestPrice ? "none" : fallback ? "configured" : "freshest" };
   const observed = exact[0];
   return { state: "unavailable", requestedBookmakerId: requested, reason: requested !== null ? "requested-bookmaker-unavailable"
     : fresh.some(({ state }) => state === "suspended") ? "suspended" : exact.length && !fresh.length ? "stale" : "missing",

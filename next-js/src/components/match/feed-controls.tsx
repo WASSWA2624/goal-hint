@@ -104,7 +104,10 @@ export function FeedActiveFilterSummary({ query, today, leagues }: {
   if (query.result) entries.push({ label: `${messages.text("feed.filters.result")}: ${messages.text(`performance.${query.result}`)}`, title: messages.text("feed.filters.result") });
   if (query.time) entries.push({ label: `${query.time.from}–${query.time.to}`, title: query.time.zone });
   if (!isAnyProbability(query.probability)) entries.push({ label: probabilityFilterLabel(query.probability, messages), title: messages.text("feed.filters.probabilityLabel") });
+  if (query.minimumConfidence !== undefined) entries.push({ label: `${messages.text("feed.filters.minimumConfidence")} ≥ ${formatProbabilityValue(query.minimumConfidence)}`,
+    title: messages.text("feed.filters.minimumConfidence") });
   if (query.odds) entries.push({ label: `${messages.text("feed.filters.oddsLabel")}: ${formatOddsRange(query.odds)}`, title: messages.text("feed.filters.oddsLabel") });
+  else if (query.oddsRequired) entries.push({ label: messages.text("feed.filters.oddsRequired"), title: messages.text("feed.filters.oddsLabel") });
   if (query.search) entries.push({ label: `${messages.text("feed.search.submit")}: ${query.search}`, title: query.search });
   return <AppliedSummary data-active-filter-summary data-quiet={panelFilterCount(query) === 0 && !query.search && !query.result || undefined}>
     <SummaryLabel>{messages.text("feed.filters.showing")}</SummaryLabel>
@@ -125,6 +128,8 @@ export function FeedAppliedSummary({ query, leagues }: { query: FeedQuery; leagu
     {leagueNames.length > 0 && <> · {leagueNames.join(", ")}</>}
     {query.countries.length > 0 && <> · {query.countries.join(", ")}</>}
     {!isAnyProbability(query.probability) && <> · {probabilityFilterLabel(query.probability, messages)}</>}
+    {query.minimumConfidence !== undefined && <> · {messages.text("feed.filters.minimumConfidence")} ≥ {formatProbabilityValue(query.minimumConfidence)}</>}
+    {query.oddsRequired && <> · {messages.text("feed.filters.oddsRequired")}</>}
     {query.result && <> · {messages.text("feed.filters.result")}: {messages.text(`performance.${query.result}`)}</>}
     {query.search && <> · {messages.text("feed.filters.search")}: “{query.search}”</>}
   </FeedNote>;

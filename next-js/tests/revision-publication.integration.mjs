@@ -5,10 +5,12 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import test from 'node:test';
 import { getReportingDate } from '../src/domain/calendar.ts';
-import { LEGACY_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, legacyLocalFirstGoalMarketDefinitions, liveGoalMarketDefinitions,
+import { COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, goalDefinitionsForLocalFirstProfile, LEGACY_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, legacyLocalFirstGoalMarketDefinitions, liveGoalMarketDefinitions,
   LOCAL_FIRST_GOAL_EVALUATION_PROFILE, localFirstGoalMarketDefinitions } from '../src/domain/goal-market-definitions.ts';
-import { LEGACY_LOCAL_FIRST_MARKET_REGISTRY_VERSION, LOCAL_FIRST_MARKET_REGISTRY_VERSION } from '../src/domain/market-registry.ts';
+import { COMPLETE_LOCAL_FIRST_MARKET_REGISTRY_VERSION, LEGACY_LOCAL_FIRST_MARKET_REGISTRY_VERSION, LOCAL_FIRST_MARKET_REGISTRY_VERSION } from '../src/domain/market-registry.ts';
 import { marketRules, validateMarketSnapshot } from '../src/domain/markets.ts';
+import { defaultOfficialBestPickPolicy } from '../src/domain/official-best-pick.ts';
+import { predictionPickCatalogue } from '../src/domain/prediction-pick-catalogue.ts';
 import { parseRuntimePolicy } from '../src/server/config/runtime-policy.ts';
 import { createDatabase } from '../src/server/database/client.ts';
 import { buildEvidenceSnapshot } from '../src/server/evidence/evidence-snapshot.ts';
@@ -17,6 +19,7 @@ import { createFootballCatalogStore } from '../src/server/football/catalog-mysql
 import { createFootballCatalogImporter } from '../src/server/football/catalog-service.ts';
 import { goalProbabilities, localGoalModelVersion } from '../src/server/intelligence/local-goals-model.ts';
 import { createMysqlJobQueue } from '../src/server/jobs/job-mysql-store.ts';
+import { readOfficialBestPickFixtureHistory } from '../src/server/matches/official-best-pick-store.ts';
 import { createMysqlModelVersionStore } from '../src/server/predictor/predictor-mysql-store.ts';
 import { createModelPin } from '../src/server/predictor/predictor-input.ts';
 import { preparePublishedExtendedPicks, publishedExtendedPickFromRow } from '../src/server/predictions/extended-market-picks.ts';
@@ -26,7 +29,8 @@ import { readGoalMarketExtension } from '../src/server/predictions/goal-market-s
 import { createRevisionPublicationService } from '../src/server/predictions/publication-service.ts';
 import { RevisionPublicationError } from '../src/server/predictions/publication-contract.ts';
 import { unavailableForecastMarkets } from '../src/server/predictions/forecast-decision.ts';
-import { LEGACY_LOCAL_FIRST_FORECAST_CASCADE, LIVE_FORECAST_CASCADE, LOCAL_FIRST_FORECAST_CASCADE } from '../src/server/fallback/fallback-contract.ts';
+import { readFixturePickPredictions, readUnavailableFixturePickPredictions } from '../src/server/predictions/fixture-pick-store.ts';
+import { COMPLETE_LOCAL_FIRST_FORECAST_CASCADE, LEGACY_LOCAL_FIRST_FORECAST_CASCADE, LIVE_FORECAST_CASCADE, LOCAL_FIRST_FORECAST_CASCADE } from '../src/server/fallback/fallback-contract.ts';
 import { createForecastRecovery } from '../src/server/refresh/forecast-recovery.ts';
 import { createMysqlRefreshStore } from '../src/server/refresh/refresh-mysql-store.ts';
 import { createMysqlDailySelectionStore } from '../src/server/selection/selection-mysql-store.ts';
@@ -50,7 +54,7 @@ const catalogTables = ['FootballCatalogLock','FootballTeam','FootballTeamProvide
 const appendOnly = ['EvidenceSourceVersion','FixtureEvidenceSnapshot','FixtureEvidenceSnapshotSource','ModelVersion',
   'PredictionSet','MarketPrediction','PredictionSchedule','PredictionAudit','DailyRunManifest',
   'PredictionRefreshResult','PredictionRefreshStage','PredictionRefreshOutcome','PredictionPublicationBarrier','PredictionChangeEvent','PredictionQuote',
-  'GoalMarketExtension','ExtendedMarketPublishedPick'];
+  'GoalMarketExtension','ExtendedMarketPublishedPick','FixturePickPrediction','OfficialBestPickRevision'];
 
 test('atomic revision publication on isolated genuine MySQL', { timeout: 600_000 }, async (t) => {
   let instance;
@@ -293,6 +297,8 @@ test('atomic revision publication on isolated genuine MySQL', { timeout: 600_000
         registryVersion: LEGACY_LOCAL_FIRST_MARKET_REGISTRY_VERSION, definitions: legacyLocalFirstGoalMarketDefinitions },
       { cascade: LOCAL_FIRST_FORECAST_CASCADE, evaluationProfile: LOCAL_FIRST_GOAL_EVALUATION_PROFILE,
         registryVersion: LOCAL_FIRST_MARKET_REGISTRY_VERSION, definitions: localFirstGoalMarketDefinitions },
+      { cascade: COMPLETE_LOCAL_FIRST_FORECAST_CASCADE, evaluationProfile: COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE,
+        registryVersion: COMPLETE_LOCAL_FIRST_MARKET_REGISTRY_VERSION, definitions: goalDefinitionsForLocalFirstProfile(COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE) },
     ]) await t.test(`local-first decisions seal exact ${registryVersion} probabilities and replay across replicas`, async () => {
       const target = await setup(), { lease } = target;
       const rates = { home: 1.6, away: 1 }, observedAt = target.snapshot.context.analysisAt + 1000;
@@ -313,7 +319,8 @@ test('atomic revision publication on isolated genuine MySQL', { timeout: 600_000
             .map((family) => [family, { ai: 'not-requested', local: 'candidate', provider: 'not-requested', selected: 'local-engine' }])) } };
       const basePolicy = publicationPolicy();
       const options = { recordForecastDecision: true, authority: publicationAuthority({ verifyGoalExtension: () => true }),
-        policy: publicationPolicy({ sources: { ...basePolicy.sources, 'local-engine': basePolicy.sources.ai } }) };
+        policy: publicationPolicy({ sources: { ...basePolicy.sources, 'local-engine': basePolicy.sources.ai } }),
+        officialBestPick: { policy: defaultOfficialBestPickPolicy, oddsPermitted: () => false } };
       const service = publisher(a, options), replica = publisher(b, options), refresh = createMysqlRefreshStore(a, queue);
       assert.equal(await refresh.start(lease, 'fallback'), true);
       await refresh.complete(lease, 'fallback', { status: 'candidate', candidate });
@@ -342,9 +349,9 @@ test('atomic revision publication on isolated genuine MySQL', { timeout: 600_000
       assert.equal(decisionMarket.confidence.sample.homeEffectiveMatches, String(provenance.sample.homeEffectiveMatches));
       assert.ok(decision.markets.some((row) => row.marketKey === 'goal:full-time:totals:total:5.5:binary'));
       assert.equal(decision.markets.some((row) => row.marketKey === 'goal:full-time:totals:away:6.5:binary'),
-        cascade === LEGACY_LOCAL_FIRST_FORECAST_CASCADE);
+        cascade !== LOCAL_FIRST_FORECAST_CASCADE);
       assert.equal(decision.markets.some((row) => row.marketKey === 'goal:full-time:totals:away:5.25:asian'),
-        cascade === LOCAL_FIRST_FORECAST_CASCADE);
+        cascade !== LEGACY_LOCAL_FIRST_FORECAST_CASCADE);
       assert.equal(await b.query((tx) => tx.predictionQuote.count({ where: { revisionId } })), 0);
       const [stored] = await b.query((tx) => tx.$queryRaw`SELECT
         JSON_TYPE(JSON_EXTRACT(resultJson, '$.forecastDecision.topPick.winProbability')) AS probabilityType,
@@ -358,8 +365,44 @@ test('atomic revision publication on isolated genuine MySQL', { timeout: 600_000
         WHERE published.id=${revisionId} AND market.family='match-result'`);
       assert.deepEqual(numeric, { probabilityType: 'DOUBLE', probability: probabilities['match-result']['away-win'] });
       assert.deepEqual(await replica.resultForAttempt(result.refresh.id), result);
-      assert.deepEqual(await replica.publish(input, lease), result);
+      assert.deepEqual(await Promise.all([replica.publish(input, lease), service.publish(input, lease)]), [result, result]);
       assert.deepEqual(await counts(target.fixture.id), { sets: 1, results: 1, events: 1 });
+      const picks = (await b.query((tx) => readFixturePickPredictions(tx, [revisionId]))).get(revisionId);
+      const official = await b.query((tx) => readOfficialBestPickFixtureHistory(tx, target.fixture.id));
+      if (cascade === COMPLETE_LOCAL_FIRST_FORECAST_CASCADE) {
+        assert.equal(picks.length, predictionPickCatalogue.length);
+        const key = 'goal:full-time:totals:home:6.5:binary';
+        const over = picks.find(({ marketKey, pickKey }) => marketKey === key && pickKey === 'over');
+        const sealed = decision.markets.find(({ marketKey }) => marketKey === key);
+        assert.equal(over.probability, Number(sealed.selections.find(({ key }) => key === 'over').winProbability));
+        assert.equal(over.confidence, 77);
+        assert.equal(picks.find(({ marketKey }) => marketKey === 'goal:half-time:result').status, 'unavailable');
+        assert.equal(official.length, 1);
+        assert.equal(official[0].revisionId, revisionId);
+        assert.equal(official[0].decision.status, 'abstained');
+        assert.equal(official[0].decision.code, 'NO_ELIGIBLE_BEST_PICK');
+      } else {
+        assert.equal(picks, undefined);
+        assert.deepEqual(official, []);
+      }
+    });
+
+    await t.test('a complete no-model attempt persists the unavailable catalogue without accepting a forecast revision', async () => {
+      const target = await setup(), { lease } = target, base = emptyCandidate(target.input.candidate);
+      const candidate = { ...base, context: { ...base.context, pin: null }, audit: {
+        aiStatus: 'denied', aiReason: 'unconfigured', providerStatus: 'not-requested', providerReason: null, localStatus: 'unavailable',
+        sourceCascade: COMPLETE_LOCAL_FIRST_FORECAST_CASCADE, transitions: Object.fromEntries(Object.keys(base.markets)
+          .map((family) => [family, { ai: 'not-requested', local: 'unavailable', provider: 'not-requested', selected: null }])),
+      } };
+      const service = publisher(a), refresh = createMysqlRefreshStore(a, queue);
+      assert.equal(await refresh.start(lease, 'fallback'), true);
+      await refresh.complete(lease, 'fallback', { status: 'retain-previous-or-unavailable', candidate });
+      const result = await service.publish({ ...target.input, candidate, generationCompletedAt: at }, lease);
+      assert.equal(result.refresh.outcome, 'unavailable');
+      assert.equal(result.revision, null);
+      const predictions = (await b.query((tx) => readUnavailableFixturePickPredictions(tx, [target.fixture.id]))).get(target.fixture.id);
+      assert.equal(predictions.length, predictionPickCatalogue.length);
+      assert.ok(predictions.every(({ status, probability, unavailableReason }) => status === 'unavailable' && probability === null && unavailableReason));
     });
     await t.test('forecast recovery skips exhausted jobs and repairs sealed abstention without a new attempt', async () => {
       const target = await setup(), { lease } = target, { type, handlerVersion } = lease.job.envelope;

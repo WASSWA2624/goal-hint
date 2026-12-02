@@ -346,6 +346,18 @@ accounts can connect over TLS to their intended database and that a zero-row
 query against the other environment is denied. Check both migration ledgers
 and repeat the HTTPS smoke checks.
 
+For the exhaustive prediction rollout, apply the pick prediction and official
+decision migrations on each environment before starting the matching web and
+worker releases. Give the web and Best Slips publisher roles `SELECT` on
+`FixturePickPrediction` and `OfficialBestPickRevision`. Give the football
+worker `SELECT, INSERT` on both tables. Use the actual environment-scoped role
+names and the existing privileged grant procedure. Verify the two official
+decision append-only triggers as well as the table constraints, indexes and
+completed migration ledger. The existing cycle-operation grant covers the
+frozen snapshot. The web release exposes the owner-only audit at
+`/api/admin/predictions/official?fixtureId=<fixture-uuid>`. It returns recent
+current revisions and the applicable frozen decision.
+
 For code recovery, package the earlier clean GitHub commit and run the same
 commands with `--restore --commit <earlier-full-sha>`. The earlier commit must
 be reachable from the current environment branches and its migration inventory

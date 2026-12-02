@@ -14,6 +14,7 @@ import { selectionRunWindow, storedSelectionManifest } from "../selection/select
 import { MatchFeedError } from "./feed-error.ts";
 import type { FeedSearch } from "./feed-search.ts";
 import { feedSelectedPickJoin } from "./feed-selected-picks.ts";
+import { searchesPredictionOutcomes } from "./default-featured-scope.ts";
 export { exactLegacyFeedPickSource, exactExtendedFeedPickSource } from "./feed-selected-picks.ts";
 
 type Tx = Prisma.TransactionClient;
@@ -37,11 +38,14 @@ export const displayedSet = Prisma.sql`CASE
       WHEN c.state='open' THEN c.currentSetId WHEN c.state='closed' THEN c.lockedSetId
       WHEN c.state='void' THEN COALESCE(c.lockedSetId,c.currentSetId,
         (SELECT p.id FROM PredictionSet p WHERE p.cycleId=c.id ORDER BY p.cycleRevision DESC LIMIT 1)) END`;
+export const hasStoredForecastAttempt = Prisma.sql`(rp.id IS NOT NULL OR EXISTS (
+  SELECT 1 FROM PredictionRefreshResult attempt WHERE attempt.fixtureId=f.id AND attempt.cycleId=c.id
+    AND attempt.outcome='unavailable' AND EXISTS (
+      SELECT 1 FROM FixturePickPrediction pick WHERE pick.refreshResultId=attempt.id)))`;
 
 const archivedFixtureStatuses = [...completedFixtureStatuses, "postponed"] as const;
 export function historicalFeedCutoff(query: FeedQuery, range: ReportingDateRange, today: ReportingDate): UtcInstant | null {
-  if (range.startDate >= today || query.picks === "only" || !isAnyProbability(query.probability) || query.odds ||
-      filtersPublishedFeedOutcomes(query) || !isAnyMarkets(query.markets)) return null;
+  if (range.startDate >= today || query.picks === "only" || searchesPredictionOutcomes(query)) return null;
   return getDayBoundsInTimeZone(today, query.zone ?? query.time?.zone ?? publicPolicy.reportingTimeZone).startInclusive;
 }
 
@@ -80,10 +84,10 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
     '$.probability'))+0e0) ELSE m.selectedProbability END` : Prisma.sql`m.selectedProbability`;
   const pickSelection = preferRecommendation ? Prisma.sql`CASE WHEN ${chosen} THEN JSON_UNQUOTE(JSON_EXTRACT(rp.feedRecommendation,
     '$.selection')) ELSE m.selection END` : Prisma.sql`m.selection`;
-  const exactOutcome = filtersPublishedFeedOutcomes(query);
+  const exactOutcome = filtersPublishedFeedOutcomes(query) || publishedForecasts && searchesPredictionOutcomes(query);
   const replayScope = publishedForecasts && (exactOutcome || !isAnyMarkets(query.markets) ||
     !isAnyProbability(query.probability) || Boolean(query.odds) || query.picks === "only" || publishedOnly || query.sort.by === "probability");
-  const projected = exactOutcome || replayScope ? feedSelectedPickJoin(query, displayedSet, replayScope, providerOdds) : null;
+  const projected = exactOutcome || replayScope ? feedSelectedPickJoin(query, displayedSet, replayScope, providerOdds, exactOutcome) : null;
   const displayUsesProjection = exactOutcome ? Prisma.sql`TRUE` : projected?.replayActive ?? Prisma.sql`FALSE`;
   const projectedOr = (value: Prisma.Sql, original: Prisma.Sql) => exactOutcome ? value
     : projected ? Prisma.sql`CASE WHEN ${displayUsesProjection} THEN ${value} ELSE ${original} END` : original;

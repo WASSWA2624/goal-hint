@@ -6,7 +6,8 @@ import { addReportingDays, getReportingDate, utcInstantFromEpochMilliseconds, ty
 import { isDevelopmentDemo } from "../../domain/development-demo.ts";
 import { maximumCompetitionScope } from "../../domain/feed-query.ts";
 import { matchFeedRules } from "../../domain/match-feed.ts";
-import { performanceFamilies, performanceResponseSchema, performanceRules, performanceSources, type PerformanceCell, type PerformanceCoverage, type PerformanceLeague, type PerformanceResponse, type PerformanceSource } from "../../domain/performance.ts";
+import { officialPerformanceMarketMatches, performanceResearchFamilies, performanceResponseSchema, performanceRules, performanceSources,
+  type PerformanceCell, type PerformanceCoverage, type PerformanceLeague, type PerformanceResponse, type PerformanceSource } from "../../domain/performance.ts";
 import type { MarketFamily } from "../../domain/markets.ts";
 import { canonicalMatchSlug } from "../../domain/match-slug.ts";
 import { matchHref } from "../../domain/navigation.ts";
@@ -24,6 +25,7 @@ import { summarizePickPerformance, type PickPerformanceSample } from "../../doma
 import { performanceQuoteKey, verifiedQuotePolicy, type PerformanceQuoteBinding } from "./performance-quotes.ts";
 import { prepareDemoRange } from "../demo/read-seed.ts";
 import { demoAnalyticsCacheDescriptor } from "../demo/analytics-cache.ts";
+import { countOfficialFixtureResults, newOfficialPerformance } from "../matches/official-performance.ts";
 
 /** A trusted server binding, never an HTTP input or checksum-as-approval shortcut. */
 export type PerformancePolicyBinding = Readonly<{ protocol: EvaluationProtocol; verifyProtocol(protocol: EvaluationProtocol): boolean }>;
@@ -150,7 +152,7 @@ function createCellAccumulator(query: PerformanceQuery, family: MarketFamily, so
  * leaves memory after add(); only sufficient metric totals, bounded links, freshness
  * identities and compact publication-order return samples survive between batches. */
 export function createPerformanceAccumulator(query: PerformanceQuery, asOf: number, protocol: EvaluationProtocol | null) {
-  const families = query.market === "all" ? performanceFamilies : [query.market];
+  const families = performanceResearchFamilies(query.market);
   const cells = families.flatMap((family) => [null, ...(protocol?.horizons ?? [])].flatMap((horizon) =>
     performanceSources.map((source) => createCellAccumulator(query, family, source, horizon, protocol))));
   const groups = new Map<string | null, { competition: PerformanceLeague["competition"]; fixtureCount: number;
@@ -250,8 +252,20 @@ export function createPerformanceService(options: Readonly<{ database: DatabaseR
           // created without it; a changed or revoked original grant yields no prices.
           const grantedQuotes = evidenceFingerprint(currentQuotes) === evidenceFingerprint(quotePolicy) ? quotePolicy : null;
           const accumulator = createPerformanceAccumulator(query, asOf, active);
-          for await (const batch of readPerformanceBatches(tx, query, configured.data, grantedQuotes)) accumulator.add(batch);
-          return { response: accumulator.finish(), policyId: active?.id ?? null, quotes: grantedQuotes };
+          const official = newOfficialPerformance();
+          for await (const batch of readPerformanceBatches(tx, query, configured.data, grantedQuotes)) {
+            accumulator.add(batch);
+            official.total += batch.records.length;
+            official.unavailable += batch.records.length;
+            if ((query.source === "combined" || query.source === "local-engine") && query.model === null) {
+              await countOfficialFixtureResults(tx, official, batch.records.filter(({ cycle }) => cycle?.lockedSetId).map(({ fixture }) => fixture),
+                (choice) => officialPerformanceMarketMatches(query.market, choice.marketKey, choice.selection) &&
+                  (query.version === null || ("modelVersion" in choice && choice.modelVersion === query.version)));
+            }
+          }
+          const response = accumulator.finish();
+          return { response: { ...response, official, freshness: { ...response.freshness,
+            snapshotKey: evidenceFingerprint({ research: response.freshness.snapshotKey, official }) } }, policyId: active?.id ?? null, quotes: grantedQuotes };
         };
         let collected = await collect();
         // Revocation during streaming requires a new bounded aggregate under the remaining permissions.
@@ -264,7 +278,7 @@ export function createPerformanceService(options: Readonly<{ database: DatabaseR
         // bounded snapshot for its full month while production keeps its budget.
         timeout: demo ? 240_000 : 30_000 });
       const descriptor = publicCacheDescriptor({ kind: "performance", locale: "en", now: asOf,
-        query: { projection: 8, ...query }, range: query.range, scope: { competitionIds: [...configured.data].sort((a, b) => a - b), protocol, quotePolicy },
+        query: { projection: 9, ...query }, range: query.range, scope: { competitionIds: [...configured.data].sort((a, b) => a - b), protocol, quotePolicy },
         parse: (value) => performanceResponseSchema.parse(value) });
       let response: PerformanceResponse;
       if (demo && options.cache) {

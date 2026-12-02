@@ -2,18 +2,21 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getReportingDate } from '../src/domain/calendar.ts';
 import { bestSlipPublicationHour } from '../src/domain/best-slip-publication-hour.ts';
-import { LOCAL_FIRST_GOAL_EVALUATION_PROFILE, localFirstGoalMarketDefinitions } from '../src/domain/goal-market-definitions.ts';
+import { COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, LOCAL_FIRST_GOAL_EVALUATION_PROFILE, goalDefinitionsForLocalFirstProfile } from '../src/domain/goal-market-definitions.ts';
 import { currentFeaturedOutcome, featuredFamily } from '../src/domain/match-details.ts';
 import { matchDetailResponseSchema } from '../src/domain/match-detail.ts';
 import { matchFeedResponseSchema } from '../src/domain/match-feed.ts';
 import { marketRules, validateMarketSnapshot } from '../src/domain/markets.ts';
+import { defaultOfficialBestPickPolicy } from '../src/domain/official-best-pick.ts';
 import { gateDetailResponse, gateFeedResponse } from '../src/domain/paywall.ts';
 import { evidenceFingerprint } from '../src/server/evidence/evidence-input.ts';
-import { LOCAL_FIRST_FORECAST_CASCADE } from '../src/server/fallback/fallback-contract.ts';
+import { COMPLETE_LOCAL_FIRST_FORECAST_CASCADE, LOCAL_FIRST_FORECAST_CASCADE } from '../src/server/fallback/fallback-contract.ts';
 import { goalProbabilities } from '../src/server/intelligence/local-goals-model.ts';
 import { createMatchDetailService } from '../src/server/matches/detail-service.ts';
 import { createMatchFeedService } from '../src/server/matches/feed-service.ts';
+import { createMatchFeedSummaryService } from '../src/server/matches/feed-summary-service.ts';
 import { readFrozenLocalFeaturedPicks } from '../src/server/matches/frozen-featured-picks.ts';
+import { appendOfficialBestPickForOdds, readOfficialBestPickFixtureHistory, readOfficialFeaturedDecisions } from '../src/server/matches/official-best-pick-store.ts';
 import { createMysqlOddsStore } from '../src/server/odds/odds-mysql-store.ts';
 import { createOddsImportService } from '../src/server/odds/odds-service.ts';
 import { createSlipOddsRefreshCandidates } from '../src/server/odds/slip-odds-refresh-candidates.ts';
@@ -23,13 +26,14 @@ import { createScheduleLifecycleService } from '../src/server/predictions/lifecy
 import { createRevisionPublicationService } from '../src/server/predictions/publication-service.ts';
 import { createMysqlRefreshStore } from '../src/server/refresh/refresh-mysql-store.ts';
 import { createMysqlResultSyncStore } from '../src/server/results/result-sync-mysql-store.ts';
+import { readFeaturedSlipSelections } from '../src/server/slips/best-slip-recommendations.ts';
 import { cutoffAuthority, cutoffPolicy } from './helpers/cutoff-fixtures.mjs';
 import { lifecycleAuthority, lifecycleInput, lifecyclePolicy } from './helpers/lifecycle-fixtures.mjs';
 import { createSyntheticOddsAdapter, launchBetCatalog, oddsAuthority, oddsBounds, oddsHash, oddsPolicy, oddsRequest, rawOddsRow } from './helpers/odds-fixtures.mjs';
 import { publicationAuthority, publicationPolicy } from './helpers/publication-fixtures.mjs';
 import { withPredictionPipeline } from './prediction-pipeline.mjs';
 
-async function publishLocalForecast(p, target) {
+async function publishLocalForecast(p, target, officialBestPick) {
   const rates = { home: 1.4, away: 1.1 }, base = target.input.candidate;
   const probabilities = goalProbabilities(rates.home, rates.away);
   const resolved = validateMarketSnapshot({
@@ -49,18 +53,107 @@ async function publishLocalForecast(p, target) {
       fallback: null, timestamps: { generatedAt: at, retrievedAt: at, providerUpdatedAt: null }, flags: ['unknown-provider-update-time'],
     } : market])), issues: resolved.issues,
     audit: { aiStatus: 'denied', aiReason: 'unconfigured', providerStatus: 'not-requested', providerReason: null,
-      sourceCascade: LOCAL_FIRST_FORECAST_CASCADE, localStatus: 'candidate', transitions } };
+      sourceCascade: officialBestPick ? COMPLETE_LOCAL_FIRST_FORECAST_CASCADE : LOCAL_FIRST_FORECAST_CASCADE, localStatus: 'candidate', transitions } };
   const refresh = createMysqlRefreshStore(p.a, p.queue);
   assert.equal(await refresh.start(target.lease, 'fallback'), true);
   await refresh.complete(target.lease, 'fallback', { status: 'candidate', candidate });
   const staged = await refresh.stage(target.lease.jobId, 'fallback', 'completed');
   const policy = publicationPolicy();
-  const goalExtension = { evaluationProfile: LOCAL_FIRST_GOAL_EVALUATION_PROFILE, localPoisson: rates, definitions: localFirstGoalMarketDefinitions };
+  const evaluationProfile = officialBestPick ? COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE : LOCAL_FIRST_GOAL_EVALUATION_PROFILE;
+  const goalExtension = { evaluationProfile, localPoisson: rates, definitions: goalDefinitionsForLocalFirstProfile(evaluationProfile) };
   const publisher = createRevisionPublicationService({ database: p.a, queue: p.queue,
     policy: publicationPolicy({ sources: { ...policy.sources, 'local-engine': policy.sources.ai } }),
+    ...(officialBestPick ? { officialBestPick, recordForecastDecision: true } : {}),
     authority: publicationAuthority({ verifyGoalExtension: (value) => evidenceFingerprint(value.goalExtension) === evidenceFingerprint(goalExtension) }) });
   return publisher.publish({ ...target.input, candidate, generationCompletedAt: staged.at, goalExtension }, target.lease);
 }
+
+test('exhaustive predictions, current official pick, automatic legs and cutoff share the sealed exact identity', { timeout: 480_000 }, async (t) => {
+  await withPredictionPipeline(t, async (p) => {
+    const providerId = 3005, target = await p.setup(providerId);
+    const official = { policy: defaultOfficialBestPickPolicy, oddsPermitted: () => true };
+    const published = await publishLocalForecast(p, target, official);
+    assert.equal(published.refresh.outcome, 'published');
+    await p.queue.acknowledge(target.lease);
+    const { fixture: { id }, cycle: { kickoffAt, cutoffAt } } = target, revisionId = published.revision.id;
+    const readCurrent = () => p.a.query((tx) => readOfficialFeaturedDecisions(tx, [revisionId], p.now()).then((values) => values.get(revisionId)));
+    assert.equal((await readCurrent()).code, 'NO_ELIGIBLE_BEST_PICK');
+
+    const accountId = oddsHash('official-exhaustive-display');
+    await p.a.query((tx) => tx.apiQuotaAccount.create({ data: { id: accountId } }));
+    const date = getReportingDate(kickoffAt), clock = { now: p.now }, policy = oddsPolicy({ bookmakerScope: 'all' });
+    const { adapter, state } = createSyntheticOddsAdapter(clock);
+    state.bets = launchBetCatalog();
+    const importer = createOddsImportService({ adapter: adapter.odds,
+      store: createMysqlOddsStore(p.a, { onPreMatchReceipt: (tx, receipt) => appendOfficialBestPickForOdds(tx, receipt, official) }),
+      clock, accountId: () => accountId, authority: oddsAuthority({ publicDisplay: true }, policy), bounds: () => oddsBounds(p.now()) });
+    assert.equal((await importer.importCatalog(oddsRequest('bets', p.now(), { policy }))).status, 'complete');
+    async function importPrices(at, odds) {
+      p.setTime(at);
+      state.rows = [rawOddsRow(providerId, kickoffAt, { bets: [
+        { id: 5, name: 'Goals Over/Under', values: [{ value: 'Over 1.5', odd: odds }] },
+        { id: 8, name: 'Both Teams Score', values: [{ value: 'Yes', odd: '1.46' }] },
+      ] })];
+      const result = await importer.importDate(oddsRequest('prices', p.now(), { date, policy }));
+      assert.equal(result.outcomes.apply, 1);
+    }
+    await importPrices(p.now() + 1_000, '1.67');
+    const current = await readCurrent();
+    assert.equal(current.status, 'priced', current.reason);
+    assert.equal(current.marketKey, 'goal:full-time:totals:total:1.5:binary');
+    assert.equal(current.selection, 'over');
+    assert.equal(current.quote.decimal, '1.67');
+    assert.equal(current.confidence, 77);
+
+    const feed = await createMatchFeedService({ database: p.a, competitionIds: [39], clock, providerOdds: true }).query({ date }, { publishedForecasts: true });
+    const fixture = feed.records.find(({ fixtureId }) => fixtureId === id);
+    assert.deepEqual([fixture.featuredPrediction.key, fixture.featuredPrediction.selection, fixture.featuredPrediction.probability],
+      [current.marketKey, current.selection, current.probability]);
+    const slips = await p.a.query(tx => readFeaturedSlipSelections(tx, [fixture], p.now(), undefined, true));
+    assert.deepEqual(slips.map(({ family, selection, probability, odds }) => [family, selection, probability, odds]),
+      [['total-goals', 'over-1.5', current.probability, '1.67']]);
+
+    await importPrices(cutoffAt - 5_000, '1.56');
+    await importPrices(cutoffAt, '1.81');
+    const cutoff = createCutoffLockingService({ database: p.a, queue: p.queue, policy: cutoffPolicy(), authority: cutoffAuthority(),
+      featuredPicks: { extendedMarkets: true, officialPolicy: official.policy, oddsPermitted: official.oddsPermitted } });
+    const close = () => cutoff.close(p.target(target));
+    const [closed, repeated] = await Promise.all([close(), close()]);
+    assert.deepEqual(repeated, closed);
+    const readFrozen = () => p.a.query(tx => readFrozenLocalFeaturedPicks(tx, [id]).then((values) => values.get(id)));
+    const frozen = await readFrozen();
+    assert.equal(frozen.selectedAt, cutoffAt - 1);
+    assert.equal(frozen.quote.decimal, '1.56');
+    assert.equal(frozen.probability, current.probability);
+    assert.equal(frozen.modelVersion, current.modelVersion);
+    await importPrices(cutoffAt + 1_000, '1.91');
+    assert.deepEqual(await readFrozen(), frozen);
+    const audit = await p.a.query(tx => readOfficialBestPickFixtureHistory(tx, id));
+    assert.deepEqual(audit.map(({ decision }) => decision.status === 'priced' ? decision.quote.decimal : decision.code),
+      ['1.56', '1.67', 'NO_ELIGIBLE_BEST_PICK']);
+    const summary = createMatchFeedSummaryService({ database: p.a, clock, competitionIds: [39], providerOdds: true });
+    const readPerformance = () => summary.query({ date }, { publishedForecasts: true }).then(({ performance }) => performance);
+    const pending = await readPerformance();
+    assert.deepEqual([pending.won, pending.lost, pending.pending], [0, 0, 1]);
+
+    const lifecycle = createScheduleLifecycleService({ database: p.a, cutoff, policy: lifecyclePolicy(), authority: lifecycleAuthority() });
+    const results = createMysqlResultSyncStore({ database: p.a, accountId, lifecycle });
+    for (const [status, elapsed] of [['1H', 30_000], ['FT', 7_200_000]]) {
+      p.setTime(kickoffAt + elapsed);
+      const goals = { home: 2, away: 0 };
+      const observation = parseLifecycleInput(lifecycleInput(target, p.now(), { status, actualStartedAt: kickoffAt,
+        raw: { goals, ...(status === 'FT' ? { score: { fulltime: goals } } : {}) } }));
+      const lease = await results.acquire(oddsHash(`official-price-result-owner:${status}`), 30_000);
+      assert.ok(lease);
+      const batch = { id: oddsHash(`official-price-result:${status}`), accountId, policyHash: oddsHash('official-price-results'),
+        receivedAt: p.now(), channel: 'ids', date: null, requestedIds: [providerId], observations: [observation], error: null, requestsDispatched: 1 };
+      try { await results.save(lease, batch); await results.apply(lease, batch); } finally { await results.release(lease); }
+    }
+    const settled = await readPerformance();
+    assert.deepEqual([settled.won, settled.lost, settled.pending], [1, 0, 0], 'Only the frozen Over 1.5 counts after 2–0, even though BTTS Yes lost.');
+    assert.deepEqual(await readFrozen(), frozen);
+  }, { migrationTimeoutMs: 300_000 });
+});
 
 test('Matches and Match Details preserve one exact Local Engine featured quote and settle its locked selection', { timeout: 480_000 }, async (t) => {
   await withPredictionPipeline(t, async (p) => {

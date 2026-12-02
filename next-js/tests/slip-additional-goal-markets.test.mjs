@@ -4,7 +4,7 @@ import { snapshotCardPrediction } from "../src/domain/match-card.ts";
 import { buildSlips, parseSlipCriteria, serializeSlipCriteria } from "../src/domain/slip-builder.ts";
 import { slipSelectionCard } from "../src/domain/slip-card.ts";
 import { canonicalSlipConfigurationParameters, slipConfigurationCriteria } from "../src/domain/slip-configurations.ts";
-import { additionalSlipGoalMarkets, allowedSlipMarketOutcomes, slipMarketSelections, slipTeamGoalMode } from "../src/domain/slip-markets.ts";
+import { additionalSlipGoalMarket, additionalSlipGoalMarkets, allowedSlipMarketOutcomes, slipMarketSelections, slipTeamGoalMode } from "../src/domain/slip-markets.ts";
 import { slipMatchWatch, slipMatchWatchSchema } from "../src/domain/slip-match-refresh.ts";
 import { slipResultView, slipSnapshotSchema } from "../src/domain/slip-snapshot.ts";
 import { slipRevisionMatches } from "../src/server/slips/slip-forecast.ts";
@@ -22,6 +22,32 @@ test("all team-total outcomes round-trip in saved criteria without changing the 
   assert.deepEqual(restored.outcomes["team-goals"], [...slipMarketSelections["team-goals"]]);
   assert.equal(serializeSlipCriteria(restored).get("picks.total-goals"), "under-2.5,over-1.5");
   assert.throws(() => parseSlipCriteria({ markets: "team-goals", "picks.team-goals": "under-3.5" }, today));
+});
+
+test("manual goal lines use the requested inclusive probability and require their own quote", () => {
+  const { record, reference } = additionalGoalFixture();
+  const market = additionalSlipGoalMarket("goal:full-time:totals:home:0.5:binary");
+  const input = {
+    ...record, selectionPrices: [],
+    additionalGoalForecast: { reference, markets: [{ key: market.key, source: "local-poisson", probabilities: { under: 0.6, over: 0.4 } }] },
+  };
+  const criteria = parseSlipCriteria({
+    markets: "team-goals", "picks.team-goals": market.under, probMin: "60", totalMin: "1.01", teamsMax: "1",
+  }, today);
+  const build = (record, criteria) => buildSlips(criteria, [record], now, undefined, { allowPublishedFallback: true });
+  const otherPickPrice = {
+    family: "team-goals", selection: market.over, basis: "bookmaker", price: "2.50", retrievedAt: now - 1,
+    providerUpdatedAt: null, bookmaker: { id: 8, name: "Bookmaker 8" },
+  };
+  const unpriced = build({ ...input, selectionPrices: [otherPickPrice] }, criteria);
+  assert.equal(unpriced.slips.length, 0);
+  assert.equal(unpriced.excludedMissingOdds, 1);
+  const priced = { ...input, selectionPrices: [{ ...otherPickPrice, selection: market.under, price: "1.75" }] };
+  const [leg] = build(priced, criteria).slips[0].selections;
+  assert.equal(leg.selection, market.under);
+  assert.equal(leg.probability, 0.6);
+  assert.equal(leg.odds, "1.75");
+  assert.equal(build(priced, { ...criteria, probMin: 70 }).slips.length, 0);
 });
 
 test("team goals can keep either side Automatic while the other uses exact saved outcomes", async () => {

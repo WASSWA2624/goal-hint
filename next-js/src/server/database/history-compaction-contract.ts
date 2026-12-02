@@ -30,7 +30,7 @@ export type CompactionTable = keyof typeof COMPACTION_TABLES;
 /** Structurally referenced or runbook-retained history. The census never classifies these tables. */
 export const NEVER_COMPACTED = Object.freeze([
   ...["PredictionSet", "MarketPrediction", "PredictionCycle", "PredictionSchedule", "PredictionAudit", "PredictionCycleOperation",
-    "PredictionRefreshResult", "PredictionPublicationBarrier"].map((table) => ({ table, reason: "forecast-history" })),
+    "PredictionRefreshResult", "PredictionPublicationBarrier", "FixturePickPrediction"].map((table) => ({ table, reason: "forecast-history" })),
   ...["MarketSettlementRevision", "ExtendedMarketSettlementRevision", "SettlementBatch", "SettlementEventReceipt",
     "ImpliedMarketResultEvidence", "GoalMarketExtension", "ImpliedMarketExtension"].map((table) => ({ table, reason: "settlement-and-correction" })),
   { table: "PredictionChangeEvent", reason: "replay-cursor" }, { table: "FixtureResult", reason: "result-chain" },

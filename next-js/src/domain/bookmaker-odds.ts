@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { parseDecimalOdds } from "./odds.ts";
 import type { MarketFamily } from "./markets.ts";
+import { legacyForecastOutcome } from "./legacy-goal-market-identities.ts";
 import { binaryGoalTotalOddsMapping, fullTimeTeamTotalOddsMapping, launchOddsMapping } from "./odds-markets.ts";
 import { preMatchReferenceOddsFreshMs, resolveReferenceOdds, type ReferenceBookmakerPolicy, type ReferenceOddsOffer, type ReferenceOddsSelection }
   from "./reference-odds.ts";
@@ -85,7 +86,7 @@ export const featuredBookmakerBetIds = Object.freeze([...launchOddsMapping.map((
 export const replayBookmakerBetIds = Object.freeze([...featuredBookmakerBetIds, ...Object.values(fullTimeTeamTotalOddsMapping).map(({ betId }) => betId)]);
 
 function binaryGoalQuote(odds: PreMatchBookmakerOdds | null | undefined, marketKey: string, selection: string,
-  teamTotals: boolean, requestedBookmakerId?: number) {
+  teamTotals: boolean, requestedBookmakerId?: number, highestPrice = false) {
   if (!odds || (selection !== "over" && selection !== "under")) return null;
   const identity = /^goal:(full-time|half-time):totals:(total|home|away):(\d+\.5):binary$/u.exec(marketKey);
   if (!identity) return null;
@@ -95,7 +96,17 @@ function binaryGoalQuote(odds: PreMatchBookmakerOdds | null | undefined, marketK
     : teamTotals && period === "full-time" && (scope === "home" || scope === "away") ? fullTimeTeamTotalOddsMapping[scope] : null;
   if (!mapping) return null;
   const label = `${selection === "over" ? "Over" : "Under"} ${line}`;
-  return bookmakerReferencePrice(odds, mapping, label, period, requestedBookmakerId === undefined ? {} : { requestedBookmakerId });
+  return bookmakerReferencePrice(odds, mapping, label, period, { highestPrice, ...(requestedBookmakerId !== undefined && { requestedBookmakerId }) });
+}
+
+export function exactPredictionPrice(odds: PreMatchBookmakerOdds | null | undefined, marketKey: string, pickKey: string) {
+  if (!odds) return null;
+  const legacy = legacyForecastOutcome(marketKey, pickKey);
+  const mapping = legacy && launchOddsMapping.find((entry) => entry.family === legacy.family);
+  const label = mapping && legacy && Object.entries(mapping.selections).find(([key]) => key === legacy.selection)?.[1];
+  const quote = mapping && label ? bookmakerReferencePrice(odds, mapping, label, "full-time", { highestPrice: true })
+    : binaryGoalQuote(odds, marketKey, pickKey, true, undefined, true);
+  return quote?.state === "available" ? quote.offer.price : null;
 }
 
 /** Provider prices are matched by verified bet identity and exact outcome and line. */

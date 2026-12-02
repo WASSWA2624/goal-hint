@@ -42,7 +42,7 @@ const appendOnly = ['EvidenceSourceVersion','FixtureEvidenceSnapshot','FixtureEv
   'FixtureResult','ResultProviderObservation','SettlementBatch','MarketSettlementRevision','SettlementEventReceipt',
   'OddsImportBatch','OddsBetObservation','ProviderOddsSnapshot','RecoveredPreMatchOddsSnapshot',
   'GoalMarketExtension','ImpliedMarketExtension','ImpliedMarketResultEvidence','ExtendedMarketSettlementRevision','ExtendedMarketPublishedPick',
-  'PredictionQuote'];
+  'PredictionQuote','FixturePickPrediction','OfficialBestPickRevision'];
 // Odds (052): the per-fixture state and public projection take column-scoped updates; no odds row is ever deleted.
 const oddsColumns = {
   FixtureOddsState: 'latestBatchId, policyHash, lastRetrievedAt, lastProviderUpdatedAt, withdrawnAt, publicVersion',

@@ -3,10 +3,10 @@ import "server-only";
 import { z } from "zod";
 import { addReportingDays, validateReportingDateRange, type ReportingDate } from "../../domain/calendar.ts";
 import { matchFeedRules } from "../../domain/match-feed.ts";
-import { performanceFamilies, performanceRules, performanceSourceSchema } from "../../domain/performance.ts";
+import { performanceMarketSchema, performanceRules, performanceSourceSchema } from "../../domain/performance.ts";
 import { MatchFeedError } from "../matches/feed-error.ts";
 
-const schema = z.strictObject({ market: z.enum(["all", ...performanceFamilies]).default("all"),
+const schema = z.strictObject({ market: performanceMarketSchema.default("all"),
   from: z.string().optional(), to: z.string().optional(), source: performanceSourceSchema.default("combined"),
   model: z.string().regex(/^[a-f0-9]{64}$/u).optional(), version: z.string().trim().min(1).max(128).regex(/^[\w.:/-]+$/u).optional(),
   leaguePage: z.string().regex(/^[1-9]\d{0,3}$/u).default("1").transform(Number),

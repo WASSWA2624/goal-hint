@@ -8,9 +8,9 @@ import type { PredictorCalibrationStatus, PredictorCalibratedOutput } from "../p
 import type { PredictorResult } from "../predictor/predictor-service.ts";
 import type { RecommendationDecision } from "../../domain/recommendation.ts";
 import type { LocalPoissonRates } from "../../domain/score-distribution-markets.ts";
-import { LEGACY_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, LOCAL_FIRST_GOAL_EVALUATION_PROFILE,
+import { COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, LEGACY_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, LOCAL_FIRST_GOAL_EVALUATION_PROFILE,
   LOCAL_FIRST_SCORE_GOAL_EVALUATION_PROFILE } from "../../domain/goal-market-definitions.ts";
-import { LEGACY_LOCAL_FIRST_MARKET_REGISTRY_VERSION, LOCAL_FIRST_MARKET_REGISTRY_VERSION,
+import { COMPLETE_LOCAL_FIRST_MARKET_REGISTRY_VERSION, LEGACY_LOCAL_FIRST_MARKET_REGISTRY_VERSION, LOCAL_FIRST_MARKET_REGISTRY_VERSION,
   SCORE_LOCAL_FIRST_MARKET_REGISTRY_VERSION } from "../../domain/market-registry.ts";
 
 /** Identity for one eligible refresh; it never supplies an old published snapshot. */
@@ -46,7 +46,9 @@ export const QUALIFIED_FORECAST_CASCADE = "qualified-ai-local-provider-v1";
 export const LEGACY_LOCAL_FIRST_FORECAST_CASCADE = "qualified-local-provider-v1";
 export const LOCAL_FIRST_FORECAST_CASCADE = "qualified-local-provider-v2";
 export const SCORE_LOCAL_FIRST_FORECAST_CASCADE = "qualified-local-provider-v3";
-const localFirstCascades = [LEGACY_LOCAL_FIRST_FORECAST_CASCADE, LOCAL_FIRST_FORECAST_CASCADE, SCORE_LOCAL_FIRST_FORECAST_CASCADE] as const;
+export const COMPLETE_LOCAL_FIRST_FORECAST_CASCADE = "qualified-local-provider-v4";
+const localFirstCascades = [LEGACY_LOCAL_FIRST_FORECAST_CASCADE, LOCAL_FIRST_FORECAST_CASCADE, SCORE_LOCAL_FIRST_FORECAST_CASCADE,
+  COMPLETE_LOCAL_FIRST_FORECAST_CASCADE] as const;
 export type LocalFirstForecastCascade = typeof localFirstCascades[number];
 export const forecastCascades = [LIVE_FORECAST_CASCADE, QUALIFIED_FORECAST_CASCADE, ...localFirstCascades] as const;
 export type ForecastCascade = typeof forecastCascades[number];
@@ -57,6 +59,7 @@ const localFirstProfiles = {
   [LEGACY_LOCAL_FIRST_FORECAST_CASCADE]: [LEGACY_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, LEGACY_LOCAL_FIRST_MARKET_REGISTRY_VERSION],
   [LOCAL_FIRST_FORECAST_CASCADE]: [LOCAL_FIRST_GOAL_EVALUATION_PROFILE, LOCAL_FIRST_MARKET_REGISTRY_VERSION],
   [SCORE_LOCAL_FIRST_FORECAST_CASCADE]: [LOCAL_FIRST_SCORE_GOAL_EVALUATION_PROFILE, SCORE_LOCAL_FIRST_MARKET_REGISTRY_VERSION],
+  [COMPLETE_LOCAL_FIRST_FORECAST_CASCADE]: [COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, COMPLETE_LOCAL_FIRST_MARKET_REGISTRY_VERSION],
 } as const;
 
 export const goalProfileForLocalFirstCascade = (value: LocalFirstForecastCascade) => localFirstProfiles[value][0];

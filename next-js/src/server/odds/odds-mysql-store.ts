@@ -592,7 +592,9 @@ export function total15OddsForBookmaker(quotes: StoredCurrentBookmakerQuotes | n
 
 /** Odds persistence. Short per-fixture ReadCommitted transactions serialize on FixtureOddsState only:
  * odds never take the global catalog lock, bump FootballFixture.dataVersion or write prediction change events. */
-export function createMysqlOddsStore(database: DatabaseRuntime) {
+export function createMysqlOddsStore(database: DatabaseRuntime, options: Readonly<{
+  onPreMatchReceipt?(tx: Tx, input: Readonly<{ fixtureId: string; kickoffAt: number; decisionAt: number; receiptId: string }>): Promise<unknown>;
+}> = {}) {
   /** Short ReadCommitted transaction. Callbacks hold only transactional reads and writes (never provider I/O), so a
    * genuine deadlock or write conflict is retried twice; domain refusals are rethrown with their own reason. */
   async function write<Result>(operation: (tx: Tx) => Promise<Result>, timeout = 30_000): Promise<Result> {
@@ -815,8 +817,9 @@ export function createMysqlOddsStore(database: DatabaseRuntime) {
         evidenceFingerprint(entry.additionalQuoteManifests ?? []) !== evidenceFingerprint(additionalQuoteManifests ?? [])) return oddsFail("invalid-request");
     }
     const at = await now(tx);
-    const fixture = (await tx.$queryRaw<{ kickoff: Date | null; status: string }[]>`SELECT kickoff, status FROM FootballFixture
-      WHERE id = ${input.fixtureId} AND provider = 'api-football' AND externalId = ${BigInt(row.fixtureId)}`)[0];
+    const fixture = (await tx.$queryRaw<{ kickoff: Date | null; status: string }[]>(Prisma.sql`SELECT kickoff, status FROM FootballFixture
+      WHERE id = ${input.fixtureId} AND provider = 'api-football' AND externalId = ${BigInt(row.fixtureId)}
+      ${options.onPreMatchReceipt && !recovery ? Prisma.sql`FOR UPDATE` : Prisma.empty}`))[0];
     if (recovery) {
       if (fixture?.kickoff?.getTime() !== row.kickoff || !mayRetainRecoveredPreMatchFixtureStatus(fixture.status)) return "skipped";
       return applyRecoveredSnapshots(tx, input, row.kickoff, at);
@@ -886,6 +889,8 @@ export function createMysqlOddsStore(database: DatabaseRuntime) {
     await tx.$executeRaw`UPDATE FixtureOddsState SET latestBatchId = ${input.batchId}, policyHash = ${input.policyHash},
       lastRetrievedAt = ${new Date(retrievedAt)}, lastProviderUpdatedAt = ${providerUpdatedAt === null ? null : new Date(providerUpdatedAt)},
       withdrawnAt = NULL, publicVersion = ${version} WHERE fixtureId = ${input.fixtureId}`;
+    if (options.onPreMatchReceipt) await options.onPreMatchReceipt(tx, { fixtureId: input.fixtureId, kickoffAt: row.kickoff,
+      decisionAt: await now(tx), receiptId: input.batchId });
     return snapshots > 0 || publicChanges > 0 ? "changed" : "unchanged";
   }
 

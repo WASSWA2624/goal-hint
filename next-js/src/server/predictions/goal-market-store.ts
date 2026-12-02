@@ -3,10 +3,10 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { settledExtendedStatuses as settledStatuses } from "../../domain/extended-markets.ts";
-import { goalDefinitionsForLocalFirstProfile, legacyLiveGoalMarketDefinitions, liveGoalMarketDefinitions,
+import { COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, goalDefinitionsForLocalFirstProfile, legacyLiveGoalMarketDefinitions, liveGoalMarketDefinitions,
   localFirstGoalEvaluationProfiles, type LocalFirstGoalEvaluationProfile } from "../../domain/goal-market-definitions.ts";
 import { scoreDistributionSchema, type ScoreDistribution } from "../../domain/score-distribution.ts";
-import { deriveGoalMarket, deriveLocalGoalMarket, goalMarketDefinitionSchema, GOAL_MARKET_RULE_VERSION,
+import { deriveCompleteLocalRegulationMarket, deriveGoalMarket, deriveLocalGoalMarket, goalMarketDefinitionSchema, GOAL_MARKET_RULE_VERSION,
   localPoissonRatesSchema, settleGoalSelection,
   type GoalDerivationResult, type GoalMarketDefinition, type GoalSettlementContext } from "../../domain/score-distribution-markets.ts";
 import { evidenceFingerprint, evidenceSerialize, freezeEvidence } from "../evidence/evidence-input.ts";
@@ -69,8 +69,9 @@ function prepareCanonicalGoalMarketExtension(input: unknown) {
   const prepared: PreparedGoalMarketExtension = freezeEvidence({ version: 1 as const, ruleVersion: GOAL_MARKET_RULE_VERSION, ...model,
     markets: definitions.map((definition) => {
       const primary = model.scoreDistribution && deriveGoalMarket(model.scoreDistribution, definition);
-      const local = model.localPoisson && deriveLocalGoalMarket(model.localPoisson, definition,
-        model.evaluationProfile === undefined ? "any-win" : "outright-win");
+      const local = model.localPoisson && (model.evaluationProfile === COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE
+        ? deriveCompleteLocalRegulationMarket(model.localPoisson, definition)
+        : deriveLocalGoalMarket(model.localPoisson, definition, model.evaluationProfile === undefined ? "any-win" : "outright-win"));
       const derivation = primary?.available ? primary : local ?? primary!;
       return { definition, derivation, ...(primary?.available && local?.available ? { localDerivation: local } : {}) };
     }) });

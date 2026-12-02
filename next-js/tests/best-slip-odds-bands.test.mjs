@@ -575,20 +575,28 @@ test('the publication recheck locks the occurrence and verifies the chosen non-p
     return [{ fixtureId }];
   } };
   const recheck = (current = quotes, proposed = selection) => verifyFeaturedSlipOffers(locked, [proposed], now,
-    async () => new Map([[fixtureId, current]]));
+    async () => new Map([[fixtureId, current]]), async () => new Map());
   assert.equal(await recheck(), true);
   const alternative = { ...selection, odds: '1.50', bookmaker: { id: 21, name: null },
     offer: { ...offer, decimal: '1.5', bookmakerId: 21, snapshotId: 'a'.repeat(64) } };
   const alternateBook = { bookmakerId: 21, bookmakerName: null, offers: [{ ...original,
     snapshotId: alternative.offer.snapshotId, values: [{ label, odd: '1.5' }] }] };
   assert.equal(await verifyFeaturedSlipOffers(locked, [selection, alternative], now,
-    async () => new Map([[fixtureId, { ...quotes, bookmakers: [book, alternateBook] }]])), true);
+    async () => new Map([[fixtureId, { ...quotes, bookmakers: [book, alternateBook] }]]), async () => new Map()), true);
   assert.equal(await recheck({ ...quotes, kickoffAt: kickoffAt + 60_000 }), false);
   assert.equal(await recheck({ ...quotes, checkedAt: now + 1 }), false);
   assert.equal(await recheck({ ...quotes, bookmakers: [{ ...book, offers: [{ ...original, receiptId: 'd'.repeat(64) }] }] }), false);
   assert.equal(await recheck({ ...quotes, bookmakers: [{ ...book, offers: [{ ...original, values: [{ label, odd: '1.4221' }] }] }] }), false);
   assert.equal(await recheck({ ...quotes, bookmakers: [{ ...book, bookmakerId: 99 }] }), false);
   assert.equal(await recheck({ ...quotes, bookmakers: [{ ...book, offers: [original, original] }] }), false);
+  const official = { status: 'priced', marketKey: 'goal:full-time:result', selection: 'home', probability: selection.probability,
+    policy: { quoteFreshnessMs: 43_200_000, minimumOdds: '1.1' } };
+  const recheckOfficial = (decision) => verifyFeaturedSlipOffers(locked, [selection], now, async () => new Map([[fixtureId, quotes]]),
+    async () => new Map([[selection.forecast.revisionId, decision]]));
+  assert.equal(await recheckOfficial(official), true);
+  assert.equal(await recheckOfficial({ ...official, selection: 'away' }), false);
+  assert.equal(await recheckOfficial({ ...official, probability: selection.probability - 0.01 }), false);
+  assert.equal(await recheckOfficial({ status: 'abstained' }), false);
   assert.equal(await verifyFeaturedSlipOffers({ $queryRaw: async () => [] }, [selection], now,
     () => { throw new Error('odds must be locked before rereading quotes'); }), false);
 });
@@ -659,7 +667,7 @@ test('automatic Best Slips bind exact sealed match and team goal totals with com
   const [first, second] = slip.selections;
   assert.equal(await bindSlipForecasts(tx, { ...slip, selections: [{ ...first, probability: 0.5 }, second] }, now), null);
 
-  const recheck = (prices = quotes) => verifyFeaturedSlipOffers(tx, slip.selections, now, async () => prices);
+  const recheck = (prices = quotes) => verifyFeaturedSlipOffers(tx, slip.selections, now, async () => prices, async () => new Map());
   assert.equal(await recheck(), true);
   for (const [index, wrongLabels] of [[0, ['Over 4.5', 'Under 3.5']], [1, ['Over 2.5']]]) {
     const current = cases[index];

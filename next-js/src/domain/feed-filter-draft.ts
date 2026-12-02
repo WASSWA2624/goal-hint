@@ -10,7 +10,7 @@ import { publicPolicy } from "./public-policy.ts";
 type RangeFields = Readonly<{ min: string; max: string }>;
 
 export type FeedFilterDraft = Readonly<{
-  query: FeedQuery; dateTimes: DateTimeInterval; zone: string; probability: RangeFields; odds: RangeFields;
+  query: FeedQuery; dateTimes: DateTimeInterval; zone: string; probability: RangeFields; confidence: string; odds: RangeFields;
   probabilityEdited?: boolean;
 }>;
 
@@ -62,6 +62,7 @@ export function feedFilterDraftIssues(draft: FeedFilterDraft) {
   const max = draft.probability.max === "" ? 100 : parseProbabilityValue(draft.probability.max);
   const odds = oddsDraftValues(draft.odds);
   return { range, minInvalid: min === null, maxInvalid: max === null, probabilityOrder: min !== null && max !== null && min > max,
+    confidenceInvalid: draft.confidence !== "" && parseProbabilityValue(draft.confidence) === null,
     oddsMinInvalid: odds.min === null, oddsMaxInvalid: odds.max === null, oddsOrder: odds.reversed };
 }
 
@@ -81,6 +82,7 @@ export function feedFilterDraft(query: FeedQuery, today: ReportingDate, zone: st
   return { query, zone, dateTimes: { from: localDateTimeValue(first, zone), to: localDateTimeValue(last - 60_000, zone) },
     probability: { min: query.probability.min === 0 ? "" : formatProbabilityValue(query.probability.min),
       max: query.probability.max === 100 ? "" : formatProbabilityValue(query.probability.max) },
+    confidence: query.minimumConfidence === undefined ? "" : formatProbabilityValue(query.minimumConfidence),
     odds: {
       min: query.odds && query.odds.min !== oddsRules.minimumHundredths ? formatOddsHundredths(query.odds.min) : "",
       max: query.odds && query.odds.max !== oddsRules.maximumHundredths ? formatOddsHundredths(query.odds.max) : "",
@@ -91,7 +93,8 @@ export function feedFilterDraft(query: FeedQuery, today: ReportingDate, zone: st
 export function compileFeedFilterDraft(draft: FeedFilterDraft, today: ReportingDate, oddsEnabled = publicPolicy.features.providerOdds): FeedQuery | null {
   try {
     const parsed = parseProbabilityInputs(draft.probability);
-    if (!parsed) return null;
+    const minimumConfidence = draft.confidence === "" ? undefined : parseProbabilityValue(draft.confidence);
+    if (!parsed || minimumConfidence === null) return null;
     let odds: OddsRange | null = null;
     if (oddsEnabled) {
       const { min, max, reversed } = oddsDraftValues(draft.odds);
@@ -101,7 +104,8 @@ export function compileFeedFilterDraft(draft: FeedFilterDraft, today: ReportingD
     const original = feedFilterDraft(draft.query, today, draft.zone);
     const probability = !draft.probabilityEdited && draft.probability.min === original.probability.min &&
       draft.probability.max === original.probability.max ? draft.query.probability : parsed;
-    const query = { ...draft.query, probability, odds, page: 1 };
+    const query = { ...draft.query, probability, minimumConfidence, odds,
+      oddsRequired: oddsEnabled ? draft.query.oddsRequired : undefined, page: 1 };
     if (original.dateTimes.from === draft.dateTimes.from && original.dateTimes.to === draft.dateTimes.to) {
       return applyFeedDraft(query, today, oddsEnabled);
     }

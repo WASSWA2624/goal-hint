@@ -1,5 +1,6 @@
 import { freezeDefinition, goalMarketDefinitionSchema, goalMarketPeriods, type GoalMarketDefinition, type GoalMarketPeriod, type GoalRule } from "./score-distribution-markets.ts";
 import { predictionRuleLabel } from "./prediction-label.ts";
+import { binaryGoalLines as binaryTotalLines } from "./goal-market-lines.ts";
 import type { RegisteredMarketFamily } from "./market-registry.ts";
 
 const resultLabels = { home: "Home", draw: "Draw", away: "Away" } as const;
@@ -118,7 +119,6 @@ export type RegisteredGoalMarketDefinition = Readonly<{ family: RegisteredMarket
 const registered = (family: RegisteredMarketFamily, definition: GoalMarketDefinition): RegisteredGoalMarketDefinition => Object.freeze({ family, definition });
 const metrics = ["total", "home", "away"] as const;
 const sides = ["home", "away"] as const;
-const binaryTotalLines = [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5] as const;
 const asianTotalLines = Array.from({ length: 19 }, (_, index) => (index + 1) / 4).filter((line) => line % 1 !== 0.5);
 const registeredCountMarkets = [
   registered("total-goals", legacyLiveGoalMarketDefinitions[0]!),
@@ -141,8 +141,9 @@ export const liveGoalMarketDefinitions: readonly GoalMarketDefinition[] = Object
 export const LEGACY_LOCAL_FIRST_GOAL_EVALUATION_PROFILE = "local-regulation-count-v1";
 export const LOCAL_FIRST_GOAL_EVALUATION_PROFILE = "local-regulation-count-v2";
 export const LOCAL_FIRST_SCORE_GOAL_EVALUATION_PROFILE = "local-regulation-score-v1";
+export const COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE = "local-regulation-score-v2";
 export const localFirstGoalEvaluationProfiles = [LEGACY_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, LOCAL_FIRST_GOAL_EVALUATION_PROFILE,
-  LOCAL_FIRST_SCORE_GOAL_EVALUATION_PROFILE] as const;
+  LOCAL_FIRST_SCORE_GOAL_EVALUATION_PROFILE, COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE] as const;
 export type LocalFirstGoalEvaluationProfile = typeof localFirstGoalEvaluationProfiles[number];
 const additionalFullTimeTotals = [5, 5.25].map((line) => registered("total-goals", goalTotalsMarket(line, "total", "full-time", "asian")));
 const additionalFullTimeTeamTotals = sides.flatMap((team) =>
@@ -151,7 +152,7 @@ const additionalFullTimeTeamTotals = sides.flatMap((team) =>
 /** The totals range changes forecast admission only, scoped to the sealed profile. */
 export function isEligibleLocalFirstGoalDefinition({ period, selections }: GoalMarketDefinition,
   profile: LocalFirstGoalEvaluationProfile = LOCAL_FIRST_GOAL_EVALUATION_PROFILE) {
-  return period !== "full-time" || selections.every(({ rule }) =>
+  return profile === COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE || period !== "full-time" || selections.every(({ rule }) =>
     (rule.kind !== "total" && rule.kind !== "asian-total") ||
     (profile === LEGACY_LOCAL_FIRST_GOAL_EVALUATION_PROFILE && rule.metric !== "total") ||
     rule.line >= 1.5 && rule.line <= 5.5);
@@ -222,9 +223,14 @@ function localFirstDefinitions(profile: LocalFirstGoalEvaluationProfile) {
 export const legacyLocalFirstGoalMarketDefinitions = localFirstDefinitions(LEGACY_LOCAL_FIRST_GOAL_EVALUATION_PROFILE);
 export const localFirstGoalMarketDefinitions = localFirstDefinitions(LOCAL_FIRST_GOAL_EVALUATION_PROFILE);
 const regulationScoreDefinitions = localFirstDefinitions(LOCAL_FIRST_SCORE_GOAL_EVALUATION_PROFILE);
+const regulationOnlyFamilies = new Set<RegisteredMarketFamily>(["half-time-full-time", "highest-scoring-half", "scoring-in-both-halves"]);
+const baseRegulationKeys = new Set(["goal:full-time:result", "goal:full-time:double-chance", "goal:full-time:btts"]);
+const completeRegulationScoreDefinitions = Object.freeze(localFirstForecastGoalMarkets.flatMap(({ family, definition }) =>
+  definition.period === "full-time" && !regulationOnlyFamilies.has(family) && !baseRegulationKeys.has(definition.key) ? [definition] : []));
 const previouslyPublishedKeys = new Set(localFirstGoalMarketDefinitions.map(({ key }) => key));
 export const localFirstRegulationScoreMarketDefinitions = Object.freeze(regulationScoreDefinitions.filter(({ key }) => !previouslyPublishedKeys.has(key)));
 export function goalDefinitionsForLocalFirstProfile(profile: LocalFirstGoalEvaluationProfile) {
+  if (profile === COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE) return completeRegulationScoreDefinitions;
   if (profile === LOCAL_FIRST_SCORE_GOAL_EVALUATION_PROFILE) return regulationScoreDefinitions;
   return profile === LEGACY_LOCAL_FIRST_GOAL_EVALUATION_PROFILE ? legacyLocalFirstGoalMarketDefinitions : localFirstGoalMarketDefinitions;
 }

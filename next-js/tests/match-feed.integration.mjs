@@ -8,7 +8,7 @@ import { matchFeedResponseSchema, matchFeedRules } from '../src/domain/match-fee
 import { parseFixtureSnapshot } from '../src/domain/fixture-snapshot.ts';
 import { selectedCardPrice } from '../src/domain/match-card.ts';
 import { bestCardFamily } from '../src/domain/feed-presentation.ts';
-import { gateFeedResponse } from '../src/domain/paywall.ts';
+import { gateDetailResponse, gateFeedResponse } from '../src/domain/paywall.ts';
 import { normalizeFixture } from '../src/server/football/api-football-normalize.ts';
 import { providerStatusMappings } from '../src/server/live/live-plan.ts';
 import { createMatchFeedService } from '../src/server/matches/feed-service.ts';
@@ -32,12 +32,51 @@ import { PUBLICATION_NOW } from './helpers/publication-fixtures.mjs';
 import { createSyntheticOddsAdapter, launchBetCatalog, launchBets, oddsAuthority, oddsBounds, oddsHash, oddsPolicy, oddsRequest, offsetTime,
   rawOddsRow } from './helpers/odds-fixtures.mjs';
 import { withPredictionPipeline } from './prediction-pipeline.mjs';
+import { createMatchDetailService } from '../src/server/matches/detail-service.ts';
 
 const execute = promisify(execFile), period = 'regulation-including-stoppage-time';
 const groups = (home, over) => ({
   'match-result': { period, probabilities: { 'home-win': home, draw: 0.2, 'away-win': Number((0.8 - home).toFixed(6)) } },
   'total-goals': { period, line: 2.5, probabilities: { 'over-2.5': over, 'under-2.5': Number((1 - over).toFixed(6)) } },
   'both-teams-to-score': { period, probabilities: { yes: 0.6, no: 0.4 } },
+});
+
+test('exhaustive pick filters apply inclusive probability, evidence and price to the exact outcome', { timeout: 240_000 }, async (t) => {
+  await withPredictionPipeline(t, async (p) => {
+    await p.cohort('2026-10-09', p.first, { rows: [catalogFixture(3400, { kickoff: '2026-10-09T15:00:00Z' })] });
+    const state = await p.setup(3400);
+    state.input.candidate = historyCandidate({ snapshot: state.snapshot, model: modelVersion(), jobId: state.lease.jobId,
+      probabilities: groups(0.65, 0.60) });
+    const outcome = await p.publisher.publish(state.input, state.lease);
+    assert.equal(outcome.refresh.outcome, 'published');
+    const revisionId = outcome.refresh.revisionId, fixtureId = state.fixture.id;
+    await p.a.query((tx) => tx.fixturePickPrediction.create({ data: {
+      refreshResultId: outcome.refresh.id, fixtureId, cycleId: outcome.refresh.cycleId, revisionId,
+      marketKey: 'goal:full-time:totals:total:2.5:binary', pickKey: 'over', family: 'total-goals', period: 'full-time',
+      line: 2.5, side: null, status: 'estimated', probability: 0.60, confidence: 68, source: 'local-engine',
+      modelVersion: 'synthetic-engine-v1', calibrationVersion: null, lossProbability: 0.40, pushProbability: 0,
+      halfWinProbability: 0, halfLossProbability: 0, sortOrder: 1, ruleVersion: 'test',
+    } }));
+    const service = createMatchFeedService({ database: p.a, competitionIds: [39], providerOdds: true, includePerformance: false,
+      clock: { now: () => PUBLICATION_NOW } });
+    const query = (parameters) => service.query({ date: '2026-10-09', marketPick: 'total-goals:over-2.5', ...parameters },
+      { publishedForecasts: true, predictedMatchesOnly: true });
+    const eligible = await query({ prob: '60-100', confidence: '68' });
+    assert.equal(eligible.total, 1);
+    assert.equal(eligible.records[0].filteredPrediction?.probability, 0.60);
+    assert.equal(eligible.records[0].filteredPrediction?.confidence, 68);
+    assert.equal(eligible.records[0].filteredPrediction?.odds, null);
+    assert.equal((await query({ prob: '70-100' })).total, 0);
+    assert.equal((await query({ confidence: '69' })).total, 0);
+    assert.equal((await query({ oddsRequired: '1' })).total, 0);
+
+    const details = await createMatchDetailService({ database: p.a, providerOdds: true, clock: { now: () => PUBLICATION_NOW } }).query(fixtureId);
+    const over = details.exactPicks.find((pick) => pick.marketKey === 'goal:full-time:totals:total:2.5:binary' && pick.pickKey === 'over');
+    assert.equal(over.probability, 0.60);
+    assert.equal(over.official, false);
+    assert.equal(over.settlement, 'pending');
+    assert.equal(gateDetailResponse(details, { tier: 'free', signedIn: false }).exactPicks, undefined);
+  }, { migrationTimeoutMs: 180_000 });
 });
 
 test('stored public match feed on genuine isolated MySQL', { timeout: 480_000 }, async (t) => {

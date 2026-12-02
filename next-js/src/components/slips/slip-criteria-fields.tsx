@@ -174,7 +174,7 @@ export function renderSlipCriteriaFields({ locale, prefix, draft, resetDraft, er
     <Note id={`${prefix}-reuse-hint`}>{messages.text("slips.reuseHint")}</Note>
   </ReuseRow>;
 
-  const markets = (matches: MarketFilterMatches | null) => <SlipMarketFilterFields draft={marketDraft}
+  const markets = (matches: MarketFilterMatches | null, query?: string) => <SlipMarketFilterFields draft={marketDraft} query={query}
     {...{ messages, matches, enhanced, invalidField, errorId, onMarketToggle, onAutomaticChange, onOutcomeChange }} />;
 
   return { targets, limits, kickoff, markets, reuse: reuseField };

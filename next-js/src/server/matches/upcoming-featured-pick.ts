@@ -6,6 +6,7 @@ import type { StoredFixtureSnapshot } from "../../domain/fixture-snapshot.ts";
 import { binaryFeaturedSettlement, decideLocalFeaturedPick, localFeaturedQuoteScopeReason } from "../../domain/local-featured-decision.ts";
 import { rankFixtureOutcomes } from "../../domain/market-ranking.ts";
 import type { AcceptedMarket } from "../../domain/markets.ts";
+import type { OfficialBestPickDecision } from "../../domain/official-best-pick.ts";
 import { marketDisplayName, marketDisplayPick } from "../../domain/prediction-label.ts";
 import { preMatchReferenceOddsFreshMs } from "../../domain/reference-odds.ts";
 import { createMessages } from "../../i18n/messages.ts";
@@ -44,11 +45,13 @@ export function collectUpcomingLocalFeaturedCandidates(forecast: Readonly<{ mark
 /** Use the same private, occurrence-scoped inputs for Matches and Match Details. */
 export function upcomingFeaturedPick(fixture: Pick<StoredFixtureSnapshot, "fixtureId" | "kickoffAt" | "status" | "forecast" | "marketOdds">,
   goals: FeaturedGoalMarkets | null | undefined, quotes: StoredCurrentBookmakerQuotes | null | undefined,
-  decisionAt: number, quotesPermitted: boolean): FeaturedPrediction | null {
+  decisionAt: number, quotesPermitted: boolean, official?: OfficialBestPickDecision): FeaturedPrediction | null {
   const { fixtureId, kickoffAt, forecast, marketOdds } = fixture;
-  if (!forecast || fixture.status !== "scheduled" || kickoffAt === null || goals === null) return null;
+  if (!forecast || fixture.status !== "scheduled" || kickoffAt === null) return null;
   const deadline = getPublicationDeadline(kickoffAt);
   if (decisionAt >= deadline || forecast.publishedAt > decisionAt || forecast.publishedAt >= deadline) return null;
+  if (official) return toFeaturedLocalDecision(official, "en", quotesPermitted);
+  if (goals === null) return null;
   const currentQuotes = quotes && decisionAt - quotes.checkedAt <= preMatchReferenceOddsFreshMs && quotes.provenance !== "historical-pre-match"
     && !localFeaturedQuoteScopeReason({ fixtureId, kickoffAt, decisionAt, quotes, quotesPermitted }) ? quotes : null;
   const candidates = collectUpcomingLocalFeaturedCandidates(forecast, goals);

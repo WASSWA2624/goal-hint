@@ -261,7 +261,7 @@ test('automatic outcomes canonicalize to omitted criteria and manual choices use
   assert.equal(serializeSlipCriteria(reversedMap).toString(), serializeSlipCriteria(manual).toString());
 });
 
-test('all 38 manual outcome checkboxes fit the bounded full native GET contract', () => {
+test('all 50 manual outcome checkboxes fit the bounded full native GET contract', () => {
   const outcomes = { ...slipMarketSelections }, expected = { ...defaultSlipCriteria(today), outcomes, reuse: true };
   const form = serializeSlipCriteria(expected); form.delete('markets'); form.delete('reuse');
   for (const [family, choices] of Object.entries(outcomes)) {
@@ -270,12 +270,12 @@ test('all 38 manual outcome checkboxes fit the bounded full native GET contract'
     form.append('markets', family);
   }
   form.append('reuse', '0'); form.append('reuse', '1'); form.append('build', '1');
-  assert.equal([...form].length, 59); assert.deepEqual(parseSlipCriteria(form, today), expected);
+  assert.equal([...form].length, 71); assert.deepEqual(parseSlipCriteria(form, today), expected);
 });
 
 for (const input of [
   { 'picks.match-result': 'auto,home-win' }, { 'picks.match-result': ['auto', 'home-win'] },
-  { 'picks.match-result': 'over-2.5' }, { 'picks.total-goals': 'over-6.5' }, { 'picks.match-result': '' },
+  { 'picks.match-result': 'over-2.5' }, { 'picks.total-goals': 'over-7.5' }, { 'picks.match-result': '' },
   { 'picks.match-result': [] },
 ]) {
   test(`manual outcome criteria reject ${JSON.stringify(input)}`, () => {

@@ -5,7 +5,7 @@ import { dailyRunProgressSchema, matchFeedRecordSchema, storedMatchFeedRecordSch
 import { contentAccessSchema } from "./content-access.ts";
 import { liveMatchSnapshotSchema } from "./live-match.ts";
 import { inPlayOddsObservationSchema } from "./in-play-odds.ts";
-import { publicExtendedMarketSnapshotSchema, retrospectivePredictionSchema, total15OddsSchema } from "./extended-markets.ts";
+import { extendedSettlementStatuses, publicExtendedMarketSnapshotSchema, retrospectivePredictionSchema, total15OddsSchema } from "./extended-markets.ts";
 import { marketSources } from "./markets.ts";
 import { isVerifiedPreMatchObservation, preMatchBookmakerOddsSchema } from "./bookmaker-odds.ts";
 
@@ -75,6 +75,15 @@ export const detailOddsGroupSchema = z.strictObject({
     impliedProbability: probabilityText })).min(2).max(3),
 }).refine((group) => new Set(group.selections.map((item) => item.selection)).size === group.selections.length, "Duplicate odds selection.");
 export type DetailOddsGroup = z.infer<typeof detailOddsGroupSchema>;
+const detailPickIdentity = { marketKey: z.string().min(1).max(128), pickKey: z.string().min(1).max(128),
+  settlement: z.enum(extendedSettlementStatuses), official: z.boolean() };
+const detailPick = z.discriminatedUnion("status", [
+  z.strictObject({ ...detailPickIdentity, status: z.literal("estimated"), probability: z.number().min(0).max(1),
+    confidence: z.number().int().min(0).max(100).nullable() }),
+  z.strictObject({ ...detailPickIdentity, status: z.literal("unavailable"), probability: z.null(), confidence: z.null(),
+    unavailableReason: z.string().min(1).max(128) }),
+]);
+export type DetailPick = z.infer<typeof detailPick>;
 const storedDetailBaseSchema = z.strictObject({ fixture: storedMatchFeedRecordSchema, asOf: at, run: dailyRunProgressSchema.default(null),
   /** Mutable odds envelope, read outside the immutable revision cache; empty without recorded display rights. */
   odds: z.array(detailOddsGroupSchema).max(4).default([]),
@@ -86,6 +95,7 @@ const storedDetailBaseSchema = z.strictObject({ fixture: storedMatchFeedRecordSc
   extendedMarkets: publicExtendedMarketSnapshotSchema.nullable().optional(),
   extendedOdds: total15OddsSchema.nullable().optional(),
   retrospectiveMarkets: z.array(retrospectivePredictionSchema).max(256).nullable().optional(),
+  exactPicks: z.array(detailPick).max(2048).optional(),
   route: z.strictObject({ fixtureId: id, slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u).max(160), path: z.string().max(512) }),
   currentRevisionId: id.nullable(), selection: z.enum(["applicable", "revision", "cycle"]), selectedCycle: detailCycleSchema.nullable(), snapshot: storedDetailSnapshotSchema.nullable(),
   history: z.strictObject({ limit: z.number().int().min(1).max(matchDetailRules.maximumLimit),
@@ -163,6 +173,7 @@ export const matchDetailResponseSchema = wireDetailBaseSchema.superRefine(refine
     || v.fixture.forecast !== null && (!("gated" in v.fixture.forecast) || v.fixture.forecast.probabilities.length !== 0)
     || v.snapshot !== null && "gated" in v.snapshot && v.snapshot.probabilities.length !== 0
     || v.liveMatch != null || v.inPlayOdds != null || v.bookmakerOdds != null || v.recoveredBookmakerOdds != null || v.extendedMarkets != null || v.extendedOdds != null
+    || v.exactPicks !== undefined
     || v.fixture.marketOdds != null || v.fixture.featuredPrediction != null || v.fixture.featuredDecisionFrozen != null || v.fixture.retrospective != null ||
       v.fixture.retrospectiveSuppression != null || v.fixture.prices.length !== 0
     : "gated" in v.history || v.snapshot !== null && "gated" in v.snapshot || v.fixture.forecast !== null && "gated" in v.fixture.forecast) {

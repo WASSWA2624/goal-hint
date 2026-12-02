@@ -10,7 +10,6 @@ import { dialogSurface } from "./dialog-surfaces";
 import { FilterDialogTrigger } from "./filter-dialog-trigger";
 import { focusRing } from "./filter-chrome";
 import { ChartIcon, CheckIcon, ResetIcon } from "./icons";
-import { MutedText } from "./layout";
 import { SearchBar } from "./search-bar";
 
 export { marketFilterCategories, marketFilterCategoryLabel } from "@/domain/market-filter-search";
@@ -131,7 +130,7 @@ export function MarketFilterTeam({ label, status, hidden, children }: Readonly<{
 type MarketSelectionBody = Readonly<{
   summary?: ReactNode; fallback: ReactNode; resultsBusy?: boolean; results(query: string): ReactNode;
 }>;
-type MarketFilterBody = { children: (matches: MarketFilterMatches | null) => ReactNode; selection?: never } |
+type MarketFilterBody = { children: (matches: MarketFilterMatches | null, query?: string) => ReactNode; selection?: never } |
   { children?: never; selection: MarketSelectionBody };
 
 export function MarketFilterDialog({ id, locale, open, children, selection, summary, onApply, onCancel, onReset, applyDisabled = false, ...props }: {
@@ -166,9 +165,7 @@ export function MarketFilterDialog({ id, locale, open, children, selection, summ
         onSearch={() => document.getElementById(resultsId)?.focus({ preventScroll: true })} />
     </SearchHeader>}
     <div id={resultsId} tabIndex={-1} aria-busy={selection?.resultsBusy}>
-      {matches && matches.families.size === 0 && matches.outcomes.size === 0 &&
-        <MutedText role="status">{messages.text("filters.noMatchingMarkets")}</MutedText>}
-      {selection ? open ? selection.results(query) : selection.fallback : children(matches)}
+      {selection ? open ? selection.results(query) : selection.fallback : children(matches, open ? query : undefined)}
     </div>
   </CriteriaDialog>;
 }

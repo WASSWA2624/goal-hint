@@ -19,7 +19,7 @@ function matches(query, family, outcomes, familyControl = false) {
 
 test('blank searches are inactive and unsupported markets do not invent choices', () => {
   for (const query of ['', '  ', '--?']) assert.equal(searchMarketFilters(query, messages), null, query);
-  for (const query of ['corners', 'draw no bet', 'over 6.5', 'home under 0.5', 'over 1.5 under 2.5']) {
+  for (const query of ['corners', 'draw no bet', 'over 7.5', 'home under 0.25', 'over 1.5 under 2.5']) {
     assert.deepEqual(searchMarketFilters(query, messages), { families: new Set(), outcomes: new Map() }, query);
   }
 });
@@ -60,6 +60,8 @@ test('directions and decimal goal lines stay exact even with compact forms, reor
   matches('home over 3.5', 'team-goals', ['home-over-3.5']);
   matches('away under 4.5', 'team-goals', ['away-under-4.5']);
   matches('Away team goals Under 4.5', 'team-goals', ['away-under-4.5']);
+  matches('over 6.5', 'total-goals', ['over-6.5']);
+  matches('home under 0.5', 'team-goals', ['home-under-0.5']);
 });
 
 test('published search keeps exact lines, named periods and directions within offered options', () => {

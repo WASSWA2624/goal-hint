@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseReportingDate } from '../src/domain/calendar.ts';
-import { performanceResponseSchema } from '../src/domain/performance.ts';
+import { officialPerformanceMarketGroups, officialPerformanceMarketMatches, performanceResponseSchema } from '../src/domain/performance.ts';
+import { performancePageHref } from '../src/domain/performance-page.ts';
+import { predictionCatalogueFeedPicks } from '../src/domain/feed-market-picks.ts';
 import { aggregatePerformance, createPerformanceService } from '../src/server/performance/performance-service.ts';
 import { parsePerformanceQuery } from '../src/server/performance/performance-query.ts';
 import { createPerformanceHandler } from '../src/server/performance/performance-http.ts';
@@ -23,6 +25,26 @@ test('bounded dates use exact EAT boundaries and a 30 day default', () => {
   assert.equal(new Date(range.window.startInclusive).toISOString(), '2026-09-30T21:00:00.000Z');
   assert.equal(new Date(range.window.endExclusive).toISOString(), '2026-10-31T21:00:00.000Z');
   assert.equal(query(`market=double-chance&source=ai&model=${modelVersion().id}&version=synthetic-v1`).market, 'double-chance');
+});
+test('official market filters expose the exact catalogue and preserve legacy URLs and outcomes', () => {
+  const picks = officialPerformanceMarketGroups.flatMap(({ picks }) => picks.map(({ id }) => id));
+  assert.deepEqual(new Set(picks), new Set(predictionCatalogueFeedPicks));
+  assert.equal(picks.length, new Set(picks).size);
+  const key = 'goal:full-time:totals:away:6.5:binary', exact = `${key}~over`;
+  assert.equal(query(new URLSearchParams({ market: exact })).market, exact);
+  assert.equal(query('market=goal%3Afull-time%3Aresult%7Ehome').market, 'match-result:home-win');
+  const href = performancePageHref({ market: exact, source: 'combined', model: null, version: null,
+    from: today, to: today });
+  assert.equal(query(href.slice(href.indexOf('?') + 1)).market, exact);
+  assert.equal(officialPerformanceMarketMatches('team-goals', key, 'over'), true);
+  assert.equal(officialPerformanceMarketMatches(exact, key, 'over'), true);
+  assert.equal(officialPerformanceMarketMatches(exact, key, 'under'), false);
+  assert.equal(officialPerformanceMarketMatches(exact, key.replace('away', 'home'), 'over'), false);
+  assert.equal(officialPerformanceMarketMatches('match-result', 'match-result', 'home-win'), true);
+  assert.equal(officialPerformanceMarketMatches('match-result:home-win', 'goal:full-time:result', 'home'), true);
+  assert.equal(officialPerformanceMarketMatches('match-result:home-win', 'goal:half-time:result', 'home'), false);
+  assert.equal(report([performanceRecord()], null, 'market=team-goals').cells.length, 0);
+  assert.equal(report([performanceRecord()], null, 'market=match-result%3Ahome-win').cells.length, 4);
 });
 for (const value of ['unknown=1', 'market=score', 'source=provider', 'market=all&market=all', 'from=2026-10-01',
   'from=2026-10-01&to=2026-11-01', 'from=2026-10-02&to=2026-10-01', 'from=2026-02-30&to=2026-03-01',

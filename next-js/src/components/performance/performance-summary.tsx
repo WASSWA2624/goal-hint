@@ -106,10 +106,12 @@ const outcomes = [
 
 /** Shared period outcomes including optional compact browsing filters. */
 export function PerformanceSummary({ counts: suppliedCounts, locale, kind, title, period, headingLevel = 2,
-  showCoverage = true, showAll = true, showHeader = true, activeResult, onResult, disabled = false, loading = false, resultAttributes, compactHeader = false }: {
+  showCoverage = true, showAll = true, showHeader = true, activeResult, onResult, disabled = false, loading = false, resultAttributes, compactHeader = false,
+  settledRate = false }: {
   counts: PerformanceSummaryCounts | null; locale: string; kind: "matches" | "slips" | "predictions";
   title?: string | undefined; period?: string | undefined; headingLevel?: 2 | 3 | undefined;
   compactHeader?: boolean; showHeader?: boolean;
+  settledRate?: boolean;
   loading?: boolean | "background";
   showCoverage?: boolean | undefined; showAll?: boolean;
   activeResult?: PredictionResultFilter | undefined; onResult?: ((result: PredictionResult | undefined) => void) | undefined; disabled?: boolean;
@@ -131,8 +133,8 @@ export function PerformanceSummary({ counts: suppliedCounts, locale, kind, title
           const { key } = outcome, result = key === "all" ? undefined : key;
           const label = m.text(key === "all" && !showAll ? `performance.summary.${kind}` : outcome.message);
           const count = key === "all" ? (showAll && predicted ? predicted.total : counts.total) : counts[key] ?? 0;
-          const fraction = key === "all" ? null : predicted
-            ? (predicted.total > 0 ? count / predicted.total : null) : counts.total > 0 ? count / counts.total : null;
+          const denominator = settledRate && (key === "won" || key === "lost") ? counts.won + counts.lost : predicted?.total ?? counts.total;
+          const fraction = key === "all" || denominator === 0 ? null : count / denominator;
           const percentage = !unknown && fraction !== null && fraction !== undefined
             ? m.number(fraction, { style: "percent", maximumFractionDigits: 1 }) : null;
           const Icon = "icon" in outcome ? outcome.icon : null;

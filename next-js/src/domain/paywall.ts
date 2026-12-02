@@ -8,12 +8,15 @@ import { isCompletedFixtureStatus } from "./market-settlement.ts";
 
 export type ContentAccess = Readonly<{ tier: "full" | "free"; signedIn: boolean }>;
 export const usesPremiumFeedOracle = (query: FeedQuery) => query.status !== "finished" &&
-  (query.picks === "only" || query.odds !== null || filtersPublishedFeedOutcomes(query) || query.probability.min > 0 || query.probability.max < 100 ||
+  (query.picks === "only" || query.odds !== null || query.oddsRequired || query.minimumConfidence !== undefined ||
+    filtersPublishedFeedOutcomes(query) || query.probability.min > 0 || query.probability.max < 100 ||
     query.sort.by === "probability");
 export function withoutPremiumFeedOracle(query: FeedQuery): FeedQuery {
   const safe = { ...query };
   delete safe.marketPicks;
   delete safe.marketAutomatic;
+  delete safe.minimumConfidence;
+  delete safe.oddsRequired;
   const sort = safe.sort.by === "probability" ? matchFeedPageDefaults.sort : safe.sort;
   return { ...safe, odds: null, picks: "all", probability: { min: 0, max: 100 }, sort, page: 1 };
 }
@@ -44,9 +47,9 @@ export function gateFeedResponse(response: StoredMatchFeedResponse, access: Cont
 export function gateDetailResponse(response: StoredMatchDetailResponse, access: ContentAccess): MatchDetailResponse {
   if (access.tier === "full" || isCompletedFixtureStatus(response.fixture.status)) return { ...response, access: wireAccess(access) };
   const { odds: _odds, inPlayOdds: _inPlayOdds, bookmakerOdds: _bookmakerOdds, recoveredBookmakerOdds: _recoveredBookmakerOdds,
-    extendedMarkets: _extendedMarkets, extendedOdds: _extendedOdds, retrospectiveMarkets: _retrospectiveMarkets, ...rest } = response;
+    extendedMarkets: _extendedMarkets, extendedOdds: _extendedOdds, retrospectiveMarkets: _retrospectiveMarkets, exactPicks: _exactPicks, ...rest } = response;
   void _odds; void _inPlayOdds; void _bookmakerOdds; void _recoveredBookmakerOdds; void _extendedMarkets; void _extendedOdds;
-  void _retrospectiveMarkets;
+  void _retrospectiveMarkets; void _exactPicks;
   const snapshot = response.snapshot;
   return { ...rest, ...(response.liveMatch !== undefined ? { liveMatch: null } : {}), fixture: gateFixture(response.fixture, access), history: { gated: true },
     snapshot: snapshot ? { gated: true, revisionId: snapshot.revisionId, cycleId: snapshot.cycleId, historical: snapshot.historical,

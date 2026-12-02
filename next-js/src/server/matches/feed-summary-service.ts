@@ -12,11 +12,10 @@ import { prepareDemoRange } from "../demo/read-seed.ts";
 import { timedRequestPhase } from "../http/request-timing.ts";
 import { freezeEvidence } from "../evidence/evidence-input.ts";
 import { Prisma } from "../generated/prisma/client.ts";
-import { isDefaultFeaturedScope } from "./default-featured-scope.ts";
 import { MatchFeedError } from "./feed-error.ts";
 import { feedPerformanceCacheKey, readFeedPerformance } from "./feed-performance.ts";
 import { feedSql, historicalFeedCutoff } from "./feed-read.ts";
-import { readFeedResultOverrides } from "./feed-result-filter.ts";
+import { readOfficialFeedPerformance } from "./official-performance.ts";
 import { storedFeedSearch } from "./feed-search.ts";
 import { parseMatchFeedQuery, storedFeedVersions, type MatchFeedReadContext } from "./feed-service.ts";
 import { createMysqlPublicSearchLimiter } from "./search-limit.ts";
@@ -51,9 +50,6 @@ export function createMatchFeedSummaryService(options: Readonly<{ database: Data
             publishedOnly, historyBefore, providerOdds, publishedForecasts));
         const search = await storedFeedSearch(tx, query.search, range, competitionIds, query.locale, context.completedOnly);
         const sql = feedSql(query, range, competitionIds, providerOdds, search, context.completedOnly, publishedOnly, historyBefore, publishedForecasts);
-        const overrides = await timedRequestPhase("summary-membership",
-          () => readFeedResultOverrides(tx, sql, { publishedForecasts, useDefaultFeatured: isDefaultFeaturedScope(query) },
-            cache ? { database, version: paginationVersion, locale: query.locale, providerOdds } : undefined));
         const [matching] = await timedRequestPhase("summary-count", () => tx.$queryRaw<{ total: bigint; available: bigint | Prisma.Decimal | null; void: bigint | Prisma.Decimal | null; cancelled: bigint | Prisma.Decimal | null }[]>(Prisma.sql`
           SELECT STRAIGHT_JOIN COUNT(*) AS total, SUM(CASE WHEN ${sql.pickAvailable} THEN 1 ELSE 0 END) AS available,
             SUM(CASE WHEN ${sql.pickAvailable} AND c.state='void' AND f.status<>'canceled' THEN 1 ELSE 0 END) AS void,
@@ -61,15 +57,15 @@ export function createMatchFeedSummaryService(options: Readonly<{ database: Data
           ${sql.countJoins} ${sql.searchJoin} WHERE ${sql.where}`));
         if (!matching) throw new MatchFeedError("unavailable");
         const total = Number(matching.total);
-        const performance = await timedRequestPhase("summary-settlements", () => readFeedPerformance(tx, sql,
+        const performance = await timedRequestPhase("summary-settlements", () => publishedForecasts ? readOfficialFeedPerformance(tx, sql, total) : readFeedPerformance(tx, sql,
           { total, available: Number(matching.available ?? 0), void: Number(matching.void ?? 0), cancelled: Number(matching.cancelled ?? 0) },
-          cache ? { key: feedPerformanceCacheKey(sql, query.locale, providerOdds), nowMs: asOf } : undefined, undefined, overrides));
+          cache ? { key: feedPerformanceCacheKey(sql, query.locale, providerOdds), nowMs: asOf } : undefined));
         return freezeEvidence(storedSummarySchema.parse({ performance, total, paginationVersion, performanceScope, asOf }));
       }, { isolationLevel: "RepeatableRead", maxWait: 10_000, timeout: 90_000 }));
       if (!cache) return await read();
       const descriptor = publicCacheDescriptor({ kind: "feed", locale: query.locale, now: asOf, range: sourceRange,
         deadlineAt: getDayBoundsInTimeZone(today, query.zone ?? query.time?.zone ?? publicPolicy.reportingTimeZone).endExclusive,
-        query: { ...query, projection: "feed-summary-v16", providerOdds, completedOnly: context.completedOnly === true,
+        query: { ...query, projection: "feed-summary-v17", providerOdds, completedOnly: context.completedOnly === true,
           publishedOnly, publishedForecasts, today, dates: { from: range.startDate, to: range.endDate } },
         scope: [...competitionIds].sort((a, b) => a - b), parse: (value) => storedSummarySchema.parse(value) });
       // The public Today audit is shared by the busiest entry point. Keep its

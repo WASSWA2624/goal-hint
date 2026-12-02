@@ -875,6 +875,7 @@ model PredictionSchedule {
 
 // A complete accepted snapshot; no application UPDATE/DELETE grants.
 model PredictionSet {
+  officialBestPickRevisions OfficialBestPickRevision[]
   novemberReplayRevisions NovemberReplayRevision[]
   publishedSlipLegs     PublishedSlipLeg[]
   id                    String                     @id @default(uuid()) @db.Char(36)
@@ -920,6 +921,7 @@ model PredictionSet {
   impliedMarketExtension ImpliedMarketExtension?
   quotes                PredictionQuote[]
   extendedMarketPublishedPicks ExtendedMarketPublishedPick[]
+  pickPredictions FixturePickPrediction[]
   extendedMarketSettlements ExtendedMarketSettlementRevision[]
 
   @@unique([id, cycleId, fixtureId])
@@ -1108,6 +1110,41 @@ model ExtendedMarketPublishedPick {
   @@index([revisionId, selectedProbability, sortOrder], map: "ExtendedMarketPublishedPick_probability_idx")
 }
 
+// Odds-free projection of the sealed exact outcome for an immutable refresh.
+model FixturePickPrediction {
+  refreshResultId String @db.Char(64)
+  revisionId String? @db.Char(36)
+  cycleId String @db.Char(36)
+  fixtureId String @db.Char(36)
+  marketKey String @db.VarChar(128)
+  pickKey String @db.VarChar(64)
+  family String @db.VarChar(32)
+  period String @db.VarChar(16)
+  line Float? @db.Double
+  side String? @db.VarChar(4)
+  status String @db.VarChar(16)
+  probability Float? @db.Double
+  confidence Int? @db.UnsignedTinyInt
+  source String? @db.VarChar(32)
+  modelVersion String? @db.VarChar(512)
+  calibrationVersion String? @db.VarChar(512)
+  ruleVersion String @db.VarChar(64)
+  lossProbability Float? @db.Double
+  pushProbability Float? @db.Double
+  halfWinProbability Float? @db.Double
+  halfLossProbability Float? @db.Double
+  unavailableReason String? @db.VarChar(128)
+  sortOrder Int @db.UnsignedInt
+  revision PredictionSet? @relation(fields: [revisionId, cycleId, fixtureId], references: [id, cycleId, fixtureId], onDelete: Restrict, onUpdate: Restrict, map: "FixturePickPrediction_prediction_fkey")
+  refreshResult PredictionRefreshResult @relation(fields: [refreshResultId, fixtureId, cycleId], references: [id, fixtureId, cycleId], onDelete: Restrict, onUpdate: Restrict, map: "FixturePickPrediction_refresh_fkey")
+
+  @@id([refreshResultId, marketKey, pickKey])
+  @@unique([revisionId, marketKey, pickKey], map: "FixturePickPrediction_revision_key")
+  @@index([refreshResultId, fixtureId, cycleId], map: "FixturePickPrediction_refresh_idx")
+  @@index([revisionId, cycleId, fixtureId], map: "FixturePickPrediction_prediction_idx")
+  @@index([marketKey, pickKey, probability], map: "FixturePickPrediction_probability_idx")
+}
+
 // Current pointer only. Exact picks, prior result evidence and corrections are immutable siblings.
 model ExtendedMarketSettlement {
   fixtureId String @db.Char(36)
@@ -1263,7 +1300,10 @@ model PredictionRefreshResult {
   revision       PredictionSet?         @relation(fields: [revisionId, cycleId, fixtureId], references: [id, cycleId, fixtureId], onDelete: Restrict, onUpdate: Restrict)
   change         PredictionChangeEvent?
 
+  pickPredictions FixturePickPrediction[]
+
   @@unique([runId, fixtureId, cycleId, attemptKey], map: "PredictionRefreshResult_attempt_key")
+  @@unique([id, fixtureId, cycleId], map: "PredictionRefreshResult_pick_identity_key")
   @@unique([id, fixtureId, fixtureVersion], map: "PredictionRefreshResult_change_key")
   @@index([fixtureId, cycleId, runSequence, fixtureVersion], map: "PredictionRefreshResult_latest_idx")
   @@index([at])
@@ -1512,6 +1552,28 @@ model PredictionCycleOperation {
 
   @@unique([cycleId, kind])
   @@unique([id, fixtureId, fixtureVersion], map: "PredictionCycleOperation_change_key")
+}
+
+model OfficialBestPickRevision {
+  id              String        @id @db.Char(64)
+  sequence        BigInt        @unique @default(autoincrement()) @db.UnsignedBigInt
+  revisionId      String        @db.Char(36)
+  cycleId         String        @db.Char(36)
+  fixtureId       String        @db.Char(36)
+  triggerKey      String        @db.Char(64)
+  decisionVersion String        @db.VarChar(64)
+  decidedAt       DateTime      @db.DateTime(3)
+  status          String        @db.VarChar(16)
+  marketKey       String?       @db.VarChar(128)
+  pickKey         String?       @db.VarChar(128)
+  integrity       String        @db.Char(64)
+  decisionJson    Json
+  revision        PredictionSet @relation(fields: [revisionId, cycleId, fixtureId], references: [id, cycleId, fixtureId], onDelete: Restrict, onUpdate: Restrict, map: "OfficialBestPickRevision_prediction_fkey")
+
+  @@unique([revisionId, triggerKey], map: "OfficialBestPickRevision_trigger_key")
+  @@index([revisionId, decidedAt, sequence], map: "OfficialBestPickRevision_current_idx")
+  @@index([fixtureId, decidedAt, sequence], map: "OfficialBestPickRevision_history_idx")
+  @@index([revisionId, cycleId, fixtureId], map: "OfficialBestPickRevision_prediction_idx")
 }
 
 model DurableJobAttempt {

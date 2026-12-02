@@ -30,6 +30,7 @@ import {
 } from "./details-ui";
 import { useEmbeddedSection, useReturnFocus } from "./section-card";
 import { marketName, marketSearchName, percent } from "./labels";
+import { ExactPickMarkets } from "./exact-pick-markets";
 
 const Search = styled(SearchBar)`min-inline-size: min(100%, var(--gh-size-48));`;
 /** Narrow cards drop the probability bar and keep the percentage; wide cards show both. */
@@ -84,7 +85,7 @@ const Tools = styled.div`
   display: grid;
   gap: var(--gh-spacing-2);
   min-inline-size: 0;
-  ${media.belowDesktop} { display: none; }
+  ${media.belowDesktop} { &:not([data-exact-market-tools]) { display: none; } }
 `;
 const Outcomes = styled.ul`
   display: grid;
@@ -313,14 +314,14 @@ export const MarketsCard = memo(function MarketsCard({ embedded = false, include
       headingId="section-markets-title" />}
     <div id="section-markets" hidden={!view.marketsOpen} style={{ minInlineSize: 0 }}>
       {view.marketsOpen && (!replayMarkets && !embedded && view.market ? <MarketPanel family={view.market} /> : <Body>
-        <Tools>
+        <Tools data-exact-market-tools={data.exactPicks?.length ? "" : undefined}>
           <Search label={messages.text("details.searchMarkets")} value={search} maxLength={80} placeholder={messages.text("details.searchMarkets")}
             onChange={(event) => setSearch(event.target.value)} />
-          {!query && <ChoiceGroup label={messages.text("details.categories")} value={view.marketCategory}
+          {!query && !data.exactPicks?.length && <ChoiceGroup label={messages.text("details.categories")} value={view.marketCategory}
             options={marketCategories.map((category) => ({ value: category, label: categoryLabel(category) }))}
             onChange={(category) => update((current) => ({ ...current, marketCategory: category }), "replace")} />}
         </Tools>
-        <div>
+        {data.exactPicks?.length ? <ExactPickMarkets picks={data.exactPicks} search={query} /> : <div>
           <Head aria-hidden="true"><span>{messages.text("details.market")}</span><span>{messages.text("details.prediction")}</span>
             <span>{messages.text("details.probability")}</span><span /></Head>
           {shownReplay?.length ? <RowList ref={list} aria-label={messages.text("touchline.retrospective")}>
@@ -369,10 +370,10 @@ export const MarketsCard = memo(function MarketsCard({ embedded = false, include
           </RowList> : embedded && query && (data.bookmakerOdds || data.recoveredBookmakerOdds || data.inPlayOdds?.prices.providerMarkets) ? null
             : <Note>{query ? messages.text("details.noMarketMatch", { query })
               : messages.text("details.noCategoryMarkets", { category: categoryLabel(view.marketCategory) })}</Note>}
-        </div>
-        {!query && marketCategoryMembers[view.marketCategory].length === 0 && <Note>{messages.text("details.supportedMarkets")}</Note>}
+        </div>}
+        {!query && !data.exactPicks?.length && marketCategoryMembers[view.marketCategory].length === 0 && <Note>{messages.text("details.supportedMarkets")}</Note>}
         <Footer>
-          <Note>{messages.text("details.settlesFullTime")}</Note>
+          <Note>{messages.text(data.exactPicks?.length ? "details.settlesShownPeriod" : "details.settlesFullTime")}</Note>
           <Note>{messages.text("details.probabilityNotOdds")}</Note>
         </Footer>
       </Body>)}

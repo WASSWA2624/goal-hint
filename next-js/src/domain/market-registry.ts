@@ -8,6 +8,7 @@ export const MARKET_REGISTRY_VERSION = "football-market-registry-v3";
 export const LEGACY_LOCAL_FIRST_MARKET_REGISTRY_VERSION = "football-market-registry-v4";
 export const LOCAL_FIRST_MARKET_REGISTRY_VERSION = "football-market-registry-v5";
 export const SCORE_LOCAL_FIRST_MARKET_REGISTRY_VERSION = "football-market-registry-v6";
+export const COMPLETE_LOCAL_FIRST_MARKET_REGISTRY_VERSION = "football-market-registry-v7";
 
 type SelectionSet =
   | Readonly<{ kind: "fixed"; keys: readonly string[] }>

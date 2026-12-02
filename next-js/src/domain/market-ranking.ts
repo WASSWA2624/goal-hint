@@ -31,7 +31,7 @@ export function rankFixtureOutcomes(markets: readonly Readonly<{ market: Accepte
   const recommended = selected?.confidence && markets.some(({ market }) => market.family === selected.family && market.source === selected.source &&
     (market.probabilities as Readonly<Record<string, number>>)[selected.selection] === selected.probability) &&
     corePrice(selected.family, selected.selection) !== null ? selected : null;
-  const outcomes: (FeaturedPrediction & { confidence?: ForecastConfidence })[] = [];
+  const outcomes: (Omit<FeaturedPrediction, "confidence"> & { confidence?: ForecastConfidence })[] = [];
   for (const family of publicPolicy.markets) {
     if (recommended && family !== recommended.family) continue;
     const entry = markets.find((item) => item.market.family === family);

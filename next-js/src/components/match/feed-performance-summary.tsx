@@ -37,7 +37,7 @@ export function FeedPerformancePlaceholder(props: SummaryLabels & { counts?: Fee
   const { counts } = props;
   return <LoadingTheme><div data-feed-performance-state={counts ? "ready" : "loading"} data-feed-performance-deferred={!counts || undefined}>
     <PerformanceSummary counts={counts ? { ...counts, cancelled: counts.cancelled ?? 0 } : null} locale={props.query.locale} kind="matches" {...summaryLabels(props)}
-      showCoverage={false} compactHeader activeResult={props.query.result} onResult={ignoreResult} disabled loading={!counts && "background"} />
+      showCoverage={false} compactHeader settledRate activeResult={props.query.result} onResult={ignoreResult} disabled loading={!counts && "background"} />
   </div></LoadingTheme>;
 }
 
@@ -229,7 +229,7 @@ export function FeedPerformanceSummary({ query, today, data, enabled, onApply, i
     data-feed-summary-retry={initialRetryPending ? true : undefined}>
     <PerformanceSummary counts={summaryCounts} locale={query.locale} kind="matches"
       {...summaryLabels({ query, data })} activeResult={query.result} disabled={!enabled} loading={loading && (retrying || "background")}
-      onResult={(result) => onApply(selectFeedSummaryResult(query, result))} showCoverage={false} compactHeader />
+      onResult={(result) => onApply(selectFeedSummaryResult(query, result))} showCoverage={false} compactHeader settledRate />
     {(failed || (retrying && !counts)) && <FeedNote data-performance-unavailable>
       <span role="status">{messages.text(current?.error === "rate-limited" ? "feed.rateLimited" : "performance.summary.unavailable")}</span>{" "}
       {current?.error && current.error !== "subscription-required" && <TextButton disabled={!enabled || needsRead || retryBlocked}

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { bookmakerOddsId, oddsDisplayText } from "./bookmaker-odds.ts";
-import { localFirstRegulationScoreMarketDefinitions } from "./goal-market-definitions.ts";
+import { COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, goalDefinitionsForLocalFirstProfile } from "./goal-market-definitions.ts";
 import { featuredExpectedReturnSchema, featuredNetReturnSchema, localFeaturedQuoteSchema } from "./local-featured-decision.ts";
 import { parseDecimalOdds } from "./odds.ts";
 import { marketSources } from "./markets.ts";
@@ -28,17 +28,19 @@ const forecastOnlyReasonSchema = z.enum(["odds-not-permitted", "no-verified-odds
 const standardFeaturedPrice = parseDecimalOdds("1.10")!.scaled;
 const featuredPredictionFields = z.strictObject({ key: label, family: z.enum(publicPolicy.markets),
   label, code: label.max(16).nullable(), selection: label.max(64), selectionLabel, probability,
+  confidence: z.number().int().min(0).max(100).optional(),
   odds: z.string().refine((price) => parseDecimalOdds(price) !== null).nullable(), source: z.enum(marketSources),
   tier: z.enum(["standard", "priced-fallback", "forecast-only"]).optional(), forecastOnlyReason: forecastOnlyReasonSchema.optional(),
   featuredQuote: localFeaturedQuoteSchema.optional(), featuredExpectedNetReturn: featuredNetReturnSchema.optional(),
   settlementStatus: z.enum(extendedSettlementStatuses).optional(),
 });
-function qualifyingQuoteCoherent({ tier, forecastOnlyReason, featuredQuote, featuredExpectedNetReturn, odds, source }: z.infer<typeof featuredPredictionFields>) {
+function qualifyingQuoteCoherent({ tier, forecastOnlyReason, featuredQuote, featuredExpectedNetReturn, odds, source, confidence }: z.infer<typeof featuredPredictionFields>) {
   if (tier === "forecast-only") return source === "local-engine" && odds === null && forecastOnlyReason !== undefined &&
     featuredQuote === undefined && featuredExpectedNetReturn === undefined;
   if (forecastOnlyReason !== undefined) return false;
   if (featuredQuote === undefined) return tier === undefined && featuredExpectedNetReturn === undefined;
   if (source !== "local-engine" || odds !== featuredQuote.decimal || featuredExpectedNetReturn === undefined) return false;
+  if (confidence !== undefined) return tier === undefined;
   const standard = parseDecimalOdds(odds)!.scaled >= standardFeaturedPrice && featuredExpectedReturnSchema.safeParse(featuredExpectedNetReturn).success;
   return tier === "priced-fallback" ? !standard : standard;
 }
@@ -73,7 +75,7 @@ const publicFields = {
   result: z.strictObject({ status: z.enum(extendedSettlementStatuses), reason: label,
     correctedAt: z.number().int().nonnegative().nullable() }),
 };
-const localRegulationScoreMarketKeys = new Set(localFirstRegulationScoreMarketDefinitions.map(({ key }) => key));
+const localRegulationScoreMarketKeys = new Set(goalDefinitionsForLocalFirstProfile(COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE).map(({ key }) => key));
 function sourceCoherent(market: z.infer<z.ZodObject<typeof publicFields>>): boolean {
   const model = market.source !== "market-implied";
   if (market.source === "local-poisson" && !/^goal:[^:]+:(?:totals|exact-count|count-range|odd-even):/u.test(market.key) &&

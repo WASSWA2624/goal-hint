@@ -15,6 +15,8 @@ import type { PredictionResult } from "@/domain/performance-summary";
 import { performancePageHref, type PerformancePageFilters } from "@/domain/performance-page";
 import { performanceHref } from "@/domain/navigation";
 import { parseReportingDate } from "@/domain/calendar";
+import { isMarketFamily } from "@/domain/markets";
+import { officialPerformanceMarketGroups, performanceResearchFamilies } from "@/domain/performance";
 import { marketDisplayName, marketDisplayPick } from "@/domain/prediction-label";
 import { createMessages, type Messages } from "@/i18n/messages";
 import { Button, ButtonLink, SelectInput, TextLink } from "@/components/ui/controls";
@@ -186,8 +188,13 @@ export function PerformanceDashboard({ locale, filters, report, history, reportP
         <DateTimeField label={m.text("performance.to")} name="to" required defaultValue={filters.to} />
         <SelectInput label={m.text("performance.market")} name="market" defaultValue={filters.market}>
           <option value="all">{m.text("performance.allMarkets")}</option>
-          {(["match-result", "double-chance", "total-goals", "both-teams-to-score"] as const).map((family) =>
-            <option key={family} value={family}>{marketDisplayName(m, { market: family })}</option>)}
+          {officialPerformanceMarketGroups.map(({ family, label, picks }) => {
+            const familyLabel = isMarketFamily(family) ? marketDisplayName(m, { market: family }) : label;
+            return <optgroup key={family} label={familyLabel}>
+              <option value={family}>{familyLabel}</option>
+              {picks.map(({ id, label: pickLabel }) => <option key={id} value={id}>{pickLabel}</option>)}
+            </optgroup>;
+          })}
         </SelectInput>
         <SelectInput label={m.text("performance.source")} name="source" defaultValue={filters.source}>
           <option value="combined">{m.text("performance.combined")}</option><option value="ai">{m.text("performance.ai")}</option>
@@ -222,6 +229,7 @@ function PredictionSections({ locale, filters, report, page, loading = false }: 
   report: PerformanceResponse | null; page: number; loading?: boolean;
 }) {
   const m = createMessages(locale), cells = report?.cells.filter((cell) => cell.horizon === null && cell.source === filters.source) ?? [];
+  const researchSupported = performanceResearchFamilies(filters.market).length > 0;
   const leaguePages = report ? Math.ceil(report.leagues.totalGroups / report.leagues.pageSize) : 0;
   const leagueOutOfRange = Boolean(report && report.leagues.page > Math.max(1, leaguePages));
   const leagueHref = (next: number) => performancePageHref({ ...filters, leaguePage: next }, page, locale);
@@ -232,15 +240,23 @@ function PredictionSections({ locale, filters, report, page, loading = false }: 
       return { ...batch, total: batch.totalGroups };
     });
   return <>
-    <DesktopInset as="section" aria-labelledby="individual-performance"><Stack>
+    {(report?.official || !researchSupported) && <DesktopInset as="section" aria-labelledby="official-performance"><Stack>
+      <SectionHeading id="official-performance">{m.text("performance.officialHeading")}</SectionHeading>
+      {report?.official ? <PerformanceSummary counts={{ ...report.official, total: report.official.total - report.official.unavailable,
+        cancelled: report.official.cancelled ?? 0 }} locale={locale} kind="predictions" period={performancePeriod(m, filters)}
+        headingLevel={3} showHeader={false} showCoverage={false} showAll={false} settledRate title={m.text("performance.officialHeading")} />
+        : loading ? <PerformanceSummary counts={null} locale={locale} kind="predictions" period={performancePeriod(m, filters)} loading />
+          : <EmptyState headingLevel={3} title={m.text("performance.dataUnavailable")} />}
+    </Stack></DesktopInset>}
+    {researchSupported && <DesktopInset as="section" aria-labelledby="individual-performance"><Stack>
       <SectionHeading id="individual-performance">{m.text("performance.pickHeading")}</SectionHeading><MutedText>{m.text("performance.pickBasis")}</MutedText>
       {loading ? <PerformanceSummary counts={null} locale={locale} kind="matches" period={performancePeriod(m, filters)} loading /> : report ? <>
         <Inline><strong>{m.text("performance.fixtureCount")}: {m.number(report.cohort.fixtureCount)}</strong></Inline>
         {report.cohort.fixtureCount === 0 ? <EmptyState headingLevel={3} title={m.text("performance.noPredictions")} />
           : <MarketGrid>{cells.map((cell) => <PredictionCard key={cell.family} cell={cell} locale={locale} period={performancePeriod(m, filters)} />)}</MarketGrid>}
       </> : <EmptyState headingLevel={3} title={m.text("performance.dataUnavailable")} />}
-    </Stack></DesktopInset>
-    {(report || loading) && <DesktopInset as="section" aria-labelledby="league-performance"><Stack>
+    </Stack></DesktopInset>}
+    {researchSupported && (report || loading) && <DesktopInset as="section" aria-labelledby="league-performance"><Stack>
       <SectionHeading id="league-performance">{m.text("performance.leagueHeading")}</SectionHeading><MutedText>{m.text("performance.leagueBasis")}</MutedText>
       {loading ? <PerformanceSummary counts={null} locale={locale} kind="matches" period={performancePeriod(m, filters)} loading /> : append.records.length ? append.records.map((league) => <LeagueCard key={league.competition.id ?? "unknown"} league={league} locale={locale} />)
         : <EmptyState headingLevel={3} title={m.text(leagueOutOfRange ? "performance.leaguePageUnavailable" : "performance.noLeagueGroups")}
