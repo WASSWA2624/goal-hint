@@ -8,14 +8,13 @@ import { MatchStatus } from "@/components/match/match-status";
 import { ScoreFigures, Scoreline } from "@/components/match/score-presentation";
 import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { toUtcIsoString, utcInstantFromEpochMilliseconds } from "@/domain/calendar";
-import { compactLeagueName, compactMarketName } from "@/domain/compact-fixture-label";
+import { compactLeagueName } from "@/domain/compact-fixture-label";
 import { countryCode, countryDisplayName } from "@/domain/country-code";
 import { countryFlagAsset } from "@/domain/country-flag";
 import { snapshotCardPrediction } from "@/domain/match-card";
 import { liveClockLabel } from "@/domain/match-clock";
 import { canonicalMatchSlug } from "@/domain/match-slug";
 import { matchHref } from "@/domain/navigation";
-import { predictionDescription, predictionLabel } from "@/domain/prediction-label";
 import { isPlayedFinalStatus } from "@/domain/market-settlement";
 import { isSafeRemoteImageUrl } from "@/domain/remote-image";
 import type { SlipResultView } from "@/domain/slip-snapshot";
@@ -23,7 +22,7 @@ import type { SlipSelection } from "@/domain/slip-builder";
 import { slipSelectionCard } from "@/domain/slip-card";
 import { slipMatchStateForSelection, type SlipMatchState } from "@/domain/slip-match-state";
 import { useMessages } from "@/i18n/use-messages";
-import { formatSlipProbability } from "../slip-format";
+import { formatSlipLegMarket, formatSlipProbability } from "../slip-format";
 import { SlipSelectionOdds } from "../slip-selection-odds";
 import { CleanLedgerRow } from "./clean-ledger-styles";
 import { SlipMatchNumber } from "../slip-match-number";
@@ -55,7 +54,8 @@ export function CleanLedgerSelection({ selection, locale, result, matchStates, a
   }) : null;
   const league = selection.competition.name || m.text("match.competitionUnknown");
   const country = countryDisplayName(selection.competition.country), flag = countryFlagAsset(selection.competition.country);
-  const family = m.text(`market.family.${selection.family}`), description = predictionDescription(m, selection.selection);
+  const { market, pick, fullMarket, fullPick } = formatSlipLegMarket(m, selection);
+  const description = `${fullMarket}: ${fullPick}`;
   const publication = selection.forecast ? ` · ${m.text("match.published")}: ${m.reportingInstant(utcInstantFromEpochMilliseconds(selection.forecast.publishedAt))}` : "";
   const props = {
     "data-ledger-row": "", "data-mobile-row": "", "data-fixture-id": selection.fixtureId,
@@ -103,11 +103,11 @@ export function CleanLedgerSelection({ selection, locale, result, matchStates, a
       </span>
     </h4>
     <div data-ledger-facts data-mobile-facts id={`${id}-facts`}>
-      <span data-ledger-field="market" data-mobile-field="market" title={family}><span data-field-label aria-hidden="true">Mkt</span>
-        <span data-field-value data-market-label aria-hidden="true">{selection.family === "team-goals" ? family : compactMarketName(selection.family)}</span><VisuallyHidden>{family}</VisuallyHidden></span>
-      <span data-ledger-field="prediction" data-mobile-field="prediction" data-pick title={`${family}: ${description}${publication}`}>
-        <span data-field-label aria-hidden="true">Pick</span><strong data-field-value data-pick-label title={`${family}: ${description}`} aria-hidden="true">{predictionLabel(m, selection.selection)}</strong>
-        <VisuallyHidden>{description}</VisuallyHidden></span>
+      <span data-ledger-field="market" data-mobile-field="market" title={fullMarket}><span data-field-label aria-hidden="true">Mkt</span>
+        <span data-field-value data-market-label aria-hidden="true">{market}</span><VisuallyHidden>{fullMarket}</VisuallyHidden></span>
+      <span data-ledger-field="prediction" data-mobile-field="prediction" data-pick title={`${description}${publication}`}>
+        <span data-field-label aria-hidden="true">Pick</span><strong data-field-value data-pick-label title={description} aria-hidden="true">{pick}</strong>
+        <VisuallyHidden>{fullPick}</VisuallyHidden></span>
       <span data-match-metrics>
         <span data-ledger-field="odds" data-mobile-field="odds" data-leg-odds><span data-field-label data-number-label>{m.text("slips.odds")}</span><strong data-field-value><SlipSelectionOdds selection={selection} /></strong></span>
         <span data-ledger-field="probability" data-mobile-field="probability" data-leg-probability><span data-field-label data-number-label aria-hidden="true">{m.text("match.columns.probabilityShort")}</span><VisuallyHidden>{m.text("slips.probability")}: </VisuallyHidden>

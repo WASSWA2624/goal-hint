@@ -6,7 +6,7 @@ import { MarketFilterChoice } from "@/components/ui/market-filter-dialog";
 import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { slipMarketFamilyLabel, type MarketFilterMatches } from "@/domain/market-filter-search";
 import { marketSelections } from "@/domain/markets";
-import { predictionText } from "@/domain/prediction-label";
+import { marketDisplayName, marketDisplayPick, slipMarketDisplayContext } from "@/domain/prediction-label";
 import type { SlipCriteria } from "@/domain/slip-builder";
 import { additionalSlipGoalMarkets, slipMarketFamilies, slipMarketSelections, total15SlipSelections,
   slipTeamGoalMode, slipTeamGoalSelections, slipTeamGoalSides, type SlipMarketFamily, type SlipMarketSelection,
@@ -79,6 +79,8 @@ const teamGoalRows = slipTeamGoalSides.map((side) => ({
 
 type SelectedOutcomes = NonNullable<SlipCriteria["outcomes"]>;
 
+const teamGoalLabel = (messages: Messages, side: SlipTeamGoalSide) => marketDisplayName(messages, { market: "team-goals", scope: side });
+
 function isSideSelection(side: SlipTeamGoalSide, selection: SlipMarketSelection) {
   const choices: readonly SlipMarketSelection[] = slipTeamGoalSelections(side);
   return choices.includes(selection);
@@ -105,11 +107,15 @@ export function slipMarketFilterSummary(messages: Messages, markets: readonly Sl
     const label = slipMarketFamilyLabel(messages, family), values = outcomes[family];
     const automatic = messages.text("slips.automatic");
     if (isAutomatic(family, outcomes, automaticTeamGoals)) return `${label} (${automatic})`;
-    const choices = slipMarketSelections[family].filter(value => values?.includes(value)).map(value => predictionText(messages, value));
+    const choices = slipMarketSelections[family].filter(value => values?.includes(value)).map(value => {
+      const context = slipMarketDisplayContext(family, value);
+      const pick = marketDisplayPick(messages, value, context);
+      return family === "team-goals" ? `${marketDisplayName(messages, context)}: ${pick}` : pick;
+    });
     if (family === "team-goals") {
       for (const side of slipTeamGoalSides) {
         if (slipTeamGoalMode(values, automaticTeamGoals, side) === "automatic") choices.push(messages.text("slips.marketAutomaticLabel", {
-          market: messages.text(`market.selection.${side}-team`),
+          market: teamGoalLabel(messages, side),
         }));
       }
     }
@@ -156,11 +162,11 @@ export function SlipMarketFilterFields({ messages, matches, enhanced, selectedMa
       const visible = matches?.outcomes.get(family);
       const name = `picks.${family}`;
       const renderChoice = (selection: SlipMarketSelection, side?: SlipTeamGoalSide) => {
-        const description = predictionText(messages, selection);
-        const optionLabel = side ? predictionText(messages, selection.slice(selection.indexOf("-") + 1)) : description;
+        const context = slipMarketDisplayContext(family, selection);
+        const optionLabel = marketDisplayPick(messages, selection, context);
         return <MarketFilterChoice key={selection} hidden={visible !== undefined && !visible.has(selection)}>
           <input type="checkbox" name={name} value={selection} checked={enabled && selected.includes(selection)}
-            aria-label={side ? description : undefined} onChange={event => {
+            aria-label={side ? `${marketDisplayName(messages, context)}: ${optionLabel}` : undefined} onChange={event => {
               const checked = event.currentTarget.checked;
               const current = side ? selected.filter(value => isSideSelection(side, value)) : selected;
               const next = checked ? [...current, selection] : current.filter(value => value !== selection);
@@ -200,7 +206,7 @@ export function SlipMarketFilterFields({ messages, matches, enhanced, selectedMa
             ? <TeamGroups>
               {enabled && !!submittedAutomaticSides?.length && <input type="hidden" name="auto.team-goals" value={submittedAutomaticSides.join(",")} />}
               {teamGoalRows.map(({ side, rows }) => {
-                const team = messages.text(`market.selection.${side}-team`);
+                const team = teamGoalLabel(messages, side);
                 const mode = slipTeamGoalMode(selected, automaticTeamGoals, side);
                 return <MarketFields key={side} hidden={visible !== undefined && !rows.some(row => row.some(selection => visible.has(selection)))}>
                   <VisuallyHidden as="legend">{team}</VisuallyHidden>

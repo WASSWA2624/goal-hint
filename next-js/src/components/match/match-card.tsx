@@ -8,9 +8,8 @@ import Link from "@/components/navigation/navigation-link";
 import { memo, useContext, useId, type ComponentProps, type ReactNode } from "react";
 import styled, { css } from "styled-components";
 import { toUtcIsoString } from "@/domain/calendar";
-import { formatMarketShortLabel } from "@/domain/betting-short-forms";
 import { countryCode, countryDisplayName, countryShortName } from "@/domain/country-code";
-import { compactLeagueName, compactMarketName } from "@/domain/compact-fixture-label";
+import { compactLeagueName } from "@/domain/compact-fixture-label";
 import { bestCardFamily, noPickReason } from "@/domain/feed-presentation";
 import { defaultMarkets } from "@/domain/feed-query";
 import { bookmakerOddsSource } from "@/domain/detail-presentation";
@@ -23,7 +22,7 @@ import type { MarketFamily } from "@/domain/markets";
 import { isCompletedFixtureStatus } from "@/domain/market-settlement";
 import { matchHref } from "@/domain/navigation";
 import type { PredictionResult } from "@/domain/performance-summary";
-import { predictionDescription, predictionLabel, predictionText } from "@/domain/prediction-label";
+import { marketDisplayName, marketDisplayPick, slipMarketDisplayContext } from "@/domain/prediction-label";
 import { isSafeRemoteImageUrl } from "@/domain/remote-image";
 import { createMessages, type Messages } from "@/i18n/messages";
 import { useMessages } from "@/i18n/use-messages";
@@ -385,6 +384,7 @@ const PickCell = styled.span`
 `;
 const MarketName = styled(PickCell)<{ $family: MarketFamily }>`
   grid-column: 1;
+  && > [data-pick-value] { white-space: normal; overflow-wrap: anywhere; }
   ${table} {
     justify-self: start; padding: var(--gh-spacing-0_5) var(--gh-spacing-2);
     color: ${({ theme, $family }) => theme.color.market[$family].text};
@@ -441,8 +441,8 @@ const PickShort = styled(PickCell)<{ $family: MarketFamily; $available: boolean 
 `;
 const PickLine = styled.span`
   display: inline-flex; align-items: baseline; gap: var(--gh-spacing-0_75);
-  min-inline-size: 0; max-inline-size: 100%; white-space: nowrap;
-  > [data-pick-selection] { ${ellipsis} }
+  min-inline-size: 0; max-inline-size: 100%;
+  > [data-pick-selection] { min-inline-size: 0; white-space: normal; overflow-wrap: anywhere; }
   > [data-forecast-source] {
     flex: none; font-size: calc(var(--gh-font-micro) - var(--gh-stroke-thin)); line-height: var(--gh-leading-solid);
   }
@@ -678,24 +678,21 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
   const tierDescription = featuredPickStatusText(featured, messages);
   const pickDescription = (phoneFeed ? sourceName : [sourceName, tierDescription, valueDescription].filter(Boolean).join(" · ")) ?? "";
   const valueLabel = <FeaturedPriceValue description={valueDescription} messages={messages} />;
-  const family = featured?.label ?? messages.text(`market.family.${shownFamily}`);
-  const [, totalPeriod, totalScope] = /^goal:([^:]+):totals:(total|home|away):/u.exec(featured?.key ?? "") ?? [];
-  const shortFamily = totalScope ? formatMarketShortLabel({ market: "total-goals", scope: totalScope,
-    ...(totalPeriod && totalPeriod !== "full-time" ? { period: totalPeriod } : {}) })
-    : featured?.code ?? (shownFamily === "team-goals" ? family : compactMarketName(coreFamily));
-  const selectionContext = featured?.code ? { marketKey: featured.key, label: featured.selectionLabel } : undefined;
-  const mobileSelection = selection && predictionLabel(messages, selection, selectionContext);
-  const selectionDescription = selection ? predictionDescription(messages, selection, selectionContext) : null;
+  const selectionContext = snapshotPick ? slipMarketDisplayContext(snapshotPick.family, snapshotPick.selection)
+    : { market: shownFamily, ...(featured ? { marketKey: featured.key, marketLabel: featured.label, label: featured.selectionLabel } : {}) };
+  const displayMode = snapshotPick ? "slip-leg" : "full";
+  const family = marketDisplayName(messages, selectionContext, displayMode);
+  const pick = selection && marketDisplayPick(messages, selection, selectionContext, displayMode);
+  const selectionDescription = selection ? marketDisplayPick(messages, selection, selectionContext) : null;
   const forecastDescription = selectionDescription ? [`${family}: ${selectionDescription}`, pickDescription].filter(Boolean).join(" · ") : null;
   const percent = prediction && (prediction.probability.labelKey === "probability.percent"
     ? messages.text("probability.percent", { percent: messages.number(prediction.probability.roundedPercent, snapshotPick
       ? { minimumFractionDigits: 1, maximumFractionDigits: 1 } : undefined) })
     : messages.text(prediction.probability.labelKey === "probability.less-than-one" ? "probability.compact.less-than-one" : "probability.compact.more-than-ninety-nine"));
-  const feedMarket = <FittedCardText full={family} short={shortFamily} />;
-  const feedPick = selection && <FeedPickLine data-pick-line data-pick-label>
+  const feedMarket = <FittedCardText full={family} />;
+  const feedPick = pick && <FeedPickLine data-pick-line data-pick-label>
     {sourceMarker}
-    <FittedCardText full={predictionText(messages, selection, selectionContext)}
-      short={predictionLabel(messages, selection, selectionContext)} probability={percent} />
+    <FittedCardText full={pick} probability={percent} />
   </FeedPickLine>;
   const unlockAction = gated && !offline ? <UnlockButton locale={locale} signedIn={signedIn} returnTo={unlockReturnTo}
     label={unlockLabel} {...(feedLocked ? { guestView: "login", cardTitle: title } : {})} /> : null;
@@ -758,9 +755,9 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
       {...(marketDescription ? { marketDescription } : {})}
       market={offline ? <span>Unavailable offline</span> : gated ? null : phoneFeed ? (feedPick ? feedMarket : null)
         : <>
-        {prediction && <span data-market-label aria-hidden="true">{shortFamily}:</span>}
-        {selection ? <PickLine as="strong" data-pick-line="" data-pick-label title={publication || undefined}>
-          <span data-pick-selection>{predictionLabel(messages, selection, selectionContext)}</span>{sourceMarker}
+        {prediction && <span data-market-label aria-hidden="true">{family}:</span>}
+        {pick ? <PickLine as="strong" data-pick-line="" data-pick-label title={publication || undefined}>
+          <span data-pick-selection>{pick}</span>{sourceMarker}
         </PickLine> : abstention ?? <strong data-pick-label data-no-pick={missing ?? undefined}>{noPickLabel}</strong>}
       </>}
       pick={phoneFeed && !offline && !gated ? feedPick
@@ -801,9 +798,8 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
       {feedPick && <span data-ledger-field="market">{feedMarket}</span>}
       <span data-ledger-field="prediction" data-no-pick={missing ?? undefined} title={absenceTitle ?? undefined}>{feedPick ?? noPickLabel}</span>
     </FeedFacts> : <Pick $family={coreFamily} data-ledger-facts data-pick-state={pickState} data-result={result}>
-      <MarketName $family={coreFamily} data-ledger-field="market" aria-hidden={gated ? undefined : true} title={family}>
-        <span data-pick-value="" data-mobile-only="">{gated ? null : shortFamily}</span>
-        <span data-pick-value="" data-desktop-only="">{gated ? null : family}</span>
+      <MarketName $family={coreFamily} data-ledger-field="market" aria-hidden={gated ? undefined : true} title={gated ? undefined : family}>
+        <span data-pick-value="">{gated ? null : family}</span>
       </MarketName>
       {offline ? <PredictionCell prediction={null} price={null} reason="Predictions are unavailable in the saved view." locale={locale}>
         <PickShort $family={coreFamily} $available={false} data-ledger-field="prediction"><span data-pick-value="">Unavailable offline</span></PickShort>
@@ -816,7 +812,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
       </> : <PredictionCell prediction={prediction} price={price} reason={reason} locale={locale}>
         <PickShort $family={coreFamily} $available={prediction !== null} data-ledger-field="prediction" aria-hidden={abstention ? undefined : true}
           data-no-pick={missing ?? undefined}>
-          {selection ? <PickLine data-pick-line="" data-pick-value=""><span data-pick-selection="" title={predictionDescription(messages, selection, selectionContext)}>{mobileSelection}</span>{sourceMarker}</PickLine> : abstention ?? <>
+          {pick ? <PickLine data-pick-line="" data-pick-value=""><span data-pick-selection="" title={selectionDescription ?? undefined}>{pick}</span>{sourceMarker}</PickLine> : abstention ?? <>
             {missing && <b data-mobile-only="">{noPickLabel}</b>}
             <span data-pick-value="" data-mobile-only="">{missing ? messages.text(`match.noPickReason.short.${missing}`) : noPickLabel}</span>
             <span data-pick-value="" data-desktop-only="">{noPickLabel}</span>
@@ -828,7 +824,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
           {prediction && <ProbabilityBar $family={coreFamily} data-probability-meter=""><span style={{ inlineSize: `${Math.max(2, prediction.probability.roundedPercent)}%` }} /></ProbabilityBar>}
           <Percent data-pick-value="">{prediction ? percent : "—"}</Percent>
         </Probability></span>
-        {prediction && selection ? <VisuallyHidden>{messages.text("match.pickLabel", { market: family, selection: predictionDescription(messages, selection, selectionContext),
+        {prediction && selectionDescription ? <VisuallyHidden>{messages.text("match.pickLabel", { market: family, selection: selectionDescription,
           probability: messages.text(prediction.probability.labelKey, { percent: messages.number(prediction.probability.roundedPercent) }) })}
           {sourceName && `. ${sourceName}`}{tierDescription && `. ${tierDescription}`}
           {locked && `. ${messages.text("match.lockedPrediction")}`}

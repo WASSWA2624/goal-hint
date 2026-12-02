@@ -55,6 +55,7 @@ export const DesktopSlipBase = styled.div`
   }
 
   ${desktopMatchBaseStyles}
+  [data-row-market] > [data-row-market-label] { min-inline-size: 0; white-space: normal; }
   [data-desktop-row][data-numbered-date] { --review-date-width: var(--gh-size-29); }
   [data-numbered-date] [data-row-date] { display: flex; align-items: center; gap: var(--gh-spacing-1_25); }
   @media (max-width: ${({ theme }) => theme.viewport[79.99]}) {

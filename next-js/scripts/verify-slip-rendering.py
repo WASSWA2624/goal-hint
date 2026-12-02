@@ -212,8 +212,8 @@ def criteria_groups(document, path, error_group=None):
     assert all(by_name[name] in advanced.nodes() and by_name[name] not in markets.nodes() for name in ("limits", "kickoff")), f"{path}: ranges belong to Filters"
     date_headings = [child for child in by_name["kickoff"].children if isinstance(child, Element) and child.tag == "legend"]
     assert len(date_headings) == 1 and date_headings[0].text.strip() == "Date and time window", f"{path}: Date and time window groups both endpoints"
-    expected_families = {"match-result": "Match result", "double-chance": "Double chance",
-                         "total-goals": "Total goals (Over/Under)", "both-teams-to-score": "Both teams to score", "team-goals": "Team goals"}
+    expected_families = {"match-result": "Match results", "double-chance": "Double chance",
+                         "total-goals": "Match goals", "both-teams-to-score": "Both teams to score", "team-goals": "Team goals"}
     families = by_name["markets"].nodes("fieldset", "data-market-family")
     assert [group.attrs["data-market-family"] for group in families] == list(expected_families), f"{path}: separate groups cover every supported market family"
     for group in families:
@@ -555,7 +555,7 @@ def verify(origin, directory):
     snapshot_cards = {node.attrs["data-fixture-id"]: node for node in Document(snapshots.text).root.nodes("article", "data-fixture-id")}
     authorized = snapshot_cards["snapshot-authorized"]
     assert authorized.nodes(attr="data-card-odds")[0].text == "7.73" and "23.5%" in authorized.text, "Original saved probability and price survive the shared card"
-    assert authorized.nodes(attr="data-pick-selection")[0].text == "1", "The saved alternative retains its original selection code"
+    assert authorized.nodes(attr="data-pick-selection")[0].text == "Home Win", "Ordinary saved match cards use full pick wording"
     assert authorized.nodes(attr="data-result-badge")[0].attrs["data-result-badge"] == "incorrect", "Supplied saved loss survives an unknown current fixture status"
     assert re.search(r"Score after 90 minutes: .+ 2, .+ 1", authorized.text), "A supplied 2–1 regulation score retains its own score label"
     assert authorized.nodes(attr="data-match-state")[0].attrs["data-match-state"] == "snapshot", "No final or live phase is invented"
@@ -579,6 +579,20 @@ def verify(origin, directory):
     assert compact_row.attrs.get("data-status") == "unknown" and compact_row.attrs.get("data-match-state") == "snapshot", "Compact saved settlements never invent current fixture state"
     assert re.search(r"Score after 90 minutes: .+ 2, .+ 1", compact_row.nodes(attr="data-stack-progress")[0].text), "Compact saved regulation scores keep their full accessible meaning"
     print("PASS compact saved slip: original alternative, price/probability and supplied regulation score/outcome.", flush=True)
+    display = Document(snapshots.text).root.nodes(attr="data-market-display-snapshot")[0]
+    display_rows = display.nodes("li", "data-slip-selection")
+    expected_labels = [
+        ("Match results", "1", "Match results: Home Win"), ("Double chance", "X2", "Double chance: Draw Or Away"),
+        ("Match goals", "O 4.5", "Match goals: Over 4.5"), ("BTTS", "Yes", "Both teams to score: Yes"),
+        ("Home team goals", "U 3.5", "Home team goals: Under 3.5"), ("Away team goals", "O 1.5", "Away team goals: Over 1.5"),
+    ]
+    assert len(display_rows) == len(expected_labels)
+    for row, (market, pick, description) in zip(display_rows, expected_labels):
+        assert row.nodes(attr="data-market-label")[0].text == market
+        pick_label = row.nodes(attr="data-pick-label")[0]
+        assert pick_label.text == pick and pick_label.attrs.get("title") == description
+        assert row.nodes(attr="data-leg-probability")[0].nodes("strong")[0].text == "82.0%"
+    print("PASS all named slip-leg markets use canonical names, compact picks and full accessible wording.", flush=True)
     live = Document(snapshots.text).root.nodes(attr="data-live-snapshot")[0].nodes("a", "data-fixture-id")
     clocks = [("2nd half", "67:00"), ("HT", "HT"), ("1st half", "47:00"), ("2nd half", "94:00"),
         ("Extra time", "ET 104:00"), ("Extra time", "ET 121:00"), ("Penalties", "Penalties")]
@@ -663,7 +677,7 @@ def verify(origin, directory):
     manual.extend([("picks.match-result", "home-win"), ("picks.total-goals", "under-2.5")])
     selected = inspect(origin, "/en/builder?" + urlencode(manual), directory, "route-native-manual", "generated", 1, selections_per_slip=1)
     row = selected.nodes("li", "data-slip-selection")[0]
-    assert row.attrs["data-slip-selection"] == "synthetic-slip-7" and "Home win" in row.text and "20.0%" in row.text and "2.00" in row.text, "Manual Home win uses its own 20% probability and 2.00 price, though Away win was the published top pick"
+    assert row.attrs["data-slip-selection"] == "synthetic-slip-7" and "Home Win" in row.text and "20.0%" in row.text and "2.00" in row.text, "Manual Home Win uses its own 20% probability and 2.00 price, though Away Win was the published top pick"
     assert row.nodes(attr="data-leg-odds")[0].nodes("strong")[0].text == "2.00" and "1.30" not in row.text, "Inline odds retain the manual selection's 2.00 price rather than the top pick's 1.30"
     # Signed-in requests traverse the real route and stored service without offering a save action.
     member_overrides = {"slips": "2", "teamsMin": "2", "teamsMax": "2"}

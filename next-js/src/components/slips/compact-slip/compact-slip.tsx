@@ -10,14 +10,13 @@ import { toUtcIsoString, utcInstantFromEpochMilliseconds } from "@/domain/calend
 import { snapshotCardPrediction } from "@/domain/match-card";
 import { canonicalMatchSlug } from "@/domain/match-slug";
 import { matchHref } from "@/domain/navigation";
-import { predictionDescription, predictionLabel } from "@/domain/prediction-label";
 import type { SlipResultView } from "@/domain/slip-snapshot";
 import { slipMatchStateForSelection, type SlipMatchState } from "@/domain/slip-match-state";
 import type { SlipStatus } from "@/domain/slip-status";
 import type { BuiltSlip, SlipSelection } from "@/domain/slip-builder";
 import { slipSelectionCard } from "@/domain/slip-card";
 import { createMessages } from "@/i18n/messages";
-import { formatSlipProbability } from "../slip-format";
+import { formatSlipLegMarket, formatSlipProbability } from "../slip-format";
 import type { CompactSlipVariant } from "./designs";
 import { CompactCard, MatchRow } from "./compact-slip-styles";
 import { CleanLedgerSelection } from "./clean-ledger-selection";
@@ -38,8 +37,8 @@ function SelectionRow({ selection, position, locale, result, matchStates, analys
   const outcome = state?.outcome ?? prediction.status;
   const home = selection.homeTeam.name?.trim() || messages.text("match.homeUnknown");
   const away = selection.awayTeam.name?.trim() || messages.text("match.awayUnknown");
-  const family = messages.text(`market.family.${selection.family}`);
-  const description = predictionDescription(messages, selection.selection);
+  const { market, pick, fullMarket, fullPick } = formatSlipLegMarket(messages, selection);
+  const description = `${fullMarket}: ${fullPick}`;
   const kickoff = fixture.kickoffAt!;
   const rowProps = { "aria-labelledby": `${id}-${analysisLinks ? "analysis" : "teams"}`,
     "aria-describedby": `${id}-meta ${id}-kickoff ${id}-pick ${id}-odds ${id}-probability ${id}-result`,
@@ -59,8 +58,8 @@ function SelectionRow({ selection, position, locale, result, matchStates, analys
       <time data-kickoff id={`${id}-kickoff`} dateTime={toUtcIsoString(kickoff)} title={messages.reportingInstant(kickoff)}>
         <span data-date>{messages.reportingDay(kickoff)}</span><span data-clock>{messages.kickoffTime(kickoff)}</span>
       </time>
-      <span data-pick id={`${id}-pick`} title={`${family}: ${description}${selection.forecast ? ` · ${messages.text("match.published")}: ${messages.reportingInstant(utcInstantFromEpochMilliseconds(selection.forecast.publishedAt))}` : ""}`}>
-        <span data-market-label>{family}</span><strong data-pick-label title={`${family}: ${description}`} aria-hidden="true">{predictionLabel(messages, selection.selection)}</strong>
+      <span data-pick id={`${id}-pick`} title={`${description}${selection.forecast ? ` · ${messages.text("match.published")}: ${messages.reportingInstant(utcInstantFromEpochMilliseconds(selection.forecast.publishedAt))}` : ""}`}>
+        <span data-market-label aria-hidden="true">{market}</span><strong data-pick-label title={description} aria-hidden="true">{pick}</strong>
         <VisuallyHidden>{description}</VisuallyHidden>
       </span>
       <span data-leg-odds id={`${id}-odds`}><span data-number-label>{messages.text("slips.odds")}</span><strong><SlipSelectionOdds selection={selection} /></strong></span>

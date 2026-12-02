@@ -7,7 +7,7 @@ import { memo, useDeferredValue, useEffect, useRef, useState } from "react";
 import styled from "styled-components";
 import { PredictionOdds, PredictionOutcome, ProbabilityBar } from "@/components/match/prediction-presentation";
 import { ForecastSourceLabel, ForecastValueLabel } from "@/components/match/forecast-labels";
-import { predictionDescription } from "@/domain/prediction-label";
+import { marketDisplayName, marketDisplayPick } from "@/domain/prediction-label";
 import { bookmakerOddsSource, detailAnalysis } from "@/domain/detail-presentation";
 import { fullDetailSnapshot } from "@/domain/detail-snapshot";
 import { PremiumNotice } from "@/components/members/premium-notice";
@@ -132,6 +132,7 @@ const GoalLine = styled.details`
 
 function GoalMarketRow({ market }: { market: PublicExtendedMarket }) {
   const { data, messages } = useStableDetails();
+  const context = { marketKey: market.key, marketLabel: market.label };
   const odds = data.extendedOdds?.marketKey === market.key ? data.extendedOdds : null;
   const preMatch = data.bookmakerOdds?.kind === "pre-match" ? data.bookmakerOdds : null;
   const offer = (selection: string) => odds?.selections.find((item) => item.selection === selection)?.price
@@ -141,8 +142,9 @@ function GoalMarketRow({ market }: { market: PublicExtendedMarket }) {
   const Icon = familyIcon["total-goals"];
   return <li data-extended-market={market.key} data-extended-result={market.result.status}><GoalLine>
     <MarketRow as="summary" $family="total-goals">
-      <span data-name><IconBadge $accent={familyAccent["total-goals"]}><Icon /></IconBadge><span>{market.label}</span></span>
-      <span data-pick><span><span>{market.selectionLabel}</span>{price && <PredictionOdds odds={displayMarketOddsPrice(price)} />}</span></span>
+      <span data-name><IconBadge $accent={familyAccent["total-goals"]}><Icon /></IconBadge><span>{marketDisplayName(messages, context)}</span></span>
+      <span data-pick><span><span>{marketDisplayPick(messages, market.selection, { ...context, label: market.selectionLabel })}</span>
+        {price && <PredictionOdds odds={displayMarketOddsPrice(price)} />}</span></span>
       <span data-bar><b>{percent(messages, market.selectedProbability)}</b></span>
       <svg aria-hidden="true" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" strokeWidth={2}><path d="m9 6 6 6-6 6" /></svg>
     </MarketRow>
@@ -152,7 +154,7 @@ function GoalMarketRow({ market }: { market: PublicExtendedMarket }) {
         {market.selections.map((selection) => {
           const quoted = offer(selection.key);
           return <li key={selection.key} data-selected={selection.key === market.selection || undefined}>
-            <span>{selection.label}</span>
+            <span>{marketDisplayPick(messages, selection.key, { ...context, label: selection.label })}</span>
             <span>{quoted && <PredictionOdds odds={displayMarketOddsPrice(quoted)} />}
               {(odds?.kind === "pre-match" || preMatch) && <ForecastValueLabel expectedReturn={forecastExpectedReturn(selection.probability, quoted)} messages={messages} />}</span>
             <b>{percent(messages, selection.probability)}</b>
@@ -287,13 +289,20 @@ export const MarketsCard = memo(function MarketsCard({ embedded = false, include
     (key !== "goal:full-time:totals:total:2.5:binary" || includeFeatured && !publishedFamilies.has("total-goals"))) ?? [];
   const published = replayMarkets?.length ?? (snapshot?.markets.filter(entry => entry.market.family !== featured).length ?? 0) + goalMarkets.length;
   const label = (family: MarketFamily) => marketName(messages, family);
-  const shown = visibleMarkets(view.marketCategory, query, label).filter(family => (family !== featured || family === view.market) && publishedFamilies.has(family));
+  const shown = visibleMarkets(view.marketCategory, query, family => `${label(family)} ${messages.text(`details.market.${family}`)}`)
+    .filter(family => (family !== featured || family === view.market) && publishedFamilies.has(family));
   const needle = query.normalize("NFC").trim().toLocaleLowerCase();
-  const shownGoals = goalMarkets.filter((market) => needle
-    ? [market.label, ...market.selections.map(({ label }) => label)].some((label) => label.toLocaleLowerCase().includes(needle))
-    : view.marketCategory === "goals" || view.marketCategory === "popular" && market.key === "goal:full-time:totals:total:1.5:binary");
-  const shownReplay = replayMarkets?.filter(({ family, label, selectionLabel }) => needle
-    ? [label, selectionLabel].some((name) => name.toLocaleLowerCase().includes(needle)) : marketCategoryMembers[view.marketCategory].includes(family));
+  const matches = (labels: string[]) => labels.some(text => text.toLocaleLowerCase().includes(needle));
+  const shownGoals = goalMarkets.filter(({ key, label: storedLabel, selections }) => needle
+    ? matches([storedLabel, marketDisplayName(messages, { marketKey: key, marketLabel: storedLabel }), ...selections.flatMap(({ key: selection, label }) =>
+      [label, marketDisplayPick(messages, selection, { marketKey: key, label })])])
+    : view.marketCategory === "goals" || view.marketCategory === "popular" && key === "goal:full-time:totals:total:1.5:binary");
+  const shownReplay = replayMarkets?.flatMap(({ family, label: storedLabel, selectionLabel, ...pick }) => {
+    const context = { market: family, marketKey: pick.key, marketLabel: storedLabel, label: selectionLabel };
+    const market = marketDisplayName(messages, context), selection = marketDisplayPick(messages, pick.selection, context);
+    const show = needle ? matches([storedLabel, selectionLabel, market, selection]) : marketCategoryMembers[view.marketCategory].includes(family);
+    return show ? [{ ...pick, family, market, selection }] : [];
+  });
   const categoryLabel = (category: MarketCategory) => messages.text(`details.category.${category}`);
   return <Card data-section="markets" data-open={view.marketsOpen || undefined} aria-label={embedded ? messages.text("details.allMarkets") : undefined} aria-labelledby={embedded ? undefined : "section-markets-title"}
     style={embedded ? { padding: 0, border: 0 } : undefined}>
@@ -320,8 +329,8 @@ export const MarketsCard = memo(function MarketsCard({ embedded = false, include
               const oddsLabel = price && pick.historicalOdds ?
                 `${messages.text("touchline.recoveredOdds")} ${price} · ${bookmakerOddsSource(pick.historicalOdds, messages)}` : null;
               return <li key={pick.key}><MarketRow as="div" $family={pick.family} data-retrospective-market>
-                <span data-name><IconBadge $accent={familyAccent[pick.family]}><Icon /></IconBadge><span>{pick.label}</span></span>
-                <span data-pick><span><span>{pick.selectionLabel}</span>
+                <span data-name><IconBadge $accent={familyAccent[pick.family]}><Icon /></IconBadge><span>{pick.market}</span></span>
+                <span data-pick><span><span>{pick.selection}</span>
                   <PredictionOdds odds={price} title={oddsLabel ?? undefined} aria-hidden="true" />
                   {oddsLabel && <VisuallyHidden>{oddsLabel}</VisuallyHidden>}
                 </span></span>
@@ -332,7 +341,7 @@ export const MarketsCard = memo(function MarketsCard({ embedded = false, include
             {shown.map((family) => {
               const { item, outcome } = marketRow(data, family), Icon = familyIcon[family];
               const settled = data.snapshot?.applicability !== "historical" && outcome && outcome.status !== "pending" ? outcome.status : null;
-              const pick = item ? predictionDescription(messages, item.market.selection) : messages.text("details.notAvailable");
+              const pick = item ? marketDisplayPick(messages, item.market.selection, { market: family }) : messages.text("details.notAvailable");
               const price = selectedDetailPrice(data, family), standing = liveStanding(data, family);
               const oddsLabel = messages.text("details.odds");
               return <li key={family}>

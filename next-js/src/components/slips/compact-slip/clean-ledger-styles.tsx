@@ -12,6 +12,7 @@ export const CleanLedgerRow = styled.div`
   border-radius: ${({ theme }) => theme.phoneCardFrame.radius};
   background: var(--match-surface);
   text-decoration: none;
+  [data-ledger-field="market"] [data-market-label] { white-space: normal; }
   ${media.belowDesktop} {
     padding-block: var(--gh-spacing-1_25); row-gap: var(--gh-spacing-0_5);
     [data-ledger-teams] { row-gap: var(--gh-spacing-0_25); }

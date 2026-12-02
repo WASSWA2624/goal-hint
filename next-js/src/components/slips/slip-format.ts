@@ -1,6 +1,8 @@
 import type { Messages } from "@/i18n/messages";
 import { getReportingDayBounds, type ReportingDate } from "../../domain/calendar.ts";
+import { marketDisplayName, marketDisplayPick, slipMarketDisplayContext } from "../../domain/prediction-label.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
+import type { SlipSelection } from "../../domain/slip-builder.ts";
 import { resolveLocale } from "../../i18n/locales.ts";
 
 const publicationDateFormats = new Map<string, Intl.DateTimeFormat>();
@@ -26,4 +28,14 @@ export function formatSlipProbability(value: number, messages: Messages): string
   if (value > 0 && Math.round(value * 1000) === 0) return messages.text("probability.compact.less-than-one");
   if (value < 1 && Math.round(value * 1000) === 1000) return messages.text("probability.compact.more-than-ninety-nine");
   return messages.number(value, { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 });
+}
+
+export function formatSlipLegMarket(messages: Messages, selection: SlipSelection) {
+  const context = slipMarketDisplayContext(selection.family, selection.selection);
+  return {
+    market: marketDisplayName(messages, context, "slip-leg"),
+    pick: marketDisplayPick(messages, selection.selection, context, "slip-leg"),
+    fullMarket: marketDisplayName(messages, context),
+    fullPick: marketDisplayPick(messages, selection.selection, context),
+  };
 }

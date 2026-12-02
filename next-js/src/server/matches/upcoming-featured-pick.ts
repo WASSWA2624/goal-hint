@@ -6,7 +6,7 @@ import type { StoredFixtureSnapshot } from "../../domain/fixture-snapshot.ts";
 import { binaryFeaturedSettlement, decideLocalFeaturedPick, localFeaturedQuoteScopeReason } from "../../domain/local-featured-decision.ts";
 import { rankFixtureOutcomes } from "../../domain/market-ranking.ts";
 import type { AcceptedMarket } from "../../domain/markets.ts";
-import { predictionText } from "../../domain/prediction-label.ts";
+import { marketDisplayName, marketDisplayPick } from "../../domain/prediction-label.ts";
 import { preMatchReferenceOddsFreshMs } from "../../domain/reference-odds.ts";
 import { createMessages } from "../../i18n/messages.ts";
 import { projectBookmakerOdds } from "../odds/bookmaker-odds-read.ts";
@@ -27,16 +27,16 @@ export function collectUpcomingLocalFeaturedCandidates(forecast: Readonly<{ mark
   for (const { market } of launch) for (const [selection, probability] of Object.entries(market.probabilities)) {
     const { family, source } = market;
     candidates.push({ outcome: { marketKey: family, selection, settlementProbabilities: binaryFeaturedSettlement(probability) },
-      pick: { key: family, family, label: messages.text(`market.family.${family}`), code: null, selection,
-        selectionLabel: predictionText(messages, selection), source } });
+      pick: { key: family, family, label: marketDisplayName(messages, { market: family }), code: null, selection,
+        selectionLabel: marketDisplayPick(messages, selection, { market: family }), source } });
   }
   const hasLegacyTotal25 = launch.some(({ market }) => market.family === "total-goals");
   for (const market of goals?.local ?? []) for (const { key, label, settlementProbabilities } of market.selections) {
     if (!settlementProbabilities || market.key === fullTimeTotal25 && hasLegacyTotal25) continue;
     candidates.push({ outcome: { marketKey: market.key, selection: key, settlementProbabilities,
       ...(market.unrepresentedProbability === undefined ? {} : { unrepresentedProbability: market.unrepresentedProbability }) },
-      pick: { key: market.key, family: "total-goals", label: market.label, code: market.code, selection: key,
-        selectionLabel: label, source: "local-engine" } });
+      pick: { key: market.key, family: "total-goals", label: marketDisplayName(messages, { marketKey: market.key, marketLabel: market.label }),
+        code: market.code, selection: key, selectionLabel: marketDisplayPick(messages, key, { marketKey: market.key, label }), source: "local-engine" } });
   }
   return candidates;
 }

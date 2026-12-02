@@ -1,5 +1,5 @@
 import { utcInstantFromEpochMilliseconds } from "./calendar.ts";
-import { predictionDescription, predictionLabel } from "./prediction-label.ts";
+import { marketDisplayName, marketDisplayPick, slipMarketDisplayContext } from "./prediction-label.ts";
 import { publicPolicy } from "./public-policy.ts";
 import { slipBuilderRules } from "./slip-builder.ts";
 import type { SharedSlip } from "./shared-slips.ts";
@@ -160,9 +160,10 @@ export function layoutSlipShareImages(shared: SharedSlip, locale: string, measur
     const teamWidth = (contentWidth - centerWidth) / 2 - teamSize - teamGap;
     const home = wrap(homeName, "teams", teamWidth), away = wrap(awayName, "teams", teamWidth);
     const teams = wrap(`${homeName} vs ${awayName}`, "teams");
-    const description = selection.selection === "yes" || selection.selection === "no"
-      ? predictionLabel(messages, selection.selection) : predictionDescription(messages, selection.selection);
-    const pick = wrap(`${messages.text(`market.family.${selection.family}`)}: ${description}`, "pick", contentWidth - priceWidth);
+    const context = slipMarketDisplayContext(selection.family, selection.selection);
+    const market = marketDisplayName(messages, context, "slip-leg");
+    const selectionLabel = marketDisplayPick(messages, selection.selection, context, "slip-leg");
+    const pick = wrap(`${market}: ${selectionLabel}`, "pick", contentWidth - priceWidth);
     const height = Math.max(minimumRowHeight, metadata.length * slipShareImageFonts.metadata.lineHeight
       + Math.max(home.length, away.length) * slipShareImageFonts.teams.lineHeight
       + Math.max(pick.length * slipShareImageFonts.pick.lineHeight, slipShareImageFonts.heading.lineHeight) + 62);

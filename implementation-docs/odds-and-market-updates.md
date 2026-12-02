@@ -34,6 +34,8 @@ Selective reports distinguish stored odds, missing markets and selections, stale
 
 ## Delivery to Matches, Match Details and slips
 
+Recognized bookmaker rows use the shared market and pick wording where an exact market mapping supplies the period, side and line. Other rows retain the applicable provider terminology. The original market name, outcome label and provider identifiers still govern quote verification. [Market display](markets-and-display.md).
+
 Slips at `/en/slips` displays original published prices and initially selects the 2.50–5.00 total-odds band. Builder at `/en/builder` reads eligible exact prices when a user requests a build. [Automatic slips](automatic-slips.md#browsing-access-and-outcomes), [Builder flow](slip-builder.md#build-flow-and-result-handling).
 
 Public reads verify the configured odds display approval and apply viewer access rules. In Matches, an odds filter uses the stored two-decimal filter price for the exact pick that would be shown. The eligible price affects membership before the list count and pagination. Both desktop rows and compact cards suppress decimal prices. Eligible observations and featured choices can update with the ordinary stored-data refresh, normally every 20 seconds during active play or near kickoff and every 60 seconds in quiet views. [Display rights](../next-js/src/server/odds/public-odds-policy.ts), [Viewer access](../next-js/src/domain/paywall.ts), [Feed odds filters](../next-js/src/server/matches/feed-read.ts), [Feed quote reads](../next-js/src/server/matches/feed-odds.ts), [Fixtures and live data](fixtures-and-live-data.md#what-the-browser-refreshes).

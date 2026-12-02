@@ -133,6 +133,8 @@ An implied statistic requires the matching verified metric, period and counting 
 
 ### Matches, Best Slips and Builder
 
+The web display formats the eligible saved selection from its exact market and scope. Matches, Match Details, and Performance show full wording. Slip legs use compact picks. Archived revisions and publications keep their original selection, grading rule and probability. [Market display](markets-and-display.md).
+
 | Consumer | Published input and eligibility |
 | --- | --- |
 | Matches, dated Predictions, Match Details | List pages and the list API count and paginate fixtures with an eligible displayed prediction. An applicable retrospective pick can supply membership where there is no original published forecast. A frozen decision can abstain and exclude a fixture. Fixture details can exist independently of a forecast. Default display can resolve an applicable retrospective projection, frozen featured pick, upcoming Local Engine featured decision or a legacy forecast ranked among verified priced selections. The compact Verdict and desktop Top Predictions retain that featured identity. Desktop can rank up to four additional published selections. Exact market filters use the eligible visible revision and selection, with displayed-pick outcome filtering before counts and pagination. Explicit original revision history keeps its own provenance. [Public feed](../next-js/src/server/matches/public-feed.ts), [prediction membership](../next-js/src/server/matches/feed-performance.ts), [detail service](../next-js/src/server/matches/detail-service.ts), [result filters](../next-js/src/server/matches/feed-result-filter.ts), [desktop summary](../next-js/src/domain/match-predictions.ts), [UI implementation](ui-implementation.md). |

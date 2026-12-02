@@ -5,18 +5,64 @@ import { PredictionOdds, PredictionOutcome } from "@/components/match/prediction
 import { SelectInput } from "@/components/ui/controls";
 import { Disclosure } from "@/components/ui/disclosure";
 import type { BookmakerMarket, PreMatchBookmakerOdds } from "@/domain/bookmaker-odds";
+import { total15MarketKey } from "@/domain/extended-markets";
 import { displayMarketOddsPrice, type MarketOddsObservation } from "@/domain/in-play-odds";
+import { marketSelections, type MarketFamily } from "@/domain/markets";
+import { binaryGoalTotalOddsMapping, fullTimeTeamTotalOddsMapping, launchLiveOddsMapping, launchOddsMapping } from "@/domain/odds-markets";
+import { marketDisplayName, marketDisplayPick } from "@/domain/prediction-label";
 import { Facts, Note, Panel, PanelHeading, type Messages } from "./details-ui";
 import { marketName } from "./labels";
 
-function QuotedSelections({ selections }: { selections: BookmakerMarket["selections"] }) {
-  return selections.map(({ label, line, price }, index) => <Fragment key={JSON.stringify([label, line])}>
-    {index > 0 && " · "}<span data-bookmaker-selection>{label}{line === null ? null : <> {line}</>}
+const quoteText = ({ label, line }: BookmakerMarket["selections"][number]) => line === null ? label : `${label} ${line}`;
+
+function halfGoalQuote(quote: BookmakerMarket["selections"][number]) {
+  const total = /^(Over|Under)(?: (\d+(?:\.\d+)?))?$/u.exec(quote.label);
+  const line = quote.line ?? total?.[2];
+  if (!total || line === undefined || !/^\d+\.5$/u.test(line) ||
+    (total[2] !== undefined && Number(total[2]) !== Number(line))) return null;
+  return { selection: total[1]!, line: Number(line) };
+}
+
+/** Present established provider identities without modifying the exact price-matching fields. */
+function displayQuotes(messages: Messages, market: BookmakerMarket, live: boolean) {
+  const { betId, name } = market;
+  const matches = (entry: { betId: number; betName: string }) => entry.betId === betId && entry.betName === name;
+  const liveFamily = live ? (Object.keys(launchLiveOddsMapping) as MarketFamily[]).find(family => {
+    const entry = launchLiveOddsMapping[family];
+    return entry.id === betId && entry.name === name;
+  }) : undefined;
+  const preMatch = live ? undefined : launchOddsMapping.find(matches);
+  const period = !live && matches(binaryGoalTotalOddsMapping["half-time"]) ? "half-time" : undefined;
+  const team = live ? undefined : Object.entries(fullTimeTeamTotalOddsMapping).find(([, entry]) => matches(entry))?.[0];
+  const family = liveFamily ?? preMatch?.family ?? (period || team ? "total-goals" : undefined);
+  const totals = family === "total-goals" ? market.selections.map(halfGoalQuote) : null;
+  // Whole and quarter lines can carry payout semantics that this provider row does not establish.
+  const known = family && (!totals || totals.every(total => total !== null));
+  const selectionLabel = (quote: BookmakerMarket["selections"][number], index: number) => {
+    if (!known) return quoteText(quote);
+    const total = totals?.[index];
+    if (total) return marketDisplayPick(messages, total.selection, { market: family, line: total.line });
+    if (quote.line === null) {
+      const selection = liveFamily ? marketSelections[liveFamily][(launchLiveOddsMapping[liveFamily].labels as readonly string[]).indexOf(quote.label)]
+        : Object.entries(preMatch?.selections ?? {}).find(([, label]) => label === quote.label)?.[0];
+      if (selection) return marketDisplayPick(messages, selection, { market: family });
+    }
+    return quoteText(quote);
+  };
+  return { ...market, displayName: known ? marketDisplayName(messages, { market: family,
+    ...(period ? { period } : {}), ...(team ? { scope: team } : {}) }) : name,
+  selections: market.selections.map((quote, index) => ({ ...quote, displayLabel: selectionLabel(quote, index) })) };
+}
+type DisplayedQuote = ReturnType<typeof displayQuotes>["selections"][number];
+
+function QuotedSelections({ selections }: { selections: readonly DisplayedQuote[] }) {
+  return selections.map(({ label, line, price, displayLabel }, index) => <Fragment key={JSON.stringify([label, line])}>
+    {index > 0 && " · "}<span data-bookmaker-selection>{displayLabel}
       <PredictionOdds odds={displayMarketOddsPrice(price)} /></span>
   </Fragment>);
 }
 
-function QuotedSelectionDisclosure({ selections, messages }: { selections: BookmakerMarket["selections"]; messages: Messages }) {
+function QuotedSelectionDisclosure({ selections, messages }: { selections: readonly DisplayedQuote[]; messages: Messages }) {
   const [open, setOpen] = useState(false);
   return <Disclosure $plain onToggle={(event) => setOpen(event.currentTarget.hasAttribute("open"))}>
     <summary>{messages.text(open ? "touchline.hidePrices" : "touchline.showPrices")}</summary>
@@ -24,21 +70,23 @@ function QuotedSelectionDisclosure({ selections, messages }: { selections: Bookm
   </Disclosure>;
 }
 
-const BookmakerMarketRows = memo(function BookmakerMarketRows({ markets, messages, search }: {
-  markets: readonly BookmakerMarket[]; messages: Messages; search: string;
+const BookmakerMarketRows = memo(function BookmakerMarketRows({ markets, messages, search, live = false }: {
+  markets: readonly BookmakerMarket[]; messages: Messages; search: string; live?: boolean;
 }) {
+  const presented = useMemo(() => markets.map(market => displayQuotes(messages, market, live)), [markets, messages, live]);
   const shown = useMemo(() => {
     const needle = search.normalize("NFC").trim().toLocaleLowerCase();
-    if (!needle) return markets;
-    return markets.flatMap((market) => {
-      if (market.name.toLocaleLowerCase().includes(needle)) return [market];
-      const selections = market.selections.filter(({ label, line }) => (line === null ? label : `${label} ${line}`).toLocaleLowerCase().includes(needle));
+    if (!needle) return presented;
+    const matches = (...labels: string[]) => labels.some(text => text.toLocaleLowerCase().includes(needle));
+    return presented.flatMap((market) => {
+      if (matches(market.name, market.displayName)) return [market];
+      const selections = market.selections.filter(quote => matches(quote.displayLabel, quoteText(quote)));
       return selections.length ? [{ ...market, selections }] : [];
     });
-  }, [markets, search]);
+  }, [presented, search]);
   if (!shown.length) return <Note>{messages.text("details.noMarketMatch", { query: search })}</Note>;
-  return <Facts>{shown.map(({ betId, name, selections }) => <Fragment key={betId}>
-    <dt data-bookmaker-market={betId}>{name}</dt>
+  return <Facts>{shown.map(({ betId, displayName, selections }) => <Fragment key={betId}>
+    <dt data-bookmaker-market={betId}>{displayName}</dt>
     <dd>{selections.length > 12 ? <QuotedSelectionDisclosure selections={selections} messages={messages} />
       : <QuotedSelections selections={selections} />}</dd>
   </Fragment>)}</Facts>;
@@ -71,7 +119,7 @@ export function MarketOddsPanel({ kind, observation, messages, search = "" }: { 
   return <Panel as="section" aria-labelledby={heading} data-market-odds={kind}>
     <PanelHeading id={heading}>{messages.text(kind === "in-play" ? "details.odds" : "touchline.preMatchOdds")}</PanelHeading>
     {observation.prices.state === "suspended" ? <Note role="status">{messages.text("touchline.inPlayOddsSuspended")}</Note>
-      : observation.prices.providerMarkets ? <BookmakerMarketRows markets={observation.prices.providerMarkets} messages={messages} search={search} />
+      : observation.prices.providerMarkets ? <BookmakerMarketRows markets={observation.prices.providerMarkets} messages={messages} search={search} live={kind === "in-play"} />
       : <Facts>{observation.prices.markets.map(({ family, selections }) => <Fragment key={family}>
         <dt>{marketName(messages, family)}</dt>
         <dd>{selections.map(({ selection, price }, index) => <Fragment key={selection}>
@@ -79,9 +127,9 @@ export function MarketOddsPanel({ kind, observation, messages, search = "" }: { 
         </Fragment>)}</dd>
       </Fragment>)}
       {observation.prices.total15Prices && <>
-        <dt>{marketName(messages, "total-goals")} · 1.5</dt><dd>
+        <dt>{marketDisplayName(messages, { marketKey: total15MarketKey })}</dt><dd>
           {observation.prices.total15Prices.map(({ selection, price }, index) => <Fragment key={selection}>
-            {index > 0 && " · "}{messages.text(selection === "over" ? "touchline.over15" : "touchline.under15")}
+            {index > 0 && " · "}{marketDisplayPick(messages, selection, { marketKey: total15MarketKey })}
             <PredictionOdds odds={displayMarketOddsPrice(price)} />
           </Fragment>)}
         </dd>

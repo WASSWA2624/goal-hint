@@ -4,7 +4,7 @@ import { publicPolicy } from "./public-policy.ts";
 import { bookmakerGoalPrice, bookmakerMarketPrice, type PreMatchBookmakerOdds } from "./bookmaker-odds.ts";
 import { marketOddsPrice, type MarketOddsObservation } from "./in-play-odds.ts";
 import type { FeaturedGoalMarket, FeaturedPrediction } from "./extended-markets.ts";
-import { predictionText } from "./prediction-label.ts";
+import { marketDisplayName, marketDisplayPick } from "./prediction-label.ts";
 import { createMessages } from "../i18n/messages.ts";
 import { compareForecastPicks, forecastSourceConfidence, type ComparableForecastPick, type ForecastConfidence } from "./recommendation.ts";
 import type { PublicRecommendation } from "./recommendation-view.ts";
@@ -43,8 +43,8 @@ export function rankFixtureOutcomes(markets: readonly Readonly<{ market: Accepte
     for (const [selection, probability] of tied) {
       const odds = corePrice(family, selection);
       if (odds === null) continue;
-      outcomes.push({ key: family, family, label: messages.text(`market.family.${family}`), code: null, selection,
-        selectionLabel: predictionText(messages, selection), probability, source, odds, ...(confidence ? { confidence } : {}) });
+      outcomes.push({ key: family, family, label: marketDisplayName(messages, { market: family }), code: null, selection,
+        selectionLabel: marketDisplayPick(messages, selection, { market: family }), probability, source, odds, ...(confidence ? { confidence } : {}) });
     }
   }
   for (const market of goalMarkets) {
@@ -54,8 +54,9 @@ export function rankFixtureOutcomes(markets: readonly Readonly<{ market: Accepte
     for (const selection of market.selections) {
       const odds = bookmakerGoalPrice(preMatchPrices, market.key, selection.key);
       if (odds === null) continue;
-      outcomes.push({ key: market.key, family: "total-goals", label: market.label, code: market.code,
-        selection: selection.key, selectionLabel: selection.label, probability: selection.settlementProbabilities?.win ?? selection.probability,
+      outcomes.push({ key: market.key, family: "total-goals", label: marketDisplayName(messages, { marketKey: market.key, marketLabel: market.label }), code: market.code,
+        selection: selection.key, selectionLabel: marketDisplayPick(messages, selection.key, { marketKey: market.key, label: selection.label }),
+        probability: selection.settlementProbabilities?.win ?? selection.probability,
         source, odds, ...(confidence ? { confidence } : {}) });
     }
   }

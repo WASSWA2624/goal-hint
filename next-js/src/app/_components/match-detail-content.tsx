@@ -6,6 +6,7 @@ import type { StoredDetailSnapshot as DetailSnapshot, MatchDetailResponse } from
 import { PremiumNotice } from "@/components/members/premium-notice";
 import type { MarketFamily, MarketSelection } from "@/domain/markets";
 import { publicPolicy } from "@/domain/public-policy";
+import { marketDisplayName } from "@/domain/prediction-label";
 import { PredictionOutcome } from "@/components/match/prediction-outcome";
 import { createMessages, type TextKey } from "@/i18n/messages";
 import { detailAnalysis, detailMarket } from "@/domain/detail-presentation";
@@ -26,7 +27,7 @@ function MarketPrediction({ data, family, locale, sources, scope = "" }: {
 }) {
   const messages = createMessages(locale), { item, outcome, unavailableReason } = detailMarket(data, family);
   return <DetailMarket $gap="sm" data-detail-market={family}>
-    <SectionHeading id={`${scope}market-${family}`}>{messages.text(`market.family.${family}`)}</SectionHeading>
+    <SectionHeading id={`${scope}market-${family}`}>{marketDisplayName(messages, { market: family })}</SectionHeading>
     <BodyText>{messages.text("match.prediction")}: <strong>{item
       ? <PredictionOutcome messages={messages} selection={item.market.selection} /> : messages.text("match.predictionUnavailable")}</strong></BodyText>
     {item && <ProbabilityLabel market={item.market} locale={locale} />}

@@ -1,18 +1,18 @@
 import type { MarketFamily, MarketSelection } from "@/domain/markets";
-import { predictionLabel } from "@/domain/prediction-label";
+import { marketDisplayName, marketDisplayPick } from "@/domain/prediction-label";
 import type { createMessages } from "@/i18n/messages";
 
 type Messages = ReturnType<typeof createMessages>;
 const playerRoles = { G: "goalkeeper", GK: "goalkeeper", D: "defender", DF: "defender",
   M: "midfielder", MF: "midfielder", F: "forward", FW: "forward" } as const;
 
-/** The same compact outcome used by cards, slips and revision history. */
+/** Full outcome wording for match details and ordinary tables. */
 export function pickLabel(messages: Messages, selection: MarketSelection): string {
-  return predictionLabel(messages, selection);
+  return marketDisplayPick(messages, selection);
 }
 /** Full market name on every viewport. */
 export function marketName(messages: Messages, family: MarketFamily): string {
-  return messages.text(`details.market.${family}`);
+  return marketDisplayName(messages, { market: family });
 }
 export function percent(messages: Messages, probability: number | null): string {
   return probability === null ? "—" : `${messages.number(Math.round(probability * 100))}%`;

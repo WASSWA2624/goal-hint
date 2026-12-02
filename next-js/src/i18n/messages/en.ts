@@ -849,6 +849,7 @@ export const en = {
   "feed.filters.marketPeriodFirst": "First half",
   "feed.filters.marketPeriodSecond": "Second half",
   "feed.filters.marketGoals": "Goals",
+  "feed.filters.marketAsianTotal": "Asian total",
   "feed.filters.anyCountry": "Any country",
   "feed.filters.activeSummary": "Applied filters",
   "feed.filters.showing": "Showing",

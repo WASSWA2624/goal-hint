@@ -1,12 +1,16 @@
 import { createMessages, type Messages, type TextKey } from "../i18n/messages.ts";
 import type { GoalRule } from "./score-distribution-markets.ts";
 import type { NonGoalRule } from "./non-goal-market-definitions.ts";
-import { predictionSelectionAliases } from "./betting-short-forms.ts";
-import { additionalSlipGoalSelection } from "./slip-markets.ts";
+import { bettingShortForm, periodShortForms, predictionSelectionAliases } from "./betting-short-forms.ts";
+import { additionalSlipGoalSelection, type SlipMarketFamily } from "./slip-markets.ts";
 
 type LabelMessages = Pick<Messages, "text">;
 type Result = "home" | "draw" | "away";
 export type PredictionLabelContext = Readonly<{ marketKey?: string; label?: string; line?: number; rule?: GoalRule | NonGoalRule }>;
+export type MarketDisplayContext = PredictionLabelContext & Readonly<{
+  market?: string; marketLabel?: string; period?: string; metric?: string; scope?: string;
+}>;
+export type MarketDisplayMode = "full" | "slip-leg";
 
 const selectionAliases = predictionSelectionAliases;
 const coreSelections = new Set(["home-win", "draw", "away-win", "home-or-draw", "away-or-draw", "home-or-away", "yes", "no"] as const);
@@ -154,6 +158,108 @@ export function predictionText(messages: LabelMessages, selection: string, conte
   const words: LabelMessages = { text: (key, values) => messages.text(key === "market.selection.yes"
     ? "market.selection.answer.yes" : key === "market.selection.no" ? "market.selection.answer.no" : key, values) };
   return formatPrediction(words, selection, context);
+}
+
+const marketDisplayAliases = {
+  result: "match-result", "match-result": "match-result", "match-results": "match-result", "1x2": "match-result",
+  "double-chance": "double-chance", dc: "double-chance", btts: "both-teams-to-score",
+  "both-teams-to-score": "both-teams-to-score", "both-teams-score": "both-teams-to-score",
+  "total-goals": "total-goals", "match-goals": "total-goals", "o/u": "total-goals",
+  "home-goals": "home-goals", "home-team-goals": "home-goals", "home-o/u": "home-goals",
+  "away-goals": "away-goals", "away-team-goals": "away-goals", "away-o/u": "away-goals",
+} as const;
+type DisplayMarket = typeof marketDisplayAliases[keyof typeof marketDisplayAliases];
+type DisplayMarketIdentity = {
+  market?: DisplayMarket | undefined; period?: string | undefined; line?: number;
+  payout?: "binary" | "asian" | undefined;
+};
+const goalDisplayMarket = (side: string | undefined): DisplayMarket | undefined =>
+  side === "home" ? "home-goals" : side === "away" ? "away-goals" : !side || side === "total" ? "total-goals" : undefined;
+const displayIdentity = (value: string) => value.trim().toLowerCase().replace(/[\s_]+/gu, "-");
+
+/** Classify exact goal identities first so that a broad legacy family cannot mask their period or payout. */
+function displayMarket(context: MarketDisplayContext): DisplayMarketIdentity {
+  const [namespace, period, kind, side, line, payout] = context.marketKey?.split(":") ?? [];
+  if (namespace === "goal") {
+    if (kind === "totals") {
+      return { market: goalDisplayMarket(side), period, line: Number(line),
+        payout: payout === "binary" || payout === "asian" ? payout : undefined };
+    }
+    return { market: kind === "result" ? "match-result" : kind === "btts" ? "both-teams-to-score"
+      : kind === "double-chance" ? kind : undefined, period, payout: "binary" };
+  }
+  if (context.marketKey?.includes(":") || context.rule?.kind === "asian-total" || context.rule?.kind === "handicap-result") return {};
+  const identity = displayIdentity(context.marketKey ?? context.market ?? "");
+  const scope = context.scope ?? (context.rule?.kind === "total" && "metric" in context.rule ? context.rule.metric : undefined);
+  const goalMetric = !context.metric || ["goals", "total", "home", "away"].includes(context.metric);
+  const sideOrTotal = scope ?? (["total", "home", "away"].includes(context.metric ?? "") ? context.metric : undefined);
+  const market = goalMetric && (identity === "total-goals" || identity === "totals" || identity === "o/u")
+    ? goalDisplayMarket(sideOrTotal)
+    : goalMetric && (identity === "team-goals" || identity === "team-total") && sideOrTotal && sideOrTotal !== "total"
+      ? goalDisplayMarket(sideOrTotal)
+      : goalMetric && Object.hasOwn(marketDisplayAliases, identity) ? marketDisplayAliases[identity as keyof typeof marketDisplayAliases] : undefined;
+  return { market, period: context.period === "first-half" ? "half-time" : context.period, payout: "binary" };
+}
+
+/** Use the saved team-goal choice to put the team in the market name and the threshold in the pick. */
+export function slipMarketDisplayContext(family: SlipMarketFamily, selection: string): MarketDisplayContext {
+  const market = additionalSlipGoalSelection(selection);
+  return market?.family === family ? { market: family, marketKey: market.key, line: market.line } : { market: family };
+}
+
+export function marketDisplayName(messages: LabelMessages, context: MarketDisplayContext, mode: MarketDisplayMode = "full"): string {
+  const { market, period, payout } = displayMarket(context);
+  if (!market || !payout) return context.marketLabel ?? context.market ?? context.marketKey ?? "";
+  const name = messages.text(market === "both-teams-to-score" && mode === "slip-leg" && (!period || period === "full-time")
+    ? "market.display.btts-slip" : `market.display.${market}`);
+  const category = payout === "asian" ? messages.text("market.display.asian-total", { market: name.toLowerCase() }) : name;
+  if (payout === "asian" || period && period !== "full-time") {
+    if (period === "full-time" || period === "half-time" || period === "second-half") {
+      return messages.text("market.display.period", { period: messages.text(`market.display.period.${period}`), market: category });
+    }
+    return context.marketLabel ?? (period ? messages.text("market.display.period", {
+      period: bettingShortForm(periodShortForms, period)?.label ?? period, market: category,
+    }) : category);
+  }
+  return category;
+}
+
+const fullPickKeys: Readonly<Partial<Record<TextKey, TextKey>>> = {
+  "market.selection.home-win": "prediction.display.home-win",
+  "market.selection.away-win": "prediction.display.away-win",
+  "market.selection.home-or-draw": "prediction.display.home-or-draw",
+  "market.selection.away-or-draw": "prediction.display.away-or-draw",
+  "market.selection.home-or-away": "prediction.display.home-or-away",
+  "market.selection.yes": "market.selection.answer.yes",
+  "market.selection.no": "market.selection.answer.no",
+};
+const teamGoalsPicks = {
+  "home-goals": /^(?:(?:home(?:-team)?|1)[-:_]*)?(over|under|o|u)(?:[-:_]*(\d+(?:\.\d+)?))?$/u,
+  "away-goals": /^(?:(?:away(?:-team)?|2)[-:_]*)?(over|under|o|u)(?:[-:_]*(\d+(?:\.\d+)?))?$/u,
+} as const;
+
+/** Choose compact vocabulary only for regulation picks on individual slip-leg cards. */
+export function marketDisplayPick(messages: LabelMessages, selection: string, context: MarketDisplayContext = {}, mode: MarketDisplayMode = "full"): string {
+  const { market, period, line, payout } = displayMarket(context);
+  const compact = mode === "slip-leg" && payout === "binary" && (!period || period === "full-time");
+  const displayMessages: LabelMessages = compact && market ? compactMessages(messages)
+    : { text: (key, values) => messages.text(fullPickKeys[key] ?? key, values) };
+  if (context.rule) return ruleLabel(displayMessages, context.rule);
+
+  const value = displayIdentity(selection);
+  if (market === "home-goals" || market === "away-goals") {
+    const total = teamGoalsPicks[market].exec(value);
+    if (total) {
+      const direction = total[1] === "over" || total[1] === "o" ? "over" : "under";
+      const threshold = total[2] === undefined ? context.line ?? line : Number(total[2]);
+      if (threshold !== undefined && Number.isFinite(threshold)) return lineLabel(displayMessages, direction, threshold);
+    }
+  }
+  const canonical = value === "draw-or-away" ? "away-or-draw"
+    : market === "total-goals" && value === "o" ? "over" : market === "total-goals" && value === "u" ? "under" : value;
+  // Structured keys supply the line for saved picks that encode only a direction.
+  const threshold = context.line ?? line;
+  return formatPrediction(displayMessages, market ? canonical : selection, threshold === undefined ? context : { ...context, line: threshold });
 }
 
 /** Human-readable meaning for tooltips, screen readers and the prediction key. */

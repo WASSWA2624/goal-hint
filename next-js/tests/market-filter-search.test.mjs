@@ -30,6 +30,7 @@ test('family labels, prefixes, reordered words, misspellings and short forms exp
     ['1X2', 'match-result'], ['1 x 2', 'match-result'], ['result match', 'match-result'], ['DC', 'double-chance'],
     ['doub', 'double-chance'], ['doubel chnace', 'double-chance'], ['BTTS', 'both-teams-to-score'],
     ['both teams score', 'both-teams-to-score'], ['O/U', 'total-goals'], ['over or under', 'total-goals'], ['total goals', 'total-goals'],
+    ['match results', 'match-result'], ['match goals', 'total-goals'],
     ['team goals', 'team-goals'],
   ]) matches(query, family, slipMarketSelections[family], true);
 });
@@ -38,7 +39,8 @@ test('exact outcome names and betting codes keep the family controls separate', 
   for (const [query, family, outcome] of [
     ['1', 'match-result', 'home-win'], ['draw', 'match-result', 'draw'], ['1X', 'double-chance', 'home-or-draw'],
     ['1 X', 'double-chance', 'home-or-draw'], ['DC 1X', 'double-chance', 'home-or-draw'],
-    ['draw away', 'double-chance', 'away-or-draw'], ['BTTS no', 'both-teams-to-score', 'no'],
+    ['draw away', 'double-chance', 'away-or-draw'], ['Draw Or Away', 'double-chance', 'away-or-draw'],
+    ['BTTS no', 'both-teams-to-score', 'no'],
   ]) matches(query, family, [outcome]);
 });
 
@@ -52,6 +54,7 @@ test('directions and decimal goal lines stay exact even with compact forms, reor
   matches('U5.5', 'total-goals', ['under-5.5']);
   matches('home over 3.5', 'team-goals', ['home-over-3.5']);
   matches('away under 4.5', 'team-goals', ['away-under-4.5']);
+  matches('Away team goals Under 4.5', 'team-goals', ['away-under-4.5']);
 });
 
 test('published search keeps exact lines, named periods and directions within offered options', () => {

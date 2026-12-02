@@ -76,7 +76,9 @@ export const BuilderPanel = styled(Surface)`
   ${media.desktop} {
     --builder-panel-inset: var(--gh-spacing-4);
     && {
-      border: ${({ theme }) => theme.phoneCardFrame.ruleWidth} solid ${({ theme }) => theme.color.border};
+      border: 0;
+      border-radius: ${({ theme }) => theme.radius.none};
+      background: transparent;
     }
   }
   ${media.belowDesktop} {

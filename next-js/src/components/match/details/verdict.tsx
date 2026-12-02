@@ -5,7 +5,7 @@ import { UnlockPanel } from "@/components/members/prediction-unlock";
 import { memo } from "react";
 import styled from "styled-components";
 import { PredictionOdds, PredictionOutcome } from "@/components/match/prediction-presentation";
-import { predictionDescription } from "@/domain/prediction-label";
+import { marketDisplayName, marketDisplayPick } from "@/domain/prediction-label";
 import { bookmakerOddsSource, detailRecordNotices } from "@/domain/detail-presentation";
 import { isFeaturedPickSuppressed } from "@/domain/fixture-snapshot";
 import { displayMarketOddsPrice } from "@/domain/in-play-odds";
@@ -18,7 +18,7 @@ import { media } from "@/styles/theme";
 import { contentGutter, desktopContentPadding } from "@/components/ui/layout";
 import { DetailOutcome } from "./match-banner";
 import { Standing, desktop, focusRing, size, useStableDetails } from "./details-ui";
-import { marketName, percent } from "./labels";
+import { percent } from "./labels";
 
 /** Between the scoreboard and market rows, following the same page rails at every width. */
 const Box = styled.section`
@@ -110,9 +110,10 @@ export const Verdict = memo(function Verdict() {
   </Box>;
   const item = row?.item, price = selected ? selected.odds && displayMarketOddsPrice(selected.odds) : selectedDetailPrice(data, featured);
   const standing = selected ? null : liveStanding(data, featured);
-  const pick = selected?.selectionLabel ?? predictionDescription(messages, item!.market.selection);
+  const context = { market: featured, ...(selected ? { marketKey: selected.key, marketLabel: selected.label, label: selected.selectionLabel } : {}) };
+  const pick = marketDisplayPick(messages, selected?.selection ?? item!.market.selection, context);
   const chance = percent(messages, selected?.probability ?? item!.market.selectedProbability);
-  const market = selected?.label ?? marketName(messages, featured);
+  const market = marketDisplayName(messages, context);
   const exactQuote = selected?.featuredQuote;
   const attribution = exactQuote ? bookmakerOddsSource(exactQuote, messages) : undefined;
   const valueDescription = featuredPriceValueText(selected, price, messages);

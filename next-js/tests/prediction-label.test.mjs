@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { predictionDescription, predictionLabel, predictionOutcome, predictionText } from "../src/domain/prediction-label.ts";
+import { marketDisplayName, marketDisplayPick, predictionDescription, predictionLabel, predictionOutcome, predictionText,
+  slipMarketDisplayContext } from "../src/domain/prediction-label.ts";
 import { marketSelections } from "../src/domain/markets.ts";
 import { createMessages } from "../src/i18n/messages.ts";
 
@@ -15,6 +16,57 @@ const words = {
   "home-or-draw": "Home or draw", "away-or-draw": "Away or draw", "home-or-away": "Home or away",
   "over-2.5": "Over 2.5", "under-2.5": "Under 2.5", yes: "Yes", no: "No",
 };
+
+test("regulation market names and saved outcomes use the full or slip-leg vocabulary", () => {
+  for (const [market, name, compactName, selection, full, compact] of [
+    ["match-result", "Match results", "Match results", "1", "Home Win", "1"],
+    ["match-result", "Match results", "Match results", "X", "Draw", "X"],
+    ["match-result", "Match results", "Match results", "2", "Away Win", "2"],
+    ["double-chance", "Double chance", "Double chance", "1X", "Home Or Draw", "1X"],
+    ["double-chance", "Double chance", "Double chance", "2X", "Draw Or Away", "X2"],
+    ["double-chance", "Double chance", "Double chance", "12", "Home Or Away", "12"],
+    ["both-teams-to-score", "Both teams to score", "BTTS", "yes", "Yes", "Yes"],
+    ["both-teams-to-score", "Both teams to score", "BTTS", "no", "No", "No"],
+  ]) {
+    const context = { market };
+    assert.equal(marketDisplayName(messages, context), name);
+    assert.equal(marketDisplayName(messages, context, "slip-leg"), compactName);
+    assert.equal(marketDisplayPick(messages, selection, context), full);
+    assert.equal(marketDisplayPick(messages, selection, context, "slip-leg"), compact);
+  }
+});
+
+test("goal total names retain the subject and keep every threshold in the pick", () => {
+  for (const line of [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5]) {
+    for (const [scope, name, prefix] of [["total", "Match goals", ""], ["home", "Home team goals", "1 "], ["away", "Away team goals", "2 "]]) {
+      const context = { marketKey: `goal:full-time:totals:${scope}:${line}:binary` };
+      assert.equal(marketDisplayName(messages, context), name);
+      assert.equal(marketDisplayName(messages, context, "slip-leg"), name);
+      assert.equal(marketDisplayPick(messages, "under", context), `Under ${line}`);
+      assert.equal(marketDisplayPick(messages, `${prefix}U ${line}`, context), `Under ${line}`);
+      assert.equal(marketDisplayPick(messages, `${prefix}O ${line}`, context, "slip-leg"), `O ${line}`);
+    }
+  }
+  const saved = "away-under-3.5", context = slipMarketDisplayContext("team-goals", saved);
+  assert.equal(marketDisplayName(messages, context), "Away team goals");
+  assert.equal(marketDisplayPick(messages, saved, context), "Under 3.5");
+  assert.equal(marketDisplayPick(messages, saved, context, "slip-leg"), "U 3.5");
+});
+
+test("period, Asian payout, handicap and non-goal metrics remain distinct", () => {
+  for (const [marketKey, selection, marketLabel, name, pick] of [
+    ["goal:half-time:totals:home:1.5:binary", "over", "", "First half · Home team goals", "Over 1.5"],
+    ["goal:second-half:btts", "no", "", "Second half · Both teams to score", "No"],
+    ["goal:full-time:totals:total:2.25:asian", "over", "", "Full time · Asian match goals", "Over 2.25"],
+    ["goal:full-time:asian-handicap:-1.25", "away", "Full time · Asian handicap -1.25", "Full time · Asian handicap -1.25", "Away +1.25"],
+    ["implied:full-time:corners:asian-total:total:2.25:all:provider-count-v1", "under", "Corners Asian total", "Corners Asian total", "Under 2.25"],
+    ["implied:second-half:cards:exact-count:total:none:all:provider-count-v1", "2", "Second half · Exact card count", "Second half · Exact card count", "Exactly 2"],
+  ]) {
+    const context = { marketKey, marketLabel };
+    assert.equal(marketDisplayName(messages, context, "slip-leg"), name);
+    assert.equal(marketDisplayPick(messages, selection, context, "slip-leg"), pick);
+  }
+});
 
 test("every published core selection has a compact label and a clear independent definition", () => {
   for (const selection of Object.values(marketSelections).flat()) {

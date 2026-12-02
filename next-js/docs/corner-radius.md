@@ -42,8 +42,9 @@ inset inside the app shell. Vertical filter spacing and other panel/footer
 content insets use `theme.layout.sectionPadding` (8px). Filter controls scroll
 with their page content.
 
-The Slip Builder settings panel follows the same outer rails. It uses the shared
-surface radius around its settings header, summary tiles and actions.
+The Slip Builder settings follow the same outer rails. Desktop places the
+summary tiles and actions on the page surface with square outer edges. Compact
+layouts use the shared surface radius for the settings panel.
 
 Use a semantic token directly, for example:
 

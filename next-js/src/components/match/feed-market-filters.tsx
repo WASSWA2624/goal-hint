@@ -14,7 +14,7 @@ import { isAnyMarkets, type FeedQuery } from "@/domain/feed-query";
 import { searchMarketFilters, searchPublishedMarkets } from "@/domain/market-filter-search";
 import { marketRegistry, type RegisteredMarketFamily } from "@/domain/market-registry";
 import { isMarketFamily } from "@/domain/markets";
-import { predictionLabel, predictionText } from "@/domain/prediction-label";
+import { marketDisplayName, marketDisplayPick, predictionLabel } from "@/domain/prediction-label";
 import { publicPolicy } from "@/domain/public-policy";
 import { goalMarketPeriods, type GoalRule } from "@/domain/score-distribution-markets";
 import { createMessages, type Messages } from "@/i18n/messages";
@@ -89,8 +89,8 @@ const periods = {
   "full-time": "feed.filters.marketPeriodFull", "half-time": "feed.filters.marketPeriodFirst", "second-half": "feed.filters.marketPeriodSecond",
 } as const;
 const orderedFamilies = [...new Set<RegisteredMarketFamily>([...publicPolicy.markets, "team-goals", ...Object.keys(marketRegistry) as RegisteredMarketFamily[]])];
-const familyTitle = (messages: Messages, family: RegisteredMarketFamily) => family === "total-goals" ? messages.text("slips.totalGoalsMarket")
-  : isMarketFamily(family) ? messages.text(`market.family.${family}`) : marketRegistry[family].name;
+const familyTitle = (messages: Messages, family: RegisteredMarketFamily) => family === "match-result" ? messages.text("market.family.match-result")
+  : isMarketFamily(family) ? marketDisplayName(messages, { market: family }) : marketRegistry[family].name;
 
 function numericTerms(rule: GoalRule): { line: number | null; direction: "over" | "under" | null } {
   switch (rule.kind) {
@@ -108,15 +108,17 @@ function option(messages: Messages, { definition, family, id, marketKey, selecti
   const period = messages.text(periods[definition.period]), familyLabel = familyTitle(messages, family);
   const bareName = definition.label.split(" · ").slice(1).join(" · ") || definition.label;
   const totals = rule.kind === "total" || rule.kind === "asian-total";
-  const subject = totals ? rule.metric === "total" ? messages.text("feed.filters.marketGoals") : messages.text(`market.selection.${rule.metric}-team`)
+  const subject = totals ? rule.metric === "total" ? messages.text("feed.filters.marketGoals")
+    : marketDisplayName(messages, { market: "total-goals", scope: rule.metric })
     : bareName === familyLabel ? "" : bareName;
   const scopeKey = totals ? `${definition.period}:${rule.metric}` : definition.key;
-  const label = predictionText(messages, selection, context), short = predictionLabel(messages, selection, context);
+  const label = marketDisplayPick(messages, selection, context), short = predictionLabel(messages, selection, context);
+  const qualifier = rule.kind === "asian-total" ? messages.text("feed.filters.marketAsianTotal") : "";
   const code = periodShortForms[definition.period];
-  return { id, family, marketKey, definition, period, subject, scopeKey, label, ...numericTerms(rule),
+  return { id, family, marketKey, definition, period, subject, scopeKey, label, qualifier, ...numericTerms(rule),
     selectionOrder: definition.selections.indexOf(choice),
-    detail: [family, familyLabel, bareName, period, code.code, code.label, definition.period === "half-time" ? "HT" : "", subject, definition.code, short].join(" "),
-    accessibleLabel: [familyLabel, period, subject, label].filter(Boolean).join(" · ") };
+    detail: [family, familyLabel, bareName, period, code.code, code.label, definition.period === "half-time" ? "HT" : "", subject, definition.code, short, qualifier].join(" "),
+    accessibleLabel: [familyLabel, period, subject, qualifier, label].filter(Boolean).join(" · ") };
 }
 type MarketOption = ReturnType<typeof option>;
 
@@ -132,7 +134,7 @@ function marketOptions(messages: Messages, ids: readonly FeedMarketPick[]) {
 
 export function feedMarketLabels(messages: Messages, value: FeedMarketDraft) {
   const families = isAnyMarkets(value.markets) ? [] : publicPolicy.markets.filter(family => value.markets.includes(family))
-    .map(family => messages.text(`market.family.${family}`));
+    .map(family => familyTitle(messages, family));
   const outcomes = marketOptions(messages, value.marketPicks ?? []).map(({ id, label, accessibleLabel }) => id.includes("~") ? accessibleLabel : label);
   return [...families, ...outcomes];
 }
@@ -153,7 +155,7 @@ function BroadMarkets({ value, messages, query, onChange }: {
           <input type="checkbox" name="market" value={family} checked={checked} disabled={last}
             title={last ? messages.text("feed.filters.oneMarket") : undefined}
             onChange={() => onChange({ ...value, markets: checked ? value.markets.filter((item) => item !== family) : [...value.markets, family] })} />
-          {messages.text(`market.family.${family}`)}
+          {familyTitle(messages, family)}
         </MarketFilterChoice>;
       })}
     </FilterFieldRow>
@@ -194,8 +196,9 @@ function PublishedGroup({ family, choices, selected, initiallyOpen, messages, to
         return <Scope key={scopeKey} data-market-period={heading.definition.period}>
           <h4><span>{heading.period}</span>{heading.subject && <span>{heading.subject}</span>}</h4>
           {rows.map((row) => <SelectionRow key={row[0]!.id}>
-            {row.map(({ id, label, accessibleLabel }) => <MarketFilterChoice key={id} data-market-outcome={id}>
-              <input type="checkbox" value={id} aria-label={accessibleLabel} checked={selected.has(id)} onChange={() => toggle(id)} />{label}
+            {row.map(({ id, label, qualifier, accessibleLabel }) => <MarketFilterChoice key={id} data-market-outcome={id}>
+              <input type="checkbox" value={id} aria-label={accessibleLabel} checked={selected.has(id)} onChange={() => toggle(id)} />
+              {qualifier ? `${label} · ${qualifier}` : label}
             </MarketFilterChoice>)}
           </SelectionRow>)}
         </Scope>;

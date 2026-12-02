@@ -23,12 +23,34 @@ test('a normal slip becomes one complete branded image with its immutable ID and
   assert.ok(page.height <= slipShareImageRules.maximumHeight);
   assert.equal(page.rows.length, 1);
   assert.equal(page.rows[0].teams.join(' '), 'Arsenal vs Chelsea');
-  assert.match(page.rows[0].pick.join(' '), /Home win/u);
+  assert.equal(page.rows[0].pick.join(' '), 'Match results: 1');
   assert.match(page.rows[0].metadata.join(' '), /EAT/u);
   assert.equal(page.rows[0].odds, '1.72');
   assert.deepEqual(page.totalOdds, ['1.72']);
   assert.match(page.footer.join(' '), /Created with Goal Hint · goalhint.com/u);
   assert.ok(page.footer.join('').includes(shared.url));
+});
+
+test('share artwork uses compact picks and the original goal line and probability for all named markets', () => {
+  const cases = [
+    ['match-result', 'home-win', 'Match results: 1'],
+    ['match-result', 'draw', 'Match results: X'],
+    ['match-result', 'away-win', 'Match results: 2'],
+    ['double-chance', 'home-or-draw', 'Double chance: 1X'],
+    ['double-chance', 'away-or-draw', 'Double chance: X2'],
+    ['double-chance', 'home-or-away', 'Double chance: 12'],
+    ['total-goals', 'over-4.5', 'Match goals: O 4.5'],
+    ['total-goals', 'under-5.5', 'Match goals: U 5.5'],
+    ['both-teams-to-score', 'yes', 'BTTS: Yes'],
+    ['both-teams-to-score', 'no', 'BTTS: No'],
+    ['team-goals', 'home-over-2.5', 'Home team goals: O 2.5'],
+    ['team-goals', 'away-under-3.5', 'Away team goals: U 3.5'],
+    ['team-goals', 'away-under-1.5', 'Away team goals: U 1.5'],
+  ];
+  const selections = cases.map(([family, pick], index) => ({ ...selection, fixtureId: `display-${index + 1}`, family, selection: pick }));
+  const rows = layoutSlipShareImages({ ...shared, slip: { ...shared.slip, selections } }, 'en', measure).flatMap(page => page.rows);
+  assert.deepEqual(rows.map(row => row.pick.join(' ')), cases.map(([, , label]) => label));
+  assert.ok(rows.every(row => row.probability === '76.2%' && row.odds === '1.72'));
 });
 
 test('the maximum 800 selections paginate without loss, duplication, or an oversized canvas', () => {

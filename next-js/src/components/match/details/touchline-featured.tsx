@@ -13,7 +13,8 @@ import { PredictionOutcome } from "../prediction-presentation";
 import { DetailOutcome } from "./match-banner";
 import { ResultIcon } from "./details-icons";
 import { Standing, useStableDetails } from "./details-ui";
-import { marketName, percent } from "./labels";
+import { percent } from "./labels";
+import { marketDisplayName, marketDisplayPick } from "@/domain/prediction-label";
 import { Verdict } from "./verdict";
 import { TouchlineLinkButton, TouchlineSurface } from "./touchline-ui";
 
@@ -59,6 +60,7 @@ export const TouchlineFeatured = memo(function TouchlineFeatured() {
   const featured = currentFeaturedOutcome(data);
   const family = featured?.family ?? featuredFamily(data), row = family && !featured ? marketRow(data, family) : null;
   if (!family || !featured && !row?.item) return <Verdict />;
+  const context = { market: family, ...(featured ? { marketKey: featured.key, marketLabel: featured.label, label: featured.selectionLabel } : {}) };
   const chance = featured?.probability ?? row!.item!.market.selectedProbability;
   const replay = data.selection === "applicable" ? data.fixture.retrospective : null;
   const historicalOdds = replay?.pick.historicalOdds;
@@ -77,8 +79,8 @@ export const TouchlineFeatured = memo(function TouchlineFeatured() {
     : messages.text("touchline.featuredHint")];
   return <Frame as="section" id="match-prediction" aria-labelledby="touchline-prediction-title" data-featured-pick={family} data-verdict={family}>
     <Lead><ResultIcon aria-hidden="true" /><div><h2 id="touchline-prediction-title">{messages.text(replay ? "touchline.retrospective" : "touchline.featured")}</h2>
-      <strong>{featured?.label ?? marketName(messages, family)} · <span>{featured?.selectionLabel
-        ?? <PredictionOutcome messages={messages} selection={row!.item!.market.selection} />}</span></strong>
+      <strong>{marketDisplayName(messages, context)} · <span>{featured ? marketDisplayPick(messages, featured.selection, context)
+        : <PredictionOutcome messages={messages} selection={row!.item!.market.selection} context={context} />}</span></strong>
       <p data-prediction-record>{[...record, ...notices].join(" · ")}
         {tierDescription && <> · <FeaturedPickStatus pick={featured} description={tierDescription} /></>}</p></div></Lead>
     <Numbers data-historical-odds={historicalOdds && price !== null ? "" : undefined}>

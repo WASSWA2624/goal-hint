@@ -4,7 +4,7 @@ import type { FeaturedPrediction } from "../../domain/extended-markets.ts";
 import { feedMarketPickIdentity } from "../../domain/feed-market-picks.ts";
 import { isPricedOnlyLocalFeaturedDecision, type LocalFeaturedDecision } from "../../domain/local-featured-decision.ts";
 import { isMarketFamily } from "../../domain/markets.ts";
-import { predictionText } from "../../domain/prediction-label.ts";
+import { marketDisplayName, marketDisplayPick } from "../../domain/prediction-label.ts";
 import { createMessages } from "../../i18n/messages.ts";
 
 type FeaturedIdentity = Pick<FeaturedPrediction, "key" | "family" | "label" | "code" | "selection" | "selectionLabel">;
@@ -16,10 +16,11 @@ export function featuredPickIdentity(marketKey: string, selection: string, local
   const { definition, legacy } = identity;
   const choice = definition.selections.find(({ key }) => key === identity.selection)!;
   const messages = createMessages(locale);
+  const context = { marketKey: legacy?.family ?? identity.marketKey, marketLabel: definition.label, rule: choice.rule, label: choice.label };
   return { key: legacy?.family ?? marketKey, family: legacy?.family ?? "total-goals",
-    label: legacy ? messages.text(`market.family.${legacy.family}`) : definition.label, code: legacy ? null : definition.code,
+    label: marketDisplayName(messages, context), code: legacy ? null : definition.code,
     selection: legacy?.selection ?? selection,
-    selectionLabel: predictionText(messages, legacy?.selection ?? selection, { marketKey: identity.marketKey, rule: choice.rule, label: choice.label }) };
+    selectionLabel: marketDisplayPick(messages, legacy?.selection ?? selection, context) };
 }
 
 /** Convert a sealed selection without making a fresh odds choice or exposing private receipt identities. */

@@ -3,6 +3,7 @@ import { MatchCardList } from "@/components/match/match-card-list";
 import { SlipCard } from "@/components/slips/slip-card";
 import { PageHeading, PageMain, Stack } from "@/components/ui/layout";
 import type { FixtureSnapshot } from "@/domain/fixture-snapshot";
+import type { SlipSelection } from "@/domain/slip-builder";
 import { slipSelectionCard } from "@/domain/slip-card";
 import type { SlipMatchState } from "@/domain/slip-match-state";
 import { syntheticBuild, now } from "../stored";
@@ -34,6 +35,16 @@ export default function Page() {
     ...(leg.forecast ? { forecast: leg.forecast } : {}), status: "live", outcome: "pending",
     score: { home: 1, away: 0 }, liveClock: liveClocks[index]!,
   }));
+  const displayCases: readonly (readonly [SlipSelection["family"], SlipSelection["selection"]])[] = [
+    ["match-result", "home-win"], ["double-chance", "away-or-draw"], ["total-goals", "over-4.5"],
+    ["both-teams-to-score", "yes"], ["team-goals", "home-under-3.5"], ["team-goals", "away-over-1.5"],
+  ];
+  const displaySelections = displayCases.map(([family, pick], index): SlipSelection => ({
+    ...selection, fixtureId: `display-selection-${index + 1}`, family, selection: pick, odds: "2.00", probability: 0.82,
+  }));
+  const displaySlip = { id: "display-snapshot", totalOdds: "64.00", oddsBasis: selection.oddsBasis,
+    averageProbability: 0.82, selections: displaySelections };
+  const shareId = "a".repeat(32), shareHref = `https://goalhint.com/s/${shareId}`;
   return <PageMain><Stack $gap="sm"><PageHeading>Saved selection boundaries</PageHeading>
     <MatchCardList>{cases.map(({ id, props }, index) => <li key={id}>
       <MatchCard {...props} fixture={{ ...props.fixture, fixtureId: id }} locale="en" analysisSlug="synthetic-preview" position={index + 1} />
@@ -47,6 +58,10 @@ export default function Page() {
     <section data-live-snapshot>
       <SlipCard locale="en" index={1} slip={{ id: "live-progress", totalOdds: (Number(selection.odds) ** 2).toFixed(2),
         oddsBasis: selection.oddsBasis, averageProbability: selection.probability, selections: liveSelections }} matchStates={liveStates} />
+    </section>
+    <section data-market-display-snapshot>
+      <SlipCard locale="en" index={2} slip={displaySlip} publicShareHref={shareHref}
+        sharedSlip={{ id: shareId, number: "00000042", url: shareHref, createdAt: new Date(now).toISOString(), slip: displaySlip }} />
     </section>
   </Stack></PageMain>;
 }

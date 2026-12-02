@@ -12,13 +12,13 @@ import { legacyFamilyByGoalKey } from "@/domain/legacy-goal-market-identities";
 import { openDetailTab } from "@/domain/match-detail-tabs";
 import { matchPredictionSummary, matchSummaryStanding, type MatchSummaryPick, type PredictionPriceKind } from "@/domain/match-predictions";
 import { isMarketFamily } from "@/domain/markets";
-import { predictionText } from "@/domain/prediction-label";
+import { marketDisplayName, marketDisplayPick } from "@/domain/prediction-label";
 import type { TextKey } from "@/i18n/messages";
 import { media } from "@/styles/theme";
 import { FeaturedPickStatus, FeaturedPriceValue, featuredPickStatusText, featuredPriceValueText } from "../forecast-labels";
 import { OutcomeBadge } from "../prediction-presentation";
 import { focusRing, Note, useStableDetails } from "./details-ui";
-import { marketName, percent } from "./labels";
+import { percent } from "./labels";
 import { DetailOutcome } from "./match-banner";
 import { TouchlineLinkButton, TouchlineSurface } from "./touchline-ui";
 
@@ -101,11 +101,11 @@ const oddsLabels: Readonly<Record<PredictionPriceKind, TextKey>> = {
 };
 
 function PickLabel({ pick, featured = false }: { pick: MatchSummaryPick; featured?: boolean }) {
-  const { data, home, away, messages, update } = useStableDetails();
-  const market = pick.label ?? marketName(messages, pick.family);
-  const team = pick.key === "match-result" && (pick.selection === "home-win" ? home : pick.selection === "away-win" ? away : null);
-  const selection = team ? messages.text("prediction.summary.teamToWin", { team })
-    : pick.selectionLabel ?? predictionText(messages, pick.selection);
+  const { data, messages, update } = useStableDetails();
+  const context = { market: pick.family, marketKey: pick.key, ...(pick.label ? { marketLabel: pick.label } : {}),
+    ...(pick.selectionLabel ? { label: pick.selectionLabel } : {}) };
+  const market = marketDisplayName(messages, context);
+  const selection = marketDisplayPick(messages, pick.selection, context);
   const label = featured ? "details.featuredOpen" : "details.tileOpen";
   const replay = data.selection === "applicable" ? data.fixture.retrospective : null;
   const baseFamily = isMarketFamily(pick.key) ? pick.key : legacyFamilyByGoalKey.get(pick.key);

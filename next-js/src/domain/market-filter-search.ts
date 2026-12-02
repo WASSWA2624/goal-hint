@@ -2,7 +2,7 @@ import type { Messages } from "../i18n/messages.ts";
 import { bettingShortForm, marketShortCode, marketShortForms, predictionSelectionAliases, predictionShortForms } from "./betting-short-forms.ts";
 import { searchFilterOptions } from "./filter-option-search.ts";
 import { normalizeFootballSearch, prepareFootballSearch } from "./football-search.ts";
-import { predictionLabel, predictionText } from "./prediction-label.ts";
+import { marketDisplayName, marketDisplayPick, predictionLabel, predictionText, slipMarketDisplayContext } from "./prediction-label.ts";
 import { slipMarketFamilies, slipMarketSelections, type SlipMarketFamily, type SlipMarketSelection } from "./slip-markets.ts";
 
 export type MarketFilterMatches = Readonly<{
@@ -17,7 +17,7 @@ const selectionLine = (selection: SlipMarketSelection) => selection.split("-").f
 const localizedMarketEntries = new WeakMap<LabelMessages, readonly SearchEntry[]>();
 
 export function slipMarketFamilyLabel(messages: LabelMessages, family: SlipMarketFamily): string {
-  return messages.text(family === "total-goals" ? "slips.totalGoalsMarket" : `market.family.${family}`);
+  return marketDisplayName(messages, { market: family, marketLabel: messages.text(`market.family.${family}`) });
 }
 
 /** Keep football folding and numeric normalization, with betting-specific totals vocabulary. */
@@ -36,7 +36,8 @@ function marketEntries(messages: LabelMessages): readonly SearchEntry[] {
   const entries = slipMarketFamilies.flatMap(family => {
     const forms = family === "team-goals" ? [] : [marketShortForms[family].label, marketShortForms[family].code];
     const familyLabel = slipMarketFamilyLabel(messages, family);
-    const familyEntries = [...new Set([family, familyLabel, messages.text(`market.family.${family}`), ...forms].map(marketSearchText))].map(label => {
+    const previousLabel = messages.text(family === "total-goals" ? "slips.totalGoalsMarket" : `market.family.${family}`);
+    const familyEntries = [...new Set([family, familyLabel, previousLabel, messages.text(`market.family.${family}`), ...forms].map(marketSearchText))].map(label => {
       const line = label.split(" ").find(word => decimal.test(word));
       return { family, label, ...(line ? { line } : {}) };
     });
@@ -45,6 +46,10 @@ function marketEntries(messages: LabelMessages): readonly SearchEntry[] {
       const line = selectionLine(selection);
       const aliases = [selection, predictionText(messages, selection), predictionLabel(messages, selection),
         ...Object.keys(predictionSelectionAliases).filter(alias => predictionSelectionAliases[alias] === selection)];
+      const context = slipMarketDisplayContext(family, selection);
+      const displayPick = marketDisplayPick(messages, selection, context);
+      if (family === "team-goals") aliases.push(`${marketDisplayName(messages, context)} ${displayPick}`);
+      else aliases.push(displayPick);
       if (selection === "yes" || selection === "no") aliases.push(messages.text(`market.selection.${selection}`));
       else {
         const form = bettingShortForm(predictionShortForms, selection);

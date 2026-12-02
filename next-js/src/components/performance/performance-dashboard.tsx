@@ -14,10 +14,9 @@ import type { PickPerformanceSummary } from "@/domain/pick-performance";
 import type { PredictionResult } from "@/domain/performance-summary";
 import { performancePageHref, type PerformancePageFilters } from "@/domain/performance-page";
 import { performanceHref } from "@/domain/navigation";
-import { isMarketSelection } from "@/domain/markets";
 import { parseReportingDate } from "@/domain/calendar";
+import { marketDisplayName, marketDisplayPick } from "@/domain/prediction-label";
 import { createMessages, type Messages } from "@/i18n/messages";
-import { marketName, pickLabel } from "@/components/match/details/labels";
 import { Button, ButtonLink, SelectInput, TextLink } from "@/components/ui/controls";
 import { EmptyState } from "@/components/ui/feedback";
 import { BodyText, DesktopInset, Inline, MutedText, PageHeading, SectionHeading, Stack, Surface } from "@/components/ui/layout";
@@ -70,7 +69,7 @@ function Calibration({ cell, m }: { cell: PerformanceCell; m: Messages }) {
       <thead><tr>{(["selection", "band", "samples", "meanProbability", "observedFrequency", "confidenceInterval"] as const).map((key) =>
         <th key={key} scope="col">{m.text(`performance.${key}`)}</th>)}</tr></thead>
       <tbody>{rows.map((row, index) => <tr key={`${row.selection}-${index}`}>
-        <th scope="row">{isMarketSelection(cell.family, row.selection) ? pickLabel(m, row.selection) : row.selection}</th>
+        <th scope="row">{marketDisplayPick(m, row.selection, { market: cell.family })}</th>
         <td>{percent(row.lower, m)}–{percent(row.upper, m)}</td><td>{m.number(row.count)}</td>
         <td>{percent(row.meanProbability, m)}</td><td>{percent(row.observedFrequency, m)}</td>
         <td>{row.interval ? `${percent(row.interval.lower, m)}–${percent(row.interval.upper, m)}` : "—"}</td>
@@ -81,7 +80,7 @@ function Calibration({ cell, m }: { cell: PerformanceCell; m: Messages }) {
 function PredictionCard({ cell, locale, period }: { cell: PerformanceCell; locale: string; period: string }) {
   const m = createMessages(locale), values = cell.metrics;
   return <Surface data-prediction-performance={cell.family}><Stack $gap="sm">
-    <strong data-performance-market>{marketName(m, cell.family)}</strong>
+    <strong data-performance-market>{marketDisplayName(m, { market: cell.family })}</strong>
     <PerformanceSummary counts={{ total: cell.coverage.total, won: values.correct, lost: values.incorrect,
       pending: cell.coverage.pending, void: cell.coverage.void, unavailable: cell.coverage.unavailable, filteredOut: cell.coverage.filteredOut }}
       locale={locale} period={period} kind="matches" headingLevel={3} />
@@ -113,7 +112,7 @@ function LeagueCard({ league, locale }: { league: PerformanceLeague; locale: str
         <thead><tr>{(["market", "won", "lost", "pending", "void", "unavailable", "filteredOut", "settled", "hitRate", "leagueQuality"] as const).map((key) =>
           <th key={key} scope="col">{m.text(`performance.${key}`)}</th>)}</tr></thead>
         <tbody>{league.cells.map((cell) => <tr key={cell.family}>
-          <th scope="row">{marketName(m, cell.family)}</th><td>{m.number(cell.metrics.correct)}</td><td>{m.number(cell.metrics.incorrect)}</td>
+          <th scope="row">{marketDisplayName(m, { market: cell.family })}</th><td>{m.number(cell.metrics.correct)}</td><td>{m.number(cell.metrics.incorrect)}</td>
           <td>{m.number(cell.coverage.pending)}</td><td>{m.number(cell.coverage.void)}</td><td>{m.number(cell.coverage.unavailable)}</td>
           <td>{m.number(cell.coverage.filteredOut)}</td><td>{m.number(cell.metrics.denominator)}</td><td>{percent(cell.metrics.hitRate, m)}</td>
           <td>{m.text(cell.metrics.state === "available" ? "performance.leagueReviewed" : "performance.leagueWithheld")}</td>
@@ -187,7 +186,8 @@ export function PerformanceDashboard({ locale, filters, report, history, reportP
         <DateTimeField label={m.text("performance.to")} name="to" required defaultValue={filters.to} />
         <SelectInput label={m.text("performance.market")} name="market" defaultValue={filters.market}>
           <option value="all">{m.text("performance.allMarkets")}</option>
-          {(["match-result", "double-chance", "total-goals", "both-teams-to-score"] as const).map((family) => <option key={family} value={family}>{marketName(m, family)}</option>)}
+          {(["match-result", "double-chance", "total-goals", "both-teams-to-score"] as const).map((family) =>
+            <option key={family} value={family}>{marketDisplayName(m, { market: family })}</option>)}
         </SelectInput>
         <SelectInput label={m.text("performance.source")} name="source" defaultValue={filters.source}>
           <option value="combined">{m.text("performance.combined")}</option><option value="ai">{m.text("performance.ai")}</option>

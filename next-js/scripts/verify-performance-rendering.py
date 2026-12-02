@@ -9,6 +9,10 @@ from lib.runtime import ROOT, main_guard
 def main():
     args = parse_args("public performance", extra=("--fixture",))
     env = environment(GOAL_HINT_DATABASE_ENABLED="false")
+    market_labels = {
+        "match-result": "Match results", "double-chance": "Double chance",
+        "total-goals": "Match goals", "both-teams-to-score": "Both teams to score",
+    }
     if args.fixture:
         directory = Path(args.fixture).resolve()
         assert directory.is_relative_to(ROOT / ".tmp") and (directory / ".next/BUILD_ID").is_file()
@@ -29,6 +33,8 @@ def main():
             assert "From date" in html and "Prediction market" in html and "Prediction source" in html
             form = re.search(r'<form\b[^>]*aria-label="Filter performance"[\s\S]*?</form>', html).group()
             assert not re.search(r'<input\b[^>]*name="(?:model|version)"', form), "native Apply must not retain hidden advanced constraints"
+            for identity, label in market_labels.items():
+                assert re.search(rf'<option\b[^>]*value="{identity}"[^>]*>{label}</option>', form), (state, identity)
             assert "999999.99" not in response.text and "private-pending" not in response.text, "active quotes/identities leaked"
             if state in ["unapproved", "reviewed", "second"]:
                 assert "Illustrative ROI" in html and "17.5%" in html
@@ -36,6 +42,8 @@ def main():
                 assert "Historical slip win rate" in html and "50%" in html
                 assert 'data-performance-summary="slips"' in html and "Pending" in html
             if state == "unapproved":
+                for label in market_labels.values():
+                    assert re.search(rf'<strong\b[^>]*data-performance-market[^>]*>{label}</strong>', html), label
                 assert "Quality metrics awaiting review" in html and "Reviewed sample metrics" not in html
                 assert "Calibration by probability band" not in html
                 assert "Won" in html and "Lost" in html and "2.35" in html
@@ -44,6 +52,10 @@ def main():
                 assert "Returns are unavailable without usable original quotes" in html
             elif state == "reviewed":
                 assert "Reviewed sample metrics" in html and "Calibration by probability band" in html and "Confidence interval" in html
+                picks = ("Home Win", "Draw", "Away Win", "Home Or Draw", "Draw Or Away", "Home Or Away",
+                         "Over 2.5", "Under 2.5", "Yes", "No")
+                for pick in picks:
+                    assert f'<th scope="row">{pick}</th><td>' in html, pick
             elif state == "priced-picks":
                 picks = re.search(r'<section\b[^>]*aria-labelledby="individual-performance"[\s\S]*?'
                                   r'(?=<section\b[^>]*aria-labelledby="league-performance")', html).group()
@@ -66,6 +78,7 @@ def main():
                                     r'(?=<section\b[^>]*aria-labelledby="published-performance")', html).group()
                 assert "Results by league" in section and "the same source, market and review rules" in section
                 assert 'data-numbered-pagination' not in section
+                assert all(f'<th scope="row">{label}</th>' in section for label in market_labels.values())
                 if state == "leagues-first":
                     assert section.count('data-league-performance=') == 10 and 'data-show-more' in section
                 else:
