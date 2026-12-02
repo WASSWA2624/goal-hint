@@ -21,6 +21,8 @@ type Section = typeof sectionNames[number];
 type SectionState = z.infer<typeof sectionState>;
 const stateSchema = z.strictObject({ version: z.literal(1), attempts: z.number().int().nonnegative(),
   observations: z.number().int().nonnegative(), reservation: z.uuid().nullable(),
+  retry: z.enum(["quota-delayed", "temporarily-failed", "incomplete"]).optional(),
+  failures: z.number().int().nonnegative().optional(),
   sections: z.record(z.enum(sectionNames), sectionState) });
 type DetailState = z.infer<typeof stateSchema>;
 type StoredFlags = Readonly<{ hasInfo: number; hasEvents: number; hasStatistics: number; hasLineups: number; hasPlayers: number }>;
