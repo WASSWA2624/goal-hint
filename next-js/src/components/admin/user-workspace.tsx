@@ -568,7 +568,8 @@ function ReadError({ message, label, onRetry }: { message: string; label: string
 }
 
 const DetailColumn = styled(AccountColumn)`
-  [data-record-workspace] > && { grid-template-rows: minmax(0, 1fr); }
+  ${media.desktop} { [data-record-workspace] > && { grid-template-rows: minmax(0, 1fr); } }
+  [data-record-workspace][data-record-detail-open] > &&& { grid-template-rows: minmax(0, 1fr); }
 `;
 const LiveWorkspace = styled(Workspace)`
   &[data-record-compact] { --record-list-default: 37%; }
