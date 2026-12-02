@@ -6,7 +6,8 @@ import type { MarketFilterMatches } from "@/domain/market-filter-search";
 import { publicPolicy } from "@/domain/public-policy";
 import { serializeSlipCriteria, slipBuilderRules, slipInputFields, type SlipCriteria, type SlipCriteriaErrorCode, type SlipInputs } from "@/domain/slip-builder";
 import { commitSlipNumber, slipDateBounds, slipNumberRangeIssue, type SlipDateTimeField, type SlipNumericField } from "@/domain/slip-input-guards";
-import type { SlipMarketFamily, SlipMarketSelection, SlipTeamGoalSide } from "@/domain/slip-markets";
+import type { SlipMarketFilterDraft } from "@/domain/slip-market-filter-draft";
+import type { SlipMarketFamily, SlipMarketSelection } from "@/domain/slip-markets";
 import { createMessages } from "@/i18n/messages";
 import { SlipMarketFilterFields } from "./slip-market-filter-fields";
 import { SlipNumericInput } from "./slip-numeric-input";
@@ -17,7 +18,6 @@ export type BuilderIssue = SlipCriteriaIssue | Readonly<{ field: SlipNumericFiel
 export type SlipInputField = typeof slipInputFields[number];
 export type NumericRangeField = `${"total" | "teams" | "odds" | "prob" | "totalProb"}${"Min" | "Max"}`;
 type KickoffEndpoint = "From" | "To";
-type Outcomes = NonNullable<SlipCriteria["outcomes"]>;
 
 export function isDateTimeField(name: SlipInputField): name is SlipDateTimeField {
   return name === "dateFrom" || name === "dateTo" || name === "timeFrom" || name === "timeTo";
@@ -61,24 +61,24 @@ export function criteriaDraft(criteria: SlipCriteria, inputs: SlipInputs = {}): 
   }));
 }
 
-export { allSlipMarketsAutomatic, slipMarketFilterSummary } from "./slip-market-filter-fields";
+export { slipMarketFilterSummary } from "./slip-market-filter-fields";
 
 type CriteriaFieldsOptions = Readonly<{
   locale: string; prefix: string; draft: SlipInputs; resetDraft: SlipInputs; error: BuilderIssue | null; errorId: string;
   feedbackKey: number; enhanced: boolean; showJoint: boolean;
-  selectedMarkets: readonly SlipMarketFamily[]; outcomes: Outcomes; automaticTeamGoals: readonly SlipTeamGoalSide[]; reuse: boolean;
+  marketDraft: SlipMarketFilterDraft; reuse: boolean;
   onFieldChange: (field: SlipInputField, value: string) => void;
   onKickoffChange: (endpoint: KickoffEndpoint, day: string, minute: string) => void;
   onMarketToggle: (family: SlipMarketFamily) => void;
-  onOutcomesChange: (family: SlipMarketFamily, outcomes: readonly SlipMarketSelection[]) => void;
-  onTeamGoalsChange: (values: readonly SlipMarketSelection[], automaticSides: readonly SlipTeamGoalSide[]) => void;
+  onAutomaticChange: (family: SlipMarketFamily, checked: boolean) => void;
+  onOutcomeChange: (family: SlipMarketFamily, selection: SlipMarketSelection, checked: boolean) => void;
   onReuseChange: (enabled: boolean) => void;
   resetKickoffOnFeedback?: boolean; timeZone?: string; interval?: boolean;
 }>;
 
 /** Builder and saved filters share field controls and validation feedback. */
 export function renderSlipCriteriaFields({ locale, prefix, draft, resetDraft, error, errorId, feedbackKey, enhanced, showJoint,
-  selectedMarkets, outcomes, automaticTeamGoals, reuse, onFieldChange, onKickoffChange, onMarketToggle, onOutcomesChange, onTeamGoalsChange, onReuseChange,
+  marketDraft, reuse, onFieldChange, onKickoffChange, onMarketToggle, onAutomaticChange, onOutcomeChange, onReuseChange,
   resetKickoffOnFeedback = false, timeZone = publicPolicy.reportingTimeZone, interval = false }: CriteriaFieldsOptions) {
   const messages = createMessages(locale);
   const invalidField = error?.field;
@@ -174,9 +174,8 @@ export function renderSlipCriteriaFields({ locale, prefix, draft, resetDraft, er
     <Note id={`${prefix}-reuse-hint`}>{messages.text("slips.reuseHint")}</Note>
   </ReuseRow>;
 
-  const markets = (matches: MarketFilterMatches | null) => <SlipMarketFilterFields
-    {...{ messages, matches, enhanced, selectedMarkets, outcomes, automaticTeamGoals, invalidField, errorId,
-      onMarketToggle, onOutcomesChange, onTeamGoalsChange }} />;
+  const markets = (matches: MarketFilterMatches | null) => <SlipMarketFilterFields draft={marketDraft}
+    {...{ messages, matches, enhanced, invalidField, errorId, onMarketToggle, onAutomaticChange, onOutcomeChange }} />;
 
   return { targets, limits, kickoff, markets, reuse: reuseField };
 }

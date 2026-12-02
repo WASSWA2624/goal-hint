@@ -4,7 +4,7 @@ import { completedFixtureStatuses, playedFinalFixtureStatuses } from "../../doma
 
 import { addReportingDays, createPredictionWindow, type PredictionWindow, type ReportingDateRange, type ReportingDate, type UtcInstant } from "../../domain/calendar.ts";
 import { getDayBoundsInTimeZone } from "../../domain/device-calendar.ts";
-import { isAnyMarkets, isAnyProbability, probabilityFraction, type FeedQuery } from "../../domain/feed-query.ts";
+import { filtersPublishedFeedOutcomes, isAnyMarkets, isAnyProbability, probabilityFraction, type FeedQuery } from "../../domain/feed-query.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
 import type { StoredMatchFeedResponse } from "../../domain/match-feed.ts";
 import { Prisma } from "../generated/prisma/client.ts";
@@ -41,7 +41,7 @@ export const displayedSet = Prisma.sql`CASE
 const archivedFixtureStatuses = [...completedFixtureStatuses, "postponed"] as const;
 export function historicalFeedCutoff(query: FeedQuery, range: ReportingDateRange, today: ReportingDate): UtcInstant | null {
   if (range.startDate >= today || query.picks === "only" || !isAnyProbability(query.probability) || query.odds ||
-      query.marketPicks?.length || !isAnyMarkets(query.markets)) return null;
+      filtersPublishedFeedOutcomes(query) || !isAnyMarkets(query.markets)) return null;
   return getDayBoundsInTimeZone(today, query.zone ?? query.time?.zone ?? publicPolicy.reportingTimeZone).startInclusive;
 }
 
@@ -80,7 +80,7 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
     '$.probability'))+0e0) ELSE m.selectedProbability END` : Prisma.sql`m.selectedProbability`;
   const pickSelection = preferRecommendation ? Prisma.sql`CASE WHEN ${chosen} THEN JSON_UNQUOTE(JSON_EXTRACT(rp.feedRecommendation,
     '$.selection')) ELSE m.selection END` : Prisma.sql`m.selection`;
-  const exactOutcome = Boolean(query.marketPicks?.length);
+  const exactOutcome = filtersPublishedFeedOutcomes(query);
   const replayScope = publishedForecasts && (exactOutcome || !isAnyMarkets(query.markets) ||
     !isAnyProbability(query.probability) || Boolean(query.odds) || query.picks === "only" || publishedOnly || query.sort.by === "probability");
   const projected = exactOutcome || replayScope ? feedSelectedPickJoin(query, displayedSet, replayScope, providerOdds) : null;

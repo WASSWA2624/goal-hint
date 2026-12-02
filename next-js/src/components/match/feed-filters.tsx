@@ -12,10 +12,11 @@ import { UnavailableField } from "@/components/ui/unavailable-field";
 import { utcInstantFromEpochMilliseconds, type ReportingDate } from "@/domain/calendar";
 import { getDateInTimeZone } from "@/domain/device-calendar";
 import { resetFeedFilters, selectFeedStatus } from "@/domain/feed-controls";
+import { createFeedMarketEditor, feedMarketDraftKey, type FeedMarketEditor } from "@/domain/feed-market-filter-draft";
 import type { FeedMarketPick } from "@/domain/feed-market-picks";
 import { compileFeedFilterDraft, feedFilterDraft, feedFilterDraftDays, feedFilterDraftIssues, feedFilterQueryTooLong, selectFeedFilterDraftDays, type FeedFilterDraft } from "@/domain/feed-filter-draft";
 import { countryOptions, leagueOptions } from "@/domain/feed-presentation";
-import { defaultMatchFeedSort, feedQueryRules, feedSortLabelKey, matchFeedPageDefaults, panelFilterCount, resolveFeedDates, serializeFeedQuery, type FeedQuery } from "@/domain/feed-query";
+import { defaultMarkets, defaultMatchFeedSort, feedQueryRules, feedSortLabelKey, matchFeedPageDefaults, panelFilterCount, resolveFeedDates, serializeFeedQuery, type FeedQuery } from "@/domain/feed-query";
 import type { MatchFeedResponse } from "@/domain/match-feed";
 import { matchesHref } from "@/domain/navigation";
 import { formatOddsHundredths, oddsRules } from "@/domain/odds";
@@ -26,7 +27,7 @@ import { useDeviceTimeZone } from "@/i18n/use-messages";
 import { draftChanged, queryApplied } from "@/state/feed";
 import { useAppDispatch } from "@/state/hooks";
 import { DateNavigationFilters, DateStrip, DayStrip } from "./feed-dates";
-import { FeedMarketPickerDialog, feedMarketLabels, type FeedMarketDraft } from "./feed-market-filters";
+import { FeedMarketPickerDialog, feedMarketLabels } from "./feed-market-filters";
 import { FeedStatusSelect } from "./feed-query-selects";
 import { feedSortOptions } from "./feed-header";
 import { OptionLogo } from "./filter-parts";
@@ -34,7 +35,7 @@ import { DialogContent, DraftDateFields, LocationFields, Muted, Panel } from "./
 
 /** One applied draft and shared field tree serve every viewport. */
 export function FeedFilters({ query, today, dateQuery, dateToday, scope, performance, leagues, onApply, searchText, onSearchChange, onSearchSubmit, publishedMarkets, marketsUnavailable,
-  onMarketsOpen, premiumOnly = false, pending = false,
+  onMarketsOpen, onMarketsClose, premiumOnly = false, pending = false,
   providerOdds = publicPolicy.features.providerOdds }: {
   query: FeedQuery; today: ReportingDate; leagues: MatchFeedResponse["leagues"]; onApply: (next: FeedQuery) => void;
   dateQuery: FeedQuery; dateToday: ReportingDate; scope: string; performance: ReactNode;
@@ -42,13 +43,18 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
   premiumOnly?: boolean; pending?: boolean; providerOdds?: boolean;
   publishedMarkets?: readonly FeedMarketPick[] | undefined; marketsUnavailable?: boolean | undefined;
   onMarketsOpen?: ((status: FeedQuery["status"]) => void) | undefined;
+  onMarketsClose?: (() => void) | undefined;
 }) {
   const messages = createMessages(query.locale), prefix = useId(), dispatch = useAppDispatch();
   const deviceZone = useDeviceTimeZone();
   const [draft, setDraft] = useState(() => feedFilterDraft(query, today, deviceZone));
   const [draftScope, setDraftScope] = useState(scope);
   const [open, setOpen] = useState(false);
-  const [marketDraft, setMarketDraft] = useState<FeedMarketDraft | null>(null);
+  const [marketEditor, setMarketEditor] = useState<FeedMarketEditor | null>(null);
+  const [rememberedMarketPicks, setRememberedMarketPicks] = useState<readonly FeedMarketPick[]>([]);
+  const appliedMarketMemory = useRef<{ key: string; picks: readonly FeedMarketPick[] } | null>(null);
+  const marketsOpen = marketEditor !== null;
+  useEffect(() => marketsOpen ? onMarketsClose : undefined, [marketsOpen, onMarketsClose]);
   const marketsId = `${prefix}-markets`;
   const [lastDate, setLastDate] = useState<"from" | "to">("to"), [lastProbability, setLastProbability] = useState<"min" | "max">("max");
   const [probabilityFocus, setProbabilityFocus] = useState<"min" | "max" | null>(null);
@@ -58,7 +64,7 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
     setDraftScope(scope);
     setDraft(feedFilterDraft(query, today, deviceZone));
     setOpen(false);
-    setMarketDraft(null);
+    setMarketEditor(null);
   }
   const locked = premiumOnly && draft.query.status !== "finished", live = draft.query.status === "live";
   const oddsEnabled = providerOdds && !locked;
@@ -91,6 +97,8 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
   function openFilters() {
     snapshot.current = draft;
     setDraft(feedFilterDraft({ ...query, search: searchText }, today, deviceZone));
+    const saved = appliedMarketMemory.current;
+    setRememberedMarketPicks(saved?.key === feedMarketDraftKey(query) ? saved.picks : []);
     setLastDate("to");
     setLastProbability("max");
     setLastOdds("max");
@@ -98,16 +106,18 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
   }
   function cancel() {
     if (snapshot.current) setDraft(snapshot.current);
-    snapshot.current = null; setMarketDraft(null); setOpen(false);
+    snapshot.current = null; setMarketEditor(null); setOpen(false);
   }
   function apply() {
     const valid = form.current?.checkValidity();
     if (!complete || !valid || queryTooLong) return;
+    appliedMarketMemory.current = locked ? null : { key: feedMarketDraftKey(complete), picks: rememberedMarketPicks };
     snapshot.current = null; setOpen(false); onApply(complete);
   }
   function reset() {
     const day = getDateInTimeZone(utcInstantFromEpochMilliseconds(Date.now()), deviceZone);
-    setMarketDraft(null);
+    setMarketEditor(null);
+    setRememberedMarketPicks([]);
     setDraft(feedFilterDraft(resetFeedFilters({ ...draft.query, zone: deviceZone }), day, deviceZone));
   }
   const probabilityInput = (field: "min" | "max") => <FloatingField label={messages.text(field === "min" ? "filters.minimum" : "filters.maximum")}
@@ -217,18 +227,20 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
           <FilterFieldRow data-fields>{oddsInput("min")}{oddsInput("max")}</FilterFieldRow>
         </FilterSection></FilterDialogSection>
         <FilterDialogSection>
-          <MarketFilterControl dialogId={marketsId} open={marketDraft !== null} summary={marketSummary}
+          <MarketFilterControl dialogId={marketsId} open={marketsOpen} summary={marketSummary}
             onClick={() => {
-              setMarketDraft({ markets: draft.query.markets, marketPicks: draft.query.marketPicks });
+              setMarketEditor(createFeedMarketEditor(draft.query, rememberedMarketPicks, locked));
               readPublishedMarkets();
             }}>{messages.text("feed.filters.markets")}</MarketFilterControl>
-          <FeedMarketPickerDialog id={marketsId} locale={query.locale} open={marketDraft !== null} onCancel={() => setMarketDraft(null)}
-            value={marketDraft ?? draft.query} locked={locked} publishedMarkets={publishedMarkets} marketsUnavailable={marketsUnavailable}
-            onChange={setMarketDraft} onRetry={readPublishedMarkets}
-            onApply={() => {
-              if (marketDraft) setDraft(current => ({ ...current, query: { ...current.query,
-                markets: marketDraft.markets, marketPicks: locked ? undefined : marketDraft.marketPicks } }));
-              setMarketDraft(null);
+          <FeedMarketPickerDialog id={marketsId} locale={query.locale} editor={marketEditor} onCancel={() => setMarketEditor(null)}
+            value={draft.query} locked={locked} publishedMarkets={publishedMarkets} marketsUnavailable={marketsUnavailable}
+            onChange={setMarketEditor} onRetry={readPublishedMarkets}
+            onReset={() => setMarketEditor(createFeedMarketEditor({ markets: [...defaultMarkets] }, [], locked))}
+            onApply={value => {
+              setDraft(current => ({ ...current, query: { ...current.query, markets: value.markets,
+                marketPicks: value.marketPicks, marketAutomatic: value.marketAutomatic } }));
+              setRememberedMarketPicks(marketEditor?.picks ?? []);
+              setMarketEditor(null);
             }} />
         </FilterDialogSection>
       </DialogContent>

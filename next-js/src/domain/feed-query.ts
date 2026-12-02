@@ -4,7 +4,8 @@ import {
 } from "./calendar.ts";
 import { getDateInTimeZone, getDayBoundsInTimeZone, validTimeZone } from "./device-calendar.ts";
 import { dateTimeIntervalRange, parseLocalDateTime, type DateTimeInterval } from "./date-time.ts";
-import { canonicalFeedMarketPicks, type FeedMarketPick } from "./feed-market-picks.ts";
+import { canonicalFeedAutomaticMarkets, canonicalFeedMarketPicks, feedAutomaticMarketFamily, feedMarketPickIdentity,
+  type FeedAutomaticMarketFamily, type FeedMarketPick } from "./feed-market-picks.ts";
 import { isMarketFamily, type MarketFamily } from "./markets.ts";
 import { formatOddsRange, oddsRules, parseOddsRange, type OddsRange } from "./odds.ts";
 import { publicPolicy } from "./public-policy.ts";
@@ -60,6 +61,8 @@ export type FeedQuery = Readonly<{
   markets: MarketFamily[];
   /** Optional cohort constraint on at least one engine-published outcome on the visible revision. */
   marketPicks?: FeedMarketPick[] | undefined;
+  /** Presence selects the unified market query. An empty set allows only the exact manual picks. */
+  marketAutomatic?: FeedAutomaticMarketFamily[] | undefined;
   /** Unrounded percentage bounds on the shown pick. Custom bounds are inclusive; the page default is strict. */
   probability: ProbabilityRange;
   /** Inclusive two-place price bounds (hundredths) on the shown pick's own market price; null applies no
@@ -108,7 +111,7 @@ export function normalizeFeedSearch(value: string): string {
   if (value.length > feedQueryRules.maximumSearchLength || /[\u0000-\u001f\u007f]/u.test(value)) fail();
   return value.normalize("NFC").trim().replace(/\s+/gu, " ");
 }
-const keys = new Set(["result", "summary", "date", "from", "to", "when", "start", "end", "timeFrom", "timeTo", "tz", "q", "league", "country", "status", "market", "marketPick", "prob", "odds", "picks", "sort", "dir", "page", "pageSize"]);
+const keys = new Set(["result", "summary", "date", "from", "to", "when", "start", "end", "timeFrom", "timeTo", "tz", "q", "league", "country", "status", "market", "marketAuto", "marketPick", "prob", "odds", "picks", "sort", "dir", "page", "pageSize"]);
 export const feedQueryKeys: ReadonlySet<string> = keys;
 const leaguePattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u;
 const countryPattern = /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .'()&-]{0,127}$/u;
@@ -122,7 +125,7 @@ export function isFeedDatePreset(value: unknown): value is FeedDatePreset {
 }
 
 /** Plain checkbox forms repeat list keys; they join exactly like comma lists. Other keys stay unique. */
-const listKeys = new Set(["league", "country", "market", "marketPick"]);
+const listKeys = new Set(["league", "country", "market", "marketAuto", "marketPick"]);
 function parameters(input: FeedParameters): Map<string, string> {
   const result = new Map<string, string>();
   const entries: [string, unknown][] = input instanceof URLSearchParams ? [...input.entries()]
@@ -290,6 +293,17 @@ export function parseFeedQuery(input: FeedParameters, context: { today: Reportin
   const markets = marketValue === undefined ? [...defaultMarkets] : canonicalMarkets(marketValue.split(","));
   if (marketValue !== undefined && marketValue.split(",").length !== markets.length) fail();
   const marketPicks = canonicalFeedMarketPicks(get("marketPick")?.split(",") ?? []) ?? fail();
+  const automaticValue = get("marketAuto");
+  const marketAutomatic = automaticValue === undefined ? undefined
+    : canonicalFeedAutomaticMarkets(automaticValue ? automaticValue.split(",") : []) ?? fail();
+  if (marketAutomatic !== undefined) {
+    if (marketValue !== undefined || !marketAutomatic.length && !marketPicks.length) fail();
+    for (const id of marketPicks) {
+      const identity = feedMarketPickIdentity(id)!;
+      const family = feedAutomaticMarketFamily(identity);
+      if (family && marketAutomatic.includes(family)) fail();
+    }
+  }
   const picks = get("picks") ?? "all";
   if (picks !== "all" && picks !== "only") fail();
   const by = get("sort") ?? "kickoff", direction = get("dir");
@@ -298,6 +312,7 @@ export function parseFeedQuery(input: FeedParameters, context: { today: Reportin
   return {
     locale: resolveLocale(context.locale), ...(summary ? { summary } : {}), ...(result && result !== "all" ? { result: result as PredictionResultFilter } : {}), dates, search, ...(zone === undefined ? {} : { zone }), ...(time ? { time } : {}), ...(interval ? { interval } : {}),
     leagues, countries, status: parseFeedStatus(get("status")), markets, ...(marketPicks.length ? { marketPicks } : {}),
+    ...(marketAutomatic !== undefined ? { marketAutomatic } : {}),
     probability: probabilityRange(get("prob")), odds: oddsRange(get("odds"), context.providerOdds ?? publicPolicy.features.providerOdds), picks,
     sort: { by, direction: direction ?? defaultSortDirection[by] },
     page: integer(get("page"), 1, feedQueryRules.maximumPage),
@@ -329,6 +344,10 @@ export function applyFeedPageDefaults(query: FeedQuery, input: FeedParameters, t
 
 export function isAnyMarkets(markets: readonly MarketFamily[]): boolean {
   return sameList(canonicalMarkets(markets), defaultMarkets);
+}
+
+export function filtersPublishedFeedOutcomes(query: Pick<FeedQuery, "marketPicks" | "marketAutomatic">): boolean {
+  return query.marketAutomatic !== undefined || !!query.marketPicks?.length;
 }
 
 /** Canonical parameter order and omitted defaults make equivalent URLs share a key. */
@@ -366,6 +385,8 @@ export function serializeFeedQuery(query: FeedQuery, today: ReportingDate): URLS
   if (query.status !== feedDefaults.today.status) result.set("status", query.status);
   const markets = canonicalMarkets(query.markets);
   if (!isAnyMarkets(markets)) result.set("market", markets.join(","));
+  const marketAutomatic = query.marketAutomatic === undefined ? undefined : canonicalFeedAutomaticMarkets(query.marketAutomatic) ?? fail();
+  if (marketAutomatic !== undefined) result.set("marketAuto", marketAutomatic.join(","));
   const marketPicks = canonicalFeedMarketPicks(query.marketPicks ?? []) ?? fail();
   if (marketPicks.length) result.set("marketPick", marketPicks.join(","));
   if (!validProbabilityRange(query.probability)) fail();
@@ -431,9 +452,9 @@ export function pinnedDateSelection(range: ReportingDateRange): DateSelection {
 
 /** Filters that narrow the cohort (dates and order excluded). */
 /** Choices made inside the filter panel itself: leagues, countries, markets, probability and odds. */
-export function panelFilterCount(query: Pick<FeedQuery, "leagues" | "countries" | "markets" | "probability" | "marketPicks"> & Partial<Pick<FeedQuery, "odds" | "time" | "interval">>): number {
+export function panelFilterCount(query: Pick<FeedQuery, "leagues" | "countries" | "markets" | "probability" | "marketPicks" | "marketAutomatic"> & Partial<Pick<FeedQuery, "odds" | "time" | "interval">>): number {
   return query.leagues.length + query.countries.length +
-    Number(!isAnyMarkets(query.markets) || !!query.marketPicks?.length) + Number(!isAnyProbability(query.probability)) +
+    Number(!isAnyMarkets(query.markets) || filtersPublishedFeedOutcomes(query)) + Number(!isAnyProbability(query.probability)) +
     Number(!isAnyOdds(query.odds ?? null)) + Number(!!query.interval || !isAnyKickoffTime(query.time));
 }
 

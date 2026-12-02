@@ -12,6 +12,28 @@ export type FeedMarketPick = LegacyFeedMarketPick | `total-goals:${"over" | "und
 export type FeedMarketPickIdentity = Readonly<{ id: FeedMarketPick; family: RegisteredMarketFamily;
   marketKey: string; selection: string; definition: GoalMarketDefinition; legacy?: Readonly<{ family: MarketFamily; selection: string }> }>;
 
+export const feedAutomaticMarketFamilies = [...publicPolicy.markets, "team-goals"] as const;
+export type FeedAutomaticMarketFamily = typeof feedAutomaticMarketFamilies[number];
+
+/** The unified picker covers regulation markets and exact binary goal lines. */
+export function feedAutomaticMarketFamily({ family, definition }: Pick<FeedMarketPickIdentity, "family" | "definition">): FeedAutomaticMarketFamily | null {
+  if (definition.period !== "full-time") return null;
+  const rule = definition.selections[0]?.rule;
+  switch (family) {
+    case "match-result": return rule?.kind === "result" ? family : null;
+    case "double-chance": return rule?.kind === "double-chance" ? family : null;
+    case "both-teams-to-score": return rule?.kind === "both-teams-score" ? family : null;
+    case "total-goals": return rule?.kind === "total" && rule.metric === "total" ? family : null;
+    case "team-goals": return rule?.kind === "total" && rule.metric !== "total" ? family : null;
+    default: return null;
+  }
+}
+
+export function canonicalFeedAutomaticMarkets(values: readonly string[]): FeedAutomaticMarketFamily[] | null {
+  const ordered = feedAutomaticMarketFamilies.filter((family) => values.includes(family));
+  return ordered.length === values.length ? ordered : null;
+}
+
 const registry = new Map(registeredForecastGoalMarkets(true).filter(({ family }) => marketRegistry[family].settlement.basis !== "unsupported")
   .map((row) => [row.definition.key, row]));
 const canonicalId = (marketKey: string, selection: string) => `${marketKey}~${selection}` as RegisteredFeedMarketPick;

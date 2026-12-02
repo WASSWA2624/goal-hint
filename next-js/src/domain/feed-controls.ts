@@ -101,6 +101,7 @@ export function resetFeedFilterSection(draft: FeedQuery, section: FeedFilterSect
     case "markets": {
       const reset = { ...draft, markets: [...defaultMarkets], page: 1 };
       delete reset.marketPicks;
+      delete reset.marketAutomatic;
       return reset;
     }
     case "limits": return { ...draft, probability: anyProbability, odds: null, page: 1 };
@@ -110,7 +111,7 @@ export function resetFeedFilterSection(draft: FeedQuery, section: FeedFilterSect
 /** Restore every page filter and fifty-item limit, retaining the browsing zone. */
 export function resetFeedFilters(query: FeedQuery): FeedQuery {
   const reset = { ...query };
-  delete reset.time; delete reset.result; delete reset.summary; delete reset.marketPicks;
+  delete reset.time; delete reset.result; delete reset.summary; delete reset.marketPicks; delete reset.marketAutomatic;
   delete reset.interval;
   return { ...reset, ...matchFeedPageDefaults, status: "all", search: "", leagues: [], countries: [], markets: [...defaultMarkets],
     odds: null, page: 1 };

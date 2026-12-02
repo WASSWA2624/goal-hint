@@ -3,7 +3,7 @@ import { bettingShortForm, marketShortCode, marketShortForms, predictionSelectio
 import { searchFilterOptions } from "./filter-option-search.ts";
 import { normalizeFootballSearch, prepareFootballSearch } from "./football-search.ts";
 import { marketDisplayName, marketDisplayPick, predictionLabel, predictionText, slipMarketDisplayContext } from "./prediction-label.ts";
-import { slipMarketFamilies, slipMarketSelections, type SlipMarketFamily, type SlipMarketSelection } from "./slip-markets.ts";
+import { slipMarketSelections, type SlipMarketFamily, type SlipMarketSelection } from "./slip-markets.ts";
 
 export type MarketFilterMatches = Readonly<{
   families: ReadonlySet<SlipMarketFamily>;
@@ -16,9 +16,15 @@ const decimal = /^\d+\.\d+$/u;
 const selectionLine = (selection: SlipMarketSelection) => selection.split("-").find(word => decimal.test(word));
 const localizedMarketEntries = new WeakMap<LabelMessages, readonly SearchEntry[]>();
 
-export function slipMarketFamilyLabel(messages: LabelMessages, family: SlipMarketFamily): string {
-  return marketDisplayName(messages, { market: family, marketLabel: messages.text(`market.family.${family}`) });
+export const marketFilterCategories = ["match-result", "double-chance", "total-goals", "both-teams-to-score", "team-goals"] as const satisfies readonly SlipMarketFamily[];
+
+export function marketFilterCategoryLabel(messages: LabelMessages, family: SlipMarketFamily): string {
+  if (family === "match-result") return messages.text("market.family.match-result");
+  if (family === "team-goals") return messages.text("market.family.team-goals");
+  return marketDisplayName(messages, { market: family });
 }
+
+export const slipMarketFamilyLabel = marketFilterCategoryLabel;
 
 /** Keep football folding and numeric normalization, with betting-specific totals vocabulary. */
 function marketSearchText(value: string): string {
@@ -33,9 +39,9 @@ function marketSearchText(value: string): string {
 function marketEntries(messages: LabelMessages): readonly SearchEntry[] {
   const cached = localizedMarketEntries.get(messages);
   if (cached) return cached;
-  const entries = slipMarketFamilies.flatMap(family => {
+  const entries = marketFilterCategories.flatMap(family => {
     const forms = family === "team-goals" ? [] : [marketShortForms[family].label, marketShortForms[family].code];
-    const familyLabel = slipMarketFamilyLabel(messages, family);
+    const familyLabel = marketFilterCategoryLabel(messages, family);
     const previousLabel = messages.text(family === "total-goals" ? "slips.totalGoalsMarket" : `market.family.${family}`);
     const familyEntries = [...new Set([family, familyLabel, previousLabel, messages.text(`market.family.${family}`), ...forms].map(marketSearchText))].map(label => {
       const line = label.split(" ").find(word => decimal.test(word));

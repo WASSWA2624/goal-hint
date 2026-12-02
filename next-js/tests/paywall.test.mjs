@@ -74,13 +74,13 @@ test('all played final statuses expose the original result and revision to guest
   }
 });
 test('finished filters are public; active probability, selection and price oracles stay locked', () => {
-  for (const query of ['', 'prob=0-100', 'status=finished', 'market=total-goals', 'sort=kickoff&dir=asc', 'status=finished&sort=probability', 'status=finished&picks=only', 'status=finished&odds=1.50-3.00', 'status=finished&marketPick=total-goals:over-1.5']) assert.equal(usesPremiumFeedOracle(parseFeedQuery(new URLSearchParams(query), { today, providerOdds: true })), false);
-  for (const query of ['picks=only', 'odds=1.50-3.00', 'prob=1-100', 'prob=0-99', 'sort=probability', 'marketPick=match-result:home-win', 'status=scheduled&marketPick=total-goals:over-1.5']) {
+  for (const query of ['', 'prob=0-100', 'status=finished', 'market=total-goals', 'sort=kickoff&dir=asc', 'status=finished&sort=probability', 'status=finished&picks=only', 'status=finished&odds=1.50-3.00', 'status=finished&marketPick=total-goals:over-1.5', 'status=finished&marketAuto=team-goals']) assert.equal(usesPremiumFeedOracle(parseFeedQuery(new URLSearchParams(query), { today, providerOdds: true })), false);
+  for (const query of ['picks=only', 'odds=1.50-3.00', 'prob=1-100', 'prob=0-99', 'sort=probability', 'marketPick=match-result:home-win', 'status=scheduled&marketPick=total-goals:over-1.5', 'marketAuto=team-goals', 'marketAuto=match-result&marketPick=total-goals:over-1.5']) {
     assert.equal(usesPremiumFeedOracle(parseFeedQuery(new URLSearchParams(query), { today, providerOdds: true })), true);
   }
 });
 test('oracle requests return nonrecoverable private 403 before any raw read', async () => {
-  for (const query of ['picks=only', 'odds=1.50-3.00', 'prob=1-100', 'prob=0-99', 'sort=probability', 'marketPick=match-result:home-win', 'status=scheduled&marketPick=total-goals:over-1.5']) {
+  for (const query of ['picks=only', 'odds=1.50-3.00', 'prob=1-100', 'prob=0-99', 'sort=probability', 'marketPick=match-result:home-win', 'status=scheduled&marketPick=total-goals:over-1.5', 'marketAuto=team-goals', 'marketAuto=match-result&marketPick=total-goals:over-1.5']) {
     const response = await createMatchFeedHandler(async () => { assert.fail('oracle read'); }, { now: () => now }, async () => free)(new Request(`https://example.test/api/matches?${query}`));
     assert.equal(response.status, 403); assert.equal(response.headers.get('cache-control'), 'private, no-store'); assert.equal(response.headers.get('vary'), 'Cookie');
     assert.equal(response.headers.get('set-cookie'), null);
@@ -223,6 +223,15 @@ test('the final access check redacts unfinished feed rows after expiry without h
   }).feed(new URLSearchParams(), {}, { now: () => now });
   assert.equal(reads, 1); assert.equal(data.records.length, scenarios.scheduled.feed.records.length);
   assert.equal(data.access.tier, 'free'); assert.doesNotMatch(JSON.stringify(data), /SENTINEL-|7\.73|home-win/);
+});
+
+test('expiry discards counts and rows from a protected Automatic Markets query', async () => {
+  let checks = 0, reads = 0;
+  await assert.rejects(createGatedReads({ resolveAccess: async () => checks++ === 0 ? full : free,
+    readFeed: async () => { reads++; return scenarios.scheduled.feed; }
+  }).feed(new URLSearchParams({ marketAuto: 'team-goals' }), {}, { now: () => now }), error => error.code === 'subscription-required');
+  assert.equal(checks, 2);
+  assert.equal(reads, 1);
 });
 
 test('missing forecasts remain unavailable for every viewer; locked previews do not invent a forecast', () => {

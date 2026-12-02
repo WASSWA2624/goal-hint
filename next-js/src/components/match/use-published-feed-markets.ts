@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { canonicalFeedMarketPicks, type FeedMarketPick } from "../../domain/feed-market-picks.ts";
 import type { FeedStatus } from "../../domain/feed-query.ts";
+import { startRequestDeadline } from "../../domain/request-deadline.ts";
 
 type Catalog = { finishedOnly: boolean; marketPicks?: readonly FeedMarketPick[]; unavailable?: boolean };
 
@@ -18,16 +19,19 @@ function decodeCatalog(value: unknown): readonly FeedMarketPick[] {
 export function usePublishedFeedMarkets(finishedOnly: boolean) {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const request = useRef<AbortController | null>(null);
-  useEffect(() => () => {
-    request.current?.abort();
+  const closeMarkets = useCallback(() => {
+    const active = request.current;
     request.current = null;
-  }, [finishedOnly]);
+    active?.abort();
+  }, []);
+  useEffect(() => closeMarkets, [finishedOnly, closeMarkets]);
 
   const active = catalog?.finishedOnly === finishedOnly ? catalog : null;
   const openMarkets = useCallback((status: FeedStatus) => {
     if (finishedOnly && status !== "finished" || request.current) return;
     const controller = new AbortController();
     request.current = controller;
+    const stopDeadline = startRequestDeadline(controller, 30_000);
     setCatalog({ finishedOnly });
     const url = finishedOnly ? "/api/matches/markets?status=finished" : "/api/matches/markets";
     void fetch(url, { cache: "no-store", signal: controller.signal })
@@ -37,11 +41,12 @@ export function usePublishedFeedMarkets(finishedOnly: boolean) {
         if (!controller.signal.aborted) setCatalog({ finishedOnly, marketPicks });
       })
       .catch(() => {
-        if (!controller.signal.aborted) setCatalog({ finishedOnly, unavailable: true });
+        if (request.current === controller) setCatalog({ finishedOnly, unavailable: true });
       })
       .finally(() => {
+        stopDeadline();
         if (request.current === controller) request.current = null;
       });
   }, [finishedOnly]);
-  return { publishedMarkets: active?.marketPicks, marketsUnavailable: active?.unavailable, onMarketsOpen: openMarkets };
+  return { publishedMarkets: active?.marketPicks, marketsUnavailable: active?.unavailable, onMarketsOpen: openMarkets, onMarketsClose: closeMarkets };
 }

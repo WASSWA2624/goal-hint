@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { searchMarketFilters, searchPublishedMarkets } from '../src/domain/market-filter-search.ts';
+import { marketFilterCategories, marketFilterCategoryLabel, searchMarketFilters, searchPublishedMarkets } from '../src/domain/market-filter-search.ts';
 import { slipMarketSelections } from '../src/domain/slip-markets.ts';
 import { createMessages } from '../src/i18n/messages.ts';
 
 const messages = createMessages('en');
+
+test('filter category headings use the shared wording in order', () => {
+  assert.deepEqual(marketFilterCategories.map(family => marketFilterCategoryLabel(messages, family)),
+    ['Match result', 'Double chance', 'Match goals', 'Both teams to score', 'Team goals']);
+});
 
 function matches(query, family, outcomes, familyControl = false) {
   assert.deepEqual(searchMarketFilters(query, messages), {

@@ -5,7 +5,7 @@ import { activeFeedFilterCount, defaultMarkets, feedQueryHref, feedQueryKey, Fee
 import { publicPolicy } from "../src/domain/public-policy.ts";
 import { parseReportingDate } from "../src/domain/calendar.ts";
 import { fullDayKickoffTime } from "../src/domain/kickoff-time.ts";
-import { feedMarketPickId, feedMarketPickIdentity } from "../src/domain/feed-market-picks.ts";
+import { feedAutomaticMarketFamilies, feedAutomaticMarketFamily, feedMarketPickId, feedMarketPickIdentity } from "../src/domain/feed-market-picks.ts";
 import { resetFeedFilters, resetFeedFilterSection } from "../src/domain/feed-controls.ts";
 import { query, today } from "./helpers/client-state-fixtures.mjs";
 
@@ -56,6 +56,40 @@ test("published outcome choices round trip separately from market families and r
   assert.equal(resetFeedFilters(selected).marketPicks, undefined);
   for (const value of ["", "corners:over-1.5", "double-chance:home-win", "total-goals:over-3.5", "total-goals:over-1.5,total-goals:over-1.5"]) {
     assert.throws(() => query(`marketPick=${encodeURIComponent(value)}`), FeedQueryError);
+  }
+});
+
+test("unified Markets modes round trip canonically and remain distinct from legacy exact links", () => {
+  const manual = "goal:full-time:totals:home:5.5:binary~under";
+  const keys = new URLSearchParams({ when: "today", marketAuto: "double-chance,match-result", marketPick: manual });
+  const mixed = query(keys.toString());
+  assert.deepEqual(mixed.marketAutomatic, ["match-result", "double-chance"]);
+  assert.deepEqual(mixed.marketPicks, [manual]);
+  assert.deepEqual(query(serializeFeedQuery(mixed, today).toString()), mixed);
+  assert.deepEqual(query(new URL(feedQueryHref(mixed, today), "https://example.test").searchParams.toString()), mixed);
+  assert.equal(panelFilterCount(mixed), 1);
+  assert.equal(feedQueryKey(mixed, today), feedQueryKey({ ...mixed, page: 2 }, today));
+  const manualOnly = query(new URLSearchParams({ marketAuto: "", marketPick: manual }).toString());
+  assert.deepEqual(manualOnly.marketAutomatic, []);
+  assert.equal(serializeFeedQuery(manualOnly, today).get("marketAuto"), "");
+  assert.notEqual(feedQueryKey(manualOnly, today), feedQueryKey(query(`marketPick=${encodeURIComponent(manual)}`), today));
+  assert.deepEqual(query(`marketAuto=${feedAutomaticMarketFamilies.join(",")}`).marketAutomatic, feedAutomaticMarketFamilies);
+  assert.equal(resetFeedFilterSection(mixed, "markets").marketAutomatic, undefined);
+  assert.equal(resetFeedFilters(mixed).marketAutomatic, undefined);
+  for (const parameters of ["marketAuto=", "marketAuto=corners", "marketAuto=team-goals,team-goals", "marketAuto=team-goals&market=match-result",
+    `marketAuto=team-goals&marketPick=${encodeURIComponent(manual)}`]) {
+    assert.throws(() => query(parameters), FeedQueryError);
+  }
+});
+
+test("unified categories follow regulation selection rules and preserve goal side and line identities", () => {
+  for (const [family, id] of [["match-result", "match-result:home-win"], ["double-chance", "double-chance:away-or-draw"],
+    ["both-teams-to-score", "both-teams-to-score:no"], ["total-goals", "goal:full-time:totals:total:6.5:binary~over"],
+    ["team-goals", "goal:full-time:totals:home:5.5:binary~under"], ["team-goals", "goal:full-time:totals:away:5.5:binary~under"],
+    [null, "goal:half-time:totals:total:1.5:binary~over"], [null, "goal:full-time:totals:total:1.25:asian~over"]]) {
+    const identity = feedMarketPickIdentity(id);
+    assert.ok(identity, id);
+    assert.equal(feedAutomaticMarketFamily(identity), family, id);
   }
 });
 

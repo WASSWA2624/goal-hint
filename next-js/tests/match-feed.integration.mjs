@@ -270,6 +270,41 @@ test('stored public match feed on genuine isolated MySQL', { timeout: 480_000 },
       assert.equal(empty.state, 'no-filter-matches'); assert.equal(empty.total, 0);
       assert.equal(empty.coverage.knownFixtures, matching.coverage.knownFixtures);
     });
+    await t.test('Automatic and manual Markets form one eligible cohort for list, summary, limits and continuation', async () => {
+      const marketAuto = 'total-goals', marketPick = 'match-result:home-win';
+      const pickIds = (page) => page.records.map(({ fixtureId }) => fixtureId);
+      const automatic = await query({ marketAuto, pageSize: '100' });
+      const manual = await query({ marketAuto: '', marketPick, pageSize: '100' });
+      const matching = await query({ marketAuto, marketPick, pageSize: '100' });
+      const expected = new Set([...pickIds(automatic), ...pickIds(manual)]);
+      assert.ok(pickIds(manual).some((id) => !pickIds(automatic).includes(id)));
+      assert.equal(matching.total, expected.size);
+      assert.deepEqual(new Set(pickIds(matching)), expected);
+      assert.deepEqual(pickIds(await query({ marketAuto, marketPick: 'match-result:draw', pageSize: '100' })), pickIds(automatic),
+        'an eligible automatic result does not require the selected manual outcome');
+      assert.equal(expected.has(published.get(3008).fixture.id), false, 'unqualified provider data cannot match either mode');
+      assert.ok(matching.records.every(({ filteredPrediction: pick }) => pick.key === 'total-goals'
+        || pick.key === 'match-result' && pick.selection === 'home-win'));
+
+      const limits = { marketAuto, marketPick, prob: '70-100', result: 'pending', sort: 'probability' };
+      const limited = await query({ ...limits, pageSize: '100' });
+      assert.deepEqual(new Set(pickIds(limited)), new Set(matching.records.filter(({ filteredPrediction }) => filteredPrediction.probability >= .7)
+        .map(({ fixtureId }) => fixtureId)));
+      assert.ok(limited.total > 1);
+      const summary = createMatchFeedSummaryService({ database: p.a, competitionIds: [39], clock: { now: () => readAt } });
+      const audited = await summary.query({ date: '2026-10-09', ...limits });
+      assert.equal(audited.total, limited.total);
+
+      const first = await query({ ...limits, pageSize: '1' });
+      const next = new URL(first.links.next, 'http://localhost');
+      assert.equal(next.searchParams.get('marketAuto'), marketAuto);
+      assert.equal(next.searchParams.get('marketPick'), marketPick);
+      assert.equal(first.total, limited.total);
+      const continuation = { firstPage: 1, hash: await hashFeedContinuation(1, pickIds(first)) };
+      const second = await service.query(next.searchParams, { continuation });
+      assert.deepEqual(pickIds(second), pickIds(limited).slice(1, 2));
+      assert.equal(second.total, limited.total);
+    });
     await t.test('published-only pages count and rank stored forecasts without a minimum probability', async () => {
       const context = { publishedOnly: true };
       const result = await service.query({ date: '2026-10-09', picks: 'all', sort: 'live-first', pageSize: '2' }, context);
