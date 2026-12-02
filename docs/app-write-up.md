@@ -1,26 +1,29 @@
 # Goal Hint — App Specification
 
-**Product requirements and technical design**
+**Current implementation and October 2026 launch specification**
 
-**Account update:** The owner selected Single Rail for desktop and mobile. Headers always show the full app name, compact
-Login/Register buttons and a bordered icon-only theme toggle; authenticated members see a generic avatar with their registered phone,
-Account and Log out. Account details include phone/password changes and a bottom Log out action. Password login and
-verified registration/recovery supersede the historical phone-only/no-password/no-OTP passages below. WhatsApp is the
-default verification channel, with SMS selectable. Either account change requires a code sent to the registered phone,
-valid for five minutes; no old password or different new password is required. Private environment-listed administrator
-numbers use a code instead of a password, retain their verified session until logout/expiry and receive both full member
-content and dashboard access without a subscription. See [member authentication](../next-js/docs/member-authentication.md) and
-[gateway setup](../next-js/docs/message-gateway-setup.md).
+## Current product reference
 
-Prepared for Wasswa Wilson • 7 October 2026 • Version 1.11 (Best Slips home, all-status subscription gates and open local test flows, 20 October 2026; paid access 1.9, 19 October 2026)
+The app overview records current features, verified releases and open limits. The implementation documents describe the code, operating rules and verification evidence. [App overview](APP_OVERVIEW.md), [implementation documents](../implementation-docs/).
+
+- The English home opens Matches at `/en/matches`. Published slips use `/en/slips` and stable links at `/en/slips/{day}/{rank}`. Legacy Best Slips links redirect to their current counterparts. Builder lives at `/en/builder` and outcome reporting at `/en/performance`. [Matches and market display](../implementation-docs/markets-and-display.md), [published slips](../implementation-docs/automatic-slips.md), [Builder](../implementation-docs/slip-builder.md).
+- Members and configured administrators sign in by phone and password through the same form. Members can register with a password and receive a trial if eligible. Password recovery requires an administrator to verify control of the registered number before issuing a single-use, 24-hour reset link. [Authentication and recovery](../implementation-docs/authentication.md).
+- Guests can see fixtures, scores, completed predictions and eligible Slips previews. Builder and unfinished predictions require feature access. Paid Access Off gives admitted members feature access and pauses new purchases and auto-renewal. When Paid Access is On, the member needs a current qualifying entitlement. [Subscriptions and access](../implementation-docs/subscriptions.md), [payments](../implementation-docs/payments.md).
+- Forecast publication uses qualified Local Engine forecasts first and can use configured API-Football fallback for eligible outcomes. Upcoming featured picks require an eligible exact price. [Prediction engine](../implementation-docs/prediction-engine.md), [odds and market updates](../implementation-docs/odds-and-market-updates.md).
 
 ## Repository architecture and implementation status
 
 - **`next-js/` — implemented web application.** The Next.js app owns screens, navigation, business logic, APIs, data access, workers, and web theming. Its source, tests, database files, scripts, deployment instructions, documentation, development tracker, and branding assets live together in this directory. Run web development, test, build, and deployment commands from `next-js/`.
-- **`flutter/` — native web host.** Native projects exist for Android, iOS, Windows, macOS, and Linux. Central origin configuration and native browser adapters implement embedded Next.js integration for Android, iOS, macOS, and Windows, with shared loading/retry feedback, web history, trusted-origin navigation, external links, and normal browser profiles. Linux embedding remains unqualified; Apple runtime checks require an Apple host. Goal Hint display names, shared-primary-mark launcher artwork, and white launch/loading surfaces are implemented; native feedback and desktop chrome reuse public web-theme metadata without another preference. Windows light/dark, reload and restart checks passed; remaining identity/appearance qualification is tracked in 006. Shared web code now persists a bounded anonymous offline entry, compatible assets and explicitly permitted public matches; private/no-store responses and user predictions are excluded. Shared web code verifies reachability and refreshes complete cache bundles with bounded retries, retaining the last working version after failures without reloading active input or navigation. Platform qualification and release acceptance remain in steps 004–005 and 007. Production-like secure origins are required; normal development/HMR does not prepare this cache. Next.js remains the single implementation of screens, account rules, authorization, and business logic; native integration changes require a new Flutter build. See [the Flutter shell requirements](../prompts/flutter-app-shell.md) and [the Flutter tracker](../flutter/dev-tracker.md) for actual platform status and verification evidence.
-- **App-specific development plans.** Keep the numbered web implementation plans in `next-js/dev-plan/` and the numbered shell implementation plans in `flutter/dev-plan/`, each with its own index, dependencies, and acceptance checks. Each application's tracker records its execution status and evidence. Shared feature requests remain in the root `prompts/` directory alongside this specification. Web-specific references below point into `next-js/`. The historical launch scope below describes the web product; Flutter platform qualification and releases are tracked separately.
+- **`flutter/` — native web host.** Flutter embeds the shared Next.js site and provides native loading and retry feedback, trusted-origin navigation and external-link handoff. Android, iOS, macOS and Windows have web adapters. Linux embedding remains unqualified. The web app prepares bounded offline access for compatible assets and eligible public Matches data. Native integration changes require a new Flutter build. [Web app integration](../flutter/docs/web-app-integration.md), [offline startup](../flutter/docs/offline-startup.md), [platform support](../flutter/docs/platform-support.md), [release status](../flutter/docs/releases.md).
+- **App-specific development plans.** Each application keeps its numbered plans, dependencies and acceptance checks in its own `dev-plan/` directory. Shared feature requests live in the root `prompts/` directory. The launch specification below covers the web product. [Web plans](../next-js/dev-plan/000-index.md), [Flutter plans](../flutter/dev-plan/000-index.md), [Flutter tracker](../flutter/dev-tracker.md).
 
-| Product setting | Decision |
+## Historical October 2026 launch specification
+
+Prepared for Wasswa Wilson • 7 October 2026 • Version 1.11 (Best Slips home, all-status subscription gates and open local test flows, 20 October 2026; paid access 1.9, 19 October 2026)
+
+The product decisions and numbered sections below record the October 2026 launch design. Use the current references above for shipped behavior and operational instructions.
+
+| Product setting | Launch decision |
 | --- | --- |
 | App name | Goal Hint |
 | Selected domain and production origin | https://goalhint.com |
@@ -76,7 +79,7 @@ Version 1.9 adds optional paid access. It ships behind a dashboard switch (`off`
 - **Free trial.** A new number can ask once for 2 days (48 hours) free. Because numbers are not verified, the owner sends the trial as a code like any other; it starts when sent and ends by itself.
 - **Free and user content.** Fixtures, scores, the live clock, search, factual insights, published-family indicators and performance aggregates remain free. The owner confirmed on 20 October 2026 that every fixture, including finished, canceled and awarded matches, requires entitlement for picks, probabilities, alternatives, prices, prediction analysis/history, slip selections and probability-dependent filters. Best Slips summaries are the owner-approved public exception. Gating happens on the server: nothing premium-only reaches anonymous HTML, page data, API responses or metadata.
 
-The detailed design is [the monetization plan](../prompts/monetization.md); prompts 057–067 implement it. Betting, stakes, bookmaker links and automatic payment collection remain outside scope.
+The launch design placed betting, stakes, bookmaker links and automatic payment collection outside its scope. The numbered web plans record the subsequent payment implementation. [Web plans](../next-js/dev-plan/000-index.md), [current payments and approvals](../implementation-docs/payments.md).
 
 Cover enabled competitions available through the selected plan, expanding only as data quality and operating budgets allow. Do not promise worldwide coverage, guaranteed wins or search rankings. Keep one canonical record per team. Third-party images load from remote URLs; original Goal Hint branding may be bundled locally as described in section 6.
 
