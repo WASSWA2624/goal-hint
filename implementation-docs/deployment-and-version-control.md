@@ -6,7 +6,7 @@ This document follows the shared web app through local development, GitHub, arti
 
 Web deployments, football worker releases, Best Slips publisher releases and VPS monitoring have separate release identities and recovery procedures. Use the active web receipt, the relevant worker selector or the monitoring instance to identify what is running. [Server management and worker optimization](server-management-and-worker-optimization.md).
 
-The latest verified web release is `2d5f7970` on staging and production, with Next build `HhVFlYD-kh-oZoPvbOFSY` and 96 completed MariaDB migrations in each environment. The staging and production Git refs point to that source commit. [Staging and production verification](#step-04-shared-market-filters-release).
+The latest verified web release is `4c9e7a9e` on staging and production, with Next build `wUhQEJLmhX50mycVoEPz6` and all 98 required MariaDB migrations verified in each environment. The staging and production Git refs point to that source commit. [Staging and production verification](#priced-forecast-fallback-release).
 
 ## Environments and dependencies
 
@@ -615,3 +615,11 @@ Production activated the same verified ZIP and confirmed the existing 98 migrati
 Both hosts passed the Filters and Markets browser checks on desktop and phones in both themes. The production API accepted the 784-outcome catalogue, an explicit Automatic group, a mixed Automatic and All scope with an exclusion, the matching summary, and an exact Performance market for a single day. [Grouped interface tests](../next-js/scripts/verify-market-filters-browser.mjs).
 
 The one-day exact Performance API probe returned HTTP 200 in 0.88 seconds. The production probe for the same market over the default 30-day report returned HTTP 503. [Performance query service](../next-js/src/server/performance/performance-service.ts).
+
+## Priced forecast fallback release
+
+On 2 December 2026, staging and production activated commit `4c9e7a9e` and Next build `wUhQEJLmhX50mycVoEPz6` from ZIP SHA-256 `360f7f3a11c2b0e196994b7a72439687598ae7a92c6ab4b44d220770bb5a3641`. Both active receipts matched the build, commit and archive fingerprint, and both deployments verified the existing 98 MariaDB migrations. Chrome passed the hosted Matches and Best Slips gates with zero page errors. Staging showed **Priced fallbacks** with a count of zero in both the Matches summary and its API. [Hosted release procedure](../next-js/docs/deployment/how-to-deploy.md#vps-staging-and-release-promotion).
+
+The production browser and summary API showed 50 priced fallbacks and 73 official results for completed matches on 1 December, with 67 won and six lost. The aggregate reconciled to 212 fixtures, including 139 without an official result. **Picks Only** returned 123 distinct fixtures for that scope. [Live Matches](https://goalhint.com/en/matches?date=2026-12-01&status=finished), [live summary API](https://goalhint.com/api/matches/summary?date=2026-12-01&status=finished), [fallback selection policy](prediction-engine.md#priced-forecast-fallback).
+
+Production Chrome verified the Matches cards and Match Details on desktop and phone. Pars Jonoubi JAM versus Mes Soongoun showed **Priced fallback** at 1.97 and confidence `79` as a native superscript immediately after `(57%)`, with the accessible label “Confidence 79/100.” Europa FC versus Rayo Vallecano showed a 2.36 fallback with confidence absent. Local tests covered the 1.10 boundary. The artifact also includes the shared Markets half-goal filter update, verified in hosted Matches and Builder. [Pars Jonoubi JAM versus Mes Soongoun](https://goalhint.com/en/matches/117699a1-b7f1-4ac8-9260-4609a31df9bc/pars-jonoubi-jam-vs-mes-soongoun), [Europa FC versus Rayo Vallecano](https://goalhint.com/en/matches/b29a9994-1591-4cf4-a199-7bd838716b6e/europa-fc-vs-rayo-vallecano).
