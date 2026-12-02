@@ -10,7 +10,6 @@ export const en = {
   "feed.filters.result": "Result",
   "history.yesterday": "Yesterday’s performance",
   "history.performance": "Performance for selected dates",
-  "history.browsing": "Browsing",
   "history.loadMore": "Load more",
   "history.loading": "Loading…",
   "history.end": "End of this period. Use the date filters to browse another period.",

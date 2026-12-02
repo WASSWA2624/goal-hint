@@ -19,6 +19,7 @@ def verify(origin):
         html = visible_html(response.text)
         assert html.count("data-best-slips-filter-trigger") == 1
         assert html.count("data-best-slips-applied") == 1
+        assert "Browsing:" not in html and "data-applied-odds-range" in html
         date_navigation = match(r'<nav\b[^>]*aria-label="Slip date"[^>]*>[\s\S]*?</nav>', html)
         date_strip = date_navigation.group()
         assert date_strip.count('aria-haspopup="dialog"') == 2

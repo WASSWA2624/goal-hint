@@ -129,9 +129,9 @@ export function BestSlipsFilters({ query, appliedQuery = query, today, locale, b
     <AppliedSummary data-best-slips-applied aria-live="polite" aria-atomic="true">
       <AppliedSelection data-applied-selection>
         <span data-browse-scope="mobile">{performanceDates}</span>
-        <span data-browse-scope="desktop">{m.text("history.browsing")}: {currentRange ?? m.text("bestSlips.filters.allDates")}</span>
+        <span data-browse-scope="desktop">{currentRange ?? m.text("bestSlips.filters.allDates")}</span>
         <span data-applied-result data-browse-scope="desktop">{m.text(`bestSlips.filters.${appliedQuery.status}`)}</span>
-        <span data-browse-scope="mobile">{m.text("bestSlips.filters.mobileOddsRange")}: {oddsLabel}</span>
+        <span data-browse-scope="mobile" data-applied-odds-range>{m.text("bestSlips.filters.mobileOddsRange")}: {oddsLabel}</span>
         <span data-browse-scope="desktop">{m.text("bestSlips.filters.oddsRange")}: {oddsLabel}</span>
         {probabilityRange && <span data-browse-scope="desktop">{probabilityLabel} {probabilityRange}</span>}
         {matchCountRange && <span data-browse-scope="desktop">{matchCountLabel} {matchCountRange}</span>}

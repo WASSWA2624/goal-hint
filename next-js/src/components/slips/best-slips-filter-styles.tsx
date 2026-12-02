@@ -77,5 +77,6 @@ export const AppliedSelection = styled.div`
   ${media.belowDesktop} {
     [data-browse-scope="mobile"] { display: inline; }
     [data-browse-scope="desktop"] { display: none; }
+    [data-applied-odds-range] { margin-inline-start: auto; text-align: end; white-space: nowrap; }
   }
 `;
