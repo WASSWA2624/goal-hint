@@ -144,26 +144,27 @@ test("CSV includes only supplied rows and friendly fixed fields, UTF-8 and safel
     targetId: ' \t=HYPERLINK("unsafe")', accountId: "+ACCOUNT", details: { secret: "never-exported" }, unknown: "never-exported" });
   const excluded = row({ id: "excluded-event" });
   const csv = auditCsv(filterAuditRows([included, excluded], { search: "José" }));
-  assert.ok(csv.startsWith("\uFEFFDate (EAT),Category,Event,Performed by,Target,Reference,Account,Event ID\r\n"));
+  assert.ok(csv.startsWith("\uFEFFDate (EAT),Category,Event,Performed by,Target,Reference,Event ID\r\n"));
   assert.match(csv, /2026-10-23 00:00:00,Payments,Payment approved/u);
   assert.ok(csv.includes('"José, ""Review""\nTeam"'));
   assert.ok(csv.includes('"\' \t=HYPERLINK(""unsafe"")"'));
-  assert.ok(csv.endsWith(",'" + "+ACCOUNT,'=EVENT()\r\n"));
-  assert.doesNotMatch(csv, /never-exported|excluded-event|member-admin:/u);
-  assert.equal(auditCsv([]), "\uFEFFDate (EAT),Category,Event,Performed by,Target,Reference,Account,Event ID\r\n");
+  assert.ok(csv.endsWith(",'=EVENT()\r\n"));
+  assert.doesNotMatch(csv, /never-exported|excluded-event|member-admin:|\+ACCOUNT/u);
+  assert.equal(auditCsv([]), "\uFEFFDate (EAT),Category,Event,Performed by,Target,Reference,Event ID\r\n");
 });
 
-test("session and device secrets are omitted while account and non-session record references remain", () => {
+test("account, session and device identifiers are omitted while allowed record references remain", () => {
   const tokenHash = "b".repeat(64);
   const rows = [row({ targetType: "member-session", targetId: tokenHash }),
     row({ targetType: "owner-session", targetId: tokenHash }),
     row({ targetType: "device", targetId: tokenHash }),
-    row({ targetType: "settings", targetId: "1" })];
+    row({ targetType: "settings", targetId: "1" }),
+    row({ targetType: "member", targetId: accountId })];
   for (const item of rows) assert.equal(auditReference(item), "");
   assert.equal(auditReference(row({ targetType: "owner-session", targetId: "admin" })), "Admin dashboard");
   assert.equal(auditReference(row({ targetType: "owner-session", targetId: "analytics" })), "Analytics dashboard");
   assert.equal(auditReference(row({ targetType: "plan", targetId: "plan-id" })), "plan-id");
   const csv = auditCsv(rows);
   assert.doesNotMatch(csv, new RegExp(tokenHash, "u"));
-  assert.ok(csv.includes(accountId));
+  assert.ok(!csv.includes(accountId));
 });

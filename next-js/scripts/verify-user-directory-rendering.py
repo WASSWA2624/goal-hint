@@ -4,12 +4,15 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
+from io import BytesIO
 import json
 from pathlib import Path
 import re
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+from xml.etree import ElementTree
+from zipfile import ZipFile
 
 from lib.rendering import Server, build_fixture, create_fixture, environment, local_origin, parse_args, request, visible_html
 from lib.runtime import ROOT, main_guard
@@ -95,8 +98,7 @@ def page(origin: str, query=None) -> Element:
 def directory_rendering(origin: str) -> None:
     document = page(origin, {"accountId": PRIMARY})
     workspace = document.one(attribute="data-user-workspace")
-    home = workspace.one(tag="a", attribute="data-user-directory-home")
-    assert home.text() == "Users" and home.attributes.get("href") == "/admin/users"
+    assert not workspace.all(attribute="data-user-directory-home")
     assert not workspace.all(attribute="data-record-back")
     directory = workspace.one(attribute="data-user-directory")
     filters = workspace.one(attribute="data-user-review-filters")
@@ -105,10 +107,10 @@ def directory_rendering(origin: str) -> None:
     search = filters.one(tag="input")
     assert search.attributes.get("type") == "search" and search.attributes.get("placeholder") == " "
     assert not filters.all("select") and not filters.all("form")
-    assert [button.text() for button in filters.all("button")] == ["Filters", "Manage", "Add User"]
+    assert [button.text() for button in filters.all("button")] == ["Search", "Filters", "Manage", "Add User"]
     assert filters.one(attribute="data-search-filters").attributes.get("aria-haspopup") == "dialog"
-    assert filters.one(attribute="data-admin-primary").attributes.get("aria-haspopup") == "dialog"
-    assert "disabled" in next(button for button in filters.all("button") if button.text() == "Manage").attributes
+    assert filters.one(attribute="data-search-action-button").attributes.get("aria-haspopup") == "dialog"
+    assert "disabled" not in next(button for button in filters.all("button") if button.text() == "Manage").attributes
     for control in filters.all("input") + filters.all("select"):
         assert "disabled" not in control.attributes
         assert any(label.attributes.get("for") == control.attributes.get("id") for label in filters.all("label"))
@@ -136,9 +138,12 @@ def directory_rendering(origin: str) -> None:
         open_account = row.one(tag="a", attribute="data-user-open")
         assert "Open" not in open_account.text() and row.attributes["data-user-row"] in open_account.attributes["href"]
         assert not open_account.all("button") and not open_account.all("input"), "Account tools are sibling controls."
-        more = row.one(tag="button")
-        assert more.attributes.get("aria-expanded") == "false" and more.attributes.get("aria-label", "").startswith("More actions for")
-        assert more.one(tag="svg")
+        assert row.attributes["data-user-row"] not in row.text()
+        if "Erased account" in open_account.text():
+            assert not row.all("button")
+        else:
+            copy = row.one(tag="button", attribute="data-copy-contact")
+            assert copy.attributes.get("aria-label") == "Copy phone number" and copy.one(tag="svg")
     selected = next(row for row in rows if row.attributes["data-user-row"] == PRIMARY)
     assert selected.one(attribute="data-user-open").attributes.get("aria-current") == "true"
     erased = next(row for row in rows if row.attributes["data-user-row"].endswith("104"))
@@ -148,10 +153,10 @@ def directory_rendering(origin: str) -> None:
     overview = [section for section in detail.all() if section.attributes.get("role") == "tabpanel" and "hidden" not in section.attributes]
     assert len(overview) == 1
     assert overview[0].one(attribute="data-user-summary") is summary
-    for label in ("Phone number", "Phone ownership", "Account status", "Registered", "Last login", "Active devices", "Account ID", PRIMARY):
+    for label in ("Phone number", "Phone ownership", "Account status", "Registered", "Last login", "Active devices", "Access"):
         assert label in overview[0].text()
-    assert "Synthetic owner note" not in overview[0].text()
-    assert not any("Account ID" in disclosure.text() for disclosure in overview[0].all("summary"))
+    assert not any(hidden in overview[0].text() for hidden in ["Synthetic owner note", "Account ID", PRIMARY])
+    assert summary.one(tag="button", attribute="data-copy-contact").attributes.get("aria-label") == "Copy phone number"
     assert len([button for button in detail.all("button") if button.text() == "Delete or Erase"]) == 1
     footer = detail.one(attribute="data-user-actions")
     assert "data-record-footer" in footer.attributes
@@ -232,6 +237,47 @@ def directory_api(origin: str) -> None:
     assert fixture_json(origin, "/api/admin/users", BASE_QUERY, headers={"Cookie": ""})[0] == 401
 
 
+def directory_export(origin: str, batches: list[list[dict]]) -> None:
+    route = "/api/admin/users/export"
+    mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    columns = ["Phone number", "Phone ownership", "Account status", "Registered (UTC)", "Last login (UTC)", "Active devices", "Access"]
+
+    def workbook(body, *, headers=None, status=200):
+        outgoing = Request(origin + route, data=json.dumps(body).encode(), method="POST",
+            headers={"Cookie": COOKIE, "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", **(headers or {})})
+        try:
+            response = urlopen(outgoing, timeout=30)
+        except HTTPError as error:
+            response = error
+        with response:
+            assert response.status == status and response.headers.get("Cache-Control") == "no-store"
+            if status != 200:
+                return []
+            assert response.headers.get("Content-Type") == mime
+            assert re.fullmatch(r'attachment; filename="goalhint-users-[a-z]+-\d{4}-\d{2}-\d{2}\.xlsx"', response.headers["Content-Disposition"])
+            with ZipFile(BytesIO(response.read())) as archive:
+                assert archive.testzip() is None
+                assert {"[Content_Types].xml", "xl/workbook.xml", "xl/_rels/workbook.xml.rels"} <= set(archive.namelist())
+                xml = archive.read("xl/worksheets/sheet1.xml")
+                assert PRIMARY.encode() not in xml and b"<f>" not in xml
+                sheet = ElementTree.fromstring(xml)
+            ns = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+            rows = sheet.findall("s:sheetData/s:row", ns)
+            assert [cell.text for cell in rows[0].findall("s:c/s:is/s:t", ns)] == columns
+            assert all(row[0].attrib["t"] == "inlineStr" and len(row) == len(columns) for row in rows[1:])
+            return [row[0].find("s:is/s:t", ns).text for row in rows[1:]]
+
+    selected = [batches[0][0], batches[2][0]]
+    assert set(workbook({"scope": "selected", "accountIds": [row["id"] for row in selected]})) == {"+" + row["phone"] for row in selected}
+    filtered = workbook({"scope": "filtered", "query": {**BASE_QUERY, "search": "Synthetic paging fixture"}})
+    assert len(filtered) == 201 and set(filtered) == {"+" + row["phone"] for batch in batches for row in batch}
+    all_users = workbook({"scope": "all"})
+    assert len(all_users) == 207 and set(filtered) < set(all_users) and "+447700900123" in all_users
+    workbook({"scope": "selected", "accountIds": []}, status=400)
+    workbook({"scope": "all"}, headers={"Cookie": ""}, status=401)
+    workbook({"scope": "all"}, headers={"Sec-Fetch-Site": "cross-site"}, status=403)
+
+
 def page_and_action_api(origin: str) -> None:
     state = "/api/fixture/users"
     assert fixture_json(origin, state, {"pagination": True})[0] == 200
@@ -247,12 +293,13 @@ def page_and_action_api(origin: str) -> None:
         assert len(rendered.all(attribute="data-user-row")) == expected
         assert rendered.one(attribute="data-user-count").text() == "201 users"
         detail = rendered.one(attribute="data-user-detail")
-        assert PRIMARY in detail.text()
+        assert detail.attributes.get("data-user-detail") == PRIMARY and PRIMARY not in detail.text()
         show_more = rendered.all(attribute="data-show-more")
         assert len(show_more) == (1 if page_number < 3 else 0)
         if show_more:
             assert show_more[0].text() == "Load More"
     assert len(ids) == len(set(ids)) == 201
+    directory_export(origin, batches)
     def after(batch):
         anchor = {key: batch[-1][key] for key in ("id", "lastSignInAt")}
         status, reply = fixture_json(origin, "/api/admin/users",
@@ -293,7 +340,7 @@ def scoped_failures(origin: str) -> None:
     assert fixture_json(origin, detail)[1]["detail"]["id"] == PRIMARY
     rendered = page(origin, {"accountId": PRIMARY})
     assert any(button.text() == "Retry" for button in rendered.one(attribute="data-user-directory").all("button"))
-    assert PRIMARY in rendered.one(attribute="data-user-detail").text()
+    assert rendered.one(attribute="data-user-detail").attributes.get("data-user-detail") == PRIMARY
 
     assert fixture_json(origin, fixture, {"failure": "detail"})[0] == 200
     assert fixture_json(origin, detail)[0] == 503

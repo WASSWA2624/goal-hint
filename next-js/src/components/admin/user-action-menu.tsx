@@ -1,19 +1,17 @@
 "use client";
 
 import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import styled, { css } from "styled-components";
+import styled from "styled-components";
 import { anchoredPanel, useAnchoredPanel } from "@/components/ui/anchored-panel";
-import { Button, ButtonLink } from "@/components/ui/controls";
+import { Button } from "@/components/ui/controls";
 import { useOutsideDismiss } from "@/components/ui/use-outside-dismiss";
 import { media } from "@/styles/theme";
 
-export function UserActionMenu({ label, children, disabled, icon, showLabel = !icon, plain = false }: {
+export function UserActionMenu({ label, children, disabled, icon }: {
   label: string;
   children: (choose: () => void) => ReactNode;
   disabled?: boolean;
   icon?: ReactNode;
-  showLabel?: boolean;
-  plain?: boolean;
 }) {
   const id = useId(), root = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -33,10 +31,9 @@ export function UserActionMenu({ label, children, disabled, icon, showLabel = !i
   return <MenuRoot ref={root} onKeyDown={event => {
     if (expanded && event.key === "Escape") { event.preventDefault(); closeAndFocus(); }
   }} onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) close(); }}>
-    <Trigger ref={button} variant={showLabel ? "secondary" : "quiet"} aria-label={label} title={icon ? label : undefined}
-      $iconOnly={!showLabel} $plain={plain}
+    <Trigger ref={button} variant="secondary" aria-label={label} title={label}
       aria-expanded={expanded} aria-controls={expanded ? id : undefined} disabled={disabled} onClick={() => setOpen(!expanded)}>
-      {icon}{showLabel && <span>{label}</span>}
+      {icon}<span>{label}</span>
     </Trigger>
     {expanded && <Popup id={id} ref={panel} role="group" aria-label={label} onClick={event => {
       if (event.target instanceof Element && event.target.closest("button, a[href]")) closeAndFocus();
@@ -45,25 +42,16 @@ export function UserActionMenu({ label, children, disabled, icon, showLabel = !i
 }
 
 const MenuRoot = styled.div`position: relative; flex: none;`;
-const Trigger = styled(Button)<{ $iconOnly: boolean; $plain: boolean }>`
-  && { min-inline-size: var(--form-control-height); }
+const Trigger = styled(Button)`
+  && { inline-size: var(--form-control-height); min-inline-size: var(--form-control-height); padding-inline: 0; }
   > svg { flex: none; }
-  ${({ $iconOnly, $plain }) => $iconOnly ? css`
-    && { inline-size: var(--form-control-height); padding-inline: 0; }
-    ${$plain && css`
-      &&, &&:disabled { background: transparent; }
-      ${media.hover} {
-        &&:hover:not(:disabled) { color: ${({ theme }) => theme.color.brandHover}; }
-      }
-    `}
-  ` : css`
-    && { gap: var(--gh-spacing-1); padding-inline: var(--gh-spacing-1_5); font-size: var(--gh-font-secondary); white-space: nowrap; }
-    > svg { font-size: var(--gh-font-emphasis); }
-    @container directory (max-width: ${({ theme }) => theme.viewport[16]}) {
-      &:has(> svg) { inline-size: var(--form-control-height); }
-      > svg + span { display: none; }
+  > span { display: none; }
+  ${media.desktop} {
+    @container search-row (min-width: ${({ theme }) => theme.viewport[36]}) {
+      && { inline-size: auto; gap: var(--gh-spacing-1_5); padding-inline: var(--gh-spacing-2); font-size: var(--gh-font-secondary); white-space: nowrap; }
+      > span { display: inline; }
     }
-  `}
+  }
 `;
 const Popup = styled.div`
   ${anchoredPanel}
@@ -82,4 +70,3 @@ const Popup = styled.div`
 `;
 
 export const UserMenuButton = styled(Button).attrs({ variant: "quiet" })``;
-export const UserMenuLink = styled(ButtonLink).attrs({ variant: "quiet" })``;

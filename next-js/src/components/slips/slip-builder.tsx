@@ -530,7 +530,7 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
             {...(estimatedProbability !== undefined ? { estimatedProbability } : {})} />;
         })}</SlipList>
         </SlipMatchRefreshProvider>
-        <ShowMore messages={messages} hasMore={page < pageCount} disabled={pending}
+        <ShowMore messages={messages} hasMore={page < pageCount} disabled={pending} scope={result}
           onShowMore={() => setPagination({ result, page: page + 1 })} />
         {pageCount > 1 && <Note>{messages.text("history.showing", { first: messages.number(1), last: messages.number(shownSlips.length), total: messages.number(data.slips.length) })}</Note>}
       </> : <BuilderFeedback>{emptyState ? <EmptyState headingLevel={3} title={messages.text(`slips.state.${emptyState}.title`)}

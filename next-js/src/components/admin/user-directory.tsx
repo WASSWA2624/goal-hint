@@ -2,7 +2,7 @@
 
 import styled from "styled-components";
 import { useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type Ref } from "react";
-import { GearIcon, ShieldIcon, UserIcon } from "@/components/ui/icons";
+import { DownloadIcon, GearIcon, ShieldIcon, UserIcon } from "@/components/ui/icons";
 import { ShowMore } from "@/components/ui/show-more";
 import { formatPhone } from "@/domain/phone";
 import type { UserIndividualAction } from "@/domain/user-actions";
@@ -17,6 +17,7 @@ import { DirectoryCheckbox, DirectoryRoot } from "./user-styles";
 import type { CodeAction } from "./code-tools";
 import { UserActionMenu, UserMenuButton } from "./user-action-menu";
 import { UserBulkDialog, userBulkChoices, type UserBulkOperation, type UserBulkResult } from "./user-bulk-actions";
+import { UserExportDialog } from "./user-export-dialog";
 
 const messages = createMessages("en");
 
@@ -32,20 +33,24 @@ export type UserDirectoryProps = Readonly<{
   accountHref: (id: string, action?: UserIndividualAction) => string;
   onAccountClick: (event: MouseEvent<HTMLAnchorElement>, id: string, action?: UserIndividualAction) => void;
   onRefresh?: (() => void) | undefined;
+  onSessionEnded?: (() => void) | undefined;
+  exportAvailable?: boolean;
   listRef?: Ref<HTMLOListElement>;
   toolbar: (manage: ReactNode) => ReactNode;
   action: CodeAction;
   selectionScope: string;
   plans: readonly SubscriptionPlanView[];
-  paging?: { hasMore: boolean; total: number; failed: boolean; loading: boolean; onShowMore: () => void };
+  paging?: { hasMore: boolean; total: number; failed: boolean; loading: boolean; retryable: boolean; onShowMore: () => void };
 }>;
 
 /** Search remains available while the latest directory request is in flight. */
 export function UserDirectory({ accounts, asOf, selectedId, query, loading = false, passive = false, error, adminPhone, accountHref, onAccountClick, onRefresh,
+  onSessionEnded, exportAvailable = true,
   action, selectionScope, plans, paging, listRef, toolbar }: UserDirectoryProps) {
   const [selection, setSelection] = useState<{ scope: string; ids: readonly string[] }>({ scope: selectionScope, ids: [] });
   const [operation, setOperation] = useState<UserBulkOperation | null>(null);
   const [result, setResult] = useState<UserBulkResult | null>(null);
+  const [exporting, setExporting] = useState<{ ids: readonly string[]; query: UserDirectoryQuery } | null>(null);
   const selectAll = useRef<HTMLInputElement>(null);
   const visibleIds = useMemo(() => new Set(accounts.map(account => account.id)), [accounts]);
   const currentScope = selection.scope === selectionScope;
@@ -80,10 +85,13 @@ export function UserDirectory({ accounts, asOf, selectedId, query, loading = fal
   const total = paging?.total ?? accounts.length;
   const referenceDate = new Date(asOf);
   const totalLabel = `${total.toLocaleString("en-UG")} user${total === 1 ? "" : "s"}`;
-  const manage = <UserActionMenu key={selectionScope} label="Manage" icon={<GearIcon />} showLabel disabled={disabled || !selectedCount}>
-    {close => choices.map(choice => <UserMenuButton key={choice.action} onClick={() => {
+  const manage = <UserActionMenu key={selectionScope} label="Manage" icon={<GearIcon />} disabled={action.busy || !exportAvailable}>
+    {close => <><UserMenuButton aria-haspopup="dialog" onClick={() => {
+      close(); setExporting({ ids: selected.map(account => account.id), query });
+    }}><DownloadIcon />Export to Excel</UserMenuButton>
+    {choices.map(choice => <UserMenuButton key={choice.action} disabled={disabled || !choice.accounts.length} onClick={() => {
       close(); action.clearFeedback(); setResult(null); setOperation({ ...choice, requestId: crypto.randomUUID() });
-    }}>{choice.label}{choice.accounts.length < selectedCount ? ` (${choice.accounts.length})` : ""}</UserMenuButton>)}
+    }}>{choice.label}{choice.accounts.length > 0 && choice.accounts.length < selectedCount ? ` (${choice.accounts.length})` : ""}</UserMenuButton>)}</>}
   </UserActionMenu>;
   return <>{toolbar(manage)}<DirectoryRoot aria-label="Find user" data-user-directory data-review-directory>
     <DirectoryTools>
@@ -91,6 +99,7 @@ export function UserDirectory({ accounts, asOf, selectedId, query, loading = fal
         <SelectPage><DirectoryCheckbox ref={selectAll} type="checkbox" checked={allSelected} disabled={disabled || !accounts.length}
           onChange={event => setSelection({ scope: selectionScope, ids: event.currentTarget.checked ? accounts.map(account => account.id) : [] })} />
           <span>Select All</span></SelectPage>
+        {selectedCount > 0 && <SelectionDivider aria-hidden="true" />}
         <SelectionCount role="status" data-user-selected-count>{selectedCount ? `${selectedCount.toLocaleString("en-UG")} selected` : ""}</SelectionCount>
         <SelectionCount role="status" aria-live="polite" data-user-count>{totalLabel}</SelectionCount>
       </SelectionToolbar>
@@ -105,16 +114,17 @@ export function UserDirectory({ accounts, asOf, selectedId, query, loading = fal
     <RecordListScroll ref={listRef} data-user-results data-review-user-list aria-label="User accounts" aria-busy={loading || paging?.loading || false}
       data-navigation-passive={passive && !paging?.loading ? "" : undefined} tabIndex={0}>
       {accounts.length ? accounts.map(account => <li key={account.id}><UserAccountRow account={account} asOf={referenceDate} selected={selectedId === account.id}
-        href={accountHref(account.id)} onAccountClick={(event, next) => onAccountClick(event, account.id, next)}
-        checked={checkedIds.has(account.id)} disabled={disabled} onCheck={checked => checkAccount(account.id, checked)}
-        actionHref={next => accountHref(account.id, next)} /></li>)
+        href={accountHref(account.id)} onAccountClick={event => onAccountClick(event, account.id)}
+        checked={checkedIds.has(account.id)} disabled={disabled} onCheck={checked => checkAccount(account.id, checked)} /></li>)
         : !loading && !error && <li><EmptyPanel data-user-empty><UserIcon /><p>{filtered ? "No matching users." : "No user accounts yet."}</p></EmptyPanel></li>}
       {adminPhone && <li><AdminNumber><ShieldIcon /><span><strong>+{formatPhone(adminPhone)}</strong> is an administrator number. Its password is managed in the environment.</span></AdminNumber></li>}
-      {paging?.hasMore && <li><DirectoryShowMore hasMore messages={messages} label="Load More" loadingLabel="Loading More…" disabled={disabled} loading={paging.loading} failed={paging.failed}
-        onShowMore={paging.onShowMore} /></li>}
+      {paging?.hasMore && <li><DirectoryShowMore hasMore messages={messages} disabled={disabled} loading={paging.loading} failed={paging.failed}
+        scope={selectionScope} retryable={paging.retryable} onShowMore={paging.onShowMore} /></li>}
     </RecordListScroll>
     {operation && <UserBulkDialog key={operation.requestId} operation={operation} plans={plans} action={action} onSuccess={completeBulk}
       onClose={() => { if (!action.busy) { action.clearFeedback(); setOperation(null); } }} />}
+    {exportAvailable && exporting && <UserExportDialog accountIds={exporting.ids} query={exporting.query}
+      onClose={() => setExporting(null)} onSessionEnded={onSessionEnded} />}
   </DirectoryRoot></>;
 }
 
@@ -134,6 +144,10 @@ const SelectionCount = styled.span`
   min-inline-size: 0; overflow: hidden; text-overflow: ellipsis;
   &[data-user-count] { margin-inline-start: auto; }
   &:empty { display: none; }
+`;
+const SelectionDivider = styled.span`
+  align-self: center; block-size: var(--gh-size-4); margin-inline: var(--gh-spacing-0_75);
+  border-inline-start: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};
 `;
 const SelectPage = styled.label`
   display: inline-flex; align-items: center; gap: var(--gh-spacing-1); min-block-size: var(--form-control-height);

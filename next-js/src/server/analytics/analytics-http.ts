@@ -6,7 +6,7 @@ import { breakdownKeys, collectPayloadSchema, parseReportParameters, analyticsRu
 import { isBotUserAgent } from "../../domain/analytics-classify.ts";
 import { analyticsDatasets, csvHeader, csvValue, formatDuration } from "../../domain/analytics-datasets.ts";
 import { toCsv } from "../../domain/analytics-csv.ts";
-import { parseDateRange } from "../../domain/analytics-range.ts";
+import { parseDateRange, type InitialAnalyticsReport } from "../../domain/analytics-range.ts";
 import { CalendarValidationError } from "../../domain/calendar.ts";
 import { getDatabase, type DatabaseRuntime } from "../database/client.ts";
 import { getAnalyticsConfig, type AnalyticsConfig } from "./analytics-config.ts";
@@ -161,11 +161,16 @@ export function createLogoutHandler(services: () => Promise<AnalyticsServices> =
   };
 }
 
-function reportFailure(error: unknown): Response {
+function reportProblem(error: unknown) {
   if (error instanceof ZodError || error instanceof RangeError || error instanceof CalendarValidationError) {
-    return json({ error: "invalid-query", message: error instanceof ZodError ? "Choose a valid period and filters." : error.message }, 400);
+    return { status: 400, error: "invalid-query", message: error instanceof ZodError ? "Choose a valid period and filters." : error.message };
   }
-  return json({ error: "unavailable", message: "Analytics data is temporarily unavailable." }, 503);
+  return { status: 503, error: "unavailable", message: "Analytics data is temporarily unavailable." };
+}
+
+function reportFailure(failure: unknown): Response {
+  const { status, ...problem } = reportProblem(failure);
+  return json(problem, status);
 }
 
 type Guarded = (context: { services: AnalyticsServices; reporter: AnalyticsReporter; request: Request }) => Promise<Response>;
@@ -183,6 +188,13 @@ function reportQuery(parameters: URLSearchParams) {
   const query = parseReportParameters(parameters);
   parseDateRange(query.from, query.to);
   return query;
+}
+
+/** Used by the authorized owner page to start the same report while the dashboard streams. */
+export async function readInitialAnalyticsReport(reporter: AnalyticsReporter | null, parameters: URLSearchParams): Promise<InitialAnalyticsReport> {
+  if (!reporter) return { error: "Analytics storage is not configured." };
+  try { return { report: await reporter.report(reportQuery(parameters)) }; }
+  catch (failure) { return { error: reportProblem(failure).message }; }
 }
 
 export function createReportHandler(services: () => Promise<AnalyticsServices> = getAnalyticsServices) {

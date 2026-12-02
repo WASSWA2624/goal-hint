@@ -250,6 +250,18 @@ export const Delta = styled.dd<{ $tone: "good" | "bad" | "neutral" }>`
   font-size: ${({ theme }) => theme.typography.scale.secondary};
   font-weight: ${({ theme }) => theme.typography.weight.medium};
 `;
+export const ReportPlaceholder = styled.span.attrs({ "aria-hidden": true, "data-analytics-placeholder": "" })`
+  display: inline-block;
+  inline-size: min(100%, var(--gh-size-16));
+  block-size: var(--gh-size-3);
+  background: ${({ theme }) => theme.color.border};
+`;
+export const TrendPlaceholder = styled(ReportPlaceholder)`
+  display: block;
+  inline-size: 100%;
+  block-size: var(--gh-size-60);
+  margin-block-end: var(--gh-spacing-2);
+`;
 export const Panel = styled.section<{ $busy?: boolean }>`
   display: grid;
   align-content: start;

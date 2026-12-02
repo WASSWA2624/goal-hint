@@ -41,7 +41,7 @@ async function readRecord<T>(url: string, signal: AbortSignal, unauthorized?: ()
   if (response.status === 401 && !signal.aborted) unauthorized?.();
   if (!response.ok) {
     const details = await response.json().catch(() => null);
-    throw new Error(typeof details?.message === "string" ? details.message : "This record could not be loaded.");
+    throw Object.assign(new Error(typeof details?.message === "string" ? details.message : "This record could not be loaded."), { status: response.status });
   }
   const data: T = await response.json();
   signal.throwIfAborted();
@@ -118,7 +118,7 @@ export function UserPaymentsTab({ accountId, plans, action, active, onSessionEnd
   const [checkoutBusy, setCheckoutBusy] = useState(false);
   const [changes, setChanges] = useState<Readonly<Record<string, Pick<UserPaymentRow, "status"> & Partial<Pick<UserPaymentRow, "amountUgx">>>>>({});
   const page = useRecordRead<UserPaymentPage>(endpoint(accountId, { section: "payments" }), active, { onSessionEnded });
-  const append = useAppendRequest(accountId, deadlineMs);
+  const append = useAppendRequest(active ? accountId : null, deadlineMs);
   const rows = appendUniqueRecords(page.data?.payments ?? [], added?.payments ?? [], row => row.id);
   const continuation = added ? added.continuation : page.data?.continuation;
   const shown = rows.find(row => row.id === opened);
@@ -149,7 +149,7 @@ export function UserPaymentsTab({ accountId, plans, action, active, onSessionEnd
     setOpened(id);
   }
   function loadMore() {
-    if (!continuation) return;
+    if (!active || !continuation) return;
     void append.append(async signal => {
       const batch = await readRecord<UserPaymentPage>(endpoint(accountId, { section: "payments", afterId: continuation.id, afterAt: continuation.submittedAt }), signal, onSessionEnded);
       setAdded(previous => ({ payments: appendUniqueRecords(previous?.payments ?? [], batch.payments, row => row.id), continuation: batch.continuation }));
@@ -201,7 +201,8 @@ export function UserPaymentsTab({ accountId, plans, action, active, onSessionEnd
           {desktop && selectedRow && detail}
         </li>;
       })}</RowList>
-      <LoadMore hasMore={!!continuation} onShowMore={loadMore} loading={append.loading} failed={append.failed} />
+      <ShowMore messages={messages} hasMore={active && !!continuation} onShowMore={loadMore} scope={accountId}
+        loading={append.loading} failed={append.failed} retryable={append.retryable} />
     </>}
     {!desktop && shown && <UserReviewDialog key={shown.id} open title={`Payment ${shown.reference}`} busy={busy} onClose={() => open(null)}>
       {detail}
@@ -217,14 +218,15 @@ export function UserCreditTab({ account, active, revision = 0, onSessionEnded }:
   const open = historyOpen ?? desktop, pageSize = desktop ? "10" : "5";
   const summary = useRecordRead<{ credit: UserCreditSummary }>(endpoint(account.id, { section: "credit" }), active, { onSessionEnded, revision });
   const history = useRecordRead<UserWalletPage>(endpoint(account.id, { section: "wallet", limit: pageSize }), active && open, { onSessionEnded, revision });
-  const append = useAppendRequest(account.id, deadlineMs);
+  const scope = `${account.id}:${pageSize}:${revision}`;
+  const append = useAppendRequest(active && open ? scope : null, deadlineMs);
   const totals = summary.data?.credit;
   const balance = totals?.creditUgx ?? account.creditUgx;
   const entries = appendUniqueRecords(history.data?.entries ?? [], added?.entries ?? [], entry => entry.id);
   const continuation = added ? added.continuation : history.data?.continuation;
 
   function loadMore() {
-    if (!continuation) return;
+    if (!active || !open || !continuation || history.loading) return;
     void append.append(async signal => {
       const batch = await readRecord<UserWalletPage>(endpoint(account.id, { section: "wallet", limit: pageSize, before: String(continuation) }), signal, onSessionEnded);
       setAdded({ entries: appendUniqueRecords(entries, batch.entries, entry => entry.id), continuation: batch.continuation });
@@ -256,7 +258,8 @@ export function UserCreditTab({ account, active, revision = 0, onSessionEnded }:
           <RowMeta as="span"><EatTime at={entry.createdAt} /> · Balance {formatCredit(entry.balanceAfter)}</RowMeta>
         </RowButton>
       </li>)}</RowList>}
-      <LoadMore hasMore={!!continuation} onShowMore={loadMore} loading={append.loading} failed={append.failed} />
+      <ShowMore messages={messages} hasMore={active && open && !!continuation} onShowMore={loadMore} scope={scope}
+        disabled={history.loading} loading={append.loading} failed={append.failed} retryable={append.retryable} />
     </div>
     {selected && <UserReviewDialog open title="Credit entry" onClose={() => setSelected(null)}>
       <FactList>
@@ -285,13 +288,13 @@ export function UserCreditCorrection({ account, action, formId, onSaved, onConfl
   const intent = useRef<{ requestId: string; balance: number } | null>(null);
   const value = Number(amount), total = account.creditUgx + value;
   const validAmount = /^[-+]?\d+$/u.test(amount.trim()) && Number.isSafeInteger(value) && value !== 0 && Math.abs(value) <= walletRules.adjustmentMaxUgx;
-  const valid = validAmount && !!note.trim() && (value > 0 || total >= 0);
+  const valid = validAmount && (value > 0 || total >= 0);
   function changeDraft() { intent.current = null; setConfirmed(false); }
   return <CompactForm id={formId} method="post" onSubmit={async event => {
     event.preventDefault();
     if (action.busy || !valid || !confirmed) return;
     intent.current ??= { requestId: crypto.randomUUID(), balance: account.creditUgx };
-    const reply = await action.send(endpoint(account.id, {}), { action: "credit-adjust", amount: value, note, confirmed,
+    const reply = await action.send(endpoint(account.id, {}), { action: "credit-adjust", amount: value, ...(note.trim() ? { note: note.trim() } : {}), confirmed,
       requestId: intent.current.requestId, expectedBalanceUgx: intent.current.balance }, `Credit ${value > 0 ? "added" : "removed"}.`);
     if (reply.ok) onSaved();
     else if (reply.status === 409) { changeDraft(); onConflict(); }
@@ -299,7 +302,7 @@ export function UserCreditCorrection({ account, action, formId, onSaved, onConfl
     <FieldRow>
       <FieldBlock label="Amount · UGX"><input name="amount" inputMode="numeric" required value={amount} disabled={action.busy}
         onChange={event => { setAmount(event.currentTarget.value); changeDraft(); }} placeholder="5000 or -5000" /></FieldBlock>
-      <FieldBlock label="Reason"><input name="note" required maxLength={200} value={note} disabled={action.busy}
+      <FieldBlock label="Reason (optional)"><input name="note" maxLength={200} value={note} disabled={action.busy}
         onChange={event => { setNote(event.currentTarget.value); changeDraft(); }} placeholder="Shown in credit history" /></FieldBlock>
     </FieldRow>
     <MutedText>Enter a signed correction up to {formatCredit(walletRules.adjustmentMaxUgx)}.</MutedText>
@@ -378,7 +381,3 @@ const HistoryTitle = styled.h3`
   > button[aria-expanded="true"] > svg { transform: rotate(180deg); }
 `;
 const DeviceBody = styled.div`display: grid; gap: var(--gh-spacing-0_5); padding-block: var(--gh-spacing-2);`;
-const LoadMore = styled(ShowMore).attrs({ messages, label: "Load More", loadingLabel: "Loading More…" })`
-  justify-items: stretch;
-  > button { inline-size: 100%; justify-content: center; }
-`;

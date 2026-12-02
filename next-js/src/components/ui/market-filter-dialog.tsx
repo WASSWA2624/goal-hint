@@ -87,12 +87,10 @@ export function MarketFilterDialog({ id, locale, open, children, published, onAp
     {open && <SearchHeader>
       <SearchBar label={messages.text("filters.searchMarkets")} aria-controls={resultsId} value={query} autoComplete="off"
         onChange={event => setSearch({ open, query: event.currentTarget.value })}
-        onKeyDown={event => {
-          if (event.key === "Enter" && !event.nativeEvent.isComposing) event.preventDefault();
-        }} />
+        onSearch={() => document.getElementById(resultsId)?.focus({ preventScroll: true })} />
       {published?.views}
     </SearchHeader>}
-    <div id={resultsId} aria-busy={published?.resultsBusy}>
+    <div id={resultsId} tabIndex={-1} aria-busy={published?.resultsBusy}>
       {matches && matches.families.size === 0 && matches.outcomes.size === 0 &&
         <MutedText role="status">{messages.text("filters.noMatchingMarkets")}</MutedText>}
       {published ? open ? published.results(query) : published.fallback : children(matches)}

@@ -10,6 +10,7 @@ const retentionState = async () => ({ retentionDays, lastPurgedAt, source: "dash
 
 /** Deterministic reports exercise the real dashboard and authenticated HTTP handlers without SQL. */
 async function report(query: ReportQuery): Promise<AnalyticsReport> {
+  if (query.filters.city === "stream-test") await new Promise(resolve => setTimeout(resolve, 1_500));
   const range = parseDateRange(query.from, query.to), granularity = granularityFor(range);
   const visits = query.filters.device === "mobile" ? 3 : 10;
   const summary = { visitors: visits, visits, pageviews: visits * 2, pagesPerVisit: 2, avgVisitMs: 60_000,

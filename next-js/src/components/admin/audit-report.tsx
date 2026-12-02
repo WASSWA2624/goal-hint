@@ -109,6 +109,7 @@ export function AuditReport({ rows, actions, action, period = "all", startDate =
     <RecordToolbar><h1>Audit</h1>
       <div role="search" aria-label="Find audit activity">
         <SearchBar id="audit-search" label="Search recent activity" value={search} maxLength={160} autoComplete="off" disabled={pending}
+          aria-controls="audit-results" onSearch={() => document.getElementById("audit-results")?.focus({ preventScroll: true })}
           onChange={event => { setSearch(event.target.value); setReveal({ cohort, count: pageSize }); setExportStatus(null); }}
           filters={{ label: "Advanced filters", dialogId: filtersId, open: filtersOpen, count: activeFilters,
             onOpen: () => { setDraft({ category, action, period, startDate, endDate }); setRangeError(null); setFiltersOpen(true); } }}
@@ -160,7 +161,7 @@ export function AuditReport({ rows, actions, action, period = "all", startDate =
               })}
             </AuditEvents>
           </div>)}
-        <ShowMore hasMore={visible.length < matches.length} messages={messages} disabled={pending}
+        <ShowMore hasMore={visible.length < matches.length} messages={messages} disabled={pending} scope={JSON.stringify([cohort, search, category])}
           onShowMore={() => setReveal({ cohort, count: shown + pageSize })} />
       </AuditFeed>
     </RecordList>
@@ -175,8 +176,7 @@ export function AuditReport({ rows, actions, action, period = "all", startDate =
               <Fact label="Record type" value={auditTargetLabel(selected.targetType)} />
               <Fact label="Category" value={auditCategoryLabel(auditCategory(selected.action))} />
               <Fact label="Event reference" value={selected.id} />
-              {selectedReference && selectedReference !== selected.accountId && <Fact label="Record reference" value={selectedReference} />}
-              {selected.accountId && <Fact label="User reference" value={selected.accountId} />}
+              {selectedReference && <Fact label="Record reference" value={selectedReference} />}
             </EventFacts></RecordBody>
           </> : <EmptyPanel><DocumentIcon /><strong>Select an audit event</strong></EmptyPanel>}
         </RecordScroll>

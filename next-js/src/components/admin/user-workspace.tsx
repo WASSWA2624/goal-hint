@@ -4,12 +4,11 @@ import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef,
 import { useRouter, useSearchParams } from "next/navigation";
 import styled from "styled-components";
 import { goHistoryBack, writeContextHistory } from "@/components/navigation/context-history";
-import { TextLink } from "@/components/ui/controls";
 import { UserIcon, UserPlusIcon } from "@/components/ui/icons";
-import { appendUniqueRecords, useAppendRequest } from "@/components/ui/use-append-request";
+import { AppendResponseError, appendUniqueRecords, useAppendRequest } from "@/components/ui/use-append-request";
 import { getReportingDate, utcInstantFromEpochMilliseconds } from "@/domain/calendar";
 import { startRequestDeadline } from "@/domain/request-deadline";
-import { emptyUserDirectoryQuery, parseUserDirectoryPage, parseUserDirectoryQuery, userDirectoryBackgroundRefreshHeader, type UserDirectoryAccount,
+import { emptyUserDirectoryQuery, parseUserDirectoryPage, parseUserDirectoryQuery, userDirectoryBackgroundRefreshHeader, userDirectoryReturnEvent, type UserDirectoryAccount,
   type UserDirectoryPage, type UserDirectoryPaging, type UserDirectoryQuery } from "@/domain/user-directory";
 import { parseUserIndividualAction, type UserIndividualAction } from "@/domain/user-actions";
 import type { OwnerUser } from "@/domain/owner-members";
@@ -55,7 +54,7 @@ const queryKey = (query: UserDirectoryQuery) => JSON.stringify(parseUserDirector
 const locationKey = ({ query, page }: DirectoryLocation) => `${queryKey(query)}:${page}`;
 const requestHeaders = { Accept: "application/json" };
 const directoryReadDeadlineMs = 15_000;
-const directoryRefreshIntervalMs = 30_000;
+const directoryRefreshIntervalMs = 8_000;
 
 function sameRows(current: readonly UserDirectoryAccount[], next: readonly UserDirectoryAccount[]) {
   return current.length === next.length && current.every((account, index) => {
@@ -258,7 +257,7 @@ export function UsersWorkspace({ accounts, detail: initialDetail, plans: seedPla
     checkSession(response, signal);
     signal.throwIfAborted();
     if ([502, 503, 504].includes(response.status)) throw new UserReadError("Users are temporarily unavailable. Try again.");
-    if (!response.ok) throw new Error();
+    if (!response.ok) throw new AppendResponseError(response.status);
     const body: unknown = await response.json();
     signal.throwIfAborted();
     if (!isDirectoryPage(body) || after && (typeof body.hasMore !== "boolean" || body.hasMore && !body.accounts.length)) throw new Error();
@@ -341,7 +340,6 @@ export function UsersWorkspace({ accounts, detail: initialDetail, plans: seedPla
     const fields = body && typeof body === "object" ? body as Record<string, unknown> : {};
     const kind = String(fields.action);
     const directoryChanged = !["credit-adjust", "sign-out-selected", "sign-out-all", "password-reset", "auto-renew-off"].includes(kind)
-      && (kind !== "note" || !!currentLocation.current.query.search)
       && (kind !== "edit-login" || !!fields.change);
     const accountIds = fields.accountIds;
     const detailChanged = accountId && kind !== "password-reset" && (Array.isArray(accountIds) ? accountIds.includes(accountId) : kind !== "delete");
@@ -362,10 +360,13 @@ export function UsersWorkspace({ accounts, detail: initialDetail, plans: seedPla
   useEffect(() => {
     if (sessionEnded) return;
     let due = Date.now() + refreshInterval;
-    const refresh = () => {
+    let last = Date.now();
+    const refresh = (event?: Event) => {
       if (document.visibilityState !== "visible" || !navigator.onLine) { cancelBackground(); return; }
-      if (Date.now() < due) return;
-      due = Date.now() + refreshInterval;
+      const time = Date.now();
+      if (time < due && (!event || time - last < directoryRefreshIntervalMs)) return;
+      last = time;
+      due = time + refreshInterval;
       refreshVisibleDirectory();
     };
     const timer = window.setInterval(refresh, directoryRefreshIntervalMs);
@@ -450,7 +451,8 @@ export function UsersWorkspace({ accounts, detail: initialDetail, plans: seedPla
     if (previous === record.accountId) return;
     if (record.accountId) {
       if (!window.matchMedia(media.desktop.replace(/^@media\s+/u, "")).matches) {
-        detailsPane.current?.querySelector<HTMLElement>("[data-user-directory-home]")?.focus({ preventScroll: true });
+        const detail = detailsPane.current;
+        (detail?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? detail)?.focus({ preventScroll: true });
       }
     } else {
       const origin = openedFrom.current, list = listScroll.current;
@@ -477,12 +479,20 @@ export function UsersWorkspace({ accounts, detail: initialDetail, plans: seedPla
     updateRecord(next);
   }
 
-  function backToDirectory() {
+  const backToDirectory = useEffectEvent((event: Event) => {
+    if (!record.accountId) return;
+    event.preventDefault();
+    if (action.busy) return;
     const origin = openedFrom.current, next = { accountId: null, action: null };
     if (origin?.id === record.accountId && origin.url === userDirectoryHref(currentLocation.current, next)) { goHistoryBack(); return; }
     writeLocation(currentLocation.current, next);
     updateRecord(next);
-  }
+  });
+  useEffect(() => {
+    const returnToDirectory = (event: Event) => backToDirectory(event);
+    window.addEventListener(userDirectoryReturnEvent, returnToDirectory);
+    return () => window.removeEventListener(userDirectoryReturnEvent, returnToDirectory);
+  }, []);
 
   function dismissAction() {
     const next = { ...currentRecord.current, action: null };
@@ -512,22 +522,17 @@ export function UsersWorkspace({ accounts, detail: initialDetail, plans: seedPla
     <UserDirectory accounts={listed} asOf={directory.asOf} selectedId={record.accountId ?? detail?.id ?? null} query={query}
       loading={listRead.busy} passive={listRead.passive} error={sessionEnded ? authCopy.administratorSessionEnded : listRead.error}
       toolbar={manage => <WorkspaceTitle>{!record.accountId && <h1>Users</h1>}
-        <UserDirectoryFilters query={query} plans={plans} onQueryChange={next => {
+        <UserDirectoryFilters query={query} plans={plans} onSearch={() => { void loadDirectory(); }} onQueryChange={next => {
           const current = currentLocation.current;
           updateLocation({ query: next, page: queryKey(next) === queryKey(current.query) ? current.page : 1 }, { debounce: next.search !== current.query.search });
-        }} trailingAction={<>{manage}<AddUserButton type="button" $variant="primary" disabled={action.busy || sessionEnded} aria-haspopup="dialog"
-          data-admin-primary onClick={() => { action.clearFeedback(); setAdding(true); }}><UserPlusIcon />Add User</AddUserButton></>} />
+        }} trailingAction={manage} actions={[{ label: "Add User", icon: <UserPlusIcon />, hasPopup: "dialog",
+          disabled: action.busy || sessionEnded, onClick: () => { action.clearFeedback(); setAdding(true); } }]} />
       </WorkspaceTitle>}
       action={action} plans={plans} selectionScope={scope} listRef={listScroll}
-      paging={{ hasMore, total: tail?.total ?? directory.total, loading: append.loading, failed: append.failed, onShowMore: appendDirectory }}
-      adminPhone={adminPhone} accountHref={accountHref} onAccountClick={selectAccount} onRefresh={sessionEnded ? undefined : () => { void loadDirectory(); }} />
-    <DetailColumn ref={detailsPane} aria-label="Account details" aria-busy={detailRead.busy || plansRead.busy || undefined}>
-      {record.accountId && <DirectoryHeading><TextLink href={userDirectoryHref(location, { accountId: null, action: null })}
-        prefetch={false} scroll={false} data-user-directory-home onClick={event => {
-          if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-          event.preventDefault();
-          if (!action.busy) backToDirectory();
-        }}>Users</TextLink></DirectoryHeading>}
+      paging={{ hasMore, total: tail?.total ?? directory.total, loading: append.loading, failed: append.failed, retryable: append.retryable, onShowMore: appendDirectory }}
+      adminPhone={adminPhone} accountHref={accountHref} onAccountClick={selectAccount} onRefresh={sessionEnded ? undefined : () => { void loadDirectory(); }}
+      exportAvailable={!sessionEnded} onSessionEnded={endSession} />
+    <DetailColumn ref={detailsPane} aria-label="Account details" tabIndex={-1} aria-busy={detailRead.busy || plansRead.busy || undefined}>
       <DetailContent>
         {detailsError && <ReadError message={detailsError} label="Retry account details" onRetry={sessionEnded ? undefined : () => {
           if (detailTarget.current) void loadDetail(detailTarget.current);
@@ -563,17 +568,7 @@ function ReadError({ message, label, onRetry }: { message: string; label: string
 }
 
 const DetailColumn = styled(AccountColumn)`
-  ${media.desktop} { [data-record-workspace] > && { grid-template-rows: minmax(0, 1fr); } }
-  [data-record-workspace][data-record-detail-open] > && { grid-template-rows: auto minmax(0, 1fr); }
-`;
-const DirectoryHeading = styled.h1`
-  margin: 0; padding-inline: ${({ theme }) => theme.layout.sectionPadding};
-  font-size: var(--gh-font-page); line-height: var(--gh-leading-heading);
-  > a { display: inline-flex; align-items: center; min-block-size: var(--form-control-height); }
-`;
-const AddUserButton = styled(ActionButton)`
-  && { gap: var(--gh-spacing-1); padding-inline: var(--gh-spacing-2); font-size: var(--gh-font-secondary); white-space: nowrap; }
-  > svg { flex: none; }
+  [data-record-workspace] > && { grid-template-rows: minmax(0, 1fr); }
 `;
 const LiveWorkspace = styled(Workspace)`
   &[data-record-compact] { --record-list-default: 37%; }

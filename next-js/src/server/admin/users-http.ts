@@ -16,8 +16,8 @@ import { codeAnswer, invalidAction, readManualGrant, storageUnavailable, uuid } 
 import { auditTextErrors } from "./audit.ts";
 import { requireOwner } from "./owner-auth.ts";
 
-const accessActions = new Set(["grant-access", "adjust-trial", "reset-access", "extend-access-period", "revoke-access-period"]);
-const userActions = new Set(["grant", "password-reset", "change-number", "edit-login", "credit-adjust", "note", "sign-out-selected", "sign-out-all", "auto-renew-off", "block", "unblock", "erase", "delete", ...accessActions]);
+const accessActions = new Set(["grant-access", "manage-trial", "extend-access-period", "revoke-access-period"]);
+const userActions = new Set(["grant", "password-reset", "change-number", "edit-login", "credit-adjust", "sign-out-selected", "sign-out-all", "auto-renew-off", "block", "unblock", "erase", "delete", ...accessActions]);
 const editLoginInput = z.strictObject({
   action: z.literal("edit-login"), confirmed: z.literal(true), expectedPhone: z.string().max(25), resetPassword: z.boolean(),
   change: z.strictObject({ newPhone: z.string().max(40), verifiedBy: z.enum(["old-number", "payment-details"]), requestId: z.uuid() }).optional(),
@@ -108,11 +108,11 @@ export function createUserHandlers() {
           if (body.confirmed !== true || typeof body.newPhone !== "string" || !["old-number", "payment-details"].includes(String(body.verifiedBy))) return invalidAction();
           return codeAnswer(await createAccessCodes({ database: services.database, config: services.config }).changeNumber(id, { newPhone: body.newPhone, verifiedBy: body.verifiedBy as "old-number" | "payment-details" }, owner.username));
         }
-        // A credit correction names its amount (negative takes credit away) and a reason the member's ledger keeps.
+        // A credit correction names its signed amount and can record a reason in the member's ledger.
         if (body.action === "credit-adjust") {
-          if (body.confirmed !== true || typeof body.amount !== "number" || typeof body.note !== "string") return invalidAction();
+          if (body.confirmed !== true || typeof body.amount !== "number" || body.note !== undefined && typeof body.note !== "string") return invalidAction();
           if (body.requestId !== undefined && !uuid(body.requestId) || body.expectedBalanceUgx !== undefined && !Number.isSafeInteger(body.expectedBalanceUgx)) return invalidAction();
-          return codeAnswer(await createAccessCodes({ database: services.database, config: services.config }).adjustCredit(id.toLowerCase(), body.amount, body.note, owner.username, {
+          return codeAnswer(await createAccessCodes({ database: services.database, config: services.config }).adjustCredit(id.toLowerCase(), body.amount, typeof body.note === "string" ? body.note : "", owner.username, {
             ...(typeof body.requestId === "string" ? { requestId: body.requestId.toLowerCase() } : {}),
             ...(typeof body.expectedBalanceUgx === "number" ? { expectedBalanceUgx: body.expectedBalanceUgx } : {}),
           }));

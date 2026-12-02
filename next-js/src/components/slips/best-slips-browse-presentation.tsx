@@ -31,10 +31,11 @@ export function BestSlipsSummary({ result, locale }: { result: SlipsBrowseResult
   </output>;
 }
 
-export function BestSlipsPagination({ onShowMore, hasMore, loading, failed, disabled, locale }: {
+export function BestSlipsPagination({ onShowMore, hasMore, loading, failed, disabled, locale, scope, retryable, retryAfter }: {
   onShowMore: () => void; hasMore: boolean; loading: boolean; failed: boolean; disabled: boolean; locale: string;
+  scope: string; retryable: boolean; retryAfter: number | undefined;
 }) {
   if (!hasMore) return null;
   return <Pagination data-best-slips-pagination><ShowMore hasMore onShowMore={onShowMore} messages={createMessages(locale)}
-    loading={loading} failed={failed} disabled={disabled} /></Pagination>;
+    loading={loading} failed={failed} disabled={disabled} scope={scope} retryable={retryable} retryAfter={retryAfter} /></Pagination>;
 }

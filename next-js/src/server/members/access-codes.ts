@@ -1,4 +1,5 @@
 import "server-only";
+import { trialEndTime } from "../../domain/user-access.ts";
 
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { accessCodeAlphabet, normalizeCode } from "../../domain/access-code.ts";
@@ -124,16 +125,18 @@ function trialStatus(account: Pick<AccessAccount, "trialEligibleAt" | "trialForf
   if (account.trialEligibleAt) return { state: "available" };
 }
 
+export const latestTrialOrder = [{ startsAt: "desc" }, { createdAt: "desc" }, { revokedAt: "asc" }, { id: "desc" }] as const;
 const readTrial = (tx: Prisma.TransactionClient, accountId: string) => tx.accessCode.findFirst({ where: { accountId, source: "trial" },
-  orderBy: { startsAt: "asc" }, select: { startsAt: true, endsAt: true, revokedAt: true } });
+  orderBy: [...latestTrialOrder], select: { startsAt: true, endsAt: true, revokedAt: true } });
 
 const trialPeriod = (startsAt: Date, days: number) => ({ startsAt, endsAt: new Date(startsAt.getTime() + days * subscriptionDayMs) });
 
-type AccessPeriodOptions = { appendAfterCurrent?: boolean; exactRewardMs?: number };
+type AccessPeriodOptions = { appendAfterCurrent?: boolean; exactRewardMs?: number; managedTrialStart?: Date };
 
 async function recordAccessPeriod(tx: Prisma.TransactionClient, account: AccessAccount, fields: Creation, actor: string, at: Date,
-  { appendAfterCurrent: append = false, exactRewardMs }: AccessPeriodOptions = {}): Promise<{ code: AccessCode; grant: AccessGrant }> {
+  { appendAfterCurrent: append = false, exactRewardMs, managedTrialStart }: AccessPeriodOptions = {}): Promise<{ code: AccessCode; grant: AccessGrant }> {
   if (!account.phone) throw new Error("An erased account cannot receive access.");
+  if (managedTrialStart && fields.source !== "trial") throw new Error("Only a trial can use a managed start.");
   if (exactRewardMs !== undefined && (fields.source !== "referral" || !Number.isSafeInteger(exactRewardMs) || exactRewardMs <= 0 || exactRewardMs > subscriptionDayMs))
     throw new RangeError("An exact restoration must be a bounded unused earned day.");
   const paid = fields.priceUgx > 0 && paidSources.includes(fields.source)
@@ -146,12 +149,12 @@ async function recordAccessPeriod(tx: Prisma.TransactionClient, account: AccessA
   // The code columns stay NOT NULL, so each period keeps a random code's salted hash; the plain code is never kept or shown.
   const salt = newSalt(), reference = newReference();
   const termsVersion = fields.termsVersion ?? null;
-  const period = fields.source === "trial" ? { ...trialPeriod(account.createdAt, fields.durationDays), activatedAt: at, termsVersion }
+  const period = fields.source === "trial" ? { ...trialPeriod(managedTrialStart ?? account.createdAt, fields.durationDays + (fields.extensionDays ?? 0)), activatedAt: at, termsVersion }
     : await activate(tx, account.id, fields, at, termsVersion, appendAfterCurrent, prioritizePaid);
   if (exactRewardMs !== undefined) period.endsAt = new Date(+period.startsAt + exactRewardMs);
   const code = await tx.accessCode.create({ data: { ...fields, ...period, id: randomUUID(), accountId: account.id,
     codeSalt: salt, codeHash: hashCode(salt, generateCode()), reference: reference.slice(2), createdAt: at, createdBy: actor } });
-  if (fields.source !== "referral" && !appendAfterCurrent) await rechainRewardPeriods(tx, account.id, at, prioritizePaid || fields.source === "trial");
+  if (fields.source !== "referral" && !appendAfterCurrent && !managedTrialStart) await rechainRewardPeriods(tx, account.id, at, prioritizePaid || fields.source === "trial");
   if (trial?.state === "available") {
     await tx.memberAccount.update({ where: { id: account.id }, data: { trialForfeitedAt: at } });
     await audit(tx, account.id, code.id, "trial_forfeited", actor, at, { source: fields.source });
@@ -171,8 +174,14 @@ export async function createAccessPeriod(tx: Prisma.TransactionClient, account: 
   return (await recordAccessPeriod(tx, account, fields, actor, at, options)).grant;
 }
 
+export function trialDurationFields(days: number) {
+  // The ledger's base duration has a 366-day constraint. Its existing extension column holds the remainder.
+  const durationDays = Math.min(days, 366);
+  return { durationDays, extensionDays: days - durationDays };
+}
+
 async function grantTrial(tx: Prisma.TransactionClient, account: AccessAccount, days: number, at: Date): Promise<AccessCode> {
-  const { code } = await recordAccessPeriod(tx, account, { source: "trial", planName: "Free trial", durationDays: days,
+  const { code } = await recordAccessPeriod(tx, account, { source: "trial", planName: "Free trial", ...trialDurationFields(days),
     priceUgx: 0, amountReceivedUgx: 0 }, "member", at);
   await audit(tx, account.id, code.id, "trial_activated", "member", at, { startsAt: code.startsAt, endsAt: code.endsAt });
   return code;
@@ -182,8 +191,8 @@ async function grantTrial(tx: Prisma.TransactionClient, account: AccessAccount, 
 export async function startRegistrationTrial(tx: Prisma.TransactionClient, account: MemberAccount, at: Date): Promise<AccessCode | null> {
   if (account.memberAdmittedAt?.getTime() !== +at || !account.phone || !account.passwordHash || account.blockedAt || account.erasedAt
     || trialStatus(account, await readTrial(tx, account.id), at)) return null;
-  const days = offeredTrialDays(await lockSettings(tx, "member", at));
-  return validDays(days) ? grantTrial(tx, account, days, at) : null;
+  const days = offeredTrialDays(await lockSettings(tx, "member", at), account.trialOverrideDays);
+  return trialEndTime(+account.createdAt, days) !== null ? grantTrial(tx, account, days, at) : null;
 }
 
 /** Access periods without codes to send (068): every new period unlocks the account's signed-in devices directly. */
@@ -318,9 +327,9 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
         if (status?.state !== "available") return rollback({ state: "unavailable" });
         const settings = await lockSettings(tx, "member", at);
         const days = offeredTrialDays(settings, account.trialOverrideDays);
-        if (!validDays(days)) return rollback({ state: "disabled" });
-        const window = trialPeriod(account.createdAt, days);
-        if (at < window.startsAt || at >= window.endsAt) return rollback({ state: "unavailable" });
+        const endsAt = trialEndTime(+account.createdAt, days);
+        if (endsAt === null) return rollback({ state: "disabled" });
+        if (at < account.createdAt || +at >= endsAt) return rollback({ state: "unavailable" });
         const trial = await grantTrial(tx, account, days, at);
         return { state: "active", startsAt: trial.startsAt.toISOString(), endsAt: trial.endsAt.toISOString() };
       });
@@ -329,10 +338,10 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
     async manual(input: ManualGrant & ManualGrantTarget, actor: string): Promise<CodeOutcome> {
       const note = input.note.trim();
       const phone = "phone" in input ? normalizePhone(input.phone) : null;
-      if ("phone" in input && !phone || !note || note.length > 200 || !validAmount(input.amountReceivedUgx)
+      const freeGrant = "accountId" in input ? input.freeGrant : undefined;
+      if ("phone" in input && !phone || !freeGrant && !note || note.length > 200 || !validAmount(input.amountReceivedUgx)
         || (!!input.network !== !!input.transactionRef) || input.transactionRef && !input.planId) return invalid();
       const batch = "accountId" in input && input.requestId ? { accountId: input.accountId, requestId: input.requestId } : null;
-      const freeGrant = "accountId" in input ? input.freeGrant : undefined;
       // Bind a retry without copying the private note into the audit.
       // Keep the original namespace so in-flight retries still match stored grant fingerprints.
       const fingerprint = batch ? config?.key?.("subscriber-bulk-grant",
@@ -364,7 +373,8 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
         const days = (freeGrant ? input.durationDays ?? plan?.durationDays : plan?.durationDays ?? input.durationDays) ?? 0;
         if (!validDays(days) || input.planId && !plan) return rollback(invalid());
         const grant = await create(tx, account, { source: "manual", planId: plan?.id ?? null,
-          planName: plan?.name ?? "Manual", durationDays: days, priceUgx: plan?.priceUgx ?? 0, amountReceivedUgx: input.amountReceivedUgx, note },
+          planName: plan?.name ?? "Manual", durationDays: days, priceUgx: plan?.priceUgx ?? 0, amountReceivedUgx: input.amountReceivedUgx,
+          ...(note ? { note } : {}) },
         actor, at, { appendAfterCurrent: freeGrant !== undefined });
         if (batch) await writeOwnerAudit(tx, { at, actor, action: "member_bulk_grant", accountId: account.id,
           targetType: "member", targetId: batch.requestId, details: { fingerprint } });
@@ -409,9 +419,10 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
       return codeTransaction(database, async (tx, rollback) => {
         const initial = await tx.accessCode.findUnique({ where: { id } });
         if (!initial || accountId && initial.accountId !== accountId) return rollback(refused());
-        await lockMemberAccount(tx, initial.accountId);
+        const account = await lockMemberAccount(tx, initial.accountId);
         const code = await tx.accessCode.findUniqueOrThrow({ where: { id } });
-        if (code.revokedAt || accountId && code.accountId !== accountId || code.source === "referral" || code.extensionDays + days > 65_535) return rollback(refused());
+        if (code.revokedAt || accountId && code.accountId !== accountId || code.source === "referral" || code.extensionDays + days > 65_535
+          || code.source === "trial" && account?.trialOverrideDays != null && account.trialOverrideDays <= 0) return rollback(refused());
         const at = new Date(now());
         const periods = await tx.accessCode.findMany({ where: { accountId: code.accountId, revokedAt: null, source: { not: "referral" } } });
         for (const period of extendPeriods(periods, id, days)) {
@@ -670,12 +681,12 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
       });
     },
 
-    /** Owner correction of an account's credit, with a reason. It may lift a negative balance but never make one. */
-    async adjustCredit(accountId: string, amountUgx: number, note: string, actor: string,
+    /** Owner correction of an account's credit. It may lift a negative balance but never make one. */
+    async adjustCredit(accountId: string, amountUgx: number, note: string | undefined, actor: string,
       { requestId, expectedBalanceUgx }: Readonly<{ requestId?: string; expectedBalanceUgx?: number }> = {}): Promise<CodeOutcome> {
-      const reason = typeof note === "string" ? note.trim() : "";
+      const reason = note?.trim() || "Administrator credit correction";
       if (!Number.isSafeInteger(amountUgx) || amountUgx === 0 || Math.abs(amountUgx) > walletRules.adjustmentMaxUgx || !validNote(reason)) {
-        return invalid(`Enter a whole amount up to UGX ${walletRules.adjustmentMaxUgx.toLocaleString("en-UG")} and a short reason without long numbers.`);
+        return invalid(`Enter a whole amount up to UGX ${walletRules.adjustmentMaxUgx.toLocaleString("en-UG")}. Keep any reason short and omit long numbers.`);
       }
       if (requestId !== undefined && !uuid.test(requestId) || expectedBalanceUgx !== undefined && !Number.isSafeInteger(expectedBalanceUgx)) return invalid();
       const requestKey = requestId ? `ca:${accountId}:${requestId}` : undefined;
@@ -714,7 +725,7 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
           accountId: true, authenticatedAt: true, passwordResetAt: true, expiresAt: true,
           account: { select: { blockedAt: true, erasedAt: true, createdAt: true, creditUgx: true, autoRenew: true, trialEligibleAt: true, trialForfeitedAt: true, trialOverrideDays: true,
             autoRenewPlan: { select: { priceUgx: true, active: true } },
-            codes: { where: { OR: [{ revokedAt: null, endsAt: { gt: at } }, { source: "trial" }] }, orderBy: { startsAt: "asc" },
+            codes: { where: { OR: [{ revokedAt: null, endsAt: { gt: at } }, { source: "trial" }] }, orderBy: [...latestTrialOrder],
               select: { startsAt: true, endsAt: true, revokedAt: true, source: true } },
             _count: { select: { codes: { where: { revokedAt: null, startsAt: { lte: at }, endsAt: { lte: at } } } } },
             submissions: { orderBy: [{ submittedAt: "desc" }, { id: "desc" }], take: 1, select: { status: true } },
@@ -735,15 +746,15 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
         const paymentPending = ["pending", "superseded"].includes(session.account.submissions[0]?.status ?? "")
           || !!session.account.submissions[0] && await tx.paymentSubmission.count({ where: { accountId: session.accountId, status: "pending" } }) > 0;
         const activeUntil = activeSubscriptionUntil(live, at);
-        let trial = trialStatus(session.account, codes.find(code => code.source === "trial"), at);
+        let trial = session.account.trialOverrideDays != null && session.account.trialOverrideDays <= 0
+          ? undefined : trialStatus(session.account, codes.find(code => code.source === "trial"), at);
         if (trial?.state === "available") {
           const days = offeredTrialDays(await readAccessPolicy(tx), session.account.trialOverrideDays);
-          if (validDays(days)) {
-            const { startsAt, endsAt } = trialPeriod(session.account.createdAt, days);
+          const end = trialEndTime(+session.account.createdAt, days);
+          if (end !== null) {
+            const startsAt = session.account.createdAt, endsAt = new Date(end);
             if (at >= endsAt) trial = { state: "expired", startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString() };
             else if (session.account.trialOverrideDays != null) trial = { state: "available", days };
-          } else if (session.account.trialOverrideDays != null && session.account.trialOverrideDays <= 0) {
-            trial = undefined;
           }
         }
         return { activeUntil, paymentPending, creditUgx, autoRenew, renewsFromCredit,

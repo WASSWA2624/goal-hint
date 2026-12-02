@@ -137,10 +137,11 @@ export function auditActorLabel(actor: string): string {
   return !value || opaqueIdentity.test(value) ? "Unknown actor" : value;
 }
 
-/** Session identifiers are credentials or opaque device references, never useful exported record references. */
-export function auditReference(row: Pick<OwnerAuditRow, "targetType" | "targetId">): string {
+/** Present record references without revealing account, session or device identifiers. */
+export function auditReference(row: Pick<OwnerAuditRow, "targetType" | "targetId"> & Partial<Pick<OwnerAuditRow, "accountId">>): string {
   if (row.targetType === "owner-session") return row.targetId === "admin" ? "Admin dashboard" : row.targetId === "analytics" ? "Analytics dashboard" : "";
-  if (/session|device|settings/iu.test(row.targetType)) return "";
+  if (row.targetId === row.accountId || ["member", "account", "member-account"].includes(row.targetType)
+    || /session|device|settings/iu.test(row.targetType)) return "";
   return row.targetId === "daily-upload-ceiling" ? "Daily upload limit" : row.targetId;
 }
 
@@ -227,7 +228,6 @@ export function auditCsv(rows: readonly OwnerAuditRow[]): string {
     { header: "Performed by", value: (row: OwnerAuditRow) => auditActorLabel(row.actor) },
     { header: "Target", value: (row: OwnerAuditRow) => auditTargetLabel(row.targetType) },
     { header: "Reference", value: auditReference },
-    { header: "Account", value: (row: OwnerAuditRow) => row.accountId },
     { header: "Event ID", value: (row: OwnerAuditRow) => row.id },
   ];
   return toCsv(columns.map(column => ({ header: column.header, value: (row: OwnerAuditRow) => exportText(column.value(row)) })), rows);

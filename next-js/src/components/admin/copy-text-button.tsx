@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import styled, { css } from "styled-components";
 import { CheckIcon, CopyIcon } from "@/components/ui/icons";
+import { normalizePhone } from "@/domain/phone";
+import { media } from "@/styles/theme";
 import { TextAction, visuallyHidden } from "./desk-styles";
 
 type CopyTextButtonProps = {
@@ -13,6 +15,7 @@ type CopyTextButtonProps = {
   className?: string;
   disabled?: boolean;
   compact?: boolean;
+  contact?: boolean;
 };
 type CopyFeedback = { value: string; status: "copied" | "failed" };
 
@@ -39,15 +42,21 @@ async function writeClipboard(value: string) {
 }
 
 /** Copies the supplied current value, independently of the containing form. */
-export function CopyTextButton({ value, label = "Copy ID", subject = "transaction ID", ariaLabel = `Copy ${subject}`, className, disabled, compact = false }: CopyTextButtonProps) {
+export function CopyTextButton({ value, label = "Copy ID", subject = "transaction ID", ariaLabel = `Copy ${subject}`, className, disabled, compact = false, contact = false }: CopyTextButtonProps) {
   const [feedback, setFeedback] = useState<CopyFeedback | null>(null);
   const attempt = useRef(0);
   // Adjust local feedback when the value changes; no stale "Copied" label survives an edit.
   if (feedback && feedback.value !== value) setFeedback(null);
   useEffect(() => () => { attempt.current += 1; }, [value]);
+  useEffect(() => {
+    if (!contact || !feedback) return;
+    const timer = window.setTimeout(() => setFeedback(null), 2_000);
+    return () => window.clearTimeout(timer);
+  }, [contact, feedback]);
   const status = feedback?.value === value ? feedback.status : undefined;
 
-  async function copy() {
+  async function copy(event: MouseEvent<HTMLButtonElement>) {
+    if (contact) event.stopPropagation();
     const request = ++attempt.current;
     try {
       await writeClipboard(value);
@@ -59,12 +68,28 @@ export function CopyTextButton({ value, label = "Copy ID", subject = "transactio
 
   return <CopyAction type="button" className={className} disabled={disabled || !value} onClick={copy}
     aria-label={ariaLabel} title={status === "failed" ? `Copy failed. Select and copy the ${subject} manually.` : status === "copied" ? `${subject.charAt(0).toUpperCase()}${subject.slice(1)} copied` : ariaLabel}
-    $compact={compact && status !== "failed"}
+    $compact={compact && (contact || status !== "failed")} data-copy-contact={contact || undefined} data-copy-state={status}
     {...(status === "failed" ? { $tone: "danger" as const } : {})} data-copy-text>
     {status === "copied" ? <CheckIcon /> : <CopyIcon />}
     <span role="status" aria-live="polite" aria-atomic="true">{status === "copied" ? "Copied" : status === "failed" ? "Copy failed" : label}</span>
   </CopyAction>;
 }
+
+export function CopyContact({ phone, compact = false }: { phone?: string | null; compact?: boolean }) {
+  const canonical = phone ? normalizePhone(phone) : null;
+  return canonical ? <CopyTextButton value={`+${canonical}`} label="Copy" subject="phone number" compact={compact} contact /> : null;
+}
+
+const compactContact = css`
+  min-inline-size: var(--gh-size-11); padding-inline: 0;
+  &:not([data-copy-state]) > span { ${visuallyHidden} }
+  &[data-copy-state] > span {
+    position: absolute; z-index: var(--gh-layer-tooltip); inset-inline-end: calc(100% + var(--gh-spacing-1));
+    padding: var(--gh-spacing-0_5) var(--gh-spacing-1_5); white-space: nowrap;
+    color: ${({ theme }) => theme.color.text}; background: ${({ theme }) => theme.color.surface};
+    border: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};
+  }
+`;
 
 const CopyAction = styled(TextAction)<{ $compact: boolean }>`
   flex: none;
@@ -73,5 +98,14 @@ const CopyAction = styled(TextAction)<{ $compact: boolean }>`
   min-block-size: var(--form-control-height);
   padding-inline: var(--gh-spacing-2);
   border-radius: ${({ theme }) => theme.radius.control};
-  ${({ $compact }) => $compact && css`padding-inline: 0; > span { ${visuallyHidden} }`}
+  &:not([data-copy-contact]) {
+    ${({ $compact }) => $compact && css`padding-inline: 0; > span { ${visuallyHidden} }`}
+  }
+  &[data-copy-contact] {
+    position: relative; min-inline-size: var(--gh-size-20);
+    &[data-copy-state="failed"] > span { color: ${({ theme }) => theme.color.outcome.incorrect.text}; }
+    ${({ $compact }) => $compact && compactContact}
+    ${media.belowDesktop} { ${compactContact} }
+    @container directory (max-width: ${({ theme }) => theme.viewport[21]}) { ${compactContact} }
+  }
 `;

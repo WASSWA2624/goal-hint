@@ -207,7 +207,7 @@ export async function verifyBestSlipsFilters(page, origin, widths = [320, 360, 3
           }
           await page.goto(`${origin}/best-slips/browse?period=all&status=all`);
           const firstBatch = await page.locator("[data-slip-key]").count(), archiveHref = page.url();
-          await page.getByRole("button", { name: "Show More" }).click();
+          await page.getByRole("button", { name: "Load More" }).click();
           await page.waitForFunction(count => document.querySelectorAll("[data-slip-key]").length > count, firstBatch);
           assert(page.url() === archiveHref, "Archive append retains the addressable initial query");
           await page.goto(`${origin}/best-slips/browse`);

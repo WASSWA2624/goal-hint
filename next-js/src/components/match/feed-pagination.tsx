@@ -23,10 +23,11 @@ const Bar = styled(PagePaginationSection)`
   > p { color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-secondary); ${desktop} { font-size: var(--gh-font-emphasis); } }
 `;
 
-export function FeedPagination({ locale, data, busy, loadingMore, appendError, onShowMore, error, onRetry,
+export function FeedPagination({ locale, data, busy, loadingMore, appendError, appendRetryable, appendRetryAfter, onShowMore, error, onRetry,
   firstPage = data.page, shown = data.records.length }: {
   firstPage?: number; shown?: number;
   locale: string; data: MatchFeedResponse; busy: boolean; loadingMore: boolean; appendError: boolean;
+  appendRetryable: boolean; appendRetryAfter?: number | undefined;
   onShowMore: () => void; error: FeedPaginationError["code"] | null; onRetry: () => void;
 }) {
   const messages = createMessages(locale);
@@ -35,7 +36,7 @@ export function FeedPagination({ locale, data, busy, loadingMore, appendError, o
   if (data.totalPages < 1 && !error) return null;
   return <Bar data-feed-pagination>
     <ShowMore hasMore={data.nextPage !== null} onShowMore={onShowMore} messages={messages}
-      disabled={busy} loading={loadingMore} failed={appendError} />
+      disabled={busy} loading={loadingMore} failed={appendError} retryable={appendRetryable} retryAfter={appendRetryAfter} />
     <p>{messages.text("feed.results.showing", { shown: `${messages.number(first)}–${messages.number(last)}`, total: messages.number(data.total) })}</p>
     {error && <p role="alert">{messages.text(changed ? "feed.pagination.changed" : error === "rate-limited" ? "feed.pagination.busy" : "feed.pagination.failed")}
       {" "}<Button variant="quiet" onClick={onRetry} disabled={busy} data-pagination-retry>{messages.text(changed ? "feed.pagination.refresh" : "feed.pagination.retry")}</Button></p>}

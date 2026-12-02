@@ -1,7 +1,8 @@
 import "server-only";
 
 import { z } from "zod";
-import { passwordRequestOwnershipMethods, passwordRequestSentChannels, type PasswordRequestDetails, type PasswordRequestOwnershipMethod, type PasswordRequestSentChannel } from "../../domain/admin-password-requests.ts";
+import { passwordRequestFilters, passwordRequestMaximumPageSize, passwordRequestOwnershipMethods, passwordRequestPageSize,
+  passwordRequestSentChannels, type PasswordRequestDetails, type PasswordRequestOwnershipMethod, type PasswordRequestSentChannel } from "../../domain/admin-password-requests.ts";
 import { passwordResetPagePath } from "../../domain/password-reset-links.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
 import { authCopy } from "../../i18n/messages/auth.ts";
@@ -10,6 +11,13 @@ import { createPasswordRecovery } from "../members/password-recovery.ts";
 import { readJsonBody, type AdminContext } from "./admin-http.ts";
 
 const requestId = z.uuid();
+const paging = z.strictObject({
+  q: z.string().trim().max(80).default(""),
+  status: z.enum(passwordRequestFilters).default("all"),
+  limit: z.string().regex(/^[1-9]\d{0,2}$/u).transform(Number).pipe(z.int().max(passwordRequestMaximumPageSize)).optional(),
+  before: z.iso.datetime({ precision: 3 }).optional(),
+  beforeId: requestId.optional(),
+}).refine(value => Boolean(value.before) === Boolean(value.beforeId));
 const mutation = z.discriminatedUnion("action", [
   z.strictObject({ id: requestId, action: z.literal("verify-ownership"), method: z.enum(Object.keys(passwordRequestOwnershipMethods) as PasswordRequestOwnershipMethod[]), confirmed: z.literal(true) }),
   z.strictObject({ id: requestId, action: z.literal("generate-link"), generation: z.int().nonnegative() }),
@@ -48,13 +56,19 @@ export function createAdminPasswordRequestHandlers({ create = createPasswordReco
       const recovery = create({ database: services.database, config: services.config });
       if (request.method === "GET") {
         const query = new URL(request.url).searchParams;
-        if (query.size === 0) return json({ requests: await recovery.listRequests() });
-        if (query.size !== 1) return invalid();
-        if (query.get("count") === "1") return json({ pendingCount: await recovery.pendingCount() });
-        const id = requestId.safeParse(query.get("id"));
-        if (!id.success) return invalid();
-        const detail = await recovery.requestDetail(id.data);
-        return detail ? json({ request: details(detail, request) }) : fail(404, "missing", "This password request is no longer available.");
+        if (query.size === 1 && query.get("count") === "1") return json({ pendingCount: await recovery.pendingCount() });
+        if (query.size === 1 && query.has("id")) {
+          const id = requestId.safeParse(query.get("id"));
+          if (!id.success) return invalid();
+          const detail = await recovery.requestDetail(id.data);
+          return detail ? json({ request: details(detail, request) }) : fail(404, "missing", "This password request is no longer available.");
+        }
+        const parameters = Object.fromEntries(query);
+        const parsed = paging.safeParse(parameters);
+        if (!parsed.success || Object.keys(parameters).length !== query.size) return invalid();
+        const { q, status, limit, before, beforeId } = parsed.data;
+        const after = before && beforeId ? { requestedAt: before, id: beforeId } : undefined;
+        return json(await recovery.listRequestPage({ search: q, status }, limit ?? passwordRequestPageSize, after));
       }
       const read = await readJsonBody(request, 4096);
       if ("refusal" in read) return read.refusal;

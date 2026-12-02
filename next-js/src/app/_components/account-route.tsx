@@ -196,7 +196,8 @@ export function createAccountRoute({ services = getMemberServices, plans = readP
               salesAvailable={canPurchase} {...(last ? { lastEnd: last.endsAt } : {})} />}
             {section === "overview" && canReadReferrals && <AccountReferralSummary locale={locale} summary={referrals} returnTo={returnTo} />}
             {section === "referrals" && (canReadReferrals
-              ? <><AccountReferrals locale={locale} summary={referrals} returnTo={returnTo} redemptionOpen={salesOpen} /><AccountReferralReviews initial={referralReviews} locale={locale} returnTo={returnTo} older={!!referralReviewCursor(parameters.reviewBefore)} /></>
+              ? <><AccountReferrals locale={locale} summary={referrals} returnTo={returnTo} redemptionOpen={salesOpen} /><AccountReferralReviews initial={referralReviews} locale={locale} returnTo={returnTo}
+                before={referralReviewCursor(parameters.reviewBefore) ? parameters.reviewBefore as string : undefined} /></>
               : <AccountFine>{messages.text("referrals.phoneEligibility")}</AccountFine>)}
             {section === "overview" && <>
               <AccountPanel title={messages.text("account.signInDetails")} data-account-sign-in>

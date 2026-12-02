@@ -4,7 +4,7 @@ import { SearchBar } from "@/components/ui/search-bar";
 import { AdvancedFilterDialog } from "@/components/ui/advanced-filter-dialog";
 import { ShowMore } from "@/components/ui/show-more";
 import { SelectMenu } from "@/components/ui/select-menu";
-import { appendUniqueRecords, useAppendRequest } from "@/components/ui/use-append-request";
+import { AppendResponseError, appendUniqueRecords, useAppendRequest } from "@/components/ui/use-append-request";
 import { useDesktopLayout } from "@/components/ui/use-desktop-layout";
 import { stopReviewSound } from "./payment-alert-sound";
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
@@ -296,9 +296,9 @@ export function PaymentsEditor({ queue, plans, filters, sort, initialPaymentId }
       if (signal.aborted) return;
       if (response.status === 401) {
         router.refresh();
-        throw new Error();
+        throw new AppendResponseError(response.status);
       }
-      if (!response.ok) throw new Error();
+      if (!response.ok) throw new AppendResponseError(response.status);
       const batch: unknown = await response.json();
       if (signal.aborted) return;
       if (!isPaymentBatch(batch) || (batch.continuation?.id === continuation.id && batch.continuation.submittedAt === continuation.submittedAt)) throw new Error();
@@ -369,8 +369,8 @@ export function PaymentsEditor({ queue, plans, filters, sort, initialPaymentId }
               <time dateTime={paidAt ?? payment.submittedAt} title={date} data-ticket-time>{date}</time></span>} />
         </TicketItem></li>;
       })}
-        {continuation && lastPage < maximumPaymentQueuePage && <li><ShowMore hasMore disabled={action.busy}
-          messages={messages} loading={append.loading} failed={append.failed} onShowMore={appendQueue} /></li>}
+        {continuation && lastPage < maximumPaymentQueuePage && <li><ShowMore hasMore disabled={action.busy} scope={scope}
+          messages={messages} loading={append.loading} failed={append.failed} retryable={append.retryable} onShowMore={appendQueue} /></li>}
       </TicketTray> : <QueueEmpty data-payment-empty><CheckIcon /><strong>{queue.search || filteredProvider ? "No matching payments" : singleStatus === "pending" ? "No payments waiting" : "No payments here yet"}</strong>
       </QueueEmpty>}
       {showActivity && <QueueFooter data-payment-queue-footer>

@@ -297,7 +297,7 @@ export async function verifyBestSlipsNavigation(page, origin) {
         await page.route(secondPage, holdNext);
         const moreStarted = performance.now();
         try {
-          await Promise.all([page.waitForRequest(request => secondPage(new URL(request.url()))), load.click()]);
+          await Promise.all([page.waitForRequest(request => secondPage(new URL(request.url()))), load.scrollIntoViewIfNeeded()]);
           await load.and(screen.locator('[aria-busy="true"]')).waitFor();
           const pendingMs = Math.round(performance.now() - moreStarted);
           assert(await screen.locator('[data-slip-key]').count() === 20, 'Show More keeps the accepted first archive page visible');
@@ -396,7 +396,7 @@ export async function verifyMatchesContinuation(page, origin) {
         release();
         await page.waitForURL(matches.href);
       });
-      await heldRead(() => load.click(), async (calls, release, started) => {
+      await heldRead(() => load.scrollIntoViewIfNeeded(), async (calls, release, started) => {
         await load.and(page.locator('[aria-busy="true"]')).waitFor();
         const pendingMs = Math.round(performance.now() - started);
         assert(await rows.count() === 50, 'Show More keeps the accepted first Matches page visible');
@@ -431,11 +431,11 @@ export async function verifyMatchesContinuation(page, origin) {
         await page.route(continuation, intercept);
         try {
           const started = performance.now();
-          await load.click();
+          await load.evaluate(button => button.click());
           if (fault === 'connection') {
             await page.locator('[data-feed-pagination] [data-show-more-status]').waitFor();
             await checkedSize(expected - 50);
-            await load.click();
+            await load.evaluate(button => button.click());
           }
           await checkedSize(expected);
           const sequence = fault === 503 ? ['page', 'page']
@@ -557,7 +557,7 @@ export async function verifyBestSlipsContinuation(page, origin) {
   const windowAt = through => url => url.origin === origin && url.pathname === "/api/best-slips" && url.searchParams.get("through") === String(through);
   const epoch = value => page.context().addCookies([{ name: cookie, value, url: origin }]);
   const readWindow = async (through) => {
-    const [response] = await Promise.all([page.waitForResponse(value => windowAt(through)(new URL(value.url()))), load.click()]);
+    const [response] = await Promise.all([page.waitForResponse(value => windowAt(through)(new URL(value.url()))), load.evaluate(button => button.click())]);
     assert(response.ok(), "The numbered window must be available");
     return response.json();
   };
@@ -573,7 +573,7 @@ export async function verifyBestSlipsContinuation(page, origin) {
       const original = await validSlips();
       assert(original.length === 20 && await pending() === "65", "The active period starts with 20 visible slips and ready counts");
       await page.route(windowAt(2), route => route.fulfill({ status: 503, json: { error: "unavailable" } }), { times: 1 });
-      await load.click();
+      await load.evaluate(button => button.click());
       await screen.getByRole("button", { name: "Try again", exact: true }).waitFor();
       assert(JSON.stringify(await validSlips()) === JSON.stringify(original) && await pending() === "65",
         "A failed append keeps the accepted slips and performance counts");

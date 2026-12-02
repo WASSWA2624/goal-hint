@@ -117,6 +117,36 @@ test("manual recovery is deduplicated, account-bound and atomically redeemed on 
   const legacy = await auth.verifyAccount(legacyCode, pending.token, address);
   assert.equal(legacy.status, "authenticated"); assert.ok(await sessions.verify(legacy.token));
   assert.equal((await auth.verifyAccount(legacyCode, pending.token, address)).status, "unauthorized");
+
+  await t.test("the owner queue filters before paging and changes effective status at expiry", async () => {
+    for (const [index, registeredPhone] of ["256700001011", "256700001012", "256700001013"].entries()) {
+      assert.equal((await auth.register(registeredPhone, password, { member: null })).status, "authenticated");
+      assert.equal((await recovery.request(registeredPhone, `198.51.100.${70 + index}`)).status, "requested");
+    }
+    const filter = { search: "+256 700 001 01", status: "all" };
+    const firstPage = await recovery.listRequestPage(filter, 2);
+    assert.equal(firstPage.pendingCount, 3);
+    assert.equal(firstPage.requests.length, 2);
+    assert.equal(firstPage.requests[0].requestedAt, firstPage.requests[1].requestedAt);
+    assert.ok(firstPage.requests[0].id > firstPage.requests[1].id);
+    const lastPage = await recovery.listRequestPage(filter, 2, firstPage.next);
+    assert.equal(lastPage.next, null);
+    assert.equal(lastPage.pendingCount, null);
+    const all = [...firstPage.requests, ...lastPage.requests];
+    assert.equal(new Set(all.map(row => row.id)).size, 3);
+    assert.ok(all.every(row => Object.keys(row).sort().join() === "id,phone,requestedAt,status"));
+
+    const target = all.at(-1);
+    assert.equal((await recovery.verifyOwnership(target.id, ownerId, "call")).status, "ok");
+    const generated = (await recovery.generateLink(target.id, ownerId, 0)).request;
+    const active = { ...filter, status: "link-generated" };
+    assert.deepEqual((await recovery.listRequestPage(active, 1)).requests.map(row => row.id), [target.id]);
+    assert.deepEqual((await recovery.listRequestPage({ ...active, status: "expired" }, 1)).requests, []);
+    time = Date.parse(generated.expiresAt);
+    assert.deepEqual((await recovery.listRequestPage(active, 1)).requests, []);
+    assert.deepEqual((await recovery.listRequestPage({ search: target.id, status: "expired" }, 1)).requests.map(row => row.status), ["expired"]);
+    assert.deepEqual((await recovery.listRequestPage({ search: phone, status: "completed" }, 1)).requests.map(row => row.id), [queued.id]);
+  });
 });
 
 test("two active logins and concurrent oldest-session eviction preserve account access on MySQL", { timeout: 180_000 }, async t => {

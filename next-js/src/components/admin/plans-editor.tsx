@@ -142,6 +142,7 @@ export function PlansEditor({ initialPlans, initialSelectedId }: { initialPlans:
   return <RecordWorkspace $compact $detailOpen={detailOpen} aria-busy={busy || undefined} data-plans-workspace data-analytics-ignore>
     <RecordToolbar><h1>Plans</h1>
       <SearchBar label="Find a plan" value={search} disabled={busy} onChange={event => setSearch(event.target.value)}
+        aria-controls="plan-list" onSearch={() => document.getElementById("plan-list")?.focus({ preventScroll: true })}
         filters={{ label: "Advanced filters", dialogId: `${id}-filters`, open: filtersOpen, count: Number(planStatus !== "all"),
           onOpen: () => { setDraftStatus(planStatus); setFiltersOpen(true); } }}
         trailingAction={<RecordPrimaryAction id="add-plan-open" label="Add plan" icon={<PlusIcon />} disabled={busy} aria-haspopup="dialog"

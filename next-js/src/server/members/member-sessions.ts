@@ -25,9 +25,10 @@ export type MemberIdentity = Readonly<{ tokenHash: string; accountId: string; ph
 export type SessionVerificationOptions = Readonly<{ touch?: boolean }>;
 export type MemberSignIn = Readonly<{ status: "signed-in"; token: string }> | Readonly<{ status: "busy" }>;
 
-export const activeMemberSessionsWhere = (accountId: string, at: Date) => ({
-  accountId, authenticatedAt: { not: null }, passwordResetAt: null, expiresAt: { gt: at },
+export const activeMemberSessionFilter = (at: Date) => ({
+  authenticatedAt: { not: null }, passwordResetAt: null, expiresAt: { gt: at },
 });
+export const activeMemberSessionsWhere = (accountId: string, at: Date) => ({ accountId, ...activeMemberSessionFilter(at) });
 
 /** Caller holds the account lock. A full login rotates its browser token and evicts the oldest excess active logins atomically. */
 export async function issueMemberSession(tx: Prisma.TransactionClient, accountId: string, at: Date, previous?: string, authenticated = false) {

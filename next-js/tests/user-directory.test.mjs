@@ -16,6 +16,7 @@ function fixture() {
     blockedAt: index === 104 ? new Date(now - hour) : null, erasedAt: index === 106 ? new Date(now - hour) : null,
     ownerNote: index === 104 ? "Priority review" : null,
     codes: [{ id: id(1000 + index), reference: `S${index}`, planName: index === 104 ? "Monthly" : "Weekly",
+      planId: index === 104 ? id(1201) : id(1200),
       startsAt: new Date(now - hour), endsAt: new Date(now + hour), revokedAt: null }],
     submissions: [{ reference: `P${index}` }],
   }));
@@ -141,6 +142,16 @@ test("recent sign-in filters use explicit windows and exclude future timestamps"
   assert.ok(result.every(account => Date.parse(account.lastSignInAt) <= now && Date.parse(account.lastSignInAt) >= now - 24 * hour));
   assert.equal((await store.read({ status: "erased" }))[0].status, "erased");
   assert.ok((await store.read({ status: "open" })).every(account => account.status === "open"));
+});
+
+test("a current trial or custom period can coexist with No package, while renamed catalog packages match by ID", async () => {
+  const store = fixture(), account = store.rows[0];
+  account.codes[0].planId = null;
+  assert.deepEqual((await store.read({ access: "active", plan: "none" })).map(row => row.id), [account.id]);
+  const [monthly] = await store.read({ access: "active", plan: id(1201) });
+  assert.equal(monthly.id, id(105));
+  store.rows[104].codes[0].planName = "Former package label";
+  assert.equal((await store.read({ plan: id(1201) }))[0].id, id(105));
 });
 
 function detailClients({ missing = false, detailFails = false, plansFail = false } = {}) {

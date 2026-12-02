@@ -29,10 +29,13 @@ function accessFor(record: UserReviewRecord) {
 function matches(record: UserReviewRecord, search: string, filters: Filters) {
   const period = accessFor(record), access = period?.status ?? "none";
   if (filters.status !== "all" && record.status !== filters.status || filters.access !== "all" && access !== filters.access) return false;
-  if (filters.plan !== "all" && (filters.plan === "none" ? !!period : period?.planName !== filters.plan)) return false;
+  const assignedPackages = record.detail.codes.filter(code => code.status === "active" || code.status === "queued")
+    .map(code => samplePlans.find(plan => plan.name === code.planName)).filter(plan => plan !== undefined);
+  if (filters.plan !== "all" && (filters.plan === "none" ? assignedPackages.length > 0
+    : !assignedPackages.some(plan => plan.id === filters.plan || plan.name === filters.plan))) return false;
   if (filters.recent !== "all" && reviewNow - new Date(record.lastSignInAt).getTime() > Number(filters.recent) * 86_400_000) return false;
   const text = [record.id, record.phone, record.phone ? localUgandaPhone(record.phone) : "", statusLabels[record.status], record.network ?? "Network unknown",
-    accessLabels[access as keyof typeof accessLabels], period?.planName, record.detail.ownerNote,
+    accessLabels[access as keyof typeof accessLabels], period?.planName,
     ...record.detail.codes.flatMap(code => [code.reference, code.planName]),
     ...record.detail.submissions.map(payment => payment.reference)].join(" ").toLowerCase();
   const phoneQuery = search.replace(/[\s+().-]/gu, "");

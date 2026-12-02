@@ -91,6 +91,8 @@ export function SearchableSelect({ label, values, options, onValuesChange, allLa
   }, [allValues, blocked, disabled, onValuesChange, selectedValues, values]);
   function keyboard(event: KeyboardEvent) {
     if (event.key === "Escape" && open) { event.preventDefault(); event.stopPropagation(); close(); trigger.current?.focus(); return; }
+    if (event.defaultPrevented || event.nativeEvent.isComposing
+      || (event.target instanceof HTMLElement && event.target.closest("[data-feed-search-submit]"))) return;
     if (!open) {
       if (["ArrowDown", "ArrowUp"].includes(event.key)) { event.preventDefault(); setSearch(""); activate(null); setOpen(true); }
       return;
@@ -118,6 +120,8 @@ export function SearchableSelect({ label, values, options, onValuesChange, allLa
     {open && <Popup as="div" $searchable={searchable} ref={element => { popup.current = element; }} id={id} role="dialog" aria-label={label} data-select-popup>
       {searchable && <Search data-select-search><SearchBar label={searchLabel} value={search} role="combobox" aria-expanded="true"
         aria-autocomplete="list" aria-controls={`${id}-list`} aria-activedescendant={optionId(activeValue)}
+        onSearch={() => { activate(activeValue); popup.current?.querySelector("input")?.focus({ preventScroll: true }); }}
+        onKeyDown={event => { if (event.key === "Enter") keyboard(event); }}
         onChange={event => { setSearch(event.target.value); activate(null); }} /></Search>}
       <List $inline ref={list} id={`${id}-list`} role="listbox" aria-label={label} aria-multiselectable="true">
         {[allOption, ...shown].map(option => <SearchableOption key={option.value} option={option} id={optionId(option.value)}

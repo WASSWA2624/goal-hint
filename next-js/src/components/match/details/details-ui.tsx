@@ -406,6 +406,7 @@ export function useDetailListPages<T>(view: MatchView, items: readonly T[], page
   if (loaded.key !== key) setLoaded({ key, additionalPages });
   const page = pageOf(items, view.page, pageSize, additionalPages);
   return { items: page.items, more: {
+    scope: key,
     hasMore: page.page + additionalPages < page.pages,
     onShowMore: () => setLoaded({ key, additionalPages: additionalPages + 1 }),
   } };

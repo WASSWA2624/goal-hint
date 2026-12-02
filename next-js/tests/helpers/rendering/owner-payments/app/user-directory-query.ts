@@ -9,6 +9,7 @@ const comparable = (value: unknown): string | number | null => value instanceof 
   : typeof value === "string" || typeof value === "number" ? value : null;
 
 function scalarMatches(value: unknown, condition: unknown): boolean {
+  if (condition === null) return value === null || value === undefined;
   if (!object(condition)) return value instanceof Date && condition instanceof Date ? +value === +condition : value === condition;
   return Object.entries(condition).every(([operator, target]) => {
     if (operator === "not") return !scalarMatches(value, target);
@@ -80,4 +81,17 @@ export function fixtureUserDirectory(state: FixtureState, query: UserDirectoryFi
   const rows = matchingAccounts(state, query.where), offset = query.skip ?? 0;
   return ordered(rows, query.orderBy).slice(offset, offset + (query.take ?? rows.length))
     .map(({ id, phone, blockedAt, erasedAt, lastSignInAt }) => ({ id, phone, blockedAt, erasedAt, lastSignInAt }));
+}
+
+export function fixtureUserExport(state: FixtureState, query: UserDirectoryFixtureQuery) {
+  const rows = matchingAccounts(state, query.where);
+  const sessionFilter = (query.select?._count as { select?: { sessions?: { where?: Prisma.MemberSessionWhereInput } } } | undefined)
+    ?.select?.sessions?.where;
+  const codeFilter = (query.select?.codes as Prisma.MemberAccount$codesArgs | undefined)?.where;
+  return ordered(rows, query.orderBy).slice(0, query.take).map(row => ({
+    ...row, createdAt: row.lastSignInAt, phoneVerifiedAt: null,
+    _count: { sessions: state.devices.filter(device => device.accountId === row.id && device.unlocked
+      && matches({ expiresAt: device.expiresAt }, sessionFilter?.expiresAt ? { expiresAt: sessionFilter.expiresAt } : undefined)).length },
+    codes: ordered(row.codes.filter(code => matches(code, codeFilter)), [{ endsAt: "desc" }, { id: "desc" }]).slice(0, 1),
+  }));
 }

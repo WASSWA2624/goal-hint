@@ -20,7 +20,7 @@ import { ensureFeedEntry, restoreFeedCheckpoint, saveFeedCheckpoint } from "./fe
 
 type Mode = "append" | "refresh" | "restore" | "background";
 type FeedWork = { controller: AbortController; mode: Mode; completion?: Promise<void> };
-type Failure = { code: FeedPaginationError["code"]; mode: Exclude<Mode, "background"> };
+type Failure = { code: FeedPaginationError["code"]; mode: Exclude<Mode, "background">; retryAfter?: number };
 type FocusTarget = { fixtureId: string | null; checkpoint?: FeedCheckpoint; retry?: boolean };
 const continuationDeadlineMs = 40_000;
 
@@ -182,7 +182,9 @@ export function useFeedPagination({ query, today, data, enabled, onStatus }: {
         const code = cause instanceof FeedPaginationError ? cause.code : "unavailable";
         if (code === "subscription-required") { router.refresh(); return; }
         if (work.mode === "background") return;
-        retryCheckpoint.current = checkpoint ?? null; setFailure({ code, mode: work.mode });
+        const delay = cause instanceof FeedPaginationError ? cause.retryAfterMs : undefined;
+        retryCheckpoint.current = checkpoint ?? null;
+        setFailure({ code, mode: work.mode, ...(delay === undefined ? {} : { retryAfter: Date.now() + delay }) });
         if (checkpoint) focusTarget.current = { fixtureId: null, retry: true };
         announce(code === "changed" || code === "stale-data" ? "changed" : code === "rate-limited" ? "busy" : "failed");
       } finally {
@@ -258,6 +260,7 @@ export function useFeedPagination({ query, today, data, enabled, onStatus }: {
 
   const error = failure?.code ?? null, appendError = failure?.mode === "append";
   return { view, phase, error: appendError ? null : error, root, appendError,
+    appendRetryable: error === "unavailable" || error === "rate-limited", appendRetryAfter: failure?.retryAfter,
     showMore: () => run("append", undefined, appendError && (error === "changed" || error === "stale-data")),
     refresh: useCallback(() => run("background"), [run]), refreshInPlace: useCallback(() => run("refresh"), [run]), retry: () => {
     const checkpoint = retryCheckpoint.current;

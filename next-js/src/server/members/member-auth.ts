@@ -84,7 +84,7 @@ export function createMemberAuth({ database, config, now = Date.now, adminPhone 
     const admitted = hasMemberAdmission(account);
     const { token } = await issueMemberSession(tx, account.id, at, undefined, admitted);
     return { status: "authenticated", token, accountId: account.id, phone: account.phone!, ...(!admitted ? { requiresVerification: true } : {}),
-      ...(trial ? { trial: { days: trial.durationDays, startsAt: trial.startsAt.toISOString(), endsAt: trial.endsAt.toISOString(),
+      ...(trial ? { trial: { days: trial.durationDays + trial.extensionDays, startsAt: trial.startsAt.toISOString(), endsAt: trial.endsAt.toISOString(),
         active: admitted && !trial.revokedAt && trial.startsAt <= at && trial.endsAt > at } } : {}) };
   }
 

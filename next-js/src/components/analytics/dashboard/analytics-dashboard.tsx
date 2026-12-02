@@ -3,10 +3,11 @@
 import { DateTimeField } from "@/components/ui/date-time-field";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
-import { analyticsFilterKeys, analyticsFilterLabels, analyticsRules, comparisonModes, reportParameters, type AnalyticsFilterKey,
-  type AnalyticsReport, type AnalyticsSummary, type BreakdownKey, type BreakdownRow, type ComparisonMode,
-  type ReportQuery } from "@/domain/analytics";
-import { analyticsPresets, bucketLabel, formatRange, presetRange, rangeDays, type AnalyticsPreset } from "@/domain/analytics-range";
+import { analyticsFilterKeys, analyticsFilterLabels, analyticsRules, reportParameters, type AnalyticsFilterKey,
+  type AnalyticsReport, type AnalyticsSummary, type BreakdownKey, type BreakdownRow, type ComparisonMode } from "@/domain/analytics";
+import { analyticsDashboardQuery, analyticsPresets, bucketLabel, formatRange, presetRange, rangeDays, readAnalyticsDashboardState,
+  type AnalyticsDashboardFilters as Filters, type AnalyticsDashboardState, type AnalyticsPreset, type AnalyticsSelection as Selection,
+  type InitialAnalyticsReport } from "@/domain/analytics-range";
 import { analyticsDatasets, formatDuration, formatPercent } from "@/domain/analytics-datasets";
 import { parseReportingDate, type ReportingDate } from "@/domain/calendar";
 import { publicPolicy } from "@/domain/public-policy";
@@ -16,13 +17,12 @@ import { AppLoading } from "@/components/navigation/navigation-progress";
 import { BarList, ColumnChart, EmptyChart, Heatmap, SplitBar, TrendChart } from "./charts";
 import { DataTable } from "./data-table";
 import { getLivePagesSnapshot, getLiveVisitorsSnapshot, getServerLiveSnapshot, subscribeLiveReport } from "./live-report";
-import { Card, CardValue, Cards, Chip, Chips, Definitions, Delta, Field, FilterBar, Grid, LiveList,
-  Muted, Notice, PageTitle, Panel, PanelHeader, ReportUpdated, SegmentButton, Segmented, SeriesTable, SettingsRow, Tab, Tabs, ToolButton,
+import { Card, CardValue, Cards, Chip, Chips, Definitions, Delta, Field, FilterBar, Grid, LiveList, ReportPlaceholder,
+  Muted, Notice, PageTitle, Panel, PanelHeader, ReportUpdated, SegmentButton, Segmented, SeriesTable, SettingsRow, Tab, Tabs, ToolButton, TrendPlaceholder,
   WidePanel } from "./dashboard-styles";
 
-type Filters = Partial<Record<AnalyticsFilterKey, Readonly<{ value: string; label: string }>>>;
-type Selection = Readonly<{ preset: AnalyticsPreset | "custom"; from: ReportingDate; to: ReportingDate }>;
 type Load = Readonly<{ status: "loading" | "ready" | "error"; report: AnalyticsReport | null; message?: string; refreshing: boolean }>;
+type Initial = Readonly<{ state: AnalyticsDashboardState; parameters: string; result: Promise<InitialAnalyticsReport> }>;
 type Settings = Readonly<{ retention: { retentionDays: number; source: string; lastPurgedAt: string | null }; retentionChoices: readonly number[];
   collecting: boolean; geoSource: string; browserExcluded: boolean }>;
 
@@ -82,27 +82,6 @@ const definitions: readonly (readonly [string, string])[] = [
   ["Dates and comparisons", "Days run in East Africa Time. Comparisons use the preceding period of equal length or the same dates a year earlier."],
 ];
 
-function readUrlState(today: ReportingDate): { selection: Selection; compare: ComparisonMode; filters: Filters } {
-  const parameters = new URLSearchParams(window.location.search);
-  const preset = parameters.get("period");
-  let selection: Selection = { preset: "last-30", ...presetRange("last-30", today) };
-  if (preset && preset in analyticsPresets) selection = { preset: preset as AnalyticsPreset, ...presetRange(preset as AnalyticsPreset, today) };
-  else if (preset === "custom") {
-    try {
-      const from = parseReportingDate(parameters.get("from")), to = parseReportingDate(parameters.get("to"));
-      if (from <= to) selection = { preset: "custom", from, to };
-    } catch { /* Fall back to the default period. */ }
-  }
-  const compareValue = parameters.get("compare");
-  const compare = (comparisonModes as readonly string[]).includes(compareValue ?? "") ? compareValue as ComparisonMode : "previous";
-  const filters: Filters = {};
-  for (const key of analyticsFilterKeys) {
-    const value = parameters.get(`f.${key}`);
-    if (value) filters[key] = { value, label: parameters.get(`l.${key}`) ?? value };
-  }
-  return { selection, compare, filters };
-}
-
 function writeUrlState(selection: Selection, compare: ComparisonMode, filters: Filters) {
   const parameters = new URLSearchParams({ period: selection.preset });
   if (selection.preset === "custom") { parameters.set("from", selection.from); parameters.set("to", selection.to); }
@@ -148,32 +127,42 @@ function filterOptions(report: AnalyticsReport | null, key: AnalyticsFilterKey):
   });
 }
 
-export function AnalyticsDashboard({ today }: { today: ReportingDate }) {
-  const [selection, setSelection] = useState<Selection>({ preset: "last-30", ...presetRange("last-30", today) });
-  const [compare, setCompare] = useState<ComparisonMode>("previous");
-  const [filters, setFilters] = useState<Filters>({});
-  const [hydrated, setHydrated] = useState(false);
+export function AnalyticsDashboard({ today, initial }: { today: ReportingDate; initial?: Initial }) {
+  const [selection, setSelection] = useState<Selection>(() => initial?.state.selection ?? readAnalyticsDashboardState(today).selection);
+  const [compare, setCompare] = useState<ComparisonMode>(initial?.state.compare ?? "previous");
+  const [filters, setFilters] = useState<Filters>(initial?.state.filters ?? {});
+  const [hydrated, setHydrated] = useState(!!initial);
   const [load, setLoad] = useState<Load>({ status: "loading", report: null, refreshing: false });
   const [attempt, setAttempt] = useState(0);
   const [metric, setMetric] = useState<TrendMetric>("visitors");
+  const finishedInitial = useRef<Promise<InitialAnalyticsReport> | null>(null);
   const refreshReport = useCallback(() => setAttempt(value => value + 1), []);
 
   useEffect(() => {
-    const state = readUrlState(today);
+    if (initial) return;
+    const state = readAnalyticsDashboardState(today, new URLSearchParams(window.location.search));
     setSelection(state.selection); setCompare(state.compare); setFilters(state.filters); setHydrated(true);
-  }, [today]);
+  }, [initial, today]);
   useEffect(() => { if (hydrated) writeUrlState(selection, compare, filters); }, [hydrated, selection, compare, filters]);
 
-  const query: ReportQuery = useMemo(() => ({ from: selection.from, to: selection.to, compare,
-    filters: Object.fromEntries(Object.entries(filters).map(([key, filter]) => [key, filter!.value])) }), [selection, compare, filters]);
-  const parameters = useMemo(() => reportParameters(query).toString(), [query]);
+  const parameters = useMemo(() => reportParameters(analyticsDashboardQuery({ selection, compare, filters })).toString(), [selection, compare, filters]);
 
   useEffect(() => {
     if (!hydrated) return;
     const controller = new AbortController();
+    const initialRequest = initial && attempt === 0 && parameters === initial.parameters && finishedInitial.current !== initial.result;
+    if (initial && !initialRequest) finishedInitial.current = initial.result;
     setLoad((current) => ({ ...current, status: current.report ? "ready" : "loading", refreshing: current.report !== null }));
     (async () => {
       try {
+        if (initialRequest) {
+          const result = await initial.result;
+          if (controller.signal.aborted) return;
+          finishedInitial.current = initial.result;
+          if ("error" in result) throw new Error(result.error);
+          setLoad({ status: "ready", report: result.report, refreshing: false });
+          return;
+        }
         const response = await fetch(`/api/analytics/report?${parameters}`, { cache: "no-store", signal: controller.signal });
         if (controller.signal.aborted) return;
         if (response.status === 401) { window.location.reload(); return; }
@@ -188,7 +177,7 @@ export function AnalyticsDashboard({ today }: { today: ReportingDate }) {
       }
     })();
     return () => controller.abort();
-  }, [hydrated, parameters, attempt]);
+  }, [hydrated, parameters, attempt, initial]);
 
   const addFilter = useCallback((key: AnalyticsFilterKey, value: string, label: string) => {
     setFilters((current) => ({ ...current, [key]: { value, label } }));
@@ -198,6 +187,7 @@ export function AnalyticsDashboard({ today }: { today: ReportingDate }) {
 
   const report = load.report;
   const busy = load.refreshing;
+  const waiting = load.status === "loading";
   const compareLabel = (report?.query.compare ?? compare) === "year" ? "last year" : "previous period";
   const exportHref = (dataset: string) => `/api/analytics/export?dataset=${dataset}&${parameters}`;
   const empty = report !== null && report.summary.visits === 0 && report.summary.pageviews === 0;
@@ -218,26 +208,33 @@ export function AnalyticsDashboard({ today }: { today: ReportingDate }) {
           {load.message ?? "Analytics data is unavailable."}
           <ToolButton type="button" onClick={refreshReport}>Retry</ToolButton>
         </Notice>}
-        <AppLoading active={load.status === "loading" || busy} />
-        {report && <>
-          <Cards as="dl" $busy={busy} aria-busy={busy} aria-label="Summary">
+        <AppLoading active={waiting || busy} />
+        {(report || waiting) && <>
+          <Cards as="dl" $busy={busy} aria-busy={waiting || busy} aria-label="Summary">
             {cards.map((card) => {
-              const delta = deltaFor(card, report.summary[card.key], report.previous?.[card.key], compareLabel);
+              const delta = report && deltaFor(card, report.summary[card.key], report.previous?.[card.key], compareLabel);
               return <Card key={card.key}>
                 <dt>{card.label}</dt>
-                <CardValue>{card.format(report.summary[card.key])}</CardValue>
-                {delta && <Delta $tone={delta.tone}>{delta.text}</Delta>}
+                <CardValue>{report ? card.format(report.summary[card.key]) : <ReportPlaceholder />}</CardValue>
+                {delta ? <Delta $tone={delta.tone}>{delta.text}</Delta>
+                  : waiting && compare !== "none" ? <Delta $tone="neutral"><ReportPlaceholder /></Delta> : null}
               </Card>;
             })}
             <Card><dt>Live now</dt><CardValue><LiveVisitorCount /></CardValue><Delta $tone="neutral">Active in the last 5 minutes</Delta></Card>
           </Cards>
-          <ReportUpdated>Updated <time dateTime={report.generatedAt}>{updatedTime.format(new Date(report.generatedAt))} EAT</time></ReportUpdated>
+          <ReportUpdated>{report ? <>Updated <time dateTime={report.generatedAt}>{updatedTime.format(new Date(report.generatedAt))} EAT</time></> : <ReportPlaceholder />}</ReportUpdated>
           {empty ? <Panel>
             <EmptyChart>
               No visits recorded for {formatRange(selection)}{Object.keys(filters).length ? " with these filters" : ""}. {authCopy.analyticsExcluded}
             </EmptyChart>
           </Panel> : <>
             <TrendPanel report={report} metric={metric} onMetric={setMetric} busy={busy} compareLabel={compareLabel} exportHref={exportHref("timeseries")} />
+            {!report ? <Grid $columns={3}>
+              {["New vs returning", "Devices", "Channels"].map(title => <Panel key={title} aria-busy="true">
+                <PanelHeader><h2>{title}</h2></PanelHeader>
+                <ReportPlaceholder /><ReportPlaceholder /><ReportPlaceholder />
+              </Panel>)}
+            </Grid> : <>
             <Grid $columns={3}>
               <Panel $busy={busy}>
                 <PanelHeader><h2>New vs returning</h2></PanelHeader>
@@ -282,6 +279,7 @@ export function AnalyticsDashboard({ today }: { today: ReportingDate }) {
             </Grid>
             {sections.map((section) => <BreakdownSection key={section.id} section={section} report={report} busy={busy}
               exportHref={exportHref} onFilter={addFilter} />)}
+            </>}
           </>}
         </>}
         <SettingsPanel onSaved={refreshReport} />
@@ -368,18 +366,18 @@ function FilterControls({ selection, compare, filters, today, report, onSelectio
 }
 
 function TrendPanel({ report, metric, onMetric, busy, compareLabel, exportHref }: {
-  report: AnalyticsReport; metric: TrendMetric; onMetric: (value: TrendMetric) => void; busy: boolean; compareLabel: string; exportHref: string;
+  report: AnalyticsReport | null; metric: TrendMetric; onMetric: (value: TrendMetric) => void; busy: boolean; compareLabel: string; exportHref: string;
 }) {
   const [table, setTable] = useState(false);
   const definition = trendMetrics[metric];
-  const granularity = report.range.granularity;
-  const points = report.series.map((point, index) => {
+  const granularity = report?.range.granularity ?? "day";
+  const points = report?.series.map((point, index) => {
     const previous = report.previousSeries?.[index];
     return { label: bucketLabel(point.key, granularity), value: point[metric],
       previous: previous ? previous[metric] : undefined, previousLabel: previous ? bucketLabel(previous.key, granularity) : undefined };
-  });
+  }) ?? [];
   return (
-    <Panel $busy={busy} aria-busy={busy}>
+    <Panel $busy={busy} aria-busy={busy || !report}>
       <PanelHeader>
         <h2>Traffic over time</h2>
         <Segmented role="group" aria-label="Chart metric">
@@ -387,14 +385,14 @@ function TrendPanel({ report, metric, onMetric, busy, compareLabel, exportHref }
             aria-pressed={metric === key} onClick={() => onMetric(key)}>{trendMetrics[key].label}</SegmentButton>)}
         </Segmented>
       </PanelHeader>
-      <TrendChart points={points} format={definition.format} axisFormat={definition.axis} integer={definition.integer} name={`${definition.label}, ${formatRange(report.range)}`}
-        comparisonName={report.comparison ? `${definition.label}, ${compareLabel}` : undefined} />
+      {report ? <TrendChart points={points} format={definition.format} axisFormat={definition.axis} integer={definition.integer} name={`${definition.label}, ${formatRange(report.range)}`}
+        comparisonName={report.comparison ? `${definition.label}, ${compareLabel}` : undefined} /> : <TrendPlaceholder />}
       <SettingsRow>
-        <ToolButton type="button" $variant="quiet" aria-expanded={table} onClick={() => setTable((value) => !value)}>{table ? "Hide table" : "Show as table"}</ToolButton>
+        <ToolButton type="button" $variant="quiet" disabled={!report} aria-expanded={table} onClick={() => setTable((value) => !value)}>{table ? "Hide table" : "Show as table"}</ToolButton>
         <ToolButton as="a" href={exportHref} download $variant="quiet">Export CSV</ToolButton>
-        <Muted>{granularity === "hour" ? "Hourly" : granularity === "week" ? "Weekly (weeks start Monday)" : "Daily"} buckets</Muted>
+        <Muted>{report ? <>{granularity === "hour" ? "Hourly" : granularity === "week" ? "Weekly (weeks start Monday)" : "Daily"} buckets</> : <ReportPlaceholder />}</Muted>
       </SettingsRow>
-      {table && <div style={{ overflowX: "auto" }}><SeriesTable>
+      {table && report && <div style={{ overflowX: "auto" }}><SeriesTable>
         <thead><tr><th scope="col">Period</th>{(Object.keys(trendMetrics) as TrendMetric[]).map((key) => <th key={key} scope="col">{trendMetrics[key].label}</th>)}</tr></thead>
         <tbody>{report.series.map((point) => <tr key={point.key}><td>{bucketLabel(point.key, granularity)}</td>
           {(Object.keys(trendMetrics) as TrendMetric[]).map((key) => <td key={key}>{trendMetrics[key].format(point[key])}</td>)}</tr>)}</tbody>

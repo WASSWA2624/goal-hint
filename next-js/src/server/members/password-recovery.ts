@@ -2,6 +2,7 @@ import "server-only";
 
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
 import { normalizePhone } from "../../domain/phone.ts";
+import type { PasswordRequestCursor, PasswordRequestListQuery, PasswordRequestPage } from "../../domain/admin-password-requests.ts";
 import { authCopy } from "../../i18n/messages/auth.ts";
 import { writeOwnerAudit, type OwnerAuditAction } from "../admin/audit.ts";
 import type { AnalyticsConfig } from "../analytics/analytics-config.ts";
@@ -220,6 +221,33 @@ export function createPasswordRecovery({ database, config, now = Date.now, admin
       const rows = await database.query((tx) => tx.memberPasswordResetRequest.findMany({ orderBy: requestOrder, select: summaryFields }));
       const at = new Date(now());
       return rows.map((row) => summary(row, at));
+    },
+
+    async listRequestPage(query: PasswordRequestListQuery, limit: number, after?: PasswordRequestCursor): Promise<PasswordRequestPage> {
+      const at = new Date(now());
+      const clauses: Prisma.MemberPasswordResetRequestWhereInput[] = [];
+      if (query.status === "completed") clauses.push({ status: "completed" });
+      if (query.status === "link-generated") clauses.push({ status: "link-generated", expiresAt: { gt: at } });
+      if (query.status === "expired") clauses.push({ status: "link-generated", OR: [{ expiresAt: null }, { expiresAt: { lte: at } }] });
+      if (query.search) {
+        const digits = /^[+\d\s().-]+$/u.test(query.search) ? query.search.replace(/\D/gu, "") : "";
+        clauses.push(isRequestId(query.search.toLowerCase())
+          ? { OR: [{ id: query.search.toLowerCase() }, { accountId: query.search.toLowerCase() }] }
+          : { phone: { contains: normalizePhone(query.search) ?? (digits || query.search) } });
+      }
+      if (after) {
+        const requestedAt = new Date(after.requestedAt);
+        clauses.push({ OR: [{ requestedAt: { lt: requestedAt } }, { requestedAt, id: { lt: after.id } }] });
+      }
+      return database.query(async tx => {
+        const [rows, pendingCount] = await Promise.all([
+          tx.memberPasswordResetRequest.findMany({ where: { AND: clauses }, orderBy: requestOrder, select: summaryFields, take: limit + 1 }),
+          after ? null : tx.memberPasswordResetRequest.count({ where: { status: "pending" } }),
+        ]);
+        const requests = rows.slice(0, limit).map(row => summary(row, at));
+        const last = requests.at(-1);
+        return { requests, pendingCount, next: rows.length > limit && last ? { requestedAt: last.requestedAt, id: last.id } : null };
+      });
     },
 
     async requestDetail(id: string) {

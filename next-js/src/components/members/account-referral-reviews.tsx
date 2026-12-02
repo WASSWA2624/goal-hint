@@ -8,10 +8,13 @@ import { Button } from "@/components/ui/controls";
 import { CriteriaDialog, CriteriaDialogButton } from "@/components/ui/criteria-dialog";
 import { FloatingField } from "@/components/ui/floating-field";
 import { GiftIcon } from "@/components/ui/icons";
+import { ShowMore } from "@/components/ui/show-more";
+import { AppendResponseError, appendUniqueRecords, useAppendRequest } from "@/components/ui/use-append-request";
 import { accountSectionHref } from "@/domain/account-navigation";
-import { referralReviewRules, type MemberReferralReview } from "@/domain/referral-reviews";
+import { referralReviewNextCursor, referralReviewRules, type MemberReferralReview } from "@/domain/referral-reviews";
 import { referralReviewReasonLabel, referralReviewStatusLabel, referralReviewTime } from "@/domain/referral-review-labels";
 import { formatSubscriptionExpiry } from "@/domain/subscription-expiry";
+import { createMessages } from "@/i18n/messages";
 import { AccountActionLink, AccountFine } from "./account-overview";
 import { AccountRecords } from "./account-records";
 import { accountRequest } from "./account-request";
@@ -27,20 +30,28 @@ function reviewTitle(item: MemberReferralReview) {
   return referralReviewStatusLabel[item.status];
 }
 
-export function AccountReferralReviews({ initial, locale = "en", older = false, returnTo }: {
-  initial: readonly MemberReferralReview[] | null; locale?: string; older?: boolean; returnTo?: string | null;
+export function AccountReferralReviews({ initial, locale = "en", before, returnTo }: {
+  initial: readonly MemberReferralReview[] | null; locale?: string; before?: string | undefined; returnTo?: string | null;
 }) {
   const router = useRouter(), id = useId(), lock = useRef(false);
-  const [source, setSource] = useState(initial), [cases, setCases] = useState(initial ?? []);
-  if (source !== initial) { setSource(initial); setCases(initial ?? []); }
+  const [source, setSource] = useState({ initial, before }), [cases, setCases] = useState(initial ?? []);
+  const [tail, setTail] = useState<{ cursor: string | null } | null>(null);
+  const continuation = useAppendRequest(before, 20_000);
+  if (source.initial !== initial || source.before !== before) {
+    setSource({ initial, before });
+    if (!initial || source.before !== before) { setCases(initial ?? []); setTail(null); }
+    else setCases(tail ? appendUniqueRecords(initial, cases, item => item.id) : initial);
+  }
   const [selected, setSelected] = useState<MemberReferralReview | null>(null), [statement, setStatement] = useState("");
   const [submitting, setSubmitting] = useState(false), [transition, startTransition] = useTransition();
   const [error, setError] = useState(""), [notice, setNotice] = useState("");
   const busy = submitting || transition;
-  if (initial !== null && cases.length === 0 && !older) return null;
+  if (initial !== null && cases.length === 0 && !before) return null;
+  const nextCursor = tail ? tail.cursor : referralReviewNextCursor(initial ?? []);
 
   async function submit(event: FormEvent) {
     event.preventDefault(); if (!selected || lock.current) return;
+    continuation.cancel();
     lock.current = true; setSubmitting(true); setError("");
     try {
       const result = await accountRequest<{ case: MemberReferralReview }>("referral-reviews", { id: selected.id, revision: selected.revision, statement });
@@ -51,8 +62,23 @@ export function AccountReferralReviews({ initial, locale = "en", older = false, 
     finally { lock.current = false; setSubmitting(false); }
   }
 
+  function loadMore() {
+    if (!nextCursor || lock.current) return;
+    void continuation.append(async signal => {
+      const response = await fetch(`/api/account/referral-reviews?${new URLSearchParams({ before: nextCursor })}`,
+        { cache: "no-store", headers: { Accept: "application/json" }, signal });
+      if (!response.ok) throw new AppendResponseError(response.status);
+      const result = await response.json() as { cases?: MemberReferralReview[] };
+      signal.throwIfAborted();
+      if (!Array.isArray(result?.cases)) throw new Error("Unable to load reviews.");
+      const cursor = referralReviewNextCursor(result.cases);
+      if (cursor === nextCursor) throw new Error("The reward reviews cursor did not advance.");
+      setCases(previous => appendUniqueRecords(previous, result.cases!, item => item.id));
+      setTail({ cursor });
+    });
+  }
+
   const reviewsHref = accountSectionHref(locale, "referrals", returnTo);
-  const oldest = cases.length === referralReviewRules.pageSize ? cases.at(-1) : undefined;
   return <div data-account-referral-reviews>
     <AccountRecords locale={locale} title="Reward reviews" items={cases} busy={busy} hashPrefix="review-"
       empty={<AccountFine role="status">{initial === null ? "Reward reviews are temporarily unavailable." : "No older reviews."}</AccountFine>}
@@ -68,9 +94,10 @@ export function AccountReferralReviews({ initial, locale = "en", older = false, 
       </>}
       actions={item => item.canAppeal && <Button type="button" variant="secondary" disabled={busy}
         onClick={() => { setSelected(item); setStatement(""); setError(""); setNotice(""); }}>Appeal</Button>}
-      pagination={(older || oldest) && <AccountSectionActions as="nav" aria-label="Reward review pages">
-        {older && <AccountActionLink href={reviewsHref} prefetch={false}>Latest reviews</AccountActionLink>}
-        {oldest && <AccountActionLink href={`${reviewsHref}&reviewBefore=${encodeURIComponent(`${oldest.updatedAt}_${oldest.id}`)}`} prefetch={false}>Older reviews</AccountActionLink>}
+      continuation={nextCursor && <ShowMore hasMore messages={createMessages(locale)} scope={before} disabled={busy}
+        loading={continuation.loading} failed={continuation.failed} retryable={continuation.retryable} onShowMore={loadMore} />}
+      pagination={before && <AccountSectionActions as="nav" aria-label="Reward review pages">
+        <AccountActionLink href={reviewsHref} prefetch={false}>Latest reviews</AccountActionLink>
       </AccountSectionActions>}
     />
     {selected && <CriteriaDialog id={`${id}-appeal`} title="Appeal reward review" open onCancel={() => { if (!busy) setSelected(null); }} closeLabel="Close appeal" busy={busy}

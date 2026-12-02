@@ -22,8 +22,12 @@ export function userDirectoryWhere(query: UserDirectoryQuery, at: Date): Prisma.
   if (query.access === "active") conditions.push({ codes: { some: active } });
   else if (query.access === "queued") conditions.push({ codes: { none: active, some: queued } });
   else if (query.access === "none") conditions.push({ codes: { none: current } });
-  if (query.plan === "none") conditions.push({ codes: { none: current } });
-  else if (query.plan !== "all") conditions.push({ codes: { some: { ...current, planName: query.plan } } });
+  if (query.plan === "none") conditions.push({ codes: { none: { ...current, planId: { not: null } } } });
+  else if (query.plan !== "all") {
+    const packageFilter = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu.test(query.plan)
+      ? { planId: query.plan } : { planName: query.plan };
+    conditions.push({ codes: { some: { ...current, ...packageFilter } } });
+  }
   if (query.recent !== "all") conditions.push({ lastSignInAt: { gte: new Date(+at - Number(query.recent) * 86_400_000), lte: at } });
   for (const term of userSearchTerms(query.search)) {
     const reference = term.replace(/^[CP]-/iu, "");

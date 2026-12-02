@@ -35,3 +35,8 @@ export function referralReviewCursor(value: unknown): { at: Date; id: string } |
   const stamp = value.slice(0, 24), key = value.slice(25), at = new Date(stamp);
   return value[24] === "_" && id.safeParse(key).success && Number.isFinite(+at) && at.toISOString() === stamp ? { at, id: key } : null;
 }
+/** A full batch keeps its cursor until a later server read confirms it is exhausted. */
+export function referralReviewNextCursor(cases: readonly { readonly id: string; readonly updatedAt: string }[]) {
+  const last = cases.length === referralReviewRules.pageSize ? cases.at(-1) : undefined;
+  return last ? `${last.updatedAt}_${last.id}` : null;
+}

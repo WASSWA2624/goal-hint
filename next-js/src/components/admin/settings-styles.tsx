@@ -47,7 +47,8 @@ export const SectionPanel = styled.section`
   text-align: start;
   &:focus { outline: none; }
   &:focus-visible { ${focusRing} }
-  label:not([data-mode-tile]), legend {
+  label:not([data-mode-tile], [data-floating-field] > label, [data-floating-control] > label),
+  legend:not([data-floating-outline] > legend) {
     font-size: ${({ theme }) => theme.typography.scale.body};
     font-weight: ${({ theme }) => theme.typography.weight.bold};
   }

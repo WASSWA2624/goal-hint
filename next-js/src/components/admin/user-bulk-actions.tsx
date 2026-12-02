@@ -27,10 +27,7 @@ const bulkChoices: readonly { action: BulkAction; label: string; accepts?: (acco
 ];
 
 export function userBulkChoices(selected: readonly UserDirectoryAccount[]): BulkChoice[] {
-  return bulkChoices.flatMap(({ accepts, action, label }) => {
-    const accounts = accepts ? selected.filter(accepts) : selected;
-    return accounts.length ? [{ action, label, accounts }] : [];
-  });
+  return bulkChoices.map(({ accepts, action, label }) => ({ action, label, accounts: accepts ? selected.filter(accepts) : selected }));
 }
 
 function readBulkRows(value: unknown, accountIds: readonly string[]): BulkRow[] | null {
@@ -78,7 +75,7 @@ function parseBulkResult(value: unknown, accounts: readonly UserDirectoryAccount
     if (row.status !== "failed") continue;
     const target = targets.get(row.accountId)!;
     failures.push({ accountId: target.id,
-      identity: target.phone ? `+${formatPhone(target.phone)}` : `Erased account ${target.id}`,
+      identity: target.phone ? `+${formatPhone(target.phone)}` : target.status === "erased" ? "Erased account" : "Account without a phone number",
       message: row.message ?? "The action was refused." });
   }
   return { succeeded: accounts.length - failures.length, failures };

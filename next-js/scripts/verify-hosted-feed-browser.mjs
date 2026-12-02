@@ -240,7 +240,7 @@ async function verifyMore(page, observations, kind, maximum = 2) {
     requireReady(initialRows > 0, `${kind}-append-needs-rows`);
     const started = performance.now();
     diagnostic.phase = `${kind}-load-more-${attempt}`;
-    await button.click({ timeout: remaining(started) });
+    await button.evaluate(control => control.click(), {}, { timeout: remaining(started) });
     const appended = await page.waitForFunction(({ row, identity, initialRows, pagination }) => {
       if (document.querySelector(`${pagination} [data-show-more-status], ${pagination} [data-pagination-retry]`)) return { failed: true };
       const results = Array.from(document.querySelectorAll(row))

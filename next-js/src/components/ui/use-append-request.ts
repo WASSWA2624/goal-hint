@@ -3,7 +3,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { startRequestDeadline } from "../../domain/request-deadline";
 
-type State = Readonly<{ scope: unknown; phase: "idle" | "loading" | "failed" }>;
+type State = Readonly<{ scope: unknown; phase: "idle" | "loading" | "failed"; retryable?: boolean }>;
+
+/** Leave manual retry available for permanent HTTP errors without retrying them in the background. */
+export function isRetryableAppendError(error: unknown) {
+  if (!error || typeof error !== "object" || !("status" in error) || typeof error.status !== "number") return true;
+  return error.status === 0 || error.status >= 500 || error.status === 408 || error.status === 425 || error.status === 429;
+}
+
+export class AppendResponseError extends Error {
+  constructor(readonly status: number) {
+    super(`Continuation request failed (${status}).`);
+  }
+}
 
 /** Keep an append request local and discard results when the list cohort changes. */
 export function useAppendRequest(scope: unknown, deadlineMs?: number) {
@@ -35,15 +47,15 @@ export function useAppendRequest(scope: unknown, deadlineMs?: number) {
       await read(controller.signal);
       controller.signal.throwIfAborted();
       if (active.current?.controller === controller) setState({ scope, phase: "idle" });
-    } catch {
-      if (active.current?.controller === controller) setState({ scope, phase: "failed" });
+    } catch (error) {
+      if (active.current?.controller === controller) setState({ scope, phase: "failed", retryable: isRetryableAppendError(error) });
     } finally {
       clearDeadline?.();
       if (active.current?.controller === controller) active.current = null;
     }
   }
 
-  return { append, cancel, loading: phase === "loading", failed: phase === "failed" };
+  return { append, cancel, loading: phase === "loading", failed: phase === "failed", retryable: phase !== "failed" || state.retryable !== false };
 }
 
 /** An overlapping record keeps its original position in the accumulated list. */

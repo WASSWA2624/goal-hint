@@ -3,23 +3,27 @@
 import { SearchBar } from "@/components/ui/search-bar";
 import { AdvancedFilterDialog } from "@/components/ui/advanced-filter-dialog";
 import { randomId } from "@/components/ui/random-id";
+import { ShowMore } from "@/components/ui/show-more";
+import { AppendResponseError, appendUniqueRecords, useAppendRequest } from "@/components/ui/use-append-request";
 
 import { useId, useRef, useState, type FormEvent } from "react";
 import type { ReferralReviewCase, ReferralReviewGrant, ReferralReviewMutation } from "@/domain/referral-reviews";
-import { referralReviewReasons, referralReviewRules, referralReviewStatuses } from "@/domain/referral-reviews";
+import { referralReviewNextCursor, referralReviewReasons, referralReviewRules, referralReviewStatuses } from "@/domain/referral-reviews";
 import { referralReviewReasonLabel, referralReviewStatusLabel, referralReviewTime } from "@/domain/referral-review-labels";
 import { formatPhone } from "@/domain/phone";
 import { formatSubscriptionExpiry } from "@/domain/subscription-expiry";
+import { createMessages } from "@/i18n/messages";
 import { CriteriaDialog, CriteriaDialogButton } from "@/components/ui/criteria-dialog";
 import { ChevronDownIcon, GiftIcon, PlusIcon } from "@/components/ui/icons";
 import { CheckField, FieldError, Hint, postAdmin, replyMessage, ActionButton, Badge } from "./admin-form";
 import { Drawer, Panel, PanelBody, PanelHead, MetaLine } from "./desk-styles";
-import { RecordWorkspace, RecordFeedback, RecordList, RecordListScroll, RecordListFooter, RecordBack, RecordEmpty, RecordItem,
+import { RecordWorkspace, RecordFeedback, RecordList, RecordListScroll, RecordBack, RecordEmpty, RecordItem,
   RecordItemTitle, RecordRowContent, RecordDetails, RecordCard, RecordScroll, RecordBody, RecordDetailHead, useRecordView } from "./record-workspace";
-import { RecordFormDialog, RecordPrimaryAction, RecordToolbar } from "./record-toolbar";
+import { RecordFormDialog, RecordToolbar } from "./record-toolbar";
 import { ReviewFacts, ReviewField, ReviewForm, ReviewHistory, ReviewFooter } from "./referral-review-styles";
 
 const endpoint = "/api/admin/referral-reviews";
+const messages = createMessages("en");
 const at = (value: string) => formatSubscriptionExpiry(new Date(value));
 const policy = "Shared IPs, households, devices or low/no payments alone are insufficient. Uncertain cases retain their rewards.";
 type Decision = "confirm" | "no-action" | "restore" | "uphold";
@@ -32,7 +36,11 @@ export function ReferralReviewsEditor({ initial }: { initial: readonly ReferralR
   const [source, setSource] = useState(initial), [cases, setCases] = useState(initial ?? []), [available, setAvailable] = useState(initial !== null);
   const [selectedId, setSelectedId] = useState(initial?.[0]?.id ?? ""), [status, setStatus] = useState("all");
   const [savedCase, setSavedCase] = useState<ReferralReviewCase | null>(null);
-  const [before, setBefore] = useState(""), [caseSearch, setCaseSearch] = useState(""), [appliedSearch, setAppliedSearch] = useState("");
+  const [caseSearch, setCaseSearch] = useState(""), [appliedSearch, setAppliedSearch] = useState("");
+  const [tail, setTail] = useState<{ cursor: string | null } | null>(null);
+  const [firstCursor, setFirstCursor] = useState(() => referralReviewNextCursor(initial ?? []));
+  const scope = JSON.stringify([status, appliedSearch]);
+  const continuation = useAppendRequest(scope, 20_000);
   const [filtersOpen, setFiltersOpen] = useState(false), [draftStatus, setDraftStatus] = useState("all");
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
   const [create, setCreate] = useState(false), [decision, setDecision] = useState<Decision | null>(null), [confirmed, setConfirmed] = useState(false);
@@ -41,24 +49,41 @@ export function ReferralReviewsEditor({ initial }: { initial: readonly ReferralR
   const [draft, setDraft] = useState({ requestId: "", grantId: "", reason: referralReviewReasons[0], summary: "", evidenceRef: "" });
   if (source !== initial) {
     setSource(initial); setAvailable(initial !== null);
-    if (!initial) { setCases([]); setSavedCase(null); }
-    else if (status === "all" && !before && !appliedSearch) setCases(initial);
+    if (!initial) { setCases([]); setSavedCase(null); setTail(null); setFirstCursor(null); }
+    else if (status === "all" && !appliedSearch) {
+      setCases(tail ? appendUniqueRecords(initial, cases, item => item.id) : initial);
+      setFirstCursor(referralReviewNextCursor(initial));
+    }
   }
   const selected = cases.find(item => item.id === selectedId) ?? (savedCase?.id === selectedId ? savedCase : undefined);
   const decisions: readonly Decision[] = selected?.status === "open" ? ["no-action", "confirm"]
     : selected?.status === "appealed" ? ["uphold", "restore"] : [];
-  const older = cases.length === referralReviewRules.pageSize ? cases.at(-1) : undefined;
-  async function readCases(nextStatus: string, cursor: string, search: string) {
-    const reply = await postAdmin(endpoint, { action: "search-cases", status: nextStatus, before: cursor || undefined, search });
-    if (!reply.ok || !Array.isArray(reply.body.cases)) throw new Error("Unable to load cases.");
+  const nextCursor = tail ? tail.cursor : firstCursor;
+  async function readCases(nextStatus: string, cursor: string | null, search: string, signal?: AbortSignal) {
+    const reply = await postAdmin(endpoint, { action: "search-cases", status: nextStatus, before: cursor ?? undefined, search }, signal);
+    if (!reply.ok) throw new AppendResponseError(reply.status);
+    if (!Array.isArray(reply.body.cases)) throw new Error("Unable to load cases.");
     return reply.body.cases as ReferralReviewCase[];
   }
-  async function reload(nextStatus = status, cursor = before, nextSearch = appliedSearch) {
+  function loadMore() {
+    if (!nextCursor || lock.current) return;
+    void continuation.append(async signal => {
+      const results = await readCases(status, nextCursor, appliedSearch, signal);
+      signal.throwIfAborted();
+      const cursor = referralReviewNextCursor(results);
+      if (cursor === nextCursor) throw new Error("The referral review cursor did not advance.");
+      setCases(previous => appendUniqueRecords(previous, results, item => item.id));
+      setTail({ cursor });
+    });
+  }
+  async function reload(nextStatus = status, nextSearch = appliedSearch) {
     if (lock.current) return;
+    continuation.cancel();
     lock.current = true; setBusy(true); setError("");
     try {
-      const results = await readCases(nextStatus, cursor, nextSearch);
-      setCases(results); setAvailable(true); setNotice(""); setStatus(nextStatus); setBefore(cursor); setAppliedSearch(nextSearch);
+      const results = await readCases(nextStatus, null, nextSearch);
+      setCases(results); setAvailable(true); setNotice(""); setStatus(nextStatus); setAppliedSearch(nextSearch);
+      setTail(null); setFirstCursor(referralReviewNextCursor(results));
       setSavedCase(null);
       if (!results.some(item => item.id === selectedId)) setSelectedId(results[0]?.id ?? "");
       list.current?.scrollTo({ top: 0 });
@@ -84,6 +109,7 @@ export function ReferralReviewsEditor({ initial }: { initial: readonly ReferralR
   function close() { if (!busy) { request.current++; setGrantLoading(false); setCreate(false); setDecision(null); setError(""); } }
   async function mutate(input: ReferralReviewMutation) {
     if (lock.current) return;
+    continuation.cancel();
     lock.current = true; setBusy(true); setError(""); setNotice("");
     try {
       const reply = await postAdmin(endpoint, input);
@@ -94,12 +120,15 @@ export function ReferralReviewsEditor({ initial }: { initial: readonly ReferralR
       // Keep the saved case available in the detail view while refreshing the original query.
       setCases(previous => {
         const remaining = previous.filter(item => item.id !== updated.id);
-        const belongs = !before && (status === "all" || status === updated.status)
-          && (previous.length !== remaining.length || !appliedSearch);
-        return belongs ? [updated, ...remaining].slice(0, referralReviewRules.pageSize) : remaining;
+        const belongs = (status === "all" || status === updated.status) && (previous.length !== remaining.length || !appliedSearch);
+        return belongs ? [updated, ...remaining] : remaining;
       });
       setCreate(false); setDecision(null); setConfirmed(false); setAvailable(true); setNotice("Case saved.");
-      try { setCases(await readCases(status, before, appliedSearch)); }
+      try {
+        const latest = await readCases(status, null, appliedSearch);
+        setCases(previous => tail ? appendUniqueRecords(latest, previous.filter(item => item.id !== updated.id), item => item.id) : latest);
+        setFirstCursor(referralReviewNextCursor(latest));
+      }
       catch { setNotice("Case saved. Search again to refresh the list."); }
       details.current?.scrollTo({ top: 0 });
       if (input.action === "create") openDetail(createTrigger.current);
@@ -120,15 +149,15 @@ export function ReferralReviewsEditor({ initial }: { initial: readonly ReferralR
   const needsEvidence = decision !== "no-action";
   return <RecordWorkspace $compact $detailOpen={detailOpen && !!selected} data-referral-reviews aria-busy={busy || grantLoading || undefined}>
     <RecordToolbar><h1>Referral review</h1>
-      <form method="post" action={endpoint} role="search" aria-label="Find referral cases" onSubmit={event => { event.preventDefault(); void reload(status, "", caseSearch.trim()); }}>
+      <form method="post" action={endpoint} role="search" aria-label="Find referral cases" onSubmit={event => { event.preventDefault(); void reload(status, caseSearch.trim()); }}>
         <SearchBar label="Find a case" value={caseSearch} maxLength={60} autoComplete="off" disabled={busy} submitLabel="Search"
           onChange={event => setCaseSearch(event.currentTarget.value)}
           filters={{ label: "Advanced filters", dialogId: `${id}-filters`, open: filtersOpen, count: Number(status !== "all"),
             onOpen: () => { setDraftStatus(status); setFiltersOpen(true); } }}
-          trailingAction={<RecordPrimaryAction label="Add new case" icon={<PlusIcon />} disabled={busy} aria-haspopup="dialog" onClick={event => openCreate(event.currentTarget)} />} />
+          actions={[{ label: "Add new case", icon: <PlusIcon />, hasPopup: "dialog", onClick: event => openCreate(event.currentTarget) }]} />
       </form>
       {filtersOpen && <AdvancedFilterDialog id={`${id}-filters`} open closeLabel="Close referral filters" onCancel={() => setFiltersOpen(false)}
-        onReset={() => setDraftStatus("all")} onApply={() => { setFiltersOpen(false); void reload(draftStatus, ""); }}>
+        onReset={() => setDraftStatus("all")} onApply={() => { setFiltersOpen(false); void reload(draftStatus); }}>
         <ReviewField label="Status"><select value={draftStatus} onChange={event => setDraftStatus(event.currentTarget.value)}>
           <option value="all">All cases</option>{referralReviewStatuses.map(value => <option key={value} value={value}>{referralReviewStatusLabel[value]}</option>)}
         </select></ReviewField>
@@ -144,11 +173,10 @@ export function ReferralReviewsEditor({ initial }: { initial: readonly ReferralR
           <RecordRowContent icon={<GiftIcon />} primary={<><RecordItemTitle>{item.reference}</RecordItemTitle><Badge $tone={caseTone(item.status)}>{referralReviewStatusLabel[item.status]}</Badge></>}
             secondary={<>{item.holderPhone ? `+${formatPhone(item.holderPhone)}` : "Erased account"} · <time dateTime={item.updatedAt}>{at(item.updatedAt)}</time></>} />
         </RecordItem></li>) : available && <li><RecordEmpty>{appliedSearch || status !== "all" ? "No matching cases" : "No cases"}</RecordEmpty></li>}
+        {nextCursor && <li><ShowMore hasMore messages={messages} scope={scope} disabled={busy} loading={continuation.loading}
+          failed={continuation.failed} retryable={continuation.retryable} onShowMore={loadMore} /></li>}
       </RecordListScroll>
-      {(before || older) && <RecordListFooter>
-        {before && <ActionButton type="button" disabled={busy} onClick={() => void reload(status, "")}>Latest</ActionButton>}
-        {older && <ActionButton type="button" disabled={busy} onClick={() => void reload(status, `${older.updatedAt}_${older.id}`)}>Older</ActionButton>}
-      </RecordListFooter>}</RecordList>
+    </RecordList>
     <RecordDetails id={`${id}-detail`} aria-label="Selected case">
       <RecordBack onClick={closeDetail} disabled={busy}>Back to cases</RecordBack>
       <RecordCard>

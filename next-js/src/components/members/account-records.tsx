@@ -37,10 +37,11 @@ const Workspace = styled(RecordWorkspace)`
   }
 `;
 
-export function AccountRecords<T extends { id: string }>({ title, items, row, detail, actions, toolbar, pagination, empty, feedback,
+export function AccountRecords<T extends { id: string }>({ title, items, row, detail, actions, toolbar, pagination, continuation, empty, feedback,
   busy, hashPrefix, locale = "en" }: {
   title: string; items: readonly T[]; row: (item: T) => ReactNode; detail: (item: T) => ReactNode; actions?: (item: T) => ReactNode;
-  toolbar?: ReactNode; pagination?: ReactNode; empty?: ReactNode; feedback?: ReactNode; busy?: boolean; hashPrefix?: string; locale?: string;
+  toolbar?: ReactNode; pagination?: ReactNode; continuation?: ReactNode; empty?: ReactNode; feedback?: ReactNode; busy?: boolean;
+  hashPrefix?: string; locale?: string;
 }) {
   const id = useId();
   const [selectedId, setSelectedId] = useState<string>();
@@ -83,6 +84,7 @@ export function AccountRecords<T extends { id: string }>({ title, items, row, de
               openDetail(event.currentTarget, { selection: item.id });
             }}>{row(item)}</RecordItem>
         </li>)}
+        {continuation && <li>{continuation}</li>}
       </RecordListScroll> : <RecordEmpty>{empty}</RecordEmpty>}
       {pagination && <RecordListFooter>{pagination}</RecordListFooter>}
     </RecordList>

@@ -57,8 +57,8 @@ def user_mutations(origin):
     baseline = snapshot()
     try:
         action({"action": "note", "value": "x" * 501}, 400)
-        action({"action": "note", "value": "Synthetic updated private note"})
-        assert account(snapshot())["ownerNote"] == "Synthetic updated private note"
+        action({"action": "note", "value": "Synthetic updated private note"}, 400)
+        assert account(snapshot())["ownerNote"] == account(baseline)["ownerNote"]
         action({"action": "block", "value": "Verified synthetic restriction"})
         assert account(snapshot())["status"] == "blocked" and account(snapshot())["devices"] == 0
         action({"action": "unblock", "value": "Verified synthetic caller"})
@@ -306,6 +306,11 @@ def password_requests_api(origin):
 
     try:
         assert fixture_json(origin, endpoint + "?count=1") == (200, {"pendingCount": 1})
+        status, page = fixture_json(origin, endpoint + "?" + urlencode({"q": "+256 700 000 101", "limit": 1}))
+        assert status == 200 and page["pendingCount"] == 1 and page["next"] is None
+        assert [row["id"] for row in page["requests"]] == [request_id]
+        assert fixture_json(origin, endpoint + "?status=link-generated")[1]["requests"] == []
+        assert fixture_json(origin, endpoint + "?limit=101")[0] == 400
         assert fixture_json(origin, detail_url, headers={"Cookie": ""})[0] == 401
         assert fixture_json(origin, endpoint, {"id": request_id, "action": "generate-link", "generation": 0}, headers={"Sec-Fetch-Site": "cross-site"})[0] == 403
         assert act("generate-link", generation=0)[0] == 409
@@ -320,6 +325,8 @@ def password_requests_api(origin):
         assert fixture_json(origin, endpoint + "?count=1") == (200, {"pendingCount": 0})
         assert fixture_json(origin, detail_url)[1]["request"]["link"] == first["link"]
         assert set(fixture_json(origin, endpoint)[1]["requests"][0]) == {"id", "phone", "requestedAt", "status"}
+        assert [row["id"] for row in fixture_json(origin, endpoint + "?status=link-generated")[1]["requests"]] == [request_id]
+        assert fixture_json(origin, endpoint + "?status=expired")[1]["requests"] == []
         assert act("mark-sent", generation=1, channel="sms", confirmed=False)[0] == 400
         status, result = act("mark-sent", generation=1, channel="whatsapp", confirmed=True)
         assert status == 200 and result["request"]["markedSentChannel"] == "whatsapp" and result["request"]["markedSentAt"]
@@ -526,7 +533,7 @@ def payment_filters_rendering(origin):
         second, second_ids = queue("?page=2")
         assert len(first_ids) == 30 and len(second_ids) == 2 and not set(first_ids) & set(second_ids)
         no_match(r'data-payment-count|30 of 32 requests', first)
-        match(r'<button\b[^>]*data-show-more[^>]*>[\s\S]*?Show More', first)
+        match(r'<button\b[^>]*data-show-more[^>]*>[\s\S]*?Load More', first)
         no_match(r'data-show-more|data-numbered-pagination', second)
         assert first.index("data-payment-queue-scroll") < first.index('data-show-more') < first.index('id="payment-review"')
         legacy = [payment for page in (1, 2) for payment in fixture_json(origin, f"/api/admin/payments?tab=pending&page={page}")[1]["payments"]]
@@ -648,7 +655,7 @@ def main():
                 assert removed not in html, (path, removed)
             if path=="/admin/payments":assert "(1) Payments" in response.text
         note = request(server.origin, "/admin/users?accountId=00000000-0000-4000-8000-000000000100&action=note")
-        assert note.status == 200 and "Save note" in visible_html(note.text)
+        assert note.status == 200 and "Save note" not in visible_html(note.text)
         for action in ["approve", "manual"]:
             endpoint = "/api/admin/payments/00000000-0000-4000-8000-000000000200" if action == "approve" else "/api/admin/codes"
             body = {"action": action, "id": "00000000-0000-4000-8000-000000000100", "phone": "256700000101", "planId": "00000000-0000-4000-8000-000000000001", "amount": 0, "note": "Synthetic acceptance grant"}

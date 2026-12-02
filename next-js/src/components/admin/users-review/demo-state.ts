@@ -27,7 +27,7 @@ function withDetail(record: UserReviewRecord, detail: OwnerUser, network = recor
 }
 
 function emptyAccount(accountId: string, phone: string): UserReviewRecord {
-  const detail: OwnerUser = { id: accountId, phone, blockedAt: null, blockedReason: null, ownerNote: null, erasedAt: null,
+  const detail: OwnerUser = { id: accountId, phone, blockedAt: null, blockedReason: null, erasedAt: null,
     lastSignInAt: stamp, codes: [], submissions: [], devices: [], creditUgx: 0, autoRenew: false, autoRenewPlanName: null, wallet: [] };
   return { id: accountId, phone, status: "open", lastSignInAt: stamp, network: null, detail };
 }
@@ -56,7 +56,7 @@ function seedUsers(): UserReviewRecord[] {
     const deviceCount = !erased && !blocked && code.status === "active" && codes.length ? index % 3 + 1 : 0;
     const creditUgx = erased ? 0 : index % 7 === 4 ? -2000 : index % 4 === 0 ? 5000 : index % 5 === 0 ? 1500 : 0;
     const detail: OwnerUser = { id: accountId, phone, blockedAt: blocked ? instant(-subscriptionDayMs) : null,
-      blockedReason: blocked ? "Fictional account review" : null, ownerNote: !erased && index % 3 === 0 ? "Fictional account for user interface review." : null,
+      blockedReason: blocked ? "Fictional account review" : null,
       erasedAt: erased ? instant(-subscriptionDayMs) : null, lastSignInAt, codes,
       submissions: index % 4 !== 3 ? [{ id: id(500 + index), reference: `P-SAMPLE${String(index + 1).padStart(2, "0")}`,
         status: state === 4 ? "pending" : "approved", purpose: "plan", planName: plan.name, claimedAmountUgx: plan.priceUgx,
@@ -164,15 +164,11 @@ export function useUserDemo() {
     if (detail.erasedAt) return refused();
     if (body.action === "erase") {
       if (body.confirmed !== true) return invalid("Confirm the sample erasure first.");
-      update(account.id, { ...detail, phone: null, erasedAt: stamp, blockedReason: null, ownerNote: null, devices: [], autoRenew: false,
+      update(account.id, { ...detail, phone: null, erasedAt: stamp, blockedReason: null, devices: [], autoRenew: false,
         autoRenewPlanName: null, creditUgx: Math.min(0, detail.creditUgx), codes: detail.codes.map(code => ({ ...code, phone: null })),
         wallet: detail.creditUgx > 0 ? [{ id: id(sequence.current++), kind: "adjustment", amountUgx: -detail.creditUgx, balanceAfter: 0,
           createdAt: stamp, actor: "admin", note: "Forfeited when the sample account was erased", payment: null, period: null }, ...detail.wallet] : detail.wallet });
       return answer({ status: "saved" });
-    }
-    if (body.action === "note") {
-      if (typeof body.value !== "string" || body.value.length > 500) return invalid("Use an account note of at most 500 characters.");
-      update(account.id, { ...detail, ownerNote: body.value.trim() || null }); return answer({ status: "saved" });
     }
     if (body.action === "block" || body.action === "unblock") {
       if (!shortReason(body.value)) return invalid("Provide a reason of at most 200 characters.");

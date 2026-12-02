@@ -5,17 +5,24 @@ import styled from "styled-components";
 import { ButtonLink, SelectInput } from "@/components/ui/controls";
 import { CriteriaDialog, CriteriaDialogButton } from "@/components/ui/criteria-dialog";
 import { KeyIcon } from "@/components/ui/icons";
+import { SearchBar } from "@/components/ui/search-bar";
+import { ShowMore } from "@/components/ui/show-more";
+import { appendUniqueRecords, useAppendRequest } from "@/components/ui/use-append-request";
+import { AppLoading } from "@/components/navigation/navigation-progress";
 import { authCopy } from "@/i18n/messages/auth";
-import { adminPasswordRequestsApi, passwordRequestOwnershipMethods, passwordRequestSentChannels, passwordRequestStatusLabels,
-  type PasswordRequestDetails, type PasswordRequestMutation, type PasswordRequestOwnershipMethod, type PasswordRequestRow, type PasswordRequestSentChannel } from "@/domain/admin-password-requests";
+import { useMessages } from "@/i18n/use-messages";
+import { adminPasswordRequestsApi, passwordRequestFilters, passwordRequestListParameters, passwordRequestMaximumPageSize, passwordRequestOwnershipMethods,
+  passwordRequestPageSize, passwordRequestPassiveReadHeader, passwordRequestSentChannels, passwordRequestStatusLabels, type PasswordRequestCursor, type PasswordRequestDetails,
+  type PasswordRequestFilter, type PasswordRequestListQuery, type PasswordRequestMutation, type PasswordRequestOwnershipMethod, type PasswordRequestPage,
+  type PasswordRequestRow, type PasswordRequestSentChannel } from "@/domain/admin-password-requests";
 import { passwordResetMessage, whatsappDraftHref } from "@/domain/password-reset-links";
 import { formatPhone, smsHref, telHref } from "@/domain/phone";
 import { startRequestDeadline } from "@/domain/request-deadline";
 import { formatSubscriptionExpiry } from "@/domain/subscription-expiry";
 import { ActionButton, Badge, ButtonRow, CheckField, FieldError, FormStack, Hint, adminControl, postAdmin, replyMessage } from "./admin-form";
-import { CopyTextButton } from "./copy-text-button";
+import { CopyContact, CopyTextButton } from "./copy-text-button";
 import { Panel, PanelBody, PanelHead } from "./desk-styles";
-import { refreshPendingPasswordRequests } from "./pending-password-requests";
+import { publishPendingPasswordRequests, refreshPendingPasswordRequests, subscribePasswordRequestList } from "./pending-password-requests";
 import { RecordToolbar } from "./record-toolbar";
 import { RecordBack, RecordBody, RecordCard, RecordDetailHead, RecordDetails, RecordEmpty, RecordFeedback, RecordItem, RecordItemTitle,
   RecordList, RecordListScroll, RecordListTools, RecordRowContent, RecordScroll, RecordWorkspace, useRecordView } from "./record-workspace";
@@ -26,6 +33,7 @@ type Confirmation = Readonly<{ action: ConfirmationAction; generation: number }>
 const unavailable = "Password requests are temporarily unavailable. Try again.";
 const detailUnavailable = "This password request is temporarily unavailable. Try again.";
 const readDeadlineMs = 30_000;
+const defaultQuery: PasswordRequestListQuery = { search: "", status: "all" };
 type ReadKind = "list" | "detail";
 
 function RequestTime({ value }: { value: string }) {
@@ -36,8 +44,9 @@ function RequestStatus({ status }: { status: PasswordRequestRow["status"] }) {
   return <Badge $tone={status === "pending" ? "warning" : status === "completed" ? "good" : "muted"}>{passwordRequestStatusLabels[status]}</Badge>;
 }
 
-async function readRequests<T>(query: string, signal: AbortSignal): Promise<T> {
-  const response = await fetch(`${adminPasswordRequestsApi}${query}`, { cache: "no-store", signal });
+async function readRequests<T>(query: string, signal: AbortSignal, passive = false): Promise<T> {
+  const response = await fetch(`${adminPasswordRequestsApi}${query}`, { cache: "no-store", signal,
+    ...(passive ? { headers: { [passwordRequestPassiveReadHeader]: "1" } } : {}) });
   if (response.status === 401 || response.status === 403) throw new RequestReadError(response.status, authCopy.ownerSessionEnded);
   if (!response.ok) {
     const body = await response.json().catch(() => null);
@@ -50,10 +59,39 @@ class RequestReadError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
+async function readPage(query: PasswordRequestListQuery, limit: number, signal: AbortSignal, after?: PasswordRequestCursor, passive = false) {
+  const page = await readRequests<PasswordRequestPage>(`?${passwordRequestListParameters(query, limit, after)}`, signal, passive);
+  signal.throwIfAborted();
+  if (!Array.isArray(page.requests) || page.next === undefined) throw new Error(unavailable);
+  return page;
+}
+
+async function readPrefix(query: PasswordRequestListQuery, length: number, signal: AbortSignal, passive: boolean): Promise<PasswordRequestPage> {
+  const first = await readPage(query, Math.min(length, passwordRequestMaximumPageSize), signal, undefined, passive);
+  let { requests, next } = first;
+  while (next && requests.length < length) {
+    const page = await readPage(query, Math.min(length - requests.length, passwordRequestMaximumPageSize), signal, next, passive);
+    requests = appendUniqueRecords(requests, page.requests, row => row.id);
+    next = page.next;
+  }
+  return { requests, next, pendingCount: first.pendingCount };
+}
+
 export function PasswordRequestsEditor({ initialRequestId }: { initialRequestId?: string }) {
   const id = useId();
+  const messages = useMessages();
   const { detailOpen, openDetail, closeDetail } = useRecordView({ initiallyOpen: !!initialRequestId });
-  const [rows, setRows] = useState<readonly PasswordRequestRow[] | null>(null);
+  const [query, setQuery] = useState(defaultQuery);
+  const queryRef = useRef(defaultQuery);
+  const scope = passwordRequestListParameters(query, passwordRequestPageSize).toString();
+  const [search, setSearch] = useState("");
+  const [draftFilter, setDraftFilter] = useState<PasswordRequestFilter | null>(null);
+  const filterTrigger = useRef<HTMLButtonElement>(null);
+  const [list, setList] = useState<PasswordRequestPage | null>(null);
+  const latestList = useRef<PasswordRequestPage | null>(null);
+  const pagination = useAppendRequest(scope, readDeadlineMs);
+  const appending = useRef<AbortSignal | null>(null);
+  const rows = list?.requests;
   const [selectedId, setSelectedId] = useState<string | null>(initialRequestId ?? null);
   const [detail, setDetail] = useState<PasswordRequestDetails | null>(null);
   const [listBusy, setListBusy] = useState(true);
@@ -75,10 +113,10 @@ export function PasswordRequestsEditor({ initialRequestId }: { initialRequestId?
   const confirmationTrigger = useRef<HTMLButtonElement>(null);
   const detailActionBusy = detailBusy || saving || sessionEnded;
 
-  function updateDetail(request: PasswordRequestDetails) {
-    setDetail(request);
-    setRows(previous => previous?.map(row => row.id === request.id ?
-      { id: request.id, phone: request.phone, requestedAt: request.requestedAt, status: request.status } : row) ?? null);
+  function updateList(page: PasswordRequestPage | null) {
+    latestList.current = page;
+    setList(page);
+    if (typeof page?.pendingCount === "number") publishPendingPasswordRequests(page.pendingCount);
   }
 
   function cancelReads() {
@@ -90,10 +128,12 @@ export function PasswordRequestsEditor({ initialRequestId }: { initialRequestId?
   function endSession() {
     accessEnded.current = true;
     cancelReads();
+    pagination.cancel();
     setSessionEnded(true);
     setListBusy(false);
     setDetailBusy(false);
-    setRows(null);
+    updateList(null);
+    publishPendingPasswordRequests(null);
     setDetail(null);
     setConfirmation(null);
     setNotice("");
@@ -104,7 +144,8 @@ export function PasswordRequestsEditor({ initialRequestId }: { initialRequestId?
 
   async function read(requestId: string | null, quiet = false) {
     const kind = requestId === null ? "list" : "detail";
-    if (accessEnded.current || writing.current || quiet && reading.current[kind]) return;
+    const activeAppend = appending.current && !appending.current.aborted;
+    if (accessEnded.current || writing.current || quiet && (reading.current[kind] || kind === "list" && activeAppend)) return;
     reading.current[kind]?.abort();
     const controller = new AbortController();
     const clearDeadline = startRequestDeadline(controller, readDeadlineMs);
@@ -114,17 +155,17 @@ export function PasswordRequestsEditor({ initialRequestId }: { initialRequestId?
     if (!quiet) { setBusy(true); setReadError(""); }
     try {
       if (requestId === null) {
-        const { requests } = await readRequests<{ requests: readonly PasswordRequestRow[] }>("", controller.signal);
+        const criteria = queryRef.current;
+        const page = await readPrefix(criteria, Math.max(passwordRequestPageSize, latestList.current?.requests.length ?? 0), controller.signal, quiet);
         if (reading.current.list !== controller) return;
         controller.signal.throwIfAborted();
-        if (!Array.isArray(requests)) throw new Error(unavailable);
-        setRows(requests);
+        updateList(page);
       } else {
-        const { request } = await readRequests<{ request: PasswordRequestDetails }>(`?id=${encodeURIComponent(requestId)}`, controller.signal);
+        const { request } = await readRequests<{ request: PasswordRequestDetails }>(`?id=${encodeURIComponent(requestId)}`, controller.signal, quiet);
         if (reading.current.detail !== controller) return;
         controller.signal.throwIfAborted();
         if (request?.id !== requestId) throw new Error(detailUnavailable);
-        updateDetail(request);
+        setDetail(request);
       }
       setReadError("");
     } catch (failure) {
@@ -148,8 +189,46 @@ export function PasswordRequestsEditor({ initialRequestId }: { initialRequestId?
     }
   }
 
-  const recheckDetail = useEffectEvent(() => {
-    if (detailOpen && selectedId && document.visibilityState === "visible") void read(selectedId, true);
+  function appendPage() {
+    const current = latestList.current;
+    if (!current?.next || listBusy || writing.current || accessEnded.current) return;
+    reading.current.list?.abort();
+    delete reading.current.list;
+    const criteria = queryRef.current;
+    const cursor = current.next;
+    void pagination.append(async signal => {
+      appending.current = signal;
+      try {
+        const page = await readPage(criteria, passwordRequestPageSize, signal, cursor);
+        if (latestList.current === current && queryRef.current === criteria) {
+          updateList({ ...page, requests: appendUniqueRecords(current.requests, page.requests, row => row.id) });
+        }
+      } catch (failure) {
+        if (!signal.aborted && failure instanceof RequestReadError && (failure.status === 401 || failure.status === 403)) endSession();
+        throw failure;
+      } finally {
+        if (appending.current === signal) appending.current = null;
+      }
+    });
+  }
+
+  function applyQuery(criteria: PasswordRequestListQuery) {
+    if (criteria.search === query.search && criteria.status === query.status) return;
+    queryRef.current = criteria;
+    pagination.cancel();
+    updateList(null);
+    setQuery(criteria);
+    void read(null);
+  }
+
+  function dismissFilters() {
+    setDraftFilter(null);
+    requestAnimationFrame(() => filterTrigger.current?.focus({ preventScroll: true }));
+  }
+
+  const recheckList = useEffectEvent(() => {
+    void read(null, true);
+    if (detailOpen && selectedId) void read(selectedId, true);
   });
   const readInitialRequests = useEffectEvent((requestId?: string) => {
     void read(null);
@@ -160,12 +239,9 @@ export function PasswordRequestsEditor({ initialRequestId }: { initialRequestId?
     return () => window.clearTimeout(start);
   }, [initialRequestId]);
   useEffect(() => {
-    const recheck = () => recheckDetail();
-    window.addEventListener("focus", recheck);
-    document.addEventListener("visibilitychange", recheck);
+    const unsubscribe = subscribePasswordRequestList(() => recheckList());
     return () => {
-      window.removeEventListener("focus", recheck);
-      document.removeEventListener("visibilitychange", recheck);
+      unsubscribe();
       cancelReads();
     };
   }, []);
@@ -176,8 +252,8 @@ export function PasswordRequestsEditor({ initialRequestId }: { initialRequestId?
     const expiry = setTimeout(() => {
       setDetail(current => current?.id === detail.id && current.generation === detail.generation
         ? { ...current, status: "expired", link: null } : current);
-      setRows(previous => previous?.map(row => row.id === detail.id && row.status === "link-generated" ? { ...row, status: "expired" } : row) ?? null);
       setConfirmation(current => current?.action === "sent" ? null : current);
+      void refreshPendingPasswordRequests(true);
     }, Math.max(0, expiresAt - Date.now()));
     return () => clearTimeout(expiry);
   }, [detail]);
@@ -216,12 +292,14 @@ export function PasswordRequestsEditor({ initialRequestId }: { initialRequestId?
     writing.current = true;
     const restartList = !!reading.current.list;
     cancelReads();
+    if (appending.current) pagination.cancel();
     setListBusy(false);
     setDetailBusy(false);
     setSaving(true);
     setError("");
     setNotice("");
     let refreshDetail = false;
+    let updateQueue = false;
     try {
       const reply = await postAdmin(adminPasswordRequestsApi, input);
       if (!reply.ok) {
@@ -232,16 +310,16 @@ export function PasswordRequestsEditor({ initialRequestId }: { initialRequestId?
       }
       const request = reply.body.request as PasswordRequestDetails | undefined;
       if (request?.id !== input.id) { setError(unavailable); return; }
-      updateDetail(request);
+      setDetail(request);
       setConfirmation(null);
       setNotice(input.action === "verify-ownership" ? "Ownership verification recorded."
         : input.action === "mark-sent" ? "Your sending declaration was recorded." : "Password reset link generated.");
-      if (input.action === "generate-link") void refreshPendingPasswordRequests(true);
+      updateQueue = input.action === "generate-link";
       requestAnimationFrame(() => detailsScroll.current?.focus({ preventScroll: true }));
     } finally {
       writing.current = false;
       setSaving(false);
-      if (restartList) void read(null);
+      if (restartList || updateQueue) void read(null, !!latestList.current);
       if (refreshDetail) void read(input.id, true);
     }
   }
@@ -263,23 +341,29 @@ export function PasswordRequestsEditor({ initialRequestId }: { initialRequestId?
   }
 
   return <RecordWorkspace $compact $detailOpen={detailOpen} data-password-requests data-analytics-ignore aria-busy={saving || undefined}>
-    <RequestToolbar><h1>Password Requests</h1><ActionButton type="button" disabled={listBusy || saving || sessionEnded} onClick={() => {
-      setNotice("");
-      void read(null);
-      if (selectedId && detailOpen) void read(selectedId, true);
-      void refreshPendingPasswordRequests(true);
-    }}>Refresh requests</ActionButton></RequestToolbar>
+    <AppLoading active={listBusy || detailBusy || saving} />
+    <RecordToolbar><h1>Password Requests</h1>
+      <SearchBar label="Search password requests" value={search} maxLength={80} onChange={event => setSearch(event.target.value)}
+        submitLabel="Search" onSearch={() => applyQuery({ ...query, search: search.trim() })} disabled={saving || sessionEnded}
+        filterButtonRef={filterTrigger} filters={{ label: "Filters", dialogId: `${id}-filters`, open: draftFilter !== null,
+          count: Number(query.status !== "all"), onOpen: () => { if (!writing.current && !accessEnded.current) setDraftFilter(query.status); } }} />
+    </RecordToolbar>
     {sessionEnded && <RecordFeedback><FieldError role="alert">{authCopy.ownerSessionEnded}</FieldError></RecordFeedback>}
     <RecordList aria-label="Password requests" aria-busy={listBusy || undefined}>
-      {listError && <RecordListTools><FieldError role="alert">{listError}</FieldError></RecordListTools>}
-      <RecordListScroll aria-label="Requests" tabIndex={0}>{rows?.length ? rows.map(row => <li key={row.id}>
+      {listError && <RecordListTools><FieldError role="alert">{listError}</FieldError>
+        <ActionButton type="button" disabled={listBusy || saving} onClick={() => void read(null)}>Retry requests</ActionButton></RecordListTools>}
+      <RecordListScroll aria-label="Requests" tabIndex={0}>{rows?.length ? rows.map(row => <RequestRow key={row.id}>
         <RecordItem type="button" aria-current={row.id === selectedId ? "true" : undefined} aria-controls={`${id}-detail`}
           aria-label={`Open password request for +${formatPhone(row.phone)}, ${passwordRequestStatusLabels[row.status]}, ${formatSubscriptionExpiry(new Date(row.requestedAt))}`}
           disabled={saving} onClick={event => open(event, row.id)}>
           <RecordRowContent icon={<KeyIcon />} primary={<><RecordItemTitle>+{formatPhone(row.phone)}</RecordItemTitle><RequestStatus status={row.status} /></>}
             secondary={<><RequestTime value={row.requestedAt} /> · Open</>} />
         </RecordItem>
-      </li>) : rows && <li><RecordEmpty>No password requests</RecordEmpty></li>}</RecordListScroll>
+        <CopyContact phone={row.phone} compact />
+      </RequestRow>) : rows && <li><RecordEmpty>No password requests</RecordEmpty></li>}
+        {list?.next && <li><ShowMore hasMore scope={scope} messages={messages} onShowMore={appendPage}
+          loading={pagination.loading} failed={pagination.failed} retryable={pagination.retryable} disabled={listBusy || saving || sessionEnded} /></li>}
+      </RecordListScroll>
     </RecordList>
     <RecordDetails id={`${id}-detail`} aria-label="Selected password request" aria-busy={detailBusy || undefined}>
       <RecordBack onClick={closeDetail} disabled={saving}>Back to requests</RecordBack>
@@ -335,6 +419,16 @@ export function PasswordRequestsEditor({ initialRequestId }: { initialRequestId?
           </RecordBody> : !selectedId && !sessionEnded && <RecordEmpty><h2>Open a password request</h2></RecordEmpty>}
       </RecordScroll></RecordCard>
     </RecordDetails>
+    {draftFilter !== null && <CriteriaDialog id={`${id}-filters`} title="Password request filters" open onCancel={dismissFilters}
+      closeLabel="Close filters" cancelLabel="Cancel" applyLabel="Apply filters" resetLabel="Reset" onReset={() => setDraftFilter("all")}
+      onApply={() => { applyQuery({ search: search.trim(), status: draftFilter }); dismissFilters(); }}>
+      <FormStack role="group" aria-label="Request status">
+        {passwordRequestFilters.map(status => <CheckField key={status}>
+          <input type="radio" name={`${id}-request-status`} checked={draftFilter === status} onChange={() => setDraftFilter(status)} />
+          {status === "all" ? "All" : passwordRequestStatusLabels[status]}
+        </CheckField>)}
+      </FormStack>
+    </CriteriaDialog>}
     {confirmation && detail && <CriteriaDialog id={`${id}-confirmation`} title={confirmationTitle} open onCancel={dismissConfirmation} closeLabel="Close" busy={saving}
       footer={<><CriteriaDialogButton type="button" variant="secondary" disabled={saving} onClick={dismissConfirmation}>Cancel</CriteriaDialogButton>
         <CriteriaDialogButton type="button" disabled={saving || !canConfirm} onClick={confirm}>{confirmationTitle}</CriteriaDialogButton></>}>
@@ -358,9 +452,11 @@ export function PasswordRequestsEditor({ initialRequestId }: { initialRequestId?
   </RecordWorkspace>;
 }
 
-const RequestToolbar = styled(RecordToolbar)`
+const RequestRow = styled.li`
+  display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
+  gap: var(--gh-spacing-1);
 `;
 
 const DraftField = styled.textarea`

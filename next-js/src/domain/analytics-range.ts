@@ -1,5 +1,5 @@
 import { addReportingDays, parseReportingDate, type ReportingDate } from "./calendar.ts";
-import { analyticsRules, type ComparisonMode } from "./analytics.ts";
+import { analyticsFilterKeys, analyticsRules, comparisonModes, type AnalyticsFilterKey, type AnalyticsReport, type ComparisonMode, type ReportQuery } from "./analytics.ts";
 
 /** Dashboard periods are whole reporting days in the site's Kampala (EAT) calendar. */
 export const analyticsPresets = Object.freeze({
@@ -14,7 +14,37 @@ export const analyticsPresets = Object.freeze({
 });
 export type AnalyticsPreset = keyof typeof analyticsPresets;
 export type DateRange = Readonly<{ from: ReportingDate; to: ReportingDate }>;
+export type AnalyticsSelection = DateRange & Readonly<{ preset: AnalyticsPreset | "custom" }>;
+export type AnalyticsDashboardFilters = Partial<Record<AnalyticsFilterKey, Readonly<{ value: string; label: string }>>>;
+export type AnalyticsDashboardState = Readonly<{ selection: AnalyticsSelection; compare: ComparisonMode; filters: AnalyticsDashboardFilters }>;
+export type InitialAnalyticsReport = Readonly<{ report: AnalyticsReport } | { error: string }>;
 export type Granularity = "hour" | "day" | "week";
+
+export function readAnalyticsDashboardState(today: ReportingDate, parameters?: Pick<URLSearchParams, "get">): AnalyticsDashboardState {
+  const preset = parameters?.get("period");
+  let selection: AnalyticsSelection = { preset: "last-30", ...presetRange("last-30", today) };
+  if (preset && Object.hasOwn(analyticsPresets, preset)) {
+    selection = { preset: preset as AnalyticsPreset, ...presetRange(preset as AnalyticsPreset, today) };
+  } else if (preset === "custom") {
+    try {
+      const from = parseReportingDate(parameters?.get("from")), to = parseReportingDate(parameters?.get("to"));
+      if (from <= to) selection = { preset: "custom", from, to };
+    } catch { /* Fall back to the default period. */ }
+  }
+  const compareValue = parameters?.get("compare");
+  const compare = (comparisonModes as readonly (string | null | undefined)[]).includes(compareValue) ? compareValue as ComparisonMode : "previous";
+  const filters: AnalyticsDashboardFilters = {};
+  for (const key of analyticsFilterKeys) {
+    const value = parameters?.get(`f.${key}`);
+    if (value) filters[key] = { value, label: parameters?.get(`l.${key}`) ?? value };
+  }
+  return { selection, compare, filters };
+}
+
+export function analyticsDashboardQuery({ selection, compare, filters }: AnalyticsDashboardState): ReportQuery {
+  return { from: selection.from, to: selection.to, compare,
+    filters: Object.fromEntries(Object.entries(filters).map(([key, filter]) => [key, filter.value])) };
+}
 
 const DAY_MS = 86_400_000;
 const day = (value: ReportingDate) => Date.parse(`${value}T00:00:00Z`) / DAY_MS;

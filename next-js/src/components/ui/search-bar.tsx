@@ -1,14 +1,26 @@
 "use client";
 
-import { useId, type ComponentPropsWithRef, type ReactNode, type Ref } from "react";
+import { useId, type ComponentPropsWithRef, type MouseEvent, type ReactNode, type Ref } from "react";
 import styled, { css } from "styled-components";
 import { controlBodyHeight, controlRow } from "./control-layout";
 import { floatingControl, floatingFieldState, floatingLabel, floatingOutline } from "./floating-field-styles";
 import { FloatingOutline } from "./floating-outline";
 import { textFieldSurface } from "./filled-surfaces";
 import { FilterDialogTrigger } from "./filter-dialog-trigger";
+import { filterButtonColors, focusRing } from "./filter-chrome";
 import { SearchIcon } from "./icons";
 import { media } from "@/styles/theme";
+
+type SearchAction = {
+  label: string;
+  icon: ReactNode;
+  onClick: (event: MouseEvent<HTMLButtonElement>) => void;
+  disabled?: boolean;
+  id?: string;
+  expanded?: boolean;
+  controls?: string;
+  hasPopup?: "dialog" | "menu";
+};
 
 export type SearchBarProps = Omit<ComponentPropsWithRef<"input">, "type" | "children" | "aria-label"> & {
   label: string;
@@ -17,6 +29,7 @@ export type SearchBarProps = Omit<ComponentPropsWithRef<"input">, "type" | "chil
   submitDisabled?: boolean;
   /** Local actions inside another form use a button instead of submitting that form. */
   onSearch?: () => void;
+  actions?: readonly SearchAction[];
   trailingAction?: ReactNode;
   filterButtonRef?: Ref<HTMLButtonElement>;
   filters?: {
@@ -31,8 +44,16 @@ export type SearchBarProps = Omit<ComponentPropsWithRef<"input">, "type" | "chil
 };
 
 const Row = styled.div`
-  display: flex; gap: var(--gh-spacing-1_5); min-inline-size: 0;
+  container: search-row / inline-size;
+  display: flex; flex-wrap: nowrap; gap: var(--gh-spacing-1_5); min-inline-size: 0;
   ${controlRow}
+  > button {
+    flex: none;
+    > span, > b { display: none; }
+    ${media.desktop} {
+      @container search-row (min-width: ${({ theme }) => theme.viewport[36]}) { > span, > b { display: inline; } }
+    }
+  }
 `;
 const Field = styled.div`
   container: search-field / inline-size;
@@ -43,7 +64,6 @@ const Field = styled.div`
   ${textFieldSurface}
   border: var(--gh-stroke-thin) solid transparent;
   border-radius: ${({ theme }) => theme.radius.control};
-  &:not([data-search-action]) { grid-template-columns: minmax(0, 1fr); }
   && > label { ${floatingLabel} grid-column: 1; grid-row: 1; max-inline-size: calc(100% - var(--gh-spacing-5)); }
   /* Page-level control rules must not enlarge this embedded input beyond its field. */
   &&& > input[type="search"] {
@@ -94,22 +114,40 @@ const Submit = styled.button`
   ${actionFeedback}
   &:focus-visible { outline: var(--gh-stroke-strong) solid ${({ theme }) => theme.color.focus}; outline-offset: calc(-1 * var(--gh-size-1)); }
 `;
-/** The enclosing form owns submission; each screen owns its advanced-filter dialog. */
-export function SearchBar({ label, submitLabel, submitDisabled, onSearch, filters, filterButtonRef, trailingAction, className, onKeyDown, ...input }: SearchBarProps) {
+const ExtraAction = styled.button`
+  ${controlBodyHeight}
+  ${filterButtonColors}
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--gh-spacing-1_5);
+  min-inline-size: var(--form-control-height); padding: 0 var(--gh-spacing-2);
+  border-radius: ${({ theme }) => theme.radius.control};
+  font: inherit; font-size: var(--gh-font-secondary); font-weight: var(--gh-weight-medium);
+  white-space: nowrap; cursor: pointer;
+  > svg { flex: none; font-size: var(--gh-font-section); }
+  ${media.hover} { &:hover:not(:disabled) { background: ${({ theme }) => theme.color.fieldHover}; } }
+  &:active:not(:disabled) { background: ${({ theme }) => theme.color.rowHover}; }
+  &:disabled { color: ${({ theme }) => theme.color.disabledText}; background: ${({ theme }) => theme.color.disabledSurface}; cursor: not-allowed; }
+  ${focusRing}
+`;
+
+/** Search forms own submission and locally filtered lists can handle activation directly. */
+export function SearchBar({ label, submitLabel, submitDisabled, onSearch, actions, filters, filterButtonRef, trailingAction, className, onKeyDown, ...input }: SearchBarProps) {
   const generated = useId(), id = input.id ?? generated;
+  const actionLabel = submitLabel ?? "Search";
+  const submitForm = !!submitLabel && !onSearch;
+  const blocked = input.disabled || submitDisabled;
   return <Row className={className} data-search-bar data-control-field>
-    <Field data-feed-search data-floating-control data-text-field-frame data-search-action={submitLabel ? "" : undefined}>
+    <Field data-feed-search data-floating-control data-text-field-frame data-search-action>
       <label htmlFor={id} title={label}>{label}</label><FloatingOutline label={label} />
       <input {...input} id={id} type="search" placeholder=" " aria-label={label} enterKeyHint="search" onKeyDown={event => {
         onKeyDown?.(event);
-        if (onSearch && event.key === "Enter" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+        if (!submitForm && event.key === "Enter" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
           event.preventDefault();
-          if (!input.disabled && !submitDisabled) onSearch();
+          if (!blocked) onSearch?.();
         }
       }} />
-      {submitLabel && <Submit type={onSearch ? "button" : "submit"} onClick={onSearch} form={input.form} aria-label={submitLabel} title={submitLabel} data-feed-search-submit disabled={input.disabled || submitDisabled}>
-        <SearchIcon aria-hidden="true" /><span>{submitLabel}</span>
-      </Submit>}
+      <Submit type={submitForm ? "submit" : "button"} onClick={onSearch} form={input.form} aria-label={actionLabel} title={actionLabel} data-feed-search-submit disabled={blocked}>
+        <SearchIcon aria-hidden="true" /><span>{actionLabel}</span>
+      </Submit>
     </Field>
     {filters && <FilterDialogTrigger ref={filterButtonRef} aria-label={filters.accessibleLabel ?? filters.label}
       title={filters.accessibleLabel ?? filters.label} dialogId={filters.dialogId} open={filters.open}
@@ -117,5 +155,10 @@ export function SearchBar({ label, submitLabel, submitDisabled, onSearch, filter
       {filters.label}
     </FilterDialogTrigger>}
     {trailingAction}
+    {actions?.map(action => <ExtraAction key={action.id ?? action.label} id={action.id} type="button" aria-label={action.label}
+      title={action.label} aria-controls={action.controls} aria-expanded={action.expanded} aria-haspopup={action.hasPopup}
+      disabled={input.disabled || action.disabled} onClick={action.onClick} data-search-action-button>
+      {action.icon}<span>{action.label}</span>
+    </ExtraAction>)}
   </Row>;
 }

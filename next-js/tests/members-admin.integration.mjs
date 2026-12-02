@@ -45,14 +45,21 @@ test("user management, accounting and retention on restricted MySQL",{timeout:18
   await db.query(tx=>tx.ownerAuditEvent.create({data:{at:new Date(base),actor:"system",action:"uploads_busy",targetType:"payment",targetId:"ceiling",details:{}}}));
   const v=await members.overview();assert.equal(v.weekRevenue,15000);assert.equal(v.monthRevenue,17000);assert.equal(v.active,4);assert.equal(v.trials,1);assert.equal(v.busy,1);assert.equal(v.creditHeld,2000);assert.equal(v.creditOwed,0);
  });
- await t.test("signed-in devices, notes, blocking and erasure preserve accounting while removing personal data",async()=>{
+ await t.test("signed-in devices, blocking and erasure preserve accounting while removing personal data",async()=>{
   const who=await member();await manual(who);const accepted=await sessions.signIn(who.phone,"unknown");assert.ok(await sessions.verify(accepted.token));
   assert.equal((await members.detail(who.accountId)).devices.length,2);
-  assert.equal((await members.action(who.accountId,"note","x".repeat(501),"owner")).status,"invalid");assert.equal((await members.action(who.accountId,"note","Synthetic private note","owner")).status,"saved");
+  await db.query(async tx=>{
+   await tx.memberAccount.update({where:{id:who.accountId},data:{ownerNote:"Synthetic historical private note"}});
+   await tx.ownerAuditEvent.create({data:{at:new Date(clock),actor:"owner",action:"member_note_changed",accountId:who.accountId,
+    targetType:"member",targetId:who.accountId,details:{length:33}}});
+  });
+  assert.equal((await members.action(who.accountId,"note","Synthetic replacement note","owner")).status,"invalid");
+  assert.equal("ownerNote" in await members.detail(who.accountId),false);
   assert.equal((await members.action(who.accountId,"block",who.phone,"owner")).status,"invalid");
   assert.equal((await members.action(who.accountId,"block","Synthetic reason","owner")).status,"saved");assert.equal(await db.query(tx=>tx.memberSession.count({where:{accountId:who.accountId}})),0);assert.equal(await sessions.verify(accepted.token),null);assert.equal((await members.action(who.accountId,"unblock","Verified","owner")).status,"saved");
   const newSession=await sessions.signIn(who.phone,"unknown"),fresh=await sessions.verify(newSession.token);const p=await report(fresh,"ERASEMETADATA");await codes.approvePayment(p.id,fields("ERASEMETADATA"),"owner");
-  assert.equal((await members.action(who.accountId,"erase",undefined,"owner")).status,"saved");const detail=await members.detail(who.accountId);assert.equal(detail.phone,null);assert.equal(detail.ownerNote,null);assert.ok(detail.erasedAt);assert.equal(detail.devices.length,0);assert.equal(await review.screenshot(p.id),null);
+  assert.equal((await members.action(who.accountId,"erase",undefined,"owner")).status,"saved");const detail=await members.detail(who.accountId);assert.equal(detail.phone,null);assert.ok(detail.erasedAt);assert.equal(detail.devices.length,0);assert.equal(await review.screenshot(p.id),null);
+  assert.equal(await db.query(async tx=>(await tx.memberAccount.findUniqueOrThrow({where:{id:who.accountId},select:{ownerNote:true}})).ownerNote),null);
   const kept=await db.query(tx=>tx.paymentSubmission.findUniqueOrThrow({where:{id:p.id}}));assert.equal(kept.payerPhone,null);assert.equal(kept.rejectText,null);assert.equal(kept.amountReceivedUgx,5000);assert.equal(kept.transactionRef,"ERASEMETADATA");assert.equal(kept.planName,"Weekly");assert.equal(await db.query(tx=>tx.accessCode.count({where:{accountId:who.accountId,note:{not:null}}})),0);
   const audit=await members.audit();for(const action of ["member_note_changed","member_blocked","member_unblocked","member_erased"])assert.ok(audit.some(r=>r.action===action));assert.ok(!JSON.stringify(audit).includes(who.phone));assert.doesNotMatch(JSON.stringify(audit),/codeHash|codeSalt/);assert.equal((await members.audit("member_erased")).length,1);
  });

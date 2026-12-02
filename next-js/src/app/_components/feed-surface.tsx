@@ -117,7 +117,8 @@ const FeedResults = memo(function FeedResults({ data: initial, query, today, ena
   const messages = createMessages(query.locale, undefined, query.zone ?? query.time?.zone ?? publicPolicy.reportingTimeZone);
   const router = useRouter();
   const canRefresh = enabled && !searchPending;
-  const { view, phase, error, root, retry, refresh, refreshInPlace, showMore, appendError } = useFeedPagination({ data: initial, query, today, enabled: canRefresh, onStatus });
+  const { view, phase, error, root, retry, refresh, refreshInPlace, showMore, appendError, appendRetryable, appendRetryAfter } =
+    useFeedPagination({ data: initial, query, today, enabled: canRefresh, onStatus });
   const foreground = phase === "refresh" || phase === "restore";
   const { data, records } = view;
   useEffect(() => {
@@ -163,6 +164,7 @@ const FeedResults = memo(function FeedResults({ data: initial, query, today, ena
     </MatchResults>
     {enabled && <FeedPagination firstPage={view.firstPage} shown={records.length} locale={query.locale} data={data}
       busy={searchPending || foreground} loadingMore={phase === "append"} appendError={appendError}
+      appendRetryable={appendRetryable} appendRetryAfter={appendRetryAfter}
       onShowMore={showMore} error={error} onRetry={retry} />}
   </FeedStack>;
 });

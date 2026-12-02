@@ -6,8 +6,10 @@ import { visuallyHidden } from "@/components/admin/desk-styles";
 import { RecordItemTitle, RecordRowContent } from "@/components/admin/record-workspace";
 import { Button } from "@/components/ui/controls";
 import { CardIcon, ClockIcon, GiftIcon, ShieldIcon } from "@/components/ui/icons";
+import { ShowMore } from "@/components/ui/show-more";
+import { AppendResponseError, appendUniqueRecords, useAppendRequest } from "@/components/ui/use-append-request";
 import { accountSectionHref } from "@/domain/account-navigation";
-import { notificationSection, type AccountNotificationPage } from "@/domain/account-notifications";
+import { notificationCursor, notificationSection, type AccountNotification, type AccountNotificationPage } from "@/domain/account-notifications";
 import { referralReviewReasonLabel } from "@/domain/referral-review-labels";
 import { formatSubscriptionExpiry } from "@/domain/subscription-expiry";
 import { createMessages } from "@/i18n/messages";
@@ -36,17 +38,48 @@ export function AccountNotifications({ locale, initial, before, returnTo }: {
   locale: string; initial: AccountNotificationPage | null; before: string | null; returnTo?: string | null;
 }) {
   const m = createMessages(locale), inFlight = useRef(false);
-  const [page, setPage] = useState(initial);
+  const [head, setHead] = useState({ before, page: initial });
+  const [tail, setTail] = useState<{ items: readonly AccountNotification[]; next: string | null } | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
-  useEffect(() => subscribeNotificationPage({ before, accept: next => {
-    setPage(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
-  } }), [before]);
+  const continuation = useAppendRequest(before, 20_000);
+  const { cancel } = continuation;
+  if (head.before !== before) {
+    setHead({ before, page: initial }); setTail(null);
+  }
+  useEffect(() => subscribeNotificationPage({ before, accept: page => {
+    if (!page) { cancel(); setTail(null); }
+    setHead(previous => previous.before === before && JSON.stringify(previous.page) === JSON.stringify(page) ? previous : { before, page });
+  } }), [before, cancel]);
+
+  const page = head.before === before ? head.page : initial;
+  const cursor = tail ? tail.next : page?.next;
+  const items = page ? appendUniqueRecords(page.items, tail?.items ?? [], item => item.id) : [];
+
+  function loadMore() {
+    if (!cursor || inFlight.current) return;
+    void continuation.append(async signal => {
+      const response = await fetch(`/api/account/notifications?${new URLSearchParams({ before: cursor })}`,
+        { cache: "no-store", headers: { Accept: "application/json" }, signal });
+      if (!response.ok) throw new AppendResponseError(response.status);
+      const batch = await response.json() as AccountNotificationPage;
+      signal.throwIfAborted();
+      if (!Array.isArray(batch?.items) || batch.next === cursor || (batch.next !== null && !notificationCursor(batch.next))) throw new Error("Unable to load notifications.");
+      setTail(previous => ({ items: appendUniqueRecords(previous?.items ?? [], batch.items, item => item.id), next: batch.next }));
+    });
+  }
 
   async function update(action: "read" | "dismiss" | "read-all", id?: string) {
     if (inFlight.current) return;
+    cancel();
     inFlight.current = true; setBusy(true); setError("");
     try {
       await accountRequest("notifications", { action, ...(id ? { id } : {}) });
+      setTail(previous => {
+        if (!previous) return previous;
+        const items = action === "dismiss" ? previous.items.filter(item => item.id !== id)
+          : previous.items.map(item => action === "read-all" || item.id === id ? { ...item, read: true } : item);
+        return { ...previous, items };
+      });
       await refreshNotificationUnread({ afterMutation: true });
     } catch { setError(m.text("notifications.updateFailed")); }
     finally { inFlight.current = false; setBusy(false); }
@@ -54,7 +87,7 @@ export function AccountNotifications({ locale, initial, before, returnTo }: {
 
   const inboxHref = accountSectionHref(locale, "notifications", returnTo);
   return <div data-account-notification-feed>
-    <AccountRecords locale={locale} title={m.text("notifications.inbox")} items={page?.items ?? []} busy={busy}
+    <AccountRecords locale={locale} title={m.text("notifications.inbox")} items={items} busy={busy}
       toolbar={!!page?.unread && <Button type="button" variant="quiet" disabled={busy} onClick={() => void update("read-all")}>{m.text("notifications.readAll")}</Button>}
       feedback={error && <AccountError role="alert">{error}</AccountError>}
       empty={<AccountFine role="status">{m.text(page ? "notifications.empty" : "notifications.unavailable")}</AccountFine>}
@@ -81,9 +114,10 @@ export function AccountNotifications({ locale, initial, before, returnTo }: {
           <Button type="button" variant="quiet" disabled={busy} onClick={() => void update("dismiss", item.id)}>{m.text("notifications.dismiss")}</Button>
         </AccountSectionActions>;
       }}
-      pagination={page && (before || page.next) && <AccountSectionActions as="nav" aria-label={m.text("notifications.pages")}>
-        {before && <AccountActionLink href={inboxHref} prefetch={false}>{m.text("notifications.latest")}</AccountActionLink>}
-        {page.next && <AccountActionLink href={`${inboxHref}&before=${encodeURIComponent(page.next)}`} prefetch={false}>{m.text("notifications.older")}</AccountActionLink>}
+      continuation={page && cursor && <ShowMore hasMore messages={m} scope={before} disabled={busy}
+        loading={continuation.loading} failed={continuation.failed} retryable={continuation.retryable} onShowMore={loadMore} />}
+      pagination={page && before && <AccountSectionActions as="nav" aria-label={m.text("notifications.pages")}>
+        <AccountActionLink href={inboxHref} prefetch={false}>{m.text("notifications.latest")}</AccountActionLink>
       </AccountSectionActions>}
     />
   </div>;

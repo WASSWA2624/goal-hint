@@ -12,6 +12,7 @@ export type UserDirectoryQuery = Readonly<{
 }>;
 export const userDirectoryPageSize = 100;
 export const userDirectoryBackgroundRefreshHeader = "x-goal-hint-directory-refresh";
+export const userDirectoryReturnEvent = "goalhint:user-directory-return";
 export type UserDirectoryPaging = Readonly<{ page: number; pages: number; total: number }>;
 export type UserDirectoryPage = UserDirectoryPaging & Readonly<{
   accounts: readonly UserDirectoryAccount[];

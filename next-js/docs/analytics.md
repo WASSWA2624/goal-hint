@@ -97,6 +97,13 @@ a row (or *Add a segment*) filters everything; the state lives in the URL. Every
 the series and the summary export as CSV (UTF-8 with BOM; spreadsheet formulas are
 neutralised; percentages as 0–100, durations in seconds).
 
+The authorized page starts the bookmarked report on the server and renders the
+filters, summary cards and chart placeholders while the query runs. The first
+report uses that response without a second browser request. Changing criteria or
+retrying uses the existing private report endpoint. Confirmed data stays visible
+while a replacement report loads. Live counts and pages continue to share their
+own polling store.
+
 ## Access control
 
 - `/analytics`, `/admin` and their reporting/mutation APIs require the current

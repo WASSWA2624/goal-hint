@@ -1,24 +1,23 @@
 "use client";
 
 import { useId, useState, type ReactNode } from "react";
-import { SearchBar } from "@/components/ui/search-bar";
-import { AdvancedFilterDialog } from "@/components/ui/advanced-filter-dialog";
+import { SearchBar, type SearchBarProps } from "@/components/ui/search-bar";
+import { AdvancedFilterDialog, FilterDialogContent, FilterDialogSection, FilterSection } from "@/components/ui/advanced-filter-dialog";
 import { authCopy } from "@/i18n/messages/auth";
 import styled from "styled-components";
 import Link from "@/components/navigation/navigation-link";
 import { MobileMoneyLogo } from "@/components/members/mobile-money-logo";
-import { GlobeIcon, MoreIcon } from "@/components/ui/icons";
+import { GlobeIcon } from "@/components/ui/icons";
 import { VisuallyHidden } from "@/components/ui/visually-hidden";
-import { userActionLabel, type UserIndividualAction } from "@/domain/user-actions";
 import { formatPhone, type MobileNetwork } from "@/domain/phone";
-import type { UserAccess, UserDirectoryAccount, UserDirectoryQuery } from "@/domain/user-directory";
+import { emptyUserDirectoryQuery, type UserAccess, type UserDirectoryAccount, type UserDirectoryQuery } from "@/domain/user-directory";
 import { formatPeriodEnd } from "@/domain/subscription-period";
 import { formatCompactKampalaTimestamp, formatSubscriptionExpiry } from "@/domain/subscription-expiry";
 import type { SubscriptionPlanView } from "@/domain/subscription-plans";
 import { Badge } from "./admin-form";
 import { FloatingField } from "./floating-field";
 import { RecordItem, RecordItemMeta, RecordItemTitle, RecordRowContent } from "./record-workspace";
-import { UserActionMenu, UserMenuLink } from "./user-action-menu";
+import { CopyContact } from "./copy-text-button";
 import { DirectoryCheckbox } from "./user-styles";
 
 const statusLabels: Readonly<Record<string, string>> = { open: "Open", blocked: "Blocked", erased: "Erased" };
@@ -27,43 +26,65 @@ export type UserReviewAccount = UserDirectoryAccount & {
   access: UserAccess; planNames: readonly string[]; network: MobileNetwork | null;
 };
 
-export function UserDirectoryFilters({ query, plans, onQueryChange, trailingAction }: {
-  query: UserDirectoryQuery; plans: readonly SubscriptionPlanView[]; onQueryChange: (query: UserDirectoryQuery) => void; trailingAction?: ReactNode;
+export function UserDirectoryFilters({ query, plans, onQueryChange, onSearch, trailingAction, actions }: {
+  query: UserDirectoryQuery; plans: readonly SubscriptionPlanView[]; onQueryChange: (query: UserDirectoryQuery) => void;
+  onSearch?: () => void; trailingAction?: ReactNode; actions?: SearchBarProps["actions"];
 }) {
   const dialogId = useId(), [open, setOpen] = useState(false), [draft, setDraft] = useState(query);
   const filterCount = Number(query.status !== "all") + Number(query.access !== "all") + Number(query.plan !== "all") + Number(query.recent !== "all");
-  const names = [...new Set(plans.map(plan => plan.name))];
-  if (query.plan !== "all" && query.plan !== "none" && !names.includes(query.plan)) names.push(query.plan);
+  const planOptions = plans.map(plan => ({ value: plan.id, label: plan.name }));
+  const initialDraft = { ...query, plan: plans.find(plan => plan.name === query.plan)?.id ?? query.plan };
+  if (initialDraft.plan !== "all" && initialDraft.plan !== "none" && !planOptions.some(plan => plan.value === initialDraft.plan)) {
+    planOptions.push({ value: initialDraft.plan, label: "Previously selected package" });
+  }
   return <Filters data-user-review-filters data-user-search role="search" aria-label="Search and filter users">
     <SearchBar label="Search users" value={query.search} onChange={event => onQueryChange({ ...query, search: event.currentTarget.value })}
-      placeholder="Phone, package, code or note" maxLength={120} autoComplete="off" trailingAction={trailingAction}
+      submitLabel="Search" onSearch={onSearch ?? (() => onQueryChange(query))} maxLength={120} autoComplete="off" trailingAction={trailingAction}
+      actions={actions ?? []}
       filters={{ label: "Filters", accessibleLabel: "Filter users", dialogId, open, count: filterCount, showLabel: true,
-        onOpen: () => { setDraft(query); setOpen(true); } }} />
+        onOpen: () => { setDraft(initialDraft); setOpen(true); } }} />
     {open && <AdvancedFilterDialog id={dialogId} open onCancel={() => setOpen(false)} closeLabel="Close user filters"
       onApply={() => { onQueryChange({ ...draft, search: query.search }); setOpen(false); }}
-      onReset={() => setDraft({ ...query, status: "all", access: "all", plan: "all", recent: "all" })}>
-    <FilterFields>
-    <FloatingField label="Account status"><select value={draft.status} onChange={event => setDraft({ ...draft, status: event.currentTarget.value as UserDirectoryQuery["status"] })}>
-      <option value="all">All accounts</option><option value="open">Open</option><option value="blocked">Blocked</option><option value="erased">Erased</option></select></FloatingField>
-    <FloatingField label="Access"><select value={draft.access} onChange={event => setDraft({ ...draft, access: event.currentTarget.value as UserDirectoryQuery["access"] })}>
-      <option value="all">All access</option><option value="active">Active</option><option value="queued">Queued</option><option value="none">No current access</option></select></FloatingField>
-    <FloatingField label="Package"><select value={draft.plan} onChange={event => setDraft({ ...draft, plan: event.currentTarget.value })}>
-      <option value="all">All packages</option>{names.map(name => <option key={name} value={name}>{name}</option>)}<option value="none">No current package</option></select></FloatingField>
-    <FloatingField label={authCopy.lastLogin}><select value={draft.recent} onChange={event => setDraft({ ...draft, recent: event.currentTarget.value as UserDirectoryQuery["recent"] })}>
-      <option value="all">Any time</option><option value="1">Within 24 hours</option><option value="7">Within 7 days</option><option value="30">Within 30 days</option></select></FloatingField>
-    </FilterFields></AdvancedFilterDialog>}
+      onReset={() => setDraft({ ...emptyUserDirectoryQuery, search: query.search })}>
+      <FilterDialogContent>
+        <FilterDialogSection><DirectoryChoices label="Account status" value={draft.status} onChange={status => setDraft({ ...draft, status })}
+          choices={[["all", "All"], ["open", "Open"], ["blocked", "Blocked"], ["erased", "Erased"]]} /></FilterDialogSection>
+        <FilterDialogSection><DirectoryChoices label="Access periods" value={draft.access} onChange={access => setDraft({ ...draft, access })}
+          choices={[["all", "All"], ["active", "Active"], ["queued", "Queued"], ["none", "No current access"]]} /></FilterDialogSection>
+        <FilterDialogSection><FloatingField label="Package"><select value={draft.plan} onChange={event => setDraft({ ...draft, plan: event.currentTarget.value })}>
+          <option value="all">All packages</option><option value="none">No package</option>
+          {planOptions.map(plan => <option key={plan.value} value={plan.value}>{plan.label}</option>)}
+        </select></FloatingField></FilterDialogSection>
+        <FilterDialogSection>
+          <DirectoryChoices label={authCopy.lastLogin} value={draft.recent} onChange={recent => setDraft({ ...draft, recent })}
+            choices={[["all", "Any time"], ["1", "24 hours"], ["7", "7 days"], ["30", "30 days"]]}
+            description="Rolling periods ending now. Each day is 24 hours and includes both endpoints." />
+        </FilterDialogSection>
+      </FilterDialogContent>
+    </AdvancedFilterDialog>}
   </Filters>;
 }
 
-/** The identity link has its own space beside the bulk checkbox and account menu. */
-export function UserAccountRow({ account, asOf, selected, href, checked, disabled, onCheck, actionHref, onAccountClick }: {
+function DirectoryChoices<Value extends string>({ label, value, choices, onChange, description }: {
+  label: string; value: Value; choices: readonly (readonly [Value, string])[];
+  onChange: (value: Value) => void; description?: string;
+}) {
+  const id = useId(), descriptionId = description ? `${id}-description` : undefined;
+  return <FilterSection aria-describedby={descriptionId}><legend>{label}</legend>
+    <ChoiceGroup>{choices.map(([choice, text]) => <Choice key={choice}>
+      <input type="radio" name={id} value={choice} checked={value === choice} onChange={() => onChange(choice)} />{text}
+    </Choice>)}</ChoiceGroup>
+    {description && <FilterDescription id={descriptionId}>{description}</FilterDescription>}
+  </FilterSection>;
+}
+
+export function UserAccountRow({ account, asOf, selected, href, checked, disabled, onCheck, onAccountClick }: {
   account: UserDirectoryAccount; asOf: Date; selected: boolean; href: string; checked: boolean; disabled: boolean;
-  onCheck: (checked: boolean) => void; actionHref: (action: UserIndividualAction) => string;
-  onAccountClick: (event: React.MouseEvent<HTMLAnchorElement>, action?: UserIndividualAction) => void;
+  onCheck: (checked: boolean) => void;
+  onAccountClick: (event: React.MouseEvent<HTMLAnchorElement>) => void;
 }) {
   const identity = account.phone ? `+${formatPhone(account.phone)}` : account.status === "erased"
-    ? `Erased account ${account.id}` : `Account ${account.id}`;
-  const menuAction = account.status === "erased" ? "delete" : "note";
+    ? "Erased account" : "Account without a phone number";
   const signedIn = new Date(account.lastSignInAt || "");
   return <ManageableRow data-user-row={account.id} data-current={selected || undefined}>
     <RowCheck><DirectoryCheckbox type="checkbox" aria-label={`Select ${identity}`} checked={checked} disabled={disabled}
@@ -79,10 +100,7 @@ export function UserAccountRow({ account, asOf, selected, href, checked, disable
         </time></> : authCopy.noLoginRecorded}</span>
       </RowMetadata>
     </Identity>
-    <UserActionMenu label={`More actions for ${identity}`} icon={<MoreIcon strokeWidth={2.5} />} plain disabled={disabled}>
-      {close => <UserMenuLink href={actionHref(menuAction)} prefetch={false} scroll={false}
-        onClick={event => { close(); onAccountClick(event, menuAction); }}>{userActionLabel(menuAction)}</UserMenuLink>}
-    </UserActionMenu>
+    <CopyContact phone={account.phone} />
   </ManageableRow>;
 }
 
@@ -101,16 +119,22 @@ export function UserReviewAccountRow({ account, selected, onSelect }: {
 
 const Filters = styled.div`
   display: grid; min-inline-size: 0;
-  container: user-toolbar / inline-size;
-  [data-admin-toolbar] & > [data-search-bar] > :is(button, div:has(> button)) { white-space: nowrap; }
-  @container user-toolbar (max-width: ${({ theme }) => theme.viewport[36]}) {
-    [data-admin-toolbar] & > [data-search-bar] { flex-wrap: wrap; }
-    [data-admin-toolbar] & > [data-search-bar] > :is(button, div:has(> button)):not([data-feed-search]) { margin-block-start: 0; }
-    [data-admin-toolbar] & > [data-search-bar] > [data-feed-search] { flex: 0 0 100%; }
-  }
 `;
-const FilterFields = styled.div`
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gh-spacing-2_5) var(--gh-spacing-2); min-inline-size: 0;
+const ChoiceGroup = styled.div`
+  display: flex; flex-wrap: wrap; gap: var(--gh-spacing-1);
+`;
+const Choice = styled.label`
+  display: inline-flex; align-items: center; gap: var(--gh-spacing-1);
+  padding-inline: var(--gh-spacing-1_5); min-block-size: var(--form-control-height);
+  border: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};
+  border-radius: ${({ theme }) => theme.radius.control};
+  font-size: var(--gh-font-secondary); cursor: pointer;
+  > input { margin: 0; accent-color: ${({ theme }) => theme.color.link}; }
+  &:has(> input:checked) { color: ${({ theme }) => theme.color.link}; background: ${({ theme }) => theme.color.brandSoft}; }
+`;
+const FilterDescription = styled.p`
+  margin: var(--gh-spacing-1) 0 0; color: ${({ theme }) => theme.color.mutedText};
+  font-size: var(--gh-font-caption);
 `;
 const ManageableRow = styled.div`
   --directory-row-block-inset: var(--gh-spacing-1);

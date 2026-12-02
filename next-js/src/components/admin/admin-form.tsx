@@ -104,9 +104,10 @@ export const Requirements = styled.ul`
 export type AdminReply = Readonly<{ ok: boolean; status: number; body: Record<string, unknown> }>;
 
 /** One same-origin JSON POST to an `/api/admin` route; an ended owner session reads as a message, never a crash. */
-export async function postAdmin(path: string, body: unknown): Promise<AdminReply> {
+export async function postAdmin(path: string, body: unknown, signal?: AbortSignal): Promise<AdminReply> {
   try {
-    const response = await fetch(path, { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const response = await fetch(path, { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body), signal: signal ?? null });
     const parsed = await response.json().catch(() => ({})) as Record<string, unknown>;
     return { ok: response.ok, status: response.status, body: parsed };
   } catch {

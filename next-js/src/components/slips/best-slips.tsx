@@ -8,6 +8,7 @@ import { Stack } from "@/components/ui/layout";
 import { useDesktopLayout } from "@/components/ui/use-desktop-layout";
 import { matchesHref } from "@/domain/navigation";
 import type { SlipsBrowseResult } from "@/domain/best-slips";
+import { bestSlipsPageSearch } from "@/domain/best-slips-query";
 import { bestSlipBand } from "@/domain/best-slip-odds-bands";
 import { createMessages } from "@/i18n/messages";
 import { CriteriaPanel, SlipList, SlipStack } from "./slip-styles";
@@ -75,7 +76,8 @@ export function BestSlips({ result, locale, signedIn = false, initialRead = fals
         </div>)}</SlipList></div>
       </SlipMatchRefreshProvider>}
     <BestSlipsPagination onShowMore={browse.showMore} hasMore={browse.hasMore} loading={browse.loadingMore}
-      failed={browse.appendError} disabled={browse.updating} locale={locale} />
+      failed={browse.appendError} disabled={browse.updating} locale={locale} scope={bestSlipsPageSearch(browse.displayQuery)}
+      retryable={browse.appendRetryable} retryAfter={browse.appendRetryAfter} />
   </SlipStack>;
   return emptyNavigation ? <Stack $gap="sm">{page}{!browse.initialLoading && content.slips.length === 0 && emptyNavigation}</Stack> : page;
 }

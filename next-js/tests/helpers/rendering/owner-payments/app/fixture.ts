@@ -8,7 +8,7 @@ import type { AnalyticsServices } from "@/server/analytics/analytics-http";
 import type { MemberPasswordResetRequest } from "@/server/generated/prisma/client";
 import { memberTokenHash } from "@/server/members/member-sessions";
 import { fixturePaymentProof } from "./payment-proof";
-import { fixtureUserDirectory, fixtureUserDirectoryCount, type UserDirectoryFixtureQuery } from "./user-directory-query";
+import { fixtureUserDirectory, fixtureUserDirectoryCount, fixtureUserExport, type UserDirectoryFixtureQuery } from "./user-directory-query";
 
 export const fixtureAdminToken = "z".repeat(43), fixtureAdminPassword = "Synthetic owner fixture password", fixtureAdminPhone = "256700000991";
 const fixtureKey = (purpose: string, value: string) => createHmac("sha256", "synthetic-owner-fixture-key").update(`${purpose}\0${value}`).digest("hex");
@@ -180,7 +180,8 @@ export function fixtureAccountForPhone(phone: string): FixtureAccount {
 export function grantFixtureAccess(account: FixtureAccount, days: number, source = "manual", planName = "Weekly", paymentSubmissionId?: string) {
   const state = fixtureState(), at = new Date(), latest = Math.max(+at, ...state.codes.filter(row => row.accountId === account.id && !row.revokedAt).map(row => +row.endsAt));
   const code: FixtureCode = { id: randomUUID(), accountId: account.id, reference: `F${String(++state.counter % 1000).padStart(3, "0")}`,
-    planName, durationDays: days, extensionDays: 0, startsAt: new Date(latest), endsAt: new Date(latest + days * 86400000), revokedAt: null, source, createdAt: at,
+    planName, planId: state.plans.find(plan => plan.name === planName)?.id ?? null,
+    durationDays: days, extensionDays: 0, startsAt: new Date(latest), endsAt: new Date(latest + days * 86400000), revokedAt: null, source, createdAt: at,
     ...(paymentSubmissionId ? { paymentSubmissionId } : {}) };
   state.codes.push(code);
   const devices = state.devices.filter(row => row.accountId === account.id && row.expiresAt > at);
@@ -302,6 +303,22 @@ function planRows(rows: FixturePlan[], query: PlanQuery = {}) {
       : (!where.id.in || where.id.in.includes(row.id)) && row.id !== where.id.not)))
     .sort((a, b) => a.sortOrder - b.sortOrder || +a.createdAt - +b.createdAt || a.id.localeCompare(b.id));
 }
+type ResetRequestFilter = {
+  AND?: ResetRequestFilter[]; OR?: ResetRequestFilter[]; status?: string; accountId?: string;
+  phone?: { contains: string }; id?: string | { lt: string };
+  expiresAt?: null | { gt?: Date; lte?: Date }; requestedAt?: Date | { lt: Date };
+};
+
+function matchesResetRequest(row: MemberPasswordResetRequest, filter: ResetRequestFilter): boolean {
+  const { AND, OR, status, accountId, phone, id, expiresAt, requestedAt } = filter;
+  return (!AND || AND.every(clause => matchesResetRequest(row, clause))) && (!OR || OR.some(clause => matchesResetRequest(row, clause)))
+    && (!status || row.status === status) && (!accountId || row.accountId === accountId)
+    && (!phone || row.phone.includes(phone.contains)) && (!id || (typeof id === "string" ? row.id === id : row.id < id.lt))
+    && (expiresAt === undefined || (expiresAt === null ? row.expiresAt === null : row.expiresAt !== null
+      && (!expiresAt.gt || row.expiresAt > expiresAt.gt) && (!expiresAt.lte || row.expiresAt <= expiresAt.lte)))
+    && (!requestedAt || (requestedAt instanceof Date ? +row.requestedAt === +requestedAt : row.requestedAt < requestedAt.lt));
+}
+
 function createClient(emptyUsers: boolean) {
   const state = fixtureState(), phoneFor = (id: string) => state.accounts.find(row => row.id === id)?.phone ?? null;
   const wallet = Array.from({ length: 12 }, (_, index) => ({
@@ -335,7 +352,8 @@ function createClient(emptyUsers: boolean) {
           account: { phone: fixtureAdminPhone, passwordHash: null, phoneVerifiedAt: now, blockedAt: null, erasedAt: null } };
       }, updateMany: async () => ({ count: 0 }) },
     memberPasswordResetRequest: {
-      findMany: async () => state.passwordRequests,
+      findMany: async ({ where = {}, take }: { where?: ResetRequestFilter; take?: number } = {}) => state.passwordRequests
+        .filter(row => matchesResetRequest(row, where)).sort((a, b) => +b.requestedAt - +a.requestedAt || b.id.localeCompare(a.id)).slice(0, take),
       count: async ({ where }: { where: { status: string } }) => state.passwordRequests.filter(row => row.status === where.status).length,
       findFirst: async ({ where }: { where: { accountId: string } }) => state.passwordRequests.find(row => row.accountId === where.accountId) ?? null,
       updateMany: async () => ({ count: 0 }),
@@ -385,8 +403,8 @@ function createClient(emptyUsers: boolean) {
     paymentAlertEndpoint: { findMany: async () => [] },
     paymentReviewEvent: { findMany: async () => [] },
     // No fixture account holds credit; the wallet columns read as a new account's.
-    memberAccount: { findUnique: async (query: { where: { id: string }; select?: { ownerNote?: boolean } }) => {
-      if (state.userFailure === "detail" && query.select?.ownerNote) throw new Error("Synthetic user detail failure.");
+    memberAccount: { findUnique: async (query: { where: { id: string }; select?: { blockedReason?: boolean } }) => {
+      if (state.userFailure === "detail" && query.select?.blockedReason) throw new Error("Synthetic user detail failure.");
       const row = recoveryAccount(query.where.id);
       return row ? { creditUgx: row.id === accountId ? 12000 : 0, autoRenew: false, autoRenewPlan: null, ...row } : null;
     },
@@ -396,6 +414,7 @@ function createClient(emptyUsers: boolean) {
         return emptyUsers ? 0 : fixtureUserDirectoryCount(state, query.where);
       },
       findMany: async (query: AccountQuery | UserDirectoryFixtureQuery = {}) => {
+        if ("select" in query && query.select && "_count" in query.select) return emptyUsers ? [] : fixtureUserExport(state, query);
         if ("skip" in query && typeof query.take === "number") return emptyUsers ? [] : fixtureUserDirectory(state, query);
         const where = query.where as AccountQuery["where"];
         const rows = emptyUsers ? [] : [...state.accounts].sort((a, b) => +b.lastSignInAt - +a.lastSignInAt);

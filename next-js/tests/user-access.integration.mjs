@@ -4,6 +4,8 @@ import test from "node:test";
 import { subscriptionDayMs } from "../src/domain/subscription-period.ts";
 import { handleUserAccessAction, handleUserAccessHistory, readUserAccessSummary, userAccessAccountSelect } from "../src/server/admin/user-access.ts";
 import { createAccessCodes, generateCode, hashCode, newReference, newSalt } from "../src/server/members/access-codes.ts";
+import { memberCookieName, memberTokenHash } from "../src/server/members/member-sessions.ts";
+import { createViewerAccess } from "../src/server/members/viewer-access.ts";
 import { MysqlServerUnavailableError } from "./helpers/mysql-instance.mjs";
 import { paidDatabase } from "./helpers/paid-database.mjs";
 
@@ -18,15 +20,19 @@ test("individual access administration preserves trial consumption and financial
   t.after(() => fixture.close());
   const { database, config } = fixture;
   const accountId = randomUUID(), otherId = randomUUID(), planId = randomUUID(), owner = { username: "owner" };
-  const tokenHash = "a".repeat(64), phone = "256700000100";
-  const at = new Date(), createdAt = new Date(+at - 3_600_000);
+  const token = "a".repeat(43), tokenHash = memberTokenHash(token), phone = "256700000100";
+  const at = new Date(), createdAt = new Date(+at - 8 * subscriptionDayMs);
   const day = offset => new Date(+createdAt + offset * subscriptionDayMs);
   const services = { database, config };
   const context = path => ({ services, owner, request: new Request(`https://example.test/api/admin/users/${accountId}${path ?? ""}`) });
-  const act = (action, fields) => handleUserAccessAction(context(), accountId, { action, ...fields });
-  const summary = () => database.query(async tx => readUserAccessSummary(tx,
-    await tx.memberAccount.findUniqueOrThrow({ where: { id: accountId }, select: userAccessAccountSelect }), new Date()));
-  const resetPreview = () => handleUserAccessHistory(context("?section=access-history&view=reset"), accountId).then(response => response.json());
+  const act = (action, fields, target = accountId) => handleUserAccessAction(context(), target, { action, ...fields });
+  const summary = (id = accountId) => database.query(async tx => readUserAccessSummary(tx,
+    await tx.memberAccount.findUniqueOrThrow({ where: { id }, select: userAccessAccountSelect }), new Date()));
+  const trialInput = (operation, days, version) => ({ operation, days, version, requestId: randomUUID(),
+    reason: "Correct the trial allowance", confirmed: true });
+  const viewer = when => createViewerAccess({ now: () => +when, failOnUnavailable: true,
+    services: async () => ({ config: { ...config, production: false, cookies: { session: "owner-session" } }, database }) })(
+    name => name === memberCookieName(false) ? token : undefined);
   const createPeriod = (source, start, end, amountReceivedUgx = null, target = accountId) => database.query(tx => {
     const codeSalt = newSalt();
     return tx.accessCode.create({ data: { id: randomUUID(), accountId: target, codeSalt, codeHash: hashCode(codeSalt, generateCode()),
@@ -38,68 +44,113 @@ test("individual access administration preserves trial consumption and financial
     await tx.memberAccount.createMany({ data: [accountId, otherId].map((id, index) => ({ id, phone: `25670000010${index}`, passwordHash: "test-hash",
       phoneVerifiedAt: createdAt, trialEligibleAt: index ? null : createdAt, memberAdmittedAt: index ? createdAt : null,
       createdAt, lastSignInAt: createdAt })) });
-    await tx.memberSession.create({ data: { tokenHash, accountId, createdAt, lastSeenAt: createdAt, authenticatedAt: createdAt, expiresAt: day(1) } });
+    await tx.memberSession.create({ data: { tokenHash, accountId, createdAt, lastSeenAt: at, authenticatedAt: createdAt, expiresAt: day(30) } });
     await tx.subscriptionSettings.create({ data: { id: 1, paywallMode: "on", trialDays: 4, updatedAt: createdAt, updatedBy: "owner" } });
     await tx.subscriptionPlan.create({ data: { id: planId, name: "Weekly", durationDays: 7, priceUgx: 5_000, active: true,
       sortOrder: 0, createdAt, updatedAt: createdAt } });
   });
-  const trial = await createPeriod("trial", 0, 4);
-  const paid = await createPeriod("manual", 4, 8, 5000);
-  const ambiguous = await createPeriod("manual", 8, 9);
-  const transfer = await createPeriod("number-change", 9, 10);
-  const referral = await createPeriod("referral", 10, 11);
+  const trial = await createPeriod("trial", 0, 7);
+  const paid = await createPeriod("manual", 20, 24, 5000);
+  const ambiguous = await createPeriod("manual", 24, 25);
+  const transfer = await createPeriod("number-change", 25, 26);
+  const referral = await createPeriod("referral", 26, 27);
   const otherPeriod = await createPeriod("manual", 0, 2, 0, otherId);
 
   await t.test("grant duration is editable, free, idempotent and bound to the scheduled frontier", async () => {
     const before = await summary();
-    const input = { reason: "Complimentary access", confirmed: true, days: 2, planId, after: before.grantAfter, requestId: randomUUID() };
+    const input = { confirmed: true, days: 2, planId, after: before.grantAfter, requestId: randomUUID() };
     assert.equal((await act("grant-access", { ...input, after: null })).status, 409);
     const first = await act("grant-access", input);
     assert.equal(first.status, 201);
-    assert.equal((await act("grant-access", input)).status, 200);
+    assert.equal((await act("grant-access", { ...input, reason: "  " })).status, 200);
     assert.equal((await act("grant-access", { ...input, days: 3 })).status, 409);
     const stored = await database.query(tx => tx.accessCode.findMany({ where: { accountId, planId } }));
     assert.equal(stored.length, 1);
     assert.deepEqual([stored[0].source, stored[0].amountReceivedUgx, stored[0].durationDays, stored[0].paymentSubmissionId], ["manual", 0, 2, null]);
     assert.equal(stored[0].startsAt.toISOString(), before.grantAfter);
+    assert.equal(stored[0].note, null);
     assert.equal((await act("extend-access-period", { id: otherPeriod.id, days: 1 })).status, 409);
     assert.equal((await act("revoke-access-period", { id: otherPeriod.id, reason: "Synthetic test" })).status, 409);
   });
 
-  await t.test("trial changes reject overlap, retain the consumed trial and restore a live trial safely", async () => {
+  await t.test("adjustment uses the original start, reactivates an expired trial and preserves its past expiry on shortening", async () => {
     const before = await summary();
-    assert.equal(before.trial.state, "active");
-    const input = { reason: "Correct the trial allowance", confirmed: true, version: before.trial.version };
-    assert.equal((await act("adjust-trial", { ...input, days: 5 })).status, 409);
-    assert.equal((await act("adjust-trial", { ...input, days: 2 })).status, 200);
-    assert.equal((await persisted(trial.id)).endsAt.toISOString(), day(2).toISOString());
-    assert.equal((await act("adjust-trial", { ...input, days: 3 })).status, 409);
-    const { preview } = await resetPreview();
-    assert.equal(preview.overrideDays, 2);
-    assert.equal(preview.grants.length, 1);
-    const laterGrant = await createPeriod("manual", 12, 13, 0);
-    const reset = { reason: "Restore standard access settings", confirmed: true, version: preview.version };
-    assert.equal((await act("reset-access", reset)).status, 409);
-    const refreshed = (await resetPreview()).preview;
-    assert.equal(refreshed.grants.length, 2);
-    assert.equal((await act("reset-access", { ...reset, version: refreshed.version })).status, 200);
-    assert.ok((await persisted(laterGrant.id)).revokedAt);
-    for (const retained of [paid, ambiguous, transfer, referral, otherPeriod]) {
+    assert.equal(before.trial.state, "expired");
+    assert.equal((await viewer(new Date())).tier, "free");
+    assert.equal((await act("manage-trial", trialInput("adjust", 21, before.trial.version))).status, 409);
+    const adjust = trialInput("adjust", 14, before.trial.version);
+    assert.equal((await act("manage-trial", adjust)).status, 200);
+    assert.equal((await act("manage-trial", adjust)).status, 200);
+    assert.equal((await act("manage-trial", { ...adjust, days: 5 })).status, 409);
+    assert.equal((await act("manage-trial", trialInput("adjust", 7, before.trial.version))).status, 409);
+    const extended = await summary();
+    assert.equal(extended.trial.state, "active");
+    assert.equal(extended.trial.startsAt, createdAt.toISOString());
+    assert.equal(extended.trial.endsAt, day(14).toISOString());
+    assert.equal((await viewer(new Date())).tier, "full");
+    assert.equal((await act("manage-trial", trialInput("adjust", 7, extended.trial.version))).status, 200);
+    assert.equal(+((await persisted(trial.id)).endsAt), +day(7));
+    assert.equal((await summary()).trial.state, "expired");
+    assert.equal((await viewer(new Date())).tier, "free");
+  });
+
+  await t.test("restart replaces only the trial and zero disables it even after a global change", async () => {
+    const before = await summary();
+    assert.equal((await act("manage-trial", trialInput("restart", 50, before.trial.version))).status, 409);
+    const restart = trialInput("restart", 1, before.trial.version);
+    const confirmationStarted = Date.now();
+    const results = await Promise.all([act("manage-trial", restart), act("manage-trial", restart)]);
+    assert.ok(results.every(response => response.status === 200));
+    const started = await summary();
+    assert.equal(started.trial.state, "active");
+    assert.ok(Date.parse(started.trial.startsAt) >= confirmationStarted && Date.parse(started.trial.startsAt) <= Date.now());
+    assert.equal(Date.parse(started.trial.endsAt) - Date.parse(started.trial.startsAt), subscriptionDayMs);
+    assert.equal((await viewer(new Date())).tier, "full");
+    assert.equal(await database.query(tx => tx.accessCode.count({ where: { accountId, source: "trial" } })), 2);
+
+    const restartActive = trialInput("restart", 2, started.trial.version);
+    assert.equal((await act("manage-trial", restartActive)).status, 200);
+    const replaced = await summary();
+    assert.equal(Date.parse(replaced.trial.endsAt) - Date.parse(replaced.trial.startsAt), 2 * subscriptionDayMs);
+    assert.equal(await database.query(tx => tx.accessCode.count({ where: { accountId, source: "trial", revokedAt: { not: null } } })), 1);
+    assert.equal((await act("manage-trial", trialInput("adjust", 0, replaced.trial.version))).status, 200);
+    await database.query(tx => tx.subscriptionSettings.update({ where: { id: 1 }, data: { trialDays: 11 } }));
+    const disabled = await summary();
+    assert.equal(disabled.trial.overrideDays, 0);
+    assert.equal(disabled.trial.state, "disabled");
+    assert.equal((await viewer(new Date())).tier, "free");
+    assert.equal((await viewer(day(21))).tier, "full");
+
+    assert.equal((await act("manage-trial", trialInput("restart", 1, disabled.trial.version))).status, 200);
+    const reissued = await summary();
+    assert.equal(reissued.trial.state, "active");
+    assert.equal((await act("manage-trial", trialInput("end", 0, reissued.trial.version))).status, 200);
+    assert.equal((await summary()).trial.state, "disabled");
+    const grants = await database.query(tx => tx.accessCode.findMany({ where: { accountId, planId } }));
+    for (const retained of [paid, ambiguous, transfer, referral, otherPeriod, ...grants]) {
       const row = await persisted(retained.id);
       assert.equal(row.revokedAt, null);
       assert.equal(+row.startsAt, +retained.startsAt);
       assert.equal(+row.endsAt, +retained.endsAt);
     }
-    const after = await summary();
-    assert.equal(after.trial.overrideDays, null);
-    assert.equal((await persisted(trial.id)).endsAt.toISOString(), day(4).toISOString());
-    assert.equal((await act("adjust-trial", { ...input, version: after.trial.version, days: -1 })).status, 200);
-    const disabled = (await resetPreview()).preview;
-    assert.equal(disabled.trialEndAfterReset, null);
-    assert.equal((await act("reset-access", { ...reset, version: disabled.version })).status, 200);
-    assert.equal((await summary()).trial.state, "expired");
-    assert.equal(await database.query(tx => tx.accessCode.count({ where: { accountId, source: "trial" } })), 1);
     assert.equal((await createAccessCodes({ database, config }).activateTrial({ accountId, phone, tokenHash, blocked: false, administrator: false })).state, "unavailable");
+  });
+
+  await t.test("trial duration follows storage limits and an omitted credit reason remains idempotent", async () => {
+    const { trial: prior } = await summary(otherId);
+    for (const days of [-1, 0.5, 32_768]) assert.equal((await act("manage-trial", trialInput("restart", days, prior.version), otherId)).status, 400);
+    assert.equal((await act("manage-trial", trialInput("restart", 500, prior.version), otherId)).status, 200);
+    const { trial: updated } = await summary(otherId);
+    assert.equal(updated.overrideDays, 500);
+    assert.equal(Date.parse(updated.endsAt) - Date.parse(updated.startsAt), 500 * subscriptionDayMs);
+
+    const codes = createAccessCodes({ database, config }), details = { requestId: randomUUID(), expectedBalanceUgx: 0 };
+    assert.deepEqual(await codes.adjustCredit(otherId, 5000, undefined, "owner", details), { status: "saved", balanceUgx: 5000 });
+    assert.deepEqual(await codes.adjustCredit(otherId, 5000, "   ", "owner", details), { status: "saved", balanceUgx: 5000 });
+    assert.equal((await codes.adjustCredit(otherId, 5000, "Different reason", "owner", details)).status, "refused");
+    const entries = await database.query(tx => tx.walletEntry.findMany({ where: { accountId: otherId, kind: "adjustment" } }));
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].note, "Administrator credit correction");
   });
 
   await t.test("history is bounded and preserves ordering at equal timestamps across cursor pages", async () => {

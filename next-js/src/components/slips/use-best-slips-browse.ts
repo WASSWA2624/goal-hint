@@ -14,7 +14,7 @@ import { takeBestSlipsNavigation } from "./best-slips-navigation-read";
 type Mode = "append" | "replace" | "refresh" | "background";
 type Intent = { query: BestSlipsQuery; mode: Mode; revision: number; depth: number; pushHistory: boolean; scrollY?: number | undefined;
   navigationRead?: true | undefined };
-type Failure = { mode: Mode; issue: "changed" | "access" | "limited" | "unavailable"; retryable: boolean };
+type Failure = { mode: Mode; issue: "changed" | "access" | "limited" | "unavailable"; retryable: boolean; retryAfter?: number };
 const historyKey = "goalHintBestSlips";
 
 function withoutSlipAccess(page: SlipBrowsePage, signedIn: boolean): SlipBrowsePage {
@@ -168,7 +168,9 @@ export function useBestSlipsBrowse(input: SlipsBrowseResult, onAccessChanged: ()
       if (!active || pending.current !== controller) return;
       const message = cause instanceof Error ? cause.message : "";
       const issue = message === "changed" || message === "access" || message === "limited" ? message : "unavailable";
-      setFailed({ mode: intent.mode, issue, retryable: message === "unavailable" || controller.signal.aborted || cause instanceof TypeError });
+      setFailed({ mode: intent.mode, issue,
+        retryable: message === "unavailable" || message === "limited" || controller.signal.aborted || cause instanceof TypeError,
+        ...(issue === "limited" ? { retryAfter: retryAfter.current } : {}) });
     }).finally(() => {
       clearDeadline();
       if (pending.current === controller) { pending.current = null; lock.current = null; if (active) setBusy(false); }
@@ -292,6 +294,7 @@ export function useBestSlipsBrowse(input: SlipsBrowseResult, onAccessChanged: ()
   const initialLoading = accepted.state === "data-unavailable" && !failed && (startsInitialRead || busy);
   return { displayQuery: accepted.browse.query, change, goToFirstPage, showMore, loadingMore,
     hasMore: nextSlipPageQuery(pages.at(-1)!) !== null, appendError: failed?.mode === "append",
+    appendRetryable: failed?.retryable === true, appendRetryAfter: failed?.retryAfter,
     readError: failed?.mode === "replace" || failed?.mode === "refresh" ? failed.issue : null,
     entitled: accepted.entitled === true, revokeAccess,
     result: accepted, initialLoading, updating: initialLoading || busy && !loadingMore,

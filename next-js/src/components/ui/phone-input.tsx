@@ -171,6 +171,7 @@ export function PhoneInput({ ref, value, defaultValue = "256", onValueChange, lo
       style={position} onKeyDown={menuKey} data-phone-country-picker data-analytics-ignore
       onBlur={event => { if (event.relatedTarget instanceof Node && !menu.current?.contains(event.relatedTarget) && event.relatedTarget !== trigger.current) closeCountries(); }}>
       <SearchBar label={messages.text("phone.countrySearchLabel")} ref={countrySearch} id={searchId} value={query} onChange={event => setQuery(event.currentTarget.value)}
+        onSearch={() => menu.current?.querySelector<HTMLButtonElement>("[data-phone-country-option]")?.focus()}
         placeholder={messages.text("phone.countrySearch")} autoComplete="off" disabled={inactive} data-phone-country-search />
       <CountryResults role="group" aria-label={messages.text("phone.countries")}>
         {options.map(option => <CountryOption key={option.iso2} type="button" disabled={inactive} aria-pressed={parts.country === option.iso2} data-phone-country-option={option.iso2}

@@ -82,7 +82,7 @@ export function createUsers(database: DatabaseRuntime, now = Date.now, config?: 
     },
     async detail(id: string, { workspace = false } = {}): Promise<OwnerUser | null> {
       return database.query(async tx => {
-        const account = await tx.memberAccount.findUnique({ where: { id }, select: { ...userAccessAccountSelect, blockedReason: true, ownerNote: true,
+        const account = await tx.memberAccount.findUnique({ where: { id }, select: { ...userAccessAccountSelect, blockedReason: true,
           lastSignInAt: true, creditUgx: true, autoRenew: true, autoRenewPlan: { select: { name: true } } } });
         if (!account) return null;
         const at = new Date(now());
@@ -94,7 +94,7 @@ export function createUsers(database: DatabaseRuntime, now = Date.now, config?: 
             select: { tokenHash: true, createdAt: true, lastSeenAt: true, expiresAt: true }, orderBy: [{ lastSeenAt: "desc" }, { tokenHash: "asc" }] }),
           workspace ? [] : walletHistory(tx, id, 100),
         ]);
-        return { id: account.id, phone: account.phone, blockedReason: account.blockedReason, ownerNote: account.ownerNote,
+        return { id: account.id, phone: account.phone, blockedReason: account.blockedReason,
           creditUgx: account.creditUgx, autoRenew: account.autoRenew, autoRenewPlanName: account.autoRenewPlan?.name ?? null, wallet, ...(workspace ? {
           createdAt: account.createdAt.toISOString(), phoneVerifiedAt: account.phoneVerifiedAt?.toISOString() ?? null, ...(access ? { access } : {}),
         } : {}),
@@ -105,7 +105,7 @@ export function createUsers(database: DatabaseRuntime, now = Date.now, config?: 
     },
     async action(id: string, action: string, value: unknown, actor: string, administratorId?: string): Promise<CodeOutcome> {
       if (action === "delete") return deleteUser(database, id, config ?? await getAnalyticsConfig(), { actor, now, ...(administratorId ? { administratorId } : {}) });
-      if (action === "note" && (typeof value !== "string" || value.length > 500) || ["block", "unblock"].includes(action) && (typeof value !== "string" || !value.trim() || value.length > 200)) return { status: "invalid", message: "Provide a reason (up to 200 characters) or a note (up to 500 characters)." };
+      if (["block", "unblock"].includes(action) && (typeof value !== "string" || !value.trim() || value.length > 200)) return { status: "invalid", message: "Provide a reason (up to 200 characters)." };
       if (["block", "unblock"].includes(action) && auditTextErrors({ reason: value })) return { status: "invalid", message: "Use a reason without phone numbers or access codes." };
       return decide<CodeOutcome>(database, async (tx, rollback) => {
         const account = await lockMemberAccount(tx, id);
@@ -116,7 +116,6 @@ export function createUsers(database: DatabaseRuntime, now = Date.now, config?: 
         }
         const at = new Date(now()); let deleted = 0;
         switch (action) {
-          case "note": await tx.memberAccount.update({ where: { id }, data: { ownerNote: (value as string).trim() || null } }); break;
           case "sign-out-selected": {
             if (!Array.isArray(value) || value.length < 1 || value.length > memberSessionRules.maximumSessions
               || !value.every((deviceId: unknown) => typeof deviceId === "string" && /^[0-9a-f]{64}$/u.test(deviceId))) {
@@ -188,9 +187,9 @@ export function createUsers(database: DatabaseRuntime, now = Date.now, config?: 
           }
           default: return rollback({ status: "invalid", message: "Unknown user action." });
         }
-        const auditAction = { note: "member_note_changed", "sign-out-selected": "member_signed_out_devices", "sign-out-all": "member_signed_out_all",
+        const auditAction = { "sign-out-selected": "member_signed_out_devices", "sign-out-all": "member_signed_out_all",
           block: "member_blocked", unblock: "member_unblocked", erase: "member_erased", "auto-renew-off": "auto_renew_changed" } as const;
-        await writeOwnerAudit(tx, { at, actor, action: auditAction[action], accountId: id, targetType: "member", targetId: id, details: { sessionsDeleted: deleted, ...(action === "note" ? { length: (value as string).length } : {}), ...(["block", "unblock"].includes(action) ? { reason: value } : {}) } });
+        await writeOwnerAudit(tx, { at, actor, action: auditAction[action], accountId: id, targetType: "member", targetId: id, details: { sessionsDeleted: deleted, ...(["block", "unblock"].includes(action) ? { reason: value } : {}) } });
         return { status: "saved" };
       });
     },

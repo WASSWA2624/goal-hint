@@ -147,16 +147,22 @@ function findTab(root: HTMLElement | null, key: string) {
 
 const TabRow = styled.div`
   position: relative; display: flex; flex-wrap: nowrap; min-inline-size: 0; inline-size: 100%;
+  border-block-end: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};
 `;
 const tabControl = css`
   ${controlBodyHeight}
   display: inline-flex; flex: none; align-items: center; justify-content: center;
-  padding-inline: var(--gh-spacing-2_5);
-  border: 0; border-radius: ${({ theme }) => theme.radius.none};
+  padding-inline: var(--gh-spacing-1_5);
+  border: 0; border-block-end: var(--gh-stroke-strong) solid transparent;
+  border-radius: ${({ theme }) => theme.radius.none};
   color: ${({ theme }) => theme.color.mutedText}; background: transparent;
   font: inherit; font-size: var(--gh-font-secondary); font-weight: var(--gh-weight-medium);
   white-space: nowrap; cursor: pointer;
-  &[aria-selected="true"], &[data-more-active] { color: ${({ theme }) => theme.color.link}; background: ${({ theme }) => theme.color.brandSoft}; }
+  &[aria-selected="true"], &[data-more-active] {
+    color: ${({ theme }) => theme.color.link};
+    border-block-end-color: currentColor;
+  }
+  ${media.desktop} { padding-inline: var(--gh-spacing-2_5); }
   ${media.hover} { &:hover { color: ${({ theme }) => theme.color.link}; } }
   &:focus-visible { outline: var(--gh-stroke-strong) solid ${({ theme }) => theme.color.focus}; outline-offset: calc(-1 * var(--gh-size-0_5)); }
 `;

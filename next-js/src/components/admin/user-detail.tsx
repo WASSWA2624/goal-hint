@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import styled from "styled-components";
 import Link from "@/components/navigation/navigation-link";
@@ -13,6 +13,7 @@ import { formatPeriodEnd } from "@/domain/subscription-period";
 import { formatCredit, formatCreditChange, walletKindLabels, walletRules } from "@/domain/wallet";
 import { PhoneInput } from "@/components/ui/phone-input";
 import { MobileMoneyLogo } from "@/components/members/mobile-money-logo";
+import { CopyContact } from "./copy-text-button";
 import { media } from "@/styles/theme";
 import { ChevronDownIcon, GiftIcon, Icon, KeyIcon, ShieldIcon, SignOutIcon, TrashIcon, type IconProps } from "@/components/ui/icons";
 import { ActionButton, Badge, CheckField, DangerButton, FieldBlock, FieldRow } from "./admin-form";
@@ -23,14 +24,14 @@ import { UserDetailTabs } from "./user-detail-tabs";
 import { UserAccess, UserAccessDialog } from "./user-access";
 import { UserCreditCorrection, UserCreditTab, UserDeviceLogoutConfirmation, UserDevicesTab, UserPaymentsTab } from "./user-records";
 import { RecordBody, RecordCard, RecordFooter, RecordScroll } from "./record-workspace";
-import { AccountStats, AccountTop, Badges, BlockedNote, CompactForm, DetailTabs, DrawerPanel, History, Mono, MutedText,
-  NoteFooter, PlainDrawer, QuickActions, RecordRow, SensitiveOptions, SpreadRow, TabBody } from "./user-styles";
+import { AccountStats, AccountTop, Badges, BlockedNote, CompactForm, DetailTabs, DrawerPanel, History, MutedText,
+  PlainDrawer, QuickActions, RecordRow, SensitiveOptions, SpreadRow, TabBody } from "./user-styles";
 
 const SwapIcon = (props: IconProps) => <Icon {...props}><path d="M7 7h12l-3-3M17 17H5l3 3" /></Icon>;
 const BanIcon = (props: IconProps) => <Icon {...props}><circle cx="12" cy="12" r="8" /><path d="m6.5 6.5 11 11" /></Icon>;
 
 type Removal = "delete" | "erase";
-type FooterAction = Exclude<UserIndividualAction, Removal | "note">;
+type FooterAction = Exclude<UserIndividualAction, Removal>;
 type Tab = "overview" | "access" | "payments" | "credit" | "devices";
 const tabs: readonly Tab[] = ["overview", "access", "payments", "credit", "devices"];
 const tabLabels = { overview: "Overview", access: "Access", payments: "Payments", credit: "Credit", devices: "Devices" };
@@ -38,7 +39,7 @@ const workspaceTabs = tabs.map(key => ({ key, label: tabLabels[key] }));
 const codeTones = { active: "good", queued: "warning" } as const;
 const paymentTones = { approved: "good", pending: "warning" } as const;
 const submitLabels: Partial<Record<UserIndividualAction, string>> = {
-  grant: "Grant access manually", number: "Change number and move access", note: "Save note", "password-reset": "Open password request",
+  grant: "Grant access manually", number: "Change number and move access", "password-reset": "Open password request",
 };
 
 /**
@@ -67,12 +68,11 @@ function StudyUserDetail({ account, plans, action, onDeleted, back, network, ini
   const [previousInitialAction, setPreviousInitialAction] = useState(initialAction);
   const [dialogAction, setDialogAction] = useState<UserIndividualAction | undefined>(initialAction);
   const [selectedDeviceIds, setSelectedDeviceIds] = useState<readonly string[]>([]);
-  const [noteDirty, setNoteDirty] = useState(false), [creditOpen, setCreditOpen] = useState(false), [removalConfirmed, setRemovalConfirmed] = useState(false);
+  const [creditOpen, setCreditOpen] = useState(false), [removalConfirmed, setRemovalConfirmed] = useState(false);
   const id = useId(), removalBody = useRef<HTMLDivElement>(null);
   if (initialAction !== previousInitialAction) {
     setPreviousInitialAction(initialAction);
     setDialogAction(initialAction);
-    setNoteDirty(false);
     setRemovalConfirmed(false);
     setSelectedDeviceIds([]);
   }
@@ -82,7 +82,7 @@ function StudyUserDetail({ account, plans, action, onDeleted, back, network, ini
   const path = `/api/admin/users/${account.id}`;
   const selectedDevices = account.devices.filter(device => selectedDeviceIds.includes(device.id));
   const access = account.codes.some(code => code.status === "active") ? "Active access" : account.codes.some(code => code.status === "queued") ? "Queued access" : "No current access";
-  const identity = account.phone ? `+${formatPhone(account.phone)}` : erased ? "Erased account" : `Account ${account.id}`;
+  const identity = account.phone ? `+${formatPhone(account.phone)}` : erased ? "Erased account" : "Phone unavailable";
   const accessBadge = <Badge $tone={access === "Active access" ? "good" : "muted"}>{access}</Badge>;
   function closeAction() {
     if (action.busy) return;
@@ -92,7 +92,6 @@ function StudyUserDetail({ account, plans, action, onDeleted, back, network, ini
   function openAction(value: UserIndividualAction) {
     action.clearFeedback();
     setSelectedDeviceIds([]);
-    setNoteDirty(false);
     setRemovalConfirmed(false);
     setDialogAction(value);
   }
@@ -122,7 +121,6 @@ function StudyUserDetail({ account, plans, action, onDeleted, back, network, ini
     {active === "grant" && <ManualCodeForm formId={`${id}-form-grant`} externalActions plans={plans} action={action}
       {...(action.localOnly ? {} : { accountId: account.id })} phone={account.phone ?? ""} compact fixedPhone onSaved={closeAction} />}
     {active === "number" && <ChangeNumber formId={`${id}-form-number`} path={path} action={action} onSaved={closeAction} />}
-    {active === "note" && <OwnerNote account={account} action={action} formId={`${id}-form-note`} onDirtyChange={setNoteDirty} onSaved={closeAction} />}
     {active === "password-reset" && <CompactForm id={`${id}-form-password-reset`} method="post" action={action.localOnly ? "#" : path} onSubmit={async event => {
       event.preventDefault();
       if (!canReset || action.busy) return;
@@ -158,7 +156,7 @@ function StudyUserDetail({ account, plans, action, onDeleted, back, network, ini
     <ActionButton type="button" disabled={action.busy} onClick={closeAction}>Cancel</ActionButton>
     {removal ? <DangerButton type="submit" form={`${id}-remove`} disabled={action.busy || !removalConfirmed}>{activeTitle}</DangerButton>
       : active === "devices" ? deviceButtons
-      : <ActionButton type="submit" form={`${id}-form-${active}`} $variant="primary" disabled={action.busy || active === "note" && !noteDirty}>
+      : <ActionButton type="submit" form={`${id}-form-${active}`} $variant="primary" disabled={action.busy}>
         {submitLabels[active] ?? activeTitle}
       </ActionButton>}
   </>;
@@ -210,8 +208,7 @@ function StudyUserDetail({ account, plans, action, onDeleted, back, network, ini
     {accountTabs}
     <Panel as="div" role="tabpanel" id={`${id}-view-${tab}`} aria-labelledby={`${id}-tab-${tab}`} tabIndex={0} data-user-tab={tab}>
       {tab === "overview" && <TabBody>
-        {!erased && <OwnerNote key={account.ownerNote} account={account} action={action} formId={`${id}-note`} />}
-        <PlainDrawer><summary>Account ID<ChevronDownIcon /></summary><div><Mono>{account.id}</Mono></div></PlainDrawer>
+        {account.phone && <CopyContact phone={account.phone} />}
         {erased && <MutedText>Personal data has been erased. Accounting history is retained.</MutedText>}
       </TabBody>}
       {tab === "access" && <>
@@ -260,14 +257,14 @@ function StudyUserDetail({ account, plans, action, onDeleted, back, network, ini
     {active && <UserReviewDialog id={`${id}-action-panel`} open title={activeTitle}
       busy={action.busy} onClose={closeAction} footer={footer}>
       <div data-user-action-dialog={active}>
-        <MutedText>{account.phone ? `Account ${identity}` : erased ? `Erased account ${account.id}` : identity}</MutedText>
+        <MutedText>{account.phone ? `Account ${identity}` : identity}</MutedText>
         {action.message && <ActionNotices action={action} />}{removal ? removalFields : actionFields}
       </div>
     </UserReviewDialog>}
   </StudyDetailCard>;
 }
 
-type WorkspaceDialog = "login" | "block" | "grant" | "reset" | "trial" | "credit" | "devices" | "note" | Removal;
+type WorkspaceDialog = "login" | "block" | "grant" | "trial" | "credit" | "devices" | Removal;
 
 function workspaceAction(action: UserIndividualAction | undefined): { tab: Tab; dialog: WorkspaceDialog | undefined } {
   if (action === "grant") return { tab: "access", dialog: action };
@@ -285,7 +282,6 @@ function WorkspaceUserDetail({ account, plans, action, onDeleted, initialAction,
   const [dialog, setDialog] = useState(initial.dialog);
   const [previousInitial, setPreviousInitial] = useState(initialAction);
   const [confirmed, setConfirmed] = useState(false);
-  const [noteDirty, setNoteDirty] = useState(false);
   const [creditRevision, setCreditRevision] = useState(0);
   const [deviceSelection, setDeviceSelection] = useState<readonly string[]>([]);
   const [deviceConfirmation, setDeviceConfirmation] = useState<{ devices: OwnerUser["devices"]; ids: readonly string[] }>();
@@ -296,7 +292,7 @@ function WorkspaceUserDetail({ account, plans, action, onDeleted, initialAction,
   const erased = !!account.erasedAt;
   const blocked = !!account.blockedAt;
   const canEditLogin = !!account.phone && !erased && !blocked;
-  const identity = account.phone ? `+${formatPhone(account.phone)}` : erased ? "Erased account" : account.id;
+  const identity = account.phone ? `+${formatPhone(account.phone)}` : erased ? "Erased account" : "Phone unavailable";
   const liveDeviceIds = account.devices.map(device => device.id);
   const deviceTargets = liveDeviceIds.length === 1 ? liveDeviceIds : deviceSelection.filter(value => liveDeviceIds.includes(value));
 
@@ -307,7 +303,6 @@ function WorkspaceUserDetail({ account, plans, action, onDeleted, initialAction,
       setVisited(current => new Set([...current, initial.tab]));
       setDialog(initial.dialog);
       setConfirmed(false);
-      setNoteDirty(false);
     }
   }
   function selectTab(value: Tab) {
@@ -324,7 +319,6 @@ function WorkspaceUserDetail({ account, plans, action, onDeleted, initialAction,
   function openDialog(value: WorkspaceDialog) {
     action.clearFeedback();
     setConfirmed(false);
-    setNoteDirty(false);
     setDialog(value);
   }
   function footerButton(value: WorkspaceDialog, label: string, options: { disabled?: boolean; primary?: boolean; danger?: boolean } = {}) {
@@ -341,11 +335,11 @@ function WorkspaceUserDetail({ account, plans, action, onDeleted, initialAction,
     {footerButton("delete", "Delete or Erase", { danger: true })}
   </> : tab === "access" ? <>
     {footerButton("grant", "Grant Access", { disabled: !access?.canManage, primary: true })}
-    {footerButton("reset", "Reset Access Settings", { disabled: !access?.canManage })}
+    {footerButton("trial", "Manage Free Trial", { disabled: !access?.trial.canEnd })}
   </> : tab === "credit" ? footerButton("credit", "Correct Credit", { disabled: erased, primary: true })
     : tab === "devices" ? footerButton("devices", "Log Out Devices", { disabled: !deviceTargets.length, primary: true }) : null;
   const removal = dialog === "delete" || dialog === "erase" ? dialog : undefined;
-  const accessDialog = dialog === "grant" || dialog === "reset" || dialog === "trial" ? dialog : undefined;
+  const accessDialog = dialog === "grant" || dialog === "trial" ? dialog : undefined;
   const formId = `${id}-workspace-action`;
   const logout = dialog === "devices" ? deviceConfirmation : undefined;
   const validLogout = !!logout?.ids.length && logout.ids.every(value => liveDeviceIds.includes(value));
@@ -374,7 +368,7 @@ function WorkspaceUserDetail({ account, plans, action, onDeleted, initialAction,
     <RecordScroll ref={content}>
       <RecordBody>
         {panel("overview", <AccountFacts aria-label="Account summary" data-user-summary>
-          <div><dt>Phone number</dt><dd>{account.phone ? identity : "Not available"}</dd></div>
+          <div><dt>Phone number</dt><dd>{account.phone ? <AccountContact><span>{identity}</span> <CopyContact phone={account.phone} compact /></AccountContact> : "Not available"}</dd></div>
           <div><dt>Phone ownership</dt><dd>{account.phoneVerifiedAt ? <>Verified · <AccountDate value={account.phoneVerifiedAt} /></>
             : account.phone ? "Unverified" : "Not available"}</dd></div>
           <div><dt>Account status</dt><dd><AccountStatus>
@@ -387,10 +381,9 @@ function WorkspaceUserDetail({ account, plans, action, onDeleted, initialAction,
           <div><dt>Access</dt><dd>{access?.paidAccess === "off" && !blocked && !erased ? "Paid Access is off"
             : access?.current ? <>{access.current.sourceLabel} · Until <AccountDate value={access.current.endsAt} /></>
             : access ? "No current access" : "Not available"}</dd></div>
-          <div><dt>Account ID</dt><dd><Mono as="span">{account.id}</Mono></dd></div>
         </AccountFacts>)}
         {panel("access", access ? <UserAccess accountId={account.id} summary={access} action={action} active={tab === "access"}
-          onAdjustTrial={() => openDialog("trial")} {...(onSessionEnded ? { onSessionEnded } : {})} /> : <MutedText>Access settings are temporarily unavailable.
+          {...(onSessionEnded ? { onSessionEnded } : {})} /> : <MutedText>Access settings are temporarily unavailable.
           {onRefreshDetails && <TextAction type="button" onClick={onRefreshDetails}>Retry</TextAction>}</MutedText>)}
         {panel("payments", <UserPaymentsTab accountId={account.id} plans={plans} action={action} active={tab === "payments"}
           onPaymentChanged={affectsAccess => {
@@ -404,12 +397,11 @@ function WorkspaceUserDetail({ account, plans, action, onDeleted, initialAction,
         {panel("devices", <UserDevicesTab devices={account.devices} selectedIds={deviceTargets} onSelectionChange={setDeviceSelection} />)}
       </RecordBody>
     </RecordScroll>
-    {footer && <ContextFooter $pair={tab === "overview" || tab === "access"} role="group" aria-label={`${tabLabels[tab]} actions`} data-user-actions>{footer}</ContextFooter>}
+    {footer && <ContextFooter role="group" aria-label={`${tabLabels[tab]} actions`} data-user-actions>{footer}</ContextFooter>}
     {dialog === "login" && canEditLogin && account.phone && <EditLogin path={path} phone={account.phone} action={action}
       canManagePasswords={canManagePasswords} from={initialAction} onClose={closeDialog} />}
     {accessDialog && access && <UserAccessDialog mode={accessDialog} accountId={account.id} summary={access} plans={plans} action={action}
-      onClose={closeDialog} {...(onRefreshDetails ? { onConflict: onRefreshDetails } : {})}
-      {...(onSessionEnded ? { onSessionEnded } : {})} />}
+      onClose={closeDialog} {...(onRefreshDetails ? { onConflict: onRefreshDetails } : {})} />}
     {dialog === "credit" && !erased && <UserReviewDialog open title="Correct Credit" busy={action.busy} onClose={closeDialog}
       footer={<><ActionButton type="button" disabled={action.busy} onClick={closeDialog}>Cancel</ActionButton>
         <ActionButton type="submit" form={formId} disabled={action.busy} $variant="primary">Apply correction</ActionButton></>}>
@@ -458,11 +450,6 @@ function WorkspaceUserDetail({ account, plans, action, onDeleted, initialAction,
           }}>Erase personal data instead</ActionButton>
         </SensitiveOptions>}
       </div>
-    </UserReviewDialog>}
-    {dialog === "note" && !erased && <UserReviewDialog open title="Edit admin note" busy={action.busy} onClose={closeDialog}
-      footer={<ActionButton type="submit" form={formId} disabled={action.busy || !noteDirty} $variant="primary">Save note</ActionButton>}>
-      <ActionNotices action={action} />
-      <OwnerNote account={account} action={action} formId={formId} onDirtyChange={setNoteDirty} onSaved={closeDialog} />
     </UserReviewDialog>}
   </CanonicalDetail>;
 }
@@ -556,33 +543,17 @@ const AccountActionsFooter = styled(RecordFooter)`
   ${media.belowDesktop} { && { padding-block: 0; } }
 `;
 
-function OwnerNote({ account, action, formId, onDirtyChange, onSaved }: {
-  account: OwnerUser; action: CodeAction; formId: string; onDirtyChange?: (dirty: boolean) => void; onSaved?: () => void;
-}) {
-  const [note, setNote] = useState(account.ownerNote ?? "");
-  const dirty = note !== (account.ownerNote ?? "");
-  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
-  return <CompactForm id={formId} method="post" action={action.localOnly ? "#" : `/api/admin/users/${account.id}`} onSubmit={async event => {
-    event.preventDefault();
-    if (action.busy || !dirty) return;
-    const reply = await action.send(`/api/admin/users/${account.id}`, { action: "note", value: note }, "Owner note saved.");
-    if (reply.ok) onSaved?.();
-  }}><FieldBlock label={onDirtyChange ? "Admin note" : "Owner note"}><textarea name="note" rows={2} maxLength={500} value={note} onChange={event => setNote(event.currentTarget.value)} disabled={action.busy} placeholder="Add a private note…" /></FieldBlock>
-    <NoteFooter><span>{note.length}/500 · Admin only</span>{!onDirtyChange && <ActionButton type="submit" disabled={action.busy || !dirty}>Save note</ActionButton>}</NoteFooter>
-  </CompactForm>;
-}
-
-/** A correction with a reason the ledger keeps; a negative amount takes credit away but never below zero. */
+/** A negative correction takes credit away but never leaves the balance below zero. */
 function CreditAdjust({ path, action, formId, open, onOpenChange }: { path: string; action: CodeAction; formId: string; open: boolean; onOpenChange: (open: boolean) => void }) {
   const [amount, setAmount] = useState(""), [note, setNote] = useState(""), [confirmed, setConfirmed] = useState(false);
-  const value = Number(amount), valid = /^-?\d+$/u.test(amount.trim()) && value !== 0 && Math.abs(value) <= walletRules.adjustmentMaxUgx && !!note.trim();
+  const value = Number(amount), valid = /^-?\d+$/u.test(amount.trim()) && value !== 0 && Math.abs(value) <= walletRules.adjustmentMaxUgx;
   return <PlainDrawer data-user-credit-adjust open={open} onToggle={event => { if (event.currentTarget.open !== open) onOpenChange(event.currentTarget.open); }}><summary>Correct credit<ChevronDownIcon /></summary><div><CompactForm id={formId} method="post" action={action.localOnly ? "#" : path} onSubmit={async event => {
     event.preventDefault(); if (action.busy || !valid || !confirmed) return;
     const reply = await action.send(path, { action: "credit-adjust", amount: value, note, confirmed }, `Credit ${value > 0 ? "added" : "removed"}.`);
     if (reply.ok) { setAmount(""); setNote(""); setConfirmed(false); }
   }}><MutedText>Use a negative amount to remove credit. Top-ups are approved from the payment instead.</MutedText>
     <FieldRow><FieldBlock label={"Amount · UGX"}><input name="amount" inputMode="numeric" required value={amount} disabled={action.busy} onChange={event => setAmount(event.currentTarget.value)} placeholder="e.g. 5000 or -5000" /></FieldBlock>
-      <FieldBlock label={"Reason"}><input name="note" required maxLength={200} value={note} disabled={action.busy} onChange={event => setNote(event.currentTarget.value)} placeholder="Shown in the credit history" /></FieldBlock></FieldRow>
+      <FieldBlock label="Reason (optional)"><input name="note" maxLength={200} value={note} disabled={action.busy} onChange={event => setNote(event.currentTarget.value)} placeholder="Shown in the credit history" /></FieldBlock></FieldRow>
     <label><input type="checkbox" name="confirmed" required checked={confirmed} disabled={action.busy} onChange={event => setConfirmed(event.target.checked)} /> I checked this correction.</label>
     <ActionButton type="submit" $variant="primary" disabled={action.busy || !valid || !confirmed}>Save correction</ActionButton>
   </CompactForm></div></PlainDrawer>;
@@ -634,31 +605,31 @@ const AccountStatus = styled.span`
   display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--gh-spacing-1_5);
   > button { padding-inline: var(--gh-spacing-1_5); }
 `;
+const AccountContact = styled.span`
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--gh-spacing-1);
+`;
 const CanonicalDetail = styled(RecordCard)`
   &&& {
     grid-template-rows: auto minmax(0, 1fr) auto;
     gap: 0;
     background: ${({ theme }) => theme.color.surface};
   }
-  ${RecordBody} { padding: var(--gh-spacing-2_5) ${({ theme }) => theme.layout.sectionPadding}; }
+  ${RecordBody} { padding: var(--gh-spacing-2) ${({ theme }) => theme.layout.sectionPadding}; }
 `;
 const WorkspacePanel = styled(Panel)`
   && { padding: 0; min-inline-size: 0; border: 0; border-radius: ${({ theme }) => theme.radius.none}; }
+  > ${TabBody} { padding: 0; gap: var(--gh-spacing-2); }
   &[hidden] { display: none; }
 `;
-const ContextFooter = styled(RecordFooter)<{ $pair: boolean }>`
+const ContextFooter = styled(RecordFooter)`
   &&& {
-    display: flex; flex-wrap: nowrap; align-items: center;
-    justify-content: ${({ $pair }) => $pair ? "space-between" : "flex-end"};
+    display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: stretch;
     gap: var(--gh-spacing-1_5);
     padding-block: var(--gh-spacing-1);
     > button {
-      flex: 0 1 auto; min-inline-size: 0; min-block-size: var(--form-control-height);
-      padding-inline: var(--gh-spacing-2); white-space: nowrap;
+      min-inline-size: 0; min-block-size: var(--form-control-height);
+      padding-inline: var(--gh-spacing-2);
       font-size: var(--gh-font-secondary);
-    }
-    ${media.belowDesktop} {
-      > button { flex: 1 1 auto; }
     }
   }
 `;

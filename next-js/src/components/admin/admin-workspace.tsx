@@ -8,6 +8,7 @@ import { contentGutter, joinedDesktopSections } from "@/components/ui/layout";
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ListIcon, UserIcon } from "@/components/ui/icons";
 import { closeDetails, useOutsideDismiss } from "@/components/ui/use-outside-dismiss";
 import { adminSections, isRecordAdminSection, type AdminSection } from "@/domain/admin-navigation";
+import { userDirectoryReturnEvent } from "@/domain/user-directory";
 import { media } from "@/styles/theme";
 import { WorkspaceNavigationLink } from "@/components/ui/workspace-navigation";
 import { adminSectionIcons } from "./admin-section-icons";
@@ -26,7 +27,12 @@ function SectionLinks({ current, onNavigate, collapsed = false }: { current: Adm
       const accessibleLabel = count === null ? label : `${label}, ${count} pending`;
       return <li key={key}>
         <SectionLink href={href} prefetch={false} title={accessibleLabel} aria-label={collapsed || count !== null ? accessibleLabel : undefined}
-          aria-current={key === current ? "page" : undefined} {...(onNavigate ? { onClick: onNavigate } : {})}>
+          aria-current={key === current ? "page" : undefined} onClick={event => {
+            if (key === "users" && current === "users" && !event.defaultPrevented && event.button === 0
+              && !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+              && !window.dispatchEvent(new Event(userDirectoryReturnEvent, { cancelable: true }))) event.preventDefault();
+            onNavigate?.();
+          }}>
           <Icon /><span data-sidebar-label>{label}</span>
           {count !== null && <SectionCount $pending={count > 0} aria-hidden="true" data-password-requests-count>{count > 99 ? "99+" : count}</SectionCount>}
         </SectionLink>

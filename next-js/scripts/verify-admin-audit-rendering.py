@@ -24,7 +24,7 @@ def audit_rendering(harness, origin):
     match(r"data-search-bar", html)
     match(r"data-search-filters", html)
     assert re.findall(r'data-audit-event="([^"]+)"', html) == [str(10_000 + index) for index in range(20)]
-    match(r'<button\b[^>]*data-show-more[^>]*>[\s\S]*?Show More', html)
+    match(r'<button\b[^>]*data-show-more[^>]*>[\s\S]*?Load More', html)
     no_match(r"data-numbered-pagination", html)
     assert html.index("data-audit-export") < html.index("data-show-more")
     no_match(r"data-audit-count|Up to 100 recent", html)
@@ -75,7 +75,7 @@ def main():
     harness = owner_harness()
     with Server(directory, env, ready="/api/fixture/health") as server:
         audit_rendering(harness, server.origin)
-        print("PASS Audit production rendering, compact floating filters, Show More and historical EAT date queries before the loaded-window limit.", flush=True)
+        print("PASS Audit production rendering, compact floating filters, Load More and historical EAT date queries before the loaded-window limit.", flush=True)
         if args.serve:
             print(f"Audit browser entry: {server.origin}/api/fixture/session?page=audit", flush=True)
             server.serve()

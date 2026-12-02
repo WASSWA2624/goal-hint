@@ -361,7 +361,7 @@ export function OptionPicker({ title, options, selected, onToggle, findLabel, em
       onClick={() => setOpen(!open)}>{summary ?? trigger}{(summary || !trigger) && <ChevronDownIcon />}</Trigger>
     {open && <PickerPanel ref={panel} id={panelId} role="group" aria-label={title} data-option-picker-panel>
       {searchable && <SearchBar label={findLabel ?? title} value={filter} onChange={(event) => setFilter(event.target.value)}
-        placeholder={findLabel} autoFocus onKeyDown={event => { if (event.key === "Enter") event.preventDefault(); }} />}
+        placeholder={findLabel} autoFocus onSearch={() => panel.current?.querySelector<HTMLInputElement>('input[type="checkbox"]')?.focus()} />}
       {exact.length + similar.length === 0 ? <PickerEmpty>{needle && noMatchLabel ? noMatchLabel : emptyLabel}</PickerEmpty> : <PickerList>
         {exact.map((option) => row(option))}
         {similar.length > 0 && similarLabel && <PickerHeading id={similarId}>{similarLabel}</PickerHeading>}
