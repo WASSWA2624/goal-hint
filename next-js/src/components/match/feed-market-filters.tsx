@@ -14,7 +14,8 @@ import { feedMarketGroupForPick, feedMarketPickIdentity, feedPicksForMarketGroup
 import { isAnyMarkets } from "@/domain/feed-query";
 import { searchMarketFilters, searchPublishedMarkets } from "@/domain/market-filter-search";
 import { marketDisplayName } from "@/domain/prediction-label";
-import { groupPredictionMarketOptions, predictionMarketFilterOptions, type PredictionMarketFilterOption } from "@/domain/prediction-market-filter-options";
+import { groupPredictionMarketOptions, marketDialogPickOptions, predictionMarketFilterOptions,
+  type PredictionMarketFilterOption } from "@/domain/prediction-market-filter-options";
 import { publicPolicy } from "@/domain/public-policy";
 import { createMessages, type Messages } from "@/i18n/messages";
 
@@ -67,13 +68,14 @@ export function FeedMarketPickerDialog({ id, locale, editor, value, locked, publ
   const [view, setView] = useState({ open, selectedOnly: false });
   if (view.open !== open) setView({ open, selectedOnly: false });
   const selectedIds = editor && !locked ? activeFeedMarketPicks(editor) : noPicks;
-  const selectedOnly = view.open === open && view.selectedOnly && selectedIds.length > 0;
   const next = editor ? applyFeedMarketEditor(editor, locked) : null;
   // The endpoint verifies access. The canonical catalogue supplies choices beyond the currently priced or selected outcomes.
   const available = useMemo(() => open && !locked && publishedMarkets
-    ? predictionMarketFilterOptions(messages, [...predictionCatalogueFeedPicks, ...publishedMarkets]) : [], [messages, open, locked, publishedMarkets]);
+    ? marketDialogPickOptions(messages, [...predictionCatalogueFeedPicks, ...publishedMarkets]) : [], [messages, open, locked, publishedMarkets]);
   const availableIds = new Set(available.map(({ id }) => id));
-  const kept = predictionMarketFilterOptions(messages, selectedIds.filter(pick => !availableIds.has(pick)));
+  const kept = marketDialogPickOptions(messages, selectedIds.filter(pick => !availableIds.has(pick)));
+  const selectionCount = selectedIds.filter(pick => availableIds.has(pick)).length + kept.length;
+  const selectedOnly = view.open === open && view.selectedOnly && selectionCount > 0;
   const selected = new Set(selectedIds);
   const resultsBusy = !locked && publishedMarkets === undefined && !marketsUnavailable;
 
@@ -161,8 +163,8 @@ export function FeedMarketPickerDialog({ id, locale, editor, value, locked, publ
     setView({ open, selectedOnly: false }); onReset();
   }} onApply={() => { if (next) onApply(next); }} onCancel={onCancel} applyDisabled={!next} selection={{
     summary: !locked && <SelectionSummary>
-      <span aria-live="polite">{messages.plural("feed.filters.marketSelected", selectedIds.length)}</span>
-      {selectedIds.length > 0 && <TextButton onClick={() => setView(current => ({ ...current, selectedOnly: !selectedOnly }))}>
+      <span aria-live="polite">{messages.plural("feed.filters.marketSelected", selectionCount)}</span>
+      {selectionCount > 0 && <TextButton onClick={() => setView(current => ({ ...current, selectedOnly: !selectedOnly }))}>
         {messages.text(selectedOnly ? "feed.filters.marketShowAll" : "feed.filters.marketShowSelected")}
       </TextButton>}
     </SelectionSummary>,

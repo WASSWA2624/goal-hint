@@ -9,10 +9,11 @@ const cases = [
   ["match-result", "Home Win"], ["double-chance", "Draw Or Away"], ["total-goals", "Over 1.5"],
   ["both-teams-to-score", "Yes"], ["team-goals", "Over 1.5"],
 ];
+const goalPicks = [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5].flatMap(line => [`Over ${line}`, `Under ${line}`]);
 const fixturePicks = ["match-result:home-win", "match-result:draw", "match-result:away-win", "double-chance:home-or-draw",
   "double-chance:away-or-draw", "double-chance:home-or-away", "total-goals:over-1.5", "total-goals:under-2.5",
   "both-teams-to-score:yes", "both-teams-to-score:no", "goal:full-time:totals:home:1.5:binary~over",
-  "goal:full-time:totals:away:1.5:binary~under"];
+  "goal:full-time:totals:away:1.5:binary~under", "goal:full-time:totals:total:3.25:asian~over"];
 const screens = {
   matches: { path: "/en/matches?when=yesterday&status=finished", filters: "[data-search-filters]" },
   builder: { path: "/en/builder", filters: '[data-criteria-trigger="advanced"]' },
@@ -21,6 +22,7 @@ const legacyBuilderPath = "/en/builder?markets=team-goals&picks.team-goals=home-
 const trigger = (page) => page.locator("dialog:modal [data-market-trigger]");
 const automatic = (category) => category.locator("input[data-market-automatic]");
 const all = (category) => category.locator("input[data-market-all]");
+const manualChoices = (category) => category.locator('input[type="checkbox"]:not([data-market-all]):not([data-market-automatic])');
 const choice = (category, label) => category.getByRole("checkbox", {
   name: new RegExp(`${label.replaceAll(".", "\\.")}$`, "u"),
 });
@@ -173,10 +175,40 @@ async function selectManual(dialog, family, label) {
   return { manual, mode };
 }
 
+async function checkGoalLines(dialog, screen, context) {
+  const match = dialog.locator('[data-market-family="total-goals"]');
+  const team = dialog.locator('[data-market-family="team-goals"]');
+  const home = team.getByRole("group", { name: "Home team goals" });
+  const away = team.getByRole("group", { name: "Away team goals" });
+  for (const [label, group] of [["Match", match], ["Home", home], ["Away", away]]) {
+    assert.deepEqual(await manualChoices(group).evaluateAll(inputs => inputs.map(input => input.labels[0].textContent.trim())),
+      goalPicks, `${context} ${label} goals shows both picks at every allowed line`);
+  }
+
+  const search = dialog.getByRole("searchbox", { name: "Search markets" });
+  const pickAttribute = screen === "matches" ? "data-market-outcome" : "data-unpriced-pick";
+  await search.fill("6.5");
+  for (const period of ["half-time", "second-half"]) {
+    for (const metric of ["total", "home", "away"]) {
+      for (const direction of ["over", "under"]) {
+        const id = `goal:${period}:totals:${metric}:6.5:binary~${direction}`;
+        assert.ok(await dialog.locator(`[${pickAttribute}="${id}"]`).isVisible(), `${context} retains ${id}`);
+      }
+    }
+  }
+
+  await search.fill("3.25");
+  assert.ok(await dialog.getByText("No matching markets", { exact: true }).isVisible(), `${context} Asian goal totals are hidden`);
+  await search.fill("2.5");
+  assert.ok(await dialog.locator(`[${pickAttribute}="goal:full-time:combination:result:total:2.5~home-over"]`).isVisible(),
+    `${context} retains result and goals combinations`);
+  await search.fill("");
+}
+
 async function checkBulkSelection(dialog, screen, context) {
   const category = dialog.locator('[data-market-family="total-goals"]');
   const mode = automatic(category), bulk = all(category);
-  const manual = category.locator('input[type="checkbox"]:not([data-market-all]):not([data-market-automatic])');
+  const manual = manualChoices(category);
   await bulk.check();
   assert.equal(await mode.isChecked(), false, context);
   assert.equal(await manual.count(), 14, context);
@@ -238,6 +270,7 @@ async function checkDialog(page, origin, screen, fixture, layout, mode) {
       const category = dialog.locator(`[data-market-family="${family}"]`);
       for (const label of options) await choice(category, label).waitFor();
     }
+    await checkGoalLines(dialog, screen, context);
     await checkBulkSelection(dialog, screen, context);
     const chosen = [];
     for (const [family, label] of cases) chosen.push(await selectManual(dialog, family, label));

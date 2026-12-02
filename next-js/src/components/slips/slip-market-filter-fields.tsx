@@ -12,7 +12,7 @@ import { searchPublishedMarkets, slipMarketFamilyLabel, type MarketFilterMatches
 import { activeSlipMarketOutcomes, type SlipMarketFilterDraft } from "@/domain/slip-market-filter-draft";
 import { marketSelections } from "@/domain/markets";
 import { marketDisplayName, marketDisplayPick, slipMarketDisplayContext } from "@/domain/prediction-label";
-import { groupPredictionMarketOptions, predictionMarketFilterOptions } from "@/domain/prediction-market-filter-options";
+import { groupPredictionMarketOptions, marketDialogPickOptions } from "@/domain/prediction-market-filter-options";
 import type { SlipCriteria } from "@/domain/slip-builder";
 import { additionalSlipGoalMarkets, slipMarketFamilies, slipMarketSelections, total15SlipSelections,
   slipTeamGoalMode, slipTeamGoalSelections, slipTeamGoalSides, type SlipMarketFamily, type SlipMarketSelection,
@@ -103,7 +103,7 @@ export function SlipMarketFilterFields({ messages, matches, query, enhanced, dra
   const activeOutcomes = activeSlipMarketOutcomes(draft);
   const marketSearchOpen = query !== undefined;
   const advanced = useMemo(() => marketSearchOpen
-    ? predictionMarketFilterOptions(messages, predictionCatalogueFeedPicks).filter(({ category }) => category === null) : [],
+    ? marketDialogPickOptions(messages, predictionCatalogueFeedPicks).filter(({ category }) => category === null) : [],
   [messages, marketSearchOpen]);
   const unpriced = groupPredictionMarketOptions(searchPublishedMarkets(advanced, query ?? ""));
   const noPricedMatches = matches !== null && matches.families.size === 0 && matches.outcomes.size === 0;
