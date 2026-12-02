@@ -19,6 +19,13 @@ import { historyHash, historyId, historyInstant } from "./history-input.ts";
 import { assertHistorySeal, historyJson, historyTime, storedCycle, type HistoryRow } from "./history-read.ts";
 
 type Tx = Prisma.TransactionClient;
+const legacyLocalGoalProjectionKinds = new Set(["totals", "exact-count", "count-range", "odd-even"]);
+
+/** Match the existing indexed projection checks. The revision retains the complete goal catalogue. */
+export function isLegacyGoalProjection(source: "local-poisson" | "ai-score-distribution", marketKey: string): boolean {
+  return source !== "local-poisson" || legacyLocalGoalProjectionKinds.has(marketKey.split(":", 3)[2] ?? "");
+}
+
 export const goalMarketStorageLimits = Object.freeze({ definitions: 256, bytes: 4 * 1024 * 1024 });
 const definitionsSchema = z.array(goalMarketDefinitionSchema).max(goalMarketStorageLimits.definitions);
 const legacyGoalCatalogHashes = new Set([liveGoalMarketDefinitions, legacyLiveGoalMarketDefinitions].map(evidenceFingerprint));
@@ -220,9 +227,10 @@ export function projectGoalMarketSettlements(extension: StoredGoalMarketExtensio
   recorded: ReadonlyMap<string, GoalMarketSettlementRevision>): readonly GoalMarketSettlementPlan[] {
   if (cycle.state === "open" || cycle.id !== extension.cycleId || cycle.fixtureId !== extension.fixtureId ||
       cycle.lockedSetId !== extension.revisionId || context.cycleEligibility.eligible !== (cycle.state !== "void")) return historyFail("invalid-state");
-  return freezeEvidence(extension.markets.map(({ definition, derivation }) => {
+  return freezeEvidence(extension.markets.flatMap(({ definition, derivation }) => {
     const market = derivation.available ? derivation.market : null, previous = recorded.get(definition.key) ?? null;
     const source = market?.source ?? (extension.localPoisson ? "local-poisson" : "ai-score-distribution");
+    if (!isLegacyGoalProjection(source, definition.key)) return [];
     if (previous && (previous.predictionRevisionId !== extension.revisionId || previous.fixtureId !== extension.fixtureId ||
         previous.cycleId !== cycle.id || previous.marketKey !== definition.key || previous.source !== source || previous.selection !== (market?.selection ?? null)))
       return historyFail("invalid-state");
@@ -235,7 +243,7 @@ export function projectGoalMarketSettlements(extension: StoredGoalMarketExtensio
       selectedProbability: market?.selectedProbability ?? null, resultId: historicalVoid ? previous.resultId : market ? resultId : null,
       resultUsable: historicalVoid ? previous.resultUsable : market ? resultUsable : false, status: outcome.status,
       reason: outcome.reason, cycleState: cycle.state as "closed" | "void", voidReason: cycle.voidReason };
-    return { base, inputHash: evidenceFingerprint(base), previous };
+    return [{ base, inputHash: evidenceFingerprint(base), previous }];
   }));
 }
 

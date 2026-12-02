@@ -4,7 +4,7 @@ import { z } from "zod";
 import { extendedMarketSourceLabels, publicExtendedPickSchema, type PublicExtendedPick } from "../../domain/extended-markets.ts";
 import { evidenceFingerprint, evidenceSerialize, freezeEvidence } from "../evidence/evidence-input.ts";
 import { Prisma } from "../generated/prisma/client.ts";
-import { goalPickProbabilityBasis, readGoalMarketExtension, type StoredGoalMarketExtension } from "./goal-market-store.ts";
+import { goalPickProbabilityBasis, isLegacyGoalProjection, readGoalMarketExtension, type StoredGoalMarketExtension } from "./goal-market-store.ts";
 import { readImpliedMarketExtension } from "./implied-market-store.ts";
 import type { StoredImpliedMarketExtension } from "./implied-market-contract.ts";
 import { historyFail } from "./history-contract.ts";
@@ -34,7 +34,7 @@ export function preparePublishedExtendedPicks(goal: StoredGoalMarketExtension | 
     picks.push(value);
   };
   goal?.markets.forEach(({ definition, derivation }, sortOrder) => {
-    if (!derivation.available) return;
+    if (!derivation.available || !isLegacyGoalProjection(derivation.market.source, definition.key)) return;
     const market = derivation.market, selected = market.selections.find(({ key }) => key === market.selection)!;
     add(goal, sortOrder, { key: definition.key, label: definition.label, code: definition.code, period: definition.period,
       ruleVersion: market.ruleVersion, source: market.source, sourceLabel: extendedMarketSourceLabels[market.source],

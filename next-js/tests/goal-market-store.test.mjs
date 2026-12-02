@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
-import { goalAsianHandicapMarket, goalResultMarket, goalTotalsMarket, liveGoalMarketDefinitions,
+import { COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, goalAsianHandicapMarket, goalDefinitionsForLocalFirstProfile, goalResultMarket, goalTotalsMarket, liveGoalMarketDefinitions,
   LOCAL_FIRST_GOAL_EVALUATION_PROFILE, localFirstGoalMarketDefinitions } from '../src/domain/goal-market-definitions.ts';
 import { deriveLocalGoalMarket, settleGoalSelection } from '../src/domain/score-distribution-markets.ts';
 import { SCORE_DISTRIBUTION_VERSION } from '../src/domain/score-distribution.ts';
@@ -86,6 +86,23 @@ test('extension derives reviewed period/line definitions, preserving immutable P
   assert.deepEqual(input, original);
   assert.equal(Object.hasOwn(prepared, 'candidate'), false);
   assert.equal(Object.hasOwn(prepared, 'lockedSetId'), false);
+});
+
+test('complete local definitions stay sealed and settleable within existing indexed projection constraints', () => {
+  const evaluationProfile = COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE;
+  const value = extension({ evaluationProfile, localPoisson: { home: 1.7, away: 1.3 },
+    definitions: goalDefinitionsForLocalFirstProfile(evaluationProfile) });
+  const projection = preparePublishedExtendedPicks(value, null);
+  const plans = projectGoalMarketSettlements(value, cycle(), context(), 'a'.repeat(64), true, new Map());
+  const pickKeys = projection.map(({ key }) => key);
+  assert.deepEqual(plans.map(({ base }) => base.marketKey), pickKeys);
+  assert.ok(pickKeys.every((key) => /:(?:totals|exact-count|count-range|odd-even):/u.test(key)));
+  assert.ok(pickKeys.includes(goalTotalsMarket(6.5, 'away').key));
+  assert.ok(pickKeys.length < value.markets.length);
+  const cleanSheet = value.markets.find(({ definition }) => definition.key === 'goal:full-time:clean-sheet:home');
+  assert.equal(cleanSheet.derivation.available, true);
+  assert.ok(!pickKeys.includes(cleanSheet.definition.key));
+  assert.equal(settleGoalSelection(cleanSheet.definition, 'yes', context()).status, 'correct');
 });
 
 test('source inputs cannot inject derived probabilities, duplicate identities, omit period identity or exceed bounded definitions', () => {
