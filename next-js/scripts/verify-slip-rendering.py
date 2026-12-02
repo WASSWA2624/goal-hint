@@ -559,7 +559,8 @@ def verify(origin, directory):
     snapshot_cards = {node.attrs["data-fixture-id"]: node for node in Document(snapshots.text).root.nodes("article", "data-fixture-id")}
     authorized = snapshot_cards["snapshot-authorized"]
     assert authorized.nodes(attr="data-card-odds")[0].text == "7.73" and "23.5%" in authorized.text, "Original saved probability and price survive the shared card"
-    assert authorized.nodes(attr="data-pick-selection")[0].text == "Home Win", "Ordinary saved match cards use full pick wording"
+    saved_pick = authorized.nodes(attr="data-pick-selection")[0]
+    assert saved_pick.text == "1" and saved_pick.attrs.get("title") == "Home Win", "The slip snapshot preview retains the compact pick and its full meaning"
     assert authorized.nodes(attr="data-result-badge")[0].attrs["data-result-badge"] == "incorrect", "Supplied saved loss survives an unknown current fixture status"
     assert re.search(r"Score after 90 minutes: .+ 2, .+ 1", authorized.text), "A supplied 2–1 regulation score retains its own score label"
     assert authorized.nodes(attr="data-match-state")[0].attrs["data-match-state"] == "snapshot", "No final or live phase is invented"
