@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import styled, { css } from "styled-components";
 
 export const singleLineCardText = css`
@@ -23,9 +24,9 @@ const PickWithProbability = styled(Label)`
 `;
 
 /** Keep the pick and any authorized percentage on the same baseline. */
-export function FittedCardText({ full, probability }: { full: string; probability?: string | null }) {
+export function FittedCardText({ full, probability }: { full: string; probability?: ReactNode }) {
   if (!probability) return <Label title={full}>{full}</Label>;
-  return <PickWithProbability title={`${full} (${probability})`}>
-    <span data-pick-selection>{full}</span>{" "}<span data-pick-probability>({probability})</span>
+  return <PickWithProbability>
+    <span data-pick-selection title={full}>{full}</span>{" "}{probability}
   </PickWithProbability>;
 }

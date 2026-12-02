@@ -292,7 +292,7 @@ test('November replay has one display across feed, exact outcome and detail whil
     assert.equal(revised.retrospective.pick.odds, null);
     assert.deepEqual(detailLive.fixture.retrospective, revised.retrospective);
     assert.equal(detailLive.currentRevisionId, sourceRevisionId);
-    assert.equal(currentFeaturedOutcome(detailLive).selection, 'away-win');
+    assert.equal(currentFeaturedOutcome(detailLive), null, 'the preserved replay is research rather than a priced featured selection');
     assert.equal((await exact('match-result:away-win')).total, 1);
     assert.equal((await exact('match-result:home-win')).total, 0);
     assert.equal((await exact('total-goals:under-1.5')).records[0].retrospective.pick.selection, 'under');
@@ -366,7 +366,7 @@ test('November replay has one display across feed, exact outcome and detail whil
     assert.equal(defaultFinished.performance.won, 0);
     assert.equal(defaultFinished.performance.lost, 0, 'official performance excludes the archived replay');
     assert.equal(defaultFinished.performance.unavailable, 1);
-    assert.deepEqual(performance, { cancelled: 0, ...defaultFinished.performance });
+    assert.deepEqual(performance, { cancelled: 0, ...defaultFinished.performance, pricedFallbacks: 0 });
     assert.equal(finishedDetail.snapshot.outcomes[0].status, 'correct');
     assert.equal(finishedDetail.fixture.retrospective.pick.selection, 'away-win');
     assert.equal((await feed.query({ date, status: 'finished', result: 'lost' }, scope)).total, 0);

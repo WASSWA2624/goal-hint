@@ -17,6 +17,7 @@ import { createMatchFeedService } from '../src/server/matches/feed-service.ts';
 import { createMatchFeedSummaryService } from '../src/server/matches/feed-summary-service.ts';
 import { readFrozenLocalFeaturedPicks } from '../src/server/matches/frozen-featured-picks.ts';
 import { appendOfficialBestPickForOdds, readOfficialBestPickFixtureHistory, readOfficialFeaturedDecisions } from '../src/server/matches/official-best-pick-store.ts';
+import { readPricedForecastFallbacks } from '../src/server/matches/priced-forecast-fallback.ts';
 import { createMysqlOddsStore } from '../src/server/odds/odds-mysql-store.ts';
 import { createOddsImportService } from '../src/server/odds/odds-service.ts';
 import { createSlipOddsRefreshCandidates } from '../src/server/odds/slip-odds-refresh-candidates.ts';
@@ -31,6 +32,8 @@ import { cutoffAuthority, cutoffPolicy } from './helpers/cutoff-fixtures.mjs';
 import { lifecycleAuthority, lifecycleInput, lifecyclePolicy } from './helpers/lifecycle-fixtures.mjs';
 import { createSyntheticOddsAdapter, launchBetCatalog, oddsAuthority, oddsBounds, oddsHash, oddsPolicy, oddsRequest, rawOddsRow } from './helpers/odds-fixtures.mjs';
 import { publicationAuthority, publicationPolicy } from './helpers/publication-fixtures.mjs';
+import { historyCandidate } from './helpers/prediction-history-fixtures.mjs';
+import { modelVersion } from './helpers/predictor-fixtures.mjs';
 import { withPredictionPipeline } from './prediction-pipeline.mjs';
 
 async function publishLocalForecast(p, target, officialBestPick) {
@@ -75,6 +78,12 @@ test('exhaustive predictions, current official pick, automatic legs and cutoff s
     const published = await publishLocalForecast(p, target, official);
     assert.equal(published.refresh.outcome, 'published');
     await p.queue.acknowledge(target.lease);
+    const providerTarget = await p.setup(3006);
+    const fallbackFixtureId = providerTarget.fixture.id;
+    providerTarget.input.candidate = historyCandidate({ snapshot: providerTarget.snapshot, model: modelVersion(),
+      jobId: providerTarget.lease.jobId, source: 'api-football' });
+    assert.equal((await p.publisher.publish(providerTarget.input, providerTarget.lease)).refresh.outcome, 'published');
+    await p.queue.acknowledge(providerTarget.lease);
     const { fixture: { id }, cycle: { kickoffAt, cutoffAt } } = target, revisionId = published.revision.id;
     const readCurrent = () => p.a.query((tx) => readOfficialFeaturedDecisions(tx, [revisionId], p.now()).then((values) => values.get(revisionId)));
     assert.equal((await readCurrent()).code, 'NO_ELIGIBLE_BEST_PICK');
@@ -97,6 +106,26 @@ test('exhaustive predictions, current official pick, automatic legs and cutoff s
       const result = await importer.importDate(oddsRequest('prices', p.now(), { date, policy }));
       assert.equal(result.outcomes.apply, 1);
     }
+    const feeds = createMatchFeedService({ database: p.a, competitionIds: [39], clock, providerOdds: true });
+    const summary = createMatchFeedSummaryService({ database: p.a, clock, competitionIds: [39], providerOdds: true });
+    const search = (filters = {}) => feeds.query({ date, ...filters }, { publishedForecasts: true });
+    const readPerformance = () => summary.query({ date }, { publishedForecasts: true }).then(({ performance }) => performance);
+    await importPrices(p.now() + 1_000, '1.07', '1.10');
+    const boundary = await readCurrent();
+    assert.equal(boundary.status, 'priced');
+    assert.equal(boundary.quote.decimal, '1.1');
+
+    await importPrices(p.now() + 1_000, '1.07', '1.09');
+    assert.equal((await readCurrent()).reason, 'below-minimum-odds');
+    const fallback = (await search()).records.find(({ fixtureId }) => fixtureId === id).featuredPrediction;
+    assert.deepEqual([fallback.pricedFallback, fallback.selection, fallback.odds, fallback.confidence], [true, 'over', '1.07', 77]);
+    const coverage = await readPerformance();
+    assert.deepEqual([coverage.pricedFallbacks, coverage.pending, coverage.won, coverage.lost], [1, 0, 0, 0]);
+    assert.equal(coverage.unavailable, coverage.total);
+    const currentOnly = await feeds.query({ date, picks: 'only' }, { publishedForecasts: true, predictedMatchesOnly: true });
+    assert.deepEqual(currentOnly.records.map(({ fixtureId }) => fixtureId), [id]);
+    assert.deepEqual([currentOnly.coverage.matchingWithMarket, currentOnly.coverage.matchingWithPerformancePick], [1, 0]);
+
     await importPrices(p.now() + 1_000, '1.67');
     const current = await readCurrent();
     assert.equal(current.status, 'priced', current.reason);
@@ -105,12 +134,11 @@ test('exhaustive predictions, current official pick, automatic legs and cutoff s
     assert.equal(current.quote.decimal, '1.67');
     assert.equal(current.confidence, 77);
 
-    const feeds = createMatchFeedService({ database: p.a, competitionIds: [39], clock, providerOdds: true });
-    const search = (filters = {}) => feeds.query({ date, ...filters }, { publishedForecasts: true });
     const feed = await search();
     const fixture = feed.records.find(({ fixtureId }) => fixtureId === id);
     assert.deepEqual([fixture.featuredPrediction.key, fixture.featuredPrediction.selection, fixture.featuredPrediction.probability],
       [current.marketKey, current.selection, current.probability]);
+    assert.equal((await readPerformance()).pricedFallbacks, 0);
     const slips = await p.a.query(tx => readFeaturedSlipSelections(tx, [fixture], p.now(), undefined, true));
     assert.deepEqual(slips.map(({ family, selection, probability, odds }) => [family, selection, probability, odds]),
       [['total-goals', 'over-1.5', current.probability, '1.67']]);
@@ -133,6 +161,15 @@ test('exhaustive predictions, current official pick, automatic legs and cutoff s
     assert.deepEqual(listed.records[0].filteredPrediction, manualAll);
 
     await importPrices(cutoffAt - 5_000, '1.56', '1.4743');
+    const importProviderPrice = async (at, odd) => {
+      p.setTime(at);
+      state.rows = [rawOddsRow(3006, providerTarget.cycle.kickoffAt, { bets: [
+        { id: 1, name: 'Match Winner', values: [{ value: 'Away', odd }] },
+      ] })];
+      assert.equal((await importer.importDate(oddsRequest('prices', p.now(), { date, policy }))).outcomes.apply, 1);
+    };
+    const originalFallbackAt = cutoffAt - 4_000;
+    await importProviderPrice(originalFallbackAt, '1.09');
     await importPrices(cutoffAt, '1.81', '1.8612');
     const cutoff = createCutoffLockingService({ database: p.a, queue: p.queue, policy: cutoffPolicy(), authority: cutoffAuthority(),
       featuredPicks: { extendedMarkets: true, officialPolicy: official.policy, oddsPermitted: official.oddsPermitted } });
@@ -145,13 +182,19 @@ test('exhaustive predictions, current official pick, automatic legs and cutoff s
     assert.equal(frozen.quote.decimal, '1.56');
     assert.equal(frozen.probability, current.probability);
     assert.equal(frozen.modelVersion, current.modelVersion);
-    await importPrices(cutoffAt + 1_000, '1.91');
+    await cutoff.close(p.target(providerTarget));
+    await importProviderPrice(cutoffAt + 1_000, '6.1');
+    const readFallback = () => p.a.query(tx => readPricedForecastFallbacks(tx, [fallbackFixtureId], p.now(), true)
+      .then(picks => picks.get(fallbackFixtureId)));
+    const lockedFallback = await readFallback();
+    assert.deepEqual([lockedFallback.source, lockedFallback.selection, lockedFallback.odds, lockedFallback.confidence,
+      lockedFallback.featuredQuote.checkedAt, lockedFallback.pricedFallback], ['api-football', 'away-win', '1.09', undefined, originalFallbackAt, true]);
+    assert.equal((await readPerformance()).pricedFallbacks, 1);
+    await importPrices(cutoffAt + 2_000, '1.91');
     assert.deepEqual(await readFrozen(), frozen);
     const audit = await p.a.query(tx => readOfficialBestPickFixtureHistory(tx, id));
     assert.deepEqual(audit.map(({ decision }) => decision.status === 'priced' ? decision.quote.decimal : decision.code),
-      ['1.56', '1.67', 'NO_ELIGIBLE_BEST_PICK']);
-    const summary = createMatchFeedSummaryService({ database: p.a, clock, competitionIds: [39], providerOdds: true });
-    const readPerformance = () => summary.query({ date }, { publishedForecasts: true }).then(({ performance }) => performance);
+      ['1.56', '1.67', 'NO_ELIGIBLE_BEST_PICK', '1.1', 'NO_ELIGIBLE_BEST_PICK']);
     const pending = await readPerformance();
     assert.deepEqual([pending.won, pending.lost, pending.pending], [0, 0, 1]);
 
@@ -164,12 +207,33 @@ test('exhaustive predictions, current official pick, automatic legs and cutoff s
         raw: { goals, ...(status === 'FT' ? { score: { fulltime: goals } } : {}) } }));
       const lease = await results.acquire(oddsHash(`official-price-result-owner:${status}`), 30_000);
       assert.ok(lease);
+      const fallbackResult = parseLifecycleInput(lifecycleInput(providerTarget, p.now(), { status, actualStartedAt: kickoffAt,
+        raw: { goals, ...(status === 'FT' ? { score: { fulltime: goals } } : {}) } }));
       const batch = { id: oddsHash(`official-price-result:${status}`), accountId, policyHash: oddsHash('official-price-results'),
-        receivedAt: p.now(), channel: 'ids', date: null, requestedIds: [providerId], observations: [observation], error: null, requestsDispatched: 1 };
+        receivedAt: p.now(), channel: 'ids', date: null, requestedIds: [providerId, 3006], observations: [observation, fallbackResult], error: null, requestsDispatched: 1 };
       try { await results.save(lease, batch); await results.apply(lease, batch); } finally { await results.release(lease); }
+      const [fallbackFeed, fallbackDetail] = await Promise.all([search(), createMatchDetailService({ database: p.a, clock, providerOdds: true }).query(fallbackFixtureId)]);
+      const fallbackRecord = fallbackFeed.records.find(record => record.fixtureId === fallbackFixtureId);
+      const expected = status === 'FT' ? { ...lockedFallback, settlementStatus: 'incorrect' } : lockedFallback;
+      assert.deepEqual(fallbackRecord.featuredPrediction, expected);
+      assert.deepEqual(fallbackDetail.fixture.featuredPrediction, expected);
+      const guest = { tier: 'free', signedIn: false };
+      assert.deepEqual(gateFeedResponse(fallbackFeed, guest).records.find(record => record.fixtureId === fallbackFixtureId).featuredPrediction,
+        status === 'FT' ? expected : null);
+      assert.deepEqual(gateDetailResponse(fallbackDetail, guest).fixture.featuredPrediction, status === 'FT' ? expected : null);
     }
     const settled = await readPerformance();
     assert.deepEqual([settled.won, settled.lost, settled.pending], [1, 0, 0], 'Only the frozen Over 1.5 counts after 2–0, even though BTTS Yes lost.');
+    assert.equal(settled.pricedFallbacks, 1);
+    const [rankedOnly, rankedSummary] = await Promise.all([
+      feeds.query({ date, picks: 'only' }, { publishedForecasts: true, predictedMatchesOnly: true }),
+      summary.query({ date, picks: 'only' }, { publishedForecasts: true }),
+    ]);
+    assert.deepEqual(new Set(rankedOnly.records.map(({ fixtureId }) => fixtureId)), new Set([id, fallbackFixtureId]));
+    assert.deepEqual([rankedOnly.coverage.matchingWithMarket, rankedOnly.coverage.matchingWithPerformancePick], [2, 1]);
+    assert.equal(rankedSummary.total, rankedOnly.total);
+    assert.deepEqual([rankedSummary.performance.pricedFallbacks, rankedSummary.performance.won,
+      rankedSummary.performance.lost, rankedSummary.performance.unavailable], [1, 1, 0, 1]);
     const archivedAuto = (await search({ marketAuto: 'both-teams-to-score' })).records.find(({ fixtureId }) => fixtureId === id)?.filteredPrediction;
     assert.deepEqual([archivedAuto.selection, archivedAuto.odds, archivedAuto.settlementStatus], ['no', '1.4743', 'correct']);
     assert.deepEqual(await readFrozen(), frozen);
@@ -228,7 +292,7 @@ test('Matches and Match Details preserve one exact Local Engine featured quote a
     const [feed, detail] = await Promise.all([readFeed(), readDetail()]);
     const pick = record(feed).featuredPrediction;
     assert.deepEqual([pick.key, pick.selection, pick.odds], ['goal:full-time:totals:home:4.5:binary', 'under', '1.1543']);
-    assert.equal(pick.tier, 'standard');
+    assert.equal(pick.pricedFallback, true);
     assert.deepEqual(pick.featuredQuote, { bookmakerId: 6, bookmakerName: 'Other synthetic book', betId: 16, betName: 'Total - Home',
       providerSelection: 'Under 4.5', decimal: '1.1543', observedAt, checkedAt: observedAt, providerUpdatedAt: null });
     assert.deepEqual(pick, detail.fixture.featuredPrediction);
@@ -259,7 +323,7 @@ test('Matches and Match Details preserve one exact Local Engine featured quote a
     await store([book(8, 'Primary synthetic book', 16, 'Total - Home', 'Under 4.5', '1.0999')]);
     const [fallbackFeed, fallbackDetail] = await Promise.all([readFeed(), readDetail()]);
     const fallback = record(fallbackFeed).featuredPrediction;
-    assert.equal(fallback.tier, 'priced-fallback');
+    assert.equal(fallback.pricedFallback, true);
     assert.equal(fallback.odds, '1.0999');
     const displayed = matchDetailResponseSchema.parse(gateDetailResponse(fallbackDetail, full));
     assert.deepEqual(currentFeaturedOutcome(displayed), fallback);

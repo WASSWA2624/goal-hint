@@ -200,15 +200,17 @@ function refineFixture(value: z.infer<typeof wireFixtureBaseSchema>, context: z.
   const sameOccurrenceVoid = value.cycle?.state === "void" && value.cycle.voidReason?.code === `fixture-${value.status}` &&
     (value.status === "canceled" || value.status === "abandoned" || value.status === "awarded");
   const frozenStatus = sameOccurrenceVoid || value.cycle?.state === "closed" && (value.status === "scheduled" || startedOrPlayed);
-  const featuredStatus = value.status === "scheduled" || frozen && frozenStatus;
+  const featuredStatus = value.featuredPrediction?.pricedFallback
+    ? frozenStatus || value.status === "scheduled" && value.cycle?.state === "open"
+    : value.status === "scheduled" || frozen && frozenStatus;
   const featuredQuote = value.featuredPrediction?.featuredQuote;
   if (frozen && (!forecast || value.featuredPrediction === undefined || !frozenStatus) ||
       value.featuredPrediction && (!forecast || !featuredStatus ||
         featuredQuote && (value.kickoffAt === null || featuredQuote.checkedAt >= value.kickoffAt))) {
     context.addIssue({ code: "custom", message: "A featured outcome requires a scheduled prediction or a frozen decision on the same occurrence." });
   }
-  if (value.filteredPrediction && !forecast) {
-    context.addIssue({ code: "custom", message: "A filtered outcome requires a published forecast." });
+  if (value.filteredPrediction && (!forecast || value.filteredPrediction.pricedFallback)) {
+    context.addIssue({ code: "custom", message: "A filtered outcome must belong to the requested published forecast scope." });
   }
   const replay = value.retrospective ?? value.retrospectiveSuppression, historicalOdds = value.retrospective?.pick.historicalOdds;
   if (replay && (value.retrospective && value.retrospectiveSuppression || value.retrospectiveSuppression && !replay.featuredDecisionSealed ||
@@ -267,8 +269,8 @@ export const fixtureSnapshotSchema = wireFixtureBaseSchema.superRefine(refineFix
 export type StoredFixtureSnapshot = z.infer<typeof storedFixtureSnapshotSchema>;
 export type FixtureSnapshot = z.infer<typeof fixtureSnapshotSchema>;
 
-export function isFeaturedPickSuppressed(fixture: Pick<FixtureSnapshot, "featuredPrediction" | "retrospective" | "retrospectiveSuppression">): boolean {
-  return fixture.retrospectiveSuppression != null || fixture.retrospective == null && fixture.featuredPrediction === null;
+export function isFeaturedPickSuppressed(fixture: Pick<FixtureSnapshot, "featuredPrediction" | "retrospectiveSuppression">): boolean {
+  return fixture.featuredPrediction === null || fixture.featuredPrediction === undefined && fixture.retrospectiveSuppression != null;
 }
 
 export function parseFixtureSnapshot(value: unknown): FixtureSnapshot {

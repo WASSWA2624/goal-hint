@@ -8,7 +8,7 @@ import { currentFeaturedOutcome, featuredFamily, liveStanding, marketRow, select
 import { displayMarketOddsPrice } from "@/domain/in-play-odds";
 import { hasMatchPredictionAccess, openDetailTab } from "@/domain/match-detail-tabs";
 import { bookmakerOddsSource, detailRecordNotices } from "@/domain/detail-presentation";
-import { FeaturedPickStatus, FeaturedPriceValue, featuredPickStatusText, featuredPriceValueText } from "../forecast-labels";
+import { FeaturedPickStatus, FeaturedPriceValue, FeaturedProbability, featuredPickStatusText, featuredPriceValueText } from "../forecast-labels";
 import { PredictionOutcome } from "../prediction-presentation";
 import { DetailOutcome } from "./match-banner";
 import { ResultIcon } from "./details-icons";
@@ -62,7 +62,7 @@ export const TouchlineFeatured = memo(function TouchlineFeatured() {
   if (!family || !featured && !row?.item) return <Verdict />;
   const context = { market: family, ...(featured ? { marketKey: featured.key, marketLabel: featured.label, label: featured.selectionLabel } : {}) };
   const chance = featured?.probability ?? row!.item!.market.selectedProbability;
-  const replay = data.selection === "applicable" ? data.fixture.retrospective : null;
+  const replay = data.selection === "applicable" && data.fixture.featuredPrediction === undefined ? data.fixture.retrospective : null;
   const historicalOdds = replay?.pick.historicalOdds;
   const displayedOdds = replay ? historicalOdds ? replay.pick.odds : null : featured?.odds;
   const exactQuote = featured?.featuredQuote;
@@ -84,7 +84,8 @@ export const TouchlineFeatured = memo(function TouchlineFeatured() {
       <p data-prediction-record>{[...record, ...notices].join(" · ")}
         {tierDescription && <> · <FeaturedPickStatus pick={featured} description={tierDescription} /></>}</p></div></Lead>
     <Numbers data-historical-odds={historicalOdds && price !== null ? "" : undefined}>
-      <div><b>{percent(messages, chance)}</b><small>{messages.text("details.estimatedProbability")}</small><i style={{ inlineSize: `${chance * 100}%` }} /></div>
+      <div><b><FeaturedProbability value={percent(messages, chance)} confidence={featured?.confidence} messages={messages} /></b>
+        <small>{messages.text("details.estimatedProbability")}</small><i style={{ inlineSize: `${chance * 100}%` }} /></div>
       {(price !== null || featured?.tier === "forecast-only") && <div><b title={exactQuote ? bookmakerOddsSource(exactQuote, messages) : undefined}>
         {price ?? "—"}<FeaturedPriceValue description={valueDescription} messages={messages} />
       </b><small>{messages.text(historicalOdds ? "touchline.recoveredOdds" : "details.odds")}</small>

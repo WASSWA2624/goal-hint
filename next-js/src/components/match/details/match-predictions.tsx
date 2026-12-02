@@ -15,7 +15,7 @@ import { isMarketFamily } from "@/domain/markets";
 import { marketDisplayName, marketDisplayPick } from "@/domain/prediction-label";
 import type { TextKey } from "@/i18n/messages";
 import { media } from "@/styles/theme";
-import { FeaturedPickStatus, FeaturedPriceValue, featuredPickStatusText, featuredPriceValueText } from "../forecast-labels";
+import { FeaturedPickStatus, FeaturedPriceValue, FeaturedProbability, featuredPickStatusText, featuredPriceValueText } from "../forecast-labels";
 import { OutcomeBadge } from "../prediction-presentation";
 import { focusRing, Note, useStableDetails } from "./details-ui";
 import { marketSearchName, percent } from "./labels";
@@ -107,7 +107,7 @@ function PickLabel({ pick, featured = false }: { pick: MatchSummaryPick; feature
   const market = marketDisplayName(messages, context);
   const selection = marketDisplayPick(messages, pick.selection, context);
   const label = featured ? "details.featuredOpen" : "details.tileOpen";
-  const replay = data.selection === "applicable" ? data.fixture.retrospective : null;
+  const replay = data.selection === "applicable" && data.fixture.featuredPrediction === undefined ? data.fixture.retrospective : null;
   const baseFamily = isMarketFamily(pick.key) ? pick.key : legacyFamilyByGoalKey.get(pick.key);
   const marketOf = !replay && fullDetailSnapshot(data)?.markets.some(({ market }) => market.family === baseFamily) ? baseFamily ?? null : null;
   const target = replay && !data.retrospectiveMarkets?.length ? replay.sourceRevisionId ? "history" : "analysis" : "markets";
@@ -159,10 +159,8 @@ export const MatchPredictions = memo(function MatchPredictions() {
           </div>
           <Values>
             <dl>
-              <div><dt>{messages.text("details.probability")}</dt><dd>{percent(messages, featured.probability)}</dd></div>
-              {featured.forecast?.confidence !== undefined && <div>
-                <dt>{messages.text("details.confidence")}</dt><dd>{messages.number(featured.forecast.confidence)}/100</dd>
-              </div>}
+              <div><dt>{messages.text("details.probability")}</dt><dd><FeaturedProbability value={percent(messages, featured.probability)}
+                confidence={featured.forecast?.confidence} messages={messages} /></dd></div>
               {featured.odds && <div>
                 <dt>{messages.text(featured.priceKind ? oddsLabels[featured.priceKind] : "feed.filters.oddsLabel")}</dt>
                 <dd title={quote ? bookmakerOddsSource(quote, messages) : undefined}>

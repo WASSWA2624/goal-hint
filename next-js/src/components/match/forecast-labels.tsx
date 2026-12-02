@@ -27,6 +27,17 @@ const FeaturedValue = styled(Value)`
   line-height: 0;
   vertical-align: super;
 `;
+const Confidence = styled.sup`
+  color: ${({ theme }) => theme.color.mutedText};
+  font-size: var(--gh-font-micro);
+  font-weight: var(--gh-weight-normal);
+  font-variant-numeric: tabular-nums;
+  line-height: 0;
+  vertical-align: super;
+`;
+const Probability = styled.span`
+  white-space: nowrap;
+`;
 
 const sourceIcons = { "local-engine": ChipIcon, "api-football": PlugIcon, ai: SparklesIcon } satisfies Record<MarketSource, typeof ChipIcon>;
 
@@ -44,6 +55,7 @@ const forecastOnlyReasons = {
 } as const;
 
 export function featuredPickStatusText(pick: FeaturedPrediction | null | undefined, messages: Messages): string | null {
+  if (pick?.pricedFallback) return messages.text("market.featuredStatus.pricedFallback");
   if (pick?.tier === "priced-fallback") {
     const expected = Number(pick.featuredExpectedNetReturn);
     return [messages.text("market.featuredStatus.pricedFallback"), messages.text(expected < 0 ? "market.featuredStatus.belowBreakEven"
@@ -58,10 +70,25 @@ export function FeaturedPickStatus({ pick, description, compact = false }: {
   pick: FeaturedPrediction | null | undefined; description: string | null; compact?: boolean;
 }) {
   if (!description) return null;
-  const Icon = pick?.tier === "priced-fallback" ? AlertIcon : InfoIcon;
-  return <Status data-featured-tier={pick?.tier} title={description} {...(compact ? { role: "img", "aria-label": description } : {})}>
+  const tier = pick?.pricedFallback ? "priced-fallback" : pick?.tier;
+  const Icon = tier === "priced-fallback" ? AlertIcon : InfoIcon;
+  return <Status data-featured-tier={tier} title={description} {...(compact ? { role: "img", "aria-label": description } : {})}>
     {compact ? <Icon /> : description}
   </Status>;
+}
+
+export function confidenceScoreLabel(confidence: number, messages: Messages): string {
+  return messages.text("details.confidenceScore", { score: messages.number(confidence) });
+}
+
+export function FeaturedProbability({ value, confidence, messages, parenthesized = false }: {
+  value: string; confidence: number | undefined; messages: Messages; parenthesized?: boolean;
+}) {
+  if (confidence === undefined) return <Probability data-pick-probability>{parenthesized ? `(${value})` : value}</Probability>;
+  const label = confidenceScoreLabel(confidence, messages);
+  return <Probability data-pick-probability>{`(${value})`}<Confidence data-pick-confidence title={label}
+    role="img" aria-label={label}>{messages.number(confidence)}</Confidence>
+  </Probability>;
 }
 
 export function ForecastValueLabel({ expectedReturn, messages }: { expectedReturn: number | null; messages: Messages }) {

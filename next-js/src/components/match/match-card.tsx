@@ -33,7 +33,8 @@ import type { GoalHintTheme } from "@/styles/theme-foundation";
 import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { ChevronIcon } from "./match-icons";
 import { CompetitionCountryFlag, CompetitionLogo } from "./competition-media";
-import { FeaturedPriceValue, featuredPickStatusText, featuredPriceValueText, ForecastSourceLabel } from "./forecast-labels";
+import { confidenceScoreLabel, FeaturedPickStatus, FeaturedPriceValue, FeaturedProbability, featuredPickStatusText,
+  featuredPriceValueText, ForecastSourceLabel } from "./forecast-labels";
 import { feedFactsStyles, phoneFeedRowStyles, teamStackStyles } from "./team-stack-styles";
 import { matchTableColumns, matchTableGap } from "./match-columns";
 import { TeamLogo } from "./team-logo";
@@ -450,6 +451,10 @@ const PickLine = styled.span`
 const FeedPickLine = styled(PickLine)`
   > [data-forecast-source] { align-self: center; }
 `;
+const FeedPickDetails = styled.span`
+  display: inline-grid; justify-items: end;
+  min-inline-size: 0; max-inline-size: 100%;
+`;
 const PickEvidence = styled.span`
   color: ${({ theme }) => theme.color.mutedText};
   flex: none;
@@ -622,13 +627,14 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
   const desktop = useContext(MatchCardLayoutContext);
   const eligible = markets && markets.length > 0 ? markets : selectedFamily ? [selectedFamily] : defaultMarkets;
   const gatedForecast = fixture.forecast !== null && "gated" in fixture.forecast ? fixture.forecast : null;
-  const retrospective = publishedMarket && !snapshotPick ? fixture.retrospective : null;
   const filtered = publishedMarket && !snapshotPick ? fixture.filteredPrediction : undefined;
+  const retrospective = publishedMarket && !snapshotPick && filtered === undefined && fixture.featuredPrediction === undefined ? fixture.retrospective : null;
   const missingFilteredPick = filtered === null && gatedForecast === null;
-  const missingFeaturedPick = publishedMarket && !snapshotPick && filtered === undefined && gatedForecast === null && isFeaturedPickSuppressed(fixture);
+  const featuredSuppressed = fixture.featuredPrediction === undefined ? isFeaturedPickSuppressed(fixture) : fixture.featuredPrediction === null;
+  const missingFeaturedPick = publishedMarket && !snapshotPick && filtered === undefined && gatedForecast === null && featuredSuppressed;
   const suppressPick = missingFilteredPick || missingFeaturedPick;
-  const featured = retrospective?.pick ?? filtered ??
-    (publishedMarket && !snapshotPick && !suppressPick && (fixture.status === "scheduled" || fixture.featuredDecisionFrozen) ? fixture.featuredPrediction : null);
+  const featured = retrospective?.pick ?? filtered ?? (publishedMarket && !snapshotPick && !suppressPick
+    && (fixture.status === "scheduled" || fixture.featuredDecisionFrozen || fixture.featuredPrediction?.pricedFallback) ? fixture.featuredPrediction : null);
   // Only a published eligible family is locked: forecast null means none was published, and the gated families already
   // name the published markets, so a filter outside them shows the user's no-prediction reason.
   const best = snapshotPick?.family ?? featured?.family ?? (suppressPick ? null : bestCardFamily(fixture, eligible, !publishedMarket));
@@ -664,26 +670,28 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
   const storedPrice = phoneFeed || retrospective || snapshotPick ? null : filtered ? fixture.prices?.find((quote) => quote.family === filtered.key && quote.selection === selection) ?? null
     : featured || fixture.status === "live" ? null : selectedCardPrice(fixture, coreFamily, !publishedMarket);
   const replayPick = retrospective?.pick;
+  const feedPrice = featured?.odds && (!retrospective || replayPick?.historicalOdds) ? displayMarketOddsPrice(featured.odds) : null;
   const historicalReplayPrice = !phoneFeed && selection && replayPick?.historicalOdds && replayPick.odds ? displayMarketOddsPrice(replayPick.odds) : null;
   const confirmedPrice = retrospective ? historicalReplayPrice : filtered ? filtered.odds : featured?.odds && preMatchPrice
     ? displayMarketOddsPrice(preMatchPrice) : fixture.status === "live" ? livePrice : preMatchPrice;
   const price = phoneFeed || !selection ? null : snapshotPick ? { price: snapshotPick.odds }
     : confirmedPrice ? { price: confirmedPrice } : storedPrice;
-  const oddsKind = historicalReplayPrice ? "historical-pre-match"
-    : (price === storedPrice ? storedPrice?.recovery?.kind : undefined) ?? observation?.kind ?? ((featured?.odds || filtered) && price ? "pre-match" : undefined);
+  const shownPrice = phoneFeed ? feedPrice : price?.price;
+  const oddsKind = historicalReplayPrice || (retrospective && feedPrice) ? "historical-pre-match"
+    : (price === storedPrice ? storedPrice?.recovery?.kind : undefined) ?? observation?.kind ?? ((featured?.odds || filtered) && shownPrice ? "pre-match" : undefined);
   const oddsCaption = messages.text("details.odds");
   const stackOddsCaption = `${oddsCaption}:`;
   const stackProbabilityCaption = `${messages.text("match.columns.probabilityCompact")}:`;
-  const oddsLabel = historicalReplayPrice ? messages.text("touchline.recoveredOdds")
+  const oddsLabel = retrospective && (historicalReplayPrice || feedPrice) ? messages.text("touchline.recoveredOdds")
     : oddsKind === "pre-match" || oddsKind === "historical-pre-match" ? messages.text("touchline.preMatchOdds") : oddsCaption;
   const quote = featured?.featuredQuote ?? (retrospective?.featuredDecisionSealed ? replayPick?.historicalOdds : undefined);
-  const oddsDescription = `${oddsLabel}: ${price?.price ?? messages.text("outcome.unavailable")}${price && quote ? ` · ${bookmakerOddsSource(quote, messages)}` : ""}`;
+  const oddsDescription = `${oddsLabel}: ${shownPrice ?? messages.text("outcome.unavailable")}${shownPrice && quote ? ` · ${bookmakerOddsSource(quote, messages)}` : ""}`;
   const valueDescription = featuredPriceValueText(featured, price?.price, messages);
   const source = prediction?.item.market.source;
   const sourceName = !phoneFeed && retrospective ? messages.text("touchline.retrospective") : source ? messages.text(`market.source.${source}`) : null;
   const sourceMarker = source ? <ForecastSourceLabel source={source} messages={messages} label={sourceName ?? undefined} /> : null;
   const tierDescription = featuredPickStatusText(featured, messages);
-  const pickDescription = (phoneFeed ? sourceName : [sourceName, tierDescription, valueDescription].filter(Boolean).join(" · ")) ?? "";
+  const pickDescription = [sourceName, tierDescription, !phoneFeed && valueDescription].filter(Boolean).join(" · ");
   const valueLabel = <FeaturedPriceValue description={valueDescription} messages={messages} />;
   const selectionContext = snapshotPick ? slipMarketDisplayContext(snapshotPick.family, snapshotPick.selection)
     : { market: shownFamily, ...(featured ? { marketKey: featured.key, marketLabel: featured.label, label: featured.selectionLabel } : {}) };
@@ -697,19 +705,17 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
       ? { minimumFractionDigits: 1, maximumFractionDigits: 1 } : undefined) })
     : messages.text(prediction.probability.labelKey === "probability.less-than-one" ? "probability.compact.less-than-one" : "probability.compact.more-than-ninety-nine"));
   const feedMarket = <FittedCardText full={family} />;
-  const confidence = featured?.confidence === undefined ? null : messages.number(featured.confidence);
-  const confidenceLabel = confidence === null ? null : messages.text("details.confidenceScore", { score: confidence });
-  const evidence = confidence !== null ? <PickEvidence data-pick-confidence title={confidenceLabel ?? undefined}>
-    <VisuallyHidden>{messages.text("details.confidence")} </VisuallyHidden>{confidence}/100
-  </PickEvidence> : null;
-  const feedPick = pick && <FeedPickLine data-pick-line data-pick-label>
+  const confidence = featured?.confidence;
+  const probability = percent ? <FeaturedProbability value={percent} confidence={confidence} messages={messages} /> : null;
+  const fallbackLabel = featured?.pricedFallback ? <FeaturedPickStatus pick={featured} description={tierDescription} /> : null;
+  const feedPickLine = pick && <FeedPickLine data-pick-line data-pick-label>
     {sourceMarker}
-    <FittedCardText full={pick} probability={percent} />
-    {evidence}
-    {featured?.odds && confidence !== null && <PickEvidence data-card-odds title={oddsDescription}>
-      <VisuallyHidden>{messages.text("details.odds")} </VisuallyHidden>{displayMarketOddsPrice(featured.odds)}
+    <FittedCardText full={pick} probability={percent ? <FeaturedProbability value={percent} confidence={confidence} messages={messages} parenthesized /> : null} />
+    {feedPrice && <PickEvidence data-card-odds data-odds-kind={oddsKind} title={oddsDescription}>
+      <VisuallyHidden>{oddsLabel} </VisuallyHidden>{feedPrice}
     </PickEvidence>}
   </FeedPickLine>;
+  const feedPick = fallbackLabel && feedPickLine ? <FeedPickDetails>{feedPickLine}{fallbackLabel}</FeedPickDetails> : feedPickLine;
   const unlockAction = gated && !offline ? <UnlockButton locale={locale} signedIn={signedIn} returnTo={unlockReturnTo}
     label={unlockLabel} {...(feedLocked ? { guestView: "login", cardTitle: title } : {})} /> : null;
   const locked = !retrospective && fixture.cycle?.state === "closed";
@@ -773,7 +779,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
         : <>
         {prediction && <span data-market-label aria-hidden="true">{family}:</span>}
         {pick ? <PickLine as="strong" data-pick-line="" data-pick-label title={publication || undefined}>
-          <span data-pick-selection>{pick}</span>{sourceMarker}{evidence}
+          <span data-pick-selection>{pick}</span>{sourceMarker}{fallbackLabel}
         </PickLine> : abstention ?? <strong data-pick-label data-no-pick={missing ?? undefined}>{noPickLabel}</strong>}
       </>}
       pick={phoneFeed && !offline && !gated ? feedPick
@@ -781,7 +787,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
       odds={<span data-card-odds data-pick-price={prediction ? "" : undefined} data-odds-kind={oddsKind}
         title={oddsDescription}>{price?.price ?? "—"}{historicalReplayPrice && <VisuallyHidden> {oddsLabel}</VisuallyHidden>}
         {valueLabel}</span>}
-      probability={gated ? <span data-public-probability>{publicChanceLabel}</span> : <span data-pick-value>{prediction ? percent : "—"}</span>}
+      probability={gated ? <span data-public-probability>{publicChanceLabel}</span> : <span data-pick-value>{probability ?? "—"}</span>}
       details={offline ? <VisuallyHidden>Predictions are unavailable in the saved view.</VisuallyHidden>
         : !phoneFeed && !gated && !prediction && reason && !abstention ? <span data-no-pick-reason>{reason}</span> : null}
     />;
@@ -828,7 +834,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
       </> : <PredictionCell prediction={prediction} price={price} reason={reason} locale={locale}>
         <PickShort $family={coreFamily} $available={prediction !== null} data-ledger-field="prediction" aria-hidden={abstention ? undefined : true}
           data-no-pick={missing ?? undefined}>
-          {pick ? <PickLine data-pick-line="" data-pick-value=""><span data-pick-selection="" title={selectionDescription ?? undefined}>{pick}</span>{sourceMarker}{evidence}</PickLine> : abstention ?? <>
+          {pick ? <PickLine data-pick-line="" data-pick-value=""><span data-pick-selection="" title={selectionDescription ?? undefined}>{pick}</span>{sourceMarker}{fallbackLabel}</PickLine> : abstention ?? <>
             {missing && <b data-mobile-only="">{noPickLabel}</b>}
             <span data-pick-value="" data-mobile-only="">{missing ? messages.text(`match.noPickReason.short.${missing}`) : noPickLabel}</span>
             <span data-pick-value="" data-desktop-only="">{noPickLabel}</span>
@@ -838,11 +844,12 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
           data-card-odds data-odds-kind={oddsKind} data-pick-price={prediction ? "" : undefined} title={oddsDescription}>{price?.price ?? "—"}{valueLabel}</Odds>
         <Probability data-ledger-field="probability" data-stack-label={stackProbabilityCaption} aria-hidden="true">
           {prediction && <ProbabilityBar $family={coreFamily} data-probability-meter=""><span style={{ inlineSize: `${Math.max(2, prediction.probability.roundedPercent)}%` }} /></ProbabilityBar>}
-          <Percent data-pick-value="">{prediction ? percent : "—"}</Percent>
+          <Percent data-pick-value="">{probability ?? "—"}</Percent>
         </Probability></span>
         {prediction && selectionDescription ? <VisuallyHidden>{messages.text("match.pickLabel", { market: family, selection: selectionDescription,
           probability: messages.text(prediction.probability.labelKey, { percent: messages.number(prediction.probability.roundedPercent) }) })}
           {sourceName && `. ${sourceName}`}{tierDescription && `. ${tierDescription}`}
+          {confidence !== undefined && `. ${confidenceScoreLabel(confidence, messages)}`}
           {locked && `. ${messages.text("match.lockedPrediction")}`}
         </VisuallyHidden> : !abstention && <VisuallyHidden>{messages.text("match.noPickLabel", { market: family })}: {reason}</VisuallyHidden>}
       </PredictionCell>}

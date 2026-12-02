@@ -367,6 +367,11 @@ export function filtersPublishedFeedOutcomes(query: Pick<FeedQuery, "marketPicks
   return query.marketAutomatic !== undefined || !!query.marketPicks?.length || !!query.marketAll?.length;
 }
 
+export function searchesPredictionOutcomes(query: FeedQuery): boolean {
+  return filtersPublishedFeedOutcomes(query) || !isAnyMarkets(query.markets) || !isAnyProbability(query.probability) ||
+    query.odds !== null || query.minimumConfidence !== undefined || query.oddsRequired === true;
+}
+
 /** Canonical parameter order and omitted defaults make equivalent URLs share a key. */
 export function serializeFeedQuery(query: FeedQuery, today: ReportingDate): URLSearchParams {
   if (![...feedDatePresets, "date", "range"].includes(query.dates.kind) || !feedSortFields.includes(query.sort.by) ||

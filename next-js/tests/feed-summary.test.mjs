@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkedFeedPerformance, feedPerformanceApiHref, retainedFeedPerformance } from '../src/domain/feed-performance-summary.ts';
+import { checkedFeedPerformance, emptyFeedPerformanceReply, feedPerformanceApiHref, retainedFeedPerformance } from '../src/domain/feed-performance-summary.ts';
 import { createMatchFeedSummaryHandler } from '../src/server/matches/feed-summary-http.ts';
 import { makeStore } from '../src/state/store.ts';
 import { consumeRefresh, refreshApi } from '../src/state/refresh-api.ts';
@@ -34,6 +34,22 @@ test('deferred summaries retain period filters, exclude table outcomes and pagin
   const result = { ...applied, result: 'won', page: 5, pageSize: 100, sort: { by: 'probability', direction: 'asc' } };
   assert.equal(feedPerformanceApiHref(result, today), feedPerformanceApiHref(applied, today));
   assert.throws(() => checkedFeedPerformance({ ...value, performance: { ...counts, won: 1 } }, feed), error => error.code === 'invalid-response');
+});
+
+test('priced fallback coverage stays outside the official outcomes and inside the unavailable subset', () => {
+  const feed = data(), seed = summary(feed);
+  const performance = { ...counts, total: 3, unavailable: 2, pricedFallbacks: 2 };
+  assert.deepEqual(checkedFeedPerformance({ ...seed, performance }, feed).performance, performance);
+  assert.throws(() => checkedFeedPerformance({ ...seed, performance: { ...performance, pricedFallbacks: 3 } }, feed),
+    (error) => error.code === 'invalid-response');
+});
+
+test('a list with priced choices still loads the summary when no official pick qualifies', () => {
+  const feed = data();
+  const coverage = { ...feed.coverage, matchingWithPerformancePick: 0 };
+  assert.equal(emptyFeedPerformanceReply(query('picks=only'), { ...feed, coverage }), null);
+  const empty = { ...feed, coverage: { ...coverage, matchingWithMarket: 0 } };
+  assert.equal(emptyFeedPerformanceReply(query(), empty)?.performance.pricedFallbacks, 0);
 });
 
 test('summary HTTP uses the ordinary gated feed boundary and returns only complete counts', async () => {

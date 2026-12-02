@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { contentAccessSchema } from "./content-access.ts";
 import { FeedPaginationError, feedPageApiHref } from "./feed-pagination.ts";
-import { feedQueryRules, type FeedQuery } from "./feed-query.ts";
+import { feedQueryRules, searchesPredictionOutcomes, type FeedQuery } from "./feed-query.ts";
 import type { ReportingDate } from "./calendar.ts";
 import { feedPerformanceSchema, type MatchFeedResponse } from "./match-feed.ts";
 
@@ -26,8 +26,11 @@ export function feedPerformanceApiHref(query: FeedQuery, today: ReportingDate): 
  * A settled-result drilldown narrows the list and therefore cannot establish the period total. */
 export function emptyFeedPerformanceReply(query: FeedQuery, data: MatchFeedResponse): FeedPerformanceReply | null {
   const picks = data.coverage.matchingWithPerformancePick ?? data.coverage.matchingWithMarket;
-  if (query.result || data.state === "data-unavailable" || picks !== 0 || !data.performanceVersion) return null;
-  return { performance: { total: data.total, won: 0, lost: 0, pending: 0, void: 0, cancelled: 0, unavailable: data.total },
+  const coversFallbacks = !searchesPredictionOutcomes(query);
+  if (query.result || data.state === "data-unavailable" || picks !== 0 || !data.performanceVersion ||
+    coversFallbacks && data.coverage.matchingWithMarket > 0) return null;
+  return { performance: { total: data.total, won: 0, lost: 0, pending: 0, void: 0, cancelled: 0, unavailable: data.total,
+    ...(coversFallbacks && { pricedFallbacks: 0 }) },
     paginationVersion: data.performanceVersion, ...(data.performanceScope ? { performanceScope: data.performanceScope } : {}),
     asOf: data.asOf, access: data.access };
 }

@@ -10,10 +10,10 @@ import type { DatabaseRuntime } from "../database/client.ts";
 import { createMysqlEvidenceStore } from "../evidence/evidence-mysql-store.ts";
 import { freezeEvidence } from "../evidence/evidence-input.ts";
 import { runFromRow, storedCycles, storedCycleDisplay, storedRevision, storedRevisions } from "../predictions/history-read.ts";
-import { readExtendedMarketSnapshot, readFeaturedGoalMarkets } from "../predictions/extended-market-read.ts";
+import { readExtendedMarketSnapshot } from "../predictions/extended-market-read.ts";
 import { storedFeedFixture } from "./fixture-read.ts";
 import { readNovemberReplayProjections } from "../intelligence/november-replay-store.ts";
-import { lacksRetrospectiveFeaturedPick, projectRetrospectiveForecast, readReplayBookmakerQuotes, replayPickPricing } from "./retrospective-picks.ts";
+import { projectRetrospectiveForecast, readReplayBookmakerQuotes, replayPickPricing } from "./retrospective-picks.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
 import { storedFixtureOddsGroups, storedUpcomingOddsForFixtures } from "../odds/odds-read.ts";
 import { storedClosingBookmakerQuotes, storedCurrentBookmakerQuotes, storedRecoveredBookmakerQuotes, total15OddsForBookmaker } from "../odds/odds-mysql-store.ts";
@@ -29,12 +29,12 @@ import { storedLiveMatchSnapshot } from "../live-match/live-match-read.ts";
 import { isPlayedFinalStatus } from "../../domain/market-settlement.ts";
 import { prepareDemoFixture } from "../demo/read-seed.ts";
 import { createSettlementProjectionReader } from "../settlement/settlement-read.ts";
-import { upcomingFeaturedPick } from "./upcoming-featured-pick.ts";
+import { readUpcomingFeaturedOutcomes } from "./upcoming-featured-pick.ts";
 import { toFeaturedLocalDecision } from "./featured-pick-presentation.ts";
-import { readFeaturedSettlements } from "./featured-settlement.ts";
+import { readExactPickSettlementEvaluator } from "./featured-settlement.ts";
 import { eligibleFrozenFeaturedStatus, readFrozenLocalFeaturedPicks } from "./frozen-featured-picks.ts";
 import { readExactMatchDetailPicks } from "./detail-pick-read.ts";
-import { readOfficialFeaturedDecisions } from "./official-best-pick-store.ts";
+import { readPricedForecastFallbacks } from "./priced-forecast-fallback.ts";
 
 export { canonicalMatchSlug } from "../../domain/match-slug.ts";
 
@@ -66,25 +66,29 @@ export function createMatchDetailService(options: Readonly<{ database: DatabaseR
           const currentDisplay = known.activeCycleId ? await storedCycleDisplay(tx, known.activeCycleId) : null;
           const fixture = await storedFeedFixture(tx, id, !coverage[0]?.authoritative, window, "en", { prices: providerOdds, display: currentDisplay, readSettlement, asOf });
           const currentRevisionId = fixture.forecast?.revisionId ?? null;
-          const frozen = currentRevisionId && eligibleFrozenFeaturedStatus(fixture.status, fixture.cycle?.state)
-            ? (await readFrozenLocalFeaturedPicks(tx, [id])).get(id) : undefined;
-          const replay = !query.cycle && !query.revision && fixture.kickoffAt !== null &&
+          const applicable = !query.cycle && !query.revision;
+          const eligibleFrozen = currentRevisionId && eligibleFrozenFeaturedStatus(fixture.status, fixture.cycle?.state);
+          const frozen = eligibleFrozen ? (await readFrozenLocalFeaturedPicks(tx, [id])).get(id) : undefined;
+          if (applicable) {
+            if (frozen) fixture.featuredDecisionFrozen = true;
+            const fallback = providerOdds && eligibleFrozen && frozen?.status !== "priced"
+              ? (await readPricedForecastFallbacks(tx, [id], asOf, providerOdds)).get(id) : undefined;
+            fixture.featuredPrediction = providerOdds && frozen?.status === "priced" ? toFeaturedLocalDecision(frozen) : fallback ?? null;
+          }
+          const replay = applicable && fixture.kickoffAt !== null &&
             (!currentRevisionId || fixture.cycle?.state === "closed") && (fixture.status === "live" || isPlayedFinalStatus(fixture.status))
             ? projectRetrospectiveForecast(fixture, (await readNovemberReplayProjections(tx, [id])).get(id), "en", undefined, providerOdds) : null;
           if (replay?.card) fixture.retrospective = replay.card;
           else if (replay) fixture.retrospectiveSuppression = replay.metadata;
-          if (!query.cycle && !query.revision) {
-            if (frozen) {
-              fixture.featuredDecisionFrozen = true;
-              fixture.featuredPrediction = toFeaturedLocalDecision(frozen, "en", providerOdds);
-            } else if (lacksRetrospectiveFeaturedPick(fixture)) fixture.featuredPrediction = null;
-          }
-          const featured = fixture.retrospective?.pick ?? fixture.featuredPrediction;
-          if (featured && (isPlayedFinalStatus(fixture.status) || fixture.featuredDecisionFrozen && fixture.cycle?.state === "void")) {
-            const settlementStatus = (await readFeaturedSettlements(tx, new Map([[id, featured]]))).get(id)?.status;
-            if (settlementStatus && fixture.retrospective)
-              fixture.retrospective = { ...fixture.retrospective, pick: { ...fixture.retrospective.pick, settlementStatus } };
-            else if (settlementStatus) fixture.featuredPrediction = { ...featured, settlementStatus };
+          if ((fixture.featuredPrediction || fixture.retrospective) &&
+              (isPlayedFinalStatus(fixture.status) || eligibleFrozen && fixture.cycle?.state === "void")) {
+            const settle = await readExactPickSettlementEvaluator(tx, id);
+            if (settle && fixture.retrospective) {
+              const { pick } = fixture.retrospective;
+              fixture.retrospective = { ...fixture.retrospective, pick: { ...pick, settlementStatus: settle(pick).status } };
+            }
+            if (settle && fixture.featuredPrediction) fixture.featuredPrediction = { ...fixture.featuredPrediction,
+              settlementStatus: settle(fixture.featuredPrediction).status };
           }
           // History selections replace the detail snapshot; the card keeps the active cycle.
           let display = !query.cycle && !query.revision ? currentDisplay : null;
@@ -158,27 +162,24 @@ export function createMatchDetailService(options: Readonly<{ database: DatabaseR
         } catch (error) { if (error instanceof MatchFeedError) refused = error; throw error; }
       }, { isolationLevel: "RepeatableRead", maxWait: 5000, timeout: 30_000 });
       const descriptor = publicCacheDescriptor({ kind: "detail", locale: "en", now: asOf, fixtureId: id,
-        query: { id, projection: 19, providerOdds, extendedMarketsEnabled, ...query }, parse: (value) => storedMatchDetailResponseSchema.parse(value) });
+        query: { id, projection: 20, providerOdds, extendedMarketsEnabled, ...query }, parse: (value) => storedMatchDetailResponseSchema.parse(value) });
       const response = options.cache ? await options.cache.read({ ...descriptor, validUntil: () => permissionDeadline }, read) : await read();
       const historical = response.selection !== "applicable", kickoffAt = response.fixture.kickoffAt;
       const total15Available = response.extendedMarkets?.markets.some(({ key, source }) => key === total15MarketKey && source !== "market-implied");
       if (!historical && response.fixture.status === "scheduled") {
-        const revisionId = response.fixture.forecast?.revisionId;
-        const [[entry], quotes, goals, official] = kickoffAt !== null && kickoffAt > asOf ? await Promise.all([
+        const [[entry], quotes, featured] = kickoffAt !== null && kickoffAt > asOf ? await Promise.all([
           providerOdds ? options.database.query((tx) => storedUpcomingOddsForFixtures(tx, [id], asOf)).catch(() => []) : [],
           providerOdds ? options.database.transaction((tx) => storedCurrentBookmakerQuotes(tx, [{ fixtureId: id, kickoffAt }], asOf),
             { isolationLevel: "RepeatableRead", maxWait: 2_000, timeout: 5_000 }).then((read) => read.get(id)).catch(() => undefined)
             : undefined,
-          !response.fixture.featuredDecisionFrozen && extendedMarketsEnabled && revisionId ? options.database.query((tx) => readFeaturedGoalMarkets(tx, [revisionId]))
-            .then((read) => read.get(revisionId)).catch(() => null) : undefined,
-          revisionId ? options.database.query((tx) => readOfficialFeaturedDecisions(tx, [revisionId], asOf))
-            .then((read) => read.get(revisionId)).catch(() => null) : undefined,
-        ]) : [[], null, undefined, undefined] as const;
+          providerOdds && response.fixture.cycle?.state === "open" ? options.database.transaction(
+            (tx) => readUpcomingFeaturedOutcomes(tx, [response.fixture], asOf, providerOdds),
+            { isolationLevel: "RepeatableRead", maxWait: 2_000, timeout: 5_000 }).then((read) => read.get(id)).catch(() => undefined) : undefined,
+        ]) : [[], null, undefined] as const;
         const marketOdds = entry?.kickoffAt === kickoffAt ? entry.observation : null;
         const extendedOdds = total15Available ? total15OddsForBookmaker(quotes) : null;
         const withObservation = { ...response.fixture, ...(providerOdds ? { marketOdds } : {}) };
-        const featuredPrediction = response.fixture.featuredDecisionFrozen ? response.fixture.featuredPrediction
-          : revisionId ? official === null ? null : upcomingFeaturedPick(withObservation, goals, quotes, asOf, providerOdds, official) : undefined;
+        const featuredPrediction = response.fixture.cycle?.state === "open" ? featured ?? null : response.fixture.featuredPrediction;
         const fixture = { ...withObservation, featuredPrediction };
         const compact = { ...response, asOf, fixture, ...(extendedOdds ? { extendedOdds } : {}) };
         const bytes = Buffer.byteLength(JSON.stringify(compact), "utf8");

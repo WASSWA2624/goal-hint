@@ -4,7 +4,6 @@ import { isVerifiedPreMatchObservation, replayBookmakerBetIds, replayBookmakerQu
 import type { RetrospectivePrediction } from "../../domain/extended-markets.ts";
 import type { StoredFixtureSnapshot } from "../../domain/fixture-snapshot.ts";
 import { isPricedOnlyLocalFeaturedDecision } from "../../domain/local-featured-decision.ts";
-import { isPlayedFinalStatus } from "../../domain/market-settlement.ts";
 import { formatOddsHundredths } from "../../domain/odds.ts";
 import type { NovemberReplayProjection } from "../intelligence/november-replay-store.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
@@ -12,12 +11,6 @@ import { projectBookmakerOdds } from "../odds/bookmaker-odds-read.ts";
 import { storedVerifiedReplayBookmakerQuotes, type StoredCurrentBookmakerQuotes } from "../odds/odds-mysql-store.ts";
 import type { FeedSelectedPick } from "./feed-selected-picks.ts";
 import { featuredPickIdentity, toFeaturedLocalDecision } from "./featured-pick-presentation.ts";
-
-/** Archived Local Engine publications need a replay decision to supply an applicable default pick. */
-export function lacksRetrospectiveFeaturedPick(fixture: Pick<StoredFixtureSnapshot, "status" | "forecast" | "retrospective" | "retrospectiveSuppression">): boolean {
-  return (fixture.status === "live" || isPlayedFinalStatus(fixture.status)) && !fixture.retrospective && !fixture.retrospectiveSuppression &&
-    fixture.forecast?.markets.some(({ market }) => market.source === "local-engine") === true;
-}
 
 export function displayFeedSelectedPick({ marketKey, selection, probability, source, priceHundredths, confidence, exactPrice }: FeedSelectedPick, locale: string) {
   const identity = featuredPickIdentity(marketKey, selection, locale);

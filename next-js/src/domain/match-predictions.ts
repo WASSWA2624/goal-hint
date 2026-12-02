@@ -133,9 +133,10 @@ function replaySummaryPick(pick: RetrospectivePrediction): MatchSummaryPick {
 export function matchPredictionSummary(data: MatchDetailResponse) {
   if (!hasMatchPredictionAccess(data) || "gated" in data.history) return null;
   const replay = data.selection === "applicable" ? data.fixture.retrospective : null;
-  const replayMarkets = data.selection === "applicable" ? data.retrospectiveMarkets : null;
-  const featured = replay ? replaySummaryPick(replay.pick) : featuredSummaryPick(data);
-  const available = replayMarkets ? replayMarkets.map(replaySummaryPick) : replay ? [] : publishedSummaryPicks(data);
+  const legacyReplay = data.fixture.featuredPrediction === undefined ? replay : null;
+  const legacyReplayMarkets = data.selection === "applicable" && data.fixture.featuredPrediction === undefined ? data.retrospectiveMarkets : null;
+  const featured = legacyReplay ? replaySummaryPick(legacyReplay.pick) : featuredSummaryPick(data);
+  const available = legacyReplayMarkets ? legacyReplayMarkets.map(replaySummaryPick) : legacyReplay ? [] : publishedSummaryPicks(data);
   const featuredMarket = featured && marketKey(featured.key);
   const other = available.filter(({ key, probability }) => marketKey(key) !== featuredMarket && probability > 0)
     .sort(compareForecastPicks).slice(0, 4);

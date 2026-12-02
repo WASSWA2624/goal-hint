@@ -10,34 +10,23 @@ import { freezeEvidence } from "../evidence/evidence-input.ts";
 import { timedRequestPhase } from "../http/request-timing.ts";
 import { storedInPlayOddsForFixtures } from "../odds/in-play-odds-read.ts";
 import { storedUpcomingOddsForFixtures } from "../odds/odds-read.ts";
-import { storedCurrentBookmakerQuotes, storedRecoveredBookmakerQuotes, type StoredCurrentBookmakerQuotes } from "../odds/odds-mysql-store.ts";
+import { storedRecoveredBookmakerQuotes, type StoredCurrentBookmakerQuotes } from "../odds/odds-mysql-store.ts";
 import { projectBookmakerOdds } from "../odds/bookmaker-odds-read.ts";
-import { readFeaturedGoalMarkets } from "../predictions/extended-market-read.ts";
-import { localFeaturedBookmakerBetIds } from "../../domain/local-featured-decision.ts";
 import { bookmakerMarketQuote, featuredBookmakerBetIds } from "../../domain/bookmaker-odds.ts";
 import { MatchFeedError } from "./feed-error.ts";
 import { readReplayBookmakerQuotes, replayPickPricing } from "./retrospective-picks.ts";
-import { upcomingFeaturedPick } from "./upcoming-featured-pick.ts";
-import { readOfficialFeaturedDecisions } from "./official-best-pick-store.ts";
+import { readUpcomingFeaturedOutcomes } from "./upcoming-featured-pick.ts";
 
 /** Feature a current outcome across the complete stored goal and launch forecasts. */
-export async function withUpcomingFeaturedOutcomes(database: DatabaseRuntime, response: StoredMatchFeedResponse, asOf: number, providerOdds: boolean) {
-  const fixtures = response.records.filter(({ status, kickoffAt, forecast, featuredDecisionFrozen }) =>
-    status === "scheduled" && kickoffAt !== null && kickoffAt > asOf && !!forecast && !featuredDecisionFrozen);
+export async function withUpcomingFeaturedOutcomes(database: DatabaseRuntime, response: StoredMatchFeedResponse, asOf: number, providerOdds: boolean,
+  locale: string) {
+  const fixtures = response.records.filter(({ status, forecast, cycle }) => status === "scheduled" && forecast && cycle?.state === "open");
   if (!fixtures.length) return response;
-  const revisionIds = (records: typeof fixtures) => records.map(({ forecast }) => forecast!.revisionId);
-  const official = await database.query((tx) => readOfficialFeaturedDecisions(tx, revisionIds(fixtures), asOf)).catch(() => null);
-  const legacy = official ? fixtures.filter(({ forecast }) => !official.has(forecast!.revisionId)) : [];
-  const [goals, quotes] = legacy.length ? await Promise.all([
-    database.query((tx) => readFeaturedGoalMarkets(tx, revisionIds(legacy))).catch(() => null),
-    providerOdds ? database.transaction((tx) => storedCurrentBookmakerQuotes(tx, legacy, asOf, localFeaturedBookmakerBetIds),
-      { isolationLevel: "RepeatableRead", maxWait: 2000, timeout: 5000 }).catch(() => null) : null,
-  ]) : [null, null] as const;
-  const featured = new Map(fixtures.map((record) => [record.fixtureId, upcomingFeaturedPick(record,
-    goals === null ? null : goals.get(record.forecast!.revisionId), quotes?.get(record.fixtureId), asOf, providerOdds,
-    official?.get(record.forecast!.revisionId))]));
-  const records = response.records.map((record) => featured.has(record.fixtureId)
-    ? { ...record, featuredPrediction: featured.get(record.fixtureId) ?? null } : record);
+  const featured = providerOdds ? await database.transaction((tx) => readUpcomingFeaturedOutcomes(tx, fixtures, asOf, providerOdds, locale),
+    { isolationLevel: "RepeatableRead", maxWait: 2000, timeout: 5000 }).catch(() => null) : null;
+  const open = new Set(fixtures.map(({ fixtureId }) => fixtureId));
+  const records = response.records.map((record) => open.has(record.fixtureId)
+    ? { ...record, featuredPrediction: featured?.get(record.fixtureId) ?? null } : record);
   const latestQuoteAt = records.reduce((latest, { featuredPrediction }) => Math.max(latest,
     featuredPrediction?.featuredQuote?.checkedAt ?? 0), Number(response.asOf));
   const projected = { ...response, asOf: utcInstantFromEpochMilliseconds(latestQuoteAt), records };

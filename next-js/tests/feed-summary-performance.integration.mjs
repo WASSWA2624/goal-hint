@@ -155,7 +155,7 @@ test('compact summaries match full stored feed counts and invalidate on genuine 
       const { total, unavailable, ...outcomes } = all;
       assert.equal(total - unavailable, 37);
       assert.deepEqual((await stats.query(dates, officialScope)).performance,
-        { total, won: 0, lost: 0, pending: 0, void: 0, cancelled: 0, unavailable: total });
+        { total, won: 0, lost: 0, pending: 0, void: 0, cancelled: 0, unavailable: total, pricedFallbacks: 0 });
       const comparedIds = new Set();
       for (const q of [undefined, 'Synthetic']) {
         const applied = { ...dates, ...(q === undefined ? {} : { q }) };
@@ -188,7 +188,7 @@ test('compact summaries match full stored feed counts and invalidate on genuine 
       const noPicks = await list.query({ date: dates.from }, scope), zeroQuery = parseFeedQuery({ date: dates.from }, { today: date });
       assert.equal(noPicks.total, 52);
       assert.deepEqual(emptyFeedPerformanceReply(zeroQuery, gateFeedResponse(noPicks, full))?.performance,
-        { total: 52, won: 0, lost: 0, pending: 0, void: 0, cancelled: 0, unavailable: 52 });
+        { total: 52, won: 0, lost: 0, pending: 0, void: 0, cancelled: 0, unavailable: 52, pricedFallbacks: 0 });
       const recentList = gateFeedResponse(await list.query(dates, scope), full);
       assert.throws(() => checkedFeedPerformance({ performance: all, asOf: recentList.asOf,
         paginationVersion: '0'.repeat(64), access: full }, recentList), (error) => error.code === 'changed');

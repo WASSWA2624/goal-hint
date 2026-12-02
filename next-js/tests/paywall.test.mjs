@@ -18,6 +18,7 @@ import { MatchFeedError } from '../src/server/matches/feed-error.ts';
 import { isCompletedFixtureStatus } from '../src/domain/market-settlement.ts';
 import { subscriptionHref } from '../src/domain/subscription-navigation.ts';
 import { scenarios, today, sentinel, now } from './helpers/paywall-fixtures.mjs';
+import { liveDetail, liveFeed, liveRecord } from './helpers/live-refresh-fixtures.mjs';
 
 const free = { tier: 'free', signedIn: false, mode: 'on' }, full = { ...free, tier: 'full' };
 const premiumKeys = new Set(['market', 'markets', 'selectedProbability', 'reasons', 'uncertainty', 'alternatives', 'analysis']);
@@ -72,6 +73,25 @@ test('all played final statuses expose the original result and revision to guest
       assert.deepEqual(response.fixture.prices, raw.fixture.prices);
     }
   }
+});
+test('priced fallback follows fixture access and is refreshed when the same pick becomes official', () => {
+  const fallback = { key: 'match-result', family: 'match-result', label: 'Match result', code: null, selection: 'home-win',
+    selectionLabel: 'Home Win', probability: 0.6, odds: '1.9', source: 'local-engine', pricedFallback: true,
+    featuredQuote: { bookmakerId: 1, bookmakerName: 'Synthetic Book', betId: 1, betName: 'Match Winner', providerSelection: 'Home',
+      decimal: '1.9', observedAt: now - 60_000, checkedAt: now - 50_000, providerUpdatedAt: null } };
+  const record = liveRecord({ status: 'live', cycle: { state: 'closed', mode: 'locked', ordinal: 1, lockedAt: now - 1, voidReason: null },
+    featuredPrediction: fallback });
+  const detail = liveDetail(record), feed = liveFeed([record]);
+  assert.equal(matchDetailResponseSchema.parse(gateDetailResponse(detail, free)).fixture.featuredPrediction, null);
+  assert.equal(matchFeedResponseSchema.parse(gateFeedResponse(feed, free)).records[0].featuredPrediction, null);
+  const finished = { ...record, status: 'finished-regulation' };
+  assert.deepEqual(matchDetailResponseSchema.parse(gateDetailResponse({ ...detail, fixture: finished }, free)).fixture.featuredPrediction, fallback);
+  assert.deepEqual(matchFeedResponseSchema.parse(gateFeedResponse({ ...feed, records: [finished] }, free)).records[0].featuredPrediction, fallback);
+  const unmarked = { ...fallback, pricedFallback: undefined };
+  assert.equal(sameCardFixture(record, { ...record, featuredPrediction: unmarked }), false);
+  const official = { ...unmarked, featuredExpectedNetReturn: '0.14' };
+  const next = liveDetail({ ...record, featuredDecisionFrozen: true, featuredPrediction: official }, { asOf: now + 1 });
+  assert.equal(mergeLiveDetail(detail, next).fixture.featuredPrediction.pricedFallback, undefined);
 });
 test('finished filters are public; active probability, selection and price oracles stay locked', () => {
   for (const query of ['', 'prob=0-100', 'status=finished', 'market=total-goals', 'sort=kickoff&dir=asc', 'status=finished&sort=probability', 'status=finished&picks=only', 'status=finished&odds=1.50-3.00', 'status=finished&marketPick=total-goals:over-1.5', 'status=finished&marketAuto=team-goals']) assert.equal(usesPremiumFeedOracle(parseFeedQuery(new URLSearchParams(query), { today, providerOdds: true })), false);

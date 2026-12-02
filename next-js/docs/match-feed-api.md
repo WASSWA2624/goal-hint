@@ -261,6 +261,15 @@ returns the original `asOf` time and current access projection. Clients can
 still parse earlier responses that omit `performanceScope` and use the exact
 generation check for those responses.
 
+Default Matches summaries can include `performance.pricedFallbacks`, the
+count of distinct fixtures with an exact priced fallback in the aggregate's
+scope. It is a subset of `unavailable` for official performance. The outcome
+buckets and the official win rate use frozen official choices. A card's
+`featuredPrediction.pricedFallback` flag identifies this display choice.
+In the default featured scope, `picks=only` includes priced fallbacks before
+pagination. The summary uses the same membership. The `result` filter uses
+official choices.
+
 `records` contains shared `FixtureSnapshot` values, with the feed metadata
 required by `matchFeedRecordSchema`. Maximum query size is 2,048 UTF-8 bytes;
 maximum serialized JSON response is 1 MiB. Responses that cannot be safely

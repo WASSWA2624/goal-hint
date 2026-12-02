@@ -58,11 +58,18 @@ test('summary keeps replay selections and recovered odds with their own forecast
   const data = createDetail();
   const featured = { ...data.fixture.featuredPrediction, odds: '2.20', historicalOdds: { bookmakerId: 1 }, settlementStatus: 'correct' };
   const other = { key: over15, selection: 'over', probability: 0.86, odds: null, source: 'local-engine' };
-  const replay = { ...data, fixture: { ...data.fixture, status: 'finished-regulation', retrospective: { pick: featured } },
+  const replay = { ...data, fixture: { ...data.fixture, status: 'finished-regulation', featuredPrediction: undefined, retrospective: { pick: featured } },
     retrospectiveMarkets: [featured, other] };
   const summary = matchPredictionSummary(replay);
   assert.equal(summary.featured.priceKind, 'historical-pre-match');
   assert.equal(summary.featured.status, 'correct');
   assert.deepEqual(summary.other.map(({ key }) => key), [over15]);
   assert.deepEqual(matchPredictionSummary({ ...replay, retrospectiveMarkets: null }).other, []);
+  const canonical = { ...replay, fixture: { ...replay.fixture, featuredPrediction: null } };
+  assert.equal(matchPredictionSummary(canonical).featured, null);
+  assert.equal(matchPredictionSummary(canonical).replay, replay.fixture.retrospective);
+  const fallback = { ...data.fixture.featuredPrediction, pricedFallback: true, odds: '1.29' };
+  const resolved = matchPredictionSummary({ ...replay, fixture: { ...replay.fixture, featuredDecisionFrozen: undefined, featuredPrediction: fallback } });
+  assert.equal(resolved.featured.forecast, fallback);
+  assert.deepEqual(resolved.other.map(({ key }) => key), [under45, over15, 'both-teams-to-score', 'total-goals']);
 });

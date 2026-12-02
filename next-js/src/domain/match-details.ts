@@ -78,9 +78,9 @@ export function selectedDetailPrice(data: MatchDetailResponse, family: MarketFam
 /** Use the displayed revision's frozen recommendation or rank its published picks. */
 export function featuredFamily(data: MatchDetailResponse): MarketFamily | null {
   if (data.selection === "applicable") {
+    if (data.fixture.featuredPrediction !== undefined || data.fixture.status === "scheduled") return currentFeaturedOutcome(data)?.family ?? null;
     if (isFeaturedPickSuppressed(data.fixture)) return null;
-    if (data.fixture.status === "scheduled") return currentFeaturedOutcome(data)?.family ?? null;
-    const featured = data.fixture.retrospective?.pick ?? data.fixture.featuredPrediction;
+    const featured = data.fixture.retrospective?.pick;
     if (featured) return featured.family;
   }
   const snapshot = fullDetailSnapshot(data);
@@ -98,8 +98,9 @@ export function currentFeaturedOutcome(data: MatchDetailResponse) {
   const snapshot = fullDetailSnapshot(data);
   const { fixture, asOf, bookmakerOdds } = data;
   if (data.selection !== "applicable") return null;
-  if (fixture.retrospective) return fixture.retrospective.pick;
+  if (fixture.featuredPrediction?.odds && (fixture.featuredDecisionFrozen || fixture.featuredPrediction.pricedFallback)) return fixture.featuredPrediction;
   if (isFeaturedPickSuppressed(fixture)) return null;
+  if (fixture.retrospective) return fixture.retrospective.pick;
   if (fixture.featuredDecisionFrozen) return fixture.featuredPrediction ?? null;
   if (snapshot?.applicability !== "current" || fixture.status !== "scheduled" || fixture.kickoffAt === null ||
     asOf >= getPublicationDeadline(fixture.kickoffAt)) return null;

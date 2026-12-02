@@ -1,6 +1,8 @@
 import "server-only";
 
 import { type SettlementStatus } from "../../domain/market-settlement.ts";
+import { utcInstantFromEpochMilliseconds } from "../../domain/calendar.ts";
+import type { FeaturedPrediction } from "../../domain/extended-markets.ts";
 import { matchesPredictionResult, type PredictionResult, type PredictionResultFilter } from "../../domain/performance-summary.ts";
 import type { GoalSettlement } from "../../domain/score-distribution-markets.ts";
 import { publicCacheRules } from "../cache/public-cache.ts";
@@ -10,8 +12,11 @@ import { evidenceFingerprint } from "../evidence/evidence-input.ts";
 import { readFeaturedSettlements, type FeaturedSettlementPick } from "./featured-settlement.ts";
 import { MatchFeedError } from "./feed-error.ts";
 import { feedPerformanceCacheKey, readFeedPerformance, restrictFeedResultSql, type FeedResultOverrides } from "./feed-performance.ts";
-import { hasStoredForecastAttempt, type feedSql } from "./feed-read.ts";
-import { readFrozenLocalFeaturedPicks } from "./frozen-featured-picks.ts";
+import { displayedSet, hasStoredForecastAttempt, type feedSql } from "./feed-read.ts";
+import { eligibleFrozenFeaturedStatus, readFrozenLocalFeaturedPicks } from "./frozen-featured-picks.ts";
+import { toFeaturedLocalDecision } from "./featured-pick-presentation.ts";
+import { readPricedForecastFallbacks } from "./priced-forecast-fallback.ts";
+import { readUpcomingFeaturedOutcomes } from "./upcoming-featured-pick.ts";
 
 export { adjustPerformanceAvailability } from "./feed-performance.ts";
 
@@ -105,6 +110,44 @@ async function readFeedMembership(tx: Prisma.TransactionClient, sql: ReturnType<
 
 export function resultOverridesFor(overrides: FeedResultOverrides, result: PredictionResultFilter | null | undefined): FeedResultOverrides {
   return result ? new Map([...overrides].filter(([, outcome]) => matchesPredictionResult(outcome.result, result))) : overrides;
+}
+
+/** Predictions-only membership uses the exact display choice before count and pagination. */
+export async function readPricedDisplayMembership(tx: Prisma.TransactionClient, sql: ReturnType<typeof feedSql>,
+  asOf: number, oddsPermitted: boolean, locale: string): Promise<ReadonlyMap<string, FeaturedPrediction>> {
+  const picks = new Map<string, FeaturedPrediction>();
+  if (!oddsPermitted) return picks;
+  type Row = { id: string; kickoff: Date; status: SettlementStatus; cycleId: string; state: string; revisionId: string; publishedAt: Date };
+  let after: Pick<Row, "id" | "kickoff"> | undefined;
+  const batchSize = 100;
+  for (;;) {
+    const rows: Row[] = await tx.$queryRaw(Prisma.sql`SELECT STRAIGHT_JOIN f.id,f.kickoff,f.status,c.id AS cycleId,c.state,
+      rp.id AS revisionId,rp.publishedAt
+      ${sql.cohortJoins} JOIN PredictionSet rp ON rp.id=${displayedSet}
+      ${sql.searchJoin} WHERE ${sql.cohortWhere} AND (c.state IN ('closed','void') OR c.state='open' AND f.status='scheduled')
+      ${after ? Prisma.sql`AND f.kickoff>=${after.kickoff} AND (f.kickoff>${after.kickoff} OR f.id>${after.id})` : Prisma.empty}
+      ORDER BY f.kickoff,f.id LIMIT ${batchSize}`);
+    if (!rows.length) break;
+    const open = rows.filter(({ state }) => state === "open");
+    const archived = rows.filter(({ status, state }) => eligibleFrozenFeaturedStatus(status, state));
+    const [current, frozen] = await Promise.all([
+      readUpcomingFeaturedOutcomes(tx, open.map(({ id, kickoff, status, cycleId, state, revisionId, publishedAt }) => ({
+        fixtureId: id, kickoffAt: utcInstantFromEpochMilliseconds(kickoff.getTime()), status, cycleId, cycle: { state },
+        forecast: { revisionId, publishedAt: publishedAt.getTime() },
+      })), asOf, oddsPermitted, locale),
+      readFrozenLocalFeaturedPicks(tx, archived.map(({ id }) => id)),
+    ]);
+    for (const [id, pick] of current) picks.set(id, pick);
+    for (const [id, decision] of frozen) {
+      const pick = decision.status === "priced" ? toFeaturedLocalDecision(decision, locale) : null;
+      if (pick) picks.set(id, pick);
+    }
+    for (const [id, pick] of await readPricedForecastFallbacks(tx, archived.filter(({ id }) => !picks.has(id)).map(({ id }) => id),
+      asOf, oddsPermitted, locale)) picks.set(id, pick);
+    if (rows.length < batchSize) break;
+    after = rows.at(-1)!;
+  }
+  return picks;
 }
 
 /** Resolve membership from the same selected-pick audit as the summary, before count and pagination.

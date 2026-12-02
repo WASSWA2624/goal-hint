@@ -121,6 +121,8 @@ export function PerformanceSummary({ counts: suppliedCounts, locale, kind, title
   const counts = suppliedCounts ?? { total: 0, won: 0, lost: 0, pending: 0 };
   const predicted = kind === "matches" ? predictedPerformanceSummary(counts) : null;
   const showPredicted = predicted && !showAll;
+  const showOtherCoverage = showCoverage && (showPredicted || (counts.unavailable ?? 0) > 0 || (counts.filteredOut ?? 0) > 0);
+  const pricedFallbacks = counts.pricedFallbacks;
   const number = (value: number) => unknown ? "—" : m.number(value);
   return <Panel role="group" aria-label={label} aria-busy={loading ? true : undefined}
     data-navigation-passive={loading === "background" ? "" : undefined} data-performance-summary={kind}>
@@ -148,15 +150,18 @@ export function PerformanceSummary({ counts: suppliedCounts, locale, kind, title
           </Count>;
         })}
       </Counts>
-      {showCoverage && (showPredicted || (counts.unavailable ?? 0) > 0 || (counts.filteredOut ?? 0) > 0) && <Coverage>
-        {showPredicted && <div data-summary-predicted>
+      {(pricedFallbacks !== undefined || showOtherCoverage) && <Coverage>
+        {pricedFallbacks !== undefined && <div data-summary-priced-fallbacks>
+          <dt>{m.text("performance.summary.pricedFallbacks")}</dt><dd>{number(pricedFallbacks)}</dd>
+        </div>}
+        {showCoverage && showPredicted && <div data-summary-predicted>
           <dt>{m.text("performance.summary.predicted")}</dt>
           <dd>{number(predicted.total)}</dd>
         </div>}
-        {(counts.unavailable ?? 0) > 0 && <div data-summary-unavailable>
+        {showCoverage && (counts.unavailable ?? 0) > 0 && <div data-summary-unavailable>
           <dt>{m.text("performance.summary.noPrediction")}</dt><dd>{number(counts.unavailable ?? 0)}</dd>
         </div>}
-        {(counts.filteredOut ?? 0) > 0 && <div><dt>{m.text("performance.filteredOut")}</dt><dd>{number(counts.filteredOut!)}</dd></div>}
+        {showCoverage && (counts.filteredOut ?? 0) > 0 && <div><dt>{m.text("performance.filteredOut")}</dt><dd>{number(counts.filteredOut!)}</dd></div>}
       </Coverage>}
     </Content>
   </Panel>;

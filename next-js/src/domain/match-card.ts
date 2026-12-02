@@ -130,6 +130,7 @@ function sameFeatured(left: FixtureSnapshot["featuredPrediction"], right: Fixtur
   return left === right || !!left && !!right && left.key === right.key && left.selection === right.selection &&
     left.probability === right.probability && left.odds === right.odds && left.source === right.source &&
     left.featuredExpectedNetReturn === right.featuredExpectedNetReturn && left.tier === right.tier && left.forecastOnlyReason === right.forecastOnlyReason &&
+    left.pricedFallback === right.pricedFallback &&
     left.settlementStatus === right.settlementStatus &&
     left.featuredQuote?.bookmakerId === right.featuredQuote?.bookmakerId && left.featuredQuote?.bookmakerName === right.featuredQuote?.bookmakerName &&
     left.featuredQuote?.observedAt === right.featuredQuote?.observedAt && left.featuredQuote?.providerUpdatedAt === right.featuredQuote?.providerUpdatedAt;

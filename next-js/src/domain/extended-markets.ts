@@ -30,11 +30,17 @@ const featuredPredictionFields = z.strictObject({ key: label, family: z.enum(pub
   label, code: label.max(16).nullable(), selection: label.max(64), selectionLabel, probability,
   confidence: z.number().int().min(0).max(100).optional(),
   odds: z.string().refine((price) => parseDecimalOdds(price) !== null).nullable(), source: z.enum(marketSources),
+  pricedFallback: z.literal(true).optional(),
   tier: z.enum(["standard", "priced-fallback", "forecast-only"]).optional(), forecastOnlyReason: forecastOnlyReasonSchema.optional(),
   featuredQuote: localFeaturedQuoteSchema.optional(), featuredExpectedNetReturn: featuredNetReturnSchema.optional(),
   settlementStatus: z.enum(extendedSettlementStatuses).optional(),
 });
-function qualifyingQuoteCoherent({ tier, forecastOnlyReason, featuredQuote, featuredExpectedNetReturn, odds, source, confidence }: z.infer<typeof featuredPredictionFields>) {
+function qualifyingQuoteCoherent({ tier, forecastOnlyReason, featuredQuote, featuredExpectedNetReturn, odds, source, confidence,
+  pricedFallback }: z.infer<typeof featuredPredictionFields>) {
+  if (pricedFallback) return !!featuredQuote && odds === featuredQuote.decimal &&
+    featuredQuote.snapshotId === undefined && featuredQuote.receiptId === undefined &&
+    (source === "local-engine" || confidence === undefined) && tier === undefined &&
+    forecastOnlyReason === undefined && featuredExpectedNetReturn === undefined;
   if (tier === "forecast-only") return source === "local-engine" && odds === null && forecastOnlyReason !== undefined &&
     featuredQuote === undefined && featuredExpectedNetReturn === undefined;
   if (forecastOnlyReason !== undefined) return false;
@@ -61,7 +67,7 @@ export const retrospectivePredictionSchema = featuredPredictionFields.extend({
   historicalOdds: z.strictObject({ bookmakerId: bookmakerOddsId, bookmakerName: oddsDisplayText(128).nullable(),
     observedAt: observationInstant, providerUpdatedAt: observationInstant.nullable(),
   }).refine(({ observedAt, providerUpdatedAt }) => providerUpdatedAt === null || providerUpdatedAt <= observedAt).optional(),
-}).refine((pick) => qualifyingQuoteCoherent(pick) && (pick.odds !== null) === (pick.historicalOdds !== undefined));
+}).refine((pick) => !pick.pricedFallback && qualifyingQuoteCoherent(pick) && (pick.odds !== null) === (pick.historicalOdds !== undefined));
 export type RetrospectivePrediction = Readonly<z.infer<typeof retrospectivePredictionSchema>>;
 export type FeaturedGoalMarket = Pick<PublicExtendedMarket, "key" | "label" | "code" | "source" | "selections">;
 

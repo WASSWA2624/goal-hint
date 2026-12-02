@@ -10,7 +10,7 @@ import { bookmakerOddsSource, detailRecordNotices } from "@/domain/detail-presen
 import { isFeaturedPickSuppressed } from "@/domain/fixture-snapshot";
 import { displayMarketOddsPrice } from "@/domain/in-play-odds";
 import { currentFeaturedOutcome, featuredFamily, liveStanding, marketRow, selectedDetailPrice } from "@/domain/match-details";
-import { FeaturedPickStatus, FeaturedPriceValue, featuredPickStatusText, featuredPriceValueText } from "../forecast-labels";
+import { confidenceScoreLabel, FeaturedPickStatus, FeaturedPriceValue, FeaturedProbability, featuredPickStatusText, featuredPriceValueText } from "../forecast-labels";
 import { toUtcIsoString } from "@/domain/calendar";
 import { openDetailTab } from "@/domain/match-detail-tabs";
 import type { MarketFamily, MarketSource } from "@/domain/markets";
@@ -126,12 +126,14 @@ export const Verdict = memo(function Verdict() {
     <Pick type="button" $family={featured} onClick={() => update((current) => ({ ...openDetailTab(current, "markets"),
       ...(selected?.code ? { marketCategory: "goals" } : { market: featured }) }))}
       aria-label={[messages.text("details.featuredOpen", { market, pick, probability: chance }),
+        selected?.confidence === undefined ? null : confidenceScoreLabel(selected.confidence, messages),
         price ? `${oddsLabel}: ${price}` : null, attribution, tierDescription, valueDescription].filter(Boolean).join(". ")}>
       <span data-pick><strong>{selected ? pick : <PredictionOutcome messages={messages} selection={item!.market.selection} />}</strong><small>{market}
         <span><PredictionOdds odds={price} title={attribution} />{selected?.tier === "forecast-only" && "—"}
           <FeaturedPriceValue description={valueDescription} messages={messages} /></span></small>
         <FeaturedPickStatus pick={selected} description={tierDescription} /></span>
-      <span data-chance><b>{chance}</b><small>{messages.text("details.probability")}</small></span>
+      <span data-chance><b><FeaturedProbability value={chance} confidence={selected?.confidence} messages={messages} /></b>
+        <small>{messages.text("details.probability")}</small></span>
     </Pick>
     <PredictionRecord source={selected?.source} />
   </Box>;
