@@ -1,6 +1,7 @@
 "use client";
 
 import { DesktopMatchRow } from "@/components/match/desktop-match-row";
+import { FittedCardText } from "@/components/match/fitted-card-text";
 import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { snapshotCardPrediction } from "@/domain/match-card";
 import { canonicalMatchSlug } from "@/domain/match-slug";
@@ -28,7 +29,8 @@ export function DesktopSlipRow({ selection, locale, result, matchStates, analysi
   const showLiveBadge = clockInBadge && status === "live";
   const score = state ? state.score : hasResult ? fixture.score : null;
   const { market, pick, fullMarket, fullPick } = formatSlipLegMarket(m, selection);
-  const description = `${fullMarket}: ${fullPick}`;
+  const probability = formatSlipProbability(selection.probability, m);
+  const description = `${fullMarket}: ${fullPick}, ${m.text("slips.probability")}: ${probability}`;
   return <li data-slip-selection={selection.fixtureId} data-compact-selection={selection.fixtureId} data-preview-selection={preview ? selection.fixtureId : undefined}>
     <DesktopMatchRow fixtureId={selection.fixtureId} locale={locale} kickoffAt={fixture.kickoffAt}
       {...(position !== undefined ? { datePrefix: <SlipMatchNumber position={position} locale={locale} /> } : {})}
@@ -39,8 +41,9 @@ export function DesktopSlipRow({ selection, locale, result, matchStates, analysi
       savedScore={hasResult && score !== null} preview={preview} marketFamily={selection.family}
       marketDescription={description}
       market={<><span data-market-label data-row-market-label aria-hidden="true">{market}</span>
-        <strong data-pick-label aria-hidden="true">{pick}</strong><VisuallyHidden>{description}</VisuallyHidden></>}
-      odds={<SlipSelectionOdds selection={selection} />} probability={formatSlipProbability(selection.probability, m)}
+        <strong data-pick-label aria-hidden="true"><FittedCardText full={pick} probability={probability} /></strong>
+        <VisuallyHidden>{description}</VisuallyHidden></>}
+      odds={<SlipSelectionOdds selection={selection} />} probabilityInMarket
       {...(analysisLinks ? { analysisHref: matchHref(selection.fixtureId, canonicalMatchSlug(selection.homeTeam.name, selection.awayTeam.name), locale) } : {})} />
   </li>;
 }

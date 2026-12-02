@@ -68,7 +68,7 @@ def verify_frame(document, path, total="21.95", average="72.4%", count=3):
     assert "Win probability" not in summary.text, f"{path}: average replaces whole-slip estimate"
     rows = disclosure.nodes(attr="data-desktop-row")
     assert len(rows) == count, f"{path}: all original selections survive SSR"
-    fields = ("data-row-date", "data-row-time", "data-row-country", "data-row-league", "data-row-teams", "data-row-market", "data-row-odds", "data-row-probability", "data-row-status")
+    fields = ("data-row-date", "data-row-time", "data-row-country", "data-row-league", "data-row-teams", "data-row-market", "data-row-odds", "data-row-status")
     for row in rows:
         children = [child for child in row.children if isinstance(child, Element)]
         ordered = [next((field for field in fields if field in child.attrs), None) for child in children]
@@ -91,7 +91,12 @@ def verify_frame(document, path, total="21.95", average="72.4%", count=3):
         assert not analysis.nodes("button"), f"{path}: analysis never nests tooltip buttons"
         assert row.nodes(attr="data-centre") and row.nodes(attr="data-score"), f"{path}: dedicated score anchor"
         assert single(row.nodes(attr="data-row-odds"), f"{path}: original odds").nodes("strong"), f"{path}: numerical price"
-        assert single(row.nodes(attr="data-row-probability"), f"{path}: original probability").nodes("strong"), f"{path}: numerical forecast"
+        market = single(row.nodes(attr="data-row-market"), f"{path}: market and prediction")
+        pick = single(market.nodes(attr="data-pick-label"), f"{path}: one compact pick")
+        probability = single(pick.nodes(attr="data-pick-probability"), f"{path}: original probability beside the pick")
+        assert not row.nodes(attr="data-row-probability") and pick.attrs.get("aria-hidden") == "true", f"{path}: no extra probability column or duplicate announcement"
+        assert market.attrs.get("id") in analysis.attrs["aria-describedby"].split(), f"{path}: analysis describes the original market, pick and probability"
+        assert market.text.count(probability.text[1:-1]) == 2, f"{path}: one visible and one accessible percentage"
         status = single(row.nodes(attr="data-match-status"), f"{path}: one clear match status")
         assert ("data-match-label" in status.attrs) != ("data-outcome-label" in status.attrs), f"{path}: show progress or outcome once"
     return rows
@@ -103,8 +108,8 @@ def verify_desktop(document, path, saved=False):
     assert all(row.attrs.get("data-match-state") == ("snapshot" if saved else "unknown") for row in rows), f"{path}: no invented live/final state"
     assert rows[1].nodes(attr="data-row-date")[0].nodes("time")[0].text.strip() == "30-Oct-2026" and rows[1].nodes(attr="data-row-time")[0].text.strip() == "00:00 EAT", f"{path}: EAT midnight rollover"
     assert rows[1].nodes(attr="data-row-odds")[0].nodes("strong")[0].text == "7.73", f"{path}: original alternative price"
-    assert rows[1].nodes(attr="data-row-probability")[0].nodes("strong")[0].text == "61.7%", f"{path}: original forecast precision"
-    assert rows[1].nodes(attr="data-pick-label")[0].text == "U 2.5", f"{path}: original alternative selection"
+    assert rows[1].nodes(attr="data-pick-probability")[0].text == "(61.7%)", f"{path}: original forecast precision"
+    assert rows[1].nodes(attr="data-pick-label")[0].text == "U 2.5 (61.7%)", f"{path}: original alternative selection and probability"
     assert "synthetic-metropolitan-international-athletic-football-club" in rows[2].nodes("a")[0].attrs["href"], f"{path}: original full-name canonical slug"
     if saved:
         assert [row.attrs["data-outcome"] for row in rows] == ["correct", "incorrect", "void"], f"{path}: original saved outcomes"

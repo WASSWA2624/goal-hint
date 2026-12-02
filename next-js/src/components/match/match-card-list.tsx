@@ -28,9 +28,12 @@ const Board = styled.div<{ $indexLength: number }>`
     [data-row-odds] > [data-number-label] { flex: none; }
     [data-row-odds] > strong { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; text-align: end; }
     [data-desktop-row][data-row-hide-metrics] {
-      --desktop-columns: var(--review-date-width) var(--gh-size-17_8) var(--review-country-width)
-        var(--review-league-width) minmax(0, 1fr) minmax(var(--gh-size-24), 0.25fr) minmax(var(--gh-size-36), 0.3fr) var(--review-status-width);
+      --review-centre-width: var(--gh-size-12);
+      --desktop-columns: var(--gh-size-20) var(--gh-size-16_8) minmax(var(--gh-size-12), 0.5fr)
+        minmax(var(--gh-size-14), 0.65fr) minmax(var(--gh-size-52), 2fr) minmax(var(--gh-size-34), 0.7fr)
+        minmax(var(--gh-size-45), 1fr) var(--gh-size-24);
       [data-row-unlock] { grid-column: span 2; }
+      [data-row-status] { padding-inline-start: 0; }
       [data-row-market] { color: ${({ theme }) => theme.color.mutedText}; }
       [data-row-pick] { display: flex; align-items: center; color: ${({ theme }) => theme.color.link}; font-weight: var(--gh-weight-bold); }
       [data-row-pick] > [data-pick-line] { flex: 0 1 auto; }

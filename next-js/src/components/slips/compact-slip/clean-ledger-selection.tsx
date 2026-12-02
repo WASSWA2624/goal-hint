@@ -62,7 +62,7 @@ export function CleanLedgerSelection({ selection, locale, result, matchStates, a
     "data-market": selection.family, "data-outcome": outcome, "data-status": status,
     "data-match-state": state ? status : "snapshot", "data-mobile-design": "team-stack", "aria-labelledby": `${id}-${analysisLinks ? "analysis" : "teams"}`,
     "data-numbered": position !== undefined ? "" : undefined,
-    "aria-describedby": `${id}-meta ${id}-progress ${id}-facts ${id}-result`,
+    "aria-describedby": `${id}-meta ${id}-progress ${id}-pick ${id}-metrics ${id}-result`,
   };
   const content = <>
     <div data-ledger-meta data-mobile-meta id={`${id}-meta`}>
@@ -102,13 +102,17 @@ export function CleanLedgerSelection({ selection, locale, result, matchStates, a
         {clockText && <span data-score-clock>{clockText}</span>}
       </span>
     </h4>
-    <div data-ledger-facts data-mobile-facts id={`${id}-facts`}>
-      <span data-ledger-field="market" data-mobile-field="market" title={fullMarket}><span data-field-label aria-hidden="true">Mkt</span>
-        <span data-field-value data-market-label aria-hidden="true">{market}</span><VisuallyHidden>{fullMarket}</VisuallyHidden></span>
-      <span data-ledger-field="prediction" data-mobile-field="prediction" data-pick title={`${description}${publication}`}>
-        <span data-field-label aria-hidden="true">Pick</span><strong data-field-value data-pick-label title={description} aria-hidden="true">{pick}</strong>
-        <VisuallyHidden>{fullPick}</VisuallyHidden></span>
-      <span data-match-metrics>
+    <div data-ledger-facts data-mobile-facts>
+      <span data-slip-leg-prediction id={`${id}-pick`} title={`${description}${publication}`}>
+        <span data-ledger-field="market" data-mobile-field="market" aria-hidden="true">
+          <span data-field-value data-market-label>{market}</span>
+        </span>
+        <span data-ledger-field="prediction" data-mobile-field="prediction" data-pick aria-hidden="true">
+          <strong data-field-value data-pick-label title={description}>{pick}</strong>
+        </span>
+        <VisuallyHidden>{description}</VisuallyHidden>
+      </span>
+      <span data-match-metrics id={`${id}-metrics`}>
         <span data-ledger-field="odds" data-mobile-field="odds" data-leg-odds><span data-field-label data-number-label>{m.text("slips.odds")}</span><strong data-field-value><SlipSelectionOdds selection={selection} /></strong></span>
         <span data-ledger-field="probability" data-mobile-field="probability" data-leg-probability><span data-field-label data-number-label aria-hidden="true">{m.text("match.columns.probabilityShort")}</span><VisuallyHidden>{m.text("slips.probability")}: </VisuallyHidden>
           <strong data-field-value>{formatSlipProbability(selection.probability, m)}</strong></span>

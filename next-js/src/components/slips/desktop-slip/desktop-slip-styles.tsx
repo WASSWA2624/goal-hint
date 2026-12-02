@@ -1,11 +1,38 @@
 "use client";
 
-import styled from "styled-components";
+import styled, { css } from "styled-components";
 import { alignedLedgerStyles, desktopMatchBaseStyles } from "@/components/match/desktop-match-styles";
+import { singleLineCardText } from "@/components/match/fitted-card-text";
 import { media } from "@/styles/theme";
 import { slipDisclosureIndicator, slipHeaderActionMetrics } from "../slip-disclosure-styles";
 
-export { alignedLedgerStyles } from "@/components/match/desktop-match-styles";
+export const slipLedgerStyles = css`
+  ${alignedLedgerStyles}
+  --review-status-width: var(--gh-size-26);
+  [data-desktop-row] {
+    --desktop-columns: var(--review-date-width) var(--gh-size-17_8) var(--review-country-width) var(--review-league-width) minmax(0, 1fr) var(--gh-size-56) var(--gh-size-21) var(--review-status-width);
+  }
+  [data-row-status] { justify-content: flex-end; padding-inline-start: 0; }
+  @media (max-width: ${({ theme }) => theme.viewport[79.99]}) {
+    --review-country-width: var(--gh-size-18);
+    --review-league-width: var(--gh-size-21);
+  }
+  ${media.desktop} {
+    &:has([data-toggle-chevron]) {
+      --slip-header-end: calc(var(--slip-header-action-size) + var(--gh-spacing-1_5));
+      [data-desktop-row] { padding-inline-end: var(--slip-header-end); }
+      [data-slip-selections] [data-desktop-row] { padding-inline-end: calc(var(--slip-header-end) - var(--gh-spacing-1_5)); }
+    }
+    &&& [data-toggle-chevron] {
+      ${slipDisclosureIndicator}
+      --slip-chevron-size: var(--gh-size-1_75);
+      inline-size: var(--slip-header-action-size); block-size: var(--slip-header-action-size);
+      inset-inline-end: calc((var(--slip-header-end) - var(--slip-header-action-size)) / 2);
+      inset-block-start: var(--slip-header-action-inset); transform: none;
+    }
+    &&& [data-slip-disclosure][open] > [data-slip-summary] [data-toggle-chevron] { --slip-chevron-rotation: 45deg; }
+  }
+`;
 
 /** Shared desktop geometry for production slips and the design review. */
 export const DesktopSlipBase = styled.div`
@@ -36,9 +63,9 @@ export const DesktopSlipBase = styled.div`
   &&& [data-summary-average] [data-fact-label] { max-inline-size: none; }
   /* Match the final match-row track, including its border and inner padding. */
   &&& [data-summary-status] {
-    grid-area: status; justify-self: stretch; display: flex; align-items: center; justify-content: center;
+    grid-area: status; justify-self: stretch; display: flex; align-items: center; justify-content: flex-end;
     inline-size: 100%; box-sizing: border-box;
-    border-inline-start: 0; padding-inline-start: var(--gh-spacing-1_5);
+    border-inline-start: 0;
   }
   &&& [data-summary-action-space] { grid-area: action; inline-size: var(--gh-size-18); block-size: var(--form-control-height); }
   &&& [data-toggle-chevron] { inset-inline-end: var(--gh-spacing-1); }
@@ -55,7 +82,8 @@ export const DesktopSlipBase = styled.div`
   }
 
   ${desktopMatchBaseStyles}
-  [data-row-market] > [data-row-market-label] { min-inline-size: 0; white-space: normal; }
+  [data-row-market] > [data-row-market-label] { ${singleLineCardText} }
+  [data-row-market] > [data-pick-label] { flex: 0 0 auto; }
   [data-desktop-row][data-numbered-date] { --review-date-width: var(--gh-size-29); }
   [data-numbered-date] [data-row-date] { display: flex; align-items: center; gap: var(--gh-spacing-1_25); }
   @media (max-width: ${({ theme }) => theme.viewport[79.99]}) {
@@ -67,21 +95,8 @@ export const DesktopSlipBase = styled.div`
 
 /** Blue Signal is shared by Best Slips, the builder and saved desktop slips. */
 export const DesktopSlipLayout = styled(DesktopSlipBase)`
-  ${alignedLedgerStyles}
+  ${slipLedgerStyles}
   ${media.desktop} {
-    /* Reserve the end gutter for the control and keep header/body status tracks aligned. */
-    &:has([data-toggle-chevron]) {
-      --slip-header-end: calc(var(--slip-header-action-size) + var(--gh-spacing-1_5));
-      [data-desktop-row] { padding-inline-end: var(--slip-header-end); }
-    }
-    &&& [data-toggle-chevron] {
-      ${slipDisclosureIndicator}
-      --slip-chevron-size: var(--gh-size-1_75);
-      inline-size: var(--slip-header-action-size); block-size: var(--slip-header-action-size);
-      inset-inline-end: calc((var(--slip-header-end) - var(--slip-header-action-size)) / 2);
-      inset-block-start: var(--slip-header-action-inset); transform: none;
-    }
-    &&& [data-slip-disclosure][open] > [data-slip-summary] [data-toggle-chevron] { --slip-chevron-rotation: 45deg; }
     /* Draw on the outer frame so the rail spans matches without affecting their layout. */
     &::before {
       content: "";

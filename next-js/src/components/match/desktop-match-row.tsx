@@ -28,7 +28,7 @@ export type DesktopMatchRowProps = Readonly<{
   liveClock?: FixtureSnapshot["liveClock"]; outcome: OutcomeTone; awaitingResult?: boolean; kickoffPassed?: boolean; exactSettlement?: ExtendedSettlementStatus | undefined;
   /** Preformatted authorized forecast fields. Slips can supply the market and pick in one cell. */
   market: ReactNode; pick?: ReactNode; marketFamily?: SlipMarketFamily; marketDescription?: string;
-  odds?: ReactNode; probability?: ReactNode; hideMetrics?: boolean; analysisHref?: string; analysisLabel?: string;
+  odds?: ReactNode; probability?: ReactNode; probabilityInMarket?: boolean; hideMetrics?: boolean; analysisHref?: string; analysisLabel?: string;
   /** One access action replaces all private prediction fields on a locked row. */
   predictionAction?: ReactNode;
   headingLevel?: 2 | 3 | 4; titleNote?: string; position?: number;
@@ -46,7 +46,7 @@ export function DesktopMatchRow({ fixtureId, locale, kickoffAt, homeTeam, awayTe
   outcome, awaitingResult = false, market, pick, marketFamily, marketDescription, odds, probability, predictionAction, analysisHref, analysisLabel, headingLevel = 4, titleNote, position,
   matchState: suppliedMatchState, savedScore = false, scoreDescription: suppliedScoreDescription, regulationOnly = false, details,
   pickState, eagerLogos = false, offline = false, preview = false, messages, datePrefix, interactive = true, clockInBadge = false, compactMatch = false,
-  exactSettlement, hideMetrics = false, kickoffPassed = false }: DesktopMatchRowProps) {
+  exactSettlement, probabilityInMarket = false, hideMetrics = false, kickoffPassed = false }: DesktopMatchRowProps) {
   const m = messages ?? createMessages(locale), id = useId();
   const final = isPlayedFinalStatus(status), clock = !offline && status === "live" ? liveClock : null;
   const halftime = status === "live" && clock?.phase === "half-time";
@@ -74,8 +74,9 @@ export function DesktopMatchRow({ fixtureId, locale, kickoffAt, homeTeam, awayTe
       shootout={shootout ? { home: m.number(shootout.home), away: m.number(shootout.away) } : null} /></Scoreline>
     : <span data-score {...scoreProps}>{status === "live" || final ? "–" : "VS"}</span>;
   const Heading = `h${headingLevel}` as "h2" | "h3" | "h4";
+  const metricIds = hideMetrics ? ["pick"] : probabilityInMarket ? ["odds"] : ["odds", "probability"];
   const descriptionIds = ["date", "time", "country", "league", "score", ...(visibleClock || clockText ? ["clock"] : []),
-    ...(predictionAction ? ["access"] : hideMetrics ? ["market", "pick"] : ["market", "odds", "probability"]), "status", ...(details ? ["details"] : [])]
+    ...(predictionAction ? ["access"] : ["market", ...metricIds]), "status", ...(details ? ["details"] : [])]
     .map((name) => `${id}-${name}`).join(" ");
   return <div data-desktop-row data-desktop-design="aligned-ledger" data-desktop-preview-row={preview || undefined}
     data-fixture-id={preview ? undefined : fixtureId} data-market={marketFamily} data-outcome={outcome} data-pick-state={pickState}
@@ -105,7 +106,7 @@ export function DesktopMatchRow({ fixtureId, locale, kickoffAt, homeTeam, awayTe
     <span data-row-market id={`${id}-market`} title={marketDescription}>{market}</span>
     {hideMetrics ? <span data-row-pick id={`${id}-pick`}>{pick}</span> : <>
       <span data-row-odds id={`${id}-odds`}><span data-number-label data-row-number-label>{m.text("details.odds")}:</span><strong>{odds}</strong></span>
-      <span data-row-probability id={`${id}-probability`}><span data-number-label data-row-number-label aria-hidden="true">{m.text("match.columns.probabilityCompact")}:</span><VisuallyHidden>{m.text("slips.probability")}: </VisuallyHidden><strong>{probability}</strong></span>
+      {!probabilityInMarket && <span data-row-probability id={`${id}-probability`}><span data-number-label data-row-number-label aria-hidden="true">{m.text("match.columns.probabilityCompact")}:</span><VisuallyHidden>{m.text("slips.probability")}: </VisuallyHidden><strong>{probability}</strong></span>}
     </>}
     </>}
     <span data-row-status id={`${id}-status`}><MatchStatus status={status} outcome={outcome} messages={m} awaitingResult={awaitingResult} kickoffPassed={kickoffPassed} exactSettlement={exactSettlement}

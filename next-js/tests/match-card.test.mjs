@@ -298,9 +298,9 @@ test("Team stack cards retain the shared identity, settlement and desktop column
   assert.ok(source.indexOf("</Pick>") < source.indexOf("<Result data-result-badge="));
 });
 
-test("the compact mobile forecast retains independent odds, probability and access messages", async () => {
+test("card picks use the shared display mode and retain the access messages", async () => {
   const source = await cardSource;
-  assert.match(source, /predictionLabel\(messages, selection, selectionContext\)/u);
+  assert.match(source, /marketDisplayPick\(messages, selection, selectionContext, displayMode\)/u);
   assert.doesNotMatch(source, /PickNumbers|CardGlyph|SubscribeHint/u);
   // Access messages remain available without restoring the old boxed panel.
   const messages = createMessages();

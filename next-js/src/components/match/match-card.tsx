@@ -363,7 +363,7 @@ const FeedFacts = styled.div`
   min-inline-size: 0;
   ${table} {
     grid-column: 7 / span 4; grid-row: 2;
-    display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
     align-items: center; gap: var(--gh-spacing-2);
     > [data-ledger-field="market"] { color: ${({ theme }) => theme.color.mutedText}; }
     > [data-ledger-field="prediction"] { grid-column: 2; }
@@ -448,7 +448,7 @@ const PickLine = styled.span`
   }
 `;
 const FeedPickLine = styled(PickLine)`
-  align-items: center;
+  > [data-forecast-source] { align-self: center; }
 `;
 const NoRecommendedPick = styled.span`
   display: inline-flex; align-items: center; flex: none;

@@ -596,6 +596,9 @@ def verify(origin, directory):
         assert row.nodes(attr="data-market-label")[0].text == market
         pick_label = row.nodes(attr="data-pick-label")[0]
         assert pick_label.text == pick and pick_label.attrs.get("title") == description
+        prediction = row.nodes(attr="data-slip-leg-prediction")
+        assert len(prediction) == 1 and prediction[0].nodes(attr="data-market-label") and prediction[0].nodes(attr="data-pick-label")
+        assert prediction[0].attrs["id"] in row.nodes(attr="data-mobile-row")[0].attrs["aria-describedby"].split()
         assert row.nodes(attr="data-leg-probability")[0].nodes("strong")[0].text == "82.0%"
     print("PASS all named slip-leg markets use canonical names, compact picks and full accessible wording.", flush=True)
     live = Document(snapshots.text).root.nodes(attr="data-live-snapshot")[0].nodes("a", "data-fixture-id")

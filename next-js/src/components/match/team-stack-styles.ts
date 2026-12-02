@@ -165,32 +165,42 @@ export const teamStackStyles = css`
   }
 `;
 
-/** Matches places the market above the selected pick and its prediction engine. */
+/** Keep the Matches market and selected pick together without reducing their type size. */
 export const feedFactsStyles = css`
   grid-template-columns: minmax(0, 1fr) var(--gh-size-36);
 
-  [data-ledger-facts] {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "market" "pick";
-    align-items: center;
-    align-content: stretch;
+  &:has(> [data-ledger-facts] > [data-ledger-field="market"]) {
+    grid-template-columns: minmax(0, 1fr) minmax(var(--gh-size-68), 0.8fr);
+  }
+
+  > [data-ledger-facts] {
+    --feed-prediction-gap: var(--gh-spacing-1_5);
+    display: flex;
+    align-items: baseline;
+    align-self: center;
+    gap: var(--feed-prediction-gap);
     [data-ledger-field="market"] {
-      align-self: center;
+      align-self: auto;
       color: ${({ theme }) => theme.color.mutedText};
       font-size: var(--gh-font-caption);
     }
     [data-ledger-field="prediction"] {
-      justify-self: stretch;
       text-align: start;
       color: ${({ theme }) => theme.color.link};
       font-size: var(--gh-font-secondary);
       font-weight: var(--gh-weight-bold);
     }
-    &[data-pick-state="none"] [data-ledger-field="prediction"] {
+    &:has(> [data-ledger-field="market"]) > [data-ledger-field="prediction"] {
+      flex: 0 0 auto;
+      max-inline-size: calc(100% - var(--gh-size-11) - var(--feed-prediction-gap));
+    }
+    &[data-pick-state="none"] {
       align-self: end;
-      color: ${({ theme }) => theme.color.mutedText};
-      font-size: var(--gh-font-caption);
-      font-weight: var(--gh-weight-body);
+      [data-ledger-field="prediction"] {
+        color: ${({ theme }) => theme.color.mutedText};
+        font-size: var(--gh-font-caption);
+        font-weight: var(--gh-weight-body);
+      }
     }
   }
 `;
@@ -258,5 +268,14 @@ export const phoneFeedRowStyles = css`
     grid-template-columns: var(--feed-kickoff-width) minmax(0, 1fr);
     grid-template-areas: "league status" "kickoff teams" "facts facts";
     [data-ledger-teams] { margin-inline-end: 0; padding-inline-end: 0; border-inline-end: 0; }
+  }
+
+  &:has(> [data-ledger-facts] > [data-ledger-field="market"]) {
+    grid-template-columns: var(--feed-kickoff-width) minmax(0, 1fr) max-content;
+    grid-template-areas: "league league status" "kickoff teams teams" "facts facts facts";
+    @container (min-width: ${({ theme }) => theme.viewport[32]}) {
+      grid-template-columns: var(--feed-kickoff-width) minmax(0, 1fr) clamp(var(--gh-size-68), 42cqi, var(--gh-size-80));
+      grid-template-areas: "league league status" "kickoff teams facts";
+    }
   }
 `;

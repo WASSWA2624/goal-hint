@@ -1,11 +1,11 @@
 "use client";
 
 import styled from "styled-components";
-import { DesktopSlipBase, alignedLedgerStyles } from "../desktop-slip/desktop-slip-styles";
+import { DesktopSlipBase, slipLedgerStyles } from "../desktop-slip/desktop-slip-styles";
 
 /** Review candidates extend the selected production Aligned ledger geometry. */
 export const DesktopSlipLayout = styled(DesktopSlipBase)`
-  ${alignedLedgerStyles}
+  ${slipLedgerStyles}
 
   &[data-desktop-design="score-box"] {
     [data-centre] { background: ${({ theme }) => theme.color.brandSoft}; }
@@ -54,7 +54,7 @@ export const DesktopSlipLayout = styled(DesktopSlipBase)`
     [data-outcome-label] { font-size: var(--gh-font-secondary); }
   }
   &[data-desktop-design="fine-grid"] {
-    [data-row-league], [data-row-teams], [data-row-market], [data-row-odds], [data-row-probability], [data-row-status] {
+    [data-row-league], [data-row-teams], [data-row-market], [data-row-odds], [data-row-status] {
       border-inline-start: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border}; padding-inline-start: var(--gh-spacing-1_5);
     }
     [data-row-status] { background: ${({ theme }) => theme.color.surfaceMuted}; }
