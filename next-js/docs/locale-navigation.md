@@ -9,7 +9,7 @@ provider and requires no visitor credentials, tokens or cookies.
 | Address | Contract |
 | --- | --- |
 | `/` | Permanent 308 redirect to `/en`, independent of browser language. |
-| `/en` | Best Slips home page. |
+| `/en` | Permanent redirect to `/en/matches`, retaining the query. |
 | `/en/matches` | Shared Matches feed, with status and date filters. |
 | `/en/matches?when=today&status=live` | Today's live matches in the shared feed. |
 | `/en/matches?date=YYYY-MM-DD&status=finished` | Completed matches for the selected day. |

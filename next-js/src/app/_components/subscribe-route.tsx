@@ -11,6 +11,7 @@ import { ButtonLink } from "@/components/ui/controls";
 import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { accountSectionHref } from "@/domain/account-navigation";
 import { matchReturnPath, memberAuthPath, memberNextPath, memberReturnPath, sharedSlipReturnPath, subscriptionReturnPath } from "@/domain/member-navigation";
+import { bestSlipsHref, builderHref } from "@/domain/navigation-paths";
 import { adminLandingPath } from "@/domain/admin-navigation";
 import { checkoutOpenStatuses } from "@/domain/checkout";
 import type { PaymentView } from "@/domain/payment";
@@ -47,10 +48,10 @@ export function createSubscribeRoute({ services = () => getMemberServices({ fres
     const checkoutReturn = !topUp && parameters.checkout === "1" ? subscriptionReturnPath(parameters.return) : null;
     const returnTo = !topUp && parameters.checkout === "1" ? checkoutReturn : memberReturnPath(parameters.return);
     const returnMatch = matchReturnPath(returnTo);
-    const returnLabel = returnMatch ? "subscribe.returnToMatch" : sharedSlipReturnPath(returnTo) ? "slipShare.return"
-      : returnTo === "/en/slips" ? "subscribe.returnToBuilder" : returnTo === "/en/best-slips" ? "subscribe.returnToSlips"
-        : returnTo?.startsWith("/en/best-slips/") ? "slipShare.return" : "subscribe.returnToMatches";
-    const back = returnTo && (returnMatch || sharedSlipReturnPath(returnTo) || checkoutReturn) &&
+    const slips = bestSlipsHref(locale), sharedSlip = sharedSlipReturnPath(returnTo);
+    const returnLabel = returnMatch ? "subscribe.returnToMatch" : sharedSlip || returnTo?.startsWith(`${slips}/`) ? "slipShare.return"
+      : returnTo === builderHref(locale) ? "subscribe.returnToBuilder" : returnTo === slips ? "subscribe.returnToSlips" : "subscribe.returnToMatches";
+    const back = returnTo && (returnMatch || sharedSlip || checkoutReturn) &&
       <div><ButtonLink href={returnTo} variant="quiet" prefetch={false} contextBack>{m.text(returnLabel)}</ButtonLink></div>;
     if (!resolved) return <PublicShell locale={locale} showAccount><SubscribeLayout>
       <SubscribeIntro locale={locale} />{back}<MemberNavigationRecovery /><p role="status">{m.text("account.unavailable")}</p>
