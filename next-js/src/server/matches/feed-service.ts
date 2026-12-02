@@ -125,10 +125,12 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
         const useDefaultFeatured = isDefaultFeaturedScope(query);
         const defaultMembership = publishedForecasts && useDefaultFeatured && query.picks !== "only";
         const includeSettlements = Boolean(query.result || options.includePerformance !== false);
-        const overrides = query.result || predictedMatchesOnly && !defaultMembership || includeSettlements && !publishedForecasts ? await timedRequestPhase("list-membership",
+        // The exact SQL already requires a selected identity. Repeating membership solely to check it adds a full cohort rank.
+        const exactMembership = predictedMatchesOnly && baseSql.exactOutcome && !includeSettlements;
+        const overrides = query.result || predictedMatchesOnly && !defaultMembership && !exactMembership || includeSettlements && !publishedForecasts ? await timedRequestPhase("list-membership",
           () => readFeedResultOverrides(tx, baseSql, { publishedForecasts, useDefaultFeatured, includeSettlements },
             cache ? { database, version: versions.performanceVersion, locale: query.locale, providerOdds } : undefined)) : new Map();
-        const predictionSql = !predictedMatchesOnly ? baseSql : defaultMembership ? { ...baseSql,
+        const predictionSql = !predictedMatchesOnly || exactMembership ? baseSql : defaultMembership ? { ...baseSql,
           where: Prisma.sql`${baseSql.where} AND ${hasStoredForecastAttempt}`,
           pageJoins: baseSql.pageJoins === baseSql.cohortJoins ? baseSql.countJoins : baseSql.pageJoins,
         } : restrictFeedPredictionSql(baseSql, overrides);
@@ -159,7 +161,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
         const matchingWithMarket = predictedMatchesOnly ? total : Number(matching.available ?? 0);
         const legacyPerformanceAvailable = Number(matching.performanceAvailable ?? 0);
         const visibleOverrides = resultOverridesFor(resultOverrides, query.result);
-        const matchingWithPerformancePick = adjustPerformanceAvailability(legacyPerformanceAvailable, visibleOverrides);
+        const matchingWithPerformancePick = exactMembership ? total : adjustPerformanceAvailability(legacyPerformanceAvailable, visibleOverrides);
         const performance = options.includePerformance === false ? null
           : publishedForecasts ? await readOfficialFeedPerformance(tx, sql, total)
           : await readFeedPerformance(tx, sql, { total, available: legacyPerformanceAvailable, void: Number(matching.void ?? 0) }, cache ? {

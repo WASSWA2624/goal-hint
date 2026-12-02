@@ -92,7 +92,8 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
   const displayUsesProjection = exactOutcome ? Prisma.sql`TRUE` : projected?.replayActive ?? Prisma.sql`FALSE`;
   const projectedOr = (value: Prisma.Sql, original: Prisma.Sql) => exactOutcome ? value
     : projected ? Prisma.sql`CASE WHEN ${displayUsesProjection} THEN ${value} ELSE ${original} END` : original;
-  const displayAvailable = projectedOr(Prisma.sql`feedPick.marketKey IS NOT NULL`, pickAvailable);
+  const displayAvailable = projectedOr(exactOutcome ? Prisma.sql`feedPick.marketKey IS NOT NULL AND feedPick.selection IS NOT NULL`
+    : Prisma.sql`feedPick.marketKey IS NOT NULL`, pickAvailable);
   const displayProbability = projectedOr(Prisma.sql`feedPick.probability`, pickProbability);
   const displayPrice = projectedOr(Prisma.sql`feedPick.priceHundredths`, Prisma.sql`op.displayHundredths`);
   const candidateMarket = Prisma.sql`b.family IN (${markets}) AND b.available=TRUE`;
@@ -199,7 +200,7 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
   const pageJoins = query.sort.by === "probability" ? joins
     : projected || publishedOnly || query.picks === "only" || !isAnyProbability(query.probability) || (query.odds && providerOdds) ? countJoins : cohortJoins;
   return { joins, countJoins, pageJoins, joinsForFixtures, cohortJoins, cohortWhere: Prisma.join(cohortFilters, " AND "), searchJoin, scope, where: Prisma.join(filters, " AND "), order: ranking ? Prisma.sql`${ranking}, ${order}` : order,
-    exact, pickProbability, pickSelection, pickAvailable, displayAvailable, projectPick: projected !== null, displayUsesProjection };
+    exact, exactOutcome, pickProbability, pickSelection, pickAvailable, displayAvailable, projectPick: projected !== null, displayUsesProjection };
 }
 
 const feedSearchWords = 16;

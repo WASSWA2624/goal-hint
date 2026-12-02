@@ -126,6 +126,11 @@ test('exhaustive predictions, current official pick, automatic legs and cutoff s
     assert.deepEqual([manual.selection, manual.odds], ['yes', null]);
     const manualAll = (await search({ marketAll: 'both-teams-to-score' })).records.find(({ fixtureId }) => fixtureId === id)?.filteredPrediction;
     assert.deepEqual([manualAll.selection, manualAll.odds], ['yes', null]);
+    const listOnly = createMatchFeedService({ database: p.a, competitionIds: [39], clock, providerOdds: true, includePerformance: false });
+    const listed = await listOnly.query({ date, marketAll: 'both-teams-to-score' }, { publishedForecasts: true, predictedMatchesOnly: true });
+    assert.equal(listed.total, 1);
+    assert.equal(listed.coverage.matchingWithPerformancePick, listed.total);
+    assert.deepEqual(listed.records[0].filteredPrediction, manualAll);
 
     await importPrices(cutoffAt - 5_000, '1.56', '1.4743');
     await importPrices(cutoffAt, '1.81', '1.8612');

@@ -100,60 +100,76 @@ export function feedSelectedPickJoin(query: FeedQuery, displayedSet: Prisma.Sql,
     WHERE f.replayBody IS NULL AND ${withoutIndexedPicks} AND ${exactLegacyFeedPickSource}
       AND ${exact ? requestedOutcomes(Prisma.sql`mp.family`, Prisma.sql`exact.selection`, legacy)
         : Prisma.sql`mp.family IN (${Prisma.join(query.markets)})`}`);
-  if (options.length || !exact && explore) rows.push(Prisma.sql`SELECT f.id AS fixtureId,ep.marketKey,exact.selection,exact.probability,
-    CASE ep.source WHEN 'local-poisson' THEN 'local-engine' ELSE 'ai' END AS source,ep.marketKey AS oddsKey,exact.selection AS oddsSelection,NULL AS replayPrice
-    FROM FeedPickScope f JOIN ExtendedMarketPublishedPick ep ON ep.revisionId=f.displayRevision
-    JOIN GoalMarketExtension goal ON goal.revisionId=ep.revisionId AND goal.integrity=SHA2(CAST(goal.body AS CHAR),256)
-    JOIN JSON_TABLE(goal.body,'$.markets[*]' COLUMNS (
-      marketKey VARCHAR(128) PATH '$.definition.key',
-      NESTED PATH '$.derivation.market.selections[*]' COLUMNS (
-        selection VARCHAR(64) PATH '$.key', probability DOUBLE PATH '$.winProbability'
-      )
-    )) exact ON CAST(exact.marketKey AS BINARY)=CAST(ep.marketKey AS BINARY)
-    WHERE f.replayBody IS NULL AND ${withoutIndexedPicks} AND ${exactExtendedFeedPickSource}
-      AND ${exact ? requestedOutcomes(Prisma.sql`ep.marketKey`, Prisma.sql`exact.selection`, options)
-        : isAnyMarkets(query.markets) ? Prisma.sql`TRUE` : Prisma.sql`ep.marketKey IN (${Prisma.join(registry.filter(({ family }) =>
-          query.markets.some((market) => market === family)).map(({ definition }) => definition.key))})`}`);
+  if (options.length || !exact && explore) {
+    const wanted = exact ? requestedOutcomes(Prisma.sql`exact.marketKey`, Prisma.sql`exact.selection`, options)
+      : isAnyMarkets(query.markets) ? Prisma.sql`TRUE` : Prisma.sql`exact.marketKey IN (${Prisma.join(registry.filter(({ family }) =>
+        query.markets.some((market) => market === family)).map(({ definition }) => definition.key))})`;
+    // Expand the sealed markets once per revision, then match the requested outcomes to their published keys.
+    rows.push(Prisma.sql`SELECT STRAIGHT_JOIN f.id AS fixtureId,ep.marketKey,exact.selection,exact.probability,
+      CASE ep.source WHEN 'local-poisson' THEN 'local-engine' ELSE 'ai' END AS source,ep.marketKey AS oddsKey,exact.selection AS oddsSelection,NULL AS replayPrice
+      FROM FeedPickScope f JOIN GoalMarketExtension goal FORCE INDEX (PRIMARY)
+        ON goal.revisionId=f.displayRevision AND goal.integrity=SHA2(CAST(goal.body AS CHAR),256)
+      JOIN JSON_TABLE(goal.body,'$.markets[*]' COLUMNS (
+        marketKey VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PATH '$.definition.key',
+        NESTED PATH '$.derivation.market.selections[*]' COLUMNS (
+          selection VARCHAR(64) PATH '$.key', probability DOUBLE PATH '$.winProbability'
+        )
+      )) exact ON ${wanted}
+      JOIN ExtendedMarketPublishedPick ep FORCE INDEX (PRIMARY) ON ep.revisionId=goal.revisionId AND ep.marketKey=exact.marketKey
+        AND CAST(exact.marketKey AS BINARY)=CAST(ep.marketKey AS BINARY)
+      WHERE f.replayBody IS NULL AND ${withoutIndexedPicks} AND ${exactExtendedFeedPickSource}`);
+  }
 
   if (replayScope && (!exact || options.length)) {
-    const keys = isAnyMarkets(query.markets) ? null : registry.filter(({ family }) => query.markets.some((item) => item === family))
-      .map(({ definition }) => definition.key);
-    const market = (field: string) => Prisma.sql`JSON_UNQUOTE(JSON_EXTRACT(f.replayBody,CONCAT('$.markets[',slot.ordinal,'].',${field})))`;
     const sealed = Prisma.sql`JSON_CONTAINS_PATH(f.replayBody,'one','$.featuredDecision')`;
     const selected = (field: string) => Prisma.sql`NULLIF(JSON_UNQUOTE(JSON_EXTRACT(f.replayBody,${`$.selected.${field}`})), 'null')`;
     const replayPrice = (marketKey: Prisma.Sql, selection: Prisma.Sql) => Prisma.sql`CASE
       WHEN ${selected("marketKey")}=${marketKey} AND ${selected("selection")}=${selection} THEN
       ROUND(CAST(JSON_UNQUOTE(JSON_EXTRACT(f.replayBody,'$.featuredDecision.quote.decimal')) AS DECIMAL(9,4))*100) END`;
-    if (!exact && keys === null) rows.push(Prisma.sql`SELECT f.id AS fixtureId,${selected("marketKey")} AS marketKey,
-      ${selected("selection")} AS selection,${selected("probability")}+0e0 AS probability,'local-engine' AS source,
-      NULL AS oddsKey,NULL AS oddsSelection,${replayPrice(selected("marketKey"), selected("selection"))} AS replayPrice
-      FROM FeedPickScope f WHERE ${sealed} AND ${selected("marketKey")} IS NOT NULL`);
-    const marketKey = market("definition.key");
-    rows.push(Prisma.sql`SELECT rp.fixtureId,rp.marketKey,rp.selection,rp.probability,'local-engine' AS source,
-      NULL AS oddsKey,NULL AS oddsSelection,rp.replayPrice
-      FROM (SELECT f.id AS fixtureId,${marketKey} AS marketKey,${market("selected.selection")} AS selection,
-        ${market("selected.probability")}+0e0 AS probability,${replayPrice(marketKey, market("selected.selection"))} AS replayPrice
+    if (exact) {
+      const marketKey = Prisma.sql`rp.marketKey`;
+      const selection = Prisma.sql`rp.selection`;
+      const fields = Prisma.sql`f.id AS fixtureId,rp.marketKey,rp.selection,rp.probability,'local-engine' AS source,
+        NULL AS oddsKey,NULL AS oddsSelection,${replayPrice(marketKey, selection)} AS replayPrice`;
+      const wanted = requestedOutcomes(marketKey, selection, options);
+      // Start from the dated fixtures and expand only each fixture's stored arrays.
+      rows.push(Prisma.sql`SELECT STRAIGHT_JOIN ${fields}
+        FROM FeedPickScope f JOIN JSON_TABLE(f.replayBody,'$.markets[*]' COLUMNS (
+          marketKey VARCHAR(128) PATH '$.definition.key',
+          selection VARCHAR(64) PATH '$.selected.selection', probability DOUBLE PATH '$.selected.probability',
+          hasSelections INTEGER EXISTS PATH '$.selections'
+        )) rp ON TRUE
+        WHERE f.replayBody IS NOT NULL AND (NOT ${sealed} OR rp.hasSelections=0) AND ${wanted}`);
+      rows.push(Prisma.sql`SELECT STRAIGHT_JOIN ${fields}
+        FROM FeedPickScope f JOIN JSON_TABLE(f.replayBody,'$.markets[*]' COLUMNS (
+          marketKey VARCHAR(128) PATH '$.definition.key',
+          NESTED PATH '$.selections[*]' COLUMNS (
+            selection VARCHAR(64) PATH '$.key', probability DOUBLE PATH '$.outcomes.win'
+          )
+        )) rp ON TRUE
+        WHERE ${sealed} AND rp.probability IS NOT NULL AND ${wanted}`);
+    } else {
+      const keys = isAnyMarkets(query.markets) ? null : registry.filter(({ family }) => query.markets.some((item) => item === family))
+        .map(({ definition }) => definition.key);
+      const market = (field: string) => Prisma.sql`JSON_UNQUOTE(JSON_EXTRACT(f.replayBody,CONCAT('$.markets[',slot.ordinal,'].',${field})))`;
+      const marketKey = market("definition.key");
+      const selection = market("selected.selection");
+      if (keys === null) rows.push(Prisma.sql`SELECT f.id AS fixtureId,${selected("marketKey")} AS marketKey,
+        ${selected("selection")} AS selection,${selected("probability")}+0e0 AS probability,'local-engine' AS source,
+        NULL AS oddsKey,NULL AS oddsSelection,${replayPrice(selected("marketKey"), selected("selection"))} AS replayPrice
+        FROM FeedPickScope f WHERE ${sealed} AND ${selected("marketKey")} IS NOT NULL`);
+      rows.push(Prisma.sql`SELECT rp.fixtureId,rp.marketKey,rp.selection,rp.probability,'local-engine' AS source,
+        NULL AS oddsKey,NULL AS oddsSelection,rp.replayPrice
+        FROM (SELECT f.id AS fixtureId,${marketKey} AS marketKey,${selection} AS selection,
+          ${market("selected.probability")}+0e0 AS probability,${replayPrice(marketKey, selection)} AS replayPrice
+          FROM FeedPickScope f JOIN ${ordinals} slot ON slot.ordinal<JSON_LENGTH(f.replayBody,'$.markets')
+          WHERE f.replayBody IS NOT NULL AND NOT ${sealed}) rp WHERE rp.marketKey IS NOT NULL
+          ${keys?.length ? Prisma.sql`AND rp.marketKey IN (${Prisma.join(keys)})` : keys ? Prisma.sql`AND FALSE` : Prisma.empty}`);
+      if (keys?.length) rows.push(Prisma.sql`SELECT f.id AS fixtureId,${marketKey} AS marketKey,
+        ${selection} AS selection,${market("selected.probability")}+0e0 AS probability,'local-engine' AS source,
+        NULL AS oddsKey,NULL AS oddsSelection,${replayPrice(marketKey, selection)} AS replayPrice
         FROM FeedPickScope f JOIN ${ordinals} slot ON slot.ordinal<JSON_LENGTH(f.replayBody,'$.markets')
-        WHERE f.replayBody IS NOT NULL AND (NOT ${sealed}
-          ${options.length ? Prisma.sql`OR ${market("selections")} IS NULL` : Prisma.empty})) rp WHERE rp.marketKey IS NOT NULL
-        ${exact ? Prisma.sql`AND ${requestedOutcomes(Prisma.sql`rp.marketKey`, Prisma.sql`rp.selection`, options)}`
-          : keys?.length ? Prisma.sql`AND rp.marketKey IN (${Prisma.join(keys)})` : keys ? Prisma.sql`AND FALSE` : Prisma.empty}`);
-    const sealedKeys = exact ? null : keys;
-    if (sealedKeys?.length) rows.push(Prisma.sql`SELECT f.id AS fixtureId,${marketKey} AS marketKey,
-      ${market("selected.selection")} AS selection,${market("selected.probability")}+0e0 AS probability,'local-engine' AS source,
-      NULL AS oddsKey,NULL AS oddsSelection,${replayPrice(marketKey, market("selected.selection"))} AS replayPrice
-      FROM FeedPickScope f JOIN ${ordinals} slot ON slot.ordinal<JSON_LENGTH(f.replayBody,'$.markets')
-      WHERE ${sealed} AND ${marketKey} IN (${Prisma.join(sealedKeys)})
-        ${options.length ? Prisma.sql`AND ${market("selections")} IS NOT NULL` : Prisma.empty}`);
-    if (exact && options.length) {
-      const requested = Prisma.join(options.map(({ marketKey: key, selection }) => Prisma.sql`SELECT ${key} AS marketKey,${selection} AS selection`), " UNION ALL ");
-      const path = Prisma.sql`REPLACE(JSON_UNQUOTE(JSON_SEARCH(f.replayBody,'one',wanted.selection,NULL,
-        CONCAT('$.markets[',slot.ordinal,'].selections[*].key'))),'.key','.outcomes.win')`;
-      rows.push(Prisma.sql`SELECT f.id AS fixtureId,wanted.marketKey,wanted.selection,
-        JSON_UNQUOTE(JSON_EXTRACT(f.replayBody,${path}))+0e0 AS probability,'local-engine' AS source,
-        NULL AS oddsKey,NULL AS oddsSelection,${replayPrice(Prisma.sql`wanted.marketKey`, Prisma.sql`wanted.selection`)} AS replayPrice
-        FROM FeedPickScope f JOIN ${ordinals} slot ON slot.ordinal<JSON_LENGTH(f.replayBody,'$.markets')
-        JOIN (${requested}) wanted ON wanted.marketKey=${marketKey} WHERE ${sealed} AND ${path} IS NOT NULL`);
+        WHERE ${sealed} AND ${marketKey} IN (${Prisma.join(keys)})`);
     }
   }
   const legacySource = rows.length ? Prisma.sql`${Prisma.join(rows, " UNION ALL ")}` : Prisma.sql`
@@ -195,7 +211,7 @@ export function feedSelectedPickJoin(query: FeedQuery, displayedSet: Prisma.Sql,
   const replayJoin = replayScope ? Prisma.sql`LEFT JOIN ${activeNovemberReplaySql} replay ON replay.fixtureId=f.id` : Prisma.empty;
   return { replayActive: recent, join(cohort: Prisma.Sql, where: Prisma.Sql) {
     const replayBody = replayScope ? Prisma.sql`JSON_UNQUOTE(JSON_EXTRACT(replay.body,'$.canonicalBody'))` : Prisma.sql`NULL`;
-    return Prisma.sql`${replayJoin}
+    return Prisma.sql`${explore ? Prisma.empty : replayJoin}
       LEFT JOIN (
         WITH FeedPickScope AS (SELECT f.id,f.activeCycleId,f.externalId,${displayedSet} AS displayRevision,${replayBody} AS replayBody
           ${cohort} ${replayJoin} WHERE ${where})
