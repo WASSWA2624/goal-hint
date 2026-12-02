@@ -29,7 +29,7 @@ import {
   desktop, focusRing, size, useDetails, useRevealOnOpen, useStableDetails,
 } from "./details-ui";
 import { useEmbeddedSection, useReturnFocus } from "./section-card";
-import { marketName, percent } from "./labels";
+import { marketName, marketSearchName, percent } from "./labels";
 
 const Search = styled(SearchBar)`min-inline-size: min(100%, var(--gh-size-48));`;
 /** Narrow cards drop the probability bar and keep the percentage; wide cards show both. */
@@ -300,7 +300,8 @@ export const MarketsCard = memo(function MarketsCard({ embedded = false, include
   const shownReplay = replayMarkets?.flatMap(({ family, label: storedLabel, selectionLabel, ...pick }) => {
     const context = { market: family, marketKey: pick.key, marketLabel: storedLabel, label: selectionLabel };
     const market = marketDisplayName(messages, context), selection = marketDisplayPick(messages, pick.selection, context);
-    const show = needle ? matches([storedLabel, selectionLabel, market, selection]) : marketCategoryMembers[view.marketCategory].includes(family);
+    const show = needle ? matches([storedLabel, selectionLabel, market, selection,
+      marketSearchName(messages, pick.key, pick.selection, storedLabel)]) : marketCategoryMembers[view.marketCategory].includes(family);
     return show ? [{ ...pick, family, market, selection }] : [];
   });
   const categoryLabel = (category: MarketCategory) => messages.text(`details.category.${category}`);

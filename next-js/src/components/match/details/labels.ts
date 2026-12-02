@@ -1,4 +1,5 @@
-import type { MarketFamily, MarketSelection } from "@/domain/markets";
+import { feedMarketPickIdentity } from "@/domain/feed-market-picks";
+import { isMarketFamily, type MarketFamily, type MarketSelection } from "@/domain/markets";
 import { marketDisplayName, marketDisplayPick } from "@/domain/prediction-label";
 import type { createMessages } from "@/i18n/messages";
 
@@ -14,6 +15,13 @@ export function pickLabel(messages: Messages, selection: MarketSelection): strin
 export function marketName(messages: Messages, family: MarketFamily): string {
   return marketDisplayName(messages, { market: family });
 }
+
+/** Use the original market label in a detail drill-down search so qualifiers and lines still target the exact market. */
+export function marketSearchName(messages: Messages, key: string, selection: string, fallback?: string): string {
+  if (isMarketFamily(key)) return messages.text(`market.family.${key}`);
+  return feedMarketPickIdentity(`${key}~${selection}`)?.definition.label ?? fallback ?? key;
+}
+
 export function percent(messages: Messages, probability: number | null): string {
   return probability === null ? "—" : `${messages.number(Math.round(probability * 100))}%`;
 }

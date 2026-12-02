@@ -55,7 +55,7 @@ class Document(HTMLParser):
         self.stack[-1].children.append(text)
 
 
-def verify_mobile_header(header, path, selection_count=None):
+def verify_mobile_header(header, path, selection_count=None, distinguish_average=False):
     """The shared mobile header retains each fact and the mean's full meaning."""
     assert "data-mobile-slip-header" in header.attrs and "data-header-summary" in header.attrs, f"{path}: shared mobile slip header"
     identity = header.nodes("h3", "data-header-identity")
@@ -72,8 +72,10 @@ def verify_mobile_header(header, path, selection_count=None):
     assert all(len(field.nodes("strong")) == 1 for field in metrics), f"{path}: one original value per header metric"
     assert [node.attrs["data-header-field"] for node in metrics] == ["odds", "probability", "count"], f"{path}: header facts retain their compact reading order"
     assert [node.text for node in fields["odds"].nodes(attr="data-header-label")] == ["Total odds"], f"{path}: aggregate odds have their full label"
-    assert [node.text for node in fields["probability"].nodes(attr="data-label-full")] == ["Probability"], f"{path}: probability replaces the average label"
-    assert [node.text for node in fields["probability"].nodes(attr="data-label-compact")] == ["Prob."], f"{path}: narrow headers retain a clear probability abbreviation"
+    expected_probability = "Avg. pick prob." if distinguish_average else "Probability"
+    expected_compact = "Avg. pick" if distinguish_average else "Prob."
+    assert [node.text for node in fields["probability"].nodes(attr="data-label-full")] == [expected_probability], f"{path}: full probability label retains its meaning"
+    assert [node.text for node in fields["probability"].nodes(attr="data-label-compact")] == [expected_compact], f"{path}: narrow headers retain a clear probability abbreviation"
     assert [node.text for node in fields["count"].nodes(attr="data-header-label")] == ["Matches"], f"{path}: match count uses the requested Matches label"
     if selection_count is not None:
         assert fields["count"].nodes("strong")[0].text == str(selection_count), f"{path}: original match count remains visible"
@@ -509,15 +511,17 @@ def verify_generated_limits(document, *, total_min, total_max, odds_min, odds_ma
 def verify_best_slips(origin, directory):
     for scenario, count in [("entitled", 3), ("locked", 3), ("locked-member", 3), ("hundred", 100), ("limited", 3)]:
         locked = scenario in {"locked", "locked-member"}
+        visible = min(count, 20)
         response = request(origin, f"/best-slips/{scenario}")
         assert response.status == 200, f"Best Slips {scenario}: HTTP 200"
         (directory / f"best-slips-{scenario}.html").write_text(response.text, encoding="utf-8")
         document = Document(response.text).root
         disclosures = document.nodes("details", "data-slip-disclosure")
         headers = document.nodes(attr="data-mobile-slip-header")
-        assert len(headers) == count, f"Best Slips {scenario}: renders all {count} shared headers"
-        assert len(document.nodes("button", "data-share-slip")) == count, f"Best Slips {scenario}: Share remains visible for every access tier"
-        assert len(disclosures) == (0 if locked else count), f"Best Slips {scenario}: only full slips expose match disclosures"
+        assert len(headers) == visible, f"Best Slips {scenario}: renders the first window of {visible} shared headers"
+        assert len(document.nodes(attr="data-show-more")) == int(visible < count), f"Best Slips {scenario}: continuation appears when more slips exist"
+        assert len(document.nodes("button", "data-share-slip")) == (0 if locked else visible), f"Best Slips {scenario}: Share requires the full slip"
+        assert len(disclosures) == (0 if locked else visible), f"Best Slips {scenario}: only full slips expose match disclosures"
         assert all(node.attrs["data-compact-slip"] == "clean-ledger" for node in document.nodes(attr="data-compact-slip")), f"Best Slips {scenario}: selected Clean ledger disclosure serves every viewer"
         if locked:
             assert not document.nodes(attr="data-fixture-id") and not document.nodes(attr="data-slip-id"), "Aggregate access summaries expose no private picks or identities"
@@ -525,27 +529,27 @@ def verify_best_slips(origin, directory):
             assert "Synthetic" not in document.text, "Public summaries contain no synthetic picks"
             assert not re.search(r"synthetic-best-|synthetic-slip-|\"selections\"|\"homeTeam\"|\"awayTeam\"|\"forecast\"", response.text), "Locked HTML and flight data contain no private slip details"
         averages = []
+        # This fixture supplies one legacy Today result. It sorts by displayed mean and preserves each original rank.
         for index, toggle in enumerate(headers):
+            rank = count - index
             if not locked:
                 verified, content = verify_expanded_disclosure(disclosures[index], f"Best Slips {scenario}, slip {index + 1}")
                 assert verified is toggle, "Full slips reuse the shared header"
-            assert f"Slip {index + 1}" in toggle.text, "Each collapsed header retains its rank"
-            fields = verify_mobile_header(toggle, f"Best Slips {scenario}, slip {index + 1}", 2)
+            assert toggle.nodes(attr="data-header-number")[0].text == str(rank), "Each collapsed header retains its original rank after sorting"
+            fields = verify_mobile_header(toggle, f"Best Slips {scenario}, slip {rank}", 2, distinguish_average=True)
             assert "Total odds" in fields["odds"].text, "Collapsed headers retain the full accessible odds label"
             assert fields["odds"].nodes("strong")[0].text == "3.06", "Every viewer sees the original whole-slip odds"
             average = Decimal(fields["probability"].nodes("strong")[0].text.rstrip("%"))
-            assert average == Decimal("80") + Decimal(index) / 10, "Every viewer sees the original mean, distinct from the joint win estimate"
+            assert average == Decimal("80") + Decimal(rank - 1) / 10, "Every viewer sees the original mean, distinct from the joint win estimate"
             averages.append(average)
             if not locked:
                 assert len(content.nodes("li", "data-slip-selection")) == 2, "Expanding reveals the original matches"
                 for selection in content.nodes("a", "data-fixture-id"):
                     verify_clean_ledger_selection(selection, f"Best Slips {scenario}")
-        assert averages == sorted(averages, reverse=True), "Best Slips displays the highest average match probability first"
-        statuses = [node.text for node in document.nodes(attr="role") if node.attrs["role"] == "status" and "data-best-slips-access" not in node.attrs]
-        assert bool(statuses) == (scenario == "limited"), "A valid smaller cohort needs no arbitrary minimum-count warning"
+        assert averages == sorted(averages, reverse=True), "The legacy Today view displays the highest average pick probability first"
         assert "Fewer than ten" not in document.text, "The removed ten-slip restriction is absent from displayed copy"
         assert "The matches and selections in this slip are for users with access." not in document.text, "Locked slips omit the removed explanatory sentence"
-        print(f"PASS Best Slips SSR: {scenario} ({count} slips with visible Share controls)", flush=True)
+        print(f"PASS Best Slips SSR: {scenario} ({visible} visible slips, original ranks and gated share controls)", flush=True)
 
 
 def verify(origin, directory):

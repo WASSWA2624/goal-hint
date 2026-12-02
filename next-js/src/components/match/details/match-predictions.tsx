@@ -18,7 +18,7 @@ import { media } from "@/styles/theme";
 import { FeaturedPickStatus, FeaturedPriceValue, featuredPickStatusText, featuredPriceValueText } from "../forecast-labels";
 import { OutcomeBadge } from "../prediction-presentation";
 import { focusRing, Note, useStableDetails } from "./details-ui";
-import { percent } from "./labels";
+import { marketSearchName, percent } from "./labels";
 import { DetailOutcome } from "./match-banner";
 import { TouchlineLinkButton, TouchlineSurface } from "./touchline-ui";
 
@@ -112,7 +112,9 @@ function PickLabel({ pick, featured = false }: { pick: MatchSummaryPick; feature
   const marketOf = !replay && fullDetailSnapshot(data)?.markets.some(({ market }) => market.family === baseFamily) ? baseFamily ?? null : null;
   const target = replay && !data.retrospectiveMarkets?.length ? replay.sourceRevisionId ? "history" : "analysis" : "markets";
   return <PickName type="button" onClick={() => update(current => target === "markets" ? ({ ...openDetailTab(current, target),
-    market: marketOf, marketCategory: marketOf ? "popular" : "goals", marketSearch: marketOf ? "" : market.slice(0, 80),
+    market: marketOf, marketCategory: marketOf ? "popular" : "goals",
+    marketSearch: marketOf ? "" : (data.extendedMarkets?.markets.find(({ key }) => key === pick.key)?.label
+      ?? marketSearchName(messages, pick.key, pick.selection, pick.label ?? market)).slice(0, 80),
   }) : openDetailTab(current, target))} aria-label={messages.text(label, { market, pick: selection, probability: percent(messages, pick.probability) })}>
     <span>{selection}</span><SupportingText>{market}</SupportingText>
   </PickName>;
