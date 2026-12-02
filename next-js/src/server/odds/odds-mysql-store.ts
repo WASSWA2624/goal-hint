@@ -44,7 +44,7 @@ const batchSchema = z.strictObject({
   catalog: z.array(z.strictObject({ id: z.number().int().positive(), name: z.string().min(1).max(256) })).max(5_000),
 }).refine(({ checkpoint, kind, requestId, scopeKey, pages, recovery }) => !checkpoint || kind === "prices" &&
   (scopeKey === oddsPricePageScopeKey(requestId) || !recovery && pages[0]?.requestParameters.date !== undefined &&
-    scopeKey === oddsPricePageScopeKey(requestId, true)) && pages.length === 1 && checkpoint.page <= checkpoint.totalPages &&
+    scopeKey === `${oddsPricePageScopeKey(requestId)}:restart`) && pages.length === 1 && checkpoint.page <= checkpoint.totalPages &&
   pages[0]?.currentPage === checkpoint.page && pages[0].totalPages === checkpoint.totalPages)
   .refine(({ kind, recovery, fixtures, checkpoint, pages, scopeKey }) => (!recovery || kind === "prices" && fixtures.every(({ outcome }) => outcome !== "apply")) &&
     fixtures.every(({ outcome, quoteManifest }) => outcome !== "recover" || kind === "prices" && (!checkpoint || quoteManifest !== undefined)) &&
@@ -924,10 +924,10 @@ export function createMysqlOddsStore(database: DatabaseRuntime) {
       remember(result.batch);
       return result;
     },
-    pricePageBatches(requestId: string, policyHash: string, restarted = false): Promise<readonly OddsBatchBody[]> {
+    pricePageBatches(requestId: string, policyHash: string): Promise<readonly OddsBatchBody[]> {
       return read(async (tx) => {
         const rows = await tx.$queryRaw<SealedRow[]>`SELECT id, body, integrity = SHA2(CAST(body AS CHAR), 256) AS validIntegrity
-          FROM OddsImportBatch WHERE kind = 'prices' AND scopeKey = ${oddsPricePageScopeKey(requestId, restarted)} AND policyHash = ${policyHash}
+          FROM OddsImportBatch WHERE kind = 'prices' AND scopeKey = ${oddsPricePageScopeKey(requestId)} AND policyHash = ${policyHash}
           ORDER BY receivedAt, id LIMIT 1001`;
         if (rows.length > 1000) return oddsFail("invalid-state");
         return rows.map(parsedBatch);

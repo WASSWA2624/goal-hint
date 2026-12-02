@@ -8,7 +8,7 @@ import { createFootballCatalogImporter } from '../src/server/football/catalog-se
 import { API_FOOTBALL_CONTRACT_VERSION } from '../src/server/football/api-football-contract.ts';
 import { normalizeOdds } from '../src/server/football/api-football-normalize.ts';
 import { OddsError } from '../src/server/odds/odds-contract.ts';
-import { oddsPolicyHash, oddsPricePageScopeKey, oddsScopeKey } from '../src/server/odds/odds-input.ts';
+import { oddsPolicyHash, oddsPricePageRestartRequestId, oddsPricePageScopeKey, oddsScopeKey } from '../src/server/odds/odds-input.ts';
 import { createMysqlOddsStore, fixtureQuoteManifests, oddsValuesHash, storedClosingBookmakerQuotes,
   storedCurrentBookmakerQuotes, storedPointInTimeFeaturedBookmakerQuotes,
   storedRecoveredBookmakerQuotes } from '../src/server/odds/odds-mysql-store.ts';
@@ -599,9 +599,14 @@ test('odds import persistence on isolated genuine MySQL', { timeout: 300_000 }, 
         assert.equal(drift.continuation, true);
         const recovered = await createOddsImportService(options).importDate(changedRequest);
         assert.equal(recovered.status, 'complete');
-        assert.match((await store.batch(recovered.batchId)).reasons.join(','), /pagination-restarted/);
+        const aggregate = await store.batch(recovered.batchId);
+        assert.match(aggregate.reasons.join(','), /pagination-restarted/);
+        assert.equal(aggregate.requestId, changedRequest.id);
         assert.equal((await store.pricePageBatches(changedRequest.id, policyHash)).length, 1);
-        assert.equal((await store.pricePageBatches(changedRequest.id, policyHash, true)).length, 1);
+        const restartId = oddsPricePageRestartRequestId(changedRequest.id);
+        const [restartedPage] = await store.pricePageBatches(restartId, policyHash);
+        assert.equal(restartedPage.requestId, restartId);
+        assert.equal(restartedPage.scopeKey, oddsPricePageScopeKey(restartId));
       });
 
       await t.test('fixture refreshes make fresh quotes available and cannot withdraw a reporting date', async () => {

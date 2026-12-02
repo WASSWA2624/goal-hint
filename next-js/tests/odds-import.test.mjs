@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getReportingDate, getReportingDayBounds } from '../src/domain/calendar.ts';
 import { OddsError } from '../src/server/odds/odds-contract.ts';
-import { assertValidatedOdds, authorizeOddsRequest, oddsPolicyHash, oddsRequestParameters, oddsScopeKey, parseOddsPolicy, parseOddsRequest,
+import { assertValidatedOdds, authorizeOddsRequest, oddsPolicyHash, oddsPricePageRestartRequestId, oddsPricePageScopeKey,
+  oddsRequestParameters, oddsScopeKey, parseOddsPolicy, parseOddsRequest,
   validateOddsObservation } from '../src/server/odds/odds-input.ts';
 import { createOddsJobDefinitions, latestOddsSlot, ODDS_CATALOG_TYPE, ODDS_HISTORY_TYPE, ODDS_IMPORT_TYPE, ODDS_JOB_TIMEOUT_MS, ODDS_PROVIDER_WINDOW_MS, ODDS_SWEEP_MS,
   oddsCatalogEnvelope, oddsHistoryScheduleEnvelopes, oddsHistoryScopeId, oddsImportEnvelope, oddsJobOutcome, oddsQuotaAllows, oddsScheduleEnvelopes, oddsSlotDates,
@@ -120,15 +121,18 @@ test('failed and truncated sweeps are never complete; failed attempts never esta
 test('an unrestricted price sweep resumes sealed pages and withdraws only after exact coverage', async () => {
   const h = harness(), policy = oddsPolicy({ bookmakerScope: 'all', fallbackBookmakerIds: [6, 7] });
   const request = oddsRequest('prices', NOW, { date: DATE, policy });
+  const restartId = oddsPricePageRestartRequestId(request.id);
+  assert.notEqual(restartId, request.id);
   const pages = new Map(), receipts = new Map(), withdrawals = [];
   const store = {
-    async pricePageBatches(_requestId, _policyHash, restarted = false) {
-      return [...pages.values()].filter(({ scopeKey }) => scopeKey.endsWith(':restart') === restarted);
+    async pricePageBatches(requestId) {
+      return [...pages.values()].filter((page) => page.requestId === requestId);
     },
     async pricePageRestartRequested() { return [...receipts.values()].some(({ reasons }) => reasons.includes('pagination-incomplete')); },
     async resolveFixtures(ids) { return new Map(ids.includes(200) ? [[200, { fixtureId: '200', kickoff: KICKOFF, status: 'scheduled' }]] : []); },
     async saveAndApplyPricePage(batch, applications) {
       assert.ok(applications.every(({ fixtureId }) => fixtureId === '200'), 'unknown fixtures never become public offers');
+      assert.equal(batch.scopeKey, oddsPricePageScopeKey(batch.requestId), 'old readers require the page scope to match its own request ID');
       const key = `${batch.scopeKey}:${batch.checkpoint.page}`;
       assert.ok(!pages.has(key));
       pages.set(key, batch);
@@ -154,22 +158,28 @@ test('an unrestricted price sweep resumes sealed pages and withdraws only after 
   assert.equal(inconsistent.error.reason, 'pagination-incomplete');
   assert.equal(oddsJobOutcome(inconsistent).retryable, true);
   assert.equal(pages.size, 1, 'a changing provider listing cannot checkpoint the failed page');
-  const complete = await service(2).importDate(request);
+  const restartedPartial = await service(1).importDate(request);
+  assert.equal(restartedPartial.status, 'partial');
+  assert.equal(restartedPartial.timing.restarted, true);
+  assert.deepEqual((await store.pricePageBatches(request.id)).map(({ checkpoint }) => checkpoint.totalPages), [3]);
+  assert.deepEqual((await store.pricePageBatches(restartId)).map(({ checkpoint }) => checkpoint.totalPages), [2]);
+  const complete = await service(1).importDate(request);
   assert.equal(complete.status, 'complete');
   assert.equal(complete.outcomes['unknown-fixture'], 19);
-  assert.equal(complete.requestsDispatched, 2);
+  assert.equal(complete.requestsDispatched, 1);
   assert.equal(complete.timing.startedAt, NOW);
   assert.equal(complete.timing.restarted, true);
   assert.ok(complete.timing.adapterMs >= 0 && complete.timing.writeMs >= 0);
   assert.equal(withdrawals.length, 1);
   assert.deepEqual([...receipts.get(complete.batchId).reasons], ['pagination-restarted']);
+  assert.equal(receipts.get(complete.batchId).requestId, request.id, 'the aggregate stays with the durable job');
   assert.equal(pages.size, 3, 'the abandoned page remains sealed with its observations');
   const queries = h.odds.network.map((entry) => new URL(entry.url ?? entry));
   assert.deepEqual(queries.map((query) => query.searchParams.get('page')), ['1', '2', '1', '2']);
   assert.ok(queries.every((query) => !query.searchParams.has('bookmaker') && !query.searchParams.has('bet')));
   assert.equal((await service(2).importDate(request)).batchId, complete.batchId, 'successful retry reuses the exact terminal receipt');
   assert.equal(h.odds.network.length, 4);
-  assert.equal(receipts.size, 3);
+  assert.equal(receipts.size, 4);
 });
 
 test('a corrupt page is never checkpointed and a stale continuation cannot withdraw fixture prices', async () => {

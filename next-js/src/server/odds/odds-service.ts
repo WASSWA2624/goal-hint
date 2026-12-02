@@ -8,7 +8,8 @@ import type { OddsSweepQuery } from "../football/api-football-adapter.ts";
 import { provenTrue as verified } from "../shared/authority-proof.ts";
 import { oddsFail, mayRetainRecoveredPreMatchFixtureStatus, type OddsAuthority, type OddsBatchBody, type OddsFixtureOutcome, type OddsImportRequest,
   type OddsImportSummary, type ValidatedOddsObservation } from "./odds-contract.ts";
-import { assertValidatedOdds, authorizeOddsRequest, oddsPolicyHash, oddsPricePageScopeKey, oddsScopeKey, validateOddsObservation } from "./odds-input.ts";
+import { assertValidatedOdds, authorizeOddsRequest, oddsPolicyHash, oddsPricePageRestartRequestId, oddsPricePageScopeKey, oddsScopeKey,
+  validateOddsObservation } from "./odds-input.ts";
 import { fixtureQuoteManifests } from "./odds-mysql-store.ts";
 import type { MysqlOddsStore, OddsFixtureTarget } from "./odds-mysql-store.ts";
 
@@ -71,11 +72,12 @@ export function createOddsImportService(options: Readonly<{
     return options.store.completedRecoveryBatch({ requestId: request.id, scopeKey: oddsScopeKey(request), policyHash: oddsPolicyHash(request.policy) });
   }
   function receiptBody(observation: ValidatedOddsObservation, fixtures: OddsBatchBody["fixtures"], checkpoint?: OddsBatchBody["checkpoint"],
-    restarted = false): OddsBatchBody {
+    pageRequestId = observation.request.id): OddsBatchBody {
     const valid = assertValidatedOdds(observation), { request } = valid;
+    const requestId = checkpoint ? pageRequestId : request.id;
     const content = { accountId: options.accountId(), kind: request.kind,
-      scopeKey: checkpoint ? oddsPricePageScopeKey(request.id, restarted) : valid.scopeKey, policyHash: valid.policyHash,
-      status: valid.status, requestsDispatched: valid.requestsDispatched, receivedAt: valid.receivedAt, requestId: request.id, slot: request.slot,
+      scopeKey: checkpoint ? oddsPricePageScopeKey(requestId) : valid.scopeKey, policyHash: valid.policyHash,
+      status: valid.status, requestsDispatched: valid.requestsDispatched, receivedAt: valid.receivedAt, requestId, slot: request.slot,
       date: request.date, contractVersion: request.policy.contractVersion, reasons: valid.reasons,
       missingCoverage: valid.missingCoverage.slice(0, MAX_RETAINED_COVERAGE), pages: valid.provenance, fixtures,
       catalog: valid.catalog.map(({ id, name }) => ({ id, name })), ...(checkpoint && { checkpoint }),
@@ -113,7 +115,10 @@ export function createOddsImportService(options: Readonly<{
     // observed, allow one fresh walk within the same slot. Previously verified quotes remain on their sealed pages.
     const restarted = broadSweep && first !== undefined && initial.length < first.checkpoint!.totalPages &&
       await options.store.pricePageRestartRequested({ requestId: request.id, accountId, scopeKey, policyHash, since: first.receivedAt });
-    const committed = [...(restarted ? await options.store.pricePageBatches(request.id, policyHash, true) : initial)];
+    // Older readers verify that the page scope is derived from its request ID. Keep that contract
+    // on every write while giving the new chain its own deterministic identity.
+    const pageRequestId = restarted ? oddsPricePageRestartRequestId(request.id) : request.id;
+    const committed = [...(restarted ? await options.store.pricePageBatches(pageRequestId, policyHash) : initial)];
     if (committed.some((batch) => !batch.checkpoint)) return oddsFail("invalid-state");
     committed.sort((left, right) => left.checkpoint!.page - right.checkpoint!.page);
     const previouslyCommitted = committed.length;
@@ -122,7 +127,7 @@ export function createOddsImportService(options: Readonly<{
     let repeatedHistoryFixture = false;
     for (const [index, batch] of committed.entries()) {
       if (batch.checkpoint?.page !== index + 1 || batch.checkpoint.totalPages !== expected || !request.recovery && batch.accountId !== accountId ||
-        batch.requestId !== request.id || batch.date !== request.date || batch.slot !== request.slot || batch.status === "failed" || batch.recovery !== request.recovery ||
+        batch.requestId !== pageRequestId || batch.date !== request.date || batch.slot !== request.slot || batch.status === "failed" || batch.recovery !== request.recovery ||
         batch.pages.some(({ requestParameters }) => requestParameters.fixture !== (request.fixtureId === undefined ? undefined : String(request.fixtureId))) ||
         !request.recovery && batch.fixtures.some(({ externalId }) => known.has(externalId))) return oddsFail("invalid-state");
       if (request.recovery && batch.fixtures.some(({ externalId }) => known.has(externalId))) repeatedHistoryFixture = true;
@@ -171,7 +176,7 @@ export function createOddsImportService(options: Readonly<{
       if (request.recovery && repeated) repeatedHistoryFixture = true;
       totalPages = pages;
       const classified = await classify(observation, options.recoverFromCurrentPages && request.fixtureId === undefined);
-      const batch = receiptBody(observation, fixturesOf(classified, request.policy.bookmakerId), { page, totalPages }, restarted);
+      const batch = receiptBody(observation, fixturesOf(classified, request.policy.bookmakerId), { page, totalPages }, pageRequestId);
       await checkpoint?.();
       if (signal?.aborted || batch.accountId !== accountId) return oddsFail("unavailable");
       const pageWriteStarted = performance.now();
