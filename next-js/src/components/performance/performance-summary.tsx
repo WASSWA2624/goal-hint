@@ -107,13 +107,13 @@ const outcomes = [
 /** Shared period outcomes including optional compact browsing filters. */
 export function PerformanceSummary({ counts: suppliedCounts, locale, kind, title, period, headingLevel = 2,
   showCoverage = true, showAll = true, showHeader = true, activeResult, onResult, disabled = false, loading = false, resultAttributes, compactHeader = false,
-  settledRate = false }: {
+  settledRate = false, showPricedFallbacks = true }: {
   counts: PerformanceSummaryCounts | null; locale: string; kind: "matches" | "slips" | "predictions";
   title?: string | undefined; period?: string | undefined; headingLevel?: 2 | 3 | undefined;
   compactHeader?: boolean; showHeader?: boolean;
   settledRate?: boolean;
   loading?: boolean | "background";
-  showCoverage?: boolean | undefined; showAll?: boolean;
+  showCoverage?: boolean | undefined; showPricedFallbacks?: boolean; showAll?: boolean;
   activeResult?: PredictionResultFilter | undefined; onResult?: ((result: PredictionResult | undefined) => void) | undefined; disabled?: boolean;
   resultAttributes?: ((result: PredictionResult | undefined) => Record<`data-${string}`, string>) | undefined;
 }) {
@@ -122,7 +122,7 @@ export function PerformanceSummary({ counts: suppliedCounts, locale, kind, title
   const predicted = kind === "matches" ? predictedPerformanceSummary(counts) : null;
   const showPredicted = predicted && !showAll;
   const showOtherCoverage = showCoverage && (showPredicted || (counts.unavailable ?? 0) > 0 || (counts.filteredOut ?? 0) > 0);
-  const pricedFallbacks = counts.pricedFallbacks;
+  const pricedFallbacks = showPricedFallbacks ? counts.pricedFallbacks : undefined;
   const number = (value: number) => unknown ? "—" : m.number(value);
   return <Panel role="group" aria-label={label} aria-busy={loading ? true : undefined}
     data-navigation-passive={loading === "background" ? "" : undefined} data-performance-summary={kind}>

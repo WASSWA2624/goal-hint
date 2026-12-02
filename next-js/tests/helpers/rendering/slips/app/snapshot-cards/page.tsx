@@ -52,7 +52,7 @@ export default function Page() {
     <section data-compact-snapshot>
       <SlipCard locale="en" index={0} slip={{ id: "compact-snapshot", totalOdds: selection.odds,
         oddsBasis: selection.oddsBasis, averageProbability: selection.probability,
-        selections: [{ ...selection, fixtureId: "snapshot-compact-authorized" }] }}
+        selections: [{ ...selection, confidence: 83, fixtureId: "snapshot-compact-authorized" }] }}
         results={[{ fixtureId: "snapshot-compact-authorized", home: 2, away: 1, outcome: "incorrect" }]} />
     </section>
     <section data-live-snapshot>

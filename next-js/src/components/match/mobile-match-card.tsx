@@ -1,0 +1,160 @@
+"use client";
+
+import type { ReactNode } from "react";
+import { css } from "styled-components";
+import { VisuallyHidden } from "@/components/ui/visually-hidden";
+import { toUtcIsoString, type UtcInstant } from "@/domain/calendar";
+import { countryDisplayName } from "@/domain/country-code";
+import type { Messages } from "@/i18n/messages";
+import { CompetitionCountryFlag, CompetitionLogo } from "./competition-media";
+import { singleLineCardText } from "./fitted-card-text";
+
+/** Match feed entries and compact slip selections use the same four rows and status slot. */
+export const mobileMatchCardStyles = css`
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "kickoff status" "competition competition" "teams teams" "facts facts";
+  align-items: center;
+  gap: var(--gh-spacing-1) var(--gh-spacing-1_5);
+  min-inline-size: 0;
+  padding: var(--gh-spacing-2);
+  color: ${({ theme }) => theme.color.text};
+  font-family: ${({ theme }) => theme.typography.family};
+  font-size: var(--gh-font-body);
+  line-height: var(--gh-leading-label);
+
+  [data-desktop-only] { display: none; }
+  [data-ledger-meta] { display: contents; }
+  [data-mobile-kickoff] {
+    display: flex; grid-area: kickoff; align-items: center;
+    gap: var(--gh-spacing-1_5);
+    min-inline-size: 0;
+    color: ${({ theme }) => theme.color.mutedText};
+    font-size: var(--gh-font-secondary);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    time { display: flex; gap: var(--gh-spacing-1_5); }
+  }
+  [data-mobile-kickoff] [data-match-number] {
+    display: grid; flex: none; place-items: center;
+    inline-size: var(--gh-size-4_5); block-size: var(--gh-size-4_5);
+    background: ${({ theme }) => theme.color.brandSoft};
+    color: ${({ theme }) => theme.color.link};
+    font-size: min(var(--gh-font-section), calc(var(--gh-font-displaySmall) / var(--match-number-digits, 1)));
+    font-weight: var(--gh-weight-bold);
+    line-height: var(--gh-leading-solid);
+  }
+  [data-mobile-competition] {
+    display: flex; grid-area: competition; align-items: center;
+    gap: var(--gh-spacing-1_25);
+    min-inline-size: 0;
+    color: ${({ theme }) => theme.color.mutedText};
+    font-size: var(--gh-font-caption);
+    --gh-flag-width: var(--gh-size-3_75);
+    --gh-flag-height: var(--gh-size-2_5);
+    --gh-league-mark-size: var(--gh-size-4);
+  }
+  [data-mobile-country], [data-mobile-league] { display: contents; }
+  [data-country-name], [data-league-name] { ${singleLineCardText} }
+  [data-country-name] { flex: none; max-inline-size: calc(100% - var(--gh-size-24)); }
+
+  [data-mobile-teams] {
+    display: grid; grid-area: teams;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: var(--gh-spacing-1_5);
+    margin: 0;
+    min-inline-size: 0;
+    --gh-logo-size: var(--gh-size-4);
+    --gh-logo-font: var(--gh-size-2);
+  }
+  [data-mobile-teams] > [data-team-side] {
+    display: flex; align-items: center; gap: var(--gh-spacing-1_25);
+    min-inline-size: 0;
+    font-weight: var(--gh-weight-medium);
+  }
+  [data-mobile-teams] > [data-team-side="home"] { flex-direction: row-reverse; text-align: end; }
+  [data-mobile-teams] [data-team-name] { flex: 1; ${singleLineCardText} }
+  [data-mobile-teams] [data-standing="ahead"] { font-weight: var(--gh-weight-bold); }
+  [data-mobile-teams] [data-result="loss"], [data-mobile-teams] [data-loss] { color: ${({ theme }) => theme.color.mutedText}; }
+  [data-mobile-score] { display: flex; align-items: center; justify-content: center; }
+  [data-mobile-score] [data-ledger-versus] { color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-caption); font-weight: var(--gh-weight-semibold); }
+  [data-mobile-score] :is([data-score-clock], [data-match-phase]) { display: none; }
+
+  [data-mobile-prediction-row] {
+    display: flex; grid-area: facts; align-items: baseline;
+    gap: var(--gh-spacing-1_25);
+    min-inline-size: 0;
+    font-size: var(--gh-font-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+  [data-mobile-prediction-row] > [data-ledger-field="market"] { flex: 0 2 auto; }
+  [data-mobile-prediction-row] > [data-ledger-field="prediction"] { flex: 0 1 auto; color: ${({ theme }) => theme.color.link}; }
+  [data-mobile-prediction-row] > :is([data-ledger-field="market"], [data-no-pick-label]) { color: ${({ theme }) => theme.color.mutedText}; }
+  [data-mobile-prediction-row] > :is([data-ledger-field="market"], [data-ledger-field="prediction"], [data-no-pick-label]) { ${singleLineCardText} }
+  [data-mobile-prediction-row] > [data-forecast-source] { align-self: center; }
+  [data-mobile-prediction-row] > :is([data-leg-probability], [data-leg-odds]) { flex: none; white-space: nowrap; }
+  [data-leg-odds] { margin-inline-start: auto; }
+  [data-leg-odds] [data-number-label] { color: ${({ theme }) => theme.color.mutedText}; }
+
+  > [data-stack-result] {
+    display: flex; grid-area: status; justify-content: flex-end; justify-self: end; min-inline-size: 0;
+    [data-match-status] { inline-size: auto; min-block-size: var(--gh-size-5); font-size: var(--gh-font-caption); }
+  }
+`;
+
+export function MobileMatchKickoff({ kickoff, messages, prefix, includeYear = false }: {
+  kickoff: UtcInstant | null; messages: Messages; prefix?: ReactNode; includeYear?: boolean;
+}) {
+  return <div data-ledger-kickoff data-mobile-kickoff>
+    {prefix}
+    {kickoff === null ? <span data-kickoff-unknown data-mobile-date>{messages.text("match.kickoffUnknown")}</span>
+      : <time data-kickoff dateTime={toUtcIsoString(kickoff)} title={messages.reportingInstant(kickoff)}>
+        <VisuallyHidden>{messages.text("match.kickoff")}: </VisuallyHidden>
+        <span data-kickoff-date data-date data-mobile-date>{messages.shortKickoffDate(kickoff, includeYear, includeYear ? "numeric" : "short")}</span>
+        <span data-kickoff-time data-clock data-mobile-clock>{messages.kickoffTime(kickoff)}</span>
+      </time>}
+  </div>;
+}
+
+export function MobileMatchCompetition({ league, country, logo, flag, offline = false, allowLocalLogo = false }: {
+  league: string; country: string | null | undefined; logo: string | null | undefined; flag?: string | null; offline?: boolean; allowLocalLogo?: boolean;
+}) {
+  const countryName = countryDisplayName(country);
+  return <div data-ledger-competition data-mobile-competition>
+    {(countryName || flag) && <span data-ledger-country data-mobile-country data-country>
+      <CompetitionCountryFlag country={country} url={flag} offline={offline} />
+      {countryName && <span data-country-name title={countryName}>{countryName}</span>}
+    </span>}
+    <span data-ledger-league data-mobile-league data-competition>
+      <CompetitionLogo url={offline ? null : logo} country={country} allowLocal={allowLocalLogo} />
+      <span data-league-name data-ledger-name title={league}>{league}</span>
+    </span>
+  </div>;
+}
+
+export function MobileMatchup({ home, away, center, heading, id }: {
+  home: ReactNode; away: ReactNode; center?: ReactNode; heading?: string; id?: string;
+}) {
+  const Container = heading ? "h4" : "div";
+  return <Container data-ledger-teams data-mobile-teams data-teams id={id} aria-label={heading}>
+    {home}
+    <span data-mobile-score>{center ?? <span data-mobile-versus data-ledger-versus data-versus aria-hidden="true">VS</span>}</span>
+    {away}
+  </Container>;
+}
+
+export function MobileMatchPrediction({ market, pick, source, probability, odds, title, description, id, note, reason, pickState }: {
+  market?: string; pick?: string; source?: ReactNode; probability?: ReactNode; odds?: ReactNode;
+  title?: string | undefined; description?: string; id?: string; note?: string | undefined; reason?: string | null; pickState?: string;
+}) {
+  return <div data-ledger-facts data-mobile-facts data-mobile-prediction-row data-pick-state={pickState} id={id} title={title}>
+    {description && <VisuallyHidden>{description}</VisuallyHidden>}
+    {market && <span data-ledger-field="market" data-market-label title={market} aria-hidden={description ? true : undefined}>{market}</span>}
+    {source}
+    {pick && <strong data-ledger-field="prediction" data-pick-label data-pick-selection title={title ?? pick} aria-hidden={description ? true : undefined}>{pick}</strong>}
+    {probability && <span data-ledger-field="probability" data-leg-probability>{probability}</span>}
+    {odds}
+    {note && <span data-no-pick-label data-ledger-field="prediction" data-no-pick={reason ?? undefined}>{note}</span>}
+  </div>;
+}

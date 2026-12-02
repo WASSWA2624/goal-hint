@@ -96,7 +96,8 @@ def verify_mobile_header(header, path, selection_count=None, distinguish_average
 
 
 def verify_clean_ledger_selection(card, path):
-    """The selected three-row identity and facts order must survive every slip context."""
+    """A compact selection shares the fixture layout and keeps its original betting facts."""
+    assert "data-mobile-match-card" in card.attrs, f"{path}: shared mobile fixture layout"
     meta = card.nodes(attr="data-ledger-meta")
     teams = card.nodes("h4", "data-teams")
     facts = card.nodes(attr="data-ledger-facts")
@@ -106,19 +107,31 @@ def verify_clean_ledger_selection(card, path):
     kickoff = meta[0].nodes("time", "data-kickoff")
     competition = meta[0].nodes(attr="data-competition")
     country = meta[0].nodes(attr="data-country")
-    assert len(kickoff) == len(competition) == len(country) == 1, f"{path}: top row retains date/time, league and country"
+    assert len(kickoff) == len(competition) == len(country) == 1, f"{path}: metadata retains date/time, country and league"
     metadata = meta[0].nodes()
-    assert metadata.index(kickoff[0]) < metadata.index(competition[0]) < metadata.index(country[0]), f"{path}: date/time lead league and country"
+    assert metadata.index(kickoff[0]) < metadata.index(country[0]) < metadata.index(competition[0]), f"{path}: date/time lead the country and league"
     assert re.search(r"\b\d{1,2}-[A-Z][a-z]{2}\s*\d{2}:\d{2}\s+EAT\b", kickoff[0].text), f"{path}: compact day-month and 24-hour time with zone"
     assert kickoff[0].attrs.get("datetime", "").endswith("Z"), f"{path}: kickoff retains its machine-readable UTC instant"
     assert "EAT" in kickoff[0].text + kickoff[0].attrs.get("title", ""), f"{path}: kickoff identifies the reporting timezone"
-    versus = teams[0].nodes(attr="data-versus")
-    assert len(versus) == 1 and versus[0].text == "VS", f"{path}: concise match separator"
-    fields = [facts[0].nodes(attr=attribute) for attribute in ("data-market-label", "data-pick-label", "data-leg-odds", "data-leg-probability")]
+    versus = teams[0].nodes(attr="data-mobile-versus")
+    scores = teams[0].nodes(attr="data-score")
+    assert len(versus) + len(scores) == 1, f"{path}: the center shows a score or versus label"
+    assert not versus or versus[0].text == "VS", f"{path}: concise match separator"
+    fields = [facts[0].nodes(attr=attribute) for attribute in ("data-market-label", "data-pick-label", "data-leg-probability", "data-leg-odds")]
     assert all(len(field) == 1 for field in fields), f"{path}: market, prediction, odds and probability are distinct"
     facts_order = facts[0].nodes()
     positions = [facts_order.index(field[0]) for field in fields]
     assert positions == sorted(positions), f"{path}: prediction facts preserve the requested reading order"
+    source = facts[0].nodes(attr="data-forecast-source")
+    assert not source or len(source) == 1 and positions[0] < facts_order.index(source[0]) < positions[1], f"{path}: available method follows the market"
+
+
+def selection_probability(card):
+    values = card.nodes(attr="data-pick-probability")
+    assert len(values) == 1 and isinstance(values[0].children[0], str), "One bracketed probability before any confidence"
+    bracketed = values[0].children[0].strip()
+    assert re.fullmatch(r"\(\d+(?:\.\d+)?%\)", bracketed), "Probability retains percentages and precision"
+    return bracketed[1:-1]
 
 
 def verify_expanded_disclosure(disclosure, path):
@@ -214,15 +227,16 @@ def criteria_groups(document, path, error_group=None):
     assert all(by_name[name] in advanced.nodes() and by_name[name] not in markets.nodes() for name in ("limits", "kickoff")), f"{path}: ranges belong to Filters"
     date_headings = [child for child in by_name["kickoff"].children if isinstance(child, Element) and child.tag == "legend"]
     assert len(date_headings) == 1 and date_headings[0].text.strip() == "Date and time window", f"{path}: Date and time window groups both endpoints"
-    expected_families = {"match-result": "Match results", "double-chance": "Double chance",
+    expected_families = {"match-result": "Match result", "double-chance": "Double chance",
                          "total-goals": "Match goals", "both-teams-to-score": "Both teams to score", "team-goals": "Team goals"}
     families = by_name["markets"].nodes("fieldset", "data-market-family")
     assert [group.attrs["data-market-family"] for group in families] == list(expected_families), f"{path}: separate groups cover every supported market family"
     for group in families:
         family = group.attrs["data-market-family"]
-        legend, = [child for child in group.children if isinstance(child, Element) and child.tag == "legend"]
-        assert legend.text.strip() == expected_families[family], f"{path}: {family} has a distinct group heading"
-        toggle, = [node for node in group.nodes("label") if any(control.attrs.get("name") == "markets" and
+        heading, = [child for child in group.children if isinstance(child, Element) and child.tag == "h3"]
+        heading_id = heading.attrs.get("id")
+        assert heading_id and group.attrs.get("aria-labelledby") == heading_id and heading.text.strip() == expected_families[family], f"{path}: {family} has an accessible group heading"
+        toggle, = [node for node in heading.nodes("label") if any(control.attrs.get("name") == "markets" and
                    control.attrs.get("value") == family for control in node.nodes("input"))]
         assert toggle.text.strip() == expected_families[family], f"{path}: the heading controls its market family"
         choices = [node for node in group.nodes("input") if (node.attrs.get("name") or "").startswith("picks.")]
@@ -230,7 +244,7 @@ def criteria_groups(document, path, error_group=None):
         if family in {"total-goals", "team-goals"}:
             prefixes = ("",) if family == "total-goals" else ("home-", "away-")
             expected = [[f"{prefix}{direction}-{line}.5" for direction in ("over", "under")]
-                        for prefix in prefixes for line in range(1, 6)]
+                        for prefix in prefixes for line in range(7)]
             pairs = [[control.attrs["value"] for control in row.nodes("input")]
                      for row in group.nodes("div") if len(row.nodes("input")) == 2]
             assert pairs == expected, f"{path}: {family} pairs Over and Under in ascending line order"
@@ -274,9 +288,14 @@ def criteria_groups(document, path, error_group=None):
             assert len([node for node in document.nodes("input") if node.attrs.get("name") == field]) == 1, f"{path}: no duplicated {field}"
         assert all("disabled" not in fieldset.attrs for fieldset in group.nodes("fieldset")), f"{path}: dialog presentation does not disable native submission"
         if name == error_group:
-            assert any(node.attrs.get("aria-invalid") == "true" for node in group.nodes()), f"{path}: {name} exposes the invalid controls"
+            invalid = [node for node in [group, *group.nodes()] if node.attrs.get("aria-invalid") == "true"]
+            assert invalid, f"{path}: {name} exposes the invalid fields or group"
             dialog = markets if name == "markets" else advanced
-            assert any(node.attrs.get("role") == "alert" for node in dialog.nodes(attr="role")), f"{path}: {name} dialog contains the validation message"
+            alerts = [node for node in dialog.nodes(attr="role") if node.attrs["role"] == "alert"]
+            assert alerts, f"{path}: {name} dialog contains the validation message"
+            if group in invalid:
+                described_by = group.attrs.get("aria-describedby", "").split()
+                assert any(alert.attrs.get("id") in described_by for alert in alerts), f"{path}: the invalid group identifies its message"
     targets = [node for node in document.nodes(attr="data-criteria-field") if node.attrs["data-criteria-field"] == "targets"]
     assert len(targets) == 1 and targets[0] in advanced.nodes(), f"{path}: slip targets belong inside Filters"
     for title in ["Total slips", "Total odds", "Matches per slip"]:
@@ -336,7 +355,7 @@ def inspect(origin, path, directory, name, expected_state, expected_slips, selec
                   "probMin", "probMax", "teamsMin", "teamsMax", "slips", "reuse"]:
         assert any(node.attrs.get("name") == field for node in inputs), f"{path}: native GET field {field}"
     assert any(node.attrs.get("name") == "markets" for node in document.nodes()), f"{path}: market criteria"
-    for family, count in (("match-result", 3), ("double-chance", 3), ("both-teams-to-score", 2), ("total-goals", 10), ("team-goals", 20)):
+    for family, count in (("match-result", 3), ("double-chance", 3), ("both-teams-to-score", 2), ("total-goals", 14), ("team-goals", 28)):
         outcomes = [node for node in inputs if node.attrs.get("name") == f"picks.{family}" and node.attrs.get("type") == "checkbox"]
         assert len(outcomes) == count, f"{path}: all {count} named {family} outcome choices"
     forms = document.nodes("form")
@@ -461,9 +480,8 @@ def verify_builder_access(origin, directory):
         document = Document(response.text).root
         criteria_groups(document, path)
         verify_defaults(document)
-        actions = document.nodes(attr="data-criteria-actions")
-        assert len(actions) == 1, f"{path}: one toolbar action group"
         toolbar, = document.nodes(attr="data-slip-builder-toolbar")
+        actions, = toolbar.nodes(attr="data-criteria-actions")
         summary = applied_criteria(toolbar, path)
         assert summary["Total odds per slip"] == "5.00 – 10.00" and summary["Match reuse"] == "Off", f"{path}: summary shows the default odds range and match reuse"
         assert summary["Markets"] == "5 markets · Automatic results", f"{path}: summary shows all five default market selections"
@@ -480,9 +498,9 @@ def verify_builder_access(origin, directory):
             assert parse_qs(target.query).get("checkout") == ["1"], f"{path}: opens checkout"
             if viewer == "guest":
                 assert parse_qs(target.query).get("view") == ["login"], f"{path}: guests open Login rather than registration"
-            assert not any(node.attrs.get("type") == "submit" for node in actions[0].nodes("button")), f"{path}: access-restricted toolbar cannot submit a build"
+            assert not any(node.attrs.get("type") == "submit" for node in actions.nodes("button")), f"{path}: access-restricted toolbar cannot submit a build"
         else:
-            submit = [node for node in actions[0].nodes("button") if node.attrs.get("type") == "submit"]
+            submit = [node for node in actions.nodes("button") if node.attrs.get("type") == "submit"]
             assert len(submit) == 1 and submit[0] in account_actions, f"{path}: eligible members build slips"
     print("PASS Slip Builder access actions: responsive labels, lock and slip icons, and Login, Subscribe and Build slips destinations.", flush=True)
 
@@ -496,16 +514,30 @@ def verify_generated_limits(document, *, total_min, total_max, odds_min, odds_ma
         for row in rows:
             fixture_ids.append(row.attrs["data-slip-selection"])
             price = Decimal(row.nodes(attr="data-leg-odds")[0].nodes("strong")[0].text)
-            probabilities = [node.text.strip() for parent in row.nodes(attr="data-leg-probability") for node in parent.nodes("strong")
-                if re.fullmatch(r"\d+(?:\.\d+)?%", node.text.strip())]
-            assert len(probabilities) == 1, "Every generated selection exposes its own forecast probability"
-            probability = Decimal(probabilities[0].rstrip("%"))
+            probability = Decimal(selection_probability(row).rstrip("%"))
             assert Decimal(odds_min) <= price <= Decimal(odds_max), "Every selected original price honors the individual odds bounds"
             assert Decimal(prob_min) <= probability <= Decimal(prob_max), "Every selected forecast honors the individual probability bounds"
             exact_total *= price
         assert Decimal(total_min) <= exact_total <= Decimal(total_max), "Every slip's exact odds product honors both total bounds"
     if not reuse:
         assert len(fixture_ids) == len(set(fixture_ids)), "Match reuse stays disabled across the entire generated batch"
+
+
+def verify_joint_builder_results(document):
+    estimates = []
+    for slip in document.nodes(attr="data-slip-id"):
+        rows = slip.nodes("li", "data-slip-selection")
+        pick_chances = [Decimal(selection_probability(row).rstrip("%")) for row in rows]
+        # The isolated joint model subtracts five points from the weakest pick in a multi-match slip.
+        estimate = min(pick_chances) - (5 if len(pick_chances) > 1 else 0)
+        assert 60 <= estimate <= 90, "Each slip meets the synthetic combined probability bounds"
+        estimates.append(estimate)
+        summary, = slip.nodes(attr="data-slip-summary")
+        average, = [field for field in summary.nodes(attr="data-header-field") if field.attrs["data-header-field"] == "probability"]
+        displayed, = average.nodes("strong")
+        assert Decimal(displayed.text.rstrip("%")) == sum(pick_chances) / len(pick_chances), "The header retains the average pick probability"
+        assert not slip.nodes(attr="data-whole-slip-probability"), "Builder slips keep the joint estimate out of the card"
+    assert estimates == sorted(estimates, reverse=True), "Qualified slips are ordered by the synthetic joint estimate"
 
 
 def verify_best_slips(origin, directory):
@@ -578,7 +610,9 @@ def verify(origin, directory):
     verify_clean_ledger_selection(compact_row, "Compact saved selection")
     assert compact_row.attrs["data-fixture-id"] == "snapshot-compact-authorized", "Compact saved rows retain original fixture identity"
     assert compact_row.nodes(attr="data-leg-odds")[0].nodes("strong")[0].text == "7.73", "Compact saved rows retain the original alternative price"
-    assert compact_row.nodes(attr="data-leg-probability")[0].nodes("strong")[0].text == "23.5%", "Compact saved rows retain original probability precision"
+    assert selection_probability(compact_row) == "23.5%", "Compact saved rows retain original probability precision"
+    confidence = compact_row.nodes("sup", "data-pick-confidence")
+    assert len(confidence) == 1 and confidence[0].text == "83" and "83" in confidence[0].attrs["aria-label"], "Stored confidence follows the bracketed percentage as a labeled superscript"
     assert compact_row.nodes(attr="data-pick-label")[0].text == "1", "Compact saved rows retain the original selected alternative"
     assert compact_row.attrs["data-outcome"] == "incorrect" and compact_row.nodes(attr="data-match-status")[0].attrs["data-match-status"] == "incorrect", "Compact saved rows retain supplied settlement"
     assert compact_row.attrs.get("data-status") == "unknown" and compact_row.attrs.get("data-match-state") == "snapshot", "Compact saved settlements never invent current fixture state"
@@ -595,11 +629,12 @@ def verify(origin, directory):
     for row, (market, pick, description) in zip(display_rows, expected_labels):
         assert row.nodes(attr="data-market-label")[0].text == market
         pick_label = row.nodes(attr="data-pick-label")[0]
-        assert pick_label.text == pick and pick_label.attrs.get("title") == description
-        prediction = row.nodes(attr="data-slip-leg-prediction")
+        assert pick_label.text == pick and pick_label.attrs.get("title", "").split(" · ", 1)[0] == description
+        prediction = row.nodes(attr="data-mobile-prediction-row")
         assert len(prediction) == 1 and prediction[0].nodes(attr="data-market-label") and prediction[0].nodes(attr="data-pick-label")
         assert prediction[0].attrs["id"] in row.nodes(attr="data-mobile-row")[0].attrs["aria-describedby"].split()
-        assert row.nodes(attr="data-leg-probability")[0].nodes("strong")[0].text == "82.0%"
+        assert selection_probability(row) == "82.0%"
+        assert not row.nodes(attr="data-pick-confidence"), "Legacy selections omit confidence without inventing a value"
     print("PASS all named slip-leg markets use canonical names, compact picks and full accessible wording.", flush=True)
     live = Document(snapshots.text).root.nodes(attr="data-live-snapshot")[0].nodes("a", "data-fixture-id")
     clocks = [("2nd half", "67:00"), ("HT", "HT"), ("1st half", "47:00"), ("2nd half", "94:00"),
@@ -610,7 +645,7 @@ def verify(origin, directory):
         assert row.nodes(attr="data-score-clock")[0].text == phase, "The supplied match phase remains beside the scores"
         assert row.nodes(attr="data-status-clock")[0].text == f"Live {badge}", "Live badges retain observed minutes, added time and paused phases"
         assert row.attrs["data-outcome"] == "pending" and row.nodes(attr="data-match-status")[0].attrs["data-match-status"] == "live", "Running scores do not settle the original pick"
-        assert row.nodes(attr="data-leg-odds")[0].nodes("strong")[0].text == "7.73" and row.nodes(attr="data-leg-probability")[0].nodes("strong")[0].text == "23.5%", "Current observations retain original odds and probability"
+        assert row.nodes(attr="data-leg-odds")[0].nodes("strong")[0].text == "7.73" and selection_probability(row) == "23.5%", "Current observations retain original odds and probability"
     print("PASS live slip observations: original picks/prices/chances, supplied score/minute/half-time, no early settlement.", flush=True)
     for scenario, (state, count) in SCENARIOS.items():
         document = inspect(origin, f"/cases/{scenario}", directory, scenario, state, count,
@@ -618,9 +653,7 @@ def verify(origin, directory):
         if scenario == "limited":
             assert "search reached its limit" in document.text and "Fixture coverage is incomplete" in document.text, "Source and search limits remain visible"
         if scenario == "joint-generated":
-            assert "Highest estimated combined probability first" in document.text, "Qualified custom ranking is described separately"
-            assert all("Win probability" not in node.text and "Probability" in node.text
-                for node in document.nodes(attr="data-slip-summary")), "Qualified custom slips show the mean while retaining joint ranking context separately"
+            verify_joint_builder_results(document)
     idle = inspect(origin, "/en/builder", directory, "route-idle", "idle", 0)
     verify_defaults(idle)
     explicit_defaults = [(name, value) for name, value in native_inputs(idle) if name != "build"]
@@ -639,10 +672,9 @@ def verify(origin, directory):
     assert "Clear the combined probability bounds" in unavailable.text, "Unsupported joint filtering fails with a useful recovery action"
     joint_query = query + [("totalProbMin", "60"), ("totalProbMax", "90")]
     qualified = inspect(origin, "/joint?" + urlencode(joint_query), directory, "route-joint-build", "generated", 3)
-    assert "Highest estimated combined probability first" in qualified.text, "Real route and stored service apply the verified synthetic binding"
+    verify_joint_builder_results(qualified)
     for field in ("totalProbMin", "totalProbMax"):
         assert any(node.attrs.get("name") == field for node in qualified.nodes("input")), "Qualified route offers combined estimate bounds"
-    assert all("Win probability" not in node.text and "Probability" in node.text for node in qualified.nodes(attr="data-slip-summary")), "Real route uses the compact mean summary"
     verify_custom_numeric_bounds(generated, dict(query))
     initial_groups = criteria_groups(generated, "/en/builder?build=1")
     for group, changes in [
@@ -694,8 +726,9 @@ def verify(origin, directory):
     assert "Pick probability (%)" in member.text and "75% minimum" not in member.text, "The probability controls show their units without labeling the default as a floor"
     verify_generated_limits(member, total_min="3", total_max="6", odds_min="1.25", odds_max="2.60",
         prob_min="75", prob_max="100", selections=2, reuse=False)
-    below_floor = [(name, "74.999" if name == "probMax" else value) for name, value in member_query]
-    inspect(origin, "/member?" + urlencode(below_floor), directory, "route-member-below-floor", "no-qualifying", 0)
+    below_default = [(name, "74.999" if name == "probMax" else value) for name, value in member_query]
+    narrow = inspect(origin, "/member?" + urlencode(below_default), directory, "route-member-narrow-probability", "no-combinations", 0)
+    verify_custom_numeric_bounds(narrow, dict(below_default))
     tighter = {"slips": "1", "totalMax": "4", "oddsMax": "2", "probMin": "85"}
     regenerated_query = [(name, tighter.get(name, value)) for name, value in member_query]
     regenerated = inspect(origin, "/member?" + urlencode(regenerated_query), directory, "route-member-regenerated", "generated", 1)

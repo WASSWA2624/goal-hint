@@ -237,17 +237,20 @@ test("managed support updates fail before database or password work and payment 
   const environment = { mtnNumber: "256700000910", mtnName: "ENV PAYEE", airtelNumber: null, airtelName: null,
     mtnMenuShortcut: null, airtelMenuShortcut: null, contactPhone: "256700000911", whatsappPhone: null };
   const service = createSettingsService(database, { environment });
-  assert.deepEqual(service.environmentFields, ["contactPhone", "whatsappPhone"]);
+  assert.deepEqual(service.environmentFields, ["contactPhone"]);
   const settings = (await service.current()).settings;
   assert.deepEqual([settings.mtnEnabled, settings.mtnNumber, settings.mtnName], [true, OWNER_MTN, "STORED PAYEE"]);
   assert.equal(settings.contactPhone, environment.contactPhone);
-  assert.equal(settings.whatsappPhone, null);
-  assert.equal(state.row.whatsappPhone, OWNER_CONTACT, "an absent environment value never falls back to storage");
+  assert.equal(settings.whatsappPhone, OWNER_CONTACT, "an unset environment value leaves the stored contact available");
   const reads = state.reads;
-  for (const field of service.environmentFields) {
-    const refused = await service.save("owner", { [field]: null }, { password: "unused", confirm() { assert.fail("password must not be checked"); } });
-    assert.equal(refused.status, "invalid");
-    assert.match(refused.errors[field], /environment variables/u);
+  const bothManaged = createSettingsService(database, { environment: { ...environment, whatsappPhone: "256700000912" } });
+  assert.deepEqual(bothManaged.environmentFields, ["contactPhone", "whatsappPhone"]);
+  for (const configured of [service, bothManaged]) {
+    for (const field of configured.environmentFields) {
+      const refused = await configured.save("owner", { [field]: null }, { password: "unused", confirm() { assert.fail("password must not be checked"); } });
+      assert.equal(refused.status, "invalid");
+      assert.match(refused.errors[field], /environment variables/u);
+    }
   }
   assert.equal(state.reads, reads, "managed fields are rejected before any database access");
 });

@@ -47,7 +47,7 @@ async function editLogin({ owner, services }: AdminContext, id: string, body: Re
       const result = await recovery.openForUser(targetId, owner.memberAccountId, targetPhone);
       if (result.status === "ok") return json({ status: "saved", phoneChanged: !!change, requestId: result.requestId });
       if (!change) return json({ message: result.message }, 409);
-      return json({ status: "saved", phoneChanged: true, recoveryError: "The destination account is ineligible for password recovery. A new number without a password must complete the existing registration flow." });
+      return json({ status: "saved", phoneChanged: true, recoveryError: authCopy.recoveryDestinationIneligible });
     } catch (error) {
       if (!change) throw error;
       return json({ status: "saved", phoneChanged: true, recoveryRetry: true, recoveryError: "Password Requests is temporarily unavailable. You can retry this request safely." });

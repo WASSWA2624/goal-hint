@@ -24,7 +24,7 @@ import { FeedPerformancePlaceholder, FeedPerformanceSummary } from "@/components
 import type { FeedPerformanceSeed } from "@/domain/feed-performance-summary";
 import { ServerThemeUntilHydrated } from "@/styles/provider";
 import { LoadingTheme } from "@/styles/loading-theme";
-import type { ReportingDate, UtcInstant } from "@/domain/calendar";
+import type { ReportingDate } from "@/domain/calendar";
 import { feedQueryHref, isFeedDatePreset, resolveFeedDates, type FeedQuery } from "@/domain/feed-query";
 import { synchronizeFeedStatusDates } from "@/domain/feed-controls";
 import { publicPolicy } from "@/domain/public-policy";
@@ -43,11 +43,7 @@ const FeedStack = styled(Stack)`
   ${joinedDesktopSections}
   ${media.belowDesktop} { gap: var(--gh-spacing-2); }
 `;
-/** Separate the performance figures from the heading for the browsed results. */
-const PerformanceSection = styled.div`
-  min-inline-size: 0;
-  [data-performance-heading] { padding-block-start: var(--gh-spacing-0_5); }
-`;
+const PerformanceSection = styled.div`min-inline-size: 0;`;
 const MatchResults = styled.div`
   display: grid;
   gap: 0;
@@ -74,20 +70,16 @@ const ignoreLoadingAction = () => {};
 type FeedObservation = { initial: MatchFeedResponse; data: MatchFeedResponse };
 
 /** Render the actual control layout before a streamed list delivers its first observation. */
-type LoadingSurface = { query: FeedQuery; today: ReportingDate; asOf: UtcInstant; summary?: Promise<FeedPerformanceSeed> | undefined };
+type LoadingSurface = { query: FeedQuery; today: ReportingDate; summary?: Promise<FeedPerformanceSeed> | undefined };
 
-function EarlyPerformance({ query, labels, summary }: {
-  query: FeedQuery; labels: { range: { from: ReportingDate; to: ReportingDate }; asOf: UtcInstant }; summary: Promise<FeedPerformanceSeed>;
-}) {
+function EarlyPerformance({ query, summary }: { query: FeedQuery; summary: Promise<FeedPerformanceSeed> }) {
   const seed = use(summary);
-  return <FeedPerformancePlaceholder query={query} data={labels} counts={seed.reply?.performance} />;
+  return <FeedPerformancePlaceholder query={query} counts={seed.reply?.performance} />;
 }
 
-export function FeedSurfaceLoading({ query, today, asOf, summary }: LoadingSurface) {
-  const { startDate: from, endDate: to } = resolveFeedDates(query, today);
+export function FeedSurfaceLoading({ query, today, summary }: LoadingSurface) {
   const messages = createMessages(query.locale);
-  const labels = { range: { from, to }, asOf };
-  const placeholder = <FeedPerformancePlaceholder query={query} data={labels} />;
+  const placeholder = <FeedPerformancePlaceholder query={query} />;
   return <FeedStateProvider initial={{ query, today, data: null }}>
     <LoadingTheme><FeedStack $gap="sm" data-matches-loading aria-busy="true">
       <StableFeedHeader query={query} today={today} showAccount />
@@ -96,7 +88,7 @@ export function FeedSurfaceLoading({ query, today, asOf, summary }: LoadingSurfa
           leagues={noLeagues} onApply={ignoreLoadingAction} searchText={query.search}
           onSearchChange={ignoreLoadingAction} onSearchSubmit={ignoreLoadingAction} pending
           performance={<PerformanceSection>{summary ? <Suspense fallback={placeholder}>
-            <ServerThemeUntilHydrated><EarlyPerformance query={query} labels={labels} summary={summary} /></ServerThemeUntilHydrated>
+            <ServerThemeUntilHydrated><EarlyPerformance query={query} summary={summary} /></ServerThemeUntilHydrated>
           </Suspense> : placeholder}</PerformanceSection>} />
       </div>
       <VisuallyHidden role="status">{messages.text("feed.filters.loading")}</VisuallyHidden>
@@ -265,7 +257,7 @@ function FeedSurfaceContent({ query, today, result: initial, access, controls, p
       dateQuery={displayed?.query ?? query} dateToday={displayed?.today ?? today} leagues={leagues} onApply={apply} pending={pending} {...markets}
       searchText={text} onSearchChange={onSearchChange} onSearchSubmit={onSearchSubmit}
       performance={displayed && performanceData && <PerformanceSection data-feed-performance-section>
-        <Suspense fallback={<FeedPerformancePlaceholder query={displayed.query} data={performanceData} />}>
+        <Suspense fallback={<FeedPerformancePlaceholder query={displayed.query} />}>
           <ServerThemeUntilHydrated><FeedPerformanceSummary query={displayed.query} today={displayed.today} data={performanceData}
             enabled={enabled} onApply={applyPerformance} initial={accepted ? undefined : summary} confirmed={confirmed} onConfirmed={setConfirmed}
             onAccessChanged={refresh} onGenerationChanged={refreshSummaryGeneration} /></ServerThemeUntilHydrated>

@@ -34,8 +34,9 @@ import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { ChevronIcon } from "./match-icons";
 import { CompetitionCountryFlag, CompetitionLogo } from "./competition-media";
 import { confidenceScoreLabel, FeaturedPickStatus, FeaturedPriceValue, FeaturedProbability, featuredPickStatusText,
-  featuredPriceValueText, ForecastSourceLabel } from "./forecast-labels";
-import { feedFactsStyles, phoneFeedRowStyles, teamStackStyles } from "./team-stack-styles";
+  featuredPriceValueText, ForecastSourceLabel, isPricedFallbackPick } from "./forecast-labels";
+import { teamStackStyles } from "./team-stack-styles";
+import { MobileMatchCompetition, MobileMatchKickoff, MobileMatchPrediction, MobileMatchup, mobileMatchCardStyles } from "./mobile-match-card";
 import { matchTableColumns, matchTableGap } from "./match-columns";
 import { TeamLogo } from "./team-logo";
 import { ProbabilityBar } from "./prediction-presentation";
@@ -126,17 +127,18 @@ const Card = styled.article<{ $headerResult?: HeaderResult | undefined }>`
     outline-offset: calc(-1 * ${({ theme }) => theme.border.focusWidth});
   }
   @media (prefers-reduced-motion: reduce) { transition: none; }
-  [data-mobile-only], [data-phone-kickoff] { display: none; }
-  /* The selected phone layout is also used by the slip's original selections. */
+  [data-mobile-only] { display: none; }
   ${tile} {
-    ${teamStackStyles}
-    container: match-card / inline-size;
-    &[data-mobile-locked]:not([data-phone-feed-card]) {
-      [data-ledger-facts], [data-ledger-teams] > [data-match-state], > [data-match-open] { display: none; }
-      [data-ledger-teams] { grid-template-columns: minmax(0, 1fr); }
+    &:not([data-mobile-match-card]) {
+      ${teamStackStyles}
+      container: match-card / inline-size;
+      &[data-mobile-locked] {
+        [data-ledger-facts], [data-ledger-teams] > [data-match-state], > [data-match-open] { display: none; }
+        [data-ledger-teams] { grid-template-columns: minmax(0, 1fr); }
+      }
     }
+    &[data-mobile-match-card] { ${mobileMatchCardStyles} }
     &[data-phone-feed-card] {
-      ${feedFactsStyles}
       ${({ theme, $headerResult }) => $headerResult && css`
         > [data-stack-result] [data-match-status] { color: ${matchHeaderStatusColor(theme, $headerResult)}; }
       `}
@@ -148,9 +150,6 @@ const Card = styled.article<{ $headerResult?: HeaderResult | undefined }>`
     [data-mobile-only] { display: inline; }
     [data-desktop-only] { display: none; }
   }
-  ${media.phone} {
-    &[data-phone-feed-card] { ${phoneFeedRowStyles} }
-  }
   ${table} {
     grid-template-columns: ${matchTableColumns.compact};
     grid-template-rows: auto auto;
@@ -160,7 +159,32 @@ const Card = styled.article<{ $headerResult?: HeaderResult | undefined }>`
     padding: var(--gh-spacing-1_5) var(--gh-spacing-4);
     background: transparent;
     font-size: var(--gh-font-body);
+    &[data-mobile-match-card] {
+      [data-mobile-kickoff], [data-mobile-kickoff] time, [data-mobile-teams], [data-mobile-score],
+      [data-mobile-country], [data-mobile-league], [data-mobile-prediction-row] { display: contents; }
+      [data-mobile-date] { grid-area: 1 / 2; }
+      [data-mobile-clock] { grid-area: 2 / 2; }
+      [data-mobile-competition] { display: contents; }
+      [data-mobile-country] > [data-country-flag], [data-mobile-league] > [data-competition-logo] {
+        grid-column: 3; justify-self: start;
+      }
+      [data-mobile-country] > * { grid-row: 1; }
+      [data-mobile-league] > * { grid-row: 2; }
+      :is([data-country-name], [data-league-name]) {
+        ${ellipsis}
+        grid-column: 3; padding-inline-start: var(--gh-spacing-5);
+      }
+      [data-mobile-versus] { grid-area: 2 / 5; justify-self: center; }
+      [data-mobile-prediction-row] > * { grid-row: 2; min-inline-size: 0; }
+      [data-mobile-prediction-row] > [data-ledger-field="market"] { ${ellipsis} grid-column: 7; }
+      [data-mobile-prediction-row] > [data-forecast-source] { grid-column: 8; justify-self: start; }
+      [data-mobile-prediction-row] > [data-ledger-field="prediction"] { ${ellipsis} grid-column: 8; }
+      [data-mobile-prediction-row]:has(> [data-forecast-source]) > [data-ledger-field="prediction"] { padding-inline-start: var(--gh-spacing-5); }
+      [data-mobile-prediction-row] > [data-leg-probability] { grid-column: 10; }
+      [data-mobile-prediction-row] > [data-leg-odds] { grid-column: 9; }
+    }
   }
+  ${media.phone} { &[data-phone-feed-card] [data-mobile-kickoff] [data-match-number] { display: none; } }
   ${wideTable} { grid-template-columns: ${matchTableColumns.full}; }
   /* Touch taps would otherwise leave a stuck tint after returning to the list. */
   ${media.hover} { &:hover { background: var(--match-card-hover, ${({ theme }) => theme.color.rowHover}); } }
@@ -301,7 +325,7 @@ const TeamName = styled.span`
     [data-standing="ahead"] > & { font-weight: ${({ theme }) => theme.typography.weight.bold}; }
   }
 `;
-const Center = styled.div`
+const Center = styled.span`
   display: flex; flex-direction: column; align-items: center; gap: var(--gh-spacing-0_5);
   ${table} { display: contents; }
 `;
@@ -359,16 +383,6 @@ const StateChip = styled.span<{ $tone: StateTone }>`
 const Pick = styled.div<{ $family: MarketFamily }>`
   [data-match-metrics] { display: contents; }
   ${table} { display: grid; grid-column: 7 / span 4; grid-row: 2; grid-template-columns: subgrid; align-items: center; }
-`;
-const FeedFacts = styled.div`
-  min-inline-size: 0;
-  ${table} {
-    grid-column: 7 / span 4; grid-row: 2;
-    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
-    align-items: center; gap: var(--gh-spacing-2);
-    > [data-ledger-field="market"] { color: ${({ theme }) => theme.color.mutedText}; }
-    > [data-ledger-field="prediction"] { grid-column: 2; }
-  }
 `;
 /** A shared value cell keeps every selected-pick fact in the same column on both layouts. */
 const PickCell = styled.span`
@@ -451,17 +465,6 @@ const PickLine = styled.span`
 const FeedPickLine = styled(PickLine)`
   > [data-forecast-source] { align-self: center; }
 `;
-const FeedPickDetails = styled.span`
-  display: inline-grid; justify-items: end;
-  min-inline-size: 0; max-inline-size: 100%;
-`;
-const PickEvidence = styled.span`
-  color: ${({ theme }) => theme.color.mutedText};
-  flex: none;
-  font-size: var(--gh-font-micro);
-  font-variant-numeric: tabular-nums;
-  font-weight: var(--gh-weight-normal);
-`;
 const NoRecommendedPick = styled.span`
   display: inline-flex; align-items: center; flex: none;
   color: ${({ theme }) => theme.color.mutedText};
@@ -528,16 +531,16 @@ const Open = styled(Link)`
 type LiveClock = ReturnType<typeof liveClockLabel>;
 
 /** `lead` names the winner of a decided final score; live phase and minute stay beside the score. */
-function MatchState({ fixture, display, description, lead, clock, messages, snapshot = false, phoneFeed }: {
+function MatchState({ fixture, display, description, lead, clock, messages, snapshot = false, phoneFeed, mobileFixture }: {
   fixture: FixtureSnapshot; display: ReturnType<typeof matchCardScore>; description: string | undefined;
-  lead: number; clock: LiveClock | null; messages: Messages; snapshot?: boolean; phoneFeed: boolean;
+  lead: number; clock: LiveClock | null; messages: Messages; snapshot?: boolean; phoneFeed: boolean; mobileFixture: boolean;
 }) {
   const { status } = fixture, { score, shootout, regulationOnly } = display;
   const final = hasFinalScoreStatus(status);
   const showFigures = (score || shootout) && (snapshot || status === "live" || final) || phoneFeed && (status === "live" || final);
   const scoreline = showFigures ? <>
     <Score data-score aria-hidden="true"><ScoreFigures home={score ? messages.number(score.home) : "—"}
-      away={score ? messages.number(score.away) : "—"} lead={lead}
+      away={score ? messages.number(score.away) : "—"} lead={lead} {...(mobileFixture ? { separator: "-" } : {})}
       shootout={shootout && { home: messages.number(shootout.home), away: messages.number(shootout.away) }} /></Score>
     {description && <VisuallyHidden>{description}</VisuallyHidden>}
   </> : <>
@@ -580,7 +583,7 @@ function CardTeam({ team, side, name, eager, result, standing }: {
 
 
 /** Only timestamps subscribe to the device clock; the rest of a card stays unchanged. */
-function CardKickoff({ kickoff, locale, phoneFeed }: { kickoff: FixtureSnapshot["kickoffAt"]; locale: string; phoneFeed: boolean }) {
+function CardKickoff({ kickoff, locale }: { kickoff: FixtureSnapshot["kickoffAt"]; locale: string }) {
   const messages = useMessages(locale);
   return kickoff === null ? <When as="p" data-ledger-kickoff data-kickoff data-kickoff-unknown><KickoffDetails>
     <KickoffDate data-kickoff-date>{messages.text("match.kickoffUnknown")}</KickoffDate>
@@ -590,12 +593,18 @@ function CardKickoff({ kickoff, locale, phoneFeed }: { kickoff: FixtureSnapshot[
         <VisuallyHidden>{messages.text("match.kickoff")}: </VisuallyHidden>
         <KickoffDate data-kickoff-date>
           <span data-mobile-only>{messages.shortKickoffDate(kickoff)}</span>
-          {phoneFeed && <span data-phone-kickoff>{messages.shortKickoffDate(kickoff, true, "numeric")}</span>}
           <span data-desktop-only>{messages.shortKickoffDate(kickoff, true)}</span>
         </KickoffDate><Dot aria-hidden="true">·</Dot>
         <KickoffTime data-kickoff-time>{messages.kickoffTime(kickoff)}</KickoffTime>
       </KickoffDetails>
     </When>;
+}
+
+function DeviceMatchKickoff({ kickoff, locale, prefix, includeYear }: {
+  kickoff: FixtureSnapshot["kickoffAt"]; locale: string; prefix?: ReactNode; includeYear: boolean;
+}) {
+  const messages = useMessages(locale);
+  return <MobileMatchKickoff kickoff={kickoff} messages={messages} prefix={prefix} includeYear={includeYear} />;
 }
 
 function PredictionCell({ prediction, price, reason, locale, children }: {
@@ -634,7 +643,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
   const missingFeaturedPick = publishedMarket && !snapshotPick && filtered === undefined && gatedForecast === null && featuredSuppressed;
   const suppressPick = missingFilteredPick || missingFeaturedPick;
   const featured = retrospective?.pick ?? filtered ?? (publishedMarket && !snapshotPick && !suppressPick
-    && (fixture.status === "scheduled" || fixture.featuredDecisionFrozen || fixture.featuredPrediction?.pricedFallback) ? fixture.featuredPrediction : null);
+    && (fixture.status === "scheduled" || fixture.featuredDecisionFrozen || isPricedFallbackPick(fixture.featuredPrediction)) ? fixture.featuredPrediction : null);
   // Only a published eligible family is locked: forecast null means none was published, and the gated families already
   // name the published markets, so a filter outside them shows the user's no-prediction reason.
   const best = snapshotPick?.family ?? featured?.family ?? (suppressPick ? null : bestCardFamily(fixture, eligible, !publishedMarket));
@@ -670,27 +679,29 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
   const storedPrice = phoneFeed || retrospective || snapshotPick ? null : filtered ? fixture.prices?.find((quote) => quote.family === filtered.key && quote.selection === selection) ?? null
     : featured || fixture.status === "live" ? null : selectedCardPrice(fixture, coreFamily, !publishedMarket);
   const replayPick = retrospective?.pick;
-  const feedPrice = featured?.odds && (!retrospective || replayPick?.historicalOdds) ? displayMarketOddsPrice(featured.odds) : null;
   const historicalReplayPrice = !phoneFeed && selection && replayPick?.historicalOdds && replayPick.odds ? displayMarketOddsPrice(replayPick.odds) : null;
-  const confirmedPrice = retrospective ? historicalReplayPrice : filtered ? filtered.odds : featured?.odds && preMatchPrice
+  const confirmedPrice = phoneFeed ? null : retrospective ? historicalReplayPrice : filtered ? filtered.odds : featured?.odds && preMatchPrice
     ? displayMarketOddsPrice(preMatchPrice) : fixture.status === "live" ? livePrice : preMatchPrice;
   const price = phoneFeed || !selection ? null : snapshotPick ? { price: snapshotPick.odds }
     : confirmedPrice ? { price: confirmedPrice } : storedPrice;
-  const shownPrice = phoneFeed ? feedPrice : price?.price;
-  const oddsKind = historicalReplayPrice || (retrospective && feedPrice) ? "historical-pre-match"
+  const shownPrice = price?.price;
+  const oddsKind = historicalReplayPrice ? "historical-pre-match"
     : (price === storedPrice ? storedPrice?.recovery?.kind : undefined) ?? observation?.kind ?? ((featured?.odds || filtered) && shownPrice ? "pre-match" : undefined);
   const oddsCaption = messages.text("details.odds");
   const stackOddsCaption = `${oddsCaption}:`;
   const stackProbabilityCaption = `${messages.text("match.columns.probabilityCompact")}:`;
-  const oddsLabel = retrospective && (historicalReplayPrice || feedPrice) ? messages.text("touchline.recoveredOdds")
+  const oddsLabel = retrospective && historicalReplayPrice ? messages.text("touchline.recoveredOdds")
     : oddsKind === "pre-match" || oddsKind === "historical-pre-match" ? messages.text("touchline.preMatchOdds") : oddsCaption;
   const quote = featured?.featuredQuote ?? (retrospective?.featuredDecisionSealed ? replayPick?.historicalOdds : undefined);
   const oddsDescription = `${oddsLabel}: ${shownPrice ?? messages.text("outcome.unavailable")}${shownPrice && quote ? ` · ${bookmakerOddsSource(quote, messages)}` : ""}`;
   const valueDescription = featuredPriceValueText(featured, price?.price, messages);
-  const source = prediction?.item.market.source;
+  const mobileSource = prediction?.item.market.source;
+  const source = snapshotPick ? null : mobileSource;
   const sourceName = !phoneFeed && retrospective ? messages.text("touchline.retrospective") : source ? messages.text(`market.source.${source}`) : null;
-  const sourceMarker = source ? <ForecastSourceLabel source={source} messages={messages} label={sourceName ?? undefined} /> : null;
   const tierDescription = featuredPickStatusText(featured, messages);
+  const fallback = isPricedFallbackPick(featured);
+  const sourceMarker = source ? <ForecastSourceLabel source={source} messages={messages} label={sourceName ?? undefined}
+    fallbackDescription={phoneFeed && fallback ? tierDescription ?? undefined : undefined} /> : null;
   const pickDescription = [sourceName, tierDescription, !phoneFeed && valueDescription].filter(Boolean).join(" · ");
   const valueLabel = <FeaturedPriceValue description={valueDescription} messages={messages} />;
   const selectionContext = snapshotPick ? slipMarketDisplayContext(snapshotPick.family, snapshotPick.selection)
@@ -705,17 +716,14 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
       ? { minimumFractionDigits: 1, maximumFractionDigits: 1 } : undefined) })
     : messages.text(prediction.probability.labelKey === "probability.less-than-one" ? "probability.compact.less-than-one" : "probability.compact.more-than-ninety-nine"));
   const feedMarket = <FittedCardText full={family} />;
-  const confidence = featured?.confidence;
+  const confidence = featured?.confidence ?? snapshotPick?.confidence;
   const probability = percent ? <FeaturedProbability value={percent} confidence={confidence} messages={messages} /> : null;
-  const fallbackLabel = featured?.pricedFallback ? <FeaturedPickStatus pick={featured} description={tierDescription} /> : null;
-  const feedPickLine = pick && <FeedPickLine data-pick-line data-pick-label>
+  const inlineProbability = percent ? <FeaturedProbability value={percent} confidence={confidence} messages={messages} parenthesized /> : null;
+  const fallbackLabel = !phoneFeed && featured?.pricedFallback ? <FeaturedPickStatus pick={featured} description={tierDescription} /> : null;
+  const feedPick = pick && <FeedPickLine data-pick-line data-pick-label>
     {sourceMarker}
-    <FittedCardText full={pick} probability={percent ? <FeaturedProbability value={percent} confidence={confidence} messages={messages} parenthesized /> : null} />
-    {feedPrice && <PickEvidence data-card-odds data-odds-kind={oddsKind} title={oddsDescription}>
-      <VisuallyHidden>{oddsLabel} </VisuallyHidden>{feedPrice}
-    </PickEvidence>}
+    <FittedCardText full={pick} probability={inlineProbability} />
   </FeedPickLine>;
-  const feedPick = fallbackLabel && feedPickLine ? <FeedPickDetails>{feedPickLine}{fallbackLabel}</FeedPickDetails> : feedPickLine;
   const unlockAction = gated && !offline ? <UnlockButton locale={locale} signedIn={signedIn} returnTo={unlockReturnTo}
     label={unlockLabel} {...(feedLocked ? { guestView: "login", cardTitle: title } : {})} /> : null;
   const locked = !retrospective && fixture.cycle?.state === "closed";
@@ -745,9 +753,12 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
     ? matchScoreDescription(display, { home, away }, messages, final, snapshotPick !== undefined) : undefined;
   const missing = gated || prediction || missingFeaturedPick ? null : noPickReason(fixture);
   const noForecast = publishedMarket && !fixture.forecast && !snapshotPick && !prediction;
-  const noPickLabel = messages.text(noForecast ? "match.noForecast" : missingFeaturedPick ? "match.noQualifyingPick" : "match.noPick");
-  const reason = missing ? messages.text(`match.noPickReason.${missing}`) : null;
-  const absenceTitle = noForecast || missingFeaturedPick ? [noPickLabel, reason].filter(Boolean).join(" · ") : null;
+  const feedAbstained = phoneFeed && !noForecast && (missingFeaturedPick || missingFilteredPick);
+  const noPickLabel = messages.text(noForecast ? "match.noForecast" : feedAbstained ? "match.feedNoPick"
+    : missingFeaturedPick ? "match.noQualifyingPick" : "match.noPick");
+  const reason = feedAbstained ? messages.text("match.feedNoPickReason")
+    : missing ? messages.text(`match.noPickReason.${missing}`) : null;
+  const absenceTitle = noForecast || missingFeaturedPick || feedAbstained ? [noPickLabel, reason].filter(Boolean).join(" · ") : null;
   const abstention = !phoneFeed && absenceTitle ? <NoRecommendedPick data-featured-abstention={missingFeaturedPick ? "" : undefined}
     data-pick-absence={noForecast ? "no-forecast" : "no-qualifying-pick"} title={absenceTitle}>
     <CircleMinusIcon /><VisuallyHidden>{absenceTitle}</VisuallyHidden>
@@ -783,8 +794,9 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
         </PickLine> : abstention ?? <strong data-pick-label data-no-pick={missing ?? undefined}>{noPickLabel}</strong>}
       </>}
       pick={phoneFeed && !offline && !gated ? feedPick
-        ?? <strong data-pick-label data-no-pick={missing ?? undefined} title={absenceTitle ?? undefined}>{noPickLabel}</strong> : undefined}
-      odds={<span data-card-odds data-pick-price={prediction ? "" : undefined} data-odds-kind={oddsKind}
+        ?? <span data-pick-label data-no-pick-label data-no-pick={missing ?? undefined}
+          title={absenceTitle ?? undefined}>{noPickLabel}</span> : undefined}
+      odds={phoneFeed ? undefined : <span data-card-odds data-pick-price={prediction ? "" : undefined} data-odds-kind={oddsKind}
         title={oddsDescription}>{price?.price ?? "—"}{historicalReplayPrice && <VisuallyHidden> {oddsLabel}</VisuallyHidden>}
         {valueLabel}</span>}
       probability={gated ? <span data-public-probability>{publicChanceLabel}</span> : <span data-pick-value>{probability ?? "—"}</span>}
@@ -792,14 +804,28 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
         : !phoneFeed && !gated && !prediction && reason && !abstention ? <span data-no-pick-reason>{reason}</span> : null}
     />;
   }
+  const redesignedMobile = phoneFeed || accessReturnTo !== undefined;
+  const index = position === undefined ? null
+    : <Index position={position} $wrap={position > 9_999} aria-hidden="true" data-row-number>{messages.number(position)}</Index>;
+  const homeTeam = <CardTeam team={fixture.homeTeam} side="home" name={home} eager={eagerLogos} result={lead > 0 ? "win" : lead < 0 ? "loss" : null}
+    standing={liveLead > 0 ? "ahead" : liveLead < 0 ? "behind" : null} />;
+  const awayTeam = <CardTeam team={fixture.awayTeam} side="away" name={away} eager={eagerLogos} result={lead < 0 ? "win" : lead > 0 ? "loss" : null}
+    standing={liveLead < 0 ? "ahead" : liveLead > 0 ? "behind" : null} />;
+  const progress = showProgress && (!redesignedMobile || phoneFeed || !gated)
+    ? <MatchState fixture={fixture} display={display} description={scoreDescription} lead={lead} clock={clock}
+      messages={messages} snapshot={snapshotPick !== undefined} phoneFeed={phoneFeed} mobileFixture={redesignedMobile} /> : null;
   return <Card tabIndex={-1} aria-labelledby={titleId} data-fixture-id={fixture.fixtureId} data-market={gated ? undefined : shownFamily}
     $headerResult={headerResult} data-match-header-result={headerResult}
-    data-status={fixture.status} data-mobile-locked={gated && !offline ? "" : undefined} data-mobile-design="team-stack"
+    data-status={fixture.status} data-mobile-locked={gated && !offline ? "" : undefined}
+    data-mobile-match-card={redesignedMobile ? "" : undefined} data-mobile-design={redesignedMobile ? "fixture" : "team-stack"}
     data-numbered={position !== undefined ? "" : undefined} data-phone-feed-card={phoneFeed || undefined}>
     <VisuallyHidden as={`h${headingLevel}`} id={titleId}>{titleNote ? `${title}, ${titleNote}` : title}</VisuallyHidden>
-    <Meta data-ledger-meta>
-      {position !== undefined && <Index position={position} $wrap={position > 9_999} aria-hidden="true" data-row-number>{messages.number(position)}</Index>}
-      <CardKickoff kickoff={fixture.kickoffAt} locale={locale} phoneFeed={phoneFeed} />
+    {redesignedMobile ? <Meta data-ledger-meta>
+      <DeviceMatchKickoff kickoff={fixture.kickoffAt} locale={locale} includeYear={phoneFeed} prefix={index} />
+      <MobileMatchCompetition country={country} league={competition} logo={fixture.competition.logoUrl} flag={flagUrl} offline={offline} />
+    </Meta> : <Meta data-ledger-meta>
+      {index}
+      <CardKickoff kickoff={fixture.kickoffAt} locale={locale} />
       <League title={country ?? undefined} data-ledger-competition>
         <CountryDetails data-country data-ledger-country aria-hidden="true">
           <CompetitionCountryFlag url={flagUrl} country={country} offline={offline} />
@@ -807,19 +833,17 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
         </CountryDetails>
         <CompetitionLogo url={offline ? null : fixture.competition.logoUrl} country={country} /><LeagueName title={competition}><span data-mobile-only data-ledger-name>{compactLeagueName(competition)}</span><span data-desktop-only>{competition}</span></LeagueName>
         {country && <VisuallyHidden>, {country}</VisuallyHidden>}</League>
-    </Meta>
-    <Teams data-ledger-teams>
-      <CardTeam team={fixture.homeTeam} side="home" name={home} eager={eagerLogos} result={lead > 0 ? "win" : lead < 0 ? "loss" : null}
-        standing={liveLead > 0 ? "ahead" : liveLead < 0 ? "behind" : null} />
-      <CardTeam team={fixture.awayTeam} side="away" name={away} eager={eagerLogos} result={lead < 0 ? "win" : lead > 0 ? "loss" : null}
-        standing={liveLead < 0 ? "ahead" : liveLead > 0 ? "behind" : null} />
-      {showProgress && <MatchState fixture={fixture} display={display} description={scoreDescription} lead={lead} clock={clock}
-        messages={messages} snapshot={snapshotPick !== undefined} phoneFeed={phoneFeed} />}
-    </Teams>
-    {phoneFeed && !offline ? !gated && <FeedFacts data-ledger-facts data-pick-state={pickState} data-result={result}>
-      {feedPick && <span data-ledger-field="market">{feedMarket}</span>}
-      <span data-ledger-field="prediction" data-no-pick={missing ?? undefined} title={absenceTitle ?? undefined}>{feedPick ?? noPickLabel}</span>
-    </FeedFacts> : <Pick $family={coreFamily} data-ledger-facts data-pick-state={pickState} data-result={result}>
+    </Meta>}
+    {redesignedMobile ? <MobileMatchup home={homeTeam} away={awayTeam} center={progress} />
+      : <Teams data-ledger-teams>{homeTeam}{awayTeam}{progress}</Teams>}
+    {redesignedMobile ? !gated && (pick ? <MobileMatchPrediction market={family} pick={pick} probability={inlineProbability}
+      source={phoneFeed ? sourceMarker : mobileSource ? <ForecastSourceLabel source={mobileSource} messages={messages} /> : null}
+      odds={snapshotPick && shownPrice ? <span data-ledger-field="odds" data-leg-odds title={oddsDescription}>
+        <span data-number-label>{oddsCaption}: </span><strong>{shownPrice}</strong>
+      </span> : null}
+      title={forecastDescription ?? undefined} pickState={pickState} />
+      : <MobileMatchPrediction note={offline ? "Unavailable offline" : noPickLabel} reason={missing} pickState={pickState} title={absenceTitle ?? undefined} />)
+      : <Pick $family={coreFamily} data-ledger-facts data-pick-state={pickState} data-result={result}>
       <MarketName $family={coreFamily} data-ledger-field="market" aria-hidden={gated ? undefined : true} title={gated ? undefined : family}>
         <span data-pick-value="">{gated ? null : family}</span>
       </MarketName>

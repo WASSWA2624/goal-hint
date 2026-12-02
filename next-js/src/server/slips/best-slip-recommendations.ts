@@ -98,6 +98,7 @@ function featuredSlipCandidates(record: StoredMatchFeedRecord, goals: FeaturedGo
   return [...offers.values()].flatMap((offer): PricedFeaturedSelection[] =>
     !offer || official?.status === "priced" && !officialBestPickQuoteIsEligible(offer, at, official.policy) ? [] : [
     { ...reference, ...supported, competition: record.competition, odds: displayMarketOddsPrice(offer.decimal), oddsBasis: "bookmaker",
+      ...(pick.confidence === undefined ? {} : { confidence: pick.confidence }),
       bookmaker: { id: offer.bookmakerId, name: offer.bookmakerName }, offer },
   ]);
 }

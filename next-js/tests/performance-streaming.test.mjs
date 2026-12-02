@@ -216,25 +216,35 @@ test("a quote grant received and revoked mid-query cannot price stored picks", a
   const child = spawnSync(process.execPath, ["--conditions=react-server", "--experimental-test-module-mocks", "--input-type=module"], {
     cwd: new URL("../", import.meta.url), encoding: "utf8", timeout: subprocessTimeoutMs,
     input: `
+      import assert from "node:assert/strict";
       import { mock } from "node:test";
       import { performanceRecord, performanceSnapshot } from "./tests/helpers/performance-fixtures.mjs";
       const snapshot = performanceSnapshot([performanceRecord()]), record = snapshot.records[0];
       const key = record.revision.id + ":match-result:" + record.revision.candidate.markets["match-result"].market.selection;
+      const observedGrants = [];
       mock.module("./src/server/performance/performance-read.ts", { exports: {
         readPerformanceBatches: async function* (_tx, _query, _scope, grant) {
+          observedGrants.push(grant);
           yield { ...snapshot, quotes: grant ? new Map([[key, "2.25"]]) : new Map() };
         },
       } });
       const { createPerformanceService } = await import("./src/server/performance/performance-service.ts");
       const approvals = [false, true, true, false];
       let calls = 0;
+      // The locked research fixture has no official close decision.
+      const tx = { $queryRaw: async query => {
+        assert.match(query.sql, /featuredDecisionJson/);
+        return [];
+      } };
       const service = createPerformanceService({ competitionIds: [39],
-        database: { transaction: async (operation) => operation({}) },
+        database: { transaction: async (operation) => operation(tx) },
         clock: { now: () => Date.parse("2026-10-28T09:00:00Z") },
         quoteBinding: { bookmakerId: 1, maximumAgeMs: 60_000,
           verifyPublicDisplay: () => approvals[calls++] ?? false },
       });
       const report = await service.query(new URLSearchParams("market=match-result"));
+      assert.ok(calls >= approvals.length);
+      assert.deepEqual(observedGrants, [null, null]);
       process.stdout.write(JSON.stringify(report.cells[0].returns));
     `,
   });

@@ -77,7 +77,7 @@ export function FeedMarketPickerDialog({ id, locale, editor, value, locked, publ
   const selectionCount = selectedIds.filter(pick => availableIds.has(pick)).length + kept.length;
   const selectedOnly = view.open === open && view.selectedOnly && selectionCount > 0;
   const selected = new Set(selectedIds);
-  const resultsBusy = !locked && publishedMarkets === undefined && !marketsUnavailable;
+  const resultsBusy = open && !locked && publishedMarkets === undefined && !marketsUnavailable;
 
   function results(query: string) {
     if (!editor) return null;

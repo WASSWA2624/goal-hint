@@ -15,6 +15,7 @@ import type { SubscriptionPlanView } from "@/domain/subscription-plans";
 import type { UserCreditSummary, UserPaymentPage, UserPaymentRow, UserWalletPage } from "@/domain/user-records";
 import { formatCredit, formatCreditChange, walletKindLabels, walletRules, type WalletEntryView } from "@/domain/wallet";
 import { createMessages } from "@/i18n/messages";
+import { authCopy } from "@/i18n/messages/auth";
 import { ActionButton, Badge, CheckField, FieldBlock, FieldError, FieldRow } from "./admin-form";
 import { CheckoutReview, type CheckoutReviewDetail } from "./checkout-review";
 import { ActionNotices, type CodeAction } from "./code-tools";
@@ -338,13 +339,13 @@ function DeviceFact({ device, number }: { device: Device; number: number }) {
   return <DeviceBody>
     <RowTitle>Device {number}</RowTitle>
     <RowMeta>Platform and browser unavailable</RowMeta>
-    <RowMeta>Signed in <EatTime at={device.createdAt} /></RowMeta>
+    <RowMeta>{authCopy.deviceSignedIn} <EatTime at={device.createdAt} /></RowMeta>
     <RowMeta>Last activity <EatTime at={device.lastSeenAt} /></RowMeta>
   </DeviceBody>;
 }
 
 export function UserDeviceLogoutConfirmation({ devices, selectedIds }: { devices: readonly Device[]; selectedIds: readonly string[] }) {
-  return <RowList aria-label="Devices to log out">
+  return <RowList aria-label={authCopy.devicesToLogout}>
     {devices.map((device, index) => selectedIds.includes(device.id) && <li key={device.id}><DeviceFact device={device} number={index + 1} /></li>)}
   </RowList>;
 }

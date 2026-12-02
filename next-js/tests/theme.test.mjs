@@ -7,7 +7,7 @@ import { sourceFiles } from "../scripts/lib/theme-audit.mjs";
 import { themeCssVariables } from "../src/styles/theme-css.ts";
 import {
   getServerThemeSnapshot, getThemeSnapshot, resolveThemeMode, setThemePreference,
-  storedThemeMode, subscribeThemePreference, themeStorageKey,
+  storedThemeMode, subscribeThemePreference, themePreferenceAttribute, themeStorageKey,
 } from "../src/styles/theme-preference.ts";
 
 registerHooks({
@@ -278,6 +278,11 @@ test("saved preferences are strict and take precedence over the operating system
 
 function browser(t, { saved = null, dark = false, blocked = false, writeBlocked = false } = {}) {
   const values = new Map(saved === null ? [] : [[themeStorageKey, saved]]);
+  const attributes = new Map();
+  const document = { documentElement: {
+    setAttribute: (name, value) => attributes.set(name, value),
+    removeAttribute: (name) => attributes.delete(name),
+  } };
   const events = new Map();
   const mediaEvents = new Map();
   const media = {
@@ -285,8 +290,10 @@ function browser(t, { saved = null, dark = false, blocked = false, writeBlocked 
     addEventListener: (name, listener) => mediaEvents.set(name, listener),
     removeEventListener: (name) => mediaEvents.delete(name),
   };
-  const previous = globalThis.window;
+  const previous = { window: globalThis.window, document: globalThis.document };
+  globalThis.document = document;
   globalThis.window = {
+    document,
     localStorage: {
       getItem: (key) => { if (blocked) throw new Error("Storage blocked"); return values.get(key) ?? null; },
       setItem: (key, value) => { if (blocked || writeBlocked) throw new Error("Storage blocked"); values.set(key, value); },
@@ -295,8 +302,13 @@ function browser(t, { saved = null, dark = false, blocked = false, writeBlocked 
     addEventListener: (name, listener) => events.set(name, listener),
     removeEventListener: (name) => events.delete(name),
   };
-  t.after(() => { if (previous === undefined) delete globalThis.window; else globalThis.window = previous; });
-  return { values, events, mediaEvents, media };
+  t.after(() => {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete globalThis[name];
+      else globalThis[name] = value;
+    }
+  });
+  return { values, attributes, events, mediaEvents, media };
 }
 
 test("toggling persists, notifies users and synchronizes other tabs", (t) => {
@@ -307,36 +319,46 @@ test("toggling persists, notifies users and synchronizes other tabs", (t) => {
   assert.equal(getThemeSnapshot(), "light");
   setThemePreference("dark");
   assert.equal(state.values.get(themeStorageKey), "dark");
+  assert.equal(state.attributes.get(themePreferenceAttribute), "dark");
   assert.equal(getThemeSnapshot(), "dark");
   assert.equal(notifications, 1);
   state.values.set(themeStorageKey, "light");
-  state.events.get("storage")({ key: themeStorageKey });
+  state.events.get("storage")({ key: themeStorageKey, newValue: "light" });
   assert.equal(getThemeSnapshot(), "light");
+  assert.equal(state.attributes.get(themePreferenceAttribute), "light");
   assert.equal(notifications, 2);
   state.events.get("storage")({ key: "unrelated" });
   assert.equal(notifications, 2);
+  state.values.delete(themeStorageKey);
+  state.events.get("storage")({ key: null, newValue: null });
+  assert.equal(state.attributes.has(themePreferenceAttribute), false);
+  assert.equal(getThemeSnapshot(), "dark");
+  assert.equal(notifications, 3);
   unsubscribe();
   assert.equal(state.events.size, 0);
   assert.equal(state.mediaEvents.size, 0);
 });
 
 test("a blocked storage setting still permits toggling without throwing", (t) => {
-  browser(t, { blocked: true });
+  const state = browser(t, { blocked: true });
   assert.doesNotThrow(() => setThemePreference("dark"));
   assert.equal(getThemeSnapshot(), "dark");
+  assert.equal(state.attributes.get(themePreferenceAttribute), "dark");
   setThemePreference("light");
   assert.equal(getThemeSnapshot(), "light");
+  assert.equal(state.attributes.get(themePreferenceAttribute), "light");
 });
 
 test("a full storage quota does not prevent changing an existing saved theme", (t) => {
   const state = browser(t, { saved: "light", writeBlocked: true });
   const unsubscribe = subscribeThemePreference(() => {});
   t.after(unsubscribe);
-  state.events.get("storage")({ key: themeStorageKey });
+  state.events.get("storage")({ key: themeStorageKey, newValue: "light" });
   assert.equal(getThemeSnapshot(), "light");
   setThemePreference("dark");
   assert.equal(state.values.get(themeStorageKey), "light");
   assert.equal(getThemeSnapshot(), "dark");
+  assert.equal(state.attributes.get(themePreferenceAttribute), "dark");
 });
 
 

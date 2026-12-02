@@ -26,11 +26,11 @@ const ShootoutScore = styled.span`
   font-weight: var(--gh-weight-medium);
 `;
 
-export function ScoreFigures({ home, away, lead = 0, shootout }: {
-  home: string; away: string; lead?: number; shootout?: Readonly<{ home: string; away: string }> | null;
+export function ScoreFigures({ home, away, lead = 0, shootout, separator = "–" }: {
+  home: string; away: string; lead?: number; shootout?: Readonly<{ home: string; away: string }> | null; separator?: string;
 }) {
   return <><span data-score-home data-loss={lead < 0 || undefined}>{home}{shootout && <ShootoutScore data-shootout-score>({shootout.home})</ShootoutScore>}</span>
-    <span data-score-separator>–</span><span data-score-away data-loss={lead > 0 || undefined}>{away}{shootout && <ShootoutScore data-shootout-score>({shootout.away})</ShootoutScore>}</span></>;
+    <span data-score-separator>{separator}</span><span data-score-away data-loss={lead > 0 || undefined}>{away}{shootout && <ShootoutScore data-shootout-score>({shootout.away})</ShootoutScore>}</span></>;
 }
 
 export function matchScoreDescription(display: ReturnType<typeof matchCardScore>, names: Readonly<{ home: string; away: string }>,

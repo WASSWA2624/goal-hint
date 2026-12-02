@@ -12,7 +12,6 @@ export async function verifyBestSlipsFilters(page, origin, widths = [320, 360, 3
       await page.reload();
       await page.waitForFunction(mode => document.querySelector('meta[name="color-scheme"]')?.content === mode, mode, { timeout: 15_000 });
       await page.evaluate(() => document.fonts.ready);
-      if (width >= 1024) await page.waitForFunction(() => document.querySelector("[data-performance-period]")?.textContent.includes("11:00 EAT"), null, { timeout: 15_000 });
       const trigger = page.locator("[data-best-slips-filter-trigger]"), bar = page.locator("[data-best-slips-applied]");
       assert((await trigger.innerText()).trim() === (width >= 1024 ? "Advanced Filters" : "Filters"), "The trigger uses the breakpoint-specific label");
       const geometry = await trigger.evaluate(button => {
@@ -25,7 +24,6 @@ export async function verifyBestSlipsFilters(page, origin, widths = [320, 360, 3
           return box.left >= list.left - 1 && box.right <= list.right + 1;
         }).length;
         const selection = bar.querySelector("[data-applied-selection]"), count = bar.querySelector("[data-best-slips-summary]").getBoundingClientRect();
-        const heading = summary.querySelector("[data-performance-heading]"), title = heading.querySelector("h2").getBoundingClientRect();
         const visibleCards = [...figures.children].filter(card => card.getClientRects().length);
         const fiveDigitsFit = visibleCards.every(card => {
           const label = card.querySelector("dt"), values = card.querySelector("dd"), count = values.firstElementChild, percentage = values.lastElementChild;
@@ -58,30 +56,25 @@ export async function verifyBestSlipsFilters(page, origin, widths = [320, 360, 3
           separation: bounds.top - cards.bottom, countAtEnd: bounds.right - count.right <= 9,
           firstSlipGap: document.querySelector("[data-slip-list]").getBoundingClientRect().top - bounds.bottom,
           summaryPaddingEnd: parseFloat(getComputedStyle(bar).paddingBottom),
-          headingGap: cards.top - heading.getBoundingClientRect().bottom,
-          headingPaddingStart: parseFloat(getComputedStyle(heading).paddingTop),
-          headingPaddingEnd: parseFloat(getComputedStyle(heading).paddingBottom),
           fits: document.documentElement.scrollWidth <= innerWidth, coarse: matchMedia("(pointer: coarse)").matches,
           height: action.height, controlHeight: parseFloat(getComputedStyle(button).getPropertyValue("--form-control-height")),
-          background: getComputedStyle(bar).backgroundColor, titleAligned: Math.abs(title.left - cards.left) < 1,
+          background: getComputedStyle(bar).backgroundColor,
           labelsAligned: Math.abs(selection.getBoundingClientRect().left - cards.left) < 1,
-          title: heading.querySelector("h2").textContent, period: summary.querySelector("[data-performance-period]").textContent };
+          metadataCount: summary.querySelectorAll("[data-performance-heading], [data-performance-period], [data-summary-priced-fallbacks]").length };
       });
       assert(geometry.sameRow && geometry.inOrder && geometry.calendarDay === "13" && geometry.visibleTiles >= 3
         && (width !== 320 || geometry.visibleTiles === 3), `${mode}/${width}: date navigation layout ${JSON.stringify(geometry)}`);
       assert(geometry.columns === (width >= 1024 ? 6 : 3) && geometry.rows === (width >= 1024 ? 1 : 2) && geometry.fiveDigitsFit,
         `${mode}/${width}: six performance cards and their figures fit the shared grid ${JSON.stringify(geometry)}`);
       assert(geometry.fits && (width < 1024 || geometry.countAtEnd) && geometry.height >= geometry.controlHeight, "Controls and result counts fit shared metrics");
-      assert(geometry.title === "Today’s performance" && geometry.titleAligned && geometry.labelsAligned, "Section labels align with the outer card rail");
-      assert(geometry.headingGap <= 1.5 && geometry.headingGap >= 0 && geometry.headingPaddingEnd === 0, "The heading and date sit directly above the performance cards");
-      assert(geometry.headingPaddingStart <= 4 && geometry.calendarStroke === "1.5", "Heading spacing and the light outline are preserved");
+      assert(geometry.metadataCount === 0 && geometry.labelsAligned, "Performance cards omit supplemental text and align with the browsing labels");
+      assert(geometry.calendarStroke === "1.5", "The calendar retains its light outline");
       assert(geometry.gapAbove >= 2 && geometry.gapBelow >= 2 && Math.abs(geometry.gapAbove - geometry.gapBelow) <= 2,
         `The numeral has balanced padding inside the calendar outline: ${geometry.gapAbove}px above, ${geometry.gapBelow}px below`);
       assert(geometry.order === "all,won,lost,pending,void,cancelled", "Result cards follow the same reading order at every width");
       assert(await page.locator("[data-best-slips-publication]").count() === 0, "The duplicate publication date is removed");
       if (width >= 1024) {
         assert(geometry.background === "rgba(0, 0, 0, 0)" && geometry.separation >= 15.5, "Desktop browsing labels sit on the page with a distinct gap below cards");
-        assert(geometry.period === "13-Oct-2026 · 11:00 EAT", "Today's cards show the actual 24-hour EAT snapshot time");
       }
       const checkCount = async count => {
         if (width < 1024) {

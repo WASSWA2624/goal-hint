@@ -626,16 +626,17 @@ export async function verifyAppLoading(page, origin) {
       await page.setViewportSize({ width, height: 900 });
       await page.evaluate(mode => localStorage.setItem('goal-hint-theme', mode), theme);
       summaryRequests = 0;
-      await page.goto(`${origin}/en/matches`, { waitUntil: 'commit' });
+      await page.goto(`${origin}/en/matches?browser=1`, { waitUntil: 'commit' });
       const summary = page.locator('[data-performance-summary="matches"]').first();
       await summary.waitFor({ state: 'visible' });
+      assert(await summary.getAttribute('aria-busy') === 'true', `${theme}/${width}: summary must render while pending`);
       await page.waitForFunction(mode => document.querySelector('meta[name="color-scheme"]')?.content === mode, theme);
       await page.evaluate(() => document.fonts.ready);
-      assert(await summary.getAttribute('aria-busy') === 'true', `${theme}/${width}: summary must render while pending`);
+      const { height, background, pending } = await summary.evaluate(element => ({ height: element.getBoundingClientRect().height,
+        background: getComputedStyle(element).backgroundColor, pending: element.getAttribute('aria-busy') === 'true' }));
+      assert(pending, `${theme}/${width}: the pending geometry must be measured before the summary is ready`);
       assert(await page.getByRole('progressbar', { name: /loading/i }).count() === 0, 'Streaming performance must keep the header progress quiet');
       assert((await summary.textContent()).includes('Won'), 'Pending summaries retain outcome labels');
-      const height = await summary.evaluate(element => element.getBoundingClientRect().height);
-      const background = await summary.evaluate(element => getComputedStyle(element).backgroundColor);
       if (width === 390) await page.screenshot({ path: `output/playwright/loading-matches-${theme}.png` });
       await page.locator('[data-feed-performance-state="ready"]').waitFor();
       await page.getByRole('progressbar', { name: /loading/i }).waitFor({ state: 'hidden' });
@@ -652,11 +653,42 @@ export async function verifyAppLoading(page, origin) {
       if (width === 390 || width === 1440) await page.screenshot({ path: `output/playwright/ready-matches-${theme}-${width}.png` });
       results.push({ screen: 'matches', theme, width, stableSummaryHeight: height, duplicateSummaryRequests: summaryRequests });
 
-      await page.goto(`${origin}/en/performance?stream=1`, { waitUntil: 'commit' });
+      if (theme === 'light' && width === 390) {
+        const catalogueUrl = '**/api/matches/markets';
+        const catalogue = Promise.withResolvers();
+        const holdCatalogue = async route => {
+          await catalogue.promise;
+          await route.fulfill({ json: { marketPicks: [] } });
+        };
+        const resultsPanel = page.locator('[id$="-markets-results"]');
+        const busyPanel = resultsPanel.and(page.locator('[aria-busy="true"]'));
+        await page.route(catalogueUrl, holdCatalogue);
+        try {
+          assert(await busyPanel.count() === 0, 'A closed Markets dialog without a catalogue stays idle');
+          await page.locator('[data-feed-filters] [data-search-filters]').click();
+          const filters = page.getByRole('dialog', { name: 'Filters', exact: true });
+          assert(await busyPanel.count() === 0, 'Opening Filters leaves the closed Markets dialog idle');
+          await filters.locator('[data-market-trigger]').click();
+          await busyPanel.waitFor({ state: 'visible' });
+          catalogue.resolve();
+          await busyPanel.waitFor({ state: 'detached' });
+          await page.keyboard.press('Escape');
+          await resultsPanel.waitFor({ state: 'hidden' });
+          await page.keyboard.press('Escape');
+          await page.getByRole('progressbar', { name: /loading/i }).waitFor({ state: 'hidden' });
+          results.push({ screen: 'matches', theme, width, marketCatalogueBusyOnlyWhenOpen: true });
+        } finally {
+          catalogue.resolve();
+          await page.unroute(catalogueUrl, holdCatalogue);
+        }
+      }
+
+      await page.goto(`${origin}/en/performance?stream=1&browser=1`, { waitUntil: 'commit' });
       await page.locator('[data-performance-dashboard]').waitFor({ state: 'visible' });
-      assert(await page.locator('#individual-performance').isVisible(), 'Prediction heading must render immediately');
-      assert(await page.locator('#published-performance').isVisible(), 'Publication heading must render immediately');
-      assert(await page.locator('#league-performance').isVisible(), 'League heading must render immediately');
+      await Promise.all(['#individual-performance', '#published-performance', '#league-performance']
+        .map(heading => page.locator(heading).waitFor({ state: 'visible' })));
+      assert(await page.locator('[data-published-slip], [data-prediction-performance]').count() === 0,
+        'The dashboard shell renders all report headings while both reads are pending');
       await page.locator('[data-published-slip]').first().waitFor();
       assert(await page.locator('[data-prediction-performance]').count() === 0, 'The faster publication report must render independently');
       await page.locator('[data-prediction-performance]').first().waitFor();
@@ -672,8 +704,9 @@ export async function verifyAppLoading(page, origin) {
       assert(await page.getByRole('progressbar', { name: /loading/i }).count() === 1, 'Pending Best Slips uses one header progress bar');
       assert(await page.locator('[data-slip-skeleton]').count() === 0, 'Pending Best Slips has no separate skeleton');
       await page.waitForFunction(mode => document.querySelector('meta[name="color-scheme"]')?.content === mode, theme);
-      const artwork = await page.locator('[data-best-slips-loading] [data-header-brand]').evaluate(element => getComputedStyle(element).content);
-      assert(artwork.includes(theme === 'dark' ? 'inverse.svg' : 'primary.svg'), 'Pending header artwork must follow the selected theme');
+      const artwork = await page.locator('[data-mobile-app-header] [data-header-brand]').getAttribute('src');
+      assert(theme === 'dark' ? artwork?.startsWith('data:image/svg+xml,') : artwork?.endsWith('/goal-hint-header-primary.svg'),
+        'Pending header artwork must follow the selected theme');
       assert(await page.locator('[data-best-slips-loading] [data-slip-result="won"]').count() === 1, 'Homepage filters must render while its read is pending');
       await page.screenshot({ path: `output/playwright/loading-home-${theme}.png` });
       await page.locator('[data-best-slips-page]').waitFor({ state: 'visible' });

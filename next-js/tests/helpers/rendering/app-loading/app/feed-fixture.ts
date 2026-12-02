@@ -39,7 +39,8 @@ function fixtureResult(record: { status: string; score: { home: number; away: nu
 
 export function summaryFixture(query: FeedQuery, deep = false) {
   const { at, selected } = fixtureCohort(query, Date.now(), deep);
-  const performance = { total: selected.length + 1, won: 0, lost: 0, pending: 0, void: 0, cancelled: 0, unavailable: 1 };
+  const performance = { total: selected.length + 1, won: 0, lost: 0, pending: 0, void: 0, cancelled: 0, unavailable: 1,
+    pricedFallbacks: Math.min(1, selected.length) };
   for (const record of selected) performance[fixtureResult(record)]++;
   return feedPerformanceReplySchema.parse({ performance, asOf: at, access: scenarios.feed.access, paginationVersion: scenarios.feed.paginationVersion });
 }

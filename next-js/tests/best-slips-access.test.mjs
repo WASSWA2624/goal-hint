@@ -134,7 +134,8 @@ test('unavailable access and archive reads fail closed without publishing an emp
 });
 
 test('mixed early-lost slips release only proved complete original selections and never sidecar picks', () => {
-  const first = publication(today).slip.selections[0], pending = { ...first, fixtureId: 'unfinished', odds: '7.73', probability: .6173, selection: 'away-win' };
+  const first = { ...publication(today).slip.selections[0], source: 'local-engine', confidence: 83 };
+  const pending = { ...first, fixtureId: 'unfinished', odds: '7.73', probability: .6173, selection: 'away-win', source: 'api-football', confidence: 67 };
   const view = { ...publication(today), outcome: 'lost', status: 'lost', completed: false,
     completedFixtureIds: [first.fixtureId], slip: { ...publication(today).slip, selections: [first, pending] },
     matchStates: [{ fixtureId: pending.fixtureId, family: pending.family, selection: pending.selection, status: 'live',
@@ -143,9 +144,11 @@ test('mixed early-lost slips release only proved complete original selections an
   for (const viewer of [guest, expired]) {
     const safe = gateBestSlips(input, viewer), preview = safe.slips[0].preview;
     assert.equal(preview.length, 2); assert.equal(preview[0].pick.selection, first.selection);
+    assert.equal(preview[0].pick.source, first.source);
+    assert.equal(preview[0].pick.confidence, first.confidence);
     assert.equal(preview[1].pick, null); assert.equal(preview[1].fixture.status, 'live');
     assert.equal(preview[1].fixture.forecast, null); assert.equal(preview[1].fixture.cycleId, null);
-    assert.doesNotMatch(JSON.stringify(safe), /7\.73|0\.6173|away-win|completedFixtureIds|matchStates/);
+    assert.doesNotMatch(JSON.stringify(safe), /7\.73|0\.6173|away-win|api-football|"confidence":67\b|completedFixtureIds|matchStates/);
     assert.deepEqual(gateBestSlips(safe, viewer), safe, 'the page and HTTP final projection is idempotent');
   }
   assert.equal(JSON.stringify(input), raw);

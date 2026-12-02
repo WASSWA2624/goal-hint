@@ -184,6 +184,9 @@ test("memoized cards notice every observation field an equal-version refresh can
     assert.equal(sameCardFixture(previous, merge(change)), false);
   }
   assert.equal(sameCardFixture(previous, { ...previous, dataVersion: "99" }), false);
+  const featuredPrediction = { key: "total-goals", family: "total-goals", selection: "under", probability: 0.96, source: "local-engine" };
+  assert.equal(sameCardFixture({ ...previous, featuredPrediction },
+    { ...previous, featuredPrediction: { ...featuredPrediction, confidence: 83 } }), false);
 });
 
 test("live clock maps provider phases, hides paused minutes and requires a live fixture", () => {
@@ -284,11 +287,12 @@ async function styledBlock(name) {
   return { all: match[1], tile: tileStart < 0 ? match[1] : match[1].slice(tileStart) };
 }
 
-test("Team stack cards retain the shared identity, settlement and desktop columns", async () => {
+test("match cards use the redesigned phone layout and retain the generic preview and desktop columns", async () => {
   const source = await cardSource;
   const card = (await styledBlock("Card")).tile.split("${table}")[0];
-  assert.match(source, /data-mobile-design="team-stack"/u);
+  assert.match(source, /data-mobile-design=\{redesignedMobile \? "fixture" : "team-stack"\}/u);
   assert.match(card, /\$\{teamStackStyles\}/u);
+  assert.match(card, /\$\{mobileMatchCardStyles\}/u);
   assert.match(source, /<Meta data-ledger-meta>/u);
   assert.match(source, /<Teams data-ledger-teams>/u);
   assert.ok(source.indexOf("<Meta data-ledger-meta>") < source.indexOf("<Teams data-ledger-teams>"));
@@ -311,8 +315,12 @@ test("card picks use the shared display mode and retain the access messages", as
 
 test("Clean ledger kickoff precedes league metadata and uses the shared date and 24-hour clock with zone", async () => {
   const source = await cardSource;
-  const metadata = source.slice(source.indexOf("<Meta data-ledger-meta>"), source.indexOf("</Meta>"));
-  assert.ok(metadata.indexOf("<CardKickoff ") < metadata.indexOf("<League "));
+  const shared = await readFile(new URL("../src/components/match/mobile-match-card.tsx", import.meta.url), "utf8");
+  assert.match(source, /<Meta data-ledger-meta>\s*<\w+Kickoff kickoff=\{fixture\.kickoffAt\} [^>]+\/>\s*<MobileMatchCompetition /u);
+  assert.match(source, /<Meta data-ledger-meta>\s*\{index\}\s*<CardKickoff [^>]+\/>\s*<League /u);
+  assert.match(shared, /messages\.shortKickoffDate\(kickoff, includeYear,/u);
+  assert.match(shared, /messages\.kickoffTime\(kickoff\)/u);
+  assert.match(shared, /title=\{messages\.reportingInstant\(kickoff\)\}/u);
   assert.match(source, /messages\.shortKickoffDate\(kickoff\)/u);
   assert.match(source, /messages\.kickoffTime\(kickoff\)/u);
   assert.match(source, /title=\{messages\.reportingInstant\(kickoff\)\}/u);

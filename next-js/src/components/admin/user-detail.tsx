@@ -4,7 +4,7 @@ import { useId, useRef, useState, type FormEvent, type KeyboardEvent, type React
 import { useRouter } from "next/navigation";
 import styled from "styled-components";
 import Link from "@/components/navigation/navigation-link";
-import { authCopy } from "@/i18n/messages/auth";
+import { authCopy, authLabels } from "@/i18n/messages/auth";
 import type { OwnerUser } from "@/domain/owner-members";
 import type { SubscriptionPlanView } from "@/domain/subscription-plans";
 import { userActionLabel, type UserIndividualAction } from "@/domain/user-actions";
@@ -331,13 +331,13 @@ function WorkspaceUserDetail({ account, plans, action, onDeleted, initialAction,
   }
   const access = account.access;
   const footer = tab === "overview" ? <>
-    {footerButton("login", "Edit Login", { disabled: !canEditLogin })}
+    {footerButton("login", authCopy.editLogin, { disabled: !canEditLogin })}
     {footerButton("delete", "Delete or Erase", { danger: true })}
   </> : tab === "access" ? <>
     {footerButton("grant", "Grant Access", { disabled: !access?.canManage, primary: true })}
     {footerButton("trial", "Manage Free Trial", { disabled: !access?.trial.canEnd })}
   </> : tab === "credit" ? footerButton("credit", "Correct Credit", { disabled: erased, primary: true })
-    : tab === "devices" ? footerButton("devices", "Log Out Devices", { disabled: !deviceTargets.length, primary: true }) : null;
+    : tab === "devices" ? footerButton("devices", authCopy.logoutDevicesTitle, { disabled: !deviceTargets.length, primary: true }) : null;
   const removal = dialog === "delete" || dialog === "erase" ? dialog : undefined;
   const accessDialog = dialog === "grant" || dialog === "trial" ? dialog : undefined;
   const formId = `${id}-workspace-action`;
@@ -376,7 +376,7 @@ function WorkspaceUserDetail({ account, plans, action, onDeleted, initialAction,
             {!erased && <TextAction type="button" aria-haspopup="dialog" disabled={action.busy} onClick={() => openDialog("block")}>{blocked ? "Unblock" : "Block"}</TextAction>}
           </AccountStatus>{account.blockedReason && <BlockedNote role="note">{account.blockedReason}</BlockedNote>}</dd></div>
           <div><dt>Registered</dt><dd><AccountDate value={account.createdAt} /></dd></div>
-          <div><dt>Last login</dt><dd><AccountDate value={account.lastSignInAt} /></dd></div>
+          <div><dt>{authCopy.lastLogin}</dt><dd><AccountDate value={account.lastSignInAt} /></dd></div>
           <div><dt>Active devices</dt><dd>{account.devices.length} of 2</dd></div>
           <div><dt>Access</dt><dd>{access?.paidAccess === "off" && !blocked && !erased ? "Paid Access is off"
             : access?.current ? <>{access.current.sourceLabel} · Until <AccountDate value={access.current.endsAt} /></>
@@ -412,14 +412,14 @@ function WorkspaceUserDetail({ account, plans, action, onDeleted, initialAction,
         setCreditRevision(revision => revision + 1); onRefreshDetails?.();
       }} />
     </UserReviewDialog>}
-    {logout && <UserReviewDialog open title="Log Out Devices" busy={action.busy} onClose={closeDialog} footer={<>
+    {logout && <UserReviewDialog open title={authCopy.logoutDevicesTitle} busy={action.busy} onClose={closeDialog} footer={<>
       <ActionButton type="button" disabled={action.busy} onClick={closeDialog}>Cancel</ActionButton>
-      <ActionButton type="submit" form={formId} disabled={action.busy || !validLogout} $variant="primary">Log out</ActionButton>
+      <ActionButton type="submit" form={formId} disabled={action.busy || !validLogout} $variant="primary">{authLabels.signOut}</ActionButton>
     </>}>
       <CompactForm id={formId} method="post" action={path} onSubmit={logOut}>
         <MutedText>Account {identity}</MutedText>
         <ActionNotices action={action} />
-        <MutedText>Log out {logout.ids.length === 1 ? "this device" : `these ${logout.ids.length} devices`}?</MutedText>
+        <MutedText>{authCopy.confirmDeviceLogout(logout.ids.length)}</MutedText>
         <UserDeviceLogoutConfirmation devices={logout.devices} selectedIds={logout.ids} />
       </CompactForm>
     </UserReviewDialog>}
@@ -499,7 +499,7 @@ function EditLogin({ path, phone, action, canManagePasswords, from, onClose }: {
       router.push(`/admin/password-requests?${new URLSearchParams({ requestId: reply.body.requestId })}`);
     } else onClose();
   }
-  return <UserReviewDialog open title="Edit Login" busy={busy} onClose={onClose} footer={<>
+  return <UserReviewDialog open title={authCopy.editLogin} busy={busy} onClose={onClose} footer={<>
     {!partial && review && <ActionButton type="button" disabled={busy} onClick={() => {
       action.clearFeedback(); setReview(undefined);
     }}>Back</ActionButton>}
@@ -511,9 +511,8 @@ function EditLogin({ path, phone, action, canManagePasswords, from, onClose }: {
       <MutedText>Registered number +{formatPhone(phone)}</MutedText>
       <ActionNotices action={action} />
       {partial ? <MutedText role="alert">{partial.message}</MutedText> : review ? <>
-        <h3 ref={reviewHeading} tabIndex={-1}>Review login changes</h3>
-        {review.change && <MutedText>Move remaining access, credit, referral days, and any renewal setting to +{formatPhone(review.change.newPhone)}.
-          Existing reset authorizations for both accounts expire. The original account can still sign in without the transferred benefits.</MutedText>}
+        <h3 ref={reviewHeading} tabIndex={-1}>{authCopy.reviewLoginChanges}</h3>
+        {review.change && <MutedText>{authCopy.reviewLoginTransfer(formatPhone(review.change.newPhone))}</MutedText>}
         {review.resetPassword && <MutedText>Verify control of the {review.change ? "new" : "registered"} number in Password Requests before generating a
           single-use 24-hour link. Completing the reset signs out existing sessions.</MutedText>}
       </> : <>

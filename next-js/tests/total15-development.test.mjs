@@ -128,20 +128,24 @@ test("Builder uses only the exact priced 1.5 outcome from a sealed forecast and 
   const selectionPrices = { [record.fixtureId]: slipPricesFromBookmakers(record, current, ["total-goals"], projected) };
   assert.equal(selectionPrices[record.fixtureId].length, 2);
   const criteria = parseSlipCriteria({ build: "1", markets: "total-goals", "picks.total-goals": "over-1.5",
-    totalMin: "1.01", totalMax: "", teamsMax: "1", probMin: "0" }, today);
+    totalMin: "1.01", totalMax: "", teamsMax: "1", probMin: "75" }, today);
   assert.equal(serializeSlipCriteria(criteria).get("picks.total-goals"), "over-1.5");
   assert.equal(parseSlipCriteria({ markets: "total-goals", "picks.total-goals": ["over-1.5", "under-1.5", "over-2.5", "under-2.5"] },
     today).outcomes["total-goals"].length, 4);
-  const build = (total15Forecast = projected) => createSlipBuildService({ consume: async () => {}, providerOdds: true, clock: { now: () => now },
+  const build = (total15Forecast = projected, buildCriteria = criteria) => createSlipBuildService({ consume: async () => {}, providerOdds: true, clock: { now: () => now },
     readCohort: async (parameters, context) => {
       assert.equal(context.total15, "only");
       const range = resolveFeedDates(parseFeedQuery(parameters, { today }), today);
       return { records: [record], selectionPrices, total15Forecasts: { [record.fixtureId]: total15Forecast },
         asOf: now, today, range: { from: range.startDate, to: range.endDate, ...range.window }, partialCoverage: false, searchLimited: false };
-    } }).query(criteria);
+    } }).query(buildCriteria);
   const result = await build();
   assert.equal(result.state, "generated");
-  assert.equal((await build({ ...projected, probabilities: { "over-1.5": 0.74999, "under-1.5": 0.25001 } })).state, "no-qualifying");
+  const belowMinimum = { ...projected, probabilities: { "over-1.5": 0.74999, "under-1.5": 0.25001 } };
+  assert.equal((await build(belowMinimum)).state, "no-qualifying");
+  const lowerMinimum = await build(belowMinimum, { ...criteria, probMin: 0 });
+  assert.equal(lowerMinimum.state, "generated");
+  assert.equal(lowerMinimum.data.slips[0].selections[0].probability, 0.74999);
   assert.equal((await build({ ...projected, probabilities: { "over-1.5": 0.75, "under-1.5": 0.25 } })).state, "generated");
   const [slip] = result.data.slips, [leg] = slip.selections;
   assert.equal(leg.selection, "over-1.5");

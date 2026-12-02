@@ -1,4 +1,4 @@
-import { presentMarketProbabilities, type AcceptedMarket, type MarketFamily, type MarketSelection, type ProbabilityLabelKey } from "./markets.ts";
+import { presentMarketProbabilities, type AcceptedMarket, type MarketFamily, type MarketSelection, type MarketSource, type ProbabilityLabelKey } from "./markets.ts";
 import type { FixtureSnapshot, liveClockPhases } from "./fixture-snapshot.ts";
 import { isCompletedFixtureStatus, isPlayedFinalStatus, selectionOccurred, type SettlementOutcomeStatus } from "./market-settlement.ts";
 import { recommendationMarket, type DisplayedMarketPick } from "./recommendation-view.ts";
@@ -20,6 +20,8 @@ export function featuredCardPrediction(pick: FeaturedPrediction, publishedAt: Ut
 export type CardSnapshotPick = Readonly<{
   family: SlipMarketFamily; selection: SlipMarketSelection; probability: number; odds: string;
   outcome: "correct" | "incorrect" | "pending" | "void";
+  source?: MarketSource;
+  confidence?: number;
   publishedAt?: UtcInstant;
 }>;
 
@@ -30,7 +32,7 @@ export function snapshotCardPrediction(pick: CardSnapshotPick) {
   const roundedPercent = Math.round(pick.probability * 1000) / 10;
   const labelKey: ProbabilityLabelKey = roundedPercent === 0 && pick.probability > 0 ? "probability.less-than-one"
     : roundedPercent === 100 && pick.probability < 1 ? "probability.more-than-ninety-nine" : "probability.percent";
-  return { item: { market: { family: pick.family, selection: pick.selection, source: null } },
+  return { item: { market: { family: pick.family, selection: pick.selection, source: pick.source ?? null } },
     probability: { probability: pick.probability, roundedPercent, labelKey }, status: pick.outcome,
     publishedAt: pick.publishedAt ?? null, provisional: false };
 }
@@ -128,7 +130,7 @@ export function sameCardFixture(previous: FixtureSnapshot, next: FixtureSnapshot
 }
 function sameFeatured(left: FixtureSnapshot["featuredPrediction"], right: FixtureSnapshot["featuredPrediction"]): boolean {
   return left === right || !!left && !!right && left.key === right.key && left.selection === right.selection &&
-    left.probability === right.probability && left.odds === right.odds && left.source === right.source &&
+    left.probability === right.probability && left.confidence === right.confidence && left.odds === right.odds && left.source === right.source &&
     left.featuredExpectedNetReturn === right.featuredExpectedNetReturn && left.tier === right.tier && left.forecastOnlyReason === right.forecastOnlyReason &&
     left.pricedFallback === right.pricedFallback &&
     left.settlementStatus === right.settlementStatus &&

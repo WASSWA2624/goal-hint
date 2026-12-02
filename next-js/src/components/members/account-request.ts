@@ -47,7 +47,7 @@ export async function accountRequest<T>(path: string, body: Record<string, unkno
     if (navigationActions.has(path) && !("next" in result && localDestination(result.next))) throw new Error(unavailable);
     return result as T;
   } catch (failure) {
-    if (controller.signal.aborted) throw new Error(path === "login" ? "The login request took too long. Try again."
+    if (controller.signal.aborted) throw new Error(path === "login" ? authCopy.loginRequestTimeout
       : "This request took too long. Check your connection and try again.");
     if (failure instanceof TypeError) throw new Error(path === "login" ? "Couldn't connect. Check your internet connection and try again." : unavailable);
     throw failure;

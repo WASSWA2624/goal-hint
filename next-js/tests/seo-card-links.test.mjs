@@ -145,7 +145,7 @@ test("a delivered forecast stays locked for free viewers, and completed matches 
   assert.doesNotMatch(whole, prediction);
   assert.match(whole, /data-premium-notice="true"[^>]*>Unlock predictions</u);
   assert.equal(pickState(finished), "settled");
-  assert.match(finished, /data-pick-selection=""[^>]*title="Home or draw"[^>]*>1X</u);
+  assert.match(finished, /data-pick-selection=""[^>]*title="Home Or Draw"[^>]*>Home Or Draw</u);
   assert.notEqual(pickState(canceled), "locked");
   assert.match(canceled, /data-pick-selection=/u);
 });
@@ -167,8 +167,10 @@ test("published probabilities are visible without promoting them to a recommende
   assert.equal(pickState(guest), "locked");
   assert.doesNotMatch(guest, /No recommended pick/u);
   assert.doesNotMatch(rendered.verdict, /No recommended pick/u);
-  assert.doesNotMatch(rendered.verdict, /data-featured-pick="none"/u);
-  assert.match(rendered.markets, /[1-4] of 4 published/u);
+  assert.match(rendered.verdict, /data-featured-pick="none"/u);
+  assert.match(rendered.markets, /2 of 4 published/u);
+  assert.match(rendered.markets, /data-detail-market="match-result"[^>]*aria-label="[^"]*estimated probability 62%/u);
+  assert.match(rendered.markets, /data-detail-market="double-chance"[^>]*aria-label="[^"]*estimated probability 82%/u);
 });
 
 test("an unpublished fixture card omits bookmaker odds and predictions", () => {

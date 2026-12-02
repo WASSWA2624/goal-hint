@@ -3,6 +3,7 @@ import "server-only";
 import { Zip, ZipDeflate, strToU8 } from "fflate";
 import { z } from "zod";
 import { emptyUserDirectoryQuery, parseUserDirectoryQuery, type UserDirectoryQuery } from "../../domain/user-directory.ts";
+import { authCopy } from "../../i18n/messages/auth.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import type { Prisma } from "../generated/prisma/client.ts";
 import { json, privateHeaders } from "../http/private-http.ts";
@@ -18,7 +19,7 @@ const relationships = "http://schemas.openxmlformats.org/officeDocument/2006/rel
 const packageNamespace = "http://schemas.openxmlformats.org/package/2006";
 const worksheetRowLimit = 1_048_576;
 const pageSize = 200;
-const headers = ["Phone number", "Phone ownership", "Account status", "Registered (UTC)", "Last login (UTC)", "Active devices", "Access"];
+const headers = ["Phone number", "Phone ownership", "Account status", "Registered (UTC)", authCopy.lastLoginUtc, "Active devices", "Access"];
 type ExportRow = readonly (string | number)[];
 const exportInput = z.discriminatedUnion("scope", [
   z.strictObject({ scope: z.literal("selected"), accountIds: z.array(z.uuid().transform(id => id.toLowerCase())).min(1) }),

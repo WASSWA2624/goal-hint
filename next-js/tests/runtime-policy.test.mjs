@@ -159,6 +159,11 @@ test("the complete documented environment example parses safely without approval
     "GOAL_HINT_ODDS_BOOKMAKER_FALLBACK_IDS", "GOAL_HINT_ODDS_BOOKMAKER_SCOPE", "GOAL_HINT_FOOTBALL_ODDS_RIGHTS_REF",
     "GOAL_HINT_TEAM_CODES_IMPORT_ENABLED", "GOAL_HINT_LIVE_DETAILS_ENABLED", "GOAL_HINT_HISTORY_IMPORT_ENABLED",
     "GOAL_HINT_FOOTBALL_RESPONSE_ARCHIVE_ENABLED", "GOAL_HINT_COORDINATED_FOOTBALL_ENABLED", "GOAL_HINT_FOOTBALL_FORECAST_CONCURRENCY", "GOAL_HINT_AI_BILLING_MODE",
+    "GOAL_HINT_FOOTBALL_REQUESTS_PER_SECOND", "GOAL_HINT_FOOTBALL_REQUESTS_PER_MINUTE",
+    "GOAL_HINT_FOOTBALL_ACTIVE_POLL_SECONDS", "GOAL_HINT_FOOTBALL_APPROACH_POLL_SECONDS", "GOAL_HINT_FOOTBALL_IDLE_POLL_SECONDS",
+    "GOAL_HINT_FOOTBALL_LIVE_STATISTICS_SECONDS", "GOAL_HINT_FOOTBALL_LINEUP_LEAD_MINUTES", "GOAL_HINT_FOOTBALL_LINEUP_POLL_MINUTES",
+    "GOAL_HINT_ODDS_SWEEP_HOURS", "GOAL_HINT_ODDS_RECONCILIATION_MINUTES",
+    "GOAL_HINT_OFFICIAL_MIN_CONFIDENCE", "GOAL_HINT_OFFICIAL_MIN_ODDS", "GOAL_HINT_OFFICIAL_PROBABILITY_TIE_BP", "GOAL_HINT_OFFICIAL_ODDS_FRESH_MINUTES",
     "GOAL_HINT_FORECAST_SOURCE_ORDER", "GOAL_HINT_API_PREDICTION_FALLBACK_ENABLED", "GOAL_HINT_RESEARCH_HOSTS",
     "GOAL_HINT_ANALYTICS_ENABLED", "GOAL_HINT_ANALYTICS_SECRET", "GOAL_HINT_ANALYTICS_RETENTION_DAYS", "GOAL_HINT_ANALYTICS_GEO_SOURCE",
     // Administrator credentials are private configuration and do not grant provider capabilities.
@@ -182,8 +187,13 @@ test("the complete documented environment example parses safely without approval
     }
   }
   const { database, probabilitySumTolerance, consistencyTolerance, odds, teamCodes, liveDetails, historyImport,
-    footballResponseArchive, coordinatedFootball, budgets, analytics, forecasts, football, ...unresolvedChoices } = policy.choices;
+    footballResponseArchive, coordinatedFootball, officialBestPick, footballScheduler, budgets, analytics, forecasts, football, ...unresolvedChoices } = policy.choices;
   assert.deepEqual(forecasts, { sourceOrder: "ai-first", apiFallbackEnabled: true, aiPromotionRef: null });
+  assert.deepEqual(officialBestPick, { minimumConfidence: 50, minimumOdds: "1.1", probabilityTieTolerance: 0.01, quoteFreshnessMs: 43_200_000 });
+  assert.deepEqual(footballScheduler, {
+    secondLimit: 10, minuteLimit: 600, activePollMs: 10_000, approachPollMs: 60_000, idlePollMs: 300_000,
+    liveStatisticsMs: 60_000, lineupLeadMs: 5_400_000, lineupIntervalMs: 900_000, oddsSweepMs: 10_800_000, oddsReconciliationMs: 1_800_000,
+  });
   // Consent-gated analytics is on by default but has no credentials, secret or retention override until configured.
   assert.deepEqual(analytics, { enabled: true, adminUsername: null, retentionDays: null, geoSource: "timezone" });
   const { aiBillingMode, ...unresolvedBudgets } = budgets;

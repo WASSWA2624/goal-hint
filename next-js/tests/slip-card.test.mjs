@@ -33,6 +33,10 @@ test('slip cards preserve original fixture facts and the selected alternative wi
   assert.equal(prediction.probability.roundedPercent, 20);
   assert.equal(prediction.item.market.source, null);
   assert.equal(prediction.publishedAt, selection.forecast.publishedAt);
+  const sourced = slipSelectionCard({ ...selection, source: 'api-football' });
+  assert.equal(snapshotCardPrediction(sourced.snapshotPick).item.market.source, 'api-football');
+  const scored = slipSelectionCard({ ...selection, source: 'local-engine', confidence: 0 });
+  assert.equal(scored.snapshotPick.confidence, 0);
 });
 
 test('saved leg scores and supplied outcomes stay separate from an unknown current fixture status', () => {

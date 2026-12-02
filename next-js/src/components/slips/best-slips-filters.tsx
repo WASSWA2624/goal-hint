@@ -105,7 +105,6 @@ export function BestSlipsFilters({ query, appliedQuery = query, today, locale, b
   }
 
   const bounds = resolveBestSlipsDates(appliedQuery, today);
-  const todayScope = bounds.from === today && bounds.to === today;
   const performanceDates = bounds.from && bounds.to ? m.reportingDateRangeCompact(bounds.from, bounds.to) : m.text("bestSlips.filters.allDates");
   const browsingDates = appliedQuery.period === "all" ? scannedDates : bounds;
   const currentRange = browsingDates?.from && browsingDates.to ? m.reportingDateRangeCompact(browsingDates.from, browsingDates.to) : null;
@@ -116,8 +115,8 @@ export function BestSlipsFilters({ query, appliedQuery = query, today, locale, b
   const matchCountRange = rangeLabel(appliedQuery.matchesMin, appliedQuery.matchesMax, (value) => m.number(value));
   const selectDates = (from: ReportingDate, to: ReportingDate = from) => selectBestSlipsDates(appliedQuery, from, to, today);
   return <FiltersPanel aria-label={m.text("bestSlips.filters.title")} aria-busy={busy} data-best-slips-filters>
-    <PerformanceSummary locale={locale} kind="slips" title={m.text(todayScope ? "bestSlips.performance.today" : "performance.summary.title")} counts={statistics ?? null}
-      compactHeader showHeader={false} showCoverage={false} activeResult={appliedQuery.status === "all" ? undefined : appliedQuery.status}
+    <PerformanceSummary locale={locale} kind="slips" counts={statistics ?? null}
+      compactHeader showHeader={false} showPricedFallbacks={false} showCoverage={false} activeResult={appliedQuery.status === "all" ? undefined : appliedQuery.status}
       onResult={(result) => onChange(selectSlipSummaryResult(appliedQuery, result ?? "all"))}
       disabled={busy}
       resultAttributes={(result) => ({ "data-slip-result": result ?? "all" })} />

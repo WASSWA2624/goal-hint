@@ -169,7 +169,7 @@ export function createFeedRoute({ dated = false, read = readPublicMatchFeedList,
       const eagerSummary = !early && view.discovery.home && await browserDocument?.() ? feedPerformanceApiHref(view.query, view.today) : null;
       return <>
         {eagerSummary && <link rel="preload" as="fetch" href={eagerSummary} crossOrigin="anonymous" />}
-        <Suspense fallback={<MatchFeedLoading query={view.query} today={view.today} asOf={view.at} summary={early} />}>
+        <Suspense fallback={<MatchFeedLoading query={view.query} today={view.today} summary={early} />}>
           <Content props={props} streaming preloaded={eagerSummary !== null} early={early} />
         </Suspense>
       </>;

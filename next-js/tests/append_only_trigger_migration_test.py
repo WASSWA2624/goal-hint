@@ -14,9 +14,20 @@ ORIGINAL = "20261012153531_goal_market_extension"
 REPAIR = "20261019174619_append_only_trigger_blocks"
 SHARED_ORIGINAL = "20261029180000_shared_slips"
 SHARED_REPAIR = "20261103180000_shared_slip_trigger_blocks"
+PREDICTION_REPAIR = "20261203123000_dump_safe_prediction_triggers"
+PREDICTION_ORIGINALS = {
+    "20261120160000_november_replay": {
+        "NovemberReplayRevision_no_update", "NovemberReplayRevision_no_delete",
+        "NovemberReplayAction_no_update", "NovemberReplayAction_no_delete", "NovemberReplayProjection_no_delete",
+        "PublicCache_NovemberReplayProjection_update", "PublicCache_NovemberReplayProjection_log",
+    },
+    "20261202182000_fixture_pick_predictions": {"FixturePickPrediction_no_update", "FixturePickPrediction_no_delete"},
+}
 # The body starts after any whitespace, so a single-line `... FOR EACH ROW SIGNAL ...;` is caught as well as a
-# body on the next line. Names may be backquoted.
-TRIGGER = re.compile(r"CREATE (?:OR REPLACE )?TRIGGER `?(\w+)`? (BEFORE|AFTER) (INSERT|UPDATE|DELETE) ON `?(\w+)`? FOR EACH ROW\s+(.*?)(?=\nCREATE |\nDROP |\n\n|\Z)", re.S)
+# body on the next line. Names may be backquoted, and trigger order is outside the body.
+TRIGGER = re.compile(
+    r"CREATE (?:OR REPLACE )?TRIGGER `?(\w+)`? (BEFORE|AFTER) (INSERT|UPDATE|DELETE) ON `?(\w+)`? FOR EACH ROW"
+    r"(?:\s+(?:FOLLOWS|PRECEDES) `?\w+`?)?\s+(.*?)(?=\nCREATE |\nDROP |\n\n|\Z)", re.S)
 # Every CREATE TRIGGER statement, however it is written; TRIGGER must parse each one.
 STATEMENT = re.compile(r"(?im)^[ \t]*CREATE\s+(?:OR\s+REPLACE\s+)?(?:DEFINER\s*=\s*\S+\s+)?TRIGGER\b")
 BLOCK = re.compile(r"BEGIN\n  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = '([^']+)';\nEND(?:;| //)")
@@ -70,6 +81,8 @@ class AppendOnlyTriggerMigrationTests(unittest.TestCase):
             if path.parent.name in {ORIGINAL, SHARED_ORIGINAL}:
                 continue
             for name, _, _, _, body in TRIGGER.findall(committed_text(path)):
+                if name in PREDICTION_ORIGINALS.get(path.parent.name, ()):
+                    continue  # These sealed definitions must be covered by the forward repair below.
                 self.assertRegex(body.strip(), BLOCK_BODY, f"{path.parent.name} {name}")
 
     def test_block_validation_accepts_inline_blocks_but_rejects_single_statements(self):
@@ -99,6 +112,46 @@ class AppendOnlyTriggerMigrationTests(unittest.TestCase):
         self.assertIn(f"'{SHARED_REPAIR}'", overlay)
         self.assertLess(overlay.index("BEGIN NOT ATOMIC"), overlay.index("DROP TRIGGER"))
         self.assertLess(overlay.index("CREATE TRIGGER SharedSlip_no_delete"), overlay.index("INSERT INTO _prisma_migrations"))
+
+    def test_prediction_forward_repair_preserves_every_trigger_and_cache_order(self):
+        sql = committed_text(ROOT / "prisma/migrations" / PREDICTION_REPAIR / "migration.sql")
+        overlay = committed_text(ROOT / "prisma/mariadb" / f"{PREDICTION_REPAIR}.sql")
+        original = {}
+        for migration, names in PREDICTION_ORIGINALS.items():
+            applied = committed_text(ROOT / "prisma/migrations" / migration / "migration.sql")
+            history = triggers(applied)
+            self.assertEqual(set(history), names)
+            self.assertIn(f"('{migration}', '{hashlib.sha256(applied.encode('utf-8')).hexdigest()}')", overlay)
+            original.update(history)
+        repaired, overlaid = triggers(sql), triggers(overlay)
+        self.assertEqual(repaired.keys(), original.keys())
+        self.assertEqual(overlaid.keys(), original.keys())
+        self.assertEqual(len(STATEMENT.findall(sql)), len(original))
+        self.assertEqual(len(STATEMENT.findall(overlay)), len(original))
+        for name, (timing, event, table, body) in original.items():
+            self.assertEqual(repaired[name][:3], (timing, event, table), name)
+            block = repaired[name][3]
+            self.assertEqual(block.split(), f"BEGIN {body} END;".split(), name)
+            self.assertEqual(overlaid[name], (timing, event, table, block.removesuffix(";") + " //"), name)
+            self.assertLess(sql.index(f"DROP TRIGGER IF EXISTS {name};"), sql.index(f"CREATE TRIGGER {name} "))
+
+        updater, logger = "PublicCache_NovemberReplayProjection_update", "PublicCache_NovemberReplayProjection_log"
+        for script in (sql, overlay):
+            self.assertRegex(script, rf"TRIGGER {logger} AFTER UPDATE ON NovemberReplayProjection FOR EACH ROW\s+FOLLOWS {updater}\s+BEGIN")
+            self.assertLess(script.index(f"TRIGGER {updater} AFTER"), script.index(f"TRIGGER {logger} AFTER"))
+        self.assertRegex(overlay, rf"TRIGGER {updater} AFTER UPDATE ON NovemberReplayProjection FOR EACH ROW\s+PRECEDES {logger}\s+BEGIN")
+        checksum = hashlib.sha256(sql.encode("utf-8")).hexdigest()
+        self.assertIn(f"SELECT UUID(), '{checksum}'", overlay)
+        self.assertNotRegex(overlay, r"(?im)^\s*DROP TRIGGER\b")
+        guard = overlay.index("BEGIN NOT ATOMIC")
+        first_trigger = overlay.index("CREATE OR REPLACE TRIGGER")
+        cache_preflight = overlay.index("SELECT COUNT(*) FROM information_schema.TRIGGERS")
+        order_check = overlay.index("SELECT ACTION_ORDER", first_trigger)
+        record = overlay.index("INSERT INTO _prisma_migrations")
+        self.assertLess(guard, cache_preflight)
+        self.assertLess(cache_preflight, first_trigger)
+        self.assertLess(first_trigger, order_check)
+        self.assertLess(order_check, record)
 
     def test_overlay_matches_the_migration_it_records(self):
         migration, overlay = triggers(self.migration), triggers(self.overlay)

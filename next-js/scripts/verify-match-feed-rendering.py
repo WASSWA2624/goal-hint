@@ -7,7 +7,7 @@ import re
 import shutil
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 
-from lib.capture_rendering import captured_directory, unique_options
+from lib.capture_rendering import assert_database_capture, captured_directory, unique_options
 from lib.rendering import ROOT, Server, build_fixture, create_fixture, environment, match, no_match, parse_args, request, run_node, visible_html, write_json
 from lib.runtime import main_guard
 
@@ -27,9 +27,6 @@ def prepare(args):
     include_detail = args.detail or include_history
     if args.reuse:
         directory = captured_directory(args.reuse, "match-feed")
-        log = (directory / "database.log").read_text(encoding="utf-8")
-        match(r"\bfail 0\b", log)
-        no_match(r"\bfail [1-9]", log)
     else:
         directory = create_fixture("match-feed")
         env = environment(MATCH_FEED_PAGE_CAPTURE=str(directory / "scenarios.json"))
@@ -37,11 +34,15 @@ def prepare(args):
         if include_detail:
             env["MATCH_DETAIL_PAGE_CAPTURE"] = str(directory / "detail-scenarios.json")
             files.append("tests/match-detail.integration.mjs")
+        # Feed handoff and pagination each start an isolated database and have separate Node test deadlines.
         run_node(["--conditions=react-server", "--test", "--test-concurrency=1", *files],
-            ROOT, directory / "database.log", env, 360)
+            ROOT, directory / "database.log", env, 660)
+    assert_database_capture(directory)
     scenarios = json.loads((directory / "scenarios.json").read_text(encoding="utf-8"))
     details = json.loads((directory / "detail-scenarios.json").read_text(encoding="utf-8")) if include_detail else None
     assert len(scenarios["today"]["result"]["data"]["records"]) == 30, "Real MySQL acceptance cannot be skipped."
+    for prefix in ("pagination", "pagination-changed"):
+        assert all(f"{prefix}-{page}" in scenarios for page in range(1, 5)), f"Missing SQL capture for {prefix} pages."
     # Exercise the unlocked renderer for genuine full-access projections.
     for scenario in scenarios.values():
         data = scenario["result"].get("data")
@@ -106,10 +107,14 @@ def verify_filter_form(visible, name):
     if "data-feed-performance-section" in filter_form:
         assert filter_form.index("data-feed-performance-section") < filter_form.index("data-date-strip-days")
     assert filter_form.index("data-search-filters") < filter_form.index("data-feed-search")
-    match(r'<button\b[^>]*data-market-trigger="[^"]*"[^>]*>[\s\S]*?<span>Markets</span></button>', filter_form)
-    match(r'<div\b[^>]*data-market-choices="[^"]*"', filter_form)
-    market_inputs = re.findall(r'<input\b[^>]*type="checkbox"[^>]*\bname="market"[^>]*>', filter_form)
-    assert len(market_inputs) == 4, name + ": nested Markets retains native inputs for all four families"
+    market_trigger = match(r'<button\b[^>]*data-market-trigger="[^"]*"[^>]*>[\s\S]*?<span>Markets</span></button>', filter_form).group()
+    dialog_id = re.escape(match(r'\baria-controls="([^"]+)"', market_trigger).group(1))
+    market_dialog = match(r'<dialog\b[^>]*\bid="' + dialog_id + r'"[^>]*>[\s\S]*?</dialog>', filter_form).group()
+    match(r'<dialog\b[^>]*data-slip-criteria-group="markets"[^>]*data-enhanced="false"', market_dialog)
+    market_inputs = re.findall(r'<input\b[^>]*type="checkbox"[^>]*\bname="market"[^>]*\bvalue="([^"]+)"[^>]*>', market_dialog)
+    assert market_inputs == ["match-result", "double-chance", "total-goals", "both-teams-to-score"], (
+        name + ": nested Markets retains native inputs for all four families")
+    match(r'>Apply</button>', market_dialog)
     assert len(re.findall(r'\bdata-feed-dialog=', filter_form)) == 1
     assert len(re.findall(r'>Reset Filters</button>', filter_form)) == 1
     assert len(re.findall(r'>Apply Filters</button>', filter_form)) == 1
@@ -132,6 +137,7 @@ def verify_feed(origin, directory, scenarios):
         no_match("Clear filters", visible)
         verify_filter_form(visible, name)
         no_match('role="slider"|With predictions|Any time|Specific time', visible)
+        no_match(r'data-performance-heading=|data-performance-period=|data-summary-priced-fallback', visible)
         articles = re.findall(r'(<article\b[^>]*data-fixture-id="([^"]+)"[^>]*>)([\s\S]*?)</article>', visible)
         no_match("data-match-table-header", visible, name + ": shared match presentation replaces the former column header")
         data = scenario["result"].get("data")
@@ -148,13 +154,15 @@ def verify_feed(origin, directory, scenarios):
                      "No prediction was locked for this market", article)
             assert record["homeTeam"]["name"] in article and record["awayTeam"]["name"] in article
             match("Kickoff: |Kickoff unavailable", article)
-            prediction = match(r'<span\b[^>]*data-ledger-field="prediction"[^>]*>', article)
-            pick = re.search(r'<span\b[^>]*data-pick-selection=""[^>]*>([^<]+)</span>', article)
+            assert article.index("data-mobile-kickoff") < article.index("data-mobile-competition") < article.index("data-mobile-teams")
+            pick = re.search(r'<strong\b[^>]*\bdata-pick-selection(?:="[^"]*")?[^>]*>([^<]+)</strong>', article)
             if pick:
                 assert pick.group(1) in PREDICTION_LABELS.values(), name + ": full-word prediction"
+                market = match(r'<span\b[^>]*data-ledger-field="market"[^>]*>', article)
                 engine = match(r'<small\b[^>]*data-forecast-source="[^"]+"[^>]*>\s*<svg\b', article)
-                probability = match(r'<span\b[^>]*data-pick-probability[^>]*>\((?:&[lg]t;)?\d+%\)</span>', article)
-                assert prediction.end() <= engine.start() < pick.start() < probability.start(), name + ": engine, pick and inline probability"
+                probability = match(r'<span\b[^>]*data-pick-probability[^>]*>\((?:&[lg]t;)?\d+%\)'
+                                    r'(?:<sup\b[^>]*data-pick-confidence[^>]*>\d+</sup>)?</span>', article)
+                assert market.start() < engine.start() < pick.start() < probability.start(), name + ": market, method, pick and inline probability"
             else:
                 no_match(r'data-forecast-source=|data-pick-probability=', article)
             assert len(re.findall(r"<a\b", article)) == 1
@@ -164,10 +172,10 @@ def verify_feed(origin, directory, scenarios):
             if record["status"] == "scheduled":
                 no_match(r'data-score-home|data-score-away', article)
             no_match(r'/_next/image|\s\$[\w-]+=|data-card-odds=|data-probability-meter=|'
-                     r'data-ledger-field="(?:odds|probability)"|data-public-probability=|Published:', article)
+                     r'data-ledger-field="odds"|data-leg-odds|data-public-probability=|Published:', article)
         # The ascending cohort contains the two published fixtures; the latest-first page does not.
         if name == "earliest":
-            assert len(re.findall(r'data-pick-selection=""', visible)) == 2
+            assert len(re.findall(r'<strong\b[^>]*\bdata-pick-selection(?:="[^"]*")?', visible)) == 2
             match("No prediction locked", visible)
         no_match("prediction jobs completed|Partial fixture coverage|Prediction data unavailable|Score and result updates delayed", visible)
         if name == "historical":
@@ -205,12 +213,12 @@ def verify_status_routes(origin):
          {"when": "today", "tz": "Africa/Kampala", "q": "Club", "league": "league-a", "status": "live"}),
         ({"date": "2026-10-01", "status": "scheduled"}, "/en/matches",
          {"when": "next-30-days", "status": "scheduled"}),
-        ({"when": "tomorrow", "status": "finished"}, "/en/matches", {"status": "finished", "when": "last-30-days"}),
-        ({"period": "next-7-days", "date": "2026-10-01"}, "/en/matches", {"when": "next-7-days"}),
+        ({"when": "tomorrow", "status": "finished"}, "/en/matches", {"status": "finished", "when": "last-30-days", "sort": "kickoff"}),
+        ({"period": "next-7-days", "date": "2026-10-01"}, "/en/matches", {"when": "next-7-days", "result": "pending"}),
         ({"period": "next-3-days", "from": "2026-10-01", "to": "2026-10-04", "q": "Club"}, "/en/matches",
-         {"when": "next-3-days", "q": "Club"}),
+         {"when": "next-3-days", "q": "Club", "result": "pending"}),
         ({"period": "custom", "date": "2026-10-01", "country": "Spain"}, "/en/predictions/2026-10-01",
-         {"country": "Spain"}),
+         {"country": "Spain", "sort": "kickoff"}),
         ({"period": "next-30-days", "status": "live", "timeFrom": "08:00", "timeTo": "10:00", "tz": "Africa/Kampala"}, "/en/matches",
          {"when": "today", "tz": "Africa/Kampala", "status": "live"}),
     ]
@@ -220,7 +228,7 @@ def verify_status_routes(origin):
         location = urlsplit(urljoin(origin, response.headers.get("location", "")))
         assert location.path == path, f"Status/date redirect retains the correct destination: {parameters}"
         expected_query = {name: [value] for name, value in (defaults | expected).items()}
-        assert parse_qs(location.query) == expected_query, f"Synchronized redirect criteria: {parameters}"
+        assert parse_qs(location.query) == expected_query, f"Synchronized redirect criteria for {parameters}: {location.query}"
         assert response.headers.get("set-cookie") is None, "Read-only synchronization must not create visitor state"
     invalid = [
         {"period": "invalid"}, [("period", "today"), ("period", "tomorrow")],
@@ -232,16 +240,17 @@ def verify_status_routes(origin):
         assert response.status == 404, f"Malformed status/date/period values must fail before reading: {parameters}"
     archives = [
         ({"status": "live"}, "/en/matches", {"when": "today", "status": "live"}),
-        ({"period": "next-7-days"}, "/en/matches", {"when": "next-7-days"}),
-        ({"period": "custom", "status": "finished"}, "/en/predictions/2026-10-01", {"status": "finished"}),
-        ({"period": "custom", "to": "2026-10-04"}, "/en/predictions/2026-10-01", {"to": "2026-10-04"}),
+        ({"period": "next-7-days"}, "/en/matches", {"when": "next-7-days", "result": "all"}),
+        ({"period": "custom", "status": "finished"}, "/en/predictions/2026-10-01", {"status": "finished", "sort": "kickoff"}),
+        ({"period": "custom", "to": "2026-10-04"}, "/en/predictions/2026-10-01", {"to": "2026-10-04", "sort": "kickoff"}),
     ]
     for parameters, path, expected in archives:
         response = request(origin, "/route-status-archive/2026-10-01?" + urlencode(parameters))
         assert response.status == 307, f"Legacy archive filter transition redirects before reading: {parameters}"
         location = urlsplit(urljoin(origin, response.headers.get("location", "")))
         expected_query = {name: [value] for name, value in (defaults | expected).items()}
-        assert location.path == path and parse_qs(location.query) == expected_query, f"Legacy archive retains the synchronized filter: {parameters}"
+        assert location.path == path and parse_qs(location.query) == expected_query, (
+            f"Legacy archive retains the synchronized filter for {parameters}: {location.path}?{location.query}")
     print(f"PASS {len(redirects) + len(archives)} status/date redirects and {len(invalid)} invalid-query guards: Live Today, native periods, compatible filters and historical custom dates.")
 
 

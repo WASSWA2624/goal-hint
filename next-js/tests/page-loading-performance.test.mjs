@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { defaultSubscriptionSettings } from '../src/domain/subscription-settings.ts';
 import { registerServerRouteTestLoader, stubRouteComponents as exportsFor } from './helpers/server-route-loader.mjs';
 
 const source = new URL('../src/', import.meta.url).href;
@@ -31,13 +32,14 @@ registerServerRouteTestLoader({ source, modules });
 const { createSubscribeRoute } = await import('../src/app/_components/subscribe-route.tsx');
 const member = { accountId: 'member', tokenHash: 'session', phone: '256700000000', blocked: false, administrator: false };
 const subscription = { activeUntil: '2026-11-01T09:00:00Z', paymentPending: false, creditUgx: 0, autoRenew: false, renewsFromCredit: false };
-const plans = [{ id: 'active', active: true }, { id: 'inactive', active: false }];
+const plans = [{ id: 'active', active: true, priceUgx: 5_000 }, { id: 'inactive', active: false, priceUgx: 5_000 }];
+const paymentSettings = { ...defaultSubscriptionSettings, mtnEnabled: true, mtnNumber: '256770000001', mtnName: 'Test payee' };
 const payment = { acceptedTerms: true, status: null, credit: null };
 const props = { locale: 'en', searchParams: Promise.resolve({}) };
 const nodes = element => !element || typeof element !== 'object' ? [] : [element, ...[element.props?.children].flat().flatMap(nodes)];
 function route({ identity = member, mode = 'on', status = async () => subscription, offers = async () => plans, view = async () => payment, checkout } = {}) {
   return createSubscribeRoute({ plans: offers, services: async () => ({ config: { production: false },
-    settings: { settings: { paywallMode: mode } }, sessions: { verify: async () => identity },
+    settings: { settings: { ...paymentSettings, paywallMode: mode } }, sessions: { verify: async () => identity },
     codes: { subscriptionStatus: status }, payments: { view },
     ...(checkout ? { checkout: { read: checkout } } : {}),
   }) });

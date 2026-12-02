@@ -94,14 +94,18 @@ def main():
         write_json(directory / "app/scenarios.json", json.loads(result.stdout))
         build_fixture(directory, env, timeout=300)
     with Server(directory, env) as server:
+        # Load the route bundle before measuring its independently delayed reads.
+        assert request(server.origin, "/en/performance").status == 200
         status, events = stream(server.origin, "/en/performance?stream=1")
         assert status == 200
         shell_at = next(at for at, html in events if 'data-performance-dashboard' in html)
-        history_at = next(at for at, html in events if 'data-published-slip=' in html)
+        history_index = next(index for index, (_, html) in enumerate(events) if 'data-published-slip=' in html)
+        history_at = events[history_index][0]
         report_at = next(at for at, html in events if 'data-prediction-performance=' in html)
-        assert shell_at < 1.3 and history_at < report_at, (shell_at, history_at, report_at)
-        early = visible_html(next(html for _, html in events if 'data-performance-dashboard' in html))
-        for text in ["Individual predictions", "Published Best Slips", "Results by league", "Apply"]:
+        assert shell_at < 1.3 and shell_at < history_at < report_at, (shell_at, history_at, report_at)
+        # The market filter can push part of the shell into another transport chunk.
+        early = visible_html(events[history_index - 1][1])
+        for text in ["Market research", "Published Best Slips", "Results by league", "Apply period"]:
             assert text in early, text
         assert 'aria-busy="true"' in early
         _, blocked = stream(server.origin, "/en/performance?stream=1&blocking=1")
@@ -110,17 +114,22 @@ def main():
         status, events = stream(server.origin, "/en/matches")
         assert status == 200
         early = next(html for at, html in events if at < 1.3 and 'data-performance-summary="matches"' in html)
-        for text in ["Today’s performance", "Won", "Lost", "Pending", "Void", "Cancelled"]:
+        for text in ["Won", "Lost", "Pending", "Void", "Cancelled"]:
             assert text in visible_html(early), text
         assert 'aria-busy="true"' in early
+        for marker in ("data-performance-heading", "data-performance-period", "data-summary-priced-fallbacks"):
+            assert marker not in visible_html(early), marker
         ready = visible_html(events[-1][1])
         assert 'data-summary-count="all">55<' in ready
         assert "data-summary-predicted" not in ready and "data-summary-unavailable" not in ready
+        assert "data-summary-priced-fallbacks" not in ready
         assert request(server.origin, "/en/matches?page=0").status == 404
         status, home = stream(server.origin, "/en/slips")
         assert status == 200
         home_early = next(html for at, html in home if at < 1.3 and 'data-best-slips-loading' in html)
-        assert 'data-slip-result="won"' in home_early and 'data-performance-period' in home_early
+        assert 'data-slip-result="won"' in home_early
+        for marker in ("data-performance-heading", "data-performance-period", "data-summary-priced-fallbacks"):
+            assert marker not in visible_html(home_early), marker
         assert 'data-best-slips-page' in home[-1][1]
         assert request(server.origin, "/en?when=today").status == 308
         for state in ["unapproved", "reviewed", "priced-picks", "second", "outside", "empty", "unavailable", "pinned", "leagues", "league-outside"]:

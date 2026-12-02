@@ -33,10 +33,10 @@ const MediaImage = styled.img<{ $visible?: boolean }>`
 `;
 
 /** Keep the league icon slot stable and defer crest work until its row is visible. */
-export function CompetitionLogo({ country, url, size = 16, eager = false }: {
-  country: string | null | undefined; url: string | null | undefined; size?: number; eager?: boolean;
+export function CompetitionLogo({ country, url, size = 16, eager = false, allowLocal = false }: {
+  country: string | null | undefined; url: string | null | undefined; size?: number; eager?: boolean; allowLocal?: boolean;
 }) {
-  const original = isSafeRemoteImageUrl(url) ? url : undefined;
+  const original = allowLocal ? cardMediaSource(url) : isSafeRemoteImageUrl(url) ? url : undefined;
   const optimized = original ? providerImageSource(original, size) : undefined;
   const [failed, setFailed] = useState<{ original: string; source: string } | null>(null);
   const [loaded, setLoaded] = useState<string>();
@@ -59,6 +59,11 @@ export function CompetitionLogo({ country, url, size = 16, eager = false }: {
       loading={eager ? "eager" : "lazy"} decoding="async" referrerPolicy="no-referrer"
       $visible={visible} onLoad={() => setLoaded(source)} onError={() => setFailed({ original, source })} />}
   </LeagueMark>;
+}
+
+export function cardMediaSource(url: string | null | undefined): string | undefined {
+  if (url?.startsWith("/") && !url.startsWith("//") && !/[\\\u0000-\u0020\u007f]/u.test(url)) return url;
+  return isSafeRemoteImageUrl(url) ? url : undefined;
 }
 
 export function CompetitionCountryFlag({ country, url, offline = false }: {

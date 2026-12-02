@@ -977,6 +977,8 @@ export const en = {
   "match.regulationScoreNote": "Score after 90 minutes",
   "match.scoreline": "{label}: {home} {homeScore}, {away} {awayScore}",
   "match.noPick": "No prediction",
+  "match.feedNoPick": "No pick available",
+  "match.feedNoPickReason": "No published pick met the current criteria.",
   "match.forecastAvailable": "Forecast available",
   "match.noRecommendedPick": "No recommended pick",
   "match.noForecast": "No forecast available",

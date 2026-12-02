@@ -1,6 +1,6 @@
 import "server-only";
 import type { ReactNode } from "react";
-import type { ReportingDate, UtcInstant } from "@/domain/calendar";
+import type { ReportingDate } from "@/domain/calendar";
 import type { FeedQuery } from "@/domain/feed-query";
 import type { FeedPerformanceSeed } from "@/domain/feed-performance-summary";
 import type { FeedPageResult, MatchFeedResponse } from "@/domain/match-feed";
@@ -18,9 +18,9 @@ export function MatchFeedPage(props: {
   </PublicShell>;
 }
 
-export function MatchFeedLoading({ query, today, asOf, summary }: { query: FeedQuery; today: ReportingDate; asOf: UtcInstant;
+export function MatchFeedLoading({ query, today, summary }: { query: FeedQuery; today: ReportingDate;
   summary?: Promise<FeedPerformanceSeed> | undefined }) {
   return <PublicShell locale={query.locale} today={today} zone={query.zone ?? query.time?.zone ?? null} current="today" showAccount app compact>
-    <FeedSurfaceLoading query={query} today={today} asOf={asOf} summary={summary} />
+    <FeedSurfaceLoading query={query} today={today} summary={summary} />
   </PublicShell>;
 }

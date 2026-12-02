@@ -109,7 +109,7 @@ def verify(origin, directory):
     match(r'data-card-odds[^>]*>—</span>', by_id["card-incorrect"])
     match(r'data-pick-price=""[^>]*>—</span>', by_id["card-incorrect"])
     match(r'data-odds-kind="historical-pre-match"[^>]*>2\.0123</span>', by_id["card-recovered"])
-    match(r'data-ledger-field="probability"[^>]*>[\s\S]*?data-pick-value[^>]*>54%</span>', by_id["card-incorrect"])
+    match(r'data-ledger-field="probability"[^>]*>[\s\S]*?data-pick-value[^>]*><span[^>]*data-pick-probability[^>]*>54%</span>', by_id["card-incorrect"])
     no_match(r'data-caption=|>likely</span>', visible)
     match("Odds: 1.85", by_id["card-correct"])
     no_match(r"Odds 2\.10", by_id["card-correct"])
@@ -167,9 +167,12 @@ def verify_feed_cards(origin):
     articles = re.findall(r'(<article\b[^>]*data-fixture-id="(feed-[^"]+)"[^>]*>)([\s\S]*?)</article>', visible_html(response.text))
     cards = {key: body for _, key, body in articles}
     tags = {key: tag for tag, key, _ in articles}
-    assert len(cards) == 25
+    assert len(cards) == 27
     header_results = {"correct": "won", "incorrect": "lost", "canceled": "cancelled"}
     for article, key, body in articles:
+        match(r'data-mobile-match-card=""', article)
+        order = [body.index(marker) for marker in ('data-mobile-kickoff', 'data-mobile-competition', 'data-mobile-teams')]
+        assert order == sorted(order), f"{key}: kickoff, country/league and matchup retain reading order"
         status = match(r'data-match-status="([^"]+)"', body).group(1)
         header = "half-time" if key == "feed-halftime" else header_results.get(status, status)
         match(rf'data-match-header-result="{header}"', article)
@@ -215,19 +218,31 @@ def verify_feed_cards(origin):
             ("extended", "Home team goals", "Under 5.5", "96%"), ("replay-live", "Away team goals", "Under 5.5", "96%"),
             ("frozen-lost", "Match goals", "Under 4.5", "96%")]:
         body = cards[f"feed-{key}"]
-        match(r'data-ledger-field="market"[^>]*><span[^>]*>' + re.escape(market) + r'</span>', body)
+        match(r'<span\b[^>]*data-ledger-field="market"[^>]*>' + re.escape(market) + r'</span>', body)
         engine = match(r'<small\b[^>]*data-forecast-source="[^"]+"[^>]*>\s*<svg\b[^>]*>[\s\S]*?</svg></small>', body)
-        pick = match(rf'<span\b[^>]*data-pick-selection[^>]*>{re.escape(selection)}</span>', body)
+        pick = match(rf'<strong\b[^>]*data-pick-selection[^>]*>{re.escape(selection)}</strong>', body)
         probability = match(rf'<span\b[^>]*data-pick-probability[^>]*>\({re.escape(chance)}\)</span>', body)
         assert engine.end() <= pick.start() < probability.start(), f"{key}: engine precedes the pick and its bracketed probability"
         assert body.count('data-forecast-source=') == 1, f"{key}: one forecast-icon marker"
-    match("No qualifying pick", cards["feed-featured-abstained"])
+    abstained = cards["feed-featured-abstained"]
+    match(r'data-no-pick-label[^>]*>No pick available<', abstained)
+    match("No published pick met the current criteria", abstained)
+    no_match(r'data-pick-selection|data-pick-probability|data-priced-fallback', abstained)
     match("No forecast available", cards["feed-upcoming"])
     for key in ["feed-featured-abstained", "feed-upcoming"]:
         no_match(r'data-pick-probability=', cards[key])
     match(r'data-match-status="incorrect"[^>]*>[\s\S]*?Lost FT</span>', cards["feed-frozen-lost"])
+    for key, source in [("priced-fallback", "local-engine"), ("local-priced-fallback", "local-engine"),
+                        ("api-priced-fallback", "api-football")]:
+        card = cards[f"feed-{key}"]
+        marker = match(r'<small\b[^>]*data-forecast-source="' + source + r'"[^>]*data-priced-fallback=""[^>]*>', card)
+        match(r'aria-label="[^"]*Priced fallback', marker.group())
+        no_match(r'>Priced fallback', card)
+    no_match(r'data-priced-fallback=', cards["feed-extended"])
+    match(r'data-pick-probability[^>]*>\(96%\)<sup\b[^>]*data-pick-confidence[^>]*>83</sup>', cards["feed-local-priced-fallback"])
+    no_match(r'data-pick-confidence=', cards["feed-api-priced-fallback"])
     for fixture_id, body in cards.items():
-        no_match(r'data-ledger-field="(?:odds|probability)"|data-card-odds|data-pick-price|data-probability-meter|'
+        no_match(r'data-ledger-field="odds"|data-leg-odds|data-card-odds|data-pick-price|data-probability-meter|'
                  r'data-public-probability|data-featured-tier|data-positive-value|estimated probability|Estimated return at these odds',
                  body, f"{fixture_id}: Matches omits odds, standalone probability and decorative forecast markers")
     print("Matches card score, stoppage clock, market/pick/engine, and access rendering passed.")

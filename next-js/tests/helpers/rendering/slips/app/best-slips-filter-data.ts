@@ -23,6 +23,7 @@ const publications: readonly BestSlipView[] = Array.from({ length: 41 }, (_, day
       ...source, id: `synthetic-filter-${publicationDay}-${bandKey}-${index + 1}`, totalOdds,
       averageProbability, ...(publicationDay !== today ? { estimatedProbability: count === 1 ? averageProbability : averageProbability - 0.1 } : {}),
       selections: source.selections.slice(0, count).map((selection, leg) => ({ ...selection, probability: averageProbability, odds: totalOdds,
+        ...(leg === 0 ? { confidence: 83, source: "local-engine" as const } : {}),
         fixtureId: `synthetic-filter-${publicationDay}-${bandKey}-${index + 1}-leg-${leg + 1}`,
         kickoffAt: selection.kickoffAt - dayIndex * 86_400_000,
       })),

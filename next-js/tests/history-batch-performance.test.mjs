@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
+import { Prisma } from '../src/server/generated/prisma/client.ts';
 import { cycleFromRows, revisionFromRows, storedCycles, storedRevisions } from '../src/server/predictions/history-read.ts';
 import { createMatchDetailService } from '../src/server/matches/detail-service.ts';
 import { slipForecastFixture } from './helpers/slip-forecast-fixtures.mjs';
@@ -8,9 +9,16 @@ import { slipForecastFixture } from './helpers/slip-forecast-fixtures.mjs';
 function transaction(fixtures) {
   const calls = { revisions: 0, markets: 0, cycles: 0, schedules: 0 };
   const tx = {
-    async $queryRaw(query) {
+    async $queryRaw(raw, ...values) {
+      const query = Array.isArray(raw) ? Prisma.sql(raw, ...values) : raw;
       const ids = new Set(query.values);
       assert.ok(ids.size <= 100, 'each SQL read remains bounded');
+      if (query.sql.includes('FROM PredictionRefreshResult receipt')) {
+        assert.equal(ids.size, 1, 'the detail abstention read is scoped to one fixture');
+        assert.ok(fixtures.some(({ fixture }) => ids.has(fixture.id)));
+        assert.match(query.sql, /receipt\.outcome='unavailable'/u);
+        return [];
+      }
       assert.match(query.sql, /integrity\s*=\s*SHA2/u, 'the database seal is checked before parsing');
       if (query.sql.includes('FROM PredictionSet')) {
         calls.revisions++;

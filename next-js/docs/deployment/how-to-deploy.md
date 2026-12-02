@@ -358,6 +358,15 @@ frozen snapshot. The web release exposes the owner-only audit at
 `/api/admin/predictions/official?fixtureId=<fixture-uuid>`. It returns recent
 current revisions and the applicable frozen decision.
 
+For `20261203123000_dump_safe_prediction_triggers`, save the nine existing
+trigger definitions and replay cache order off-host for schema rollback. Apply
+the overlay with the persistent MariaDB migration account. Verify that all nine
+trigger bodies are compound and the cache update precedes the invalidation log
+in `information_schema.TRIGGERS.ACTION_ORDER`. MariaDB 11.4 uses atomic trigger
+replacement. Pause writers when applying the Prisma version on MySQL because it
+uses separate drop and create statements. Keep row-data backup and restore
+verification in the separate recovery process. [MariaDB overlay](../../prisma/mariadb/20261203123000_dump_safe_prediction_triggers.sql), [MariaDB trigger ordering and atomic DDL](https://mariadb.com/docs/server/server-usage/triggers-events/triggers/create-trigger).
+
 For code recovery, package the earlier clean GitHub commit and run the same
 commands with `--restore --commit <earlier-full-sha>`. The earlier commit must
 be reachable from the current environment branches and its migration inventory

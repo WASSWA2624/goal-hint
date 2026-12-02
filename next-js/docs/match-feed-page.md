@@ -11,20 +11,16 @@ all four markets and no league, country, time, probability or odds constraints.
 Reset restores those choices and the Predictions only default allowed by access,
 in the detected device zone, with fifty matches per page.
 
-The default list and **Today’s performance** use the same day in the browsing
-zone. Performance counts cover every matching fixture across all pages. Live,
-Upcoming and Completed filters give the summary a status-specific heading and
-show the applied day or date range. Outcome controls keep the other filters and
-restart pagination. Legacy summary-only links use their requested day for both
-sections. Reset restores today’s matches and performance.
+The default list and performance counts use the same day in the browsing zone.
+Performance counts cover every matching fixture across all pages, and the six
+outcome cards lead directly into the date controls. Outcome controls keep the
+other filters and restart pagination. Legacy summary-only links use their
+requested day for both sections. Reset restores today’s matches and performance.
 
-The performance title and period align with the card edges and sit closely
-above them. Search and title spacing are compact on mobile and desktop, with a
-separate gap before the Matches/Predictions results header. That header reuses
-the match-card frame tokens and joins the first card without a gap or doubled
-divider. Controls retain their shared height and both theme palettes.
-Mobile match status badges use lighter fills and borders with their existing
-status text colors.
+Search and title spacing are compact on mobile and desktop, with a separate gap
+before the Matches/Predictions results header. That header reuses the match-card
+frame tokens and joins the first card. Controls retain their shared height and
+both theme palettes. [Match card layout](match-card.md).
 
 The dialog uses From/To date-times rather than a period or time-zone selector.
 Dates display as `04-JAN-2026` with 24-hour time and scrolling date/time columns.

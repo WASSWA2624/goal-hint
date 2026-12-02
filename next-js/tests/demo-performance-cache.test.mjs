@@ -49,11 +49,16 @@ const setup = `
   const cache = { ...ordinaryCache, read: async (descriptor, load) => {
     descriptors.push(descriptor); return ordinaryCache.read(descriptor, load);
   } };
+  // The synthetic locked research prediction has no official close decision.
+  const tx = { $queryRaw: async query => {
+    assert.match(query.sql, /featuredDecisionJson/);
+    return [];
+  } };
   const { createPerformanceService } = await import("./src/server/performance/performance-service.ts");
   const service = createPerformanceService({ competitionIds: [39], clock: { now: () => now }, cache,
     quoteBinding: { bookmakerId: 8, maximumAgeMs: 300_000, verifyPublicDisplay: () => approved },
     database: { transaction: async (operation, options) => {
-      transactions++; assert.equal(options.timeout, demo ? 240_000 : 30_000); return operation({});
+      transactions++; assert.equal(options.timeout, demo ? 240_000 : 30_000); return operation(tx);
     } },
   });
   const main = result => result.cells.find(cell => cell.family === "match-result" && cell.source === "combined" && cell.horizon === null);
@@ -63,6 +68,7 @@ test("demo cache hits skip materialization and snapshots while invalidation relo
   run(setup + `
     const first = await service.query(), originalAsOf = first.asOf;
     assert.equal(main(first).returns.returnsSampleCount, 1);
+    assert.equal(first.official.total, 1); assert.equal(first.official.unavailable, 1);
     assert.deepEqual([prepares, quotePrepares, reads, transactions], [1, 1, 1, 1]);
     assert.deepEqual([acceptedFills, rejectedFills], [1, 1]);
     assert.ok(descriptors.every(descriptor => descriptor.lifetimeMs === 3_600_000));
@@ -99,7 +105,7 @@ test("a demo cache hit cannot retain approved metrics after evaluation permissio
     const protocol = performanceProtocol({ gate: { minimumSamples: 1 } });
     const withPolicy = createPerformanceService({ competitionIds: [39], clock: { now: () => now }, cache,
       policy: { protocol, verifyProtocol: () => approved },
-      database: { transaction: async operation => { transactions++; return operation({}); } },
+      database: { transaction: async operation => { transactions++; return operation(tx); } },
     });
     const first = await withPolicy.query();
     assert.equal(first.policy.state, "verified"); assert.equal(main(first).metrics.state, "available");

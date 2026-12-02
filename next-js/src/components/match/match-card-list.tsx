@@ -37,6 +37,7 @@ const Board = styled.div<{ $indexLength: number }>`
       [data-row-market] { color: ${({ theme }) => theme.color.mutedText}; }
       [data-row-pick] { display: flex; align-items: center; color: ${({ theme }) => theme.color.link}; font-weight: var(--gh-weight-bold); }
       [data-row-pick] > [data-pick-line] { flex: 0 1 auto; }
+      [data-row-pick] > [data-no-pick-label] { color: ${({ theme }) => theme.color.mutedText}; font-weight: var(--gh-weight-body); }
     }
     background: ${({ theme }) => theme.color.page};
     border: 0;
@@ -113,7 +114,7 @@ export function MatchListDivider({ title, note, as = "li" }: { title: string; no
   return <Divider as={as} data-list-divider=""><h2>{title}</h2>{note && <p>{note}</p>}</Divider>;
 }
 
-/** Shared Team stack cards below 64rem and the slip/builder's Aligned ledger rows above it. */
+/** Select the compact fixture cards below 64rem and the aligned ledger rows above it. */
 export function MatchCardList({ locale, rowNumberMaximum, ...props }: MatchCardListProps) {
   const desktop = useDesktopLayout();
   const messages = createMessages(locale);

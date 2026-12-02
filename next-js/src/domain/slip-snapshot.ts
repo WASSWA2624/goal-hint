@@ -29,6 +29,7 @@ export const slipSelectionSnapshotSchema = z.strictObject({
   bookmaker: slipBookmakerSchema.optional(),
   forecast: slipForecastReferenceSchema.optional(),
   source: z.enum(marketSources).optional(),
+  confidence: z.number().int().min(0).max(100).optional(),
   offer: editorialSlipOfferSchema.optional(),
 }).refine((value) => isSlipMarketSelection(value.family, value.selection) && (!value.bookmaker || value.oddsBasis === "bookmaker")
   && (!value.offer || !!value.forecast && !!value.source && value.bookmaker?.id === value.offer.bookmakerId &&

@@ -12,8 +12,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   const selected = scenarios.performance[state as keyof typeof scenarios.performance] as PerformanceDashboardProps;
   if (input.stream !== "1") return <PublicShell locale="en" current="performance" app compact><PerformanceDashboard {...selected} /></PublicShell>;
   const wait = (delay: number) => new Promise(resolve => setTimeout(resolve, delay));
-  const read = async () => { await wait(1_800); return selected.report!; };
-  const history = async () => { await wait(900); return selected.history; };
+  const browser = input.browser === "1";
+  const read = async () => { await wait(browser ? 4_200 : 1_800); return selected.report!; };
+  const history = async () => { await wait(browser ? 2_200 : 900); return selected.history; };
   if (input.blocking === "1") {
     const [report, publications] = await Promise.all([read(), history()]);
     return <PublicShell locale="en" current="performance" app compact><PerformanceDashboard {...selected} report={report} history={publications} /></PublicShell>;

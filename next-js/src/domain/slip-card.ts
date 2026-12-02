@@ -20,6 +20,8 @@ export function slipSelectionCard(selection: SlipSelection, result?: SlipResultV
     },
     snapshotPick: { family: selection.family, selection: selection.selection, probability: selection.probability,
       odds: selection.odds, outcome: outcome?.outcome ?? "pending",
+      ...(selection.source ? { source: selection.source } : {}),
+      ...(selection.confidence !== undefined ? { confidence: selection.confidence } : {}),
       ...(selection.forecast ? { publishedAt: utcInstantFromEpochMilliseconds(selection.forecast.publishedAt) } : {}) },
   };
 }

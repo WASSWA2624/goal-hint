@@ -66,6 +66,7 @@ export type SlipSelection = Readonly<{
   bookmaker?: SlipBookmaker;
   forecast?: SlipForecastReference;
   source?: MarketSource;
+  confidence?: number;
   offer?: EditorialSlipOffer;
 }>;
 export type BuiltSlip = Readonly<{

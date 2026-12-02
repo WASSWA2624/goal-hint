@@ -5,9 +5,9 @@ import { PerformanceSummary } from "@/components/performance/performance-summary
 import { TextButton } from "@/components/ui/controls";
 import { Stack } from "@/components/ui/layout";
 import { canReplaceFeedPerformance, checkedFeedPerformance, emptyFeedPerformanceReply, feedPerformanceApiHref, performanceFeedQuery, retainedFeedPerformance, selectFeedSummaryResult, type FeedPerformanceReply, type FeedPerformanceSeed } from "@/domain/feed-performance-summary";
-import { parseReportingDate, type ReportingDate } from "@/domain/calendar";
+import type { ReportingDate } from "@/domain/calendar";
 import { FeedPaginationError } from "@/domain/feed-pagination-error";
-import { getFeedToday, type FeedQuery } from "@/domain/feed-query";
+import type { FeedQuery } from "@/domain/feed-query";
 import type { MatchFeedResponse } from "@/domain/match-feed";
 import { usesPremiumFeedOracle } from "@/domain/paywall";
 import { createMessages } from "@/i18n/messages";
@@ -17,27 +17,14 @@ import { FeedNote } from "./feed-controls";
 import { LoadingTheme } from "@/styles/loading-theme";
 
 type Presentation = { query: FeedQuery; data: MatchFeedResponse };
-type SummaryLabels = { query: FeedQuery; data: { range: Pick<MatchFeedResponse["range"], "from" | "to">; asOf: number } };
-function summaryLabels({ query, data }: SummaryLabels) {
-  const from = parseReportingDate(data.range.from), to = parseReportingDate(data.range.to);
-  const today = getFeedToday(query, data.asOf);
-  const title = query.status === "live" ? "performance.summary.live"
-    : query.status === "scheduled" ? "performance.summary.upcoming"
-    : query.status === "finished" ? "performance.summary.completed"
-    : from === today && to === today ? "performance.summary.today" : "performance.summary.title";
-  const messages = createMessages(query.locale);
-  const dayLabel = (day: ReportingDate) => `${messages.reportingDayParts(day).weekday.toUpperCase()} ${messages.reportingDateRangeCompact(day, day)}`;
-  return { title: messages.text(title),
-    period: from === to ? dayLabel(from) : `${dayLabel(from)} – ${dayLabel(to)}` };
-}
 const ignoreResult = () => {};
 
-/** Render the actual heading and all outcome labels in the first HTML, with unknown values. */
-export function FeedPerformancePlaceholder(props: SummaryLabels & { counts?: FeedPerformanceReply["performance"] | undefined }) {
-  const { counts } = props;
+/** Render the outcome cards in the first HTML, including unknown values while loading. */
+export function FeedPerformancePlaceholder({ query, counts }: { query: FeedQuery; counts?: FeedPerformanceReply["performance"] | undefined }) {
   return <LoadingTheme><div data-feed-performance-state={counts ? "ready" : "loading"} data-feed-performance-deferred={!counts || undefined}>
-    <PerformanceSummary counts={counts ? { ...counts, cancelled: counts.cancelled ?? 0 } : null} locale={props.query.locale} kind="matches" {...summaryLabels(props)}
-      showCoverage={false} compactHeader settledRate activeResult={props.query.result} onResult={ignoreResult} disabled loading={!counts && "background"} />
+    <PerformanceSummary counts={counts ? { ...counts, cancelled: counts.cancelled ?? 0 } : null} locale={query.locale} kind="matches"
+      showHeader={false} showPricedFallbacks={false} showCoverage={false} compactHeader settledRate
+      activeResult={query.result} onResult={ignoreResult} disabled loading={!counts && "background"} />
   </div></LoadingTheme>;
 }
 
@@ -228,8 +215,9 @@ export function FeedPerformanceSummary({ query, today, data, enabled, onApply, i
     data-feed-performance-deferred={!initial && loading ? true : undefined}
     data-feed-summary-retry={initialRetryPending ? true : undefined}>
     <PerformanceSummary counts={summaryCounts} locale={query.locale} kind="matches"
-      {...summaryLabels({ query, data })} activeResult={query.result} disabled={!enabled} loading={loading && (retrying || "background")}
-      onResult={(result) => onApply(selectFeedSummaryResult(query, result))} showCoverage={false} compactHeader settledRate />
+      showHeader={false} showPricedFallbacks={false} showCoverage={false} compactHeader settledRate
+      activeResult={query.result} disabled={!enabled} loading={loading && (retrying || "background")}
+      onResult={(result) => onApply(selectFeedSummaryResult(query, result))} />
     {(failed || (retrying && !counts)) && <FeedNote data-performance-unavailable>
       <span role="status">{messages.text(current?.error === "rate-limited" ? "feed.rateLimited" : "performance.summary.unavailable")}</span>{" "}
       {current?.error && current.error !== "subscription-required" && <TextButton disabled={!enabled || needsRead || retryBlocked}

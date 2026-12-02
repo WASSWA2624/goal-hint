@@ -185,6 +185,13 @@ changing the applied migration's checksum. Pause writers and take a verified
 backup before deploying it; MariaDB installations use the matching overlay in
 `prisma/mariadb/`. The source migration does not imply deployment to any database.
 
+Migration `20261203123000_dump_safe_prediction_triggers` applies the forward
+repair to seven prediction and replay guards and two cache triggers. The cache's
+generation update runs before the invalidation event is written. On isolated
+MySQL 8.4.11, the full backup and point-in-time recovery tests passed. Isolated
+MariaDB 10.4.32 restored all nine compound triggers in the correct order after
+applying the overlay from each possible starting order. [Prisma migration](../prisma/migrations/20261203123000_dump_safe_prediction_triggers/migration.sql), [MariaDB overlay](../prisma/mariadb/20261203123000_dump_safe_prediction_triggers.sql), [hosted database runbook](deployment/how-to-deploy.md#database-updates-on-mariadb).
+
 Account credit (`20261024210000_account_credit`) adds the `WalletEntry` ledger with three `BEGIN … END` triggers
 (`WalletEntry_no_update`, `WalletEntry_no_delete`, `WalletEntry_links`) and the `AccountMove` history with two
 (`AccountMove_no_update`, `AccountMove_no_delete`), so a backup of a database at that migration carries five more triggers. Restore keeps them with their definer; the backup test derives its table list from the

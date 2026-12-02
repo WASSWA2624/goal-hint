@@ -13,6 +13,19 @@ const Source = styled.small`
   font-weight: ${({ theme }) => theme.typography.weight.body};
   line-height: var(--gh-leading-label);
   > svg { inline-size: var(--gh-size-3); block-size: var(--gh-size-3); }
+  &[data-priced-fallback] {
+    position: relative;
+    &::after {
+      position: absolute;
+      inset-block-start: calc(-1 * var(--gh-size-0_5));
+      inset-inline-end: calc(-1 * var(--gh-size-0_5));
+      inline-size: var(--gh-size-1);
+      block-size: var(--gh-size-1);
+      border-radius: ${({ theme }) => theme.radius.circle};
+      background: ${({ theme }) => theme.color.accent.amber.text};
+      content: "";
+    }
+  }
 `;
 const Status = styled(Source)`
   &[data-featured-tier="priced-fallback"] { color: ${({ theme }) => theme.color.accent.amber.text}; }
@@ -29,8 +42,7 @@ const FeaturedValue = styled(Value)`
 `;
 const Confidence = styled.sup`
   color: ${({ theme }) => theme.color.mutedText};
-  font-size: var(--gh-font-micro);
-  font-weight: var(--gh-weight-normal);
+  font-size: min(var(--gh-font-micro), var(--gh-font-relative));
   font-variant-numeric: tabular-nums;
   line-height: 0;
   vertical-align: super;
@@ -41,12 +53,14 @@ const Probability = styled.span`
 
 const sourceIcons = { "local-engine": ChipIcon, "api-football": PlugIcon, ai: SparklesIcon } satisfies Record<MarketSource, typeof ChipIcon>;
 
-export function ForecastSourceLabel({ source, messages, label }: {
-  source: MarketSource; messages: Messages; label?: string | undefined;
+export function ForecastSourceLabel({ source, messages, label, fallbackDescription }: {
+  source: MarketSource; messages: Messages; label?: string | undefined; fallbackDescription?: string | undefined;
 }) {
   const name = label ?? messages.text(`market.source.${source}`);
+  const description = fallbackDescription ? `${name} · ${fallbackDescription}` : name;
   const Icon = sourceIcons[source];
-  return <Source data-forecast-source={source} title={name} role="img" aria-label={name}><Icon /></Source>;
+  return <Source data-forecast-source={source} data-priced-fallback={fallbackDescription ? "" : undefined}
+    title={description} role="img" aria-label={description}><Icon /></Source>;
 }
 
 const forecastOnlyReasons = {
@@ -64,6 +78,10 @@ export function featuredPickStatusText(pick: FeaturedPrediction | null | undefin
   if (pick?.tier === "forecast-only") return [messages.text("market.featuredStatus.forecastOnly"),
     pick.forecastOnlyReason ? messages.text(forecastOnlyReasons[pick.forecastOnlyReason]) : null].filter(Boolean).join(" · ");
   return null;
+}
+
+export function isPricedFallbackPick(pick: FeaturedPrediction | null | undefined): boolean {
+  return pick?.pricedFallback === true || pick?.tier === "priced-fallback";
 }
 
 export function FeaturedPickStatus({ pick, description, compact = false }: {
@@ -84,10 +102,11 @@ export function confidenceScoreLabel(confidence: number, messages: Messages): st
 export function FeaturedProbability({ value, confidence, messages, parenthesized = false }: {
   value: string; confidence: number | undefined; messages: Messages; parenthesized?: boolean;
 }) {
-  if (confidence === undefined) return <Probability data-pick-probability>{parenthesized ? `(${value})` : value}</Probability>;
+  const display = parenthesized || confidence !== undefined ? `(${value})` : value;
+  if (confidence === undefined) return <Probability data-pick-probability>{display}</Probability>;
   const label = confidenceScoreLabel(confidence, messages);
-  return <Probability data-pick-probability>{`(${value})`}<Confidence data-pick-confidence title={label}
-    role="img" aria-label={label}>{messages.number(confidence)}</Confidence>
+  return <Probability data-pick-probability>{display}
+    <Confidence data-pick-confidence title={label} role="img" aria-label={label}>{messages.number(confidence)}</Confidence>
   </Probability>;
 }
 

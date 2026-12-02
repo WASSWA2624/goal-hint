@@ -15,11 +15,12 @@ the compact column.
 | Away team goals | Over or Under followed by the line | `O` or `U` followed by the line |
 
 The market name identifies the subject and the pick carries the threshold.
-Matches and desktop slip legs put the eligible percentage beside the pick
-with a space, as in **Home Or Draw (90%)** and **U 3.5 (92.8%)**. Phone match
-and slip cards put the market and pick on one line. Phone slips show the
-percentage with the odds in the metrics row. The **Match result** heading
-in the Matches filter is singular.
+Matches and slip legs put the eligible percentage beside the pick, as in
+**Home Or Draw (90%)** and **U 3.5 (92.8%)**. Available confidence is a smaller
+superscript at the upper-right of the parenthesized probability. Compact match
+and slip cards put the market, method when available, pick and probability on
+the prediction row. Compact slip legs place their saved odds at its right edge.
+The **Match result** heading in the Matches filter is singular.
 
 Period-specific markets retain their period. Asian totals retain the payout
 qualifier, as in **Full time · Asian match goals** with **Under 2.25**. Structured

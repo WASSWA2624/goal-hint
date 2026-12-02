@@ -184,15 +184,19 @@ test('the list can seed zero pick outcomes for its own generation without starti
   const page = createFeedRoute({ instant: async () => at, policy: closed, document: fullDocument,
     resolveAccess: fullAccess, read: async (input) => {
       const imported = input.get('when') !== 'tomorrow', total = imported && !input.has('result') ? 192 : 0;
+      const matchingWithMarket = total && input.get('country') === 'England' ? 34 : 0;
       return { records: [], total, state: !imported ? 'data-unavailable' : total ? 'ready' : 'no-filter-matches',
-        coverage: { knownFixtures: imported ? 192 : 0, matchingWithMarket: total ? 34 : 0, matchingWithPerformancePick: 0 },
+        coverage: { knownFixtures: imported ? 192 : 0, matchingWithMarket, matchingWithPerformancePick: 0 },
         performanceVersion, asOf: at, access };
     }, readSummary: async () => { summaryReads++; throw new Error('audit unavailable'); } });
   const feed = view(await page.Page(props({}, { result: 'all' })), 'MatchFeedPage');
   const seed = await feed.summary;
-  assert.deepEqual(seed.reply, { performance: { total: 192, won: 0, lost: 0, pending: 0, void: 0, cancelled: 0, unavailable: 192 },
+  assert.deepEqual(seed.reply, { performance: { total: 192, won: 0, lost: 0, pending: 0, void: 0, cancelled: 0, unavailable: 192, pricedFallbacks: 0 },
     paginationVersion: performanceVersion, asOf: at, access });
   assert.equal(summaryReads, 0);
+  const potentialFallbacks = view(await page.Page(props({}, { result: 'all', country: 'England' })), 'MatchFeedPage');
+  assert.equal((await potentialFallbacks.summary).reply, null);
+  assert.equal(summaryReads, 1);
   const filtered = view(await page.Page(props({}, { result: 'won' })), 'MatchFeedPage');
   assert.equal((await filtered.summary).reply, null);
   const missingCoverage = view(await page.Page(props({}, { when: 'tomorrow' })), 'MatchFeedPage');
