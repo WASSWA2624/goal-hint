@@ -59,7 +59,7 @@ export function SearchableSelect({ label, values, options, onValuesChange, allLa
   const list = useRef<HTMLUListElement>(null);
   const close = useCallback(() => setOpen(false), []);
   useOutsideDismiss({ enabled: open, root, onDismiss: close });
-  useAnchoredPanel({ open, anchor: trigger, panel: popup });
+  useAnchoredPanel({ open, anchor: trigger, panel: popup, overlay: true });
   const optionsByValue = useMemo(() => indexSelectOptions(options), [options]);
   const available = useMemo<readonly SearchableSelectOption[]>(() => {
     const missing = values.filter(value => !optionsByValue.has(value)).map(value => ({ value, label: value }));

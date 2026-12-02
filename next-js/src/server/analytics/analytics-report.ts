@@ -1,8 +1,9 @@
 import "server-only";
 
 import { Prisma } from "../generated/prisma/client.ts";
-import { analyticsChannels, analyticsGoalLabel, analyticsRouteLabel, analyticsRules, type AnalyticsReport, type AnalyticsSummary,
-  type BreakdownKey, type BreakdownRow, type LiveReport, type ReportQuery, type SeriesPoint } from "../../domain/analytics.ts";
+import { analyticsChannels, analyticsGoalLabel, analyticsPathAliases, analyticsRouteAliases, analyticsRouteLabel, analyticsRules,
+  analyticsSlipPaths, canonicalAnalyticsPath, legacyAnalyticsSlipDetailPath, legacyAnalyticsSlipDetailPattern, type AnalyticsReport,
+  type AnalyticsSummary, type BreakdownKey, type BreakdownRow, type LiveReport, type ReportQuery, type SeriesPoint } from "../../domain/analytics.ts";
 import { bucketKeys, comparisonRange, granularityFor, parseDateRange, rangeDays, type DateRange, type Granularity } from "../../domain/analytics-range.ts";
 import { getReportingDayBounds } from "../../domain/calendar.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
@@ -17,6 +18,51 @@ export function num(value: unknown): number {
 }
 const text = (value: unknown) => value === null || value === undefined ? null : String(value);
 const ratio = (part: number, whole: number) => whole > 0 ? part / whole : 0;
+const pathAliases = Object.entries(analyticsPathAliases);
+const migratedPageLabels = new Map(Object.entries({
+  "/en/matches": "Matches",
+  "/en/slips": "Slips",
+  "/en/builder": "Builder",
+  "/en/help": "Help",
+  "/admin/users": "Users",
+  "/admin/password-requests": "Password Requests",
+  "/admin-user-designs": "User designs",
+}));
+const pageTitle = (row: Row) => migratedPageLabels.get(String(row.canonicalPath)) ?? text(row.title);
+
+function canonicalPathSql(pathColumn: string, routeColumn?: string): Prisma.Sql {
+  const path = Prisma.raw(pathColumn);
+  const { legacy, current, builder, storedBuilderRoute } = analyticsSlipPaths;
+  const aliases = routeColumn ? pathAliases : pathAliases.filter(([alias]) => alias !== "/en");
+  const exact = Prisma.join(aliases.map(([alias, target]) => Prisma.sql`WHEN ${alias} THEN ${target}`), " ");
+  const formerBuilder = routeColumn ? Prisma.sql`WHEN ${current} THEN CASE WHEN ${Prisma.raw(routeColumn)} = ${storedBuilderRoute}
+    THEN ${builder} ELSE ${path} END` : Prisma.empty;
+  return Prisma.sql`(CASE ${path} ${exact}
+    ${formerBuilder}
+    ELSE CASE WHEN ${path} LIKE ${legacy + "/%"} AND ${path} REGEXP ${legacyAnalyticsSlipDetailPattern}
+      THEN CONCAT(${current}, SUBSTRING(${path}, ${legacy.length + 1})) ELSE ${path} END END)`;
+}
+
+function canonicalRouteSql(column: string): Prisma.Sql {
+  const route = Prisma.raw(column);
+  const aliases = Prisma.join(Object.entries(analyticsRouteAliases).map(([alias, target]) => Prisma.sql`WHEN ${alias} THEN ${target}`), " ");
+  return Prisma.sql`(CASE ${route} ${aliases} ELSE ${route} END)`;
+}
+
+/** Match the whole historical cohort using equality predicates on stored paths and route tags. */
+function pathFilterSql(pathColumn: string, routeColumn: string, value: string): Prisma.Sql {
+  const path = Prisma.raw(pathColumn), route = Prisma.raw(routeColumn);
+  const { current, builder, storedBuilderRoute } = analyticsSlipPaths;
+  const requested = canonicalAnalyticsPath(value);
+  const aliases = pathAliases.filter(([, target]) => target === requested).map(([alias]) => alias);
+  const legacyDetail = legacyAnalyticsSlipDetailPath(requested);
+  if (legacyDetail) aliases.push(legacyDetail);
+  if (requested === current) return Prisma.sql`(${path} IN (${Prisma.join(aliases)}) OR
+    (${path} = ${current} AND ${route} <> ${storedBuilderRoute}))`;
+  if (requested === builder) return Prisma.sql`(${path} = ${builder} OR
+    (${path} = ${current} AND ${route} = ${storedBuilderRoute}))`;
+  return aliases.length ? Prisma.sql`${path} IN (${Prisma.join([requested, ...aliases])})` : Prisma.sql`${path} = ${requested}`;
+}
 
 type Window = Readonly<{ start: Date; end: Date; offsetMinutes: number }>;
 
@@ -63,8 +109,9 @@ export function createAnalyticsReporter(database: DatabaseRuntime, { now = Date.
         case "referrer": parts.push(nullable("referrerHost", value, "(none)")); break;
         case "campaign": parts.push(nullable("utmCampaign", value, "(none)")); break;
         case "visitor": parts.push(Prisma.sql`${s}.isNewVisitor = ${value === "new" ? 1 : 0}`); break;
-        case "entry": parts.push(Prisma.sql`${s}.entryPath = ${value}`); break;
-        case "page": parts.push(Prisma.sql`EXISTS (SELECT 1 FROM AnalyticsPageview fp WHERE fp.sessionId = ${s}.id AND fp.path = ${value})`); break;
+        case "entry": parts.push(pathFilterSql(`${alias}.entryPath`, `${alias}.entryRoute`, value)); break;
+        case "page": parts.push(Prisma.sql`EXISTS (SELECT 1 FROM AnalyticsPageview fp WHERE fp.sessionId = ${s}.id
+          AND ${pathFilterSql("fp.path", "fp.route", value)})`); break;
       }
     }
     return parts.length === 0 ? Prisma.sql`1 = 1` : Prisma.join(parts, " AND ");
@@ -141,25 +188,33 @@ export function createAnalyticsReporter(database: DatabaseRuntime, { now = Date.
     const pageWhere = Prisma.sql`p.occurredAt >= ${w.start} AND p.occurredAt < ${w.end} AND ${filterSql(filters)}`;
     const eventWhere = (type: string) => Prisma.sql`e.type = ${type} AND e.occurredAt >= ${w.start} AND e.occurredAt < ${w.end} AND ${filterSql(filters)}`;
     const limit = Prisma.sql`LIMIT ${analyticsRules.topRows}`;
+    const pagePath = canonicalPathSql("p.path", "p.route"), pageRoute = canonicalRouteSql("p.route");
     const byDimension = (column: string, extra = Prisma.empty) => read(Prisma.sql`SELECT ${Prisma.raw(column)} AS value, ${visitColumns}
       FROM AnalyticsSession s WHERE ${where} ${extra} GROUP BY ${Prisma.raw(column)} ORDER BY visits DESC ${limit}`);
-    const eventRows = (type: string, target = true) => read(Prisma.sql`SELECT e.name AS name, ${target ? Prisma.sql`e.target` : Prisma.sql`NULL`} AS target,
-      COUNT(*) AS count, COUNT(DISTINCT e.visitorId) AS visitors FROM AnalyticsEvent e JOIN AnalyticsSession s ON s.id = e.sessionId
-      WHERE ${eventWhere(type)} GROUP BY e.name${target ? Prisma.sql`, e.target` : Prisma.empty} ORDER BY count DESC ${limit}`);
+    const eventRows = (type: string, target = true) => {
+      const destination = !target ? Prisma.sql`NULL` : type === "click" ? canonicalPathSql("e.target") : Prisma.sql`e.target`;
+      return read(Prisma.sql`SELECT e.name AS name, ${destination} AS canonicalTarget, COUNT(*) AS count, COUNT(DISTINCT e.visitorId) AS visitors
+        FROM AnalyticsEvent e JOIN AnalyticsSession s ON s.id = e.sessionId
+        WHERE ${eventWhere(type)} GROUP BY e.name${target ? Prisma.sql`, canonicalTarget` : Prisma.empty} ORDER BY count DESC ${limit}`);
+    };
     const [pages, routes, entries, exits, transitions, journeys, channels, referrers, campaigns, countries, cities, browsers, systems,
       devices, languages, screens, clicks, outbound, searches, downloads, conversions, frequency, loyalty] = await Promise.all([
-      read(Prisma.sql`SELECT p.path AS path, MAX(p.title) AS title, COUNT(*) AS views, COUNT(DISTINCT p.visitorId) AS visitors,
+      read(Prisma.sql`SELECT ${pagePath} AS canonicalPath, MAX(p.title) AS title, COUNT(*) AS views, COUNT(DISTINCT p.visitorId) AS visitors,
         AVG(p.engagedMs) AS avgMs, SUM(p.sequence = 1) AS entries, SUM(p.sequence = s.pageviews) AS exits
-        FROM AnalyticsPageview p JOIN AnalyticsSession s ON s.id = p.sessionId WHERE ${pageWhere} GROUP BY p.path ORDER BY views DESC ${limit}`),
-      read(Prisma.sql`SELECT p.route AS route, COUNT(*) AS views, COUNT(DISTINCT p.visitorId) AS visitors, AVG(p.engagedMs) AS avgMs
-        FROM AnalyticsPageview p JOIN AnalyticsSession s ON s.id = p.sessionId WHERE ${pageWhere} GROUP BY p.route ORDER BY views DESC ${limit}`),
-      read(Prisma.sql`SELECT s.entryPath AS path, ${visitColumns} FROM AnalyticsSession s WHERE ${where} GROUP BY s.entryPath ORDER BY visits DESC ${limit}`),
-      read(Prisma.sql`SELECT s.exitPath AS path, COUNT(*) AS exits FROM AnalyticsSession s WHERE ${where} GROUP BY s.exitPath ORDER BY exits DESC ${limit}`),
-      read(Prisma.sql`SELECT p.previousPath AS fromPath, p.path AS toPath, COUNT(*) AS count FROM AnalyticsPageview p
-        JOIN AnalyticsSession s ON s.id = p.sessionId WHERE ${pageWhere} AND p.previousPath IS NOT NULL
-        GROUP BY p.previousPath, p.path ORDER BY count DESC ${limit}`),
+        FROM AnalyticsPageview p JOIN AnalyticsSession s ON s.id = p.sessionId WHERE ${pageWhere} GROUP BY canonicalPath ORDER BY views DESC ${limit}`),
+      read(Prisma.sql`SELECT ${pageRoute} AS canonicalRoute, COUNT(*) AS views, COUNT(DISTINCT p.visitorId) AS visitors, AVG(p.engagedMs) AS avgMs
+        FROM AnalyticsPageview p JOIN AnalyticsSession s ON s.id = p.sessionId WHERE ${pageWhere} GROUP BY canonicalRoute ORDER BY views DESC ${limit}`),
+      read(Prisma.sql`SELECT ${canonicalPathSql("s.entryPath", "s.entryRoute")} AS canonicalPath, ${visitColumns}
+        FROM AnalyticsSession s WHERE ${where} GROUP BY canonicalPath ORDER BY visits DESC ${limit}`),
+      read(Prisma.sql`SELECT ${canonicalPathSql("s.exitPath", "s.exitRoute")} AS canonicalPath, COUNT(*) AS exits
+        FROM AnalyticsSession s WHERE ${where} GROUP BY canonicalPath ORDER BY exits DESC ${limit}`),
+      read(Prisma.sql`SELECT ${canonicalPathSql("p.previousPath", "prior.route")} AS fromPath, ${pagePath} AS toPath, COUNT(*) AS count
+        FROM AnalyticsPageview p JOIN AnalyticsSession s ON s.id = p.sessionId
+        LEFT JOIN AnalyticsPageview prior ON p.previousPath = ${analyticsSlipPaths.current}
+          AND prior.sessionId = p.sessionId AND prior.sequence = p.sequence - 1
+        WHERE ${pageWhere} AND p.previousPath IS NOT NULL GROUP BY fromPath, toPath ORDER BY count DESC ${limit}`),
       read(Prisma.sql`SELECT j.journey AS journey, COUNT(*) AS visits FROM (
-          SELECT p.sessionId, GROUP_CONCAT(p.route ORDER BY p.sequence SEPARATOR '\n') AS journey
+          SELECT p.sessionId, GROUP_CONCAT(${pageRoute} ORDER BY p.sequence SEPARATOR '\n') AS journey
           FROM AnalyticsPageview p JOIN AnalyticsSession s ON s.id = p.sessionId WHERE ${where} AND p.sequence <= 4 GROUP BY p.sessionId
         ) j GROUP BY j.journey ORDER BY visits DESC ${limit}`),
       byDimension("s.channel"),
@@ -194,12 +249,12 @@ export function createAnalyticsReporter(database: DatabaseRuntime, { now = Date.
       });
     };
     return (totals) => ({
-      pages: pages.map((row) => ({ path: text(row.path), title: text(row.title), views: num(row.views), visitors: num(row.visitors),
+      pages: pages.map((row) => ({ path: text(row.canonicalPath), title: pageTitle(row), views: num(row.views), visitors: num(row.visitors),
         avgMs: Math.round(num(row.avgMs)), entries: num(row.entries), exits: num(row.exits), exitRate: ratio(num(row.exits), num(row.views)) })),
-      routes: routes.map((row) => ({ label: analyticsRouteLabel(String(row.route)), route: text(row.route), views: num(row.views),
+      routes: routes.map((row) => ({ label: analyticsRouteLabel(String(row.canonicalRoute)), route: text(row.canonicalRoute), views: num(row.views),
         visitors: num(row.visitors), avgMs: Math.round(num(row.avgMs)) })),
-      entries: entries.map((row) => ({ path: text(row.path), ...visitMetrics(row) })),
-      exits: exits.map((row) => ({ path: text(row.path), exits: num(row.exits), share: ratio(num(row.exits), totals.visits) })),
+      entries: entries.map((row) => ({ path: text(row.canonicalPath), ...visitMetrics(row) })),
+      exits: exits.map((row) => ({ path: text(row.canonicalPath), exits: num(row.exits), share: ratio(num(row.exits), totals.visits) })),
       transitions: transitions.map((row) => ({ from: text(row.fromPath), to: text(row.toPath), count: num(row.count) })),
       journeys: journeys.map((row) => ({ journey: String(row.journey ?? "").split("\n").map(analyticsRouteLabel).join(" → "),
         visits: num(row.visits), share: ratio(num(row.visits), totals.visits) })),
@@ -214,10 +269,10 @@ export function createAnalyticsReporter(database: DatabaseRuntime, { now = Date.
       devices: dimensionRows(devices, (value) => deviceLabels[value ?? ""] ?? value ?? "Unknown"),
       languages: dimensionRows(languages, languageLabel),
       screens: dimensionRows(screens, (value) => value ?? "Unknown"),
-      clicks: clicks.map((row) => ({ label: text(row.name), target: text(row.target), count: num(row.count), visitors: num(row.visitors) })),
-      outbound: outbound.map((row) => ({ host: text(row.name), target: text(row.target), count: num(row.count), visitors: num(row.visitors) })),
+      clicks: clicks.map((row) => ({ label: text(row.name), target: text(row.canonicalTarget), count: num(row.count), visitors: num(row.visitors) })),
+      outbound: outbound.map((row) => ({ host: text(row.name), target: text(row.canonicalTarget), count: num(row.count), visitors: num(row.visitors) })),
       searches: searches.map((row) => ({ term: text(row.name), count: num(row.count), visitors: num(row.visitors) })),
-      downloads: downloads.map((row) => ({ file: text(row.name), target: text(row.target), count: num(row.count), visitors: num(row.visitors) })),
+      downloads: downloads.map((row) => ({ file: text(row.name), target: text(row.canonicalTarget), count: num(row.count), visitors: num(row.visitors) })),
       conversions: conversions.map((row) => ({ goal: text(row.name), label: analyticsGoalLabel(String(row.name)), count: num(row.count),
         rate: ratio(num(row.count), totals.visits) })),
       frequency: buckets(frequency, "visits", "visitors", [["1 visit", 1, 1], ["2 visits", 2, 2], ["3–5 visits", 3, 5], ["6–10 visits", 6, 10], ["11+ visits", 11, Infinity]]),
@@ -252,12 +307,13 @@ export function createAnalyticsReporter(database: DatabaseRuntime, { now = Date.
       const since = new Date(now() - analyticsRules.liveWindowMs);
       const [[totals], pages] = await Promise.all([
         read(Prisma.sql`SELECT COUNT(DISTINCT visitorId) AS visitors, COUNT(*) AS visits FROM AnalyticsSession WHERE lastSeenAt >= ${since}`),
-        read(Prisma.sql`SELECT s.exitPath AS path, MAX(p.title) AS title, COUNT(DISTINCT s.visitorId) AS visitors FROM AnalyticsSession s
+        read(Prisma.sql`SELECT ${canonicalPathSql("s.exitPath", "s.exitRoute")} AS canonicalPath, MAX(p.title) AS title,
+          COUNT(DISTINCT s.visitorId) AS visitors FROM AnalyticsSession s
           LEFT JOIN AnalyticsPageview p ON p.sessionId = s.id AND p.sequence = s.pageviews WHERE s.lastSeenAt >= ${since}
-          GROUP BY s.exitPath ORDER BY visitors DESC LIMIT 10`),
+          GROUP BY canonicalPath ORDER BY visitors DESC LIMIT 10`),
       ]);
       return { visitors: num(totals?.visitors), visits: num(totals?.visits), generatedAt: new Date(now()).toISOString(),
-        pages: pages.map((row) => ({ path: String(row.path), title: text(row.title), visitors: num(row.visitors) })) };
+        pages: pages.map((row) => ({ path: String(row.canonicalPath), title: pageTitle(row), visitors: num(row.visitors) })) };
     },
   });
 }

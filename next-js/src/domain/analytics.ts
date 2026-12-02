@@ -52,6 +52,63 @@ export const collectPayloadSchema = z.strictObject({
 });
 export type CollectPayload = z.infer<typeof collectPayloadSchema>;
 
+// Stored route tags distinguish visits to the old Builder URL from visits to Slips.
+export const analyticsSlipPaths = Object.freeze({
+  legacy: "/en/best-slips",
+  current: "/en/slips",
+  builder: "/en/builder",
+  storedSlipsRoute: "/[locale]/best-slips",
+  storedBuilderRoute: "/[locale]/slips",
+  builderRoute: "/[locale]/builder",
+  detailRouteSuffix: "/[date]/[id]",
+});
+/** Verified replacements for historical page views. The old /en page rendered the Slips archive. */
+export const analyticsPathAliases = Object.freeze({
+  "/": "/en/matches",
+  "/en": analyticsSlipPaths.current,
+  "/en/best-slips": analyticsSlipPaths.current,
+  "/en/how-it-works": "/en/help",
+  "/admin/subscribers": "/admin/users",
+  "/admin/password-resets": "/admin/password-requests",
+  "/admin-subscriber-designs": "/admin-user-designs",
+} satisfies Record<string, string>);
+export const analyticsRouteAliases = Object.freeze({
+  "/": "/[locale]/matches",
+  "/[locale]": analyticsSlipPaths.storedBuilderRoute,
+  "/[locale]/how-it-works": "/[locale]/help",
+  "/admin/subscribers": "/admin/users",
+  "/admin/password-resets": "/admin/password-requests",
+  "/admin-subscriber-designs": "/admin-user-designs",
+  [analyticsSlipPaths.storedSlipsRoute]: analyticsSlipPaths.storedBuilderRoute,
+  [analyticsSlipPaths.storedSlipsRoute + analyticsSlipPaths.detailRouteSuffix]:
+    analyticsSlipPaths.storedBuilderRoute + analyticsSlipPaths.detailRouteSuffix,
+  [analyticsSlipPaths.storedBuilderRoute]: analyticsSlipPaths.builderRoute,
+} satisfies Record<string, string>);
+const slipDetailPathSuffix = "/[0-9]{4}-[0-9]{2}-[0-9]{2}/[1-9][0-9]{0,10}";
+export const legacyAnalyticsSlipDetailPattern = `^${analyticsSlipPaths.legacy}${slipDetailPathSuffix}$`;
+const legacySlipDetail = new RegExp(legacyAnalyticsSlipDetailPattern, "u");
+const currentSlipDetail = new RegExp(`^${analyticsSlipPaths.current}${slipDetailPathSuffix}$`, "u");
+
+export function canonicalAnalyticsPath(pathname: string): string {
+  const { legacy, current } = analyticsSlipPaths;
+  if (Object.hasOwn(analyticsPathAliases, pathname)) return analyticsPathAliases[pathname as keyof typeof analyticsPathAliases];
+  return legacySlipDetail.test(pathname) ? current + pathname.slice(legacy.length) : pathname;
+}
+
+export function canonicalCollectedAnalyticsPath(pathname: string): string {
+  // The retired /en archive has a different destination from the current locale landing redirect.
+  return pathname === "/en" ? analyticsPathAliases["/"] : canonicalAnalyticsPath(pathname);
+}
+
+export function legacyAnalyticsSlipDetailPath(pathname: string): string | null {
+  const { legacy, current } = analyticsSlipPaths;
+  return currentSlipDetail.test(pathname) ? legacy + pathname.slice(current.length) : null;
+}
+
+export function canonicalAnalyticsFilterValue(key: string, value: string): string {
+  return key === "page" || key === "entry" ? canonicalAnalyticsPath(value) : value;
+}
+
 /** Collapse concrete URLs into page templates so every match page counts as one content group. */
 export function analyticsRoute(pathname: string): string {
   const segments = pathname.split("/").filter(Boolean);
@@ -66,23 +123,23 @@ export function analyticsRoute(pathname: string): string {
     return segment.length > 40 ? "[value]" : segment.toLowerCase();
   });
   const template = `/${route.join("/")}`.slice(0, 128);
-  // Keep the stored page groups stable when Slips reuses the former Builder URL.
-  if (template === "/[locale]/builder") return "/[locale]/slips";
-  if (template === "/[locale]/slips" || template === "/[locale]/slips/[date]/[id]") return template.replace("/slips", "/best-slips");
+  const { builderRoute, storedBuilderRoute, storedSlipsRoute, detailRouteSuffix } = analyticsSlipPaths;
+  if (template === builderRoute) return storedBuilderRoute;
+  if (template === storedBuilderRoute) return storedSlipsRoute;
+  if (template === storedBuilderRoute + detailRouteSuffix) return storedSlipsRoute + detailRouteSuffix;
   return template;
 }
 
 const routeLabels: Readonly<Record<string, string>> = Object.freeze({
-  "/": "Site root",
-  "/[locale]": "Home",
+  "/[locale]/matches": "Matches",
   "/[locale]/predictions/[date]": "Predictions by date",
   "/[locale]/matches/[id]/[slug]": "Match analysis",
-  "/[locale]/best-slips": "Slips",
-  "/[locale]/slips": "Slip builder",
+  "/[locale]/slips": "Slips",
+  "/[locale]/slips/[date]/[id]": "Slip details",
+  "/[locale]/builder": "Builder",
   "/[locale]/account": "Account",
   "/[locale]/subscribe": "Get access",
   "/[locale]/help": "Help",
-  "/[locale]/how-it-works": "How it works",
   "/[locale]/privacy": "Privacy",
   "/[locale]/terms": "Terms",
   "/[locale]/contact": "Contact",
@@ -146,7 +203,7 @@ export type ReportQuery = z.infer<typeof reportQuerySchema>;
 export function parseReportParameters(parameters: URLSearchParams): ReportQuery {
   const filters: Record<string, string> = {};
   for (const [key, value] of parameters) {
-    if (key.startsWith("f.")) filters[key.slice(2)] = value;
+    if (key.startsWith("f.")) filters[key.slice(2)] = canonicalAnalyticsFilterValue(key.slice(2), value);
   }
   return reportQuerySchema.parse({ from: parameters.get("from"), to: parameters.get("to"),
     compare: parameters.get("compare") ?? undefined, filters });
@@ -156,7 +213,7 @@ export function reportParameters(query: ReportQuery): URLSearchParams {
   const parameters = new URLSearchParams({ from: query.from, to: query.to, compare: query.compare });
   for (const key of analyticsFilterKeys) {
     const value = query.filters[key];
-    if (value !== undefined) parameters.set(`f.${key}`, value);
+    if (value !== undefined) parameters.set(`f.${key}`, canonicalAnalyticsFilterValue(key, value));
   }
   return parameters;
 }

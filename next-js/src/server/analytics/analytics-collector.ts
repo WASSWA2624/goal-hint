@@ -1,6 +1,6 @@
 import "server-only";
 
-import { analyticsGoals, analyticsRoute, analyticsRules, type CollectPayload } from "../../domain/analytics.ts";
+import { analyticsGoals, analyticsRoute, analyticsRules, canonicalAnalyticsPath, canonicalCollectedAnalyticsPath, type CollectPayload } from "../../domain/analytics.ts";
 import { classifyChannel, normalizeFreeText, normalizeLanguage, normalizeSearchTerm, sanitizeTarget, screenBucket,
   summarizeClient } from "../../domain/analytics-classify.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
@@ -64,10 +64,10 @@ export function createAnalyticsCollector({ database, config, now = Date.now }: {
           const ownHost = context.host.toLowerCase().replace(/^www\./, "").split(":")[0] ?? "";
           const host = first.ref && first.ref !== ownHost ? first.ref.replace(/^www\./, "") : null;
           const utm = first.utm;
-          const route = analyticsRoute(first.path);
+          const path = canonicalCollectedAnalyticsPath(first.path), route = analyticsRoute(path);
           await tx.analyticsSession.createMany({ skipDuplicates: true, data: [{
             id: payload.sid, visitorId, startedAt: at, lastSeenAt: at, isNewVisitor: visitor === undefined, visitNumber,
-            entryPath: first.path, entryRoute: route, exitPath: first.path, exitRoute: route,
+            entryPath: path, entryRoute: route, exitPath: path, exitRoute: route,
             pageviews: 0, interactions: 0, engagedMs: 0, converted: false,
             channel: classifyChannel(host, utm), referrerHost: host,
             utmSource: nonEmpty(utm?.source, 100), utmMedium: nonEmpty(utm?.medium, 100), utmCampaign: nonEmpty(utm?.campaign, 100),
@@ -93,7 +93,7 @@ export function createAnalyticsCollector({ database, config, now = Date.now }: {
         async function pagePath(id: string): Promise<string | null> {
           if (!pages.has(id)) {
             const [row] = await tx.$queryRaw<{ path: string }[]>`SELECT path FROM AnalyticsPageview WHERE id = ${id} AND sessionId = ${payload.sid}`;
-            pages.set(id, row?.path ?? null);
+            pages.set(id, row ? canonicalAnalyticsPath(row.path) : null);
           }
           return pages.get(id) ?? null;
         }
@@ -116,14 +116,14 @@ export function createAnalyticsCollector({ database, config, now = Date.now }: {
 
         for (const event of payload.events) {
           if (event.t === "pageview") {
-            const route = analyticsRoute(event.path);
+            const path = canonicalCollectedAnalyticsPath(event.path), route = analyticsRoute(path);
             const inserted = await tx.analyticsPageview.createMany({ skipDuplicates: true, data: [{
-              id: event.id, sessionId: payload.sid, visitorId, occurredAt: at, sequence: state.pageviews + 1, path: event.path, route,
-              title: nonEmpty(event.title, 200), previousPath: state.pageviews > 0 ? state.exitPath : null, engagedMs: 0 }] });
+              id: event.id, sessionId: payload.sid, visitorId, occurredAt: at, sequence: state.pageviews + 1, path, route,
+              title: nonEmpty(event.title, 200), previousPath: state.pageviews > 0 ? canonicalAnalyticsPath(state.exitPath) : null, engagedMs: 0 }] });
             if (inserted.count === 0) continue;
-            pages.set(event.id, event.path);
-            state.pageviews++; state.exitPath = event.path; state.exitRoute = route; accepted++;
-            for (const goal of analyticsGoals) if (goal.kind === "pageview" && goal.route === route) await convert(goal.id, event.id, event.path);
+            pages.set(event.id, path);
+            state.pageviews++; state.exitPath = path; state.exitRoute = route; accepted++;
+            for (const goal of analyticsGoals) if (goal.kind === "pageview" && goal.route === route) await convert(goal.id, event.id, path);
             continue;
           }
           const path = await pagePath(event.pv);
@@ -139,7 +139,8 @@ export function createAnalyticsCollector({ database, config, now = Date.now }: {
             case "click": {
               const label = normalizeFreeText(event.label, 120) || "(unlabelled)";
               const target = event.href ? sanitizeTarget(event.href, `https://${context.host}`) : null;
-              await record("click", event.pv, path, label, target ? new URL(target.target).pathname.slice(0, 512) : null);
+              const pathname = target ? new URL(target.target).pathname.slice(0, 512) : null;
+              await record("click", event.pv, path, label, pathname ? canonicalCollectedAnalyticsPath(pathname) : null);
               break;
             }
             case "outbound": {

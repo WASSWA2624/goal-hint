@@ -2,10 +2,9 @@
 
 import { SearchBar } from "@/components/ui/search-bar";
 
-import { useCallback, useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { parsePhoneNumberFromString } from "libphonenumber-js/mobile";
-import styled, { useTheme } from "styled-components";
+import styled from "styled-components";
 import { normalizePhone, phoneInputMaxLength } from "@/domain/phone";
 import { phoneInputIssue } from "@/domain/phone-mobile";
 import { composePhoneValue, formatNationalPhone, isInternationalPhoneInput, phoneCountry, searchPhoneCountries, splitPhoneValue, type PhoneCountry, type PhoneValueParts } from "@/domain/phone-countries";
@@ -20,6 +19,8 @@ import { dialogHeaderSurface, dialogSurface } from "./dialog-surfaces";
 import { createMessages } from "@/i18n/messages";
 import { Field, FieldMessage, hasContent, InputControl, useFieldAccessibility, type TextInputProps } from "./controls";
 import { CheckIcon, ChevronDownIcon, GlobeIcon } from "./icons";
+import { anchoredPanel, useAnchoredPanel } from "./anchored-panel";
+import { useOutsideDismiss } from "./use-outside-dismiss";
 
 // Apart from ./controls, so libphonenumber's metadata and the country list load only with a phone field, not with every Button.
 
@@ -33,17 +34,14 @@ export type PhoneInputProps = Omit<TextInputProps, "type" | "inputMode" | "autoC
 };
 
 type PhoneDraft = PhoneValueParts & Readonly<{ value: string }>;
-type CountryMenuPosition = Readonly<{ left: number; top: number; width: number; maxHeight: number }>;
 
 /** A fixed country prefix and a national field share the original canonical-value and native validation contract. */
 export function PhoneInput({ ref, value, defaultValue = "256", onValueChange, lookup = false, formatValue = false, label, name, hint, error, onBlur, onInvalid, ...props }: PhoneInputProps) {
-  const metrics = useTheme().ui.countryMenu;
   const [draft, setDraft] = useState<PhoneDraft>(() => ({ ...splitPhoneValue(value ?? defaultValue), value: value ?? defaultValue }));
   const [touched, setTouched] = useState(false), [pasteError, setPasteError] = useState<string | null>(null);
   const [open, setOpen] = useState(false), [query, setQuery] = useState("");
-  const [portalRoot, setPortalRoot] = useState<HTMLElement | null>(null);
-  const [position, setPosition] = useState<CountryMenuPosition>({ left: metrics.edge, top: metrics.edge, width: metrics.minWidth, maxHeight: metrics.maxHeight });
-  const frame = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null), countrySearch = useRef<HTMLInputElement>(null);
+  const root = useRef<HTMLDivElement>(null), frame = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null), countrySearch = useRef<HTMLInputElement>(null);
   const control = useRef<HTMLInputElement>(null), messages = createMessages();
   useImperativeHandle(ref, () => control.current!, []);
   const current = value ?? draft.value;
@@ -58,50 +56,28 @@ export function PhoneInput({ ref, value, defaultValue = "256", onValueChange, lo
   const field = useFieldAccessibility({ ...props, hint, error: shownError });
   const menuId = `${field.id}-countries`, searchId = `${field.id}-country-search`;
   const inactive = !!(props.disabled || props.readOnly), options = searchPhoneCountries(query);
+  const expanded = open && !inactive;
   const countryLabel = country?.name ?? messages.text("phone.international");
   const countryDescription = messages.text("phone.countrySelection", { country: countryLabel, code: parts.callingCode });
   useEffect(() => { control.current?.setCustomValidity(message); }, [message]);
+  const close = useCallback(() => setOpen(false), []);
+  useOutsideDismiss({ enabled: expanded, root, onDismiss: close, pointerDown: true });
+  useAnchoredPanel({ open: expanded, anchor: frame, panel: menu, overlay: true });
+  useLayoutEffect(() => { if (expanded) countrySearch.current?.focus({ preventScroll: true }); }, [expanded]);
   function change(next: PhoneValueParts) {
     const nextValue = composePhoneValue(next);
     setPasteError(null); setDraft({ ...next, value: nextValue });
     if (nextValue !== current) onValueChange?.(nextValue);
   }
-  const locateMenu = useCallback(() => {
-    const bounds = frame.current?.getBoundingClientRect();
-    if (!bounds) return;
-    const viewportWidth = document.documentElement.clientWidth;
-    const width = Math.min(Math.max(bounds.width, metrics.minWidth), viewportWidth - metrics.edge * 2);
-    const below = window.innerHeight - bounds.bottom - metrics.edge * 2, above = bounds.top - metrics.edge * 2;
-    const useBelow = below >= metrics.preferredSpace || below >= above;
-    const height = Math.min(metrics.maxHeight, Math.max(metrics.minHeight, useBelow ? below : above));
-    setPosition({ width, left: Math.max(metrics.edge, Math.min(bounds.left, viewportWidth - width - metrics.edge)),
-      top: useBelow ? bounds.bottom + metrics.gap : Math.max(metrics.edge, bounds.top - height - metrics.gap), maxHeight: height });
-  }, [metrics]);
   function showCountries() {
     if (inactive) return;
-    setPortalRoot(frame.current?.closest("dialog") ?? document.body);
-    locateMenu(); setQuery(""); setOpen(true);
+    setQuery(""); setOpen(true);
   }
   function closeCountries(restoreFocus = false) {
-    setOpen(false); if (restoreFocus) trigger.current?.focus();
+    close(); if (restoreFocus) trigger.current?.focus({ preventScroll: true });
   }
-  useEffect(() => {
-    if (!open) return;
-    countrySearch.current?.focus();
-    const outside = (event: PointerEvent) => {
-      if (event.target instanceof Node && !frame.current?.contains(event.target) && !menu.current?.contains(event.target)) setOpen(false);
-    };
-    const move = () => {
-      const bounds = frame.current?.getBoundingClientRect();
-      if (!bounds || bounds.bottom < 0 || bounds.top > window.innerHeight) setOpen(false);
-      else locateMenu();
-    };
-    document.addEventListener("pointerdown", outside);
-    window.addEventListener("resize", move); window.addEventListener("scroll", move, true);
-    return () => { document.removeEventListener("pointerdown", outside); window.removeEventListener("resize", move); window.removeEventListener("scroll", move, true); };
-  }, [open, locateMenu]);
   function menuKey(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === "Escape") { event.preventDefault(); closeCountries(true); return; }
+    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeCountries(true); return; }
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
     const buttons = [...(menu.current?.querySelectorAll<HTMLButtonElement>("[data-phone-country-option]") ?? [])];
     const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
@@ -122,11 +98,11 @@ export function PhoneInput({ ref, value, defaultValue = "256", onValueChange, lo
     }
     return null;
   }
-  return <Field data-phone-field data-analytics-ignore>
+  return <Field ref={root} data-phone-field data-analytics-ignore>
     <PhoneControl ref={frame} data-phone-control data-floating-label="true">
       <CountryField data-control-field data-phone-country-field>
         <CountryTrigger ref={trigger} type="button" data-phone-country-trigger disabled={inactive} aria-label={`${messages.text("phone.code")}: ${countryDescription}`}
-          aria-haspopup="dialog" aria-expanded={open && !inactive} aria-controls={menuId} onClick={() => open ? closeCountries() : showCountries()}
+          aria-haspopup="dialog" aria-expanded={expanded} aria-controls={menuId} onClick={() => expanded ? closeCountries() : showCountries()}
           onKeyDown={event => { if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); showCountries(); } }}>
           <span data-phone-country-label aria-hidden="true">{messages.text("phone.code")}</span>
           {country ? <PhoneCountryFlag key={country.iso2} country={country} /> : <GlobeIcon />}<span>+{parts.callingCode}</span><ChevronDownIcon />
@@ -167,8 +143,8 @@ export function PhoneInput({ ref, value, defaultValue = "256", onValueChange, lo
     </PhoneControl>
     {field.hasHint && <FieldMessage id={field.hintId}>{hint}</FieldMessage>}
     {field.hasError && <FieldMessage id={field.errorId} $error>{shownError}</FieldMessage>}
-    {open && !inactive && portalRoot && createPortal(<CountryMenu ref={menu} id={menuId} role="dialog" aria-label={messages.text("phone.country")}
-      style={position} onKeyDown={menuKey} data-phone-country-picker data-analytics-ignore
+    {expanded && <CountryMenu ref={menu} id={menuId} role="dialog" aria-label={messages.text("phone.country")}
+      onKeyDown={menuKey} data-phone-country-picker data-analytics-ignore
       onBlur={event => { if (event.relatedTarget instanceof Node && !menu.current?.contains(event.relatedTarget) && event.relatedTarget !== trigger.current) closeCountries(); }}>
       <SearchBar label={messages.text("phone.countrySearchLabel")} ref={countrySearch} id={searchId} value={query} onChange={event => setQuery(event.currentTarget.value)}
         onSearch={() => menu.current?.querySelector<HTMLButtonElement>("[data-phone-country-option]")?.focus()}
@@ -182,7 +158,7 @@ export function PhoneInput({ ref, value, defaultValue = "256", onValueChange, lo
         {!options.length && <CountryEmpty>{messages.text("phone.noCountries")}</CountryEmpty>}
       </CountryResults>
       <CountrySearchLabel as="span" role="status">{options.length} {messages.text("phone.countries")}</CountrySearchLabel>
-    </CountryMenu>, portalRoot)}
+    </CountryMenu>}
   </Field>;
 }
 
@@ -225,7 +201,12 @@ const DialFlagFallback = styled.span`
   background: ${({ theme }) => theme.color.surfaceMuted}; font-size: var(--gh-font-micro); line-height: var(--gh-leading-solid); font-weight: var(--gh-weight-semibold);
 `;
 const CountryMenu = styled.div`
-  position: fixed; z-index: var(--gh-layer-modal); display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--gh-spacing-2); box-sizing: border-box; padding: var(--gh-spacing-2_5);
+  ${anchoredPanel}
+  --anchored-panel-edge: ${({ theme }) => theme.ui.countryMenu.edge}px;
+  --anchored-panel-gap: ${({ theme }) => theme.ui.countryMenu.gap}px;
+  inline-size: max(var(--anchored-panel-trigger-width, 100%), ${({ theme }) => theme.ui.countryMenu.minWidth}px);
+  max-block-size: min(${({ theme }) => theme.ui.countryMenu.maxHeight}px, var(--anchored-panel-space, 100dvh));
+  z-index: var(--gh-layer-modal); display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--gh-spacing-2); box-sizing: border-box; padding: var(--gh-spacing-2_5);
   border: 0; border-radius: ${({ theme }) => theme.radius.overlay}; overflow: hidden;
   color: ${({ theme }) => theme.color.text}; ${dialogHeaderSurface}
   box-shadow: ${({ theme }) => theme.shadow.popover};

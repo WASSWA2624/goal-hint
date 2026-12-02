@@ -27,7 +27,7 @@ const Root = styled.details`
   > fieldset {
     ${anchoredPanel}
     --anchored-panel-gap: var(--gh-spacing-0_75);
-    inline-size: 100%; z-index: var(--gh-layer-picker);
+    inline-size: var(--anchored-panel-trigger-width, 100%); z-index: var(--gh-layer-picker);
     margin: 0; padding: var(--gh-spacing-1); min-inline-size: 0; max-block-size: min(var(--gh-size-80), 60dvh, var(--anchored-panel-space, 100dvh)); overflow-y: auto;
     border: 0;
     border-radius: ${({ theme }) => theme.radius.overlay};
@@ -74,7 +74,7 @@ export function ChoicePicker({ name, label, automaticLabel, automaticHint, optio
   const clearSelection = inline && inactive;
   const close = useCallback(() => closeDetails(root.current, () => setOpen(false)), []);
   useOutsideDismiss({ enabled: open && !inline, root, onDismiss: close });
-  useAnchoredPanel({ open: open && !inline, anchor: trigger, panel });
+  useAnchoredPanel({ open: open && !inline, anchor: trigger, panel, overlay: true });
   const summary = selected.length ? options.filter((option) => selected.includes(option.value)).map((option) => option.label).join(", ") : automaticLabel;
   const choices = options.map((option) => <label key={option.value} hidden={visibleValues !== undefined && !visibleValues.has(option.value)}><input type="checkbox" name={name} value={option.value} checked={!clearSelection && selected.includes(option.value)}
     onChange={() => onChange(selected.includes(option.value) ? selected.filter((value) => value !== option.value) : [...selected, option.value])} />{option.label}</label>);

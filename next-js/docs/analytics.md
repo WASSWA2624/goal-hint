@@ -97,12 +97,29 @@ a row (or *Add a segment*) filters everything; the state lives in the URL. Every
 the series and the summary export as CSV (UTF-8 with BOM; spreadsheet formulas are
 neutralised; percentages as 0–100, durations in seconds).
 
-The authorized page starts the bookmarked report on the server and renders the
-filters, summary cards and chart placeholders while the query runs. The first
-report uses that response without a second browser request. Changing criteria or
+Analytics opens on **Today** in the Kampala reporting calendar when the URL has
+no period. The authorized page starts the selected or bookmarked report on the
+server and renders the filters, summary cards and chart placeholders while the
+query runs. The first report uses that response without a second browser request. Changing criteria or
 retrying uses the existing private report endpoint. Confirmed data stays visible
 while a replacement report loads. Live counts and pages continue to share their
 own polling store.
+
+Reports group renamed pages under their current destinations before calculating
+totals, distinct visitors, averages or CSV rows. The former `/en` archive and
+`/en/best-slips` appear under `/en/slips`, and old dated slip URLs use their
+corresponding `/en/slips` URLs. Stored content groups distinguish historical Builder
+visits to `/en/slips`, which appear under `/en/builder`. The site root transfers to
+Matches, and `/en/how-it-works` transfers to Help. Any recorded Subscribers,
+Subscriber designs and Password Resets page views use Users, User designs and
+Password Requests respectively. Historical views for retired pages such as
+Forecasts and the banner design previews keep their paths and counts.
+
+The same paths apply to page and entry filters, transitions, journeys and live
+pages. Bookmarked filters with former paths match the combined cohort. Unambiguous
+internal click destinations follow the verified replacements. New collection records
+current paths, including Matches for today's locale landing redirect. Raw historical
+rows retain their stored paths.
 
 ## Access control
 

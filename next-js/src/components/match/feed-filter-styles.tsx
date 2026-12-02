@@ -56,7 +56,7 @@ export const DraftDateFields = styled.div`
 
 export const LocationFields = styled(FilterFieldRow)`
   ${controlRow}
-  && [data-select-popup] { inline-size: calc(200% + var(--gh-spacing-2_5)); }
+  && [data-select-popup] { inline-size: calc(2 * var(--anchored-panel-trigger-width, 100%) + var(--gh-spacing-2_5)); }
   && [data-select-trigger] { padding-block: var(--gh-spacing-1); }
   && [data-current] {
     display: -webkit-box;

@@ -52,7 +52,8 @@ const Options = styled.ul<{ $inline?: boolean; $matchTriggerWidth?: boolean }>`
   ${anchoredPanel}
   z-index: var(--gh-layer-tooltip);
   display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gh-spacing-0_5);
-  inline-size: ${({ $matchTriggerWidth }) => $matchTriggerWidth ? "100%" : "max(100%, var(--gh-size-44))"};
+  inline-size: ${({ $matchTriggerWidth }) => $matchTriggerWidth ? "var(--anchored-panel-trigger-width, 100%)"
+    : "max(var(--anchored-panel-trigger-width, 100%), var(--gh-size-44))"};
   max-block-size: min(var(--gh-size-80), 50dvh, var(--anchored-panel-space, 100dvh)); overflow-y: auto; overscroll-behavior: contain;
   margin: 0; padding: var(--gh-spacing-1); list-style: none; box-sizing: border-box;
   color: ${({ theme }) => theme.color.text}; background: ${({ theme }) => theme.color.surface};
@@ -121,7 +122,7 @@ export function SelectMenu({ value, options, label, onValueChange, onOptionSelec
   const activeIndex = options.findIndex((option) => option.value === active?.value);
   const close = useCallback(() => { setOpen(false); search.current = { text: "", at: 0 }; }, []);
   useOutsideDismiss({ enabled: open, root, onDismiss: close });
-  useAnchoredPanel({ open, anchor: trigger, panel });
+  useAnchoredPanel({ open, anchor: trigger, panel, overlay: true });
   const activate = useSelectOptionReveal(panel, open, active?.value, setActiveValue);
 
   function show(first = false) {

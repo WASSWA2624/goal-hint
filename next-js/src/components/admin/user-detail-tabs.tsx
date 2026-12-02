@@ -28,7 +28,7 @@ export function UserDetailTabs<T extends string>({ tabs, current, id, onSelect }
     setOpen(false);
   }, []);
   useOutsideDismiss({ enabled: expanded, root: more, onDismiss: dismiss });
-  useAnchoredPanel({ open: expanded, anchor: trigger, panel: popup });
+  useAnchoredPanel({ open: expanded, anchor: trigger, panel: popup, overlay: true });
 
   useEffect(() => {
     if (!expanded) return;

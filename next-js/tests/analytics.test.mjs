@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import test, { after } from "node:test";
 import { fixtureAdminSessions, installAdminFixtureEnvironment } from "./helpers/admin-fixtures.mjs";
 after(installAdminFixtureEnvironment());
-import { analyticsGoals, analyticsRoute, analyticsRouteLabel, collectPayloadSchema, parseReportParameters, reportParameters } from "../src/domain/analytics.ts";
+import { analyticsGoals, analyticsRoute, analyticsRouteLabel, canonicalAnalyticsPath, canonicalCollectedAnalyticsPath, collectPayloadSchema,
+  parseReportParameters, reportParameters } from "../src/domain/analytics.ts";
 import { classifyChannel, isBotUserAgent, normalizeSearchTerm, sanitizeTarget, screenBucket, summarizeClient } from "../src/domain/analytics-classify.ts";
-import { bucketKeys, comparisonRange, granularityFor, parseDateRange, presetRange, weekStart } from "../src/domain/analytics-range.ts";
+import { analyticsDashboardQuery, bucketKeys, comparisonRange, granularityFor, parseDateRange, presetRange, readAnalyticsDashboardState, weekStart } from "../src/domain/analytics-range.ts";
+import { getReportingDate, utcInstantFromEpochMilliseconds } from "../src/domain/calendar.ts";
 import { csvCell, toCsv } from "../src/domain/analytics-csv.ts";
 import { csvValue, formatDuration, formatValue } from "../src/domain/analytics-datasets.ts";
 import { hashPassword, isPasswordHash, verifyPassword } from "../src/server/analytics/analytics-password.ts";
@@ -154,6 +156,44 @@ test("dashboard periods, comparisons and buckets follow the EAT reporting calend
   assert.throws(() => parseDateRange("2026-10-14", "2026-10-01"), RangeError);
   assert.throws(() => parseDateRange("2020-01-01", "2026-10-01"), RangeError);
   assert.throws(() => parseDateRange("2026-02-30", "2026-03-01"));
+});
+
+test("analytics opens on the current EAT day and honors bookmarked reporting periods", () => {
+  const today = getReportingDate(utcInstantFromEpochMilliseconds(Date.parse("2026-10-14T21:15:00Z")));
+  const todaySelection = { preset: "today", from: "2026-10-15", to: "2026-10-15" };
+  assert.deepEqual(readAnalyticsDashboardState(today).selection, todaySelection);
+  for (const search of ["", "period=unknown", "period=custom&from=2026-10-14&to=2026-10-13"]) {
+    assert.deepEqual(readAnalyticsDashboardState(today, new URLSearchParams(search)).selection, todaySelection, search);
+  }
+  const period = readAnalyticsDashboardState(today, new URLSearchParams("period=last-30"));
+  assert.deepEqual(period.selection, { preset: "last-30", from: "2026-09-16", to: "2026-10-15" });
+  const custom = readAnalyticsDashboardState(today, new URLSearchParams("period=custom&from=2026-10-01&to=2026-10-14&compare=none&f.device=mobile"));
+  assert.deepEqual(analyticsDashboardQuery(custom), { from: "2026-10-01", to: "2026-10-14", compare: "none", filters: { device: "mobile" } });
+  const defaultReport = reportParameters(analyticsDashboardQuery(readAnalyticsDashboardState(today)));
+  assert.deepEqual([defaultReport.get("from"), defaultReport.get("to")], [today, today]);
+});
+
+test("analytics preserves historical feature identity and normalizes old route segments", () => {
+  for (const [oldPath, currentPath] of [
+    ["/", "/en/matches"], ["/en", "/en/slips"], ["/en/best-slips", "/en/slips"],
+    ["/en/best-slips/2026-10-15/2", "/en/slips/2026-10-15/2"], ["/en/how-it-works", "/en/help"],
+    ["/admin/subscribers", "/admin/users"], ["/admin/password-resets", "/admin/password-requests"],
+    ["/admin-subscriber-designs", "/admin-user-designs"],
+  ]) assert.equal(canonicalAnalyticsPath(oldPath), currentPath, oldPath);
+  for (const value of ["constructor", "__proto__", "/admin/forecasts", "/en/banner/designs", "/en/best-slips/2026-10-15/0"]) {
+    assert.equal(canonicalAnalyticsPath(value), value);
+  }
+  assert.equal(canonicalCollectedAnalyticsPath("/en"), "/en/matches");
+  assert.equal(analyticsRouteLabel("/[locale]/slips"), "Slips");
+  assert.equal(analyticsRouteLabel("/[locale]/builder"), "Builder");
+
+  const search = new URLSearchParams("f.page=/en/best-slips&l.page=/en/best-slips&f.entry=/en/how-it-works&f.campaign=/en/best-slips");
+  assert.deepEqual(readAnalyticsDashboardState("2026-10-15", search).filters, {
+    page: { value: "/en/slips", label: "/en/slips" }, entry: { value: "/en/help", label: "/en/help" },
+    campaign: { value: "/en/best-slips", label: "/en/best-slips" },
+  });
+  search.set("from", "2026-10-15"); search.set("to", "2026-10-15");
+  assert.deepEqual(parseReportParameters(search).filters, { page: "/en/slips", entry: "/en/help", campaign: "/en/best-slips" });
 });
 
 test("CSV export neutralizes spreadsheet formulas and quotes safely", () => {

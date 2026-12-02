@@ -8,7 +8,7 @@ from runpy import run_path
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request as HttpRequest, urlopen
-from lib.rendering import Server, build_fixture, create_fixture, environment, match, no_match, parse_args, request as raw_request, visible_html
+from lib.rendering import Server, build_fixture, create_fixture, environment, match, no_match, parse_args, request as raw_request, run_node, visible_html
 from lib.runtime import ROOT, main_guard
 
 FIXTURE_COOKIE = "goal-hint-member=" + "z" * 43
@@ -626,7 +626,7 @@ def owner_navigation(origin):
 
 
 def main():
-    args=parse_args("owner payments",extra=("--fixture",))
+    args=parse_args("owner payments",extra=("--fixture", "--playwright-module"))
     env=environment(GOAL_HINT_DATABASE_ENABLED="false", GOAL_HINT_ADMIN_PHONES='["256700000991"]',
         GOAL_HINT_ADMIN_PASSWORD="Synthetic owner fixture password")
     if args.fixture:
@@ -683,6 +683,11 @@ def main():
         payment_filters_rendering(server.origin)
         payments_api(server.origin)
         print("PASS all eight owner routes and regular navigation; five shared record workspaces; removed admin password workflow; user actions, Plans create/edit/order/activation, Settings saves/modes, read-only audit filters, payment queue/history decisions, private attachments and confirmation guards.",flush=True)
+        if args.playwright_module:
+            for check in ("user-details", "dropdowns"):
+                result = run_node([f"scripts/verify-admin-{check}-browser.mjs", "--origin", server.origin,
+                    "--playwright-module", str(Path(args.playwright_module).resolve())], logfile=directory / f"{check}-browser.log")
+                print(result.stdout.strip(), flush=True)
         if args.serve:
             print(f"Synthetic administrator browser entry: {server.origin}/api/fixture/session", flush=True)
             print(f"Settings browser entry: {server.origin}/api/fixture/session?page=settings&scenario=writable", flush=True)

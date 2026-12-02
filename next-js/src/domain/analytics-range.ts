@@ -1,5 +1,6 @@
 import { addReportingDays, parseReportingDate, type ReportingDate } from "./calendar.ts";
-import { analyticsFilterKeys, analyticsRules, comparisonModes, type AnalyticsFilterKey, type AnalyticsReport, type ComparisonMode, type ReportQuery } from "./analytics.ts";
+import { analyticsFilterKeys, analyticsRules, canonicalAnalyticsFilterValue, comparisonModes, type AnalyticsFilterKey, type AnalyticsReport,
+  type ComparisonMode, type ReportQuery } from "./analytics.ts";
 
 /** Dashboard periods are whole reporting days in the site's Kampala (EAT) calendar. */
 export const analyticsPresets = Object.freeze({
@@ -22,7 +23,7 @@ export type Granularity = "hour" | "day" | "week";
 
 export function readAnalyticsDashboardState(today: ReportingDate, parameters?: Pick<URLSearchParams, "get">): AnalyticsDashboardState {
   const preset = parameters?.get("period");
-  let selection: AnalyticsSelection = { preset: "last-30", ...presetRange("last-30", today) };
+  let selection: AnalyticsSelection = { preset: "today", ...presetRange("today", today) };
   if (preset && Object.hasOwn(analyticsPresets, preset)) {
     selection = { preset: preset as AnalyticsPreset, ...presetRange(preset as AnalyticsPreset, today) };
   } else if (preset === "custom") {
@@ -36,7 +37,11 @@ export function readAnalyticsDashboardState(today: ReportingDate, parameters?: P
   const filters: AnalyticsDashboardFilters = {};
   for (const key of analyticsFilterKeys) {
     const value = parameters?.get(`f.${key}`);
-    if (value) filters[key] = { value, label: parameters?.get(`l.${key}`) ?? value };
+    if (value) {
+      const canonical = canonicalAnalyticsFilterValue(key, value);
+      const label = parameters?.get(`l.${key}`);
+      filters[key] = { value: canonical, label: label == null || label === value ? canonical : label };
+    }
   }
   return { selection, compare, filters };
 }

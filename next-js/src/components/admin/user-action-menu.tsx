@@ -23,7 +23,7 @@ export function UserActionMenu({ label, children, disabled, icon }: {
     button.current?.focus({ preventScroll: true });
   }
   useOutsideDismiss({ enabled: expanded, root, onDismiss: close });
-  useAnchoredPanel({ open: expanded, anchor: button, panel });
+  useAnchoredPanel({ open: expanded, anchor: button, panel, overlay: true });
   useLayoutEffect(() => {
     if (expanded) panel.current?.querySelector<HTMLElement>("button:not(:disabled), a[href]")?.focus({ preventScroll: true });
   }, [expanded]);

@@ -16,17 +16,32 @@ export const anchoredPanel = css`
     inset-block-start: auto;
     inset-block-end: calc(100% + var(--anchored-panel-gap));
   }
+  &[data-panel-overlay] {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    &::backdrop { background: transparent; pointer-events: none; }
+  }
 `;
 
-/** Recheck after resizing or scrolling; measurements stay in viewport coordinates. */
-export function useAnchoredPanel({ open, anchor, panel }: {
+/** Promote menus without moving them out of their dialog, form or focus scope. */
+export function useAnchoredPanel({ open, anchor, panel, overlay = false }: {
   open: boolean;
   anchor: RefObject<HTMLElement | null>;
   panel: RefObject<HTMLElement | null>;
+  overlay?: boolean;
 }) {
   useLayoutEffect(() => {
     const trigger = anchor.current, popup = panel.current;
     if (!open || !trigger || !popup) return;
+    if (overlay) {
+      popup.setAttribute("data-panel-overlay", "");
+      if (typeof popup.showPopover === "function") {
+        popup.setAttribute("popover", "manual");
+        try { popup.showPopover(); }
+        catch { popup.removeAttribute("popover"); }
+      }
+    }
     const viewport = window.visualViewport;
     let frame = 0;
     let above: boolean | null = null;
@@ -42,7 +57,7 @@ export function useAnchoredPanel({ open, anchor, panel }: {
       let left = Math.max(0, Math.min(viewport?.offsetLeft ?? 0, documentRoot.clientWidth - width)) + edge;
       let top = Math.max(0, Math.min(viewport?.offsetTop ?? 0, documentRoot.clientHeight - height)) + edge;
       let right = left + width - edge * 2, bottom = top + height - edge * 2;
-      for (let ancestor = popup.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      for (let ancestor = overlay ? null : popup.parentElement; ancestor; ancestor = ancestor.parentElement) {
         const computed = getComputedStyle(ancestor), bounds = ancestor.getBoundingClientRect();
         if (/(auto|scroll|hidden|clip)/u.test(computed.overflowY)) {
           top = Math.max(top, bounds.top + ancestor.clientTop + edge);
@@ -58,8 +73,11 @@ export function useAnchoredPanel({ open, anchor, panel }: {
       popup.style.removeProperty("--anchored-panel-space");
       popup.removeAttribute("data-panel-above");
       const triggerBounds = trigger.getBoundingClientRect();
-      const below = Math.max(0, bottom - triggerBounds.bottom - gap);
-      const upperSpace = Math.max(0, triggerBounds.top - top - gap);
+      const lowerEdge = overlay ? Math.max(top, triggerBounds.bottom + gap) : triggerBounds.bottom + gap;
+      const upperEdge = overlay ? Math.min(bottom, triggerBounds.top - gap) : triggerBounds.top - gap;
+      const below = Math.max(0, bottom - lowerEdge);
+      const upperSpace = Math.max(0, upperEdge - top);
+      if (overlay) popup.style.setProperty("--anchored-panel-trigger-width", `${triggerBounds.width}px`);
       // Keep the opening direction stable while hovering or searching; moving an option under a pointer loses the first click.
       if (above === null || (above ? upperSpace : below) === 0) above = popup.getBoundingClientRect().height > below && upperSpace > below;
       popup.toggleAttribute("data-panel-above", above);
@@ -67,6 +85,11 @@ export function useAnchoredPanel({ open, anchor, panel }: {
       const bounds = popup.getBoundingClientRect();
       const desired = getComputedStyle(trigger).direction === "rtl" ? triggerBounds.right - bounds.width : triggerBounds.left;
       const x = Math.max(left, Math.min(desired, right - bounds.width));
+      if (overlay) {
+        popup.style.setProperty("left", `${x}px`);
+        popup.style.setProperty("top", `${above ? upperEdge - bounds.height : lowerEdge}px`);
+        return;
+      }
       const parent = popup.offsetParent;
       const origin = parent ? parent.getBoundingClientRect().left + parent.clientLeft - parent.scrollLeft : 0;
       popup.style.setProperty("left", `${x - origin}px`);
@@ -91,6 +114,15 @@ export function useAnchoredPanel({ open, anchor, panel }: {
       window.removeEventListener("scroll", schedule, true);
       viewport?.removeEventListener("resize", schedule);
       viewport?.removeEventListener("scroll", schedule);
+      if (overlay) {
+        if (popup.hasAttribute("popover") && popup.matches(":popover-open")) popup.hidePopover();
+        popup.removeAttribute("popover");
+        popup.removeAttribute("data-panel-overlay");
+        popup.removeAttribute("data-panel-above");
+        for (const property of ["left", "top", "max-inline-size", "--anchored-panel-space", "--anchored-panel-trigger-width"]) {
+          popup.style.removeProperty(property);
+        }
+      }
     };
-  }, [open, anchor, panel]);
+  }, [open, anchor, panel, overlay]);
 }

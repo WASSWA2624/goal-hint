@@ -9,6 +9,8 @@ import { createDatabase } from "../src/server/database/client.ts";
 import { createAnalyticsConfig } from "../src/server/analytics/analytics-config.ts";
 import { createAnalyticsCollector } from "../src/server/analytics/analytics-collector.ts";
 import { createAnalyticsReporter } from "../src/server/analytics/analytics-report.ts";
+import { parseReportParameters } from "../src/domain/analytics.ts";
+import { toCsv } from "../src/domain/analytics-csv.ts";
 import { createAnalyticsRetention } from "../src/server/analytics/analytics-retention.ts";
 import { adminSessionRules, createAdminAuth } from "../src/server/analytics/analytics-auth.ts";
 import { hashPassword } from "../src/server/analytics/analytics-password.ts";
@@ -85,7 +87,7 @@ test("consent-gated analytics records, reports, authenticates and expires agains
       assert.equal(duplicate.accepted, 0, "A retried page view is stored once.");
 
       const [session] = await database.query((client) => client.$queryRaw`SELECT * FROM AnalyticsSession WHERE id = ${aliceFirst}`);
-      assert.equal(session.entryPath, "/en"); assert.equal(session.exitPath, otherMatch);
+      assert.equal(session.entryPath, "/en/matches"); assert.equal(session.exitPath, otherMatch);
       assert.equal(Number(session.pageviews), 3); assert.equal(Number(session.interactions), 5);
       assert.equal(Number(session.engagedMs), 65_000); assert.equal(Boolean(session.converted), true);
       assert.equal(session.channel, "organic-search"); assert.equal(session.referrerHost, "google.com");
@@ -96,7 +98,7 @@ test("consent-gated analytics records, reports, authenticates and expires agains
       const pages = await database.query((client) => client.$queryRaw`SELECT sequence, path, route, previousPath, engagedMs FROM AnalyticsPageview
         WHERE sessionId = ${aliceFirst} ORDER BY sequence`);
       assert.deepEqual(pages.map((row) => [Number(row.sequence), row.route, row.previousPath, Number(row.engagedMs)]), [
-        [1, "/[locale]", null, 20_000], [2, "/[locale]/matches/[id]/[slug]", "/en", 45_000], [3, "/[locale]/matches/[id]/[slug]", match, 0]]);
+        [1, "/[locale]/matches", null, 20_000], [2, "/[locale]/matches/[id]/[slug]", "/en/matches", 45_000], [3, "/[locale]/matches/[id]/[slug]", match, 0]]);
       const events = await database.query((client) => client.$queryRaw`SELECT type, name, target FROM AnalyticsEvent WHERE sessionId = ${aliceFirst} ORDER BY id`);
       assert.deepEqual(events.map((row) => [row.type, row.name, row.target]), [
         ["search", "arsenal call [number]", null], ["conversion", "match-search", null],
@@ -162,9 +164,9 @@ test("consent-gated analytics records, reports, authenticates and expires agains
       assert.deepEqual({ ...matchRow }, { path: match, title: `Title ${match}`, views: 1, visitors: 1, avgMs: 45_000, entries: 0, exits: 0, exitRate: 0 });
       assert.deepEqual(b.routes.find((row) => row.route === "/[locale]/matches/[id]/[slug]"),
         { label: "Match analysis", route: "/[locale]/matches/[id]/[slug]", views: 2, visitors: 1, avgMs: 22_500 });
-      assert.deepEqual(b.entries.map((row) => [row.path, row.visits]).sort(), [["/en", 2], ["/en/help", 1], ["/en/slips", 1]]);
-      assert.deepEqual(b.transitions.map((row) => [row.from, row.to, row.count]).sort(), [["/en", match, 1], [match, otherMatch, 1]]);
-      assert.equal(b.journeys.find((row) => row.journey === "Home → Match analysis → Match analysis").visits, 1);
+      assert.deepEqual(b.entries.map((row) => [row.path, row.visits]).sort(), [["/en/help", 1], ["/en/matches", 2], ["/en/slips", 1]]);
+      assert.deepEqual(b.transitions.map((row) => [row.from, row.to, row.count]).sort(), [["/en/matches", match, 1], [match, otherMatch, 1]]);
+      assert.equal(b.journeys.find((row) => row.journey === "Matches → Match analysis → Match analysis").visits, 1);
       assert.deepEqual(b.searches.map((row) => [row.term, row.count]), [["arsenal call [number]", 1]]);
       assert.deepEqual(b.outbound.map((row) => [row.host, row.count]), [["bbc.co.uk", 1]]);
       assert.deepEqual(b.downloads.map((row) => [row.file, row.count]), [["report.pdf", 1]]);
@@ -276,6 +278,80 @@ test("consent-gated analytics records, reports, authenticates and expires agains
       assert.deepEqual({ ...externalRow }, { channel: "referral", referrerHost: "bbc.co.uk" });
       const [internalRow] = await database.query((client) => client.$queryRaw`SELECT channel, referrerHost FROM AnalyticsSession WHERE id = ${internal}`);
       assert.deepEqual({ ...internalRow }, { channel: "direct", referrerHost: null });
+    });
+
+    await t.test("renamed pages combine distinct visitors and paths in reports, segments, live pages and exports", async () => {
+      clock.now = START + 9 * 86_400_000;
+      const visitor = randomUUID(), oldVisit = randomUUID(), currentVisit = randomUUID(), localeVisit = randomUUID(), builderVisit = randomUUID();
+      const oldSlips = page("/en/best-slips"), oldHelp = page("/en/how-it-works"), currentSlips = page("/en/slips");
+      const localeSlips = page("/en/slips"), oldBuilder = page("/en/builder"), builderHelp = page("/en/help");
+      const detail = page("/en/best-slips/2026-10-19/1");
+      const absent = page("/admin/forecasts"), retired = randomUUID(), detailVisit = randomUUID();
+      const clickSlips = (pv, href) => ({ t: "click", pv, label: "Open slips", href });
+      assert.equal((await collector.collect(visit(visitor, oldVisit, [oldSlips, { t: "engage", pv: oldSlips.id, ms: 1000 },
+        clickSlips(oldSlips.id, "/en/best-slips"), oldHelp]), context())).accepted, 4);
+      await collector.collect(visit(visitor, currentVisit, [currentSlips, { t: "engage", pv: currentSlips.id, ms: 3000 },
+        clickSlips(currentSlips.id, "/en/slips")]), context());
+      await collector.collect(visit(visitor, localeVisit, [localeSlips]), context());
+      await collector.collect(visit(randomUUID(), builderVisit, [oldBuilder, builderHelp]), context());
+      await collector.collect(visit(randomUUID(), detailVisit, [detail, page("/en/slips/2026-10-19/1")]), context());
+      await collector.collect(visit(randomUUID(), retired, [absent]), context());
+      const newPaths = await database.query(tx => tx.analyticsPageview.findMany({ where: { id: { in: [oldSlips.id, oldHelp.id, detail.id] } } }));
+      assert.deepEqual(Object.fromEntries(newPaths.map(row => [row.id, row.path])), {
+        [oldSlips.id]: "/en/slips", [oldHelp.id]: "/en/help", [detail.id]: "/en/slips/2026-10-19/1",
+      });
+      assert.equal((await database.query(tx => tx.analyticsEvent.findFirstOrThrow({ where: { sessionId: oldVisit, type: "click" } }))).target, "/en/slips");
+
+      // Reproduce rows collected before the verified route changes without touching other visits.
+      await database.transaction(async tx => {
+        await tx.analyticsPageview.update({ where: { id: oldSlips.id }, data: { path: "/en/best-slips" } });
+        await tx.analyticsPageview.update({ where: { id: oldHelp.id }, data: { path: "/en/how-it-works", route: "/[locale]/how-it-works", previousPath: "/en/best-slips" } });
+        await tx.analyticsSession.update({ where: { id: oldVisit }, data: { entryPath: "/en/best-slips", exitPath: "/en/how-it-works", exitRoute: "/[locale]/how-it-works" } });
+        await tx.analyticsEvent.updateMany({ where: { sessionId: oldVisit, type: "click" }, data: { target: "/en/best-slips" } });
+        await tx.analyticsPageview.update({ where: { id: localeSlips.id }, data: { path: "/en", route: "/[locale]" } });
+        await tx.analyticsSession.update({ where: { id: localeVisit }, data: { entryPath: "/en", exitPath: "/en", entryRoute: "/[locale]", exitRoute: "/[locale]" } });
+        await tx.analyticsPageview.update({ where: { id: oldBuilder.id }, data: { path: "/en/slips" } });
+        await tx.analyticsPageview.update({ where: { id: builderHelp.id }, data: { previousPath: "/en/slips" } });
+        await tx.analyticsSession.update({ where: { id: builderVisit }, data: { entryPath: "/en/slips" } });
+        await tx.analyticsPageview.update({ where: { id: detail.id }, data: { path: "/en/best-slips/2026-10-19/1" } });
+        await tx.analyticsSession.update({ where: { id: detailVisit }, data: { entryPath: "/en/best-slips/2026-10-19/1" } });
+      });
+
+      const date = "2026-10-19", query = { from: date, to: date, compare: "none", filters: {} };
+      const report = await reporter.report(query);
+      assert.equal(report.summary.visits, 6);
+      assert.equal(report.summary.pageviews, 9);
+      const { pages, routes, entries, exits, transitions, journeys, clicks } = report.breakdowns;
+      assert.deepEqual(pages.find(row => row.path === "/en/slips"),
+        { path: "/en/slips", title: "Slips", views: 3, visitors: 1, avgMs: 1333, entries: 3, exits: 2, exitRate: 2 / 3 });
+      assert.equal(pages.find(row => row.path === "/en/builder").title, "Builder");
+      assert.equal(pages.find(row => row.path === "/en/slips/2026-10-19/1").views, 2);
+      assert.equal(pages.find(row => row.path === "/en/help").views, 2);
+      assert.equal(pages.find(row => row.path === "/admin/forecasts").views, 1, "Retired pages without a verified replacement retain their counts.");
+      assert.equal(pages.some(row => row.path.includes("best-slips") || row.path === "/en" || row.path === "/en/how-it-works"), false);
+      assert.deepEqual(routes.find(row => row.route === "/[locale]/slips"),
+        { route: "/[locale]/slips", label: "Slips", views: 3, visitors: 1, avgMs: 1333 });
+      assert.equal(routes.find(row => row.route === "/[locale]/builder").views, 1);
+      assert.equal(entries.find(row => row.path === "/en/slips").visits, 3);
+      assert.equal(exits.find(row => row.path === "/en/slips").exits, 2);
+      assert.deepEqual(transitions.filter(row => row.to === "/en/help").map(row => row.from).sort(), ["/en/builder", "/en/slips"]);
+      assert.equal(journeys.find(row => row.journey === "Slips → Help").visits, 1);
+      assert.equal(journeys.find(row => row.journey === "Builder → Help").visits, 1);
+      assert.deepEqual(clicks, [{ label: "open slips", target: "/en/slips", count: 2, visitors: 1 }]);
+      const live = await reporter.live();
+      assert.equal(live.pages.find(row => row.path === "/en/slips").visitors, 1);
+      assert.equal(live.pages.find(row => row.path === "/en/help").visitors, 2);
+      for (const key of ["page", "entry"]) {
+        const bookmarked = parseReportParameters(new URLSearchParams({ from: date, to: date, compare: "none", [`f.${key}`]: "/en/best-slips" }));
+        const alias = await reporter.report(bookmarked);
+        assert.deepEqual([alias.summary.visits, alias.summary.visitors], [3, 1]);
+        const builder = await reporter.report({ ...query, filters: { [key]: "/en/builder" } });
+        assert.equal(builder.summary.visits, 1);
+      }
+      const csv = toCsv([{ header: "Page", value: row => row.path }, { header: "Visitors", value: row => row.visitors }], pages);
+      assert.match(csv, /\/en\/slips,1\r?\n/);
+      assert.doesNotMatch(csv, /best-slips|how-it-works/);
+      assert.equal((await database.query(tx => tx.analyticsPageview.findUniqueOrThrow({ where: { id: oldSlips.id } }))).path, "/en/best-slips");
     });
   } finally {
     await database?.disconnect().catch(() => {});
