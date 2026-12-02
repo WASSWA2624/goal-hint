@@ -60,6 +60,18 @@ async function checkDialogWindow(dialog, layout, closeLabel, context, checkDraft
   await assertDialogSize(dialog, layout === "mobile", context);
   if (layout === "mobile") {
     assert.equal(await resize.isVisible(), false, `${context} hides the desktop resize control`);
+    assert.ok(await dialog.evaluate(element => {
+      const header = element.querySelector(":scope > header");
+      const footer = element.querySelector(":scope > footer");
+      const padding = () => [parseFloat(getComputedStyle(header).paddingTop), parseFloat(getComputedStyle(footer).paddingBottom)];
+      const [top, bottom] = padding();
+      element.style.setProperty("--criteria-dialog-safe-area-top", "11px");
+      element.style.setProperty("--criteria-dialog-safe-area-bottom", "13px");
+      const [insetTop, insetBottom] = padding();
+      element.style.removeProperty("--criteria-dialog-safe-area-top");
+      element.style.removeProperty("--criteria-dialog-safe-area-bottom");
+      return insetTop - top === 11 && insetBottom - bottom === 13;
+    }), `${context} reserves space for the mobile safe areas`);
     return;
   }
 
@@ -105,7 +117,7 @@ async function checkFilterWindow(dialog, layout, screen, context) {
     return;
   }
 
-  const field = dialog.getByRole("textbox", { name: "Number of slips", exact: true });
+  const field = dialog.locator('input[data-slip-numeric-field="slips"]');
   const original = await field.inputValue();
   const edited = original === "2" ? "3" : "2";
   await field.fill(edited);
