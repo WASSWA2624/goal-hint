@@ -24,9 +24,6 @@ export async function userAction(request: Request) {
       if (!input || !days || input.planId && !plan) return json({ message: "Choose a valid grant period." }, 400);
       return json(grantFixtureAccess(account, days, "manual", plan?.name ?? "Manual"), 201);
     }
-    case "note":
-      if (typeof body.value !== "string" || body.value.length > 500) return json({ message: "Keep the note within 500 characters." }, 400);
-      account.ownerNote = body.value.trim() || null;recordFixtureAudit("member_note_changed", account.id);break;
     case "block": case "unblock":
       if (typeof body.value !== "string" || !body.value.trim() || body.value.length > 200) return json({ message: "Provide a reason up to 200 characters." }, 400);
       account.blockedAt = action === "block" ? new Date() : null;account.blockedReason = action === "block" ? body.value.trim() : null;

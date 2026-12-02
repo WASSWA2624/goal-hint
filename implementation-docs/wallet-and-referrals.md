@@ -23,7 +23,7 @@ Checkout keeps recorded credit and earned days separate from available funding. 
 - Version-two allocation also fails its wallet reservation check when the recorded balance is negative and the request reserves zero wallet credit. A top-up or earned-day redemption on that path can reach reconfirmation while the debt remains. [Allocation guard](../next-js/src/server/members/checkout.ts).
 - Account erasure forfeits a positive wallet balance through a ledger adjustment, retains debt and accounting entries, and turns off renewal. Permanent deletion is limited by open requests, cash history and wallet ledger dependencies. [User erasure](../next-js/src/server/admin/users.ts), [deletion checks](../next-js/src/server/admin/delete-user.ts).
 
-The canonical Users release is active in production. The same archive passed authenticated staging checks for scoped record reads. Credit correction replay and reservation protection are covered by database integration tests. [Production release](deployment-and-version-control.md#canonical-admin-users-production-release), [staging release](deployment-and-version-control.md#canonical-admin-users-staging-release), [credit correction tests](../next-js/tests/user-bulk.integration.mjs).
+The canonical Users release passed authenticated staging checks for scoped record reads. Database integration tests cover credit correction replay, reservation protection and blank-reason corrections. [Canonical release](deployment-and-version-control.md#canonical-admin-users-production-release), [Step 02 verification](deployment-and-version-control.md#step-02-admin-refinements), [credit correction tests](../next-js/tests/user-bulk.integration.mjs).
 
 ## Invitations and reward eligibility
 
