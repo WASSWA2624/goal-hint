@@ -10,6 +10,8 @@ Thumbs.db
 # Keep private environment files out of every project.
 .env*
 !.env.example
+/flutter-wave-test-api-key.txt
+/flutter-wave-webhooks-urls.txt
 
 # Deployment deliverables and private operator configuration are local only.
 /deploy/*.zip

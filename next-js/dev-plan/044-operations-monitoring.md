@@ -4,7 +4,7 @@
 
 **Depends on:** [006-api-quota-limiter.md](006-api-quota-limiter.md), [010-research-cost-control.md](010-research-cost-control.md), [037-live-client-refresh.md](037-live-client-refresh.md), [043-recovery-watchdog.md](043-recovery-watchdog.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 5, 11, 13–15.
+**Source:** [App specification](../../docs/app-write-up.md), sections 5, 11, 13–15.
 
 ## Prompt
 

@@ -4,7 +4,7 @@
 
 **Depends on:** [005-market-domain.md](005-market-domain.md), [019-prediction-history.md](019-prediction-history.md), [020-durable-jobs.md](020-durable-jobs.md), [023-cutoff-locking.md](023-cutoff-locking.md), [024-schedule-lifecycle.md](024-schedule-lifecycle.md), [026-fixture-result-sync.md](026-fixture-result-sync.md)
 
-**Source:** [app-write-up.md](../../app-write-up.md) §§4, 8, 10, 11, 15.
+**Source:** [app-write-up.md](../../docs/app-write-up.md) §§4, 8, 10, 11, 15.
 
 ## Prompt
 

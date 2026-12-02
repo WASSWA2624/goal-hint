@@ -4,7 +4,7 @@
 
 **Depends on:** [002-runtime-policy.md](002-runtime-policy.md), [004-eat-calendar.md](004-eat-calendar.md), [006-api-quota-limiter.md](006-api-quota-limiter.md), [007-api-football-adapter.md](007-api-football-adapter.md), [009-canonical-football-catalog.md](009-canonical-football-catalog.md), [019-prediction-history.md](019-prediction-history.md), [020-durable-jobs.md](020-durable-jobs.md)
 
-**Source:** [app-write-up.md](../../app-write-up.md) §§5, 6, 10, 11, 14, 15.
+**Source:** [app-write-up.md](../../docs/app-write-up.md) §§5, 6, 10, 11, 14, 15.
 
 ## Prompt
 

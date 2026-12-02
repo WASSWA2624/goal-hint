@@ -191,7 +191,7 @@ export async function verifyBestSlipsNavigation(page, origin) {
   const speculative = [];
   const observePrefetch = response => {
     const headers = response.request().headers();
-    if (new URL(response.url()).pathname === '/en/best-slips'
+    if (new URL(response.url()).pathname === '/en/slips'
       && (headers['next-router-prefetch'] || headers['next-router-segment-prefetch'])) {
       void response.text().then(body => speculative.push(body), () => {});
     }
@@ -234,7 +234,7 @@ export async function verifyBestSlipsNavigation(page, origin) {
         scheduled = held.then(() => fail ? route.fulfill({ status: 503, json: { error: 'unavailable' } }) : route.continue());
         return scheduled;
       };
-      const shellFlight = url => url.pathname === '/en/best-slips';
+      const shellFlight = url => url.pathname === '/en/slips';
       const holdShell = async route => {
         const headers = route.request().headers();
         if (headers.rsc && !headers['next-router-prefetch'] && !headers['next-router-segment-prefetch']) await committed.promise;
@@ -249,14 +249,14 @@ export async function verifyBestSlipsNavigation(page, origin) {
         const started = performance.now();
         const firstRequest = page.waitForRequest(request => archive(new URL(request.url())));
         await link.click();
-        await page.waitForURL(url => url.pathname === '/en/best-slips');
+        await page.waitForURL(url => url.pathname === '/en/slips');
         const pending = screen.and(page.locator('[data-best-slips-initial-loading]'));
         await pending.waitFor();
         const shellMs = Math.round(performance.now() - started);
         assert(await headerIsStable(), 'Best Slips must commit in the existing document and keep the shared header');
         await page.waitForFunction(() => {
           const canonical = document.head.querySelectorAll('link[rel="canonical"]');
-          return canonical.length === 1 && new URL(canonical[0].href).pathname === '/en/best-slips'
+          return canonical.length === 1 && new URL(canonical[0].href).pathname === '/en/slips'
             && document.head.querySelectorAll('title').length === 1 && document.title === 'Synthetic Best Slips loading'
             && document.head.querySelectorAll('meta[name="description"]').length === 1
             && document.head.querySelectorAll('meta[property="og:url"]').length === 1;
@@ -354,7 +354,7 @@ export async function verifyMatchesContinuation(page, origin) {
     const link = navigation.locator('a[data-nav-key="best-slips"]:visible').first();
     if (!await link.isVisible()) await navigation.locator('[data-nav-more] summary:visible').click();
     await link.click();
-    await page.waitForURL(url => url.pathname === '/en/best-slips');
+    await page.waitForURL(url => url.pathname === '/en/slips');
     await page.locator('[data-best-slips-page]').waitFor();
   }
   async function heldRead(action, check) {
@@ -494,7 +494,7 @@ export async function verifyColdBestSlipsRetry(page, origin) {
       await page.route(archive, intercept);
       try {
         const [document] = await Promise.all([
-          page.goto(origin + '/en/best-slips', { waitUntil: 'commit' }),
+          page.goto(origin + '/en/slips', { waitUntil: 'commit' }),
           page.waitForRequest(archiveRequest),
         ]);
         const alert = screen.getByRole('alert');
@@ -565,7 +565,7 @@ export async function verifyBestSlipsContinuation(page, origin) {
     for (const { theme, width } of [{ theme: "light", width: 390 }, { theme: "dark", width: 1440 }]) {
       await page.setViewportSize({ width, height: 900 });
       await page.context().clearCookies({ name: cookie });
-      await page.goto(origin + "/en/best-slips");
+      await page.goto(origin + "/en/slips");
       await page.evaluate(value => localStorage.setItem("goal-hint-theme", value), theme);
       await page.reload();
       await page.waitForFunction(value => document.querySelector('meta[name="color-scheme"]')?.content === value, theme);
@@ -598,7 +598,7 @@ export async function verifyBestSlipsContinuation(page, origin) {
       await page.context().clearCookies({ name: cookie });
       // Use a new history entry so this case begins with one displayed page.
       await page.goto(origin);
-      await page.goto(origin + "/en/best-slips");
+      await page.goto(origin + "/en/slips");
       await load.waitFor();
       await epoch("shrink");
       const shrunk = await readWindow(2);
@@ -667,7 +667,7 @@ export async function verifyAppLoading(page, origin) {
     for (const theme of ['light', 'dark']) {
       await page.setViewportSize({ width: 390, height: 900 });
       await page.evaluate(mode => localStorage.setItem('goal-hint-theme', mode), theme);
-      await page.goto(`${origin}/en/best-slips`, { waitUntil: 'commit' });
+      await page.goto(`${origin}/en/slips`, { waitUntil: 'commit' });
       await page.locator('[data-best-slips-loading]').waitFor({ state: 'visible' });
       assert(await page.getByRole('progressbar', { name: /loading/i }).count() === 1, 'Pending Best Slips uses one header progress bar');
       assert(await page.locator('[data-slip-skeleton]').count() === 0, 'Pending Best Slips has no separate skeleton');

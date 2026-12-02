@@ -4,7 +4,7 @@
 
 **Depends on:** [037-live-client-refresh.md](037-live-client-refresh.md), [051-feed-screen-layout.md](051-feed-screen-layout.md), [061-prediction-gating-server.md](061-prediction-gating-server.md), [062-gated-ui-entry-points.md](062-gated-ui-entry-points.md).
 
-**Source:** [App specification](../../app-write-up.md), section 1 (version 1.8 on-device features; version 1.9 paid access) and the [layout templates](templates/).
+**Source:** [App specification](../../docs/app-write-up.md), section 1 (version 1.8 on-device features; version 1.9 paid access) and the [layout templates](templates/).
 
 ## Prompt
 

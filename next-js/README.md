@@ -19,7 +19,7 @@ Consent-gated first-party visitor analytics and the private `/analytics` dashboa
 are described in [analytics](docs/analytics.md) (development sign-in: `admin`/`admin`;
 production requires its own hashed credentials).
 
-- [App specification](../app-write-up.md): scope, user experience, prediction rules, architecture and launch requirements.
+- [App specification](../docs/app-write-up.md): scope, user experience, prediction rules, architecture and launch requirements.
 - [Development prompts](dev-plan/000-index.md): run numbered feature prompts in order to implement the application.
 - [Deployment packages](../deploy/README.md): versioned development and production ZIPs for the web and native hosts.
 - [cPanel deployment](docs/deployment/README.md): upload layout and runtime configuration.

@@ -3,7 +3,7 @@ import { feedDefaults, parseFeedStatus, type FeedStatus } from "./feed-query.ts"
 import { localePath, type InformationPage } from "./navigation-paths.ts";
 
 export { feedDefaults } from "./feed-query.ts";
-export { localePath, homeHref, matchesHref, bestSlipsHref, performanceHref, informationHref, informationPages, normalizeNavigationLocation, type InformationPage } from "./navigation-paths.ts";
+export { localePath, homeHref, matchesHref, bestSlipsHref, builderHref, performanceHref, informationHref, informationPages, normalizeNavigationLocation, type InformationPage } from "./navigation-paths.ts";
 export type FeedView = Readonly<{ date: ReportingDate; status: FeedStatus }>;
 export type FeedEntry = "today" | "results";
 export type AppSection = FeedEntry | "live" | "slips" | "best-slips" | "performance";
@@ -17,10 +17,6 @@ export function getFeedEntry(today: ReportingDate, entry: FeedEntry): FeedView {
 
 export function parseFeedView(date: unknown, status?: string | string[]): FeedView {
   return { date: parseReportingDate(date), status: parseFeedStatus(status) };
-}
-
-export function slipsHref(locale?: string): string {
-  return `${localePath(locale)}/slips`;
 }
 
 export function feedHref(view: FeedView, locale?: string): string {

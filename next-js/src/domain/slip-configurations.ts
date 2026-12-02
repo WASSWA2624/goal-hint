@@ -81,14 +81,3 @@ export function datedSlipConfiguration(configuration: SlipConfiguration, today: 
   query.delete("timeFrom"); query.delete("timeTo");
   return { ...configuration, parameters: canonicalSlipConfigurationParameters(query.toString(), today) };
 }
-
-/** Loading fills the Builder without generation. Date-free presets use today's date. */
-export function slipConfigurationHref(configuration: Pick<SlipConfiguration, "id" | "parameters">, locale: string,
-  today = getReportingDate(utcInstantFromEpochMilliseconds(Date.now()))): string {
-  const query = new URLSearchParams(storedSlipConfigurationParameters(configuration.parameters, today));
-  if (!query.has("start")) {
-    query.set("dateFrom", today); query.set("dateTo", today);
-  }
-  query.set("configuration", id.parse(configuration.id));
-  return `/${locale}/slips?${query}`;
-}

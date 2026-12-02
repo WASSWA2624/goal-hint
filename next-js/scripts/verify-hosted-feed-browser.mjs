@@ -3,7 +3,7 @@ import { pathToFileURL } from "node:url";
 
 const targets = new Set(["https://test.goalhint.com", "https://goalhint.com"]);
 const matches = "/en/matches";
-const bestSlips = "/en/best-slips";
+const bestSlips = "/en/slips";
 const navigationTimeout = 15_000;
 const documentStartupTimeout = 20_000;
 const phaseTimeout = 30_000;
@@ -24,7 +24,7 @@ function requireReady(check, reason) {
 /** Production requires populated coverage, while staging can legitimately have no published cohort. */
 function feedState({ pathname, phase, staging, diagnose = false }) {
   const isMatches = pathname === "/en/matches";
-  const activeSegment = isMatches ? "matches" : "best-slips";
+  const activeSegment = isMatches ? "matches" : "slips";
   const visible = element => element && element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
   const shown = (root, selector) => Array.from(root.querySelectorAll(selector)).find(visible);
   if (window.location.pathname !== pathname) return false;

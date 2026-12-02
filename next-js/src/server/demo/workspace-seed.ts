@@ -2,7 +2,7 @@ import "server-only";
 
 import { createHash } from "node:crypto";
 import { getReportingDate, getReportingDayBounds, utcInstantFromEpochMilliseconds } from "../../domain/calendar.ts";
-import { analyticsChannels, analyticsGoals } from "../../domain/analytics.ts";
+import { analyticsChannels, analyticsGoals, analyticsRoute } from "../../domain/analytics.ts";
 import { screenBucket } from "../../domain/analytics-classify.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import { demoId } from "./forecast.ts";
@@ -25,9 +25,8 @@ async function seedDemoAnalytics(database: DatabaseRuntime, nowMs: number) {
   if (await database.query((tx) => tx.analyticsSetting.findUnique({ where: { key: marker } }))) return;
   const channels = Object.keys(analyticsChannels), regions = [["UG", "Kampala"], ["KE", "Nairobi"], ["TZ", "Dar es Salaam"],
     ["GB", "London"], ["NG", "Lagos"], ["ZA", "Johannesburg"], ["US", "New York"], ["IN", "Mumbai"]] as const;
-  const pages = [["/en", "/[locale]"], ["/en/slips", "/[locale]/slips"], ["/en/subscribe", "/[locale]/subscribe"],
-    ["/en/performance", "/[locale]/performance"], ["/en/account", "/[locale]/account"],
-    [`/en/matches/${demoId("fixture", 900_000_001)}/demo-match`, "/[locale]/matches/[id]/[slug]"]] as const;
+  const pages = ["/en", "/en/builder", "/en/subscribe", "/en/performance", "/en/account",
+    `/en/matches/${demoId("fixture", 900_000_001)}/demo-match`].map(path => [path, analyticsRoute(path)] as const);
   for (let day = 60; day >= 0; day--) {
     const date = getReportingDate(utcInstantFromEpochMilliseconds(nowMs - day * dayMs));
     const key = `demo-visits:${date}`;

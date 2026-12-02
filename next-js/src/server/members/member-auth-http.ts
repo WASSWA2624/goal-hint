@@ -3,6 +3,7 @@ import "server-only";
 import { readReferralAttribution, referralCookieName } from "./referral-attribution.ts";
 
 import { memberAuthPath, memberHomePath, memberLandingPath, memberReturnPath, subscriptionReturnPath } from "../../domain/member-navigation.ts";
+import { matchesHref } from "../../domain/navigation-paths.ts";
 import { noCredit, type SubscriptionSummary } from "../../domain/subscription-summary.ts";
 import { clientAddress, cookie, isSameOrigin, json, readCookie, readLimitedBody } from "../http/private-http.ts";
 import { timedRequestPhase } from "../http/request-timing.ts";
@@ -16,10 +17,10 @@ import { allowsContentWithoutSubscription } from "./viewer-access.ts";
 
 type AuthAction = "register" | "login" | "phone" | "password" | "reset" | "verification" | "verify" | "reset-code";
 const fields: Readonly<Record<AuthAction, readonly string[]>> = {
-  register: ["phone", "password", "return", "checkout"], login: ["phone", "password", "return", "checkout", "destination"],
+  register: ["phone", "password", "return", "checkout"], login: ["phone", "password", "locale", "return", "returnTo", "checkout", "destination", "next"],
   phone: ["phone", "currentPassword"], password: ["password", "confirm"],
-  reset: ["password", "return", "checkout"],
-  verification: ["channel", "return"], verify: ["code", "return", "checkout", "whatsappNotifications"], "reset-code": ["phone", "code", "return", "checkout"],
+  reset: ["password", "locale", "return", "checkout"],
+  verification: ["channel", "return"], verify: ["code", "locale", "return", "checkout", "whatsappNotifications"], "reset-code": ["phone", "code", "locale", "return", "checkout"],
 };
 
 async function bodyOf(request: Request, allowed: readonly string[]): Promise<Record<string, unknown> | null> {
@@ -65,7 +66,8 @@ export function createMemberAuthHandler(action: AuthAction, source: MemberAuthSe
       if (action === "reset-code" && binding.member)
         return json({ error: "signed-in", message: authCopy.passwordWhileLoggedIn }, 409);
       if (action === "verification") return failure(await services.auth.requestVerification());
-      const result = action === "login" ? await services.auth.login(body.phone, body.password, address, currentToken)
+      const login = action === "login";
+      const result = login ? await services.auth.login(body.phone, body.password, address, currentToken)
         : action === "register" ? await services.auth.register(body.phone, body.password, binding,
           readReferralAttribution(services.config, readCookie(request, referralCookieName(services.config.production)), Date.now())?.code)
         : action === "verify" ? await services.auth.verifyAccount(body.code, currentToken, address)
@@ -74,14 +76,16 @@ export function createMemberAuthHandler(action: AuthAction, source: MemberAuthSe
         : action === "reset" ? await services.auth.resetPassword(body.password, currentToken, address)
         : await services.auth.changePassword(body.password, binding);
       if (result.status !== "authenticated") return failure(result);
-      const checkout = body.checkout === "1";
-      const returnTo = checkout ? subscriptionReturnPath(body.return) : body.return;
-      const completesSignIn = ["register", "login", "verify", "reset"].includes(action);
-      const stepReturn = checkout ? returnTo : completesSignIn ? memberLandingPath(false, returnTo) : memberReturnPath(returnTo);
-      const next = result.requiresPasswordChange ? memberAuthPath("new-password", stepReturn, checkout)
-        : result.requiresVerification ? memberAuthPath(action === "phone" ? "forgot" : "verify", stepReturn, checkout)
+      const locale = typeof body.locale === "string" ? body.locale : undefined;
+      const checkout = !login && body.checkout === "1";
+      const returnTo = login ? undefined : checkout ? subscriptionReturnPath(body.return) : body.return;
+      const completesSignIn = action === "register" || action === "verify" || action === "reset";
+      const stepReturn = checkout ? returnTo : completesSignIn ? memberLandingPath(false, returnTo, false, locale) : memberReturnPath(returnTo);
+      const next = result.requiresPasswordChange ? memberAuthPath("new-password", stepReturn, checkout, locale)
+        : result.requiresVerification ? memberAuthPath(action === "phone" ? "forgot" : "verify", stepReturn, checkout, locale)
+        : login ? matchesHref(locale)
         : action === "register" ? memberHomePath
-        : completesSignIn || result.administrator ? memberLandingPath(result.administrator, returnTo, checkout)
+        : completesSignIn || result.administrator ? memberLandingPath(result.administrator, returnTo, checkout, locale)
         : memberReturnPath(returnTo) ?? (action === "phone" ? "/en/account?status=phone-changed"
         : action === "password" ? "/en/account?status=password-changed" : "/en/account");
       const response = json({ next, phone: result.phone, ...(result.requiresPasswordChange ? { requiresPasswordChange: true } : {}),

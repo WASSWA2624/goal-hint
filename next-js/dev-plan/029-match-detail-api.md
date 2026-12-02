@@ -4,7 +4,7 @@
 
 **Depends on:** [011-fixture-evidence.md](011-fixture-evidence.md), [019-prediction-history.md](019-prediction-history.md), [027-market-settlement.md](027-market-settlement.md), [028-match-feed-api.md](028-match-feed-api.md)
 
-**Source:** [app-write-up.md](../../app-write-up.md) §§2, 4–8, 10–13, 15.
+**Source:** [app-write-up.md](../../docs/app-write-up.md) §§2, 4–8, 10–13, 15.
 
 ## Prompt
 

@@ -4,7 +4,7 @@
 
 **Depends on:** [060-access-codes-periods.md](060-access-codes-periods.md), [028-match-feed-api.md](028-match-feed-api.md), [029-match-detail-api.md](029-match-detail-api.md), [031-public-response-cache.md](031-public-response-cache.md), [042-seo-discovery.md](042-seo-discovery.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 1–3, 11, 12 and 15 (version 1.9 paid access); [monetization plan](../../prompts/monetization.md), sections 3 (gating rule, seam, representation, switch, owner preview, oracle filters), 4, 5.5, 5.9, 8 (061) and 9 (paywall unit tests, leak scan).
+**Source:** [App specification](../../docs/app-write-up.md), sections 1–3, 11, 12 and 15 (version 1.9 paid access); [monetization plan](../../prompts/monetization.md), sections 3 (gating rule, seam, representation, switch, owner preview, oracle filters), 4, 5.5, 5.9, 8 (061) and 9 (paywall unit tests, leak scan).
 
 ## Prompt
 

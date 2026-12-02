@@ -5,7 +5,7 @@ import { AppLoading, NavigationProgress } from "@/components/navigation/navigati
 import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, CopyIcon, DownloadIcon, ShareIcon } from "@/components/ui/icons";
 import { BodyText, MutedText, Stack } from "@/components/ui/layout";
 import { type NativeShareImage } from "@/components/members/invitation-share";
-import { prepareNativeSlipImages, shareSlipImages } from "./slip-share-native";
+import { nativeSlipInvitation, prepareNativeSlipImages, shareSlipImages } from "./slip-share-native";
 import { publicPolicy } from "@/domain/public-policy";
 import { type BuiltSlip } from "@/domain/slip-builder";
 import { createLocalSlipShare, sharedSlipSchema, type SharedSlip, type ShareSlipSource, type SlipSharePresentation } from "@/domain/shared-slips";
@@ -110,11 +110,13 @@ export function SlipShareDrawer({ id, source, initialShared, localSlip, createdA
     if (!prepared || sharing) return;
     setSharing(true); setFeedback(null);
     try {
-      if (window.goalHintNativeShare?.downloadFiles && prepared.nativeFiles) {
-        const result = await window.goalHintNativeShare.downloadFiles({ title: publicPolicy.name, text: prepared.caption,
-          url: prepared.shared.url ?? publicPolicy.origin, files: prepared.nativeFiles });
+      const bridge = window.goalHintNativeShare;
+      if (bridge?.downloadFiles && prepared.nativeFiles) {
+        const link = nativeSlipInvitation({ title: publicPolicy.name, text: prepared.caption,
+          url: prepared.shared.url ?? publicPolicy.origin }, bridge.publishedSlipLinks);
+        const result = await bridge.downloadFiles({ ...link, files: prepared.nativeFiles });
         if (result === "handed-off") setFeedback("slipShare.downloaded");
-      } else if (window.goalHintNativeShare) { setLinkFallback(true); setFeedback("slipShare.downloadUnavailable"); }
+      } else if (bridge) { setLinkFallback(true); setFeedback("slipShare.downloadUnavailable"); }
       else { downloadSlipShare(prepared.download); setFeedback(prepared.files.length > 1 ? "slipShare.savedArchive" : "slipShare.saved"); }
     } catch { setLinkFallback(true); setFeedback("slipShare.downloadUnavailable"); }
     finally { setSharing(false); }

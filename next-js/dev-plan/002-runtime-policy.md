@@ -4,7 +4,7 @@
 
 **Depends on:** [001 Project foundation](001-project-foundation.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 1, 5–8, 11 and 14–15.
+**Source:** [App specification](../../docs/app-write-up.md), sections 1, 5–8, 11 and 14–15.
 
 ## Prompt
 

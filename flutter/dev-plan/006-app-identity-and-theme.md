@@ -1,6 +1,6 @@
 # 006 - Installed identity and native appearance
 
-**State: Partial — shared identity and web-driven native appearance implemented; Windows window identity, white loading, real OS fallback changes, and web-theme reload/restart checks passed. Further Android checks are deferred; Apple/Linux execution and installed launcher/packaging qualification remain open.** Prerequisite: [003](003-web-app-integration.md). Follow [the specification](../../app-write-up.md), [the shell requirements](../../prompts/flutter-app-shell.md), and [the existing brand guide](../../next-js/assets/brand/README.md).
+**State: Partial — shared identity and web-driven native appearance implemented; Windows window identity, white loading, real OS fallback changes, and web-theme reload/restart checks passed. Further Android checks are deferred; Apple/Linux execution and installed launcher/packaging qualification remain open.** Prerequisite: [003](003-web-app-integration.md). Follow [the specification](../../docs/app-write-up.md), [the shell requirements](../../prompts/flutter-app-shell.md), and [the existing brand guide](../../next-js/assets/brand/README.md).
 
 ## Outcome
 

@@ -1,7 +1,7 @@
 # Implementation decisions
 
 This register records implementation choices and their evidence without changing
-the product requirements in [the specification](../../app-write-up.md). Prompt 002
+the product requirements in [the specification](../../docs/app-write-up.md). Prompt 002
 extends it into the operating decision register below. Verification results belong
 in [development progress](development-progress.md); dependency metadata and
 documentation establish compatibility requirements, not passing application tests.
@@ -137,7 +137,7 @@ external operating choices and validation remain as recorded below.
 
 The prompt 001 records above remain historical foundation decisions. The
 operating register below now owns the prompt 002 handoff. Sources are the
-[specification](../../app-write-up.md), especially sections 1, 5–8, 11 and 14–15,
+[specification](../../docs/app-write-up.md), especially sections 1, 5–8, 11 and 14–15,
 and the numbered [development prompts](../dev-plan/000-index.md). The repository
 contains no operator approvals, provider account reports, rights agreements,
 prices for AI/research, qualification reports or deployment evidence that resolve

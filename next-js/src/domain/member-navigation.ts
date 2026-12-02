@@ -1,10 +1,14 @@
 import { reviewReturnPath } from "./payment-alerts.ts";
 import { adminLandingPath } from "./admin-navigation.ts";
+import { parseBestSlipPublicRank } from "./best-slip-odds-bands.ts";
+import { parseReportingDate } from "./calendar.ts";
+import { bestSlipsHref, builderHref, localePath, matchesHref } from "./navigation-paths.ts";
+import { publicBestSlipPath } from "./public-best-slip.ts";
 
 /** One phone-and-password sign-in page for every account role. */
 export const memberLoginPath = "/en/account?view=login";
 /** Authentication completes on the same matches page as the app's home entry. */
-export const memberHomePath = "/en/matches";
+export const memberHomePath = matchesHref();
 /** Ordinary logout keeps members and administrators browsing Matches with visitor access. */
 export const signedOutPath = memberHomePath;
 export const logoutUnconfirmedStatus = "logout-unconfirmed";
@@ -13,19 +17,19 @@ export const passwordResetSuccessStatus = "password-reset";
 export type MemberAuthView = "login" | "register" | "forgot" | "verify" | "new-password" | "reset-code";
 
 /** Use one canonical authentication URL and carry only a validated local journey. */
-export function memberAuthPath(view: MemberAuthView = "login", returnTo?: unknown, checkout = false): string {
+export function memberAuthPath(view: MemberAuthView = "login", returnTo?: unknown, checkout = false, locale?: string): string {
   const query = new URLSearchParams({ view });
   addReturn(query, returnTo, checkout);
-  return `/en/account?${query}`;
+  return `${localePath(locale)}/account?${query}`;
 }
 
-/** Ordinary authentication finishes at home. Explicit checkout, sharing and review journeys keep their destination. */
-export function memberLandingPath(administrator = false, returnTo?: unknown, checkout = false): string {
+/** Account and recovery routes can resume an explicit checkout, sharing or review journey. */
+export function memberLandingPath(administrator = false, returnTo?: unknown, checkout = false, locale?: string): string {
   if (checkout) {
     const target = subscriptionReturnPath(returnTo);
-    return target ? administrator ? target : memberNextPath("subscribe", target, undefined, true) : administrator ? adminLandingPath : memberHomePath;
+    return target ? administrator ? target : memberNextPath("subscribe", target, undefined, true) : administrator ? adminLandingPath : matchesHref(locale);
   }
-  return administrator ? reviewReturnPath(returnTo) ?? adminLandingPath : sharedSlipReturnPath(returnTo) ?? memberHomePath;
+  return administrator ? reviewReturnPath(returnTo) ?? adminLandingPath : sharedSlipReturnPath(returnTo) ?? matchesHref(locale);
 }
 
 /** Only known feeds, canonical matches/shared slips, or a validated payment review can be carried through authentication. */
@@ -36,8 +40,15 @@ export function memberReturnPath(value: unknown): string | null {
 
 /** A subscription journey can return only to public or premium features. */
 export function subscriptionReturnPath(value: unknown): string | null {
-  return typeof value === "string" && value.length <= 512 && !/\s/u.test(value) &&
-    (["/en", memberHomePath, "/en/best-slips", "/en/slips"].includes(value) || /^\/en\/best-slips\/\d{4}-\d{2}-\d{2}\/[1-9]\d{0,2}$/u.test(value) || sharedSlipReturnPath(value) || matchReturnPath(value)) ? value : null;
+  if (typeof value !== "string" || value.length > 512 || /\s/u.test(value)) return null;
+  const slips = bestSlipsHref();
+  if (value === "/en/best-slips") return slips;
+  if ([localePath(), memberHomePath, slips, builderHref()].includes(value)) return value;
+  const published = /^\/en\/(?:slips|best-slips)\/(\d{4}-\d{2}-\d{2})\/([1-9]\d{0,10})$/u.exec(value);
+  if (!published) return sharedSlipReturnPath(value) ?? matchReturnPath(value);
+  const rank = parseBestSlipPublicRank(published[2]!);
+  if (rank === null) return null;
+  try { return publicBestSlipPath("en", parseReportingDate(published[1]), rank); } catch { return null; }
 }
 
 export function matchReturnPath(value: unknown): string | null {

@@ -11,7 +11,7 @@ test("shared-slip returns accept only opaque canonical paths", () => {
     assert.equal(sharedSlipReturnPath(value), null); assert.equal(memberReturnPath(value), null);
   }
 });
-test("shared-slip authentication preserves eligible returns and opens Matches after signup", async () => {
+test("shared-slip login and signup open Matches while verification and recovery preserve eligible returns", async () => {
   const result = { status: "authenticated", phone: "256700001101", token: "a".repeat(43) };
   const source = async () => ({ config: { production: false, cookies: { session: "owner", exclude: "exclude" } }, sessions: { verify: async () => null }, auth: {
     login: async () => result, register: async () => result, verifyAccount: async () => result, resetPassword: async () => result,
@@ -19,15 +19,15 @@ test("shared-slip authentication preserves eligible returns and opens Matches af
   const send = (action, target) => createMemberAuthHandler(action, source)(new Request("https://goalhint.com/api/account/" + action, { method: "POST",
     headers: { "Sec-Fetch-Site": "same-origin", Origin: "https://goalhint.com", "Content-Type": "application/json" }, body: JSON.stringify({ return: target }) }));
   for (const action of ["login", "register", "verify", "reset"]) {
-    assert.equal((await (await send(action, path)).json()).next, action === "register" ? "/en/matches" : path);
+    assert.equal((await (await send(action, path)).json()).next, action === "register" || action === "login" ? "/en/matches" : path);
     for (const target of ["/en/slips", "//evil.test", path + "?x=1"]) assert.equal((await (await send(action, target)).json()).next, "/en/matches");
   }
   result.requiresVerification = true;
-  assert.equal((await (await send("login", path)).json()).next, "/en/account?" + new URLSearchParams({ view: "verify", return: path }));
+  assert.equal((await (await send("login", path)).json()).next, "/en/account?view=verify");
   delete result.requiresVerification; result.requiresPasswordChange = true;
-  assert.equal((await (await send("login", path)).json()).next, "/en/account?" + new URLSearchParams({ view: "new-password", return: path }));
+  assert.equal((await (await send("login", path)).json()).next, "/en/account?view=new-password");
   delete result.requiresPasswordChange; result.administrator = true;
-  assert.equal((await (await send("login", path)).json()).next, "/admin");
+  assert.equal((await (await send("login", path)).json()).next, "/en/matches");
 });
 test("image sharing preserves activation, native payloads, cancellation and explicit fallback", async t => {
   const oldWindow = Object.getOwnPropertyDescriptor(globalThis, "window"), oldNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
@@ -52,4 +52,13 @@ test("image sharing preserves activation, native payloads, cancellation and expl
   assert.equal(await shareSlipImages(link,files,numbered),'unsupported', 'Old hosts fail immediately instead of waiting for a rejected payload.');
   window.goalHintNativeShare.readableReferences=true;
   assert.equal(await shareSlipImages(link,files,numbered),'cancelled');
+
+  const publishedUrl = "https://goalhint.com/en/slips/2026-11-03/21";
+  const legacyUrl = "https://goalhint.com/en/best-slips/2026-11-03/21";
+  const published = { ...link, url: publishedUrl, text: `View slip ${publishedUrl}` };
+  assert.equal(await shareSlipImages(published, files, numbered), "cancelled");
+  assert.deepEqual(received, { ...published, url: legacyUrl, text: `View slip ${legacyUrl}`, files: numbered });
+  window.goalHintNativeShare.publishedSlipLinks = true;
+  assert.equal(await shareSlipImages(published, files, numbered), "cancelled");
+  assert.deepEqual(received, { ...published, files: numbered });
 });

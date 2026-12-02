@@ -22,6 +22,7 @@ import { DocumentButtonLink } from "@/components/ui/controls";
 import { SignOutIcon } from "@/components/ui/icons";
 import { AppLoading } from "@/components/navigation/navigation-progress";
 import { logoutUnconfirmedStatus, memberLandingPath, memberNextPath, memberReturnPath, passwordResetSuccessStatus, subscriptionReturnPath } from "@/domain/member-navigation";
+import { matchesHref } from "@/domain/navigation-paths";
 import { publicSupportContactSettings } from "@/domain/public-subscription-settings";
 import { hasManualPaymentProvider } from "@/domain/subscription-settings";
 import { checkoutOpenStatuses } from "@/domain/checkout";
@@ -105,7 +106,7 @@ export function createAccountRoute({ services = getMemberServices, plans = readP
       <MemberNavigationRecovery />{logoutWarning}{unavailablePanel}
     </Stack></PublicShell>;
     const member = session.kind === "member" ? session.member : null;
-    // Administrator sign-in is independent of subscription settings and every account subview.
+    if (member && !member.blocked && parameters.view === "login") redirect(matchesHref(locale));
     if (member && !member.blocked && member.administrator) redirect(memberLandingPath(true, returnTo, checkout));
     if (session.kind === "reset") return <PublicShell locale={locale} showAccount><MemberNavigationRecovery expectedPhone={null} />
       <Suspense fallback={<AppLoading />}><ServerThemeUntilHydrated><ResetForm phone={session.phone} /></ServerThemeUntilHydrated></Suspense>
@@ -133,7 +134,7 @@ export function createAccountRoute({ services = getMemberServices, plans = readP
     if (authView === "forgot" && !member) return <PublicShell locale={locale} showAccount><MemberNavigationRecovery expectedPhone={null} />
       <AccountAuthForm locale={locale} view="forgot" returnTo={returnTo} checkout={checkout} contact={readContact()} />
     </PublicShell>;
-    if (member && !member.blocked && typeof parameters.view === "string" && ["login", "register", "verify", "new-password", "reset-code"].includes(parameters.view))
+    if (member && !member.blocked && typeof parameters.view === "string" && ["register", "verify", "new-password", "reset-code"].includes(parameters.view))
       redirect(memberLandingPath(false, returnTo, checkout));
     if (member && !member.blocked) {
       const verified = member;

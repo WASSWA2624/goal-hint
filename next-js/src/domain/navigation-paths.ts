@@ -23,7 +23,11 @@ export function homeHref(locale?: string): string {
 }
 
 export function bestSlipsHref(locale?: string): string {
-  return `${localePath(locale)}/best-slips`;
+  return `${localePath(locale)}/slips`;
+}
+
+export function builderHref(locale?: string): string {
+  return `${localePath(locale)}/builder`;
 }
 
 export function performanceHref(locale?: string): string {

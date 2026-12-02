@@ -4,7 +4,7 @@
 
 **Depends on:** [014-forecast-evaluation.md](014-forecast-evaluation.md), [025-prediction-refresh-worker.md](025-prediction-refresh-worker.md), [027-market-settlement.md](027-market-settlement.md), [038-methodology-performance.md](038-methodology-performance.md), [046-staging-deployment.md](046-staging-deployment.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 5–8, 11, 14 and 15.
+**Source:** [App specification](../../docs/app-write-up.md), sections 5–8, 11, 14 and 15.
 
 ## Prompt
 

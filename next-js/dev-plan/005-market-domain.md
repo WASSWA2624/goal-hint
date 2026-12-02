@@ -4,7 +4,7 @@
 
 **Depends on:** [002 Runtime policy](002-runtime-policy.md), [004 East Africa calendar](004-eat-calendar.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 4, 7–8, 10 and 15.
+**Source:** [App specification](../../docs/app-write-up.md), sections 4, 7–8, 10 and 15.
 
 ## Prompt
 

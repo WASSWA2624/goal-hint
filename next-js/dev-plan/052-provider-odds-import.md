@@ -4,7 +4,7 @@
 
 **Depends on:** [006-api-quota-limiter.md](006-api-quota-limiter.md), [007-api-football-adapter.md](007-api-football-adapter.md), [050-feed-query-extensions.md](050-feed-query-extensions.md), [051-feed-screen-layout.md](051-feed-screen-layout.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 1, 6, 11 and 14 (version 1.8).
+**Source:** [App specification](../../docs/app-write-up.md), sections 1, 6, 11 and 14 (version 1.8).
 
 ## Prompt
 

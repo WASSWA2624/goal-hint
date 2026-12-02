@@ -338,8 +338,8 @@ def inspect(origin, path, directory, name, expected_state, expected_slips, selec
         outcomes = [node for node in inputs if node.attrs.get("name") == f"picks.{family}" and node.attrs.get("type") == "checkbox"]
         assert len(outcomes) == count, f"{path}: all {count} named {family} outcome choices"
     forms = document.nodes("form")
-    assert any(node.attrs.get("method", "get").lower() == "get" and node.attrs.get("action") == "/en/slips" for node in forms), f"{path}: native GET action"
-    links = [node for nav in document.nodes("nav") for node in nav.nodes("a") if node.attrs.get("href") == "/en/slips"]
+    assert any(node.attrs.get("method", "get").lower() == "get" and node.attrs.get("action") == "/en/builder" for node in forms), f"{path}: native GET action"
+    links = [node for nav in document.nodes("nav") for node in nav.nodes("a") if node.attrs.get("href") == "/en/builder"]
     assert len(links) >= 2 and all(node.attrs.get("aria-current") == "page" for node in links), f"{path}: Slips navigation"
     assert len([node for node in document.nodes("summary") if "More" in node.text]) >= 2, f"{path}: desktop/mobile overflow menus"
     states = document.nodes(attr="data-slip-state")
@@ -396,7 +396,7 @@ def inspect(origin, path, directory, name, expected_state, expected_slips, selec
 
 def native_inputs(document):
     """Successful GET controls, retaining support for explicit form association."""
-    form = next(node for node in document.nodes("form") if node.attrs.get("action") == "/en/slips")
+    form = next(node for node in document.nodes("form") if node.attrs.get("action") == "/en/builder")
     descendants = form.nodes("input")
     form_id = form.attrs.get("id")
     fields = []
@@ -474,7 +474,7 @@ def verify_builder_access(origin, directory):
         if destination:
             assert account_action.tag == "a", f"{path}: access action is a native link"
             target = urlsplit(account_action.attrs["href"])
-            assert target.path == destination and parse_qs(target.query).get("return") == ["/en/slips"], f"{path}: retains Slip Builder return destination"
+            assert target.path == destination and parse_qs(target.query).get("return") == ["/en/builder"], f"{path}: retains Slip Builder return destination"
             assert parse_qs(target.query).get("checkout") == ["1"], f"{path}: opens checkout"
             if viewer == "guest":
                 assert parse_qs(target.query).get("view") == ["login"], f"{path}: guests open Login rather than registration"
@@ -599,10 +599,10 @@ def verify(origin, directory):
             assert "Highest estimated combined probability first" in document.text, "Qualified custom ranking is described separately"
             assert all("Win probability" not in node.text and "Probability" in node.text
                 for node in document.nodes(attr="data-slip-summary")), "Qualified custom slips show the mean while retaining joint ranking context separately"
-    idle = inspect(origin, "/en/slips", directory, "route-idle", "idle", 0)
+    idle = inspect(origin, "/en/builder", directory, "route-idle", "idle", 0)
     verify_defaults(idle)
     explicit_defaults = [(name, value) for name, value in native_inputs(idle) if name != "build"]
-    canonical = inspect(origin, "/en/slips?" + urlencode(explicit_defaults), directory, "route-default-bounds", "idle", 0)
+    canonical = inspect(origin, "/en/builder?" + urlencode(explicit_defaults), directory, "route-default-bounds", "idle", 0)
     verify_defaults(canonical)
     verify_builder_access(origin, directory)
     query = [
@@ -612,8 +612,8 @@ def verify(origin, directory):
         ("probMin", "70"), ("probMax", "100"), ("teamsMin", "2"), ("teamsMax", "4"),
         ("slips", "3"), ("reuse", "0"), ("reuse", "1"), ("build", "1"),
     ]
-    generated = inspect(origin, "/en/slips?" + urlencode(query), directory, "route-build", "generated", 3)
-    unavailable = inspect(origin, "/en/slips?" + urlencode(query + [("totalProbMin", "60")]), directory, "route-no-joint-model", "model-unavailable", 0)
+    generated = inspect(origin, "/en/builder?" + urlencode(query), directory, "route-build", "generated", 3)
+    unavailable = inspect(origin, "/en/builder?" + urlencode(query + [("totalProbMin", "60")]), directory, "route-no-joint-model", "model-unavailable", 0)
     assert "Clear the combined probability bounds" in unavailable.text, "Unsupported joint filtering fails with a useful recovery action"
     joint_query = query + [("totalProbMin", "60"), ("totalProbMax", "90")]
     qualified = inspect(origin, "/joint?" + urlencode(joint_query), directory, "route-joint-build", "generated", 3)
@@ -622,46 +622,46 @@ def verify(origin, directory):
         assert any(node.attrs.get("name") == field for node in qualified.nodes("input")), "Qualified route offers combined estimate bounds"
     assert all("Win probability" not in node.text and "Probability" in node.text for node in qualified.nodes(attr="data-slip-summary")), "Real route uses the compact mean summary"
     verify_custom_numeric_bounds(generated, dict(query))
-    initial_groups = criteria_groups(generated, "/en/slips?build=1")
+    initial_groups = criteria_groups(generated, "/en/builder?build=1")
     for group, changes in [
         ("limits", {"oddsMin": "1.50", "oddsMax": "2.50", "probMin": "75", "probMax": "90"}),
         ("kickoff", {"dateTo": "2026-10-15", "timeFrom": "12:30", "timeTo": "18:00"}),
     ]:
         changed = [(field, changes.get(field, value)) for field, value in query]
-        draft = inspect(origin, "/en/slips?" + urlencode(changed), directory, f"route-{group}-summary", "generated", 3)
+        draft = inspect(origin, "/en/builder?" + urlencode(changed), directory, f"route-{group}-summary", "generated", 3)
         verify_custom_numeric_bounds(draft, dict(changed))
         assert criteria_groups(draft, f"{group} draft")[group] != initial_groups[group], f"{group} dialog retains changed native draft values"
     chosen_query = query + [("picks.match-result", "home-win")]
-    chosen = inspect(origin, "/en/slips?" + urlencode(chosen_query), directory, "route-market-summary", "generated", 3)
+    chosen = inspect(origin, "/en/builder?" + urlencode(chosen_query), directory, "route-market-summary", "generated", 3)
     chosen_inputs = criteria_groups(chosen, "manual market draft")["markets"]
     assert ("picks.match-result", "home-win", True) in chosen_inputs, "Markets dialog retains manually selected results"
     no_markets = [(name, value) for name, value in query if name != "markets"]
-    invalid_markets = inspect(origin, "/en/slips?" + urlencode(no_markets), directory, "route-invalid-markets", "idle", 0, error_group="markets")
+    invalid_markets = inspect(origin, "/en/builder?" + urlencode(no_markets), directory, "route-invalid-markets", "idle", 0, error_group="markets")
     assert "Select at least one market" in invalid_markets.text, "No-market validation opens the market controls"
     invalid_outcomes = query + [("picks.match-result", "yes")]
-    invalid_pick = inspect(origin, "/en/slips?" + urlencode(invalid_outcomes), directory, "route-invalid-outcomes", "idle", 0, error_group="markets")
+    invalid_pick = inspect(origin, "/en/builder?" + urlencode(invalid_outcomes), directory, "route-invalid-outcomes", "idle", 0, error_group="markets")
     assert "Choose Automatic or valid results" in invalid_pick.text, "Invalid manual results open the same market group"
     cutoff = inspect(origin, "/cutoff?" + urlencode(query), directory, "route-cutoff", "generated", 3)
     assert all(row.attrs["data-slip-selection"] != "synthetic-slip-1" for row in cutoff.nodes("li", "data-slip-selection")), "The route passes the fresh completion clock through to its stored build service"
     invalid = [(name, "2026-10-12" if name == "dateTo" else value) for name, value in query]
-    document = inspect(origin, "/en/slips?" + urlencode(invalid), directory, "route-invalid", "idle", 0, error_group="kickoff")
+    document = inspect(origin, "/en/builder?" + urlencode(invalid), directory, "route-invalid", "idle", 0, error_group="kickoff")
     assert "Choose a valid kickoff date range" in document.text, "Invalid criteria have a specific explanatory error"
     invalid_no_reuse = [(name, value) for name, value in invalid if not (name == "reuse" and value == "1")]
-    invalid_draft = inspect(origin, "/en/slips?" + urlencode(invalid_no_reuse), directory, "route-invalid-no-reuse", "idle", 0, error_group="kickoff")
+    invalid_draft = inspect(origin, "/en/builder?" + urlencode(invalid_no_reuse), directory, "route-invalid-no-reuse", "idle", 0, error_group="kickoff")
     assert all("checked" not in node.attrs for node in invalid_draft.nodes("input") if node.attrs.get("name") == "reuse" and node.attrs.get("type") == "checkbox"), "Invalid criteria retain an unchecked reuse draft"
     for group, field, value in [("targets", "totalMin", "7.00"), ("limits", "oddsMin", "3.00")]:
         invalid_range = [(name, value if name == field else current) for name, current in query]
-        invalid_group = inspect(origin, "/en/slips?" + urlencode(invalid_range), directory, f"route-invalid-{group}", "idle", 0, error_group=group)
+        invalid_group = inspect(origin, "/en/builder?" + urlencode(invalid_range), directory, f"route-invalid-{group}", "idle", 0, error_group=group)
         assert any(node.attrs.get("name") == field and node.attrs.get("aria-invalid") == "true" for node in invalid_group.nodes("input")), f"{group} error exposes its invalid field"
     blank_quantity = [(name, "" if name == "slips" else value) for name, value in query]
-    required = inspect(origin, "/en/slips?" + urlencode(blank_quantity), directory, "route-required-quantity", "idle", 0, error_group="targets")
+    required = inspect(origin, "/en/builder?" + urlencode(blank_quantity), directory, "route-required-quantity", "idle", 0, error_group="targets")
     quantity = next(node for node in required.nodes("input") if node.attrs.get("name") == "slips")
     assert quantity.attrs.get("value") == "" and "required" in quantity.attrs and quantity.attrs.get("aria-invalid") == "true", "The blank required quantity remains editable and invalid"
     native = native_inputs(idle)
     overrides = {"totalMin": "1.01", "probMin": "0", "probMax": "30", "teamsMin": "1", "teamsMax": "1", "slips": "1"}
     manual = [(name, overrides.get(name, value)) for name, value in native if name != "markets" or value == "match-result"]
     manual.extend([("picks.match-result", "home-win"), ("picks.total-goals", "under-2.5")])
-    selected = inspect(origin, "/en/slips?" + urlencode(manual), directory, "route-native-manual", "generated", 1, selections_per_slip=1)
+    selected = inspect(origin, "/en/builder?" + urlencode(manual), directory, "route-native-manual", "generated", 1, selections_per_slip=1)
     row = selected.nodes("li", "data-slip-selection")[0]
     assert row.attrs["data-slip-selection"] == "synthetic-slip-7" and "Home win" in row.text and "20.0%" in row.text and "2.00" in row.text, "Manual Home win uses its own 20% probability and 2.00 price, though Away win was the published top pick"
     assert row.nodes(attr="data-leg-odds")[0].nodes("strong")[0].text == "2.00" and "1.30" not in row.text, "Inline odds retain the manual selection's 2.00 price rather than the top pick's 1.30"
@@ -702,7 +702,7 @@ def main():
     with Server(directory) as server:
         verify(server.origin, directory)
         print(f"Fixture artifacts: {directory}", flush=True)
-        print(f"Browser case paths: {', '.join('/cases/' + name for name in SCENARIOS)}; native form: /en/slips", flush=True)
+        print(f"Browser case paths: {', '.join('/cases/' + name for name in SCENARIOS)}; native form: /en/builder", flush=True)
         if args.serve:
             server.serve()
 

@@ -17,9 +17,9 @@ PROC = Path("/proc")
 ACCESS_RECORD = re.compile(rb'^.{1,512}?\[([^\]\r\n]{26})\] "((?:[^"\\\r\n]|\\.)*)" ([1-5][0-9]{2})(?: |$)')
 ROUTES = {
     b"/en/matches": "matches-page",
-    b"/en/best-slips": "best-slips-page",
+    b"/en/slips": "best-slips-page",
     b"/en/account": "account-page",
-    b"/en/slips": "builder-page",
+    b"/en/builder": "builder-page",
     b"/api/matches": "matches-api",
     b"/api/matches/summary": "matches-summary-api",
     b"/api/best-slips": "best-slips-api",

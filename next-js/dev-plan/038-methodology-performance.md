@@ -4,7 +4,7 @@
 
 **Depends on:** [014-forecast-evaluation.md](014-forecast-evaluation.md), [030-performance-api.md](030-performance-api.md), [035-match-detail-page.md](035-match-detail-page.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 2, 4–8, 11, 12 and 15.
+**Source:** [App specification](../../docs/app-write-up.md), sections 2, 4–8, 11, 12 and 15.
 
 ## Prompt
 

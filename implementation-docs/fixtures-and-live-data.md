@@ -4,6 +4,8 @@ The private football worker pulls schedules, scores, results and match observati
 
 ## Fixture discovery and results
 
+The localized Matches feed stays at `/en/matches` and is the landing page after login. Match Details keeps its fixture URL under the same route. [Application routes](ui-implementation.md#application-shells-and-routes), [Sign-in flow](authentication.md#end-to-end-flows).
+
 The following are worker targets implemented in source for coordinated mode. Dates are Kampala reporting dates. Quota, provider failures and incomplete responses can delay individual updates. The recorded production measurements below describe the prior release. [Worker schedule](../next-js/src/server/live/live-runner.ts), [Result policy](../next-js/src/server/results/result-sync-policy.ts).
 
 | Work | Normal cadence | Fetch and update mechanism |

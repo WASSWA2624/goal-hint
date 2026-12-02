@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { getReportingDate, parseReportingDate, parseUtcInstant } from "../src/domain/calendar.ts";
 import {
-  bestSlipsHref, feedHref, getFeedEntry, homeHref, informationHref, informationPages, localePath, matchHref, matchesHref, normalizeNavigationLocation, parseFeedView, performanceHref, slipsHref,
+  bestSlipsHref, builderHref, feedHref, getFeedEntry, homeHref, informationHref, informationPages, localePath, matchHref, matchesHref, normalizeNavigationLocation, parseFeedView, performanceHref,
 } from "../src/domain/navigation.ts";
 import { getLocaleRedirect, isSupportedLocale, resolveLocale } from "../src/i18n/locales.ts";
 import { createMessages } from "../src/i18n/messages.ts";
@@ -12,7 +12,7 @@ import { dashboardDestination, navigationDestinations } from "../src/components/
 test("regular and admin headers share complete destinations, with Dashboard added for administrators", () => {
   const date = parseReportingDate("2026-10-25"), destinations = navigationDestinations(date, "en");
   assert.deepEqual(destinations.map(item => item.key), ["today", "best-slips", "slips", "community", "invite-friends", "performance", "download", "contact", "help", "privacy", "terms"]);
-  assert.deepEqual(destinations.map(item => item.href), [homeHref("en"), "/en/best-slips", "/en/slips", undefined, "/en/account?section=referrals", "/en/performance", "/en/download", "/en/contact", "/en/help", "/en/privacy", "/en/terms"]);
+  assert.deepEqual(destinations.map(item => item.href), [homeHref("en"), "/en/slips", "/en/builder", undefined, "/en/account?section=referrals", "/en/performance", "/en/download", "/en/contact", "/en/help", "/en/privacy", "/en/terms"]);
   const labels = ["Matches", "Slips", "Builder", "Community", "Invite friends", "Performance", "Download app", "Contact", "Help", "Privacy", "Terms"];
   assert.deepEqual(destinations.map(item => item.label), labels);
   assert.deepEqual(destinations.map(item => item.tab), labels, "desktop and mobile share menu names and order");
@@ -100,9 +100,9 @@ test("English is the only published locale and all other message/link locales fa
     assert.equal(localePath(locale), "/en");
     assert.equal(homeHref(locale), "/en/matches");
     assert.equal(matchesHref(locale), homeHref(locale));
-    assert.equal(bestSlipsHref(locale), "/en/best-slips");
+    assert.equal(bestSlipsHref(locale), "/en/slips");
     assert.equal(performanceHref(locale), "/en/performance");
-    assert.equal(slipsHref(locale), "/en/slips");
+    assert.equal(builderHref(locale), "/en/builder");
     assert.equal(createMessages(locale).text("navigation.today"), "Today");
   }
 });
@@ -121,10 +121,11 @@ test("unpublished locale redirects preserve route identity and do not rewrite ar
   ]) assert.equal(getLocaleRedirect(input), expected, input);
 });
 
-test("Slips has a stable locale-prefixed route independent of feed dates and status", () => {
-  assert.equal(slipsHref("en"), "/en/slips");
-  assert.equal(slipsHref(), "/en/slips");
-  assert.equal(slipsHref("en/../privacy"), "/en/slips");
+test("Slips and Builder have separate locale-prefixed routes independent of feed dates and status", () => {
+  for (const locale of ["en", undefined, "en/../privacy"]) {
+    assert.equal(bestSlipsHref(locale), "/en/slips");
+    assert.equal(builderHref(locale), "/en/builder");
+  }
 });
 
 test("both navigation entries use one dated feed and change together at EAT midnight", () => {

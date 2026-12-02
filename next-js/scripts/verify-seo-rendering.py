@@ -7,6 +7,7 @@ import shutil
 from urllib.parse import urljoin, urlsplit
 
 from lib.capture_rendering import assert_database_capture, captured_cases, captured_directory, unique_options
+from lib.policy_rendering import notices
 from lib.rendering import (ROOT, Server, build_fixture, create_fixture, environment,
     match, no_match, parse_args, request, run_node, visible_html, write_json)
 from lib.runtime import main_guard
@@ -106,7 +107,7 @@ def verify(origin, cases, *, staging):
     assert locale_home.status == 308
     assert urljoin(origin, locale_home.headers.get("location")) == origin + "/en/matches"
     checks += 1
-    home = page("/en/best-slips", "/en/best-slips", not staging)
+    home = page("/en/slips", "/en/slips", not staging)
     for path in ["/en", "/en/predictions/2026-10-09?page=2"]:
         separator = "&" if "?" in path else "?"
         shared = anonymous(path + separator + "utm_source=search&gclid=click")
@@ -180,8 +181,10 @@ def verify(origin, cases, *, staging):
     assert stale.status == 308
     assert stale.headers.get("location") == detail["route"]["path"] + "?revision=" + cases["revision"] + "#revision-history"
     checks += 1
+    publication = notices()
+    legal_pages = [name for name in ["privacy", "terms"] if publication[name + "Notice"]["releaseReady"]]
     for name in ["privacy", "terms"]:
-        page(f"/en/{name}", f"/en/{name}", False)
+        page(f"/en/{name}", f"/en/{name}", not staging and name in legal_pages)
     page("/en/contact", "/en/contact", not staging)
     page("/en/help", "/en/help", not staging)
     legacy = anonymous("/en/how-it-works")
@@ -212,7 +215,7 @@ def verify(origin, cases, *, staging):
         match(r"Sitemap: https://goalhint\.com/sitemap-index\.xml", robots)
         index = locations(index_response.text)
         assert index == [fixed + "/sitemap.xml", fixed + "/sitemap-matches-0.xml", fixed + "/sitemap-archive-0.xml"]
-        assert set(locations(sitemap)) == {fixed + "/en/matches", fixed + "/en/best-slips", fixed + "/en/help", fixed + "/en/contact"}
+        assert set(locations(sitemap)) == {fixed + "/en/" + name for name in ["matches", "slips", "help", "contact", *legal_pages]}
         assert locations(matches) == [fixed + row["path"] for row in cases["matches"]]
         assert locations(dates) == [fixed + archive]
         for row in cases["matches"]:

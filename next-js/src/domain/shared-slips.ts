@@ -43,7 +43,7 @@ export const sharedSlipSchema = z.strictObject({
 }).refine((value) => {
   if (value.url === sharedSlipUrl(value.id)) return true;
   const url = new URL(value.url);
-  const rank = /^\/en\/best-slips\/\d{4}-\d{2}-\d{2}\/(\d+)$/u.exec(url.pathname)?.[1];
+  const rank = /^\/en\/(?:best-)?slips\/\d{4}-\d{2}-\d{2}\/(\d+)$/u.exec(url.pathname)?.[1];
   return url.origin === publicPolicy.origin && !url.username && !url.password && !url.search && !url.hash
     && rank !== undefined && parseBestSlipPublicRank(rank) !== null;
 }, "The public slip URL must identify a publication.")

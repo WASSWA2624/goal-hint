@@ -4,7 +4,7 @@
 
 **Depends on:** [038-methodology-performance.md](038-methodology-performance.md), [039-privacy-page.md](039-privacy-page.md), [040-terms-page.md](040-terms-page.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 2, 8, 12, 13 and 15.
+**Source:** [App specification](../../docs/app-write-up.md), sections 2, 8, 12, 13 and 15.
 
 ## Prompt
 

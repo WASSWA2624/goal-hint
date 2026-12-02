@@ -4,7 +4,7 @@
 
 **Depends on:** [010-research-cost-control.md](010-research-cost-control.md), [011-fixture-evidence.md](011-fixture-evidence.md), [012-ai-predictor.md](012-ai-predictor.md), [013-provider-fallback.md](013-provider-fallback.md), [020-durable-jobs.md](020-durable-jobs.md), [021-daily-selection.md](021-daily-selection.md), [022-revision-publication.md](022-revision-publication.md), [024-schedule-lifecycle.md](024-schedule-lifecycle.md)
 
-**Source:** [app-write-up.md](../../app-write-up.md) §§5–8, 10, 11, 14, 15.
+**Source:** [app-write-up.md](../../docs/app-write-up.md) §§5–8, 10, 11, 14, 15.
 
 ## Prompt
 

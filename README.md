@@ -12,11 +12,11 @@ goal-hint/
 │   └── dev-plan/     # Numbered Flutter shell implementation plans
 ├── deploy/           # Versioned deployment ZIPs (ignored) and usage guide
 ├── prompts/          # Shared feature requests and specifications
-└── app-write-up.md   # Product specification and shared application architecture
+└── docs/             # Project overview, specification, and reference files
 ```
 
-- [Implemented app overview](APP_OVERVIEW.md)
-- [App write-up](app-write-up.md)
+- [Implemented app overview](docs/APP_OVERVIEW.md)
+- [App write-up](docs/app-write-up.md)
 - [Next.js setup and commands](next-js/README.md)
 - [Flutter status and requirements](flutter/README.md)
 - [Development packages and deployment](deploy/README.md)

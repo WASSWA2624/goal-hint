@@ -73,8 +73,8 @@ const retryDocument = () => directOfflinePage() ? "/en/matches" : location.href;
 
 function canRecoverAutomatically() {
   const { pathname, searchParams } = new URL(location.href);
-  return /^\/en\/(matches|best-slips|slips|performance)\/?$/u.test(pathname)
-    && (!/^\/en\/slips\/?$/u.test(pathname) || !searchParams.has("build"));
+  return /^\/en\/(matches|best-slips|slips|builder|performance)\/?$/u.test(pathname)
+    && (!/^\/en\/builder\/?$/u.test(pathname) || !searchParams.has("build"));
 }
 
 /** This independently served document can be read and retried without a running application. */

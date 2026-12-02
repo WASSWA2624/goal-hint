@@ -25,7 +25,7 @@ function analytics(parameters: URLSearchParams): AnalyticsReport {
         { value: "tablet", label: "Tablet", visits: 142, visitors: 114, pageviews: 460 }],
       pages: [{ path: "/en", title: "Best slips", views: 5240, visitors: 2210, avgPageMs: 91000 },
         { path: "/en/matches", title: "Matches", views: 3920, visitors: 1820, avgPageMs: 74000 },
-        { path: "/en/slips", title: "Slip builder", views: 2140, visitors: 980, avgPageMs: 123000 }],
+        { path: "/en/builder", title: "Slip builder", views: 2140, visitors: 980, avgPageMs: 123000 }],
       countries: [{ value: "UG", label: "Uganda", visits: 2310, visitors: 1710, pageviews: 7240 },
         { value: "KE", label: "Kenya", visits: 980, visitors: 740, pageviews: 3210 }],
     } };

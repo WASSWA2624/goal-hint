@@ -32,26 +32,26 @@ def verify_private_routes(origin):
 
 
 def verify_checkout_entry(origin):
-    path = "/en/subscribe?checkout=1&return=%2Fen%2Fslips"
+    path = "/en/subscribe?checkout=1&return=%2Fen%2Fbuilder"
     for headers in ({}, {"x-test-viewer": "off"}):
         guest = request(origin, path, headers=headers)
         assert guest.status == 307
         auth = urlsplit(guest.headers["Location"])
-        assert auth.path == "/en/account" and parse_qs(auth.query) == {"view": ["login"], "checkout": ["1"], "return": ["/en/slips"]}
+        assert auth.path == "/en/account" and parse_qs(auth.query) == {"view": ["login"], "checkout": ["1"], "return": ["/en/builder"]}
     for viewer in ("test", "expired", "verified-free"):
         page = request(origin, path, headers={"x-test-viewer": viewer})
         assert page.status == 200 and "Restoring checkout" in page.text, (viewer, "checkout flow missing")
     for viewer in ("entitled", "off-member"):
         page = request(origin, path, headers={"x-test-viewer": viewer})
-        assert page.status == 307 and page.headers["Location"] == "/en/slips", (viewer, "entitled return missing")
+        assert page.status == 307 and page.headers["Location"] == "/en/builder", (viewer, "entitled return missing")
     unsafe = request(origin, "/en/subscribe?checkout=1&return=%2F%2Fevil.example")
     assert unsafe.status == 307 and unsafe.headers["Location"] == "/en/account?view=login"
     paused = request(origin, path, headers={"x-test-viewer": "expired", "x-test-sales": "production"})
     assert paused.status == 200 and "Subscription purchases are temporarily unavailable." in paused.text
-    assert "Restoring checkout" not in paused.text and 'href="/en/slips"' in paused.text
+    assert "Restoring checkout" not in paused.text and 'href="/en/builder"' in paused.text
     no_method = request(origin, path, headers={"x-test-viewer": "expired", "x-test-sales": "production-no-payment-method"})
     assert no_method.status == 200 and "No payment method is available for this purchase." in no_method.text
-    assert "Restoring checkout" not in no_method.text and 'href="/en/slips"' in no_method.text
+    assert "Restoring checkout" not in no_method.text and 'href="/en/builder"' in no_method.text
     return 10
 
 
@@ -101,7 +101,7 @@ def main():
             checks = 0
             headers = {"x-test-viewer": viewer}
             full = viewer in FULL_VIEWERS
-            builder_path = "/en/slips?build=1&markets=match-result"
+            builder_path = "/en/builder?build=1&markets=match-result"
             for name, scenario in scenarios.items():
                 detail = scenario["detail"]
                 fixture_id, path = detail["fixture"]["fixtureId"], detail["route"]["path"]
@@ -198,7 +198,7 @@ def main():
                     assert labels == {"mobile": label, "desktop": label}, (viewer, "responsive Slip Builder access labels")
                     destination = urlsplit(link.attrs["href"])
                     assert destination.path == ("/en/subscribe" if signed_in else "/en/account"), (viewer, "Slip Builder access destination")
-                    assert parse_qs(destination.query).get("return") == ["/en/slips"], (viewer, "Slip Builder return destination")
+                    assert parse_qs(destination.query).get("return") == ["/en/builder"], (viewer, "Slip Builder return destination")
                     assert parse_qs(destination.query).get("checkout") == ["1"], (viewer, "Slip Builder opens checkout")
                     if not signed_in:
                         assert parse_qs(destination.query).get("view") == ["login"], (viewer, "Slip Builder guests open login")
@@ -211,7 +211,7 @@ def main():
             flight_build = request(server.origin, builder_path + "&_rsc", headers={**headers, "RSC": "1"})
             assert flight_build.status == 200 and ("SENTINEL-BUILDER-RESULT" in flight_build.text) == full, viewer
             checks += 1
-            for path, extra in [("/en/best-slips", {}), ("/en/best-slips?_rsc", {"RSC": "1"}), ("/api/best-slips", {})]:
+            for path, extra in [("/en/slips", {}), ("/en/slips?_rsc", {"RSC": "1"}), ("/api/best-slips", {})]:
                 response = request(server.origin, path, headers={**headers, **extra})
                 assert response.status == 200, (viewer, path, response.status)
                 assert "no-store" in response.headers.get("Cache-Control", ""), path
@@ -248,7 +248,7 @@ def main():
                         assert len(slip_actions) == 3 and all(action.text.strip() == "Unlock slip" for action in slip_actions)
                         destinations = [parse_qs(urlsplit(action.attrs["href"]).query) for action in slip_actions]
                         assert len({tuple(query["return"]) for query in destinations}) == 1
-                        assert all(query["return"][0].startswith("/en/best-slips/") and query.get("checkout") == ["1"] for query in destinations)
+                        assert all(query["return"][0].startswith("/en/slips/") and query.get("checkout") == ["1"] for query in destinations)
                         assert not markup.nodes(attr="data-user-panel")
                         assert not markup.nodes(attr="data-best-slips-access"), (viewer, "no duplicate mobile access panel beneath filters")
                 checks += 1

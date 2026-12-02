@@ -4,7 +4,7 @@
 
 **Depends on:** [060-access-codes-periods.md](060-access-codes-periods.md), [063-get-access-payments.md](063-get-access-payments.md).
 
-**Source:** [App specification](../../app-write-up.md), section 1 (version 1.9 paid access); [monetization plan](../../prompts/monetization.md), sections 2 (owner journey), 3 (payment proof, transaction ID, code delivery), 5.3 (owner actions), 5.4 (owner viewing, approve, reject), 5.6 (Payments, Codes, payment card, code ready panel, messages), 5.8 and 8 (064).
+**Source:** [App specification](../../docs/app-write-up.md), section 1 (version 1.9 paid access); [monetization plan](../../prompts/monetization.md), sections 2 (owner journey), 3 (payment proof, transaction ID, code delivery), 5.3 (owner actions), 5.4 (owner viewing, approve, reject), 5.6 (Payments, Codes, payment card, code ready panel, messages), 5.8 and 8 (064).
 
 ## Prompt
 

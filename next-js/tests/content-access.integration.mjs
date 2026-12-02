@@ -91,7 +91,7 @@ test('stored account access controls Matches, Best Slips and Builder through the
 
   async function check(label, token, full) {
     const expected = { tier: full ? 'full' : 'free', signedIn: Boolean(token) };
-    const builder = createGatedReads({ resolveAccess: () => resolve(request('/en/slips?build=1', token)), readSlips: async () => {
+    const builder = createGatedReads({ resolveAccess: () => resolve(request('/en/builder?build=1', token)), readSlips: async () => {
       assert.ok(full, `${label}: locked Builder touched its source`);
       return builderResult;
     } });

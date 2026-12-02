@@ -1,12 +1,10 @@
-import { createSlipsRoute } from "@/app/_components/slips-route";
+import { createBestSlipsRoute } from "@/app/_components/best-slips-route";
+import { policy, resolveAccess } from "../../stored";
 import { readBestSnapshot } from "../../best";
-import { at, instant, resolveAccess } from "../../stored";
+
 export const dynamic = "force-dynamic";
-const route = createSlipsRoute({ instant, resolveAccess, read: async () => {
-  if ((await resolveAccess()).tier === "free") throw Error("A free slip request must not read.");
-  const slip = (await readBestSnapshot()).slips[0]!.slip!;
-  return { state: "generated", asOf: at, examined: slip.selections.length, searchLimited: false, partialCoverage: false, retryAfterSeconds: null,
-    data: { slips: [{ ...slip, id: "SENTINEL-BUILDER-RESULT" }], qualifyingMatches: slip.selections.length,
-      excludedMissingOdds: 0, excludedMissingForecast: 0, searchLimited: false } };
-} });
-export default route.Page;
+const route = createBestSlipsRoute({ read: readBestSnapshot, access: resolveAccess, policy });
+type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
+const parameters = (props: Props) => ({ ...props, params: Promise.resolve({ locale: "en" }) });
+export const generateMetadata = (props: Props) => route.generateMetadata(parameters(props));
+export default function Page(props: Props) { return route.Page(parameters(props)); }

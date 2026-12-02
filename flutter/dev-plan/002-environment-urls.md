@@ -1,6 +1,6 @@
 # 002 - Development and production URLs
 
-**State: Completed — central configuration and installed Next.js loading verified on available Windows and physical Android targets during [003](003-web-app-integration.md).** Prerequisite: [001](001-foundation-and-platform-support.md). Follow [the specification](../../app-write-up.md) and [the shell requirements](../../prompts/flutter-app-shell.md).
+**State: Completed — central configuration and installed Next.js loading verified on available Windows and physical Android targets during [003](003-web-app-integration.md).** Prerequisite: [001](001-foundation-and-platform-support.md). Follow [the specification](../../docs/app-write-up.md) and [the shell requirements](../../prompts/flutter-app-shell.md).
 
 ## Outcome
 

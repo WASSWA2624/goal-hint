@@ -13,8 +13,8 @@ records are saved. **Create**, **Update**, **Rename** and **Delete** appear in
 one horizontal row on phones and desktop. Create saves the current form under
 a new name and is available below the limit, even with no preset selected.
 Update saves the current form values to the selected preset after confirmation.
-Rename, Delete and **Use as default** also target that selection. Rename asks
-for a name and Delete asks for explicit confirmation.
+Rename and Delete also target that selection. Rename asks for a name and
+Delete asks for explicit confirmation.
 Escape closes the active dialog and returns focus to its opener. Deleting the
 applied record clears its ID and preserves the Builder values.
 
@@ -26,9 +26,9 @@ Applying a dated preset uses that saved interval. Older time-only presets use
 today's date in the device's time zone with their saved times. The range fits
 in the existing saved-configuration parameters.
 
-An optional default fills a fresh builder visit with no query. Explicit query
-filters, Reset and the member's edits take precedence over a late default read.
-Applying updates the Builder draft and canonical URL with the configuration ID
+Builder at `/en/builder` starts with its standard filters when the URL has no
+criteria. Previously marked defaults remain available in the preset chooser.
+Applying a preset updates the Builder URL with the configuration ID
 and clears previous results. Generation requires the explicit **Build slips**
 action and entitlement. A hidden configuration ID preserves the selection
 through generation.

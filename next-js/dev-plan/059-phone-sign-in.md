@@ -4,7 +4,7 @@
 
 **Depends on:** [058-subscription-data-model.md](058-subscription-data-model.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 1, 2 and 13 (version 1.9 paid access); [monetization plan](../../prompts/monetization.md), sections 3 (identity, member cookie), 5.2, 5.3 (throttles), 5.8, 6 (account page, controls), 8 (059) and 9.
+**Source:** [App specification](../../docs/app-write-up.md), sections 1, 2 and 13 (version 1.9 paid access); [monetization plan](../../prompts/monetization.md), sections 3 (identity, member cookie), 5.2, 5.3 (throttles), 5.8, 6 (account page, controls), 8 (059) and 9.
 
 ## Prompt
 

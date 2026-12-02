@@ -1,6 +1,6 @@
 # Best Slips and personal builds
 
-Best Slips at `/en/best-slips` opens on today's Kampala date with Pending
+Best Slips at `/en/slips` opens on today's Kampala date with Pending
 selected in the 2.50–5.00 band. Pending includes not-started and in-progress
 slips. Select All slips to see every result in the applied cohort.
 The other five bands are 5.00–10.00, 10.00–20.00, 20.00–50.00,

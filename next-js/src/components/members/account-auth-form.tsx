@@ -8,7 +8,7 @@ import { PhoneInput } from "@/components/ui/phone-input";
 import { InfoIcon, UserIcon } from "@/components/ui/icons";
 import { createMessages } from "@/i18n/messages";
 import { resolveLocale } from "@/i18n/locales";
-import { memberAuthPath, memberAuthReturnFields } from "@/domain/member-navigation";
+import { memberAuthPath } from "@/domain/member-navigation";
 import { formatPhone } from "@/domain/phone";
 import { validMobilePhone } from "@/domain/phone-mobile";
 import type { AdminContact } from "./admin-contact";
@@ -41,7 +41,7 @@ export function AccountAuthForm({ locale, view = "login", returnTo, checkout = f
   const inFlight = useRef(false), phoneInput = useRef<HTMLInputElement>(null), dialogId = useId();
   const hydrated = useSyncExternalStore(subscribe, clientReady, serverReady);
   const base = `/${resolveLocale(locale)}`;
-  const href = (next: AccountAuthView) => memberAuthPath(next, returnTo, checkout);
+  const href = (next: AccountAuthView) => memberAuthPath(next, returnTo, checkout, locale);
   const action = view === "register" ? "register" : "login";
   function closeRecovery() {
     setRecoveryOpen(false);
@@ -53,7 +53,7 @@ export function AccountAuthForm({ locale, view = "login", returnTo, checkout = f
     setBusy(true); setError("");
     try {
       const result = await accountRequest<{ next: string }>(action, {
-        ...credentials, ...(action === "login" ? memberAuthReturnFields(returnTo, checkout) : {}),
+        ...credentials, ...(action === "login" ? { locale } : {}),
       });
       location.replace(result.next);
     } catch (failure) {

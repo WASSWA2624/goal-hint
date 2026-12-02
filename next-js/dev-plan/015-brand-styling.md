@@ -4,7 +4,7 @@
 
 **Depends on:** [001-project-foundation.md](001-project-foundation.md)
 
-**Source:** [app-write-up.md](../../app-write-up.md) §§3, 6, 9, 13, 15; [brand guide](../assets/brand/README.md).
+**Source:** [app-write-up.md](../../docs/app-write-up.md) §§3, 6, 9, 13, 15; [brand guide](../assets/brand/README.md).
 
 ## Prompt
 

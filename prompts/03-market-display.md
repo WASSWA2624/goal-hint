@@ -68,7 +68,7 @@ Find and update **every user-visible market/selection output**, including:
 
 ## Minimal implementation approach
 
-1. Read `AGENTS.md`, `APP_OVERVIEW.md`, and the relevant current `implementation-docs/` topics. Treat the current code and verified implementation as authoritative; older specifications may contain superseded design decisions.
+1. Read `AGENTS.md`, `docs/APP_OVERVIEW.md`, and the relevant current `implementation-docs/` topics. Treat the current code and verified implementation as authoritative; older specifications may contain superseded design decisions.
 2. Inspect existing canonical identifiers, market registry, label helpers, display vocabulary, and all their consumers. Likely starting points described in the implementation documentation include `next-js/src/domain/market-registry.ts`, `next-js/src/domain/betting-short-forms.ts`, `next-js/src/domain/prediction-label.ts`, `next-js/src/domain/slip-markets.ts`, the match card/Match Details components, and shared slip-card/desktop/compact selection components. **Verify actual file paths and usage; do not assume they are still unchanged.**
 3. **Reuse and minimally extend existing shared formatting utilities** instead of introducing parallel formatters, duplicating strings across components, or rebuilding interfaces. If different consumers legitimately need a structured `{ marketLabel, pickLabel }` or separate probability field, provide that through existing compatible interfaces with the smallest necessary change.
 4. Update consumer call sites only where required so all views use the same wording. Keep existing internal IDs, selection codes, exact-market matching, API contracts, filters, URLs, database schema, calculations and business logic intact.
@@ -90,7 +90,7 @@ Find and update **every user-visible market/selection output**, including:
 - Mobile, desktop, both themes, Match Details, Results, Best Slips, Builder, custom/generated slips, shared/public slips and exported images show semantically consistent labels **without changing their layouts**.
 - Probabilities appear only where already supported and permitted, without duplication or change to numeric values. Existing odds, filters, sorting, result statuses and market actions continue to work.
 - Run targeted unit/integration tests and available build/type/lint checks. Add or adjust focused presentation tests for canonical labels, mapping, various lines, responsive renderers and generated/share views. Verify no unrelated regressions.
-- Update `APP_OVERVIEW.md` **if applicable** and each affected `implementation-docs/` topic as required by `AGENTS.md`, describing the verified post-change behavior rather than future intent.
+- Update `docs/APP_OVERVIEW.md` **if applicable** and each affected `implementation-docs/` topic as required by `AGENTS.md`, describing the verified post-change behavior rather than future intent.
 
 ## Completion report
 

@@ -45,9 +45,9 @@ export function previewHref(theme: string, screen: string = "best-slips", query 
 
 /** Keep real app navigation inside the review, retaining filter query strings. */
 export function appPreviewScreen(path: string, parameters: URLSearchParams): PreviewScreen | null {
-  if (path === "/en" || path === "/") return "best-slips";
+  if (path === "/en/slips" || path === "/en" || path === "/") return "best-slips";
   if (path === "/en/matches") return "matches";
-  if (path === "/en/slips") return "slip-builder";
+  if (path === "/en/builder") return "slip-builder";
   if (path === "/en/performance") return "results";
   if (path === "/en/account") return parameters.get("section") === "referrals" ? "invites" : "dashboard";
   if (path === "/admin") return "admin";

@@ -4,7 +4,7 @@
 
 **Depends on:** [017-client-state.md](017-client-state.md), [028-match-feed-api.md](028-match-feed-api.md), [029-match-detail-api.md](029-match-detail-api.md), [031-public-response-cache.md](031-public-response-cache.md), [034-pagination-navigation.md](034-pagination-navigation.md), [036-revision-history.md](036-revision-history.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 2, 5, 9, 11 and 15.
+**Source:** [App specification](../../docs/app-write-up.md), sections 2, 5, 9, 11 and 15.
 
 ## Prompt
 

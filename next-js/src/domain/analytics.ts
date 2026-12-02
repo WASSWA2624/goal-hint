@@ -65,7 +65,11 @@ export function analyticsRoute(pathname: string): string {
     if (/^\d+$/.test(segment) || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(segment)) return "[id]";
     return segment.length > 40 ? "[value]" : segment.toLowerCase();
   });
-  return `/${route.join("/")}`.slice(0, 128);
+  const template = `/${route.join("/")}`.slice(0, 128);
+  // Keep the stored page groups stable when Slips reuses the former Builder URL.
+  if (template === "/[locale]/builder") return "/[locale]/slips";
+  if (template === "/[locale]/slips" || template === "/[locale]/slips/[date]/[id]") return template.replace("/slips", "/best-slips");
+  return template;
 }
 
 const routeLabels: Readonly<Record<string, string>> = Object.freeze({
@@ -73,6 +77,7 @@ const routeLabels: Readonly<Record<string, string>> = Object.freeze({
   "/[locale]": "Home",
   "/[locale]/predictions/[date]": "Predictions by date",
   "/[locale]/matches/[id]/[slug]": "Match analysis",
+  "/[locale]/best-slips": "Slips",
   "/[locale]/slips": "Slip builder",
   "/[locale]/account": "Account",
   "/[locale]/subscribe": "Get access",

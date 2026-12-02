@@ -264,8 +264,10 @@ void main() {
   test(
     'numeric referrals, published links and image-only saves retain document checks',
     () async {
-      final bridge = NativeInvitationShare(),
-          token = nonce(NativeInvitationShare().installScript(origin));
+      final bridge = NativeInvitationShare();
+      final script = bridge.installScript(origin);
+      final token = nonce(script);
+      expect(script, contains('publishedSlipLinks: true'));
       final bytes = Uint8List(33);
       bytes.setAll(0, [137, 80, 78, 71, 13, 10, 26, 10]);
       bytes.setAll(12, ascii.encode('IHDR'));
@@ -279,6 +281,7 @@ void main() {
       };
       for (final target in [
         'https://goalhint.com',
+        'https://goalhint.com/en/slips/2026-11-03/21',
         'https://goalhint.com/en/best-slips/2026-11-03/21',
       ]) {
         final data = {

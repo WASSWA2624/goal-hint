@@ -28,7 +28,7 @@ const digest = (run) => { try { run(); } catch (error) { return error.digest; } 
 test('Open Graph uses a language_TERRITORY locale and the Twitter image carries the same alt text', async () => {
   for (const metadata of [feedMetadata(query({}), today, populated, approved), feedMetadata(query({ date: '2026-10-08' }), today, populated, approved),
     bestSlipsMetadata('en', {}, () => approved), await createInformationMetadata('help', () => approved)({}), notFoundMetadata(),
-    pageMetadata({ title: 'T', description: 'D', path: '/en/slips' })]) {
+    pageMetadata({ title: 'T', description: 'D', path: '/en/builder' })]) {
     assert.equal(metadata.openGraph.locale, 'en_US');
     assert.deepEqual(metadata.twitter.images, [{ url: 'https://goalhint.com/brand/goal-hint-open-graph.png', alt: messages.text('metadata.socialAlt') }]);
     assert.equal(metadata.twitter.images[0].alt, metadata.openGraph.images[0].alt);
@@ -59,7 +59,7 @@ test('the Best Slips title carries the site brand and its own canonical collecti
   assert.equal(home.description, messages.text('bestSlips.metadataDescription'));
   assert.notEqual(home.description, messages.text('bestSlips.description'), 'The visible lede stays separate.');
   assert.match(home.description, /football prediction/u); assert.match(home.description, /results/u);
-  assert.equal(home.alternates.canonical, 'https://goalhint.com/en/best-slips'); assert.equal(home.robots.index, true);
+  assert.equal(home.alternates.canonical, 'https://goalhint.com/en/slips'); assert.equal(home.robots.index, true);
   assert.equal(bestSlipsMetadata('en', {}, () => staging).robots.index, false);
   assert.match(source('app/_components/best-slips-route.tsx'), /return bestSlipsMetadata\(locale, query, policy\);/u);
 });
@@ -83,7 +83,7 @@ test('Best Slips query variants keep their canonical but are noindex', () => {
   for (const variant of [{ ref: 'whatsapp' }, { igshid: 'x' }, { page: '2' }]) {
     const metadata = bestSlipsMetadata('en', variant, () => approved);
     assert.equal(metadata.robots.index, false, JSON.stringify(variant));
-    assert.equal(metadata.alternates.canonical, 'https://goalhint.com/en/best-slips');
+    assert.equal(metadata.alternates.canonical, 'https://goalhint.com/en/slips');
   }
 });
 

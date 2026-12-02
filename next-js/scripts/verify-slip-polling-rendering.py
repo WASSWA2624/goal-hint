@@ -17,7 +17,7 @@ def main():
         print("Building polling fixture: " + str(directory), flush=True)
         build_fixture(directory, env=env, timeout=240)
     with Server(directory, env=env) as server:
-        path = "/en/slips?build=1&markets=match-result"
+        path = "/en/builder?build=1&markets=match-result"
         html = request(server.origin, path).text
         assert 'data-slip-disclosure' in html and 'data-share-slip' in html, "Generated fixture must render production cards and Share"
         assert 'data-slip-disclosure="" open=' not in html

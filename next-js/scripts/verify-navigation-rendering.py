@@ -24,7 +24,12 @@ def main() -> None:
     locale_home = anonymous("/en")
     assert locale_home.status == 308
     assert urlsplit(urljoin(origin, locale_home.headers.get("location"))).path == "/en/matches"
-    paths = ["/en/best-slips", "/en/matches", "/en/slips", today_path, results_path, "/en/matches?status=live",
+    for old, canonical in [("/en/best-slips?period=yesterday&status=all", "/en/slips?period=yesterday&status=all"),
+            ("/en/best-slips/2026-11-05/21", "/en/slips/2026-11-05/21")]:
+        legacy = anonymous(old)
+        assert legacy.status == 308, old
+        assert urljoin(origin, legacy.headers.get("location")) == urljoin(origin, canonical), old
+    paths = ["/en/slips", "/en/matches", "/en/builder", today_path, results_path, "/en/matches?status=live",
         "/en/matches?sort=kickoff", "/en/matches?from=2026-10-09&to=2026-10-16",
         "/en/matches?when=tomorrow&status=scheduled&market=total-goals&sort=kickoff",
         "/en/predictions/2020-02-29?to=2020-03-06&q=Synthetic&league=league-a&page=2&pageSize=40",
@@ -42,7 +47,7 @@ def main() -> None:
         assert 0 <= html.find("data-styled=") < html.find("<header"), f"{path}: initial shell CSS"
         visible = unescape(visible_html(html, comments=False))
         assert_navigation_overflow(visible,
-            primary=["/en/matches", "/en/best-slips", "/en/slips"],
+            primary=["/en/matches", "/en/slips", "/en/builder"],
             overflow=["/en/account?section=referrals", "/en/performance", "/en/download", "/en/contact", "/en/help", "/en/privacy", "/en/terms"],
             footer=[f"/en/{page}" for page in information_pages])
         target = urlsplit(path)
@@ -59,15 +64,15 @@ def main() -> None:
                         "A live match result prediction remains Pending"]:
                     assert phrase in visible
                 no_match(r'data-stored-performance|data-performance-cell|action="[^"\s]*#performance', visible)
-        elif target.path == "/en/best-slips":
-            assert_navigation(visible, primary="/en/best-slips", mobile="/en/best-slips")
         elif target.path == "/en/slips":
             assert_navigation(visible, primary="/en/slips", mobile="/en/slips")
+        elif target.path == "/en/builder":
+            assert_navigation(visible, primary="/en/builder", mobile="/en/builder")
         else:
             assert_navigation(visible, primary="/en/matches", mobile="/en/matches")
-        assert 'href="/en/best-slips"' in visible, f"{path}: Best Slips target"
-        no_match(r'data-nav-key="(?:live|results)"', visible)
         assert 'href="/en/slips"' in visible, f"{path}: Slips target"
+        no_match(r'data-nav-key="(?:live|results)"', visible)
+        assert 'href="/en/builder"' in visible, f"{path}: Builder target"
         assert 'href="/en/account"' in visible and 'href="/en/subscribe"' in visible
         no_match(r'(?:href|action)="[^"\s]*/(?:sign[-_]?in|log[-_]?in|auth)(?:[/?#]|"|$)', visible, flags=re.I)
         no_match(r'<(?:button|a)\b[^>]*>\s*(?:sign[ -]?in|log[ -]?in)\s*<', visible, flags=re.I)

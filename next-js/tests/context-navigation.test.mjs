@@ -19,13 +19,15 @@ test("Back returns from nested referral pages to the immediate eligible origin",
 });
 
 test("Best Slips collection participates in contextual Back without merging Matches or dated slips", () => {
-  const best = `${origin}/en/best-slips`, matches = `${origin}/en/matches`;
+  const best = `${origin}/en/slips`, matches = `${origin}/en/matches`;
+  const builder = `${origin}/en/builder`;
   const dated = `${best}/2026-11-05/1`;
   assert.equal(contextReturnDistance(new URL(subscription), [best, matches]), 1);
   assert.equal(contextReturnDistance(new URL(dated), [best, matches]), 1);
   assert.equal(contextReturnDistance(new URL(matches), [best]), 1);
+  assert.equal(contextReturnDistance(new URL(builder), [best]), 1);
   assert.equal(contextReturnDistance(new URL(best), [`${best}?page=2`, `${best}#filters`, matches]), 3);
-  for (const invalid of ["/en/best-slips-extra", "/en/best-slips/not-a-date/1", "/en/best-slips/2026-11-05", "/en/best-slips/2026-11-05/1/private"]) {
+  for (const invalid of ["/en/slips-extra", "/en/slips/not-a-date/1", "/en/slips/2026-11-05", "/en/slips/2026-11-05/1/private"]) {
     assert.equal(contextReturnDistance(new URL(subscription), [`${origin}${invalid}`, best]), null);
   }
   assert.equal(contextReturnDistance(new URL(best), [`${origin}/en/account?view=login`, matches]), null);

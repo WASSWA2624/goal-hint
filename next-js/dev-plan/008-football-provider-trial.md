@@ -4,7 +4,7 @@
 
 **Depends on:** [005 Regulation-time market domain](005-market-domain.md), [007 API-Football adapter](007-api-football-adapter.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 4, 6–8, 11 and 14–15.
+**Source:** [App specification](../../docs/app-write-up.md), sections 4, 6–8, 11 and 14–15.
 
 ## Prompt
 

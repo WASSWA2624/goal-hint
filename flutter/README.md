@@ -27,12 +27,16 @@ gestures, multi-touch and keyboard input retain their behavior. The Matches
 gesture handoff is available in a rebuilt Android app.
 See [implementation and verification](dev-plan/010-android-pull-to-refresh.md).
 
-Shared slip HTTPS links can target the existing browser on cold launch or while
-the app is running. Android and iOS app-link declarations are included, but
-opening an installed app also requires deployed domain associations and rebuilt
-signed apps. Configure the actual signing fingerprint and Apple team as described
-in [shared-slip app links](../next-js/docs/slip-app-links.md); the website remains
-the fallback. No current device/domain verification is implied by source setup.
+The native share bridge accepts published slip links at `/en/slips/{day}/{rank}`.
+Older installed hosts use the redirecting `/en/best-slips/{day}/{rank}` address
+for native image sharing and downloads.
+
+Shared slip HTTPS links under `/s/` can target the existing browser on cold
+launch or while the app is running. Android and iOS app-link declarations are
+included, but opening an installed app also requires deployed domain associations
+and rebuilt signed apps. Configure the actual signing fingerprint and Apple team
+as described in [shared-slip app links](../next-js/docs/slip-app-links.md). The
+website remains the fallback. No current device/domain verification is implied by source setup.
 
 For local Windows development, start `npm run dev` in `next-js/`, then run
 `& .\tool\windows\run-dev.ps1` from `flutter/`. The development launcher opens
@@ -224,7 +228,7 @@ Shared cache eligibility and updates belong in
 native support only for demonstrated platform gaps. Keep interface styling and
 business logic in the web app. Shared requirements remain in
 [the shell prompt](../prompts/flutter-app-shell.md) and
-[the app write-up](../app-write-up.md).
+[the app write-up](../docs/app-write-up.md).
 
 Native recovery now retains the website's public theme choice across restarts.
 Its Appearance menu also offers Light, Dark and System while offline; an explicit

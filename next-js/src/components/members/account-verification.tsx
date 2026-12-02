@@ -64,7 +64,7 @@ function AccountCodeForm({ locale, returnTo, checkout = false, contact, ...flow 
     setBusy(true); setError("");
     try {
       const result = await accountRequest<{ next: string }>(recovery ? "reset-code" : "verify", {
-        ...(recovery ? { phone } : {}), code: parsed, ...returnBody });
+        ...(recovery ? { phone } : {}), code: parsed, locale, ...returnBody });
       location.replace(result.next);
     } catch (failure) { setError(failure instanceof Error ? failure.message : m.text("account.unavailable")); setBusy(false); }
   }

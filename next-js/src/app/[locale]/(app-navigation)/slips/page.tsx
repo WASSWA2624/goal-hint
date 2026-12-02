@@ -1,5 +1,5 @@
-import { createSlipsRoute } from "@/app/_components/slips-route";
+import { createBestSlipsRoute } from "@/app/_components/best-slips-route";
 
-const route = createSlipsRoute();
+const route = createBestSlipsRoute();
 export const generateMetadata = route.generateMetadata;
 export default route.Page;

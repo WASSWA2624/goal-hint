@@ -1,6 +1,6 @@
 # Score-distribution market expansion (053)
 
-The approved expansion in [the root specification](../../app-write-up.md) §4 covers the provider's goal-based
+The approved expansion in [the root specification](../../docs/app-write-up.md) §4 covers the provider's goal-based
 markets. This implementation is additive: existing four-family keys, stored
 candidate JSON, archived revisions and locks retain their original semantics.
 It does not make a market available merely because its name appears in an odds

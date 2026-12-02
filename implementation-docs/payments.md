@@ -4,6 +4,8 @@
 
 The checkout implementation handles UGX subscription purchases and wallet top-ups for eligible signed-in members. **Subscribe** hosts the package flow. **Account → Wallet → Top up** opens the **Add credit** flow on that page. The same checkout shows current requests and reconciles a confirmed purchase before access is granted. [Subscribe route](../next-js/src/app/_components/subscribe-route.tsx), [Account Wallet](../next-js/src/components/members/account-wallet.tsx), [member checkout API](../next-js/src/app/api/account/checkout/route.ts).
 
+Signed-in members can enter package checkout from a protected feature with a validated return link. The slip destinations use `/en/builder` and `/en/slips` or a published slip's date-and-rank URL. Guests completing login land on localized Matches. [Feature return paths](../next-js/src/domain/member-navigation.ts), [Sign-in flow](authentication.md#end-to-end-flows).
+
 | Method | Eligible purchase | Verification |
 | --- | --- | --- |
 | Manual MTN MoMo or Airtel Money | Active package, with optional partial wallet funding, or a wallet top-up | Member transfers to the configured receiving account and submits evidence. An administrator checks the incoming transfer. |

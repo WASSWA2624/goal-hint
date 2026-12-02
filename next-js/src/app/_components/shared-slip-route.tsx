@@ -6,7 +6,7 @@ import { ButtonLink } from "@/components/ui/controls";
 import { DesktopContent, Inline, PageHeading, Stack, MutedText } from "@/components/ui/layout";
 import { publicPolicy } from "@/domain/public-policy";
 import { sharedSlipPath } from "@/domain/shared-slips";
-import { bestSlipsHref } from "@/domain/navigation";
+import { bestSlipsHref, builderHref } from "@/domain/navigation";
 import { memberAuthPath } from "@/domain/member-navigation";
 import { subscriptionHref } from "@/domain/subscription-navigation";
 import { readSharedSlipLanding } from "@/server/slips/shared-slips";
@@ -41,7 +41,7 @@ export function createSharedSlipRoute(read = readSharedSlipLanding) {
           {!landing.access.signedIn && <ButtonLink href={memberAuthPath("login", path)} prefetch={false}>{m.text("slipShare.signIn")}</ButtonLink>}
           <ButtonLink variant="secondary" href={subscriptionHref(landing.access.signedIn, path)} prefetch={false}>{m.text("paywall.unlockSlip")}</ButtonLink>
         </Inline></> : <><p role="status">{m.text("slipShare.unavailable")}</p><ButtonLink href={`/s/${encodeURIComponent(id)}`} prefetch={false}>{m.text("slipShare.retry")}</ButtonLink></>}
-      <Inline><ButtonLink href="/en/slips" variant="secondary" prefetch={false}>{m.text("slipShare.buildOwn")}</ButtonLink>
+      <Inline><ButtonLink href={builderHref(locale)} variant="secondary" prefetch={false}>{m.text("slipShare.buildOwn")}</ButtonLink>
         <ButtonLink href={bestSlipsHref(locale)} variant="secondary" prefetch={false}>{m.text("bestSlips.title")}</ButtonLink></Inline>
     </Stack></DesktopContent></PublicShell>;
   };

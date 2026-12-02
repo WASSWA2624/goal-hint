@@ -4,7 +4,7 @@
 
 **Depends on:** [059-phone-sign-in.md](059-phone-sign-in.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 1 and 13 (version 1.9 paid access); [monetization plan](../../prompts/monetization.md), sections 3 (security model, code binding, device unlock, renewal, code format and storage, period), 5.3, 5.5 (access resolution), 5.8, 5.9 (fragments), 6 (account page), 8 (060) and 9.
+**Source:** [App specification](../../docs/app-write-up.md), sections 1 and 13 (version 1.9 paid access); [monetization plan](../../prompts/monetization.md), sections 3 (security model, code binding, device unlock, renewal, code format and storage, period), 5.3, 5.5 (access resolution), 5.8, 5.9 (fragments), 6 (account page), 8 (060) and 9.
 
 ## Prompt
 

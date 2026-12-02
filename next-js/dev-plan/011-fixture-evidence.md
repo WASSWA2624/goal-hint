@@ -4,7 +4,7 @@
 
 **Depends on:** [009 Canonical football catalog](009-canonical-football-catalog.md), [010 Research and AI cost control](010-research-cost-control.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 6–8, 10, 13 and 15.
+**Source:** [App specification](../../docs/app-write-up.md), sections 6–8, 10, 13 and 15.
 
 ## Prompt
 

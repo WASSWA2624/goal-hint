@@ -1,6 +1,6 @@
 # 004 - Persistent offline startup
 
-**State: Partial — shared cache and Windows cold-start/recovery verified; final Android cold-start verification was stopped at the owner's request. Apple/Linux qualification remains open.** Prerequisites: [003](003-web-app-integration.md), verified platform persistence support from [001](001-foundation-and-platform-support.md), and the agreed shared cache contract in [web 069](../../next-js/dev-plan/069-offline-shell-support.md). Follow [the specification](../../app-write-up.md) and [the shell requirements](../../prompts/flutter-app-shell.md).
+**State: Partial — shared cache and Windows cold-start/recovery verified; final Android cold-start verification was stopped at the owner's request. Apple/Linux qualification remains open.** Prerequisites: [003](003-web-app-integration.md), verified platform persistence support from [001](001-foundation-and-platform-support.md), and the agreed shared cache contract in [web 069](../../next-js/dev-plan/069-offline-shell-support.md). Follow [the specification](../../docs/app-write-up.md) and [the shell requirements](../../prompts/flutter-app-shell.md).
 
 ## Outcome
 

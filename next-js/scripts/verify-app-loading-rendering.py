@@ -117,7 +117,7 @@ def main():
         assert 'data-summary-count="all">55<' in ready
         assert "data-summary-predicted" not in ready and "data-summary-unavailable" not in ready
         assert request(server.origin, "/en/matches?page=0").status == 404
-        status, home = stream(server.origin, "/en/best-slips")
+        status, home = stream(server.origin, "/en/slips")
         assert status == 200
         home_early = next(html for at, html in home if at < 1.3 and 'data-best-slips-loading' in html)
         assert 'data-slip-result="won"' in home_early and 'data-performance-period' in home_early

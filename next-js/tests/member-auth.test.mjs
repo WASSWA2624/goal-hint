@@ -74,7 +74,7 @@ test("registration admits a normal member without claiming an existing passwordl
   assert.equal((await legacy.service.register(phone, password, browser())).status, "conflict");
 });
 
-test("configured admin numbers require the environment password and land on the dashboard", async () => {
+test("configured admin numbers require the environment password and land on Matches", async () => {
   const adminPassword = "configured admin password", f = fixture({ admins: [phone], adminPassword });
   assert.equal((await f.service.register(phone, password, browser())).status, "unauthorized");
   const account = await f.account();
@@ -87,7 +87,7 @@ test("configured admin numbers require the environment password and land on the 
   const request = new Request("https://goal.test/api/account/login", { method: "POST", headers: { "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" },
     body: JSON.stringify({ phone, password: "configured admin password", return: "/en/subscribe" }) });
   const response = await createMemberAuthHandler("login", async () => ({ config: { production: false, cookies: { secure: false, session: "goal-hint-analytics", exclude: "goal-hint-analytics-exclude" } }, auth: f.service, sessions: f.sessionService }))(request);
-  assert.equal(response.status, 200); assert.equal((await response.json()).next, "/admin");
+  assert.equal(response.status, 200); assert.equal((await response.json()).next, "/en/matches");
 });
 
 test("shared administrator password ignores retired hashes and yields only opaque session metadata", async () => {
@@ -679,18 +679,20 @@ test("login rotates the previous token even if the separate session lookup would
   assert.ok(await f.sessionService.verify(responseToken(response)));
 });
 
-test("successful login goes home while administrator and restricted sessions keep their required destinations", async () => {
+test("completed login goes to localized Matches for every role and restricted sessions complete their required step", async () => {
   const token = "l".repeat(43);
   const destinations = [{}, { return: "/en/matches/example/home-away" }, { destination: "subscribe" },
+    { locale: "en", return: `/s/${"a".repeat(32)}` }, { return: "/en/best-slips", checkout: "1" },
+    { locale: "fr", returnTo: "/admin", next: "https://evil.test" },
     { return: "/en/slips", destination: "subscribe" }, { return: "https://evil.test", destination: "subscribe" },
     { return: "//evil.test", destination: "https://evil.test" }];
   const outcomes = [
     { flags: {}, next: "/en/matches" },
-    { flags: { requiresVerification: true }, next: "/en/account?view=verify&return=%2Fen%2Fmatches" },
-    { flags: { requiresPasswordChange: true }, next: "/en/account?view=new-password&return=%2Fen%2Fmatches" },
-    { flags: { administrator: true }, next: "/admin" },
-    { flags: { administrator: true, requiresVerification: true }, next: "/en/account?view=verify&return=%2Fen%2Fmatches" },
-    { flags: { administrator: true, requiresPasswordChange: true }, next: "/en/account?view=new-password&return=%2Fen%2Fmatches" },
+    { flags: { requiresVerification: true }, next: "/en/account?view=verify" },
+    { flags: { requiresPasswordChange: true }, next: "/en/account?view=new-password" },
+    { flags: { administrator: true }, next: "/en/matches" },
+    { flags: { administrator: true, requiresVerification: true }, next: "/en/account?view=verify" },
+    { flags: { administrator: true, requiresPasswordChange: true }, next: "/en/account?view=new-password" },
   ];
   for (const destination of destinations) for (const { flags, next } of outcomes) {
     const source = async () => ({ config: { production: false, cookies: { secure: false, session: "goal-hint-analytics", exclude: "goal-hint-analytics-exclude" } }, sessions: { async verify() { return null; } },
@@ -720,7 +722,7 @@ test("failed login never returns a completion destination or session cookie", as
   }
 });
 
-test("explicit checkout journeys survive sign-in, verification and recovery while signup opens Matches", async () => {
+test("verification and recovery can resume explicit checkout, while login and signup open Matches", async () => {
   const target = "/en/matches/example/home-away", token = "l".repeat(43);
   for (const [action, method, body] of [["login", "login", { phone, password }], ["register", "register", { phone, password }],
     ["verify", "verifyAccount", { code: "123456" }], ["reset-code", "verifyPasswordReset", { phone, code: "123456" }], ["reset", "resetPassword", { password }]]) {
@@ -731,7 +733,7 @@ test("explicit checkout journeys survive sign-in, verification and recovery whil
       const response = await createMemberAuthHandler(action, source)(authRequest(action, { ...body, checkout: "1", return: returnTo }));
       assert.equal(response.status, 200);
       const redirect = new URL((await response.json()).next, "https://goal-hint.test");
-      const keepsCheckout = action !== "register" && returnTo === target;
+      const keepsCheckout = action !== "login" && action !== "register" && returnTo === target;
       assert.equal(redirect.pathname, restricted ? "/en/account" : keepsCheckout ? "/en/subscribe" : "/en/matches");
       assert.equal(redirect.searchParams.get("view"), restricted ? "new-password" : null);
       assert.equal(redirect.searchParams.get("checkout"), keepsCheckout ? "1" : null);
@@ -740,7 +742,7 @@ test("explicit checkout journeys survive sign-in, verification and recovery whil
   }
 });
 
-test("established sign-in journeys preserve allowed returns and completed signup opens Matches", async () => {
+test("verification and recovery preserve allowed shared returns, while completed sign-in and signup open Matches", async () => {
   const shared = `/s/${"a".repeat(32)}`, review = "/admin/payments?paymentId=7d444840-9dc0-4f60-9b18-050fc43b8813";
   const token = "j".repeat(43);
   for (const action of ["login", "register", "verify", "reset"]) {
@@ -758,15 +760,15 @@ test("established sign-in journeys preserve allowed returns and completed signup
         const url = new URL(next, "https://goal-hint.test");
         assert.equal(url.pathname, "/en/account");
         assert.equal(url.searchParams.get("view"), flags.requiresVerification ? "verify" : "new-password");
-        assert.equal(url.searchParams.get("return"), shared);
-      } else assert.equal(next, action === "register" ? "/en/matches" : shared);
+        assert.equal(url.searchParams.get("return"), action === "login" ? null : shared);
+      } else assert.equal(next, action === "register" || action === "login" ? "/en/matches" : shared);
     }
   }
   for (const administrator of [false, true]) for (const destination of [review, `${review}&action=approve`, "https://other.test"]) {
     const source = async () => ({ config: { production: false, cookies: { secure: false, session: "goal-hint-analytics", exclude: "goal-hint-analytics-exclude" } },
       sessions: { async verify() { return null; } }, auth: { async login() { return { status: "authenticated", token, phone, administrator }; } } });
     const response = await createMemberAuthHandler("login", source)(authRequest("login", { phone, password, return: destination }));
-    assert.equal((await response.json()).next, administrator ? destination === review ? review : "/admin" : "/en/matches");
+    assert.equal((await response.json()).next, "/en/matches");
   }
 });
 

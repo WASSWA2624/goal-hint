@@ -61,7 +61,7 @@ commit. Preserve unrelated work, active worktrees/branches, and existing stashes
   update values immediately from current server-provided settings while the
   quote revalidates. Copy waits for verification, and continuation still checks
   a matching server quote. Preserve changed-detail protection and confirmation.
-- Update `APP_OVERVIEW.md` with implemented behavior; source implementation does
+- Update `docs/APP_OVERVIEW.md` with implemented behavior; source implementation does
   not imply a production deployment.
 
 ## Preview verification

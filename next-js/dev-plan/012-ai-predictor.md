@@ -4,7 +4,7 @@
 
 **Depends on:** [005 Regulation-time market domain](005-market-domain.md), [010 Research and AI cost control](010-research-cost-control.md), [011 Fixture evidence snapshots](011-fixture-evidence.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 7–10 and 14–15.
+**Source:** [App specification](../../docs/app-write-up.md), sections 7–10 and 14–15.
 
 ## Prompt
 

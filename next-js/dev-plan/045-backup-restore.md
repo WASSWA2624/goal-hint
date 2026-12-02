@@ -4,7 +4,7 @@
 
 **Depends on:** [003-mysql-prisma.md](003-mysql-prisma.md), [019-prediction-history.md](019-prediction-history.md), [043-recovery-watchdog.md](043-recovery-watchdog.md), [044-operations-monitoring.md](044-operations-monitoring.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 6, 10, 11, 13–15.
+**Source:** [App specification](../../docs/app-write-up.md), sections 6, 10, 11, 13–15.
 
 ## Prompt
 

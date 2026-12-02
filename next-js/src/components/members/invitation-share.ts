@@ -8,6 +8,7 @@ declare global {
     goalHintNativeShare?: Readonly<{ version: 1;
       readableReferences?: boolean;
       publicInvitations?: boolean;
+      publishedSlipLinks?: boolean;
       downloadFiles?: (data: ReferralInvitation & { files: readonly NativeShareImage[] }) => Promise<"handed-off" | "cancelled">;
       shareFiles?: (data: ReferralInvitation & { files: readonly NativeShareImage[] }) => Promise<"handed-off" | "cancelled">;
       share: (data: ReferralInvitation) => Promise<"handed-off" | "cancelled"> }>;

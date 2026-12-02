@@ -46,10 +46,12 @@ test('shared responses retain bounded observed scores, including a goalless resu
 test('published sharing resolves an existing canonical link with only a minimal stable number registry', async () => {
   const f = fixture(), response = await f.handle(request(source));
   assert.equal(response.status, 200); const shared = await response.json();
-  assert.ok(shared.url.endsWith(`/en/best-slips/${today}/21`)); assert.equal(f.reads(), 1);
+  assert.ok(shared.url.endsWith(`/en/slips/${today}/21`)); assert.equal(f.reads(), 1);
   assert.equal('estimatedProbability' in shared.slip, false);
-  const extended = `https://goalhint.com/en/best-slips/${today}/${maximumBestSlipPublicRank}`;
+  const extended = `https://goalhint.com/en/slips/${today}/${maximumBestSlipPublicRank}`;
   assert.equal(sharedSlipSchema.parse({ ...shared, url: extended }).url, extended);
+  const previous = extended.replace('/en/slips/', '/en/best-slips/');
+  assert.equal(sharedSlipSchema.parse({ ...shared, url: previous }).url, previous);
   assert.equal(sharedSlipSchema.safeParse({ ...shared, url: extended + '1' }).success, false);
 });
 test('guests can share completed slips and cannot export unfinished or custom slips in either mode', async () => {

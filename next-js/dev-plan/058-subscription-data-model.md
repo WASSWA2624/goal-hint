@@ -4,7 +4,7 @@
 
 **Depends on:** [057-owner-admin-foundation.md](057-owner-admin-foundation.md), [003-mysql-prisma.md](003-mysql-prisma.md), [045-backup-restore.md](045-backup-restore.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 1, 10 and 13 (version 1.9 paid access); [monetization plan](../../prompts/monetization.md), sections 3, 5.1, 5.2 (`phone.ts`), 5.6 (Plans, Settings, owner auth), 5.7, 5.8, 8 (058) and 9 (phone table).
+**Source:** [App specification](../../docs/app-write-up.md), sections 1, 10 and 13 (version 1.9 paid access); [monetization plan](../../prompts/monetization.md), sections 3, 5.1, 5.2 (`phone.ts`), 5.6 (Plans, Settings, owner auth), 5.7, 5.8, 8 (058) and 9 (phone table).
 
 ## Prompt
 

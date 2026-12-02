@@ -53,7 +53,7 @@ export function ResetPasswordForm({ locale, phone, returnTo = null, checkout = f
     event.preventDefault(); if (busy) return;
     if (password !== confirm) { setError(m.text("account.passwordMismatch")); return; }
     setBusy(true); setError("");
-    try { const result = await accountRequest<{ next: string }>("reset", { password, ...memberAuthReturnFields(returnTo, checkout) }); location.replace(result.next); }
+    try { const result = await accountRequest<{ next: string }>("reset", { password, locale, ...memberAuthReturnFields(returnTo, checkout) }); location.replace(result.next); }
     catch (failure) { setError(failure instanceof Error ? failure.message : m.text("account.unavailable")); setBusy(false); }
   }
   return <AccountCard data-account-auth data-account-reset data-analytics-ignore>

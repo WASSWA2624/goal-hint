@@ -197,16 +197,16 @@ def unified_login(origin):
         assert session["administrator"] is administrator
     for view in ["login", "register", "forgot"]:
         existing = request(origin, "/en/account?view=" + view, headers={"Cookie": "goal-hint-member=" + "d" * 43})
-        assert existing.status == 307 and existing.headers.get("Location") == "/admin", view
+        assert existing.status == 307 and existing.headers.get("Location") == ("/en/matches" if view == "login" else "/admin"), view
     for scenario, expected in [("denied", 401), ("missing", 401), ("blocked", 401), ("rate-limited", 429), ("unavailable", 503)]:
         status, reply, headers = post_fixture(origin, "login", {"phone": admin_phone, "password": admin_password}, scenario)
         assert status == expected and "next" not in reply and not headers.get("Set-Cookie"), (scenario, status, reply)
-    for scenario, next_path in [("pending-verification", "/en/account?view=verify&return=%2Fen%2Fmatches"), ("password-reset", "/en/account?view=new-password&return=%2Fen%2Fmatches")]:
+    for scenario, next_path in [("pending-verification", "/en/account?view=verify"), ("password-reset", "/en/account?view=new-password")]:
         status, reply, headers = post_fixture(origin, "login", {"phone": "256700000101", "password": "Synthetic password"}, scenario)
         assert status == 200 and reply["next"] == next_path
         assert not any("analytics-exclude=1" in value for value in headers.get_all("Set-Cookie"))
     status, reply, headers = post_fixture(origin, "login", {"phone": admin_phone, "password": admin_password, "return": "https://outside.example"})
-    assert status == 200 and reply["next"] == "/admin"
+    assert status == 200 and reply["next"] == "/en/matches"
     cookies = headers.get_all("Set-Cookie")
     assert any("goal-hint-analytics-exclude=1;" in value for value in cookies)
     assert any("goal-hint-analytics=;" in value and "Max-Age=0" in value for value in cookies)
@@ -448,8 +448,8 @@ def authentication_routes(origin):
     home = request(origin, "/en")
     assert home.status == 307 and home.headers.get("Location") == "/en/matches"
     for state in ["signed-out", "off", "unavailable"]:
-        response = request(origin, f"/en/subscribe?state={state}&return=%2Fen%2Fbest-slips")
-        assert response.status == 307 and response.headers.get("Location") == "/en/account?view=login&return=%2Fen%2Fbest-slips", state
+        response = request(origin, f"/en/subscribe?state={state}&return=%2Fen%2Fslips")
+        assert response.status == 307 and response.headers.get("Location") == "/en/account?view=login&return=%2Fen%2Fslips", state
     for state, view in [("unverified", "verify"), ("password-reset", "new-password")]:
         response = request(origin, f"/en/subscribe?state={state}")
         assert response.status == 307 and response.headers.get("Location") == f"/en/account?view={view}"

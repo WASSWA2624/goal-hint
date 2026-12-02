@@ -4,7 +4,7 @@
 
 **Depends on:** [007 API-Football adapter](007-api-football-adapter.md), [008 Football provider trial](008-football-provider-trial.md), [012 Primary AI predictor](012-ai-predictor.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 4–8 and 10–11.
+**Source:** [App specification](../../docs/app-write-up.md), sections 4–8 and 10–11.
 
 ## Prompt
 

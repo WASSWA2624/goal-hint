@@ -4,7 +4,7 @@
 
 **Depends on:** [004-eat-calendar.md](004-eat-calendar.md), [015-brand-styling.md](015-brand-styling.md)
 
-**Source:** [app-write-up.md](../../app-write-up.md) §§1–3, 9, 12, 13.
+**Source:** [app-write-up.md](../../docs/app-write-up.md) §§1–3, 9, 12, 13.
 
 ## Prompt
 

@@ -32,7 +32,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
     <CheckoutFlow locale="en" settings={scenarioSettings} plans={offers} account={{ id: "11111111-1111-4111-8111-111111111111", phone: "256700000101",
       ...(scenario ? { draftScope: `checkout-preview-${scenario}` } : {}) }} initialView={initialView}
       topUp={parameters.add === "credit"} salesOpen={parameters.sales !== "paused"}
-      ordinarySalesOpen={parameters.ordinarySales !== "paused"} returnTo="/en/slips"
+      ordinarySalesOpen={parameters.ordinarySales !== "paused"} returnTo="/en/builder"
       paymentId={providerPayment?.id ?? null} paymentCancelled={parameters.closed === "1"}
       noticeBeforeCheckout={<p data-checkout-notice>Existing trial notice outside Package and Pay.</p>} />
   </SubscribeLayout><details><summary>Sample screenshots for testing</summary>

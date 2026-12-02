@@ -352,7 +352,7 @@ export async function verifyFlutterwaveCheckout(page, { origin }) {
     const submit = page.getByRole("button", { name: "Pay with Flutterwave", exact: true });
     await Promise.all([page.waitForURL(providerUrl), submit.click()]);
     await page.getByRole("heading", { name: "Intercepted synthetic Flutterwave checkout" }).waitFor();
-    assert(providerVisits === 1 && start?.email === receiptEmail && start.confirmed && start.return === "/en/slips"
+    assert(providerVisits === 1 && start?.email === receiptEmail && start.confirmed && start.return === "/en/builder"
       && start.selection.method === "flw" && start.selection.walletUgx === 0 && start.selection.referralDays === 0,
     "Hosted request carries the approved amount journey and private one-time email.");
     checks.push({ check: "intercepted hosted redirect and payload" });

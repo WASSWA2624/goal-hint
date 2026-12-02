@@ -4,7 +4,7 @@
 
 **Depends on:** [034-pagination-navigation.md](034-pagination-navigation.md), [036-revision-history.md](036-revision-history.md), [038-methodology-performance.md](038-methodology-performance.md), [041-contact-page.md](041-contact-page.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 1, 6, 12, 13 and 15.
+**Source:** [App specification](../../docs/app-write-up.md), sections 1, 6, 12, 13 and 15.
 
 ## Prompt
 

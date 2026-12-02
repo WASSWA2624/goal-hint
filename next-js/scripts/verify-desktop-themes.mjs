@@ -37,7 +37,7 @@ export async function verifyDesktopThemes(page, { origin = "http://127.0.0.1:311
       if (response.status() !== 200) { errors.push(`${theme}/${screen}: HTTP ${response.status()}`); continue; }
       await page.locator(`[data-preview-theme="${theme}"][data-preview-screen="${screen}"]`).waitFor();
       await page.locator('[data-preview-ready="true"]').waitFor();
-      const marker = screen === "slip-builder" ? 'form[action="/en/slips"]'
+      const marker = screen === "slip-builder" ? 'form[action="/en/builder"]'
         : screen === "analytics" ? '[aria-label="Analytics date range"], [data-analytics-dashboard], main h1' : markers[screen];
       await page.locator(marker).first().waitFor({ timeout: 10000 });
       await page.evaluate(() => document.fonts.ready);
@@ -262,7 +262,7 @@ export async function verifyDesktopInteractions(page, origin = "http://127.0.0.1
   assert(await page.getByRole("button", { name: /Shortlist/ }).getAttribute("aria-pressed") === selected, "The shortlist survives reload");
   await page.getByRole("button", { name: /Shortlist/ }).click();
   await page.getByRole("navigation", { name: "Preview screens", exact: true }).getByRole("link", { name: "Slip Builder", exact: true }).click();
-  await page.locator('form[action="/en/slips"] button[type="submit"]').click();
+  await page.locator('form[action="/en/builder"] button[type="submit"]').click();
   await page.waitForURL(url => url.pathname === "/themes/forest-night/slip-builder" && url.searchParams.get("build") === "1");
   assert(await page.locator("[data-slip-id]").count() > 0, "Building sample slips stays in the selected theme");
   await page.getByRole("navigation", { name: "Preview screens", exact: true }).getByRole("link", { name: "Help", exact: true }).click();
@@ -370,7 +370,7 @@ export async function verifyAppearanceParity(page, { origin = "http://127.0.0.1:
     for (const theme of ["porcelain-blue", "cobalt-night"]) {
       await page.goto(`${origin}/themes/${theme}/${screen}`, { waitUntil: "domcontentloaded" });
       await page.locator('[data-preview-ready="true"]').waitFor();
-      const marker = screen === "slip-builder" ? 'form[action="/en/slips"]'
+      const marker = screen === "slip-builder" ? 'form[action="/en/builder"]'
         : screen === "analytics" ? '[aria-label="Analytics date range"], [data-analytics-dashboard], main h1' : markers[screen];
       await page.locator(marker).first().waitFor();
       if (screen === "analytics") await page.getByText("2,846", { exact: true }).waitFor();

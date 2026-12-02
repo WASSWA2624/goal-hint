@@ -2,7 +2,7 @@
 
 ## Purpose and scope
 
-The Next.js worker imports fixtures, makes point-in-time forecasts, publishes eligible revisions and grades them against verified results. The web app serves these records to Matches, Match Details, Performance and slips. This document describes the code in this checkout. [Deployment and version control](deployment-and-version-control.md) distinguishes source capabilities from recorded release status.
+The Next.js worker imports fixtures, makes point-in-time forecasts, publishes eligible revisions and grades them against verified results. The web app serves these records to Matches, Match Details and Performance. The published archive at `/en/slips` uses sealed picks. Builder at `/en/builder` reads qualifying forecasts and quotes when a member submits a build. [Automatic slips](automatic-slips.md), [Slip Builder](slip-builder.md), [Deployment and version control](deployment-and-version-control.md).
 
 ## End-to-end flow
 

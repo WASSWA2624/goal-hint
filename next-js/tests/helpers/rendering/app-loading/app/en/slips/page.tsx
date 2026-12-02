@@ -6,7 +6,7 @@ import { pageMetadata } from "@/server/seo/metadata";
 import { archiveFixture } from "../../archive-fixture";
 
 export const dynamic = "force-dynamic";
-export const metadata = pageMetadata({ title: "Synthetic Best Slips loading", description: "Synthetic Best Slips", path: "/en/best-slips" });
+export const metadata = pageMetadata({ title: "Synthetic Best Slips loading", description: "Synthetic Best Slips", path: "/en/slips" });
 const route = createBestSlipsRoute({ access: async () => ({ tier: "free", signedIn: false, mode: "off" }),
   read: async query => {
     await new Promise(resolve => setTimeout(resolve, 1_800));

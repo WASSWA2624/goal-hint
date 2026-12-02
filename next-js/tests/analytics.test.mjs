@@ -26,6 +26,9 @@ test("page templates group concrete URLs and get readable labels", () => {
   assert.equal(analyticsRoute("/en/matches/36f3d940-66ff-4e02-b0f0-be26dbb5fed2/arsenal-vs-chelsea"), "/[locale]/matches/[id]/[slug]");
   assert.equal(analyticsRoute("/en/matches/123/a-vs-b"), "/[locale]/matches/[id]/[slug]");
   assert.equal(analyticsRoute("/en/Help"), "/[locale]/help");
+  assert.equal(analyticsRoute("/en/builder"), "/[locale]/slips");
+  assert.equal(analyticsRoute("/en/slips"), "/[locale]/best-slips");
+  assert.equal(analyticsRoute("/en/slips/2026-10-14/21"), "/[locale]/best-slips/[date]/[id]");
   assert.equal(analyticsRouteLabel("/[locale]/matches/[id]/[slug]"), "Match analysis");
   assert.equal(analyticsRouteLabel("/unknown/[id]"), "/unknown/[id]");
 });

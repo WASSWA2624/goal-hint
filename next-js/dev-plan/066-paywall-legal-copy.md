@@ -4,7 +4,7 @@
 
 **Depends on:** [062-gated-ui-entry-points.md](062-gated-ui-entry-points.md), [063-get-access-payments.md](063-get-access-payments.md), [039-privacy-page.md](039-privacy-page.md), [040-terms-page.md](040-terms-page.md), [041-contact-page.md](041-contact-page.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 1, 12, 13 and 15 (version 1.9 paid access); [monetization plan](../../prompts/monetization.md), sections 5.9 (analytics), 6 (copy), 7 ("With the features"), 8 (066) and 9; OP-26, OP-27, OP-37 and OP-39 in [implementation decisions](../docs/implementation-decisions.md).
+**Source:** [App specification](../../docs/app-write-up.md), sections 1, 12, 13 and 15 (version 1.9 paid access); [monetization plan](../../prompts/monetization.md), sections 5.9 (analytics), 6 (copy), 7 ("With the features"), 8 (066) and 9; OP-26, OP-27, OP-37 and OP-39 in [implementation decisions](../docs/implementation-decisions.md).
 
 ## Prompt
 

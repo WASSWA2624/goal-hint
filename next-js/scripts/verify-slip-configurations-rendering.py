@@ -7,12 +7,12 @@ from lib.runtime import main_guard
 
 def verify(origin):
     headers = {"Cookie": "goal-hint-member=" + "a" * 43, "Sec-Fetch-Site": "same-origin"}
-    guest_builder = request(origin, "/en/slips")
+    guest_builder = request(origin, "/en/builder")
     assert guest_builder.status == 200
     guest_html = visible_html(guest_builder.text)
     assert "data-saved-filter-select" not in guest_html and "data-saved-filters-trigger" not in guest_html
     assert 'data-criteria-trigger="advanced"' in guest_html and 'data-slip-state="idle"' in guest_html
-    builder = request(origin, "/en/slips", headers=headers)
+    builder = request(origin, "/en/builder", headers=headers)
     assert builder.status == 200
     html = visible_html(builder.text)
     filters = match(r'<dialog\b[^>]*data-slip-criteria-group="advanced"[^>]*>[\s\S]*?</dialog>', html).group()
@@ -34,7 +34,7 @@ def verify(origin):
     ]:
         query = urlencode({"build": "1", "markets": family, f"picks.{family}": outcome,
             "totalMin": "1.01", "totalMax": "", "teamsMin": 1, "teamsMax": 1, "probMin": 75})
-        result = request(origin, f"/en/slips?{query}", headers=headers)
+        result = request(origin, f"/en/builder?{query}", headers=headers)
         assert result.status == 200 and 'data-slip-state="generated"' in result.text, f"{family} {outcome} must generate a slip"
         assert label in visible_html(result.text)
     print("Builder and account rendering, private presets and goal-market generation checks passed.", flush=True)
@@ -51,7 +51,7 @@ def main():
     config = directory / "next.config.mjs"
     config.write_text(config.read_text().replace("agentRules: false,", "agentRules: false, typescript: { ignoreBuildErrors: true },"))
     build_fixture(directory, timeout=300)
-    with Server(directory, ready="/en/slips") as server:
+    with Server(directory, ready="/en/builder") as server:
         verify(server.origin)
         if args.serve:
             server.serve()

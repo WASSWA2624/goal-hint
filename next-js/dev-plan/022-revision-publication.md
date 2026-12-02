@@ -4,7 +4,7 @@
 
 **Depends on:** [004-eat-calendar.md](004-eat-calendar.md), [005-market-domain.md](005-market-domain.md), [007-api-football-adapter.md](007-api-football-adapter.md), [019-prediction-history.md](019-prediction-history.md), [021-daily-selection.md](021-daily-selection.md)
 
-**Source:** [app-write-up.md](../../app-write-up.md) §§4, 5, 7, 9–11, 15.
+**Source:** [app-write-up.md](../../docs/app-write-up.md) §§4, 5, 7, 9–11, 15.
 
 ## Prompt
 

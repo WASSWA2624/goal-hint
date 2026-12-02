@@ -4,7 +4,7 @@
 
 **Depends on:** [019-prediction-history.md](019-prediction-history.md), [029-match-detail-api.md](029-match-detail-api.md), [035-match-detail-page.md](035-match-detail-page.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 2, 4, 5, 7–10 and 12.
+**Source:** [App specification](../../docs/app-write-up.md), sections 2, 4, 5, 7–10 and 12.
 
 ## Prompt
 

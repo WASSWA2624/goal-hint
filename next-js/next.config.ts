@@ -2,6 +2,8 @@ import { networkInterfaces } from "node:os";
 import type { NextConfig } from "next";
 import { passwordResetPagePath } from "./src/domain/password-reset-links.ts";
 
+const publishedSlipParameters = "/:day([0-9]{4}-[0-9]{2}-[0-9]{2})/:rank([1-9][0-9]{0,10})";
+
 const nextConfig: NextConfig = {
   agentRules: false,
   ...(process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_GOAL_HINT_DEMO === "true"
@@ -37,7 +39,8 @@ const nextConfig: NextConfig = {
       { key: "Referrer-Policy", value: "same-origin" },
     ];
     const privateSources = ["/analytics", "/api/analytics/:path*", "/admin", "/admin/:path*", "/api/admin/:path*",
-      "/en/account", "/en/subscribe", "/en/best-slips/:date/:number", "/api/account/:path*", "/api/slips/:path*", "/api/payments/flutterwave/:path*",
+      "/en/account", "/en/subscribe", `/en/slips${publishedSlipParameters}`, "/en/best-slips/:date/:number",
+      "/api/account/:path*", "/api/slips/:path*", "/api/payments/flutterwave/:path*",
       "/r/:path*", "/s/:path*", "/payment-review/:path*", passwordResetPagePath];
     const publicCache = [["/flags/:file*", "public, max-age=2592000, stale-while-revalidate=86400"],
       ["/brand/:file*", "public, max-age=86400, stale-while-revalidate=604800"],
@@ -64,6 +67,8 @@ const nextConfig: NextConfig = {
       { source: "/:path*", has: [{ type: "host", value: "www.goalhint.com" }],
         destination: "https://goalhint.com/:path*", permanent: true },
       { source: "/", destination: "/en/matches", permanent: true },
+      { source: "/en/best-slips", destination: "/en/slips", permanent: true },
+      { source: `/en/best-slips${publishedSlipParameters}`, destination: "/en/slips/:day/:rank", permanent: true },
       { source: "/admin/subscribers/:path*", destination: "/admin/users/:path*", permanent: true },
       { source: "/api/admin/subscribers/:path*", destination: "/api/admin/users/:path*", permanent: true },
       { source: "/admin-subscriber-designs", destination: "/admin-user-designs", permanent: true },

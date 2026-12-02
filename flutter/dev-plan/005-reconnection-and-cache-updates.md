@@ -1,6 +1,6 @@
 # 005 - Reachability and safe cache updates
 
-**State: Partial — shared reachability/update safety and Windows/browser acceptance passed; other native targets remain unqualified.** Prerequisite: [004](004-persistent-offline-startup.md). Follow [the specification](../../app-write-up.md) and [the shell requirements](../../prompts/flutter-app-shell.md).
+**State: Partial — shared reachability/update safety and Windows/browser acceptance passed; other native targets remain unqualified.** Prerequisite: [004](004-persistent-offline-startup.md). Follow [the specification](../../docs/app-write-up.md) and [the shell requirements](../../prompts/flutter-app-shell.md).
 
 ## Outcome
 

@@ -14,7 +14,7 @@ const routes = {
   "best-slips-more": "/api/best-slips?period=today&status=pending&oddsBand=1.5-5&page=2",
   "account-session": "/api/account/session",
   "performance-page": "/en/performance",
-  "builder-page": "/en/slips",
+  "builder-page": "/en/builder",
   "account-page": "/en/account",
   "help-page": "/en/help",
   "contact-page": "/en/contact",

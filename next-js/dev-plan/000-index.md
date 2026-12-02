@@ -1,6 +1,6 @@
 # Goal Hint development prompts
 
-Run these prompts in numeric order to build the application described in [app-write-up.md](../../app-write-up.md). That specification is the product source of truth; this folder organizes its implementation without replacing it. The existing [brand guide](../assets/brand/README.md) governs brand asset usage.
+Run these prompts in numeric order to build the application described in [app-write-up.md](../../docs/app-write-up.md). That specification is the product source of truth; this folder organizes its implementation without replacing it. The existing [brand guide](../assets/brand/README.md) governs brand asset usage.
 
 There are **69 implementation prompts**, one feature per file. This index is the execution guide, not an application feature. Creating this plan does not execute any of its prompts or indicate that development is complete.
 
@@ -8,7 +8,7 @@ Application source paths such as `src/`, `docs/`, `scripts/`, `tests/`, and
 `dev-tracker.md` in these prompts are relative to `next-js/`. This app's numbered
 plan is in `next-js/dev-plan/`. Run npm and Python commands from `next-js/`.
 Paths starting with `next-js/` or `prompts/`, and the specification
-`app-write-up.md`, are relative to the repository root.
+`docs/app-write-up.md`, are relative to the repository root.
 
 The desktop filter follow-up is tracked in
 [183 — Sticky desktop filter sections](183-sticky-desktop-filter-sections.md).
@@ -28,7 +28,7 @@ The provider archive and forecast evaluation follow-up is
 Example instruction to an implementation agent:
 
 ```text
-From the repository root, read app-write-up.md, next-js/dev-plan/000-index.md
+From the repository root, read docs/app-write-up.md, next-js/dev-plan/000-index.md
 and applicable repository instructions. Run application commands from next-js/.
 Implement next-js/dev-plan/001-project-foundation.md completely, within its stated scope.
 Run its acceptance checks and update docs/development-progress.md with the

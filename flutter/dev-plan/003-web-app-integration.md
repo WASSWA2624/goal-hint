@@ -1,6 +1,6 @@
 # 003 - Embedded web app integration
 
-**State: Partial — available Windows and Android fixture lifecycle/cold reopen passed; Windows TLS/live checks and full-app rendering on both targets are verified. Remaining manual input, Apple, and Linux qualification is recorded in [the tracker](../dev-tracker.md).** Prerequisites: [001](001-foundation-and-platform-support.md) and [002](002-environment-urls.md). Follow [the specification](../../app-write-up.md) and [the shell requirements](../../prompts/flutter-app-shell.md).
+**State: Partial — available Windows and Android fixture lifecycle/cold reopen passed; Windows TLS/live checks and full-app rendering on both targets are verified. Remaining manual input, Apple, and Linux qualification is recorded in [the tracker](../dev-tracker.md).** Prerequisites: [001](001-foundation-and-platform-support.md) and [002](002-environment-urls.md). Follow [the specification](../../docs/app-write-up.md) and [the shell requirements](../../prompts/flutter-app-shell.md).
 
 ## Outcome
 

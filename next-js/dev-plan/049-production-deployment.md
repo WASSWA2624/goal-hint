@@ -4,7 +4,7 @@
 
 **Depends on:** [046-staging-deployment.md](046-staging-deployment.md), [047-shadow-qualification.md](047-shadow-qualification.md), [048-release-readiness.md](048-release-readiness.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 5, 9, 11–15.
+**Source:** [App specification](../../docs/app-write-up.md), sections 5, 9, 11–15.
 
 ## Prompt
 

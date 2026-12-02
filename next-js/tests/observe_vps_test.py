@@ -26,7 +26,7 @@ class ObserveVpsTest(unittest.TestCase):
             path = Path(directory) / "private-log-name"
             path.write_bytes(b"".join([
                 access(120, "/api/matches?q=private-search", 503),
-                access(66, "/en/slips?code=private-builder"),
+                access(66, "/en/builder?code=private-builder"),
                 access(60, "/api/matches?through=2&date=2026-11-28"),
                 access(50, "/api/matches?page=2", 503),
                 access(40, "/api/matches?through=1", 400),

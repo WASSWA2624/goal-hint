@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { canonicalSlipConfigurationParameters, datedSlipConfiguration, slipConfigurationCriteria, slipConfigurationHref, slipConfigurationMutationSchema } from "../src/domain/slip-configurations.ts";
+import { canonicalSlipConfigurationParameters, datedSlipConfiguration, slipConfigurationCriteria, slipConfigurationMutationSchema } from "../src/domain/slip-configurations.ts";
 import { defaultSlipCriteria, parseSlipCriteria, serializeSlipCriteria } from "../src/domain/slip-builder.ts";
 import { createSlipConfigurationsHandler } from "../src/server/slips/slip-configurations-http.ts";
 import { memberTokenHash } from "../src/server/members/member-sessions.ts";
@@ -25,10 +25,8 @@ test("configuration filters preserve reusable fields without dates or generation
   assert.equal(saved.has("dateFrom"), false); assert.equal(saved.has("dateTo"), false);
   const expected = { ...parseSlipCriteria(new URLSearchParams(parameters), "2026-10-31"), timeFrom: "00:00", timeTo: "23:59" };
   assert.deepEqual(parseSlipCriteria(saved, "2026-10-31"), expected);
-  const url = new URL(slipConfigurationHref({ id: randomUUID(), parameters: canonical }, "en", "2026-11-01"), "https://example.test");
-  assert.equal(url.pathname, "/en/slips"); assert.equal(url.searchParams.has("build"), false);
-  assert.equal(url.searchParams.get("dateFrom"), "2026-11-01"); assert.equal(url.searchParams.get("dateTo"), "2026-11-01");
-  assert.equal(url.searchParams.get("probMin"), "82.123"); assert.ok(url.searchParams.has("configuration"));
+  assert.equal(saved.has("build"), false); assert.equal(saved.has("configuration"), false);
+  assert.equal(saved.get("probMin"), "82.123");
   for (const query of [`${parameters}&build=1`, `${parameters}&configuration=${randomUUID()}`, `${parameters}&accountId=${randomUUID()}`,
     "markets=", "timeFrom=25%3A00&timeTo=26%3A00", "x".repeat(2049)]) {
     assert.throws(() => canonicalSlipConfigurationParameters(query));
@@ -45,16 +43,13 @@ test("legacy dated configurations load for each current reporting day while reta
   assert.equal(canonicalSlipConfigurationParameters(canonical, "2026-11-01"), canonical);
   for (const day of ["2026-10-31", "2026-11-01"]) {
     const draft = slipConfigurationCriteria(legacy.parameters, day);
-    const loaded = new URL(slipConfigurationHref(legacy, "en", day), "https://example.test").searchParams;
     assert.deepEqual(draft, parseSlipCriteria(new URLSearchParams(canonical), day));
     assert.equal(draft.dateFrom, day); assert.equal(draft.dateTo, day);
-    assert.equal(loaded.get("dateFrom"), day); assert.equal(loaded.get("dateTo"), day);
-    assert.equal(loaded.get("timeFrom"), "09:30"); assert.equal(loaded.get("timeTo"), "18:45");
-    assert.equal(loaded.has("build"), false);
+    assert.equal(draft.timeFrom, "09:30"); assert.equal(draft.timeTo, "18:45");
   }
 });
 
-test("saved date-time endpoints persist across days, service restarts and Builder URLs", async () => {
+test("saved date-time endpoints persist across days and service restarts", async () => {
   const f = fixture(), member = f.first.member;
   const interval = { from: "2026-10-31T22:45", to: "2026-11-01T09:15", zone: "Asia/Tokyo" };
   const exact = new URLSearchParams(parameters);
@@ -67,7 +62,7 @@ test("saved date-time endpoints persist across days, service restarts and Builde
   assert.equal(persisted.parameters, canonical);
   assert.deepEqual(slipConfigurationCriteria(canonical, "2026-11-20").interval, interval);
   assert.equal(datedSlipConfiguration(persisted, "2026-11-20", "America/New_York"), persisted);
-  const applied = new URL(slipConfigurationHref(persisted, "en", "2026-11-20"), "https://example.test").searchParams;
+  const applied = new URLSearchParams(canonical);
   assert.equal(applied.get("start"), interval.from); assert.equal(applied.get("end"), interval.to); assert.equal(applied.get("tz"), interval.zone);
   assert.equal(applied.has("dateFrom"), false); assert.equal(applied.has("build"), false);
 });
@@ -138,8 +133,8 @@ test("saved filters below the current odds minimum remain readable while writes 
   assert.equal(filters.get("probMin"), "82.123"); assert.equal(current.isDefault, true);
   assert.equal(current.revision, saved.revision);
   assert.deepEqual(slipConfigurationCriteria(legacy.toString(), "2026-11-01"), slipConfigurationCriteria(current.parameters, "2026-11-01"));
-  assert.equal(slipConfigurationHref({ ...saved, parameters: legacy.toString() }, "en", "2026-11-01"),
-    slipConfigurationHref(current, "en", "2026-11-01"));
+  assert.deepEqual(slipConfigurationCriteria(legacy.toString(), "2026-11-01"),
+    slipConfigurationCriteria(current.parameters, "2026-11-01"));
 
   assert.equal((await f.service.mutate(member, { ...create("New invalid odds"), parameters: legacy.toString() })).status, "invalid");
   assert.equal((await f.service.mutate(member, { action: "update", id: saved.id, revision: saved.revision, parameters: legacy.toString() })).status, "invalid");

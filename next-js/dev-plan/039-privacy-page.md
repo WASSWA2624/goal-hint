@@ -4,7 +4,7 @@
 
 **Depends on:** [016-locale-navigation.md](016-locale-navigation.md), [017-client-state.md](017-client-state.md), [037-live-client-refresh.md](037-live-client-refresh.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 1, 6, 9, 12, 13 and 15.
+**Source:** [App specification](../../docs/app-write-up.md), sections 1, 6, 9, 12, 13 and 15.
 
 ## Prompt
 

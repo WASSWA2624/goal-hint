@@ -4,7 +4,7 @@
 
 **Depends on:** [057-owner-admin-foundation.md](057-owner-admin-foundation.md) through [066-paywall-legal-copy.md](066-paywall-legal-copy.md).
 
-**Source:** [App specification](../../app-write-up.md), section 15 (version 1.9 paid access); [monetization plan](../../prompts/monetization.md), sections 8 (067), 9, 10 (rollout and host checks), 11 and 12 (owner inputs); OP-40 in [implementation decisions](../docs/implementation-decisions.md).
+**Source:** [App specification](../../docs/app-write-up.md), section 15 (version 1.9 paid access); [monetization plan](../../prompts/monetization.md), sections 8 (067), 9, 10 (rollout and host checks), 11 and 12 (owner inputs); OP-40 in [implementation decisions](../docs/implementation-decisions.md).
 
 ## Prompt
 

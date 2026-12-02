@@ -22,7 +22,7 @@
 
 ## App overview
 
-- Update `APP_OVERVIEW.md` in the same change whenever app features, workflows,
+- Update `docs/APP_OVERVIEW.md` in the same change whenever app features, workflows,
   integrations, or access rules are added, changed, or removed.
 - Keep the overview concise, complete, and accurate: cover critical implemented
   behavior and remaining limitations, replace outdated descriptions, and

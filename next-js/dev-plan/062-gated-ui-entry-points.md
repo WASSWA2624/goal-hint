@@ -4,7 +4,7 @@
 
 **Depends on:** [061-prediction-gating-server.md](061-prediction-gating-server.md), [051-feed-screen-layout.md](051-feed-screen-layout.md), [037-live-client-refresh.md](037-live-client-refresh.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 2, 3 and 13 (version 1.9 paid access); [monetization plan](../../prompts/monetization.md), sections 2 (step 1), 5.5 (card, detail UI, client fetches, live merge and pagination), 5.8 (Back after sign-out), 6 (entry points, controls, copy) and 8 (062).
+**Source:** [App specification](../../docs/app-write-up.md), sections 2, 3 and 13 (version 1.9 paid access); [monetization plan](../../prompts/monetization.md), sections 2 (step 1), 5.5 (card, detail UI, client fetches, live merge and pagination), 5.8 (Back after sign-out), 6 (entry points, controls, copy) and 8 (062).
 
 ## Prompt
 

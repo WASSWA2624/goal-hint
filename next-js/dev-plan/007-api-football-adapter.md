@@ -4,7 +4,7 @@
 
 **Depends on:** [004 East Africa calendar](004-eat-calendar.md), [005 Regulation-time market domain](005-market-domain.md), [006 Shared API-Football quota limiter](006-api-quota-limiter.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 5–7 and 10–11.
+**Source:** [App specification](../../docs/app-write-up.md), sections 5–7 and 10–11.
 
 ## Prompt
 

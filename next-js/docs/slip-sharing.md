@@ -28,7 +28,7 @@ Published Best Slips resolve their original selection by publication date and sl
 
 ## Native host and deployment
 
-The Flutter bridge supports canonical referral, shared-slip and publication links and image-only custom slips. Root-document ownership, origin, nonce, visibility, activation and concurrency checks remain intact. It accepts bounded PNG bytes, with limits of 32 files, 4 MiB per file, 12 MiB total, 1080px width and at most 8192px height. The drawer prepares base64 image payloads only when the native file bridge is available. Older hosts fail promptly on unsupported readable-reference payloads.
+The Flutter bridge supports canonical referral, shared-slip and publication links and image-only custom slips. It checks root-document ownership, origin, nonce, visibility, activation and concurrency. It accepts bounded PNG bytes, with limits of 32 files, 4 MiB per file, 12 MiB total, 1080px width and at most 8192px height. The drawer prepares base64 image payloads only when the native file bridge is available. For older installed bridges that support native file sharing, the drawer passes the redirecting `/en/best-slips/{day}/{rank}` URL for published slips. Updated bridges use `/en/slips/{day}/{rank}`. Hosts that lack readable-reference support skip unsupported share payloads immediately.
 
 Native downloads use Android's document/folder picker, the iOS Files exporter, or the desktop save picker. Unsupported native downloads direct the user to export in a browser, where PNG/ZIP downloads remain available. An updated host is required for these operations; physical-device target handoffs and iOS compilation remain release checks.
 

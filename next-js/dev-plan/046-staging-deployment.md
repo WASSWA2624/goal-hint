@@ -4,7 +4,7 @@
 
 **Depends on:** [042-seo-discovery.md](042-seo-discovery.md), [043-recovery-watchdog.md](043-recovery-watchdog.md), [044-operations-monitoring.md](044-operations-monitoring.md), [045-backup-restore.md](045-backup-restore.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 5, 9, 11–15.
+**Source:** [App specification](../../docs/app-write-up.md), sections 5, 9, 11–15.
 
 ## Prompt
 

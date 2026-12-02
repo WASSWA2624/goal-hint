@@ -4,7 +4,7 @@
 
 **Depends on:** [018-match-card.md](018-match-card.md), [028-match-feed-api.md](028-match-feed-api.md), [031-public-response-cache.md](031-public-response-cache.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 1–3, 5, 9, 11–13 and 15.
+**Source:** [App specification](../../docs/app-write-up.md), sections 1–3, 5, 9, 11–13 and 15.
 
 ## Prompt
 

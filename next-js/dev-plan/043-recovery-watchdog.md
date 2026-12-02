@@ -4,7 +4,7 @@
 
 **Depends on:** [020-durable-jobs.md](020-durable-jobs.md), [021-daily-selection.md](021-daily-selection.md), [023-cutoff-locking.md](023-cutoff-locking.md), [025-prediction-refresh-worker.md](025-prediction-refresh-worker.md), [027-market-settlement.md](027-market-settlement.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 5, 9–11, 13 and 15.
+**Source:** [App specification](../../docs/app-write-up.md), sections 5, 9–11, 13 and 15.
 
 ## Prompt
 

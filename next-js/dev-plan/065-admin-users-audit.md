@@ -4,7 +4,7 @@
 
 **Depends on:** [064-admin-payments-codes.md](064-admin-payments-codes.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 1 and 13 (version 1.9 paid access); [monetization plan](../../prompts/monetization.md), sections 2 (owner journey steps 6–8), 5.3 (Change number), 5.4 (retention and purge), 5.6 (Overview, Users, Audit, erase), 5.8 and 8 (065).
+**Source:** [App specification](../../docs/app-write-up.md), sections 1 and 13 (version 1.9 paid access); [monetization plan](../../prompts/monetization.md), sections 2 (owner journey steps 6–8), 5.3 (Change number), 5.4 (retention and purge), 5.6 (Overview, Users, Audit, erase), 5.8 and 8 (065).
 
 ## Prompt
 

@@ -4,7 +4,7 @@
 
 **Depends on:** [005 Regulation-time market domain](005-market-domain.md), [012 Primary AI predictor](012-ai-predictor.md), [013 Validated provider fallback](013-provider-fallback.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 7–8 and 14–15.
+**Source:** [App specification](../../docs/app-write-up.md), sections 7–8 and 14–15.
 
 ## Prompt
 

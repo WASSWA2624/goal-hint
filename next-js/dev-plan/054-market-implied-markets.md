@@ -4,7 +4,7 @@
 
 **Depends on:** [052-provider-odds-import.md](052-provider-odds-import.md), [053-score-distribution-markets.md](053-score-distribution-markets.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 4 and 8 (version 1.8 approved expansion; version 1.9 paid access).
+**Source:** [App specification](../../docs/app-write-up.md), sections 4 and 8 (version 1.8 approved expansion; version 1.9 paid access).
 
 ## Prompt
 

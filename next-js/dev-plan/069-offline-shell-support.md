@@ -4,7 +4,7 @@
 
 **Depends on:** [017 Client state](017-client-state.md), [031 Public response cache](031-public-response-cache.md), [037 Live client refresh](037-live-client-refresh.md), [061 Prediction gating](061-prediction-gating-server.md), and the existing authentication and cache policies.
 
-**Source:** [App specification](../../app-write-up.md), [Flutter shell requirements](../../prompts/flutter-app-shell.md), and the coordinated [Flutter offline-startup plan](../../flutter/dev-plan/004-persistent-offline-startup.md).
+**Source:** [App specification](../../docs/app-write-up.md), [Flutter shell requirements](../../prompts/flutter-app-shell.md), and the coordinated [Flutter offline-startup plan](../../flutter/dev-plan/004-persistent-offline-startup.md).
 
 **Status:** Partial. The anonymous entry/cache and shared safe-update coordinator are implemented. Browser and Windows cold A/B startup, measured retries, failed-update retention and available-target lifecycle checks have passed. Android testing is deferred, and Apple/Linux qualification remains open. See [the contract](../docs/offline-startup.md) and [recorded progress](../docs/development-progress.md#069--anonymous-offline-startup-26-october-2026).
 

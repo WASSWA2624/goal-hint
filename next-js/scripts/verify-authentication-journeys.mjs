@@ -31,7 +31,7 @@ export async function verifyAuthenticationJourneys(page, { origin } = {}) {
   const cookie = (name, value) => context.addCookies([{ name, value, url: origin }]);
 
   await fresh();
-  await open("/en/subscribe?return=%2Fen%2Fbest-slips");
+  await open("/en/subscribe?return=%2Fen%2Fslips");
   assert.equal(new URL(page.url()).pathname, "/en/account");
   assert.equal(new URL(page.url()).searchParams.get("view"), "login");
   await page.locator('[data-account-auth] h1').filter({ hasText: "Login" }).waitFor();
@@ -47,11 +47,13 @@ export async function verifyAuthenticationJourneys(page, { origin } = {}) {
     assert.equal(await page.locator('[data-account-auth] button[type="submit"]').isEnabled(), true);
   }
   await scenario("success");
+  await open("/en/account?view=login&checkout=1&return=%2Fen%2Fmatches&next=%2Fadmin");
+  await credentials();
   await submit();
   await home();
   await page.locator("[data-account-menu]:visible").first().waitFor();
   checks.push("Invalid, throttled and unavailable login recover without losing the form");
-  checks.push("Successful login opens Matches and updates header identity");
+  checks.push("Successful login opens Matches and updates header identity despite checkout and next destinations");
 
   for (const view of ["login", "register"]) {
     await open(`/en/account?view=${view}`);
@@ -305,9 +307,7 @@ export async function verifyAuthenticationJourneys(page, { origin } = {}) {
   await fresh();
   await credentials("700000991", "Synthetic admin password");
   await submit();
-  await page.waitForURL(origin + "/admin");
-  await page.locator("[data-fixture-admin]").waitFor();
-  await open("/en/matches");
+  await home();
   await page.locator('[data-nav-key="dashboard"]').first().waitFor({ state: "attached" });
   assert.equal(await page.locator('[data-nav-key="dashboard"]').first().getAttribute("href"), "/admin");
   if (!await page.locator('[data-nav-key="dashboard"]:visible').count())
@@ -339,8 +339,8 @@ export async function verifyAuthenticationJourneys(page, { origin } = {}) {
     assert.equal(await adminTab.locator("[data-fixture-admin]").count(), 0);
   } finally { releaseSession(); await adminTab.close(); }
   await page.goBack({ waitUntil: "domcontentloaded" });
-  await page.locator("[data-account-auth]").waitFor();
+  await page.locator('[data-header-auth="login"]:visible').first().waitFor();
   assert.equal(await page.locator("[data-fixture-admin]").count(), 0);
-  checks.push("Administrator login and Dashboard open Overview; logout, initial identity-read races and Back do not restore access");
+  checks.push("Administrator login opens Matches and Dashboard opens Overview. Logout, initial identity-read races and Back do not restore access");
   return { passed: true, checks };
 }

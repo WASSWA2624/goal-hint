@@ -23,7 +23,7 @@ def verify(origin):
         date_strip = date_navigation.group()
         assert date_strip.count('aria-haspopup="dialog"') == 2
         assert date_strip.index("data-date-strip-days") < date_strip.index("data-date-strip-calendar") < date_strip.index("data-best-slips-filter-trigger")
-        assert '/en/best-slips?period=custom&amp;' in date_strip
+        assert '/en/slips?period=custom&amp;' in date_strip
         assert '&amp;from=2026-10-12&amp;to=2026-10-12' in date_strip
         assert date_strip.count('aria-current="date"') == (0 if suffix == all_dates else 1)
         assert "data-best-slips-publication" not in html

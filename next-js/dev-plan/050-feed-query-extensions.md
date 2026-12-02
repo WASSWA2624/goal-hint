@@ -4,7 +4,7 @@
 
 **Depends on:** [028-match-feed-api.md](028-match-feed-api.md), [033-search-filter-controls.md](033-search-filter-controls.md), [034-pagination-navigation.md](034-pagination-navigation.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 2–4 (version 1.8 owner-approved edits) and the [layout templates](templates/).
+**Source:** [App specification](../../docs/app-write-up.md), sections 2–4 (version 1.8 owner-approved edits) and the [layout templates](templates/).
 
 ## Prompt
 

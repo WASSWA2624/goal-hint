@@ -4,7 +4,7 @@
 
 **Depends on:** [004-eat-calendar.md](004-eat-calendar.md), [005-market-domain.md](005-market-domain.md), [009-canonical-football-catalog.md](009-canonical-football-catalog.md), [017-client-state.md](017-client-state.md), [021-daily-selection.md](021-daily-selection.md), [027-market-settlement.md](027-market-settlement.md)
 
-**Source:** [app-write-up.md](../../app-write-up.md) §§1–5, 9–13, 15.
+**Source:** [app-write-up.md](../../docs/app-write-up.md) §§1–5, 9–13, 15.
 
 ## Prompt
 

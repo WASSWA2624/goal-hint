@@ -4,9 +4,9 @@ Registration requires a valid mobile number and a password of 8–128 characters
 
 Phone fields throughout the app share a country selector with flags and a separate national-number input. Countries can be searched by name, abbreviation or calling code; requests still submit the canonical full number, including the selected country code.
 
-Successful signup opens Matches (`/en/matches`) for every entry point. Existing-member login and legacy account verification default to Matches and preserve eligible checkout and shared-slip return paths. A reset by link returns to Login. A legacy restricted session can enter an already-delivered six-digit code, choose Forgot password for the registered number, or return to Login. Restricted cookies cannot access private member content, payment submissions, profile changes, or administrator pages.
+Successful signup and login open Matches (`/en/matches`) for every entry point. Required verification or password changes take place before login completes. Standalone legacy verification and code-based recovery can resume eligible checkout or shared-slip journeys. A reset by link returns to Login. A legacy restricted session can enter an already-delivered six-digit code, choose Forgot password for the registered number, or return to Login. Restricted cookies cannot access private member content, payment submissions, profile changes, or administrator pages.
 
-Login and Register use the canonical Account URLs. A signed-out Subscribe visit redirects to Login; verification-only and reset-only sessions resume their required Account form. Pricing and subscription availability do not decide whether someone is signed in. Failed session reads show the existing unavailable message instead of treating the visitor as signed out. An authenticated member opening Login/Register goes to Matches (or their shared slip); the plain Account URL still opens their account workspace. Verification's Back to login clears the restricted session and returns to Login, while ordinary logout returns to Matches.
+Login and Register use the canonical Account URLs. A signed-out Subscribe visit redirects to Login. Verification-only and reset-only sessions resume their required Account form. Pricing and subscription availability do not decide whether someone is signed in. Failed session reads show the existing unavailable message. Opening Login while signed in also leads to Matches. The plain Account URL opens the member's account workspace. Verification's Back to login clears the restricted session and returns to Login, while ordinary logout returns to Matches.
 
 Account writes have a bounded request deadline, retain inline server errors, and handle non-JSON proxy failures without navigating to a malformed URL. The login form allows one in-flight submission and shows connection-specific feedback on transport failures. Logout closes the menu on submit. While the browser sends its form POST, the current document displays the guest header and suppresses stale session reads. The server clears the cookies and redirects to a fresh Matches page after revocation. A native alert bridge gets a bounded cleanup wait before the host submits the form. Identity changes observed on tab focus or page restoration refresh private page content as well as the header.
 
@@ -44,7 +44,7 @@ Profile password changes and password recovery share a rolling 24-hour limit. Th
 
 ## Administrator access
 
-Everyone signs in at `/en/account?view=login`. The server determines the role after checking the phone number and password: administrators go to Overview at `/admin`; ordinary users go to Matches at `/en/matches`. Verification and password-change requirements finish before either destination. A signed-in administrator visiting an account page goes directly to the dashboard. Validated payment-review links retain their selected payment destination. Unauthenticated `/admin/*` and `/analytics` pages redirect to the shared form.
+Everyone signs in at `/en/account?view=login`. The server determines the role after checking the phone number and password. Successful login opens Matches for every role, and administrators can then open Overview at `/admin` from Dashboard. A signed-in administrator visiting the plain Account URL goes directly to the dashboard. Validated payment-review links retain their selected payment destination outside login. Unauthenticated `/admin/*` and `/analytics` pages redirect to the shared form.
 
 Configure server-only `GOAL_HINT_ADMIN_PHONES` as a JSON array of canonical numbers and `GOAL_HINT_ADMIN_PASSWORD` as their shared private password of 8–128 characters. `GOAL_HINT_ANALYTICS_SECRET` must be a strong private secret in production. Public registration and member recovery cannot provision or reset an administrator. Removing a configured number or rotating the password withdraws its existing administrator sessions.
 
@@ -57,7 +57,7 @@ All writes require same-origin requests. Responses are private and not cached; c
 | Endpoint | Request | Success |
 | --- | --- | --- |
 | `POST /api/account/register` | `{phone,password}` | `{next,phone,trial?}` plus normal member cookie. `next` is Matches. |
-| `POST /api/account/login` | `{phone,password,return?}` | `{next,phone,...}` plus appropriate cookie |
+| `POST /api/account/login` | `{phone,password,locale?}` | `{next,phone,...}` plus the appropriate cookie. `next` is localized Matches for completed login or the required Account form for a restricted session. |
 | `POST /api/account/verification` | Legacy delivery request | Retired with recovery guidance |
 | `POST /api/account/verify` | `{code,return?}` with pending cookie | Normal member cookie and optional active-trial metadata |
 | `POST /api/account/forgot` | `{phone}` | Recovery acknowledgement or existing-request message |

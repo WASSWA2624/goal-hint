@@ -4,7 +4,7 @@
 
 **Depends on:** [014-forecast-evaluation.md](014-forecast-evaluation.md), [027-market-settlement.md](027-market-settlement.md), [028-match-feed-api.md](028-match-feed-api.md), [029-match-detail-api.md](029-match-detail-api.md)
 
-**Source:** [app-write-up.md](../../app-write-up.md) §§4, 7, 8, 10–13, 15.
+**Source:** [app-write-up.md](../../docs/app-write-up.md) §§4, 7, 8, 10–13, 15.
 
 ## Prompt
 

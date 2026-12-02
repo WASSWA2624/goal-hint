@@ -79,7 +79,7 @@ export async function verifyDesktopPredictionAccess(page, {
     assert.equal(target.searchParams.get('checkout'), '1');
     if (!signedIn) assert.equal(target.searchParams.get('view'), card.feed ? 'login' : 'register');
     const returnTo = target.searchParams.get('return');
-    assert.ok(returnTo?.startsWith(card.inSlip ? '/en/best-slips/' : '/en/matches/'), 'Access retains the original match or slip return destination.');
+    assert.ok(returnTo?.startsWith(card.inSlip ? '/en/slips/' : '/en/matches/'), 'Access retains the original match or slip return destination.');
     if (card.inSlip) assert.equal(card.href, card.headerHref, 'Slip row access retains the header return destination.');
   }
   for (const card of unlocked) {
@@ -121,7 +121,7 @@ export async function verifyMobilePredictionAccess(page, { signedIn = false } = 
     assert.equal(target.pathname, signedIn ? '/en/subscribe' : '/en/account');
     assert.equal(target.searchParams.get('checkout'), '1');
     if (!signedIn) assert.equal(target.searchParams.get('view'), card.feed ? 'login' : 'register');
-    assert.ok(target.searchParams.get('return')?.startsWith(card.inSlip ? '/en/best-slips/' : '/en/matches/'));
+    assert.ok(target.searchParams.get('return')?.startsWith(card.inSlip ? '/en/slips/' : '/en/matches/'));
     if (card.inSlip) assert.equal(card.href, card.headerHref, 'Slip row access retains the header return destination.');
     assert.ok(card.fillsArea, 'The access button fills the protected region.');
     assert.ok(card.controlHeight, 'The access button retains the shared control height.');

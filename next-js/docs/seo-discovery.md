@@ -48,7 +48,7 @@ outside the page proxy and retains its strict input contract.
 
 Shared `pageMetadata` supplies complete page-specific Open Graph and Twitter
 fields because Next metadata objects merge shallowly; `og:locale` is `en_US` and
-the Twitter image carries the same alt text. `/en/best-slips` is titled
+the Twitter image carries the same alt text. `/en/slips` is titled
 `Best Slips — Daily football prediction slips | Goal Hint`; while no
 slips are available it also server-renders plain links to yesterday's, today's
 and tomorrow's dated archives, Help and Results & performance. `/en/matches` is
@@ -105,9 +105,9 @@ so the generated calendar cannot be walked endlessly.
 
 `/en/performance` stays noindex and outside the sitemap until the owner decides
 OP-17 (public performance claims): it shows win/loss counts, losing streaks and
-illustrative returns. `/en/slips` stays noindex because anonymous visitors see
+illustrative returns. `/en/builder` stays noindex because anonymous visitors see
 only the builder. The Best Slips
-page `/en/best-slips` has independent metadata and remains indexable under the production
+page `/en/slips` has independent metadata and remains indexable under the production
 release policy even when no slips are available.
 Match pages are indexable only when the displayed revision publishes at least
 one market (`matchPageIndexable`). Fixtures without a published forecast remain

@@ -4,7 +4,7 @@
 
 **Depends on:** [000 Index](000-index.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 1, 9, 13, 14 and 15.
+**Source:** [App specification](../../docs/app-write-up.md), sections 1, 9, 13, 14 and 15.
 
 ## Prompt
 

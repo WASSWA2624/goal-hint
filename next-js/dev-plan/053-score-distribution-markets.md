@@ -4,7 +4,7 @@
 
 **Depends on:** [012-ai-predictor.md](012-ai-predictor.md), [027-market-settlement.md](027-market-settlement.md), [052-provider-odds-import.md](052-provider-odds-import.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 4, 7 and 8 (version 1.8 approved expansion; version 1.9 paid access).
+**Source:** [App specification](../../docs/app-write-up.md), sections 4, 7 and 8 (version 1.8 approved expansion; version 1.9 paid access).
 
 ## Prompt
 

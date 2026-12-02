@@ -95,7 +95,7 @@ class NativeInvitationRequest {
           RegExp(r'[\x00-\x08\x0b-\x1f\x7f]').hasMatch(data['text']) ||
           data['url'] is! String ||
           !RegExp(
-            r'^https://goalhint\.com(?:/(?:r/(?:[0-9]{8}|[a-f0-9]{32})|s/[a-f0-9]{32}|en/best-slips/[0-9]{4}-[0-9]{2}-[0-9]{2}/[1-9][0-9]{0,2}))?$',
+            r'^https://goalhint\.com(?:/(?:r/(?:[0-9]{8}|[a-f0-9]{32})|s/[a-f0-9]{32}|en/(?:slips|best-slips)/[0-9]{4}-[0-9]{2}-[0-9]{2}/[1-9][0-9]{0,2}))?$',
           ).hasMatch(data['url'])) {
         return null;
       }
@@ -170,7 +170,7 @@ class NativeInvitationShare {
       GoalHintInvitationShare.postMessage(JSON.stringify({id, nonce, title: data.title, text: data.text, url: data.url, ...(files ? {files} : {}), ...(action ? {action} : {})}));
     });
   }
-  const bridge = Object.freeze({version: 1, readableReferences: true, publicInvitations: true, share(data) { return send(data); }, shareFiles(data) { return send(data, data.files); }, downloadFiles(data) { return send(data, data.files, 'download'); }});
+  const bridge = Object.freeze({version: 1, readableReferences: true, publicInvitations: true, publishedSlipLinks: true, share(data) { return send(data); }, shareFiles(data) { return send(data, data.files); }, downloadFiles(data) { return send(data, data.files, 'download'); }});
   window.addEventListener('goalhint:native-share-result', event => {
     if (event.detail?.nonce !== nonce) return;
     const request = pending.get(event.detail.id);

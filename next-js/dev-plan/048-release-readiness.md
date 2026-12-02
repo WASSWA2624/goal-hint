@@ -4,7 +4,7 @@
 
 **Depends on:** [039-privacy-page.md](039-privacy-page.md), [040-terms-page.md](040-terms-page.md), [041-contact-page.md](041-contact-page.md), [042-seo-discovery.md](042-seo-discovery.md), [045-backup-restore.md](045-backup-restore.md), [047-shadow-qualification.md](047-shadow-qualification.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 1–15, especially section 15 acceptance criteria and launch decisions.
+**Source:** [App specification](../../docs/app-write-up.md), sections 1–15, especially section 15 acceptance criteria and launch decisions.
 
 ## Prompt
 

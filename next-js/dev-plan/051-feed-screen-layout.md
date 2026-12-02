@@ -4,7 +4,7 @@
 
 **Depends on:** [050-feed-query-extensions.md](050-feed-query-extensions.md), [018-match-card.md](018-match-card.md), [032-match-feed-page.md](032-match-feed-page.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 2–3 and 13 (version 1.8), `templates/feed-mobile.webp` and `templates/feed-desktop.webp`.
+**Source:** [App specification](../../docs/app-write-up.md), sections 2–3 and 13 (version 1.8), `templates/feed-mobile.webp` and `templates/feed-desktop.webp`.
 
 ## Prompt
 

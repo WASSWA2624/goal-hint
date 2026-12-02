@@ -59,7 +59,7 @@ test('Best Slips browser Flight commits the exact controls without a server arch
   assert.equal(view.props.result.browse.total, null);
   assert.equal(view.props.emptyNavigation.type.name, 'BrowsePredictions');
   assert.deepEqual(calls, []);
-  await assert.rejects(route.Page(props({ page: '0' })), error => error.digest.includes(';replace;/en/best-slips;'));
+  await assert.rejects(route.Page(props({ page: '0' })), error => error.digest.includes(';replace;/en/slips;'));
   assert.deepEqual(calls, []);
 });
 

@@ -20,7 +20,7 @@ test("a signed-in match unlock carries a canonical local match into and back fro
 test("authentication links keep a validated journey separate from the requested auth view", () => {
   assert.equal(memberAuthPath(), memberLoginPath);
   for (const view of ["login", "register", "forgot", "verify", "new-password"]) {
-    for (const returnTo of ["/en/matches", "/en/best-slips", sharedSlip, paymentReview]) {
+    for (const returnTo of ["/en/matches", "/en/builder", "/en/slips", "/en/slips/2026-11-30/1234", sharedSlip, paymentReview]) {
       const url = new URL(memberAuthPath(view, returnTo), "https://goal-hint.test");
       assert.equal(url.pathname, "/en/account");
       assert.equal(url.searchParams.get("view"), view);
@@ -37,7 +37,11 @@ test("authentication links keep a validated journey separate from the requested 
 test("authentication and logout land on Matches while role-specific deep links stay constrained", () => {
   assert.equal(memberHomePath, "/en/matches");
   assert.equal(signedOutPath, memberHomePath);
-  assert.equal(memberReturnPath("/en/best-slips"), "/en/best-slips");
+  assert.equal(memberReturnPath("/en/best-slips"), "/en/slips");
+  assert.equal(memberReturnPath("/en/best-slips/2026-11-30/1234"), "/en/slips/2026-11-30/1234");
+  for (const invalid of ["/en/slips/2026-02-29/1234", "/en/slips/2026-11-30/01234", "/en/slips/2026-11-30/1234?checkout=1"]) {
+    assert.equal(memberReturnPath(invalid), null);
+  }
   for (const destination of [undefined, "/en", "/en/best-slips", "/en/subscribe", "https://other.test", "//other.test"]) {
     assert.equal(memberLandingPath(false, destination), "/en/matches");
     assert.equal(memberLandingPath(true, destination), "/admin");

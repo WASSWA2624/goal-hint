@@ -4,7 +4,7 @@
 
 **Depends on:** [017-client-state.md](017-client-state.md), [028-match-feed-api.md](028-match-feed-api.md), [032-match-feed-page.md](032-match-feed-page.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 2, 3, 9, 11, 13 and 15.
+**Source:** [App specification](../../docs/app-write-up.md), sections 2, 3, 9, 11, 13 and 15.
 
 ## Prompt
 

@@ -158,7 +158,7 @@ test('page metadata has independent social fields, real canonical pagination and
   assert.equal(matchDetailMetadata({ data: null, error: 'unavailable' }, 'en', false, approved).robots.index, false);
   assert.equal((await createInformationMetadata('help', () => approved)({})).robots.index, true);
   assert.equal((await createInformationMetadata('help', () => approved)({ searchParams: Promise.resolve({ market: 'total-goals' }) })).robots.index, false);
-  for (const name of ['privacy', 'terms']) assert.equal((await createInformationMetadata(name, () => approved)({})).robots.index, false);
+  for (const name of ['privacy', 'terms']) assert.equal((await createInformationMetadata(name, () => approved)({})).robots.index, true);
   assert.equal((await createInformationMetadata('contact', () => approved)({})).robots.index, true);
   assert.equal((await createInformationMetadata('contact', () => ({ deployment: 'staging', index: false }))({})).robots.index, false);
   assert.equal((await createInformationMetadata('contact', () => approved)({ searchParams: Promise.resolve({ email: 'untrusted' }) })).robots.index, false);
@@ -195,7 +195,7 @@ test('sitemap shards preserve stored lastmod, advertise each bounded shard and p
     'https://goalhint.com/sitemap-archive-0.xml']);
   assert.match(index, /^<\?xml version="1\.0" encoding="UTF-8"\?>\n<sitemapindex xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">/);
   const urls = (await routes.sitemap()).map(row => row.url).sort();
-  assert.deepEqual(urls, ['https://goalhint.com/en/best-slips', 'https://goalhint.com/en/contact', 'https://goalhint.com/en/help', 'https://goalhint.com/en/matches']);
+  assert.deepEqual(urls, ['contact', 'help', 'matches', 'privacy', 'slips', 'terms'].map(page => `https://goalhint.com/en/${page}`));
   for (const id of ['-1', '01', '1.xml', '9999999999', 'x']) {
     assert.throws(() => sitemapPage(id), RangeError);
     await assert.rejects(routes.matches({ id: Promise.resolve(id) }), RangeError);

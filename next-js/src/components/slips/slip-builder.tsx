@@ -13,7 +13,7 @@ import { ShowMore } from "@/components/ui/show-more";
 import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { utcInstantFromEpochMilliseconds, type ReportingDate } from "@/domain/calendar";
 import { getDateInTimeZone } from "@/domain/device-calendar";
-import { slipsHref } from "@/domain/navigation";
+import { builderHref } from "@/domain/navigation";
 import { subscriptionHref } from "@/domain/subscription-navigation";
 import { publicPolicy } from "@/domain/public-policy";
 import { fullDayKickoffTime } from "@/domain/kickoff-time";
@@ -33,7 +33,7 @@ import { slipNumberErrorMessage } from "./slip-numeric-input";
 import { SlipCriteriaSummary } from "./slip-criteria-summary";
 import { BuildButton, BuildLink, BuilderFilters, BuilderOptions, SettingsLayout } from "./slip-builder-settings-styles";
 import { SavedSlipConfigurations, type ConfigurationChoice } from "./saved-slip-configurations";
-import { canonicalSlipConfigurationParameters, datedSlipConfiguration, slipConfigurationCriteria, slipConfigurationHref, slipConfigurationIdSchema, type SlipConfiguration } from "@/domain/slip-configurations";
+import { canonicalSlipConfigurationParameters, datedSlipConfiguration, slipConfigurationCriteria, slipConfigurationIdSchema, type SlipConfiguration } from "@/domain/slip-configurations";
 import { UnlockPanel } from "@/components/members/prediction-unlock";
 import { BuildActionLabel, BuilderFeedback, BuilderHeader, BuilderPanel, CriteriaError, CriteriaForm, FieldGroup, Note, Results, SlipHeading,
   SlipList, SlipStack } from "./slip-styles";
@@ -48,7 +48,7 @@ const BuilderResultCard = memo(function BuilderResultCard({ shareCriteria, ...ca
 
 export function SlipAccessRequired({ locale, showAccount = false, signedIn = false }: { locale: string; showAccount?: boolean; signedIn?: boolean }) {
   return <SlipStack><AppBrandBar locale={locale} showAccount={showAccount} />
-    <UnlockPanel locale={locale} signedIn={signedIn} returnTo={slipsHref(locale)} guestView="login" label="paywall.unlockSlipBuilder" />
+    <UnlockPanel locale={locale} signedIn={signedIn} returnTo={builderHref(locale)} guestView="login" label="paywall.unlockSlipBuilder" />
   </SlipStack>;
 }
 
@@ -154,13 +154,13 @@ type Props = Readonly<{
   entryState?: "ready" | "access-unavailable"; hideChrome?: boolean;
   jointEstimates?: boolean;
   providerOdds?: boolean;
-  configurationId?: string | null; applyDefault?: boolean;
+  configurationId?: string | null;
 }>;
 
 /** The native GET form and enhanced navigation use the same strict criteria parser. */
 export function SlipBuilder({ locale, today, criteria, result: receivedResult, error: initialError = null, initialInputs = {}, initialTimeZone, initialMarkets,
   initialOutcomes, initialAutomaticTeamGoals, routeDraftKey, initialReuse, showAccount = false, premiumOnly = false, signedIn = false, jointEstimates = false, configurationId = null,
-  applyDefault = false, providerOdds = publicPolicy.features.providerOdds, entryState = "ready", hideChrome = false }: Props) {
+  providerOdds = publicPolicy.features.providerOdds, entryState = "ready", hideChrome = false }: Props) {
   const messages = createMessages(locale), router = useRouter(), prefix = useId();
   const [clearedResult, setClearedResult] = useState<SlipBuildPageResult | null>(null);
   const result = clearedResult === receivedResult ? null : receivedResult;
@@ -175,10 +175,7 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
   const [selectedConfiguration, setSelectedConfiguration] = useState<ConfigurationChoice | null>(() => configurationId ? { id: configurationId } : null);
   const [draftConfiguration, setDraftConfiguration] = useState(selectedConfiguration);
   const savedFiltersId = `${prefix}-saved-filters`;
-  const defaultAllowed = useRef(true);
-  const canApplyDefault = useCallback(() => defaultAllowed.current, []);
-  const markInteracted = useCallback(() => { defaultAllowed.current = false; }, []);
-  const action = slipsHref(locale), errorId = `${prefix}-error`, formId = `${prefix}-form`;
+  const action = builderHref(locale), errorId = `${prefix}-error`, formId = `${prefix}-form`;
   const resetCriteria = { ...defaultSlipCriteria(today), timeFrom: fullDayKickoffTime.from, timeTo: fullDayKickoffTime.to };
   const resetDraft = criteriaDraft(resetCriteria);
   const [draft, setDraft] = useState(() => criteriaDraft(criteria, initialInputs));
@@ -249,12 +246,12 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
       ? { id, revision } : current;
     setDraftConfiguration(update); setSelectedConfiguration(update);
   }, []);
-  const loadConfiguration = useCallback((configuration: SlipConfiguration | null, applyImmediately = false) => {
+  const loadConfiguration = useCallback((configuration: SlipConfiguration | null) => {
     if (!configuration) { setDraftConfiguration(null); return true; }
     const day = currentDateInZone(deviceZone);
-    let applied: SlipConfiguration, next: SlipCriteria;
+    let next: SlipCriteria;
     try {
-      applied = datedSlipConfiguration(configuration, day, deviceZone);
+      const applied = datedSlipConfiguration(configuration, day, deviceZone);
       next = slipConfigurationCriteria(applied.parameters, day);
     } catch (error) {
       if (error instanceof SlipCriteriaError || error instanceof RangeError) return false;
@@ -267,12 +264,8 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
     setDraftConfiguration(choice);
     setError(null); setFeedbackKey(value => value + 1);
     marketSnapshot.current = null; resetPending.current = false;
-    if (applyImmediately) {
-      setAppliedCriteria(next); setSelectedConfiguration(choice); setClearedResult(receivedResult);
-      window.history.replaceState(null, "", slipConfigurationHref(applied, locale, day));
-    }
     return true;
-  }, [deviceZone, locale, receivedResult]);
+  }, [deviceZone]);
   useEffect(() => {
     if (!error) return;
     const frame = requestAnimationFrame(() => {
@@ -457,7 +450,7 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
     {messages.text("slipConfigs.timeZone", { zone: (kickoffZone ?? publicPolicy.reportingTimeZone).replaceAll("_", " ") })}
   </Note>}{errorMessage("kickoff")}</>;
 
-  return <SlipStack data-slip-builder-page aria-busy={pending} onInputCapture={markInteracted} onClickCapture={markInteracted} onKeyDownCapture={markInteracted}>
+  return <SlipStack data-slip-builder-page aria-busy={pending}>
     {!hideChrome && <SlipBuilderChrome locale={locale} showAccount={showAccount} />}
     <BuilderPanel data-slip-builder-toolbar aria-label={messages.text("slips.summary.label")}>
       <CriteriaForm id={formId} data-enhanced={enhanced} action={action} method="get" ref={formRef} onSubmit={submit} noValidate>
@@ -469,7 +462,7 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
             {signedIn && <FilterDialogSection hidden={!enhanced}>
               <SavedSlipConfigurations id={savedFiltersId} locale={locale} currentParameters={currentParameters} appliedId={selectedConfiguration?.id}
                 choice={draftConfiguration} onLoad={loadConfiguration} onRemoved={removeConfiguration} onRevisionChanged={updateConfigurationRevision}
-                applyDefault={applyDefault} pending={pending} canApplyDefault={canApplyDefault} />
+                pending={pending} />
             </FilterDialogSection>}
             <FilterDialogSection>{targets}{errorMessage("targets")}</FilterDialogSection>
             <FilterDialogSection><FieldGroup data-criteria-field="limits">

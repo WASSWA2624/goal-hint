@@ -4,7 +4,7 @@
 
 **Depends on:** [001 Project foundation](001-project-foundation.md), [002 Runtime policy](002-runtime-policy.md).
 
-**Source:** [App specification](../../app-write-up.md), sections 9–11 and 13–15.
+**Source:** [App specification](../../docs/app-write-up.md), sections 9–11 and 13–15.
 
 ## Prompt
 

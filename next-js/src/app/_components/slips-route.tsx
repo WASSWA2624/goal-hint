@@ -5,7 +5,7 @@ import { getReportingDate, utcInstantFromEpochMilliseconds } from "@/domain/cale
 import { validTimeZone } from "@/domain/device-calendar";
 import { isSlipMarketFamily, isSlipMarketSelection, slipMarketFamilies, slipMarketOutcomeMaximumLength, slipMarketSelections, slipTeamGoalSides,
   type SlipMarketFamily, type SlipMarketSelection } from "@/domain/slip-markets";
-import { slipsHref } from "@/domain/navigation";
+import { builderHref } from "@/domain/navigation";
 import { defaultSlipCriteria, parseSlipCriteria, serializeSlipCriteria, SlipCriteriaError, slipInputFields, type SlipInputs } from "@/domain/slip-builder";
 import { SlipBuilder, SlipBuilderChrome, SlipBuilderLoading, type SlipCriteriaIssue } from "@/components/slips/slip-builder";
 import { SlipStack } from "@/components/slips/slip-styles";
@@ -54,7 +54,7 @@ export function createSlipsRoute({ read = readPublicSlipBuild, instant = getShel
   return {
     async generateMetadata({ params }: Props) {
       const { locale } = await params, messages = createMessages(locale);
-      return pageMetadata({ title: messages.text("slips.metadataTitle"), description: messages.text("slips.description"), path: slipsHref(locale) });
+      return pageMetadata({ title: messages.text("slips.metadataTitle"), description: messages.text("slips.description"), path: builderHref(locale) });
     },
     async Page({ params, searchParams }: Props) {
       const [{ locale }, rawQuery, at] = await Promise.all([params, searchParams, instant()]);
@@ -114,7 +114,7 @@ export function createSlipsRoute({ read = readPublicSlipBuild, instant = getShel
       const draft: BuilderDraft = { locale, today, criteria, providerOdds: publicOddsEnabled(), error, initialInputs,
         ...(initialTimeZone ? { initialTimeZone } : {}), initialOutcomes, initialReuse, jointEstimates, configurationId, routeDraftKey,
         ...(initialAutomaticTeamGoals ? { initialAutomaticTeamGoals } : {}),
-        applyDefault: Object.keys(rawQuery).length === 0, ...(initialMarkets ? { initialMarkets } : {}) };
+        ...(initialMarkets ? { initialMarkets } : {}) };
       return <PublicShell showAccount locale={locale} today={today} current="slips" app compact>
         <SlipStack $builderFrame>
           <SlipBuilderChrome locale={locale} showAccount />

@@ -4,7 +4,7 @@
 
 **Depends on:** Phase 0 (specification version 1.9 and the 057–067 section of [000-index.md](000-index.md)); the existing first-party analytics owner login (`src/server/analytics/`); [042-seo-discovery.md](042-seo-discovery.md) for robots and proxy rules.
 
-**Source:** [App specification](../../app-write-up.md), sections 1 and 13 (version 1.9 paid access); [monetization plan](../../prompts/monetization.md), sections 3 (owner auth), 5.2 (shared helpers), 5.6 (owner auth, private exclusion points), 8 (057) and 9 (route guards).
+**Source:** [App specification](../../docs/app-write-up.md), sections 1 and 13 (version 1.9 paid access); [monetization plan](../../prompts/monetization.md), sections 3 (owner auth), 5.2 (shared helpers), 5.6 (owner auth, private exclusion points), 8 (057) and 9 (route guards).
 
 ## Prompt
 

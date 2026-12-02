@@ -4,7 +4,7 @@
 
 **Depends on:** [004-eat-calendar.md](004-eat-calendar.md), [019-prediction-history.md](019-prediction-history.md), [020-durable-jobs.md](020-durable-jobs.md), [022-revision-publication.md](022-revision-publication.md)
 
-**Source:** [app-write-up.md](../../app-write-up.md) §§4, 5, 10, 11, 15.
+**Source:** [app-write-up.md](../../docs/app-write-up.md) §§4, 5, 10, 11, 15.
 
 ## Prompt
 

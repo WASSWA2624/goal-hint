@@ -2,6 +2,8 @@
 
 Wallet credit funds subscription plans in whole Uganda shillings. Earned referral days are a separate balance that members can redeem for access time. Wallet and checkout require a current session for an admitted, unblocked ordinary member. Referrals and appeals require phone verification. [Account workspace](authentication.md#account-workspace-and-notices), [payments](payments.md), [subscription access](subscriptions.md).
 
+Members who sign in land on Matches in their selected locale. They can open **Wallet** or **Referrals** from Account. [Sign-in flow](authentication.md#end-to-end-flows), [Account workspace](authentication.md#account-workspace-and-notices).
+
 ## Wallet balance, funding and spending
 
 - **Account → Wallet** shows the recorded balance, a separate available amount when reservations reduce it, a debt notice when negative, top-up status, auto-renewal, and up to 20 recent ledger entries. History shows each amount, resulting balance, date, and any linked payment or access reference. Wallet credit is non-refundable and has no withdrawal action. [Wallet UI](../next-js/src/components/members/account-wallet.tsx), [member payment and wallet view](../next-js/src/server/members/payments.ts), [wallet ledger](../next-js/src/server/members/wallet.ts).

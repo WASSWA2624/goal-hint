@@ -16,7 +16,8 @@ drafts, original picks, prices or probabilities. Updates pause while hidden,
 offline or navigating and resume immediately when available. Phone screens
 retain their independently selected compact layout and spacing.
 
-`/en/slips` uses the Balanced slip builder. Each slip keeps its total odds,
+`/en/builder` starts with the standard Builder criteria. Signed-in members
+can select a saved preset from Filters. Each slip keeps its total odds,
 average forecast probability and selection count in its title. Its selections
 use the shared compact slip selection rows, including visible full team names,
 competition/country, kickoff in EAT, market/pick, odds and individual probability.

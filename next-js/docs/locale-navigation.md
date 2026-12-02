@@ -15,15 +15,18 @@ provider and requires no visitor credentials, tokens or cookies.
 | `/en/matches?date=YYYY-MM-DD&status=finished` | Completed matches for the selected day. |
 | `/en/predictions/YYYY-MM-DD` | One named EAT reporting day; `tz` selects that same calendar date in a browsing zone. |
 | `/en/predictions/YYYY-MM-DD?status=finished` | The same feed restricted to finished fixtures. |
-| `/en/slips` | Automatic slip builder with its own selection criteria. |
+| `/en/slips` | Published Best Slips archive, with 2.50–5.00 selected by default. |
+| `/en/slips/{day}/{rank}` | A published slip by reporting date and rank. |
+| `/en/builder` | Custom slip builder, starting with the standard Builder filters. |
+| `/en/best-slips` | Permanent redirect to `/en/slips`. Dated rank links and filter queries carry over. |
 | `/en/help` | App usage, forecast guidance and prediction results. |
 | `/en/how-it-works` | Permanent redirect to `/en/help` for saved links. |
 | `/en/privacy`, `/en/terms`, `/en/contact` | Interim information surfaces; replaced by 039–041. |
 | `/en/matches/fixture-id/home-v-away` | Link convention reserved for 035. Unknown fixtures currently return 404; no invented match pages. |
 
-`src/domain/navigation.ts` is the shared route contract. `slipsHref` produces the
-locale-prefixed builder destination independently of feed dates and statuses;
-Slip builder is an app section alongside Matches and Performance. Live and
+`src/domain/navigation.ts` is the shared route contract. `builderHref` and
+`bestSlipsHref` produce the locale-prefixed Builder and Slips destinations.
+Both are app sections alongside Matches and Performance. Live and
 Completed are Matches filters rather than separate navigation destinations.
 `feedDefaults`, owned
 by `src/domain/feed-query.ts` and re-exported by navigation, defines

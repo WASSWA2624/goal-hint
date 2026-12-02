@@ -60,20 +60,15 @@ const PresetRow = styled.div`
 const Summary = styled.p`
   color: ${({ theme }) => theme.color.mutedText};
 `;
-const Check = styled.label`
-  display: inline-flex; align-items: center; gap: var(--gh-spacing-2); min-block-size: var(--form-control-height); font-size: var(--gh-font-body);
-  input { inline-size: var(--gh-size-4_5); block-size: var(--gh-size-4_5); accent-color: ${({ theme }) => theme.color.link}; }
-  &:has(input:disabled) { color: ${({ theme }) => theme.color.disabledText}; }
-`;
-
 type EditorAction = "create" | "rename" | "update" | "delete";
 type Editor = { action: EditorAction; target: Pick<SlipConfiguration, "id" | "revision" | "name"> | null; parameters: string | null };
+type ManagedMutation = Extract<SlipConfigurationMutation, { action: EditorAction }>;
 export type ConfigurationChoice = Readonly<{ id: string; revision?: number }>;
 type Props = {
   id: string; locale: string; currentParameters: string | null; appliedId: string | undefined; choice: ConfigurationChoice | null;
-  onLoad: (configuration: SlipConfiguration | null, applyImmediately?: boolean) => boolean; onRemoved: (id: string) => void;
+  onLoad: (configuration: SlipConfiguration | null) => boolean; onRemoved: (id: string) => void;
   onRevisionChanged: (id: string, previousRevision: number, revision: number) => void;
-  applyDefault?: boolean; pending?: boolean; canApplyDefault: () => boolean;
+  pending?: boolean;
 };
 
 const actionIcons = { create: PlusIcon, update: ResetIcon, rename: PencilIcon, delete: TrashIcon } as const;
@@ -98,7 +93,7 @@ async function requestConfigurations(body?: SlipConfigurationMutation, signal?: 
 
 /** The Builder selection supplies the sole target for saved-filter management. */
 export function SavedSlipConfigurations({ id, locale, currentParameters, appliedId, choice, onLoad, onRemoved, onRevisionChanged,
-  applyDefault = false, pending = false, canApplyDefault }: Props) {
+  pending = false }: Props) {
   const m = createMessages(locale);
   const [configurations, setConfigurations] = useState<SlipConfiguration[]>([]);
   const [manageOpen, setManageOpen] = useState(false);
@@ -106,15 +101,14 @@ export function SavedSlipConfigurations({ id, locale, currentParameters, applied
   const [retrying, setRetrying] = useState(false);
   const [loadError, setLoadError] = useState<TextKey | null>(null), [selectionError, setSelectionError] = useState(false);
   const [error, setError] = useState<TextKey | null>(null), [notice, setNotice] = useState<TextKey | null>(null);
-  const [editor, setEditor] = useState<Editor | null>(null), [name, setName] = useState(""), [isDefault, setDefault] = useState(false);
+  const [editor, setEditor] = useState<Editor | null>(null), [name, setName] = useState("");
   const [reviewRequiredId, setReviewRequiredId] = useState<string | null>(null);
   const nameInput = useRef<HTMLInputElement>(null), cancelEditorButton = useRef<HTMLButtonElement>(null);
   const editorTrigger = useRef<HTMLButtonElement | null>(null), closeButton = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false), mutating = useRef(false);
-  const latest = useRef({ currentParameters, appliedId, choice, onLoad, onRemoved, canApplyDefault });
-  const defaultAttempted = useRef(false), requestVersion = useRef(0);
-  useEffect(() => { latest.current = { currentParameters, appliedId, choice, onLoad, onRemoved, canApplyDefault }; },
-    [currentParameters, appliedId, choice, onLoad, onRemoved, canApplyDefault]);
+  const latest = useRef({ appliedId, choice, onRemoved });
+  const requestVersion = useRef(0);
+  useEffect(() => { latest.current = { appliedId, choice, onRemoved }; }, [appliedId, choice, onRemoved]);
 
   const receiveConfigurations = useCallback((records: SlipConfiguration[]) => {
     setConfigurations(records);
@@ -141,16 +135,10 @@ export function SavedSlipConfigurations({ id, locale, currentParameters, applied
   }, [editor, loading]);
   useEffect(() => {
     if (mutating.current) return;
-    const controller = new AbortController(), version = ++requestVersion.current, initial = latest.current.currentParameters;
+    const controller = new AbortController(), version = ++requestVersion.current;
     void requestConfigurations(undefined, controller.signal).then(records => {
       if (controller.signal.aborted || version !== requestVersion.current) return;
       receiveConfigurations(records); setLoadError(null);
-      if (!defaultAttempted.current) {
-        defaultAttempted.current = true;
-        const configured = records.find(item => item.isDefault);
-        if (applyDefault && configured && latest.current.currentParameters === initial && latest.current.canApplyDefault()
-          && !window.location.search && !latest.current.onLoad(configured, true)) setSelectionError(true);
-      }
     }).catch(failure => {
       if (controller.signal.aborted || version !== requestVersion.current) return;
       setLoadError(failure instanceof ConfigurationRequestError && failure.code === "forbidden" ? "slipConfigs.error.forbidden" : "slipConfigs.error.unavailable");
@@ -158,11 +146,9 @@ export function SavedSlipConfigurations({ id, locale, currentParameters, applied
       if (!controller.signal.aborted && version === requestVersion.current) { setLoading(false); setRetrying(false); }
     });
     return () => controller.abort();
-  }, [reload, applyDefault, receiveConfigurations]);
+  }, [reload, receiveConfigurations]);
 
-  const options = configurations.map(item => ({
-    value: item.id, label: item.isDefault ? `${item.name} · ${m.text("slipConfigs.default")}` : item.name,
-  }));
+  const options = configurations.map(item => ({ value: item.id, label: item.name }));
   const selectedPreset = configurations.find(item => item.id === choice?.id);
   const reviewRequired = !!selectedPreset && (reviewRequiredId === selectedPreset.id ||
     choice?.revision !== undefined && choice.revision !== selectedPreset.revision);
@@ -192,10 +178,10 @@ export function SavedSlipConfigurations({ id, locale, currentParameters, applied
       setError("slipConfigs.error.criteria"); setNotice(null); return;
     }
     editorTrigger.current = trigger;
-    setError(null); setNotice(null); setName(action === "create" ? "" : selectedPreset?.name ?? ""); setDefault(false);
+    setError(null); setNotice(null); setName(action === "create" ? "" : selectedPreset?.name ?? "");
     setEditor({ action, target: action === "create" ? null : selectedPreset ?? null, parameters: currentParameters });
   }
-  async function mutate(body: SlipConfigurationMutation) {
+  async function mutate(body: ManagedMutation) {
     if (mutating.current) return;
     const parsed = slipConfigurationMutationSchema.safeParse(body);
     if (!parsed.success) { setError("slipConfigs.error.invalid"); return; }
@@ -209,15 +195,7 @@ export function SavedSlipConfigurations({ id, locale, currentParameters, applied
         const updated = records.find(item => item.id === mutation.id);
         if (updated) onRevisionChanged(updated.id, mutation.revision, updated.revision);
       }
-      if ((mutation.action === "create" || mutation.action === "default") && mutation.isDefault) {
-        const previous = configurations.find(item => item.isDefault);
-        const demoted = records.find(item => item.id === previous?.id);
-        if (previous && demoted && !demoted.isDefault && demoted.revision === previous.revision + 1
-          && demoted.parameters === previous.parameters && demoted.name === previous.name) {
-          onRevisionChanged(demoted.id, previous.revision, demoted.revision);
-        }
-      }
-      setEditor(null); setNotice(`slipConfigs.done.${mutation.action}`);
+      setEditor(null); setNotice(`slipConfigs.done.${body.action}`);
       if (editor) restoreFocus.current = true;
     } catch (failure) {
       const code = failure instanceof ConfigurationRequestError ? failure.code : "unavailable";
@@ -235,7 +213,7 @@ export function SavedSlipConfigurations({ id, locale, currentParameters, applied
   function confirmEditor() {
     if (!editor || disabled) return;
     const { action, target, parameters } = editor;
-    if (action === "create" && parameters) void mutate({ action, name, parameters, isDefault });
+    if (action === "create" && parameters) void mutate({ action, name, parameters, isDefault: false });
     else if (target) {
       const identity = { id: target.id, revision: target.revision };
       if (action === "update" && parameters) void mutate({ action, ...identity, parameters });
@@ -249,7 +227,6 @@ export function SavedSlipConfigurations({ id, locale, currentParameters, applied
   const collectionSummary = loading ? m.text("slipConfigs.loading") : loadError ? null
     : configurations.length ? m.text("slipConfigs.count", { count: m.number(configurations.length), maximum })
       : m.text("slipConfigs.empty", { maximum });
-  const defaultDisabled = blocked || !selectedPreset || reviewRequired;
   return <>
     <Content>
       <PresetRow data-saved-filters-row data-analytics-ignore aria-busy={loading || busy} data-navigation-passive={loading && !retrying ? "" : undefined}>
@@ -284,11 +261,6 @@ export function SavedSlipConfigurations({ id, locale, currentParameters, applied
       <Content data-saved-slip-configurations data-analytics-ignore aria-busy={loading || busy} data-navigation-passive={loading && !retrying ? "" : undefined}>
         {collectionSummary && <Summary role="status">{collectionSummary}</Summary>}
         {selectedPreset ? <p><strong>{selectedPreset.name}</strong></p> : !loading && <p>{m.text("slipConfigs.choose")}</p>}
-        <Check><input type="checkbox" checked={selectedPreset?.isDefault ?? false} disabled={defaultDisabled}
-          onChange={event => {
-            if (selectedPreset) void mutate({ action: "default", id: selectedPreset.id, revision: selectedPreset.revision,
-              isDefault: event.currentTarget.checked });
-          }} />{m.text("slipConfigs.useDefault")}</Check>
         {atCapacity && <p>{m.text("slipConfigs.error.limit")}</p>}
         {!editor && (error || reviewRequired) && <p role="alert">{m.text(error ?? "slipConfigs.error.conflict")}</p>}
         {loadError && <p role="alert">{m.text(loadError)}</p>}
@@ -304,8 +276,6 @@ export function SavedSlipConfigurations({ id, locale, currentParameters, applied
       <Content data-configuration-editor={editor.action} data-analytics-ignore>
         {(editor.action === "create" || editor.action === "rename") && <TextInput ref={nameInput} label={m.text("slipConfigs.name")}
           value={name} required maxLength={slipConfigurationRules.nameLength} disabled={busy} onChange={event => { setName(event.currentTarget.value); setError(null); }} />}
-        {editor.action === "create" && <Check><input type="checkbox" checked={isDefault} disabled={busy}
-          onChange={event => setDefault(event.currentTarget.checked)} />{m.text("slipConfigs.useDefault")}</Check>}
         {editor.action === "update" && <p>{m.text("slipConfigs.updateHint")}</p>}
         {editor.action === "delete" && <p>{m.text("slipConfigs.deleteHint")}</p>}
         {error && <p role="alert">{m.text(error)}</p>}

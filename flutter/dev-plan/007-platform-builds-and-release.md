@@ -1,6 +1,6 @@
 # 007 - Platform builds and release acceptance
 
-**State: Partial — reproducible build/package and signing gates implemented; production hosting and remaining platform acceptance prevent a qualified release.** Prerequisites: [001](001-foundation-and-platform-support.md), [002](002-environment-urls.md), [003](003-web-app-integration.md), [004](004-persistent-offline-startup.md), [005](005-reconnection-and-cache-updates.md), and [006](006-app-identity-and-theme.md). Follow [the specification](../../app-write-up.md) and [the shell requirements](../../prompts/flutter-app-shell.md).
+**State: Partial — reproducible build/package and signing gates implemented; production hosting and remaining platform acceptance prevent a qualified release.** Prerequisites: [001](001-foundation-and-platform-support.md), [002](002-environment-urls.md), [003](003-web-app-integration.md), [004](004-persistent-offline-startup.md), [005](005-reconnection-and-cache-updates.md), and [006](006-app-identity-and-theme.md). Follow [the specification](../../docs/app-write-up.md) and [the shell requirements](../../prompts/flutter-app-shell.md).
 
 ## Outcome
 

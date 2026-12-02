@@ -79,8 +79,8 @@ export function PublicShellBoundary({ children, header, tabs, app, locale, works
 /** Keep both viewport headers and the tab bar mounted across the main app pages. */
 export function PersistentAppShell({ children, locale, asOf }: { children: ReactNode; locale: string; asOf: UtcInstant }) {
   const segment = useSelectedLayoutSegment(), search = useSearchParams();
-  const current = segment === "matches" ? "today"
-    : segment === "best-slips" || segment === "slips" || segment === "performance" ? segment : undefined;
+  const current = segment === "matches" ? "today" : segment === "slips" ? "best-slips"
+    : segment === "builder" ? "slips" : segment === "performance" ? "performance" : undefined;
   const candidate = current === "today" ? search.get("tz") : null;
   const zone = validTimeZone(candidate) ? candidate : null;
   const today = zone ? getDateInTimeZone(asOf, zone) : getReportingDate(asOf);

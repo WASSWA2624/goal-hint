@@ -40,7 +40,7 @@ def prepare():
     directory = create_fixture("app-loading")
     # Reuse actual populated slip views and APIs alongside the actual feed routes.
     shutil.copytree(ROOT / "tests/helpers/rendering/slips/app", directory / "app", dirs_exist_ok=True)
-    for relative in ("en/page.tsx", "en/best-slips/page.tsx", "en/matches/page.tsx"):
+    for relative in ("en/page.tsx", "en/slips/page.tsx", "en/matches/page.tsx"):
         path = directory / "app" / relative
         if path.is_file():
             path.write_text(path.read_text(encoding="utf-8").replace("setTimeout(resolve, 1_800)", "setTimeout(resolve, 0)"), encoding="utf-8")

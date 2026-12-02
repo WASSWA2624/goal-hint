@@ -4,7 +4,7 @@
 
 **Depends on:** [007-api-football-adapter.md](007-api-football-adapter.md), [009-canonical-football-catalog.md](009-canonical-football-catalog.md), [021-daily-selection.md](021-daily-selection.md), [022-revision-publication.md](022-revision-publication.md), [023-cutoff-locking.md](023-cutoff-locking.md)
 
-**Source:** [app-write-up.md](../../app-write-up.md) §§4, 5, 6, 10, 11, 15.
+**Source:** [app-write-up.md](../../docs/app-write-up.md) §§4, 5, 6, 10, 11, 15.
 
 ## Prompt
 
