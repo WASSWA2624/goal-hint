@@ -85,6 +85,8 @@ The 10:30 archive checkpoint showed 3,152 detail imports, 757,425 remaining item
 
 Once an archive phase for fixtures, details or odds mapping is caught up, subsequent jobs in that UTC provider day check the saved checkpoint without scanning the cohort or calling the provider. They recheck eligibility the next provider day. Rolling current fixtures and result work continue on their own schedules. Retained-response replay and reference phases can discover new eligible work on subsequent slots. [Archive job handler](../next-js/src/server/football/history-import-jobs.ts).
 
+The first production noon checkpoint on the new worker again recorded 20 detail items deferred with zero provider calls. The stored count remained 757,425 and the provider day retained all previously recorded charges. The next provider-day reset will be the first production observation of the strengthened rollover guard. [Production worker verification](deployment-and-version-control.md#step-01-production-promotion).
+
 ## Worker rollout, 27 November 2026
 
 The initial `db2f8ea5` worker narrowed the median completion gap from 91.1 seconds across 13 prior nonempty live batches to 15.48 seconds across its first nine. Provider receipt to database storage took 1.02 seconds at the median and 1.59 seconds at the 95th percentile in those first nine batches. They wrote ten changed event timelines. The recorded intervals apply to retained nonempty batches and include no browser refresh time.

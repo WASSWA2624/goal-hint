@@ -83,6 +83,19 @@ The bounded workload sent a Today Matches list, Today summary, Slips archive rea
 | TTFB p50 / p95 / p99 | 360 / 447 / 1,326 ms | 348 / 412 / 574 ms |
 | Achieved throughput | 1.281 requests/s | 1.318 requests/s |
 
-Desktop cold Matches rows reached the verified state in 2.09 s before and 2.25 s after. Slips in-app data took 1.31 s before and 1.32 s after. The compact dark baseline reached Matches readiness in 3.35 s and the first successful candidate run in 2.43 s. These are individual browser runs on sparse staging data. Production latency, worker CPU and RAM, queue age, throughput and provider consumption need a matched observation after activation. [Staging verification](deployment-and-version-control.md#step-01-performance-release), [Repeatable workload](../next-js/scripts/benchmark-vps-http.mjs).
+Desktop cold Matches rows reached the verified state in 2.09 s before and 2.25 s after. Slips in-app data took 1.31 s before and 1.32 s after. The compact dark baseline reached Matches readiness in 3.35 s and the first successful candidate run in 2.43 s. These are individual browser runs on sparse staging data. [Staging verification](deployment-and-version-control.md#step-01-performance-release), [Repeatable workload](../next-js/scripts/benchmark-vps-http.mjs).
+
+### Production follow-up
+
+The two six-minute windows around paired publication were 11:25–11:31 and 11:55–12:01 Kampala time. The previous worker recorded 174 physical provider launches, with rolling peaks of five per second and 42 per minute. The candidate recorded 168 launches, with peaks of six and 40. Both windows recorded zero upstream throttles. The candidate window recorded one uncertain dispatch and retained its quota charge. Both paired refreshes succeeded on their first attempt.
+
+| Host and queue snapshot | 11:29 before worker switch | 11:49 after startup | 12:01 during hourly work |
+| --- | ---: | ---: | ---: |
+| CPU idle / I/O wait over four seconds | 84.27% / 0.15% | 83.79% / 0.04% | 72.48% / 1.76% |
+| Available memory | 14,454 MiB | 14,464 MiB | 14,155 MiB |
+| MariaDB connected / running threads | 14 / 3 | 12 / 1 | 14 / 2 |
+| Due jobs / oldest age | 0 / none | 0 / none | 1 / 3 s |
+
+No sample recorded a current InnoDB row-lock wait. A live result poll applied four changes at 11:49 with 224 ms from provider receipt to database write. A subsequent four-change poll took 4,287 ms during the noon work. The candidate preserves the existing worker count, and these snapshots describe the observed windows. [Worker release and browser measurements](deployment-and-version-control.md#step-01-production-promotion).
 
 For host settings, restore the saved include for the experiment, validate Apache configuration before a graceful reload where applicable, and verify the effective settings, both sites and worker deadlines afterward. For a worker release, restore the previous selector with the same lock and drain procedure. For monitoring, stop the affected instance, restore the previously verified scripts or unit, and verify the manual sample before re-enabling its timer. [Worker handoff](../next-js/docs/deployment/how-to-deploy.md#vps-live-football-worker), [monitor rollback](../next-js/docs/deployment/vps-watch.md#roll-back).
