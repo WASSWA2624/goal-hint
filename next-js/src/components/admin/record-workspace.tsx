@@ -178,7 +178,7 @@ export const RecordWorkspace = styled(RecordLayout).attrs<{
         > [data-record-details] {
           display: grid; grid-row: 3; grid-template-rows: auto minmax(0, 1fr); min-block-size: 0;
         }
-        [data-record-card] { grid-template-rows: minmax(0, 1fr) auto; min-block-size: 0; gap: 0; }
+        [data-record-card] { grid-template-rows: var(--record-card-rows); min-block-size: 0; gap: 0; }
         [data-record-detail-scroll] {
           display: grid; align-content: start; min-block-size: 0; overflow: auto;
           overscroll-behavior-y: contain; scrollbar-width: thin; scroll-padding-block: var(--gh-spacing-3);
@@ -262,10 +262,11 @@ export const RecordDetails = styled.section.attrs<{ "data-record-details"?: stri
   ${media.desktop} { grid-column: 3; grid-row: 3; min-block-size: 0; overflow: hidden; }
 `;
 export const RecordCard = styled.article.attrs<{ "data-record-card"?: string }>({ "data-record-card": "" })`
+  --record-card-rows: minmax(0, 1fr) auto;
   display: grid; gap: var(--gh-spacing-3); min-inline-size: 0;
   border-radius: ${({ theme }) => theme.radius.none};
   ${media.desktop} {
-    grid-template-rows: minmax(0, 1fr) auto; gap: 0; block-size: 100%; min-block-size: 0;
+    grid-template-rows: var(--record-card-rows); gap: 0; block-size: 100%; min-block-size: 0;
     overflow: hidden; border: 0; background: ${({ theme }) => theme.color.surfaceMuted};
     input:not([type="checkbox"]):not([type="radio"]), select { min-block-size: var(--form-control-height); font-size: var(--gh-font-body); }
     textarea { font-size: var(--gh-font-body); }

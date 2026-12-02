@@ -610,7 +610,7 @@ const AccountContact = styled.span`
 `;
 const CanonicalDetail = styled(RecordCard)`
   &&& {
-    grid-template-rows: auto minmax(0, 1fr) auto;
+    --record-card-rows: auto minmax(0, 1fr) auto;
     gap: 0;
     background: ${({ theme }) => theme.color.surface};
   }
