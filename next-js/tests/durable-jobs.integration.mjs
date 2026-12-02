@@ -106,7 +106,8 @@ test('durable job execution on isolated genuine MySQL', { timeout: 600_000 }, as
       assert.ok(renewed.leaseExpiresAt <= renewed.deadlineAt); await first.acknowledge(renewed);
     });
     await t.test('expired ownership is fenced before recovery and retries retain the business job identity', async () => {
-      const envelope = jobEnvelope({ type: 'test.expiry' }); await first.enqueue(envelope);
+      const envelope = jobEnvelope({ type: 'test.expiry', backoff: { baseMs: 10_000, maxMs: 10_000 } });
+      await first.enqueue(envelope);
       const old = await first.claim(owner, types(envelope.type)); await expireLease(old.jobId);
       for (const operation of [() => first.renew(old), () => first.acknowledge(old), () => first.retry(old, 'handler-failed', true)]) await assert.rejects(operation(), denied('lost-lease'));
       assert.equal(await second.claim(other, types(envelope.type)), null); await due(old.jobId);

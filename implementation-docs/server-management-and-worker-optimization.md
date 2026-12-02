@@ -73,4 +73,16 @@ The worker opened the 2 December provider day at 03:01:24 Kampala time using a r
 
 The forecast worker now skips run-wide receipt repair on a pending retry. Terminal callbacks check for missing outcomes and take the repair lock only when there is work. Explicit run progress still verifies the sealed manifest and runs reconciliation before returning counts. In the focused call-count check, each pending retry omits the prior four run-wide operations. A terminal attempt with no missing receipt makes one lookup in place of four. The production before/after effect is pending worker rollout. [Refresh service](../next-js/src/server/refresh/refresh-service.ts), [Focused regression](../next-js/tests/prediction-refresh.test.mjs).
 
+### Matched staging checks
+
+The bounded workload sent a Today Matches list, Today summary, Slips archive read and guest session read with 12 samples per route, concurrency one and 750 ms pacing. Both builds returned 48 of 48 successful responses.
+
+| HTTP measure | Baseline `15a11082` | Candidate `bd185a89` |
+| --- | ---: | ---: |
+| Completion p50 / p95 / p99 | 360 / 447 / 1,327 ms | 349 / 412 / 575 ms |
+| TTFB p50 / p95 / p99 | 360 / 447 / 1,326 ms | 348 / 412 / 574 ms |
+| Achieved throughput | 1.281 requests/s | 1.318 requests/s |
+
+Desktop cold Matches rows reached the verified state in 2.09 s before and 2.25 s after. Slips in-app data took 1.31 s before and 1.32 s after. The compact dark baseline reached Matches readiness in 3.35 s and the first successful candidate run in 2.43 s. These are individual browser runs on sparse staging data. Production latency, worker CPU and RAM, queue age, throughput and provider consumption need a matched observation after activation. [Staging verification](deployment-and-version-control.md#step-01-performance-release), [Repeatable workload](../next-js/scripts/benchmark-vps-http.mjs).
+
 For host settings, restore the saved include for the experiment, validate Apache configuration before a graceful reload where applicable, and verify the effective settings, both sites and worker deadlines afterward. For a worker release, restore the previous selector with the same lock and drain procedure. For monitoring, stop the affected instance, restore the previously verified scripts or unit, and verify the manual sample before re-enabling its timer. [Worker handoff](../next-js/docs/deployment/how-to-deploy.md#vps-live-football-worker), [monitor rollback](../next-js/docs/deployment/vps-watch.md#roll-back).
