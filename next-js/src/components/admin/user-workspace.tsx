@@ -451,8 +451,7 @@ export function UsersWorkspace({ accounts, detail: initialDetail, plans: seedPla
     if (previous === record.accountId) return;
     if (record.accountId) {
       if (!window.matchMedia(media.desktop.replace(/^@media\s+/u, "")).matches) {
-        const detail = detailsPane.current;
-        (detail?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? detail)?.focus({ preventScroll: true });
+        detailsPane.current?.focus({ preventScroll: true });
       }
     } else {
       const origin = openedFrom.current, list = listScroll.current;

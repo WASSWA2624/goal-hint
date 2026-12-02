@@ -623,14 +623,16 @@ const WorkspacePanel = styled(Panel)`
 `;
 const ContextFooter = styled(RecordFooter)`
   &&& {
-    display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: stretch;
-    gap: var(--gh-spacing-1_5);
+    display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
+    align-items: stretch; justify-content: end;
+    gap: var(--gh-spacing-4);
     padding-block: var(--gh-spacing-1);
     > button {
       min-inline-size: 0; min-block-size: var(--form-control-height);
       padding-inline: var(--gh-spacing-2);
       font-size: var(--gh-font-secondary);
     }
+    ${media.desktop} { grid-auto-columns: auto; }
   }
 `;
 const StudyDetailCard = styled(RecordCard)`
