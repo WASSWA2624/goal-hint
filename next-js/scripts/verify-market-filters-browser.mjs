@@ -1,4 +1,4 @@
-/** Browser acceptance for the shared Matches and Builder Markets dialog. */
+/** Browser acceptance for the shared Matches and Builder Filters and Markets dialogs. */
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -28,6 +28,9 @@ const choice = (category, label) => category.getByRole("checkbox", {
 async function openFilters(page, screen) {
   await page.locator('dialog[data-criteria-dialog][data-enhanced="true"]').first().waitFor({ state: "attached", timeout: 30_000 });
   await page.locator(screens[screen].filters).click();
+  const dialog = page.locator('dialog[data-criteria-dialog]:modal').filter({ has: page.locator("[data-market-trigger]") });
+  await dialog.waitFor();
+  return dialog;
 }
 
 async function openMarkets(page) {
@@ -37,6 +40,93 @@ async function openMarkets(page) {
   await dialog.waitFor();
   assert.equal(await dialog.getByRole("heading", { name: "Markets", exact: true }).count(), 1);
   return dialog;
+}
+
+async function assertDialogSize(dialog, maximized, context) {
+  assert.ok(await dialog.evaluate((element, full) => {
+    const { top, right, bottom, left } = element.getBoundingClientRect();
+    const fits = left >= -1 && top >= -1 && right <= innerWidth + 1 && bottom <= innerHeight + 1;
+    const fills = Math.abs(left) <= 1 && Math.abs(top) <= 1
+      && Math.abs(innerWidth - right) <= 1 && Math.abs(innerHeight - bottom) <= 1;
+    return fits && fills === full;
+  }, maximized), `${context} ${maximized ? "fills" : "fits inside"} the viewport`);
+}
+
+async function checkDialogWindow(dialog, layout, closeLabel, context, checkDraft) {
+  const header = dialog.locator(":scope > header");
+  const resize = header.locator("[data-dialog-resize]");
+  const close = header.getByRole("button", { name: closeLabel, exact: true });
+  assert.ok(await close.isVisible(), `${context} Close is visible`);
+  await assertDialogSize(dialog, layout === "mobile", context);
+  if (layout === "mobile") {
+    assert.equal(await resize.isVisible(), false, `${context} hides the desktop resize control`);
+    return;
+  }
+
+  const maximize = header.getByRole("button", { name: "Maximize dialog", exact: true });
+  const restore = header.getByRole("button", { name: "Restore dialog", exact: true });
+  await maximize.waitFor();
+  assert.equal(await restore.isVisible(), false, context);
+  const [resizeBox, closeBox, dialogBox] = await Promise.all([resize.boundingBox(), close.boundingBox(), dialog.boundingBox()]);
+  assert.ok(resizeBox && closeBox && dialogBox && Math.abs(resizeBox.y - closeBox.y) <= 1
+    && resizeBox.x + resizeBox.width <= closeBox.x && dialogBox.x + dialogBox.width - closeBox.x - closeBox.width <= 40,
+  `${context} resize control sits beside Close at the top right`);
+
+  await maximize.focus();
+  await maximize.press("Enter");
+  await restore.waitFor();
+  assert.equal(await maximize.isVisible(), false, context);
+  assert.ok(await restore.evaluate(button => button === document.activeElement), `${context} maximizing keeps keyboard focus`);
+  await assertDialogSize(dialog, true, context);
+  await checkDraft();
+
+  await restore.press("Enter");
+  await maximize.waitFor();
+  assert.ok(await maximize.evaluate(button => button === document.activeElement), `${context} restoring keeps keyboard focus`);
+  await assertDialogSize(dialog, false, context);
+  await checkDraft();
+}
+
+async function checkFilterWindow(dialog, layout, screen, context) {
+  if (screen === "matches") {
+    const sort = dialog.getByRole("combobox", { name: /^Sort by:/u });
+    await sort.click();
+    const options = dialog.getByRole("listbox", { name: "Sort by", exact: true });
+    const original = (await options.getByRole("option", { selected: true }).innerText()).trim();
+    const candidate = options.locator('[role="option"][aria-selected="false"]:not([aria-disabled="true"])').first();
+    const edited = (await candidate.innerText()).trim();
+    await candidate.click();
+    await checkDialogWindow(dialog, layout, "Close filters", `${context} Filters`, async () => {
+      assert.equal(await dialog.getByRole("combobox", { name: `Sort by: ${edited}`, exact: true }).count(), 1,
+        `${context} resizing preserves the Filters draft`);
+    });
+    await sort.click();
+    await options.getByRole("option", { name: original, exact: true }).click();
+    return;
+  }
+
+  const field = dialog.getByRole("textbox", { name: "Number of slips", exact: true });
+  const original = await field.inputValue();
+  const edited = original === "2" ? "3" : "2";
+  await field.fill(edited);
+  await checkDialogWindow(dialog, layout, "Close filters", `${context} Filters`, async () => {
+    assert.equal(await field.inputValue(), edited, `${context} resizing preserves the Filters draft`);
+  });
+  await field.fill(original);
+}
+
+async function checkMarketWindow(dialog, layout, context) {
+  const search = dialog.getByRole("searchbox", { name: "Search markets" });
+  const goals = dialog.locator('[data-market-family="total-goals"]');
+  const mode = automatic(goals);
+  await mode.uncheck();
+  await search.fill("Over 1.5");
+  await checkDialogWindow(dialog, layout, "Close Markets", `${context} Markets`, async () => {
+    assert.equal(await search.inputValue(), "Over 1.5", `${context} resizing preserves market search`);
+    assert.equal(await mode.isChecked(), false, `${context} resizing preserves the Markets draft`);
+  });
+  await search.fill("");
+  await mode.check();
 }
 
 async function verifyPresentation(dialog, context) {
@@ -117,14 +207,17 @@ async function checkBulkSelection(dialog, screen, context) {
   await search.fill("");
 }
 
-async function checkDialog(page, origin, screen, fixture, mode, context) {
+async function checkDialog(page, origin, screen, fixture, layout, mode) {
+  const context = `${layout}/${mode}/${screen}`;
   const { path } = screens[screen];
   const url = new URL(fixture && screen === "matches" ? "/en/matches" : path, origin);
   assert.equal((await page.goto(url.href, { waitUntil: "domcontentloaded" }))?.status(), 200, context);
   await page.waitForFunction(theme => document.querySelector('meta[name="color-scheme"]')?.content === theme, mode, { timeout: 30_000 });
-  await openFilters(page, screen);
+  const filters = await openFilters(page, screen);
+  await checkFilterWindow(filters, layout, screen, context);
   let dialog = await openMarkets(page);
   await verifyPresentation(dialog, context);
+  await checkMarketWindow(dialog, layout, context);
 
   if (fixture || screen === "builder") {
     const originalUrl = page.url();
@@ -174,6 +267,7 @@ async function checkDialog(page, origin, screen, fixture, mode, context) {
   }
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
+  await assertDialogSize(filters, layout === "mobile", `${context} Filters after Markets closes`);
 }
 
 async function checkCatalogueFailure(page, origin) {
@@ -247,18 +341,21 @@ try {
         if (values.fixture) await context.route(url => url.origin === origin.origin && url.pathname === "/api/matches/markets",
           route => route.fulfill(catalogueUnavailable ? { status: 503 } : { json: { marketPicks: fixturePicks } }));
         const page = await context.newPage();
+        await page.addLocatorHandler(page.locator("dialog[data-community-invitation][open]"), async dialog => {
+          await dialog.getByRole("button", { name: "Close", exact: true }).click({ timeout: 5000 });
+        }, { times: 1 });
         const errors = [];
         page.on("pageerror", error => errors.push(error.message));
         page.setDefaultTimeout(15_000);
         page.setDefaultNavigationTimeout(45_000);
-        for (const screen of Object.keys(screens)) await checkDialog(page, origin, screen, values.fixture, mode, `${layout}/${mode}/${screen}`);
+        for (const screen of Object.keys(screens)) await checkDialog(page, origin, screen, values.fixture, layout, mode);
         if (values.fixture) {
           await checkLegacyBuilder(page, origin);
           catalogueUnavailable = true;
           await checkCatalogueFailure(page, origin);
         }
         assert.deepEqual(errors, [], `${layout}/${mode} page errors`);
-        console.log(`PASS ${layout}/${mode}: Matches and Builder Markets dialog`);
+        console.log(`PASS ${layout}/${mode}: Matches and Builder Filters and Markets dialogs`);
       } finally {
         await context.close();
       }

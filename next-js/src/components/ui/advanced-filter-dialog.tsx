@@ -23,9 +23,11 @@ const ApplyError = styled.p`
 export const FilterDialogSurface = styled(CriteriaDialog)`
   @media (max-width: ${({ theme }) => theme.viewport[22.5]}) {
     &&[data-enhanced="true"] {
-      inline-size: calc(100vw - var(--gh-size-4));
-      max-inline-size: calc(100vw - var(--gh-size-4));
-      > div { padding-inline: var(--gh-spacing-2_5); }
+      &:not([data-dialog-window]) {
+        inline-size: calc(100vw - var(--gh-size-4));
+        max-inline-size: calc(100vw - var(--gh-size-4));
+      }
+      > [data-criteria-dialog-body] { padding-inline: var(--gh-spacing-2_5); }
     }
   }
 `;
@@ -40,7 +42,7 @@ type FiltersDialogProps = {
 export function FiltersDialog({ locale, onReset, onApply, applyDisabled = false, applyError, children, title, ...props }: FiltersDialogProps) {
   const messages = createMessages(locale);
   const applyErrorId = applyError ? `${props.id}-apply-error` : undefined;
-  return <FilterDialogSurface {...props} onApply={onApply} applyDisabled={applyDisabled}
+  return <FilterDialogSurface {...props} locale={locale} windowControls onApply={onApply} applyDisabled={applyDisabled}
     title={<CriteriaDialogTitle><SlidersIcon />{title ?? messages.text("filters.title")}</CriteriaDialogTitle>}
     footer={<>
       {applyError && <ApplyError id={applyErrorId} role="alert">{applyError}</ApplyError>}

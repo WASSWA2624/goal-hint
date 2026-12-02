@@ -90,9 +90,16 @@ export const BuilderPanel = styled(Surface)`
     &&& [data-criteria-count] {
       min-inline-size: var(--gh-size-3_25); block-size: var(--gh-size-3_25); padding-inline: var(--gh-spacing-0_5); font-size: var(--gh-font-caption);
     }
-    && [data-criteria-dialog] > header, && [data-criteria-dialog] > footer { padding: var(--gh-spacing-2) var(--gh-spacing-2_5); }
+    && [data-criteria-dialog][data-dialog-window][data-enhanced="true"] {
+      --dialog-chrome-block-padding: var(--gh-spacing-2);
+      --dialog-chrome-inline-padding: var(--gh-spacing-2_5);
+    }
+    && [data-criteria-dialog]:not([data-dialog-window][data-enhanced="true"]) > header,
+    && [data-criteria-dialog]:not([data-dialog-window][data-enhanced="true"]) > footer { padding: var(--gh-spacing-2) var(--gh-spacing-2_5); }
     && [data-criteria-dialog] > header > h2 { font-size: var(--gh-font-emphasis); }
-    && [data-criteria-dialog] > header button { min-block-size: var(--form-control-height); min-inline-size: var(--gh-size-9); }
+    && [data-criteria-dialog]:not([data-dialog-window]) > header button {
+      min-block-size: var(--form-control-height); min-inline-size: var(--gh-size-9);
+    }
     && [data-criteria-dialog] > div { padding: var(--gh-spacing-2_5); }
     && [data-criteria-dialog] label[for] { font-size: var(--gh-font-caption); line-height: var(--gh-leading-heading); }
     && [data-criteria-dialog] input:not([type="checkbox"], [type="hidden"], [data-date-part]) {

@@ -419,7 +419,7 @@ export function PasswordRequestsEditor({ initialRequestId }: { initialRequestId?
           </RecordBody> : !selectedId && !sessionEnded && <RecordEmpty><h2>Open a password request</h2></RecordEmpty>}
       </RecordScroll></RecordCard>
     </RecordDetails>
-    {draftFilter !== null && <CriteriaDialog id={`${id}-filters`} title="Password request filters" open onCancel={dismissFilters}
+    {draftFilter !== null && <CriteriaDialog id={`${id}-filters`} title="Password request filters" locale={messages.locale} windowControls open onCancel={dismissFilters}
       closeLabel="Close filters" cancelLabel="Cancel" applyLabel="Apply filters" resetLabel="Reset" onReset={() => setDraftFilter("all")}
       onApply={() => { applyQuery({ search: search.trim(), status: draftFilter }); dismissFilters(); }}>
       <FormStack role="group" aria-label="Request status">

@@ -591,3 +591,11 @@ Production selected matching worker and publisher source at 19:33 Kampala time. 
 The matching football worker reported ready at 19:35:03 and attached the results and Match Details pollers. The process directory and current selector matched `6842db1c`. [Worker status and recovery](server-management-and-worker-optimization.md).
 
 At 19:55 Kampala time, the paired slip-odds refresh succeeded on its first attempt. The 20:00 publisher ran from the matching source, found four eligible selections and sealed no additional slips. The slot completed without a search limit. [Publisher schedule](automatic-slips.md).
+
+At 20:05, the production tables held the first exhaustive forecast from the new runtime. It contained 784 pick records for one fixture, including six estimates, and one audited official abstention. [Pick publication and auditing](prediction-engine.md).
+
+## Grouped market filters
+
+On 2 December 2026, staging activated `36e7031d`, Next build `Y2c8PtIzqbWJghG-BhGMp`, from ZIP SHA-256 `2eb171f75d77c65dea8ff6ec0ef8fb32eae55bb62584de8c4e83c38240541a40`. The migration ledger verified all 98 existing entries. Chrome checked the main list, summaries and Slips navigation with zero page errors. The test data has no fixtures in the sampled window and staging bookmaker odds are disabled. Direct checks accepted the full 784-outcome market catalogue, explicit Automatic and All, independent group exclusions, the corresponding summary and an exact Performance outcome. [Market controls](markets-and-display.md#shared-markets-dialog-and-matches-criteria).
+
+The focused local run passed 232 tests. Isolated MySQL verified current and archived Automatic decisions, exact probability and price limits, unpriced manual matches, and frozen-only official reporting. The five-test November archive run verified separate official and research views, with 108 exact fixtures across three API pages. The earlier Match Details run passed 12 tests. Chrome verified the Matches and Builder pickers and Performance grouping in light and dark themes on desktop and phone. [Grouped interface tests](../next-js/scripts/verify-market-filters-browser.mjs), [Builder Automatic tests](../next-js/tests/slip-automatic.test.mjs), [Archive integration](../next-js/tests/november-replay-display.integration.mjs).

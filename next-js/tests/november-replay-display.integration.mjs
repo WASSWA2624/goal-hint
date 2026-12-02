@@ -13,7 +13,9 @@ import { matchFeedResponseSchema } from '../src/domain/match-feed.ts';
 import { matchDetailResponseSchema } from '../src/domain/match-detail.ts';
 import { mergeLiveDetail } from '../src/domain/live-refresh.ts';
 import { gateDetailResponse, gateFeedResponse } from '../src/domain/paywall.ts';
+import { SCORE_DISTRIBUTION_VERSION } from '../src/domain/score-distribution.ts';
 import { createMysqlPublicResponseCache } from '../src/server/cache/mysql-public-cache.ts';
+import { evidenceFingerprint, evidenceSerialize } from '../src/server/evidence/evidence-input.ts';
 import { LOCAL_FIRST_FORECAST_CASCADE } from '../src/server/fallback/fallback-contract.ts';
 import { resolveFallbackCandidate } from '../src/server/fallback/fallback-resolution.ts';
 import { readNovemberReplayProjectionPicks, readNovemberReplayProjections } from '../src/server/intelligence/november-replay-store.ts';
@@ -27,6 +29,7 @@ import { createMatchDetailService } from '../src/server/matches/detail-service.t
 import { projectRetrospectiveForecast } from '../src/server/matches/retrospective-picks.ts';
 import { createMysqlOddsStore } from '../src/server/odds/odds-mysql-store.ts';
 import { createOddsImportService } from '../src/server/odds/odds-service.ts';
+import { prepareGoalMarketExtension } from '../src/server/predictions/goal-market-store.ts';
 import { createScheduleLifecycleService } from '../src/server/predictions/lifecycle-service.ts';
 import { parseLifecycleInput } from '../src/server/predictions/lifecycle-input.ts';
 import { createMysqlRefreshStore } from '../src/server/refresh/refresh-mysql-store.ts';
@@ -261,11 +264,29 @@ test('November replay has one display across feed, exact outcome and detail whil
       assert.fail(`No active pointer despite sealed write. Current occurrence checks: ${stdout.trim()}`);
     }
     assert.ok(projectRetrospectiveForecast(originalLive.records[0], active, 'en'));
-    const live = await data(), revised = live.records[0], detailLive = await detail.query(fixtureId);
-    assert.notEqual(live.paginationVersion, originalLive.paginationVersion, 'activation invalidates existing public cache entries');
-    assert.deepEqual(revised.forecast, originalLive.records[0].forecast);
-    assert.deepEqual(revised.prices, originalLive.records[0].prices);
-    assert.equal(revised.dataVersion, originalLive.records[0].dataVersion);
+    await t.test('archived Manual All retains unpriced replay outcomes while Automatic abstains', async () => {
+      const unified = (filter) => feed.query({ date, ...filter }, scope);
+      const teamAutomatic = await unified({ marketAuto: 'team-goals' });
+      assert.equal(teamAutomatic.total, 0, 'Automatic requires verified price and evidence for the archived outcome');
+      const teamAll = await unified({ marketAll: 'team-goals' });
+      assert.equal(teamAll.total, 1);
+      assert.equal(teamAll.records[0].retrospective.pick.key, homeGoals.key);
+      assert.equal(teamAll.records[0].retrospective.pick.probability, 0.79);
+      assert.equal((await unified({ marketAuto: '', marketPick: awayUnder })).records[0].retrospective.pick.key, awayGoals.key);
+      assert.equal((await unified({ marketAuto: '', marketPick: homeUnder })).records[0].retrospective.pick.key, homeGoals.key);
+      assert.equal((await unified({ marketAuto: '', marketPick: feedMarketPickId(homeGoals.key, 'over') })).total, 0);
+      assert.equal((await unified({ marketAuto: 'team-goals', marketPick: 'match-result:away-win' })).records[0].retrospective.pick.key, 'match-result');
+      assert.equal((await unified({ marketAuto: 'match-result', marketPick: awayUnder, prob: '0-80' })).records[0].retrospective.pick.key, awayGoals.key,
+        'the permitted manual outcome remains available when the Automatic group abstains');
+    });
+    const defaultLive = await data();
+    assert.notEqual(defaultLive.paginationVersion, originalLive.paginationVersion, 'activation invalidates existing public cache entries');
+    assert.deepEqual(defaultLive.records[0].forecast, originalLive.records[0].forecast);
+    assert.deepEqual(defaultLive.records[0].prices, originalLive.records[0].prices);
+    assert.equal(defaultLive.records[0].dataVersion, originalLive.records[0].dataVersion);
+    assert.equal(defaultLive.records[0].retrospective, undefined);
+    assert.equal(defaultLive.records[0].featuredPrediction, null, 'the replay cannot substitute for a missing frozen official pick');
+    const live = await exact('match-result:away-win'), revised = live.records[0], detailLive = await detail.query(fixtureId);
     assert.equal(revised.retrospective.pick.selection, 'away-win');
     assert.equal(revised.retrospective.pick.probability, probability);
     assert.equal(revised.retrospective.pick.odds, null);
@@ -276,19 +297,6 @@ test('November replay has one display across feed, exact outcome and detail whil
     assert.equal((await exact('match-result:home-win')).total, 0);
     assert.equal((await exact('total-goals:under-1.5')).records[0].retrospective.pick.selection, 'under');
     assert.equal((await exact('total-goals:over-1.5')).total, 0);
-    const unified = (filter) => feed.query({ date, ...filter }, scope);
-    const teamAutomatic = await unified({ marketAuto: 'team-goals' });
-    assert.equal(teamAutomatic.total, 0, 'Automatic requires verified price and evidence for the archived outcome');
-    const teamAll = await unified({ marketAll: 'team-goals' });
-    assert.equal(teamAll.total, 1);
-    assert.equal(teamAll.records[0].retrospective.pick.key, homeGoals.key);
-    assert.equal(teamAll.records[0].retrospective.pick.probability, 0.79);
-    assert.equal((await unified({ marketAuto: '', marketPick: awayUnder })).records[0].retrospective.pick.key, awayGoals.key);
-    assert.equal((await unified({ marketAuto: '', marketPick: homeUnder })).records[0].retrospective.pick.key, homeGoals.key);
-    assert.equal((await unified({ marketAuto: '', marketPick: feedMarketPickId(homeGoals.key, 'over') })).total, 0);
-    assert.equal((await unified({ marketAuto: 'team-goals', marketPick: 'match-result:away-win' })).records[0].retrospective.pick.key, 'match-result');
-    assert.equal((await unified({ marketAuto: 'match-result', marketPick: awayUnder, prob: '0-80' })).records[0].retrospective.pick.key, awayGoals.key,
-      'the permitted manual outcome remains available when the Automatic group abstains');
     const marketScope = { date, market: 'total-goals', prob: '70-71', picks: 'only', sort: 'probability' };
     assert.equal((await feed.query(marketScope, scope)).records[0].retrospective.pick.probability, 0.71);
     assert.equal((await feed.query({ ...marketScope, marketPick: 'total-goals:under-1.5' }, scope)).total, 1);
@@ -303,7 +311,7 @@ test('November replay has one display across feed, exact outcome and detail whil
     assert.equal(freeDetail.fixture.retrospective, null);
     assert.equal(freeDetail.retrospectiveMarkets, undefined);
     const pricedDetail = createMatchDetailService({ database: p.a, clock, cache, providerOdds: true, allowLiveMatch: false });
-    const pricedFeed = () => withPrices.query({ date }, scope);
+    const pricedFeed = () => withPrices.query({ date, marketPick: 'match-result:away-win' }, scope);
     const pricedExact = async (marketPick) => (await withPrices.query({ date, marketPick }, scope)).records[0].retrospective.pick;
     const quote = (observedAt, providerUpdatedAt) => ({ bookmakerId: ODDS_BOOKMAKER, bookmakerName: 'Synthetic bookmaker', observedAt, providerUpdatedAt });
     const shownCapture = (await pricedFeed()).records[0].retrospective.pick;
@@ -350,20 +358,24 @@ test('November replay has one display across feed, exact outcome and detail whil
     p.setTime(kickoffAt + 8_000_000);
     await applyResult('FT', 1, 0);
     await settlement.settleFixture(fixtureId);
-    const finished = await data(), finishedDetail = await detail.query(fixtureId), performance = (await summary.query({ date }, scope)).performance;
+    const defaultFinished = await data(), finished = await exact('match-result:away-win');
+    const finishedDetail = await detail.query(fixtureId), performance = (await summary.query({ date }, scope)).performance;
     const unchanged = await feed.query({ date });
     assert.equal(unchanged.performance.won, 1, 'canonical archive performance keeps its own selection');
-    assert.equal(finished.performance.won, 0);
-    assert.equal(finished.performance.lost, 1, 'public performance settles the displayed replay selection');
-    assert.deepEqual(performance, { cancelled: 0, ...finished.performance });
+    assert.equal(defaultFinished.records[0].retrospective, undefined);
+    assert.equal(defaultFinished.performance.won, 0);
+    assert.equal(defaultFinished.performance.lost, 0, 'official performance excludes the archived replay');
+    assert.equal(defaultFinished.performance.unavailable, 1);
+    assert.deepEqual(performance, { cancelled: 0, ...defaultFinished.performance });
     assert.equal(finishedDetail.snapshot.outcomes[0].status, 'correct');
     assert.equal(finishedDetail.fixture.retrospective.pick.selection, 'away-win');
-    assert.equal((await feed.query({ date, status: 'finished', result: 'lost' }, scope)).records[0].fixtureId, fixtureId);
+    assert.equal((await feed.query({ date, status: 'finished', result: 'lost' }, scope)).total, 0);
     assert.equal((await feed.query({ date, status: 'finished', result: 'won' }, scope)).total, 0);
+    assert.equal((await feed.query({ date, marketPick: 'match-result:away-win', status: 'finished', result: 'lost' }, scope)).records[0].fixtureId, fixtureId);
     const under15 = { date, status: 'finished', marketPick: 'total-goals:under-1.5' };
     assert.equal((await feed.query({ ...under15, result: 'won' }, scope)).records[0].fixtureId, fixtureId);
     assert.equal((await feed.query({ ...under15, result: 'lost' }, scope)).total, 0);
-    assert.equal((await summary.query(under15, scope)).performance.won, 1);
+    assert.equal((await summary.query(under15, scope)).performance.won, 0, 'the research filter cannot add a win to the official summary');
     assert.equal((await feed.query({ date, status: 'live' }, scope)).total, 0);
     assert.deepEqual(await readStoredFeedMarkets(p.a, [39], true), publishedMarkets);
     const settledCapture = { ...shownCapture, settlementStatus: 'incorrect' };
@@ -371,7 +383,7 @@ test('November replay has one display across feed, exact outcome and detail whil
     assert.deepEqual(gateDetailResponse(await pricedDetail.query(fixtureId), free).fixture.retrospective.pick, settledCapture);
     const capturedFeed = matchFeedResponseSchema.parse(gateFeedResponse(finished, free));
     const capturedDetail = matchDetailResponseSchema.parse(gateDetailResponse(finishedDetail, free));
-    await savePageScenarios(t, 'MATCH_FEED_PAGE_CAPTURE', { 'november-replay': { query: parseFeedQuery({ date }, { today: date }),
+    await savePageScenarios(t, 'MATCH_FEED_PAGE_CAPTURE', { 'november-replay': { query: parseFeedQuery({ date, marketPick: 'match-result:away-win' }, { today: date }),
       today: date, result: { data: capturedFeed, error: null } } });
     await savePageScenarios(t, 'MATCH_DETAIL_PAGE_CAPTURE', { 'november-replay': { data: capturedDetail, error: null } });
 
@@ -385,13 +397,13 @@ test('November replay has one display across feed, exact outcome and detail whil
       WHERE fixtureId='${fixtureId}'`);
     p.setTime(p.now() + 2000);
     const restored = await data(), restoredDetail = await detail.query(fixtureId);
-    assert.notEqual(restored.paginationVersion, finished.paginationVersion);
+    assert.notEqual(restored.paginationVersion, defaultFinished.paginationVersion);
     assert.equal(restored.records[0].retrospective, undefined);
     assert.equal(restoredDetail.fixture.retrospective, undefined);
-    assert.equal((await pricedFeed()).records[0].retrospective, undefined);
+    assert.equal((await pricedFeed()).total, 0);
     assert.equal((await pricedDetail.query(fixtureId)).retrospectiveMarkets, undefined);
     assert.deepEqual(restoredDetail.snapshot, finishedDetail.snapshot);
-    assert.deepEqual(restored.performance, unchanged.performance, 'rollback restores the active original performance scope');
+    assert.deepEqual(restored.performance, defaultFinished.performance, 'replay changes leave official performance unchanged');
     assert.equal((await exact('total-goals:under-1.5')).total, 0);
     assert.deepEqual(await readStoredFeedMarkets(p.a, [39], false), [], 'unqualified legacy upstream picks do not enter exact filters');
     assert.equal(sameCardFixture(finished.records[0], restored.records[0]), false);
@@ -416,10 +428,24 @@ test('November replay has one display across feed, exact outcome and detail whil
       const { marketKey, selection, definition } = identity;
       const { id: archiveFixture } = archive.fixture, { id: archiveCycle } = archive.cycle, { id: revisionId } = revision.revision;
       const { period, label, code } = definition;
-      const source = 'ai-score-distribution', ruleVersion = 'score-distribution-goals-v1';
+      const source = 'ai-score-distribution';
+      const prepared = prepareGoalMarketExtension({ definitions: [definition], scoreDistribution: {
+        version: SCORE_DISTRIBUTION_VERSION, unrepresentedProbability: 0, states: [
+          { home: 7, away: 0, halfHome: 2, halfAway: 0, probability },
+          { home: 0, away: 0, halfHome: 0, halfAway: 0, probability: 1 - probability },
+        ],
+      } });
+      const { ruleVersion } = prepared;
+      const extensionHash = evidenceFingerprint(prepared);
+      const extensionBody = evidenceSerialize({ ...prepared, revisionId, cycleId: archiveCycle, fixtureId: archiveFixture,
+        contentHash: extensionHash, recordedAt: publishedAt });
+      await p.a.query((tx) => tx.$executeRaw`INSERT INTO GoalMarketExtension
+        (revisionId,cycleId,fixtureId,ruleVersion,contentHash,integrity,recordedAt,body)
+        VALUES (${revisionId},${archiveCycle},${archiveFixture},${ruleVersion},${extensionHash},
+          SHA2(CAST(JSON_EXTRACT(${extensionBody},'$') AS CHAR),256),${new Date(publishedAt)},JSON_EXTRACT(${extensionBody},'$'))`);
       const body = JSON.stringify({ version: 1, revisionId, cycleId: archiveCycle, fixtureId: archiveFixture, key: marketKey,
         source, ruleVersion, period, selection, selectedProbability: probability, sortOrder: 0,
-        extensionHash: resultHash(`exact-feed:${revisionId}`), label, code, sourceLabel: 'AI score distribution',
+        extensionHash, label, code, sourceLabel: 'AI score distribution',
         probabilityBasis: 'model-event', selectionLabel: definition.selections.find(({ key }) => key === selection).label });
       await p.a.query((tx) => tx.$executeRaw`INSERT INTO ExtendedMarketPublishedPick
         (revisionId,cycleId,fixtureId,marketKey,source,ruleVersion,period,selection,selectedProbability,sortOrder,integrity,body)
@@ -464,13 +490,15 @@ test('November replay has one display across feed, exact outcome and detail whil
     assert.equal(trustedMatch.records[0].fixtureId, provider.fixture.id);
     assert.equal(trustedMatch.records[0].filteredPrediction.source, 'api-football');
 
-    await t.test('bare 30-day and one-day HTTP lists keep exact replay-only membership across pages', async () => {
+    await t.test('default HTTP lists exclude replay-only records and explicit research filters paginate them', async () => {
       p.setTime(Date.parse('2026-11-19T12:00:00Z'));
       const list = createMatchFeedService({ database: p.a, competitionIds: [39], clock, providerOdds: false, includePerformance: false });
-      const handler = createMatchFeedHandler((parameters, context) => list.query(parameters, {
+      const readList = (parameters, context) => list.query(parameters, {
         ...context, publishedForecasts: true, predictedMatchesOnly: true,
-      }), clock, async () => free);
-      const read = async (search = '') => {
+      });
+      const member = { tier: 'full', signedIn: true };
+      const read = async (search = '', viewer = free) => {
+        const handler = createMatchFeedHandler(readList, clock, async () => viewer);
         const response = await handler(new Request(`https://example.test/api/matches${search}`));
         const body = await response.json();
         assert.equal(response.status, 200, JSON.stringify(body.error));
@@ -478,7 +506,7 @@ test('November replay has one display across feed, exact outcome and detail whil
         assert.equal(response.headers.get('vary'), 'Cookie');
         return matchFeedResponseSchema.parse(body);
       };
-      const before = await read();
+      const before = await read(), beforeToday = await read('?when=today');
       assert.equal(before.total, before.records.length);
       const history = Array.from({ length: 105 }, (_, index) => ({ id: randomUUID(),
         kickoff: Date.parse('2026-11-17T08:00:00Z') + index * 60_000, status: 'finished-regulation' }));
@@ -504,28 +532,36 @@ test('November replay has one display across feed, exact outcome and detail whil
       assert.deepEqual(picks.get(abstention.id), { selected: null });
       assert.deepEqual(picks.get(outOfRange.id), { selected: { marketKey: result.key, selection: 'away' } });
 
-      const first = await read(), day = await read('?when=today');
+      const defaultFeed = await read(), defaultToday = await read('?when=today');
+      assert.deepEqual(defaultFeed.records.map(({ fixtureId }) => fixtureId), before.records.map(({ fixtureId }) => fixtureId));
+      assert.deepEqual(defaultToday.records.map(({ fixtureId }) => fixtureId), beforeToday.records.map(({ fixtureId }) => fixtureId));
+      assert.equal(defaultFeed.total, before.total);
+      assert.equal(defaultToday.total, beforeToday.total);
+      const exactFilter = 'marketPick=match-result:away-win';
+      const first = await read(`?${exactFilter}`, member), day = await read(`?when=today&${exactFilter}`, member);
       assert.deepEqual([first.range.from, first.range.to], ['2026-10-21', '2026-11-19']);
       assert.deepEqual([day.range.from, day.range.to], ['2026-11-19', '2026-11-19']);
-      assert.equal(first.total, before.total + history.length + today.length);
+      assert.equal(first.total, history.length + today.length + 1);
       assert.equal(first.pageSize, 50);
       assert.equal(first.records.length, 50);
       assert.equal(first.nextPage, 2);
       assert.equal(first.performance, null);
       assert.equal(day.total, today.length);
       assert.deepEqual(day.records.map(({ fixtureId }) => fixtureId), [today[1].id, today[0].id]);
-      assert.equal(day.records[0].retrospective, null, 'the guest cannot see a live replay pick');
+      assert.equal(day.records[0].retrospective.pick.selection, 'away-win');
       assert.equal(day.records[1].retrospective.pick.selection, 'away-win');
 
-      const second = await read(new URL(first.links.next, 'https://example.test').search);
-      const third = await read(new URL(second.links.next, 'https://example.test').search);
+      const second = await read(new URL(first.links.next, 'https://example.test').search, member);
+      const third = await read(new URL(second.links.next, 'https://example.test').search, member);
       const records = [...first.records, ...second.records, ...third.records];
       assert.equal(second.total, first.total);
       assert.equal(third.total, first.total);
       assert.equal(third.links.next, null);
       assert.equal(records.length, first.total);
       assert.deepEqual(new Set(records.map(({ fixtureId }) => fixtureId)),
-        new Set([...before.records.map(({ fixtureId }) => fixtureId), ...history.map(({ id }) => id), ...today.map(({ id }) => id)]));
+        new Set([...history.map(({ id }) => id), ...today.map(({ id }) => id), abstention.id]));
+      assert.equal(records.find(({ fixtureId }) => fixtureId === abstention.id)?.retrospective?.pick.selection, 'away-win',
+        'an explicit exact filter can inspect an estimated outcome without a selected replay pick');
       assert.equal(third.records.find(({ fixtureId }) => fixtureId === history[0].id)?.retrospective?.pick.selection, 'away-win');
     });
   }, { migrationTimeoutMs: 300_000 });

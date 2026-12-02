@@ -16,7 +16,9 @@ export const dialogFooterSurface = css`
 `;
 
 /** Compact chrome leaves the shared control height available to each action. */
-export const dialogChromePadding = css`padding: var(--gh-spacing-1) var(--gh-spacing-3);`;
+export const dialogChromePadding = css`
+  padding: var(--dialog-chrome-block-padding, var(--gh-spacing-1)) var(--dialog-chrome-inline-padding, var(--gh-spacing-3));
+`;
 
 /** Filter bodies share the content canvas; headers and footers provide separation. */
 export const filterDialogSurface = dialogSurface;

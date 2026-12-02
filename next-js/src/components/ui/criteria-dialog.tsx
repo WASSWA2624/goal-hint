@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useSyncExternalStore, type ReactNode, type Ref } from "react";
-import styled from "styled-components";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
+import styled, { css } from "styled-components";
+import { createMessages } from "@/i18n/messages";
+import { media } from "@/styles/theme";
 import { Button } from "./controls";
-import { CloseIcon, ResetIcon } from "./icons";
+import { CloseIcon, MaximizeIcon, ResetIcon, RestoreIcon } from "./icons";
 import { dialogChromePadding, dialogFooterSurface, dialogHeaderSurface, dialogSurface } from "./dialog-surfaces";
 import { controlRow } from "./control-layout";
 
@@ -11,6 +13,23 @@ const subscribe = () => () => {};
 const serverSnapshot = () => false;
 const supportsModalDialog = () => typeof HTMLDialogElement !== "undefined"
   && typeof HTMLDialogElement.prototype.showModal === "function";
+
+const maximizedWindow = css`
+  inline-size: 100%;
+  max-inline-size: 100%;
+  block-size: 100dvh;
+  max-block-size: 100dvh;
+  margin: 0;
+  border-radius: ${({ theme }) => theme.radius.none};
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  --criteria-dialog-safe-area-top: env(safe-area-inset-top, 0px);
+  --criteria-dialog-safe-area-bottom: env(safe-area-inset-bottom, 0px);
+
+  > header { padding-block-start: calc(var(--dialog-chrome-block-padding, var(--gh-spacing-1)) + var(--criteria-dialog-safe-area-top)); }
+  > [data-criteria-dialog-body] { flex: 1 1 auto; }
+  > footer { padding-block-end: calc(var(--dialog-chrome-block-padding, var(--gh-spacing-1)) + var(--criteria-dialog-safe-area-bottom)); }
+`;
 
 const Dialog = styled.dialog`
   position: fixed;
@@ -32,6 +51,13 @@ const Dialog = styled.dialog`
 
   &[open] { display: flex; flex-direction: column; }
   &::backdrop { background: ${({ theme }) => theme.color.scrim}; }
+
+  &[data-enhanced="true"][data-dialog-window] {
+    ${media.belowDesktop} { ${maximizedWindow} }
+    ${media.desktop} {
+      &[data-dialog-maximized="true"] { ${maximizedWindow} }
+    }
+  }
 
   /* One successful input tree remains usable before hydration and without JavaScript. */
   &[data-enhanced="false"] {
@@ -66,12 +92,11 @@ export const CriteriaDialogTitle = styled.span`
   > svg { flex: none; inline-size: var(--gh-size-5); block-size: var(--gh-size-5); color: ${({ theme }) => theme.color.link}; }
 `;
 
-const CloseButton = styled(Button)`
+const HeaderButton = styled(Button)`
   && {
     flex: none;
     min-inline-size: var(--gh-size-9);
     min-block-size: var(--form-control-height);
-    margin-inline-start: auto;
     padding: 0;
     border: 0;
     border-radius: ${({ theme }) => theme.radius.control};
@@ -80,6 +105,24 @@ const CloseButton = styled(Button)`
     @media (pointer: coarse) { min-inline-size: var(--gh-size-11); min-block-size: var(--form-control-height); }
   }
   [data-enhanced="false"] & { display: none; }
+`;
+
+const CloseButton = styled(HeaderButton)`margin-inline-start: auto;`;
+
+const HeaderActions = styled.div`
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--gh-spacing-1);
+  margin-inline-start: auto;
+  [data-enhanced="false"] & { display: none; }
+`;
+
+const ResizeButton = styled(HeaderButton)`
+  && {
+    display: none;
+    ${media.desktop} { display: inline-flex; }
+  }
 `;
 
 const Body = styled.div`
@@ -133,6 +176,8 @@ export type CriteriaDialogProps = Readonly<{
   closeButtonRef?: Ref<HTMLButtonElement>;
   children: ReactNode;
   className?: string;
+  locale?: string | undefined;
+  windowControls?: boolean;
   dataAttributes?: Readonly<Record<`data-${string}`, string>>;
   busy?: boolean;
   dismissOnEscape?: boolean;
@@ -142,10 +187,17 @@ export type CriteriaDialogProps = Readonly<{
 } & ResetAction & DialogActions>;
 
 /** Native modality and focus handling, retaining inline GET-form fields without JavaScript. */
-export function CriteriaDialog({ id, group, title, open, onCancel, onApply, onReset, applyLabel, cancelLabel, closeLabel, closeButtonRef, resetLabel, children, className, dataAttributes, busy = false, dismissOnEscape = true, hideClose = false, hideFooter = false, applyDisabled = false, footer }: CriteriaDialogProps) {
+export function CriteriaDialog({ id, group, title, open, onCancel, onApply, onReset, applyLabel, cancelLabel, closeLabel, closeButtonRef, resetLabel,
+  children, className, locale, windowControls = false, dataAttributes, busy = false, dismissOnEscape = true, hideClose = false, hideFooter = false,
+  applyDisabled = false, footer }: CriteriaDialogProps) {
   const root = useRef<HTMLDialogElement>(null);
   const enhanced = useSyncExternalStore(subscribe, supportsModalDialog, serverSnapshot);
+  const [maximized, setMaximized] = useState(false);
+  if (!open && maximized) setMaximized(false);
   const titleId = `${id}-title`;
+  const resizeLabel = windowControls && createMessages(locale).text(maximized ? "filters.restoreDialog" : "filters.maximizeDialog");
+  const close = !hideClose && <CloseButton ref={closeButtonRef} type="button" variant="quiet" aria-label={closeLabel}
+    disabled={busy} onClick={onCancel}><CloseIcon /></CloseButton>;
 
   useEffect(() => {
     const element = root.current;
@@ -164,6 +216,7 @@ export function CriteriaDialog({ id, group, title, open, onCancel, onApply, onRe
 
   return <Dialog {...dataAttributes} id={id} ref={root} className={className} open={enhanced ? undefined : true}
     aria-labelledby={titleId} aria-busy={busy} data-criteria-dialog="" data-slip-criteria-group={group} data-enhanced={enhanced ? "true" : "false"}
+    data-dialog-window={windowControls ? "" : undefined} data-dialog-maximized={windowControls ? maximized : undefined}
     onCancel={(event) => {
       if (event.target !== event.currentTarget) return;
       event.preventDefault(); event.stopPropagation();
@@ -176,8 +229,17 @@ export function CriteriaDialog({ id, group, title, open, onCancel, onApply, onRe
       if (!(target instanceof HTMLInputElement) || ["button", "submit", "reset"].includes(target.type)) return;
       event.preventDefault(); onApply();
     }}>
-    <Header><h2 id={titleId}>{title}</h2>{!hideClose && <CloseButton ref={closeButtonRef} type="button" variant="quiet" aria-label={closeLabel} disabled={busy} onClick={onCancel}><CloseIcon /></CloseButton>}</Header>
-    {children != null && <Body>{children}</Body>}
+    <Header>
+      <h2 id={titleId}>{title}</h2>
+      {resizeLabel ? <HeaderActions>
+        <ResizeButton type="button" variant="quiet" aria-label={resizeLabel} title={resizeLabel} data-dialog-resize=""
+          disabled={busy} onClick={() => setMaximized(value => !value)}>
+          {maximized ? <RestoreIcon /> : <MaximizeIcon />}
+        </ResizeButton>
+        {close}
+      </HeaderActions> : close}
+    </Header>
+    {children != null && <Body data-criteria-dialog-body="">{children}</Body>}
     {!hideFooter && <Actions>
       {footer ?? <>
         {onReset && <CriteriaDialogButton type="button" variant="secondary" data-dialog-reset disabled={busy} onClick={onReset}><ResetIcon />{resetLabel}</CriteriaDialogButton>}

@@ -793,6 +793,8 @@ export const en = {
   "filters.title": "Filters",
   "filters.apply": "Apply",
   "filters.close": "Close filters",
+  "filters.maximizeDialog": "Maximize dialog",
+  "filters.restoreDialog": "Restore dialog",
   "filters.dateTimeWindow": "Date and time window",
   "filters.searchMarkets": "Search markets",
   "filters.noMatchingMarkets": "No matching markets",

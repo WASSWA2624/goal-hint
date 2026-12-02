@@ -177,7 +177,7 @@ export function MarketFilterDialog({ id, locale, open, children, selection, summ
   const matches = useMemo(() => searchesBuilderMarkets ? searchMarketFilters(query, messages) : null,
     [searchesBuilderMarkets, query, messages]);
 
-  return <CriteriaDialog {...props} id={id} open={open} onCancel={onCancel} onApply={onApply} applyDisabled={applyDisabled}
+  return <CriteriaDialog {...props} id={id} locale={locale} windowControls open={open} onCancel={onCancel} onApply={onApply} applyDisabled={applyDisabled}
     closeLabel={messages.text("feed.filters.closeSection", { section: title })}
     title={<CriteriaDialogTitle><ChartIcon />{title}</CriteriaDialogTitle>}
     footer={<>
