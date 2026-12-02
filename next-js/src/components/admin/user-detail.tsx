@@ -368,7 +368,7 @@ function WorkspaceUserDetail({ account, plans, action, onDeleted, initialAction,
     <RecordScroll ref={content}>
       <RecordBody>
         {panel("overview", <AccountFacts aria-label="Account summary" data-user-summary>
-          <div><dt>Phone number</dt><dd>{account.phone ? <AccountContact><span>{identity}</span> <CopyContact phone={account.phone} compact /></AccountContact> : "Not available"}</dd></div>
+          <div><dt>Phone number</dt><dd>{account.phone ? <AccountContact><span>{identity}</span> <CopyContact phone={account.phone} /></AccountContact> : "Not available"}</dd></div>
           <div><dt>Phone ownership</dt><dd>{account.phoneVerifiedAt ? <>Verified · <AccountDate value={account.phoneVerifiedAt} /></>
             : account.phone ? "Unverified" : "Not available"}</dd></div>
           <div><dt>Account status</dt><dd><AccountStatus>
@@ -600,6 +600,14 @@ const AccountFacts = styled(FactList)`
     border-block-end: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};
   }
   dd { text-align: start; overflow-wrap: anywhere; }
+  ${media.desktop} {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    && > div {
+      grid-template-columns: minmax(0, 1fr);
+      align-content: start;
+      row-gap: var(--gh-spacing-1);
+    }
+  }
 `;
 const AccountStatus = styled.span`
   display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--gh-spacing-1_5);

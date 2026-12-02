@@ -23,6 +23,38 @@ async function openAccount(page, origin, id) {
   return detail;
 }
 
+async function checkOverview(panel, profile) {
+  const facts = panel.locator("[data-user-summary]");
+  const fields = await facts.locator(":scope > div").evaluateAll(items => items.map(item => ({
+    label: item.querySelector("dt").getBoundingClientRect().toJSON(),
+    value: item.querySelector("dd").getBoundingClientRect().toJSON(),
+  })));
+  assert.equal(fields.length, 7, `${profile.label} Overview fields`);
+  for (const { label, value } of fields) {
+    if (profile.mobile) {
+      assert.ok(value.left > label.left + tolerance, `${profile.label} value must stay beside its label.`);
+    } else {
+      assert.ok(Math.abs(value.left - label.left) <= tolerance && Math.abs(value.top - label.bottom - 4) <= tolerance,
+        `${profile.label} value must start beneath its label with a 4px gap.`);
+    }
+  }
+  if (!profile.mobile) {
+    const [first, second, third] = fields.map(({ label }) => label);
+    assert.ok(second.left > first.left + tolerance && Math.abs(first.top - second.top) <= tolerance &&
+      Math.abs(third.left - first.left) <= tolerance && third.top > first.top,
+    `${profile.label} Overview must retain two field columns.`);
+  }
+  const copy = facts.getByRole("button", { name: "Copy phone number", exact: true });
+  const copyLabel = copy.getByRole("status");
+  assert.equal(await copyLabel.textContent(), "Copy", `${profile.label} copy action label`);
+  const labelBox = await copyLabel.boundingBox();
+  assert.ok(labelBox && (profile.mobile ? labelBox.width <= tolerance : labelBox.width > 12),
+    `${profile.label} Copy label must be ${profile.mobile ? "visually hidden" : "visible"}.`);
+  const copyBox = await copy.boundingBox();
+  assert.ok(copyBox && copyBox.left >= fields[0].value.left - tolerance && copyBox.right <= fields[0].value.right + tolerance,
+    `${profile.label} copy action belongs in the phone number value.`);
+}
+
 async function checkTab(detail, profile, { name, label, checkbox, status, actions }) {
   const description = `${profile.label} ${name}`;
   const tabs = detail.getByRole("tablist", { name: "User details" });
@@ -32,6 +64,7 @@ async function checkTab(detail, profile, { name, label, checkbox, status, action
   const content = checkbox ? panel.getByRole("checkbox", { name: "Select all", exact: true })
     : status ? panel.getByRole("status") : panel.getByText(label, { exact: true });
   await content.waitFor();
+  if (name === "Overview") await checkOverview(panel, profile);
   assert.equal(await button.getAttribute("aria-selected"), "true", description);
   const [tabBox, tabsBox, firstBox] = await Promise.all([button.boundingBox(), tabs.boundingBox(), content.boundingBox()]);
   assert.ok(tabBox && tabsBox && firstBox, `${description} needs a visible tab and visible content.`);
