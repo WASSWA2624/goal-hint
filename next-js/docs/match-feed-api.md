@@ -51,13 +51,15 @@ kickoff default. Explicit page choices remain authoritative.
 | --- | --- |
 | `date` | Exact EAT Gregorian `YYYY-MM-DD`, including historical dates whose UTC bounds fit MySQL DATETIME (earliest EAT date 1000-01-02). |
 | `from`, `to` | Both required; inclusive named EAT dates spanning at most 366 days (the default view is the last 30 days). |
-| `when` | `last-30-days` (default, today and the preceding 29 calendar days), `today`, `tomorrow`, `next-3-days`, `next-7-days`, `next-30-days`. Mutually exclusive with `date` or `from`/`to`. |
+| `when` | `last-30-days` (default, today and the preceding 29 calendar days), `last-7-days`, `last-3-days`, `yesterday`, `today`, `tomorrow`, `next-3-days`, `next-7-days`, `next-30-days`. Mutually exclusive with `date` or `from`/`to`. |
 | `q` | At most 120 characters under the shared URL validator; ranked matching of team, competition, country and historical alias names, including typos, abbreviations, prefixes, reordered words, nicknames and descriptive sentences ("Arsenal vs Chelsea"). Exact matches precede similar results; see `search` in the response. Controls are rejected; punctuation never becomes a SQL pattern or expression. |
 | `league` | Comma list of canonical competition IDs (matching `competition.id`), at most 50. Absent or empty selects all leagues. |
 | `country` | Comma list of stored competition country names (`competition.country`), at most 50. Absent or empty selects all countries. |
 | `market` | Comma list of one or more of `match-result`, `double-chance`, `total-goals`, `both-teams-to-score`. Omitted means Any: all supported families, showing the highest-probability available pick. An explicit complete list is omitted from canonical URLs. Duplicates are rejected. |
-| `marketAuto` | Opts into unified published-selection filtering. A comma list of automatic categories uses the four base IDs and `team-goals`. An empty value selects manual-only mode and requires `marketPick`. A request using `marketAuto` cannot specify legacy `market`. |
-| `marketPick` | Comma list of exact registered outcome IDs, with existing aliases such as `total-goals:over-1.5`. In unified mode the IDs are alternatives to the Automatic categories, and a manual outcome cannot overlap an Automatic category. Without `marketAuto`, the existing `market` scope still applies to the selected IDs. |
+| `marketAuto` | Opts into unified published-selection filtering. Supply `all`, a list of supported group IDs, or an empty value for manual-only mode. Group IDs include the base families, `home-team-goals`, `away-team-goals`, and exact catalogue market keys. The legacy `team-goals` ID selects both sides. A request using `marketAuto` cannot specify legacy `market`. |
+| `marketAll` | Comma list of market group IDs whose complete outcomes are selected manually. A complete group and separate manual picks cannot overlap. |
+| `marketOff` | Comma list of individually disabled group IDs. Available with `marketAuto=all`. Manual groups and exact manual picks also take precedence over this Automatic default. |
+| `marketPick` | Comma list of exact registered outcome IDs, with existing aliases such as `total-goals:over-1.5`. Within unified filtering, an explicit Automatic group cannot also contain manual picks. Without `marketAuto` or `marketAll`, the existing `market` scope still applies to these IDs. |
 | `prob` | `MIN-MAX` inclusive percentage bounds for the pick's unrounded probability. It accepts plain decimals from 0 to 100 and equal bounds. Canonical URLs remove unnecessary decimal zeros and omit the unrestricted `0-100`. |
 | `confidence` | Inclusive evidence-quality floor as a plain decimal in 0–100. A pick must have a stored confidence score to pass this filter. |
 | `odds` | Inclusive `MIN-MAX` decimal-price bounds with exactly two places, 1.01 ≤ MIN ≤ MAX ≤ 1000.00. The unrestricted `1.01-1000.00` is omitted from canonical URLs. This filter requires provider odds display rights. |
@@ -147,14 +149,17 @@ this pick once per fixture; `bestCardFamily` in `src/domain/feed-presentation.ts
 applies the same rule to the same values, so cards show the pick that ordering and
 filters used. A family outside the selection never supplies a probability.
 
-Published-selection filters require a matching eligible stored pick before
-counts and pagination. Automatic categories match any saved selection in the
-requested regulation markets, including both sides for Team goals. Exact
-manual IDs match their specific market and outcome. This preserves the period,
-goal line and side. Probability, confidence and price criteria apply to the
-same saved pick. The list, summaries and continuation
-use the same authorization rules. A free viewer can submit these constraints
-for `status=finished`, while unfinished scopes require full access.
+Published-selection filters require a qualifying stored pick before counts and
+pagination. Explicit Automatic groups use the official best-pick criterion on
+the eligible local predictions and verified exact pre-match offers in scope.
+Archived fixtures use the applicable saved policy and retained point-in-time
+evidence. The default Matches view follows the saved global official selection.
+All expands the entire manual group and manual IDs select individual outcomes.
+Manual estimates can qualify without a price when no price filter is applied.
+Probability, confidence and any price bounds apply to the same selection.
+The list, summaries and continuation use the same authorization rules. A free
+viewer can submit these constraints for `status=finished`, while unfinished
+scopes require full access.
 
 When a search is applied, relevance is the primary order: exact fixtures precede
 similar ones, then fixtures covering more query words, then the strongest single

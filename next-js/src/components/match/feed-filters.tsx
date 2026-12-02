@@ -147,7 +147,8 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
     ? undefined : draft.query.result;
   const native = useMemo(() => {
     const parameters = serializeFeedQuery({ ...(complete ?? query), search: "", page: 1 }, today);
-    for (const key of ["q", "date", "from", "to", "when", "start", "end", "timeFrom", "timeTo", "tz", "status", "result", "league", "country", "market", "marketPick"]) parameters.delete(key);
+    for (const key of ["q", "date", "from", "to", "when", "start", "end", "timeFrom", "timeTo", "tz", "status", "result",
+      "league", "country", "market", "marketPick", "marketAuto", "marketAll", "marketOff"]) parameters.delete(key);
     if (resultFilter) parameters.set("status", draft.query.status);
     if (!parameters.has("prob")) parameters.set("prob", "0-100");
     parameters.set("picks", draft.query.picks);
@@ -256,7 +257,8 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
             onReset={() => setMarketEditor(createFeedMarketEditor({ markets: [...defaultMarkets] }, [], locked))}
             onApply={value => {
               setDraft(current => ({ ...current, query: { ...current.query, markets: value.markets,
-                marketPicks: value.marketPicks, marketAutomatic: value.marketAutomatic } }));
+                marketPicks: value.marketPicks, marketAutomatic: value.marketAutomatic, marketAll: value.marketAll,
+                marketExcluded: value.marketExcluded } }));
               setRememberedMarketPicks(marketEditor?.picks ?? []);
               setMarketEditor(null);
             }} />

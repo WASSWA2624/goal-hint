@@ -34,17 +34,16 @@ test('no prediction is not a pending prediction; empty outcomes cannot broaden t
   assert.match(filtered.where.sql, /AND FALSE$/); assert.match(filtered.cohortWhere.sql, /AND FALSE$/);
 });
 
-test('a played local fixture without a replay pointer is suppressed without reading replay rows', async () => {
+test('default results require a sealed frozen pick and leave replay rows unread', async () => {
   const id = '00000000-0000-4000-8000-000000000001';
   let queries = 0;
   const tx = { $queryRaw: async (statement) => {
-    assert.equal(++queries, 1);
-    assert.match(statement.sql, /overrideReplay\.fixtureId IS NOT NULL AS hasReplay/u);
-    assert.match(statement.sql, /LEFT JOIN NovemberReplayProjection overrideReplay ON overrideReplay\.fixtureId=f\.id\s+AND overrideReplay\.revisionId IS NOT NULL AND overrideReplay\.kickoffAt=f\.kickoff/u);
-    assert.match(statement.sql, /overrideClose\.cycleId=c\.id\s+AND overrideClose\.fixtureId=f\.id AND overrideClose\.kind='close' AND overrideClose\.revisionId=rp\.id/u);
-    return [{ id, kickoff: new Date(1), cycleState: 'closed', fixtureStatus: 'finished-regulation',
-      publishedRevisionId: '00000000-0000-4000-8000-000000000002', legacyAvailable: 1,
-      hasLocal: 1, hasFrozen: 0, hasReplay: 0, occurrenceVoid: 0, marketKey: null, selection: null }];
+    assert.doesNotMatch(statement.sql, /NovemberReplayProjection/u);
+    if (++queries === 1) return [{ id, kickoff: new Date(1), cycleState: 'closed', fixtureStatus: 'finished-regulation',
+      legacyAvailable: 1, marketKey: null, selection: null }];
+    assert.equal(queries, 2);
+    assert.match(statement.sql, /JOIN PredictionCycleOperation o ON o\.cycleId = c\.id AND o\.fixtureId = f\.id\s+AND o\.kind = 'close' AND o\.revisionId = c\.lockedSetId/u);
+    return [];
   } };
   const overrides = await readFeedResultOverrides(tx, sql, {
     publishedForecasts: true, useDefaultFeatured: true, includeSettlements: false,

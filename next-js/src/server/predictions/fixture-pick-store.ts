@@ -65,10 +65,12 @@ export function hydrateFixturePickPrediction(row: StoredPick): FixturePickPredic
   return Object.freeze({ ...row, ...definition });
 }
 
-export async function readFixturePickPredictions(tx: Tx, revisionIds: readonly string[]): Promise<ReadonlyMap<string, readonly FixturePickPrediction[]>> {
+export async function readFixturePickPredictions(tx: Tx, revisionIds: readonly string[], marketKeys?: readonly string[]):
+  Promise<ReadonlyMap<string, readonly FixturePickPrediction[]>> {
   const groups = new Map<string, FixturePickPrediction[]>();
-  if (revisionIds.length === 0) return groups;
-  const rows = await tx.fixturePickPrediction.findMany({ where: { revisionId: { in: [...revisionIds] } }, orderBy: { sortOrder: "asc" } });
+  if (revisionIds.length === 0 || marketKeys?.length === 0) return groups;
+  const rows = await tx.fixturePickPrediction.findMany({ where: { revisionId: { in: [...revisionIds] },
+    ...(marketKeys ? { marketKey: { in: [...marketKeys] } } : {}) }, orderBy: { sortOrder: "asc" } });
   for (const row of rows) {
     if (row.revisionId === null) return historyFail("invalid-state");
     const group = groups.get(row.revisionId) ?? [];

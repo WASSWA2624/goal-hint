@@ -19,11 +19,11 @@ export function lacksRetrospectiveFeaturedPick(fixture: Pick<StoredFixtureSnapsh
     fixture.forecast?.markets.some(({ market }) => market.source === "local-engine") === true;
 }
 
-export function displayFeedSelectedPick({ marketKey, selection, probability, source, priceHundredths, confidence }: FeedSelectedPick, locale: string) {
+export function displayFeedSelectedPick({ marketKey, selection, probability, source, priceHundredths, confidence, exactPrice }: FeedSelectedPick, locale: string) {
   const identity = featuredPickIdentity(marketKey, selection, locale);
   if (!identity) return null;
   return { ...identity, source, probability, ...(confidence != null && { confidence: Number(confidence) }),
-    odds: priceHundredths === null ? null : formatOddsHundredths(Number(priceHundredths)) };
+    odds: exactPrice ?? (priceHundredths === null ? null : formatOddsHundredths(Number(priceHundredths))) };
 }
 
 /** Public replay picks preserve the decision's own identity, probability and original forecast reference. */

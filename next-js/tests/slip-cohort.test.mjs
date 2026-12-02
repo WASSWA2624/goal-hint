@@ -128,10 +128,13 @@ test("production Builder filters closed and expired fixtures before the bounded 
       return {...value,dataVersion:String(source.version),forecast:{...value.forecast,provisional:false,updateDelayed:false},
         prices:[{family:'match-result',selection:'home-win',price:'2.00',basis:'bookmaker',retrievedAt:now-1000,providerUpdatedAt:null}]};
     }))}});
-    mock.module('./src/server/slips/price-read.ts',{namedExports:{storedSlipPricePools:async(source,records,asOf,options)=>{
+    const storedSlipPricePools=async(source,records,asOf,options)=>{
       assert.equal(source,tx);assert.equal(asOf,now);assert.equal(records.length,500);assert.equal(options.primaryBookmakerOnly,undefined);priceReads++;
       return Object.fromEntries(records.map(record=>[record.fixtureId,[{...record.prices[0],price:source.version===1?'2.00':'9.99'}]]));
-    }}});
+    };
+    mock.module('./src/server/slips/price-read.ts',{namedExports:{storedSlipPricePools,
+      storedSlipPriceEvidence:async()=>{throw new Error('No Automatic groups were requested')},
+    }});
     const {createStoredSlipCohort}=await import('./src/server/slips/slip-cohort.ts');
     const read=createStoredSlipCohort({database:()=>database,competitionIds:()=>[39],providerOdds:true});
     const result=await read(new URLSearchParams({date:today,status:'scheduled',sort:'probability',dir:'desc',pageSize:'100'}),{locale:'en'},{now:()=>now});

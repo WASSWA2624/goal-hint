@@ -14,6 +14,7 @@ import { selectionRunWindow, storedSelectionManifest } from "../selection/select
 import { MatchFeedError } from "./feed-error.ts";
 import type { FeedSearch } from "./feed-search.ts";
 import { feedSelectedPickJoin } from "./feed-selected-picks.ts";
+import type { FeedAutomaticPick } from "./feed-automatic-picks.ts";
 import { searchesPredictionOutcomes } from "./default-featured-scope.ts";
 export { exactLegacyFeedPickSource, exactExtendedFeedPickSource } from "./feed-selected-picks.ts";
 
@@ -71,7 +72,7 @@ function liveProgressOrder(): Prisma.Sql {
 /** The effective display permission keeps the SQL join and filter in sync with the record prices. */
 export function feedSql(query: FeedQuery, range: ReportingDateRange, competitionIds: readonly number[],
   providerOdds: boolean = publicPolicy.features.providerOdds, search: FeedSearch | null = null, completedOnly = false, publishedOnly = false,
-  historyBefore: UtcInstant | null = null, publishedForecasts = publishedOnly) {
+  historyBefore: UtcInstant | null = null, publishedForecasts = publishedOnly, automaticPicks: readonly FeedAutomaticPick[] = []) {
   const markets = Prisma.join(query.markets);
   const hasDecision = Prisma.sql`rp.feedRecommendation IS NOT NULL`;
   const recommendedFamily = Prisma.sql`NULLIF(JSON_UNQUOTE(JSON_EXTRACT(rp.feedRecommendation,'$.family')),'null')`;
@@ -87,7 +88,7 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
   const exactOutcome = filtersPublishedFeedOutcomes(query) || publishedForecasts && searchesPredictionOutcomes(query);
   const replayScope = publishedForecasts && (exactOutcome || !isAnyMarkets(query.markets) ||
     !isAnyProbability(query.probability) || Boolean(query.odds) || query.picks === "only" || publishedOnly || query.sort.by === "probability");
-  const projected = exactOutcome || replayScope ? feedSelectedPickJoin(query, displayedSet, replayScope, providerOdds, exactOutcome) : null;
+  const projected = exactOutcome || replayScope ? feedSelectedPickJoin(query, displayedSet, replayScope, providerOdds, exactOutcome, automaticPicks) : null;
   const displayUsesProjection = exactOutcome ? Prisma.sql`TRUE` : projected?.replayActive ?? Prisma.sql`FALSE`;
   const projectedOr = (value: Prisma.Sql, original: Prisma.Sql) => exactOutcome ? value
     : projected ? Prisma.sql`CASE WHEN ${displayUsesProjection} THEN ${value} ELSE ${original} END` : original;

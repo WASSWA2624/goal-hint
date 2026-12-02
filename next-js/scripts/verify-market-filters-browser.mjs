@@ -20,6 +20,7 @@ const screens = {
 const legacyBuilderPath = "/en/builder?markets=team-goals&picks.team-goals=home-under-2.5&auto.team-goals=away";
 const trigger = (page) => page.locator("dialog:modal [data-market-trigger]");
 const automatic = (category) => category.locator("input[data-market-automatic]");
+const all = (category) => category.locator("input[data-market-all]");
 const choice = (category, label) => category.getByRole("checkbox", {
   name: new RegExp(`${label.replaceAll(".", "\\.")}$`, "u"),
 });
@@ -41,14 +42,16 @@ async function openMarkets(page) {
 async function verifyPresentation(dialog, context) {
   const categories = dialog.locator("[data-market-family]");
   assert.deepEqual(await categories.locator("h3").allTextContents(), titles, context);
-  assert.equal(await dialog.locator("input[data-market-automatic]").count(), 5, context);
-  assert.equal(await dialog.locator('[data-market-family="team-goals"] input[data-market-automatic]').count(), 1, context);
-  assert.ok(await categories.evaluateAll(elements => elements.every(element => {
-    const heading = element.querySelector("h3");
-    const label = heading?.nextElementSibling;
-    return label instanceof HTMLLabelElement && label.control instanceof HTMLInputElement
-      && label.control.type === "checkbox" && label.textContent.trim() === "Automatic";
-  })), `${context} Automatic must be an interactive checkbox directly below the heading`);
+  assert.equal(await automatic(dialog).count(), 6, context);
+  assert.equal(await all(dialog).count(), 6, context);
+  assert.equal(await automatic(dialog.locator('[data-market-family="team-goals"]')).count(), 2, context);
+  assert.ok(await dialog.locator("[data-market-modes]").evaluateAll(elements => elements.every(element => {
+    const labels = [...element.querySelectorAll("label")];
+    return labels.map(label => label.textContent.trim()).join(",") === "All,Automatic"
+      && labels.every(label => label.control instanceof HTMLInputElement && label.control.type === "checkbox");
+  })), `${context} each market has separate All and Automatic checkboxes`);
+  assert.ok(await automatic(dialog).evaluateAll(inputs => inputs.every(input => input.checked && !input.indeterminate)), context);
+  assert.ok(await all(dialog).evaluateAll(inputs => inputs.every(input => !input.checked && !input.indeterminate)), context);
   assert.ok(await dialog.evaluate(element => {
     const bounds = element.getBoundingClientRect();
     return bounds.left >= 0 && bounds.right <= innerWidth && bounds.top >= 0 && bounds.bottom <= innerHeight;
@@ -57,17 +60,61 @@ async function verifyPresentation(dialog, context) {
 
 async function selectManual(dialog, family, label) {
   const category = dialog.locator(`[data-market-family="${family}"]`);
-  const enabled = category.locator("h3 input[type=checkbox]");
-  if (await enabled.count() && !await enabled.isChecked()) await enabled.click();
-  const mode = automatic(category);
+  const section = family === "team-goals" ? category.getByRole("group", { name: "Home team goals" }) : category;
+  const mode = automatic(section);
   if (!await mode.isChecked()) await mode.click();
   assert.equal(await mode.isChecked(), true, `${family} Automatic can be enabled`);
-  const section = family === "team-goals" ? category.getByRole("group", { name: "Home team goals" }) : category;
   const manual = choice(section, label);
   await manual.check();
   assert.equal(await mode.isChecked(), false, `${family} manual choice turns off Automatic`);
   assert.equal(await manual.isChecked(), true, `${family} marks only the requested manual choice`);
   return { manual, mode };
+}
+
+async function checkBulkSelection(dialog, screen, context) {
+  const category = dialog.locator('[data-market-family="total-goals"]');
+  const mode = automatic(category), bulk = all(category);
+  const manual = category.locator('input[type="checkbox"]:not([data-market-all]):not([data-market-automatic])');
+  await bulk.check();
+  assert.equal(await mode.isChecked(), false, context);
+  assert.equal(await manual.count(), 14, context);
+  assert.ok(await manual.evaluateAll(inputs => inputs.every(input => input.checked)), context);
+  await choice(category, "Under 2.5").uncheck();
+  assert.equal(await bulk.evaluate(input => input.indeterminate), true, context);
+  const search = dialog.getByRole("searchbox", { name: "Search markets" });
+  await search.fill("Over 1.5");
+  assert.equal(await choice(category, "Under 2.5").isVisible(), false, context);
+  await bulk.check();
+  await search.fill("");
+  assert.equal(await bulk.isChecked(), true, context);
+  assert.ok(await manual.evaluateAll(inputs => inputs.every(input => input.checked)), `${context} All includes choices hidden by search`);
+  await mode.check();
+  assert.equal(await bulk.isChecked(), false, context);
+  assert.ok(await manual.evaluateAll(inputs => inputs.every(input => !input.checked)), context);
+  await mode.uncheck();
+  assert.equal(await bulk.isChecked(), true, context);
+  await bulk.uncheck();
+  assert.ok(await manual.evaluateAll(inputs => inputs.every(input => !input.checked)), context);
+  await mode.check();
+
+  await search.fill("Draw no bet");
+  await dialog.getByRole("heading", { name: "First half", exact: true }).waitFor();
+  await dialog.getByRole("heading", { name: "Full match", exact: true }).waitFor();
+  const exact = dialog.getByRole("checkbox", { name: "All picks in Full time · Draw no bet", exact: true });
+  const exactAutomatic = dialog.getByRole("checkbox", { name: "Full time · Draw no bet: Automatic", exact: true });
+  if (screen === "matches") {
+    assert.equal(await exactAutomatic.isChecked(), true, context);
+    await exact.check();
+    assert.equal(await exactAutomatic.isChecked(), false, context);
+    await dialog.getByRole("checkbox", { name: "Draw no bet · Full match · Home 0", exact: true }).uncheck();
+    assert.equal(await exact.evaluate(input => input.indeterminate), true, context);
+  } else {
+    assert.ok(await dialog.getByRole("checkbox", { name: "Draw no bet · Full match · Home 0", exact: true }).isDisabled(), context);
+    assert.ok(await exact.isDisabled(), context);
+    assert.ok(await exactAutomatic.isDisabled(), context);
+  }
+  await dialog.getByRole("button", { name: "Reset", exact: true }).click();
+  await search.fill("");
 }
 
 async function checkDialog(page, origin, screen, fixture, mode, context) {
@@ -86,10 +133,12 @@ async function checkDialog(page, origin, screen, fixture, mode, context) {
       const category = dialog.locator(`[data-market-family="${family}"]`);
       for (const label of options) await choice(category, label).waitFor();
     }
+    await checkBulkSelection(dialog, screen, context);
     const chosen = [];
     for (const [family, label] of cases) chosen.push(await selectManual(dialog, family, label));
     const team = dialog.locator('[data-market-family="team-goals"]');
-    const away = choice(team.getByRole("group", { name: "Away team goals" }), "Under 1.5");
+    const awayGroup = team.getByRole("group", { name: "Away team goals" });
+    const away = choice(awayGroup, "Under 1.5");
     await away.check();
     assert.ok(await chosen.at(-1).manual.isChecked(), `${context} independent team choices`);
     await dialog.getByText("6 outcomes selected", { exact: true }).waitFor();
@@ -100,7 +149,8 @@ async function checkDialog(page, origin, screen, fixture, mode, context) {
       await mode.click();
       assert.equal(await manual.isChecked(), true, `${context} Automatic preserves an inactive choice`);
     }
-    assert.equal(await away.isChecked(), true, `${context} both sides survive a shared mode toggle`);
+    assert.equal(await away.isChecked(), true, `${context} changing Home preserves Away mode`);
+    assert.equal(await automatic(awayGroup).isChecked(), false, context);
 
     const search = dialog.getByRole("searchbox", { name: "Search markets" });
     await search.fill("Over 1.5");
@@ -115,6 +165,7 @@ async function checkDialog(page, origin, screen, fixture, mode, context) {
     assert.equal(await away.isChecked(), true, `${context} reopening preserves the parent draft`);
     await dialog.getByRole("button", { name: "Reset", exact: true }).click();
     assert.equal(await away.isChecked(), false, `${context} Reset updates only the open draft`);
+    assert.equal(await automatic(awayGroup).isChecked(), true, context);
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
     assert.equal(await trigger(page).evaluate(button => document.activeElement === button), true, `${context} Escape restores trigger focus`);
@@ -131,10 +182,11 @@ async function checkCatalogueFailure(page, origin) {
   const dialog = await openMarkets(page);
   await dialog.getByText("Published outcomes are temporarily unavailable.").waitFor();
   const category = dialog.locator('[data-market-family="match-result"]');
-  const enabled = category.locator("h3 input[type=checkbox]");
-  if (!await enabled.isChecked()) await enabled.click();
+  assert.ok(await all(category).isDisabled());
   const mode = automatic(category);
-  if (!await mode.isChecked()) await mode.click();
+  assert.equal(await mode.isChecked(), true);
+  await mode.uncheck();
+  await mode.check();
   assert.equal(await mode.isChecked(), true);
   await dialog.getByRole("button", { name: "Apply", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
@@ -147,14 +199,16 @@ async function checkLegacyBuilder(page, origin) {
   await openFilters(page, "builder");
   let dialog = await openMarkets(page);
   const team = dialog.locator('[data-market-family="team-goals"]');
-  const mode = automatic(team);
-  const mixed = () => mode.evaluate(input => input.indeterminate);
-  assert.equal(await mixed(), true, "legacy mixed mode is rendered by the single Team goals Automatic control");
-  assert.equal(await choice(team.getByRole("group", { name: "Home team goals" }), "Under 2.5").isChecked(), true);
+  const home = team.getByRole("group", { name: "Home team goals" });
+  const away = team.getByRole("group", { name: "Away team goals" });
+  assert.equal(await automatic(home).isChecked(), false);
+  assert.equal(await automatic(away).isChecked(), true, "legacy mixed mode renders an independent Automatic side");
+  assert.equal(await choice(home, "Under 2.5").isChecked(), true);
   await dialog.getByRole("button", { name: "Apply", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
   dialog = await openMarkets(page);
-  assert.equal(await mixed(), true, "opening and applying without edits preserves both old modes");
+  assert.equal(await automatic(home).isChecked(), false);
+  assert.equal(await automatic(away).isChecked(), true, "opening and applying without edits preserves both old modes");
 }
 
 async function checkNativeBuilder(browser, origin) {

@@ -1,4 +1,5 @@
-import { marketSelections, type MarketSelection } from "./markets.ts";
+import { isMarketFamily, marketSelections, type MarketSelection } from "./markets.ts";
+import { canonicalLegacyForecastSelection, legacyForecastMarketKey } from "./legacy-goal-market-identities.ts";
 import { z } from "zod";
 import { binaryGoalLines } from "./goal-market-lines.ts";
 import { publicPolicy } from "./public-policy.ts";
@@ -55,6 +56,13 @@ export function allowedSlipMarketOutcomes(family: SlipMarketFamily, criteria: Re
     automaticSides.some((side) => selection.startsWith(`${side}-`)));
 }
 
+export function automaticSlipGroup(family: SlipMarketFamily, selection: SlipMarketSelection,
+  criteria: Parameters<typeof allowedSlipMarketOutcomes>[1]): SlipMarketFamily | SlipTeamGoalSide | null {
+  if (family !== "team-goals") return criteria.outcomes?.[family] === undefined ? family : null;
+  const side = selection.startsWith("home-") ? "home" : "away";
+  return slipTeamGoalMode(criteria.outcomes?.[family], criteria.automaticTeamGoals, side) === "automatic" ? side : null;
+}
+
 const teamOutcomeMaximumLength = teamSelections.join(",").length;
 export const slipMarketOutcomeMaximumLength = (family: SlipMarketFamily) => family === "team-goals" ? teamOutcomeMaximumLength : 256;
 
@@ -85,6 +93,19 @@ export function isSlipGoalExtensionSelection(selection: unknown) {
 
 export function total15Direction(selection: Total15SlipSelection): "over" | "under" {
   return selection === "over-1.5" ? "over" : "under";
+}
+
+export function canonicalSlipOutcome(family: SlipMarketFamily, selection: SlipMarketSelection) {
+  const extension = additionalSlipGoalSelection(selection);
+  if (extension?.family === family) return { marketKey: extension.key, pickKey: selection === extension.over ? "over" : "under" };
+  if (family === "total-goals" && isTotal15SlipSelection(selection)) {
+    return { marketKey: "goal:full-time:totals:total:1.5:binary", pickKey: total15Direction(selection) };
+  }
+  if (isMarketFamily(family)) {
+    const pickKey = canonicalLegacyForecastSelection(family, selection);
+    if (pickKey) return { marketKey: legacyForecastMarketKey(family), pickKey };
+  }
+  return null;
 }
 
 /** The two complementary probabilities are from the same sealed goal-model revision. */

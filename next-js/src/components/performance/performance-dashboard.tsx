@@ -3,7 +3,7 @@
 import { DateTimeField } from "@/components/ui/date-time-field";
 import { loadPerformanceLeagues, loadPerformancePublications } from "@/app/_components/performance-load-more";
 
-import { Suspense, use, useCallback, useEffect, useState, useTransition, type ReactNode } from "react";
+import { Suspense, use, useCallback, useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { ServerThemeUntilHydrated } from "@/styles/provider";
 import { LoadingTheme } from "@/styles/loading-theme";
@@ -18,6 +18,8 @@ import { parseReportingDate } from "@/domain/calendar";
 import { isMarketFamily } from "@/domain/markets";
 import { officialPerformanceMarketGroups, performanceResearchFamilies } from "@/domain/performance";
 import { marketDisplayName, marketDisplayPick } from "@/domain/prediction-label";
+import { groupPredictionMarketOptions, orderPredictionMarketRows, predictionMarketFilterOptions,
+  sectionPredictionMarketRows } from "@/domain/prediction-market-filter-options";
 import { createMessages, type Messages } from "@/i18n/messages";
 import { Button, ButtonLink, SelectInput, TextLink } from "@/components/ui/controls";
 import { EmptyState } from "@/components/ui/feedback";
@@ -26,6 +28,8 @@ import { ShowMore } from "@/components/ui/show-more";
 import { appendUniqueRecords, useAppendRequest } from "@/components/ui/use-append-request";
 import { SlipCard } from "@/components/slips/slip-card";
 import { SlipList } from "@/components/slips/slip-styles";
+
+const performancePickIds = officialPerformanceMarketGroups.flatMap(({ picks }) => picks.map(({ id }) => id));
 import { PerformanceSummary } from "./performance-summary";
 import { EvidenceList, MarketGrid, MetricList, PerformanceFilterPanel, PerformanceFilters, PerformanceSections, PerformanceTable, TableFrame } from "./performance-styles";
 
@@ -172,6 +176,8 @@ function usePerformanceAppend<T>(source: object | null, initial: PerformanceWind
 /** Independent reads stream into their existing positions; filters and headings render immediately. */
 export function PerformanceDashboard({ locale, filters, report, history, reportPromise, historyPromise, historyPage }: PerformanceDashboardProps) {
   const m = createMessages(locale), page = historyPage ?? history?.page ?? 1;
+  const marketSections = useMemo(() => sectionPredictionMarketRows(orderPredictionMarketRows(groupPredictionMarketOptions(
+    predictionMarketFilterOptions(createMessages(locale), performancePickIds)))), [locale]);
   const historyScope = [filters.from, filters.to, filters.slipStatus, page].join(":");
   const [confirmedHistory, setConfirmedHistory] = useState<{ scope: string; value: PublishedSlipHistory } | null>(null);
   const retainedHistory = confirmedHistory?.scope === historyScope ? confirmedHistory.value : history;
@@ -188,13 +194,15 @@ export function PerformanceDashboard({ locale, filters, report, history, reportP
         <DateTimeField label={m.text("performance.to")} name="to" required defaultValue={filters.to} />
         <SelectInput label={m.text("performance.market")} name="market" defaultValue={filters.market}>
           <option value="all">{m.text("performance.allMarkets")}</option>
-          {officialPerformanceMarketGroups.map(({ family, label, picks }) => {
-            const familyLabel = isMarketFamily(family) ? marketDisplayName(m, { market: family }) : label;
-            return <optgroup key={family} label={familyLabel}>
-              <option value={family}>{familyLabel}</option>
-              {picks.map(({ id, label: pickLabel }) => <option key={id} value={id}>{pickLabel}</option>)}
-            </optgroup>;
-          })}
+          {officialPerformanceMarketGroups.map(({ family, label }) => <option key={family} value={family}>
+            {isMarketFamily(family) ? marketDisplayName(m, { market: family }) : label}
+          </option>)}
+          {[...marketSections].flatMap(([period, families]) => [...families].map(([family, rows]) =>
+            <optgroup key={`${period}:${family}`} label={`${period} · ${family}`}>
+              {rows.flatMap((row) => row.map(({ id, marketLabel, label }) => <option key={id} value={id}>
+                {`${marketLabel} · ${label}`}
+              </option>))}
+            </optgroup>))}
         </SelectInput>
         <SelectInput label={m.text("performance.source")} name="source" defaultValue={filters.source}>
           <option value="combined">{m.text("performance.combined")}</option><option value="ai">{m.text("performance.ai")}</option>

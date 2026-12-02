@@ -102,6 +102,8 @@ export function resetFeedFilterSection(draft: FeedQuery, section: FeedFilterSect
       const reset = { ...draft, markets: [...defaultMarkets], page: 1 };
       delete reset.marketPicks;
       delete reset.marketAutomatic;
+      delete reset.marketAll;
+      delete reset.marketExcluded;
       return reset;
     }
     case "limits": {
@@ -117,6 +119,7 @@ export function resetFeedFilterSection(draft: FeedQuery, section: FeedFilterSect
 export function resetFeedFilters(query: FeedQuery): FeedQuery {
   const reset = { ...query };
   delete reset.time; delete reset.result; delete reset.summary; delete reset.marketPicks; delete reset.marketAutomatic;
+  delete reset.marketAll; delete reset.marketExcluded;
   delete reset.interval; delete reset.minimumConfidence; delete reset.oddsRequired;
   return { ...reset, ...matchFeedPageDefaults, status: "all", search: "", leagues: [], countries: [], markets: [...defaultMarkets],
     odds: null, page: 1 };

@@ -102,10 +102,12 @@ test('stored anonymous match detail and history on genuine isolated MySQL', { ti
       assert.equal(summary.status, 'complete'); assert.equal(summary.outcomes.changed, 1);
       const rightsOff = storedMatchDetailResponseSchema.parse(await read(state));
       assert.deepEqual(rightsOff.odds, []); assert.deepEqual(rightsOff.fixture.prices, []);
+      assert.equal(rightsOff.bookmakerOdds == null, true);
       const detailWithOdds = createMatchDetailService({ database: p.a, clock: { now: () => readAt }, providerOdds: true });
       const priced = storedMatchDetailResponseSchema.parse(await detailWithOdds.query(state.fixture.id));
       assert.deepEqual(priced.snapshot, rightsOff.snapshot, 'odds never enter the immutable revision');
       assert.deepEqual(priced.fixture.forecast, rightsOff.fixture.forecast, 'AI probabilities are not replaced by market-implied ones');
+      assert.deepEqual(priced.exactPicks, rightsOff.exactPicks, 'odds availability does not change exact pick records');
       assert.deepEqual(priced.odds.map((group) => group.family), ['match-result', 'double-chance', 'total-goals', 'both-teams-to-score']);
       const prices = { 'match-result': ['1.85', '3.40', '4.20'], 'double-chance': ['1.25', '1.80', '1.30'], 'total-goals': ['1.90', '1.95'],
         'both-teams-to-score': ['1.80', '2.00'] };
@@ -122,7 +124,9 @@ test('stored anonymous match detail and history on genuine isolated MySQL', { ti
         assert.equal(price.selection, pick.market.selection);
         assert.equal(price.price, group.selections.find((item) => item.selection === pick.market.selection).price);
       }
-      assert.doesNotMatch(JSON.stringify(priced), /Synthetic bookmaker|bookmakerExternalId|snapshotId|basisJson/u);
+      assert.equal(priced.bookmakerOdds.books[0].name, 'Synthetic bookmaker');
+      assert.doesNotMatch(JSON.stringify(priced.odds), /Synthetic bookmaker/u);
+      assert.doesNotMatch(JSON.stringify(priced), /bookmakerExternalId|snapshotId|basisJson/u);
 
       const selection = priced.fixture.prices.find((price) => price.family === 'match-result').selection;
       const setPrice = (price) => p.a.query((tx) => tx.$executeRaw`UPDATE FixtureOddsPrice

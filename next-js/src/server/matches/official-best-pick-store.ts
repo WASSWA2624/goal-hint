@@ -6,7 +6,7 @@ import { decideOfficialBestPick, officialBestPickDecisionSchema, officialBestPic
 import { evidenceFingerprint, evidenceSerialize, freezeEvidence } from "../evidence/evidence-input.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 import { storedCurrentBookmakerQuotes } from "../odds/odds-mysql-store.ts";
-import { readFixturePickPredictions } from "../predictions/fixture-pick-store.ts";
+import { readFixturePickPredictions, type FixturePickPrediction } from "../predictions/fixture-pick-store.ts";
 import { historyFail } from "../predictions/history-contract.ts";
 import { assertHistorySeal, historyJson, historyTime } from "../predictions/history-read.ts";
 
@@ -30,16 +30,20 @@ export async function estimateOfficialBestPick(tx: Prisma.TransactionClient, occ
   loadQuotes: () => Promise<LocalFeaturedBookmakerQuotes | undefined>): Promise<OfficialBestPickDecision | undefined> {
   const rows = (await readFixturePickPredictions(tx, [occurrence.revisionId])).get(occurrence.revisionId);
   if (!rows) return undefined;
-  const outcomes = rows.flatMap((row) => row.fixtureId === occurrence.fixtureId && row.cycleId === occurrence.cycleId &&
+  const outcomes = officialPickOutcomes(rows, occurrence);
+  const quotesPermitted = options.oddsPermitted();
+  const quotes = quotesPermitted && outcomes.some(({ confidence }) => confidence >= options.policy.minimumConfidence) ? await loadQuotes() : undefined;
+  return decideOfficialBestPick({ ...occurrence, outcomes, quotesPermitted, quotes }, options.policy);
+}
+
+export function officialPickOutcomes(rows: readonly FixturePickPrediction[], occurrence: Pick<DecisionOccurrence, "fixtureId" | "cycleId">) {
+  return rows.flatMap((row) => row.fixtureId === occurrence.fixtureId && row.cycleId === occurrence.cycleId &&
     row.status === "estimated" && row.source === "local-engine" && row.probability !== null && row.confidence !== null &&
     row.modelVersion !== null && row.lossProbability !== null && row.pushProbability !== null && row.halfWinProbability !== null &&
     row.halfLossProbability !== null ? [{ marketKey: row.marketKey, selection: row.pickKey, confidence: row.confidence,
       modelVersion: row.modelVersion, calibrationVersion: row.calibrationVersion, settlementProbabilities: {
         win: row.probability, loss: row.lossProbability, push: row.pushProbability, "half-win": row.halfWinProbability, "half-loss": row.halfLossProbability,
       } }] : []);
-  const quotesPermitted = options.oddsPermitted();
-  const quotes = quotesPermitted && outcomes.some(({ confidence }) => confidence >= options.policy.minimumConfidence) ? await loadQuotes() : undefined;
-  return decideOfficialBestPick({ ...occurrence, outcomes, quotesPermitted, quotes }, options.policy);
 }
 
 type CurrentDecisionRow = {

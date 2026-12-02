@@ -4,6 +4,7 @@ import { getPublicationDeadline, getReportingDate, utcInstantFromEpochMillisecon
 import { feedQueryRules, getFeedToday, type FeedParameters } from "../../domain/feed-query.ts";
 import { storedMatchFeedResponseSchema, type StoredMatchFeedResponse } from "../../domain/match-feed.ts";
 import { isMarketFamily } from "../../domain/markets.ts";
+import type { OfficialBestPickPolicy } from "../../domain/official-best-pick.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
 import { isDevelopmentDemo } from "../../domain/development-demo.ts";
 import { scheduledSlipMatchStates } from "../../domain/slip-match-state.ts";
@@ -16,6 +17,7 @@ import type { SlipBuildPageResult } from "../../domain/slip-page.ts";
 import { MatchFeedError } from "../matches/feed-error.ts";
 import { approvedSlipJointModel, type SlipJointModelBinding } from "./joint-model.ts";
 import type { SlipCohortReader } from "./slip-cohort.ts";
+import { hasAutomaticSlipPicks } from "./slip-automatic.ts";
 export type { SlipJointModelBinding } from "./joint-model.ts";
 
 export const slipReadRules = Object.freeze({ pageSize: feedQueryRules.maximumPageSize, maximumRecords: slipCohortRules.maximumRecords });
@@ -30,6 +32,7 @@ export function createSlipBuildService(options: Readonly<SlipReadSource & {
   clock?: Clock;
   /** Effective public odds policy. Tests alone override it to exercise priced stored projections. */
   providerOdds?: boolean;
+  officialBestPick?: () => OfficialBestPickPolicy;
   build?: typeof buildSlips;
   recheck?: (slips: readonly BuiltSlip[], asOf: number) => Promise<ReadonlySet<string>>;
   jointModel?: SlipJointModelBinding | (() => SlipJointModelBinding | null) | null;
@@ -64,6 +67,8 @@ export function createSlipBuildService(options: Readonly<SlipReadSource & {
       let first: StoredMatchFeedResponse | null = null, partialCoverage = false, searchLimited = false;
       if (options.readCohort) {
         readStage = "read-cohort";
+        const automatic = !options.build && options.officialBestPick && hasAutomaticSlipPicks(criteria)
+          ? { criteria, policy: options.officialBestPick() } : undefined;
         const goals = allowedSlipMarketOutcomes("total-goals", criteria), primaryBookmakerOnly = !!(joint || options.build);
         const teamGoals = allowedSlipMarketOutcomes("team-goals", criteria);
         const additionalGoalKeys = primaryBookmakerOnly ? [] : additionalSlipGoalMarkets.flatMap((market) => {
@@ -77,6 +82,7 @@ export function createSlipBuildService(options: Readonly<SlipReadSource & {
           ? extendedOnly ? "only" : "include" : undefined;
         const cohort = slipCohortSchema.parse(await options.readCohort(parameters, {
           locale, ...(primaryBookmakerOnly ? { primaryBookmakerOnly: true } : {}), ...(total15 ? { total15 } : {}),
+          ...(automatic ? { automatic } : {}),
           ...(additionalGoalKeys.length ? { additionalGoals: { keys: additionalGoalKeys, only: extendedOnly } } : {}),
         }, pinnedClock));
         readStage = "validate-cohort";
@@ -89,6 +95,7 @@ export function createSlipBuildService(options: Readonly<SlipReadSource & {
           const total15Forecast = cohort.total15Forecasts?.[record.fixtureId];
           const additionalGoalForecast = cohort.additionalGoalForecasts?.[record.fixtureId];
           return { ...record, selectionPrices: cohort.selectionPrices[record.fixtureId]!, ...(total15Forecast ? { total15Forecast } : {}),
+            ...(automatic ? { automaticPicks: cohort.automaticPicks?.[record.fixtureId] ?? [] } : {}),
             ...(additionalGoalForecast ? { additionalGoalForecast } : {}) };
         }));
       } else {

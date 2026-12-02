@@ -278,15 +278,17 @@ test('November replay has one display across feed, exact outcome and detail whil
     assert.equal((await exact('total-goals:over-1.5')).total, 0);
     const unified = (filter) => feed.query({ date, ...filter }, scope);
     const teamAutomatic = await unified({ marketAuto: 'team-goals' });
-    assert.equal(teamAutomatic.total, 1);
-    assert.equal(teamAutomatic.records[0].retrospective.pick.key, homeGoals.key);
-    assert.equal(teamAutomatic.records[0].retrospective.pick.probability, 0.79);
+    assert.equal(teamAutomatic.total, 0, 'Automatic requires verified price and evidence for the archived outcome');
+    const teamAll = await unified({ marketAll: 'team-goals' });
+    assert.equal(teamAll.total, 1);
+    assert.equal(teamAll.records[0].retrospective.pick.key, homeGoals.key);
+    assert.equal(teamAll.records[0].retrospective.pick.probability, 0.79);
     assert.equal((await unified({ marketAuto: '', marketPick: awayUnder })).records[0].retrospective.pick.key, awayGoals.key);
     assert.equal((await unified({ marketAuto: '', marketPick: homeUnder })).records[0].retrospective.pick.key, homeGoals.key);
     assert.equal((await unified({ marketAuto: '', marketPick: feedMarketPickId(homeGoals.key, 'over') })).total, 0);
     assert.equal((await unified({ marketAuto: 'team-goals', marketPick: 'match-result:away-win' })).records[0].retrospective.pick.key, 'match-result');
-    assert.equal((await unified({ marketAuto: 'match-result', marketPick: awayUnder, prob: '0-80' })).total, 0,
-      'probability limits continue to apply to the highest-ranked eligible stored pick');
+    assert.equal((await unified({ marketAuto: 'match-result', marketPick: awayUnder, prob: '0-80' })).records[0].retrospective.pick.key, awayGoals.key,
+      'the permitted manual outcome remains available when the Automatic group abstains');
     const marketScope = { date, market: 'total-goals', prob: '70-71', picks: 'only', sort: 'probability' };
     assert.equal((await feed.query(marketScope, scope)).records[0].retrospective.pick.probability, 0.71);
     assert.equal((await feed.query({ ...marketScope, marketPick: 'total-goals:under-1.5' }, scope)).total, 1);
@@ -434,8 +436,10 @@ test('November replay has one display across feed, exact outcome and detail whil
     assert.equal((await archiveFeed({ marketPick: half15 })).records[0].filteredPrediction.probability, 0.75);
     assert.equal((await archiveFeed({ marketPick: 'total-goals:over-1.5' })).total, 0, 'similar full-time label stays a separate known identity');
     const regulation = await archiveFeed({ marketAuto: 'total-goals', prob: '85-100' });
-    assert.equal(regulation.total, 1);
-    assert.equal(regulation.records[0].filteredPrediction.key, feedMarketPickIdentity(full65).marketKey);
+    assert.equal(regulation.total, 0, 'unpriced archival forecasts do not qualify for Automatic');
+    const regulationAll = await archiveFeed({ marketAll: 'total-goals', prob: '85-100' });
+    assert.equal(regulationAll.total, 1);
+    assert.equal(regulationAll.records[0].filteredPrediction.key, feedMarketPickIdentity(full65).marketKey);
     assert.equal((await archiveFeed({ marketAuto: '', marketPick: 'total-goals:over-1.5' })).total, 0,
       'a manual regulation threshold stays exact in unified mode');
     const archivedOptions = await readStoredFeedMarkets(p.a, [39], false);

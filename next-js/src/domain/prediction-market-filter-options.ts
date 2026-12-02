@@ -38,7 +38,7 @@ function filterOption(messages: Messages, { definition, family, id, marketKey, s
   const label = marketDisplayPick(messages, selection, context), short = predictionLabel(messages, selection, context);
   const qualifier = rule.kind === "asian-total" ? messages.text("feed.filters.marketAsianTotal") : "";
   const code = periodShortForms[definition.period];
-  return { id, family, marketKey, definition, period, subject, scopeKey, label, qualifier, ...numericTerms(rule),
+  return { id, family, familyLabel, marketKey, definition, period, marketLabel: bareName, subject, scopeKey, label, qualifier, ...numericTerms(rule),
     category: feedAutomaticMarketFamily({ family, definition }),
     side: totals && rule.metric !== "total" ? rule.metric : null,
     selectionOrder: definition.selections.indexOf(choice),
@@ -65,4 +65,24 @@ export function groupPredictionMarketOptions(options: readonly PredictionMarketF
     else rows.set(option.marketKey, [option]);
   }
   return [...rows.values()];
+}
+
+export type PredictionMarketRow = readonly PredictionMarketFilterOption[];
+
+export function orderPredictionMarketRows(rows: readonly PredictionMarketRow[]) {
+  return goalMarketPeriods.flatMap((period) => rows.filter((row) => row[0]?.definition.period === period));
+}
+
+export function sectionPredictionMarketRows(rows: readonly PredictionMarketRow[]) {
+  const sections = new Map<string, Map<string, PredictionMarketRow[]>>();
+  for (const row of rows) {
+    const option = row[0];
+    if (!option) continue;
+    let families = sections.get(option.period);
+    if (!families) sections.set(option.period, families = new Map());
+    const market = families.get(option.familyLabel);
+    if (market) market.push(row);
+    else families.set(option.familyLabel, [row]);
+  }
+  return sections;
 }

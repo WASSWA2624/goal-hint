@@ -567,11 +567,15 @@ export async function hasRetainedPreMatchQuoteCandidates(tx: Tx, fixtureId: stri
 
 /** Freeze only sealed observations available before the effective lock, using actual database time for retention. */
 export async function storedCutoffFeaturedBookmakerQuotes(tx: Tx, fixture: BookmakerFixture & { decisionAt: number }, auditedAt: number) {
-  const { fixtureId, kickoffAt, decisionAt } = fixture;
-  if (kickoffAt === null || !Number.isSafeInteger(decisionAt) || decisionAt < 0 || decisionAt >= kickoffAt ||
-    !Number.isSafeInteger(auditedAt) || decisionAt >= auditedAt) return undefined;
-  return (await readHistoricalBookmakerQuotes(tx, [fixture], auditedAt, localFeaturedBookmakerBetIds, true,
-    new Map([[fixtureId, decisionAt]]), true)).get(fixtureId);
+  return (await storedCutoffCohortBookmakerQuotes(tx, [fixture], auditedAt)).get(fixture.fixtureId);
+}
+
+export function storedCutoffCohortBookmakerQuotes(tx: Tx, fixtures: readonly (BookmakerFixture & { decisionAt: number })[], auditedAt: number,
+  betIds: readonly number[] = localFeaturedBookmakerBetIds) {
+  const eligible = fixtures.filter(({ kickoffAt, decisionAt }) => kickoffAt !== null && Number.isSafeInteger(decisionAt) &&
+    decisionAt >= 0 && decisionAt < kickoffAt && Number.isSafeInteger(auditedAt) && decisionAt < auditedAt);
+  return readHistoricalBookmakerQuotes(tx, eligible, auditedAt, betIds, true,
+    new Map(eligible.map(({ fixtureId, decisionAt }) => [fixtureId, decisionAt])), true);
 }
 
 export function exactTotal15Odds(values: readonly StoredBookmakerValue[], checkedAt: number): Total15Odds | null {

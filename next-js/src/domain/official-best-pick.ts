@@ -44,7 +44,10 @@ export const featuredPickDecisionSchema = z.union([localFeaturedDecisionSchema, 
 export type FeaturedPickDecision = Readonly<z.infer<typeof featuredPickDecisionSchema>>;
 
 type OfficialOutcome = LocalFeaturedOutcome & Readonly<{ confidence: number; modelVersion: string; calibrationVersion: string | null }>;
-type OfficialInput = Omit<FeaturedDecisionInput, "outcomes"> & Readonly<{ outcomes: readonly OfficialOutcome[] }>;
+type OfficialInput = Omit<FeaturedDecisionInput, "outcomes"> & Readonly<{
+  outcomes: readonly OfficialOutcome[];
+  acceptQuote?: (pick: OfficialOutcome, quote: LocalFeaturedQuote) => boolean;
+}>;
 
 export function officialBestPickQuoteIsCurrent(quote: LocalFeaturedQuote, asOf: number, policy: OfficialBestPickPolicy): boolean {
   return Boolean(quote.snapshotId && quote.receiptId) && quote.observedAt <= quote.checkedAt && quote.checkedAt <= asOf &&
@@ -88,7 +91,8 @@ export function decideOfficialBestPick(input: OfficialInput, policy: OfficialBes
     if (!binding) return [];
     const offers = books.flatMap((book) => {
       const offer = inspectExactLocalFeaturedQuote(book, binding, decisionAt);
-      return offer && "quote" in offer && officialBestPickQuoteIsCurrent(offer.quote, decisionAt, policy) ? [offer] : [];
+      return offer && "quote" in offer && officialBestPickQuoteIsCurrent(offer.quote, decisionAt, policy) &&
+        (input.acceptQuote?.(pick, offer.quote) ?? true) ? [offer] : [];
     }).sort((left, right) => comparePrice(left.price.scaled, right.price.scaled) || left.quote.bookmakerId - right.quote.bookmakerId);
     const best = offers[0];
     if (!best) return [];

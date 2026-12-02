@@ -19,7 +19,7 @@ import { publicPolicy } from "@/domain/public-policy";
 import { fullDayKickoffTime } from "@/domain/kickoff-time";
 import { defaultSlipCriteria, parseSlipCriteria, serializeSlipCriteria, SlipCriteriaError, slipInputFields,
   type SlipCriteria, type SlipInputs } from "@/domain/slip-builder";
-import { activeSlipMarketOutcomes, setSlipMarketAutomatic, setSlipMarketFilterParameters, setSlipMarketOutcome, slipMarketFilterDraft,
+import { activeSlipMarketOutcomes, setSlipMarketFilterParameters, setSlipMarketGroupAutomatic, setSlipMarketGroupOutcomes, slipMarketFilterDraft,
   toggleSlipMarket, type SlipMarketFilterDraft } from "@/domain/slip-market-filter-draft";
 import type { SlipMarketFamily } from "@/domain/slip-markets";
 import { createMessages } from "@/i18n/messages";
@@ -418,8 +418,9 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
       setError(current => issueGroup(current) === "kickoff" ? null : current);
     },
     onMarketToggle: family => setMarketDraft(current => toggleSlipMarket(current, family)),
-    onAutomaticChange: (family, checked) => setMarketDraft(current => setSlipMarketAutomatic(current, family, checked)),
-    onOutcomeChange: (family, selection, checked) => setMarketDraft(current => setSlipMarketOutcome(current, family, selection, checked)),
+    onAutomaticChange: (family, checked, side) => setMarketDraft(current => setSlipMarketGroupAutomatic(current, family, checked, side)),
+    onOutcomesChange: (family, selections, checked, side) =>
+      setMarketDraft(current => setSlipMarketGroupOutcomes(current, family, selections, checked, side)),
     onReuseChange: setReuse,
     resetKickoffOnFeedback: true,
   });

@@ -15,7 +15,7 @@ export const slipPricePageRules = Object.freeze({
 
 /** Supplemental prices for published alternatives. The ordinary feed's selected-pick prices remain unchanged.
  * Freshness and public display permission come from the stored projection, not a browser age heuristic. */
-const slipSelectionPriceSchema = z.strictObject({
+export const slipSelectionPriceSchema = z.strictObject({
   ...fixturePriceSchema.shape, family: slipMarketFamilySchema, price: slipQuoteOddsSchema, bookmaker: slipBookmakerSchema.optional(),
 }).refine(({ basis, bookmaker, price, recovery, providerUpdatedAt, retrievedAt }) =>
   (!bookmaker || basis === "bookmaker") && (bookmaker ? parseDecimalOdds(price) !== null : recovery || /^\d+\.\d{2}$/u.test(price)) &&

@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { parseReportingDate } from "./calendar.ts";
 import { storedMatchFeedRecordSchema } from "./match-feed.ts";
-import { refineSlipPricePools, slipPricePageRules, slipSelectionPricesSchema } from "./slip-price-page.ts";
-import { additionalSlipGoalMarket, additionalSlipGoalMarkets, matchesSlipForecast,
-  type AdditionalSlipGoalMarketKey, type SlipAdditionalGoalForecast, type SlipTotal15Forecast } from "./slip-markets.ts";
+import { refineSlipPricePools, slipPricePageRules, slipSelectionPriceSchema, slipSelectionPricesSchema } from "./slip-price-page.ts";
+import { additionalSlipGoalMarket, additionalSlipGoalMarkets, isSlipMarketSelection, matchesSlipForecast, slipMarketFamilies, slipMarketFamilySchema,
+  type AdditionalSlipGoalMarketKey, type SlipAdditionalGoalForecast, type SlipMarketSelection, type SlipTotal15Forecast } from "./slip-markets.ts";
 import { slipForecastReferenceSchema } from "./slip-forecast-reference.ts";
 import { slipSelectionSnapshotSchema } from "./slip-snapshot.ts";
 import type { SlipSelection } from "./slip-builder.ts";
@@ -12,6 +12,14 @@ export const slipCohortRules = Object.freeze({ maximumRecords: 500, hydrationBat
 const date = z.string().refine((value) => { try { parseReportingDate(value); return true; } catch { return false; } });
 const instant = z.number().int();
 const probability = z.number().finite().min(0).max(1);
+const automaticPicks = z.array(z.strictObject({
+  family: slipMarketFamilySchema,
+  selection: z.custom<SlipMarketSelection>((selection) => typeof selection === "string"),
+  probability,
+  prices: z.array(slipSelectionPriceSchema).min(1).max(slipPricePageRules.maximumBookmakersPerFixture),
+}).refine(({ family, selection, prices }) => isSlipMarketSelection(family, selection) &&
+  prices.every((price) => price.family === family && price.selection === selection && price.bookmaker && !price.recovery) &&
+  new Set(prices.map((price) => price.bookmaker!.id)).size === prices.length)).max(slipMarketFamilies.length + 1);
 const source = z.enum(["ai-score-distribution", "local-poisson"]);
 export const slipTotal15ForecastSchema = z.strictObject({
   reference: slipForecastReferenceSchema,
@@ -34,6 +42,7 @@ export const slipAdditionalGoalForecastSchema = z.strictObject({
 export const slipCohortSchema = z.strictObject({
   records: z.array(storedMatchFeedRecordSchema).max(slipCohortRules.maximumRecords),
   selectionPrices: slipSelectionPricesSchema,
+  automaticPicks: z.record(z.uuid(), automaticPicks).optional(),
   total15Forecasts: z.record(z.uuid(), slipTotal15ForecastSchema).optional(),
   additionalGoalForecasts: z.record(z.uuid(), slipAdditionalGoalForecastSchema).optional(),
   featuredSelections: z.array(slipSelectionSnapshotSchema.transform(value => value as SlipSelection)).max(
@@ -47,6 +56,14 @@ export const slipCohortSchema = z.strictObject({
     context.addIssue({ code: "custom", message: "Incoherent bounded slip cohort." });
   }
   const byFixture = new Map(value.records.map((record) => [record.fixtureId, record]));
+  for (const [fixtureId, picks] of Object.entries(value.automaticPicks ?? {})) {
+    const record = byFixture.get(fixtureId);
+    const groups = picks.map(({ family, selection }) => family === "team-goals" ? selection.split("-", 1)[0] : family);
+    if (!record?.forecast || !record.cycleId || new Set(groups).size !== picks.length || picks.some(({ prices }) =>
+      prices.some(({ retrievedAt, providerUpdatedAt }) => retrievedAt > value.asOf || providerUpdatedAt !== null && providerUpdatedAt > value.asOf))) {
+      context.addIssue({ code: "custom", path: ["automaticPicks", fixtureId], message: "Automatic picks must match this fixture and observation." });
+    }
+  }
   const featured = new Map<string, { original: SlipSelection; books: Set<number> }>();
   for (const [index, selection] of (value.featuredSelections ?? []).entries()) {
     const { fixtureId, bookmaker, forecast, offer } = selection, record = byFixture.get(fixtureId);

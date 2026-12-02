@@ -46,10 +46,47 @@ export function setSlipMarketOutcome(draft: SlipMarketFilterDraft, family: SlipM
   return { ...draft, automatic, outcomes: { ...draft.outcomes, [family]: choices }, automaticTeamGoals };
 }
 
-export function activeSlipMarketOutcomes({ markets, outcomes, automatic }: SlipMarketFilterDraft): Outcomes {
+function activeTeamAutomaticSides(draft: SlipMarketFilterDraft): readonly SlipTeamGoalSide[] {
+  if (!draft.markets.includes("team-goals")) return [];
+  return draft.automatic.includes("team-goals") ? slipTeamGoalSides : draft.automaticTeamGoals;
+}
+
+function manualGroupOutcomes(draft: SlipMarketFilterDraft, family: SlipMarketFamily): readonly SlipMarketSelection[] {
+  if (draft.automatic.includes(family)) return [];
+  const choices = draft.outcomes[family] ?? [];
+  return family === "team-goals" ? choices.filter(choice =>
+    !draft.automaticTeamGoals.some(side => slipTeamGoalSelections(side).includes(choice))) : choices;
+}
+
+function updateMarketMembership(draft: SlipMarketFilterDraft, family: SlipMarketFamily): SlipMarketFilterDraft {
+  const active = draft.automatic.includes(family) || manualGroupOutcomes(draft, family).length > 0 ||
+    (family === "team-goals" && draft.automaticTeamGoals.length > 0);
+  return { ...draft, markets: slipMarketFamilies.filter(value => value === family ? active : draft.markets.includes(value)) };
+}
+
+export function setSlipMarketGroupAutomatic(draft: SlipMarketFilterDraft, family: SlipMarketFamily, checked: boolean,
+  side?: SlipTeamGoalSide): SlipMarketFilterDraft {
+  if (!side || family !== "team-goals") return updateMarketMembership(setSlipMarketAutomatic(draft, family, checked), family);
+  const previous = activeTeamAutomaticSides(draft);
+  const automaticSides = slipTeamGoalSides.filter(value => value === side ? checked : previous.includes(value));
+  const allAutomatic = automaticSides.length === slipTeamGoalSides.length;
+  return updateMarketMembership({ ...setSlipMarketAutomatic(draft, family, allAutomatic),
+    automaticTeamGoals: allAutomatic ? [] : automaticSides }, family);
+}
+
+export function setSlipMarketGroupOutcomes(draft: SlipMarketFilterDraft, family: SlipMarketFamily, selections: readonly SlipMarketSelection[],
+  checked: boolean, side?: SlipTeamGoalSide): SlipMarketFilterDraft {
+  if (selections.length === 0) return draft;
+  const previous = draft.outcomes[family] ?? [];
+  const choices = checked ? [...new Set([...previous, ...selections])] : previous.filter(choice => !selections.includes(choice));
+  return setSlipMarketGroupAutomatic({ ...draft, outcomes: { ...draft.outcomes, [family]: choices } }, family, false, side);
+}
+
+export function activeSlipMarketOutcomes(draft: SlipMarketFilterDraft): Outcomes {
+  const { markets } = draft;
   return Object.fromEntries(markets.flatMap(family => {
-    const choices = outcomes[family];
-    return !automatic.includes(family) && choices?.length ? [[family, choices]] : [];
+    const choices = manualGroupOutcomes(draft, family);
+    return choices.length ? [[family, choices]] : [];
   }));
 }
 

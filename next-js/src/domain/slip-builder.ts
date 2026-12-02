@@ -9,7 +9,7 @@ import { publicPolicy } from "./public-policy.ts";
 import type { SlipForecastReference } from "./slip-forecast-reference.ts";
 import { slipProbabilityLowerBound } from "./slip-probability.ts";
 import type { EditorialSlipOffer, SlipBookmaker } from "./slip-quote.ts";
-import { additionalSlipGoalMarket, allowedSlipMarketOutcomes, isSlipGoalExtensionSelection, isSlipMarketFamily, isSlipMarketSelection, matchesSlipForecast,
+import { additionalSlipGoalMarket, allowedSlipMarketOutcomes, automaticSlipGroup, isSlipGoalExtensionSelection, isSlipMarketFamily, isSlipMarketSelection, matchesSlipForecast,
   slipMarketFamilies, slipMarketOutcomeMaximumLength, slipMarketSelections, type SlipAdditionalGoalForecast, type SlipMarketFamily, type SlipMarketSelection,
   slipTeamGoalSides, type SlipTeamGoalSide, type SlipTotal15Forecast } from "./slip-markets.ts";
 export type { SlipForecastReference } from "./slip-forecast-reference.ts";
@@ -50,8 +50,12 @@ export type SlipInputs = Partial<Record<typeof slipInputFields[number], string>>
 export type SlipSelectionPrice = Omit<StoredMatchFeedRecord["prices"][number], "family"> & Readonly<{
   family: SlipMarketFamily; bookmaker?: SlipBookmaker | undefined;
 }>;
+export type AutomaticSlipPick = Readonly<{
+  family: SlipMarketFamily; selection: SlipMarketSelection; probability: number; prices: readonly SlipSelectionPrice[];
+}>;
 export type SlipMatchRecord = StoredMatchFeedRecord & Readonly<{
   selectionPrices?: readonly SlipSelectionPrice[];
+  automaticPicks?: readonly AutomaticSlipPick[];
   total15Forecast?: SlipTotal15Forecast;
   additionalGoalForecast?: SlipAdditionalGoalForecast;
 }>;
@@ -540,13 +544,17 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
       // The feed's featured recommendation does not constrain this custom search.
       const requested = marketOutcomes.get(family)!;
       for (const selection of requested) {
-        const probability = probabilities[selection];
-        if (!isSlipMarketSelection(family, selection) || probability === undefined || !Number.isFinite(probability)) continue;
+        const publishedProbability = probabilities[selection];
+        if (!isSlipMarketSelection(family, selection) || publishedProbability === undefined || !Number.isFinite(publishedProbability)) continue;
         hasRequestedForecast = true;
+        const automatic = record.automaticPicks && automaticSlipGroup(family, selection, criteria)
+          ? record.automaticPicks.find((pick) => pick.family === family && pick.selection === selection) ?? null : undefined;
+        if (automatic === null) continue;
+        const probability = automatic?.probability ?? publishedProbability;
         if (probability < minimum || probability > maximumProbability) continue;
         let chosen: QuotedPrice | null = null, priced = false;
         const prices = considerAlternativePrices ? new Map<bigint, QuotedPrice>() : null;
-        for (const quote of quotes) {
+        for (const quote of automatic?.prices ?? quotes) {
           if (quote.family !== family || quote.selection !== selection || quote.basis !== "bookmaker" ||
             isSlipGoalExtensionSelection(selection) && !quote.bookmaker ||
             quote.retrievedAt > asOf || quote.providerUpdatedAt !== null && quote.providerUpdatedAt > asOf) continue;

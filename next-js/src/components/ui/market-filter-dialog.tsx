@@ -92,13 +92,48 @@ const TeamHeading = styled.h4`
   > span { font-weight: ${({ theme }) => theme.typography.weight.body}; }
 `;
 
-type AutomaticChoice = Readonly<{
-  checked: boolean | "mixed"; disabled?: boolean; onChange(checked: boolean): void;
-}>;
+type MarketModeChoice = Readonly<{
+  checked: boolean | "mixed";
+}> & ({ disabled?: boolean; onChange(checked: boolean): void } | { disabled: true; onChange?: undefined });
 
-export function MarketFilterCategory({ messages, family, enabled, automatic, choicesDisabled, hidden, children, ...props }: Readonly<{
+const MarketModes = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--gh-spacing-3);
+  > label { font-size: var(--gh-font-secondary); }
+`;
+
+export function marketAllCheck<Value>(choices: readonly Value[], selected: ReadonlySet<Value>): boolean | "mixed" {
+  const count = choices.filter(choice => selected.has(choice)).length;
+  if (count === 0) return false;
+  return count === choices.length ? true : "mixed";
+}
+
+export function MarketFilterModes({ messages, label, all, automatic }: Readonly<{
+  messages: Messages; label: string; all?: MarketModeChoice | undefined; automatic?: MarketModeChoice | undefined;
+}>) {
+  return <MarketModes data-market-modes>
+    {all && <MarketFilterChoice>
+      <input type="checkbox" data-market-all checked={all.checked === true} disabled={all.disabled}
+        ref={input => { if (input) input.indeterminate = all.checked === "mixed"; }}
+        aria-label={messages.text("feed.filters.allMarketPicks", { market: label })}
+        onChange={event => all.onChange?.(event.currentTarget.checked)} />
+      {messages.text("feed.filters.allPicks")}
+    </MarketFilterChoice>}
+    {automatic && <MarketFilterChoice>
+      <input type="checkbox" data-market-automatic checked={automatic.checked === true} disabled={automatic.disabled}
+        ref={input => { if (input) input.indeterminate = automatic.checked === "mixed"; }}
+        aria-label={messages.text("slips.marketAutomaticLabel", { market: label })}
+        onChange={event => automatic.onChange?.(event.currentTarget.checked)} />
+      {messages.text("slips.automatic")}
+    </MarketFilterChoice>}
+  </MarketModes>;
+}
+
+export function MarketFilterCategory({ messages, family, enabled, all, automatic, choicesDisabled, hidden, children, ...props }: Readonly<{
   messages: Messages; family: SlipMarketFamily; enabled?: Omit<ComponentProps<"input">, "type"> | undefined;
-  automatic?: AutomaticChoice | undefined; choicesDisabled?: boolean | undefined; hidden?: boolean | undefined; children: ReactNode;
+  all?: MarketModeChoice | undefined; automatic?: MarketModeChoice | undefined;
+  choicesDisabled?: boolean | undefined; hidden?: boolean | undefined; children: ReactNode;
   "aria-invalid"?: boolean | undefined; "aria-describedby"?: string | undefined;
 }>) {
   const headingId = useId(), label = marketFilterCategoryLabel(messages, family);
@@ -106,23 +141,17 @@ export function MarketFilterCategory({ messages, family, enabled, automatic, cho
     <CategoryHeading id={headingId}>
       {enabled ? <MarketFilterChoice><input {...enabled} type="checkbox" />{label}</MarketFilterChoice> : label}
     </CategoryHeading>
-    {automatic && <MarketFilterChoice>
-      <input type="checkbox" data-market-automatic checked={automatic.checked === true} disabled={automatic.disabled}
-        ref={input => { if (input) input.indeterminate = automatic.checked === "mixed"; }}
-        aria-label={messages.text("slips.marketAutomaticLabel", { market: label })}
-        onChange={event => automatic.onChange(event.currentTarget.checked)} />
-      {messages.text("slips.automatic")}
-    </MarketFilterChoice>}
+    {(all || automatic) && <MarketFilterModes messages={messages} label={label} all={all} automatic={automatic} />}
     <CategoryChoices disabled={choicesDisabled}>{children}</CategoryChoices>
   </Category>;
 }
 
-export function MarketFilterTeam({ label, status, hidden, children }: Readonly<{
-  label: string; status?: ReactNode; hidden?: boolean | undefined; children: ReactNode;
+export function MarketFilterTeam({ label, status, hidden, heading = "h4", children }: Readonly<{
+  label: string; status?: ReactNode; hidden?: boolean | undefined; heading?: "h4" | "h5"; children: ReactNode;
 }>) {
   const headingId = useId();
   return <MarketFields hidden={hidden} aria-labelledby={headingId}>
-    <TeamHeading><strong id={headingId}>{label}</strong>{status && <span>{status}</span>}</TeamHeading>
+    <TeamHeading as={heading}><strong id={headingId}>{label}</strong>{status && <span>{status}</span>}</TeamHeading>
     {children}
   </MarketFields>;
 }

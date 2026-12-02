@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { defaultSlipCriteria, parseSlipCriteria, serializeSlipCriteria } from "../src/domain/slip-builder.ts";
 import { canonicalSlipConfigurationParameters, slipConfigurationCriteria } from "../src/domain/slip-configurations.ts";
-import { activeSlipMarketOutcomes, setSlipMarketAutomatic, setSlipMarketFilterParameters, setSlipMarketOutcome,
-  slipMarketFilterDraft, toggleSlipMarket } from "../src/domain/slip-market-filter-draft.ts";
-import { allowedSlipMarketOutcomes, slipMarketFamilies, slipMarketSelections, slipTeamGoalMode } from "../src/domain/slip-markets.ts";
+import { activeSlipMarketOutcomes, setSlipMarketAutomatic, setSlipMarketFilterParameters, setSlipMarketGroupAutomatic,
+  setSlipMarketGroupOutcomes, setSlipMarketOutcome, slipMarketFilterDraft, toggleSlipMarket } from "../src/domain/slip-market-filter-draft.ts";
+import { allowedSlipMarketOutcomes, slipMarketFamilies, slipMarketSelections, slipTeamGoalMode, slipTeamGoalSelections } from "../src/domain/slip-markets.ts";
 
 const today = "2026-12-02";
 const defaults = defaultSlipCriteria(today);
@@ -40,6 +40,37 @@ test("each enabled group's explicit Automatic mode retains its inactive manual s
     assert.deepEqual(activeSlipMarketOutcomes(disabled), {});
     assert.equal(toggleSlipMarket(disabled, family).automatic.includes(family), true);
   }
+});
+
+test("All is an explicit manual set, and clearing it excludes only that market", () => {
+  const family = "total-goals", choices = slipMarketSelections[family];
+  const all = setSlipMarketGroupOutcomes(slipMarketFilterDraft(defaults), family, choices, true);
+  assert.equal(all.automatic.includes(family), false);
+  assert.deepEqual(submitted(all).outcomes[family], choices);
+  const partial = setSlipMarketGroupOutcomes(all, family, [choices[0]], false);
+  const automatic = setSlipMarketGroupAutomatic(partial, family, true);
+  assert.equal(activeSlipMarketOutcomes(automatic)[family], undefined);
+  assert.deepEqual(submitted(setSlipMarketGroupAutomatic(automatic, family, false)).outcomes[family], choices.slice(1));
+  const cleared = setSlipMarketGroupOutcomes(all, family, choices, false);
+  assert.equal(submitted(cleared).markets.includes(family), false);
+  assert.ok(submitted(setSlipMarketGroupAutomatic(cleared, family, true)).markets.includes(family));
+});
+
+test("Home and Away keep independent All and Automatic modes", () => {
+  const family = "team-goals", home = slipTeamGoalSelections("home"), away = slipTeamGoalSelections("away");
+  let draft = setSlipMarketGroupOutcomes(slipMarketFilterDraft(defaults), family, home, true, "home");
+  assert.deepEqual(submitted(draft).outcomes[family], home);
+  assert.deepEqual(submitted(draft).automaticTeamGoals, ["away"]);
+  draft = setSlipMarketGroupOutcomes(draft, family, away, true, "away");
+  assert.deepEqual(submitted(draft).outcomes[family], slipMarketSelections[family]);
+  draft = setSlipMarketGroupAutomatic(draft, family, true, "home");
+  assert.deepEqual(submitted(draft).outcomes[family], away);
+  assert.deepEqual(submitted(draft).automaticTeamGoals, ["home"]);
+  assert.deepEqual(draft.outcomes[family].filter(choice => choice.startsWith("home-")), home);
+  draft = setSlipMarketGroupOutcomes(draft, family, away, false, "away");
+  assert.equal(submitted(draft).outcomes, undefined);
+  assert.deepEqual(submitted(draft).automaticTeamGoals, ["home"]);
+  assert.deepEqual(submitted(setSlipMarketGroupAutomatic(draft, family, false, "home")).outcomes[family], home);
 });
 
 test("one Team goals Automatic mode activates both sides and retains independent exact manual choices", () => {

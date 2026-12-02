@@ -38,6 +38,7 @@ import { toFeaturedLocalDecision } from "./featured-pick-presentation.ts";
 import { readFeaturedSettlements, type FeaturedSettlementPick } from "./featured-settlement.ts";
 import { eligibleFrozenFeaturedStatus, readFrozenLocalFeaturedPicks } from "./frozen-featured-picks.ts";
 import { readOfficialFeedPerformance } from "./official-performance.ts";
+import { readFeedAutomaticPicks } from "./feed-automatic-picks.ts";
 
 const storedFeedWindowSchema = z.array(storedMatchFeedResponseSchema).min(1).max(maximumFeedWindowRecords);
 
@@ -117,7 +118,10 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
         const versions = await timedRequestPhase("list-generation", () => storedFeedVersions(tx, query, today, sourceRange,
           competitionIds, context.completedOnly, publishedOnly, historyBefore, providerOdds, publishedForecasts, predictedMatchesOnly));
         const search = await storedFeedSearch(tx, query.search, range, competitionIds, query.locale, context.completedOnly);
-        const baseSql = feedSql(query, range, competitionIds, providerOdds, search, context.completedOnly, publishedOnly, historyBefore, publishedForecasts);
+        const cohort = feedSql(query, range, competitionIds, providerOdds, search, context.completedOnly, publishedOnly, historyBefore, publishedForecasts);
+        const automatic = await readFeedAutomaticPicks(tx, query, cohort, asOf, providerOdds);
+        const baseSql = automatic.size ? feedSql(query, range, competitionIds, providerOdds, search, context.completedOnly, publishedOnly,
+          historyBefore, publishedForecasts, [...automatic.values()]) : cohort;
         const useDefaultFeatured = isDefaultFeaturedScope(query);
         const defaultMembership = publishedForecasts && useDefaultFeatured && query.picks !== "only";
         const includeSettlements = Boolean(query.result || options.includePerformance !== false);
@@ -208,8 +212,11 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
           const date = record.kickoffAt === null ? null : getReportingDate(record.kickoffAt);
           record.partialCoverage = dates.find((entry) => entry.date === date)?.authoritative !== true;
           const { projected, marketKey, selection, probability, source, priceHundredths, confidence } = pageRows.get(record.fixtureId)!;
+          const ranked = automatic.get(record.fixtureId);
+          const automaticPick = ranked && ranked.marketKey === marketKey && ranked.selection === selection ? ranked : undefined;
           const shown = marketKey != null && selection != null && probability != null && source != null
-            ? { marketKey, selection, probability, source, priceHundredths: priceHundredths ?? null, confidence: confidence ?? null } : null;
+            ? { marketKey, selection, probability: automaticPick?.probability ?? probability, source, priceHundredths: priceHundredths ?? null,
+              confidence: confidence ?? null, exactPrice: automaticPick?.priceDecimal } : null;
           const replay = replays.get(record.fixtureId);
           const frozenPick = frozen?.get(record.fixtureId);
           if (replay && shown && confidence == null) {
@@ -285,7 +292,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
       const readCached = <T>(load: () => Promise<T>, parse: (value: unknown) => T) => cache && !continuation ? timedRequestPhase("list-cache", () => {
         const descriptor = publicCacheDescriptor({ kind: "feed", locale: query.locale, now: asOf, range: sourceRange,
           deadlineAt: getDayBoundsInTimeZone(today, query.zone ?? query.time?.zone ?? publicPolicy.reportingTimeZone).endExclusive,
-          query: { ...query, ...(through === undefined ? {} : { through }), projection: 35, providerOdds, completedOnly: context.completedOnly === true,
+          query: { ...query, ...(through === undefined ? {} : { through }), projection: 36, providerOdds, completedOnly: context.completedOnly === true,
             publishedOnly, publishedForecasts, predictedMatchesOnly, includePerformance: options.includePerformance !== false, today, dates: { from: range.startDate, to: range.endDate } },
           scope: [...competitionIds].sort((a, b) => a - b), parse });
         // Keep a normal live-refresh window for busy Today pages. The same

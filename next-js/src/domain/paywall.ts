@@ -15,6 +15,8 @@ export function withoutPremiumFeedOracle(query: FeedQuery): FeedQuery {
   const safe = { ...query };
   delete safe.marketPicks;
   delete safe.marketAutomatic;
+  delete safe.marketAll;
+  delete safe.marketExcluded;
   delete safe.minimumConfidence;
   delete safe.oddsRequired;
   const sort = safe.sort.by === "probability" ? matchFeedPageDefaults.sort : safe.sort;
