@@ -26,6 +26,8 @@ Goal Hint helps adult football followers browse fixtures, understand predictions
 
 Matches, Match Details, market filters and Performance use full market and pick wording. Individual slip legs and branded exports use compact picks at every width, with **BTTS** as the only abbreviated name among the six standard markets. Phone match and slip cards give the market and pick a single line. Desktop slip legs place the probability beside the pick, for example **U 3.5 (92.8%)**. On desktop, Builder places its settings and actions together without an outer frame. [Market display](../implementation-docs/markets-and-display.md), [Builder settings](../implementation-docs/slip-builder.md).
 
+Matches and Slips use the count's font size for the outcome label and percentage on each summary card. On Slips the outcome cards lead directly into the date controls. Desktop displays the browsing details, published count and matching range on a single row. [Shared interface](../implementation-docs/ui-implementation.md), [Slips browsing](../implementation-docs/automatic-slips.md#filters-order-and-layout).
+
 Average pick probability is the mean of the leg probabilities. New Best Slips omit a whole-slip win estimate because the joint model is awaiting qualification. Archived publications can retain earlier approved estimates. [Slip probabilities and limits](../implementation-docs/automatic-slips.md).
 
 ## Accounts, access and payments

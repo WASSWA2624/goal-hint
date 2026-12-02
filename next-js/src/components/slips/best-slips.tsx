@@ -46,7 +46,7 @@ export function BestSlips({ result, locale, signedIn = false, initialRead = fals
     <AppBrandBar locale={locale} />
     <MemoBestSlipsFilters query={browse.displayQuery} today={content.day} locale={locale} busy={browse.updating}
       scannedDates={listWindow?.total === null ? listWindow : undefined}
-      summary={content.summary} statistics={content.summary ? content.summary.statistics : content.statistics} countSummary={countSummary} onChange={browse.change} />
+      statistics={content.summary ? content.summary.statistics : content.statistics} countSummary={countSummary} onChange={browse.change} />
     {browse.readError && content.state !== "data-unavailable" && <CriteriaPanel role="alert" data-best-slips-update-failed><Stack $gap="sm">
       <h2>{m.text(browse.readError === "limited" ? "bestSlips.filters.rateLimited" : "bestSlips.filters.updateUnavailable")}</h2>
       <FilterButton type="button" onClick={browse.retry} disabled={browse.updating}>{m.text("bestSlips.filters.retry")}</FilterButton>

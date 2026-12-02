@@ -27,10 +27,8 @@ export const FiltersPanel = styled.section`
     gap: var(--gh-spacing-3); padding-block: var(--gh-spacing-1);
     background: ${({ theme }) => theme.color.page};
     [data-performance-summary] { background: transparent; }
-    [data-performance-heading] { padding-block-start: 0; }
   }
   ${media.belowDesktop} {
-    [data-performance-heading] { padding-block-start: 0; }
     &&& { padding-block-end: 0; }
     &:has(+ div > [data-slip-list]) { margin-block-end: calc(-1 * var(--gh-spacing-1)); }
   }
@@ -54,8 +52,10 @@ export const AppliedSummary = styled.div`
   border-radius: ${({ theme }) => theme.radius.none};
   font-size: var(--gh-font-caption); line-height: var(--gh-leading-compact);
   [data-applied-result] { color: ${({ theme }) => theme.color.text}; }
-  [data-best-slips-summary] { grid-column: -2 / -1; grid-row: 1; text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  [data-best-slips-summary] > span { display: block; }
+  [data-best-slips-summary] {
+    display: flex; align-items: baseline; gap: var(--gh-spacing-2);
+    grid-column: -2 / -1; grid-row: 1; text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums;
+  }
   ${media.belowDesktop} {
     grid-template-columns: minmax(0, 1fr);
     [data-best-slips-summary] { display: none; }
@@ -70,6 +70,10 @@ export const AppliedSelection = styled.div`
   gap: var(--gh-spacing-0_5) var(--gh-spacing-1_5); min-inline-size: 0; text-align: start;
   > span { min-inline-size: 0; overflow-wrap: anywhere; }
   [data-browse-scope="mobile"] { display: none; }
+  ${media.desktop} {
+    flex-wrap: nowrap;
+    > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  }
   ${media.belowDesktop} {
     [data-browse-scope="mobile"] { display: inline; }
     [data-browse-scope="desktop"] { display: none; }

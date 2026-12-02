@@ -53,30 +53,27 @@ const Count = styled.div<{ $status: PredictionResult | "all"; $compact: boolean 
   dt > svg { display: none; }
   ${media.desktop} { dt > svg { display: block; flex: none; font-size: var(--gh-font-secondary); } }
   ${({ $compact, theme }) => $compact && css`
-    dt { font-size: var(--gh-font-body); }
+    font-size: var(--gh-font-emphasis);
+    dt, dd, dt > svg { font-size: inherit; }
     dd { flex-wrap: nowrap; line-height: var(--gh-leading-label); }
     dt, [data-summary-count] { white-space: nowrap; overflow-wrap: normal; }
     @container performance-summary (max-width: ${theme.viewport[22.5]}) {
+      font-size: var(--gh-font-body);
       padding-inline: var(--gh-spacing-0_5);
-      dd { gap: var(--gh-spacing-0_5); font-size: var(--gh-font-body); }
+      dd { gap: var(--gh-spacing-0_5); }
     }
-    ${media.desktop} {
-      dd { font-size: var(--gh-font-reading); }
-    }
+    ${media.desktop} { font-size: var(--gh-font-reading); }
     ${media.belowDesktop} {
       padding-inline: var(--gh-spacing-0_75);
-      dt { font-size: var(--gh-font-secondary); }
       dd { flex-wrap: wrap; gap: 0 var(--gh-spacing-0_5); }
       dd > span { flex: none; }
     }
   `}
 `;
 const Percentage = styled.span<{ $compact: boolean }>`
-  font-size: var(--gh-font-caption); font-weight: var(--gh-weight-body); white-space: nowrap;
-  ${({ $compact, theme }) => $compact ? css`
-    font-size: var(--gh-font-secondary);
-    @container performance-summary (max-width: ${theme.viewport[22.5]}) { font-size: var(--gh-font-caption); }
-  ` : css`${media.desktop} {
+  font-size: ${({ $compact }) => $compact ? "inherit" : "var(--gh-font-caption)"};
+  font-weight: var(--gh-weight-body); white-space: nowrap;
+  ${({ $compact, theme }) => !$compact && css`${media.desktop} {
     display: none; margin-inline-start: var(--gh-spacing-1);
     @container performance-summary (min-width: ${theme.size[144]}) { display: inline; }
   }`}
@@ -109,10 +106,10 @@ const outcomes = [
 
 /** Shared period outcomes including optional compact browsing filters. */
 export function PerformanceSummary({ counts: suppliedCounts, locale, kind, title, period, headingLevel = 2,
-  showCoverage = true, showAll = true, activeResult, onResult, disabled = false, loading = false, resultAttributes, compactHeader = false }: {
+  showCoverage = true, showAll = true, showHeader = true, activeResult, onResult, disabled = false, loading = false, resultAttributes, compactHeader = false }: {
   counts: PerformanceSummaryCounts | null; locale: string; kind: "matches" | "slips" | "predictions";
   title?: string | undefined; period?: string | undefined; headingLevel?: 2 | 3 | undefined;
-  compactHeader?: boolean;
+  compactHeader?: boolean; showHeader?: boolean;
   loading?: boolean | "background";
   showCoverage?: boolean | undefined; showAll?: boolean;
   activeResult?: PredictionResultFilter | undefined; onResult?: ((result: PredictionResult | undefined) => void) | undefined; disabled?: boolean;
@@ -126,9 +123,9 @@ export function PerformanceSummary({ counts: suppliedCounts, locale, kind, title
   return <Panel role="group" aria-label={label} aria-busy={loading ? true : undefined}
     data-navigation-passive={loading === "background" ? "" : undefined} data-performance-summary={kind}>
     <Content $compactHeader={compactHeader}>
-      <Header $compactHeader={compactHeader} data-performance-heading>{headingLevel === 3 ? <h3>{label}</h3> : <h2>{label}</h2>}
+      {showHeader && <Header $compactHeader={compactHeader} data-performance-heading>{headingLevel === 3 ? <h3>{label}</h3> : <h2>{label}</h2>}
         {period && <p data-performance-period>{period}</p>}
-      </Header>
+      </Header>}
       <Counts $compact={compactHeader} data-performance-figures>
         {outcomes.map(outcome => {
           const { key } = outcome, result = key === "all" ? undefined : key;

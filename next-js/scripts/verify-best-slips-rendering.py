@@ -29,7 +29,8 @@ def verify(origin):
         assert "data-best-slips-publication" not in html
         assert html.count("data-best-slips-summary") == 1
         assert "data-list-divider" not in html
-        assert html.index("data-performance-heading") < date_navigation.start()
+        assert "data-performance-heading" not in html and "data-performance-period" not in html
+        assert html.index("data-performance-figures") < date_navigation.start()
         trigger = match(r'<button\b[^>]*data-best-slips-filter-trigger="[^"]*"[^>]*>[\s\S]*?</button>', html).group()
         assert ">Filters</span>" in trigger and ">Advanced Filters</span>" in trigger
         if suffix == all_dates:

@@ -7,12 +7,10 @@ import { FilterDialogContent, FilterDialogSection, FilterFieldRow, FilterSection
 import { SegmentedChoice, SelectInput } from "@/components/ui/controls";
 import { DateTimeField } from "@/components/ui/date-time-field";
 import { MutedText } from "@/components/ui/layout";
-import { useDesktopLayout } from "@/components/ui/use-desktop-layout";
 import { BestSlipsQueryError, bestSlipsPeriods, bestSlipsQueryRules, bestSlipsRangeFields, bestSlipsStatuses,
   bestSlipsPageSearch, defaultBestSlipsQuery, defaultBestSlipsStatus, parseBestSlipsQuery, resolveBestSlipsDates, selectBestSlipsDates, selectSlipSummaryResult,
   type BestSlipsDates, type BestSlipsPeriod, type BestSlipsQuery, type BestSlipsRangeField, type BestSlipsStatus } from "@/domain/best-slips-query";
-import { utcInstantFromEpochMilliseconds, type ReportingDate } from "@/domain/calendar";
-import type { PeriodPerformance } from "@/domain/browse-period";
+import type { ReportingDate } from "@/domain/calendar";
 import { formatProbabilityValue } from "@/domain/feed-query";
 import { bestSlipsHref } from "@/domain/navigation";
 import type { PerformanceSummaryCounts } from "@/domain/performance-summary";
@@ -61,14 +59,13 @@ function rangeLabel(minimum: number | undefined, maximum: number | undefined, fo
 }
 
 /** A single local draft and shared controls serve both layouts. */
-export function BestSlipsFilters({ query, appliedQuery = query, today, locale, busy = false, statistics, summary, scannedDates, countSummary, onChange }: {
+export function BestSlipsFilters({ query, appliedQuery = query, today, locale, busy = false, statistics, scannedDates, countSummary, onChange }: {
   query: BestSlipsQuery; today: ReportingDate; locale: string; entitled?: boolean; busy?: boolean; onChange: (query: BestSlipsQuery) => void;
   appliedQuery?: BestSlipsQuery;
-  summary?: PeriodPerformance | undefined; statistics?: PerformanceSummaryCounts | null | undefined; countSummary?: ReactNode;
+  statistics?: PerformanceSummaryCounts | null | undefined; countSummary?: ReactNode;
   scannedDates?: BestSlipsDates | undefined;
 }) {
   const m = createMessages(locale), prefix = useId();
-  const desktop = useDesktopLayout();
   const [open, setOpen] = useState(false), [draft, setDraft] = useState(() => filterDraft(appliedQuery, today));
   const [resetKey, setResetKey] = useState(0);
   const opener = useRef<HTMLButtonElement>(null);
@@ -110,9 +107,6 @@ export function BestSlipsFilters({ query, appliedQuery = query, today, locale, b
   const bounds = resolveBestSlipsDates(appliedQuery, today);
   const todayScope = bounds.from === today && bounds.to === today;
   const performanceDates = bounds.from && bounds.to ? m.reportingDateRangeCompact(bounds.from, bounds.to) : m.text("bestSlips.filters.allDates");
-  const performancePeriod = `${performanceDates} · EAT`;
-  const asOf = summary?.asOf === undefined ? null : utcInstantFromEpochMilliseconds(summary.asOf);
-  const desktopPerformancePeriod = asOf === null || !todayScope ? performancePeriod : `${performanceDates} · ${m.reportingTime(asOf)} EAT`;
   const browsingDates = appliedQuery.period === "all" ? scannedDates : bounds;
   const currentRange = browsingDates?.from && browsingDates.to ? m.reportingDateRangeCompact(browsingDates.from, browsingDates.to) : null;
   const oddsLabel = bestSlipBand(appliedQuery.oddsBand).label;
@@ -122,8 +116,8 @@ export function BestSlipsFilters({ query, appliedQuery = query, today, locale, b
   const matchCountRange = rangeLabel(appliedQuery.matchesMin, appliedQuery.matchesMax, (value) => m.number(value));
   const selectDates = (from: ReportingDate, to: ReportingDate = from) => selectBestSlipsDates(appliedQuery, from, to, today);
   return <FiltersPanel aria-label={m.text("bestSlips.filters.title")} aria-busy={busy} data-best-slips-filters>
-    <PerformanceSummary locale={locale} kind="slips" title={m.text(todayScope ? "bestSlips.performance.today" : "performance.summary.title")} counts={statistics ?? null} period={desktop ? desktopPerformancePeriod : performancePeriod}
-      compactHeader showCoverage={false} activeResult={appliedQuery.status === "all" ? undefined : appliedQuery.status}
+    <PerformanceSummary locale={locale} kind="slips" title={m.text(todayScope ? "bestSlips.performance.today" : "performance.summary.title")} counts={statistics ?? null}
+      compactHeader showHeader={false} showCoverage={false} activeResult={appliedQuery.status === "all" ? undefined : appliedQuery.status}
       onResult={(result) => onChange(selectSlipSummaryResult(appliedQuery, result ?? "all"))}
       disabled={busy}
       resultAttributes={(result) => ({ "data-slip-result": result ?? "all" })} />

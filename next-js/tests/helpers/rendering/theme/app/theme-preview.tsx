@@ -60,7 +60,7 @@ export function ThemePreview({ fixtures, slip, edgeSlips }: { fixtures: FixtureS
     </Stack></Surface>
     <section id="theme-radius"><Stack $gap="sm">
       <SectionHeading>Corner radius across screens</SectionHeading>
-      <div id="theme-filters"><BestSlipsFilters query={query} today={parseReportingDate("2026-10-19")} locale="en" statistics={{ total: 12, won: 5, lost: 2, pending: 3, void: 1, cancelled: 1 }} summary={{ asOf: Date.UTC(2026, 10, 3, 17, 30), from: parseReportingDate("2026-11-02"), to: parseReportingDate("2026-11-02"), statistics: null }} onChange={setQuery} /></div>
+      <div id="theme-filters"><BestSlipsFilters query={query} today={parseReportingDate("2026-10-19")} locale="en" statistics={{ total: 12, won: 5, lost: 2, pending: 3, void: 1, cancelled: 1 }} onChange={setQuery} /></div>
       <AdminPanel id="theme-admin-panel"><PanelBody>
         <Inline><Badge id="theme-radius-badge">Active</Badge></Inline>
         <Segmented id="theme-joined-controls"><button type="button" aria-pressed="true">Active</button><button type="button">History</button></Segmented>
