@@ -6,7 +6,7 @@ This document follows the shared web app through local development, GitHub, arti
 
 Web deployments, football worker releases, Best Slips publisher releases and VPS monitoring have separate release identities and recovery procedures. Use the active web receipt, the relevant worker selector or the monitoring instance to identify what is running. [Server management and worker optimization](server-management-and-worker-optimization.md).
 
-Staging and production serve `28108186` with Next build `HUXvJx3GL77luXV8iEWGO`. Both environments verified all 101 required MariaDB migrations. [Matches Filters and Markets promotion](#matches-filters-and-markets-promotion).
+Staging and production serve `d6bc686b` with Next build `JDH6z4upSnQwRCciyda0b`. Both environments verified all 101 required MariaDB migrations. [Markets chooser layout promotion](#markets-chooser-layout-promotion).
 
 ## Environments and dependencies
 
@@ -715,3 +715,11 @@ On 3 December 2026, staging passed the HTTPS and Chrome gates for `28108186`, Ne
 Local Chrome covered both layouts and themes, including 320 CSS pixel phones. Its real continuation handler supplied 50, 100, 150 and 167 unique results in each grouping mode with less than one CSS pixel of anchor movement. Regrouping also retained the current rows after a live search. The isolated MySQL regression counted and paged the qualifying prediction set, and the browser built from those stored responses rendered the qualifying Over 1.5 pick at 76% and 1.92 with its own method. Raising the minimum to 77% returned no fixtures. [Matches and display](markets-and-display.md), [Stored feed regression](../next-js/tests/match-feed.integration.mjs).
 
 Production Chrome repeated the Filters, Markets and guest-lock checks at 1440 CSS pixels in light mode and 390 in dark mode. Scrolling the populated Today All outcomes feed reached 50, 100, 150 and 167 unique fixtures in both desktop Kickoff time and phone League. The final page ended continuation in both views. The page preserved the URL and stayed below the top while appending. Both populated layouts fit the viewport. The kickoff headings showed decorative clocks and league headings included competition logos and country flags. [Production Matches](https://goalhint.com/en/matches).
+
+### Markets chooser layout promotion
+
+On 3 December 2026, staging passed HTTPS, the standard Chrome gate and the Markets layout check for `d6bc686b`, Next build `JDH6z4upSnQwRCciyda0b`. Production then passed HTTPS and the standard Chrome gate with the identical ZIP and SHA-256 `6f00e3a79d8c38a298f71ae421327fad905c78192045fae469f9b33cea0788bd`. Both active receipts verified all 101 required MariaDB migrations. The standard production gate loaded the populated Matches and Best Slips feeds and continued Matches past its first page. [Browser gate](../next-js/scripts/verify-hosted-feed-browser.mjs).
+
+Staging had zero fixture coverage in the standard check. Chrome verified the served build and guest catalogue at 320, 390 and 1440 CSS pixels in light and dark. Completed exposed all 62 exact choices and the unfinished state kept its subscription lock. The two direct combination headings included 2.5, and whole checkbox-and-label options reflowed in the 480 CSS pixel and maximized desktop dialog. Match, home and away goal columns put Under before Over. The pinned search stayed clear of focused options, the three shared Filters menus stayed readable, and applying and resetting one exact selection kept the established draft workflow. Entitled access was verified with a local fixture. [Markets and display](markets-and-display.md), [Staging Matches](https://test.goalhint.com/en/matches).
+
+Production served the same build and passed the same six Markets checks. The 480 CSS pixel dialog put the complete options on rows of two or three and the maximized dialog fit all six options from each combination per row. At 320 CSS pixels, rows held one or two complete options without horizontal overflow. Both hosts displayed the exact headings **Double chance and total goals 2.5** and **Match result and total goals 2.5**. [Production Matches](https://goalhint.com/en/matches).
