@@ -3,9 +3,15 @@ import test from "node:test";
 import { parseReportingDate } from "../src/domain/calendar.ts";
 import { applyFeedDraft, resetFeedFilters, selectFeedDates } from "../src/domain/feed-controls.ts";
 import { compileFeedFilterDraft, feedFilterDraft, selectFeedFilterDraftDays } from "../src/domain/feed-filter-draft.ts";
-import { feedPageApiHref } from "../src/domain/feed-pagination.ts";
+import { defaultFeedGrouping, selectFeedGrouping } from "../src/domain/feed-grouping-preference.ts";
+import { feedDateNavigation } from "../src/domain/feed-date-navigation.ts";
+import { feedPageApiHref, feedPageHref } from "../src/domain/feed-pagination.ts";
 import { deviceFeedEntryHref } from "../src/domain/device-feed.ts";
-import { applyFeedPageDefaults, defaultMarkets, defaultMatchProbability, feedQueryHref, getFeedToday, parseFeedQuery, resolveFeedDates, serializeFeedQuery } from "../src/domain/feed-query.ts";
+import { feedDiscovery } from "../src/domain/discovery.ts";
+import { applyFeedPageDefaults, defaultMarkets, defaultMatchProbability, feedQueryHref, feedQueryKey, getFeedToday, parseFeedPageGrouping, parseFeedQuery,
+  resolveFeedDates, serializeFeedQuery } from "../src/domain/feed-query.ts";
+import { makeStore } from "../src/state/store.ts";
+import { draftChanged, queryApplied } from "../src/state/feed.ts";
 
 const today = parseReportingDate("2026-10-27");
 const parse = (parameters = "") => parseFeedQuery(new URLSearchParams(parameters), { today });
@@ -13,6 +19,60 @@ const page = (parameters = "") => {
   const input = new URLSearchParams(parameters);
   return applyFeedPageDefaults(parseFeedQuery(input, { today }), input, today);
 };
+
+test("grouping URLs encode only nondefault choices and leave stored feed identity alone", () => {
+  const original = page();
+  const normalHref = feedQueryHref(original, today);
+  const groupingCases = [
+    ["groupBy=kickoff&groupSort=league", undefined, ""],
+    ["groupBy=league", { groupBy: "league", sortBy: "kickoff" }, "&groupBy=league"],
+    ["groupBy=league&groupSort=country", { groupBy: "league", sortBy: "kickoff" }, "&groupBy=league"],
+    ["groupSort=probability-desc", { groupBy: "kickoff", sortBy: "probability-desc" }, "&groupSort=probability-desc"],
+    ["groupBy=league&groupSort=odds-asc", { groupBy: "league", sortBy: "odds-asc" }, "&groupBy=league&groupSort=odds-asc"],
+  ];
+  for (const [params, grouping, suffix] of groupingCases) {
+    const input = new URLSearchParams(params);
+    const grouped = applyFeedPageDefaults(parse(), input, today);
+    assert.deepEqual(grouped.grouping, grouping);
+    assert.equal(feedQueryHref(grouped, today), normalHref + suffix);
+    assert.equal(feedQueryKey(grouped, today), feedQueryKey(original, today));
+    assert.equal(feedPageApiHref(grouped, today, 2), feedPageApiHref(original, today, 2));
+    assert.equal(feedDiscovery(grouped, today).path, feedDiscovery(original, today).path);
+    assert.equal(feedPageHref(grouped, today, 2), "/en/matches?page=2" + suffix);
+  }
+  for (const params of ["groupBy=country", "groupSort=latest", "groupBy=kickoff&groupBy=league", "groupSort=market&groupSort=league"]) {
+    assert.throws(() => parseFeedPageGrouping(new URLSearchParams(params)));
+    assert.throws(() => parse(params));
+  }
+  assert.throws(() => parse("groupBy=league"), "Valid page parameters are still rejected by the API parser");
+  assert.throws(() => parse("groupSort=market"));
+});
+
+test("grouping survives filter and date changes, keeps compatible sorts, and clears with Reset", () => {
+  const original = page("sort=live-first&page=2");
+  const grouping = { groupBy: "league", sortBy: "odds-desc" };
+  const grouped = { ...original, grouping };
+  assert.deepEqual(selectFeedGrouping(defaultFeedGrouping, "league"), { groupBy: "league", sortBy: "kickoff" });
+  assert.deepEqual(selectFeedGrouping(grouping, "kickoff"), { groupBy: "kickoff", sortBy: "odds-desc" });
+  assert.deepEqual(selectFeedGrouping({ groupBy: "kickoff", sortBy: "country" }, "league"), { groupBy: "league", sortBy: "kickoff" });
+  assert.deepEqual(applyFeedDraft(grouped, today).grouping, grouping);
+  assert.deepEqual(applyFeedDraft(grouped, today).sort, original.sort);
+  const draft = feedFilterDraft(grouped, today, "Africa/Kampala");
+  assert.deepEqual(compileFeedFilterDraft(draft, today).grouping, grouping);
+  const changedDays = selectFeedFilterDraftDays(draft, "2026-10-25", "2026-10-26");
+  assert.deepEqual(compileFeedFilterDraft(changedDays, today).grouping, grouping);
+  assert.deepEqual(selectFeedDates(grouped, { kind: "yesterday" }, today).grouping, grouping);
+  assert.match(feedDateNavigation(grouped, today).previous.href, /groupBy=league&groupSort=odds-desc$/u);
+  assert.equal(resetFeedFilters(grouped).grouping, undefined);
+
+  const store = makeStore({ query: original, today, data: null });
+  store.dispatch(draftChanged(grouped));
+  assert.deepEqual(store.getState().feed.draft.grouping, grouping);
+  assert.equal(store.getState().feed.query.grouping, undefined);
+  store.dispatch(queryApplied(grouped));
+  assert.deepEqual(store.getState().feed.query.grouping, grouping);
+  assert.equal(store.getState().feed.generation, 0);
+});
 
 test("page defaults leave recommendations unrestricted across date and status filters", () => {
   assert.equal(parse().picks, "all");

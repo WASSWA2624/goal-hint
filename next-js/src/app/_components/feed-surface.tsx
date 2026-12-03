@@ -5,8 +5,7 @@ import { useRouter } from "next/navigation";
 import styled from "styled-components";
 import { FeedAppliedSummary, FeedNote } from "@/components/match/feed-controls";
 import { FeedFilters } from "@/components/match/feed-filters";
-import { defaultFeedGrouping, FeedGroupingControls, type FeedGrouping } from "@/components/match/feed-grouping-controls";
-import { FeedHeader, ResultsToolbar } from "@/components/match/feed-header";
+import { FeedHeader } from "@/components/match/feed-header";
 import { plainClick } from "@/components/match/filter-parts";
 import { useLiveRefresh, useMatchesPullToRefresh } from "@/components/match/use-live-refresh";
 import { feedRefreshInterval } from "@/domain/live-refresh";
@@ -29,8 +28,9 @@ import type { ReportingDate } from "@/domain/calendar";
 import { feedQueryHref, isFeedDatePreset, resolveFeedDates, type FeedQuery } from "@/domain/feed-query";
 import { synchronizeFeedStatusDates } from "@/domain/feed-controls";
 import { groupFeedMatches } from "@/domain/feed-grouping";
+import { defaultFeedGrouping } from "@/domain/feed-grouping-preference";
 import { publicPolicy } from "@/domain/public-policy";
-import { feedRowNumber, latestPredictionPublication } from "@/domain/feed-presentation";
+import { feedRowNumber } from "@/domain/feed-presentation";
 import type { FeedPageResult, MatchFeedResponse } from "@/domain/match-feed";
 import { canonicalMatchSlug } from "@/domain/match-slug";
 import { feedReturnStorageKey } from "@/domain/navigation";
@@ -85,17 +85,15 @@ export function FeedSurfaceLoading({ query, today, summary }: LoadingSurface) {
           </Suspense> : placeholder}</PerformanceSection>} />
       </div>
       <VisuallyHidden role="status">{messages.text("feed.filters.loading")}</VisuallyHidden>
-      <FeedGroupingControls locale={query.locale} grouping={defaultFeedGrouping} />
-      <MatchResults><ResultsToolbar query={query} today={today} total={null} first={0} last={0} /></MatchResults>
     </FeedStack></LoadingTheme>
   </FeedStateProvider>;
 }
 
 /** Memoized with stable callbacks, so header and filter state changes skip the list. */
 const FeedResults = memo(function FeedResults({ data: initial, query, today, enabled, searchPending,
-  grouping, onStatus, onRollover, onObservation, bindSummaryRefresh }: {
+  onStatus, onRollover, onObservation, bindSummaryRefresh }: {
   data: MatchFeedResponse; query: FeedQuery; today: ReportingDate; enabled: boolean;
-  searchPending: boolean; grouping: FeedGrouping; onRollover: () => void;
+  searchPending: boolean; onRollover: () => void;
   onObservation: (observation: FeedObservation) => void;
   onStatus: (href: string, message: string) => void;
   bindSummaryRefresh: (refresh: () => Promise<void>) => () => void;
@@ -127,6 +125,7 @@ const FeedResults = memo(function FeedResults({ data: initial, query, today, ena
   const first = feedRowNumber(view.firstPage, data.pageSize, 0);
   const exactCount = data.search?.similar ? Math.min(records.length, Math.max(0, data.search.exact + 1 - first)) : records.length;
   const gated = data.access.tier === "free", signedIn = data.access.signedIn;
+  const grouping = query.grouping ?? defaultFeedGrouping;
   const groups = useMemo(() => {
     const options = { ...grouping, locale: query.locale, markets: query.markets, gated, signedIn };
     const relevance = exactCount === records.length ? [records] : [records.slice(0, exactCount), records.slice(exactCount)];
@@ -140,8 +139,6 @@ const FeedResults = memo(function FeedResults({ data: initial, query, today, ena
   return <FeedStack $gap="sm" ref={root} tabIndex={-1} role="region" aria-label={messages.text("feed.matchList")}
     aria-busy={foreground} data-feed-pages data-first-page={view.firstPage} data-last-page={view.lastPage}>
     <MatchResults data-feed-match-results data-feed-list-state={data.state} aria-busy={searchPending || foreground}>
-      <ResultsToolbar query={query} today={today} total={data.total} first={first}
-        last={first + records.length - 1} publishedAt={latestPredictionPublication(records)} />
       {data.state !== "ready" && data.state !== "insufficient-data" && <EmptyState title={messages.text(`feed.state.${data.state}`)} description={data.message} />}
       {/* Logos stay lazy: an eager image would be hoisted as a third-party preload ahead of the page's own assets. */}
       {groups.length > 0 && <MatchCardBoard locale={query.locale} rowNumberMaximum={first + records.length - 1}>
@@ -152,7 +149,7 @@ const FeedResults = memo(function FeedResults({ data: initial, query, today, ena
             {group.records.map((fixture, index) => <li key={fixture.fixtureId}>
               <MatchCard fixture={fixture} gated={gated} signedIn={signedIn}
                 analysisSlug={canonicalMatchSlug(fixture.homeTeam.name, fixture.awayTeam.name)} markets={query.markets}
-                publishedMarket phoneFeed feedGrouping={grouping.groupBy} locale={query.locale} position={position + index} headingLevel={4}
+                publishedMarket phoneFeed feedGrouping={grouping.groupBy} locale={query.locale} position={position + index} headingLevel={3}
                 kickoffPassed={fixture.kickoffAt !== null && fixture.kickoffAt <= data.asOf}
                 titleNote={similar ? messages.text("feed.search.similarItem") : undefined} />
             </li>)}
@@ -187,7 +184,6 @@ function FeedSurfaceContent({ query, today, result: initial, access, controls, p
   const refresh = useCallback(() => { router.refresh(); }, [router]);
   const recovery = useFeedRecovery({ initial, query, today, access, suspended: transitionPending, retryInitial, recheckAccess: refresh });
   const { result, cancel: cancelRecovery } = recovery;
-  const [grouping, setGrouping] = useState(defaultFeedGrouping);
   const premiumOnly = access.tier === "free";
   const [navigation, setNavigation] = useState<{ href: string; overdue?: true } | null>(null);
   useEffect(() => {
@@ -231,6 +227,7 @@ function FeedSurfaceContent({ query, today, result: initial, access, controls, p
   });
   const displayed = accepted ? { ...accepted, today } : visible;
   const displayedHref = displayed ? feedQueryHref(displayed.query, displayed.today) : href;
+  const filterQuery = accepted?.query ?? query;
   const performanceData = observation && observation.initial === displayed?.data ? observation.data : displayed?.data;
   const enabled = !pending && !result.error;
   useLayoutEffect(() => {
@@ -260,7 +257,7 @@ function FeedSurfaceContent({ query, today, result: initial, access, controls, p
     : displayed ? searchAnnouncement(displayed.data, displayed.query) : messages.text("feed.state.data-unavailable"));
   return <FeedStack $gap="sm" data-matches-feed>
     <StableFeedHeader query={query} today={today} showAccount={showAccount} />
-    <LoadingTheme><FeedFilters scope={`${href}:${today}`} premiumOnly={premiumOnly} providerOdds={providerOdds} query={query} today={today}
+    <LoadingTheme><FeedFilters scope={`${href}:${today}`} premiumOnly={premiumOnly} providerOdds={providerOdds} query={filterQuery} today={today}
       dateQuery={displayed?.query ?? query} dateToday={displayed?.today ?? today} leagues={leagues} onApply={apply} pending={pending} {...markets}
       searchText={text} onSearchChange={onSearchChange} onSearchSubmit={onSearchSubmit}
       performance={displayed && performanceData && <PerformanceSection data-feed-performance-section>
@@ -271,7 +268,6 @@ function FeedSurfaceContent({ query, today, result: initial, access, controls, p
         </Suspense>
       </PerformanceSection>} /></LoadingTheme>
     {controls}
-    <FeedGroupingControls locale={query.locale} grouping={grouping} onChange={setGrouping} />
     <VisuallyHidden role="status" aria-live="polite" aria-atomic="true">{announcement}</VisuallyHidden>
     <Results $gap="md" aria-busy={pending || recovery.initialRetryPending} data-feed-results
       data-feed-initial-retry={recovery.initialRetryPending ? true : undefined}
@@ -279,7 +275,6 @@ function FeedSurfaceContent({ query, today, result: initial, access, controls, p
       {retryHref && <FeedNote data-feed-navigation-retry>{navigationFailure}{" "}
         <TextLink href={retryHref} prefetch={false} onClick={event => plainClick(event, () => window.location.assign(retryHref))}>
           {messages.text("feed.retry")}</TextLink></FeedNote>}
-      {!visible && <MatchResults><ResultsToolbar query={query} today={today} total={null} first={0} last={0} /></MatchResults>}
       {recovery.initialRetryPending && <noscript><DocumentButtonLink href={href} variant="secondary">{messages.text("feed.retry")}</DocumentButtonLink></noscript>}
       {result.error && !recovery.initialRetryPending && <EmptyState data-feed-list-recovery title={messages.text(unavailableTitle)}
         description={messages.text(unavailableDescription)} aria-busy={recovery.pending}
@@ -292,9 +287,9 @@ function FeedSurfaceContent({ query, today, result: initial, access, controls, p
         <FeedAppliedSummary query={visible.query} leagues={visible.data.leagues} />
       </Stack>}
       {searchFailure && <FeedNote>{searchFailure}{" "}<TextButton onClick={() => onSearchSubmit(text)}>{messages.text("feed.retry")}</TextButton></FeedNote>}
-      {displayed && visible && <FeedResults key={feedQueryHref(visible.query, visible.today) + ":" + resolveFeedDates(visible.query, visible.today).startDate + ":" + visible.data.access.tier + ":" + visible.data.access.signedIn}
+      {displayed && <FeedResults key={feedQueryHref({ ...displayed.query, grouping: undefined }, displayed.today) + ":" + resolveFeedDates(displayed.query, displayed.today).startDate + ":" + displayed.data.access.tier + ":" + displayed.data.access.signedIn}
         data={displayed.data} query={displayed.query} today={displayed.today} enabled={enabled} onStatus={onPaginationStatus}
-        grouping={grouping} searchPending={searchPending} onRollover={cancel} onObservation={setObservation} bindSummaryRefresh={bindSummaryRefresh} />}
+        searchPending={searchPending} onRollover={cancel} onObservation={setObservation} bindSummaryRefresh={bindSummaryRefresh} />}
       {!result.error && pagination}
     </Results>
   </FeedStack>;

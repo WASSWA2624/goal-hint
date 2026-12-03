@@ -4,6 +4,8 @@ import {
 } from "./calendar.ts";
 import { getDateInTimeZone, getDayBoundsInTimeZone, validTimeZone } from "./device-calendar.ts";
 import { dateTimeIntervalRange, parseLocalDateTime, type DateTimeInterval } from "./date-time.ts";
+import { defaultFeedGrouping, defaultFeedSectionSort, feedGroupingPreference, feedSectionSortOptions, selectFeedGrouping, withFeedGrouping,
+  type FeedGrouping, type FeedSectionSort } from "./feed-grouping-preference.ts";
 import { canonicalFeedAutomaticMarkets, canonicalFeedMarketGroups, canonicalFeedMarketPicks, expandFeedMarketGroups,
   feedAutomaticMarketGroups, feedMarketGroupForPick, feedMarketPickIdentity,
   type FeedAutomaticMarketId, type FeedMarketGroupId, type FeedMarketPick } from "./feed-market-picks.ts";
@@ -78,6 +80,8 @@ export type FeedQuery = Readonly<{
   oddsRequired?: true | undefined;
   picks: PicksFilter;
   sort: FeedSort;
+  /** Page-only grouping and in-section sort omitted from the stored feed and API. */
+  grouping?: FeedGrouping | undefined;
   page: number;
   pageSize: number;
 }>;
@@ -111,6 +115,25 @@ export class FeedQueryError extends RangeError {
   constructor() { super("Invalid or incompatible feed parameters."); this.name = "FeedQueryError"; }
 }
 function fail(): never { throw new FeedQueryError(); }
+export function parseFeedPageGrouping(input: FeedParameters): FeedGrouping | undefined {
+  const read = (key: "groupBy" | "groupSort") => {
+    if (!(input instanceof URLSearchParams)) {
+      const value = input[key];
+      if (Array.isArray(value)) fail();
+      return value;
+    }
+    const values = input.getAll(key);
+    if (values.length > 1) fail();
+    return values[0];
+  };
+  const groupBy = read("groupBy") ?? defaultFeedGrouping.groupBy;
+  if (groupBy !== "kickoff" && groupBy !== "league") fail();
+  const sortBy = read("groupSort") as FeedSectionSort | undefined;
+  if (sortBy !== undefined && !Object.values(feedSectionSortOptions).some(options => options.includes(sortBy))) fail();
+  // A native form can send the previous group's sort when another group is chosen.
+  return feedGroupingPreference(selectFeedGrouping({ groupBy, sortBy: sortBy ?? defaultFeedSectionSort[groupBy] }, groupBy));
+}
+
 export function normalizeFeedSearch(value: string): string {
   if (value.length > feedQueryRules.maximumSearchLength || /[\u0000-\u001f\u007f]/u.test(value)) fail();
   return value.normalize("NFC").trim().replace(/\s+/gu, " ");
@@ -342,14 +365,16 @@ export function applyFeedPageDefaults(query: FeedQuery, input: FeedParameters, t
   const has = (key: string) => input instanceof URLSearchParams ? input.has(key) : input[key] !== undefined;
   const explicitDates = query.dates.kind === "date" || query.dates.kind === "range" || ["date", "from", "to", "when"].some(has);
   // A legacy summary-only link now sets the date for the entire view.
-  const { summary, ...scope } = query;
+  const { summary, grouping: previousGrouping, ...scope } = query; void previousGrouping;
   const dates: DateSelection = dated || explicitDates ? query.dates : summary ? { kind: summary } : matchFeedPageDefaults.dates;
   const { startDate } = resolveFeedDates({ ...scope, dates }, today);
+  const grouping = parseFeedPageGrouping(input);
   return { ...scope,
     pageSize: matchFeedPageDefaults.pageSize,
     ...(query.result === undefined && !dated && query.status === "all" && !has("result") && startDate >= today
       ? { result: matchFeedPageDefaults.result } : {}),
     dates,
+    ...(grouping ? { grouping } : {}),
     sort: has("sort") || has("dir") ? query.sort : matchFeedPageDefaults.sort,
     picks: has("picks") ? query.picks : matchFeedPageDefaults.picks,
   };
@@ -461,7 +486,7 @@ export function feedQueryHref(query: FeedQuery, today: ReportingDate): string {
   // Preserve explicit latest-first links, which otherwise serialize without sort or direction on the API.
   if (query.sort.by === "kickoff") parameters.set("sort", "kickoff");
   const search = parameters.toString();
-  return search ? `${path}?${search}` : path;
+  return withFeedGrouping(search ? `${path}?${search}` : path, query.grouping);
 }
 
 /** Data/list identity excludes page position and includes resolved browsing dates, zone and locale. */

@@ -37,6 +37,19 @@ const Label = styled(StatusBadge)`
   &[data-match-status="incorrect"] { --status-ink: ${({ theme }) => theme.color.outcome.incorrect.text}; --status-fill: ${({ theme }) => theme.color.outcome.incorrect.background}; }
   &:is([data-match-status="pending"], [data-match-status="delayed"]) { --status-ink: ${({ theme }) => theme.color.outcome.pending.text}; --status-fill: ${({ theme }) => theme.color.outcome.pending.background}; }
   &[data-match-status="void"] { --status-ink: ${({ theme }) => theme.color.outcome.void.text}; --status-fill: ${({ theme }) => theme.color.outcome.void.background}; }
+  &[data-flat-match-status] {
+    inline-size: auto;
+    min-inline-size: 0;
+    padding: 0;
+    border-radius: ${({ theme }) => theme.radius.none};
+    background: transparent;
+    box-shadow: none;
+    font-size: var(--gh-font-emphasis);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    > [data-pick-value] { min-inline-size: 0; }
+    ${media.belowDesktop} { justify-content: flex-end; text-align: end; }
+  }
   ${media.phone} {
     [data-feed-match-results] & {
       justify-content: flex-end;
@@ -53,11 +66,12 @@ const Label = styled(StatusBadge)`
 
 /** Fixture progress takes precedence until a result can be shown. Saved results remain explicit snapshots. */
 export function MatchStatus({ status, outcome, messages, snapshot = false, offline = false, liveClock, desktopClock = false, awaitingResult = false,
-  compactMatch = false, regulationOnly = false, exactSettlement, kickoffPassed = false }: {
+  compactMatch = false, regulationOnly = false, exactSettlement, kickoffPassed = false, flatText = false }: {
   status: FixtureSnapshot["status"]; outcome: OutcomeTone; messages: Messages; snapshot?: boolean; offline?: boolean;
   liveClock?: FixtureSnapshot["liveClock"];
   desktopClock?: boolean; awaitingResult?: boolean; compactMatch?: boolean; regulationOnly?: boolean; kickoffPassed?: boolean;
   exactSettlement?: ExtendedSettlementStatus | undefined;
+  flatText?: boolean;
 }) {
   const result = offline ? "saved" : snapshot ? outcome : cardResultStatus(status, outcome, awaitingResult, kickoffPassed);
   const isOutcome = result === "correct" || result === "incorrect" || result === "pending" || result === "void" || result === "unavailable";
@@ -77,14 +91,16 @@ export function MatchStatus({ status, outcome, messages, snapshot = false, offli
     ? "match.final.shootoutCompact" : `match.final.${status}`) : null;
   const compactFinish = compactMatch && finalPhase !== null && (!desktopClock || status === "finished-penalties");
   const decided = result === "correct" || result === "incorrect";
-  const visible = compactFinish && decided && !desktopClock ? messages.text("match.resultWithPhase", { result: label, phase: finalPhase })
-    : compactFinish && !isOutcome ? finalPhase : label;
+  const visible = flatText && result === "finished-extra-time" ? label
+    : compactFinish && decided && !desktopClock ? messages.text("match.resultWithPhase", { result: label, phase: finalPhase })
+      : compactFinish && !isOutcome ? finalPhase : label;
   const spokenFinish = compactFinish ? [isOutcome ? label : null, messages.text(`match.status.${status}`),
     regulationOnly ? messages.text("match.regulationScoreNote") : null].filter(Boolean).join(", ") : undefined;
   const accessibleStatus = compactMatch ? clock?.spoken ?? spokenFinish : undefined;
   const statusTitle = result === "delayed" ? messages.text("match.result.delayedDetail")
     : awaitingResult && result === "pending" ? messages.text("slips.outcome.pending") : spokenFinish;
   return <Label data-match-status={result} data-match-label={!isOutcome ? "" : undefined} data-outcome-label={isOutcome ? "" : undefined}
+    data-flat-match-status={flatText || undefined}
     data-match-half-time={halfTime || undefined}
     data-live-badge-clock={desktopClock && result === "live" && !compactMatch ? "" : undefined}
     aria-label={compactMatch ? undefined : clock?.spoken}

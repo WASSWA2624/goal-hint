@@ -4,6 +4,8 @@ import { execFile } from "./helpers/command-runtime.mjs";
 import { promisify } from 'node:util';
 import test from 'node:test';
 import { hashFeedContinuation } from '../src/domain/feed-continuation.ts';
+import { parseFeedQuery } from '../src/domain/feed-query.ts';
+import { feedMarketPickIdentity } from '../src/domain/feed-market-picks.ts';
 import { matchFeedResponseSchema, matchFeedRules } from '../src/domain/match-feed.ts';
 import { parseFixtureSnapshot } from '../src/domain/fixture-snapshot.ts';
 import { selectedCardPrice } from '../src/domain/match-card.ts';
@@ -33,6 +35,7 @@ import { createSyntheticOddsAdapter, launchBetCatalog, launchBets, oddsAuthority
   rawOddsRow } from './helpers/odds-fixtures.mjs';
 import { withPredictionPipeline } from './prediction-pipeline.mjs';
 import { createMatchDetailService } from '../src/server/matches/detail-service.ts';
+import { savePageScenarios } from './helpers/page-capture.mjs';
 
 const execute = promisify(execFile), period = 'regulation-including-stoppage-time';
 const groups = (home, over) => ({
@@ -76,6 +79,125 @@ test('exhaustive pick filters apply inclusive probability, evidence and price to
     assert.equal(over.official, false);
     assert.equal(over.settlement, 'pending');
     assert.equal(gateDetailResponse(details, { tier: 'free', signedIn: false }).exactPicks, undefined);
+  }, { migrationTimeoutMs: 180_000 });
+});
+
+test('exact market filters select a qualifying non-top prediction before counting and paging fixtures', { timeout: 240_000 }, async (t) => {
+  await withPredictionPipeline(t, async (p) => {
+    const marketPick = 'total-goals:over-2.5', total15Pick = 'total-goals:over-1.5', topPick = 'match-result:home-win';
+    const exactMarket = feedMarketPickIdentity(marketPick), total15Market = feedMarketPickIdentity(total15Pick);
+    const topMarket = feedMarketPickIdentity(topPick);
+    const candidates = [
+      { id: 3400, probability: 0.76, confidence: 75, price: 186 },
+      { id: 3401, probability: 0.70, confidence: 68, price: 180 },
+      { id: 3402, probability: 0.69, confidence: 75, price: 186 },
+      { id: 3403, probability: 0.76, confidence: 67, price: 186 },
+      { id: 3404, probability: 0.76, confidence: 75, price: 179 },
+    ];
+    const today = '2026-10-09', clock = { now: () => p.now() };
+    const kickoff = (id) => Date.parse(`${today}T15:00:00Z`) + (id - candidates[0].id) * 60_000;
+    await p.cohort(today, p.first, { rows: candidates.map(({ id }) =>
+      catalogFixture(id, { kickoff: new Date(kickoff(id)).toISOString(), homeId: id * 2, awayId: id * 2 + 1 })) });
+    const fixtureIds = new Map();
+    for (const { id, probability, confidence, price } of candidates) {
+      const state = await p.setup(id);
+      state.input.candidate = historyCandidate({ snapshot: state.snapshot, model: modelVersion(), jobId: state.lease.jobId,
+        probabilities: groups(0.79, 0.60) });
+      const { refresh } = await p.publisher.publish(state.input, state.lease);
+      assert.equal(refresh.outcome, 'published');
+      await p.queue.acknowledge(state.lease);
+      const fixtureId = state.fixture.id;
+      fixtureIds.set(id, fixtureId);
+      const indexedPick = (identity, fields) => ({ refreshResultId: refresh.id, fixtureId, cycleId: refresh.cycleId,
+        revisionId: refresh.revisionId, marketKey: identity.marketKey, pickKey: identity.selection, family: identity.family,
+        period: 'full-time', side: null, status: 'estimated', modelVersion: 'synthetic-engine-v1', calibrationVersion: null,
+        lossProbability: Number((1 - fields.probability).toFixed(2)), pushProbability: 0, halfWinProbability: 0,
+        halfLossProbability: 0, ruleVersion: 'test', ...fields });
+      const quote = (marketKey, selection, line, hundredths) => ({ fixtureId, marketKey, selection, line, basis: 'median', basisJson: {},
+        priceDecimal: (hundredths / 100).toFixed(2), displayHundredths: hundredths, impliedProbability: '0.500000000000',
+        overround: '1.050000000000', method: 'test-v1', mappingVersion: 'test-v1', retrievedAt: new Date(PUBLICATION_NOW), stale: false });
+      await p.a.query(async (tx) => {
+        await tx.fixturePickPrediction.createMany({ data: [
+          indexedPick(exactMarket, { line: 2.5, probability, confidence, source: 'local-engine', sortOrder: 2 }),
+          indexedPick(total15Market, { line: 1.5, probability, confidence, source: 'local-engine', sortOrder: 3 }),
+          indexedPick(topMarket, { line: null, probability: 0.89, confidence: 90, source: 'ai', sortOrder: 1 }),
+        ] });
+        await tx.fixtureOddsPrice.createMany({ data: [
+          quote('total-goals', 'over-2.5', 2.5, price), quote('match-result', 'home-win', null, 191),
+        ] });
+      });
+    }
+    const service = createMatchFeedService({ database: p.a, competitionIds: [39], providerOdds: true, includePerformance: false,
+      clock });
+    const read = (parameters) => service.query(parameters, { publishedForecasts: true, predictedMatchesOnly: true });
+    const limits = { prob: '70-100', confidence: '68', odds: '1.80-2.00', sort: 'probability' };
+    const parameters = { date: today, marketPick, ...limits };
+    const unrestricted = await read({ date: today, marketPick: `${marketPick},${topPick}`, ...limits });
+    assert.equal(unrestricted.total, candidates.length);
+    assert.deepEqual(unrestricted.records.map(({ filteredPrediction: pick }) => [pick?.key, pick?.selection, pick?.probability]),
+      candidates.map(() => ['match-result', 'home-win', 0.89]));
+    const page = await read({ ...parameters, pageSize: '1' });
+    assert.equal(page.total, 2);
+    assert.equal(page.totalPages, 2);
+    assert.equal(page.nextPage, 2);
+    const next = await read(new URL(page.links.next, 'http://localhost').searchParams);
+    assert.equal(next.total, 2);
+    assert.equal(next.nextPage, null);
+    assert.deepEqual([...page.records, ...next.records].map(({ fixtureId, filteredPrediction: pick }) =>
+      [fixtureId, pick.key, pick.selection, pick.probability, pick.confidence, pick.odds, pick.source]), [
+      [fixtureIds.get(3400), 'total-goals', 'over-2.5', 0.76, 75, '1.86', 'local-engine'],
+      [fixtureIds.get(3401), 'total-goals', 'over-2.5', 0.70, 68, '1.80', 'local-engine'],
+    ]);
+    const excluded = await read({ ...parameters, prob: '77-100' });
+    assert.equal(excluded.total, 0);
+    assert.equal(excluded.state, 'no-filter-matches');
+    const total15 = await read({ date: today, marketPick: total15Pick, prob: '70-100', confidence: '68', sort: 'probability' });
+    assert.deepEqual(total15.records.map(({ fixtureId, filteredPrediction: pick }) => [fixtureId, pick.key, pick.odds]),
+      [3400, 3404, 3401].map((id) => [fixtureIds.get(id), total15Market.marketKey, null]));
+    const gated = gateFeedResponse(page, { tier: 'free', signedIn: false });
+    assert.equal(gated.records[0].forecast.gated, true);
+    assert.equal(gated.records[0].filteredPrediction, null);
+    assert.deepEqual(gated.records[0].prices, []);
+
+    const accountId = oddsHash('exact-market-feed-odds'), policy = oddsPolicy();
+    await p.a.query((tx) => tx.apiQuotaAccount.create({ data: { id: accountId } }));
+    const odds = createSyntheticOddsAdapter(clock, { setTime: (value) => p.setTime(value) });
+    const importer = createOddsImportService({ adapter: odds.adapter.odds, store: createMysqlOddsStore(p.a),
+      authority: oddsAuthority({ publicDisplay: true }, policy), accountId: () => accountId, bounds: () => oddsBounds(p.now()), clock });
+    const slot = Math.floor(p.now() / 10_800_000) * 10_800_000;
+    odds.state.bets = launchBetCatalog();
+    assert.equal((await importer.importCatalog(oddsRequest('bets', slot, { policy }))).status, 'complete');
+    const extendedPrices = new Map([[3400, '1.92'], [3402, '1.92'], [3403, '1.92'], [3404, '1.75']]);
+    odds.state.rows = candidates.map(({ id }) => {
+      const otherOffers = [{ value: 'Under 1.5', odd: '1.92' }, { value: 'Over 2.5', odd: '1.94' }, { value: 'Under 2.5', odd: '2.05' }];
+      const exactPrice = extendedPrices.get(id);
+      const overUnder = exactPrice ? [{ value: 'Over 1.5', odd: exactPrice }, ...otherOffers] : otherOffers;
+      return rawOddsRow(id, kickoff(id), { update: offsetTime(p.now() - 60_000), bets: launchBets({ overUnder }) });
+    });
+    const imported = await importer.importDate(oddsRequest('prices', slot, { date: today, policy }));
+    assert.equal(imported.status, 'complete');
+    assert.equal(imported.outcomes.apply, candidates.length);
+    const extendedParameters = { ...parameters, marketPick: total15Pick };
+    const pricedExact = await read(extendedParameters);
+    assert.equal(pricedExact.total, 1);
+    assert.deepEqual(pricedExact.records.map(({ fixtureId, filteredPrediction: pick }) =>
+      [fixtureId, pick.key, pick.selection, pick.probability, pick.confidence, pick.odds, pick.source]),
+    [[fixtureIds.get(3400), total15Market.marketKey, 'over', 0.76, 75, '1.92', 'local-engine']]);
+    const summary = createMatchFeedSummaryService({ database: p.a, competitionIds: [39], providerOdds: true, clock });
+    const counts = await summary.query(extendedParameters, { publishedForecasts: true });
+    assert.equal(counts.total, pricedExact.total);
+    assert.equal(counts.paginationVersion, pricedExact.performanceVersion);
+
+    if (process.env.MATCH_EXACT_MARKET_PAGE_CAPTURE) {
+      const captures = {};
+      for (const [name, params] of Object.entries({ exactMarketDefault: { date: today },
+        exactMarketQualifies: extendedParameters, exactMarketEmpty: { ...extendedParameters, prob: '77-100' } })) {
+        const query = parseFeedQuery(params, { today, providerOdds: true });
+        const data = matchFeedResponseSchema.parse(gateFeedResponse(await read(params), await fullAccess()));
+        captures[name] = { query, today, result: { data, error: null } };
+      }
+      await savePageScenarios(t, 'MATCH_EXACT_MARKET_PAGE_CAPTURE', captures);
+    }
   }, { migrationTimeoutMs: 180_000 });
 });
 

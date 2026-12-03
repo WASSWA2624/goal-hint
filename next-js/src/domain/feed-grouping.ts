@@ -2,20 +2,14 @@ import { createMessages } from "../i18n/messages.ts";
 import { resolveLocale } from "../i18n/locales.ts";
 import type { UtcInstant } from "./calendar.ts";
 import { countryDisplayName } from "./country-code.ts";
+import { defaultFeedSectionSort, feedSectionSortOptions, type FeedGroupBy, type FeedSectionSort } from "./feed-grouping-preference.ts";
 import type { FixtureSnapshot } from "./fixture-snapshot.ts";
 import { resolveMatchCardPrediction } from "./match-card.ts";
 import type { MarketFamily } from "./markets.ts";
 import { marketDisplayName } from "./prediction-label.ts";
 
-export type FeedGroupBy = "kickoff" | "league";
-export type FeedSectionSort = "kickoff" | "league" | "country" | "probability-desc" | "probability-asc" | "odds-desc" | "odds-asc" | "market";
-
-const predictionSorts = ["probability-desc", "probability-asc", "odds-desc", "odds-asc", "market"] as const;
-export const feedSectionSortOptions: Readonly<Record<FeedGroupBy, readonly FeedSectionSort[]>> = {
-  kickoff: ["league", "country", ...predictionSorts],
-  league: ["kickoff", ...predictionSorts],
-};
-export const defaultFeedSectionSort = { kickoff: "league", league: "kickoff" } as const;
+export { defaultFeedGrouping, defaultFeedSectionSort, feedSectionSortOptions, selectFeedGrouping } from "./feed-grouping-preference.ts";
+export type { FeedGroupBy, FeedGrouping, FeedSectionSort } from "./feed-grouping-preference.ts";
 
 type GroupRows<T> = { key: string; records: T[] };
 type KickoffGroup<T> = GroupRows<T> & { kind: "kickoff"; kickoffAt: UtcInstant | null };

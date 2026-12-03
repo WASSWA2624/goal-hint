@@ -122,7 +122,7 @@ export function DesktopMatchRow({ fixtureId, locale, kickoffAt, homeTeam, awayTe
     </>}
     </>}
     <span data-row-status id={`${id}-status`}><MatchStatus status={status} outcome={outcome} messages={m} awaitingResult={awaitingResult} kickoffPassed={kickoffPassed} exactSettlement={exactSettlement}
-      snapshot={matchState === "snapshot"} offline={offline} compactMatch={compactMatch}
+      snapshot={matchState === "snapshot"} offline={offline} compactMatch={compactMatch} flatText={feedGrouping !== undefined}
       {...(clockInBadge ? { liveClock: clock, desktopClock: true } : {})} /></span>
     {details && <div data-row-details id={`${id}-details`}>{details}</div>}
     {detailsHref && <Link data-row-analysis data-match-analysis-link href={detailsHref} prefetch={false}

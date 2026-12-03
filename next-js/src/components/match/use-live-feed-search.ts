@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { ReportingDate } from "@/domain/calendar";
 import { liveFeedSearchQuery, restoredLiveFeedSearch } from "@/domain/feed-live-search";
 import { FeedPaginationError } from "@/domain/feed-pagination";
-import { feedQueryHref, type FeedQuery } from "@/domain/feed-query";
+import { feedQueryHref, parseFeedPageGrouping, type FeedQuery } from "@/domain/feed-query";
 import type { MatchFeedResponse } from "@/domain/match-feed";
 import { useAppDispatch } from "@/state/hooks";
 import { consumeRefresh, refreshApi } from "@/state/refresh-api";
@@ -64,18 +64,22 @@ export function useLiveFeedSearch({ query, today, data, access, suspended, navig
 
   const search = useCallback((text: string, immediate = false, restore = false) => {
     const base = latest.current;
+    const href = browserHref();
+    const applied = base.accepted?.query ?? base.query;
     const update = (values: Partial<SearchState>) => setState(previous => previous.scope === base.scope ? { ...previous, ...values } : previous);
     let next: FeedQuery;
-    try { next = liveFeedSearchQuery(base.query, text); }
+    try {
+      const searchQuery = restore ? { ...base.query, grouping: parseFeedPageGrouping(new URL(href, window.location.origin).searchParams) } : applied;
+      next = liveFeedSearchQuery(searchQuery, text);
+    }
     catch { stopWork(); update({ text, pending: false, error: "unavailable" }); return; }
-    const running = work.current, href = browserHref();
+    const running = work.current;
     if (!base.suspended && running?.search === next.search && (!restore || running.href === href)) {
       update({ text });
       if (immediate) running.start?.();
       return;
     }
     stopWork();
-    const applied = base.accepted?.query ?? base.query;
     if (base.suspended || !restore && next.search === applied.search && (!immediate || applied.page === 1)) {
       update({ text, pending: false, error: null });
       return;

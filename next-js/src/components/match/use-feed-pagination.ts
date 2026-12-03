@@ -51,13 +51,14 @@ export function useFeedPagination({ query, today, data, enabled, onStatus }: {
   const dispatch = useAppDispatch();
   const router = useRouter();
   const href = feedQueryHref(query, today), queryKey = feedQueryKey(query, today);
+  const membershipHref = feedQueryHref({ ...query, grouping: undefined }, today);
   const [view, setView] = useState(() => initialLoadedFeed(data));
-  const [source, setSource] = useState({ href, data });
+  const [source, setSource] = useState({ href: membershipHref, data });
   const [phase, setPhase] = useState<Mode | null>(null), [failure, setFailure] = useState<Failure | null>(null);
-  if (source.href !== href) {
-    setSource({ href, data }); setView(initialLoadedFeed(data)); setPhase(null); setFailure(null);
+  if (source.href !== membershipHref) {
+    setSource({ href: membershipHref, data }); setView(initialLoadedFeed(data)); setPhase(null); setFailure(null);
   } else if (source.data !== data) {
-    setSource({ href, data });
+    setSource({ href: membershipHref, data });
     const next = applyServerFeedPage(view, data);
     if (next !== view) setView(next);
   }

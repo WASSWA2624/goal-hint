@@ -106,7 +106,7 @@ const GroupHeader = styled(SectionHeader)`
   ${media.desktop} {
     background: ${({ theme }) => `color-mix(in srgb, ${theme.color.brandSoft} 70%, ${theme.color.surface})`};
   }
-  > h3 {
+  > h2 {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -135,6 +135,7 @@ const GroupKickoff = styled.time`
   display: inline-flex;
   align-items: center;
   gap: var(--gh-spacing-1);
+  font-size: var(--gh-font-emphasis);
   font-variant-numeric: tabular-nums;
   > svg {
     flex: none;
@@ -202,7 +203,7 @@ export function MatchFeedGroup({ group, locale, children }: { group: FeedMatchGr
   </>;
   return <Group data-feed-group={group.key} aria-labelledby={headingId}>
     <GroupHeader data-feed-group-header>
-      <h3 id={headingId}>{heading}</h3>
+      <h2 id={headingId}>{heading}</h2>
       <GroupCount>{messages.plural("feed.matchCount", group.records.length)}</GroupCount>
     </GroupHeader>
     <List $joined role="list" data-match-list aria-labelledby={headingId}>{children}</List>

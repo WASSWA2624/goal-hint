@@ -1,5 +1,6 @@
 import { createAction, createReducer } from "@reduxjs/toolkit";
 import { parseReportingDate, utcInstantFromEpochMilliseconds, type UtcInstant } from "../domain/calendar.ts";
+import { feedGroupingPreference } from "../domain/feed-grouping-preference.ts";
 import { feedQueryKey, feedQueryRules, isFeedDatePreset, parseFeedQuery, serializeFeedQuery, type FeedQuery } from "../domain/feed-query.ts";
 import { compareFixtureVersions, parseFixtureSnapshot } from "../domain/fixture-snapshot.ts";
 import { mergeFixtureObservation } from "../domain/fixture-reconciliation.ts";
@@ -20,7 +21,9 @@ function emptyView(): LoadedView {
   return { ids: [], firstPage: null, lastPage: null, nextPage: null, scrollY: 0, error: null, phase: "idle" };
 }
 function normalizeQuery(query: FeedQuery, today: FeedState["today"]): FeedQuery {
-  return parseFeedQuery(serializeFeedQuery(query, today), { today, locale: query.locale, providerOdds: true });
+  const parsed = parseFeedQuery(serializeFeedQuery(query, today), { today, locale: query.locale, providerOdds: true });
+  const grouping = feedGroupingPreference(query.grouping);
+  return grouping ? { ...parsed, grouping } : parsed;
 }
 function normalizeDraft(query: FeedQuery, today: FeedState["today"]): FeedQuery {
   return { ...normalizeQuery({ ...query, search: "" }, today), search: query.search };
@@ -41,7 +44,12 @@ function matchesRequest(state: FeedState, request: FeedRequest): boolean {
 }
 function applyQuery(state: FeedState, query: FeedQuery) {
   const checked = normalizeQuery(query, state.today);
+  const previousGrouping = state.query.grouping, grouping = checked.grouping;
+  const groupingChanged = previousGrouping?.groupBy !== grouping?.groupBy || previousGrouping?.sortBy !== grouping?.sortBy;
+  const presentationOnly = groupingChanged && state.query.locale === checked.locale &&
+    serializeFeedQuery(state.query, state.today).toString() === serializeFeedQuery(checked, state.today).toString();
   state.query = checked; state.draft = checked;
+  if (presentationOnly) return;
   state.queryKey = feedQueryKey(checked, state.today);
   state.generation += 1; state.request = null; state.view = emptyView();
 }

@@ -43,6 +43,7 @@ export const mobileMatchCardStyles = css`
       gap: var(--gh-spacing-0_5) var(--gh-spacing-1);
     }
   }
+  &[data-feed-grouping="league"] [data-mobile-kickoff] { font-size: var(--gh-font-body); }
   [data-ledger-meta] [data-match-number] {
     display: grid; flex: none; place-items: center;
     inline-size: var(--gh-size-4_5); block-size: var(--gh-size-4_5);
@@ -104,8 +105,12 @@ export const mobileMatchCardStyles = css`
     font-size: var(--gh-font-secondary);
     font-variant-numeric: tabular-nums;
   }
-  [data-mobile-market-source], [data-mobile-pick-probability] { display: contents; }
-  :is([data-mobile-prediction-row], [data-mobile-market-source], [data-mobile-pick-probability]) {
+  [data-mobile-pick-method], [data-mobile-pick-probability] { display: contents; }
+  [data-mobile-pick-probability] {
+    :is([data-pick-selection], [data-pick-probability]) { font-weight: var(--gh-weight-heavy); }
+    [data-pick-confidence] { font-weight: var(--gh-weight-body); }
+  }
+  :is([data-mobile-prediction-row], [data-mobile-pick-method], [data-mobile-pick-probability]) {
     > [data-ledger-field="market"] { flex: 0 2 auto; }
     > [data-ledger-field="prediction"] { flex: 0 1 auto; color: ${({ theme }) => theme.color.link}; }
     > :is([data-ledger-field="market"], [data-no-pick-label]) { color: ${({ theme }) => theme.color.mutedText}; }
@@ -120,6 +125,7 @@ export const mobileMatchCardStyles = css`
   > [data-stack-result] {
     display: flex; grid-area: status; align-self: start; justify-content: flex-end; justify-self: end; min-inline-size: 0;
     [data-match-status] { inline-size: auto; min-block-size: var(--gh-size-5); font-size: var(--gh-font-caption); }
+    [data-flat-match-status] { font-size: var(--gh-font-secondary); }
   }
 `;
 
@@ -134,10 +140,12 @@ export const groupedPhoneMatchCardStyles = css`
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) max-content;
     column-gap: var(--gh-spacing-2);
 
-    [data-mobile-market-source] {
-      display: flex;
+    [data-mobile-pick-method] {
+      display: inline-flex;
       align-items: baseline;
-      gap: var(--gh-spacing-1);
+      max-inline-size: 100%;
+      gap: var(--gh-spacing-0_75);
+      > [data-forecast-source] { align-self: baseline; }
     }
     [data-mobile-pick-probability] { display: block; }
     :is([data-ledger-field="market"], [data-ledger-field="prediction"]) {
@@ -147,8 +155,6 @@ export const groupedPhoneMatchCardStyles = css`
     }
     > [data-match-pick-odd] { justify-self: end; margin-inline-start: 0; }
   }
-
-  > [data-stack-result] [data-match-status] { white-space: normal; overflow-wrap: anywhere; }
 `;
 
 export function MobileMatchKickoff({ kickoff, messages, prefix, desktopDateWithYear = false }: {
@@ -207,10 +213,10 @@ export function MobileMatchPrediction({ market, pick, source, probability, odds,
   return <div data-ledger-facts data-mobile-facts data-mobile-prediction-row data-pick-state={pickState}
     data-phone-facts-aligned={alignPhoneFacts || undefined} id={id} title={title}>
     {description && <VisuallyHidden>{description}</VisuallyHidden>}
-    {alignPhoneFacts ? <>
-      <span data-mobile-market-source>{marketLabel}{source}</span>
-      <span data-mobile-pick-probability>{pickLabel}{probabilityLabel && <> {probabilityLabel}</>}</span>
-    </> : <>{marketLabel}{source}{pickLabel}{probabilityLabel}</>}
+    {marketLabel}
+    {alignPhoneFacts ? <span data-mobile-pick-probability>
+      <span data-mobile-pick-method>{source}{pickLabel}</span>{probabilityLabel && <> {probabilityLabel}</>}
+    </span> : <>{source}{pickLabel}{probabilityLabel}</>}
     {odds}
     {note && <span data-no-pick-label data-ledger-field="prediction" data-no-pick={reason ?? undefined}>{note}</span>}
   </div>;

@@ -166,6 +166,26 @@ test('the archive reads its first page in chronological order and accepts an exp
   }
 });
 
+test('Matches and dated archives accept grouping without sending it to stored readers or canonicals', async () => {
+  for (const dated of [false, true]) {
+    let storedInput;
+    const page = feed({ dated, policy: closed, read: async (input) => {
+      storedInput = input;
+      throw new MatchFeedError('rate-limited');
+    } });
+    const route = dated ? { date: '2026-10-25' } : {};
+    const parameters = { groupBy: 'league', groupSort: 'odds-desc', sort: 'kickoff' };
+    const rendered = view(await page.Page(props(route, parameters)), 'MatchFeedPage');
+    assert.deepEqual(rendered.query.grouping, { groupBy: 'league', sortBy: 'odds-desc' });
+    assert.deepEqual(rendered.query.sort, { by: 'kickoff', direction: 'desc' });
+    assert.equal(storedInput.has('groupBy'), false);
+    assert.equal(storedInput.has('groupSort'), false);
+    const canonical = (await page.generateMetadata(props(route, parameters))).alternates.canonical;
+    assert.doesNotMatch(canonical, /groupBy|groupSort/u);
+    await assert.rejects(page.Page(props(route, { groupBy: ['kickoff', 'league'] })), missing);
+  }
+});
+
 test('only an explicit recommendation filter narrows the page and streamed summary to recommended picks', async () => {
   for (const [parameters, predicted, expected] of [
     [{}, 34, 'all'], [{ country: 'England' }, 34, 'all'], [{ page: '2' }, 34, 'all'],

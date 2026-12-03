@@ -21,6 +21,8 @@ test('a shallow history entry restores the exact search within its current serve
   const query = applied({ when: 'today', country: 'Uganda', sort: 'live-first', page: '2' });
   const accepted = liveFeedSearchQuery(query, 'Kampala'), href = feedQueryHref(accepted, today);
   assert.equal(restoredLiveFeedSearch(href, query, today), 'Kampala');
+  const groupedHref = feedQueryHref({ ...accepted, grouping: { groupBy: 'league', sortBy: 'odds-asc' } }, today);
+  assert.equal(restoredLiveFeedSearch(groupedHref, query, today), 'Kampala');
   assert.equal(restoredLiveFeedSearch(href, accepted, today), null, 'direct SSR already represents the search');
   assert.equal(restoredLiveFeedSearch(feedQueryHref(liveFeedSearchQuery(accepted, ''), today), accepted, today), '');
   assert.equal(restoredLiveFeedSearch(href, { ...query, countries: ['Kenya'] }, today), null);

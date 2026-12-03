@@ -11,6 +11,7 @@ import { Prisma } from "../generated/prisma/client.ts";
 import { activeNovemberReplaySql } from "../intelligence/november-replay-store.ts";
 import { minimumFixturePrice } from "../odds/odds-read.ts";
 import type { FeedAutomaticPick } from "./feed-automatic-picks.ts";
+import type { FeedManualQuote } from "./feed-manual-quotes.ts";
 
 const launch = Object.entries(legacyGoalMarketIdentities);
 const canonicalMarket = Prisma.sql`CASE mp.family ${Prisma.join(launch.map(([family, { key }]) => Prisma.sql`WHEN ${family} THEN ${key}`), " ")} END`;
@@ -50,7 +51,7 @@ const registry = registeredForecastGoalMarkets(true);
 // Each compact, sealed replay contains at most 256 markets. Only active replay rows expand this small ordinal relation.
 const digits = Prisma.join(Array.from({ length: 16 }, (_, number) => Prisma.sql`SELECT ${number} AS ordinal`), " UNION ALL ");
 const ordinals = Prisma.sql`(SELECT lo.ordinal+16*hi.ordinal AS ordinal FROM (${digits}) lo CROSS JOIN (${digits}) hi)`;
-function exactPicksFor(query: FeedQuery) {
+export function exactFeedPicks(query: FeedQuery) {
   const all = isAnyMarkets(query.markets);
   const manual = new Set([...(query.marketPicks ?? []), ...(query.marketAll ?? []).flatMap(feedPicksForMarketGroup)]);
   return [...manual].flatMap((id) => {
@@ -70,7 +71,7 @@ export type FeedSelectedPick = Readonly<{
   confidence?: number | null; exactPrice?: string | undefined;
 }>;
 export const selectedFeedPickColumns = Prisma.sql`feedPick.marketKey,feedPick.selection,feedPick.probability,
-  feedPick.source,feedPick.priceHundredths,feedPick.confidence`;
+  feedPick.source,feedPick.priceHundredths,feedPick.confidence,feedPick.exactPrice`;
 
 const canonicalOddsKey = Prisma.sql`CASE p.marketKey
   ${Prisma.join(launch.map(([family, { key }]) => Prisma.sql`WHEN ${key} THEN ${family}`), " ")}
@@ -86,9 +87,9 @@ const withoutIndexedPicks = Prisma.sql`NOT EXISTS (SELECT 1 FROM FixturePickPred
 
 /** A date-scoped one-row lookup keeps filtering, ranking and the public card on one exact selection. */
 export function feedSelectedPickJoin(query: FeedQuery, displayedSet: Prisma.Sql, replayScope: boolean, providerOdds: boolean, explore = false,
-  automaticPicks: readonly FeedAutomaticPick[] = []) {
+  automaticPicks: readonly FeedAutomaticPick[] = [], manualQuotes: readonly FeedManualQuote[] = []) {
   const exact = filtersPublishedFeedOutcomes(query);
-  const options = exactPicksFor(query);
+  const options = exactFeedPicks(query);
   const recent = replayScope ? Prisma.sql`replay.revisionId IS NOT NULL` : Prisma.sql`FALSE`;
   const rows: Prisma.Sql[] = [];
   const legacy = options.flatMap(({ legacy }) => legacy ? [{ marketKey: legacy.family, selection: legacy.selection }] : []);
@@ -195,10 +196,21 @@ export function feedSelectedPickJoin(query: FeedQuery, displayedSet: Prisma.Sql,
         priceHundredths INTEGER PATH '$.priceHundredths', confidence INTEGER PATH '$.confidence'
       )) a JOIN FeedPickScope f ON CAST(f.id AS BINARY)=CAST(a.fixtureId AS BINARY)` : Prisma.empty}`
     : Prisma.sql`SELECT archived.*,NULL AS confidence FROM (${legacySource}) archived`;
-  const price = providerOdds ? Prisma.sql`COALESCE(pick.replayPrice,quote.displayHundredths)` : Prisma.sql`NULL`;
+  const hasManualQuotes = providerOdds && manualQuotes.length > 0;
+  const manualPrice = hasManualQuotes ? Prisma.sql`,manualQuote.priceHundredths` : Prisma.empty;
+  const price = providerOdds ? Prisma.sql`COALESCE(pick.replayPrice,quote.displayHundredths${manualPrice})` : Prisma.sql`NULL`;
+  const exactPrice = hasManualQuotes ? Prisma.sql`CASE WHEN pick.replayPrice IS NULL AND quote.displayHundredths IS NULL
+    THEN manualQuote.priceDecimal END` : Prisma.sql`NULL`;
   const quoteJoin = providerOdds ? Prisma.sql`LEFT JOIN FixtureOddsPrice quote ON quote.fixtureId=pick.fixtureId
     AND quote.marketKey=pick.oddsKey AND quote.selection=pick.oddsSelection
     AND quote.stale=FALSE AND quote.priceDecimal>=${minimumFixturePrice}` : Prisma.empty;
+  const manualQuoteJoin = hasManualQuotes ? Prisma.sql`LEFT JOIN JSON_TABLE(${JSON.stringify(manualQuotes.map(
+    ({ fixtureId, marketKey, selection, priceHundredths, priceDecimal }) => [fixtureId, marketKey, selection, priceHundredths, priceDecimal]))},'$[*]' COLUMNS (
+    fixtureId VARCHAR(36) PATH '$[0]', marketKey VARCHAR(128) PATH '$[1]', selection VARCHAR(64) PATH '$[2]',
+    priceHundredths INTEGER PATH '$[3]', priceDecimal VARCHAR(16) PATH '$[4]'
+  )) manualQuote ON CAST(manualQuote.fixtureId AS BINARY)=CAST(pick.fixtureId AS BINARY)
+    AND CAST(manualQuote.marketKey AS BINARY)=CAST(pick.marketKey AS BINARY)
+    AND CAST(manualQuote.selection AS BINARY)=CAST(pick.selection AS BINARY)` : Prisma.empty;
   const criteria: Prisma.Sql[] = [Prisma.sql`pick.probability IS NOT NULL`];
   if (explore && !isAnyProbability(query.probability)) criteria.push(Prisma.sql`pick.probability
     ${query.probability.minExclusive ? Prisma.sql`>` : Prisma.sql`>=`} ${probabilityFraction(query.probability.min)}
@@ -215,12 +227,12 @@ export function feedSelectedPickJoin(query: FeedQuery, displayedSet: Prisma.Sql,
       LEFT JOIN (
         WITH FeedPickScope AS (SELECT f.id,f.activeCycleId,f.externalId,${displayedSet} AS displayRevision,${replayBody} AS replayBody
           ${cohort} ${replayJoin} WHERE ${where})
-        SELECT pick.fixtureId,pick.marketKey,pick.selection,pick.probability,pick.source,${price} AS priceHundredths,pick.confidence,
+        SELECT pick.fixtureId,pick.marketKey,pick.selection,pick.probability,pick.source,${price} AS priceHundredths,pick.confidence,${exactPrice} AS exactPrice,
           ROW_NUMBER() OVER (PARTITION BY pick.fixtureId ORDER BY pick.probability DESC,
             pick.confidence DESC,
             CASE pick.source WHEN 'local-engine' THEN 2 ELSE 1 END DESC,
             ${price} DESC, CAST(pick.marketKey AS BINARY), CAST(pick.selection AS BINARY)) AS choice
-        FROM (${source}) pick ${quoteJoin} WHERE ${Prisma.join(criteria, " AND ")}
+        FROM (${source}) pick ${quoteJoin} ${manualQuoteJoin} WHERE ${Prisma.join(criteria, " AND ")}
       ) feedPick ON feedPick.fixtureId=f.id AND feedPick.choice=1`;
   } };
 }

@@ -1,6 +1,7 @@
 import type { ReportingDate } from "./calendar.ts";
 import { feedDiscovery } from "./discovery.ts";
 import type { FeedContinuationPrefix, FeedContinuationResult } from "./feed-continuation.ts";
+import { withFeedGrouping } from "./feed-grouping-preference.ts";
 import { FeedPaginationError } from "./feed-pagination-error.ts";
 import { defaultFeedDatePreset, FeedQueryError, feedQueryHref, feedQueryRules, pinnedDateSelection, resolveFeedDates, serializeFeedQuery, type FeedQuery } from "./feed-query.ts";
 import { fixtureAdvance, mergeFixtureObservation } from "./fixture-reconciliation.ts";
@@ -17,7 +18,7 @@ export function pinnedFeedQuery(query: FeedQuery, today: ReportingDate): FeedQue
 export function feedPageHref(query: FeedQuery, today: ReportingDate, page: number): string {
   if (!Number.isInteger(page) || page < 1 || page > feedQueryRules.maximumPage) throw new FeedQueryError();
   const discovery = feedDiscovery({ ...query, page }, today);
-  if (discovery.eligible) return discovery.path;
+  if (discovery.eligible) return withFeedGrouping(discovery.path, query.grouping);
   // Ordinary navigation re-resolves the rolling collection at the next request,
   // including midnight. API appends keep the pinned cohort for safe reconciliation.
   const collection = query.dates.kind === defaultFeedDatePreset ? query : pinnedFeedQuery(query, today);

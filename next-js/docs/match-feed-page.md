@@ -6,7 +6,16 @@ phone and desktop. Live selects Today in the active browsing zone, removes
 kickoff-time bounds and locks date/time controls until another status is selected.
 Status changes retain compatible filters and mirror past/future relative periods
 for Upcoming and Completed. Wholly incompatible explicit ranges are repaired.
-Matches opens with an empty search, All statuses, Today and the default market scope.
+Matches opens with an empty search, All statuses, Today and no Markets selection.
+The feed uses the usual engine rules in that state. Reset also leaves Markets
+unchecked. The chooser offers full-time result, double chance, match goals,
+both teams to score, separate home and away goals and the two registered
+combinations of match result or double chance with total goals. The two team
+goal groups provide separate Over and Under columns from 0.5 through 6.5.
+Markets Apply stages the draft. Apply Filters commits it. Each explicit
+outcome and every active numeric limit must match the same prediction. The
+fixture’s highest-ranked qualifying prediction supplies the card values.
+These checks run before counting and pagination.
 It groups matches by exact local kickoff, earliest first, and sorts leagues
 alphabetically inside each section. League grouping uses country flags and league
 logos in the heading and defaults to earliest kickoff inside each competition.
@@ -19,10 +28,11 @@ outcome cards lead directly into the date controls. Outcome controls keep the
 other filters and restart pagination. Legacy summary-only links use their
 requested day for both sections. Reset restores today’s matches and performance.
 
-Search and title spacing stay compact on mobile and desktop. Group by and Sort by
-sit above the Predictions heading. Each section heading and row shares the
-header’s horizontal edges, with space between sections. Controls use the shared
-height and both theme palettes. [Match card layout](match-card.md).
+Search and title spacing stay compact on mobile and desktop. **Group by** and
+**Sort by** use the same menu as **Match status** in Filters. Apply commits their
+values to the page URL, Cancel discards the draft and Reset restores the default
+choices. Each group heading and its rows share horizontal edges, with space
+between groups. Controls use the shared height and both theme palettes. [Match card layout](match-card.md).
 
 The dialog uses From/To date-times rather than a period or time-zone selector.
 Dates display as `04-JAN-2026` with 24-hour time and scrolling date/time columns.

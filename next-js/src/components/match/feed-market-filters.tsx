@@ -9,12 +9,13 @@ import { MarketFilterCategory, MarketFilterChoice, MarketFilterChoices, MarketFi
   MarketFilterTeam, MarketFilterTeamGroups, marketAllCheck, marketFilterCategories, marketFilterCategoryLabel } from "@/components/ui/market-filter-dialog";
 import { activeFeedMarketPicks, applyFeedMarketEditor, setFeedMarketGroupAll, setFeedMarketGroupAutomatic, setFeedMarketPick,
   type FeedMarketDraft, type FeedMarketEditor } from "@/domain/feed-market-filter-draft";
-import { feedMarketGroupForPick, feedMarketPickIdentity, feedPicksForMarketGroup, predictionCatalogueFeedPicks,
+import { matchesMarketChooserGroups, matchesMarketChooserPicks, matchesMarketPicksForGroup, supportsMatchesMarketAutomatic } from "@/domain/feed-market-chooser";
+import { feedMarketGroupForPick, feedMarketPickIdentity, feedPicksForMarketGroup,
   type FeedMarketGroupId, type FeedMarketPick } from "@/domain/feed-market-picks";
 import { isAnyMarkets } from "@/domain/feed-query";
 import { searchMarketFilters, searchPublishedMarkets } from "@/domain/market-filter-search";
 import { marketDisplayName } from "@/domain/prediction-label";
-import { groupPredictionMarketOptions, marketDialogPickOptions, predictionMarketFilterOptions,
+import { groupPredictionMarketOptions, predictionMarketFilterOptions,
   type PredictionMarketFilterOption } from "@/domain/prediction-market-filter-options";
 import { publicPolicy } from "@/domain/public-policy";
 import { createMessages, type Messages } from "@/i18n/messages";
@@ -42,12 +43,13 @@ function groupLabel(messages: Messages, group: FeedMarketGroupId) {
 
 export function feedMarketLabels(messages: Messages, value: FeedMarketDraft) {
   const automatic = messages.text("slips.automatic");
-  const modes = value.marketAutomatic?.map(group => group === "all" ? automatic : `${groupLabel(messages, group)} (${automatic})`)
+  const modes = value.marketAutomatic?.map(group => group === "all" ? messages.text("feed.filters.marketAutomaticAll") : `${groupLabel(messages, group)} (${automatic})`)
     ?? (isAnyMarkets(value.markets) ? [] : value.markets.map(family => groupLabel(messages, family)));
   const all = (value.marketAll ?? []).map(group => `${groupLabel(messages, group)} (${messages.text("feed.filters.allPicks")})`);
   const outcomes = predictionMarketFilterOptions(messages, value.marketPicks ?? [])
     .map(({ id, label, accessibleLabel }) => id.includes("~") ? accessibleLabel : label);
-  return [...modes, ...all, ...outcomes];
+  const excluded = (value.marketExcluded ?? []).map(group => messages.text("feed.filters.marketExcludedGroup", { market: groupLabel(messages, group) }));
+  return [...modes, ...all, ...outcomes, ...excluded];
 }
 
 function toggled<Value>(values: readonly Value[], value: Value, checked: boolean): readonly Value[] {
@@ -55,6 +57,7 @@ function toggled<Value>(values: readonly Value[], value: Value, checked: boolean
 }
 
 const noPicks: readonly FeedMarketPick[] = [];
+const chooserGroups = new Set(matchesMarketChooserGroups);
 
 export function FeedMarketPickerDialog({ id, locale, editor, value, locked, publishedMarkets, marketsUnavailable, onRetry,
   onChange, onApply, onReset, onCancel }: {
@@ -69,12 +72,13 @@ export function FeedMarketPickerDialog({ id, locale, editor, value, locked, publ
   if (view.open !== open) setView({ open, selectedOnly: false });
   const selectedIds = editor && !locked ? activeFeedMarketPicks(editor) : noPicks;
   const next = editor ? applyFeedMarketEditor(editor, locked) : null;
-  // The endpoint verifies access. The canonical catalogue supplies choices beyond the currently priced or selected outcomes.
-  const available = useMemo(() => open && !locked && publishedMarkets
-    ? marketDialogPickOptions(messages, [...predictionCatalogueFeedPicks, ...publishedMarkets]) : [], [messages, open, locked, publishedMarkets]);
+  // The endpoint still verifies access. Only the Matches catalogue supplies new choices.
+  const choicesReady = publishedMarkets !== undefined;
+  const available = useMemo(() => open && !locked && choicesReady
+    ? predictionMarketFilterOptions(messages, matchesMarketChooserPicks) : [], [messages, open, locked, choicesReady]);
   const availableIds = new Set(available.map(({ id }) => id));
-  const kept = marketDialogPickOptions(messages, selectedIds.filter(pick => !availableIds.has(pick)));
-  const selectionCount = selectedIds.filter(pick => availableIds.has(pick)).length + kept.length;
+  const kept = predictionMarketFilterOptions(messages, selectedIds.filter(pick => !availableIds.has(pick)));
+  const selectionCount = selectedIds.length;
   const selectedOnly = view.open === open && view.selectedOnly && selectionCount > 0;
   const selected = new Set(selectedIds);
   const resultsBusy = open && !locked && publishedMarkets === undefined && !marketsUnavailable;
@@ -87,13 +91,18 @@ export function FeedMarketPickerDialog({ id, locale, editor, value, locked, publ
       .sort((a, b) => (a.line ?? 0) - (b.line ?? 0) || a.selectionOrder - b.selectionOrder);
     const advanced = groupPredictionMarketOptions(matches.filter(option => option.category === null));
     const retained = searchPublishedMarkets(kept, query);
+    const currentLegacyAutomatic = editor.automatic.filter(group => !chooserGroups.has(group));
+    const legacyWildcard = editor.original.marketAutomatic?.[0] === "all" && currentLegacyAutomatic.length > 0;
+    const retainedAutomatic = legacyWildcard ? [] : currentLegacyAutomatic.map(group => ({
+      group, label: `${groupLabel(messages, group)} (${messages.text("slips.automatic")})`,
+    })).filter(({ label }) => label.toLowerCase().includes(query.trim().toLowerCase()));
     const shown = marketFilterCategories.filter(family => results.some(option => option.category === family) ||
       !selectedOnly && (!categorySearch || categorySearch.families.has(family)));
     const automatic = new Set(editor.automatic);
     const modes = (group: FeedMarketGroupId) => ({
-      all: { checked: marketAllCheck(feedPicksForMarketGroup(group), selected), disabled: publishedMarkets === undefined,
+      all: { checked: marketAllCheck(matchesMarketPicksForGroup(group), selected), disabled: !choicesReady,
         onChange: (checked: boolean) => onChange(setFeedMarketGroupAll(editor, group, checked)) },
-      automatic: { checked: automatic.has(group),
+      automatic: { checked: automatic.has(group), disabled: !automatic.has(group) && !supportsMatchesMarketAutomatic(group),
         onChange: (checked: boolean) => onChange(setFeedMarketGroupAutomatic(editor, group, checked)) },
     });
     const renderOption = (option: PredictionMarketFilterOption) => {
@@ -108,6 +117,13 @@ export function FeedMarketPickerDialog({ id, locale, editor, value, locked, publ
     const goals = (choices: readonly PredictionMarketFilterOption[]) => groupPredictionMarketOptions(choices).map(row =>
       <MarketFilterGoalRow key={row[0]!.marketKey}>{row.map(renderOption)}</MarketFilterGoalRow>);
 
+    const teamGoals = (side: "home" | "away", choices: readonly PredictionMarketFilterOption[]) =>
+      <MarketFilterGoalRow data-market-team-goal-columns={side}>
+        {(["over", "under"] as const).map(direction => <div key={direction} data-market-goal-direction={direction}>
+          {choices.filter(option => option.direction === direction).map(renderOption)}
+        </div>)}
+      </MarketFilterGoalRow>;
+
     return <>
       {locked ? <MarketStatus role="status">{messages.text("feed.filters.publishedOutcomesLocked")}</MarketStatus>
         : publishedMarkets === undefined || !available.length ? <MarketStatus role="status">
@@ -116,7 +132,7 @@ export function FeedMarketPickerDialog({ id, locale, editor, value, locked, publ
           {publishedMarkets === undefined && marketsUnavailable && <>{" "}<TextButton onClick={onRetry}>{messages.text("feed.retry")}</TextButton></>}
         </MarketStatus> : null}
       {!next && <MarketStatus role="status">{messages.text("feed.filters.chooseMarketOutcome")}</MarketStatus>}
-      {!shown.length && !advanced.length && !retained.length && !resultsBusy &&
+      {!shown.length && !advanced.length && !retained.length && !retainedAutomatic.length && !resultsBusy &&
         <MarketStatus role="status">{messages.text("filters.noMatchingMarkets")}</MarketStatus>}
       {shown.map(family => {
         const choices = results.filter(option => option.category === family);
@@ -131,7 +147,7 @@ export function FeedMarketPickerDialog({ id, locale, editor, value, locked, publ
               return <MarketFilterTeam key={side} label={label}
                 hidden={!sideChoices.length && (selectedOnly || !!query.trim() && !categorySearch?.families.has(family))}>
                 <MarketFilterModes messages={messages} label={label} {...modes(`${side}-team-goals`)} />
-                {goals(sideChoices)}
+                {teamGoals(side, sideChoices)}
               </MarketFilterTeam>;
             })}
           </MarketFilterTeamGroups> : family === "total-goals" ? goals(choices)
@@ -148,11 +164,16 @@ export function FeedMarketPickerDialog({ id, locale, editor, value, locked, publ
           </MarketFilterTeam>;
         }}
       </MarketFilterCatalogue>
-      {retained.length > 0 && <fieldset>
+      {legacyWildcard && <MarketStatus>{messages.text("feed.filters.retainedAutomaticMarkets")}</MarketStatus>}
+      {(retained.length > 0 || retainedAutomatic.length > 0) && <fieldset>
         <legend>{messages.text("feed.filters.retainedMarketOutcomes")}</legend>
-        {retained.map(({ id, accessibleLabel, category }) => <MarketFilterChoice key={id} data-market-outcome={id}>
+        {retainedAutomatic.map(({ group, label }) => <MarketFilterChoice key={group}>
+          <input type="checkbox" checked onChange={() => onChange(setFeedMarketGroupAutomatic(editor, group, false))} />
+          {label}
+        </MarketFilterChoice>)}
+        {retained.map(({ id, accessibleLabel }) => <MarketFilterChoice key={id} data-market-outcome={id}>
           <input type="checkbox" checked onChange={() => onChange(setFeedMarketPick(editor, id, false))}
-            title={category ? messages.text("feed.filters.marketUnavailableSelection") : undefined} />
+            title={messages.text("feed.filters.marketUnavailableSelection")} />
           {accessibleLabel}
         </MarketFilterChoice>)}
       </fieldset>}
@@ -170,11 +191,9 @@ export function FeedMarketPickerDialog({ id, locale, editor, value, locked, publ
     </SelectionSummary>,
     fallback: <>
       <MarketFilterChoices>{value.marketAutomatic === undefined && !value.marketAll?.length && publicPolicy.markets.map(family => {
-        const checked = value.markets.includes(family), last = checked && value.markets.length === 1;
+        const checked = !isAnyMarkets(value.markets) && value.markets.includes(family);
         return <MarketFilterChoice key={family}>
-          {last && <input type="hidden" name="market" value={family} />}
-          <input type="checkbox" name="market" value={family} defaultChecked={checked} disabled={last}
-            title={last ? messages.text("feed.filters.oneMarket") : undefined} />
+          <input type="checkbox" name="market" value={family} defaultChecked={checked} />
           {marketFilterCategoryLabel(messages, family)}
         </MarketFilterChoice>;
       })}</MarketFilterChoices>

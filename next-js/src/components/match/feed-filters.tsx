@@ -14,6 +14,7 @@ import { resetFeedFilters, selectFeedStatus } from "@/domain/feed-controls";
 import { createFeedMarketEditor, feedMarketDraftKey, type FeedMarketEditor } from "@/domain/feed-market-filter-draft";
 import type { FeedMarketPick } from "@/domain/feed-market-picks";
 import { compileFeedFilterDraft, feedFilterDraft, feedFilterDraftDays, feedFilterDraftIssues, feedFilterQueryTooLong, selectFeedFilterDraftDays, type FeedFilterDraft } from "@/domain/feed-filter-draft";
+import { defaultFeedGrouping } from "@/domain/feed-grouping-preference";
 import { countryOptions, leagueOptions } from "@/domain/feed-presentation";
 import { defaultMarkets, feedQueryRules, matchFeedPageDefaults, panelFilterCount, resolveFeedDates, serializeFeedQuery, type FeedQuery } from "@/domain/feed-query";
 import type { MatchFeedResponse } from "@/domain/match-feed";
@@ -26,10 +27,11 @@ import { useDeviceTimeZone } from "@/i18n/use-messages";
 import { draftChanged, queryApplied } from "@/state/feed";
 import { useAppDispatch } from "@/state/hooks";
 import { DateNavigationFilters, DateStrip, DayStrip } from "./feed-dates";
+import { FeedGroupingFields } from "./feed-grouping-controls";
 import { FeedMarketPickerDialog, feedMarketLabels } from "./feed-market-filters";
 import { FeedStatusSelect } from "./feed-query-selects";
 import { OptionLogo } from "./filter-parts";
-import { DialogContent, DraftDateFields, LocationFields, Muted, Panel } from "./feed-filter-styles";
+import { DialogContent, DraftDateFields, LocationFields, Muted, Panel, StatusGroupingFields } from "./feed-filter-styles";
 
 /** One applied draft and shared field tree serve every viewport. */
 export function FeedFilters({ query, today, dateQuery, dateToday, scope, performance, leagues, onApply, searchText, onSearchChange, onSearchSubmit, publishedMarkets, marketsUnavailable,
@@ -76,6 +78,8 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
   const countryList = useMemo(() => countryOptions(leagues), [leagues]);
   const { startDate } = resolveFeedDates(query, today);
   const defaultSort = matchFeedPageDefaults.sort;
+  const grouping = draft.query.grouping ?? defaultFeedGrouping;
+  const appliedGrouping = query.grouping ?? defaultFeedGrouping;
   const count = panelFilterCount(query) + Number(query.status !== "all") + Number(!!query.result && (startDate < today || query.result !== matchFeedPageDefaults.result))
     + Number(query.dates.kind !== matchFeedPageDefaults.dates.kind)
     + Number(query.picks !== matchFeedPageDefaults.picks)
@@ -111,7 +115,9 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
     const valid = form.current?.checkValidity();
     if (!complete || !valid || queryTooLong) return;
     appliedMarketMemory.current = locked ? null : { key: feedMarketDraftKey(complete), picks: rememberedMarketPicks };
-    snapshot.current = null; setOpen(false); onApply(complete);
+    const groupingChanged = grouping.groupBy !== appliedGrouping.groupBy || grouping.sortBy !== appliedGrouping.sortBy;
+    const sameFeed = groupingChanged && serializeFeedQuery({ ...query, page: 1 }, today).toString() === serializeFeedQuery(complete, today).toString();
+    snapshot.current = null; setOpen(false); onApply(sameFeed ? { ...complete, page: query.page } : complete);
   }
   function reset() {
     const day = getDateInTimeZone(utcInstantFromEpochMilliseconds(Date.now()), deviceZone);
@@ -176,7 +182,7 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
       closeLabel={messages.text("filters.close")} onApply={apply} onReset={reset} applyDisabled={!complete || pending || queryTooLong}
       applyError={queryTooLong ? messages.text("feed.filters.queryTooLong") : undefined}>
       <DialogContent data-feed-dialog>
-        <FilterDialogSection><FilterFieldRow data-fields data-status-sort-fields>
+        <FilterDialogSection><StatusGroupingFields data-fields data-status-sort-fields>
           <FeedStatusSelect name="status" locale={query.locale} value={draft.query.status} result={resultFilter}
             onResultChange={result => setDraft(current => ({ ...current, query: { ...current.query, result, page: 1 } }))}
             onChange={status => { setDraft(current => {
@@ -186,7 +192,9 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
               const next = selectFeedStatus(base, status, day);
               return feedFilterDraft(premiumOnly && status !== "finished" ? withoutPremiumFeedOracle(next) : next, day, deviceZone);
             }); }} />
-        </FilterFieldRow></FilterDialogSection>
+          <FeedGroupingFields locale={query.locale} grouping={grouping}
+            onChange={next => setDraft(current => ({ ...current, query: { ...current.query, grouping: next } }))} />
+        </StatusGroupingFields></FilterDialogSection>
         <FilterDialogSection><FilterSection>
           <legend>{messages.text("filters.dateTimeWindow")}</legend>
           <DraftDateFields>

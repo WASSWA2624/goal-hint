@@ -1,5 +1,6 @@
 import { canonicalFeedMarketPicks, expandFeedMarketGroups, feedAutomaticMarketGroups, feedEnabledMarketGroups, feedMarketGroupForPick,
   feedMarketPickIdentity, feedPicksForMarketGroup, type FeedMarketGroupId, type FeedMarketPick } from "./feed-market-picks.ts";
+import { isMatchesMarketChooserPick, matchesMarketPicksForGroup, supportsMatchesMarketAutomatic } from "./feed-market-chooser.ts";
 import { defaultMarkets, isAnyMarkets, type FeedQuery } from "./feed-query.ts";
 
 export type FeedMarketDraft = Pick<FeedQuery, "markets" | "marketPicks" | "marketAutomatic" | "marketAll" | "marketExcluded">;
@@ -23,19 +24,20 @@ export function feedMarketDraftKey(value: FeedMarketDraft): string {
 
 export function createFeedMarketEditor(value: FeedMarketDraft, remembered: readonly FeedMarketPick[], locked: boolean): FeedMarketEditor {
   const any = isAnyMarkets(value.markets);
-  const selected = locked ? [] : [...(value.marketAll ?? []).flatMap(feedPicksForMarketGroup), ...(value.marketPicks ?? []).filter(pick => {
+  const selected = locked ? [] : [...(value.marketAll ?? []).flatMap(feedPicksForMarketGroup), ...(value.marketPicks ?? []).flatMap(pick => {
     const identity = feedMarketPickIdentity(pick);
-    return identity && (any || value.markets.some(family => family === identity.family));
+    return identity && (any || value.markets.some(family => family === identity.family)) ? [identity.id] : [];
   })];
   const defaultAutomatic = !value.marketPicks?.length && !value.marketAll?.length && value.marketAutomatic === undefined;
-  const automatic = locked ? value.markets : defaultAutomatic && any ? feedEnabledMarketGroups :
-    defaultAutomatic ? value.markets : expandFeedMarketGroups(feedAutomaticMarketGroups(value));
+  const automatic = locked || defaultAutomatic ? any ? [] : value.markets : expandFeedMarketGroups(feedAutomaticMarketGroups(value));
   const manual = new Set(selected.map(feedMarketCategory)), automaticGroups = new Set<FeedMarketGroupId>(automatic);
+  const rememberedPicks = locked ? [] : remembered.map(pick => feedMarketPickIdentity(pick)?.id).filter(
+    (pick): pick is FeedMarketPick => pick !== undefined && isMatchesMarketChooserPick(pick));
   return {
     original: locked ? { markets: value.markets } : value,
     enabled: feedEnabledMarketGroups.filter(group => automaticGroups.has(group) || manual.has(group)),
     automatic,
-    picks: [...new Set([...(locked ? [] : remembered.filter(pick => feedMarketPickIdentity(pick) !== null)), ...selected])],
+    picks: [...new Set([...rememberedPicks, ...selected])],
     edited: false,
   };
 }
@@ -49,6 +51,7 @@ export function activeFeedMarketPicks(editor: FeedMarketEditor): FeedMarketPick[
 }
 
 export function setFeedMarketGroupAutomatic(editor: FeedMarketEditor, group: FeedMarketGroupId, checked: boolean): FeedMarketEditor {
+  if (checked && !supportsMatchesMarketAutomatic(group)) return editor;
   const groups = expandFeedMarketGroups([group]), remembered = new Set(editor.picks);
   const automatic = new Set(expandFeedMarketGroups(editor.automatic)), enabled = new Set(expandFeedMarketGroups(editor.enabled));
   for (const id of groups) {
@@ -62,16 +65,19 @@ export function setFeedMarketGroupAutomatic(editor: FeedMarketEditor, group: Fee
 }
 
 export function setFeedMarketGroupAll(editor: FeedMarketEditor, group: FeedMarketGroupId, checked: boolean): FeedMarketEditor {
-  const groupPicks = feedPicksForMarketGroup(group), grouped = new Set(groupPicks);
+  const groupPicks = matchesMarketPicksForGroup(group);
+  if (!groupPicks.length) return editor;
+  const grouped = new Set(groupPicks);
   const picks = checked ? [...new Set([...editor.picks, ...groupPicks])] : editor.picks.filter((pick) => !grouped.has(pick));
   const enabled = new Set([...expandFeedMarketGroups(editor.enabled), ...expandFeedMarketGroups([group])]);
   return setFeedMarketGroupAutomatic({ ...editor, enabled: [...enabled], picks }, group, false);
 }
 
 export function setFeedMarketPick(editor: FeedMarketEditor, pick: FeedMarketPick, checked: boolean): FeedMarketEditor {
-  const group = feedMarketCategory(pick);
-  if (!group) return editor;
-  const picks = checked ? [...new Set([...editor.picks, pick])] : editor.picks.filter((item) => item !== pick);
+  const identity = feedMarketPickIdentity(pick);
+  if (!identity || (checked ? !isMatchesMarketChooserPick(identity.id) : !editor.picks.includes(identity.id))) return editor;
+  const group = feedMarketGroupForPick(identity);
+  const picks = checked ? [...new Set([...editor.picks, identity.id])] : editor.picks.filter((item) => item !== identity.id);
   const enabled = new Set([...expandFeedMarketGroups(editor.enabled), group]);
   return setFeedMarketGroupAutomatic({ ...editor, enabled: [...enabled], picks }, group, false);
 }
@@ -85,8 +91,7 @@ export function applyFeedMarketEditor(editor: FeedMarketEditor, locked: boolean)
   }
   const enabled = new Set(expandFeedMarketGroups(editor.enabled)), automatic = new Set(expandFeedMarketGroups(editor.automatic));
   const appliedAutomatic = feedEnabledMarketGroups.filter((group) => enabled.has(group) && automatic.has(group));
-  if (!enabled.size) return null;
-  if (appliedAutomatic.length === feedEnabledMarketGroups.length) return { markets: [...defaultMarkets], marketAutomatic: ["all"] };
+  if (!enabled.size) return { markets: [...defaultMarkets] };
   const activePicks = activeFeedMarketPicks(editor), active = new Set(activePicks);
   const manualGroups = feedEnabledMarketGroups.filter((group) => enabled.has(group) && !automatic.has(group));
   const marketAll: FeedMarketGroupId[] = [];
@@ -101,7 +106,7 @@ export function applyFeedMarketEditor(editor: FeedMarketEditor, locked: boolean)
   const excluded = feedEnabledMarketGroups.filter((group) => !enabled.has(group));
   const explicitWords = new URLSearchParams({ marketAuto: appliedAutomatic.join(",") }).toString();
   const wildcardWords = new URLSearchParams({ marketAuto: "all", ...(excluded.length ? { marketOff: excluded.join(",") } : {}) }).toString();
-  const wildcard = wildcardWords.length < explicitWords.length;
+  const wildcard = editor.original.marketAutomatic?.[0] === "all" && wildcardWords.length < explicitWords.length;
   return { markets: [...defaultMarkets], marketAutomatic: wildcard ? ["all"] : appliedAutomatic,
     ...(marketAll.length ? { marketAll } : {}), ...(wildcard && excluded.length ? { marketExcluded: excluded } : {}),
     ...(marketPicks.length ? { marketPicks } : {}) };

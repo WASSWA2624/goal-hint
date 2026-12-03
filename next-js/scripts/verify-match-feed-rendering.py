@@ -151,6 +151,8 @@ def verify_filter_form(visible, name):
         name + ": nested Markets retains native inputs for all four families")
     match(r'>Apply</button>', market_dialog)
     assert len(re.findall(r'\bdata-feed-dialog=', filter_form)) == 1
+    match(r'<select\b(?=[^>]*\bname="groupBy")(?=[^>]*\bdata-feed-group-by)[^>]*>', filter_form)
+    match(r'<select\b(?=[^>]*\bname="groupSort")(?=[^>]*\bdata-feed-group-sort)[^>]*>', filter_form)
     assert len(re.findall(r'>Reset Filters</button>', filter_form)) == 1
     assert len(re.findall(r'>Apply Filters</button>', filter_form)) == 1
     no_match("Recommended picks only", filter_form)
@@ -193,6 +195,7 @@ def verify_feed(origin, directory, scenarios):
         assert 0 <= html.find("data-styled=") < html.find("<main"), name + ": CSS before content"
         assert len(re.findall(r"<h1[\s>]", visible)) == 1
         no_match("Clear filters", visible)
+        no_match(r'\bdata-results-header=|\bdata-results-period=|\bdata-match-count=', visible)
         verify_filter_form(visible, name)
         no_match('role="slider"|With predictions|Any time|Specific time', visible)
         no_match(r'data-performance-heading=|data-performance-period=|data-summary-priced-fallback', visible)

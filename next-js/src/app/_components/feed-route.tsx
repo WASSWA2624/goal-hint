@@ -7,7 +7,7 @@ import { breadcrumbStructuredData, feedDiscovery, homeStructuredData, serializeS
 import { homeHref } from "@/domain/navigation";
 import { publicPolicy } from "@/domain/public-policy";
 import { createMessages } from "@/i18n/messages";
-import { applyFeedPageDefaults, feedQueryHref, getFeedToday, isFeedDatePreset, serializeFeedQuery } from "@/domain/feed-query";
+import { applyFeedPageDefaults, FeedQueryError, feedQueryHref, getFeedToday, isFeedDatePreset, serializeFeedQuery } from "@/domain/feed-query";
 import { emptyFeedPerformanceReply, feedPerformanceApiHref, performanceFeedQuery, type FeedPerformanceSeed } from "@/domain/feed-performance-summary";
 import { synchronizeFeedStatusDates } from "@/domain/feed-controls";
 import { usesPremiumFeedOracle, withoutPremiumFeedOracle } from "@/domain/paywall";
@@ -29,6 +29,12 @@ import { getShellInstant } from "./public-shell";
 
 type Props = { params: Promise<{ locale: string; date?: string }>;
   searchParams: Promise<Record<string, string | string[] | undefined>> };
+function transportParameters(input: Awaited<Props["searchParams"]>) {
+  const parameters = { ...input };
+  delete parameters.groupBy;
+  delete parameters.groupSort;
+  return parameters;
+}
 
 /** Crawlers share the stored read between metadata and HTML. Browser metadata uses the route identity. */
 export function createFeedRoute({ dated = false, read = readPublicMatchFeedList, instant = getShellInstant, policy = getDiscoveryPolicy,
@@ -46,7 +52,7 @@ export function createFeedRoute({ dated = false, read = readPublicMatchFeedList,
     if (parameters.period !== undefined) return null;
     const parsing = { locale, asOf: at, providerOdds: publicOddsEnabled() };
     try {
-      const parsed = parseMatchFeedQuery(parameters, getReportingDate(at), parsing);
+      const parsed = parseMatchFeedQuery(transportParameters(parameters), getReportingDate(at), parsing);
       const today = getFeedToday(parsed, at), query = applyFeedPageDefaults(parsed, parameters, today);
       const discovery = feedDiscovery(query, today);
       if (usesPremiumFeedOracle(query) || emptyArchiveIsMissing(discovery.range, today, 0) || discovery.eligible && !discovery.home ||
@@ -55,7 +61,7 @@ export function createFeedRoute({ dated = false, read = readPublicMatchFeedList,
       parseMatchFeedQuery(serializeFeedQuery(query, today), getReportingDate(at), parsing);
       return { query, today, discovery, at };
     } catch (error) {
-      if (error instanceof MatchFeedError && error.code === "invalid-query") return null;
+      if (error instanceof FeedQueryError || error instanceof MatchFeedError && error.code === "invalid-query") return null;
       throw error;
     }
   });
@@ -97,7 +103,7 @@ export function createFeedRoute({ dated = false, read = readPublicMatchFeedList,
           parameters.when = period;
         }
       }
-      query = parseMatchFeedQuery(parameters, getReportingDate(at), { locale: route.locale, asOf: at,
+      query = parseMatchFeedQuery(transportParameters(parameters), getReportingDate(at), { locale: route.locale, asOf: at,
         providerOdds: providerOdds || access.tier === "free",
         ...(dated && (period === undefined || period === "custom") ? { routeDate: route.date } : {}) });
       today = getFeedToday(query, at);
@@ -118,7 +124,7 @@ export function createFeedRoute({ dated = false, read = readPublicMatchFeedList,
         // the accepted list, and avoid starting work for a failed or verified zero cohort.
         summary = reply ? Promise.resolve({ href, reply }) : loadSummary(query, today, at);
       }
-    } catch (error) { if (error instanceof MatchFeedError && error.code === "invalid-query") notFound(); throw error; }
+    } catch (error) { if (error instanceof FeedQueryError || error instanceof MatchFeedError && error.code === "invalid-query") notFound(); throw error; }
     const discovery = feedDiscovery(query, today);
     // An empty day beyond the archive window is not a page; the day's cohort count ignores every filter. Strip,
     // calendar and adjacent-day taps keep the in-feed empty state, so only document requests answer 404.

@@ -158,6 +158,10 @@ evidence. The default Matches view follows the saved global official selection.
 All expands the entire manual group and manual IDs select individual outcomes.
 Manual estimates can qualify without a price when no price filter is applied.
 Probability, confidence and any price bounds apply to the same selection.
+Full-time goal lines outside the core price table can use verified scheduled
+pre-match bookmaker quotes bound to the exact fixture, market and selection.
+Archived selections use their applicable stored price evidence. The count and
+continuation revision covers eligible extended prices as well as core prices.
 The list, summaries and continuation use the same authorization rules. A free
 viewer can submit these constraints for `status=finished`, while unfinished
 scopes require full access.

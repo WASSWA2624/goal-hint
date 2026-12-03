@@ -166,7 +166,7 @@ const Card = styled.article<{ $headerResult?: HeaderResult | undefined }>`
     &[data-mobile-match-card] {
       [data-mobile-kickoff], [data-mobile-kickoff] time, [data-mobile-teams], [data-mobile-score],
       [data-mobile-country], [data-mobile-league], [data-mobile-prediction-row],
-      [data-mobile-market-source], [data-mobile-pick-probability] { display: contents; }
+      [data-mobile-pick-method], [data-mobile-pick-probability] { display: contents; }
       [data-mobile-date], [data-desktop-kickoff-date] { grid-area: 1 / 2; }
       [data-mobile-clock] { grid-area: 2 / 2; }
       [data-mobile-competition] { display: contents; }
@@ -180,7 +180,7 @@ const Card = styled.article<{ $headerResult?: HeaderResult | undefined }>`
         grid-column: 3; padding-inline-start: var(--gh-spacing-5);
       }
       [data-mobile-versus] { grid-area: 2 / 5; justify-self: center; }
-      :is([data-mobile-prediction-row], [data-mobile-market-source], [data-mobile-pick-probability]) {
+      :is([data-mobile-prediction-row], [data-mobile-pick-method], [data-mobile-pick-probability]) {
         > * { grid-row: 2; min-inline-size: 0; }
         > [data-ledger-field="market"] { ${ellipsis} grid-column: 7; }
         > [data-forecast-source] { grid-column: 8; justify-self: start; }
@@ -189,6 +189,10 @@ const Card = styled.article<{ $headerResult?: HeaderResult | undefined }>`
         > [data-leg-odds] { grid-column: 9; }
       }
       [data-mobile-prediction-row]:has([data-forecast-source]) [data-ledger-field="prediction"] { padding-inline-start: var(--gh-spacing-5); }
+      [data-mobile-pick-probability] :is([data-pick-selection], [data-pick-probability]) { font-weight: var(--gh-weight-heavy); }
+      &[data-feed-grouping="league"] :is([data-desktop-kickoff-date], [data-mobile-date], [data-mobile-clock]) {
+        font-size: var(--gh-font-emphasis);
+      }
     }
   }
   ${media.phone} {
@@ -652,6 +656,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
   const messages = createMessages(locale);
   const titleId = `gh-match-${useId()}`;
   const desktop = useContext(MatchCardLayoutContext);
+  const groupedFeed = phoneFeed && feedGrouping !== undefined;
   const { gated, gatedForecast, filtered, retrospective, missingFilteredPick, missingFeaturedPick, featured,
     shownFamily, coreFamily, prediction, selection, price, historicalReplayPrice, oddsKind } = resolveMatchCardPrediction(fixture, {
     markets, selectedFamily, publishedMarket, gated: requiresAccess, phoneFeed, signedIn, offline, snapshotPick, lockedPrediction,
@@ -827,7 +832,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
     {redesignedMobile ? <MobileMatchup home={homeTeam} away={awayTeam} center={progress} />
       : <Teams data-ledger-teams>{homeTeam}{awayTeam}{progress}</Teams>}
     {redesignedMobile ? !gated && (pick ? <MobileMatchPrediction market={family} pick={pick} probability={inlineProbability}
-      alignPhoneFacts={phoneFeed && feedGrouping !== undefined}
+      alignPhoneFacts={groupedFeed}
       source={phoneFeed ? sourceMarker : mobileSource ? <ForecastSourceLabel source={mobileSource} messages={messages} /> : null}
       odds={pickOdd ?? (snapshotPick && shownPrice ? <span data-ledger-field="odds" data-leg-odds title={oddsDescription}>
         <span data-number-label>{oddsCaption}: </span><strong>{shownPrice}</strong>
@@ -875,7 +880,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
       data-live-minute={clock ? clock.minute ?? "" : undefined}>
       <MatchStatus status={fixture.status} outcome={outcome} messages={messages} snapshot={snapshotPick !== undefined} offline={offline}
         liveClock={fixture.liveClock ?? null} awaitingResult={awaitingResult} kickoffPassed={kickoffPassed} compactMatch={phoneFeed}
-        regulationOnly={regulationOnly} exactSettlement={exactSettlement} />
+        regulationOnly={regulationOnly} exactSettlement={exactSettlement} flatText={groupedFeed} />
     </Result>
     {!offline && interactive && !feedLocked && <Open data-match-open href={targetHref} prefetch={false}
       title={gated ? undefined : absenceTitle ?? (phoneFeed ? forecastDescription ?? reason : pickDescription || null) ?? undefined}>

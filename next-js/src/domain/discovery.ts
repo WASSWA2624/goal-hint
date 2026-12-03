@@ -26,7 +26,7 @@ export function feedDiscovery(query: FeedQuery, today: ReportingDate) {
   const filtered = Boolean(query.zone) || activeFeedFilterCount(query) > Number(defaultOutcome) || !defaultOrder ||
     query.pageSize !== feedQueryRules.pageSize || range.dayCount !== 1 && query.dates.kind !== defaultFeedDatePreset;
   const page = query.page === 1 ? "" : `?page=${query.page}`;
-  const path = filtered || query.dates.kind === defaultFeedDatePreset ? feedQueryHref(query, today)
+  const path = filtered || query.dates.kind === defaultFeedDatePreset ? feedQueryHref({ ...query, grouping: undefined }, today)
     : matchesToday ? `${homeHref(query.locale)}${page}` : `${localePath(query.locale)}/predictions/${range.startDate}${page}`;
   return { path, eligible: !filtered, home: !filtered && matchesToday && query.page === 1, matchesToday, range };
 }

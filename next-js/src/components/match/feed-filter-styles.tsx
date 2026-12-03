@@ -54,6 +54,14 @@ export const DraftDateFields = styled.div`
   min-inline-size: 0;
 `;
 
+export const StatusGroupingFields = styled(FilterFieldRow)`
+  > :first-child { grid-column: 1 / -1; }
+  ${media.desktop} {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    > :first-child { grid-column: auto; }
+  }
+`;
+
 export const LocationFields = styled(FilterFieldRow)`
   ${controlRow}
   && [data-select-popup] { inline-size: calc(2 * var(--anchored-panel-trigger-width, 100%) + var(--gh-spacing-2_5)); }

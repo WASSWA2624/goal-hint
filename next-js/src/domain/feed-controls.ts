@@ -1,4 +1,5 @@
 import type { ReportingDate } from "./calendar.ts";
+import { feedGroupingPreference } from "./feed-grouping-preference.ts";
 import { anyProbability, defaultFeedDatePreset, defaultMarkets, matchFeedPageDefaults, parseFeedQuery, parseProbabilityValue, resolveFeedDates, serializeFeedQuery, validProbabilityRange,
   type DateSelection, type FeedDatePreset, type FeedQuery, type FeedStatus, type ProbabilityRange } from "./feed-query.ts";
 import { publicPolicy } from "./public-policy.ts";
@@ -68,7 +69,9 @@ export function selectFeedDates(query: FeedQuery, dates: DateSelection, today: R
 export function applyFeedDraft(draft: FeedQuery, today: ReportingDate, providerOdds = publicPolicy.features.providerOdds): FeedQuery {
   const parameters = serializeFeedQuery({ ...draft, summary: undefined, search: "", page: 1 }, today);
   parameters.set("q", draft.search);
-  return synchronizeFeedStatusDates(parseFeedQuery(parameters, { today, locale: draft.locale, providerOdds }), today);
+  const query = parseFeedQuery(parameters, { today, locale: draft.locale, providerOdds });
+  const grouping = feedGroupingPreference(draft.grouping);
+  return synchronizeFeedStatusDates(grouping ? { ...query, grouping } : query, today);
 }
 
 /** Blank probability endpoints mean Any; incomplete numeric drafts remain invalid. */
@@ -113,6 +116,7 @@ export function resetFeedFilters(query: FeedQuery): FeedQuery {
   delete reset.time; delete reset.result; delete reset.summary; delete reset.marketPicks; delete reset.marketAutomatic;
   delete reset.marketAll; delete reset.marketExcluded;
   delete reset.interval; delete reset.minimumConfidence; delete reset.oddsRequired;
+  delete reset.grouping;
   return { ...reset, ...matchFeedPageDefaults, status: "all", search: "", leagues: [], countries: [], markets: [...defaultMarkets],
     odds: null, page: 1 };
 }

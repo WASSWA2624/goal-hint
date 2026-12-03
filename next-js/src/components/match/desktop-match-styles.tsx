@@ -70,7 +70,18 @@ export const feedMatchColumns = css`
     minmax(var(--gh-size-45), 1fr) var(--gh-size-24);
 
   &[data-feed-grouping="kickoff"] { --feed-context-columns: var(--feed-competition-columns); }
-  &[data-feed-grouping="league"] { --feed-context-columns: var(--feed-kickoff-columns); }
+  &[data-feed-grouping="league"] {
+    --feed-context-columns: var(--gh-size-23) var(--gh-size-20);
+    :is([data-row-date], [data-row-time]) {
+      font-size: var(--gh-font-emphasis);
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+  }
+  &[data-feed-grouping] [data-row-pick] {
+    :is([data-pick-selection], [data-pick-probability]) { font-weight: var(--gh-weight-heavy); }
+    [data-pick-confidence] { font-weight: var(--gh-weight-bold); }
+  }
 `;
 
 /** The approved Aligned ledger presentation is identical in every desktop match context. */

@@ -55,11 +55,12 @@ muted inset rule while keyboard focus keeps its stronger outline.
 ## Match search and filters
 
 `FeedFilters` owns one validated draft shared by mobile and desktop. Status or
-result, From/To date-times, sorting, Predictions only, league and country,
-probability and eligible odds live in Filters. Match status and Sort by share a
-row. Leagues and Countries each have a full row. Markets opens a child dialog
-with families, published outcomes, and a shared search. Filtering the choices
-keeps checked values in the draft.
+result, From/To date-times, grouping, within-group sorting, Predictions only,
+league and country, probability and eligible odds live in Filters. Match status,
+Group by and Sort by use the same in-app dropdown. Leagues and Countries each
+have a full row. Markets opens a child dialog with the allowed full-time
+families, exact outcomes and a shared search. Search keeps checked values in
+the draft. Reset restores no Markets selections and uses the engine defaults.
 Period and editable time-zone controls are removed. From/To use the detected
 device zone and define one continuous interval, including the final minute.
 Min/Max probability and odds fields have their own labels. Inactive odds
