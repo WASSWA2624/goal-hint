@@ -22,7 +22,18 @@ type Mode = "append" | "refresh" | "restore" | "background";
 type FeedWork = { controller: AbortController; mode: Mode; completion?: Promise<void> };
 type Failure = { code: FeedPaginationError["code"]; mode: Exclude<Mode, "background">; retryAfter?: number };
 type FocusTarget = { fixtureId: string | null; checkpoint?: FeedCheckpoint; retry?: boolean };
+type VisibleFixture = { id: string; top: number };
 const continuationDeadlineMs = 40_000;
+
+function visibleFixture(root: HTMLElement | null): VisibleFixture | null {
+  if (!root || window.scrollY === 0) return null;
+  const viewportHeight = window.innerHeight;
+  for (const fixture of root.querySelectorAll<HTMLElement>("[data-fixture-id]")) {
+    const { top, bottom } = (fixture.closest("li") ?? fixture).getBoundingClientRect();
+    if (bottom > viewportHeight / 4 && top < viewportHeight && fixture.dataset.fixtureId) return { id: fixture.dataset.fixtureId, top };
+  }
+  return null;
+}
 
 function waitForContinuation(delayMs: number, signal: AbortSignal, deadlineAt: number) {
   if (signal.aborted || Date.now() + delayMs >= deadlineAt) return Promise.resolve(false);
@@ -55,6 +66,7 @@ export function useFeedPagination({ query, today, data, enabled, onStatus }: {
   const mounted = useRef(false), request = useRef<FeedWork | null>(null), entryId = useRef<string | null>(null);
   const restored = useRef(true), retryCheckpoint = useRef<FeedCheckpoint | null>(null);
   const focusTarget = useRef<FocusTarget | null>(null);
+  const appendedView = useRef<{ view: LoadedFeed; anchor: VisibleFixture | null } | null>(null);
   const backgroundPage = useRef<number | null>(null);
   const announce = useCallback((key: "loading" | "restoring" | "loaded" | "restored" | "refreshed" | "changed" | "failed" | "busy", loaded?: LoadedFeed, added = 0) => {
     const messages = createMessages(query.locale);
@@ -168,9 +180,9 @@ export function useFeedPagination({ query, today, data, enabled, onStatus }: {
         acceptRun(current.data.run, next.data.run, getReportingDate(utcInstantFromEpochMilliseconds(next.data.asOf)));
         restored.current = true; retryCheckpoint.current = null;
         if (checkpoint) focusTarget.current = { fixtureId: checkpoint.focusFixtureId, checkpoint };
+        if (mode === "append") appendedView.current = { view: next, anchor: visibleFixture(root.current) };
         viewRef.current = next; setView(next);
         if (mode === "append") {
-          save();
           const added = Math.max(0, next.records.length - base.records.length);
           if (added > 0) announce("loaded", next, added);
           else announce("refreshed", next);
@@ -193,21 +205,36 @@ export function useFeedPagination({ query, today, data, enabled, onStatus }: {
       }
     })();
     return work.completion;
-  }, [announce, dispatch, router, save, today]);
+  }, [announce, dispatch, router, today]);
 
   useLayoutEffect(() => { queryRef.current = query; }, [query]);
   useLayoutEffect(() => {
     request.current?.controller.abort(); request.current = null; retryCheckpoint.current = null; focusTarget.current = null;
-    backgroundPage.current = null;
+    backgroundPage.current = null; appendedView.current = null;
   }, [href]);
   useLayoutEffect(() => {
     viewRef.current = view; enabledRef.current = enabled;
+    const appended = appendedView.current;
+    if (appended?.view === view) {
+      appendedView.current = null;
+      const anchor = appended.anchor;
+      if (anchor) {
+        // A new group or a sorted insertion can move rows above the viewport.
+        const fixture = root.current?.querySelector<HTMLElement>(`[data-fixture-id="${CSS.escape(anchor.id)}"]`);
+        if (fixture) {
+          const { top } = (fixture.closest("li") ?? fixture).getBoundingClientRect();
+          const shift = top - anchor.top;
+          if (Math.abs(shift) >= 1) window.scrollBy({ top: shift, behavior: "instant" });
+        }
+      }
+      save();
+    }
     const target = focusTarget.current;
     if (!target) return;
     focusTarget.current = null;
     const frame = requestAnimationFrame(() => focusAndSave(target));
     return () => cancelAnimationFrame(frame);
-  }, [enabled, failure, focusAndSave, view]);
+  }, [enabled, failure, focusAndSave, save, view]);
   useEffect(() => { if (!enabled) request.current?.controller.abort(); }, [enabled]);
   useEffect(() => {
     // A shallow-search return can briefly have the old server seed. Keep the real entry's checkpoint until the search is restored.
