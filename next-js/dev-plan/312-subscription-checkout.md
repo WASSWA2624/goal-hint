@@ -15,3 +15,9 @@ The staging Standard page allowed the payer to edit the phone. Sandbox probes ac
 Verify guest, member, trial and paid access, checkout funding and source navigation in light and dark. Cover successful, pending, cancelled, retried and duplicate provider outcomes and reject unmatched amount or currency. Qualify the provider's registered phone and authorization behavior with sandbox before promoting. Record unsigned webhook rejection, provider delivery, verified collection, access issuance and confirmed settlement separately. A separately authorized live test also requires the owner's phone authorization.
 
 Preview and apply the matching private configuration through the deployment runbook. Verify each hosted migration ledger and promote the same tested archive from staging to production after qualification.
+
+## Verification record
+
+- Local Chromium covered the unlock and checkout journeys in light and dark. MySQL 8.4 verified manual approval, wallet funding, cancellation, reference, amount and currency checks, duplicate reconciliation and access allocation. Flutter navigation and WebView tests passed.
+- Staging `7b4b35e5` verified the direct sandbox provider flow. The signed webhook returned HTTP 200 and the database showed one approved UGX 1,000 payment, one receipt and one access period before the browser return. Replay created no duplicate. [Release evidence](../../implementation-docs/deployment-and-version-control.md#flutterwave-checkout-configuration).
+- Production activated the same `7b4b35e5` archive after staging passed. The production Chrome smoke and both hosted schema verifications passed. Production’s live credential was restored on the new release. Live purchase verification requires separate owner authorization. [Release evidence](../../implementation-docs/deployment-and-version-control.md#flutterwave-checkout-configuration).
