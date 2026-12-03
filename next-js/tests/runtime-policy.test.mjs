@@ -188,11 +188,11 @@ test("the complete documented environment example parses safely without approval
   }
   const { database, probabilitySumTolerance, consistencyTolerance, odds, teamCodes, liveDetails, historyImport,
     footballResponseArchive, coordinatedFootball, officialBestPick, footballScheduler, budgets, analytics, forecasts, football, ...unresolvedChoices } = policy.choices;
-  assert.deepEqual(forecasts, { sourceOrder: "ai-first", apiFallbackEnabled: true, aiPromotionRef: null });
+  assert.deepEqual(forecasts, { sourceOrder: "ai-first", apiFallbackEnabled: false, aiPromotionRef: null });
   assert.deepEqual(officialBestPick, { minimumConfidence: 50, minimumOdds: "1.1", probabilityTieTolerance: 0.01, quoteFreshnessMs: 43_200_000 });
   assert.deepEqual(footballScheduler, {
     secondLimit: 10, minuteLimit: 600, activePollMs: 10_000, approachPollMs: 60_000, idlePollMs: 300_000,
-    liveStatisticsMs: 60_000, lineupLeadMs: 5_400_000, lineupIntervalMs: 900_000, oddsSweepMs: 10_800_000, oddsReconciliationMs: 1_800_000,
+    liveStatisticsMs: 60_000, lineupLeadMs: 5_400_000, lineupIntervalMs: 900_000, oddsSweepMs: 10_800_000, oddsReconciliationMs: 900_000,
   });
   // Consent-gated analytics is on by default but has no credentials, secret or retention override until configured.
   assert.deepEqual(analytics, { enabled: true, adminUsername: null, retentionDays: null, geoSource: "timezone" });
@@ -263,8 +263,8 @@ test("optional AI publication defaults to AI-first without claiming accuracy pro
   assert.equal(off.capabilities.ai, false);
   assertOperationAllowed(off, "publication", (_reference, requirement) => !["ai-promotion", "calibration-configuration"].includes(requirement));
   assert.equal(parseRuntimePolicy({ ...syntheticProduction, GOAL_HINT_FORECAST_SOURCE_ORDER: "provider-first" }).choices.forecasts.sourceOrder, "provider-first");
-  assert.equal(production.choices.forecasts.apiFallbackEnabled, true);
-  assert.equal(parseRuntimePolicy({ ...syntheticProduction, GOAL_HINT_API_PREDICTION_FALLBACK_ENABLED: "false" }).choices.forecasts.apiFallbackEnabled, false);
+  assert.equal(production.choices.forecasts.apiFallbackEnabled, false);
+  assert.equal(parseRuntimePolicy({ ...syntheticProduction, GOAL_HINT_API_PREDICTION_FALLBACK_ENABLED: "true" }).choices.forecasts.apiFallbackEnabled, true);
   policyError(() => parseRuntimePolicy({ ...syntheticProduction, GOAL_HINT_API_PREDICTION_FALLBACK_ENABLED: "off" }), ["GOAL_HINT_API_PREDICTION_FALLBACK_ENABLED"]);
 });
 

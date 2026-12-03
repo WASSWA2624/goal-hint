@@ -133,7 +133,7 @@ test('exhaustive predictions, current official pick, automatic legs and cutoff s
     const fallback = (await search()).records.find(({ fixtureId }) => fixtureId === id).featuredPrediction;
     assert.deepEqual([fallback.pricedFallback, fallback.selection, fallback.odds, fallback.confidence], [true, 'over', '1.07', 77]);
     const coverage = await readPerformance();
-    assert.deepEqual([coverage.pricedFallbacks, coverage.pending, coverage.won, coverage.lost], [1, 0, 0, 0]);
+    assert.deepEqual([coverage.pricedFallbacks, coverage.provisional, coverage.pending, coverage.won, coverage.lost], [1, 0, 0, 0, 0]);
     assert.equal(coverage.unavailable, coverage.total);
     const currentOnly = await feeds.query({ date, picks: 'only' }, { publishedForecasts: true, predictedMatchesOnly: true });
     assert.deepEqual(currentOnly.records.map(({ fixtureId }) => fixtureId), [id]);
@@ -151,7 +151,21 @@ test('exhaustive predictions, current official pick, automatic legs and cutoff s
     const fixture = feed.records.find(({ fixtureId }) => fixtureId === id);
     assert.deepEqual([fixture.featuredPrediction.key, fixture.featuredPrediction.selection, fixture.featuredPrediction.probability],
       [current.marketKey, current.selection, current.probability]);
-    assert.equal((await readPerformance()).pricedFallbacks, 0);
+    const provisional = await readPerformance();
+    assert.deepEqual([provisional.provisional, provisional.pricedFallbacks, provisional.pending], [1, 0, 0]);
+    for (const filters of [{ picks: 'only' }, { result: 'won', page: '2', pageSize: '1' }, { status: 'scheduled' }]) {
+      assert.equal((await summary.query({ date, ...filters }, { publishedForecasts: true })).performance.provisional, 1);
+    }
+    assert.equal((await summary.query({ date, status: 'finished' }, { publishedForecasts: true })).performance.provisional, 0);
+    assert.equal((await summary.query({ date, country: 'France' }, { publishedForecasts: true })).performance.provisional, 0);
+    const setWithdrawal = (withdrawnAt) => p.a.query(tx => tx.fixtureOddsState.update({ where: { fixtureId: id }, data: { withdrawnAt } }));
+    await setWithdrawal(new Date(p.now()));
+    try {
+      assert.equal((await readPerformance()).provisional, 0);
+      assert.equal((await search()).records.find(({ fixtureId }) => fixtureId === id).featuredPrediction, null);
+    } finally {
+      await setWithdrawal(null);
+    }
     const slips = await p.a.query(tx => readFeaturedSlipSelections(tx, [fixture], p.now(), undefined, true));
     assert.deepEqual(slips.map(({ family, selection, probability, odds }) => [family, selection, probability, odds]),
       [['total-goals', 'over-1.5', current.probability, '1.67']]);
@@ -177,6 +191,8 @@ test('exhaustive predictions, current official pick, automatic legs and cutoff s
     const reconfirmedAt = cutoffAt - 4_000;
     await importProviderPrice(reconfirmedAt, '1.09');
     await importPrices(cutoffAt, '1.81', '1.8612');
+    const atCutoff = await readPerformance();
+    assert.deepEqual([atCutoff.pending, atCutoff.provisional], [0, 0]);
     const cutoff = createCutoffLockingService({ database: p.a, queue: p.queue, policy: cutoffPolicy(), authority: cutoffAuthority(),
       featuredPicks: { extendedMarkets: true, officialPolicy: official.policy, oddsPermitted: official.oddsPermitted } });
     const close = () => cutoff.close(p.target(target));
@@ -203,7 +219,7 @@ test('exhaustive predictions, current official pick, automatic legs and cutoff s
     assert.deepEqual(audit.map(({ decision }) => decision.status === 'priced' ? decision.quote.decimal : decision.code),
       ['1.56', '1.67', 'NO_ELIGIBLE_BEST_PICK', '1.1', 'NO_ELIGIBLE_BEST_PICK']);
     const pending = await readPerformance();
-    assert.deepEqual([pending.won, pending.lost, pending.pending], [0, 0, 1]);
+    assert.deepEqual([pending.won, pending.lost, pending.pending, pending.provisional], [0, 0, 1, 0]);
 
     const lifecycle = createScheduleLifecycleService({ database: p.a, cutoff, policy: lifecyclePolicy(), authority: lifecycleAuthority() });
     const results = createMysqlResultSyncStore({ database: p.a, accountId, lifecycle });

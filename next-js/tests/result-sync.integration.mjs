@@ -263,6 +263,72 @@ test('shared result synchronization on isolated genuine MySQL', { timeout: 420_0
         assert.deepEqual(await counts((await s.fixture(1)).id), { results: 1, observations: 1, events: 1 });
         assert.equal(s.source.network.length, 1);
       });
+      await t.test('recovery retains malformed provider statuses without blocking valid siblings or fresh polling', async () => {
+        const kickoff = new Date(p.now() - 300_000).toISOString();
+        const s = await seed([10027, 10028, 10029].map(id => catalogFixture(id, { kickoff })));
+        const fixtures = await Promise.all(s.rows.map((_, index) => s.fixture(index)));
+        const observations = s.rows.map((row, index) => {
+          const raw = structuredClone(row);
+          raw.fixture.status.short = ['Canc', 'Unknown_Status', 'FT'][index];
+          raw.goals = score(2, 1);
+          raw.score = { fulltime: score(2, 1) };
+          const normalized = normalizeFixture(raw, { retrievedAt: p.now(), endpoint: '/fixtures', verifyRegulationScore: () => true });
+          assert.equal(normalized.valid, true);
+          // Simulate the sealed representation written before provider case was normalized.
+          const fixture = index === 0 ? { ...normalized.data, providerStatus: 'Canc', status: 'unknown' } : normalized.data;
+          return parseLifecycleInput({ fixtureId: fixtures[index].id, fixture, actualStartedAt: null,
+            actor: 'fixture-result-sync', evidenceRef: s.policy.evidenceRef });
+        });
+        const value = { accountId: s.accountId, policyHash: evidenceFingerprint(s.policy), receivedAt: p.now(), channel: 'ids', date: null,
+          requestedIds: fixtures.map(fixture => fixture.externalId), observations, error: null, requestsDispatched: 1 };
+        const batch = { id: evidenceFingerprint(value), ...value };
+        const batchRecord = () => a.query(tx => tx.resultSyncBatch.findUniqueOrThrow({ where: { id: batch.id } }));
+        const lease = await s.store.acquire(resultHash('prepare-unresolved-status'), 30_000);
+        await s.store.save(lease, batch);
+        const original = await batchRecord();
+        assert.equal(original.completedAt, null);
+        await s.store.release(lease);
+
+        const rejectedReports = [];
+        const strictLifecycle = lifecycle(b, { authority: lifecycleAuthority({
+          verifyObservation: observation => ['NS', 'FT'].includes(observation.providerStatus),
+          verifyUnresolvedStatus: observation => observation.status === 'unknown' && observation.evidenceRef === s.policy.evidenceRef,
+        }) });
+        const recoveryStore = s.makeStore(b, { lifecycle: strictLifecycle, onObservationRejected: report => rejectedReports.push(report) });
+        s.source.state.rows = [];
+        const restarted = s.make({ store: recoveryStore });
+        assert.equal(await restarted.runOnce(), true);
+        assert.equal(channels(s.source, 'date').length, 1);
+        const completed = await batchRecord();
+        assert.ok(completed.completedAt);
+        assert.deepEqual(completed.body, original.body);
+        assert.equal(completed.integrity, original.integrity);
+        for (const [index, fixture] of fixtures.slice(0, 2).entries()) {
+          assert.deepEqual(await counts(fixture.id), { results: 0, observations: 1, events: 0 });
+          assert.equal((await s.fixture(index)).retrievedAt, fixture.retrievedAt);
+          assert.equal((await s.fixture(index)).status, fixture.status);
+          assert.equal(await a.query(tx => tx.fixtureLifecycleState.findUnique({ where: { fixtureId: fixture.id } })), null);
+          const retained = await a.query(tx => tx.resultProviderObservation.findUniqueOrThrow({
+            where: { batchId_fixtureId: { batchId: batch.id, fixtureId: fixture.id } },
+          }));
+          const receipt = await strictLifecycle.receipt(retained.lifecycleId);
+          assert.deepEqual(receipt.observation, observations[index]);
+          assert.equal(receipt.reason, 'unresolved-status-mapping');
+          assert.equal(historyJson(retained.body).reason, 'unresolved-status-mapping');
+          assert.equal(historyJson(retained.body).resultId, null);
+        }
+        assert.deepEqual(await counts(fixtures[2].id), { results: 1, observations: 1, events: 1 });
+        assert.equal((await recoveryStore.result(fixtures[2].id)).result.regulation.home, 2);
+        assert.deepEqual(rejectedReports, fixtures.slice(0, 2).map(fixture => ({
+          channel: 'ids', batchId: batch.id, fixtureId: fixture.id, reason: 'unresolved-status-mapping',
+        })));
+        await restarted.stop();
+        const retryLease = await recoveryStore.acquire(resultHash('replay-unresolved-status'), 30_000);
+        assert.deepEqual(await recoveryStore.pending(retryLease), []);
+        assert.deepEqual(await recoveryStore.apply(retryLease, batch), []);
+        assert.equal(rejectedReports.length, 2);
+        await recoveryStore.release(retryLease);
+      });
       await t.test('a participant identity conflict retains sealed evidence and does not stall the batch', async () => {
         const s = await seed([10021,10022].map((id) => catalogFixture(id, { kickoff: new Date(p.now()-300_000).toISOString(), status: 'FT' })));
         const fixtures = await Promise.all([s.fixture(), s.fixture(1)]);
@@ -418,7 +484,12 @@ test('shared result synchronization on isolated genuine MySQL', { timeout: 420_0
         const locked = (await history.findCycle(state.cycle.id)).lockedSetId;
         const store = createMysqlResultSyncStore({ database: a, accountId, lifecycle: lifecycle() });
         const basePolicy = lifecyclePolicy();
-        const coordinator = lifecycle(a, { policy: { ...basePolicy, mappings: [...basePolicy.mappings, { providerStatus: '2H', status: 'live' }] } });
+        const coordinator = lifecycle(a, { policy: { ...basePolicy, mappings: [...basePolicy.mappings, { providerStatus: '2H', status: 'live' }] },
+          authority: lifecycleAuthority({
+            verifyObservation: observation => observation.status !== 'unknown',
+            verifyUnresolvedStatus: observation => observation.actor === 'catalog-schedule-lifecycle' &&
+              observation.evidenceRef.startsWith('catalog-import:') && observation.status === 'unknown',
+          }) });
         const coordinatingCatalog = createFootballCatalogStore(a, { coordinateFixtureMutation: coordinator.coordinateFixtureMutation,
           sealFixtureResults: true, clock });
         const settle = createMarketSettlementService({ database: a, queue });
@@ -426,6 +497,14 @@ test('shared result synchronization on isolated genuine MySQL', { timeout: 420_0
         const source = resultProvider(clock, { accountId, rows: [row] });
         const importer = createFootballCatalogImporter({ adapter: source.adapter, store: coordinatingCatalog, authority: catalogSelectionAuthority, clock });
         const importDate = () => importer.import(catalogRequest({ kind: 'fixtures', query: { date: getReportingDate(state.cycle.kickoffAt) } }, p.now()));
+        row.fixture.status.short = 'Unknown_Status';
+        advance(1_000);
+        const unresolvedStatus = await importDate();
+        assert.equal(unresolvedStatus.status, 'complete');
+        assert.deepEqual(unresolvedStatus.changedFixtureIds, []);
+        assert.equal((await coordinator.history(state.fixture.id))[0].reason, 'unresolved-status-mapping');
+        assert.equal((await store.result(state.fixture.id)).result, null);
+        row.fixture.status.short = '2H';
         row.fixture.status.elapsed = 89; row.fixture.status.extra = 4; row.goals = score(1,0);
         advance(1_000); assert.equal((await importDate()).importedCount, 1);
         let live = (await store.result(state.fixture.id)).result;

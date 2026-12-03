@@ -232,7 +232,7 @@ const environmentSchema = z.object({
     .describe("Minutes between coordinated lineup checks until confirmed."),
   GOAL_HINT_ODDS_SWEEP_HOURS: z.enum(["2", "3", "4", "6"]).default("3").transform(Number)
     .describe("Hours between UTC-aligned pre-match odds sweeps."),
-  GOAL_HINT_ODDS_RECONCILIATION_MINUTES: z.enum(["15", "30", "60"]).default("30").transform(Number)
+  GOAL_HINT_ODDS_RECONCILIATION_MINUTES: z.enum(["15", "30", "60"]).default("15").transform(Number)
     .describe("Minutes between selective pre-match odds checks."),
   GOAL_HINT_FOOTBALL_FORECAST_CONCURRENCY: optional(integer.pipe(z.int().min(1).max(6))).transform(value => value ?? 1)
     .describe("Number of concurrently leased forecasts on a qualified coordinated worker (default one)."),
@@ -247,7 +247,7 @@ const environmentSchema = z.object({
   GOAL_HINT_CALIBRATION_REF: text.describe("Record the selected calibration configuration; this does not claim calibration quality (012/014)."),
   GOAL_HINT_FORECAST_SOURCE_ORDER: optional(z.enum(["provider-first", "ai-first"])).transform((value) => value ?? "ai-first")
     .describe("Legacy source/receipt order for workers without the versioned Local Engine first workflow."),
-  GOAL_HINT_API_PREDICTION_FALLBACK_ENABLED: enabledByDefault.describe("Allow a separately verified API-Football fallback on new Local Engine first intents (default true)."),
+  GOAL_HINT_API_PREDICTION_FALLBACK_ENABLED: enabled.describe("Opt in to a verified API-Football fallback for Local Engine first evaluation outside the production worker."),
   GOAL_HINT_AI_PROMOTION_REF: text.describe("Historical evaluation reference retained for compatibility; optional AI precedence makes no measured-improvement claim."),
   GOAL_HINT_RESEARCH_PROVIDER: text.describe("Select a licensed research provider (010/011)."),
   GOAL_HINT_RESEARCH_LICENSE_REF: text.describe("Record permitted research retrieval and reuse (011)."),

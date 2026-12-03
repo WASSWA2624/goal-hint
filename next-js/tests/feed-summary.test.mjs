@@ -36,11 +36,11 @@ test('deferred summaries retain period filters, exclude table outcomes and pagin
   assert.throws(() => checkedFeedPerformance({ ...value, performance: { ...counts, won: 1 } }, feed), error => error.code === 'invalid-response');
 });
 
-test('priced fallback coverage stays outside the official outcomes and inside the unavailable subset', () => {
+test('provisional and priced fallback coverage stay outside the official outcomes and inside the unavailable subset', () => {
   const feed = data(), seed = summary(feed);
-  const performance = { ...counts, total: 3, unavailable: 2, pricedFallbacks: 2 };
+  const performance = { ...counts, total: 3, unavailable: 2, pricedFallbacks: 1, provisional: 1 };
   assert.deepEqual(checkedFeedPerformance({ ...seed, performance }, feed).performance, performance);
-  assert.throws(() => checkedFeedPerformance({ ...seed, performance: { ...performance, pricedFallbacks: 3 } }, feed),
+  assert.throws(() => checkedFeedPerformance({ ...seed, performance: { ...performance, provisional: 2 } }, feed),
     (error) => error.code === 'invalid-response');
 });
 
@@ -49,7 +49,11 @@ test('a list with priced choices still loads the summary when no official pick q
   const coverage = { ...feed.coverage, matchingWithPerformancePick: 0 };
   assert.equal(emptyFeedPerformanceReply(query('picks=only'), { ...feed, coverage }), null);
   const empty = { ...feed, coverage: { ...coverage, matchingWithMarket: 0 } };
-  assert.equal(emptyFeedPerformanceReply(query(), empty)?.performance.pricedFallbacks, 0);
+  assert.equal(emptyFeedPerformanceReply(query(), empty), null, 'Legacy market counts do not prove that a current official pick is absent');
+  assert.equal(emptyFeedPerformanceReply(query('status=finished'), empty)?.performance.provisional, 0);
+  const guest = { ...empty, access: { tier: 'free', signedIn: false } };
+  assert.equal(emptyFeedPerformanceReply(query(), guest)?.performance.pricedFallbacks, 0);
+  assert.equal(emptyFeedPerformanceReply(query(), guest)?.performance.provisional, undefined);
 });
 
 test('summary HTTP uses the ordinary gated feed boundary and returns only complete counts', async () => {
@@ -69,15 +73,34 @@ test('summary HTTP uses the ordinary gated feed boundary and returns only comple
 
 test('a summary without viewer credentials has guest access and no membership dependency', async () => {
   let reads = 0;
-  const handler = createMatchFeedSummaryHandler(async () => { reads++; return stored(); }, { now: () => now });
+  const handler = createMatchFeedSummaryHandler(async () => {
+    reads++;
+    return { ...stored(), performance: { ...counts, total: 2, unavailable: 1, provisional: 1 } };
+  }, { now: () => now });
   const url = 'https://example.test/api/matches/summary?when=today';
   for (const cookie of ['', 'preferences=1; __Host-goal-hint-member=invalid']) {
     const response = await handler(new Request(url, { headers: { cookie } }));
     assert.equal(response.status, 200);
-    assert.deepEqual((await response.json()).access, { tier: 'free', signedIn: false });
+    const value = await response.json();
+    assert.deepEqual(value.access, { tier: 'free', signedIn: false });
+    assert.equal(value.performance.provisional, undefined);
   }
   assert.equal((await handler(new Request(`${url}&picks=only`))).status, 403);
   assert.equal(reads, 2);
+});
+
+test('final viewer access controls disclosure of provisional counts without changing official totals', async () => {
+  const performance = { ...counts, total: 2, unavailable: 1, provisional: 1 };
+  const request = new Request('https://example.test/api/matches/summary?when=today');
+  const allowed = createMatchFeedSummaryHandler(async () => ({ ...stored(), performance }), { now: () => now }, fullAccess);
+  assert.deepEqual((await (await allowed(request)).json()).performance, performance);
+
+  let checks = 0;
+  const denied = createMatchFeedSummaryHandler(async () => ({ ...stored(), performance }), { now: () => now },
+    async () => ({ tier: ++checks === 1 ? 'full' : 'free', signedIn: true, mode: 'on' }));
+  const filtered = await denied(new Request(`${request.url}&picks=only`));
+  assert.equal(filtered.status, 403);
+  assert.equal(checks, 2);
 });
 
 test('confirmed metrics survive an empty status table and cannot cross a period, source version or viewer change', () => {

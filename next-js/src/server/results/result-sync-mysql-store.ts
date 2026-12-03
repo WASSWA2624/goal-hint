@@ -13,9 +13,9 @@ import { historyHash, historyInstant } from "../predictions/history-input.ts";
 import { assertHistorySeal, historyJson } from "../predictions/history-read.ts";
 import type { createScheduleLifecycleService } from "../predictions/lifecycle-service.ts";
 import { lifecycleObservationSchema } from "../predictions/lifecycle-input.ts";
-import { lifecycleContentHash } from "../predictions/lifecycle-policy.ts";
+import { lifecycleContentHash, unresolvedStatusMapping } from "../predictions/lifecycle-policy.ts";
 import { coordinatedResultDefaults, finalStatus, incompleteResultEvidence, missingFromLiveFeed, requiresResultInvestigation, resultCadence, unresolvedInvestigation } from "./result-sync-policy.ts";
-import { ResultSyncError, resultSyncFail, type AppliedResultObservation, type PollLease, type ResultSyncStore } from "./result-sync-contract.ts";
+import { ResultSyncError, resultSyncFail, type AppliedResultObservation, type PollChannel, type PollLease, type ResultSyncStore } from "./result-sync-contract.ts";
 import { storedFixtureResult } from "./result-read.ts";
 import { projectFixtureResult } from "./result-write.ts";
 
@@ -60,8 +60,13 @@ const verifiedPlayedResult = Prisma.sql`COALESCE(rr.status = f.status AND rr.reg
     WHEN 'finished-penalties' THEN JSON_VALUE(rr.body,'$.penaltyScore.home') <> JSON_VALUE(rr.body,'$.penaltyScore.away')
     ELSE TRUE END, FALSE)`;
 
+type ResultObservationRejection = Readonly<{
+  channel: PollChannel; batchId: string; fixtureId: string; reason: typeof unresolvedStatusMapping;
+}>;
+
 export function createMysqlResultSyncStore(options: Readonly<{
   database: DatabaseRuntime; accountId: string; lifecycle: ReturnType<typeof createScheduleLifecycleService>;
+  onObservationRejected?: (report: ResultObservationRejection) => void;
 }>) {
   const { database, lifecycle } = options, accountId = historyHash.parse(options.accountId);
   const history = createMysqlPredictionHistoryStore(database);
@@ -245,7 +250,8 @@ export function createMysqlResultSyncStore(options: Readonly<{
           const { at, row } = await locked(tx, lease);
           if (row.leaseUntil.getTime() - at < renewalMs / 2)
             await tx.resultPollerLease.update({ where: { accountId }, data: { leaseUntil: new Date(at + renewalMs) } });
-          const saved = await history.withFixtureTransaction(observation.fixtureId, async (_writer, tx): Promise<AppliedResultObservation | null> => {
+          const saved = await history.withFixtureTransaction(observation.fixtureId, async (_writer, tx):
+            Promise<AppliedResultObservation | ResultObservationRejection | null> => {
             const id = evidenceFingerprint({ batchId: batch.id, fixtureId: observation.fixtureId });
             if (await tx.resultProviderObservation.findUnique({ where: { id } })) return null;
             const before = await tx.footballFixture.findUniqueOrThrow({ where: { id: observation.fixtureId },
@@ -258,9 +264,11 @@ export function createMysqlResultSyncStore(options: Readonly<{
                 VALUES (${id}, ${batch.id}, ${observation.fixtureId}, ${receipt.id}, ${new Date(observation.retrievedAt)},
                   SHA2(CAST(JSON_EXTRACT(${body}, '$') AS CHAR), 256), JSON_EXTRACT(${body}, '$'))`;
             }
-            if (receipt.outcome === "conflict" && receipt.reason === "identity-unresolved") {
+            const unresolvedStatus = observation.status === "unknown" && receipt.reason === unresolvedStatusMapping;
+            if (receipt.outcome === "conflict" && (receipt.reason === "identity-unresolved" || unresolvedStatus)) {
               await record("conflict", null, receipt.reason);
-              return null;
+              return unresolvedStatus
+                ? { channel: batch.channel, batchId: batch.id, fixtureId: observation.fixtureId, reason: unresolvedStatusMapping } : null;
             }
             const fixture = await tx.footballFixture.findUniqueOrThrow({ where: { id: observation.fixtureId } });
             const state = await tx.fixtureResultState.findUnique({ where: { fixtureId: fixture.id } });
@@ -305,7 +313,11 @@ export function createMysqlResultSyncStore(options: Readonly<{
           await locked(tx, lease);
           return saved;
         });
-        if (projection) verified.push(projection);
+        if (!projection) continue;
+        if ("reason" in projection) {
+          try { options.onObservationRejected?.(projection); }
+          catch { /* Telemetry cannot invalidate a committed rejection. */ }
+        } else verified.push(projection);
       }
       await transaction(async (tx) => { const { at } = await locked(tx, lease);
         if (batch.missingLiveFixtures?.length) {

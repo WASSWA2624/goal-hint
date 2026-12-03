@@ -98,7 +98,7 @@ export function createOddsReconciliationCandidates({ database, competitionIds, p
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > ODDS_RECONCILIATION_FIXTURE_LIMIT) throw new RangeError("Invalid odds reconciliation limit.");
     const coverage = { complete: 0, "missing-odds": 0, "missing-market": 0, "missing-selection": 0, "stale-near-kickoff": 0 };
     const counts = { providerEmpty: 0, providerFailures: 0, catalogUnavailable: 0, deferred: 0, captured: 0 };
-    const candidates: (Candidate & { checkedAt: number })[] = [], priceAges: number[] = [];
+    const candidates: (Candidate & { checkedAt: number; missingPrice: boolean })[] = [], priceAges: number[] = [];
     const forecastCandidates: ForecastCandidate[] = [];
     if (externalIds.length === 0) return { candidates, coverage, ...counts, backlog: 0,
       selectedWithoutForecastOdds: 0, forecastPriceReadFailed: false, priceAgeP95Ms: null };
@@ -183,7 +183,7 @@ export function createOddsReconciliationCandidates({ database, competitionIds, p
             continue;
           }
           const candidate = { fixtureId, kickoffAt, date };
-          if (incomplete) candidates.push({ ...candidate,
+          if (incomplete) candidates.push({ ...candidate, missingPrice: reason === "missing-odds",
             checkedAt: Math.max(lastCheck?.receivedAt.getTime() ?? 0, observedAt ?? 0) });
           if (forecast && activeCycle) forecastCandidates.push({ candidate: { ...candidate, forecastCutoffAt },
             fixture: { fixtureId: id, cycleId: activeCycle.id, kickoffAt: kickoff, status: "scheduled", cycle: activeCycle,
@@ -194,7 +194,9 @@ export function createOddsReconciliationCandidates({ database, competitionIds, p
     candidates.sort((left, right) => {
       const leftNear = left.kickoffAt - now <= ODDS_RECONCILIATION_NEAR_KICKOFF_MS;
       const rightNear = right.kickoffAt - now <= ODDS_RECONCILIATION_NEAR_KICKOFF_MS;
-      return Number(rightNear) - Number(leftNear) || (leftNear ? left.kickoffAt - right.kickoffAt : left.checkedAt - right.checkedAt) ||
+      const leftTodayMissing = left.date === today && left.missingPrice, rightTodayMissing = right.date === today && right.missingPrice;
+      return Number(rightNear) - Number(leftNear) || Number(rightTodayMissing) - Number(leftTodayMissing) ||
+        (leftNear || leftTodayMissing ? left.kickoffAt - right.kickoffAt : left.checkedAt - right.checkedAt) ||
         left.kickoffAt - right.kickoffAt || left.fixtureId - right.fixtureId;
     });
     forecastCandidates.sort((left, right) => left.candidate.forecastCutoffAt - right.candidate.forecastCutoffAt ||

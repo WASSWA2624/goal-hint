@@ -10,6 +10,7 @@ import type { ProviderFallbackPolicy } from "../fallback/fallback-adapter.ts";
 import { goalProfileForLocalFirstCascade, LIVE_FORECAST_CASCADE, LOCAL_FIRST_FORECAST_CASCADE,
   type ForecastCascade, type LocalFirstForecastCascade } from "../fallback/fallback-contract.ts";
 import { ODDS_CONTRACT_VERSION, type ApiFootballBounds } from "../football/api-football-contract.ts";
+import { fixtureProviderStatusMap } from "../football/api-football-normalize.ts";
 import { criticalWorkReserveRatio, providerDayReserveRatio } from "../football/quota-contract.ts";
 import { DE_MARGIN_METHOD } from "../../domain/odds.ts";
 import { ODDS_MAPPING_VERSION } from "../../domain/odds-markets.ts";
@@ -231,11 +232,8 @@ export function cutoffPolicy(refs: LiveReferences): CutoffPolicy {
     leaseMs: 30 * SECOND, backoff: { baseMs: 5 * SECOND, maxMs: 5 * MINUTE } } });
 }
 /** The same provider status vocabulary the adapter normalizes. */
-export const providerStatusMappings = Object.freeze([
-  ["TBD", "scheduled"], ["NS", "scheduled"], ["1H", "live"], ["HT", "live"], ["2H", "live"], ["ET", "live"], ["BT", "live"],
-  ["P", "live"], ["INT", "live"], ["SUSP", "live"], ["LIVE", "live"], ["FT", "finished-regulation"], ["AET", "finished-extra-time"],
-  ["PEN", "finished-penalties"], ["PST", "postponed"], ["CANC", "canceled"], ["ABD", "abandoned"], ["AWD", "awarded"], ["WO", "awarded"],
-].map(([providerStatus, status]) => Object.freeze({ providerStatus: providerStatus!, status: status! as LifecyclePolicy["mappings"][number]["status"] })));
+export const providerStatusMappings = Object.freeze(Object.entries(fixtureProviderStatusMap)
+  .map(([providerStatus, status]) => Object.freeze({ providerStatus, status })));
 export function lifecyclePolicy(refs: LiveReferences): LifecyclePolicy {
   return Object.freeze({ version: 1, evidenceRef: refs.lifecycle, ordering: "retrieval-and-provider-update", unknownUpdate: "use-retrieval",
     conflictResolution: "newer-verified-observation", mappings: providerStatusMappings });

@@ -66,6 +66,22 @@ test("fixture status maps every direct-v3 code without inferring a vanished live
   assert.equal(data(normalizeFixture(raw, context())).status, "unknown");
 });
 
+test("fixture status normalizes known ASCII casing and bounds unresolved provider tokens", () => {
+  const raw = fixture();
+  for (const [short, status, code] of [
+    ["Canc", "canceled", "CANC"],
+    ["ft", "finished-regulation", "FT"],
+    ["New_Status", "unknown", "New_Status"],
+    ["", "unknown", null],
+    ["a".repeat(33), "unknown", null],
+  ]) {
+    raw.fixture.status.short = short;
+    const normalized = data(normalizeFixture(raw, context()));
+    assert.deepEqual([normalized.status, normalized.providerStatus], [status, code]);
+    assert.equal(normalized.regulationScore?.providerStatus ?? null, code === "FT" ? "FT" : null);
+  }
+});
+
 test("regulation verification binds fixture, provider status and the separate fulltime candidate", () => {
   const raw = fixture();
   raw.fixture.status.short = "AET";

@@ -27,10 +27,13 @@ export function feedPerformanceApiHref(query: FeedQuery, today: ReportingDate): 
 export function emptyFeedPerformanceReply(query: FeedQuery, data: MatchFeedResponse): FeedPerformanceReply | null {
   const picks = data.coverage.matchingWithPerformancePick ?? data.coverage.matchingWithMarket;
   const coversFallbacks = !searchesPredictionOutcomes(query);
+  const canSeeProvisional = data.access.tier === "full";
+  const needsProvisionalAudit = canSeeProvisional && data.total > 0 && data.range.endExclusive > data.asOf &&
+    (query.status === "all" || query.status === "scheduled");
   if (query.result || data.state === "data-unavailable" || picks !== 0 || !data.performanceVersion ||
-    coversFallbacks && data.coverage.matchingWithMarket > 0) return null;
+    needsProvisionalAudit || coversFallbacks && data.coverage.matchingWithMarket > 0) return null;
   return { performance: { total: data.total, won: 0, lost: 0, pending: 0, void: 0, cancelled: 0, unavailable: data.total,
-    ...(coversFallbacks && { pricedFallbacks: 0 }) },
+    ...(coversFallbacks && { pricedFallbacks: 0 }), ...(canSeeProvisional && { provisional: 0 }) },
     paginationVersion: data.performanceVersion, ...(data.performanceScope ? { performanceScope: data.performanceScope } : {}),
     asOf: data.asOf, access: data.access };
 }

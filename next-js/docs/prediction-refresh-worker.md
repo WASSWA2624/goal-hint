@@ -85,11 +85,18 @@ probability-only family forecasts. The sealed stage and revision audit retain
 the exact recommendation and private quote; later mutable odds never rerank it.
 Publication rechecks owning stage/intent and immutable quote provenance.
 
-Structured preparation runs with AI disabled, budgets up to six football calls,
+Legacy structured preparation can run with AI disabled, budgets up to six football calls,
 and persists optional player/research sources before capturing analysis cutoff.
 Capacity-aware merging preserves required football evidence before optional
 sources within the actual snapshot byte/count bounds. The preparation receipt
 records research availability/failure; unconfigured research sends no request.
+
+Coordinated Local Engine preparation can ask the enrichment worker to fill
+verified result gaps for a fixture before the analysis clock is captured. The
+history job uses its own bounded quota and the standard catalog importer. The
+forecast reads only stored, eligible history and can still abstain. New
+production publications require Local Engine sources, including when the
+worker resumes a sealed attempt.
 
 The worker collects an original, bounded fixture status response immediately
 before publication and sends it through lifecycle handling. Stale safety evidence

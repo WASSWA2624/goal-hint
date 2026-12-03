@@ -25,6 +25,7 @@ import { API_FOOTBALL_CONTRACT_VERSION, apiFootballFixtureRoundParameters, parse
 import { catalogImportSummary, createFootballCatalogStore, historyReplayKind } from "../football/catalog-mysql-store.ts";
 import { catalogScopeKey, parseCatalogImportRequest } from "../football/catalog-input.ts";
 import { createFootballCatalogImporter } from "../football/catalog-service.ts";
+import { createForecastHistoryPreparation } from "../football/forecast-history-preparation.ts";
 import { createCurrentDayContextJob, currentPlayerRequestLimit, currentReferenceFreshness } from "../football/current-day-refresh.ts";
 import { createFootballHistoryBackfill, historyBackfillLimits, normalizeHistoryCompetition } from "../football/history-backfill.ts";
 import { createFootballHistoryDateRepair } from "../football/history-date-repair.ts";
@@ -175,8 +176,10 @@ export type LiveRuntimeOverrides = Readonly<{
   onOddsReconciliation?: Parameters<typeof createOddsReconciliationJob>[0]["report"];
   onOddsImport?: OddsJobDependencies["report"];
   onResultPoll?: Parameters<typeof createResultSyncService>[0]["onPoll"];
+  onResultObservationRejected?: Parameters<typeof createMysqlResultSyncStore>[0]["onObservationRejected"];
   onHistoricalOdds?: NonNullable<OddsJobDependencies["historical"]>["report"];
   onHistoryDetailBatch?: Parameters<ReturnType<typeof createFootballHistoryDetails>>[1];
+  onForecastHistory?: Parameters<typeof createForecastHistoryPreparation>[0]["report"];
   onDateImportFailure?: Parameters<typeof createDailySelectionService>[0]["onDateImportFailure"];
   onCurrentDayCoverage?: Parameters<typeof createCurrentDayContextJob>[0]["onCoverage"];
 }>;
@@ -197,7 +200,7 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
   const productionHistory = !localFootball && archiveEnabled && privateRetention && (syntheticArchive || productionTarget);
   const coordinated = policy.choices.coordinatedFootball.enabled && (productionTarget || syntheticArchive || localFootball);
   const localFirstForecasts = privateRetention && (productionTarget || coordinated || localFootball);
-  const apiFallbackEnabled = policy.choices.forecasts.apiFallbackEnabled;
+  const apiFallbackEnabled = !productionTarget && policy.choices.forecasts.apiFallbackEnabled;
   const forecastConcurrency = coordinated ? policy.choices.coordinatedFootball.forecastConcurrency : 0;
   if (localFootball) {
     if (policy.mode !== "development" || databaseTarget.hostname !== "127.0.0.1" || !/^\/goal_hint_football_\d{6}$/u.test(databaseTarget.pathname))
@@ -309,6 +312,13 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
       transactionTimeoutMs: 120_000, ...(coordinated ? { sealFixtureResults: true } : {}),
       ...(localEvidence ? { sealTeamHistory: true } : {}) });
     const importer = createFootballCatalogImporter({ adapter, store: catalog, authority: authorities.catalog });
+    const forecastHistory = coordinated && localFirstForecasts && historyAdapter ? createForecastHistoryPreparation({
+      database, queue, competitionIds: policy.choices.competitionIds ?? [], retentionEvidenceRef: refs.retention,
+      importer: createFootballCatalogImporter({ adapter: historyAdapter,
+        store: createFootballCatalogStore(database, { historicalResults: true, transactionTimeoutMs: 30_000 }), authority: authorities.catalog }),
+      providerDayEndsAt: () => quota.current()?.endsAt ?? null,
+      ...(overrides.onForecastHistory ? { report: overrides.onForecastHistory } : {}),
+    }) : null;
     const discoverFixtures = coordinated ? createLiveDiscoveryImport({ importer, competitionIds: policy.choices.competitionIds ?? [],
       retentionEvidenceRef: refs.retention }) : null;
     const archivePriority = productionHistory ? { currentFixtureWorkDue: () => currentFixtureWorkDue(database, Date.now()) } : {};
@@ -552,7 +562,8 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
       football: { async collect() { throw new Error("Live evidence collection uses stored sources only."); } } });
     const providerFallback = createProviderFallbackAdapter({ adapter, catalog, policy: providerFallbackPolicy(refs),
       authority: authorities.providerFallback, maxJobs: 1000 });
-    const fallback = createFallbackService({ fallback: providerFallback, authority: authorities.fallback, maxInflight: 100,
+    const fallback = createFallbackService({ fallback: productionTarget || localFirstForecasts && !apiFallbackEnabled ? null : providerFallback,
+      authority: authorities.fallback, maxInflight: 100,
       localEngine: createLiveLocalEngine(database, coordinated && providerArchive
         ? { verifyPrivateUse: () => verify(refs.retention, "football-private-use") } : undefined),
       ...(localFirstForecasts ? { localFirstQualification: { verifyLocalNumericalBasis: (candidate, context, group) =>
@@ -570,7 +581,7 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
     const footballPreparation = !localFirstForecasts && (ai !== null || sourceOrder === "ai-first")
       ? createLiveFootballPreparation({ importer, refs, pacing: workload.pacing,
         ...(ai !== null || localFootball ? { adapter: adapter.evidence, database } : {}) }) : null;
-    const refresh = createPredictionRefreshService({ type: LIVE_REFRESH_TYPE, handlerVersion: 1, store: refreshStore,
+    const refresh = createPredictionRefreshService({ type: LIVE_REFRESH_TYPE, handlerVersion: 1, store: refreshStore, localOnly: productionTarget,
       selection: selectionStore, authority: authorities.refresh,
       ...(selection.forecastLifecycle ? { forecastLifecycle: selection.forecastLifecycle } : {}),
       ...(localFirstForecasts ? { compatibleForecastLifecycles: [
@@ -578,7 +589,7 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
         localFirstLifecycle(LOCAL_FIRST_FORECAST_CASCADE, legacyLocalFeaturedDecisionVersion),
         localFirstLifecycle(LOCAL_FIRST_FORECAST_CASCADE),
         localFirstLifecycle(LEGACY_LOCAL_FIRST_FORECAST_CASCADE)] } : {}),
-      ...(!localFirstForecasts ? { prepare: async (member, context) => {
+      ...(forecastHistory ? { prepare: (member, context) => forecastHistory.prepare(member.entry.fixtureId, context) } : !localFirstForecasts ? { prepare: async (member, context) => {
         const football = await footballPreparation?.(member, context);
         let news: readonly import("../evidence/evidence-contract.ts").EvidenceSource[] = [];
         let reason: string | null = policy.capabilities.research ? "unavailable" : "unconfigured";
@@ -848,6 +859,7 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
     });
     // The same worker serializes these gates. Odds and team codes claim before the archive.
     const enrichmentRegistry = createJobRegistry([...oddsDefinitions, slipOddsRefresh, oddsReconciliation, ...teamCodeDefinitions, historyJob,
+      ...(forecastHistory ? [forecastHistory.definition] : []),
       ...(currentDayContext ? [currentDayContext] : [])]);
     const retainInPlayOdds = coordinated || hostedOddsArchive;
     const inPlayOdds = localFootball || retainInPlayOdds ? createInPlayOddsPoller({
@@ -900,7 +912,8 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
         } } : {}),
         ...(overrides.onResultPoll ? { onPoll: overrides.onResultPoll } : {}),
         ...(overrides.onPollerState ? { onState: (state) => overrides.onPollerState?.("results", state) } : {}),
-        store: createMysqlResultSyncStore({ database, accountId: current.accountId, lifecycle }) }) });
+        store: createMysqlResultSyncStore({ database, accountId: current.accountId, lifecycle,
+          ...(overrides.onResultObservationRejected ? { onObservationRejected: overrides.onResultObservationRejected } : {}) }) }) });
       return poller;
     }
     /** Detail collection covers configured stored fixtures, including those without predictions. */
@@ -935,7 +948,7 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
         // Write-time staleness needs no provider call, so it runs even while imports are off.
         expire: (limit: number) => oddsService.expire(odds?.freshnessMs ?? ODDS_FRESHNESS_MS, limit) }),
       teamCodes: Object.freeze({ enabled: teamCodesEnabled, registry: teamCodesRegistry }),
-      enrichment: Object.freeze({ registry: enrichmentRegistry, historyEnabled: productionHistory }),
+      enrichment: Object.freeze({ registry: enrichmentRegistry, historyEnabled: productionHistory, forecastHistoryEnabled: forecastHistory !== null }),
       now: () => utcInstantFromEpochMilliseconds(Date.now()), close });
   } catch (error) { await close().catch(() => {}); throw error; }
 }

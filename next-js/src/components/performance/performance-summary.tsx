@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import styled, { css } from "styled-components";
 import { desktopSectionFrame } from "@/components/ui/layout";
 import { controlHeight } from "@/components/ui/control-layout";
@@ -69,6 +70,11 @@ const Count = styled.div<{ $status: PredictionResult | "all"; $compact: boolean 
       dd > span { flex: none; }
     }
   `}
+  [data-summary-provisional-slot] {
+    display: block; max-inline-size: 100%; overflow-wrap: anywhere; text-align: center;
+    font-size: var(--gh-font-caption); font-weight: var(--gh-weight-body); line-height: var(--gh-leading-label);
+    min-block-size: 1lh;
+  }
 `;
 const Percentage = styled.span<{ $compact: boolean }>`
   font-size: ${({ $compact }) => $compact ? "inherit" : "var(--gh-font-caption)"};
@@ -107,19 +113,20 @@ const outcomes = [
 /** Shared period outcomes including optional compact browsing filters. */
 export function PerformanceSummary({ counts: suppliedCounts, locale, kind, title, period, headingLevel = 2,
   showCoverage = true, showAll = true, showHeader = true, activeResult, onResult, disabled = false, loading = false, resultAttributes, compactHeader = false,
-  settledRate = false, showPricedFallbacks = true }: {
+  settledRate = false, showPricedFallbacks = true, showProvisional = false }: {
   counts: PerformanceSummaryCounts | null; locale: string; kind: "matches" | "slips" | "predictions";
   title?: string | undefined; period?: string | undefined; headingLevel?: 2 | 3 | undefined;
   compactHeader?: boolean; showHeader?: boolean;
   settledRate?: boolean;
   loading?: boolean | "background";
-  showCoverage?: boolean | undefined; showPricedFallbacks?: boolean; showAll?: boolean;
+  showCoverage?: boolean | undefined; showPricedFallbacks?: boolean; showProvisional?: boolean; showAll?: boolean;
   activeResult?: PredictionResultFilter | undefined; onResult?: ((result: PredictionResult | undefined) => void) | undefined; disabled?: boolean;
   resultAttributes?: ((result: PredictionResult | undefined) => Record<`data-${string}`, string>) | undefined;
 }) {
   const m = createMessages(locale), label = title ?? m.text("performance.summary.title"), unknown = suppliedCounts === null;
   const counts = suppliedCounts ?? { total: 0, won: 0, lost: 0, pending: 0 };
   const predicted = kind === "matches" ? predictedPerformanceSummary(counts) : null;
+  const provisionalId = useId();
   const showPredicted = predicted && !showAll;
   const showOtherCoverage = showCoverage && (showPredicted || (counts.unavailable ?? 0) > 0 || (counts.filteredOut ?? 0) > 0);
   const pricedFallbacks = showPricedFallbacks ? counts.pricedFallbacks : undefined;
@@ -139,13 +146,19 @@ export function PerformanceSummary({ counts: suppliedCounts, locale, kind, title
           const fraction = key === "all" || denominator === 0 ? null : count / denominator;
           const percentage = !unknown && fraction !== null && fraction !== undefined
             ? m.number(fraction, { style: "percent", maximumFractionDigits: 1 }) : null;
+          const reserveProvisional = key === "pending" && showProvisional;
+          const provisional = reserveProvisional && counts.provisional !== undefined
+            ? m.text("performance.summary.provisionalPicks", { count: number(counts.provisional) }) : null;
           const Icon = "icon" in outcome ? outcome.icon : null;
           return <Count key={key} $status={key} $compact={compactHeader}
             data-summary-card={key} data-summary-outcome={"tone" in outcome ? outcome.tone : undefined}>
             <dt>{Icon && <Icon aria-hidden="true" />}{label}</dt><dd><span data-summary-count={key}>{number(count)}</span>
               {key !== "all" && <Percentage $compact={compactHeader} data-summary-percentage={"tone" in outcome ? outcome.tone : key}>{percentage ? `(${percentage})` : "—"}</Percentage>}
             </dd>
+            {reserveProvisional && <dd data-summary-provisional-slot data-summary-provisional={provisional === null ? undefined : ""}
+              id={provisional === null ? undefined : provisionalId} aria-hidden={provisional === null || undefined}>{provisional}</dd>}
             {onResult && <Action type="button" aria-label={`${label}: ${number(count)}`} aria-pressed={activeResult === result}
+              aria-describedby={provisional === null ? undefined : provisionalId}
               disabled={disabled || unknown} data-summary-result={key} {...resultAttributes?.(result)} onClick={() => onResult(result)} />}
           </Count>;
         })}

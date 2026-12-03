@@ -8,6 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { calendarRules } from "../../domain/calendar.ts";
 import type { RuntimePolicy } from "../config/runtime-policy.ts";
 import { historyImportEnvelopes, latestHistoryImportSlot } from "../football/history-import-jobs.ts";
+import { forecastHistoryEnvelope, latestForecastHistorySlot } from "../football/forecast-history-preparation.ts";
 import { currentDayContextEnvelope, footballRefreshCadence } from "../football/current-day-refresh.ts";
 import { createJobRegistry } from "../jobs/job-registry.ts";
 import { createJobWorker } from "../jobs/job-worker.ts";
@@ -64,7 +65,7 @@ async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () =
   let accountRetryAt = 0, accountFailures = 0;
   let heartbeatAt = 0;
   let quotaObservation: Readonly<{ periodId: string; at: number; remaining: number; used: number }> | null = null;
-  let hourlyScheduled: number | null = null, historyScheduled = 0;
+  let hourlyScheduled: number | null = null, historyScheduled = 0, forecastHistoryScheduled = -1;
   let currentDayScheduled = -1, recoveredForecastSlot = -1;
   let historicalOddsScheduled = -1, oddsReconciliationScheduled = -1;
   let capacity: ReturnType<typeof assessLiveCapacity> | null = null, capacityWarning: string | null = null;
@@ -154,6 +155,13 @@ async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () =
             log({ event: "current-context-scheduled", scheduledFor: new Date(slot).toISOString(), state: job.state });
           } catch (error) { log({ event: "current-context-schedule-failed", reason: reason(error) }); }
         }
+      }
+      if (runtime.enrichment.forecastHistoryEnabled && capacity?.archiveAllowed !== false) {
+        const slot = latestForecastHistorySlot(now);
+        if (slot !== forecastHistoryScheduled) try {
+          await runtime.enrichment.registry.enqueue(runtime.queue, forecastHistoryEnvelope(slot));
+          forecastHistoryScheduled = slot;
+        } catch (error) { log({ event: "forecast-history-schedule-failed", reason: reason(error) }); }
       }
       if (runtime.forecastRecovery) {
         const slot = Math.floor(now / FORECAST_RECOVERY_INTERVAL_MS);
@@ -303,6 +311,7 @@ export async function runLive(policy: RuntimePolicy, signal: AbortSignal, log: (
     let runtime: LiveRuntime;
     const pollerStates = new Map<string, string>();
     try { runtime = await createLiveRuntime(policy, { localFootball,
+      onForecastHistory: (report) => log({ event: "forecast-history-preparation", ...report }),
       onHistoryDetailBatch: (report) => log({ event: "history-detail-batch", ...report }),
       onHourlyLookupFailure: (reason, fixtureCount) => log({ event: "hourly-fixture-reconcile-failed", reason, fixtureCount }),
       onForwardFixtureSweep: (report) => log({ event: "hourly-fixture-forward-sweep", ...report }),
@@ -314,6 +323,7 @@ export async function runLive(policy: RuntimePolicy, signal: AbortSignal, log: (
           slotToStartMs: Math.max(0, summary.timing.startedAt - request.slot), restarted: summary.timing.restarted }),
         continuation: summary.continuation ?? false, providerEmpty: summary.providerEmpty ?? false, ...summary.outcomes }),
       onResultPoll: (report) => log({ event: "result-poll", ...report }),
+      onResultObservationRejected: (report) => log({ event: "result-observation-rejected", ...report }),
       onHistoricalOdds: (date, summary, state) => {
         if (state === "stored") return;
         const unavailable = summary ? summary.outcomes["unknown-fixture"] + summary.outcomes["awaiting-start"] +

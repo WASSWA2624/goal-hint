@@ -31,6 +31,16 @@ export default function FeedCardExamples() {
     evidenceCutoffAt: utcInstantFromEpochMilliseconds(kickoffAt - 300_000), generatedAt, activatedAt: generatedAt,
     pick: { key: "goal:full-time:totals:away:5.5:binary", family: "total-goals" as const, label: "Full time · Away team goals 5.5",
       code: "O/U 5.5", selection: "under", selectionLabel: "Under 5.5", probability: 0.96, odds: null, source: "local-engine" as const } };
+  const phoneFacts = [
+    { id: "team-total", grouping: "kickoff", prediction: { ...homeUnder, key: "goal:full-time:totals:away:2.5:binary",
+      label: "Away team goals", code: "O/U 2.5", selectionLabel: "Under 2.5", probability: 0.93, confidence: 52, odds: "1.13" } },
+    { id: "provider-double-chance", grouping: "league", prediction: { key: "goal:full-time:double-chance", family: "double-chance",
+      label: "Double chance", code: null, selection: "away-or-draw", selectionLabel: "Draw Or Away", probability: 0.55, odds: "9.10",
+      source: "api-football" } },
+    { id: "long-pick", grouping: "kickoff", prediction: { ...homeUnder, key: "market:full-time:goal:combination", code: null,
+      label: "Match result and total goals", selection: "home-and-over", probability: 0.91, confidence: 82, odds: "9999.99",
+      selectionLabel: "Home Win and Over 2.5 Match Goals and Under 4.5 Away Team Goals" } },
+  ] as const satisfies readonly { id: string; grouping: "kickoff" | "league"; prediction: FeaturedPrediction }[];
   const cases: { fixture: FixtureSnapshot; gated?: boolean; signedIn?: boolean; featured?: boolean; family?: MarketFamily; kickoffPassed?: boolean }[] = [
     { fixture: { ...names(live, "Brighton", "Everton"), fixtureId: "feed-live", score: { home: 2, away: 1 } } },
     { fixture: { ...live, fixtureId: "feed-stoppage", liveClock: { phase: "second-half", minute: 90, stoppageMinutes: 4 } } },
@@ -82,6 +92,12 @@ export default function FeedCardExamples() {
   return <PageMain><Container>
     <PerformanceSummary locale="en" kind="matches" counts={{ total: 5, won: 1, lost: 1, pending: 1, void: 1, cancelled: 1 }} />
     <section data-feed-match-results>
+    <MatchCardList id="grouped-phone-card-examples">
+      {phoneFacts.map(({ id, grouping, prediction }) => <li key={id}>
+        <MatchCard fixture={{ ...local, fixtureId: `phone-${id}`, status: "scheduled", score: null, featuredPrediction: prediction }} analysisSlug="example-home-v-away"
+          selectedFamily={prediction.family} feedGrouping={grouping} phoneFeed signedIn publishedMarket />
+      </li>)}
+    </MatchCardList>
     <MatchCardList id="feed-card-examples">
       {cases.map(({ fixture, gated = false, signedIn = true, featured = false, family = "match-result", kickoffPassed = false }) => <li key={fixture.fixtureId}>
         <MatchCard fixture={fixture} analysisSlug="example-home-v-away" selectedFamily={family} phoneFeed

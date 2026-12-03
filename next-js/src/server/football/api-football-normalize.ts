@@ -326,7 +326,7 @@ const inPlayValueSchema = oddsValueSchema.extend({
 const oddsLabel = /^[^\p{Cc}]{1,64}$/u;
 /** Stored name limits (ProviderOddsSnapshot columns and odds-input), in UTF-16 units like zod `max`. */
 const oddsNameLimits = Object.freeze({ bookmaker: 128, bet: 256 });
-const statusMap: Readonly<Record<string, SettlementStatus>> = Object.freeze({
+export const fixtureProviderStatusMap: Readonly<Record<string, SettlementStatus>> = Object.freeze({
   TBD: "scheduled", NS: "scheduled", "1H": "live", HT: "live", "2H": "live", ET: "live",
   BT: "live", P: "live", INT: "live", SUSP: "live", LIVE: "live", FT: "finished-regulation",
   AET: "finished-extra-time", PEN: "finished-penalties", PST: "postponed", CANC: "canceled",
@@ -470,8 +470,11 @@ export function normalizeFixture(raw: unknown, context: NormalizationContext): N
   const missing: string[] = [];
   const instant = kickoff(input.fixture, missing);
   if (instant === false) return invalid();
-  const providerStatus = input.fixture.status?.short ?? null;
-  const status = providerStatus === null ? "unknown" : statusMap[providerStatus] ?? "unknown";
+  const sourceStatus = input.fixture.status?.short?.trim() ?? "";
+  const canonicalCode = /^[A-Za-z0-9]+$/u.test(sourceStatus) ? sourceStatus.toUpperCase() : "";
+  const status = fixtureProviderStatusMap[canonicalCode] ?? "unknown";
+  const providerStatus = status !== "unknown" ? canonicalCode
+    : sourceStatus.length > 0 && sourceStatus.length <= 32 && !/[\u0000-\u001f\u007f]/u.test(sourceStatus) ? sourceStatus : null;
   if (status === "unknown") missing.push("fixture-status");
   if (input.fixture.status?.elapsed == null) missing.push("fixture-elapsed-minutes");
   const fulltime = pair(input.score?.fulltime);

@@ -1,10 +1,11 @@
 """Build real card components and verify their anonymous production markup."""
 from html import unescape
+from pathlib import Path
 import re
 import shutil
 from urllib.parse import urlencode
 
-from lib.rendering import ROOT, Server, build_fixture, create_fixture, match, no_match, parse_args, request, visible_html, write_json
+from lib.rendering import ROOT, Server, build_fixture, create_fixture, match, no_match, parse_args, request, run_node, visible_html, write_json
 from lib.runtime import main_guard, service
 
 
@@ -283,7 +284,7 @@ def verify_bookmaker_labels(origin):
 
 
 def main():
-    args = parse_args("match card")
+    args = parse_args("match card", extra=("--playwright-module",))
     directory = create_fixture("match-card")
     write_json(directory / "app/examples.json", service("rendering-fixtures")["cardExamples"])
     shutil.copyfile(ROOT / "tests/fixtures/match-card/preview.tsx", directory / "app/preview.tsx")
@@ -293,6 +294,10 @@ def main():
         verify(server.origin, directory)
         verify_feed_cards(server.origin)
         verify_bookmaker_labels(server.origin)
+        if args.playwright_module:
+            browser = run_node([ROOT / "scripts/verify-match-card-browser.mjs", server.origin,
+                                Path(args.playwright_module).resolve()], logfile=directory / "browser.log")
+            print(browser.stdout, end="")
         print(f"Fixture artifacts: {directory}", flush=True)
         if args.serve:
             server.serve()

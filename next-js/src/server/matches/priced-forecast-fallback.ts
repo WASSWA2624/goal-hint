@@ -43,6 +43,7 @@ export async function readForecastPricingOccurrences(tx: Tx, ids: readonly strin
     WHERE f.id IN (${Prisma.join(ids)}) AND f.provider='api-football' AND life.issue IS NULL AND (
       (c.state='open' AND f.status='scheduled' AND c.currentSetId IS NOT NULL AND c.cutoffAt>${at}
         AND (life.actualStartedAt IS NULL OR life.actualStartedAt>${at})
+        AND EXISTS (SELECT 1 FROM FixtureOddsState odds WHERE odds.fixtureId=f.id AND odds.withdrawnAt IS NULL)
         AND NOT EXISTS (SELECT 1 FROM PredictionPublicationBarrier barrier WHERE barrier.cycleId=c.id AND barrier.closedAt<=${at}))
       OR (c.state IN ('closed','void') AND c.lockedSetId IS NOT NULL)
     )`);

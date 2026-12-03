@@ -5,6 +5,8 @@ import { statusShowsPlay } from "./publication-eligibility.ts";
 import { isPlayedFinalStatus, type SettlementStatus } from "../../domain/market-settlement.ts";
 import type { LifecycleObservation, LifecyclePolicy } from "./lifecycle-contract.ts";
 
+export const unresolvedStatusMapping = "unresolved-status-mapping";
+
 export function lifecycleContentHash(value: LifecycleObservation): string {
   return evidenceFingerprint(Object.fromEntries(Object.entries(value).filter(([key]) =>
     !["retrievedAt", "providerUpdatedAt", "endpoint", "actor", "evidenceRef"].includes(key))));
@@ -20,7 +22,7 @@ export function lifecycleDecision(value: LifecycleObservation, policy: Lifecycle
       previous.kickoffAt !== undefined && value.kickoffAt !== null && previous.kickoffAt !== value.kickoffAt))
     return { outcome: "conflict", reason: "same-time-conflicting-evidence" } as const;
   if (!policy.mappings.some((entry) => entry.providerStatus === value.providerStatus && entry.status === value.status) || value.status === "unknown")
-    return { outcome: "conflict", reason: "unresolved-status-mapping" } as const;
+    return { outcome: "conflict", reason: unresolvedStatusMapping } as const;
   if (value.providerUpdatedAt === null && policy.unknownUpdate === "hold") return { outcome: "conflict", reason: "unknown-provider-update" } as const;
   if (value.status === "scheduled" && value.kickoffAt === null) return { outcome: "conflict", reason: "unknown-scheduled-kickoff" } as const;
   if ((previous.hasPlayed || statusShowsPlay(previous.status)) && (value.status === "scheduled" || value.status === "postponed"))

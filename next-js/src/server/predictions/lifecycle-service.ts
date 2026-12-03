@@ -12,7 +12,7 @@ import { historyHash, historyId, historyVersion } from "./history-input.ts";
 import { historyTime, storedCycle, storedRevision } from "./history-read.ts";
 import { ScheduleLifecycleError, lifecycleFail, type LifecycleAuthority, type LifecycleInput, type LifecycleObservation, type LifecycleReceipt } from "./lifecycle-contract.ts";
 import { lifecycleObservationSchema, parseLifecycle, parseLifecycleInput, parseLifecyclePolicy } from "./lifecycle-input.ts";
-import { lifecycleContentHash, lifecycleDecision } from "./lifecycle-policy.ts";
+import { lifecycleContentHash, lifecycleDecision, unresolvedStatusMapping } from "./lifecycle-policy.ts";
 import { storedLifecycleReceipt } from "./lifecycle-read.ts";
 import { recordPublicationBarrier } from "./publication-barrier.ts";
 import { statusShowsPlay } from "./publication-eligibility.ts";
@@ -38,19 +38,23 @@ export function createScheduleLifecycleService(options: Readonly<{
 }>) {
   const { database, cutoff, authority } = options, policy = parseLifecyclePolicy(options.policy);
   const history = createMysqlPredictionHistoryStore(database);
-  function authorize(value: LifecycleObservation) {
+  function authorize(value: LifecycleObservation, retainUnresolvedStatus: boolean) {
     try { checked(authority.authorize(value), undefined); checked(authority.verifyPolicy(policy), true);
-      checked(authority.verifyObservation(value), true);
+      checked(retainUnresolvedStatus && authority.verifyUnresolvedStatus
+        ? authority.verifyUnresolvedStatus(value) : authority.verifyObservation(value), true);
     } catch { return lifecycleFail("unauthorized"); }
   }
   async function ingest(input: LifecycleObservation, existingTransaction?: Transaction,
     canonical?: Readonly<{ apply(): Promise<unknown>; retain(): Promise<unknown> }>,
-    retainIdentityConflict = false): Promise<LifecycleReceipt> {
+    projection?: "catalog" | "results"): Promise<LifecycleReceipt> {
     const observation = parseLifecycle(lifecycleObservationSchema, input), id = evidenceFingerprint(observation);
+    const retainUnresolvedStatus = observation.status === "unknown" &&
+      (projection === "results" || (projection === "catalog" && observation.providerStatus !== null));
+    const authorizeObservation = () => authorize(observation, retainUnresolvedStatus);
     let failure: unknown;
     try { return await history.withFixtureTransaction(observation.fixtureId, async (writer, tx) => {
       try {
-        authorize(observation);
+        authorizeObservation();
         const replay = await storedLifecycleReceipt(tx, id);
         if (replay) { await canonical?.retain(); return replay; }
         const now = await serverNow(tx);
@@ -72,10 +76,16 @@ export function createScheduleLifecycleService(options: Readonly<{
         if (fixture.provider !== "api-football" || fixture.externalId !== BigInt(observation.externalFixtureId) ||
           !mapped(fixture.homeTeam.providers, observation.homeExternalId) || !mapped(fixture.awayTeam.providers, observation.awayExternalId) ||
           !mapped(fixture.season.competition.providers, observation.competitionExternalId) || fixture.season.year !== observation.season) {
-          if (!retainIdentityConflict) return lifecycleFail("identity-unresolved");
+          if (!projection) return lifecycleFail("identity-unresolved");
           await canonical?.retain();
           await record(fixture.dataVersion, "conflict", "identity-unresolved");
-          authorize(observation);
+          authorizeObservation();
+          return (await storedLifecycleReceipt(tx, id))!;
+        }
+        if (retainUnresolvedStatus) {
+          await canonical?.retain();
+          await record(fixture.dataVersion, "conflict", unresolvedStatusMapping);
+          authorizeObservation();
           return (await storedLifecycleReceipt(tx, id))!;
         }
         let cycle = target === null ? null : await storedCycle(tx, target.cycleId);
@@ -187,7 +197,7 @@ export function createScheduleLifecycleService(options: Readonly<{
         await record(version, decision.outcome, decision.reason);
         if (material) await tx.predictionChangeEvent.create({ data: { fixtureId: fixture.id, version, lifecycleId: id,
           kind: issue ? "lifecycle-conflict" : "schedule-lifecycle", at: new Date(now) } });
-        authorize(observation);
+        authorizeObservation();
         return (await storedLifecycleReceipt(tx, id))!;
       } catch (error) { failure = error; throw error; }
     }, existingTransaction); } catch (error) {
@@ -199,11 +209,11 @@ export function createScheduleLifecycleService(options: Readonly<{
   const coordinateFixtureMutation: CatalogMutationCoordinator = async (mutation) => {
     if (!mutation.before || !mutation.observation) { await mutation.apply(); return; }
     await ingest(parseLifecycleInput({ fixtureId: mutation.before.id, fixture: mutation.observation, actualStartedAt: null,
-      actor: "catalog-schedule-lifecycle", evidenceRef: mutation.evidenceRef! }), mutation.transaction, mutation, true);
+      actor: "catalog-schedule-lifecycle", evidenceRef: mutation.evidenceRef! }), mutation.transaction, mutation, "catalog");
   };
   return Object.freeze({ observe: (input: LifecycleInput) => ingest(parseLifecycleInput(input)), coordinateFixtureMutation,
-    /** The result batch retains identity conflicts without applying them to the fixture. */
-    observeProjection: (input: LifecycleObservation, transaction: Transaction) => ingest(input, transaction, undefined, true),
+    /** Preserve rejected result evidence before any fixture, lifecycle cursor or cutoff change. */
+    observeProjection: (input: LifecycleObservation, transaction: Transaction) => ingest(input, transaction, undefined, "results"),
     receipt(id: string) { parseLifecycle(historyHash, id); return database.transaction((tx) => storedLifecycleReceipt(tx, id)); },
     history(fixtureId: string, limit = 100) {
       parseLifecycle(historyId, fixtureId); parseLifecycle(historyVersion.max(100), limit);

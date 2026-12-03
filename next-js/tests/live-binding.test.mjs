@@ -56,6 +56,25 @@ test('the live worker authorizes a verified fixture void without enabling manual
   assert.equal(cutoff.verifyLifecycleVoid(action, { ...observation, providerStatus: 'FT' }), false);
 });
 
+test('only attributable unresolved result statuses can be retained without lifecycle application', () => {
+  const policy = parseRuntimePolicy(refsEnv), refs = liveReferences(policy);
+  const selection = selectionPolicy(policy, refs, liveWorkload(150000, 12, 'Mega', 900));
+  const { lifecycle } = createLiveAuthorities({ policy, verify: () => true, refs, selection, statusEvidenceRef: `${refs.freshness}#status`,
+    resultPolicy: () => null, clock: { now: () => NOW } });
+  const legacy = { actor: 'fixture-result-sync', evidenceRef: refs.results, endpoint: '/fixtures', retrievedAt: NOW,
+    status: 'unknown', providerStatus: 'Canc', regulationScore: null };
+  assert.equal(lifecycle.verifyObservation(legacy), false);
+  assert.equal(lifecycle.verifyUnresolvedStatus(legacy), true);
+  assert.equal(lifecycle.verifyUnresolvedStatus({ ...legacy, providerStatus: 'Unknown_New_Provider_Code' }), true);
+  assert.equal(lifecycle.verifyUnresolvedStatus({ ...legacy, evidenceRef: 'unapproved' }), false);
+  assert.equal(lifecycle.verifyUnresolvedStatus({ ...legacy, actor: 'catalog-schedule-lifecycle' }), false);
+  assert.equal(lifecycle.verifyUnresolvedStatus({ ...legacy, actor: 'catalog-schedule-lifecycle', evidenceRef: 'catalog-import:synthetic' }), true);
+  assert.equal(lifecycle.verifyUnresolvedStatus({ ...legacy, endpoint: '/predictions' }), false);
+  assert.equal(lifecycle.verifyUnresolvedStatus({ ...legacy, retrievedAt: NOW + 6_000 }), false);
+  assert.equal(lifecycle.verifyUnresolvedStatus({ ...legacy, status: 'canceled' }), false);
+  assert.equal(lifecycle.verifyObservation({ ...legacy, status: 'canceled', providerStatus: 'CANC' }), true);
+});
+
 function memoryQuotaStore(clock) {
   const accounts = new Map(), periods = new Map(), attempts = new Map();
   return { periods, async transaction(accountId, operation) {

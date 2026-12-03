@@ -1,12 +1,14 @@
 import "server-only";
 
 import type { z } from "zod";
+import { utcInstantFromEpochMilliseconds } from "../../domain/calendar.ts";
 import type { feedPerformanceSchema } from "../../domain/match-feed.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 import { readFeaturedSettlements } from "./featured-settlement.ts";
 import type { feedSql } from "./feed-read.ts";
 import { displayedFeedResult } from "./feed-result-filter.ts";
 import { readFrozenLocalFeaturedPicks } from "./frozen-featured-picks.ts";
+import { countUpcomingOfficialFeaturedPicks } from "./upcoming-featured-pick.ts";
 
 type Counts = { total: number; won: number; lost: number; pending: number; void: number; cancelled: number; unavailable: number };
 type FrozenChoice = Awaited<ReturnType<typeof readFrozenLocalFeaturedPicks>> extends ReadonlyMap<string, infer Choice> ? Choice : never;
@@ -52,4 +54,30 @@ export async function readOfficialFeedPerformance(tx: Prisma.TransactionClient, 
     after = fixtures.at(-1);
   }
   return summary;
+}
+
+/** Audit the current official choice across the same filtered period as the frozen choices. */
+export async function readProvisionalFeedCount(tx: Prisma.TransactionClient, sql: ReturnType<typeof feedSql>, asOf: number) {
+  type Upcoming = { fixtureId: string; cycleId: string; kickoff: Date; revisionId: string; publishedAt: Date };
+  const observedAt = new Date(asOf), batchSize = 100;
+  let after: Pick<Upcoming, "fixtureId" | "kickoff"> | undefined, count = 0;
+  for (;;) {
+    const rows: Upcoming[] = await tx.$queryRaw(Prisma.sql`SELECT STRAIGHT_JOIN
+      f.id AS fixtureId,c.id AS cycleId,f.kickoff,rp.id AS revisionId,rp.publishedAt
+      ${sql.countJoins} ${sql.searchJoin}
+      WHERE ${sql.where} AND f.status='scheduled' AND f.kickoff>${observedAt}
+        AND c.state='open' AND c.cutoffAt>${observedAt}
+        AND rp.fixtureId=f.id AND rp.cycleId=c.id AND rp.publishedAt<=${observedAt}
+        AND EXISTS (SELECT 1 FROM OfficialBestPickRevision audit
+          WHERE audit.revisionId=rp.id AND audit.decidedAt<=${observedAt} AND audit.status='priced')
+        ${after ? Prisma.sql`AND (f.kickoff>${after.kickoff} OR (f.kickoff=${after.kickoff} AND f.id>${after.fixtureId}))` : Prisma.empty}
+      ORDER BY f.kickoff,f.id LIMIT ${batchSize}`);
+    const fixtures = rows.map(({ fixtureId, cycleId, kickoff, revisionId, publishedAt }) => ({
+      fixtureId, cycleId, kickoffAt: utcInstantFromEpochMilliseconds(kickoff.getTime()),
+      status: "scheduled" as const, cycle: { state: "open" }, forecast: { revisionId, publishedAt: publishedAt.getTime() },
+    }));
+    count += await countUpcomingOfficialFeaturedPicks(tx, fixtures, asOf);
+    if (rows.length < batchSize) return count;
+    after = rows.at(-1);
+  }
 }

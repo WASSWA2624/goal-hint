@@ -17,6 +17,7 @@ export type PerformanceSummaryCounts = Readonly<{
   cancelled?: number;
   unavailable?: number;
   pricedFallbacks?: number | undefined;
+  provisional?: number | undefined;
   filteredOut?: number;
 }>;
 

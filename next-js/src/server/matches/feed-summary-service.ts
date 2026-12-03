@@ -15,7 +15,7 @@ import { Prisma } from "../generated/prisma/client.ts";
 import { MatchFeedError } from "./feed-error.ts";
 import { feedPerformanceCacheKey, readFeedPerformance, restrictFeedResultSql } from "./feed-performance.ts";
 import { feedSql, historicalFeedCutoff } from "./feed-read.ts";
-import { readOfficialFeedPerformance } from "./official-performance.ts";
+import { readOfficialFeedPerformance, readProvisionalFeedCount } from "./official-performance.ts";
 import { storedFeedSearch } from "./feed-search.ts";
 import { parseMatchFeedQuery, storedFeedVersions, type MatchFeedReadContext } from "./feed-service.ts";
 import { createMysqlPublicSearchLimiter } from "./search-limit.ts";
@@ -80,17 +80,22 @@ export function createMatchFeedSummaryService(options: Readonly<{ database: Data
         const performance = await timedRequestPhase("summary-settlements", () => publishedForecasts ? readOfficialFeedPerformance(tx, sql, total) : readFeedPerformance(tx, sql,
           { total, available: Number(matching.available ?? 0), void: Number(matching.void ?? 0), cancelled: Number(matching.cancelled ?? 0) },
           cohortCache ? { key: feedPerformanceCacheKey(sql, query.locale, providerOdds), nowMs: asOf } : undefined));
+        const provisional = publishedForecasts ? {
+          provisional: providerOdds && performance.unavailable > 0 && range.window.endExclusive > asOf &&
+            (query.status === "all" || query.status === "scheduled")
+            ? await timedRequestPhase("summary-provisional", () => readProvisionalFeedCount(tx, sql, asOf)) : 0,
+        } : {};
         const coverage = coversFallbacks ? {
           pricedFallbacks: pricedDisplay ? [...pricedDisplay.values()].filter((pick) => pick.pricedFallback).length
             : providerOdds && performance.unavailable > 0
             ? await timedRequestPhase("summary-priced-fallbacks", () => readFeedPricedFallbackCount(tx, sql, asOf)) : 0,
         } : {};
-        return freezeEvidence(storedSummarySchema.parse({ performance: { ...performance, ...coverage }, total, paginationVersion, performanceScope, asOf }));
+        return freezeEvidence(storedSummarySchema.parse({ performance: { ...performance, ...coverage, ...provisional }, total, paginationVersion, performanceScope, asOf }));
       }, { isolationLevel: "RepeatableRead", maxWait: 10_000, timeout: 90_000 }));
       if (!cohortCache || pricedOnly) return await read();
       const descriptor = publicCacheDescriptor({ kind: "feed", locale: query.locale, now: asOf, range: sourceRange,
         deadlineAt: getDayBoundsInTimeZone(today, query.zone ?? query.time?.zone ?? publicPolicy.reportingTimeZone).endExclusive,
-        query: { ...query, projection: "feed-summary-v19", providerOdds, completedOnly: context.completedOnly === true,
+        query: { ...query, projection: "feed-summary-v20", providerOdds, completedOnly: context.completedOnly === true,
           publishedOnly, publishedForecasts, today, dates: { from: range.startDate, to: range.endDate } },
         scope: [...competitionIds].sort((a, b) => a - b), parse: (value) => storedSummarySchema.parse(value) });
       // The public Today audit is shared by the busiest entry point. Keep its

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from "./helpers/command-runtime.mjs";
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { addReportingDays, getReportingDate } from '../src/domain/calendar.ts';
 import { parseRuntimePolicy } from '../src/server/config/runtime-policy.ts';
 import { historyImportEnvelopes, latestHistoryImportSlot } from '../src/server/football/history-import-jobs.ts';
+import { forecastHistoryEnvelope, latestForecastHistorySlot } from '../src/server/football/forecast-history-preparation.ts';
 import { readFootballCoverage } from '../src/server/admin/football-coverage.ts';
 import { createJobWorker } from '../src/server/jobs/job-worker.ts';
 import { selectionTriggerBounds } from '../src/server/live/live-plan.ts';
@@ -18,7 +19,7 @@ import { latestOddsSlot, ODDS_CATALOG_TYPE, ODDS_IMPORT_TYPE, ODDS_SWEEP_MS, odd
   oddsSlotDates } from '../src/server/odds/odds-jobs.ts';
 import { dailySelectionEnvelope, hourlySelectionEnvelope, latestHourlySelectionOccurrence } from '../src/server/selection/selection-trigger.ts';
 import { latestTeamCodesSlot, TEAM_CODES_HANDLER_VERSION, TEAM_CODES_SLOT_MS, TEAM_CODES_TYPE, teamCodesEnvelope } from '../src/server/teams/team-code-jobs.ts';
-import { catalogCompetition, catalogFixture, catalogResponse, catalogTeam } from './helpers/catalog-fixtures.mjs';
+import { catalogBounds, catalogCompetition, catalogFixture, catalogResponse, catalogTeam } from './helpers/catalog-fixtures.mjs';
 import { fallbackRawPrediction, fallbackResponse } from './helpers/fallback-adapter-fixtures.mjs';
 import { MysqlServerUnavailableError, startIsolatedMysql } from './helpers/mysql-instance.mjs';
 import { launchBetCatalog, oddsResponse, offsetTime, rawOddsRow } from './helpers/odds-fixtures.mjs';
@@ -390,6 +391,49 @@ test('the live runtime imports, publishes fallback forecasts and serves them thr
         assert.equal(repeat.requests, 0);
         assert.equal(network.length, beforeResume);
       } finally { await archive.close(); }
+    });
+    await t.test('fixture history uses the shared durable lane and stops once the stored model evidence qualifies', async () => {
+      const currentSeason = new Date(now).getUTCFullYear();
+      const upcoming = catalogFixture(9199, { kickoff: iso(now + 6 * 3_600_000), season: currentSeason, homeId: 801, awayId: 802 });
+      const history = Array.from({ length: 40 }, (_, index) => catalogFixture(9200 + index,
+        { kickoff: iso(now - (index + 1) * DAY), season: currentSeason, status: 'FT', homeId: 801, awayId: 802,
+          goals: { home: 2, away: 1 }, score: { fulltime: { home: 2, away: 1 }, halftime: { home: 1, away: 0 }, extratime: null, penalty: null } }));
+      const reports = [], requests = [];
+      const ready = await createLiveRuntime(parseRuntimePolicy({ ...policyEnv, GOAL_HINT_COORDINATED_FOOTBALL_ENABLED: 'true' }), {
+        approvals, syntheticArchive: true, onForecastHistory: report => reports.push(report), fetcher: async (input, init) => {
+          const url = new URL(input instanceof URL || typeof input === 'string' ? input : input.url);
+          if (url.pathname === '/status') {
+            const body = await (await fetcher(input, init)).json();
+            body.response.account.email = 'forecast-readiness@example.test';
+            body.response.requests.current = 0;
+            return Response.json(body);
+          }
+          if (url.pathname === '/fixtures' && url.searchParams.get('id') === '9199') return catalogResponse(url, [upcoming]);
+          if (url.pathname === '/fixtures' && url.searchParams.has('from')) {
+            requests.push(url.searchParams);
+            return catalogResponse(url, history);
+          }
+          return fetcher(input, init);
+        },
+      });
+      try {
+        const fixture = await ready.catalog.import({ id: randomUUID(), selection: { kind: 'fixtures', query: { fixtureId: 9199 } },
+          bounds: catalogBounds(Date.now()), retentionEvidenceRef: refs.GOAL_HINT_FOOTBALL_PRIVATE_USE_REF });
+        const envelope = forecastHistoryEnvelope(latestForecastHistorySlot(Date.now()), fixture.fixtureIds[0]);
+        assert.equal(ready.enrichment.forecastHistoryEnabled, true);
+        assert.equal(ready.registry.find(envelope.type, envelope.handlerVersion), undefined);
+        const job = await ready.enrichment.registry.enqueue(ready.queue, envelope);
+        const worker = createJobWorker({ queue: ready.queue, registry: ready.enrichment.registry, ownerId: hash('forecast-readiness-test') });
+        assert.equal(await worker.runOnce(), true);
+        assert.equal((await ready.queue.inspect(job.id)).state, 'succeeded');
+        assert.deepEqual(reports, [{ targeted: true, checked: 1, ready: 1, insufficient: 0, requests: 1, skipped: 0, deferred: false }]);
+        assert.equal(requests.length, 1);
+        assert.equal(requests[0].get('league'), '39');
+        assert.equal(requests[0].get('team'), null);
+        assert.equal(await ready.database.query(tx => tx.footballFixture.count({ where: {
+          externalId: { gte: 9200n, lt: 9240n }, regulationVerifiedAt: { not: null }, resultState: { resultId: { not: null } },
+        } })), 40);
+      } finally { await ready.close(); }
     });
     await t.test('past the reserve the odds gate expires the sweep with zero /odds requests', { skip: oddsSkip }, async () => {
       // The provider reports 7,000 used: ordinary work ran past its plan, and 500 left is below the reserve 750 + 154.

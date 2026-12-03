@@ -43,6 +43,7 @@ export function createPredictionRefreshService(options: Readonly<{
   authority: RefreshAuthority; configure(member: RefreshMember, planned?: ForecastLifecyclePolicy): RefreshPlan | Promise<RefreshPlan>;
   forecastLifecycle?: ForecastLifecyclePolicy;
   compatibleForecastLifecycles?: readonly ForecastLifecyclePolicy[];
+  localOnly?: boolean;
   /** Optional bounded input imports before the immutable analysis cutoff is captured. */
   prepare?(member: RefreshMember, context: JobHandlerContext): Promise<void | Readonly<{ sources: readonly import("../evidence/evidence-contract.ts").EvidenceSource[]; research?: Readonly<{ status: "completed" | "denied"; reason: string | null }> }>>;
   models: Pick<ModelRegistry, "resolve">; evidence: Pick<ReturnType<typeof createEvidenceService>, "collect">;
@@ -290,6 +291,8 @@ export function createPredictionRefreshService(options: Readonly<{
         fallback = qualified(options.fallback.resolveWithoutProvider(request), []);
       }
       if (fallback.status === "denied") return finish("failed", `fallback:${fallback.reason}`);
+      if (options.localOnly && Object.values(fallback.candidate.markets).some(market => market.available && market.market.source !== "local-engine"))
+        return finish("skipped", "local-only-forecast-policy");
       if (fallback.candidate.audit.providerReason !== null) phases.fallback = fallback.candidate.audit.providerReason;
       const candidate = parseResolvedForecastCandidate(fallback.candidate);
       let goalExtension;

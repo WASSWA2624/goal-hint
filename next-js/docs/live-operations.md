@@ -70,19 +70,25 @@ the verified account plan changes. OpenAI cannot fill missing fixture schedules.
 ### Forecast source order
 
 New pre-match intents on the authorized production worker and owned local
-football worker pin `qualified-local-provider-v2`. The Local Engine uses the
+football worker pin `qualified-local-provider-v4`. The Local Engine uses the
 established regularized Poisson baseline, cutoff-bound regulation results and
 minimum effective sample sizes. The worker checks each launch market against
-the baseline's coherent probabilities. Only API-Football match-result
-probabilities and double chance derived from them are eligible for fallback.
+the baseline's coherent probabilities. Non-production fallback evaluation can
+use verified API-Football match-result probabilities and derived double chance.
 Provider identity, mapping, time and authority remain independently verified.
 Local evidence gaps and local execution failures have distinct abstention reasons.
 
-Set `GOAL_HINT_API_PREDICTION_FALLBACK_ENABLED=false` in the worker profile and
-restart it to seal new Local Engine first intents without a provider prediction
-allowance. It defaults to `true`. Changing it creates a new forecast job identity
-for subsequent selection. A previously sealed intent keeps its original provider
-allowance. The final fixture status check remains required before publication.
+The production football worker publishes Local Engine forecasts only. The
+`GOAL_HINT_API_PREDICTION_FALLBACK_ENABLED` switch defaults to `false` and
+allows provider comparison for Local Engine-first evaluation outside production.
+The next selection uses the effective source policy in its forecast job identity.
+Archived revisions keep their original provenance. The final fixture status
+check remains required before publication.
+
+Coordinated jobs can prepare missing competition and team history before the
+analysis clock is sealed. The worker also scans today and tomorrow every ten
+minutes and records `forecast-history-preparation` counts. The history job,
+selective odds check and archive jobs share the existing quota and consumer.
 
 `GOAL_HINT_FORECAST_SOURCE_ORDER` defaults to `ai-first` and continues to govern
 legacy execution. The original evidence, source order and policy proofs still

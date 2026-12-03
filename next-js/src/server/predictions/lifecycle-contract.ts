@@ -47,4 +47,6 @@ export type LifecycleAuthority = Readonly<{
   authorize(observation: LifecycleObservation): void;
   verifyPolicy(policy: LifecyclePolicy): boolean;
   verifyObservation(observation: LifecycleObservation): boolean;
+  /** Authorizes retaining an unresolved provider observation without applying its contents. */
+  verifyUnresolvedStatus?(observation: LifecycleObservation): boolean;
 }>;

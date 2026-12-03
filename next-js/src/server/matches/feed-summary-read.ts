@@ -30,7 +30,9 @@ export function createGatedFeedSummary(source: FeedSummarySource = readPublicMat
     if (!data.performance) throw new MatchFeedError("unavailable");
     const access = await timedRequestPhase("summary-access", () => contentAccess(resolveAccess));
     if (access.tier === "free" && protectedScope) throw new MatchFeedError("subscription-required");
-    return feedPerformanceReplySchema.parse({ performance: data.performance, paginationVersion: data.paginationVersion,
+    const { provisional, ...official } = data.performance;
+    const performance = access.tier === "full" && provisional !== undefined ? { ...official, provisional } : official;
+    return feedPerformanceReplySchema.parse({ performance, paginationVersion: data.paginationVersion,
       ...(data.performanceScope !== undefined ? { performanceScope: data.performanceScope } : {}),
       asOf: data.asOf, access: { tier: access.tier, signedIn: access.signedIn } });
   };

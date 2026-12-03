@@ -121,25 +121,30 @@ export function createLiveAuthorities(options: Readonly<{
       action.evidenceRef === `${refs.degradation}:${runDate}`,
     verifyCycleEligibility: () => false,
   });
+  const verifyLifecycleSource: LifecycleAuthority["verifyObservation"] = (observation) =>
+    observation.endpoint.startsWith("/fixtures") && observation.retrievedAt <= now() + SKEW_MS;
   const verifyLifecycleObservation: LifecycleAuthority["verifyObservation"] = (observation) =>
-    observation.endpoint.startsWith("/fixtures") && observation.retrievedAt <= now() + SKEW_MS &&
+    verifyLifecycleSource(observation) &&
     (observation.providerStatus === null ? observation.status === "unknown" : statuses.get(observation.providerStatus) === observation.status) &&
     (observation.regulationScore === null || observation.regulationScore.verified === true);
+  const verifyLifecycleActor: LifecycleAuthority["verifyObservation"] = (observation) =>
+    observation.actor === "fixture-result-sync" && observation.evidenceRef === refs.results ||
+    observation.actor === "catalog-schedule-lifecycle" && observation.evidenceRef.startsWith("catalog-import:");
   const cutoff: CutoffAuthority = Object.freeze({
     authorize(action) { if (action === "void" || action === "recover") throw new Error("Manual cutoff operation."); },
     verifyPolicy: (value) => same(value, expected.cutoff),
     verifyObservation: (observation) => observation.provider === "api-football" && observation.retrievedAt <= now() + SKEW_MS &&
       observation.evidenceRef.length > 0,
     verifyVoid: () => false,
-    verifyLifecycleVoid: (_action, observation) => verifyLifecycleObservation(observation) &&
-      (observation.actor === "fixture-result-sync" && observation.evidenceRef === refs.results ||
-        observation.actor === "catalog-schedule-lifecycle" && observation.evidenceRef.startsWith("catalog-import:")),
+    verifyLifecycleVoid: (_action, observation) => verifyLifecycleObservation(observation) && verifyLifecycleActor(observation),
     verifyRecovery: () => false,
   });
   const lifecycle: LifecycleAuthority = Object.freeze({
     authorize() { /* Observation ingestion records stored provider evidence and dispatches nothing. */ },
     verifyPolicy: (value) => same(value, expected.lifecycle),
     verifyObservation: verifyLifecycleObservation,
+    verifyUnresolvedStatus: (observation) => verifyLifecycleSource(observation) && verifyLifecycleActor(observation) &&
+      observation.status === "unknown" && observation.regulationScore === null,
   });
   const publication: PublicationAuthority = Object.freeze({
     authorize() { publish(); },

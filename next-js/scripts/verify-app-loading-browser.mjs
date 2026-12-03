@@ -25,10 +25,11 @@ export async function verifyBrowserMatches(page, origin) {
       const delaySummary = async route => {
         summaryRequests++;
         await summaryGate;
-        if (!updateGeneration) return route.continue();
         const response = await route.fetch();
         const json = await response.json();
-        await route.fulfill({ response, json: { ...json, paginationVersion: generation } });
+        const { performance } = json, provisional = 12;
+        await route.fulfill({ response, json: { ...json, ...(updateGeneration && { paginationVersion: generation }),
+          performance: { ...performance, total: performance.total + provisional, unavailable: performance.unavailable + provisional, provisional } } });
       };
       const refreshList = async route => {
         listRequests++;
@@ -83,6 +84,10 @@ export async function verifyBrowserMatches(page, origin) {
         }
         await page.locator('[data-feed-performance-state="ready"]').waitFor();
         assert(await summary.locator('[data-summary-result="won"]').getAttribute('aria-label') === 'Won: 10', 'The cards must show the verified period counts');
+        const provisional = summary.locator('[data-summary-provisional]');
+        assert(await provisional.innerText() === 'Provisional 12', 'The current official picks have their own line');
+        const pending = summary.locator('[data-summary-result="pending"]');
+        assert(await pending.getAttribute('aria-describedby') === await provisional.getAttribute('id'), 'The pending filter describes the provisional count');
         const grid = await summary.locator('[data-performance-figures]').evaluate(figures => ({
           columns: getComputedStyle(figures).gridTemplateColumns.split(' ').length,
           rows: getComputedStyle(figures).gridTemplateRows.split(' ').length,
@@ -90,9 +95,10 @@ export async function verifyBrowserMatches(page, origin) {
         }));
         assert(grid.columns === (width === 390 ? 3 : 6) && grid.rows === (width === 390 ? 2 : 1)
           && grid.order === 'all,won,lost,pending,void,cancelled', `${theme}/${width}: six performance cards in desktop order`);
-        const date = await list.locator(`[data-results-period] [data-header-${width === 390 ? 'mobile' : 'desktop'}]`).innerText();
-        assert((width === 390 ? /^\d{2}-[A-Za-z]{3}-\d{4}$/u : /^[A-Z]{3} \d{2}-[A-Za-z]{3}-\d{4}$/u).test(date),
-          `${theme}/${width}: unexpected Match results heading date ${date}`);
+        const kickoff = list.locator('[data-feed-group-header]').first();
+        const heading = await kickoff.getByRole('heading').innerText();
+        assert(await kickoff.locator('[data-feed-group-clock]').count() === 1 && /[A-Z][a-z]{2}, \d{1,2}-[A-Za-z]{3}-\d{4}/u.test(heading),
+          `${theme}/${width}: unexpected kickoff heading ${heading}`);
         assert(Math.abs((await summary.boundingBox()).height - height) < 1 && Math.abs((await list.boundingBox()).y - before.y) < 1,
           'The resolved counts must preserve the list position and card height');
         const stable = await page.evaluate(() => ({ header: window.fixtureHeader === document.querySelector('header'),
@@ -135,6 +141,7 @@ export async function verifyBrowserMatches(page, origin) {
         await ready.waitFor();
         assert(await ready.locator('[data-summary-result="won"]').getAttribute('aria-label') === `Won: ${10 + extraWins}`,
           'The newer verified guest observation must supply the counts');
+        assert(await ready.locator('[data-summary-provisional]').count() === 0, 'Guest cards omit the provisional count');
         assert(summaryRequests === 1 && listRequests === 0 && await list.locator('[data-fixture-id]').count() === accepted,
           'A newer verified guest observation must complete without advancing the list generation');
         results.push({ width: 390, summaryRequests, listRequests, accepted, newerGuestSummary: true });

@@ -27,22 +27,32 @@ type FeaturedOccurrence = Pick<StoredFixtureSnapshot, "fixtureId" | "cycleId" | 
   forecast: Readonly<{ revisionId: string; publishedAt: number }> | null;
 }>;
 
-/** Use one observed snapshot for the saved official selection and its priced fallback. */
-export async function readUpcomingFeaturedCoverage(tx: Prisma.TransactionClient, fixtures: readonly FeaturedOccurrence[],
-  asOf: number, oddsPermitted: boolean, locale = "en") {
+/** Read sealed current decisions using the same eligibility checks as the featured display. */
+async function readUpcomingOfficialDecisions(tx: Prisma.TransactionClient, fixtures: readonly FeaturedOccurrence[], asOf: number) {
   const expected = new Map<string, { cycleId: string; revisionId: string; kickoffAt: number }>();
-  const eligible = new Set<string>();
-  const available = new Map<string, FeaturedPrediction>();
-  if (!oddsPermitted) return { eligible, available };
   for (const { fixtureId, cycleId, cycle, kickoffAt, status, forecast } of fixtures) {
     if (status !== "scheduled" || cycle?.state !== "open" || !cycleId || kickoffAt === null || !forecast ||
         asOf >= getPublicationDeadline(kickoffAt) || forecast.publishedAt > asOf) continue;
     expected.set(fixtureId, { cycleId, revisionId: forecast.revisionId, kickoffAt });
   }
-  if (!expected.size) return { eligible, available };
   const applicable = (await readForecastPricingOccurrences(tx, [...expected.keys()], asOf, expected)).filter(({ fixtureId, kickoff, state }) =>
     state === "open" && kickoff.getTime() === expected.get(fixtureId)?.kickoffAt);
   const official = await readOfficialFeaturedDecisions(tx, applicable.map(({ revisionId }) => revisionId), asOf);
+  return { applicable, expected, official };
+}
+
+export async function countUpcomingOfficialFeaturedPicks(tx: Prisma.TransactionClient, fixtures: readonly FeaturedOccurrence[], asOf: number) {
+  const { applicable, official } = await readUpcomingOfficialDecisions(tx, fixtures, asOf);
+  return applicable.filter(({ revisionId }) => official.get(revisionId)?.status === "priced").length;
+}
+
+/** Use one observed snapshot for the saved official selection and its priced fallback. */
+export async function readUpcomingFeaturedCoverage(tx: Prisma.TransactionClient, fixtures: readonly FeaturedOccurrence[],
+  asOf: number, oddsPermitted: boolean, locale = "en") {
+  const eligible = new Set<string>();
+  const available = new Map<string, FeaturedPrediction>();
+  if (!oddsPermitted) return { eligible, available };
+  const { applicable, expected, official } = await readUpcomingOfficialDecisions(tx, fixtures, asOf);
   for (const { fixtureId, revisionId } of applicable) {
     eligible.add(fixtureId);
     const decision = official.get(revisionId);

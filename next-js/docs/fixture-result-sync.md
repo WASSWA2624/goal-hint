@@ -114,6 +114,24 @@ evidence reference and exact competition-seasons still match the active policy.
 Recovery outside that scope requires reviewed configuration. Fixture identity,
 lifecycle authorization and idempotent application still apply to each observation.
 
+For new fixture responses, known API-Football status codes use their canonical
+uppercase spelling. An unrecognized code stays unresolved. When an authorized
+sealed result carries an unresolved status, recovery appends lifecycle and
+provider observation receipts with `unresolved-status-mapping` and continues with
+the other fixtures in the batch. The original sealed body and observation clocks
+remain available for inspection. The rejection produces no result revision,
+lifecycle cursor change, cutoff action or settlement. This also lets an older
+batch containing `Canc` and an `unknown` status finish. A subsequent verified
+fixture observation can use the canonical `CANC` status. Fixture discovery
+also retains an existing fixture when a catalog row has an unrecognized status
+code, so other rows from the same response can still be imported.
+
+The hosted worker emits `result-observation-rejected` after committing the
+receipt. The event identifies the channel, batch, fixture and rejection reason.
+Use incomplete batch age and the latest completed poll to verify that recovery
+drained the receipt and resumed scheduled polling. A seal, policy, database or
+lease failure still follows the existing retry path.
+
 A trusted, complete, error-free response with no in-scope lifecycle observations
 does not create an empty `ResultSyncBatch`. There are no fixture effects to
 recover. The shared quota gateway still counts its request, and the fenced

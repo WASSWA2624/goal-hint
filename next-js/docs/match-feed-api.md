@@ -266,6 +266,15 @@ returns the original `asOf` time and current access projection. Clients can
 still parse earlier responses that omit `performanceScope` and use the exact
 generation check for those responses.
 
+`GET /api/matches/summary` also returns `performance.provisional` to viewers
+with full prediction access. It counts scheduled fixtures in the same
+filtered period whose current official Local Engine pick has an eligible
+pre-match price and is still open before cutoff at `asOf`. Its fixtures
+belong to `unavailable` for the frozen audit. They contribute to the
+**Provisional** line beneath **Pending** and leave the official totals,
+percentages and outcome drilldowns unchanged. The field is omitted for
+viewers with restricted prediction access.
+
 Default Matches summaries can include `performance.pricedFallbacks`, the
 count of distinct fixtures with an exact priced fallback in the aggregate's
 scope. It is a subset of `unavailable` for official performance. The outcome

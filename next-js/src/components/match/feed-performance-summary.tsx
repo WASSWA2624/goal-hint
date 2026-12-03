@@ -23,7 +23,7 @@ const ignoreResult = () => {};
 export function FeedPerformancePlaceholder({ query, counts }: { query: FeedQuery; counts?: FeedPerformanceReply["performance"] | undefined }) {
   return <LoadingTheme><div data-feed-performance-state={counts ? "ready" : "loading"} data-feed-performance-deferred={!counts || undefined}>
     <PerformanceSummary counts={counts ? { ...counts, cancelled: counts.cancelled ?? 0 } : null} locale={query.locale} kind="matches"
-      showHeader={false} showPricedFallbacks={false} showCoverage={false} compactHeader settledRate
+      showHeader={false} showPricedFallbacks={false} showCoverage={false} showProvisional compactHeader settledRate
       activeResult={query.result} onResult={ignoreResult} disabled loading={!counts && "background"} />
   </div></LoadingTheme>;
 }
@@ -215,7 +215,7 @@ export function FeedPerformanceSummary({ query, today, data, enabled, onApply, i
     data-feed-performance-deferred={!initial && loading ? true : undefined}
     data-feed-summary-retry={initialRetryPending ? true : undefined}>
     <PerformanceSummary counts={summaryCounts} locale={query.locale} kind="matches"
-      showHeader={false} showPricedFallbacks={false} showCoverage={false} compactHeader settledRate
+      showHeader={false} showPricedFallbacks={false} showCoverage={false} showProvisional compactHeader settledRate
       activeResult={query.result} disabled={!enabled} loading={loading && (retrying || "background")}
       onResult={(result) => onApply(selectFeedSummaryResult(query, result))} />
     {(failed || (retrying && !counts)) && <FeedNote data-performance-unavailable>

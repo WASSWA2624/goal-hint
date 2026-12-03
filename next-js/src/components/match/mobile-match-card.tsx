@@ -136,24 +136,25 @@ export const groupedPhoneMatchCardStyles = css`
   [data-mobile-score] :is([data-score-home], [data-score-away]) { margin-inline-end: 0; }
 
   [data-phone-facts-aligned] {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) max-content;
-    column-gap: var(--gh-spacing-2);
-
-    [data-mobile-pick-method] {
-      display: inline-flex;
-      align-items: baseline;
-      max-inline-size: 100%;
-      gap: var(--gh-spacing-0_75);
-      > [data-forecast-source] { align-self: baseline; }
+    > [data-market-label] {
+      flex: 1 1 0;
+      min-inline-size: var(--gh-size-4);
     }
-    [data-mobile-pick-probability] { display: block; }
-    :is([data-ledger-field="market"], [data-ledger-field="prediction"]) {
+
+    [data-mobile-pick-probability],
+    [data-mobile-pick-method] {
+      display: flex;
+      align-items: baseline;
+      min-inline-size: 0;
+      gap: var(--gh-spacing-0_75);
+    }
+    [data-mobile-pick-method] > [data-forecast-source] { align-self: baseline; }
+    [data-mobile-pick-method] > [data-pick-selection] {
       overflow: visible;
       white-space: normal;
       overflow-wrap: anywhere;
     }
-    > [data-match-pick-odd] { justify-self: end; margin-inline-start: 0; }
+    > [data-match-pick-odd] { flex: none; margin-inline-start: 0; }
   }
 `;
 
