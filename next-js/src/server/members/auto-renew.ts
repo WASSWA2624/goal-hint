@@ -21,6 +21,7 @@ export function createAutoRenew(database: DatabaseRuntime, now = Date.now) {
       const due = await database.query(tx => tx.$queryRaw<{ id: string }[]>`
         SELECT a.id FROM MemberAccount a JOIN SubscriptionPlan p ON p.id = a.autoRenewPlanId
         WHERE a.id > ${after} AND a.autoRenew = TRUE AND a.erasedAt IS NULL AND a.blockedAt IS NULL AND a.phone IS NOT NULL AND p.active = TRUE
+          AND (a.paidAccessOverride = TRUE OR EXISTS (SELECT 1 FROM SubscriptionSettings WHERE id = 1 AND paywallMode = 'on'))
           AND a.creditUgx >= p.priceUgx
           AND (SELECT MAX(c.endsAt) FROM AccessCode c WHERE c.accountId = a.id AND c.revokedAt IS NULL)
             BETWEEN ${new Date(+at - walletRules.jobMaxLapseMs)} AND ${new Date(+at + walletRules.renewLeadMs)}

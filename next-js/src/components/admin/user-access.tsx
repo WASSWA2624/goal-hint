@@ -49,6 +49,7 @@ export function UserAccess({ accountId, summary, action, active, onSessionEnded 
   action: CodeAction; active: boolean; onSessionEnded?: () => void }) {
   const id = useId(), router = useRouter();
   const [history, setHistory] = useState<HistoryState | null>(null), [attempt, setAttempt] = useState(0);
+  const [requestedOverride, setRequestedOverride] = useState<boolean>();
   const revision = summary.asOf;
   const refreshing = active && (history?.revision !== revision || history.attempt !== attempt);
   const scope = `${accountId}:${revision}`;
@@ -80,6 +81,13 @@ export function UserAccess({ accountId, summary, action, active, onSessionEnded 
     });
   }
 
+  async function saveOverride() {
+    if (requestedOverride === undefined || !summary.canManagePaidAccessOverride || action.busy) return;
+    const reply = await action.send(pathFor(accountId), { action: "set-paid-access-override", enabled: requestedOverride },
+      requestedOverride ? "Paid Access is on for this user." : "This user now follows the global Paid Access setting.");
+    if (reply.ok) setRequestedOverride(undefined);
+  }
+
   const contents = <HistorySection aria-labelledby={`${id}-history`} aria-busy={refreshing || continuation.loading || undefined}>
     <h3 id={`${id}-history`}>Access History</h3>
     <AppLoading active={refreshing && !entries.length} />
@@ -93,10 +101,21 @@ export function UserAccess({ accountId, summary, action, active, onSessionEnded 
       disabled={refreshing || history?.failed === true} failed={continuation.failed} retryable={continuation.retryable} label="Load More" loadingLabel="Loading More…" />
   </HistorySection>;
 
-  const period = summary.current;
+  const period = summary.current, globalMode = summary.globalPaidAccess === "on" ? "On" : "Off";
   return <TabBody data-user-access-summary>
     <FactList>
-      <div><dt>Paid Access</dt><dd><Badge $tone={summary.paidAccess === "on" ? "good" : "muted"}>{summary.paidAccess === "on" ? "On" : "Off"}</Badge></dd></div>
+      <div data-user-paid-access><dt id={`${id}-paid-access-label`}>Paid Access</dt><dd>
+        <SpreadRow>
+          <Badge $tone={summary.paidAccess === "on" ? "good" : "muted"}>{summary.paidAccess === "on" ? "On" : "Off"}</Badge>
+          <ActionButton type="button" aria-haspopup="dialog" aria-describedby={`${id}-paid-access-label ${id}-paid-access-policy`}
+            disabled={!summary.canManagePaidAccessOverride || action.busy} onClick={() => {
+              action.clearFeedback();
+              setRequestedOverride(!summary.paidAccessOverride);
+            }}>{summary.paidAccessOverride ? "Follow global setting" : "Turn on for this user"}</ActionButton>
+        </SpreadRow>
+        <RowMeta id={`${id}-paid-access-policy`}>{summary.paidAccessOverride ? `User override · Global setting ${globalMode}`
+          : `Follows global setting (${globalMode})`}</RowMeta>
+      </dd></div>
       <div><dt>Current access</dt><dd>{period ? <PeriodName period={period} /> : "No issued access"}</dd></div>
       {period && <><div><dt>Period</dt><dd><DateValue value={period.startsAt} /> to <DateValue value={period.endsAt} /></dd></div>
         <div><dt>Time left</dt><dd>{formatPlanLength(period.daysLeft)}</dd></div></>}
@@ -107,6 +126,19 @@ export function UserAccess({ accountId, summary, action, active, onSessionEnded 
     </RecordRow>)}</RowList>}
     {summary.queuedMore && <MutedText>More queued periods are available in history.</MutedText>}
     {contents}
+    {requestedOverride !== undefined && <UserReviewDialog open busy={action.busy} onClose={() => setRequestedOverride(undefined)}
+      title={requestedOverride ? "Turn on Paid Access for this user?" : "Follow the global Paid Access setting?"} footer={<>
+        <ActionButton type="button" disabled={action.busy} onClick={() => setRequestedOverride(undefined)}>Cancel</ActionButton>
+        <ActionButton type="button" $variant="primary" disabled={!summary.canManagePaidAccessOverride || action.busy}
+          onClick={() => void saveOverride()}>{requestedOverride ? "Turn on Paid Access" : "Use global setting"}</ActionButton>
+      </>}>
+      <MutedText>{requestedOverride ? "This user will need an active access period for paid features, even when the global setting is off."
+        : `This user will follow the global Paid Access setting, which is currently ${globalMode}.`}</MutedText>
+      {summary.globalPaidAccess === "off" && <MutedText>{requestedOverride
+        ? "Any enabled wallet auto-renewal can resume for this user."
+        : "Wallet auto-renewal pauses for this user while Paid Access is off."}</MutedText>}
+      {action.message && <ActionNotices action={action} />}
+    </UserReviewDialog>}
   </TabBody>;
 }
 

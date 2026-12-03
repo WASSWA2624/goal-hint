@@ -23,7 +23,7 @@ import { evidenceAuthority, evidencePolicy, evidenceSource, evidenceHash } from 
 import { modelVersion, modelAuthority } from './predictor-fixtures.mjs';
 import { predictorRawOutput } from './predictor-output-fixtures.mjs';
 import { fallbackAuthority } from './fallback-fixtures.mjs';
-import { fallbackAdapterSetup, fallbackCanonical } from './fallback-adapter-fixtures.mjs';
+import { fallbackAdapterSetup, fallbackCanonical, fallbackRawPrediction, fallbackResponse } from './fallback-adapter-fixtures.mjs';
 import { catalogBounds, catalogFixture, catalogResponse, createSyntheticCatalogAdapter } from './catalog-fixtures.mjs';
 import { lifecyclePolicy, lifecycleAuthority } from './lifecycle-fixtures.mjs';
 import { recommendationPolicy } from '../../src/domain/recommendation.ts';
@@ -86,7 +86,9 @@ export async function refreshHarness(db, scenarios, changes = {}) {
       if (scenario.fallback === 'outage') throw new Error('private synthetic provider failure');
       if (scenario.fallback === 'timeout') await new Promise((resolve) => setTimeout(resolve, 80));
       if (scenario.fallback === 'none') return { status: 'denied', reason: 'unsupported-markets', requestsDispatched: 1, requestCountUnknown: false };
-      const provider = fallbackAdapterSetup({ context: input.context, fixture: fallbackCanonical(input.context, { retrievedAt: db.now() }) });
+      const provider = fallbackAdapterSetup({ context: input.context, fixture: fallbackCanonical(input.context, { retrievedAt: db.now() }),
+        ...(scenario.providerPercent ? { authority: { verifyPercentageRounding: () => true }, respond: (url) => fallbackResponse(url,
+          [fallbackRawPrediction(input.context, { predictions: { percent: scenario.providerPercent } })]) } : {}) });
       provider.setNow(db.now()); return provider.fallback.collect(input, workflow);
     } } });
   const source = createSyntheticCatalogAdapter({ respond: (url) => {

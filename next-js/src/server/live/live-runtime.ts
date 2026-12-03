@@ -32,7 +32,7 @@ import { createFootballHistoryDetails } from "../football/history-details.ts";
 import { createFootballHistoryFixtureReplay } from "../football/history-fixture-replay.ts";
 import { createFixtureBackfillManifestStore } from "../football/history-fixture-manifest.ts";
 import { createHistoryImportJob } from "../football/history-import-jobs.ts";
-import { footballHistoryCatalogMaxAgeMs, readUpcomingFootballHistorySeasons } from "../football/history-fixture-scope.ts";
+import { footballHistoryCatalogMaxAgeMs, readUpcomingFootballHistoryPriority, readUpcomingFootballHistorySeasons } from "../football/history-fixture-scope.ts";
 import { createFootballHistoryOddsMapping } from "../football/history-odds-mapping.ts";
 import { createFootballHistoryPlayerProfiles, createFootballHistoryPlayerStatistics } from "../football/history-player-statistics.ts";
 import { createFootballHistoryReference, verifyFootballHistoryReferencePass } from "../football/history-reference.ts";
@@ -125,8 +125,15 @@ export function liveReadiness(policy: RuntimePolicy, approvals?: OwnerApprovals)
   const issues: string[] = [];
   if (policy.scope !== "production") issues.push("GOAL_HINT_OPERATION_SCOPE must be production for public provisional publication.");
   if (policy.choices.competitionIds === null) issues.push("GOAL_HINT_COMPETITION_IDS is required.");
-  let verify;
-  try { verify = ownerEvidenceVerifier(approvals ?? loadOwnerApprovals()); } catch (error) { issues.push((error as Error).message); }
+  let verify: EvidenceVerifier | undefined;
+  try {
+    const approved = ownerEvidenceVerifier(approvals ?? loadOwnerApprovals());
+    verify = (reference, requirement) => {
+      if (!approved(reference, requirement)) return false;
+      if (requirement !== "football-prediction-rounding" || approvals !== undefined) return true;
+      try { return ownerEvidenceVerifier(loadOwnerApprovals())(reference, requirement); } catch { return false; }
+    };
+  } catch (error) { issues.push((error as Error).message); }
   const baseline = { ...policy, capabilities: { ...policy.capabilities, ai: false, research: false } };
   if (verify) for (const missing of missingOwnerApprovals(baseline, verify)) issues.push(`Owner approval missing for ${missing}.`);
   if (issues.length > 0 || !verify) throw new LiveConfigurationError(issues);
@@ -352,6 +359,7 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
             return receipt ? catalogImportSummary(receipt) : null;
           } }), } : {}),
         upcomingSeasons: () => readUpcomingFootballHistorySeasons(database, utcInstantFromEpochMilliseconds(Date.now())),
+        ...(productionHistory ? { prioritizeFixtureScope: (scopes, at, signal) => readUpcomingFootballHistoryPriority(database, scopes, at, signal) } : {}),
         hasFixtureSource: (parameters, observation) => {
           const selection = { endpoint: "fixtures", parameters } as const;
           return observation ? historySource.hasExactPage(selection, observation) : historySource.hasPage(selection);

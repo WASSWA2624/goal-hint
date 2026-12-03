@@ -1,5 +1,6 @@
 import "server-only";
 
+import { effectivePaywallMode } from "../../domain/subscription-settings.ts";
 import { readJsonBody } from "../admin/admin-http.ts";
 import { json } from "../http/private-http.ts";
 import { getMemberServices, memberRefusal, memberRoute, type MemberServicesSource } from "./member-http.ts";
@@ -17,7 +18,7 @@ export function createCreditHandler(services: MemberServicesSource = getMemberSe
     const read = await readJsonBody(request);
     if ("refusal" in read) return read.refusal;
     const { action, planId, requestKey, accepted, on } = read.body;
-    if (resolved.settings.settings?.paywallMode === "off" && !(action === "auto-renew" && on === false)) {
+    if (effectivePaywallMode(resolved.settings.settings?.paywallMode, member!.paidAccessOverride) === "off" && !(action === "auto-renew" && on === false)) {
       return json({ error: "closed", message: "Subscriptions are not open yet." }, 403);
     }
     const outcome = action === "purchase"

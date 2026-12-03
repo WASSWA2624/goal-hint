@@ -3,6 +3,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { codeStatus, subscriptionDayMs } from "../../domain/subscription-period.ts";
+import { effectivePaywallMode } from "../../domain/subscription-settings.ts";
 import { offeredTrialDays } from "../../domain/subscription-summary.ts";
 import { maximumStoredTrialDays, trialEndTime, trialOperations, type UserAccessHistory, type UserAccessHistoryRow,
   type UserAccessPeriod, type UserAccessSummary, type UserTrialAccess } from "../../domain/user-access.ts";
@@ -19,14 +20,14 @@ const queueLimit = 5;
 const historyPageSize = 15;
 const maximumDays = 366;
 const accessEventActions = ["code_revoked", "code_extended", "code_reissued", "trial_sent", "trial_dismissed", "trial_activated",
-  "trial_forfeited", "trial_converted", "trial_override_changed", "user_access_reset"];
+  "trial_forfeited", "trial_converted", "trial_override_changed", "paid_access_override_changed", "user_access_reset"];
 const periodSelect = {
   id: true, accountId: true, reference: true, planName: true, source: true, durationDays: true, extensionDays: true,
   startsAt: true, endsAt: true, createdAt: true, revokedAt: true, amountReceivedUgx: true, paymentSubmissionId: true,
 } satisfies Prisma.AccessCodeSelect;
 export const userAccessAccountSelect = {
   id: true, phone: true, blockedAt: true, erasedAt: true, createdAt: true, phoneVerifiedAt: true, memberAdmittedAt: true,
-  passwordHash: true, trialEligibleAt: true, trialForfeitedAt: true, trialOverrideDays: true,
+  passwordHash: true, trialEligibleAt: true, trialForfeitedAt: true, trialOverrideDays: true, paidAccessOverride: true,
 } satisfies Prisma.MemberAccountSelect;
 type Period = Prisma.AccessCodeGetPayload<{ select: typeof periodSelect }>;
 type TrialAccount = Prisma.MemberAccountGetPayload<{ select: typeof userAccessAccountSelect }>;
@@ -60,18 +61,23 @@ function canManage(account: Pick<MemberAccount, "phone" | "blockedAt" | "erasedA
   return !!account.phone && !account.blockedAt && !account.erasedAt;
 }
 
+function canManageMemberAccess(account: Pick<MemberAccount, "phone" | "blockedAt" | "erasedAt">) {
+  return canManage(account) && !isMemberAdminPhone(account.phone);
+}
+
 function trialView(account: TrialAccount, trial: Period | null, settings: AccessPolicy, at: Date): UserTrialAccess {
   const overrideDays = account.trialOverrideDays ?? null;
-  const days = offeredTrialDays(settings, overrideDays);
+  const mode = effectivePaywallMode(settings?.paywallMode, account.paidAccessOverride);
+  const days = offeredTrialDays(settings, overrideDays, account.paidAccessOverride);
   const startsAt = trial?.startsAt ?? account.createdAt;
   const end = trialEndTime(+startsAt, days);
   const endsAt = trial?.endsAt ?? (end === null ? null : new Date(end));
   const eligible = !!account.trialEligibleAt && !account.trialForfeitedAt && !!account.phoneVerifiedAt && !!account.passwordHash
     && !account.memberAdmittedAt;
   const activeTrial = !!trial && !trial.revokedAt && trial.startsAt <= at && trial.endsAt > at;
-  const allowed = canManage(account) && !isMemberAdminPhone(account.phone);
+  const allowed = canManageMemberAccess(account);
   const canAdjust = allowed && (trial ? !trial.revokedAt : eligible);
-  const canRestart = allowed && settings?.paywallMode === "on" && (!!trial || !!account.memberAdmittedAt || eligible);
+  const canRestart = allowed && mode === "on" && (!!trial || !!account.memberAdmittedAt || eligible);
   const canEnd = allowed && (!!trial || !!account.memberAdmittedAt || eligible);
   let state: UserTrialAccess["state"] = "ineligible";
   if (activeTrial) state = "active";
@@ -83,7 +89,7 @@ function trialView(account: TrialAccount, trial: Period | null, settings: Access
     days: state === "disabled" ? 0 : trial ? Math.ceil((+trial.endsAt - +startsAt) / subscriptionDayMs) : eligible ? days : 0, overrideDays,
     version: fingerprint(account.id, overrideDays, account.trialEligibleAt, account.trialForfeitedAt, trial?.id, trial?.startsAt,
       trial?.endsAt, trial?.revokedAt, trial?.extensionDays, account.phoneVerifiedAt, account.memberAdmittedAt, !!account.passwordHash,
-      settings?.paywallMode, overrideDays === null ? settings?.trialDays : null) };
+      mode, overrideDays === null ? days : null) };
 }
 
 export async function readUserAccessSummary(tx: Prisma.TransactionClient, account: TrialAccount, at: Date): Promise<UserAccessSummary> {
@@ -95,7 +101,9 @@ export async function readUserAccessSummary(tx: Prisma.TransactionClient, accoun
       orderBy: [{ startsAt: "asc" }, { id: "asc" }], take: queueLimit + 1, select: periodSelect }),
     nextManualAccessAfter(tx, accountId, at), readTrial(tx, accountId), policy(tx),
   ]);
-  return { asOf: at.toISOString(), paidAccess: settings?.paywallMode === "on" ? "on" : "off",
+  const globalPaidAccess = settings?.paywallMode === "on" ? "on" : "off";
+  return { asOf: at.toISOString(), paidAccess: effectivePaywallMode(globalPaidAccess, account.paidAccessOverride), globalPaidAccess,
+    paidAccessOverride: account.paidAccessOverride, canManagePaidAccessOverride: canManageMemberAccess(account),
     ...(current ? { current: periodView(current, account.phone, at) } : {}),
     queued: queued.slice(0, queueLimit).map(row => periodView(row, account.phone, at)), queuedMore: queued.length > queueLimit,
     grantAfter, canManage: canManage(account), trial: trialView(account, trial, settings, at) };
@@ -115,7 +123,8 @@ const trialInput = z.strictObject({ action: z.literal("manage-trial"), operation
   .refine(input => input.operation !== "end" || input.days === 0);
 const extendInput = z.strictObject({ action: z.literal("extend-access-period"), id: uuid, days: z.int().min(1).max(60) });
 const revokeInput = z.strictObject({ action: z.literal("revoke-access-period"), id: uuid, reason: reason.pipe(z.string().max(32)) });
-const decision = z.discriminatedUnion("action", [grantInput, trialInput, extendInput, revokeInput]);
+const paidAccessInput = z.strictObject({ action: z.literal("set-paid-access-override"), enabled: z.boolean() });
+const decision = z.discriminatedUnion("action", [grantInput, trialInput, extendInput, revokeInput, paidAccessInput]);
 
 function historyOrder(a: UserAccessHistoryRow, b: UserAccessHistoryRow): number {
   if (a.at !== b.at) return b.at.localeCompare(a.at);
@@ -187,6 +196,15 @@ export async function handleUserAccessAction({ services, owner }: AdminContext, 
   return await accessCodeTransaction(database, async (tx, rollback) => {
     const account = await lockMemberAccount(tx, accountId), at = new Date();
     if (!account || !canManage(account)) return rollback(json({ message: "This account cannot be changed." }, 409));
+    if (input.action === "set-paid-access-override") {
+      if (!canManageMemberAccess(account)) return rollback(json({ message: "Paid Access overrides apply to member accounts." }, 409));
+      if (account.paidAccessOverride === input.enabled) return json({ status: "saved", access: await readUserAccessSummary(tx, account, at) });
+      const updated = await tx.memberAccount.update({ where: { id: accountId }, data: { paidAccessOverride: input.enabled },
+        select: userAccessAccountSelect });
+      await writeOwnerAudit(tx, { at, actor, action: "paid_access_override_changed", accountId, targetType: "member", targetId: accountId,
+        details: { from: account.paidAccessOverride, to: input.enabled } });
+      return json({ status: "saved", access: await readUserAccessSummary(tx, updated, at) });
+    }
     const requestFingerprint = fingerprint(input.version, input.operation, input.days, input.reason);
     const saved = await tx.ownerAuditEvent.findFirst({ where: { accountId, actor, action: "trial_override_changed", targetId: input.requestId },
       select: { details: true } });

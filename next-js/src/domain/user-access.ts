@@ -33,6 +33,9 @@ export type UserTrialAccess = Readonly<{
 export type UserAccessSummary = Readonly<{
   asOf: string;
   paidAccess: "on" | "off";
+  globalPaidAccess: "on" | "off";
+  paidAccessOverride: boolean;
+  canManagePaidAccessOverride: boolean;
   current?: UserAccessPeriod;
   queued: readonly UserAccessPeriod[];
   queuedMore: boolean;

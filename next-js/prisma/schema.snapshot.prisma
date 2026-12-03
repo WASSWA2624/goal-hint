@@ -1972,6 +1972,7 @@ model MemberAccount {
   trialEligibleAt  DateTime?           @db.DateTime(3)
   trialForfeitedAt DateTime?           @db.DateTime(3)
   trialOverrideDays Int?               @db.SmallInt
+  paidAccessOverride Boolean           @default(false)
   erasedAt         DateTime?           @db.DateTime(3)
   creditUgx        Int                 @default(0)
   autoRenew        Boolean             @default(false)

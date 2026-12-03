@@ -21,7 +21,8 @@ export const validMemberToken = (token: unknown): token is string => typeof toke
 export const memberCookieName = (production: boolean) => `${production ? "__Host-" : ""}goal-hint-member`;
 
 export type MemberIdentity = Readonly<{ tokenHash: string; accountId: string; phone: string; blocked: boolean;
-  expiresAt: Date; administrator?: boolean; phoneVerified?: boolean; whatsappNotificationsAt?: Date | null; referralCode?: string }>;
+  expiresAt: Date; administrator?: boolean; phoneVerified?: boolean; whatsappNotificationsAt?: Date | null; referralCode?: string;
+  paidAccessOverride?: boolean }>;
 export type SessionVerificationOptions = Readonly<{ touch?: boolean }>;
 export type MemberSignIn = Readonly<{ status: "signed-in"; token: string }> | Readonly<{ status: "busy" }>;
 
@@ -103,11 +104,12 @@ export function createMemberSessions({ database, config, now = Date.now, adminPh
           lastSeenAt: { lte: new Date(at.getTime() - memberSessionRules.touchAfterMs) } },
         data: { lastSeenAt: at, expiresAt: new Date(at.getTime() + memberSessionRules.expiryMs) } })));
       }
-      const { blockedAt, phoneVerifiedAt, referralCode } = row.account;
+      const { blockedAt, phoneVerifiedAt, referralCode, paidAccessOverride } = row.account;
       const blocked = blockedAt !== null;
       return { tokenHash: hash, accountId: row.accountId, phone: row.account.phone, blocked,
         expiresAt: row.expiresAt, phoneVerified: !!phoneVerifiedAt,
         whatsappNotificationsAt: row.account.whatsappNotificationsAt ?? null, ...(administrator ? { administrator: true } : {}),
+        ...(!blocked && !administrator && paidAccessOverride ? { paidAccessOverride: true } : {}),
         ...(!blocked && phoneVerifiedAt && validReferralCode(referralCode) ? { referralCode } : {}) };
     },
 

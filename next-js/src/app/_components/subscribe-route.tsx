@@ -18,7 +18,7 @@ import type { PaymentView } from "@/domain/payment";
 import type { SubscriptionPlanView } from "@/domain/subscription-plans";
 import { offeredTrialDays, type SubscriptionStatus } from "@/domain/subscription-summary";
 import { publicSubscriptionSettings, publicSupportContactSettings } from "@/domain/public-subscription-settings";
-import { hasManualPaymentProvider } from "@/domain/subscription-settings";
+import { effectiveSubscriptionSettings, hasManualPaymentProvider } from "@/domain/subscription-settings";
 import { createMessages } from "@/i18n/messages";
 import { getAnalyticsServices } from "@/server/analytics/analytics-http";
 import { getMemberServices, type MemberServicesSource } from "@/server/members/member-http";
@@ -56,11 +56,6 @@ export function createSubscribeRoute({ services = () => getMemberServices({ fres
     if (!resolved) return <PublicShell locale={locale} showAccount><SubscribeLayout>
       <SubscribeIntro locale={locale} />{back}<MemberNavigationRecovery /><p role="status">{m.text("account.unavailable")}</p>
     </SubscribeLayout></PublicShell>;
-    const settings = resolved.settings.settings;
-    const salesOpen = subscriptionCheckoutPublished(settings, resolved.config.production);
-    const hostedSalesOpen = !topUp && !!resolved.checkout?.flutterwaveReady
-      && flutterwaveCheckoutPublished(settings, resolved.config.production && resolved.checkout.flutterwaveMode !== "sandbox");
-    const checkoutPublished = salesOpen || hostedSalesOpen;
     const session = await readMemberPageSession(resolved, (await cookies()).get(memberCookieName(resolved.config.production))?.value);
     // Authentication always has its own URL, before pricing or checkout reads can fail.
     if (session.kind === "guest") redirect(memberAuthPath("login", returnTo, !!checkoutReturn));
@@ -69,7 +64,12 @@ export function createSubscribeRoute({ services = () => getMemberServices({ fres
     const member = session.kind === "member" ? session.member : null;
     const administrator = !!member && !member.blocked && member.administrator;
     const eligible = member && !member.blocked && !member.administrator ? member : null;
-    const alreadyAllowed = administrator || allowsContentWithoutSubscription(resolved.settings, !!eligible);
+    const settings = effectiveSubscriptionSettings(resolved.settings.settings, eligible?.paidAccessOverride);
+    const salesOpen = subscriptionCheckoutPublished(settings, resolved.config.production);
+    const hostedSalesOpen = !topUp && !!resolved.checkout?.flutterwaveReady
+      && flutterwaveCheckoutPublished(settings, resolved.config.production && resolved.checkout.flutterwaveMode !== "sandbox");
+    const checkoutPublished = salesOpen || hostedSalesOpen;
+    const alreadyAllowed = administrator || allowsContentWithoutSubscription(resolved.settings, !!eligible, eligible?.paidAccessOverride);
     if (checkoutReturn && !paymentId && alreadyAllowed) redirect(checkoutReturn);
     const status = eligible ? resolved.codes?.subscriptionStatus(eligible).catch(() => null) ?? null : null;
     if (checkoutReturn && !paymentId && settings) {

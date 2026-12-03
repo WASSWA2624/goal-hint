@@ -13,6 +13,12 @@ import { pageReceived } from "../src/state/feed.ts";
 import { bootstrap } from "./helpers/client-state-fixtures.mjs";
 import { cardExamples, cardFixture } from "./helpers/match-card-fixtures.mjs";
 
+test("compact kickoff weekday and full date share the displayed time zone", () => {
+  const kickoff = Date.parse("2026-12-03T01:00:00Z");
+  assert.equal(createMessages("en").shortKickoffDate(kickoff, true, "weekday"), "Thu, 3-Dec-2026");
+  assert.equal(createMessages("en", undefined, "America/Los_Angeles").shortKickoffDate(kickoff, true, "weekday"), "Wed, 2-Dec-2026");
+});
+
 test("selected family defaults to match result and never inherits another family's outcome or probability", () => {
   const record = cardFixture();
   assert.equal(selectedCardPrediction(record).status, "correct");
@@ -318,7 +324,7 @@ test("Clean ledger kickoff precedes league metadata and uses the shared date and
   const shared = await readFile(new URL("../src/components/match/mobile-match-card.tsx", import.meta.url), "utf8");
   assert.match(source, /<Meta data-ledger-meta>\s*<\w+Kickoff kickoff=\{fixture\.kickoffAt\} [^>]+\/>\s*<MobileMatchCompetition /u);
   assert.match(source, /<Meta data-ledger-meta>\s*\{index\}\s*<CardKickoff [^>]+\/>\s*<League /u);
-  assert.match(shared, /data-mobile-date[^>]*>\{messages\.shortKickoffDate\(kickoff\)\}/u);
+  assert.match(shared, /data-mobile-date[^>]*>\{messages\.shortKickoffDate\(kickoff, true, "weekday"\)\}/u);
   assert.match(shared, /messages\.kickoffTime\(kickoff\)/u);
   assert.match(shared, /title=\{messages\.reportingInstant\(kickoff\)\}/u);
   assert.match(source, /messages\.shortKickoffDate\(kickoff\)/u);

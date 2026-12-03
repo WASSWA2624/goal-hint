@@ -112,7 +112,10 @@ def verify_clean_ledger_selection(card, path):
     assert len(kickoff) == len(competition) == len(country) == 1, f"{path}: metadata retains date/time, country and league"
     metadata = meta[0].nodes()
     assert metadata.index(kickoff[0]) < metadata.index(country[0]) < metadata.index(competition[0]), f"{path}: date/time lead the country and league"
-    assert re.search(r"\b\d{1,2}-[A-Z][a-z]{2}\s*\d{2}:\d{2}\s+EAT\b", kickoff[0].text), f"{path}: compact day-month and 24-hour time with zone"
+    separators = meta[0].nodes(attr="data-competition-separator")
+    assert len(separators) == 1 and separators[0].text == "-" and separators[0].attrs.get("aria-hidden") == "true", f"{path}: decorative country and league hyphen"
+    assert metadata.index(country[0]) < metadata.index(separators[0]) < metadata.index(competition[0]), f"{path}: hyphen separates country and league"
+    assert re.search(r"\b[A-Z][a-z]{2}, \d{1,2}-[A-Z][a-z]{2}-\d{4}\s*\d{2}:\d{2}\s+EAT\b", kickoff[0].text), f"{path}: compact weekday, date with year and 24-hour time with zone"
     assert kickoff[0].attrs.get("datetime", "").endswith("Z"), f"{path}: kickoff retains its machine-readable UTC instant"
     assert "EAT" in kickoff[0].text + kickoff[0].attrs.get("title", ""), f"{path}: kickoff identifies the reporting timezone"
     sides = teams[0].nodes(attr="data-team-side")

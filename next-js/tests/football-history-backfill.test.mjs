@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { utcInstantFromEpochMilliseconds } from "../src/domain/calendar.ts";
+import { evidenceFingerprint, evidenceSerialize } from "../src/server/evidence/evidence-input.ts";
 import { API_FOOTBALL_CONTRACT_VERSION, apiFootballFixtureRoundParameters } from "../src/server/football/api-football-contract.ts";
 import { normalizeFixture } from "../src/server/football/api-football-normalize.ts";
 import { catalogPersistenceUnavailable, CatalogStoreError } from "../src/server/football/catalog-mysql-store.ts";
@@ -7,6 +9,7 @@ import { createFootballCatalogImporter } from "../src/server/football/catalog-se
 import { createFootballHistoryBackfill, normalizeHistoryCompetition } from "../src/server/football/history-backfill.ts";
 import { createFootballHistoryDateRepair } from "../src/server/football/history-date-repair.ts";
 import { createFixtureBackfillManifestStore } from "../src/server/football/history-fixture-manifest.ts";
+import { readUpcomingFootballHistoryPriority } from "../src/server/football/history-fixture-scope.ts";
 import { CATALOG_NOW, catalogBounds, catalogFixture, catalogRequest, catalogResponse, createSyntheticCatalogAdapter } from "./helpers/catalog-fixtures.mjs";
 
 test("duplicate league season records share one fixture selector and retain reported coverage", () => {
@@ -48,7 +51,7 @@ function harness(failures = [], upcomingSeasons, progress = {}) {
       assert.match(request.id, /^[\da-f]{8}-[\da-f]{4}-8[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/u);
       imported.push(request);
       const failure = failures.shift();
-      const dispatched = !failure || ["transport-error", "deadline-exceeded", "pagination-incomplete"].includes(failure);
+      const dispatched = !failure || ["transport-error", "deadline-exceeded", "pagination-incomplete", "response-too-large"].includes(failure);
       const receipt = { id: request.id, status: failure ? "failed" : "complete", reasons: failure ? [failure] : [],
         recordedAt: now, requestsDispatched: dispatched ? 1 : 0, importedCount: failure ? 0 : 12,
         receivedCount: failure === "pagination-incomplete" ? 5_000 : failure ? 0 : 16 };
@@ -120,6 +123,95 @@ test("a deferred season remains visible while the fixed scan advances to other h
   h.advance(16 * 60_000);
   assert.equal((await h.run({ maxRequests: 2 })).status, "complete");
   assert.deepEqual(h.imported.at(-1).selection.query, { competitionId: 7, season: 2026 });
+});
+
+test("a confirmed gap moves one unresolved season ahead without disturbing the sealed archive cursor", async () => {
+  let manifest = null, hasGap = false;
+  const priority = { competitionId: 7, season: 2024 };
+  const h = harness([], undefined, {
+    manifest: { read: async () => structuredClone(manifest), save: async (_ids, _oldest, value) => { manifest = structuredClone(value); } },
+    prioritizeFixtureScope: async (scopes) => hasGap
+      ? scopes.find((scope) => scope.competitionId === 7 && scope.season === 2024) ?? null : null,
+  });
+  assert.equal((await h.run({ maxRequests: 2 })).scannedSeasons, 1);
+  hasGap = true;
+  assert.equal((await h.run({ maxRequests: 2 })).scannedSeasons, 3);
+  assert.deepEqual(manifest.seasons.map(({ scope }) => scope), [
+    { competitionId: 7, season: 2026 }, priority, { competitionId: 11, season: 2026 }, { competitionId: 11, season: 2025 },
+  ]);
+  assert.equal((await h.run({ maxRequests: 2 })).status, "complete");
+  assert.deepEqual(h.imported.map(({ selection }) => selection.query), manifest.seasons.map(({ scope }) => scope));
+  assert.equal(h.requests.length, 1);
+});
+
+test("a previously deferred evidence scope resumes through the same cooldown and receipt path", async () => {
+  let manifest = null;
+  const focused = { competitionId: 7, season: 2026 };
+  const h = harness(["transport-error"], undefined, {
+    manifest: { read: async () => structuredClone(manifest), save: async (_ids, _oldest, value) => { manifest = structuredClone(value); } },
+    prioritizeFixtureScope: async () => focused,
+  });
+  assert.equal((await h.run({ maxRequests: 2 })).partialSeasons, 1);
+  h.advance(16 * 60_000);
+  const resumed = await h.run({ maxRequests: 2 });
+  assert.equal(resumed.partialSeasons, 0);
+  assert.equal(resumed.scannedSeasons, 2);
+  assert.deepEqual(h.imported.map(({ selection }) => selection.query), [focused, focused, { competitionId: 11, season: 2026 }]);
+});
+
+test("an oversized priority scope leaves a provider request for normal archive work", async () => {
+  const focused = { competitionId: 11, season: 2025 };
+  const h = harness(["response-too-large"], undefined, {
+    prioritizeFixtureScope: async () => focused,
+    hasFixtureSource: async () => true,
+    rounds: { read: async () => [{ round: "Regular Season - 1", dates: ["2025-11-12"] }],
+      fetch: async () => assert.fail("the cached round plan must be reused") },
+  });
+  const result = await h.run({ maxRequests: 3 });
+  assert.equal(result.requests, 3);
+  assert.deepEqual(h.imported.map(({ selection }) => selection.query), [focused, { competitionId: 7, season: 2026 }]);
+});
+
+test("history priority uses verified weighted support for both target teams at the analysis clock", async () => {
+  const at = utcInstantFromEpochMilliseconds(CATALOG_NOW), day = 86_400_000;
+  const target = { leagueId: 7n, competitionId: "league-7", year: 2026, homeTeamId: "home", awayTeamId: "away" };
+  const targets = [target, { ...target, homeTeamId: "unseen-team" },
+    { ...target, leagueId: 11n, competitionId: "league-11" }];
+  const queries = [];
+  const rows = (age, future = false) => Array.from({ length: 36 }, (_, index) => {
+    const fixtureId = `10000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`;
+    const kickoff = at - (age + index) * day, observedAt = kickoff + 2 * 3_600_000;
+    const score = { home: 2, away: 1 };
+    const content = { status: "finished-regulation", providerStatus: "FT", elapsedMinutes: 90,
+      reportedGoals: score, extraTimeScore: { home: null, away: null }, penaltyScore: { home: null, away: null },
+      regulation: { verified: true, ...score, evidenceRef: "verified-result" } };
+    const result = { id: evidenceFingerprint(fixtureId), fixtureId, fixtureVersion: 1n, previousId: null, observationId: "a".repeat(64),
+      observedAt, providerUpdatedAt: null, regulationVerifiedAt: observedAt, ...content };
+    return { id: result.id, fixtureId, fixtureVersion: 1n, observedAt: new Date(observedAt), competitionId: "league-7",
+      kickoff: new Date(kickoff), availableAt: new Date(future ? at + day : observedAt), catalogImportId: null, status: content.status,
+      regulationVerified: true, regulationHome: 2, regulationAway: 1, contentHash: evidenceFingerprint(content),
+      body: evidenceSerialize(result), validIntegrity: 1, homeTeamId: "home", awayTeamId: "away" };
+  });
+  let history = rows(1);
+  const db = { query: (operation) => operation({ async $queryRaw(sql, competitionId) {
+    if (!Array.isArray(sql)) {
+      assert.match(sql.sql, /lifecycle\.actualStartedAt IS NULL/u);
+      assert.match(sql.sql, /cycle\.cutoffAt>\?/u);
+      assert.match(sql.sql, /barrier\.cycleId IS NULL/u);
+      return targets;
+    }
+    queries.push(competitionId);
+    return competitionId === "league-7" ? history : [];
+  } }) };
+  const scope7 = { competitionId: 7, season: 2026 }, scope11 = { competitionId: 11, season: 2026 };
+  assert.deepEqual(await readUpcomingFootballHistoryPriority(db, [scope11, scope7], at), scope7);
+  assert.deepEqual(queries, ["league-7"], "targets in the same league share the sealed sample");
+  targets.splice(1, 1);
+  assert.deepEqual(await readUpcomingFootballHistoryPriority(db, [scope11, scope7], at), scope11);
+  history = rows(250);
+  assert.deepEqual(await readUpcomingFootballHistoryPriority(db, [scope11, scope7], at), scope7);
+  history = rows(1, true);
+  assert.deepEqual(await readUpcomingFootballHistoryPriority(db, [scope11, scope7], at), scope7, "post-analysis observations cannot fill a gap");
 });
 
 test("the backward date checkpoint continues across midnight, revisits gaps, and never repeats completed dates", async () => {

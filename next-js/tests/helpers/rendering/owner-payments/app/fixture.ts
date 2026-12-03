@@ -26,7 +26,7 @@ export const fixturePaymentPlans = [fixturePlan,
 type FixturePlan = typeof fixturePlan;
 export type FixtureAccount = { id: string; phone: string | null; blockedAt: Date | null; blockedReason: string | null;
   ownerNote: string | null; erasedAt: Date | null; lastSignInAt: Date; trialRequestedAt: Date | null;
-  trialDismissedAt: Date | null; autoRenewPlanId?: string | null };
+  trialDismissedAt: Date | null; autoRenewPlanId?: string | null; paidAccessOverride?: boolean };
 export type FixtureCode = { id: string; accountId: string; reference: string; planName: string; durationDays: number;
   extensionDays: number; startsAt: Date; endsAt: Date; revokedAt: Date | null; source: string; createdAt: Date; paymentSubmissionId?: string; planId?: string | null };
 type FixtureDevice = { tokenHash: string; accountId: string; createdAt: Date; lastSeenAt: Date; expiresAt: Date; unlocked: boolean };
@@ -328,7 +328,8 @@ function createClient(emptyUsers: boolean) {
   }));
   const recoveryAccount = (id: string) => {
     const row = state.accounts.find(item => item.id === id);
-    return row ? { ...row, createdAt: at, passwordHash: "synthetic fixture hash", phoneVerifiedAt: null, passwordChangedAt: null } : null;
+    return row ? { ...row, createdAt: at, passwordHash: "synthetic fixture hash", phoneVerifiedAt: null, passwordChangedAt: null,
+      paidAccessOverride: row.paidAccessOverride ?? false } : null;
   };
   const resetRequest = (id: string) => state.passwordRequests.find(item => item.id === id);
   const settings = { ...defaultSubscriptionSettings, id: 1, updatedAt: at, paymentNumbersChangedAt: at };
@@ -408,6 +409,12 @@ function createClient(emptyUsers: boolean) {
       const row = recoveryAccount(query.where.id);
       return row ? { creditUgx: row.id === accountId ? 12000 : 0, autoRenew: false, autoRenewPlan: null, ...row } : null;
     },
+      update: async ({ where, data }: { where: { id: string }; data: { paidAccessOverride: boolean } }) => {
+        const row = state.accounts.find(item => item.id === where.id);
+        if (!row || typeof data.paidAccessOverride !== "boolean") throw new Error("Invalid synthetic access override.");
+        row.paidAccessOverride = data.paidAccessOverride;
+        return recoveryAccount(row.id);
+      },
       aggregate: async () => ({ _sum: { creditUgx: null } }),
       count: async (query: UserDirectoryFixtureQuery = {}) => {
         if (state.userFailure === "list") throw new Error("Synthetic user list failure.");

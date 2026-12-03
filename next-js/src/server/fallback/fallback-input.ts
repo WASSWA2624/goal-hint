@@ -9,6 +9,7 @@ import { legacyMarketsFromScoreDistribution } from "../../domain/score-distribut
 import { scoreDistributionSchema } from "../../domain/score-distribution.ts";
 import { SCORE_SCHEMA_VERSION } from "../predictor/predictor-prompt.ts";
 import { evidenceFingerprint, evidenceSerialize, freezeEvidence, isSafeEvidenceLink, parseEvidenceContext } from "../evidence/evidence-input.ts";
+import { apiFootballRoundingReceipt, apiFootballRoundingRef, matchesApiFootballRoundedMarket } from "../football/api-football-prediction-rounding.ts";
 import { parseModelPin } from "../predictor/predictor-input.ts";
 import { fourDigitYearInstant as instant } from "../shared/utc-instant.ts";
 import type { PredictorResult } from "../predictor/predictor-service.ts";
@@ -79,7 +80,9 @@ const providerCandidate = z.object({ context: z.unknown(), policyVersion: text, 
   provenance: z.object({ provider: z.literal("api-football"), endpoint: z.literal("predictions"), externalFixtureId: count.positive(),
     jobId: identity, contractVersion: text, observationHash: identity, sourceUrl: link.nullable(), sourceEvidenceRef: text,
     supportEvidenceRefs: z.object({ "match-result": text.optional(), "total-goals": text.optional(),
-      "both-teams-to-score": text.optional() }).strict(), fromCache: z.boolean() }).strict(), flags }).strict();
+      "both-teams-to-score": text.optional() }).strict(), fromCache: z.boolean(), percentageRounding: apiFootballRoundingReceipt.optional() }).strict()
+    .refine(({ percentageRounding, supportEvidenceRefs }) => percentageRounding === undefined || supportEvidenceRefs["match-result"] !== undefined &&
+      percentageRounding.evidenceRef === apiFootballRoundingRef(supportEvidenceRefs["match-result"])), flags }).strict();
 function bounded(value: unknown) { if (Buffer.byteLength(evidenceSerialize(value), "utf8") > 67_108_864) throw new FallbackInputError(); }
 function parse<Value>(schema: z.ZodType<Value>, value: unknown): Value {
   try { bounded(value); return schema.parse(value); } catch { throw new FallbackInputError(); }
@@ -152,7 +155,9 @@ export function parseFallbackAiResult(value: unknown): PredictorResult {
 }
 export function parseProviderFallbackCandidate(value: unknown): ProviderFallbackCandidate {
   const result = parse(providerCandidate, value);
-  try { const context = parseEvidenceContext(result.context); parseFallbackMarketSnapshot(result.markets, "api-football");
+  try { const context = parseEvidenceContext(result.context), markets = parseFallbackMarketSnapshot(result.markets, "api-football");
+    const resultMarket = markets.markets["match-result"], rounding = result.provenance.percentageRounding;
+    if (rounding !== undefined && (!resultMarket.available || !matchesApiFootballRoundedMarket(rounding, resultMarket.market))) throw new Error();
     if (result.provenance.externalFixtureId !== context.externalFixtureId) throw new Error(); checkFlags(result.timestamps, result.flags);
     return value as ProviderFallbackCandidate;
   } catch { throw new FallbackInputError(); }
@@ -243,6 +248,8 @@ export function parseResolvedForecastCandidate(value: unknown): ResolvedForecast
       } else {
         if (item.fallback === null || provenance.source.jobId !== context.jobId ||
           provenance.source.externalFixtureId !== context.context.externalFixtureId) throw new Error();
+        const rounding = provenance.source.percentageRounding;
+        if (rounding !== undefined && !matchesApiFootballRoundedMarket(rounding, expected.market)) throw new Error();
         if (localFirst !== (item.fallback.reason === "local-unavailable") || localFirst &&
           family !== "match-result" && family !== "double-chance") throw new Error();
         // Preserve older provider-first rows while accepting the stricter live baseline reason.

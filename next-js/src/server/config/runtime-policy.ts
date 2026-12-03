@@ -638,7 +638,7 @@ function consistencyIssues(policy: RuntimePolicy): PolicyIssue[] {
 
 export type EvidenceRequirement =
   | "budget-approval" | "database-access" | "football-private-use" | "football-account" | "football-public-rights"
-  | "football-odds-rights" | "research-license" | "calibration-configuration" | "evidence-policy" | "freshness-policy"
+  | "football-odds-rights" | "football-prediction-rounding" | "research-license" | "calibration-configuration" | "evidence-policy" | "freshness-policy"
   | "shadow-protocol" | "pipeline-integrity" | "quality-qualification" | "release-approval" | "ai-promotion";
 export type EvidenceVerifier = (reference: string, requirement: EvidenceRequirement) => boolean;
 

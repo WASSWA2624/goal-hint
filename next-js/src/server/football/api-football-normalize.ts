@@ -7,6 +7,7 @@ import { parseDecimalOdds } from "../../domain/odds.ts";
 import type { UtcInstant } from "../../domain/calendar.ts";
 import type { SettlementStatus } from "../../domain/market-settlement.ts";
 import { deepFreeze as freeze } from "../shared/deep-freeze.ts";
+import { apiFootballWholePercentages, type ApiFootballWholePercentages } from "./api-football-prediction-rounding.ts";
 
 export type RegulationScoreCandidate = Readonly<{
   fixtureId: number;
@@ -160,6 +161,7 @@ export type NormalizedFallbackPrediction = Readonly<{
   advice: string | null;
   /** Provider percentages, in 0..100 units; not validated market probabilities. */
   reportedPercentages: Readonly<{ home: number | null; draw: number | null; away: number | null }>;
+  reportedWholePercentages?: ApiFootballWholePercentages;
   source: SourceTimestamps;
 }>;
 /** One provider selection label and its decimal price, canonicalized without trailing zeros. */
@@ -670,12 +672,14 @@ export function normalizeFallbackPrediction(raw: unknown, context: Normalization
   if (home === false || draw === false || away === false) return invalid();
   if (home === null || draw === null || away === null) missing.push("prediction-percentages");
   if (prediction.winner?.id != null && prediction.winner.id !== input.teams.home.id && prediction.winner.id !== input.teams.away.id) return invalid();
+  const wholePercentages = apiFootballWholePercentages.safeParse(prediction.percent);
   return valid({ purpose: "fallback-only", homeTeam: team(input.teams.home, context, missing, "home-team"),
     awayTeam: team(input.teams.away, context, missing, "away-team"),
     winner: { teamId: prediction.winner?.id ?? null, name: prediction.winner?.name ?? null, comment: prediction.winner?.comment ?? null },
     winOrDraw: prediction.win_or_draw ?? null, underOver: prediction.under_over ?? null,
     goals: { home: prediction.goals?.home ?? null, away: prediction.goals?.away ?? null }, advice: prediction.advice ?? null,
-    reportedPercentages: { home, draw, away }, source: source(context, missing) }, missing);
+    reportedPercentages: { home, draw, away }, ...(wholePercentages.success ? { reportedWholePercentages: wholePercentages.data } : {}),
+    source: source(context, missing) }, missing);
 }
 
 /** A usable stored name, or null: blank, over-long or control-character names stay unknown rather than

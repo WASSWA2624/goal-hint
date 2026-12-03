@@ -37,7 +37,10 @@ export async function readSourceReceipts(tx: Tx, revisions: readonly StoredRevis
       if (!revision || ![true, 1, 1n].includes(row.sealed as boolean | number | bigint)) throw new MatchFeedError("unavailable");
       if (row.sources === null || row.sources === undefined) { receipts.set(row.jobId, "not-captured"); continue; }
       let parsed: ForecastSourceReceipts;
-      try { parsed = parseForecastSourceReceipts(JSON.parse(typeof row.sources === "string" ? row.sources : JSON.stringify(row.sources))); }
+      try {
+        const sources = typeof row.sources === "string" ? JSON.parse(row.sources) : row.sources;
+        parsed = parseForecastSourceReceipts(typeof sources === "string" ? JSON.parse(sources) : sources);
+      }
       catch { throw new MatchFeedError("unavailable"); }
       if (parsed.order !== revision.candidate.audit.sourceOrder) throw new MatchFeedError("unavailable");
       receipts.set(row.jobId, parsed);

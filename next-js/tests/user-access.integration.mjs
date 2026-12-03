@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { subscriptionDayMs } from "../src/domain/subscription-period.ts";
 import { handleUserAccessAction, handleUserAccessHistory, readUserAccessSummary, userAccessAccountSelect } from "../src/server/admin/user-access.ts";
+import { createUserHandlers } from "../src/server/admin/users-http.ts";
 import { createAccessCodes, generateCode, hashCode, newReference, newSalt } from "../src/server/members/access-codes.ts";
 import { memberCookieName, memberTokenHash } from "../src/server/members/member-sessions.ts";
 import { createViewerAccess } from "../src/server/members/viewer-access.ts";
@@ -55,6 +56,56 @@ test("individual access administration preserves trial consumption and financial
   const transfer = await createPeriod("number-change", 25, 26);
   const referral = await createPeriod("referral", 26, 27);
   const otherPeriod = await createPeriod("manual", 0, 2, 0, otherId);
+
+  await t.test("an owner can require Paid Access for one user and restore the global mode", async () => {
+    const updateGlobal = paywallMode => database.query(tx => tx.subscriptionSettings.update({ where: { id: 1 }, data: { paywallMode } }));
+    const users = createUserHandlers();
+    const override = (enabled, target = accountId, extra = {}) => users.POST({ services, owner, request: new Request(
+      `https://example.test/api/admin/users/${target}`, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "set-paid-access-override", enabled, ...extra }) }) });
+
+    await updateGlobal("off");
+    try {
+      assert.equal((await summary()).paidAccessOverride, false);
+      assert.equal((await viewer(new Date())).tier, "full");
+      assert.equal((await override("true")).status, 400);
+      assert.equal((await override(true, accountId, { accountId: otherId })).status, 400);
+
+      const responses = await Promise.all([override(true), override(true)]);
+      for (const response of responses) {
+        assert.equal(response.status, 200);
+        const { status, access } = await response.json();
+        assert.equal(status, "saved");
+        assert.deepEqual([access.paidAccess, access.globalPaidAccess, access.paidAccessOverride, access.canManagePaidAccessOverride],
+          ["on", "off", true, true]);
+        assert.equal(access.trial.canRestart, true);
+      }
+      assert.equal((await summary(otherId)).paidAccess, "off");
+      assert.equal((await viewer(new Date())).tier, "free");
+      assert.equal((await persisted(paid.id)).endsAt.toISOString(), paid.endsAt.toISOString());
+
+      await database.query(tx => tx.memberAccount.update({ where: { id: otherId }, data: { blockedAt: at } }));
+      assert.equal((await override(true, otherId)).status, 409);
+      assert.equal((await summary(otherId)).canManagePaidAccessOverride, false);
+
+      await updateGlobal("on");
+      const reset = await override(false);
+      assert.equal(reset.status, 200);
+      const { access } = await reset.json();
+      assert.deepEqual([access.paidAccess, access.globalPaidAccess, access.paidAccessOverride], ["on", "on", false]);
+      await updateGlobal("off");
+      assert.equal((await viewer(new Date())).tier, "full");
+
+      const events = await database.query(tx => tx.ownerAuditEvent.findMany({ where: { action: "paid_access_override_changed" },
+        select: { accountId: true, details: true }, orderBy: { id: "asc" } }));
+      assert.deepEqual(events, [{ accountId, details: { from: false, to: true } }, { accountId, details: { from: true, to: false } }]);
+      const history = await handleUserAccessHistory(context("?section=access-history"), accountId);
+      assert.equal((await history.json()).rows.filter(row => row.action === "paid_access_override_changed").length, 2);
+    } finally {
+      await updateGlobal("on");
+      await database.query(tx => tx.memberAccount.update({ where: { id: otherId }, data: { blockedAt: null } }));
+    }
+  });
 
   await t.test("grant duration is editable, free, idempotent and bound to the scheduled frontier", async () => {
     const before = await summary();

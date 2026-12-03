@@ -41,7 +41,7 @@ function rowXml(values: ExportRow, index: number) {
 
 function readBatch(database: DatabaseRuntime, where: Prisma.MemberAccountWhereInput, at: Date) {
   return database.query(client => client.memberAccount.findMany({ where, orderBy: { id: "asc" }, take: pageSize,
-    select: { id: true, phone: true, phoneVerifiedAt: true, blockedAt: true, erasedAt: true, createdAt: true, lastSignInAt: true,
+    select: { id: true, phone: true, phoneVerifiedAt: true, blockedAt: true, erasedAt: true, createdAt: true, lastSignInAt: true, paidAccessOverride: true,
       _count: { select: { sessions: { where: activeMemberSessionFilter(at) } } },
       codes: { where: { revokedAt: null, startsAt: { lte: at }, endsAt: { gt: at } },
         orderBy: [{ endsAt: "desc" }, { id: "desc" }], take: 1,
@@ -64,7 +64,7 @@ async function* exportRows(database: DatabaseRuntime, query: UserDirectoryQuery,
     signal.throwIfAborted();
     yield rows.map<ExportRow>(row => {
       const current = row.codes[0];
-      const access = paidAccessOff && !row.blockedAt && !row.erasedAt ? "Paid Access is off"
+      const access = paidAccessOff && !row.paidAccessOverride && !row.blockedAt && !row.erasedAt ? "Paid Access is off"
         : current ? `${periodSourceLabel(current)} until ${timestamp(current.endsAt)} UTC` : "No current access";
       return [row.phone ? `+${row.phone}` : "", row.phoneVerifiedAt ? `Verified at ${timestamp(row.phoneVerifiedAt)} UTC`
         : row.phone ? "Unverified" : "Not available", row.erasedAt ? "Erased" : row.blockedAt ? "Blocked" : "Open",

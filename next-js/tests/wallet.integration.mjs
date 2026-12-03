@@ -134,6 +134,33 @@ test("account credit on restricted real MySQL", { timeout: 240000 }, async (t) =
     clock = Date.parse("2026-10-24T09:00:00Z");
   });
 
+  await t.test("global Off pauses wallet purchases and renewals except for the account with Paid Access On", async () => {
+    const selected = await member(), inherited = await member(), initialClock = clock;
+    await topUp(inherited, 3000);
+    assert.equal((await buy(inherited, daily)).status, "created");
+    assert.equal((await codes.setAutoRenew(inherited, { on: true, planId: daily, accepted: true })).status, "saved");
+    await db.query(tx => tx.memberAccount.update({ where: { id: selected.accountId }, data: { paidAccessOverride: true } }));
+    await db.query(tx => tx.subscriptionSettings.update({ where: { id: 1 }, data: { paywallMode: "off" } }));
+    try {
+      await topUp(selected, 3000);
+      const purchase = await buy(selected, daily);
+      assert.equal(purchase.status, "created");
+      assert.equal((await buy(inherited, daily)).status, "refused");
+      assert.equal((await codes.setAutoRenew(selected, { on: true, planId: daily, accepted: true })).status, "saved");
+      clock = +purchase.grant.endsAt - 30 * 60_000;
+      assert.equal((await createAutoRenew(db, now).run()).renewed, 1);
+      assert.equal(await balance(selected.accountId), 1000);
+      assert.equal(await balance(inherited.accountId), 2000);
+      await db.query(tx => tx.memberAccount.update({ where: { id: selected.accountId }, data: { paidAccessOverride: false } }));
+      assert.equal((await buy({ ...selected, paidAccessOverride: true }, daily)).status, "refused", "the current account overrides the old session value");
+      assert.equal((await codes.setAutoRenew(selected, { on: false })).status, "saved");
+      assert.equal((await codes.setAutoRenew(inherited, { on: false })).status, "saved");
+    } finally {
+      clock = initialClock;
+      await db.query(tx => tx.subscriptionSettings.update({ where: { id: 1 }, data: { paywallMode: "on" } }));
+    }
+  });
+
   await t.test("reversing a spent top-up takes the balance below zero and blocks spending until cleared", async () => {
     const who = await member(), { row } = await topUp(who, 5000);
     assert.equal((await buy(who, weekly)).status, "created");

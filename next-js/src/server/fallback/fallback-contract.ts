@@ -3,6 +3,7 @@ import "server-only";
 import type { UtcInstant } from "../../domain/calendar.ts";
 import type { AcceptedMarket, MarketFamily, MarketIssue, MarketRejectionReason, MarketSnapshot, MarketSource, SourceGroup } from "../../domain/markets.ts";
 import type { EvidenceContext } from "../evidence/evidence-contract.ts";
+import type { ApiFootballRoundingReceipt } from "../football/api-football-prediction-rounding.ts";
 import type { ModelPin } from "../predictor/predictor-contract.ts";
 import type { PredictorCalibrationStatus, PredictorCalibratedOutput } from "../predictor/predictor-calibration.ts";
 import type { PredictorResult } from "../predictor/predictor-service.ts";
@@ -23,6 +24,7 @@ export type ProviderFallbackProvenance = Readonly<{
   provider: "api-football"; endpoint: "predictions"; externalFixtureId: number; jobId: string;
   contractVersion: string; observationHash: string; sourceUrl: string | null; sourceEvidenceRef: string;
   supportEvidenceRefs: Readonly<Partial<Record<SourceGroup, string>>>; fromCache: boolean;
+  percentageRounding?: ApiFootballRoundingReceipt;
 }>;
 export type ProviderFallbackCandidate = Readonly<{
   context: EvidenceContext; policyVersion: string; policyEvidenceRef: string; markets: MarketSnapshot;
@@ -108,6 +110,12 @@ export type ResolvedForecastCandidate = Readonly<{
     /** Immutable decision and private quote provenance, sealed in candidateJson with the revision. */
     recommendation?: RecommendationDecision }>;
 }>;
+export function requiresExactForecastProbabilities(value: unknown): boolean {
+  const candidate = value as Partial<ResolvedForecastCandidate> | null | undefined;
+  const result = candidate?.markets?.["match-result"];
+  return isLocalFirstForecastCascade(candidate?.audit?.sourceCascade) || result?.available === true &&
+    result.provenance?.kind === "api-football" && result.provenance.source?.percentageRounding !== undefined;
+}
 export type FallbackResolutionReason = "invalid-request" | "not-authorized" | "ineligible-refresh";
 export type FallbackResolutionResult = Readonly<{ status: "candidate"; candidate: ResolvedForecastCandidate }> |
   Readonly<{ status: "retain-previous-or-unavailable"; candidate: ResolvedForecastCandidate }> |

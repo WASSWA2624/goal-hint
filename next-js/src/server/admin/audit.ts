@@ -19,7 +19,7 @@ export const ownerAuditActions = Object.freeze([
   "device_unlocked", "device_evicted", "access_granted", "trial_sent", "trial_dismissed", "trial_activated", "trial_forfeited", "trial_converted",
   "member_note_changed", "member_signed_out_devices", "member_signed_out_all", "member_blocked", "member_unblocked", "member_erased", "member_deleted", "members_purged", "password_reset",
   "password_request_opened", "password_request_verified", "password_request_link_generated", "password_request_marked_sent",
-  "member_bulk_grant", "trial_override_changed", "user_access_reset",
+  "member_bulk_grant", "trial_override_changed", "paid_access_override_changed", "user_access_reset",
   "payment_submitted", "payment_rejected", "payment_sms_attempted", "payment_sms_resent", "payment_sms_dismissed", "trial_requested", "uploads_busy",
   "credit_spent", "credit_renewed", "credit_adjusted", "credit_forfeited", "auto_renew_changed",
 ] as const);

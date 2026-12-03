@@ -18,6 +18,9 @@ export const parseSupportContacts = (input: unknown) => parseContacts(input, val
 export const paywallModes = Object.freeze(["off", "on"] as const);
 /** Off opens protected features to signed-in members. On requires current access. */
 export type PaywallMode = (typeof paywallModes)[number];
+export function effectivePaywallMode<Mode extends string | null | undefined>(mode: Mode, override?: boolean): Mode | "on" {
+  return override === true ? "on" : mode;
+}
 /** What the Copy number button copies; numbers are always shown as `256 772 123 456`. */
 export const copyFormats = Object.freeze(["international", "local"] as const);
 export type CopyFormat = (typeof copyFormats)[number];
@@ -67,6 +70,14 @@ export type SubscriptionSettings = Readonly<{
   updatedAt: string | null;
   updatedBy: string | null;
 }>;
+
+export function effectiveSubscriptionSettings(settings: SubscriptionSettings, override?: boolean): SubscriptionSettings;
+export function effectiveSubscriptionSettings(settings: SubscriptionSettings | null | undefined, override?: boolean): SubscriptionSettings | null | undefined;
+export function effectiveSubscriptionSettings(settings: SubscriptionSettings | null | undefined, override?: boolean): SubscriptionSettings | null | undefined {
+  if (!settings) return settings;
+  const paywallMode = effectivePaywallMode(settings.paywallMode, override);
+  return paywallMode === settings.paywallMode ? settings : { ...settings, paywallMode };
+}
 
 /** A missing row defaults to free member access with a two-day trial configured for Paid Access On. */
 export const defaultSubscriptionSettings: SubscriptionSettings = Object.freeze({

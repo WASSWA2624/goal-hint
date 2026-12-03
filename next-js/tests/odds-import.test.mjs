@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getReportingDate, getReportingDayBounds } from '../src/domain/calendar.ts';
+import { binaryFeaturedSettlement, verifiedLocalFeaturedBinding } from '../src/domain/local-featured-decision.ts';
+import { decideOfficialBestPick } from '../src/domain/official-best-pick.ts';
+import { evidenceFingerprint } from '../src/server/evidence/evidence-input.ts';
 import { OddsError } from '../src/server/odds/odds-contract.ts';
 import { assertValidatedOdds, authorizeOddsRequest, oddsPolicyHash, oddsPricePageRestartRequestId, oddsPricePageScopeKey,
   oddsRequestParameters, oddsScopeKey, parseOddsPolicy, parseOddsRequest,
@@ -9,7 +12,7 @@ import { createOddsJobDefinitions, latestOddsSlot, ODDS_CATALOG_TYPE, ODDS_HISTO
   oddsCatalogEnvelope, oddsHistoryScheduleEnvelopes, oddsHistoryScopeId, oddsImportEnvelope, oddsJobOutcome, oddsQuotaAllows, oddsScheduleEnvelopes, oddsSlotDates,
   oddsSlotEnvelopes } from '../src/server/odds/odds-jobs.ts';
 import { canonicalOddsValues, oddsValuesHash, storedOddsBatchSchema } from '../src/server/odds/odds-mysql-store.ts';
-import { createOddsReconciliationJob, latestOddsReconciliationSlot, oddsReconciliationDue, oddsReconciliationEnvelope,
+import { createOddsReconciliationCandidates, createOddsReconciliationJob, latestOddsReconciliationSlot, oddsReconciliationDue, oddsReconciliationEnvelope,
   ODDS_RECONCILIATION_FIXTURE_LIMIT, preMatchOddsCoverage } from '../src/server/odds/odds-reconciliation.ts';
 import { classifyHistoricalOddsRow, classifyOddsRow, createOddsImportService } from '../src/server/odds/odds-service.ts';
 import { createSyntheticOddsAdapter, launchBetCatalog, launchBets, oddsAuthority, oddsBounds, oddsHash, oddsPolicy, oddsRequest, oddsResponse, offsetTime,
@@ -455,6 +458,71 @@ test('new fixtures are immediately due while empty odds and failures have indepe
   assert.equal(oddsReconciliationDue(NOW, { ...near, kickoffAt: NOW }), false);
 });
 
+test('reconciliation prioritizes published forecasts with no exact price in effective cutoff order', async () => {
+  const fixture = (id, minutes, cutoff = null, overrides = {}) => {
+    const kickoff = new Date(NOW + minutes * 60_000);
+    const cycle = cutoff === null ? null : { id: `cycle-${id}`, state: 'open', kickoffAt: kickoff, scheduleVersion: 1,
+      cutoffAt: new Date(NOW + cutoff * 60_000), currentSet: { id: `revision-${id}`, publishedAt: new Date(NOW - 1), scheduleVersion: 1 },
+      publicationBarrier: null, ...overrides };
+    return { id: `fixture-${id}`, externalId: BigInt(id), kickoff, activeCycle: cycle, oddsState: null, lifecycleState: null };
+  };
+  const fixtures = [fixture(101, 15), fixture(102, 60, 35), fixture(103, 80, 25), fixture(104, 45, 32,
+    { publicationBarrier: { closedAt: new Date(NOW) } }), fixture(105, 30, 20, { currentSet: null }), fixture(106, 40, 10),
+    fixture(107, 85, 5), fixture(108, 88, 5, { scheduleVersion: 2 })];
+  const marketKey = 'goal:full-time:totals:total:1.5:binary', selection = 'over';
+  const { betId, betName, label } = verifiedLocalFeaturedBinding(marketKey, selection);
+  const observedAt = NOW - 1_000, pricedFixture = fixtures.find(({ externalId }) => externalId === 106n);
+  const kickoffAt = pricedFixture.kickoff.getTime();
+  const decision = decideOfficialBestPick({ fixtureId: pricedFixture.id, kickoffAt, decisionAt: NOW, quotesPermitted: true,
+    outcomes: [{ marketKey, selection, confidence: 70, modelVersion: 'poisson-test', calibrationVersion: null,
+      settlementProbabilities: binaryFeaturedSettlement(0.8) }],
+    quotes: { fixtureId: pricedFixture.id, kickoffAt, checkedAt: observedAt, provenance: 'pre-match', bookmakers: [{ bookmakerId: 1,
+      bookmakerName: 'Synthetic bookmaker', offers: [{ betId, betName, values: [{ label, odd: '1.15' }], observedAt, checkedAt: observedAt,
+        providerUpdatedAt: observedAt, snapshotId: oddsHash('forecast-price-snapshot'), receiptId: oddsHash('forecast-price-receipt') }] }] } });
+  assert.equal(decision.status, 'priced');
+  const revisionId = pricedFixture.activeCycle.currentSet.id, triggerKey = oddsHash('forecast-price-trigger');
+  const priced = { id: evidenceFingerprint({ revisionId, triggerKey, decisionVersion: decision.version }), revisionId, triggerKey,
+    fixtureId: pricedFixture.id, cycleId: pricedFixture.activeCycle.id, valid: true, decisionVersion: decision.version,
+    decisionJson: decision, status: decision.status, marketKey, pickKey: selection, decidedAt: new Date(decision.selectedAt) };
+  const tx = { footballFixture: { findMany: async () => fixtures }, oddsImportBatch: { findFirst: async () => ({ id: 'catalog' }) },
+    async $queryRaw(query) {
+      if (query.text?.includes('FROM OfficialBestPickRevision')) return query.values.includes(revisionId) ? [priced] : [];
+      if (!query.text?.includes('CASE WHEN c.state')) return [];
+      return fixtures.filter(({ id }) => query.values.includes(id)).map(({ id, externalId, kickoff, activeCycle }) => ({
+        fixtureId: id, externalId, kickoff: externalId === 107n ? new Date(kickoff.getTime() + HOUR) : kickoff,
+        state: activeCycle.state, cycleId: activeCycle.id, revisionId: activeCycle.currentSet.id,
+      }));
+    } };
+  const database = { transaction: async (read) => read(tx) };
+  const select = createOddsReconciliationCandidates({ database, competitionIds: [39], policy: oddsPolicy() });
+  const result = await select(NOW, 3);
+  assert.deepEqual(result.candidates.map(({ fixtureId, forecastCutoffAt }) => [fixtureId, forecastCutoffAt]),
+    [[103, NOW + 25 * 60_000], [102, NOW + 35 * 60_000], [101, undefined]]);
+  assert.equal(result.selectedWithoutForecastOdds, 2);
+  assert.equal(result.backlog, 5);
+  assert.equal(result.forecastPriceReadFailed, false);
+
+  const fallback = await createOddsReconciliationCandidates({ database: { transaction: async (read, { timeout }) => {
+    if (timeout === 5000) throw new Error('Exact price read timed out.');
+    return read(tx);
+  } }, competitionIds: [39], policy: oddsPolicy() })(NOW, 3);
+  assert.deepEqual(fallback.candidates.map(({ fixtureId }) => fixtureId), [101, 105, 106]);
+  assert.equal(fallback.selectedWithoutForecastOdds, 0);
+  assert.equal(fallback.forecastPriceReadFailed, true);
+
+  const unavailable = Array.from({ length: 10 }, (_, i) => fixture(200 + i, 30 + i, 15 + i));
+  const checked = [];
+  const shortlisting = { transaction: async (read) => read({ ...tx, footballFixture: { findMany: async () => unavailable },
+    async $queryRaw(query) {
+      if (query.text?.includes('CASE WHEN c.state')) checked.push(...query.values.filter(value => typeof value === 'string' && value.startsWith('fixture-')));
+      return [];
+    } }) };
+  const bounded = await createOddsReconciliationCandidates({ database: shortlisting, competitionIds: [39], policy: oddsPolicy() })(NOW, 2);
+  assert.equal(checked.length, 6);
+  assert.deepEqual(bounded.candidates.map(({ fixtureId }) => fixtureId), [200, 201]);
+  assert.equal(bounded.selectedWithoutForecastOdds, 0);
+});
+
 test('reconciliation uses one fenced job per staggered slot, reports provider empties, and retries a transient failure', async () => {
   const now = NOW + 5 * 60_000;
   const slot = latestOddsReconciliationSlot(now);
@@ -488,6 +556,29 @@ test('reconciliation uses one fenced job per staggered slot, reports provider em
   const deferred = createOddsReconciliationJob({ ...dependencies, usage: async () => ({ remaining: 3, used: 100, oddsUsed: 5 }) });
   assert.deepEqual(await deferred.handle(envelope.payload, context), { status: 'failed', reason: 'rate-limited', retryable: false });
   assert.equal(requests.length, 2);
+});
+
+test('reconciliation binds priority requests to the cutoff and reports invalid fixtures apart from provider empties', async () => {
+  const slot = latestOddsReconciliationSlot(NOW), forecastCutoffAt = slot + 60_000;
+  const requests = [], reports = [];
+  const summary = (outcomes) => oddsSummary({ requestsDispatched: 1, outcomes });
+  const job = createOddsReconciliationJob({ enabled: () => true, now: () => slot, policy: () => oddsPolicy(),
+    candidates: async () => ({ candidates: [
+      { fixtureId: 101, date: DATE, kickoffAt: KICKOFF, forecastCutoffAt: slot },
+      { fixtureId: 102, date: DATE, kickoffAt: KICKOFF, forecastCutoffAt },
+      { fixtureId: 103, date: DATE, kickoffAt: KICKOFF },
+    ] }), usage: async () => ({ remaining: 100, used: 10, oddsUsed: 2 }), allowance: { floor: 50, spare: 20, reserve: 5 },
+    service: { async importFixture(request) {
+      requests.push(request);
+      return request.fixtureId === 102 ? summary({ 'kickoff-mismatch': 1 }) : oddsSummary({ requestsDispatched: 1, providerEmpty: true });
+    } }, report: (report) => reports.push(report) });
+  const context = { lease: { jobId: oddsHash('priority-odds-job'), attemptId: oddsHash('priority-odds-attempt') },
+    signal: new AbortController().signal, async checkpoint() {}, async recordUsage() {}, remainingMs: () => 300_000 };
+  const envelope = oddsReconciliationEnvelope(slot);
+  assert.deepEqual(await job.handle(envelope.payload, context), { status: 'failed', reason: 'invalid-output', retryable: false });
+  assert.deepEqual(requests.map(({ fixtureId, reconciliationDeadlineAt }) => [fixtureId, reconciliationDeadlineAt]),
+    [[102, forecastCutoffAt], [103, envelope.expiresAt]]);
+  assert.deepEqual(reports.map(({ completed, empty, failed }) => [completed, empty, failed]), [[1, 1, 1]]);
 });
 
 test('odds envelopes carry only the slot and date; nearest dates run first and expire with their slot', () => {

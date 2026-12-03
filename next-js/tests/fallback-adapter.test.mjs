@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { assertProviderFallbackCandidate, isProviderFallbackCurrent, parseProviderFallbackPolicy, parseProviderFallbackRequest } from "../src/server/fallback/fallback-adapter.ts";
+import { parseProviderFallbackCandidate, parseResolvedForecastCandidate } from "../src/server/fallback/fallback-input.ts";
+import { resolveFallbackCandidate } from "../src/server/fallback/fallback-resolution.ts";
+import { forecastSourceReceipts, parseForecastSourceReceipts } from "../src/server/fallback/source-receipts.ts";
 import { getPublicationDeadline } from "../src/domain/calendar.ts";
+import { evidenceSerialize } from "../src/server/evidence/evidence-input.ts";
+import { historyJson } from "../src/server/predictions/history-read.ts";
+import { decodeFallbackStage, encodeFallbackStage, refreshArchiveJson } from "../src/server/refresh/refresh-archive.ts";
 import { evidenceContext, evidenceHash } from "./helpers/evidence-fixtures.mjs";
+import { fallbackAiDenied, fallbackAuthority } from "./helpers/fallback-fixtures.mjs";
 import { FALLBACK_NOW, FALLBACK_JOB, fallbackAdapterSetup, fallbackBounds, fallbackCanonical, fallbackPolicy,
   fallbackRawPrediction, fallbackResponse } from "./helpers/fallback-adapter-fixtures.mjs";
 
@@ -131,6 +138,55 @@ test("incomplete, invalid-sum and endpoint probability boundaries remain unavail
     assert.equal(result.candidate.markets.markets["double-chance"].available, false);
     assert.equal(result.requestsDispatched, 1);
   }
+});
+
+test("approved API-Football rounding reconciles whole-percent 99% and 101% reports and archives the original tokens", async () => {
+  const policy = fallbackPolicy(), reference = `${policy.matchResultMapping.evidenceRef}#api-football-nearest-whole-percent`;
+  for (const [reported, expectedHome] of [[{ home: "90%", draw: "7%", away: "2%" }, 271 / 300],
+    [{ home: "90%", draw: "9%", away: "2%" }, 269 / 300]]) {
+    let allowed = true;
+    const state = fallbackAdapterSetup({ policy, authority: { verifyPercentageRounding: (value) => allowed && value === reference },
+      respond: (url) => fallbackResponse(url, [fallbackRawPrediction(undefined, { predictions: { percent: reported } })]) });
+    const provider = await state.fallback.collect(state.request());
+    assert.equal(provider.status, "candidate");
+    const { candidate } = provider, home = candidate.markets.markets["match-result"], chance = candidate.markets.markets["double-chance"];
+    assert.equal(home.market.probabilities["home-win"], expectedHome);
+    assert.equal(chance.market.probabilities["home-or-draw"], home.market.probabilities["home-win"] + home.market.probabilities.draw);
+    assert.deepEqual(candidate.provenance.percentageRounding, { version: "api-football-nearest-whole-percent-v1", evidenceRef: reference, reported });
+    const expected = { context: state.context, jobId: FALLBACK_JOB, pin: null, evidenceHash: evidenceHash("rounding-evidence") }, ai = fallbackAiDenied();
+    const resolved = resolveFallbackCandidate({ expected, ai, provider, now: FALLBACK_NOW }, fallbackAuthority());
+    assert.equal(resolved.status, "candidate");
+    assert.deepEqual(resolved.candidate.markets["match-result"].provenance.source.percentageRounding, candidate.provenance.percentageRounding);
+    const receipts = forecastSourceReceipts({ ai, provider, audit: resolved.candidate.audit, order: "provider-first" });
+    assert.deepEqual(parseForecastSourceReceipts(JSON.parse(JSON.stringify(receipts))), receipts);
+    const stage = { candidate: resolved.candidate, baseline: resolved.candidate, sources: receipts };
+    const archivedStage = encodeFallbackStage(stage);
+    assert.ok(Object.values(archivedStage).every((value) => typeof value === "string"));
+    assert.deepEqual(decodeFallbackStage(refreshArchiveJson(evidenceSerialize(archivedStage))), stage);
+    const altered = structuredClone(candidate);
+    [altered.provenance.percentageRounding.reported.home, altered.provenance.percentageRounding.reported.draw] = [reported.draw, reported.home];
+    assert.throws(() => parseProviderFallbackCandidate(altered));
+    allowed = false;
+    assert.throws(() => assertProviderFallbackCandidate(candidate, state.context, FALLBACK_JOB, FALLBACK_NOW), /invalid or unavailable/u);
+    assert.deepEqual(parseResolvedForecastCandidate(historyJson(evidenceSerialize(resolved.candidate))), resolved.candidate);
+  }
+});
+
+test("provider rounding approval excludes fractional, incomplete, extreme, and materially inconsistent reports", async () => {
+  for (const percent of [{ home: "60.0%", draw: "25%", away: "16%" }, { home: "60%", draw: "25%", away: null },
+    { home: "98%", draw: "1%", away: "0%" }, { home: "60%", draw: "25%", away: "17%" }]) {
+    const state = fallbackAdapterSetup({ authority: { verifyPercentageRounding: () => true },
+      respond: (url) => fallbackResponse(url, [fallbackRawPrediction(undefined, { predictions: { percent } })]) });
+    const result = await state.fallback.collect(state.request());
+    assert.equal(result.status, "candidate");
+    assert.equal(result.candidate.markets.markets["match-result"].available, false);
+    assert.equal(result.candidate.markets.markets["double-chance"].available, false);
+    assert.equal(result.candidate.provenance.percentageRounding, undefined);
+  }
+  let approvals = 0;
+  const state = fallbackAdapterSetup({ authority: { verifyPercentageRounding: () => ++approvals === 1 },
+    respond: (url) => fallbackResponse(url, [fallbackRawPrediction(undefined, { predictions: { percent: { home: "60%", draw: "25%", away: "16%" } } })]) });
+  assert.equal((await state.fallback.collect(state.request())).reason, "not-authorized");
 });
 
 test("a wrong provider home/away assignment cannot inherit requested fixture provenance", async () => {

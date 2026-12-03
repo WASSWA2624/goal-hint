@@ -28,20 +28,23 @@ type FeaturedOccurrence = Pick<StoredFixtureSnapshot, "fixtureId" | "cycleId" | 
 }>;
 
 /** Use one observed snapshot for the saved official selection and its priced fallback. */
-export async function readUpcomingFeaturedOutcomes(tx: Prisma.TransactionClient, fixtures: readonly FeaturedOccurrence[],
-  asOf: number, oddsPermitted: boolean, locale = "en"): Promise<ReadonlyMap<string, FeaturedPrediction>> {
-  const expected = new Map<string, { cycleId: string; revisionId: string }>();
-  if (!oddsPermitted) return new Map();
+export async function readUpcomingFeaturedCoverage(tx: Prisma.TransactionClient, fixtures: readonly FeaturedOccurrence[],
+  asOf: number, oddsPermitted: boolean, locale = "en") {
+  const expected = new Map<string, { cycleId: string; revisionId: string; kickoffAt: number }>();
+  const eligible = new Set<string>();
+  const available = new Map<string, FeaturedPrediction>();
+  if (!oddsPermitted) return { eligible, available };
   for (const { fixtureId, cycleId, cycle, kickoffAt, status, forecast } of fixtures) {
     if (status !== "scheduled" || cycle?.state !== "open" || !cycleId || kickoffAt === null || !forecast ||
         asOf >= getPublicationDeadline(kickoffAt) || forecast.publishedAt > asOf) continue;
-    expected.set(fixtureId, { cycleId, revisionId: forecast.revisionId });
+    expected.set(fixtureId, { cycleId, revisionId: forecast.revisionId, kickoffAt });
   }
-  if (!expected.size) return new Map();
-  const applicable = (await readForecastPricingOccurrences(tx, [...expected.keys()], asOf, expected)).filter(({ state }) => state === "open");
+  if (!expected.size) return { eligible, available };
+  const applicable = (await readForecastPricingOccurrences(tx, [...expected.keys()], asOf, expected)).filter(({ fixtureId, kickoff, state }) =>
+    state === "open" && kickoff.getTime() === expected.get(fixtureId)?.kickoffAt);
   const official = await readOfficialFeaturedDecisions(tx, applicable.map(({ revisionId }) => revisionId), asOf);
-  const available = new Map<string, FeaturedPrediction>();
   for (const { fixtureId, revisionId } of applicable) {
+    eligible.add(fixtureId);
     const decision = official.get(revisionId);
     const pick = decision?.status === "priced" ? toFeaturedLocalDecision(decision, locale) : null;
     if (pick) available.set(fixtureId, pick);
@@ -49,7 +52,12 @@ export async function readUpcomingFeaturedOutcomes(tx: Prisma.TransactionClient,
   const remaining = applicable.filter(({ fixtureId }) => !available.has(fixtureId)).map(({ fixtureId }) => fixtureId);
   for (const [fixtureId, pick] of await readPricedForecastFallbacks(tx, remaining, asOf, oddsPermitted, locale, expected))
     available.set(fixtureId, pick);
-  return available;
+  return { eligible, available };
+}
+
+export async function readUpcomingFeaturedOutcomes(tx: Prisma.TransactionClient, fixtures: readonly FeaturedOccurrence[],
+  asOf: number, oddsPermitted: boolean, locale = "en"): Promise<ReadonlyMap<string, FeaturedPrediction>> {
+  return (await readUpcomingFeaturedCoverage(tx, fixtures, asOf, oddsPermitted, locale)).available;
 }
 
 /** Reuse the accepted Local Engine distributions for display and read-only decision comparisons. */

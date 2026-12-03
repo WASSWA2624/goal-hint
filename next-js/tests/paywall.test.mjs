@@ -8,6 +8,7 @@ import { mergeLiveDetail } from '../src/domain/live-refresh.ts';
 import { appendFeedPage, initialLoadedFeed, replaceFeedPages } from '../src/domain/feed-pagination.ts';
 import { createGatedReads } from '../src/server/members/gated-reads.ts';
 import { createViewerAccess } from '../src/server/members/viewer-access.ts';
+import { memberTokenHash } from '../src/server/members/member-sessions.ts';
 import { defaultSubscriptionSettings } from '../src/domain/subscription-settings.ts';
 import { createMatchFeedHandler } from '../src/server/matches/feed-http.ts';
 import { publicMatchFailure } from '../src/server/matches/public-http.ts';
@@ -175,6 +176,34 @@ test('admission permits confirmed Off access and verified ownership does not byp
   assert.deepEqual(await read(), free);
   account.phoneVerifiedAt = at;
   assert.deepEqual(await read(), { ...free, signedIn: true });
+});
+
+test('an account override requires paid access only for that account and updates existing sessions', async () => {
+  const at = new Date(now), selected = 'a'.repeat(43), inherited = 'b'.repeat(43);
+  const member = { accountId: 'member', phone: '256700000187', passwordHash: 'registered', blockedAt: null,
+    memberAdmittedAt: at, phoneVerifiedAt: null, lastSeenAt: at, entitled: 0 };
+  const accounts = new Map([[memberTokenHash(selected), { ...member, paidAccessOverride: 1n }],
+    [memberTokenHash(inherited), { ...member, accountId: 'other', paidAccessOverride: false }]]);
+  const resolve = createViewerAccess({ now: () => +at,
+    settings: async () => ({ settings: defaultSubscriptionSettings, source: 'stored' }),
+    services: async () => ({ config: { production: false, cookies: { session: 'owner' } }, auth: null,
+      database: { query: run => run({ $queryRaw: async (sql, ...values) => {
+        assert.match(sql.join(''), /a\.paidAccessOverride/u);
+        const account = accounts.get(values.find(value => typeof value === 'string'));
+        return account ? [account] : [];
+      } }) } }),
+  });
+  const read = token => resolve(name => name === 'goal-hint-member' ? token : undefined);
+  assert.deepEqual(await read(selected), { tier: 'free', signedIn: true, mode: 'on' });
+  assert.deepEqual(await read(inherited), { tier: 'full', signedIn: true, mode: 'off' });
+  assert.deepEqual(await read(), { tier: 'free', signedIn: false, mode: 'off' });
+
+  const account = accounts.get(memberTokenHash(selected));
+  account.entitled = 1;
+  assert.deepEqual(await read(selected), { tier: 'full', signedIn: true, mode: 'on' });
+  account.entitled = 0;
+  account.paidAccessOverride = false;
+  assert.deepEqual(await read(selected), { tier: 'full', signedIn: true, mode: 'off' });
 });
 
 test('free and failing resolvers never read slips and malformed gated bodies fail closed', async () => {

@@ -25,19 +25,23 @@ export const mobileMatchCardStyles = css`
 
   [data-desktop-only] { display: none; }
   [data-ledger-meta] {
-    display: flex; grid-area: meta; align-items: center;
+    display: grid; grid-area: meta;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--gh-spacing-1);
     min-inline-size: 0;
     overflow: hidden;
   }
   [data-mobile-kickoff] {
-    display: flex; flex: none; align-items: center;
+    display: flex; align-items: center;
     gap: var(--gh-spacing-1);
     color: ${({ theme }) => theme.color.mutedText};
     font-size: var(--gh-font-secondary);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
-    time { display: flex; gap: var(--gh-spacing-1); }
+    time {
+      display: flex; flex-wrap: wrap; min-inline-size: 0;
+      gap: var(--gh-spacing-0_5) var(--gh-spacing-1);
+    }
   }
   [data-mobile-kickoff] [data-match-number] {
     display: grid; flex: none; place-items: center;
@@ -49,7 +53,7 @@ export const mobileMatchCardStyles = css`
     line-height: var(--gh-leading-solid);
   }
   [data-mobile-competition] {
-    display: flex; flex: 1 1 0; align-items: center;
+    display: flex; align-items: center;
     gap: var(--gh-spacing-1);
     min-inline-size: 0;
     color: ${({ theme }) => theme.color.mutedText};
@@ -57,6 +61,7 @@ export const mobileMatchCardStyles = css`
   }
   [data-mobile-country], [data-mobile-league] { display: contents; }
   [data-mobile-country] > [data-country-flag], [data-mobile-league] > [data-competition-logo] { display: none; }
+  [data-competition-separator] { flex: none; }
   [data-country-name], [data-league-name] { ${singleLineCardText} }
   [data-country-name] { flex: 0 1 auto; max-inline-size: 50%; }
   [data-league-name] { flex: 1 1 0; }
@@ -109,7 +114,7 @@ export const mobileMatchCardStyles = css`
   [data-leg-odds] [data-number-label] { color: ${({ theme }) => theme.color.mutedText}; }
 
   > [data-stack-result] {
-    display: flex; grid-area: status; justify-content: flex-end; justify-self: end; min-inline-size: 0;
+    display: flex; grid-area: status; align-self: start; justify-content: flex-end; justify-self: end; min-inline-size: 0;
     [data-match-status] { inline-size: auto; min-block-size: var(--gh-size-5); font-size: var(--gh-font-caption); }
   }
 `;
@@ -122,7 +127,7 @@ export function MobileMatchKickoff({ kickoff, messages, prefix, desktopDateWithY
     {kickoff === null ? <span data-kickoff-unknown data-mobile-date>{messages.text("match.kickoffUnknown")}</span>
       : <time data-kickoff dateTime={toUtcIsoString(kickoff)} title={messages.reportingInstant(kickoff)}>
         <VisuallyHidden>{messages.text("match.kickoff")}: </VisuallyHidden>
-        <span data-kickoff-date data-date data-mobile-date data-mobile-only={desktopDateWithYear ? "" : undefined}>{messages.shortKickoffDate(kickoff)}</span>
+        <span data-kickoff-date data-date data-mobile-date data-mobile-only={desktopDateWithYear ? "" : undefined}>{messages.shortKickoffDate(kickoff, true, "weekday")}</span>
         {desktopDateWithYear && <span data-desktop-only data-desktop-kickoff-date>{messages.shortKickoffDate(kickoff, true, "numeric")}</span>}
         <span data-kickoff-time data-clock data-mobile-clock>{messages.kickoffTime(kickoff)}</span>
       </time>}
@@ -138,6 +143,7 @@ export function MobileMatchCompetition({ league, country, logo, flag, offline = 
       <CompetitionCountryFlag country={country} url={flag} offline={offline} />
       {countryName && <span data-country-name title={countryName}>{countryName}</span>}
     </span>}
+    {countryName && <span data-mobile-only data-competition-separator aria-hidden="true">-</span>}
     <span data-ledger-league data-mobile-league data-competition>
       <CompetitionLogo url={offline ? null : logo} country={country} allowLocal={allowLocalLogo} />
       <span data-league-name data-ledger-name title={league}>{league}</span>

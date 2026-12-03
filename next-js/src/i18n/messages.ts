@@ -179,12 +179,13 @@ function buildMessages(language: string, translations: Partial<MessageCatalog>, 
     reportingTime(value: UtcInstant): string {
       return times.format(displayInstant(value));
     },
-    /** Day first with an optional year, in the kickoff clock's display zone. */
-    shortKickoffDate(value: UtcInstant, includeYear = false, format: "short" | "numeric" = "short"): string {
-      const date = format === "numeric" ? numericDates : includeYear ? instants : instantDays;
+    /** Day first with an optional year and short weekday, in the kickoff clock's display zone. */
+    shortKickoffDate(value: UtcInstant, includeYear = false, format: "short" | "numeric" | "weekday" = "short"): string {
+      const date = format === "numeric" ? numericDates : format === "weekday" ? publicationDates : includeYear ? instants : instantDays;
       const parts = date.formatToParts(displayInstant(value));
       const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((entry) => entry.type === type)!.value;
-      return `${part("day")}-${part("month")}${includeYear ? `-${part("year")}` : ""}`;
+      const label = `${part("day")}-${part("month")}${includeYear ? `-${part("year")}` : ""}`;
+      return format === "weekday" ? `${part("weekday")}, ${label}` : label;
     },
     /** Match kickoff in 24-hour time and the configured display zone. */
     kickoffTime(value: UtcInstant): string {

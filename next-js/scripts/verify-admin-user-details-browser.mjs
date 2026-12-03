@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 const primary = "00000000-0000-4000-8000-000000000100";
+const blocked = "00000000-0000-4000-8000-000000000103";
 const withoutPayments = "00000000-0000-4000-8000-000000000106";
 const panels = [
   { name: "Overview", label: "Phone number", actions: 2 },
@@ -125,6 +126,53 @@ async function checkScrollingFooter(page, origin, profile) {
   assert.ok(before && after && Math.abs(before.y - after.y) <= tolerance, `${profile.label} footer moved when Access History scrolled.`);
 }
 
+async function checkPaidAccessOverride(page, origin, detail, profile) {
+  async function openAccess(account) {
+    await account.getByRole("tab", { name: "Access", exact: true }).click();
+    const setting = account.getByRole("tabpanel", { name: "Access", exact: true }).locator("[data-user-paid-access]");
+    await setting.waitFor();
+    return setting;
+  }
+  async function submit(dialog, button, enabled) {
+    const [response] = await Promise.all([
+      page.waitForResponse(response => response.url() === `${origin}/api/admin/users/${primary}` && response.request().method() === "POST"),
+      dialog.getByRole("button", { name: button, exact: true }).click(),
+    ]);
+    assert.deepEqual(response.request().postDataJSON(), { action: "set-paid-access-override", enabled });
+    assert.equal(response.status(), 200, `${profile.label} saves the selected user's setting.`);
+    const { access } = await response.json();
+    assert.equal(access.paidAccessOverride, enabled);
+    assert.equal(access.paidAccess, enabled ? "on" : "off");
+    assert.equal(access.globalPaidAccess, "off");
+    await dialog.waitFor({ state: "hidden" });
+  }
+
+  let setting = await openAccess(detail);
+  const enable = setting.getByRole("button", { name: "Turn on for this user", exact: true });
+  await setting.getByText("Follows global setting (Off)", { exact: true }).waitFor();
+  await enable.click();
+  const confirmation = page.getByRole("dialog", { name: "Turn on Paid Access for this user?" });
+  await confirmation.getByText("Any enabled wallet auto-renewal can resume for this user.", { exact: true }).waitFor();
+  await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
+  await confirmation.waitFor({ state: "hidden" });
+  assert.equal(await enable.evaluate(button => document.activeElement === button), true);
+  await setting.getByText("Off", { exact: true }).waitFor();
+  await enable.click();
+  await submit(confirmation, "Turn on Paid Access", true);
+  await setting.getByText("User override · Global setting Off", { exact: true }).waitFor();
+
+  const blockedSetting = await openAccess(await openAccount(page, origin, blocked));
+  assert.equal(await blockedSetting.getByRole("button", { name: "Turn on for this user", exact: true }).isDisabled(), true);
+  await blockedSetting.getByText("Off", { exact: true }).waitFor();
+  setting = await openAccess(await openAccount(page, origin, primary));
+  await setting.getByText("On", { exact: true }).waitFor();
+  await setting.getByRole("button", { name: "Follow global setting", exact: true }).click();
+  const revert = page.getByRole("dialog", { name: "Follow the global Paid Access setting?" });
+  await revert.getByText("Wallet auto-renewal pauses for this user while Paid Access is off.", { exact: true }).waitFor();
+  await submit(revert, "Use global setting", false);
+  await setting.getByText("Follows global setting (Off)", { exact: true }).waitFor();
+}
+
 const { values } = parseArgs({ options: {
   origin: { type: "string" },
   "playwright-module": { type: "string" },
@@ -154,10 +202,11 @@ try {
       await page.waitForFunction(mode => document.querySelector('meta[name="color-scheme"]')?.content === mode, profile.colorScheme);
       const gaps = [];
       for (const panel of panels) gaps.push(await checkTab(detail, profile, panel));
+      await checkPaidAccessOverride(page, fixture.origin, detail, profile);
       const empty = await openAccount(page, fixture.origin, withoutPayments);
       gaps.push(await checkTab(empty, profile, { name: "Payments", label: "No payment records.", actions: 0 }));
       if (profile.mobile) await checkScrollingFooter(page, fixture.origin, profile);
-      console.log(`PASS ${profile.label}: Overview fields and Copy, all five tabs, empty payments, and action footer placement (visible gaps ${Math.min(...gaps).toFixed(1)}–${Math.max(...gaps).toFixed(1)}px)`);
+      console.log(`PASS ${profile.label}: Overview fields and Copy, all five tabs, per-user Paid Access, empty payments, and action footer placement (visible gaps ${Math.min(...gaps).toFixed(1)}–${Math.max(...gaps).toFixed(1)}px)`);
     } finally {
       await context.close();
     }

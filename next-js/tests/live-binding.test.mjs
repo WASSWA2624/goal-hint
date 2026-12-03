@@ -439,6 +439,37 @@ test('owner approvals verify exact references per requirement and readiness name
   (error) => error instanceof LiveConfigurationError && error.issues.some((issue) => issue.includes('GOAL_HINT_OPERATION_SCOPE')));
 });
 
+test('live provider rounding requires its own approval at resolution and publication', () => {
+  const policy = parseRuntimePolicy(refsEnv), refs = liveReferences(policy), fallbackPolicy = providerFallbackPolicy(refs);
+  const reference = `${refs.freshness}#api-football-nearest-whole-percent`;
+  const selection = selectionPolicy(policy, refs, liveWorkload(150000, 12, 'Mega', 900));
+  const grant = (requirement) => ownerEvidenceVerifier(parseOwnerApprovals({ version: 1, owner: 'Synthetic owner', approvals: [
+    { requirement, reference, approvedAt: '2026-10-10', decision: 'Synthetic confirmation.' },
+    { requirement: 'football-public-rights', reference: refs.publicRights, approvedAt: '2026-10-10', decision: 'Synthetic display rights.' },
+  ] }));
+  let check = grant('freshness-policy');
+  const { providerFallback, fallback, publication } = createLiveAuthorities({ policy, verify: (...args) => check(...args), refs, selection,
+    statusEvidenceRef: `${refs.freshness}#status`, resultPolicy: () => null });
+  const context = { jobId: 'a'.repeat(64), context: { fixtureId: 'example-fixture' } };
+  const strictSource = { provider: 'api-football', jobId: context.jobId };
+  const correctedSource = { ...strictSource, percentageRounding: { evidenceRef: reference } };
+  const verifyProvider = (provenance) => fallback.verifyProvider({ context: context.context, policyVersion: fallbackPolicy.version, provenance }, context);
+  const verifyPublication = (source) => publication.verifyCandidate({ candidate: { markets: { 'match-result': { available: true,
+    provenance: { kind: 'api-football', policyVersion: fallbackPolicy.version, policyEvidenceRef: fallbackPolicy.evidenceRef, source } } } } });
+  assert.equal(providerFallback.verifyPercentageRounding(reference), false);
+  assert.equal(verifyProvider(strictSource), true);
+  assert.equal(verifyProvider(correctedSource), false);
+  assert.equal(verifyPublication(strictSource), true);
+  assert.equal(verifyPublication(correctedSource), false);
+  check = grant('football-prediction-rounding');
+  assert.equal(providerFallback.verifyPercentageRounding(reference), true);
+  assert.equal(providerFallback.verifyPercentageRounding(`${reference}-other`), false);
+  assert.equal(verifyProvider(correctedSource), true);
+  assert.equal(verifyPublication(correctedSource), true);
+  check = grant('freshness-policy');
+  assert.equal(verifyPublication(correctedSource), false);
+});
+
 test('slow per-minute plans wait out the rolling minute and skip cutoffs the queue cannot reach', () => {
   const free = liveWorkload(100, 1, 'Free', 10), mega = liveWorkload(150_000, 12, 'Mega', 900);
   assert.equal(free.pacing, 'slow'); assert.equal(mega.pacing, 'standard');

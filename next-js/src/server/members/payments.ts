@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { formatPaymentReference, parseTransactionId, paymentRules, transactionKey, type PaymentFields, type PaymentStatus, type PaymentView } from "../../domain/payment.ts";
 import { validMobilePhone } from "../../domain/phone-mobile.ts";
 import { termsNotice } from "../../domain/terms-notice.ts";
-import { manualPaymentProvider } from "../../domain/subscription-settings.ts";
+import { effectiveSubscriptionSettings, manualPaymentProvider } from "../../domain/subscription-settings.ts";
 import { writeOwnerAudit } from "../admin/audit.ts";
 import type { AnalyticsConfig } from "../analytics/analytics-config.ts";
 import { DatabaseOperationError, type DatabaseRuntime } from "../database/client.ts";
@@ -80,7 +80,7 @@ export function createPayments({ database, config, now = Date.now }: {
           const at = new Date(now()), current = await currentMember(tx, member, at);
           if (!current) return rollback({ status: "refused" });
           // Shares confirmation's global lock, so a simultaneous owner approval cannot slip past this lookup.
-          const settings = await lockSettings(tx, "system", at);
+          const settings = effectiveSubscriptionSettings(await lockSettings(tx, "system", at), current.account.paidAccessOverride);
           if (!subscriptionCheckoutPublished(settings, config.production === true)) return rollback({ status: "refused" });
           const plan = topUp === null && fields.planId ? await tx.subscriptionPlan.findUnique({ where: { id: fields.planId } }) : null;
           if (topUp === null && !plan?.active || manualPaymentProvider(settings, fields.network).reason !== null

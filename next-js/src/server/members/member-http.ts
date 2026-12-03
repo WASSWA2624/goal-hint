@@ -8,6 +8,7 @@ import { cookie, isSameOrigin, json, privateHeaders, readCookie, redirect } from
 import { createMemberSessions, memberCookieName, type MemberIdentity, type MemberSessions } from "./member-sessions.ts";
 import { memberLogoutResponse, revokeLogoutSession } from "./member-logout.ts";
 import { isDevelopmentDemo } from "../../domain/development-demo.ts";
+import { effectivePaywallMode } from "../../domain/subscription-settings.ts";
 import { settingsServiceFor, type SettingsState } from "./settings.ts";
 import { createAccessCodes, type AccessCodes } from "./access-codes.ts";
 import { createMemberAuth, type MemberAuth } from "./member-auth.ts";
@@ -98,14 +99,16 @@ type MemberRouteOptions = Readonly<{ services?: MemberServicesSource; access: "s
 
 /** One same-origin and mode guard for member writes; sign-out can always clear the browser cookie. */
 export function memberRoute(handler: (context: MemberContext) => Promise<Response>, { services = getMemberServices, access }: MemberRouteOptions) {
+  const closed = () => json({ error: "closed", message: "Subscriptions are not open yet." }, 403);
   return async (request: Request): Promise<Response> => {
     if (!isSameOrigin(request)) return json({ error: "forbidden", message: memberRefusal }, 403);
     try {
       const resolved = await services();
       if (access === "sign-out") return await handler({ request, services: resolved, member: null });
-      if (resolved.settings.settings?.paywallMode === "off" && access === "member") return json({ error: "closed", message: "Subscriptions are not open yet." }, 403);
-      if (!resolved.settings.settings || !resolved.sessions) return json({ error: "unavailable", message: "Member access is unavailable. Try again later." }, 503);
+      if (!resolved.settings.settings || !resolved.sessions) return access === "member" && resolved.settings.settings?.paywallMode === "off"
+        ? closed() : json({ error: "unavailable", message: "Member access is unavailable. Try again later." }, 503);
       const member = access === "sign-in" ? null : await resolved.sessions.verify(readCookie(request, memberCookieName(resolved.config.production)));
+      if (access === "member" && effectivePaywallMode(resolved.settings.settings.paywallMode, member?.paidAccessOverride) === "off") return closed();
       if (access !== "sign-in" && !member) return json({ error: "forbidden", message: memberRefusal }, 403);
       return await handler({ request, services: resolved, member });
     } catch { return json({ error: "unavailable", message: "Member access is unavailable. Try again later." }, 503); }

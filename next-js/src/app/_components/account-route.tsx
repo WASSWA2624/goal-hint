@@ -24,7 +24,7 @@ import { AppLoading } from "@/components/navigation/navigation-progress";
 import { logoutUnconfirmedStatus, memberLandingPath, memberNextPath, memberReturnPath, passwordResetSuccessStatus, subscriptionReturnPath } from "@/domain/member-navigation";
 import { matchesHref } from "@/domain/navigation-paths";
 import { publicSupportContactSettings } from "@/domain/public-subscription-settings";
-import { hasManualPaymentProvider } from "@/domain/subscription-settings";
+import { effectiveSubscriptionSettings, hasManualPaymentProvider } from "@/domain/subscription-settings";
 import { checkoutOpenStatuses } from "@/domain/checkout";
 import { formatSubscriptionExpiry } from "@/domain/subscription-expiry";
 import { accountSection, accountSectionHref } from "@/domain/account-navigation";
@@ -141,7 +141,7 @@ export function createAccountRoute({ services = getMemberServices, plans = readP
       async function WorkspaceData() {
         const member = verified, resolved = await readServices();
         if (!resolved) return unavailablePanel;
-        const settings = resolved.settings.settings;
+        const settings = effectiveSubscriptionSettings(resolved.settings.settings, member.paidAccessOverride);
         const mode = settings?.paywallMode, unavailable = mode === undefined;
         const canReadReferrals = member.phoneVerified === true, contact = contactFor(settings);
         const now = new Date();

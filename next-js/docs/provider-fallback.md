@@ -49,10 +49,23 @@ Official API-Sports material was reviewed on **9 October 2026 EAT**:
 | Exact score | Optional scope approval and a separately validated score distribution. | Disabled; no exact-score candidate is produced. |
 
 Winner names, `win_or_draw`, advice, goal-threshold strings, comparison metrics
-and odds cannot manufacture missing probabilities. Values are not averaged,
-renormalized or chosen because a provider percentage is larger. A documented
-endpoint or coverage flag does not establish usable probability coverage for an
-individual fixture.
+and odds cannot manufacture missing probabilities. A documented endpoint or
+coverage flag leaves individual fixture coverage uncertain.
+
+The shared probability validator is strict. If API-Football's nearest-whole-percent
+reporting is confirmed, record that evidence in the owner register under
+`football-prediction-rounding` with the configured freshness-policy reference
+followed by `#api-football-nearest-whole-percent`. Deploy readers that support
+the correction receipt before enabling the approval. The worker loads approvals
+on startup and checks that approval again before issuing or publishing a correction.
+The rule accepts complete `1%` through `99%` outcome strings totaling `99%` or `101%`.
+Each outcome moves by one-third of a percentage point toward a total of `100%`,
+within the half-point rounding interval. The receipt preserves the original
+strings and evidence reference. Regular validation and double-chance derivation
+then use the corrected distribution. Missing values, endpoints of the probability
+range and larger errors remain unavailable. Sealed archived corrections retain
+their original evidence. [Rounding rule](../src/server/football/api-football-prediction-rounding.ts),
+[Live authority](../src/server/live/live-authorities.ts).
 
 ## Private caller and authority boundaries
 

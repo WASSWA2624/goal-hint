@@ -5,6 +5,7 @@ import { readReferralAttribution, referralCookieName } from "./referral-attribut
 import { memberAuthPath, memberHomePath, memberLandingPath, memberReturnPath, subscriptionReturnPath } from "../../domain/member-navigation.ts";
 import { matchesHref } from "../../domain/navigation-paths.ts";
 import { noCredit, type SubscriptionSummary } from "../../domain/subscription-summary.ts";
+import { effectiveSubscriptionSettings } from "../../domain/subscription-settings.ts";
 import { clientAddress, cookie, isSameOrigin, json, readCookie, readLimitedBody } from "../http/private-http.ts";
 import { timedRequestPhase } from "../http/request-timing.ts";
 import { getMemberAuthServices, getMemberServices, type MemberAuthServicesSource, type MemberServices, type MemberServicesSource } from "./member-http.ts";
@@ -143,11 +144,12 @@ export function createMemberSessionHandler(source: MemberServicesSource = () => 
       if (!services.sessions) return json({ phone: null, error: "unavailable" }, 503);
       const member = await services.sessions.verify(readCookie(request, memberCookieName(services.config.production)));
       const administrator = !!member && !member.blocked && member.administrator === true && isMemberAdminPhone(member.phone);
+      const settings = effectiveSubscriptionSettings(services.settings?.settings, member?.paidAccessOverride);
       const identity = { phone: member?.phone ?? null, administrator,
         ...(!member?.blocked && member?.referralCode ? { referralCode: member.referralCode } : {}),
-        freeContentAccess: allowsContentWithoutSubscription(services.settings, !!member && !member.blocked) };
-      const salesOpen = subscriptionCheckoutPublished(services.settings?.settings, services.config.production)
-        || !!services.checkout?.flutterwaveReady && flutterwaveCheckoutPublished(services.settings?.settings,
+        freeContentAccess: allowsContentWithoutSubscription(services.settings, !!member && !member.blocked, member?.paidAccessOverride) };
+      const salesOpen = subscriptionCheckoutPublished(settings, services.config.production)
+        || !!services.checkout?.flutterwaveReady && flutterwaveCheckoutPublished(settings,
           services.config.production && services.checkout.flutterwaveMode !== "sandbox");
       const subscription: SubscriptionSummary = { activeUntil: null, paymentPending: false,
         canSubscribe: salesOpen && !member?.blocked && !administrator, ...noCredit };
@@ -161,7 +163,7 @@ export function createMemberSessionHandler(source: MemberServicesSource = () => 
       const codes = services.codes;
       if (!codes) return json({ ...identity, subscription: null });
       // A chain that ended (or ends within the lead) renews from credit on this request when auto-renewal is on.
-      if (services.settings?.settings?.paywallMode === "on") {
+      if (settings?.paywallMode === "on") {
         try { await timedRequestPhase("member-session-renew", () => codes.renewDue(member.accountId)); } catch { /* The summary below still answers. */ }
       }
       const status = await timedRequestPhase("member-session-access", () => codes.subscriptionStatus(member)).catch(() => undefined);

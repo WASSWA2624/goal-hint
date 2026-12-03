@@ -14,6 +14,7 @@ import { localGoalModelVersion } from "../intelligence/local-goals-model.ts";
 import type { FallbackRefreshRequest } from "../fallback/fallback-service.ts";
 import { API_FOOTBALL_CONTRACT_VERSION, type ApiFootballEndpoint, type ApiFootballResult } from "../football/api-football-contract.ts";
 import type { NormalizedFixture, RegulationScoreCandidate } from "../football/api-football-normalize.ts";
+import { apiFootballRoundingRef } from "../football/api-football-prediction-rounding.ts";
 import type { CatalogAuthority } from "../football/catalog-contract.ts";
 import type { OddsAuthority, OddsPolicy } from "../odds/odds-contract.ts";
 import { oddsRequestParameters } from "../odds/odds-input.ts";
@@ -100,6 +101,8 @@ export function createLiveAuthorities(options: Readonly<{
   const now = () => options.clock?.now() ?? utcInstantFromEpochMilliseconds(Date.now());
   const football = () => assertOperationAllowed(policy, "football", verify);
   const publish = () => assertOperationAllowed(policy, "publication", verify);
+  const verifyPercentageRounding = (evidenceRef: string) => evidenceRef === apiFootballRoundingRef(refs.freshness) &&
+    verify(evidenceRef, "football-prediction-rounding");
   const expected = Object.freeze({
     selection: parseSelectionPolicy(options.selection), cutoff: cutoffPolicy(refs) as CutoffPolicy, lifecycle: lifecyclePolicy(refs) as LifecyclePolicy,
     publication: publicationPolicy(refs) as PublicationPolicy, evidence: evidencePolicy(refs), fallback: providerFallbackPolicy(refs) as ProviderFallbackPolicy,
@@ -161,8 +164,11 @@ export function createLiveAuthorities(options: Readonly<{
       if (!verify(refs.publicRights, "football-public-rights")) return false;
       return Object.values(input.candidate.markets).every((market) => {
         if (!market.available) return true;
-        if (market.provenance.kind === "api-football") return market.provenance.policyVersion === expected.fallback.version &&
-          market.provenance.policyEvidenceRef === expected.fallback.evidenceRef;
+        if (market.provenance.kind === "api-football") {
+          const rounding = market.provenance.source.percentageRounding;
+          return market.provenance.policyVersion === expected.fallback.version && market.provenance.policyEvidenceRef === expected.fallback.evidenceRef &&
+            (rounding === undefined || verifyPercentageRounding(rounding.evidenceRef));
+        }
         if (market.provenance.kind === "local-engine") {
           if (!verify(refs.retention, "football-private-use")) return false;
           if (isLocalFirstForecastCascade(input.candidate.audit.sourceCascade)) return options.localFirstForecasts === true &&
@@ -209,6 +215,7 @@ export function createLiveAuthorities(options: Readonly<{
     verifyContext: (context) => context.provider === "api-football" && context.cycleId !== null && context.runId !== null,
     verifyPolicy: (value) => same(value, expected.fallback),
     verifyMapping: (mapping, _context, value) => same(mapping, expected.fallback.matchResultMapping) && same(value, expected.fallback),
+    verifyPercentageRounding,
     verifyObservation: (result, request) => pages(result, "predictions", now()) &&
       result.provenance.every((page) => page.requestParameters.fixture === String(request.context.externalFixtureId)),
     verifySourceUrl: (url, value) => url === expected.fallback.sourceUrl && same(value, expected.fallback),
@@ -221,7 +228,8 @@ export function createLiveAuthorities(options: Readonly<{
       (context.pin === null || options.aiModel !== undefined && context.pin.modelVersionId === options.aiModel.id),
     verifyAi: (result, context) => context.pin === null ? unconfiguredAi(result) : options.verifyPrimary?.(result, context) === true,
     verifyProvider: (candidate, context) => candidate.provenance.provider === "api-football" && candidate.provenance.jobId === context.jobId &&
-      candidate.policyVersion === expected.fallback.version && same(candidate.context, context.context),
+      candidate.policyVersion === expected.fallback.version && same(candidate.context, context.context) &&
+      (candidate.provenance.percentageRounding === undefined || verifyPercentageRounding(candidate.provenance.percentageRounding.evidenceRef)),
   });
   const verifyFallbackRequest = (request: FallbackRefreshRequest) =>
     (request.expected.pin === null ? unconfiguredAi(request.ai) : options.verifyPrimary?.(request.ai, request.expected) === true) &&

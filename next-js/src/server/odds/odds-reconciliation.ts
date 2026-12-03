@@ -1,7 +1,7 @@
 import "server-only";
 
 import { z } from "zod";
-import { addReportingDays, getReportingDate, getReportingDayBounds, utcInstantFromEpochMilliseconds } from "../../domain/calendar.ts";
+import { addReportingDays, getPublicationDeadline, getReportingDate, getReportingDayBounds, utcInstantFromEpochMilliseconds } from "../../domain/calendar.ts";
 import { total15Selections } from "../../domain/extended-markets.ts";
 import { binaryGoalTotalOddsMapping, launchOddsMapping } from "../../domain/odds-markets.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
@@ -9,6 +9,7 @@ import { evidenceFingerprint } from "../evidence/evidence-input.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 import { jobInstant, parseJobEnvelope } from "../jobs/job-input.ts";
 import { defineJob, type JobOutcome } from "../jobs/job-registry.ts";
+import { readUpcomingFeaturedCoverage } from "../matches/upcoming-featured-pick.ts";
 import { OddsError, type OddsPolicy } from "./odds-contract.ts";
 import { oddsPolicyHash, oddsScopeKey } from "./odds-input.ts";
 import { oddsJobOutcome, oddsQuotaAllows, PRE_MATCH_PROVIDER_LOOKAHEAD_DAYS, type OddsQuotaAllowance, type OddsQuotaUsage } from "./odds-jobs.ts";
@@ -24,6 +25,7 @@ const ODDS_RECONCILIATION_TYPE = "odds.reconcile";
 export const ODDS_RECONCILIATION_MS = 30 * MINUTE;
 export const ODDS_RECONCILIATION_FIXTURE_LIMIT = 24;
 export const ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS = 8_000;
+const FORECAST_COVERAGE_BATCHES = 3;
 
 const interval = z.number().int().min(15 * MINUTE).max(HOUR).refine(value => DAY % value === 0 && value % MINUTE === 0);
 const payload = z.strictObject({ slot: jobInstant, intervalMs: interval })
@@ -47,10 +49,14 @@ const requiredMarkets = launchOddsMapping.map(({ betId, betName, selections }) =
 const marketIds = requiredMarkets.map(({ betId }) => betId);
 
 type Coverage = "complete" | "missing-odds" | "missing-market" | "missing-selection" | "stale-near-kickoff";
-type Candidate = Readonly<{ fixtureId: number; date: string; kickoffAt: number; reason: Exclude<Coverage, "complete"> }>;
+type Candidate = Readonly<{ fixtureId: number; date: string; kickoffAt: number; forecastCutoffAt?: number }>;
+type ForecastCandidate = Readonly<{
+  candidate: Candidate & { forecastCutoffAt: number };
+  fixture: Parameters<typeof readUpcomingFeaturedCoverage>[1][number];
+}>;
 type CandidateSelection = Readonly<{ candidates: readonly Candidate[]; coverage: Readonly<Record<Coverage, number>>;
   providerEmpty: number; providerFailures: number; catalogUnavailable: number; deferred: number; backlog: number;
-  captured: number; priceAgeP95Ms: number | null }>;
+  captured: number; selectedWithoutForecastOdds: number; forecastPriceReadFailed: boolean; priceAgeP95Ms: number | null }>;
 
 /** Existing mapped markets and exact labels, across the same recorded books available to price consumers. */
 export function preMatchOddsCoverage(quote: StoredCurrentBookmakerQuotes | undefined, nearKickoff: boolean, now: number): Coverage {
@@ -93,15 +99,20 @@ export function createOddsReconciliationCandidates({ database, competitionIds, p
     const coverage = { complete: 0, "missing-odds": 0, "missing-market": 0, "missing-selection": 0, "stale-near-kickoff": 0 };
     const counts = { providerEmpty: 0, providerFailures: 0, catalogUnavailable: 0, deferred: 0, captured: 0 };
     const candidates: (Candidate & { checkedAt: number })[] = [], priceAges: number[] = [];
-    if (externalIds.length === 0) return { candidates, coverage, ...counts, backlog: 0, priceAgeP95Ms: null };
+    const forecastCandidates: ForecastCandidate[] = [];
+    if (externalIds.length === 0) return { candidates, coverage, ...counts, backlog: 0,
+      selectedWithoutForecastOdds: 0, forecastPriceReadFailed: false, priceAgeP95Ms: null };
     const today = getReportingDate(utcInstantFromEpochMilliseconds(now));
     const { endExclusive } = getReportingDayBounds(addReportingDays(today, PRE_MATCH_PROVIDER_LOOKAHEAD_DAYS));
 
-    return database.transaction(async (tx) => {
+    await database.transaction(async (tx) => {
       const fixtures = await tx.footballFixture.findMany({
         where: { provider: "api-football", status: "scheduled", kickoff: { gt: new Date(now), lt: new Date(endExclusive) },
           season: { competition: { providers: { some: { provider: "api-football", externalId: { in: externalIds } } } } } },
         select: { id: true, externalId: true, kickoff: true,
+          activeCycle: { select: { id: true, state: true, kickoffAt: true, cutoffAt: true, scheduleVersion: true,
+            currentSet: { select: { id: true, publishedAt: true, scheduleVersion: true } }, publicationBarrier: { select: { closedAt: true } } } },
+          lifecycleState: { select: { issue: true, actualStartedAt: true } },
           oddsState: { select: { policyHash: true, lastRetrievedAt: true, withdrawnAt: true } } },
       });
       const hasCatalog = !!await tx.oddsImportBatch.findFirst({ where: { scopeKey: "bets", kind: "bets", status: "complete",
@@ -121,7 +132,7 @@ export function createOddsReconciliationCandidates({ database, competitionIds, p
           SELECT scopeKey, receivedAt, status, providerEmpty, providerInvalid FROM (
             SELECT scopeKey, receivedAt, status,
               (JSON_LENGTH(body, '$.fixtures') = 0 OR JSON_UNQUOTE(JSON_EXTRACT(body, '$.fixtures[0].outcome')) = 'no-provider-odds') AS providerEmpty,
-              JSON_UNQUOTE(JSON_EXTRACT(body, '$.fixtures[0].outcome')) = 'invalid-provider-odds' AS providerInvalid,
+              JSON_UNQUOTE(JSON_EXTRACT(body, '$.fixtures[0].outcome')) IN ('invalid-provider-odds','kickoff-mismatch') AS providerInvalid,
               ROW_NUMBER() OVER (PARTITION BY scopeKey ORDER BY receivedAt DESC, id DESC) AS checkOrder
             FROM OddsImportBatch WHERE scopeKey IN (${Prisma.join(batch.map(({ scopeKey }) => scopeKey))}) AND policyHash = ${policyHash}
               AND receivedAt BETWEEN ${cutoff} AND ${new Date(now)}
@@ -134,7 +145,7 @@ export function createOddsReconciliationCandidates({ database, competitionIds, p
           GROUP BY fixtureId`);
         const scheduleChanges = new Map(changes.map(({ fixtureId, scheduleAt }) => [fixtureId, scheduleAt.getTime()]));
         for (const fixture of batch) {
-          const { id, fixtureId, kickoffAt, date, scopeKey } = fixture;
+          const { id, fixtureId, kickoffAt, date, scopeKey, activeCycle, lifecycleState } = fixture;
           const stored = quotes.get(id), quote = stored?.policyHash === policyHash ? stored : undefined;
           const reason = preMatchOddsCoverage(quote, kickoffAt - now <= ODDS_RECONCILIATION_NEAR_KICKOFF_MS, now);
           coverage[reason]++;
@@ -144,33 +155,70 @@ export function createOddsReconciliationCandidates({ database, competitionIds, p
               if (checkedAt !== undefined) priceAges.push(now - (providerUpdatedAt ?? checkedAt));
             }
           }
-          if (reason === "complete") continue;
+          const kickoff = utcInstantFromEpochMilliseconds(kickoffAt);
+          const forecastCutoffAt = Math.min(getPublicationDeadline(kickoff), activeCycle?.cutoffAt.getTime() ?? Infinity,
+            activeCycle?.publicationBarrier?.closedAt.getTime() ?? Infinity, lifecycleState?.actualStartedAt?.getTime() ?? Infinity);
+          const currentSet = activeCycle?.state === "open" && activeCycle.kickoffAt.getTime() === kickoffAt &&
+            lifecycleState?.issue == null && forecastCutoffAt > now ? activeCycle.currentSet : null;
+          const forecast = currentSet && currentSet.scheduleVersion === activeCycle?.scheduleVersion && currentSet.publishedAt.getTime() <= now
+            ? currentSet : null;
+          const incomplete = reason !== "complete";
+          if (!incomplete && !forecast) continue;
           const scheduleAt = scheduleChanges.get(id) ?? -Infinity;
           const state = fixture.oddsState;
           const observedAt = state?.policyHash === policyHash && state.withdrawnAt === null && state.lastRetrievedAt.getTime() >= scheduleAt
             ? state.lastRetrievedAt.getTime() : null;
           const check = lastChecks.get(scopeKey);
           const lastCheck = check && check.receivedAt.getTime() >= scheduleAt ? check : undefined;
-          if (lastCheck && lastCheck.receivedAt.getTime() >= (observedAt ?? -Infinity)) {
+          if (incomplete && lastCheck && lastCheck.receivedAt.getTime() >= (observedAt ?? -Infinity)) {
             if (lastCheck.status !== "complete" || Boolean(Number(lastCheck.providerInvalid))) counts.providerFailures++;
             else if (Boolean(Number(lastCheck.providerEmpty))) counts.providerEmpty++;
           }
-          if (!hasCatalog && observedAt !== null) { counts.catalogUnavailable++; continue; }
-          if (!oddsReconciliationDue(now, { kickoffAt, observedAt, ...(lastCheck && { lastCheck }) })) { counts.deferred++; continue; }
-          candidates.push({ fixtureId, kickoffAt, date, reason,
+          if (!hasCatalog && observedAt !== null) {
+            if (incomplete) counts.catalogUnavailable++;
+            continue;
+          }
+          if (!oddsReconciliationDue(now, { kickoffAt, observedAt, ...(lastCheck && { lastCheck }) })) {
+            if (incomplete) counts.deferred++;
+            continue;
+          }
+          const candidate = { fixtureId, kickoffAt, date };
+          if (incomplete) candidates.push({ ...candidate,
             checkedAt: Math.max(lastCheck?.receivedAt.getTime() ?? 0, observedAt ?? 0) });
+          if (forecast && activeCycle) forecastCandidates.push({ candidate: { ...candidate, forecastCutoffAt },
+            fixture: { fixtureId: id, cycleId: activeCycle.id, kickoffAt: kickoff, status: "scheduled", cycle: activeCycle,
+              forecast: { revisionId: forecast.id, publishedAt: forecast.publishedAt.getTime() } } });
         }
       }
-      candidates.sort((left, right) => {
-        const leftNear = left.kickoffAt - now <= ODDS_RECONCILIATION_NEAR_KICKOFF_MS;
-        const rightNear = right.kickoffAt - now <= ODDS_RECONCILIATION_NEAR_KICKOFF_MS;
-        return Number(rightNear) - Number(leftNear) || (leftNear ? left.kickoffAt - right.kickoffAt : left.checkedAt - right.checkedAt) ||
-          left.kickoffAt - right.kickoffAt || left.fixtureId - right.fixtureId;
-      });
-      priceAges.sort((left, right) => left - right);
-      return { candidates: candidates.slice(0, limit), coverage, ...counts, backlog: Math.max(0, candidates.length - limit),
-        priceAgeP95Ms: priceAges[Math.ceil(priceAges.length * 0.95) - 1] ?? null };
     }, { isolationLevel: "RepeatableRead", maxWait: 5000, timeout: 30_000 });
+    candidates.sort((left, right) => {
+      const leftNear = left.kickoffAt - now <= ODDS_RECONCILIATION_NEAR_KICKOFF_MS;
+      const rightNear = right.kickoffAt - now <= ODDS_RECONCILIATION_NEAR_KICKOFF_MS;
+      return Number(rightNear) - Number(leftNear) || (leftNear ? left.kickoffAt - right.kickoffAt : left.checkedAt - right.checkedAt) ||
+        left.kickoffAt - right.kickoffAt || left.fixtureId - right.fixtureId;
+    });
+    forecastCandidates.sort((left, right) => left.candidate.forecastCutoffAt - right.candidate.forecastCutoffAt ||
+      left.candidate.fixtureId - right.candidate.fixtureId);
+    const shortlist = forecastCandidates.slice(0, limit * FORECAST_COVERAGE_BATCHES);
+    const priority = shortlist.length ? await database.transaction(async (tx) => {
+      const selected: Candidate[] = [];
+      // Keep the ordinary recovery work available if this independent exact-price read times out.
+      for (let offset = 0; offset < shortlist.length && selected.length < limit; offset += limit) {
+        const batch = shortlist.slice(offset, offset + limit);
+        const { eligible, available } = await readUpcomingFeaturedCoverage(tx, batch.map(({ fixture }) => fixture), now, true);
+        for (const { candidate, fixture } of batch) {
+          if (eligible.has(fixture.fixtureId) && !available.has(fixture.fixtureId) && selected.length < limit) selected.push(candidate);
+        }
+      }
+      return selected;
+    }, { isolationLevel: "RepeatableRead", maxWait: 2000, timeout: 5000 }).catch(() => null) : [];
+    const selected = new Set((priority ?? []).map(({ fixtureId }) => fixtureId));
+    const ordinary = candidates.filter(({ fixtureId }) => !selected.has(fixtureId));
+    const remaining = limit - selected.size;
+    priceAges.sort((left, right) => left - right);
+    return { candidates: [...(priority ?? []), ...ordinary.slice(0, remaining)], coverage, ...counts,
+      backlog: Math.max(0, ordinary.length - remaining), selectedWithoutForecastOdds: selected.size, forecastPriceReadFailed: priority === null,
+      priceAgeP95Ms: priceAges[Math.ceil(priceAges.length * 0.95) - 1] ?? null };
   };
 }
 
@@ -193,12 +241,13 @@ export function createOddsReconciliationJob(dependencies: Readonly<{
       const { candidates, ...selection } = await dependencies.candidates(startingAt, ODDS_RECONCILIATION_FIXTURE_LIMIT);
       const candidateReadMs = Math.round(performance.now() - candidateReadStarted);
       const policy = dependencies.policy(), requestSlot = utcInstantFromEpochMilliseconds(slot);
-      const reconciliationDeadlineAt = utcInstantFromEpochMilliseconds(slot + intervalMs);
       const counts = { completed: 0, empty: 0, failed: 0, requests: 0, adapterMs: 0, writeMs: 0 };
       let failure: JobOutcome | null = null;
-      for (const { fixtureId, date, kickoffAt } of candidates) {
+      for (const { fixtureId, date, kickoffAt, forecastCutoffAt } of candidates) {
+        const reconciliationDeadlineAt = utcInstantFromEpochMilliseconds(Math.min(slot + intervalMs, forecastCutoffAt ?? Infinity));
+        const stopAt = Math.min(kickoffAt, reconciliationDeadlineAt);
         await context.checkpoint();
-        if (now() >= kickoffAt) continue;
+        if (now() >= stopAt) continue;
         if (context.remainingMs() < ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS + 10_000) {
           failure = { status: "failed", reason: "timeout", retryable: true }; break;
         }
@@ -209,6 +258,7 @@ export function createOddsReconciliationJob(dependencies: Readonly<{
         const { jobId, attemptId } = context.lease;
         const id = evidenceFingerprint({ jobId, fixtureId });
         const startedAt = now();
+        if (startedAt >= stopAt) continue;
         const recordUsage = (phase: "completed" | "uncertain", requests: number) => context.recordUsage({
           provider: "football", requestReference: evidenceFingerprint({ id, attemptId }), costReference: null, phase, requests,
           durationMs: Math.min(HOUR, Math.max(0, now() - startedAt)),
@@ -225,7 +275,7 @@ export function createOddsReconciliationJob(dependencies: Readonly<{
         counts.requests += summary.requestsDispatched;
         counts.adapterMs += summary.timing?.adapterMs ?? 0;
         counts.writeMs += summary.timing?.writeMs ?? 0;
-        const outcome = summary.outcomes["invalid-provider-odds"] > 0
+        const outcome = summary.outcomes["invalid-provider-odds"] > 0 || summary.outcomes["kickoff-mismatch"] > 0
           ? { status: "failed", reason: "invalid-output", retryable: false } as const : oddsJobOutcome(summary);
         if (outcome.status === "succeeded") {
           counts.completed++;

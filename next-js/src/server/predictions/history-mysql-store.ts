@@ -6,7 +6,7 @@ import { getPublicationDeadline, parseReportingDate, type Clock } from "../../do
 import { MARKET_RULE_VERSION, marketSelections, type MarketFamily } from "../../domain/markets.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import { evidenceFingerprint, evidenceSerialize, freezeEvidence } from "../evidence/evidence-input.ts";
-import { isLocalFirstForecastCascade } from "../fallback/fallback-contract.ts";
+import { requiresExactForecastProbabilities } from "../fallback/fallback-contract.ts";
 import { createFootballCatalogStore, type FootballCatalogStore } from "../football/catalog-mysql-store.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 import { PredictionHistoryError, historyFail, type AppendRevisionInput, type ChangeCycleInput, type CreateCycleInput,
@@ -59,7 +59,7 @@ async function insertAudits(transaction: HistoryTransaction, values: readonly Pr
 }
 
 /** Native MySQL's JSON decimal parser can change a double by one bit. Set fresh
- * local-first fractions from bound double values while preserving JSON scalars
+ * model and reconciled fractions from bound double values while preserving JSON scalars
  * for existing constraints, indexes and readers. MariaDB stores the JSON text. */
 function forecastArchiveDocument(value: unknown, exact: boolean): Prisma.Sql {
   const document = Prisma.sql`JSON_EXTRACT(${evidenceSerialize(value)}, '$')`;
@@ -228,7 +228,7 @@ export function createMysqlPredictionHistoryStore(database: DatabaseRuntime, opt
             if (predecessor && predictionRunOrder(predecessor.runSequence) >= predictionRunOrder(run.sequence)) return historyFail("out-of-order");
             const latestFixture = await transaction.predictionSet.findFirst({ where: { fixtureId }, orderBy: { fixtureRevision: "desc" } });
             const at = await now(); if (at < request.publishedAt || at < previousCycle.openedAt) return historyFail("invalid-request");
-            const exact = isLocalFirstForecastCascade(request.candidate.audit.sourceCascade);
+            const exact = requiresExactForecastProbabilities(request.candidate);
             const id = randomUUID(), candidateJson = forecastArchiveDocument(request.candidate, exact);
             await transaction.$executeRaw`INSERT INTO PredictionSet
               (id, fixtureId, fixtureVersion, cycleId, runId, runSequence, jobId, fixtureRevision, cycleRevision,

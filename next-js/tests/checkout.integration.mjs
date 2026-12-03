@@ -217,6 +217,48 @@ test("checkout accounting and concurrent receipt reconciliation on real MySQL", 
     assert.equal(Date.parse(redeemed.endsAt) - now(), 10 * 86_400_000);
     assert.equal((await checkout.read(who)).availableReferralDays, 0);
   });
+  await t.test("paid access override opens checkout only for the selected account and is rechecked before purchase", async () => {
+    const selected = await member(), other = await member();
+    await fund(selected, 5000);
+    await fund(other, 5000);
+    const selection = select({ method: "wallet", walletUgx: 5000 });
+    const setMode = paywallMode => database.query(tx => tx.subscriptionSettings.update({ where: { id: 1 }, data: { paywallMode } }));
+    const setOverride = paidAccessOverride => database.query(tx => tx.memberAccount.update({ where: { id: selected.accountId }, data: { paidAccessOverride } }));
+    await setMode("off");
+    try {
+      await setOverride(true);
+      const quoted = await checkout.quote(selected, selection);
+      assert.equal(quoted.ok, true, quoted.message);
+      assert.equal((await checkout.quote(other, selection)).ok, false);
+      await setOverride(false);
+      const key = randomUUID();
+      const revoked = await checkout.confirm({ ...selected, paidAccessOverride: true }, selection, key, quoted.value.quoteKey, true);
+      assert.deepEqual(revoked, { ok: false, message: "Subscriptions are not open yet." });
+      assert.equal((await checkout.read(selected)).availableWalletUgx, 5000);
+      await setOverride(true);
+      const purchased = await checkout.confirm(selected, selection, key, quoted.value.quoteKey, true);
+      assert.equal(purchased.ok, true, purchased.message);
+      assert.equal(purchased.value.status, "approved");
+      assert.equal((await checkout.read(other)).availableWalletUgx, 5000);
+
+      let providerStarts = 0;
+      const checkoutUrl = "https://checkout.flutterwave.com/v3/hosted/pay/synthetic-override";
+      const hosted = createCheckout({ database, config, now, flutterwave: { checkoutReady: true, mode: "sandbox",
+        client: { async create() { providerStarts++; return checkoutUrl; } } } });
+      const hostedSelection = select({ method: "flw" });
+      const hostedQuote = await hosted.quote(selected, hostedSelection);
+      assert.equal(hostedQuote.ok, true, hostedQuote.message);
+      const request = { selection: hostedSelection, requestKey: randomUUID(), quoteKey: hostedQuote.value.quoteKey, confirmed: true,
+        email: "receipt@example.test", returnTo: "/en/slips", origin: "http://localhost:3000" };
+      assert.deepEqual(await hosted.startFlutterwave(other, request), { ok: false, message: "Subscriptions are not open yet." });
+      const started = await hosted.startFlutterwave(selected, request);
+      assert.equal(started.ok, true, started.message);
+      assert.equal(started.value.checkoutUrl, checkoutUrl);
+      assert.equal(providerStarts, 1);
+    } finally {
+      await setMode("on");
+    }
+  });
   await t.test("a weekly purchase plus seven referral days grants fourteen days without reducing its cash price", async () => {
     const who = await member(); await fund(who, 0, 7);
     const selection = select({ referralDays: 7 }), quoted = await checkout.quote(who, selection);

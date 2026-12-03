@@ -2,7 +2,7 @@ import "server-only";
 
 import { cache } from "react";
 import { cookies } from "next/headers.js";
-import type { PaywallMode } from "../../domain/subscription-settings.ts";
+import { effectivePaywallMode, type PaywallMode } from "../../domain/subscription-settings.ts";
 import { renewalDue } from "../../domain/wallet.ts";
 import { getAnalyticsServices, type AnalyticsServices } from "../analytics/analytics-http.ts";
 import { analyticsSessionCookieName } from "../analytics/analytics-config.ts";
@@ -20,11 +20,11 @@ export class ViewerAccessUnavailable extends Error {
 }
 type AccessRow = { accountId: string; phone: string; passwordHash: string | null; blockedAt: Date | null;
   phoneVerifiedAt: Date | null; memberAdmittedAt: Date | null; adminPasswordVersion: string | null; lastSeenAt: Date; entitled: number | bigint;
-  canRenew: number | bigint | null; chainEnd: Date | null };
+  paidAccessOverride: boolean | number | bigint; canRenew: number | bigint | null; chainEnd: Date | null };
 
 /** Confirmed Off mode opens protected features to eligible signed-in members. */
-export function allowsContentWithoutSubscription(state: SettingsState | undefined, eligibleMember: boolean): boolean {
-  return eligibleMember && state?.source !== "last-good" && state?.settings?.paywallMode === "off";
+export function allowsContentWithoutSubscription(state: SettingsState | undefined, eligibleMember: boolean, paidAccessOverride?: boolean): boolean {
+  return eligibleMember && state?.source !== "last-good" && effectivePaywallMode(state?.settings?.paywallMode, paidAccessOverride) === "off";
 }
 
 export function createViewerAccess({ services = getAnalyticsServices, settings, now = Date.now, failOnUnavailable = false }: {
@@ -52,6 +52,7 @@ export function createViewerAccess({ services = getAnalyticsServices, settings, 
         const hash = memberTokenHash(memberToken), database = resolved.database, at = new Date(now());
         const read = async (when: Date) => (await database.query((tx) => tx.$queryRaw<AccessRow[]>`
           SELECT s.accountId, s.lastSeenAt, s.adminPasswordVersion, a.phone, a.passwordHash, a.phoneVerifiedAt, a.memberAdmittedAt, a.blockedAt,
+            a.paidAccessOverride,
             (a.autoRenew AND a.creditUgx >= (SELECT p.priceUgx FROM SubscriptionPlan p WHERE p.id = a.autoRenewPlanId AND p.active)) AS canRenew,
             EXISTS (
               SELECT 1 FROM AccessCode c WHERE c.accountId = s.accountId AND c.revokedAt IS NULL AND c.startsAt <= ${when} AND c.endsAt > ${when}
@@ -67,7 +68,8 @@ export function createViewerAccess({ services = getAnalyticsServices, settings, 
         if (row && (adminPhone ? !adminHash || row.adminPasswordVersion !== resolved.config.key("admin-password-version", adminHash)
           : !row.passwordHash || !hasMemberAdmission(row))) row = undefined;
         // A period about to end renews from credit on the member's own visit, so the background job is never the only trigger.
-        if (row && !row.blockedAt && !adminPhone && mode === "on" && Number(row.canRenew) && row.chainEnd && renewalDue(new Date(row.chainEnd), at)) {
+        if (row && !row.blockedAt && !adminPhone && effectivePaywallMode(mode, Number(row.paidAccessOverride) === 1) === "on"
+          && Number(row.canRenew) && row.chainEnd && renewalDue(new Date(row.chainEnd), at)) {
           try { if (await createAccessCodes({ database, now }).renewDue(row.accountId) === "renewed") row = await read(new Date(now())); }
           catch { /* Access below reflects what is already granted. */ }
         }
@@ -80,9 +82,10 @@ export function createViewerAccess({ services = getAnalyticsServices, settings, 
       const activeMember = row && !row.blockedAt ? row : null;
       const administrator = !!activeMember && isMemberAdminPhone(activeMember.phone);
       const entitled = Boolean(Number(activeMember?.entitled));
+      const paidAccessOverride = !administrator && Number(activeMember?.paidAccessOverride) === 1;
       if (failOnUnavailable && activeMember && !administrator && !state.settings) throw new ViewerAccessUnavailable();
-      return { tier: administrator || allowsContentWithoutSubscription(state, !!activeMember) || state.settings && entitled ? "full" : "free",
-        signedIn: !!row, mode };
+      return { tier: administrator || allowsContentWithoutSubscription(state, !!activeMember, paidAccessOverride) || state.settings && entitled ? "full" : "free",
+        signedIn: !!row, mode: effectivePaywallMode(mode, paidAccessOverride) };
     } catch {
       if (failOnUnavailable) throw new ViewerAccessUnavailable();
       return { tier: "free", signedIn: false, mode };

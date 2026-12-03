@@ -106,6 +106,24 @@ test("subscription purchase availability respects sales mode and blocked account
   assert.equal(blocked.queries.length, 0);
 });
 
+test("the selected member's private session offer follows the paid-access override", async () => {
+  const fixture = subscriptionFixture({ mode: "off" });
+  const { member, services } = fixture;
+  const inherited = await (await fixture.request()).json();
+  assert.equal(inherited.freeContentAccess, true);
+  assert.equal(inherited.subscription.canSubscribe, false);
+
+  member.paidAccessOverride = true;
+  const offer = { priceUgx: 1000, durationDays: 1 };
+  services.offer = async () => offer;
+  const overridden = await (await fixture.request()).json();
+  assert.equal(overridden.freeContentAccess, false);
+  assert.equal(overridden.subscription.canSubscribe, true);
+  assert.deepEqual(overridden.subscription.offer, offer);
+  assert.equal("paidAccessOverride" in overridden, false);
+  assert.equal(services.settings.settings.paywallMode, "off");
+});
+
 test("guests can discover open subscriptions and administrators never receive a purchase action", async () => {
   for (const member of [null, { phone: fixtureAdminPhone, administrator: true }]) {
     const handler = createMemberSessionHandler(async () => ({ config: { production: false }, settings: { settings: { paywallMode: "on" } },

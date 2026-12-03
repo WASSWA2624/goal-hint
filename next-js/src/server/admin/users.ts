@@ -176,7 +176,8 @@ export function createUsers(database: DatabaseRuntime, now = Date.now, config?: 
             }
             await tx.memberAccount.update({ where: { id }, data: { phone: null, passwordHash: null, phoneVerifiedAt: null, memberAdmittedAt: null, passwordChangedAt: null, whatsappNotificationsAt: null,
               communityJoinedAt: null, communityInvitedAt: null, communityInvitationId: null, communityAttemptId: null,
-              ownerNote: null, blockedReason: null, erasedAt: at, autoRenew: false, trialOverrideDays: null, referralCode: null, legacyReferralCode: null } });
+              ownerNote: null, blockedReason: null, erasedAt: at, autoRenew: false, trialOverrideDays: null, paidAccessOverride: false,
+              referralCode: null, legacyReferralCode: null } });
             await tx.memberVerification.deleteMany({ where: { accountId: id } });
             await tx.memberPasswordResetRequest.deleteMany({ where: { accountId: id } });
             // Outbox rows hold no number, but an erased account is never notified again and keeps no delivery history.

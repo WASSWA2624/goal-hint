@@ -9,6 +9,7 @@ import { evidenceFingerprint, freezeEvidence, isSafeEvidenceLink, parseEvidenceC
 import type { createApiFootballAdapter } from "../football/api-football-adapter.ts";
 import { API_FOOTBALL_CONTRACT_VERSION, type ApiFootballBounds, type ApiFootballResult } from "../football/api-football-contract.ts";
 import type { NormalizedFallbackPrediction } from "../football/api-football-normalize.ts";
+import { apiFootballRoundingReceipt, apiFootballRoundingRef, roundedApiFootballProbabilities } from "../football/api-football-prediction-rounding.ts";
 import { parseCatalogEvidenceRef, parseCatalogImportRequest } from "../football/catalog-input.ts";
 import type { CatalogFixtureSnapshot } from "../football/catalog-mysql-store.ts";
 import type { TrialFreshness } from "../football/provider-trial-contract.ts";
@@ -36,6 +37,7 @@ export type ProviderFallbackAuthority = Readonly<{
   verifyContext(context: EvidenceContext): boolean;
   verifyPolicy(policy: ProviderFallbackPolicy): boolean;
   verifyMapping(mapping: ProviderFallbackMapping, context: EvidenceContext, policy: ProviderFallbackPolicy): boolean;
+  verifyPercentageRounding?(evidenceRef: string): boolean;
   verifyObservation(result: ApiFootballResult<NormalizedFallbackPrediction>, request: ProviderFallbackRequest, policy: ProviderFallbackPolicy): boolean;
   verifySourceUrl(url: string, policy: ProviderFallbackPolicy): boolean;
 }>;
@@ -277,8 +279,15 @@ export function createProviderFallbackAdapter(options: Readonly<{
       assertFresh(row.source.retrievedAt, row.source.providerUpdatedAt, policy.predictionFreshness, timeCheck());
       await bounded(canonical);
       const probabilities = row.reportedPercentages;
+      const verifyPercentageRounding = options.authority.verifyPercentageRounding;
+      const proposedRounding = apiFootballRoundingReceipt.safeParse({ version: "api-football-nearest-whole-percent-v1",
+        evidenceRef: apiFootballRoundingRef(policy.matchResultMapping!.evidenceRef), reported: row.reportedWholePercentages });
+      const percentageRounding = proposedRounding.success && (["home", "draw", "away"] as const).every((outcome) =>
+        proposedRounding.data.reported[outcome] === `${probabilities[outcome]}%`) && verifyPercentageRounding !== undefined &&
+        verified(() => verifyPercentageRounding(proposedRounding.data.evidenceRef)) ? proposedRounding.data : null;
       const markets = unsupportedMarkets(validateMarketSnapshot({ "match-result": { source: "api-football", period: marketRules.period,
-        probabilities: { "home-win": probabilities.home === null ? null : probabilities.home / 100,
+        probabilities: percentageRounding ? roundedApiFootballProbabilities(percentageRounding) : {
+          "home-win": probabilities.home === null ? null : probabilities.home / 100,
           draw: probabilities.draw === null ? null : probabilities.draw / 100,
           "away-win": probabilities.away === null ? null : probabilities.away / 100 } } }));
       const candidate: ProviderFallbackCandidate = freezeEvidence({ context: request.context, policyVersion: policy.version, policyEvidenceRef: policy.evidenceRef,
@@ -286,7 +295,8 @@ export function createProviderFallbackAdapter(options: Readonly<{
         provenance: { provider: "api-football", endpoint: "predictions", externalFixtureId: request.context.externalFixtureId, jobId: request.jobId,
           contractVersion: API_FOOTBALL_CONTRACT_VERSION, observationHash: evidenceFingerprint({ data: result.data, provenance: result.provenance.map(({ quota: _quota, ...rest }) => { void _quota; return rest; }) }),
           sourceUrl: policy.sourceUrl, sourceEvidenceRef: policy.sourceEvidenceRef,
-          supportEvidenceRefs: { "match-result": policy.matchResultMapping!.evidenceRef }, fromCache: page.fromCache },
+          supportEvidenceRefs: { "match-result": policy.matchResultMapping!.evidenceRef }, fromCache: page.fromCache,
+          ...(percentageRounding ? { percentageRounding } : {}) },
         flags: row.source.providerUpdatedAt === null ? ["unknown-generation-time", "unknown-provider-update-time"] : ["unknown-generation-time"] });
       const proof: CandidateProof = { request, policy, result, now: currentTime, isCurrent(now) {
         try {
@@ -302,6 +312,8 @@ export function createProviderFallbackAdapter(options: Readonly<{
         assertFresh(row.source.retrievedAt, row.source.providerUpdatedAt, policy.predictionFreshness, now);
         if (!verified(() => options.authority.verifyObservation(result, request, policy))) throw new ProviderFallbackError("not-authorized");
         authorize(now);
+        if (percentageRounding !== null && (verifyPercentageRounding === undefined ||
+            !verified(() => verifyPercentageRounding(percentageRounding.evidenceRef)))) throw new ProviderFallbackError("not-authorized");
         const actualNow = currentTime();
         if (actualNow < now) throw new ProviderFallbackError("clock-regression");
         assertFresh(fixture.retrievedAt, fixture.providerUpdatedAt, policy.fixtureFreshness, actualNow, "stale-context");

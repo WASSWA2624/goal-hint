@@ -10,6 +10,7 @@ import type { PaymentNotificationStatus } from "../../domain/payment-notificatio
 import { paymentReversalReasons, type PaymentReversalDetails, type PaymentReversalReason } from "../../domain/payment-reversal.ts";
 import { chainPeriods, extendPeriods, remainingDays, subscriptionDayMs } from "../../domain/subscription-period.ts";
 import { activeSubscriptionUntil, offeredTrialDays, type SubscriptionStatus, type TrialStatus } from "../../domain/subscription-summary.ts";
+import { effectiveSubscriptionSettings } from "../../domain/subscription-settings.ts";
 import { termsNotice } from "../../domain/terms-notice.ts";
 import { renewalDue, walletRules } from "../../domain/wallet.ts";
 import { auditTextErrors, writeOwnerAudit, type OwnerAuditAction } from "../admin/audit.ts";
@@ -191,7 +192,7 @@ async function grantTrial(tx: Prisma.TransactionClient, account: AccessAccount, 
 export async function startRegistrationTrial(tx: Prisma.TransactionClient, account: MemberAccount, at: Date): Promise<AccessCode | null> {
   if (account.memberAdmittedAt?.getTime() !== +at || !account.phone || !account.passwordHash || account.blockedAt || account.erasedAt
     || trialStatus(account, await readTrial(tx, account.id), at)) return null;
-  const days = offeredTrialDays(await lockSettings(tx, "member", at), account.trialOverrideDays);
+  const days = offeredTrialDays(await lockSettings(tx, "member", at), account.trialOverrideDays, account.paidAccessOverride);
   return trialEndTime(+account.createdAt, days) !== null ? grantTrial(tx, account, days, at) : null;
 }
 
@@ -287,7 +288,8 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
   }
   const readAccessPolicy = (tx: Prisma.TransactionClient) => tx.subscriptionSettings.findUnique({ where: { id: 1 },
     select: { paywallMode: true, trialDays: true } });
-  const salesOpen = async (tx: Prisma.TransactionClient) => (await readAccessPolicy(tx))?.paywallMode === "on";
+  const salesOpen = async (tx: Prisma.TransactionClient, paidAccessOverride: boolean) =>
+    paidAccessOverride || (await readAccessPolicy(tx))?.paywallMode === "on";
   const grantOf = (code: AccessCode): AccessGrant => ({ id: code.id, accountId: code.accountId, reference: `C-${code.reference}`, planName: code.planName,
     startsAt: code.startsAt, endsAt: code.endsAt, source: code.source, devicesUnlocked: 0 });
 
@@ -326,7 +328,7 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
         if (status?.state === "active") return status;
         if (status?.state !== "available") return rollback({ state: "unavailable" });
         const settings = await lockSettings(tx, "member", at);
-        const days = offeredTrialDays(settings, account.trialOverrideDays);
+        const days = offeredTrialDays(settings, account.trialOverrideDays, account.paidAccessOverride);
         const endsAt = trialEndTime(+account.createdAt, days);
         if (endsAt === null) return rollback({ state: "disabled" });
         if (at < account.createdAt || +at >= endsAt) return rollback({ state: "unavailable" });
@@ -595,7 +597,8 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
           return rollback(invalid(`Your earlier purchase of ${replay.accessCode.planName} from credit went through. Refresh to see it.`));
         }
         if (replay?.accessCode) return { status: "created", grant: { ...grantOf(replay.accessCode), credit: { addedUgx: replay.amountUgx, balanceUgx: replay.balanceAfter } } };
-        if (!subscriptionCheckoutPublished(await lockSettings(tx, "member", at), config?.production === true)) return rollback(refused());
+        const settings = effectiveSubscriptionSettings(await lockSettings(tx, "member", at), account.paidAccessOverride);
+        if (!subscriptionCheckoutPublished(settings, config?.production === true)) return rollback(refused());
         const plan = await tx.subscriptionPlan.findUnique({ where: { id: input.planId } });
         if (!plan?.active) return rollback(invalid("Choose a plan."));
         if (!input.accepted && !await acceptedTerms(tx, member, at)) return rollback(invalid("Accept the terms to continue."));
@@ -634,7 +637,7 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
         const at = new Date(now());
         const latest = await tx.accessCode.findFirst({ where: { accountId, revokedAt: null }, orderBy: { endsAt: "desc" }, select: { endsAt: true, source: true } });
         if (!latest || latest.source === "trial" || latest.source === "referral" && latest.endsAt > at
-          || !renewalDue(latest.endsAt, at, walletRules.renewLeadMs, maxLapseMs) || !await salesOpen(tx)) return "skipped";
+          || !renewalDue(latest.endsAt, at, walletRules.renewLeadMs, maxLapseMs) || !await salesOpen(tx, account.paidAccessOverride)) return "skipped";
         const plan = await tx.subscriptionPlan.findUnique({ where: { id: account.autoRenewPlanId } });
         const balance = await spendableCredit(tx, accountId);
         if (!plan?.active || balance === null || balance < plan.priceUgx) return "skipped";
@@ -667,7 +670,7 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
         const at = new Date(now()), account = await currentMember(tx, member, at);
         if (!account || member.administrator) return rollback(refused());
         if (input.on) {
-          const settings = await lockSettings(tx, "member", at);
+          const settings = effectiveSubscriptionSettings(await lockSettings(tx, "member", at), account.paidAccessOverride);
           const plan = await tx.subscriptionPlan.findUnique({ where: { id: input.planId! } });
           if (!plan?.active || !subscriptionCheckoutPublished(settings, config?.production === true)) return rollback(invalid("Choose a plan to renew."));
           if (!account.autoRenew && (await spendableCredit(tx, account.id) ?? 0) <= 0) {
@@ -723,7 +726,8 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
         const at = new Date(now());
         const session = await tx.memberSession.findUnique({ where: { tokenHash: member.tokenHash }, select: {
           accountId: true, authenticatedAt: true, passwordResetAt: true, expiresAt: true,
-          account: { select: { blockedAt: true, erasedAt: true, createdAt: true, creditUgx: true, autoRenew: true, trialEligibleAt: true, trialForfeitedAt: true, trialOverrideDays: true,
+          account: { select: { blockedAt: true, erasedAt: true, createdAt: true, creditUgx: true, autoRenew: true, trialEligibleAt: true,
+            trialForfeitedAt: true, trialOverrideDays: true, paidAccessOverride: true,
             autoRenewPlan: { select: { priceUgx: true, active: true } },
             codes: { where: { OR: [{ revokedAt: null, endsAt: { gt: at } }, { source: "trial" }] }, orderBy: [...latestTrialOrder],
               select: { startsAt: true, endsAt: true, revokedAt: true, source: true } },
@@ -733,7 +737,7 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
         } });
         if (!session || session.accountId !== member.accountId || !session.authenticatedAt || session.passwordResetAt
           || session.expiresAt <= at || session.account.blockedAt || session.account.erasedAt) return null;
-        const { creditUgx, autoRenew, autoRenewPlan, codes } = session.account;
+        const { creditUgx, autoRenew, autoRenewPlan, codes, paidAccessOverride } = session.account;
         const live = codes.filter(code => !code.revokedAt && code.endsAt > at);
         // Renewal also needs open sales and a period end not yet renewed (a renewal the owner revoked is not bought again);
         // those are read only when the rest would renew.
@@ -741,7 +745,7 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
         const covered = autoRenew && !!autoRenewPlan?.active && creditUgx >= autoRenewPlan.priceUgx && !!end && end.source !== "trial"
           && !live.some(code => code.source === "referral");
         const renewsFromCredit = covered && !await tx.walletEntry.findUnique({ where: { requestKey: `renewal:${session.accountId}:${+end.endsAt}` }, select: { id: true } })
-          && await salesOpen(tx) && creditUgx - await reservedWalletCredit(tx, session.accountId) >= autoRenewPlan.priceUgx;
+          && await salesOpen(tx, paidAccessOverride) && creditUgx - await reservedWalletCredit(tx, session.accountId) >= autoRenewPlan.priceUgx;
         // The newest report decides, unless an older report of the other purpose still waits (a plan and a top-up may both).
         const paymentPending = ["pending", "superseded"].includes(session.account.submissions[0]?.status ?? "")
           || !!session.account.submissions[0] && await tx.paymentSubmission.count({ where: { accountId: session.accountId, status: "pending" } }) > 0;
@@ -749,7 +753,7 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
         let trial = session.account.trialOverrideDays != null && session.account.trialOverrideDays <= 0
           ? undefined : trialStatus(session.account, codes.find(code => code.source === "trial"), at);
         if (trial?.state === "available") {
-          const days = offeredTrialDays(await readAccessPolicy(tx), session.account.trialOverrideDays);
+          const days = offeredTrialDays(await readAccessPolicy(tx), session.account.trialOverrideDays, paidAccessOverride);
           const end = trialEndTime(+session.account.createdAt, days);
           if (end !== null) {
             const startsAt = session.account.createdAt, endsAt = new Date(end);

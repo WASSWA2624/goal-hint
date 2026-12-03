@@ -11,7 +11,7 @@ import { catalogPersistenceUnavailable, type FootballCatalogStore } from "./cata
 import { CatalogPersistenceDeferredError, type createFootballCatalogImporter } from "./catalog-service.ts";
 import type { HistoricalDateRepair } from "./history-date-repair.ts";
 import { reviewedHistoryFixtureRepair } from "./history-fixture-correction.ts";
-import { footballHistoryCatalogMaxAgeMs, footballHistoryFixtureScopeFingerprint } from "./history-fixture-scope.ts";
+import { footballHistoryCatalogMaxAgeMs, footballHistoryFixtureScopeFingerprint, type FootballHistorySeasonScope } from "./history-fixture-scope.ts";
 import { footballHistorySourceMaxRows } from "./history-source.ts";
 import type { FixtureBackfillManifest, FixtureBackfillManifestStore } from "./history-fixture-manifest.ts";
 
@@ -111,6 +111,7 @@ export function createFootballHistoryBackfill(options: Readonly<{
   initializeDate?(date: ReportingDate, requestBounds: ApiFootballBounds, signal?: AbortSignal): Promise<HistoricalDateDiscovery>;
   repairDate?(date: ReportingDate, attempt: number, requestBounds: ApiFootballBounds, workflow: ApiFootballFallbackWorkflow): Promise<HistoricalDateRepair>;
   upcomingSeasons?(): Promise<readonly (LeagueSeason & Readonly<{ fixtures: number }>)[]>;
+  prioritizeFixtureScope?(scopes: readonly FootballHistorySeasonScope[], at: UtcInstant, signal?: AbortSignal): Promise<FootballHistorySeasonScope | null>;
   hasFixtureSource?(parameters: FixtureSelector, observation?: FixtureSourceObservation): Promise<boolean>;
   hasExactFixtureScope?(parameters: FixtureSelector, observation: FixtureSourceObservation): Promise<boolean>;
   rounds?: Readonly<{
@@ -245,7 +246,7 @@ export function createFootballHistoryBackfill(options: Readonly<{
       await options.manifest?.save(competitionIds, minSeason, next, options.now());
       manifest = next;
     }
-    const plan = manifest.seasons;
+    let plan = manifest.seasons;
     const cursor = manifest.cursor;
     let nextSeasonIndex = cursor?.next ?? 0;
     const pendingSeasons = new Set(cursor?.deferred);
@@ -349,12 +350,31 @@ export function createFootballHistoryBackfill(options: Readonly<{
       return result;
     }
 
-    const candidates = [...plan.keys()].slice(nextSeasonIndex).concat([...pendingSeasons].sort((left, right) => left - right));
+    let preferredIndex: number | undefined;
+    const deferredIndexes = [...pendingSeasons].sort((left, right) => left - right);
+    // Keep at least one request for the normal archive order after the optional priority request.
+    if (options.prioritizeFixtureScope && canContinue() && requests + 1 < input.maxRequests) {
+      const unresolved = [...plan.slice(nextSeasonIndex), ...deferredIndexes.map((index) => plan[index]!)];
+      const recent = unresolved.map(({ scope }) => scope).filter(({ season }) => season >= currentYear - 2);
+      const preferred = recent.length ? await options.prioritizeFixtureScope(recent, options.now(), signal).catch(() => null) : null;
+      if (preferred) {
+        const index = plan.findIndex(({ scope }) => scope.competitionId === preferred.competitionId && scope.season === preferred.season);
+        if (index > nextSeasonIndex) {
+          // The scanned prefix owns the cursor's deferred indexes. Only move an unscanned item.
+          plan = [...plan.slice(0, nextSeasonIndex), plan[index]!, ...plan.slice(nextSeasonIndex, index), ...plan.slice(index + 1)];
+          preferredIndex = nextSeasonIndex;
+        } else if (pendingSeasons.has(index)) preferredIndex = index;
+      }
+    }
+    const candidates = [...plan.keys()].slice(nextSeasonIndex).concat(deferredIndexes.filter((index) => index !== preferredIndex));
+    if (preferredIndex !== undefined && pendingSeasons.has(preferredIndex)) candidates.unshift(preferredIndex);
     for (const index of candidates) {
       const { scope: item, coverage } = plan[index]!;
       nextScope = item;
       if (!canContinue()) break;
       const completedBefore = completed;
+      const startingRequests = requests;
+      const usedPriorityRequest = () => index === preferredIndex && requests > startingRequests;
       try {
         const whole = await progress(item);
         if (whole.complete) { completed++; verifiedEmpty += Number(whole.empty === true); continue; }
@@ -378,6 +398,7 @@ export function createFootballHistoryBackfill(options: Readonly<{
         deferred++;
         if (stopped) break;
         if (!oversized || !options.rounds || !options.hasFixtureSource) continue;
+        if (usedPriorityRequest()) continue;
         let roundRows = await options.rounds.read(item);
         if (roundRows === null) {
           if (!canDispatch()) break;
@@ -414,6 +435,7 @@ export function createFootballHistoryBackfill(options: Readonly<{
             continue;
           }
           if (previous.coolingDown || previous.oversized) continue;
+          if (usedPriorityRequest()) break;
           if (!canDispatch()) break;
           const result = await importScope(scope, previous.id);
           if (result.status === "complete" && await hasSource(scope, result)) verified++;
@@ -435,7 +457,7 @@ export function createFootballHistoryBackfill(options: Readonly<{
 
     const unlistedCompetitions = [...manifest.unlistedCompetitions].sort((left, right) => left - right);
     if (options.manifest && (nextSeasonIndex !== (cursor?.next ?? 0) || completed !== (cursor?.completed ?? 0) || dateScanned && !manifest.dateScanned)) {
-      await options.manifest.save(competitionIds, minSeason, { ...manifest, ...(dateScanned && { dateScanned: true }),
+      await options.manifest.save(competitionIds, minSeason, { ...manifest, seasons: plan, ...(dateScanned && { dateScanned: true }),
         cursor: { next: nextSeasonIndex, completed, empty: verifiedEmpty, deferred: [...pendingSeasons] } }, options.now());
     }
     // Details totals use the fully verified league/season scan, independently of the supplemental date scan.

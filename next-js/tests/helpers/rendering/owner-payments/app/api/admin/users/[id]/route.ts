@@ -6,7 +6,8 @@ seed();
 export const GET=adminRoute(createUserHandlers().GET);
 export const POST=adminRoute(async context => {
   const body: unknown = await context.request.clone().json().catch(() => null);
-  if (body && typeof body === "object" && "action" in body && (body.action === "password-reset" || body.action === "edit-login"))
+  if (body && typeof body === "object" && "action" in body
+    && (body.action === "password-reset" || body.action === "edit-login" || body.action === "set-paid-access-override"))
     return createUserHandlers().POST(context);
   return userAction(context.request);
 });

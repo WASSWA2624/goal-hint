@@ -129,9 +129,10 @@ receives an invented time or value.
 
 ### Phone and tablet (below 64rem)
 
-1. The header shows the date (day and abbreviated month, such as `3-Dec`),
-   kickoff time and time zone, then the available country name and the league
-   name. Both names truncate as needed to leave room for match status at the right.
+1. The kickoff row shows a short weekday and full date, such as
+   `Thu, 3-Dec-2026`, with the time and time zone. Match status aligns at the
+   right. The time wraps if needed. The next row shows the country and league, separated by a hyphen when
+   the country is available. Both names truncate as needed.
 2. The home and away teams appear on separate rows. Each row puts the crest and
    larger, semibold team name at the left and the score at the right. The score
    slot stays blank when a score is unavailable.

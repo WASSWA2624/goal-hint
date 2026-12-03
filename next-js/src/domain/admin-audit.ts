@@ -62,6 +62,7 @@ const descriptions: Readonly<Record<string, ActionDescription>> = Object.freeze(
   trial_forfeited: { label: "Unused trial forfeited", category: "access" },
   trial_converted: { label: "Trial converted to paid access", category: "access" },
   trial_override_changed: { label: "Individual trial adjusted", category: "access" },
+  paid_access_override_changed: { label: "Individual Paid Access changed", category: "access" },
   user_access_reset: { label: "Access settings reset", category: "access" },
   member_note_changed: { label: "Account note updated", category: "accounts" },
   member_signed_out_devices: { label: authCopy.selectedDevicesLoggedOutEvent, category: "security" },

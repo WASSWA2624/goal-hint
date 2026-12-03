@@ -16,7 +16,7 @@ import { codeAnswer, invalidAction, readManualGrant, storageUnavailable, uuid } 
 import { auditTextErrors } from "./audit.ts";
 import { requireOwner } from "./owner-auth.ts";
 
-const accessActions = new Set(["grant-access", "manage-trial", "extend-access-period", "revoke-access-period"]);
+const accessActions = new Set(["grant-access", "manage-trial", "extend-access-period", "revoke-access-period", "set-paid-access-override"]);
 const userActions = new Set(["grant", "password-reset", "change-number", "edit-login", "credit-adjust", "sign-out-selected", "sign-out-all", "auto-renew-off", "block", "unblock", "erase", "delete", ...accessActions]);
 const editLoginInput = z.strictObject({
   action: z.literal("edit-login"), confirmed: z.literal(true), expectedPhone: z.string().max(25), resetPassword: z.boolean(),

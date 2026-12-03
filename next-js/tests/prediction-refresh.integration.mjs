@@ -299,7 +299,9 @@ test('retention, overlapping runs, freshness and paid-dispatch death recovery', 
 
 test('provider-first plans publish the provider baseline beside AI and seal both source receipts', { timeout: 300000 }, async (t) => {
   await withPredictionPipeline(t, async (db) => {
-    const scenarios = [{ sourceOrder: 'provider-first' }, {}, { sourceOrder: 'provider-first', ai: 'invalid' }, { sourceOrder: 'provider-first' }];
+    const providerPercent = { home: '60%', draw: '25%', away: '16%' };
+    const scenarios = [{ sourceOrder: 'provider-first' }, {}, { sourceOrder: 'provider-first', ai: 'invalid', providerPercent },
+      { sourceOrder: 'provider-first' }];
     const h = await refreshHarness(db, scenarios);
     async function execute(index, worker = h.worker) {
       h.source.clock.value = db.now(); assert.equal(await worker.runOnce(), true);
@@ -337,9 +339,12 @@ test('provider-first plans publish the provider baseline beside AI and seal both
       const outcome = await execute(2); assert.equal(outcome.outcome, 'published');
       const markets = (await db.publisher.displayForFixture(outcome.fixtureId)).revision.candidate.markets;
       assert.deepEqual(markets['match-result'].fallback, { reason: 'provider-first', detail: 'invalid-output' });
+      assert.equal(markets['match-result'].market.probabilities['home-win'], 179 / 300);
+      assert.deepEqual(markets['match-result'].provenance.source.percentageRounding.reported, providerPercent);
       assert.equal(markets['total-goals'].available, false);
       const sources = parseForecastSourceReceipts((await h.store.stage(outcome.jobId, 'fallback', 'completed')).value.sources);
       assert.deepEqual([sources.ai.status, sources.ai.reason], ['unavailable', 'invalid-output']);
+      assert.deepEqual(sources['api-football'].percentageRounding, markets['match-result'].provenance.source.percentageRounding);
     });
     await t.test('a replay after an interrupted publication reuses the sealed stages without a second provider call', async () => {
       let interrupted = true;
@@ -357,10 +362,12 @@ test('provider-first plans publish the provider baseline beside AI and seal both
       assert.equal(h.calls.fallback.length, calls); assert.equal(h.calls.ai.length, aiCalls);
     });
     await t.test('the private comparison reads only sealed receipts and refuses a tampered stage body', async () => {
-      const [first, legacy] = await Promise.all([0, 1].map(async (index) => (await db.publisher.displayForFixture((await h.outcome(index)).fixtureId)).revision));
-      const read = () => db.a.transaction((tx) => readSourceReceipts(tx, [first, legacy]), { isolationLevel: 'RepeatableRead' });
+      const [first, legacy, rounded] = await Promise.all([0, 1, 2].map(async (index) =>
+        (await db.publisher.displayForFixture((await h.outcome(index)).fixtureId)).revision));
+      const read = () => db.a.transaction((tx) => readSourceReceipts(tx, [first, legacy, rounded]), { isolationLevel: 'RepeatableRead' });
       const receipts = await read();
       assert.equal(receipts.get(first.jobId).order, 'provider-first'); assert.equal(receipts.has(legacy.jobId), false, 'legacy revisions have no receipts');
+      assert.deepEqual(receipts.get(rounded.jobId)['api-football'].percentageRounding.reported, providerPercent);
       await db.instance.executeAdmin(`UPDATE PredictionRefreshStage SET body = JSON_SET(body, '$.value.sources.ai.version', 'tampered')
         WHERE jobId = '${first.jobId}' AND phase = 'fallback' AND kind = 'completed'`);
       const refused = await db.a.transaction((tx) => readSourceReceipts(tx, [first]).then(() => null, (error) => error), { isolationLevel: 'RepeatableRead' });

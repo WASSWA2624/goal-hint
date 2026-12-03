@@ -1,5 +1,6 @@
 import type { SubscriptionOffer } from "./subscription-offer.ts";
 import type { SubscriptionPeriod } from "./subscription-period.ts";
+import { defaultSubscriptionSettings, effectivePaywallMode } from "./subscription-settings.ts";
 
 /**
  * Private navigation state; never embed this account-specific summary in shared public HTML. creditUgx is the account's
@@ -14,8 +15,10 @@ export type TrialStatus = Readonly<{ state: "available"; days?: number }> | Read
 export type SubscriptionStatus = Pick<SubscriptionSummary, "activeUntil" | "paymentPending" | "creditUgx" | "autoRenew" | "renewsFromCredit" | "expired">
   & Readonly<{ trial?: TrialStatus }>;
 
-export function offeredTrialDays(settings: Readonly<{ paywallMode: string; trialDays: number }> | null, overrideDays?: number | null): number {
-  return settings?.paywallMode === "on" ? Math.max(0, overrideDays ?? settings.trialDays) : 0;
+export function offeredTrialDays(settings: Readonly<{ paywallMode: string; trialDays: number }> | null | undefined, overrideDays?: number | null,
+  paidAccessOverride?: boolean): number {
+  return effectivePaywallMode(settings?.paywallMode, paidAccessOverride) === "on"
+    ? Math.max(0, overrideDays ?? settings?.trialDays ?? defaultSubscriptionSettings.trialDays) : 0;
 }
 
 /** An account with no credit or auto-renewal, as older servers and signed-out states report it. */
