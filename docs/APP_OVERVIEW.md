@@ -1,6 +1,6 @@
 # Goal Hint — App Overview
 
-**Reviewed 3 December 2026.**
+**Reviewed 4 December 2026.**
 
 ## Purpose and users
 
@@ -10,9 +10,9 @@ Goal Hint helps adult football followers browse fixtures, understand predictions
 
 | Surface | Latest verification |
 | --- | --- |
-| Web | Staging and production serve the guest Markets catalogue release `def8907b`, Next build `5dFkSVRcLD3wZ3PG3JMjI`. Both verified all 101 required MariaDB migrations. Staging uses `noindex` and keeps live provider jobs disabled. Receipt email delivery from the earlier checkout release remains unverified. [Guest Markets catalogue promotion](../implementation-docs/deployment-and-version-control.md#guest-markets-catalogue-promotion), [Classic checkout production promotion](../implementation-docs/deployment-and-version-control.md#classic-checkout-production-promotion). |
+| Web | Staging and production serve the fixture archive release `e621ccca`, Next build `RhdXhx8973a7GKFpOjIkL`. Both verified all 101 required MariaDB migrations. Staging uses `noindex` and keeps live provider jobs disabled. Receipt email delivery from the earlier checkout release remains unverified. [Fixture archive promotion](../implementation-docs/deployment-and-version-control.md#fixture-archive-and-event-evidence-promotion), [Classic checkout production promotion](../implementation-docs/deployment-and-version-control.md#classic-checkout-production-promotion). |
 | Android | The production download page lists Android only and offers the signed universal APK `1.0.0+8` with its version, file size and checksum. The complete public download matched the signed artifact. A cold launch on a clean API 36 emulator rendered live production Matches in the app. Staging has an empty installer catalog. [Download Goal Hint](https://goalhint.com/en/download), [Android release record](../implementation-docs/deployment-and-version-control.md#native-app-downloads). |
-| Scheduled jobs | The production football worker runs `eacfa8a2` and attached both live pollers at 09:35 Kampala time on 3 December. The separately scheduled Best Slips publisher runs `6842db1c`. [Worker verification](../implementation-docs/deployment-and-version-control.md#match-card-odds-and-paid-access-override-release). |
+| Scheduled jobs | The production football worker runs `e621ccca`. It started at 01:45 Kampala time on 4 December and attached its result and live-detail pollers. Best Slips publication runs on a separate schedule. [Worker verification](../implementation-docs/deployment-and-version-control.md#fixture-archive-and-event-evidence-promotion). |
 
 ## Football, predictions and slips
 
