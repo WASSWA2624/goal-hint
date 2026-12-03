@@ -10,7 +10,7 @@ Goal Hint helps adult football followers browse fixtures, understand predictions
 
 | Surface | Latest verification |
 | --- | --- |
-| Web | Staging and production serve `c7b264a6`, Next build `YBrE6jgDlQQfWG7phcoik`, from the same checksummed artifact. Both databases verified all 99 required MariaDB migrations. Staging uses `noindex` and has live provider jobs disabled. [Staging and production verification](../implementation-docs/deployment-and-version-control.md#mobile-matches-and-slips-card-release). |
+| Web | Staging and production serve `33c28d1a`, Next build `mSXgGVWdtO-wsBuyvRgWl`, from the same checksummed artifact. Both databases verified all 99 required MariaDB migrations. Staging uses `noindex` and has live provider jobs disabled. [Staging and production verification](../implementation-docs/deployment-and-version-control.md#mobile-match-card-header-and-typography-release). |
 | Android | The production download page lists Android only and offers the signed universal APK `1.0.0+8` with its version, file size and checksum. The complete public download matched the signed artifact. A cold launch on a clean API 36 emulator rendered live production Matches in the app. Staging has an empty installer catalog. [Download Goal Hint](https://goalhint.com/en/download), [Android release record](../implementation-docs/deployment-and-version-control.md#native-app-downloads). |
 | Scheduled jobs | Production switched the football worker and separately scheduled Best Slips publisher to `6842db1c` at 19:33 Kampala time on 2 December. [Worker and publisher verification](../implementation-docs/deployment-and-version-control.md#exhaustive-predictions-and-shared-market-filters). |
 

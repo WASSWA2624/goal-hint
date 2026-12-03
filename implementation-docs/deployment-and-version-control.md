@@ -6,7 +6,7 @@ This document follows the shared web app through local development, GitHub, arti
 
 Web deployments, football worker releases, Best Slips publisher releases and VPS monitoring have separate release identities and recovery procedures. Use the active web receipt, the relevant worker selector or the monitoring instance to identify what is running. [Server management and worker optimization](server-management-and-worker-optimization.md).
 
-The latest verified web release is `c7b264a6` on staging and production, with Next build `YBrE6jgDlQQfWG7phcoik` and all 99 required MariaDB migrations verified in each environment. [Staging and production verification](#mobile-matches-and-slips-card-release).
+The latest verified web release is `33c28d1a` on staging and production, with Next build `mSXgGVWdtO-wsBuyvRgWl` and all 99 required MariaDB migrations verified in each environment. [Staging and production verification](#mobile-match-card-header-and-typography-release).
 
 ## Environments and dependencies
 
@@ -643,3 +643,13 @@ On 3 December 2026, staging and production activated commit `c7b264a60a9e5a2fc7d
 The hosted Chrome gate passed with zero page errors in both environments. Staging reported zero fixture coverage and unapproved bookmaker odds. Production showed 50 initial matches and two slips. Two Matches continuations reached 100 and 133 unique fixtures. [Hosted browser gate](../next-js/scripts/verify-hosted-feed-browser.mjs), [Matches and Slips display](markets-and-display.md).
 
 Read-only production Chrome checks passed at 320, 390 and 430 px in light and dark themes. Every document served the expected Next build, with zero horizontal overflow and zero page errors. The shared header kept status clear at the right, and the stacked rows aligned the team crests and names at the left with corresponding scores at the right. Como–Cremonese showed Italy, Coppa Italia, 23:00 EAT, its full-time winning prediction status and scores of 0 and 2. Matches kept odds hidden. The released América de Cali–Millonarios slip leg showed Colombia, Primera A, **Won** and **FT**, scores of 0 and 1, and its original 1.31 odds at the right of the prediction row. The 3 December Slips view had two locked slips with 13 fixture previews and hidden leg odds. The 2 December archive showed 10 slips and 54 priced legs. [Production Matches](https://goalhint.com/en/matches), [production Slips](https://goalhint.com/en/slips).
+
+### Mobile match-card header and typography release
+
+On 3 December 2026 in Kampala, staging and production activated commit `33c28d1aa67087d7ba18697b68f33fda102d9bcb`, Next build `mSXgGVWdtO-wsBuyvRgWl`, from ZIP SHA-256 `21dbfb54261c62141a86ee411eaec327a62dbfe082239b1766271d491fbbe4b6`. Both active manifests matched. The receiver transferred 2,795,330 bytes across 121 files to each environment and verified all 99 existing MariaDB migrations. [Hosted release procedure](../next-js/docs/deployment/how-to-deploy.md#vps-staging-and-release-promotion).
+
+The hosted Chrome gate passed with zero page errors in both environments. Staging reported zero fixture coverage and unapproved bookmaker odds. Production showed 50 initial matches and two slips. Two Matches continuations reached 100 and 131 unique fixtures. [Hosted browser gate](../next-js/scripts/verify-hosted-feed-browser.mjs).
+
+Local rendering and browser checks on Matches and Slips verified the mobile day and abbreviated month, 15 px semibold team names, and a text-only country name followed by the league name. Desktop checks verified the year, country flag and league logo. [Shared match-card layout](../next-js/docs/match-card.md#phone-and-tablet-below-64rem), [Matches and Slips display](markets-and-display.md).
+
+Read-only production Chrome checks passed at 320, 390 and 430 px in light and dark themes. All six configurations served Next build `mSXgGVWdtO-wsBuyvRgWl` with zero horizontal overflow and zero page errors. Both samples showed team names at 15 px and font weight 600, with the country and league names in text. Como–Cremonese showed `2-Dec 23:00 EAT`, Italy, Coppa Italia and a 0–2 full-time score. The released América de Cali–Millonarios slip leg showed `2-Dec 04:30 EAT`, Colombia, Primera A and a 0–1 full-time score, with the original 1.31 odds aligned at the right. The 3 December Slips view had two guest-locked slips with 13 fixture previews and hidden leg odds. The 2 December archive had 10 released slips and 54 priced legs. [Production Matches](https://goalhint.com/en/matches), [production Slips](https://goalhint.com/en/slips).
