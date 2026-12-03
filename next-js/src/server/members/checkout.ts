@@ -22,7 +22,7 @@ import { appendWalletEntry, lockedCredit } from "./wallet.ts";
 import { takeMemberLimit, memberRateRules } from "./rate-limit.ts";
 import { flutterwaveCustomerEmail, flutterwaveReference, flutterwaveSessionMinutes, flutterwaveTransactionId, validFlutterwaveCheckoutUrl, type FlutterwaveClient } from "./flutterwave.ts";
 import { flutterwaveReturnUrl } from "./flutterwave-navigation.ts";
-import { flutterwaveNetwork, type FlutterwaveMode } from "../../domain/flutterwave-checkout.ts";
+import { flutterwaveNetwork, validFlutterwaveAuthorizationUrl, type FlutterwaveMode } from "../../domain/flutterwave-checkout.ts";
 
 type Tx = Prisma.TransactionClient;
 type Result<T> = { ok: true; value: T } | { ok: false; message: string; code?: string };
@@ -252,9 +252,11 @@ export function createCheckout({ database, config, flutterwave, now = Date.now }
       if (row.status === "approved" || row.status === "reversed") return result;
       if (failureStatus) {
         if (row.status !== failureStatus) {
+          const retryFromStart = !row.checkoutUrl || validFlutterwaveAuthorizationUrl(row.checkoutUrl, flutterwave.mode);
           await tx.paymentSubmission.update({ where: { id: row.id }, data: { status: failureStatus, decidedAt: at, decidedBy: providerActor,
             rejectReason: failureStatus === "rejected" ? "other" : null,
             rejectText: failureStatus === "rejected" ? "Flutterwave reported that the payment failed." : "Flutterwave reported that the payment was cancelled.",
+            ...(retryFromStart ? { checkoutUrl: null, checkoutUrlExpiresAt: null, checkoutLease: null, checkoutLeaseUntil: null } : {}),
             revision: { increment: 1 } } });
           await paymentEvent(tx, row.id, "provider_payment_closed", providerActor, at, failureStatus);
         }

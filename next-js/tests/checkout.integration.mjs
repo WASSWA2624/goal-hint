@@ -115,6 +115,7 @@ test("checkout accounting and concurrent receipt reconciliation on real MySQL", 
     assert.equal(await count(), 0);
     verified = { ...outcome, status: "cancelled" };
     assert.equal((await service.reconcileFlutterwave(reference)).status, "cancelled");
+    assert.equal((await service.read(who, reference)).requests.find(row => row.id === reference).checkoutUrl, null);
     verified = { ...outcome, status: "failed" };
     assert.equal((await service.checkFlutterwave(who, reference)).value.status, "rejected");
     assert.equal(await count(), 0);
