@@ -18,6 +18,7 @@ import { createMatchFeedSummaryService } from '../src/server/matches/feed-summar
 import { readFrozenLocalFeaturedPicks } from '../src/server/matches/frozen-featured-picks.ts';
 import { appendOfficialBestPickForOdds, readOfficialBestPickFixtureHistory, readOfficialFeaturedDecisions } from '../src/server/matches/official-best-pick-store.ts';
 import { readPricedForecastFallbacks } from '../src/server/matches/priced-forecast-fallback.ts';
+import { preMatchOddsFreshMs } from '../src/server/odds/odds-contract.ts';
 import { createMysqlOddsStore } from '../src/server/odds/odds-mysql-store.ts';
 import { createOddsImportService } from '../src/server/odds/odds-service.ts';
 import { createSlipOddsRefreshCandidates } from '../src/server/odds/slip-odds-refresh-candidates.ts';
@@ -106,6 +107,18 @@ test('exhaustive predictions, current official pick, automatic legs and cutoff s
       const result = await importer.importDate(oddsRequest('prices', p.now(), { date, policy }));
       assert.equal(result.outcomes.apply, 1);
     }
+    const importProviderPrice = async (at, odd) => {
+      p.setTime(at);
+      state.rows = [rawOddsRow(3006, providerTarget.cycle.kickoffAt, { bets: [
+        { id: 1, name: 'Match Winner', values: [{ value: 'Away', odd }] },
+      ] })];
+      assert.equal((await importer.importDate(oddsRequest('prices', p.now(), { date, policy }))).outcomes.apply, 1);
+    };
+    const originalFallbackAt = p.now() + 1_000;
+    const staleAt = originalFallbackAt + preMatchOddsFreshMs + 1_000;
+    assert.ok(staleAt < cutoffAt, 'The original offer will be stale at cutoff.');
+    await importProviderPrice(originalFallbackAt, '1.09');
+    p.setTime(staleAt);
     const feeds = createMatchFeedService({ database: p.a, competitionIds: [39], clock, providerOdds: true });
     const summary = createMatchFeedSummaryService({ database: p.a, clock, competitionIds: [39], providerOdds: true });
     const search = (filters = {}) => feeds.query({ date, ...filters }, { publishedForecasts: true });
@@ -161,15 +174,8 @@ test('exhaustive predictions, current official pick, automatic legs and cutoff s
     assert.deepEqual(listed.records[0].filteredPrediction, manualAll);
 
     await importPrices(cutoffAt - 5_000, '1.56', '1.4743');
-    const importProviderPrice = async (at, odd) => {
-      p.setTime(at);
-      state.rows = [rawOddsRow(3006, providerTarget.cycle.kickoffAt, { bets: [
-        { id: 1, name: 'Match Winner', values: [{ value: 'Away', odd }] },
-      ] })];
-      assert.equal((await importer.importDate(oddsRequest('prices', p.now(), { date, policy }))).outcomes.apply, 1);
-    };
-    const originalFallbackAt = cutoffAt - 4_000;
-    await importProviderPrice(originalFallbackAt, '1.09');
+    const reconfirmedAt = cutoffAt - 4_000;
+    await importProviderPrice(reconfirmedAt, '1.09');
     await importPrices(cutoffAt, '1.81', '1.8612');
     const cutoff = createCutoffLockingService({ database: p.a, queue: p.queue, policy: cutoffPolicy(), authority: cutoffAuthority(),
       featuredPicks: { extendedMarkets: true, officialPolicy: official.policy, oddsPermitted: official.oddsPermitted } });
@@ -188,7 +194,8 @@ test('exhaustive predictions, current official pick, automatic legs and cutoff s
       .then(picks => picks.get(fallbackFixtureId)));
     const lockedFallback = await readFallback();
     assert.deepEqual([lockedFallback.source, lockedFallback.selection, lockedFallback.odds, lockedFallback.confidence,
-      lockedFallback.featuredQuote.checkedAt, lockedFallback.pricedFallback], ['api-football', 'away-win', '1.09', undefined, originalFallbackAt, true]);
+      lockedFallback.featuredQuote.observedAt, lockedFallback.featuredQuote.checkedAt, lockedFallback.pricedFallback],
+      ['api-football', 'away-win', '1.09', undefined, reconfirmedAt, reconfirmedAt, true]);
     assert.equal((await readPerformance()).pricedFallbacks, 1);
     await importPrices(cutoffAt + 2_000, '1.91');
     assert.deepEqual(await readFrozen(), frozen);

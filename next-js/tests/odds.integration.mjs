@@ -9,8 +9,8 @@ import { API_FOOTBALL_CONTRACT_VERSION } from '../src/server/football/api-footba
 import { normalizeOdds } from '../src/server/football/api-football-normalize.ts';
 import { OddsError } from '../src/server/odds/odds-contract.ts';
 import { oddsPolicyHash, oddsPricePageRestartRequestId, oddsPricePageScopeKey, oddsScopeKey } from '../src/server/odds/odds-input.ts';
-import { createMysqlOddsStore, fixtureQuoteManifests, oddsValuesHash, storedClosingBookmakerQuotes,
-  storedCurrentBookmakerQuotes, storedPointInTimeFeaturedBookmakerQuotes,
+import { createMysqlOddsStore, fixtureQuoteManifests, oddsValuesHash, storedArchivedFallbackBookmakerQuotes, storedClosingBookmakerQuotes,
+  storedCurrentBookmakerQuotes, storedCutoffCohortBookmakerQuotes, storedPointInTimeFeaturedBookmakerQuotes,
   storedRecoveredBookmakerQuotes } from '../src/server/odds/odds-mysql-store.ts';
 import { storedFixtureOddsGroups, storedFixturePrices } from '../src/server/odds/odds-read.ts';
 import { createOddsReconciliationCandidates } from '../src/server/odds/odds-reconciliation.ts';
@@ -796,6 +796,88 @@ test('odds import persistence on isolated genuine MySQL', { timeout: 300_000 }, 
         const dispatched = Number((await a.query((tx) => tx.$queryRaw`SELECT COALESCE(SUM(requestsDispatched), 0) AS total FROM OddsImportBatch`))[0].total);
         assert.equal(dispatched, odds.network.length - directCalls, 'receipts attribute every request the importer dispatched');
       });
+
+      await t.test('archived display fallback renews unchanged values with exact receipt and independent clock evidence', async () => {
+        const date = '2026-10-24', kickoffAt = Date.parse(`${date}T18:00:00Z`), providerFixtureId = 52013, companionFixtureId = 52014;
+        const originalAt = kickoffAt - 14 * HOUR, reconfirmedAt = kickoffAt - HOUR, decisionAt = kickoffAt - 5 * MINUTE;
+        const seed = createSyntheticCatalogAdapter({ rows: [providerFixtureId, companionFixtureId].map((id, index) => catalogFixture(id,
+          { kickoff: iso(kickoffAt), homeId: 7016 + index * 2, awayId: 7017 + index * 2, status: 'NS' })) });
+        p.setTime(originalAt - MINUTE); seed.clock.value = p.now();
+        const seeded = await createFootballCatalogImporter({ adapter: seed.adapter, store: catalog, authority: catalogSelectionAuthority, clock: seed.clock })
+          .import(catalogRequest({ kind: 'fixtures', query: { competitionId: 39, season: 2026 } }, p.now()));
+        assert.equal(seeded.importedCount, 2);
+        const { id: fixtureId } = await catalog.fixtureByProviderId(providerFixtureId);
+        const nextAccount = oddsHash('synthetic-odds-reconfirmation-next-account');
+        await a.query((tx) => tx.apiQuotaAccount.create({ data: { id: nextAccount } }));
+        const nextAccountService = createOddsImportService({ adapter: odds.adapter.odds, store, authority, accountId: () => nextAccount,
+          bounds: () => oddsBounds(p.now()), clock });
+        const [matchWinner, goals, btts] = launchBets();
+        const importAt = async (at, bets, update = null, importer = service) => {
+          p.setTime(at);
+          odds.state.rows = [rawOddsRow(providerFixtureId, kickoffAt, { update, bets })];
+          const result = await importer.importDate(oddsRequest('prices', slot(), { date, policy, id: oddsHash(`prices:${date}:${p.now()}`) }));
+          assert.equal(result.outcomes.apply, 1);
+          return (await a.query((tx) => tx.fixtureOddsState.findUnique({ where: { fixtureId } }))).latestBatchId;
+        };
+        const beforeClose = (decision) => a.query((tx) => storedArchivedFallbackBookmakerQuotes(tx,
+          [{ fixtureId, kickoffAt, decisionAt: decision }], p.now()));
+
+        const originalReceipt = await importAt(originalAt, [matchWinner]);
+        await importAt(originalAt + MINUTE, [goals], offsetTime(originalAt));
+        const locallyFreshAt = kickoffAt - 11 * HOUR, bets = [matchWinner, goals, btts];
+        await importAt(locallyFreshAt, [btts], offsetTime(originalAt));
+        const freshReceipt = await importAt(reconfirmedAt, bets);
+        const [snapshot] = await store.snapshotChain(fixtureId, ODDS_BOOKMAKER, 1);
+        assert.equal(snapshot.retrievedAt, originalAt);
+        assert.notEqual(freshReceipt, originalReceipt);
+        assert.equal((await store.snapshotChain(fixtureId, ODDS_BOOKMAKER, 1)).length, 1, 'same values reuse the old snapshot');
+
+        p.setTime(decisionAt + 1);
+        assert.equal((await beforeClose(reconfirmedAt - 1)).size, 0, 'later proof cannot renew the earlier decision');
+        const offer = (await beforeClose(decisionAt)).get(fixtureId).bookmakers[0].offers;
+        assert.deepEqual(offer.map(({ betId }) => betId), [1], 'a stale original dated provider clock cannot be renewed');
+        assert.equal(offer[0].values.find(({ label }) => label === 'Home').odd, '1.85');
+        assert.deepEqual(offer[0].values[0].observation, { snapshotId: snapshot.id, receiptId: freshReceipt,
+          observedAt: reconfirmedAt, checkedAt: reconfirmedAt, providerUpdatedAt: null });
+
+        const staleAt = reconfirmedAt + MINUTE;
+        await importAt(staleAt, bets, offsetTime(originalAt));
+        p.setTime(decisionAt + 1);
+        assert.equal((await beforeClose(decisionAt)).size, 0, 'matching receipt state with a stale provider clock cannot renew a quote');
+
+        const datedAt = staleAt + MINUTE, providerAt = datedAt - MINUTE;
+        const renewedReceipt = await importAt(datedAt, bets, offsetTime(providerAt), nextAccountService);
+        const [datedSnapshot] = await store.snapshotChain(fixtureId, ODDS_BOOKMAKER, 5);
+        const [locallyFresh] = await store.snapshotChain(fixtureId, ODDS_BOOKMAKER, 8);
+        p.setTime(decisionAt + 1);
+        const datedOffer = (await beforeClose(decisionAt)).get(fixtureId).bookmakers[0].offers;
+        assert.deepEqual(datedOffer.map(({ betId }) => betId), [1, 5, 8]);
+        assert.equal(datedSnapshot.retrievedAt, originalAt + MINUTE);
+        assert.deepEqual(datedOffer[1].values[0].observation, { snapshotId: datedSnapshot.id, receiptId: renewedReceipt,
+          observedAt: datedAt, checkedAt: datedAt, providerUpdatedAt: providerAt });
+        assert.equal(locallyFresh.retrievedAt, locallyFreshAt);
+        assert.deepEqual(datedOffer[2].values[0].observation, { ...datedOffer[1].values[0].observation, snapshotId: locallyFresh.id });
+        assert.equal((await a.query((tx) => storedCutoffCohortBookmakerQuotes(tx,
+          [{ fixtureId, kickoffAt, decisionAt }], p.now(), [1, 5]))).size, 0, 'official cutoff pricing does not use mutable reconfirmation state');
+
+        await importAt(decisionAt - MINUTE, [goals]);
+        await importAt(decisionAt + MINUTE, bets, offsetTime(decisionAt));
+        assert.equal((await beforeClose(decisionAt)).size, 0, 'a withdrawal before close wins over an exact offer restored after close');
+        const earlierDecision = (await beforeClose(decisionAt - 2 * MINUTE)).get(fixtureId).bookmakers[0].offers;
+        assert.deepEqual(earlierDecision.map(({ betId }) => betId), [1], 'a post-cutoff state cannot renew an earlier dated provider clock');
+        assert.equal(earlierDecision[0].values[0].observation.providerUpdatedAt, null);
+
+        const sweepAt = decisionAt + 2 * MINUTE;
+        p.setTime(sweepAt);
+        odds.state.rows = [rawOddsRow(companionFixtureId, kickoffAt, { bets: [matchWinner] })];
+        const swept = await importDate(date);
+        assert.equal(swept.outcomes.withdrawn, 1);
+        p.setTime(sweepAt + 1);
+        assert.equal((await beforeClose(sweepAt)).size, 0, 'a date sweep withdraws absent fixtures even without an apply manifest');
+        assert.deepEqual((await beforeClose(sweepAt - 1)).get(fixtureId).bookmakers[0].offers.map(({ betId }) => betId), [1],
+          'a later date sweep cannot withdraw the quote from an earlier decision');
+      });
+
     } finally {
       globalThis.fetch = realFetch;
     }

@@ -10,7 +10,7 @@ import { rankPricedForecastFallback, type PricedFallbackOutcome } from "../../do
 import type { ResolvedForecastMarket } from "../fallback/fallback-contract.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 import { mayRetainRecoveredPreMatchFixtureStatus } from "../odds/odds-contract.ts";
-import { storedCurrentBookmakerQuotes, storedCutoffCohortBookmakerQuotes } from "../odds/odds-mysql-store.ts";
+import { storedArchivedFallbackBookmakerQuotes, storedCurrentBookmakerQuotes } from "../odds/odds-mysql-store.ts";
 import { cutoffOperationFromRow } from "../predictions/cutoff-read.ts";
 import { readFeaturedGoalMarkets, type FeaturedGoalMarkets } from "../predictions/extended-market-read.ts";
 import { predictionEvidenceConfidence, readFixturePickPredictions, type FixturePickPrediction } from "../predictions/fixture-pick-store.ts";
@@ -138,7 +138,7 @@ export async function readPricedForecastFallbacks(tx: Tx, fixtureIds: readonly s
     const archived = await readArchivedOccurrences(tx, closed.filter(({ fixtureId }) => frozen.get(fixtureId)?.status !== "priced"), asOf);
     const [currentQuotes, archivedQuotes] = await Promise.all([
       storedCurrentBookmakerQuotes(tx, current, asOf, localFeaturedBookmakerBetIds),
-      storedCutoffCohortBookmakerQuotes(tx, archived, asOf),
+      storedArchivedFallbackBookmakerQuotes(tx, archived, asOf),
     ]);
     const candidates = [...current.filter(({ fixtureId }) => currentQuotes.has(fixtureId)),
       ...archived.filter(({ fixtureId }) => archivedQuotes.has(fixtureId))];
