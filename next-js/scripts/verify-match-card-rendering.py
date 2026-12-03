@@ -174,6 +174,9 @@ def verify_feed_cards(origin):
         order = [body.index(marker) for marker in ('data-ledger-meta', 'data-mobile-kickoff', 'data-mobile-competition',
                                                   'data-mobile-teams', 'data-team-side="home"', 'data-team-side="away"')]
         assert order == sorted(order), f"{key}: header metadata precedes the home and away team rows"
+        if "data-kickoff-unknown" not in body:
+            match(r'data-mobile-date[^>]*>\d{1,2}-[A-Z][a-z]{2}</span>', body,
+                  f"{key}: the mobile kickoff shows day and abbreviated month")
         for side in ("home", "away"):
             match(rf'data-team-side="{side}"[^>]*>(?:(?!data-team-side)[\s\S])*?data-team-logo'
                   r'(?:(?!data-team-side)[\s\S])*?data-team-name', body, f"{key}: {side} logo precedes its name")

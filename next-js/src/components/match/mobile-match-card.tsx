@@ -77,12 +77,16 @@ export const mobileMatchCardStyles = css`
   [data-mobile-teams] > [data-team-side] {
     display: flex; align-items: center; gap: var(--gh-spacing-1_25);
     min-inline-size: 0; text-align: start;
-    font-weight: var(--gh-weight-medium);
   }
   [data-mobile-teams] > [data-team-side="home"] { grid-area: home; }
   [data-mobile-teams] > [data-team-side="away"] { grid-area: away; }
-  [data-mobile-teams] [data-team-name] { flex: 1; ${singleLineCardText} }
-  [data-mobile-teams] [data-standing="ahead"] { font-weight: var(--gh-weight-bold); }
+  [data-mobile-teams] [data-team-name] {
+    flex: 1;
+    ${singleLineCardText}
+    font-size: var(--gh-font-reading);
+    font-weight: var(--gh-weight-semibold);
+  }
+  [data-mobile-teams] [data-standing="ahead"] [data-team-name] { font-weight: var(--gh-weight-bold); }
   [data-mobile-teams] [data-result="loss"], [data-mobile-teams] [data-loss] { color: ${({ theme }) => theme.color.mutedText}; }
   [data-mobile-score], [data-mobile-score] :is([data-match-state], [data-score]) { display: contents; }
   [data-mobile-score] [data-score-home] { grid-area: home-score; }
@@ -112,15 +116,15 @@ export const mobileMatchCardStyles = css`
   }
 `;
 
-export function MobileMatchKickoff({ kickoff, messages, prefix, includeYear = false }: {
-  kickoff: UtcInstant | null; messages: Messages; prefix?: ReactNode; includeYear?: boolean;
+export function MobileMatchKickoff({ kickoff, messages, prefix }: {
+  kickoff: UtcInstant | null; messages: Messages; prefix?: ReactNode;
 }) {
   return <div data-ledger-kickoff data-mobile-kickoff>
     {prefix}
     {kickoff === null ? <span data-kickoff-unknown data-mobile-date>{messages.text("match.kickoffUnknown")}</span>
       : <time data-kickoff dateTime={toUtcIsoString(kickoff)} title={messages.reportingInstant(kickoff)}>
         <VisuallyHidden>{messages.text("match.kickoff")}: </VisuallyHidden>
-        <span data-kickoff-date data-date data-mobile-date>{messages.shortKickoffDate(kickoff, includeYear, includeYear ? "numeric" : "short")}</span>
+        <span data-kickoff-date data-date data-mobile-date>{messages.shortKickoffDate(kickoff)}</span>
         <span data-kickoff-time data-clock data-mobile-clock>{messages.kickoffTime(kickoff)}</span>
       </time>}
   </div>;

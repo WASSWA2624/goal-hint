@@ -600,11 +600,11 @@ function CardKickoff({ kickoff, locale }: { kickoff: FixtureSnapshot["kickoffAt"
     </When>;
 }
 
-function DeviceMatchKickoff({ kickoff, locale, prefix, includeYear }: {
-  kickoff: FixtureSnapshot["kickoffAt"]; locale: string; prefix?: ReactNode; includeYear: boolean;
+function DeviceMatchKickoff({ kickoff, locale, prefix }: {
+  kickoff: FixtureSnapshot["kickoffAt"]; locale: string; prefix?: ReactNode;
 }) {
   const messages = useMessages(locale);
-  return <MobileMatchKickoff kickoff={kickoff} messages={messages} prefix={prefix} includeYear={includeYear} />;
+  return <MobileMatchKickoff kickoff={kickoff} messages={messages} prefix={prefix} />;
 }
 
 function PredictionCell({ prediction, price, reason, locale, children }: {
@@ -821,7 +821,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
     data-numbered={position !== undefined ? "" : undefined} data-phone-feed-card={phoneFeed || undefined}>
     <VisuallyHidden as={`h${headingLevel}`} id={titleId}>{titleNote ? `${title}, ${titleNote}` : title}</VisuallyHidden>
     {redesignedMobile ? <Meta data-ledger-meta>
-      <DeviceMatchKickoff kickoff={fixture.kickoffAt} locale={locale} includeYear={phoneFeed} prefix={index} />
+      <DeviceMatchKickoff kickoff={fixture.kickoffAt} locale={locale} prefix={index} />
       <MobileMatchCompetition country={country} league={competition} logo={fixture.competition.logoUrl} flag={flagUrl} offline={offline} />
     </Meta> : <Meta data-ledger-meta>
       {index}

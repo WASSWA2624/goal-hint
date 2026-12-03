@@ -318,7 +318,7 @@ test("Clean ledger kickoff precedes league metadata and uses the shared date and
   const shared = await readFile(new URL("../src/components/match/mobile-match-card.tsx", import.meta.url), "utf8");
   assert.match(source, /<Meta data-ledger-meta>\s*<\w+Kickoff kickoff=\{fixture\.kickoffAt\} [^>]+\/>\s*<MobileMatchCompetition /u);
   assert.match(source, /<Meta data-ledger-meta>\s*\{index\}\s*<CardKickoff [^>]+\/>\s*<League /u);
-  assert.match(shared, /messages\.shortKickoffDate\(kickoff, includeYear,/u);
+  assert.match(shared, /data-mobile-date>\{messages\.shortKickoffDate\(kickoff\)\}/u);
   assert.match(shared, /messages\.kickoffTime\(kickoff\)/u);
   assert.match(shared, /title=\{messages\.reportingInstant\(kickoff\)\}/u);
   assert.match(source, /messages\.shortKickoffDate\(kickoff\)/u);
