@@ -259,7 +259,7 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
               setDraft(current => ({ ...current, query: { ...current.query, markets: value.markets,
                 marketPicks: value.marketPicks, marketAutomatic: value.marketAutomatic, marketAll: value.marketAll,
                 marketExcluded: value.marketExcluded } }));
-              setRememberedMarketPicks(marketEditor?.picks ?? []);
+              setRememberedMarketPicks(locked ? [] : marketEditor?.picks ?? []);
               setMarketEditor(null);
             }} />
         </FilterDialogSection>

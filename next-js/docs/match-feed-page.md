@@ -12,7 +12,8 @@ unchecked. The chooser offers full-time result, double chance, match goals,
 both teams to score, separate home and away goals and the two registered
 combinations of match result or double chance with 2.5 total goals. Match goals
 and each team use ascending 0.5 through 6.5 columns with Under on the left
-and Over on the right. The search stays above the scrolling choices.
+and Over on the right. Combination options use two aligned columns or one
+column at narrow widths. The search stays above the scrolling choices.
 Markets Apply stages the draft. Apply Filters commits it. Each explicit
 outcome and every active numeric limit must match the same prediction. The
 fixture’s highest-ranked qualifying prediction supplies the card values.
@@ -181,8 +182,11 @@ countries, probability bounds and inactive odds fields with an on-demand
 availability explanation.
 Each field renders once; desktop and mobile share the same draft and validation.
 Leagues and countries reuse one searchable multi-select with bundled country flags.
-Markets opens expanded with an Any checkbox and a two-column grid. Period and
-editable zone fields are removed. Dates use the shared segmented editor and scroll picker.
+Markets opens a separate searchable catalogue. Guests browsing unfinished
+matches can select the four broad base families and see the fixed exact-outcome
+labels, including More markets, with their checkboxes disabled. Completed scopes
+and entitled viewers can select exact outcomes after access verification. Dates
+use the shared segmented editor and scroll picker.
 Live selects Today and disables incompatible date/time fields. Invalid or
 incomplete drafts remain editable and disable Apply.
 

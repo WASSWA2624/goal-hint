@@ -84,11 +84,12 @@ export function setFeedMarketPick(editor: FeedMarketEditor, pick: FeedMarketPick
 
 /** Opening or applying an untouched legacy URL preserves its original family and exact-pick intersection. */
 export function applyFeedMarketEditor(editor: FeedMarketEditor, locked: boolean): FeedMarketDraft | null {
-  if (!editor.edited) return editor.original;
   if (locked) {
+    if (!editor.edited) return { markets: editor.original.markets };
     const markets = defaultMarkets.filter(family => editor.enabled.includes(family));
     return { markets: markets.length ? markets : [...defaultMarkets] };
   }
+  if (!editor.edited) return editor.original;
   const enabled = new Set(expandFeedMarketGroups(editor.enabled)), automatic = new Set(expandFeedMarketGroups(editor.automatic));
   const appliedAutomatic = feedEnabledMarketGroups.filter((group) => enabled.has(group) && automatic.has(group));
   if (!enabled.size) return { markets: [...defaultMarkets] };

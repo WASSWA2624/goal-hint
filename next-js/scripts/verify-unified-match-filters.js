@@ -378,6 +378,31 @@ async function verifyUnifiedMatchFilters(page) {
     assert(await phone.locator('[data-feed-filters] input[name="sort"]').inputValue() === 'kickoff'
       && await phone.locator('[data-feed-filters] input[name="dir"]').inputValue() === 'desc',
       'A legacy latest-first link retains its transport order');
+
+    await touch.addCookies([{ name: 'synthetic-match-history-guest', value: '1', url: origin }]);
+    await phone.goto(`${origin}/en/matches`);
+    await phone.locator('[data-feed-filters] [data-criteria-dialog][data-enhanced="true"]').first().waitFor({ state: 'attached' });
+    const catalogueRequests = [];
+    phone.on('request', request => {
+      if (new URL(request.url()).pathname === '/api/matches/markets') catalogueRequests.push(request);
+    });
+    await opener.tap();
+    await dialog.locator('[data-market-trigger]').tap();
+    const guestMarkets = phone.getByRole('dialog', { name: 'Markets', exact: true });
+    await guestMarkets.getByText('Subscribe to filter unfinished matches by published outcome.', { exact: true }).waitFor();
+    await guestMarkets.locator('summary').filter({ hasText: 'More markets' }).tap();
+    await guestMarkets.getByRole('heading', { name: 'Match result and total goals 2.5', exact: true }).waitFor();
+    const guestPicks = guestMarkets.locator('[data-market-outcome]');
+    assert(await guestPicks.evaluateAll(rows => rows.length === 62 && new Set(rows.map(row => row.dataset.marketOutcome)).size === 62
+      && rows.every(row => row.querySelector('input[type="checkbox"]:disabled:not(:checked)'))),
+      'The guest phone picker shows all 62 public labels with disabled exact controls');
+    assert(await guestMarkets.getByRole('checkbox', { name: 'Match result', exact: true }).isEnabled(), 'Broad family filters remain available');
+    await guestMarkets.locator('[data-market-outcome="match-result:home-win"] input').evaluate(input => input.click());
+    await guestMarkets.getByRole('button', { name: 'Apply', exact: true }).tap();
+    await dialog.getByRole('button', { name: 'Apply Filters', exact: true }).tap();
+    await dialog.waitFor({ state: 'hidden' });
+    assert(catalogueRequests.length === 0 && !new URL(phone.url()).searchParams.has('marketPick'),
+      'The locked picker uses the public catalogue without requesting or applying exact outcomes');
   } finally { await touch.close(); }
   // Date-only and standalone-time reuse, including successful form values and real leap-day clamping.
   await page.goto(origin); await page.locator('[data-date-gallery] [data-date-time-input]').first().waitFor();

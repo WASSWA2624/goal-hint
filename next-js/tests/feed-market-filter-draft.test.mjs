@@ -141,3 +141,10 @@ test("locked Matches keeps its existing broad family selection without active or
   const next = applyFeedMarketEditor({ ...editor, enabled: ["total-goals"], edited: true }, true);
   assert.deepEqual(next, { markets: ["total-goals"] });
 });
+
+test("a locked Apply removes exact criteria from an untouched editor opened with full access", () => {
+  const original = query({ market: "total-goals", marketPick: legacyPick });
+  const editor = createFeedMarketEditor(original, [], false);
+  assert.deepEqual(applyFeedMarketEditor(editor, false).marketPicks, [legacyPick]);
+  assert.deepEqual(applyFeedMarketEditor(editor, true), { markets: ["total-goals"] });
+});
