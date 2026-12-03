@@ -2514,6 +2514,7 @@ model SubscriptionSettings {
   airtelNumber            String?   @db.VarChar(15)
   airtelName              String?   @db.VarChar(64)
   airtelMenuShortcut      String?   @db.VarChar(60)
+  businessReceiptEmail    String?   @db.VarChar(254)
   copyFormat              String    @default("international") @db.VarChar(16)
   contactPhone            String?   @db.VarChar(15)
   whatsappPhone           String?   @db.VarChar(15)

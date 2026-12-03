@@ -6,7 +6,7 @@ This document follows the shared web app through local development, GitHub, arti
 
 Web deployments, football worker releases, Best Slips publisher releases and VPS monitoring have separate release identities and recovery procedures. Use the active web receipt, the relevant worker selector or the monitoring instance to identify what is running. [Server management and worker optimization](server-management-and-worker-optimization.md).
 
-The latest verified web release is `7b4b35e5` on staging and production, with Next build `mHroisBYpi_5MIJmToWR3` and all 100 required MariaDB migrations verified in each environment. [Staging and production verification](#flutterwave-checkout-configuration).
+The latest verified web release is `7f906750` on staging and production, with Next build `q_63tWJC-YUZGjndS5iym` and all 101 required MariaDB migrations verified in each environment. [Staging and production verification](#compact-subscription-pay-and-business-receipt-settings).
 
 ## Environments and dependencies
 
@@ -683,3 +683,5 @@ Eligible member visits can trigger production wallet renewal. A dedicated produc
 ### Compact subscription Pay and business receipt settings
 
 Apply migration `20261203150000_business_receipt_email` with the existing hosted release procedure. It adds a nullable private field to `SubscriptionSettings`. The existing table grants cover the field. The owner can enter a destination for future receipts after deployment. Flutterwave's test and live merchant configurations and the customer email payload continue to follow the existing checkout integration. [MariaDB migration](../next-js/prisma/mariadb/20261203150000_business_receipt_email.sql), [payment settings](payments.md), [hosted release procedure](../next-js/docs/deployment/how-to-deploy.md#vps-staging-and-release-promotion).
+
+On 3 December 2026, staging activated `7f906750`, Next build `q_63tWJC-YUZGjndS5iym`, from archive SHA-256 `81a8a927a20b488f015b16fd9a702e6245fe5af4e6e50b5ef118cec76b9ed2a3`. Staging passed the Chrome release gate and verified the registered-number form's email requirement. The Flutterwave sandbox authorization approved the quoted UGX 1,000 transaction, and the database recorded one verified receipt and one access period. Production then activated the identical archive and passed the Chrome release gate. Both environments applied the one pending migration, verified all 101 required entries and confirmed the application's read and write grants for the nullable receipt email field. Both webhook endpoints returned HTTP 401 to unsigned requests. Production qualification used browser and schema checks. Live collection, settlement and receipt routing require separate verification. [Local payment qualification](payments.md#implementation-limits).

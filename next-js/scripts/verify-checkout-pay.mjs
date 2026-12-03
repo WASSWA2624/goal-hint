@@ -226,7 +226,7 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory } = {}) 
     return checks;
   } finally {
     releaseQuote?.();
-    await page.unroute(endpoint, route);
+    await page.unrouteAll({ behavior: "wait" });
   }
 }
 
@@ -390,8 +390,7 @@ export async function verifyFlutterwaveCheckout(page, { origin, outputDirectory 
     checks.push("Flutterwave-only checkout");
     return checks;
   } finally {
-    await page.unroute(endpoint, route);
-    await page.unroute(providerUrl, hosted);
+    await page.unrouteAll({ behavior: "wait" });
   }
 }
 
