@@ -6,7 +6,7 @@ This document follows the shared web app through local development, GitHub, arti
 
 Web deployments, football worker releases, Best Slips publisher releases and VPS monitoring have separate release identities and recovery procedures. Use the active web receipt, the relevant worker selector or the monitoring instance to identify what is running. [Server management and worker optimization](server-management-and-worker-optimization.md).
 
-The latest verified web release is `837acdee` on staging and production, with Next build `JrZCmTZzwNBwBcEhfymAf` and all 99 required MariaDB migrations verified in each environment. The staging and production Git refs point to that source commit. [Staging and production verification](#matches-and-slips-redesign-release).
+The latest verified web release is `c7b264a6` on staging and production, with Next build `YBrE6jgDlQQfWG7phcoik` and all 99 required MariaDB migrations verified in each environment. [Staging and production verification](#mobile-matches-and-slips-card-release).
 
 ## Environments and dependencies
 
@@ -635,3 +635,11 @@ On 3 December 2026, staging and production activated commit `837acdee`, Next bui
 Both hosted MariaDB ledgers verified all 99 required migrations. The nine repaired triggers have compound bodies, the replay cache updater precedes its logger, and each ledger contains one finished repair record. The preflight captured the affected schema definitions and order off-host. Isolated MySQL and MariaDB restore checks exercised the repair. [Prediction trigger repair](#prediction-trigger-repair), [backup and restore](../next-js/docs/backup-restore.md).
 
 Read-only production checks at 390px and 1440px in both themes verified the compact layout, six performance cards and absence of Matches odds. A separate public sample of 50 finished Matches showed two **No pick available** labels with explanations, one **No forecast available** label and 21 priced-fallback dots. The public Slips check verified available cards and their locked previews. [Matches and Slips display](markets-and-display.md).
+
+### Mobile Matches and Slips card release
+
+On 3 December 2026, staging and production activated commit `c7b264a60a9e5a2fc7d91f8e94ef100341c6c0c5`, Next build `YBrE6jgDlQQfWG7phcoik`, from ZIP SHA-256 `3e857ee2a08267483311fb7b011e7d2cdf9378f129ef1553645704904cd4b348`. The active manifests matched across both environments. The receiver transferred 2,787,665 bytes across 121 files to each environment and verified all 99 existing MariaDB migrations. [Hosted release procedure](../next-js/docs/deployment/how-to-deploy.md#vps-staging-and-release-promotion).
+
+The hosted Chrome gate passed with zero page errors in both environments. Staging reported zero fixture coverage and unapproved bookmaker odds. Production showed 50 initial matches and two slips. Two Matches continuations reached 100 and 133 unique fixtures. [Hosted browser gate](../next-js/scripts/verify-hosted-feed-browser.mjs), [Matches and Slips display](markets-and-display.md).
+
+Read-only production Chrome checks passed at 320, 390 and 430 px in light and dark themes. Every document served the expected Next build, with zero horizontal overflow and zero page errors. The shared header kept status clear at the right, and the stacked rows aligned the team crests and names at the left with corresponding scores at the right. Como–Cremonese showed Italy, Coppa Italia, 23:00 EAT, its full-time winning prediction status and scores of 0 and 2. Matches kept odds hidden. The released América de Cali–Millonarios slip leg showed Colombia, Primera A, **Won** and **FT**, scores of 0 and 1, and its original 1.31 odds at the right of the prediction row. The 3 December Slips view had two locked slips with 13 fixture previews and hidden leg odds. The 2 December archive showed 10 slips and 54 priced legs. [Production Matches](https://goalhint.com/en/matches), [production Slips](https://goalhint.com/en/slips).
