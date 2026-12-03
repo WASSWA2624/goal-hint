@@ -6,7 +6,7 @@ This document follows the shared web app through local development, GitHub, arti
 
 Web deployments, football worker releases, Best Slips publisher releases and VPS monitoring have separate release identities and recovery procedures. Use the active web receipt, the relevant worker selector or the monitoring instance to identify what is running. [Server management and worker optimization](server-management-and-worker-optimization.md).
 
-Staging and production serve `2e8e7e64` with Next build `kDCcqF1b2cTYTbcjuUTVP`. Both environments verified all 101 required MariaDB migrations. [Classic checkout production promotion](#classic-checkout-production-promotion).
+Staging and production serve `04b76948` with Next build `UV1mcYQ_wi-vzV9K7uMTI`. Both environments verified all 101 required MariaDB migrations. [Matches grouping promotion](#matches-grouping-promotion).
 
 ## Environments and dependencies
 
@@ -701,3 +701,9 @@ On 3 December 2026, the owner directed production promotion while receipt delive
 The approved Business receipt address was verified in staging and production. The promotion did not run a live charge. Flutterwave merchant email matching and receipt delivery remain unverified. The previous production archive checksum was verified for rollback. [Payment verification limits](payments.md#implementation-limits).
 
 On 3 December 2026, the production configuration sync added the optional Flutterwave public and encryption keys from the private production profile. The server key, webhook signing secret and webhook URL already matched. A second dry run matched all five entries in both hosted copies after the Passenger restart. Matches and the guest Account session returned HTTP 200, and the unsigned Flutterwave webhook returned HTTP 401. The active release stayed on `2e8e7e64`. A read-only database check confirmed the saved Business receipt email still matched the approved address, and the hosted profile had no receipt email override. No charge or receipt delivery test ran. [Hosted configuration runbook](../next-js/docs/deployment/how-to-deploy.md#update-hosted-web-settings).
+
+### Matches grouping promotion
+
+On 3 December 2026, staging activated `04b76948` and passed the browser and HTTPS gates for Next build `UV1mcYQ_wi-vzV9K7uMTI`. Production activated the same ZIP with SHA-256 `a70bc60c5ff82c830c783206c1d6c9755bca694ad678c10f4d8bb12ee0aa135f`. Both targets verified all 101 required MariaDB migrations. Staging verified the grouping and sorting controls in both themes. Its available Matches cohorts had no fixture coverage.
+
+Local browser checks used the actual continuation handler with 167 test fixtures and verified scroll-triggered pages at 390 and 1440 CSS pixels in both grouping modes. The sequence was 50, 100, 150 and 167 unique fixtures. Each append retained the selected order and the earlier fixtures, and a visible fixture stayed within 0.29 CSS pixels of its prior viewport position. The final page stopped continuation. Production verified the populated grouping controls, clock, shared edges and guest prediction locks in both themes. Its standard release gate continued the default Matches feed from 50 to 80 rows. The All outcomes checks reached 167 unique fixtures in both desktop Kickoff time and phone League, with three successful continuation requests each. Both reached the end without a scroll reset. One long extra-time status increased the 1440 CSS pixel document width by two pixels. The 390 CSS pixel phone viewport had no horizontal overflow. [Matches and display](markets-and-display.md), [Browser gate](../next-js/scripts/verify-hosted-feed-browser.mjs).
