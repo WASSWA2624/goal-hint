@@ -10,6 +10,7 @@ assert.ok(fixture.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].in
 const { chromium, devices } = await import(pathToFileURL(resolve(values["playwright-module"])).href);
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 const receipt = "business-receipts@example.test";
+const replacement = "new-receipts@example.test";
 
 try {
   const profiles = [["desktop", { viewport: { width: 1280, height: 800 } }], ["compact", devices["Pixel 5"]]];
@@ -44,22 +45,39 @@ try {
           return response.json();
         }
         await openPayments();
-        await page.getByText("Not configured. Enter an address for future business receipts.", { exact: true }).waitFor();
+        await page.getByText(/Add a business email to enable registered-number payments/u).waitFor();
         assert.equal(await field.inputValue(), "");
         assert.ok((await save("invalid", 400)).errors.businessReceiptEmail);
         await page.getByText("Enter a valid business receipt email address.", { exact: true }).waitFor();
         const saved = await save(receipt, 200);
         assert.equal(saved.businessReceiptEmailConfigured, true);
-        assert.equal(JSON.stringify(saved).includes(receipt), false);
-        const configured = page.getByText("Configured. Enter a new address to replace it.", { exact: true });
+        assert.equal(saved.businessReceiptEmail, receipt);
+        assert.equal(JSON.stringify(saved.settings).includes(receipt), false);
+        const configured = page.getByText(/Enter a new address to replace it/u);
         await configured.waitFor();
-        assert.equal(await field.inputValue(), "");
+        assert.equal(await field.inputValue(), receipt);
+        assert.equal(await page.locator("[data-settings-save]").isDisabled(), true);
         const reloaded = await page.reload();
-        assert.equal((await reloaded.text()).includes(receipt), false);
+        assert.ok((await reloaded.headers())["cache-control"]?.includes("no-store"));
         await openPayments();
         await configured.waitFor();
-        assert.equal(await field.inputValue(), "");
-        console.log(`PASS ${layout} ${colorScheme}: private business receipt email validation, save and reload`);
+        assert.equal(await field.inputValue(), receipt);
+        assert.equal((await save(replacement, 200)).businessReceiptEmail, replacement);
+        await page.reload();
+        await openPayments();
+        assert.equal(await field.inputValue(), replacement);
+
+        const guest = await browser.newContext();
+        try {
+          const unauthorized = await guest.request.get(`${fixture.origin}/api/admin/settings`);
+          assert.equal(unauthorized.status(), 401);
+          assert.equal((await unauthorized.text()).includes(replacement), false);
+          const publicSnapshot = await page.request.get(`${fixture.origin}/api/fixture/settings`);
+          assert.equal((await publicSnapshot.text()).includes(replacement), false);
+        } finally {
+          await guest.close();
+        }
+        console.log(`PASS ${layout} ${colorScheme}: owner-only receipt email save, replacement, reload and no-op`);
       } finally {
         await reset();
       }

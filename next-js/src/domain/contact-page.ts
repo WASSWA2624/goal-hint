@@ -5,15 +5,21 @@ import { parsePublicSupportContacts } from "./support-contacts-input.ts";
 export { contactPageRules, contactPageEmailHref, parseContactPageEmail } from "./contact-page-email.ts";
 
 export type PublicContactPageSettings = PublicSupportSettings & Readonly<{ email: string | null }>;
-type ContactPageSettings = Pick<SubscriptionSettings, "contactPhone" | "whatsappPhone" | "supportContacts" | "contactPageEmail" | "contactPageEmailVisible">;
+type ContactPageEmailSettings = Pick<SubscriptionSettings, "contactPageEmail" | "contactPageEmailVisible">;
+type ContactPageSettings = ContactPageEmailSettings & Pick<SubscriptionSettings, "contactPhone" | "whatsappPhone" | "supportContacts">;
 
-/** Only visible public fields leave the server; page-specific hiding never changes checkout/account support. */
+export function publicContactPageEmail(settings: ContactPageEmailSettings | null | undefined): string | null {
+  if (!settings?.contactPageEmailVisible) return null;
+  const parsed = parseContactPageEmail(settings.contactPageEmail);
+  return parsed.ok ? parsed.email : null;
+}
+
+/** Select the public page's phone contacts and published email. */
 export function publicContactPageSettings(settings: ContactPageSettings | null | undefined): PublicContactPageSettings {
   // Project from the source directory before its public allowlist drops the internal visibility flag.
   const visibleSupport = settings ? publicSupportContactSettings({ ...settings,
     supportContacts: settings.supportContacts?.filter(contact => contact.showOnContactPage !== false) ?? null }) : publicSupportContactSettings(null);
-  const parsedEmail = parseContactPageEmail(settings?.contactPageEmail ?? null);
-  return { ...visibleSupport, email: settings?.contactPageEmailVisible && parsedEmail.ok ? parsedEmail.email : null };
+  return { ...visibleSupport, email: publicContactPageEmail(settings) };
 }
 
 /** Revalidate fetched public data, recomputing compact numbers from the allowed contacts rather than trusting fallbacks. */

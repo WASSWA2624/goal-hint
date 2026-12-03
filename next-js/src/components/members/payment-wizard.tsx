@@ -159,13 +159,13 @@ const Progress = styled.nav`
 `;
 
 /** Present one stage at a time; the caller owns navigation, validation and data. */
-export function PaymentWizard({ locale, step, title, children, headingRef, totalSteps = 4, hideTitle = false, inlineLabels = totalSteps === 3, labels: stepLabels, variant = "default" }: {
+export function PaymentWizard({ locale, step, title, children, headingRef, totalSteps = 4, hideTitle = false, inlineLabels = totalSteps < 4, labels: stepLabels, variant = "default" }: {
   locale: string;
   step: PaymentStep;
   title: string;
   children: ReactNode;
   headingRef?: Ref<HTMLHeadingElement>;
-  totalSteps?: 3 | 4;
+  totalSteps?: 2 | 3 | 4;
   hideTitle?: boolean;
   inlineLabels?: boolean;
   labels?: readonly [string, string, string, string];

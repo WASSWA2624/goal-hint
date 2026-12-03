@@ -3,7 +3,7 @@ import { communityLinksSchema, communityLinksWithDefaults } from "../../domain/c
 
 import { privacyNotice } from "../../domain/privacy-notice.ts";
 import { isDevelopmentDemo } from "../../domain/development-demo.ts";
-import { applySettingsChanges, checkoutReadiness, copyFormats, defaultSubscriptionSettings, paymentReadiness, paywallModes, parseSettingsChanges, parseSupportContacts,
+import { applySettingsChanges, checkoutReadiness, copyFormats, defaultSubscriptionSettings, paymentReadiness, paywallModes, parseSettingsChanges, parseSupportContacts, validBusinessReceiptEmail,
   type CheckoutReadinessFacts, type CheckoutReadinessIssue, type CopyFormat, type EditableSettingField, type PaymentReadinessItem, type PaywallMode, type ProtectedSettingField,
   type ShortcutField, type SubscriptionSettings } from "../../domain/subscription-settings.ts";
 import { hasPublicPhoneSupport, supportContactsOf } from "../../domain/support-contacts.ts";
@@ -81,6 +81,12 @@ async function lockSettingsRow(tx: Prisma.TransactionClient, actor: string, at: 
 export async function lockSettings(tx: Prisma.TransactionClient, actor: string, at: Date): Promise<SubscriptionSettings> {
   await lockSettingsRow(tx, actor, at);
   return settingsFromRow(await tx.subscriptionSettings.findUniqueOrThrow({ where: { id: settingsId }, omit: { businessReceiptEmail: true } }));
+}
+
+export async function lockCheckoutSettings(tx: Prisma.TransactionClient, actor: string, at: Date) {
+  await lockSettingsRow(tx, actor, at);
+  const row = await tx.subscriptionSettings.findUniqueOrThrow({ where: { id: settingsId } });
+  return { settings: settingsFromRow(row), businessReceiptEmail: validBusinessReceiptEmail(row.businessReceiptEmail) };
 }
 
 /**
@@ -167,10 +173,10 @@ export function createSettingsService(database: DatabaseRuntime,
     return settingsState(await database.query((client) => client.subscriptionSettings.findUnique({ where: { id: settingsId }, omit: { businessReceiptEmail: true } })));
   }
 
-  const ownerRow = () => database.query((client) => client.subscriptionSettings.findUnique({ where: { id: settingsId } }));
+  const privateSettingsRow = () => database.query((client) => client.subscriptionSettings.findUnique({ where: { id: settingsId } }));
 
   function saved(row: SettingsRow | null, changed: readonly EditableSettingField[] = [], cleared: readonly ShortcutField[] = []): Extract<SettingsOutcome, { status: "saved" }> {
-    return { status: "saved", settings: settingsState(row).settings, businessReceiptEmailConfigured: !!row?.businessReceiptEmail, changed, cleared };
+    return { status: "saved", settings: settingsState(row).settings, businessReceiptEmailConfigured: !!validBusinessReceiptEmail(row?.businessReceiptEmail), changed, cleared };
   }
 
   async function refresh(): Promise<SettingsState> {
@@ -227,16 +233,30 @@ export function createSettingsService(database: DatabaseRuntime,
       catch { return { settings: null, source: "unavailable" }; }
     },
 
+    /** This private value is read only for checkout and authorized owner views. */
+    async readBusinessReceiptEmail(): Promise<string | null> {
+      const row = await database.query(client => client.subscriptionSettings.findUnique({ where: { id: settingsId }, select: { businessReceiptEmail: true } }));
+      return row?.businessReceiptEmail ?? null;
+    },
+
+    async currentCheckout() {
+      try {
+        const row = await privateSettingsRow();
+        return { settings: settingsState(row).settings, businessReceiptEmailConfigured: !!validBusinessReceiptEmail(row?.businessReceiptEmail) };
+      } catch { return { settings: null, businessReceiptEmailConfigured: false }; }
+    },
+
     /** The owner's Settings page reads the stored row and checkout setup without caching. */
     async overview(): Promise<SettingsOverview> {
-      const row = await ownerRow();
+      const row = await privateSettingsRow();
       const { settings, source } = settingsState(row);
       const facts = await database.query((client) => checkoutFacts(client, readiness));
       const { flutterwave } = getRuntimePolicy();
-      const flutterwaveAvailable = flutterwave.checkoutReady && (flutterwave.mode !== "live" || hasPublicPhoneSupport(settings));
-      return { settings, source, businessReceiptEmailConfigured: !!row?.businessReceiptEmail, environmentFields,
+      const businessReceiptEmailConfigured = !!validBusinessReceiptEmail(row?.businessReceiptEmail);
+      const flutterwaveAvailable = flutterwave.checkoutReady && businessReceiptEmailConfigured && (flutterwave.mode !== "live" || hasPublicPhoneSupport(settings));
+      return { settings, source, businessReceiptEmailConfigured, environmentFields,
         checkoutReadiness: checkoutReadiness(settings, { ...facts, flutterwaveAvailable }),
-        paymentReadiness: paymentReadiness(settings, flutterwave) };
+        paymentReadiness: paymentReadiness(settings, flutterwave, businessReceiptEmailConfigured) };
     },
 
     /**
@@ -264,7 +284,7 @@ export function createSettingsService(database: DatabaseRuntime,
           protectedChanged: [...applied.change.protectedChanged, ...receiptFields] };
       }
 
-      const previousRow = await ownerRow();
+      const previousRow = await privateSettingsRow();
       const preview = plannedChange(previousRow);
       if (!preview.ok) return { status: "invalid", errors: preview.errors };
       if (preview.changed.length === 0) return saved(previousRow);

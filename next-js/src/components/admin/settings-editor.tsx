@@ -76,9 +76,11 @@ const protectedNames: Record<ProtectedSettingField, string> = {
   communityLinks: "community links", communityVisible: "community visibility", paymentAlertsEnabled: "payment alerts",
 };
 
-function draftOf(settings: SubscriptionSettings): Draft {
+type SettingsValues = Pick<SettingsPageData, "settings" | "businessReceiptEmail">;
+
+function draftOf({ settings, businessReceiptEmail = null }: SettingsValues): Draft {
   return Object.fromEntries(scalarFields.map((field) => {
-    const value = field === "businessReceiptEmail" ? null : settings[field];
+    const value = field === "businessReceiptEmail" ? businessReceiptEmail : settings[field];
     return [field, value === null ? "" : phoneFields.has(field) ? formatPhone(String(value)) : String(value)];
   })) as Draft;
 }
@@ -94,11 +96,11 @@ function valueOf(field: ScalarSettingField, text: string): SubscriptionSettings[
   return text.replace(/\r\n?/gu, "\n").trim() || null;
 }
 
-function changesOf(draft: Draft, settings: SubscriptionSettings, managed: readonly string[]) {
+function changesOf(draft: Draft, { settings, businessReceiptEmail = null }: SettingsValues, managed: readonly string[]) {
   return Object.fromEntries(scalarFields.flatMap((field) => {
     const value = valueOf(field, draft[field]);
-    const saved = field === "businessReceiptEmail" ? null : settings[field];
-    return managed.includes(field) || value === saved ? [] : [[field, value]];
+    const saved = field === "businessReceiptEmail" ? businessReceiptEmail : settings[field];
+    return managed.includes(field) || value === saved || field === "businessReceiptEmail" && value === null ? [] : [[field, value]];
   }));
 }
 
@@ -115,7 +117,7 @@ const savedTime = (iso: string) => new Intl.DateTimeFormat("en-GB", { timeZone: 
 export function SettingsEditor({ initial, username, sessionAuthorized = false }: { initial: SettingsPageData; username: string; sessionAuthorized?: boolean }) {
   const router = useRouter(), inFlight = useRef(false);
   const [view, setView] = useState(initial);
-  const [draft, setDraft] = useState<Draft>(() => draftOf(initial.settings));
+  const [draft, setDraft] = useState<Draft>(() => draftOf(initial));
   const [contacts, setContacts] = useState<readonly SupportContact[]>(() => initial.settings.supportContacts ?? supportContactsOf(initial.settings));
   const [messages, setMessages] = useState<MessageTemplateSettings>(() => initial.settings.messageTemplates ?? structuredClone(defaultMessageTemplates));
   const [community, setCommunity] = useState<readonly CommunityLink[]>(() => communityLinksWithDefaults(initial.settings.communityLinks ?? []));
@@ -134,7 +136,7 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
   const settings = view.settings;
   const managed: readonly string[] = view.environmentFields ?? [];
   const savedContacts = settings.supportContacts ?? supportContactsOf(settings);
-  const changes = { ...changesOf(draft, settings, managed),
+  const changes = { ...changesOf(draft, view, managed),
     ...(JSON.stringify(contacts) === JSON.stringify(savedContacts) ? {} : { supportContacts: contacts }),
     ...(JSON.stringify(messages) === JSON.stringify(settings.messageTemplates ?? defaultMessageTemplates) ? {} : { messageTemplates: messages }),
     ...(JSON.stringify(community) === JSON.stringify(communityLinksWithDefaults(settings.communityLinks ?? [])) ? {} : { communityLinks: community }),
@@ -177,19 +179,22 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
     setSection(next); setArmed(null);
   }
   function cancelMode() { pendingFocus.current = `setting-mode-${settings.paywallMode}`; setArmed(null); }
-  function undo() { setDraft(draftOf(settings)); setContacts(settings.supportContacts ?? supportContactsOf(settings));
+  function undo() { setDraft(draftOf(view)); setContacts(settings.supportContacts ?? supportContactsOf(settings));
     setCommunity(communityLinksWithDefaults(settings.communityLinks ?? []));
     setMessages(settings.messageTemplates ?? structuredClone(defaultMessageTemplates)); setErrors({}); setStatus(null); setArmed(null);
     setPassword(""); setAskPassword(false); }
 
   function accept(reply: AdminReply, message: string, resetForm: boolean) {
     const next = reply.body as unknown as SavedReply;
+    const businessReceiptEmail = next.businessReceiptEmail === undefined ? view.businessReceiptEmail : next.businessReceiptEmail;
     setView(shown => ({ ...shown, settings: next.settings, businessReceiptEmailConfigured: next.businessReceiptEmailConfigured,
+      ...(next.businessReceiptEmail === undefined ? {} : { businessReceiptEmail: next.businessReceiptEmail }),
       protectedFields: next.protectedFields, diagnostics: next.diagnostics,
       ...(next.environmentFields ? { environmentFields: next.environmentFields } : {}),
       ...(next.checkoutReadiness ? { source: next.source ?? shown.source, checkoutReadiness: next.checkoutReadiness } : {}),
       ...(next.paymentReadiness ? { paymentReadiness: next.paymentReadiness } : {}) }));
-    if (resetForm) { setDraft(draftOf(next.settings)); setContacts(next.settings.supportContacts ?? supportContactsOf(next.settings));
+    if (resetForm) { setDraft(draftOf({ settings: next.settings, businessReceiptEmail: businessReceiptEmail ?? null }));
+      setContacts(next.settings.supportContacts ?? supportContactsOf(next.settings));
       setCommunity(communityLinksWithDefaults(next.settings.communityLinks ?? []));
       setMessages(next.settings.messageTemplates ?? structuredClone(defaultMessageTemplates)); setErrors({}); setPassword(""); setAskPassword(false); }
     const cleared = (next.cleared ?? []).map(field => settingLabels[field as EditableSettingField] ?? field);
@@ -307,7 +312,9 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
           </NetworkGrid><PanelBody>
             <TextInput {...field("businessReceiptEmail")} label={settingLabels.businessReceiptEmail} type="email" autoComplete="off"
               maxLength={contactPageRules.emailMaxLength} error={errors.businessReceiptEmail}
-              hint={view.businessReceiptEmailConfigured ? "Configured. Enter a new address to replace it." : "Not configured. Enter an address for future business receipts."} />
+              onBlur={event => { if (!event.currentTarget.value.trim() && view.businessReceiptEmail) update("businessReceiptEmail", view.businessReceiptEmail); }}
+              hint={view.businessReceiptEmailConfigured ? "Goal Hint sends this address to Flutterwave for receipts and notifications. Enter a new address to replace it."
+                : "Not configured. Add a business email to enable registered-number payments when Flutterwave is ready."} />
             {view.paymentReadiness?.length > 0 && <CheckoutReadinessBox aria-labelledby="settings-payment-readiness">
               <strong id="settings-payment-readiness">Payment availability</strong>
               <CheckoutReadinessList>{view.paymentReadiness.map(({ key, label, detail }) => <li key={key}>

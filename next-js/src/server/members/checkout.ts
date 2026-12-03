@@ -9,7 +9,7 @@ import { formatPaymentReference, parseTransactionId, transactionKey } from "../.
 import { validMobilePhone, validUgandanMobilePhone } from "../../domain/phone-mobile.ts";
 import { checkoutEvidenceWarnings, paymentEvidenceSourceIssue, paymentMessageSource, receiptEvidenceValidation } from "../../domain/checkout-evidence.ts";
 import { termsNotice } from "../../domain/terms-notice.ts";
-import { effectiveSubscriptionSettings, manualPaymentProvider, type SubscriptionSettings } from "../../domain/subscription-settings.ts";
+import { effectiveSubscriptionSettings, manualPaymentProvider, validBusinessReceiptEmail, type SubscriptionSettings } from "../../domain/subscription-settings.ts";
 import { validTopUp } from "../../domain/wallet.ts";
 import type { AnalyticsConfig } from "../analytics/analytics-config.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
@@ -17,10 +17,10 @@ import type { MemberAccount, PaymentSubmission, Prisma } from "../generated/pris
 import { accessCodeTransaction, createAccessPeriod, lockMemberAccount, newReference } from "./access-codes.ts";
 import type { MemberIdentity } from "./member-sessions.ts";
 import { flutterwaveCheckoutPublished, subscriptionCheckoutPublished } from "./sales-readiness.ts";
-import { lockSettings, settingsServiceFor } from "./settings.ts";
+import { lockCheckoutSettings, lockSettings, settingsServiceFor } from "./settings.ts";
 import { appendWalletEntry, lockedCredit } from "./wallet.ts";
 import { takeMemberLimit, memberRateRules } from "./rate-limit.ts";
-import { flutterwaveCustomerEmail, flutterwaveReference, flutterwaveSessionMinutes, flutterwaveTransactionId, validFlutterwaveCheckoutUrl, type FlutterwaveClient } from "./flutterwave.ts";
+import { flutterwaveReference, flutterwaveSessionMinutes, flutterwaveTransactionId, validFlutterwaveCheckoutUrl, type FlutterwaveClient } from "./flutterwave.ts";
 import { flutterwaveReturnUrl } from "./flutterwave-navigation.ts";
 import { flutterwaveNetwork, validFlutterwaveAuthorizationUrl, type FlutterwaveMode } from "../../domain/flutterwave-checkout.ts";
 
@@ -33,7 +33,9 @@ const hostedSessionMs = flutterwaveSessionMinutes * 60_000;
 const hostedPending = "provider-pending";
 const providerActor = "flutterwave";
 type FlutterwaveCheckout = { client: FlutterwaveClient; checkoutReady: boolean; mode: "sandbox" | "live"; hostedOrigin?: string | null };
-type FlutterwaveStart = { selection: unknown; requestKey: unknown; quoteKey: unknown; confirmed: boolean; email: unknown; network: unknown; returnTo: unknown; origin: string | null };
+type FlutterwaveStart = { selection: unknown; requestKey: unknown; quoteKey: unknown; confirmed: boolean; network: unknown; returnTo: unknown; origin: string | null };
+type FlutterwavePreparation = { row: PaymentSubmission; lease: null } | { row: PaymentSubmission; lease: string; phone: string; receiptEmail: string };
+const flutterwaveUnavailable = () => fail("Flutterwave is unavailable for this purchase.", "provider-unavailable");
 
 function hostedLink(row: PaymentSubmission, at: Date, mode?: FlutterwaveMode): string | null {
   return row.method === "flw" && row.status !== "approved" && row.status !== "reversed" && row.checkoutUrl && row.checkoutUrlExpiresAt && row.checkoutUrlExpiresAt > at
@@ -110,17 +112,22 @@ export function createCheckout({ database, config, flutterwave, now = Date.now }
   database: DatabaseRuntime; config: Pick<AnalyticsConfig, "key"> & Partial<Pick<AnalyticsConfig, "production">>; flutterwave?: FlutterwaveCheckout; now?: () => number;
 }) {
   const run = <T>(fn: (tx: Tx, at: Date) => Promise<T>) => accessCodeTransaction(database, tx => fn(tx, new Date(now())));
-  const checkoutSettings = async (tx: Tx, at: Date, paidAccessOverride: boolean) => {
-    const stored = await lockSettings(tx, "checkout", at);
-    return effectiveSubscriptionSettings(settingsServiceFor(database).withConfiguredSupport(stored), paidAccessOverride);
+  const effectiveSettings = (settings: SubscriptionSettings, paidAccessOverride: boolean) =>
+    effectiveSubscriptionSettings(settingsServiceFor(database).withConfiguredSupport(settings), paidAccessOverride);
+  const checkoutSettings = async (tx: Tx, at: Date, paidAccessOverride: boolean) =>
+    effectiveSettings(await lockSettings(tx, "checkout", at), paidAccessOverride);
+  const flutterwaveSettings = async (tx: Tx, at: Date, paidAccessOverride: boolean) => {
+    const { settings, businessReceiptEmail } = await lockCheckoutSettings(tx, "checkout", at);
+    return { settings: effectiveSettings(settings, paidAccessOverride), receiptEmail: businessReceiptEmail };
   };
   const newCheckoutOpen = (settings: SubscriptionSettings, purpose: string) => purpose === "referral"
     ? settings.paywallMode === "on" : subscriptionCheckoutPublished(settings, config.production === true);
-  const hostedOpen = (settings: Parameters<typeof flutterwaveCheckoutPublished>[0], phone: string | null) =>
-    !!flutterwave?.checkoutReady && !!validUgandanMobilePhone(phone) &&
+  const hostedOpen = (settings: Parameters<typeof flutterwaveCheckoutPublished>[0], phone?: string | null) =>
+    !!flutterwave?.checkoutReady && (phone === undefined || !!validUgandanMobilePhone(phone)) &&
     flutterwaveCheckoutPublished(settings, config.production === true && flutterwave.mode !== "sandbox");
-  async function quote(tx: Tx, selection: CheckoutSelection, settings: SubscriptionSettings, account: Pick<MemberAccount, "id" | "phone">): Promise<Result<CheckoutQuote>> {
-    if (selection.method === "flw" && !hostedOpen(settings, account.phone)) return fail("Flutterwave is unavailable for this purchase.", "provider-unavailable");
+  async function quote(tx: Tx, selection: CheckoutSelection, settings: SubscriptionSettings, account: Pick<MemberAccount, "id" | "phone">,
+    receiptEmailConfigured = false): Promise<Result<CheckoutQuote>> {
+    if (selection.method === "flw" && (!receiptEmailConfigured || !hostedOpen(settings, account.phone))) return flutterwaveUnavailable();
     if (selection.method !== "flw" && !newCheckoutOpen(settings, selection.purpose)) return fail("Subscriptions are not open yet.");
     const accountId = account.id;
     const balances = await checkoutBalances(tx, accountId);
@@ -131,7 +138,7 @@ export function createCheckout({ database, config, flutterwave, now = Date.now }
       || selection.purpose !== "plan" && selection.purpose !== "referral" && selection.method === "referral") return fail("Check the package and payment method.");
     const priceUgx = plan?.priceUgx ?? (selection.purpose === "topup" ? selection.topUpUgx : 0);
     if (selection.method === "flw" && (selection.purpose !== "plan" || selection.walletUgx !== 0 || selection.referralDays !== 0 || priceUgx < 1))
-      return fail("Flutterwave is unavailable for this purchase.", "provider-unavailable");
+      return flutterwaveUnavailable();
     if (selection.walletUgx > priceUgx || selection.walletUgx > balances.availableWalletUgx || selection.referralDays > balances.availableReferralDays)
       return fail("Your available balance changed. Check the funding breakdown and confirm again.", "balance-changed");
     const { amountToSend } = fundingAmounts(priceUgx, selection.walletUgx);
@@ -285,33 +292,37 @@ export function createCheckout({ database, config, flutterwave, now = Date.now }
     flutterwaveReady: flutterwave?.checkoutReady ?? false,
     flutterwaveHostedOrigin: flutterwave?.hostedOrigin ?? null,
     reconcileFlutterwave,
+    async canStartFlutterwave(settings: SubscriptionSettings | null | undefined, phone?: string | null): Promise<boolean> {
+      return hostedOpen(settings, phone) && !!validBusinessReceiptEmail(await settingsServiceFor(database).readBusinessReceiptEmail().catch(() => null));
+    },
     async startFlutterwave(member: MemberIdentity, input: FlutterwaveStart): Promise<Result<{ checkoutUrl: string; request: CheckoutRequest }>> {
       if (!flutterwave?.checkoutReady || !input.origin) return fail("Flutterwave checkout is unavailable.", "provider-unavailable");
-      const parsed = checkoutSelectionSchema.safeParse(input.selection), email = flutterwaveCustomerEmail.safeParse(input.email);
+      const parsed = checkoutSelectionSchema.safeParse(input.selection);
       const requestKey = flutterwaveReference.safeParse(input.requestKey);
       const network = flutterwaveNetwork.safeParse(input.network);
       if (!network.success) return fail("Choose the Mobile Money network for your registered number.");
-      if (!parsed.success || parsed.data.method !== "flw" || !email.success || !requestKey.success || !input.confirmed) return fail("Check the package, terms and receipt email.");
+      if (!parsed.success || parsed.data.method !== "flw" || !requestKey.success || !input.confirmed) return fail("Check the package and terms.");
       const selection = parsed.data, origin = input.origin;
-      const ready = await run(async (tx, at): Promise<Result<{ row: PaymentSubmission; phone: string; lease: string | null }>> => {
+      const ready = await run(async (tx, at): Promise<Result<FlutterwavePreparation>> => {
         const account = await currentMember(tx, member, at);
         if (!account?.phone) return fail(authCopy.loginAgain);
         if (!await takeMemberLimit(tx, config, { purpose: "flutterwave-start", value: account.id, maximum: 6, windowMs: 60_000 }, at))
           return fail("Too many Flutterwave attempts. Try again in a minute.");
-        const settings = await checkoutSettings(tx, at, account.paidAccessOverride);
-        if (!hostedOpen(settings, account.phone)) return fail("Flutterwave is unavailable for this purchase.", "provider-unavailable");
+        const { settings, receiptEmail } = await flutterwaveSettings(tx, at, account.paidAccessOverride);
+        if (!hostedOpen(settings, account.phone)) return flutterwaveUnavailable();
         const previous = await tx.paymentSubmission.findUnique({ where: { requestKey: requestKey.data } });
         if (previous) {
           if (previous.accountId !== account.id || previous.method !== "flw" || previous.planId !== selection.planId) return fail("Request unavailable.");
-          if (hostedLink(previous, at, flutterwave.mode)) return { ok: true, value: { row: previous, phone: account.phone, lease: null } };
+          if (hostedLink(previous, at, flutterwave.mode)) return { ok: true, value: { row: previous, lease: null } };
           return previous.checkoutLeaseUntil && previous.checkoutLeaseUntil > at
             ? fail("Flutterwave is preparing this checkout. Check its status before trying again.", "provider-pending")
             : fail("This checkout is closed. Check payment status or start a new purchase.", "provider-closed");
         }
+        if (!receiptEmail) return flutterwaveUnavailable();
         const active = await tx.paymentSubmission.findFirst({ where: activeHostedCheckoutWhere(account.id, at), select: { id: true } });
         if (active) return fail("Use the existing Flutterwave checkout or check its status.", "provider-pending");
         await expire(tx, account.id, at);
-        const quoted = await quote(tx, selection, settings, account);
+        const quoted = await quote(tx, selection, settings, account, true);
         if (!quoted.ok) return quoted;
         const q = quoted.value;
         if (q.quoteKey !== input.quoteKey) return fail("The payable amount or balances changed. Review the updated breakdown and confirm again.", "quote-changed");
@@ -322,14 +333,15 @@ export function createCheckout({ database, config, flutterwave, now = Date.now }
           status: hostedPending, submittedAt: at, submittedSessionHash: member.tokenHash, termsVersion: termsNotice.reviewedOn, acceptedAt: at,
           checkoutLease: lease, checkoutLeaseUntil: new Date(+at + hostedSessionMs) } });
         await paymentEvent(tx, row.id, "provider_checkout_started", "member", at);
-        return { ok: true, value: { row, phone: account.phone, lease } };
+        return { ok: true, value: { row, phone: account.phone, receiptEmail, lease } };
       });
       if (!ready.ok) return ready;
-      const { row, phone, lease } = ready.value;
+      const { row, lease } = ready.value;
       let checkoutUrl = hostedLink(row, new Date(now()), flutterwave.mode);
-      if (lease) {
+      if (ready.value.lease) {
         try {
-          checkoutUrl = await flutterwave.client.create({ reference: row.id, amountUgx: row.priceUgx, email: email.data, phone, network: network.data,
+          checkoutUrl = await flutterwave.client.create({ reference: row.id, amountUgx: row.priceUgx,
+            email: ready.value.receiptEmail, phone: ready.value.phone, network: network.data,
             redirectUrl: flutterwaveReturnUrl(origin, row.id, input.returnTo, config.key) });
         } catch { return fail("Flutterwave could not open checkout. Check its status or try another payment method.", "provider-pending"); }
         if (!validFlutterwaveCheckoutUrl(checkoutUrl, flutterwave.mode)) return fail("Flutterwave checkout is unavailable.", "provider-unavailable");
@@ -343,7 +355,7 @@ export function createCheckout({ database, config, flutterwave, now = Date.now }
           checkoutUrl: link, checkoutUrlExpiresAt: new Date(+at + hostedSessionMs), checkoutLease: null, checkoutLeaseUntil: null,
         } });
         if (!hostedOpen(await checkoutSettings(tx, at, account.paidAccessOverride), account.phone)) {
-          return fail("Flutterwave is unavailable for this purchase.", "provider-unavailable");
+          return flutterwaveUnavailable();
         }
         const saved = await tx.paymentSubmission.findUniqueOrThrow({ where: { id: row.id } });
         const savedUrl = hostedLink(saved, at, flutterwave.mode);
@@ -399,12 +411,13 @@ export function createCheckout({ database, config, flutterwave, now = Date.now }
       });
     },
     async read(member: MemberIdentity, paymentId?: string): Promise<CheckoutView | null> {
-      const state = flutterwave?.checkoutReady ? await settingsServiceFor(database).currentFresh() : null;
+      const state = flutterwave?.checkoutReady ? await settingsServiceFor(database).currentCheckout() : null;
       return run(async (tx, at) => {
         const account = await currentMember(tx, member, at);
         if (!account) return null;
-        const flutterwaveAvailable = !!state
+        const hostedAvailable = !!state
           && hostedOpen(effectiveSubscriptionSettings(state.settings, account.paidAccessOverride), account.phone);
+        const flutterwaveAvailable = hostedAvailable && state.businessReceiptEmailConfigured;
         await expire(tx, member.accountId, at);
         const rows = await tx.paymentSubmission.findMany({ where: { accountId: member.accountId, workflowVersion: 2 }, orderBy: [{ submittedAt: "desc" }, { id: "desc" }], take: 20 });
         if (paymentId && flutterwaveReference.safeParse(paymentId).success && !rows.some(row => row.id === paymentId)) {
@@ -418,7 +431,7 @@ export function createCheckout({ database, config, flutterwave, now = Date.now }
         });
         return { ...await checkoutBalances(tx, member.accountId), lastMethod: last?.method ?? last?.network ?? null,
           ...(flutterwaveAvailable ? { flutterwaveAvailable } : {}),
-          requests: await Promise.all(rows.map(row => requestView(tx, row, at, flutterwaveAvailable ? flutterwave?.mode : undefined))) };
+          requests: await Promise.all(rows.map(row => requestView(tx, row, at, hostedAvailable ? flutterwave?.mode : undefined))) };
       });
     },
     async quote(member: MemberIdentity, input: unknown): Promise<Result<CheckoutQuote>> {
@@ -427,6 +440,10 @@ export function createCheckout({ database, config, flutterwave, now = Date.now }
         const account = await currentMember(tx, member, at);
         if (!account) return fail(authCopy.loginAgain);
         await expire(tx, account.id, at);
+        if (parsed.data.method === "flw") {
+          const { settings, receiptEmail } = await flutterwaveSettings(tx, at, account.paidAccessOverride);
+          return quote(tx, parsed.data, settings, account, !!receiptEmail);
+        }
         return quote(tx, parsed.data, await checkoutSettings(tx, at, account.paidAccessOverride), account);
       });
     },

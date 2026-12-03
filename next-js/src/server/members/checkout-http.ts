@@ -40,7 +40,7 @@ export function createCheckoutHandlers(services: MemberServicesSource = getMembe
         case "check-evidence": result = await services.checkout.checkEvidence(member!, body.evidence); break;
         case "quote": result = await services.checkout.quote(member!, body.selection); break;
         case "start-flutterwave": result = await services.checkout.startFlutterwave(member!, { selection: body.selection,
-          requestKey: body.requestKey, quoteKey: body.quoteKey, confirmed: body.confirmed === true, email: body.email, network: body.network, returnTo: body.return,
+          requestKey: body.requestKey, quoteKey: body.quoteKey, confirmed: body.confirmed === true, network: body.network, returnTo: body.return,
           origin: flutterwaveCheckoutOrigin(request, services.checkout.flutterwaveMode, services.checkout.flutterwaveHostedOrigin),
         }); break;
         case "check-flutterwave": result = await services.checkout.checkFlutterwave(member!, id); break;

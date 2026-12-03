@@ -4,7 +4,7 @@ import { z } from "zod";
 import { validFlutterwaveAuthorizationUrl, type FlutterwaveMode, type FlutterwaveNetwork } from "../../domain/flutterwave-checkout.ts";
 import { readLimitedBody } from "../http/private-http.ts";
 
-export { flutterwaveCustomerEmail, validFlutterwaveCheckoutUrl } from "../../domain/flutterwave-checkout.ts";
+export { validFlutterwaveCheckoutUrl } from "../../domain/flutterwave-checkout.ts";
 
 const api = "https://api.flutterwave.com/v3/";
 export const flutterwaveSessionMinutes = 30;

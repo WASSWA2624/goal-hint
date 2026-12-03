@@ -8,13 +8,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   const amount = (value: string | undefined, maximum: number, fallback: number) => value !== undefined && /^\d+$/u.test(value)
     ? Math.min(maximum, Number(value)) : fallback;
   const current = view(), scenario = parameters.scenario?.replace(/[^a-z0-9-]/giu, "").slice(0, 80);
-  const flutterwaveAvailable = parameters.flutterwave === "1";
+  const flutterwaveAvailable = parameters.flutterwave === "1" && parameters.receipt !== "missing";
   const providerStatus = parameters.providerStatus;
   const providerPayment: CheckoutRequest | null = providerStatus && ["provider-pending", "cancelled", "rejected"].includes(providerStatus)
     ? { ...quote({ purpose: "plan", planId: plans[1]!.id, method: "flw", walletUgx: 0, referralDays: 0, topUpUgx: 0 }),
       id: "a930e909-dea3-4248-b565-476e1a2c063d", reference: "PTEST-FLW", status: providerStatus,
       reportedUgx: 0, verifiedUgx: 0, remainingUgx: 5000, excessUgx: 0, endsAt: null, reservationUntil: null,
-      reason: null, revision: 0, receipts: [], checkoutUrl: providerStatus === "provider-pending" ? "https://checkout.flutterwave.com/v3/hosted/pay/synthetic" : null }
+      reason: providerStatus === "rejected" ? "Synthetic provider failure detail" : null,
+      revision: 0, receipts: [], checkoutUrl: providerStatus === "provider-pending" ? "https://checkout.flutterwave.com/v3/hosted/pay/synthetic" : null }
     : null;
   const initialView = { ...current,
     availableWalletUgx: amount(parameters.wallet, 2_000_000_000, current.availableWalletUgx),
@@ -24,7 +25,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
     ...(scenario ? { requests: providerPayment ? [providerPayment] : [] } : {}) };
   const scenarioSettings = { ...settings,
     mtnEnabled: settings.mtnEnabled && parameters.disabledProvider !== "mtn" && parameters.disabledProvider !== "both",
-    airtelEnabled: settings.airtelEnabled && parameters.disabledProvider !== "airtel" && parameters.disabledProvider !== "both" };
+    airtelEnabled: settings.airtelEnabled && parameters.disabledProvider !== "airtel" && parameters.disabledProvider !== "both",
+    contactPhone: parameters.support ? null : settings.contactPhone,
+    whatsappPhone: parameters.support === "none" ? null : settings.whatsappPhone,
+    supportEmail: parameters.support === "email-fallback" ? "support@example.test" : null };
   const offers = parameters.packages === "empty" ? [] : parameters.packages === "long"
     ? plans.slice(0, 3).map(plan => ({ ...plan, name: "Full season international football access", priceUgx: 10000000 }))
     : parameters.packages === "standard" ? plans.slice(0, 3) : plans;

@@ -42,7 +42,7 @@ import { getMemberAuthServices, getMemberServices, type MemberAuthServicesSource
 import { createPlansService } from "@/server/members/plans";
 import { memberCookieName } from "@/server/members/member-sessions";
 import { readMemberPageSession } from "@/server/members/member-page-session";
-import { flutterwaveCheckoutPublished, payableCheckoutPlans, subscriptionCheckoutPublished } from "@/server/members/sales-readiness";
+import { payableCheckoutPlans, subscriptionCheckoutPublished } from "@/server/members/sales-readiness";
 import { ServerThemeUntilHydrated } from "@/styles/provider";
 import { PublicShell } from "./public-shell";
 
@@ -166,8 +166,6 @@ export function createAccountRoute({ services = getMemberServices, plans = readP
           || (walletSection && [...checkoutOpenStatuses, "superseded"].some(state => state === topUpStatus?.status));
         const salesOpen = mode === "on";
         const checkoutPublished = subscriptionCheckoutPublished(settings, resolved.config.production);
-        const flutterwavePublished = !!resolved.checkout?.flutterwaveReady
-          && flutterwaveCheckoutPublished(settings, resolved.config.production && resolved.checkout.flutterwaveMode !== "sandbox");
         const topUpOpen = checkoutPublished && hasManualPaymentProvider(settings);
         const credit = paymentView?.credit ?? null;
         // Existing plan reports remain accessible through closed sales. Top-ups keep their own notice in Wallet.
@@ -175,6 +173,8 @@ export function createAccountRoute({ services = getMemberServices, plans = readP
           ? [status, paymentView.otherStatus].some(report => report && report.purpose !== "topup" &&
             [...checkoutOpenStatuses, "provider-pending", "superseded", "rejected", "reversed"].some(state => state === report.status))
           : !!subscription?.paymentPending;
+        const flutterwavePublished = summarySection && !!subscription && !viewPayment
+          && !!await resolved.checkout?.canStartFlutterwave?.(settings, member.phone);
         const canReadOffers = !!member && !member.blocked && (summarySection && !!subscription && (checkoutPublished || flutterwavePublished) && !viewPayment
           || walletSection && salesOpen && !!credit && (credit.availableBalanceUgx > 0 || credit.autoRenew));
         const offers = canReadOffers ? await plans().catch(() => []) : [];

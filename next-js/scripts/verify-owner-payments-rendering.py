@@ -129,7 +129,7 @@ def settings_api(origin):
     try:
         status, baseline = api("writable")
         assert status == 200 and baseline["environmentFields"] == [] and baseline["checkoutReadiness"] == []
-        assert baseline["businessReceiptEmailConfigured"] is False
+        assert baseline["businessReceiptEmailConfigured"] is False and baseline["businessReceiptEmail"] is None
         status, saved = api("writable", {"action": "save", "changes": {"paymentNote": "Synthetic saved note", "reviewTime": "Within 20 minutes", "trialDays": 3, "screenshotRetentionDays": 30}})
         assert status == 200 and saved["settings"]["trialDays"] == 3 and saved["settings"]["paymentNote"] == "Synthetic saved note"
         assert snapshot("writable")["auditCount"] == 1
@@ -163,13 +163,15 @@ def settings_api(origin):
         status, failed = api("save-failed", {"action": "save", "changes": {"trialDays": 3}})
         assert status == 503 and "Synthetic settings storage failure" not in json.dumps(failed) and snapshot("save-failed") == before
         receipt = "business-receipts@example.test"
-        status, committed = api("saved-without-checkout-readiness", {"action": "save", "changes": {"trialDays": 4, "businessReceiptEmail": receipt}})
+        status, committed = api("saved-without-checkout-readiness", {"action": "save", "changes": {"trialDays": 4, "businessReceiptEmail": f" {receipt} "}})
         assert status == 200 and committed["settings"]["trialDays"] == 4
-        assert committed["businessReceiptEmailConfigured"] is True and receipt not in json.dumps(committed)
+        assert committed["businessReceiptEmailConfigured"] is True and committed["businessReceiptEmail"] == receipt
+        assert receipt not in json.dumps(committed["settings"])
         assert "source" not in committed and "checkoutReadiness" not in committed
         assert snapshot("saved-without-checkout-readiness")["settings"]["trialDays"] == 4
         _, reloaded = api("saved-without-checkout-readiness")
-        assert reloaded["checkoutReadiness"] == [] and reloaded["businessReceiptEmailConfigured"] is True and receipt not in json.dumps(reloaded)
+        assert reloaded["checkoutReadiness"] == [] and reloaded["businessReceiptEmailConfigured"] is True
+        assert reloaded["businessReceiptEmail"] == receipt and receipt not in json.dumps(snapshot("saved-without-checkout-readiness"))
         status, invalid = api("saved-without-checkout-readiness", {"action": "save", "changes": {"businessReceiptEmail": "invalid"}})
         assert status == 400 and "businessReceiptEmail" in invalid["errors"]
         status, committed_mode = api("saved-without-checkout-readiness", {"action": "mode", "mode": "on"})

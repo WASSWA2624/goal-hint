@@ -250,3 +250,21 @@ test("checkout HTTP enforces identity, origin, upload content and rate limits wi
   const response = await handler(request()); assert.equal(response.status, 200); assert.equal(called, 1);
   assert.equal(response.headers.get("cache-control"), "no-store"); assert.match(response.headers.get("x-robots-tag"), /noindex/);
 });
+
+test("the Flutterwave start action ignores any email supplied by an authenticated browser", async () => {
+  const member = { accountId: randomUUID(), tokenHash: "a".repeat(64), phone: "256700000123", blocked: false };
+  const checkoutUrl = "https://checkout-v2.dev-flutterwave.com/captcha/verify/2363:synthetic/transaction";
+  const selection = { purpose: "plan", planId: randomUUID(), method: "flw", walletUgx: 0, referralDays: 0, topUpUgx: 0 };
+  const requestKey = randomUUID();
+  let startInput;
+  const { POST } = createCheckoutHandlers(async () => ({ config: { production: false }, settings: { settings: { paywallMode: "on" } },
+    sessions: { async verify() { return member; } }, payments: {}, checkout: { flutterwaveMode: "sandbox", async allow() { return true; },
+      async startFlutterwave(identity, input) { assert.equal(identity, member); startInput = input; return { ok: true, value: { checkoutUrl } }; } } }));
+  const response = await POST(new Request("http://localhost/api/account/checkout", { method: "POST",
+    headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" }, body: JSON.stringify({ action: "start-flutterwave", selection,
+      requestKey, quoteKey: "signed-quote", confirmed: true, network: "airtel", return: "/en/slips", email: "injected@example.test" }) }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(startInput, { selection, requestKey, quoteKey: "signed-quote", confirmed: true, network: "airtel", returnTo: "/en/slips", origin: "http://localhost" });
+  assert.deepEqual(await response.json(), { checkoutUrl });
+  assert.equal(response.headers.get("cache-control"), "no-store");
+});

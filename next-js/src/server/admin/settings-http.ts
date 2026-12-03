@@ -8,9 +8,15 @@ import { clientAddress, clientAddressDiagnostics, json } from "../http/private-h
 import { settingsServiceFor, type SettingsOutcome, type SettingsService } from "../members/settings.ts";
 import { readJsonBody, type AdminContext } from "./admin-http.ts";
 
+async function ownerReceiptSetting(service: SettingsService, owner: AdminContext["owner"]): Promise<Pick<SettingsPageData, "businessReceiptEmail">> {
+  if (!owner.memberAccountId) return {};
+  return { businessReceiptEmail: await service.readBusinessReceiptEmail() };
+}
+
 /** The stored settings, checkout setup, and address headers for the owner dashboard. */
-export async function settingsView(service: SettingsService, headers: Headers): Promise<SettingsPageData> {
-  return { ...await service.overview(), protectedFields: protectedSettingFields, diagnostics: clientAddressDiagnostics(headers) };
+export async function settingsView(service: SettingsService, owner: AdminContext["owner"], headers: Headers): Promise<SettingsPageData> {
+  const [overview, receipt] = await Promise.all([service.overview(), ownerReceiptSetting(service, owner)]);
+  return { ...overview, ...receipt, protectedFields: protectedSettingFields, diagnostics: clientAddressDiagnostics(headers) };
 }
 
 const unavailable = () => json({ error: "unavailable", message: "Settings storage is unavailable. Try again shortly." }, 503);
@@ -19,17 +25,18 @@ const unavailable = () => json({ error: "unavailable", message: "Settings storag
  * A saved change has already committed with its audit row, so the reply never calls it a failure. When the page data
  * cannot be read again, it carries the saved settings without checkout diagnostics, and the page asks for a reload.
  */
-async function savedReply(outcome: Extract<SettingsOutcome, { status: "saved" }>, service: SettingsService, headers: Headers): Promise<Response> {
+async function savedReply(outcome: Extract<SettingsOutcome, { status: "saved" }>, service: SettingsService, owner: AdminContext["owner"], headers: Headers): Promise<Response> {
   const saved = { changed: outcome.changed, cleared: outcome.cleared };
-  try { return json({ ...await settingsView(service, headers), ...saved }); }
-  catch { return json({ settings: outcome.settings, businessReceiptEmailConfigured: outcome.businessReceiptEmailConfigured,
-    protectedFields: protectedSettingFields, environmentFields: service.environmentFields,
-    diagnostics: clientAddressDiagnostics(headers), ...saved }); }
+  const receipt = ownerReceiptSetting(service, owner).catch(() => ({}));
+  const overview = await service.overview().catch(() => null);
+  return json({ ...(overview ?? { settings: outcome.settings, businessReceiptEmailConfigured: outcome.businessReceiptEmailConfigured,
+    environmentFields: service.environmentFields }), ...await receipt, protectedFields: protectedSettingFields,
+    diagnostics: clientAddressDiagnostics(headers), ...saved });
 }
 
-async function answer(outcome: SettingsOutcome, service: SettingsService, request: Request): Promise<Response> {
+async function answer(outcome: SettingsOutcome, service: SettingsService, owner: AdminContext["owner"], request: Request): Promise<Response> {
   switch (outcome.status) {
-    case "saved": return savedReply(outcome, service, request.headers);
+    case "saved": return savedReply(outcome, service, owner, request.headers);
     case "invalid": return json({ error: "invalid", message: "Check the highlighted settings.", errors: outcome.errors }, 400);
     case "password-required":
       return json({ error: "password-required", message: "Enter your owner password to change payment and contact details.", fields: outcome.fields }, 403);
@@ -51,9 +58,9 @@ async function answer(outcome: SettingsOutcome, service: SettingsService, reques
  */
 export function createSettingsHandlers({ service = settingsServiceFor }: { service?: (database: DatabaseRuntime) => SettingsService } = {}) {
   return {
-    async GET({ services, request }: AdminContext): Promise<Response> {
+    async GET({ services, owner, request }: AdminContext): Promise<Response> {
       if (!services.database) return unavailable();
-      try { return json(await settingsView(service(services.database), request.headers)); } catch { return unavailable(); }
+      try { return json(await settingsView(service(services.database), owner, request.headers)); } catch { return unavailable(); }
     },
     async POST({ services, owner, request }: AdminContext): Promise<Response> {
       if (!services.database) return unavailable();
@@ -62,14 +69,14 @@ export function createSettingsHandlers({ service = settingsServiceFor }: { servi
       const { action } = read.body;
       const settings = service(services.database);
       try {
-        if (action === "mode") return await answer(await settings.setMode(owner.username, read.body.mode), settings, request);
+        if (action === "mode") return await answer(await settings.setMode(owner.username, read.body.mode), settings, owner, request);
         if (action !== "save") return json({ error: "invalid-request", message: "Unknown settings action." }, 400);
         const password = typeof read.body.password === "string" && read.body.password !== "" ? read.body.password.slice(0, 1024) : null;
         const auth = services.auth;
         return await answer(await settings.save(owner.username, read.body.changes, { password,
           ...(owner.memberAccountId ? { sessionAuthorized: true } : {}),
           confirm: (typed) => auth ? auth.confirmPassword(owner.username, typed, clientAddress(request.headers)) : Promise.resolve({ status: "unavailable" }) }),
-        settings, request);
+        settings, owner, request);
       } catch { return unavailable(); }
     },
   };

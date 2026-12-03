@@ -13,7 +13,7 @@ import type { AuthBinding, AuthFailure } from "./member-auth.ts";
 import { memberCookieName, memberSessionRules } from "./member-sessions.ts";
 import { adminSessionRules } from "../analytics/analytics-auth.ts";
 import { isMemberAdminPhone } from "./member-admin.ts";
-import { flutterwaveCheckoutPublished, subscriptionCheckoutPublished } from "./sales-readiness.ts";
+import { subscriptionCheckoutPublished } from "./sales-readiness.ts";
 import { allowsContentWithoutSubscription } from "./viewer-access.ts";
 
 type AuthAction = "register" | "login" | "phone" | "password" | "reset" | "verification" | "verify" | "reset-code";
@@ -150,8 +150,7 @@ export function createMemberSessionHandler(source: MemberServicesSource = () => 
         ...(!member?.blocked && member?.referralCode ? { referralCode: member.referralCode } : {}),
         freeContentAccess: allowsContentWithoutSubscription(services.settings, !!member && !member.blocked, member?.paidAccessOverride) };
       const salesOpen = subscriptionCheckoutPublished(settings, services.config.production)
-        || !!services.checkout?.flutterwaveReady && flutterwaveCheckoutPublished(settings,
-          services.config.production && services.checkout.flutterwaveMode !== "sandbox");
+        || !!await services.checkout?.canStartFlutterwave?.(settings, member?.phone);
       const subscription: SubscriptionSummary = { activeUntil: null, paymentPending: false,
         canSubscribe: salesOpen && !member?.blocked && !administrator, ...noCredit };
       // Only a visitor or member without access who can subscribe reads the cheapest plan, for the access bar's offer.

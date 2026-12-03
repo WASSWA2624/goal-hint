@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { formatPlanLength, formatUgx, parsePlanFields, planRules } from "../src/domain/subscription-plans.ts";
-import { applySettingsChanges, checkoutReadiness, defaultSubscriptionSettings, editableSettingFields, parseSettingsChanges,
+import { applySettingsChanges, checkoutReadiness, defaultSubscriptionSettings, editableSettingFields, parseSettingsChanges, paymentReadiness,
   protectedSettingFields } from "../src/domain/subscription-settings.ts";
 import { auditDetails, auditTextErrors, ownerSignInAudit, UnsafeAuditDetailsError, writeOwnerAudit } from "../src/server/admin/audit.ts";
 import { createSettingsHandlers } from "../src/server/admin/settings-http.ts";
@@ -226,6 +226,10 @@ test("checkout setup reports missing plans, enabled receiving accounts, support 
   assert.deepEqual(keys(complete, { ...ready, termsReleaseReady: false }), ["terms"]);
   assert.deepEqual(keys(complete, ready), []);
   assert.deepEqual(keys({ ...complete, paywallMode: "on" }, ready), []);
+  const sandbox = { mode: "sandbox", checkoutIssues: [] };
+  assert.equal(paymentReadiness(complete, sandbox, false).find(item => item.key === "flutterwave").detail,
+    "A business receipt email is required.");
+  assert.match(paymentReadiness(complete, sandbox, true).find(item => item.key === "flutterwave").detail, /Sandbox settings are ready/u);
 });
 
 /** A database whose settings read is scripted: a row, null (missing), or an error. */
@@ -432,6 +436,7 @@ test("a committed save or mode switch answers saved even when the page data cann
       assert.equal(response.status, 200, `${body.action}, page data ${readable ? "read" : "unreadable"}`);
       const reply = await response.json();
       assert.equal(reply.businessReceiptEmailConfigured, true);
+      assert.equal(Object.hasOwn(reply, "businessReceiptEmail"), false);
       assert.deepEqual([reply.settings, reply.changed, reply.cleared, reply.protectedFields, reply.diagnostics.address],
         [stored, ["mtnMenuShortcut"], ["mtnMenuShortcut"], [...protectedSettingFields], "unknown"]);
       assert.equal(reply.diagnostics.headers.find(header => header.name === "x-real-ip").value, "203.0.113.8",
@@ -439,6 +444,25 @@ test("a committed save or mode switch answers saved even when the page data cann
       assert.deepEqual([reply.source, reply.checkoutReadiness], readable ? ["stored", readiness] : [undefined, undefined],
         "Requirements come only from a fresh read; the page keeps its own until a reload.");
     }
+  }
+});
+
+test("an owner save exposes the private email only when that receipt setting can be read", async () => {
+  const owner = { username: "owner", expiresAt: new Date(), memberAccountId: "verified-owner-account" };
+  const businessReceiptEmail = "business-receipts@example.test";
+  const saved = { status: "saved", settings: settingsWith(), businessReceiptEmailConfigured: true, changed: ["businessReceiptEmail"], cleared: [] };
+  for (const receiptReadable of [true, false]) {
+    const service = () => ({ async save() { return saved; }, async overview() { throw new Error("Overview unavailable"); },
+      async readBusinessReceiptEmail() { if (!receiptReadable) throw new Error("Receipt setting unavailable"); return businessReceiptEmail; } });
+    const { POST } = createSettingsHandlers({ service });
+    const response = await POST({ owner, services: { database: {}, auth: null }, request: new Request("http://localhost:3000/api/admin/settings",
+      { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "save", changes: { businessReceiptEmail } }) }) });
+    assert.equal(response.status, 200);
+    const reply = await response.json();
+    assert.equal(reply.businessReceiptEmailConfigured, true);
+    assert.equal(reply.businessReceiptEmail, receiptReadable ? businessReceiptEmail : undefined);
+    assert.deepEqual(reply.changed, ["businessReceiptEmail"]);
+    assert.equal(JSON.stringify(reply.settings).includes(businessReceiptEmail), false);
   }
 });
 

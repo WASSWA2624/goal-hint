@@ -72,20 +72,24 @@ test("public settings expose an explicit payment field list and enabled contact 
   const enabled = contact({ phone: "256772123456", privateNote: "internal only" });
   const hidden = contact({ id: "private-number", phone: "256752123456", enabled: false, primary: false });
   const settings = { ...defaultSubscriptionSettings, ...legacy, supportContacts: [hidden, enabled], updatedBy: "private-owner",
-    messageTemplates: { private: "owner message source" }, screenshotRetentionDays: 365,
+    messageTemplates: { private: "owner message source" }, screenshotRetentionDays: 365, businessReceiptEmail: "merchant@example.test",
+    contactPageEmail: "help@example.test", contactPageEmailVisible: true,
     mtnEnabled: true, mtnNumber: "256782123456", mtnName: "TEST MTN", copyFormat: "local", paymentNote: "Use the registered payment name.", reviewTime: "Usually within 30 minutes" };
   const projected = publicSubscriptionSettings(settings);
   assert.deepEqual(Object.keys(projected).sort(), ["mtnEnabled", "mtnNumber", "mtnName", "mtnMenuShortcut", "airtelEnabled", "airtelNumber", "airtelName", "airtelMenuShortcut",
-    "copyFormat", "paymentNote", "reviewTime", "contactPhone", "whatsappPhone", "supportContacts"].sort());
+    "copyFormat", "paymentNote", "reviewTime", "contactPhone", "whatsappPhone", "supportContacts", "supportEmail"].sort());
   assert.equal(projected.contactPhone, enabled.phone);
   assert.equal(projected.mtnNumber, settings.mtnNumber);
   assert.equal(projected.copyFormat, "local");
   assert.equal(projected.paymentNote, settings.paymentNote);
   assert.equal(projected.reviewTime, settings.reviewTime);
+  assert.equal(projected.supportEmail, settings.contactPageEmail);
+  assert.equal(publicSubscriptionSettings({ ...settings, contactPageEmailVisible: false }).supportEmail, null);
+  assert.equal(publicSubscriptionSettings({ ...settings, contactPageEmail: "invalid" }).supportEmail, null);
   assert.equal(projected.whatsappPhone, null, "A disabled contact never survives in a projected legacy method.");
   assert.deepEqual(projected.supportContacts.map(item => item.id), [enabled.id]);
   assert.equal("privateNote" in projected.supportContacts[0], false);
-  assert.doesNotMatch(JSON.stringify(projected), /private-owner|owner message source|private-number|256752123456|internal only/);
+  assert.doesNotMatch(JSON.stringify(projected), /private-owner|owner message source|private-number|256752123456|internal only|merchant@example\.test/);
   assert.deepEqual(publicSupportContactSettings({ ...legacy, supportContacts: [] }), { contactPhone: null, whatsappPhone: null, supportContacts: [] });
   assert.deepEqual(publicSupportContactSettings(null), { contactPhone: null, whatsappPhone: null, supportContacts: [] });
 });
