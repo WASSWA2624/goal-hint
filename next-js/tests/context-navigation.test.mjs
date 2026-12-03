@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { contextReturnDistance } from "../src/domain/context-navigation.ts";
 import { rememberContextArrival, rememberContextOrigin, returnToContext } from "../src/components/navigation/context-history.ts";
-import { backToWorkflowStep, workflowPage, workflowStep, writeWorkflowStep } from "../src/components/navigation/workflow-history.ts";
+import { backToWorkflowStep, checkoutProviderStep, workflowPage, workflowStep, writeWorkflowStep } from "../src/components/navigation/workflow-history.ts";
 import { loadCheckoutDraft, restoredCheckoutStep, saveCheckoutDraft } from "../src/components/members/checkout-draft.ts";
 import { clearProtectedDrafts, decodeDraftProgress, readDraftProgress } from "../src/components/members/draft-storage.ts";
 
@@ -71,6 +71,14 @@ test("older WebViews use marked entry history for checkout steps and referral re
     assert.equal(history.state.router, "account");
     assert.equal(returnToContext(), true);
     assert.equal(workflowStep(history.state, "purchase", page), 1);
+    writeWorkflowStep("purchase", checkoutProviderStep, "push");
+    assert.equal(new URL(location.href).searchParams.get("checkoutStep"), "provider");
+    writeWorkflowStep("purchase", 2, "push");
+    assert.equal(new URL(location.href).searchParams.get("checkoutStep"), "details");
+    assert.equal(backToWorkflowStep("purchase", checkoutProviderStep), true);
+    assert.equal(workflowStep(history.state, "purchase", page), checkoutProviderStep);
+    assert.equal(backToWorkflowStep("purchase", 1), true);
+    assert.equal(workflowStep(history.state, "purchase", page), 1);
     assert.equal(backToWorkflowStep("purchase", 0), true);
     assert.equal(location.href, subscription);
     assert.equal(returnToContext(), false);
@@ -120,4 +128,5 @@ test("restored payment steps recover safely when choices or evidence are gone", 
   assert.equal(restoredCheckoutStep(3, { ...state, evidencePresent: false }), 2);
   assert.equal(restoredCheckoutStep(3, { ...state, methodAvailable: false }), 1);
   assert.equal(restoredCheckoutStep(3, { ...state, validPackage: false }), 0);
+  assert.equal(restoredCheckoutStep(checkoutProviderStep, { ...state, methodAvailable: false }), checkoutProviderStep);
 });

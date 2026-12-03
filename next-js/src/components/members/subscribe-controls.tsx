@@ -6,7 +6,7 @@ import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, useSyncExt
 import Link from "next/link";
 import { trackEvent } from "@/components/analytics/tracker";
 import { useRouter } from "next/navigation";
-import { backToWorkflowStep, workflowPage, workflowStep, writeWorkflowStep } from "@/components/navigation/workflow-history";
+import { backToWorkflowStep, checkoutProviderStep, workflowPage, workflowStep, writeWorkflowStep } from "@/components/navigation/workflow-history";
 import { randomId } from "@/components/ui/random-id";
 import { Button, TextInput } from "@/components/ui/controls";
 import { PhoneInput } from "@/components/ui/phone-input";
@@ -204,6 +204,7 @@ function LegacySubscribeFlow({ locale, settings, plans, account, view, returnTo,
     const entry = workflow.current;
     if (!entry || !showForm || entry.page !== workflowPage(window.location.href)) return;
     const target = workflowStep(event.state, entry.id, entry.page) ?? 0;
+    if (target === checkoutProviderStep) return;
     setConfirming(false); showStep(target);
   });
   useEffect(() => {

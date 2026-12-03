@@ -3,6 +3,7 @@ import { randomUUID,createHash } from "node:crypto";
 import test from "node:test";
 import {createUsers,revenueBounds,userDeviceId} from "../src/server/admin/users.ts";
 import { createUserHandlers } from "../src/server/admin/users-http.ts";
+import { createSettingsHandlers } from "../src/server/admin/settings-http.ts";
 import {createMembersPurge} from "../src/server/members/purge.ts";
 import {createAccessCodes,newReference,newSalt,hashCode,generateCode} from "../src/server/members/access-codes.ts";
 import {createAuthenticatedTestSessions as createMemberSessions} from "./helpers/member-fixtures.mjs";
@@ -11,9 +12,58 @@ import {createPaymentReview} from "../src/server/admin/payment-review.ts";
 import {takeMemberLimit} from "../src/server/members/rate-limit.ts";
 import { createMemberSessionHandler } from "../src/server/members/member-auth-http.ts";
 import { memberTokenHash } from "../src/server/members/member-sessions.ts";
+import { createSettingsService } from "../src/server/members/settings.ts";
 import {paidDatabase} from "./helpers/paid-database.mjs";
 import {jpeg} from "./helpers/payment-fixtures.mjs";
 import {silentPaymentNotifications} from "./helpers/payment-notification-fixtures.mjs";
+
+test("owner business receipt email remains private after validation, save, replacement and reload", { timeout: 180_000 }, async t => {
+  const fixture = await paidDatabase();
+  t.after(() => fixture.close());
+  const { database } = fixture;
+  const service = createSettingsService(database, { environment: null });
+  const { GET, POST } = createSettingsHandlers({ service: () => service });
+  const url = "http://localhost:3000/api/admin/settings";
+  const access = { owner: { username: "owner" }, services: { database, auth: {
+    confirmPassword: async (_username, password) => ({ status: password === "synthetic owner passphrase" ? "confirmed" : "invalid" }),
+  } } };
+  const save = (businessReceiptEmail, password) => POST({ ...access, request: new Request(url, { method: "POST",
+    headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "save", changes: { businessReceiptEmail }, password }) }) });
+  const read = (handler = GET) => handler({ ...access, request: new Request(url) });
+  const stored = () => database.query(client => client.subscriptionSettings.findUnique({ where: { id: 1 },
+    select: { businessReceiptEmail: true, paymentNumbersChangedAt: true } }));
+
+  const firstAddress = "business-receipts@example.test", replacement = "replacement-receipts@example.test";
+  assert.equal((await (await read()).json()).businessReceiptEmailConfigured, false);
+  const refused = await save(firstAddress);
+  assert.equal(refused.status, 403);
+  assert.deepEqual((await refused.json()).fields, ["businessReceiptEmail"]);
+  assert.equal(await stored(), null);
+  assert.equal((await save(firstAddress, "wrong synthetic password")).status, 403);
+  assert.equal(await stored(), null);
+  const checkSaved = async (response, email) => {
+    assert.equal(response.status, 200);
+    const reply = await response.json();
+    assert.equal(reply.businessReceiptEmailConfigured, true);
+    assert.deepEqual(reply.changed, ["businessReceiptEmail"]);
+    assert.equal(JSON.stringify(reply).includes(email), false);
+    assert.deepEqual(await stored(), { businessReceiptEmail: email, paymentNumbersChangedAt: null });
+  };
+  await checkSaved(await save(` ${firstAddress} `, "synthetic owner passphrase"), firstAddress);
+  assert.equal((await save("invalid", "synthetic owner passphrase")).status, 400);
+  assert.equal((await stored()).businessReceiptEmail, firstAddress);
+  await checkSaved(await save(replacement, "synthetic owner passphrase"), replacement);
+
+  const reloaded = createSettingsService(database, { environment: null });
+  const view = await (await read(createSettingsHandlers({ service: () => reloaded }).GET)).json();
+  assert.equal(view.businessReceiptEmailConfigured, true);
+  assert.equal(JSON.stringify(view).includes(replacement), false);
+  assert.equal(JSON.stringify(await reloaded.currentFresh()).includes("businessReceiptEmail"), false);
+  const audits = await database.query(client => client.ownerAuditEvent.findMany({ where: { action: "settings_changed" },
+    select: { details: true }, orderBy: { id: "asc" } }));
+  assert.deepEqual(audits.map(({ details }) => details.changes.businessReceiptEmail), [{ from: false, to: true }, { from: true, to: true }]);
+  for (const email of [firstAddress, replacement]) assert.equal(JSON.stringify(audits).includes(email), false);
+});
 
 const DAY=86400000,HOUR=3600000;
 test("user management, accounting and retention on restricted MySQL",{timeout:180000},async t=>{

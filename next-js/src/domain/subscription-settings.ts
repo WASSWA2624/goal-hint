@@ -97,11 +97,13 @@ export const defaultSubscriptionSettings: SubscriptionSettings = Object.freeze({
 });
 
 /** The fields the Settings form saves; the mode has its own two-tap control. */
-export const editableSettingFields = Object.freeze(["mtnEnabled", "mtnNumber", "mtnName", "mtnMenuShortcut", "airtelEnabled", "airtelNumber", "airtelName",
+const subscriptionSettingFields = Object.freeze(["mtnEnabled", "mtnNumber", "mtnName", "mtnMenuShortcut", "airtelEnabled", "airtelNumber", "airtelName",
   "airtelMenuShortcut", "copyFormat", "contactPhone", "whatsappPhone", "paymentNote", "reviewTime", "trialDays",
   "screenshotRetentionDays", "supportContacts", "messageTemplates", "communityVisible", "communityLinks", "paymentAlertsEnabled", "paymentAlertRepeats", "contactPageEmail", "contactPageEmailVisible"] as const);
+export const editableSettingFields = Object.freeze([...subscriptionSettingFields, "businessReceiptEmail"] as const);
 export type EditableSettingField = (typeof editableSettingFields)[number];
-export type SettingsChanges = Partial<Pick<SubscriptionSettings, EditableSettingField>>;
+type SubscriptionSettingField = (typeof subscriptionSettingFields)[number];
+export type SettingsChanges = Partial<Pick<SubscriptionSettings, SubscriptionSettingField>>;
 
 /**
  * The numbers and names that Safety tips tell users to trust. Changing any of them needs the owner password again
@@ -109,9 +111,9 @@ export type SettingsChanges = Partial<Pick<SubscriptionSettings, EditableSetting
  */
 export const identitySettingFields = Object.freeze(["mtnNumber", "mtnName", "mtnMenuShortcut", "airtelNumber", "airtelName",
   "airtelMenuShortcut", "contactPhone", "whatsappPhone"] as const);
-export const protectedSettingFields = Object.freeze([...identitySettingFields, "mtnEnabled", "airtelEnabled", "supportContacts", "messageTemplates", "communityVisible", "communityLinks", "paymentAlertsEnabled", "contactPageEmail", "contactPageEmailVisible"] as const);
+export const protectedSettingFields = Object.freeze([...identitySettingFields, "mtnEnabled", "airtelEnabled", "supportContacts", "messageTemplates", "communityVisible", "communityLinks", "paymentAlertsEnabled", "contactPageEmail", "contactPageEmailVisible", "businessReceiptEmail"] as const);
 export type ProtectedSettingField = (typeof protectedSettingFields)[number];
-export const isProtectedSettingField = (field: string): field is ProtectedSettingField =>
+export const isProtectedSettingField = <Field extends string>(field: Field): field is Field & ProtectedSettingField =>
   (protectedSettingFields as readonly string[]).includes(field);
 
 export const settingLabels: Readonly<Record<EditableSettingField, string>> = Object.freeze({
@@ -123,6 +125,7 @@ export const settingLabels: Readonly<Record<EditableSettingField, string>> = Obj
   airtelNumber: "Airtel Money receiving number",
   airtelName: "Airtel Money registered account name",
   airtelMenuShortcut: "Airtel menu shortcut",
+  businessReceiptEmail: "Business receipt email",
   copyFormat: "Copy number format",
   contactPhone: "Contact phone (calls)",
   whatsappPhone: "WhatsApp number",
@@ -154,7 +157,7 @@ const ranges = {
 const controlCharacters = /[\u0000-\u0009\u000b-\u001f\u007f]/u;
 
 type FieldErrors = Partial<Record<EditableSettingField | "changes", string>>;
-export type ParsedChanges = Readonly<{ ok: true; changes: SettingsChanges }> | Readonly<{ ok: false; errors: FieldErrors }>;
+export type ParsedChanges = Readonly<{ ok: true; changes: SettingsChanges; businessReceiptEmail?: string }> | Readonly<{ ok: false; errors: FieldErrors }>;
 
 /** Optional text: trimmed, empty means none; too long or carrying control characters is refused. */
 function text(value: unknown, maximum: number, multiline = false): { value: string | null } | { error: string } {
@@ -191,10 +194,15 @@ export function parseSettingsChanges(input: unknown): ParsedChanges {
   if (input === null || typeof input !== "object" || Array.isArray(input)) return { ok: false, errors: { changes: "Send the changed settings." } };
   const errors: FieldErrors = {};
   const changes: Record<string, unknown> = {};
+  let businessReceiptEmail: string | undefined;
   for (const [field, value] of Object.entries(input)) {
     if (!(editableSettingFields as readonly string[]).includes(field)) { errors.changes = `Unknown setting: ${field.slice(0, 40)}.`; continue; }
     const key = field as EditableSettingField;
-    if (key === "contactPageEmail") {
+    if (key === "businessReceiptEmail") {
+      const parsed = parseContactPageEmail(value);
+      if (parsed.ok && parsed.email) businessReceiptEmail = parsed.email;
+      else errors[key] = "Enter a valid business receipt email address.";
+    } else if (key === "contactPageEmail") {
       const parsed = parseContactPageEmail(value);
       if (parsed.ok) changes[key] = parsed.email;
       else errors[key] = parsed.error;
@@ -252,13 +260,14 @@ export function parseSettingsChanges(input: unknown): ParsedChanges {
       else changes[key] = parsed.value;
     }
   }
-  return Object.keys(errors).length > 0 ? { ok: false, errors } : { ok: true, changes: changes as SettingsChanges };
+  return Object.keys(errors).length > 0 ? { ok: false, errors } : { ok: true, changes: changes as SettingsChanges,
+    ...(businessReceiptEmail ? { businessReceiptEmail } : {}) };
 }
 
 export type SettingsChange = Readonly<{
   next: SubscriptionSettings;
   /** Every field whose stored value changes, including a shortcut cleared by its number. */
-  changed: readonly EditableSettingField[];
+  changed: readonly SubscriptionSettingField[];
   protectedChanged: readonly ProtectedSettingField[];
   /** Shortcuts dropped because their payment number changed and no new shortcut came with it. */
   cleared: readonly ShortcutField[];
@@ -283,7 +292,7 @@ export function applySettingsChanges(current: SubscriptionSettings, changes: Set
     if (next[shortcut] !== null && next[number] === null) errors[shortcut] = "Add the payment number first: a menu shortcut works only beside it.";
   }
   if (Object.keys(errors).length > 0) return { ok: false, errors };
-  const changed = editableSettingFields.filter((field) => field === "supportContacts" || field === "messageTemplates" || field === "communityLinks"
+  const changed = subscriptionSettingFields.filter((field) => field === "supportContacts" || field === "messageTemplates" || field === "communityLinks"
     ? JSON.stringify(next[field]) !== JSON.stringify(current[field]) : next[field] !== current[field]);
   return { ok: true, change: {
     next: Object.freeze({ ...next }),
@@ -336,6 +345,7 @@ export function checkoutReadiness(settings: SubscriptionSettings, facts: Checkou
 /** The owner's settings, outstanding checkout setup, and address diagnostics. */
 export type SettingsPageData = Readonly<{
   settings: SubscriptionSettings;
+  businessReceiptEmailConfigured: boolean;
   source: "stored" | "defaults";
   checkoutReadiness: readonly CheckoutReadinessIssue[];
   paymentReadiness: readonly PaymentReadinessItem[];

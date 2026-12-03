@@ -8,6 +8,7 @@ export const settingsScenarios = ["writable", "managed", "missing", "save-failed
 export type SettingsScenario = typeof settingsScenarios[number];
 type Row = Omit<SubscriptionSettings, "updatedAt" | "paymentNumbersChangedAt" | "lastMembersPurgeAt"> & {
   id: number; updatedAt: Date | null; paymentNumbersChangedAt: Date | null; lastMembersPurgeAt: Date | null;
+  businessReceiptEmail: string | null;
 };
 type State = { row: Row; audits: unknown[]; service: SettingsService; queue: Promise<unknown> };
 const shared = globalThis as typeof globalThis & { goalHintSettingsFixture?: Map<SettingsScenario, State>;
@@ -23,7 +24,7 @@ export function requestSettingsScenario(request: Request): SettingsScenario {
 function stateFor(scenario: SettingsScenario): State {
   const states = shared.goalHintSettingsFixture ??= new Map();
   const existing = states.get(scenario); if (existing) return existing;
-  const row: Row = { ...defaultSubscriptionSettings, id: 1,
+  const row: Row = { ...defaultSubscriptionSettings, id: 1, businessReceiptEmail: null,
     mtnEnabled: true, mtnNumber: "256700000901", mtnName: "SYNTHETIC MTN PAYEE", mtnMenuShortcut: "*000*{amount}#",
     airtelEnabled: true, airtelNumber: "256700000902", airtelName: "SYNTHETIC AIRTEL PAYEE", airtelMenuShortcut: "*001*{amount}#",
     contactPhone: "256700000903", whatsappPhone: "256700000904", reviewTime: "Usually within 30 minutes", paymentNote: "Keep your payment receipt.",
@@ -65,5 +66,6 @@ export function seedSettings(scenario: SettingsScenario) {
 export function resetSettings(scenario: SettingsScenario) { shared.goalHintSettingsFixture?.delete(scenario); }
 export function settingsSnapshot(scenario: SettingsScenario) {
   const state = stateFor(scenario);
-  return { scenario, settings: state.row, auditCount: state.audits.length };
+  const { businessReceiptEmail, ...settings } = state.row;
+  return { scenario, settings, businessReceiptEmailConfigured: !!businessReceiptEmail, auditCount: state.audits.length };
 }

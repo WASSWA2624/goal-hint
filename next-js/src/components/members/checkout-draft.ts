@@ -2,30 +2,33 @@ import type { CheckoutSelection, CheckoutView } from "@/domain/checkout";
 import type { SubscriptionPlanView } from "@/domain/subscription-plans";
 import type { ScreenshotMetadata } from "@/domain/payment-screenshot";
 import { manualPaymentProvider, type ManualPaymentSettings } from "../../domain/subscription-settings.ts";
+import { checkoutProviderStep, type WorkflowStep } from "../navigation/workflow-history.ts";
 import { decodeDraftProgress, readDraftMemory, readDraftProgress, writeDraftProgress } from "./draft-storage.ts";
 
-export type CheckoutDraft = { requestKey: string; step: 0 | 1 | 2 | 3; purpose: CheckoutSelection["purpose"]; planId: string;
+export type CheckoutDraft = { requestKey: string; step: WorkflowStep; purpose: CheckoutSelection["purpose"]; planId: string;
   usePackage?: boolean; mobileMethod?: "mtn" | "airtel" | undefined;
   method: CheckoutSelection["method"] | ""; useWallet: boolean; useReferral: boolean; walletUgx: string; referralDays: string; topUpUgx: string;
   transactionId: string; amountUgx: string; payerPhone: string; paidAt: string; text: string;
   extracted: Record<string, string | number | null>; originalText: string; accepted: boolean; attachingId: string | null; screenshot?: ScreenshotMetadata | null;
   editedEvidence?: readonly ("transactionId" | "amountUgx" | "payerPhone")[] };
 
-export function restoredCheckoutStep(step: CheckoutDraft["step"], { validPackage, methodAvailable, external, evidencePresent }:
+export const isCheckoutEvidenceStep = (step: WorkflowStep) => step === 2 || step === 3;
+
+export function restoredCheckoutStep(step: WorkflowStep, { validPackage, methodAvailable, external, evidencePresent }:
   { validPackage: boolean; methodAvailable: boolean; external: boolean; evidencePresent: boolean }): CheckoutDraft["step"] {
   if (!validPackage) return 0;
-  if (step >= 2 && !methodAvailable) return 1;
+  if (isCheckoutEvidenceStep(step) && !methodAvailable) return 1;
   if (step === 3 && external && !evidencePresent) return 2;
   return step === 2 && !external ? 3 : step;
 }
 
 /** Preserve an available selection and recommend hosted Mobile Money for a fresh purchase. */
 export function withCheckoutProvider(draft: CheckoutDraft, settings: ManualPaymentSettings, lastMethod: string | null, flutterwaveAvailable = false): CheckoutDraft {
-  if (draft.step >= 2 || draft.attachingId) return draft;
+  if (isCheckoutEvidenceStep(draft.step) || draft.attachingId) return draft;
   const usableManual = (method: string | null | undefined): method is "mtn" | "airtel" =>
     (method === "mtn" || method === "airtel") && !manualPaymentProvider(settings, method).reason;
   const provider = [draft.method, draft.mobileMethod, lastMethod, "mtn", "airtel"].find(usableManual);
-  const hosted = flutterwaveAvailable && draft.purpose === "plan" && !draft.useWallet;
+  const hosted = flutterwaveAvailable && draft.step !== checkoutProviderStep && draft.purpose === "plan" && !draft.useWallet;
   const method = draft.method === "wallet" || draft.method === "referral" || usableManual(draft.method) ? draft.method
     : hosted ? "flw" : provider ?? "";
   return method === draft.method && provider === draft.mobileMethod ? draft
@@ -86,7 +89,7 @@ export function loadCheckoutDraft(scope: string, kind: CheckoutDraftKind, initia
   const external = stored.method === "mtn" || stored.method === "airtel";
   return { image: null, draft: { ...initial, requestKey: stored.requestKey, planId: stored.planId,
     purpose: kind === "topup" ? "topup" : stored.purpose === "referral" ? "referral" : "plan",
-    step: stored.step === 3 ? external ? 2 : 3 : stored.step === 2 || stored.step === 1 ? stored.step : 0,
+    step: stored.step === 3 ? external ? 2 : 3 : stored.step === checkoutProviderStep || stored.step === 2 || stored.step === 1 ? stored.step : 0,
     method: stored.method, mobileMethod: stored.mobileMethod === "mtn" || stored.mobileMethod === "airtel" ? stored.mobileMethod : undefined,
     usePackage: stored.usePackage === true, useWallet: stored.useWallet === true, useReferral: stored.useReferral === true,
     walletUgx: savedAmount(stored.walletUgx), referralDays: savedAmount(stored.referralDays), topUpUgx: savedAmount(stored.topUpUgx) } };

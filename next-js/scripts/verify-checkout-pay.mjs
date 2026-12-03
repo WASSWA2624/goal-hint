@@ -1,408 +1,415 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { inspectAppLayout } from "./verify-layout-bounds.mjs";
 
-const assert = (condition, message) => { if (!condition) throw new Error(message); };
-const settled = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}
 
-/** Exercise the production Pay UI against the local synthetic checkout fixture. */
+const endpoint = /\/api\/account\/checkout(?:\?.*)?$/u;
+const widths = [320, 390, 1024, 1440];
+const themes = ["light", "dark"];
+const providerNames = { mtn: "MTN Mobile Money", airtel: "Airtel Money" };
+const fixtureOrigin = value => {
+  const { hostname, origin } = new URL(value);
+  assert(["127.0.0.1", "localhost", "[::1]"].includes(hostname), "Use a local checkout fixture.");
+  return origin;
+};
+
+function checkoutPayload(request) {
+  return JSON.parse(/\r?\n\r?\n(\{[^\r\n]+\})\r?\n/u.exec(request.postData() ?? "")?.[1] ?? "null");
+}
+
+async function checkoutPage(page, origin, values) {
+  const { width = 390, mode = "light", ...params } = values;
+  const query = new URLSearchParams({ packages: "standard", ...params });
+  await page.setViewportSize({ width, height: 1100 });
+  await page.emulateMedia({ colorScheme: mode, reducedMotion: "reduce" });
+  await page.goto(origin + "/en/subscribe?" + query, { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(theme => getComputedStyle(document.documentElement).colorScheme === theme, mode);
+}
+
+async function inspectCheckout(page, scope, label) {
+  await page.evaluate(() => document.fonts.ready);
+  const layout = await inspectAppLayout(page, scope);
+  assert(layout.failures.length === 0, label + ": " + JSON.stringify(layout.failures));
+  const controls = await page.locator(scope).locator("button, input[type=email]").evaluateAll(elements =>
+    elements.filter(element => element.checkVisibility() && element.getBoundingClientRect().width > 1).map(element => ({
+      name: element.textContent.trim() || element.getAttribute("name"),
+      height: element.getBoundingClientRect().height,
+      expected: parseFloat(getComputedStyle(element).getPropertyValue("--form-control-height")),
+    })));
+  assert(controls.every(control => Math.abs(control.height - control.expected) <= 1),
+    label + ": nonstandard controls " + JSON.stringify(controls));
+  assert(!await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1),
+    label + ": horizontal page overflow");
+}
+
+async function capturePay(page, outputDirectory, label) {
+  if (!outputDirectory) return;
+  await mkdir(outputDirectory, { recursive: true });
+  await page.locator('[data-payment-step="2"]').screenshot({ path: join(outputDirectory, label + ".png") });
+}
+
+/** Run the manual transfer, wallet and earned-days journeys against the local fixture. */
 export async function verifyCheckoutPay(page, { origin, outputDirectory } = {}) {
-  const address = new URL(origin);
-  assert(["127.0.0.1", "localhost", "[::1]"].includes(address.hostname), "Use a local checkout fixture.");
-  const checks = [], errors = [];
-  let scenario = {}, sequence = 0, confirmationRequests = 0, quoteHold = null, releaseQuote = null, changeNextQuote = false;
-  const onPageError = error => errors.push(error.message);
-  const onRequest = request => {
-    if (request.url().endsWith("/api/account/checkout") && request.method() === "POST"
-      && /"action"\s*:\s*"confirm"/u.test(request.postData() ?? "")) confirmationRequests++;
-  };
+  origin = fixtureOrigin(origin);
+  const checks = [];
+  let sequence = 0, scenario = {}, holdQuote, releaseQuote, changedQuote = false, submissions = 0;
   const route = async intercepted => {
-    if (intercepted.request().method() === "GET") {
-      await intercepted.fulfill({ json: { availableWalletUgx: scenario.wallet ?? 0, availableReferralDays: scenario.earnedDays ?? 0,
-        lastMethod: scenario.lastProvider ?? null, requests: [] } });
-      return;
+    const request = intercepted.request();
+    if (request.method() === "GET") {
+      const response = await intercepted.fetch(), fixture = await response.json();
+      return intercepted.fulfill({ json: { ...fixture, availableWalletUgx: scenario.wallet ?? 0,
+        availableReferralDays: scenario.earnedDays ?? 0, lastMethod: scenario.lastProvider ?? null } });
     }
-    const quoting = /"action"\s*:\s*"quote"/u.test(intercepted.request().postData() ?? "");
-    if (quoting && quoteHold) await quoteHold;
-    if (quoting && changeNextQuote) {
-      changeNextQuote = false;
-      const response = await intercepted.fetch(), value = await response.json();
-      await intercepted.fulfill({ status: response.status(), contentType: "application/json",
-        body: JSON.stringify({ ...value, recipient: "256700000999", recipientName: "CHANGED SYNTHETIC PAYEE" }) });
-      return;
+    const body = checkoutPayload(request);
+    if (body?.action === "confirm") submissions++;
+    if (body?.action === "quote" && holdQuote) await holdQuote;
+    if (body?.action === "quote" && changedQuote) {
+      changedQuote = false;
+      const response = await intercepted.fetch(), quote = await response.json();
+      return intercepted.fulfill({ json: { ...quote, recipient: "256700000999", recipientName: "CHANGED SYNTHETIC PAYEE" } });
     }
-    await intercepted.continue();
+    return intercepted.continue();
   };
-  page.on("pageerror", onPageError);
-  page.on("request", onRequest);
-  await page.route("**/api/account/checkout", route);
-  await page.addInitScript(() => { try { localStorage.removeItem("goal-hint-theme"); } catch { /* Sandboxed origins can block storage. */ } });
-  if (outputDirectory) await mkdir(outputDirectory, { recursive: true });
+  await page.route(endpoint, route);
+  const pay = page.locator("[data-checkout-pay]");
+  const manual = page.locator("[data-manual-provider-step]");
+  const destination = manual.locator("[data-payment-destination]");
+  const wallet = scope => scope.getByRole("checkbox", { name: /Use wallet balance/u });
+  const step = number => page.locator('[data-payment-step="' + number + '"]');
+  const submit = page.getByRole("button", { name: "Submit", exact: true });
+  const confirm = kind => page.getByRole("checkbox", { name: new RegExp("I checked these details and confirm this " + kind, "u") });
+  const chooseProvider = method => manual.getByRole("radio", { name: providerNames[method], exact: true }).check();
 
-  const pay = () => page.locator("[data-checkout-pay]");
-  const destination = () => pay().locator("[data-payment-destination]");
-  const wallet = () => pay().getByRole("checkbox", { name: /Use wallet balance/u });
-  async function quoted() {
-    await destination().waitFor();
-    await page.waitForFunction(() => document.querySelector('[data-checkout-pay] [data-payment-destination]')?.getAttribute("aria-busy") === "false");
-  }
-  async function recipient(suffix) {
-    await quoted();
-    const value = await pay().locator("[data-pay-recipient]").textContent();
-    assert(value.replace(/\D/gu, "").endsWith(suffix), `Expected receiving number ending ${suffix}; saw ${value}`);
-  }
   async function open(values = {}) {
-    scenario = { wallet: 0, earnedDays: 0, mode: "light", width: 390, ...values };
-    const parameters = new URLSearchParams({ packages: "standard", wallet: String(scenario.wallet), earnedDays: String(scenario.earnedDays),
-      scenario: `pay-${Date.now()}-${++sequence}` });
-    if (scenario.lastProvider) parameters.set("lastProvider", scenario.lastProvider);
-    if (scenario.disabledProvider) parameters.set("disabledProvider", scenario.disabledProvider);
-    await page.setViewportSize({ width: scenario.width, height: 1100 });
-    await page.emulateMedia({ colorScheme: scenario.mode, reducedMotion: "reduce" });
-    await page.goto(`${address.origin}/en/subscribe?${parameters}`, { waitUntil: "domcontentloaded" });
-    await page.locator("[data-package-selection]").waitFor();
-    await page.waitForFunction(mode => getComputedStyle(document.documentElement).colorScheme === mode, scenario.mode);
+    scenario = values;
+    await checkoutPage(page, origin, {
+      flutterwave: "0", wallet: "0", earnedDays: "0", ...values, scenario: "manual-" + Date.now() + "-" + ++sequence,
+    });
+    if (values.sales === "paused") return;
     await page.getByRole("radio", { name: /Weekly/u }).check();
     await page.getByRole("button", { name: "Continue to Pay", exact: true }).click();
-    await pay().waitFor();
-    await quoted();
-    assert(!await page.locator("[data-checkout-notice]").count(), "Trial notice must be absent on Pay.");
-    const copy = await pay().innerText();
-    assert(!/UndiDays/iu.test(copy), "Use earned days terminology.");
-    assert(copy.includes("Choose how you’d like to pay."), "Keep the short payment prompt.");
-    assert(!copy.includes("Check this name") && !copy.includes("Next: add payment details"), "Omit the removed helper lines.");
-    const visibleTitles = await page.locator('[data-payment-step="2"] h2').evaluateAll(elements => elements.filter(element => {
-      const rect = element.getBoundingClientRect();
-      return element.checkVisibility() && rect.width > 1 && rect.height > 1;
-    }).map(element => element.textContent));
-    assert(!visibleTitles.includes("Pay for your package"), "The redundant Pay heading must be visually hidden.");
+    await pay.waitFor();
+    assert(!await page.locator("[data-checkout-notice]").count(), "Trial notice belongs outside Pay.");
+    assert(!await pay.getByText(/Choose how you’d like to pay|Your package/iu).count(), "Remove redundant Pay copy.");
+    assert(!await pay.getByRole("button", { name: /Pay with registered number/u }).isEnabled({ timeout: 800 }).catch(() => false),
+      "Flutterwave readiness is required for registered-number payment.");
   }
-  async function inspect(label) {
-    await page.evaluate(() => document.fonts.ready);
-    await settled(page);
-    const layout = await inspectAppLayout(page, "[data-checkout-pay]");
-    assert(layout.failures.length === 0, `${label}: ${JSON.stringify(layout.failures)}`);
-    const controls = await pay().locator("button").evaluateAll(elements => elements.filter(element => element.checkVisibility())
-      .map(element => ({ name: element.textContent.trim(), height: element.getBoundingClientRect().height,
-        expected: Number.parseFloat(getComputedStyle(element).getPropertyValue("--form-control-height")) })));
-    const standard = await page.evaluate(() => matchMedia("(pointer: coarse)").matches ? 44 : 40);
-    assert(controls.every(control => control.expected === standard), `${label}: viewport-specific control height`);
-    assert(controls.every(control => Math.abs(control.height - control.expected) <= 1), `${label}: nonstandard controls ${JSON.stringify(controls)}`);
-    const parts = await pay().locator("[data-pay-package-part]").evaluateAll(elements => elements.map(element => ({
-      name: element.getAttribute("data-pay-package-part"), ...element.getBoundingClientRect().toJSON() })));
-    assert(parts.length === 4 && parts.every(part => part.width > 0), `${label}: missing package summary parts`);
-    assert(parts.every(part => Math.abs((part.top + part.bottom) - (parts[0].top + parts[0].bottom)) <= 2),
-      `${label}: package name, duration, amount and Change must share one row ${JSON.stringify(parts)}`);
-    assert(parts.every((part, index) => index === 0 || part.left >= parts[index - 1].right - 1), `${label}: package summary parts overlap`);
-    assert(/Names:\s*SYNTHETIC (MTN|AIRTEL) PAYEE/u.test(await destination().innerText()), `${label}: show the registered name with the Names label`);
-    assert(!(await destination().innerText()).includes("After sending"), `${label}: omit the removed transfer instruction`);
-    const cardRows = await pay().evaluate(element => ({
-      layout: element.getBoundingClientRect().toJSON(),
-      package: element.querySelector('[data-pay-package]').getBoundingClientRect().toJSON(),
-      providers: [...element.querySelectorAll('[data-pay-provider]')].map(provider => provider.getBoundingClientRect().toJSON()),
-      transfer: element.querySelector('[data-payment-destination]').getBoundingClientRect().toJSON(),
-      amount: element.querySelector('[data-pay-amount]').getBoundingClientRect().toJSON(),
-      recipient: element.querySelector('[data-pay-recipient]').getBoundingClientRect().toJSON(),
-    }));
-    assert(Math.abs((cardRows.amount.top + cardRows.amount.bottom) - (cardRows.recipient.top + cardRows.recipient.bottom)) <= 2
-      && cardRows.amount.right <= cardRows.recipient.left + 1, `${label}: transfer amount must be left of the receiving number on the same row ${JSON.stringify(cardRows)}`);
-    if (scenario.width >= 1024) {
-      assert(cardRows.providers.every(provider => Math.abs(provider.top - cardRows.package.top) <= 1
-        && Math.abs(provider.bottom - cardRows.package.bottom) <= 1), `${label}: desktop provider and package cards must align ${JSON.stringify(cardRows)}`);
-      assert(Math.abs(cardRows.transfer.left - cardRows.layout.left) <= 1 && Math.abs(cardRows.transfer.right - cardRows.layout.right) <= 1,
-        `${label}: desktop transfer panel must span the available payment layout width ${JSON.stringify(cardRows)}`);
-    } else {
-      assert(cardRows.providers.every(provider => provider.top >= cardRows.package.bottom - 1
-        && provider.bottom <= cardRows.transfer.top + 1), `${label}: phone order must be package, methods, then transfer ${JSON.stringify(cardRows)}`);
-    }
-    assert(!await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1), `${label}: horizontal page overflow`);
-    checks.push({ check: "layout and control heights", ...scenario, controls: controls.length });
+
+  async function openManual() {
+    await pay.getByRole("button", { name: "Pay with another number", exact: true }).click();
+    await manual.waitFor();
+    assert(new URL(page.url()).searchParams.get("checkoutStep") === "provider", "Manual provider selection has its own history step.");
+  }
+
+  async function recipient(suffix) {
+    await destination.waitFor();
+    await page.waitForFunction(() =>
+      document.querySelector("[data-manual-provider-step] [data-payment-destination]")?.getAttribute("aria-busy") === "false");
+    const value = await manual.locator("[data-pay-recipient]").textContent();
+    assert(value.replace(/\D/gu, "").endsWith(suffix), "Wrong receiving number");
+    assert(/Names:\s*SYNTHETIC (MTN|AIRTEL) PAYEE/u.test(await destination.innerText()), "Show the registered receiving name.");
   }
 
   try {
-    for (const width of [320, 390, 1024, 1440]) for (const mode of ["light", "dark"]) {
-      await open({ width, mode });
-      assert(await pay().getByRole("radio", { name: "MTN MoMo", exact: true }).isChecked(), "MTN must be selected for a new customer.");
-      assert(!await pay().locator("[data-pay-wallet]").count(), "Zero wallet balance must be hidden.");
-      assert(!await pay().locator("[data-pay-earned-days]").count(), "Zero earned days must be hidden.");
+    for (const mode of themes) for (const width of [390, 1440]) {
+      await open({ mode, width });
+      assert(!await pay.locator("[data-pay-wallet], [data-pay-earned-days]").count(), "Hide zero balances.");
+      await openManual();
+      await chooseProvider("mtn");
       await recipient("901");
-      await inspect(`${mode}/${width}/no balances`);
-      if (outputDirectory && [390, 1440].includes(width)) await page.locator('[data-payment-step="2"]').screenshot({ path: join(outputDirectory, `pay-${width}-${mode}.png`) });
-      await pay().getByRole("radio", { name: "Airtel Money", exact: true }).check();
+      await inspectCheckout(page, "[data-manual-provider-step]", mode + " " + width + " manual layout");
+      await capturePay(page, outputDirectory, "manual-" + width + "-" + mode);
+      await chooseProvider("airtel");
       await recipient("902");
-      checks.push({ check: "provider switching", width, mode });
+      checks.push("manual receiving details in " + mode + " at " + width + "px");
     }
+
+    await open({ lastProvider: "mtn" });
+    await openManual();
+    await chooseProvider("mtn");
+    await recipient("901");
+    const panel = await destination.elementHandle();
+    holdQuote = new Promise(resolve => { releaseQuote = resolve; });
+    const requested = page.waitForRequest(request => endpoint.test(request.url()) && checkoutPayload(request)?.action === "quote");
+    const switching = chooseProvider("airtel");
+    await requested;
+    assert(await panel.evaluate(element => element.isConnected), "Provider quote changes retain the receiving panel.");
+    assert((await manual.locator("[data-pay-recipient]").textContent()).replace(/\D/gu, "").endsWith("902"),
+      "Show the chosen provider's configured receiving number while the quote loads.");
+    releaseQuote();
+    holdQuote = releaseQuote = undefined;
+    await switching;
+    await recipient("902");
+    await panel.dispose();
+    changedQuote = true;
+    await manual.locator("[data-pay-continue]").click();
+    const changed = page.getByRole("dialog", { name: "Check payment details" });
+    await changed.getByText(/Transfer details changed/u).waitFor();
+    assert(!await step(3).count(), "Changed receiving details must stop progression.");
+    await changed.getByRole("button", { name: "OK", exact: true }).click();
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await manual.waitFor();
+    await recipient("902");
+    await page.goBack();
+    await pay.waitFor();
+    checks.push("manual quote safety, draft reload and browser Back");
+
+    await open({ disabledProvider: "mtn" });
+    await openManual();
+    assert(!await manual.getByRole("radio", { name: providerNames.mtn, exact: true }).isEnabled({ timeout: 800 }).catch(() => false),
+      "Unavailable MTN cannot be selected.");
+    await chooseProvider("airtel");
+    await recipient("902");
+    assert(submissions === 0, "Opening manual details never submits a payment.");
+    checks.push("manual availability independent of Flutterwave");
+
+    for (const mode of themes) {
+      await open({ mode, wallet: 3000, earnedDays: 3 });
+      assert(!await wallet(pay).isChecked(), "Wallet funding requires a member choice.");
+      assert(await pay.getByRole("button", { name: "Redeem earned days" }).isVisible(), "Keep the earned-days entry.");
+      await wallet(pay).check();
+      await manual.waitFor();
+      await chooseProvider("airtel");
+      await recipient("902");
+      assert(await wallet(manual).isChecked(), "Provider changes retain the wallet contribution.");
+      assert((await manual.locator("[data-pay-amount]").textContent()).includes("2,000"), "Partial wallet leaves UGX 2,000 to transfer.");
+      checks.push("partial wallet with a manual provider in " + mode);
+    }
+
+    await open({ wallet: 10000 });
+    await wallet(pay).check();
+    await pay.getByRole("button", { name: "Review payment" }).click();
+    await step(4).waitFor();
+    assert(await submit.isDisabled(), "Wallet payment needs confirmation.");
+    await confirm("purchase").check();
+    assert(await submit.isEnabled(), "A confirmed wallet purchase is submittable.");
+    checks.push("wallet-only review and confirmation");
+
+    for (const mode of themes) {
+      await open({ sales: "paused", mode, earnedDays: 3 });
+      await page.getByRole("button", { name: "Redeem earned days" }).click();
+      await page.getByRole("spinbutton", { name: "Earned days to redeem" }).fill("2");
+      await page.getByRole("button", { name: "Review redemption" }).click();
+      await step(4).waitFor();
+      assert(await submit.isDisabled(), "Earned-day redemption needs confirmation.");
+      await confirm("redemption").check();
+      assert(await submit.isEnabled(), "Confirmed redemption is submittable.");
+    }
+    assert(submissions === 0, "Reviewing wallet funding or earned days never submits payment.");
+    checks.push("earned days during paused sales in both themes");
 
     await open();
-    const panelNode = await destination().elementHandle();
-    const recipientNode = await pay().locator("[data-pay-recipient]").elementHandle();
-    const copyNode = await destination().getByRole("button", { name: "Copy MTN MoMo receiving number", exact: true }).elementHandle();
-    quoteHold = new Promise(resolve => { releaseQuote = resolve; });
-    const pendingRequest = page.waitForRequest(request => request.url().endsWith("/api/account/checkout")
-      && /"action"\s*:\s*"quote"/u.test(request.postData() ?? ""), { timeout: 15000 });
-    // Some drivers wait for outstanding routes before resolving the input action.
-    // Inspect the visible state while the quote is held, then release and await it.
-    const providerSwitch = pay().getByRole("radio", { name: "Airtel Money", exact: true }).check();
-    await pendingRequest;
-    assert(await panelNode.evaluate(element => element.isConnected && document.querySelector('[data-checkout-pay] [data-payment-destination]') === element), "Provider switching must retain the payment panel node.");
-    assert(await recipientNode.evaluate(element => element.isConnected && document.querySelector('[data-checkout-pay] [data-pay-recipient]') === element), "Provider switching must retain the receiving field node.");
-    assert(await copyNode.evaluate(element => element.isConnected && document.querySelector('[data-checkout-pay] [data-payment-destination] button') === element), "Provider switching must retain the Copy button node.");
-    assert((await pay().locator("[data-pay-recipient]").textContent()).replace(/\D/gu, "").endsWith("902"), "Airtel receiving number must update before the delayed quote finishes.");
-    assert((await destination().innerText()).includes("SYNTHETIC AIRTEL PAYEE"), "Airtel registered name must update immediately.");
-    assert(!(await destination().innerText()).includes("Confirming payment details"), "Pending verification must not replace payment details with loading text.");
-    releaseQuote(); quoteHold = null; releaseQuote = null;
-    await providerSwitch;
-    await recipient("902");
-    await panelNode.dispose(); await recipientNode.dispose(); await copyNode.dispose();
-    checks.push({ check: "delayed provider quote retains field DOM and immediately updates details" });
-
-    changeNextQuote = true;
-    await pay().locator("[data-pay-continue]").click();
-    const changedNotice = page.getByRole("dialog", { name: "Check payment details", exact: true });
-    await changedNotice.waitFor();
-    assert((await changedNotice.innerText()).includes("Transfer details changed"), "A changed server receiving destination must stop progression.");
-    assert(await pay().isVisible(), "Changed receiving details must keep the member on Pay.");
-    assert(!await page.locator('[data-payment-step="3"]').count(), "Changed receiving details must not advance to evidence entry.");
-    await changedNotice.getByRole("button", { name: "OK", exact: true }).click();
-    checks.push({ check: "server quote-change guard blocks progression" });
-
-    await open({ lastProvider: "airtel" });
-    assert(await pay().getByRole("radio", { name: "Airtel Money", exact: true }).isChecked(), "Remember the previous successful Airtel subscription.");
-    assert(await pay().locator("[data-pay-remembered]").isVisible(), "Explain the remembered provider.");
-    await recipient("902");
-    await pay().getByRole("radio", { name: "MTN MoMo", exact: true }).check();
+    await openManual();
+    await chooseProvider("mtn");
     await recipient("901");
-    await pay().getByRole("button", { name: "Back", exact: true }).click();
-    await page.locator("[data-package-selection]").waitFor();
-    assert(await page.getByRole("radio", { name: /Weekly/u }).isChecked(), "Back must preserve the package.");
-    await page.getByRole("button", { name: "Continue to Pay", exact: true }).click();
-    await recipient("901");
-    await page.reload({ waitUntil: "domcontentloaded" });
-    await pay().waitFor();
-    await recipient("901");
-    assert(await pay().getByRole("radio", { name: "MTN MoMo", exact: true }).isChecked(), "Restored draft must beat historical provider preference.");
-    checks.push({ check: "returning provider, back navigation and draft restoration" });
-
-    await open({ lastProvider: "mtn", disabledProvider: "mtn" });
-    assert(await pay().getByRole("radio", { name: "MTN MoMo", exact: true }).isDisabled(), "Disabled MTN must not be usable.");
-    assert(await pay().getByRole("radio", { name: "Airtel Money", exact: true }).isChecked(), "Fall back to available Airtel.");
-    await recipient("902");
-    await open({ disabledProvider: "both" });
-    assert(await pay().locator("[data-pay-continue]").isDisabled(), "No providers must disable payment continuation.");
-    const unavailableRecipient = await pay().locator("[data-pay-recipient]").allTextContents();
-    assert(unavailableRecipient.every(value => !/\d/u.test(value)), "No usable provider must never expose a receiving number.");
-    checks.push({ check: "unavailable provider fallback and empty methods" });
-
-    for (const mode of ["light", "dark"]) {
-      await open({ wallet: 3000, earnedDays: 3, mode });
-      assert(!await wallet().isChecked(), "Available wallet must not be spent by default.");
-      await wallet().check();
-      await quoted();
-      assert((await pay().locator("[data-pay-amount]").textContent()).includes("2,000"), "Partial wallet must leave UGX 2,000.");
-      assert(await pay().locator("[data-pay-earned-days]").isVisible(), "Available earned days need a redemption entry.");
-      await pay().getByRole("radio", { name: "Airtel Money", exact: true }).check();
-      await recipient("902");
-      assert(await wallet().isChecked(), "Switching providers must preserve partial wallet contribution.");
-      await inspect(`${mode}/partial wallet`);
-      if (outputDirectory) await page.locator('[data-payment-step="2"]').screenshot({ path: join(outputDirectory, `pay-wallet-390-${mode}.png`) });
-      await wallet().uncheck();
-      await quoted();
-      assert((await pay().locator("[data-pay-amount]").textContent()).includes("5,000"), "Unchecking wallet restores the package cash price.");
-      checks.push({ check: "explicit partial wallet and provider switching", mode });
-    }
-
-    await open({ wallet: 10000, lastProvider: "airtel" });
-    await wallet().check();
-    await quoted();
-    assert(!await pay().locator("[data-pay-recipient]").count(), "Wallet-only payment must not request a transfer.");
-    assert(await pay().getByRole("button", { name: "Review payment", exact: true }).isVisible(), "Full wallet must proceed to review.");
-    assert(await pay().getByRole("radio", { name: "MTN MoMo", exact: true }).isVisible(), "Mobile Money must remain discoverable.");
-    await pay().getByRole("radio", { name: "MTN MoMo", exact: true }).check();
-    await recipient("901");
-    assert(!await wallet().isChecked(), "Choosing Mobile Money from full wallet must turn wallet off.");
-    await wallet().check();
-    await quoted();
-    await pay().getByRole("button", { name: "Review payment", exact: true }).click();
-    await page.locator('[data-payment-step="4"]').waitFor();
-    assert(await page.getByRole("button", { name: "Submit", exact: true }).isDisabled(), "Wallet requires explicit final confirmation.");
-    checks.push({ check: "full wallet, switching and final confirmation" });
-
-    await open({ earnedDays: 3 });
-    await pay().getByRole("button", { name: "Redeem earned days", exact: true }).click();
-    const days = page.getByRole("spinbutton", { name: "Earned days to redeem", exact: true });
-    await days.waitFor();
-    await days.fill("2");
-    await page.getByRole("button", { name: "Review redemption", exact: true }).click();
-    await page.locator('[data-payment-step="4"]').waitFor();
-    assert(await page.getByRole("button", { name: "Submit", exact: true }).isDisabled(), "Earned-day redemption requires explicit final confirmation.");
-    const confirmation = page.getByRole("checkbox", { name: /I checked these details and confirm this redemption/u });
-    assert(!await confirmation.isChecked(), "Earned-day redemption cannot preselect confirmation.");
-    await confirmation.check();
-    assert(await page.getByRole("button", { name: "Submit", exact: true }).isEnabled(), "Confirmed redemption must be reviewable and submittable.");
-    assert(confirmationRequests === 0, "Choosing funding or reviewing must not submit a payment or debit balances.");
-    checks.push({ check: "earned-day redemption path and explicit confirmation" });
-
-    for (const mode of ["light", "dark"]) {
-      scenario = { earnedDays: 3 };
-      await page.setViewportSize({ width: 390, height: 1100 });
-      await page.emulateMedia({ colorScheme: mode, reducedMotion: "reduce" });
-      await page.goto(`${address.origin}/en/subscribe?sales=paused&earnedDays=3&scenario=paused-${Date.now()}-${++sequence}`, { waitUntil: "domcontentloaded" });
-      await page.waitForFunction(theme => getComputedStyle(document.documentElement).colorScheme === theme, mode);
-      const redeem = page.getByRole("button", { name: "Redeem earned days", exact: true });
-      await redeem.click();
-      const days = page.getByRole("spinbutton", { name: "Earned days to redeem", exact: true });
-      await days.waitFor();
-      assert(!await page.locator("[data-package-selection], [data-checkout-pay]").count(), "Paused sales expose no paid purchase form.");
-      await days.fill("2");
-      await page.getByRole("button", { name: "Review redemption", exact: true }).click();
-      await page.locator('[data-payment-step="4"]').waitFor();
-      assert(await page.getByRole("button", { name: "Submit", exact: true }).isDisabled(), "Standalone redemption requires explicit confirmation.");
-      await page.getByRole("button", { name: "Back", exact: true }).click();
-      await days.waitFor();
-      await page.getByRole("button", { name: "Back", exact: true }).click();
-      await redeem.waitFor();
-      checks.push({ check: "standalone earned-day redemption during paused sales", mode });
-    }
-    assert(errors.length === 0, `Browser errors: ${JSON.stringify(errors)}`);
-    return { passed: true, checks, browserErrors: errors };
+    await manual.locator("[data-pay-continue]").click();
+    await step(3).waitFor();
+    const message = step(3).getByRole("textbox", { name: "Transaction message" });
+    await message.fill("MTN Mobile Money payment successful. Paid UGX 5,000. Transaction ID: 888877776666. To: 0700000901.");
+    const transaction = step(3).getByRole("textbox", { name: "Transaction ID" });
+    await transaction.focus();
+    assert(await transaction.inputValue() === "888877776666", "The transaction message populates the manual evidence fields.");
+    await step(3).getByRole("button", { name: "Next", exact: true }).click();
+    await step(4).waitFor();
+    assert((await step(4).innerText()).includes("888877776666"), "Manual review shows the transfer evidence.");
+    await confirm("purchase").check();
+    const response = page.waitForResponse(result => endpoint.test(result.url()) && checkoutPayload(result.request())?.action === "confirm");
+    await submit.click();
+    const saved = await response;
+    assert(saved.ok() && (await saved.json()).status === "pending" && submissions === 1,
+      "Manual receipt awaits administrator approval.");
+    checks.push("manual receipt entry, review and submission");
+    return checks;
   } finally {
     releaseQuote?.();
-    await page.unroute("**/api/account/checkout", route);
-    page.off("pageerror", onPageError);
-    page.off("request", onRequest);
+    await page.unroute(endpoint, route);
   }
 }
 
-/** Exercise the hosted handoff with an intercepted provider, without making a payment. */
-export async function verifyFlutterwaveCheckout(page, { origin }) {
-  const address = new URL(origin);
-  assert(["127.0.0.1", "localhost", "[::1]"].includes(address.hostname), "Use a local checkout fixture.");
-  const receiptEmail = "receipt-fixture@example.test";
+/** Exercise the two registered networks with a synthetic provider redirect. */
+export async function verifyFlutterwaveCheckout(page, { origin, outputDirectory } = {}) {
+  origin = fixtureOrigin(origin);
+  const emailAddress = "receipt-fixture@example.test";
   const providerUrl = "https://checkout-v2.dev-flutterwave.com/captcha/verify/2363:synthetic-ref";
-  const endpoint = /\/api\/account\/checkout(?:\?.*)?$/u;
   const checks = [];
-  let sequence = 0, start = null, statusChecks = 0, providerVisits = 0, quoteRequests = 0;
-  let responses = { flutterwaveAvailable: true, availableWalletUgx: 3000, availableReferralDays: 7, requests: [] };
-  const checkout = async route => {
-    if (route.request().method() === "GET") return route.fulfill({ json: responses });
-    const payload = /\r?\n\r?\n(\{[^\r\n]+\})\r?\n/u.exec(route.request().postData() ?? "")?.[1];
-    const body = payload ? JSON.parse(payload) : null;
-    if (body?.action === "quote") quoteRequests++;
+  let sequence = 0, payments = [], providerVisits = 0, statusChecks = 0, quoteRequests = 0, failQuote = false;
+  const paymentSummary = { purpose: "plan", method: "flw", reference: "PTEST-FLW",
+    planName: "Weekly", priceUgx: 5000, durationDays: 7, amountToSend: 5000,
+    reportedUgx: 0, verifiedUgx: 0, remainingUgx: 5000, excessUgx: 0, endsAt: null, reservationUntil: null,
+    reason: null, revision: 0, receipts: [] };
+  let shownPayment = null;
+  const route = async intercepted => {
+    const request = intercepted.request();
+    if (request.method() === "GET") return intercepted.fulfill({ json: { flutterwaveAvailable: true,
+      availableWalletUgx: 0, availableReferralDays: 0, requests: shownPayment ? [shownPayment] : [] } });
+    const body = checkoutPayload(request);
+    if (body?.action === "quote") {
+      quoteRequests++;
+      if (failQuote) return intercepted.fulfill({ status: 409, json: { message: "Synthetic quote unavailable." } });
+    }
     if (body?.action === "start-flutterwave") {
-      start = body;
-      const request = { ...body.selection, id: body.requestKey, reference: "PTEST-FLW", status: "provider-pending",
-        planName: "Weekly", priceUgx: 5000, durationDays: 7, amountToSend: 5000,
-        reportedUgx: 0, verifiedUgx: 0, remainingUgx: 5000, excessUgx: 0, endsAt: null, reservationUntil: null,
-        reason: null, revision: 0, receipts: [], checkoutUrl: providerUrl };
-      responses = { ...responses, requests: [request] };
-      return route.fulfill({ json: { checkoutUrl: providerUrl, request } });
+      payments.push(body);
+      const payment = { ...body.selection, ...paymentSummary, id: body.requestKey, status: "provider-pending", checkoutUrl: providerUrl };
+      shownPayment = payment;
+      return intercepted.fulfill({ json: { checkoutUrl: providerUrl, request: payment } });
     }
     if (body?.action === "check-flutterwave") {
       statusChecks++;
-      return route.fulfill({ json: { status: "provider-pending" } });
+      return intercepted.fulfill({ json: { status: "provider-pending" } });
     }
-    await route.continue();
+    return intercepted.continue();
   };
-  const hosted = route => {
+  const hosted = intercepted => {
     providerVisits++;
-    return route.fulfill({ contentType: "text/html", body: "<h1>Intercepted synthetic Flutterwave checkout</h1>" });
+    return intercepted.fulfill({ contentType: "text/html", body: "<h1>Synthetic Flutterwave authorization</h1>" });
   };
-  await page.route(endpoint, checkout);
+  await page.route(endpoint, route);
   await page.route(providerUrl, hosted);
-  await page.addInitScript(() => { try { localStorage.removeItem("goal-hint-theme"); } catch { /* Storage may be unavailable. */ } });
-  async function open(mode, width, values = {}) {
-    const parameters = new URLSearchParams({ flutterwave: "1", direct: "1", packages: "standard", scenario: `flutterwave-${Date.now()}-${++sequence}`, ...values });
-    responses = { ...responses, flutterwaveAvailable: parameters.get("flutterwave") === "1" };
-    await page.setViewportSize({ width, height: 980 });
-    await page.emulateMedia({ colorScheme: mode, reducedMotion: "reduce" });
-    await page.goto(`${address.origin}/en/subscribe?${parameters}`, { waitUntil: "domcontentloaded" });
-    await page.waitForFunction(theme => getComputedStyle(document.documentElement).colorScheme === theme, mode);
-  }
-  async function selectPackage() {
-    await page.getByRole("button", { name: /Weekly/u }).click();
-    await page.getByRole("region", { name: "Payment methods" }).waitFor();
-  }
-  const hostedMethod = page.getByRole("radio", { name: "Pay by Mobile Money", exact: true });
-  const pay = page.getByRole("button", { name: "Pay UGX 5,000", exact: true });
-  try {
-    for (const mode of ["light", "dark"]) {
-      for (const width of [320, 390, 1024, 1440]) {
-        await open(mode, width);
-        await selectPackage();
-        assert(await hostedMethod.isChecked(), "Automatic Mobile Money is recommended by default when both methods are available.");
-        assert(await page.getByRole("radio", { name: "MTN MoMo", exact: true }).isEnabled(), "Manual payments remain available.");
-        assert(await page.locator("[data-pay-recipient]").count() === 0, "Hosted checkout never shows a manual receiving number.");
-        const email = page.getByRole("textbox", { name: "Email address" });
-        const form = page.getByRole("form", { name: "Pay by Mobile Money" });
-        const network = form.getByRole("combobox", { name: /Mobile Money network/u });
-        const terms = form.getByRole("checkbox", { name: /I accept the Terms/u });
-        await pay.waitFor();
-        assert(await pay.isDisabled(), "Consent and a network selection are required before redirect.");
-        assert(await form.getByText("Registered phone ending 101", { exact: true }).isVisible(), "Show the masked registered phone.");
-        assert(!(await form.innerText()).includes("256700000101"), "Keep the full registered phone out of the payment form.");
-        assert(!await page.getByRole("button", { name: "Review payment", exact: true }).count(), "The quote and terms share one Pay action.");
-        const metrics = await email.evaluate(element => ({
-          height: element.getBoundingClientRect().height,
-          expected: parseFloat(getComputedStyle(element).getPropertyValue("--form-control-height")),
-          pageFits: document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
-        }));
-        assert(Math.abs(metrics.height - metrics.expected) <= 1 && metrics.pageFits, `Checkout field metrics at ${width}px ${mode}.`);
-        await terms.check();
-        assert(await pay.isDisabled(), "Checkout never guesses the account phone network.");
-        const quotesBeforeNetwork = quoteRequests;
-        await network.click();
-        await form.getByRole("option", { name: mode === "light" ? "MTN Mobile Money" : "Airtel Money", exact: true }).click();
-        assert(quoteRequests === quotesBeforeNetwork, "Network selection never changes the package quote.");
-        await terms.check();
-        await pay.click();
-        await page.getByText("Enter a valid email address for the payment receipt.").waitFor();
-        assert(start === null, "Invalid receipt email never creates a hosted session.");
-        await email.fill(receiptEmail);
-        assert(!await page.evaluate(email => [localStorage, sessionStorage].some(store => Object.values(store).some(value => value.includes(email))), receiptEmail),
-          "Receipt email must stay out of checkout storage.");
-        checks.push({ check: "direct Mobile Money network, email, consent and layout", mode, width });
-      }
-    }
-    await Promise.all([page.waitForURL(providerUrl), pay.click()]);
-    await page.getByRole("heading", { name: "Intercepted synthetic Flutterwave checkout" }).waitFor();
-    assert(providerVisits === 1 && start?.email === receiptEmail && start.confirmed && start.return === "/en/builder"
-      && start.network === "airtel" && !Object.hasOwn(start, "phone") && !Object.hasOwn(start, "amountUgx")
-      && start.selection.method === "flw" && start.selection.walletUgx === 0 && start.selection.referralDays === 0,
-    "Hosted request carries the approved amount journey and private one-time email.");
-    checks.push({ check: "intercepted authorization redirect and payload" });
+  const shell = page.locator("[data-checkout-pay]");
+  const form = page.getByRole("form", { name: "Pay with registered number" });
+  const pay = form.getByRole("button", { name: "Pay", exact: true });
+  const email = form.getByRole("textbox", { name: "Email address" });
+  const terms = form.getByRole("checkbox", { name: /I accept the Terms/iu });
+  const method = shell.getByRole("button", { name: /Pay with registered number/u });
 
-    for (const [status, heading] of [["provider-pending", "Flutterwave payment pending"], ["rejected", "Flutterwave payment failed"], ["cancelled", "Flutterwave payment cancelled"]]) {
-      responses = { ...responses, requests: [] };
+  async function open(mode, width, values = {}) {
+    shownPayment = values.providerStatus ? { ...paymentSummary, id: "a930e909-dea3-4248-b565-476e1a2c063d",
+      status: values.providerStatus, checkoutUrl: values.providerStatus === "provider-pending" ? providerUrl : null } : null;
+    await checkoutPage(page, origin, { mode, width, flutterwave: "1", direct: "1",
+      scenario: "direct-" + Date.now() + "-" + ++sequence, ...values });
+  }
+
+  async function selectPackage(name = "Weekly") {
+    await page.getByRole("button", { name: new RegExp(name, "u") }).click();
+    await shell.waitFor();
+  }
+
+  async function fillValid(network) {
+    await form.getByRole("radio", { name: providerNames[network], exact: true }).check();
+    await email.fill(emailAddress);
+    await terms.check();
+  }
+
+  try {
+    for (const mode of themes) for (const width of widths) {
+      await open(mode, width);
+      await selectPackage();
+      await pay.waitFor();
+      assert(await method.getAttribute("aria-pressed") === "true" && /Recommended/u.test(await method.innerText()),
+        "Default to the recommended registered-number choice.");
+      assert(await shell.getByRole("button", { name: "Pay with another number", exact: true }).isEnabled(), "Manual payment remains available.");
+      assert(!await shell.getByText(/Choose how you’d like to pay|Your package/iu).count(), "Remove redundant payment copy.");
+      const number = form.getByRole("textbox", { name: "Registered number" });
+      assert(await number.getAttribute("readonly") !== null && (await number.inputValue()).replace(/\D/gu, "").endsWith("700000101"),
+        "Show the signed-in account number as read-only.");
+      assert(await email.getAttribute("required") !== null && await pay.isDisabled(), "Email is required to pay.");
+      await terms.check();
+      assert(await pay.isDisabled(), "An unselected network and missing email block Pay.");
+      const quoteCount = quoteRequests;
+      await form.getByRole("radio", { name: providerNames[mode === "light" ? "mtn" : "airtel"], exact: true }).check();
+      await terms.check();
+      assert(quoteRequests === quoteCount, "Changing the network keeps the current package quote.");
+      assert(await pay.isDisabled(), "A missing email blocks Pay with network and terms.");
+      await email.fill("not-an-email");
+      assert(await pay.isDisabled(), "An invalid email blocks Pay with network and terms.");
+      await email.fill(emailAddress);
+      await page.waitForFunction(() => Array.from(document.querySelectorAll("form button")).some(button => button.textContent.trim() === "Pay" && !button.disabled));
+      assert(!await page.evaluate(value => [localStorage, sessionStorage].some(store =>
+        Object.values(store).some(entry => entry.includes(value))), emailAddress), "Keep customer email out of browser storage.");
+      const summary = await shell.locator("[data-pay-package-part]").evaluateAll(parts => Object.fromEntries(parts.map(part =>
+        [part.getAttribute("data-pay-package-part"), part.getBoundingClientRect().toJSON()])));
+      assert(summary.name && summary.duration && summary.amount && summary.change
+        && Math.abs(summary.name.top - summary.duration.top) < 5 && summary.amount.top >= summary.name.bottom - 1,
+      "Package name and duration belong together above the quoted price.");
+      assert((await shell.getByText("UGX 5,000", { exact: true }).count()) === 1 && !(await form.innerText()).includes("5,000"),
+        "The quote appears only in the package summary.");
+      await inspectCheckout(page, "[data-checkout-pay]", mode + " " + width + " registered layout");
+      if (width === 390 || width === 1440) await capturePay(page, outputDirectory, "registered-" + width + "-" + mode);
+      checks.push("registered payment and eligibility in " + mode + " at " + width + "px");
+    }
+
+    await shell.getByRole("button", { name: "Change package" }).click();
+    await page.locator("[data-package-selection]").waitFor();
+    await selectPackage("Daily");
+    await shell.getByText("UGX 1,000", { exact: true }).waitFor();
+    assert(await pay.isDisabled(), "Changing package takes a fresh confirmation.");
+    checks.push("Change package and tap-to-Pay");
+
+    failQuote = true;
+    await open("light", 390);
+    await selectPackage();
+    const unavailable = page.getByRole("dialog", { name: "Check payment details" });
+    await unavailable.getByText("Synthetic quote unavailable.").waitFor();
+    await unavailable.getByRole("button", { name: "OK", exact: true }).click();
+    await fillValid("mtn");
+    assert(await pay.isDisabled(), "A failed quote blocks Pay.");
+    failQuote = false;
+    checks.push("failed quote blocks Pay");
+
+    for (const network of Object.keys(providerNames)) {
+      await open("light", 390);
+      await selectPackage();
+      await fillValid(network);
+      await Promise.all([page.waitForURL(providerUrl), pay.click()]);
+      await page.getByRole("heading", { name: "Synthetic Flutterwave authorization" }).waitFor();
+      const sent = payments.at(-1);
+      assert(sent.email === emailAddress && sent.network === network && sent.confirmed && sent.return === "/en/builder"
+        && sent.selection.method === "flw" && sent.selection.walletUgx === 0 && sent.selection.referralDays === 0
+        && !Object.hasOwn(sent, "phone") && !Object.hasOwn(sent, "amountUgx"), "Send customer email and network with the server quote.");
+    }
+    assert(providerVisits === 2 && payments.length === 2, "Each network follows a single provider redirect.");
+    checks.push("MTN and Airtel authorization redirects and charge payloads");
+
+    for (const [status, heading] of [["provider-pending", "Flutterwave payment pending"], ["rejected", "Flutterwave payment failed"],
+      ["cancelled", "Flutterwave payment cancelled"]]) {
       await open("dark", 390, { providerStatus: status, ...(status === "provider-pending" ? { closed: "1" } : {}) });
       await page.getByRole("heading", { name: heading }).waitFor();
-      assert(!await page.locator("[data-package-selection]").count(), "Return status takes precedence over package selection.");
-      assert(!await page.getByRole("button", { name: "Add payment / correction" }).count(), "Hosted payment never accepts manual evidence.");
+      assert(!await page.locator("[data-package-selection]").count(), "Provider status takes precedence over the picker.");
+      assert(!await page.getByRole("button", { name: "Add payment / correction" }).count(), "Automatic payment skips manual evidence.");
       if (status === "provider-pending") {
         await page.getByText(/Checkout was closed/u).waitFor();
         await page.getByRole("button", { name: "Continue on Flutterwave" }).waitFor();
-        await Promise.all([page.waitForResponse(response => response.url().includes("/api/account/checkout?payment=")),
-          page.getByRole("button", { name: "Check payment status" }).click()]);
+        await page.getByRole("button", { name: "Check payment status" }).click();
+        await page.waitForFunction(() => document.querySelector('[data-checkout-status="provider-pending"]')?.getAttribute("aria-busy") === "false");
         assert(statusChecks === 1, "A pending attempt can be checked.");
       } else {
         await page.getByRole("button", { name: "Choose a payment method" }).click();
         await page.locator("[data-package-selection]").waitFor();
       }
-      checks.push({ check: status + " recovery" });
+      checks.push(status + " recovery");
     }
     await open("light", 320, { ordinarySales: "paused" });
     await selectPackage();
-    assert(await hostedMethod.isChecked(), "Flutterwave is the default when it is the only eligible method.");
-    assert(!await page.getByRole("radio", { name: "MTN MoMo", exact: true }).count() && !await page.locator("[data-pay-wallet]").count(),
-      "Sandbox-only availability cannot expose paused manual or wallet sales.");
-    checks.push({ check: "Flutterwave-only checkout" });
-    await open("light", 320, { flutterwave: "0" });
-    await selectPackage();
-    await page.locator("[data-checkout-pay]").waitFor();
-    assert(!await hostedMethod.count(), "Missing or disabled configuration hides Flutterwave.");
-    checks.push({ check: "missing provider configuration" });
-    return { passed: true, checks };
+    assert(await method.getAttribute("aria-pressed") === "true", "Default to registered payment when it is the only eligible method.");
+    assert(!await shell.getByRole("button", { name: "Pay with another number", exact: true }).isEnabled({ timeout: 800 }).catch(() => false),
+      "Paused manual sales stay unavailable.");
+    checks.push("Flutterwave-only checkout");
+    return checks;
   } finally {
-    await page.unroute(endpoint, checkout);
+    await page.unroute(endpoint, route);
     await page.unroute(providerUrl, hosted);
+  }
+}
+
+if (import.meta.main) {
+  const [origin, playwrightModule, outputDirectory] = process.argv.slice(2);
+  const { chromium } = await import(pathToFileURL(playwrightModule).href);
+  const browser = await chromium.launch({ channel: "chrome" });
+  try {
+    for (const verify of [verifyFlutterwaveCheckout, verifyCheckoutPay]) {
+      const page = await browser.newPage();
+      const errors = [];
+      page.on("pageerror", error => errors.push(error.message));
+      const checks = await verify(page, { origin, outputDirectory });
+      assert(errors.length === 0, "Browser errors: " + JSON.stringify(errors));
+      for (const check of checks) process.stdout.write("PASS " + check + "\n");
+      await page.close();
+    }
+  } finally {
+    await browser.close();
   }
 }

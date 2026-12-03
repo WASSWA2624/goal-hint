@@ -129,6 +129,7 @@ def settings_api(origin):
     try:
         status, baseline = api("writable")
         assert status == 200 and baseline["environmentFields"] == [] and baseline["checkoutReadiness"] == []
+        assert baseline["businessReceiptEmailConfigured"] is False
         status, saved = api("writable", {"action": "save", "changes": {"paymentNote": "Synthetic saved note", "reviewTime": "Within 20 minutes", "trialDays": 3, "screenshotRetentionDays": 30}})
         assert status == 200 and saved["settings"]["trialDays"] == 3 and saved["settings"]["paymentNote"] == "Synthetic saved note"
         assert snapshot("writable")["auditCount"] == 1
@@ -161,15 +162,20 @@ def settings_api(origin):
         before = snapshot("save-failed")
         status, failed = api("save-failed", {"action": "save", "changes": {"trialDays": 3}})
         assert status == 503 and "Synthetic settings storage failure" not in json.dumps(failed) and snapshot("save-failed") == before
-        status, committed = api("saved-without-checkout-readiness", {"action": "save", "changes": {"trialDays": 4}})
+        receipt = "business-receipts@example.test"
+        status, committed = api("saved-without-checkout-readiness", {"action": "save", "changes": {"trialDays": 4, "businessReceiptEmail": receipt}})
         assert status == 200 and committed["settings"]["trialDays"] == 4
+        assert committed["businessReceiptEmailConfigured"] is True and receipt not in json.dumps(committed)
         assert "source" not in committed and "checkoutReadiness" not in committed
         assert snapshot("saved-without-checkout-readiness")["settings"]["trialDays"] == 4
-        assert api("saved-without-checkout-readiness")[1]["checkoutReadiness"] == []
+        _, reloaded = api("saved-without-checkout-readiness")
+        assert reloaded["checkoutReadiness"] == [] and reloaded["businessReceiptEmailConfigured"] is True and receipt not in json.dumps(reloaded)
+        status, invalid = api("saved-without-checkout-readiness", {"action": "save", "changes": {"businessReceiptEmail": "invalid"}})
+        assert status == 400 and "businessReceiptEmail" in invalid["errors"]
         status, committed_mode = api("saved-without-checkout-readiness", {"action": "mode", "mode": "on"})
         assert status == 200 and committed_mode["settings"]["paywallMode"] == "on" and "checkoutReadiness" not in committed_mode
         for headers, expected in [({"Cookie": "synthetic-owner=legacy-token"}, 401), ({"Sec-Fetch-Site": "cross-site"}, 403)]:
-            status, _ = fixture_json(origin, "/api/admin/settings", {"action": "save", "changes": {"trialDays": 3}}, headers=headers)
+            status, _ = fixture_json(origin, "/api/admin/settings", {"action": "save", "changes": {"businessReceiptEmail": receipt}}, headers=headers)
             assert status == expected
     finally:
         for scenario in scenarios:
@@ -193,9 +199,10 @@ def settings_rendering(origin):
         no_match(r'type="password"', html)
         text = unescape(re.sub(r'<[^>]+>', " ", html))
         no_match(r'GOAL_HINT_|X-Forwarded-For|X-Real-IP|settingsRules|screenshotRetentionDays|paymentNumbersChangedAt|synthetic-administrator', text)
-        for name in ["mtnEnabled", "mtnName", "airtelEnabled", "airtelName"]:
+        for name in ["mtnEnabled", "mtnName", "airtelEnabled", "airtelName", "businessReceiptEmail"]:
             control = match(r'<(?:input|select)\b(?=[^>]*id="setting-' + name + r'")[^>]*>', html).group(0)
             no_match(r'\b(?:disabled|readonly)(?:=""|\s|>)', control)
+        assert "Business receipt email" in text and "Not configured" in text
 
 
 def audit_rendering(origin):
@@ -684,7 +691,7 @@ def main():
         payments_api(server.origin)
         print("PASS all eight owner routes and regular navigation; five shared record workspaces; removed admin password workflow; user actions, Plans create/edit/order/activation, Settings saves/modes, read-only audit filters, payment queue/history decisions, private attachments and confirmation guards.",flush=True)
         if args.playwright_module:
-            for check in ("user-details", "dropdowns"):
+            for check in ("receipt-settings", "user-details", "dropdowns"):
                 result = run_node([f"scripts/verify-admin-{check}-browser.mjs", "--origin", server.origin,
                     "--playwright-module", str(Path(args.playwright_module).resolve())], logfile=directory / f"{check}-browser.log")
                 print(result.stdout.strip(), flush=True)

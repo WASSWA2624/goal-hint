@@ -22,7 +22,8 @@ const unavailable = () => json({ error: "unavailable", message: "Settings storag
 async function savedReply(outcome: Extract<SettingsOutcome, { status: "saved" }>, service: SettingsService, headers: Headers): Promise<Response> {
   const saved = { changed: outcome.changed, cleared: outcome.cleared };
   try { return json({ ...await settingsView(service, headers), ...saved }); }
-  catch { return json({ settings: outcome.settings, protectedFields: protectedSettingFields, environmentFields: service.environmentFields,
+  catch { return json({ settings: outcome.settings, businessReceiptEmailConfigured: outcome.businessReceiptEmailConfigured,
+    protectedFields: protectedSettingFields, environmentFields: service.environmentFields,
     diagnostics: clientAddressDiagnostics(headers), ...saved }); }
 }
 

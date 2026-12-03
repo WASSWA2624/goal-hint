@@ -45,15 +45,17 @@ Average pick probability is the mean of the leg probabilities. New Best Slips om
 
 ### How members pay
 
-Guests open Login from locked predictions or slips. Eligible signed-in members open **Subscribe** from a locked feature or from **Account → Subscription**. They choose an active package, then pay the quoted price in Ugandan shillings (UGX). All packages unlock the same features for the displayed duration. Goal Hint shows the methods available to that member and provides support when checkout is unavailable. [Payment options and eligibility](../implementation-docs/payments.md).
+Guests open Login from locked predictions or slips. Eligible signed-in members open **Subscribe** from a locked feature or from **Account → Subscription**. They choose an active package, then see its duration and quoted price in Ugandan shillings (UGX) on **Pay**. **Change package** returns to the picker. All packages unlock the same features for the displayed duration. Goal Hint shows the methods available to that member and provides support when checkout is unavailable. [Payment options and eligibility](../implementation-docs/payments.md).
 
 | Method | What the member does | What confirms the purchase |
 | --- | --- | --- |
-| **Pay by Mobile Money** | Choose MTN or Airtel for the masked registered phone, enter an email for the receipt, accept the terms and authorize the full payment with Flutterwave. | Goal Hint verifies the transaction with Flutterwave. |
-| **MTN MoMo** or **Airtel Money** manual transfer | Check the account name shown in checkout, then send the quoted amount to the displayed receiving number. Submit the transaction message, screenshot or both and review the payment details. Applying spendable wallet credit reduces the amount to send. | An administrator checks the incoming transfer and approves the request. |
+| **Pay with registered number** | This is the recommended choice when Flutterwave is ready. Choose MTN or Airtel for the displayed account number, enter a valid customer email, accept the terms and follow the provider's authorization instructions. | Goal Hint verifies the transaction with Flutterwave. |
+| **Pay with another number** | Choose an available MTN MoMo or Airtel Money provider. Check the receiving account name, then send the quoted amount and submit the transaction message, screenshot or both. Applying spendable wallet credit reduces the amount to send. | An administrator checks the incoming transfer and approves the request. |
 | **Wallet balance** | Apply enough spendable credit to cover the full package and confirm. | Goal Hint debits the wallet and issues access together. |
 
 **Account → Wallet → Top up** uses a manual transfer and review to add wallet credit. **Redeem earned days** converts eligible referral rewards into access time. [Wallet and referrals](../implementation-docs/wallet-and-referrals.md).
+
+The owner can save a private **Business receipt email** in **Admin → Settings → Payments**. The settings page shows whether an address is configured. Current Flutterwave charges use the customer's entered email. [Payment settings and receipt routing](../implementation-docs/payments.md).
 
 ### When subscription access starts and ends
 

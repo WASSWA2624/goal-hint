@@ -201,8 +201,17 @@ test("a changed payment number clears its tested shortcut unless the same save s
 
 test("provider controls, payment identity, support contacts and message templates are protected", () => {
   assert.deepEqual([...protectedSettingFields].sort(), ["airtelEnabled", "airtelMenuShortcut", "airtelName", "airtelNumber", "contactPhone", "mtnEnabled", "mtnMenuShortcut", "mtnName",
-    "mtnNumber", "whatsappPhone", "supportContacts", "messageTemplates", "communityVisible", "communityLinks", "paymentAlertsEnabled", "contactPageEmail", "contactPageEmailVisible"].sort());
+    "mtnNumber", "whatsappPhone", "supportContacts", "messageTemplates", "communityVisible", "communityLinks", "paymentAlertsEnabled", "contactPageEmail", "contactPageEmailVisible", "businessReceiptEmail"].sort());
   assert.ok(protectedSettingFields.every((field) => editableSettingFields.includes(field)));
+});
+
+test("business receipt email accepts only a single address and stays outside shared settings changes", () => {
+  assert.deepEqual(parseSettingsChanges({ businessReceiptEmail: "  receipt+sandbox@example.test  ", paymentNote: "Keep your receipt." }),
+    { ok: true, changes: { paymentNote: "Keep your receipt." }, businessReceiptEmail: "receipt+sandbox@example.test" });
+  for (const input of [null, true, "", "bad-address", "a@example.test\nb@example.test", "Receipts <a@example.test>", "a@example.test,b@example.test"]) {
+    assert.deepEqual(parseSettingsChanges({ businessReceiptEmail: input }),
+      { ok: false, errors: { businessReceiptEmail: "Enter a valid business receipt email address." } });
+  }
 });
 
 test("checkout setup reports missing plans, enabled receiving accounts, support and released notices independently of paid access", () => {
@@ -411,16 +420,18 @@ test("a committed save or mode switch answers saved even when the page data cann
   const owner = { username: "owner", expiresAt: new Date() };
   const stored = settingsWith({ paywallMode: "on", updatedAt: "2026-10-19T07:00:00.000Z", updatedBy: "owner" });
   const readiness = [{ key: "privacy", message: "Publish the privacy notice" }];
-  const saved = { status: "saved", settings: stored, changed: ["mtnMenuShortcut"], cleared: ["mtnMenuShortcut"] };
+  const saved = { status: "saved", settings: stored, businessReceiptEmailConfigured: true, changed: ["mtnMenuShortcut"], cleared: ["mtnMenuShortcut"] };
   for (const readable of [true, false]) {
     for (const body of [{ action: "mode", mode: "on" }, { action: "save", changes: { mtnMenuShortcut: null } }]) {
       const service = () => ({ async save() { return saved; }, async setMode() { return saved; },
-        async overview() { if (!readable) throw new Error("Too many connections"); return { settings: stored, source: "stored", checkoutReadiness: readiness }; } });
+        async overview() { if (!readable) throw new Error("Too many connections");
+          return { settings: stored, businessReceiptEmailConfigured: true, source: "stored", checkoutReadiness: readiness }; } });
       const { POST } = createSettingsHandlers({ service });
       const response = await POST({ owner, services: { database: {}, auth: null }, request: new Request("http://localhost:3000/api/admin/settings",
         { method: "POST", headers: { "content-type": "application/json", "x-real-ip": "203.0.113.8" }, body: JSON.stringify(body) }) });
       assert.equal(response.status, 200, `${body.action}, page data ${readable ? "read" : "unreadable"}`);
       const reply = await response.json();
+      assert.equal(reply.businessReceiptEmailConfigured, true);
       assert.deepEqual([reply.settings, reply.changed, reply.cleared, reply.protectedFields, reply.diagnostics.address],
         [stored, ["mtnMenuShortcut"], ["mtnMenuShortcut"], [...protectedSettingFields], "unknown"]);
       assert.equal(reply.diagnostics.headers.find(header => header.name === "x-real-ip").value, "203.0.113.8",

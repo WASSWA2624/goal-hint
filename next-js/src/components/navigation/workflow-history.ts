@@ -1,7 +1,8 @@
 import { goHistoryBack, writeContextHistory } from "./context-history.ts";
 
-export type WorkflowStep = 0 | 1 | 2 | 3;
-const stepNames = ["package", "pay", "details", "review"] as const;
+export const checkoutProviderStep = 4;
+export type WorkflowStep = 0 | 1 | 2 | 3 | typeof checkoutProviderStep;
+const stepNames = ["package", "pay", "details", "review", "provider"] as const;
 const markerKey = "goalHintWorkflow";
 const parameter = "checkoutStep";
 

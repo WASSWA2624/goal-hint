@@ -34,6 +34,7 @@ import { CheckoutReadinessBox, CheckoutReadinessList, ConfirmBox, DialField, Dia
   DesktopOnly, DesktopSettingItem, SettingsFooter, SettingsForm, SettingsWorkspace } from "./settings-styles";
 
 type ScalarSettingField = Exclude<EditableSettingField, "supportContacts" | "messageTemplates" | "communityLinks">;
+type ReadableScalarSettingField = Exclude<ScalarSettingField, "businessReceiptEmail">;
 type Draft = Record<ScalarSettingField, string>;
 const scalarFields = editableSettingFields.filter((field): field is ScalarSettingField => field !== "supportContacts" && field !== "messageTemplates" && field !== "communityLinks");
 type Section = "payments" | "support" | "community" | "access" | "display" | "messages";
@@ -50,7 +51,7 @@ const sections = [
 ] as const;
 const sectionOf: Record<EditableSettingField, Section> = {
   mtnEnabled: "payments", mtnNumber: "payments", mtnName: "payments", mtnMenuShortcut: "payments",
-  airtelEnabled: "payments", airtelNumber: "payments", airtelName: "payments", airtelMenuShortcut: "payments",
+  airtelEnabled: "payments", airtelNumber: "payments", airtelName: "payments", airtelMenuShortcut: "payments", businessReceiptEmail: "payments",
   contactPhone: "support", whatsappPhone: "support", contactPageEmail: "support", contactPageEmailVisible: "support",
   trialDays: "access", screenshotRetentionDays: "access",
   copyFormat: "display", paymentNote: "display", reviewTime: "display",
@@ -69,6 +70,7 @@ const modeExplanations: Record<PaywallMode, string> = {
 const protectedNames: Record<ProtectedSettingField, string> = {
   mtnEnabled: "MTN payment availability", mtnNumber: "MTN number", mtnName: "MTN registered name", mtnMenuShortcut: "MTN dial code",
   airtelEnabled: "Airtel payment availability", airtelNumber: "Airtel number", airtelName: "Airtel registered name", airtelMenuShortcut: "Airtel dial code",
+  businessReceiptEmail: "business receipt email",
   contactPhone: "support number", whatsappPhone: "WhatsApp number", contactPageEmail: "public email", contactPageEmailVisible: "public email visibility",
   supportContacts: "support contacts", messageTemplates: "message templates",
   communityLinks: "community links", communityVisible: "community visibility", paymentAlertsEnabled: "payment alerts",
@@ -76,13 +78,13 @@ const protectedNames: Record<ProtectedSettingField, string> = {
 
 function draftOf(settings: SubscriptionSettings): Draft {
   return Object.fromEntries(scalarFields.map((field) => {
-    const value = settings[field];
+    const value = field === "businessReceiptEmail" ? null : settings[field];
     return [field, value === null ? "" : phoneFields.has(field) ? formatPhone(String(value)) : String(value)];
   })) as Draft;
 }
 
 /** Normalize before comparison; invalid values still reach the server's field validation. */
-function valueOf(field: ScalarSettingField, text: string): SubscriptionSettings[ScalarSettingField] | string {
+function valueOf(field: ScalarSettingField, text: string): SubscriptionSettings[ReadableScalarSettingField] {
   if (field === "communityVisible" || field === "contactPageEmailVisible" || field === "paymentAlertsEnabled" || field === "mtnEnabled"
     || field === "airtelEnabled") return text === "true";
   if (phoneFields.has(field)) return text.trim() === "" ? null : normalizePhone(text) ?? text;
@@ -95,7 +97,8 @@ function valueOf(field: ScalarSettingField, text: string): SubscriptionSettings[
 function changesOf(draft: Draft, settings: SubscriptionSettings, managed: readonly string[]) {
   return Object.fromEntries(scalarFields.flatMap((field) => {
     const value = valueOf(field, draft[field]);
-    return managed.includes(field) || value === settings[field] ? [] : [[field, value]];
+    const saved = field === "businessReceiptEmail" ? null : settings[field];
+    return managed.includes(field) || value === saved ? [] : [[field, value]];
   }));
 }
 
@@ -181,7 +184,8 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
 
   function accept(reply: AdminReply, message: string, resetForm: boolean) {
     const next = reply.body as unknown as SavedReply;
-    setView(shown => ({ ...shown, settings: next.settings, protectedFields: next.protectedFields, diagnostics: next.diagnostics,
+    setView(shown => ({ ...shown, settings: next.settings, businessReceiptEmailConfigured: next.businessReceiptEmailConfigured,
+      protectedFields: next.protectedFields, diagnostics: next.diagnostics,
       ...(next.environmentFields ? { environmentFields: next.environmentFields } : {}),
       ...(next.checkoutReadiness ? { source: next.source ?? shown.source, checkoutReadiness: next.checkoutReadiness } : {}),
       ...(next.paymentReadiness ? { paymentReadiness: next.paymentReadiness } : {}) }));
@@ -247,15 +251,15 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
       "aria-describedby": described || undefined, onChange: (event: { target: { value: string } }) => update(key, event.target.value) };
   };
   const error = (key: EditableSettingField) => errors[key] && <FieldError id={`setting-${key}-error`}>{errors[key]}</FieldError>;
-  const shown = (key: EditableSettingField, value?: ReactNode) => value
+  const shown = (key: ReadableScalarSettingField, value?: ReactNode) => value
     ?? (settings[key] ? phoneFields.has(key) ? `+${formatPhone(String(settings[key]))}` : String(settings[key]) : "Not set");
   const badge = <ManagedBadge title="Managed outside this page"><LockIcon />Managed</ManagedBadge>;
-  const fact = (key: EditableSettingField, label: string, value?: ReactNode) => <ManagedFact data-settings-managed="true"><div>
+  const fact = (key: ReadableScalarSettingField, label: string, value?: ReactNode) => <ManagedFact data-settings-managed="true"><div>
     <dt>{label}{badge}</dt><dd>{shown(key, value)}</dd>
   </div></ManagedFact>;
-  const phone = (key: ScalarSettingField, label: string) => managed.includes(key) ? fact(key, label)
+  const phone = (key: ReadableScalarSettingField, label: string) => managed.includes(key) ? fact(key, label)
     : <PhoneInput id={`setting-${key}`} label={label} value={draft[key]} disabled={busy} error={errors[key]} onValueChange={value => update(key, value)} />;
-  const text = (key: ScalarSettingField, label: string, maximum: number, placeholder?: string) => managed.includes(key) ? fact(key, label)
+  const text = (key: ReadableScalarSettingField, label: string, maximum: number, placeholder?: string) => managed.includes(key) ? fact(key, label)
     : <FieldBlock label={label} description={<>{error(key)}</>}><input {...field(key)} maxLength={maximum} autoComplete="off" placeholder={placeholder} /></FieldBlock>;
   const drawer = (key: string, label: string, children: ReactNode) =>
     <Drawer $plain open={!!advanced[key]} onToggle={event => { const open = event.currentTarget.open; setAdvanced(shown => shown[key] === open ? shown : { ...shown, [key]: open }); }}>
@@ -301,6 +305,9 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
             {network("mtn", "MTN MoMo")}
             {network("airtel", "Airtel Money")}
           </NetworkGrid><PanelBody>
+            <TextInput {...field("businessReceiptEmail")} label={settingLabels.businessReceiptEmail} type="email" autoComplete="off"
+              maxLength={contactPageRules.emailMaxLength} error={errors.businessReceiptEmail}
+              hint={view.businessReceiptEmailConfigured ? "Configured. Enter a new address to replace it." : "Not configured. Enter an address for future business receipts."} />
             {view.paymentReadiness?.length > 0 && <CheckoutReadinessBox aria-labelledby="settings-payment-readiness">
               <strong id="settings-payment-readiness">Payment availability</strong>
               <CheckoutReadinessList>{view.paymentReadiness.map(({ key, label, detail }) => <li key={key}>

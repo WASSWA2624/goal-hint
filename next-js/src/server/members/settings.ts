@@ -38,7 +38,7 @@ export function accessMode(state: SettingsState): PaywallMode | "free" {
 }
 
 /** A stored row as typed settings; a value outside the reviewed shape counts as a failed read. */
-export function settingsFromRow(row: SettingsRow): SubscriptionSettings {
+export function settingsFromRow(row: Omit<SettingsRow, "businessReceiptEmail">): SubscriptionSettings {
   if (!(paywallModes as readonly string[]).includes(row.paywallMode) || !(copyFormats as readonly string[]).includes(row.copyFormat)) {
     throw new RangeError("Stored subscription settings are outside the reviewed shape.");
   }
@@ -69,14 +69,18 @@ export function settingsFromRow(row: SettingsRow): SubscriptionSettings {
 }
 
 /**
- * Locks the settings row for the rest of the transaction, creating it with the defaults first when it is missing, and
- * returns it. Mode switches and settings writes serialize on this row.
+ * Locks the settings row for the rest of the transaction, creating it with the defaults when it is missing.
+ * Mode switches and settings writes serialize on this row.
  */
-export async function lockSettings(tx: Prisma.TransactionClient, actor: string, at: Date): Promise<SubscriptionSettings> {
+async function lockSettingsRow(tx: Prisma.TransactionClient, actor: string, at: Date): Promise<void> {
   await tx.$executeRaw`INSERT INTO SubscriptionSettings (id, updatedAt, updatedBy) VALUES (${settingsId}, ${at}, ${actor})
     ON DUPLICATE KEY UPDATE id = id`;
   await tx.$queryRaw`SELECT id FROM SubscriptionSettings WHERE id = ${settingsId} FOR UPDATE`;
-  return settingsFromRow(await tx.subscriptionSettings.findUniqueOrThrow({ where: { id: settingsId } }));
+}
+
+export async function lockSettings(tx: Prisma.TransactionClient, actor: string, at: Date): Promise<SubscriptionSettings> {
+  await lockSettingsRow(tx, actor, at);
+  return settingsFromRow(await tx.subscriptionSettings.findUniqueOrThrow({ where: { id: settingsId }, omit: { businessReceiptEmail: true } }));
 }
 
 /**
@@ -107,12 +111,14 @@ async function checkoutFacts(client: Pick<Prisma.TransactionClient, "subscriptio
 
 export type SettingsErrors = Readonly<Partial<Record<string, string>>>;
 export type SettingsOutcome =
-  | Readonly<{ status: "saved"; settings: SubscriptionSettings; changed: readonly EditableSettingField[]; cleared: readonly ShortcutField[] }>
+  | Readonly<{ status: "saved"; settings: SubscriptionSettings; businessReceiptEmailConfigured: boolean;
+    changed: readonly EditableSettingField[]; cleared: readonly ShortcutField[] }>
   | Readonly<{ status: "invalid"; errors: SettingsErrors }>
   | Readonly<{ status: "password-required"; fields: readonly ProtectedSettingField[] }>
   | Readonly<{ status: "password-refused"; check: LoginRefusal }>;
 export type SettingsOverview = Readonly<{
   settings: SubscriptionSettings;
+  businessReceiptEmailConfigured: boolean;
   source: "stored" | "defaults";
   environmentFields: readonly ProtectedSettingField[];
   checkoutReadiness: readonly CheckoutReadinessIssue[];
@@ -153,9 +159,18 @@ export function createSettingsService(database: DatabaseRuntime,
   /** Bumped by every save here, so a read that started before it never replaces the saved value. */
   let generation = 0;
 
-  async function stored(): Promise<Readonly<{ settings: SubscriptionSettings; source: "stored" | "defaults" }>> {
-    const row = await database.query((client) => client.subscriptionSettings.findUnique({ where: { id: settingsId } }));
+  function settingsState(row: Omit<SettingsRow, "businessReceiptEmail"> | null): Readonly<{ settings: SubscriptionSettings; source: "stored" | "defaults" }> {
     return row ? { settings: effective(settingsFromRow(row)), source: "stored" } : { settings: effective(defaultSubscriptionSettings), source: "defaults" };
+  }
+
+  async function stored(): Promise<Readonly<{ settings: SubscriptionSettings; source: "stored" | "defaults" }>> {
+    return settingsState(await database.query((client) => client.subscriptionSettings.findUnique({ where: { id: settingsId }, omit: { businessReceiptEmail: true } })));
+  }
+
+  const ownerRow = () => database.query((client) => client.subscriptionSettings.findUnique({ where: { id: settingsId } }));
+
+  function saved(row: SettingsRow | null, changed: readonly EditableSettingField[] = [], cleared: readonly ShortcutField[] = []): Extract<SettingsOutcome, { status: "saved" }> {
+    return { status: "saved", settings: settingsState(row).settings, businessReceiptEmailConfigured: !!row?.businessReceiptEmail, changed, cleared };
   }
 
   async function refresh(): Promise<SettingsState> {
@@ -214,35 +229,48 @@ export function createSettingsService(database: DatabaseRuntime,
 
     /** The owner's Settings page reads the stored row and checkout setup without caching. */
     async overview(): Promise<SettingsOverview> {
-      const { settings, source } = await stored();
+      const row = await ownerRow();
+      const { settings, source } = settingsState(row);
       const facts = await database.query((client) => checkoutFacts(client, readiness));
       const { flutterwave } = getRuntimePolicy();
       const flutterwaveAvailable = flutterwave.checkoutReady && (flutterwave.mode !== "live" || hasPublicPhoneSupport(settings));
-      return { settings, source, environmentFields, checkoutReadiness: checkoutReadiness(settings, { ...facts, flutterwaveAvailable }),
+      return { settings, source, businessReceiptEmailConfigured: !!row?.businessReceiptEmail, environmentFields,
+        checkoutReadiness: checkoutReadiness(settings, { ...facts, flutterwaveAvailable }),
         paymentReadiness: paymentReadiness(settings, flutterwave) };
     },
 
     /**
      * Saves the fields the form changed. Phones are stored as canonical digits. Protected fields need an authorized
-     * member session or owner password re-entry before row locks; the change and its audit row (old and new values) commit
-     * together.
+     * member session or owner password re-entry before row locks. The settings change and audit row commit together.
      */
     async save(actor: string, input: unknown, reentry: PasswordReentry): Promise<SettingsOutcome> {
       const parsed = parseSettingsChanges(input);
       if (!parsed.ok) return { status: "invalid", errors: parsed.errors };
-      const managed = environmentFields.filter((field) => Object.hasOwn(parsed.changes, field));
+      const { changes, businessReceiptEmail } = parsed;
+      const managed = environmentFields.filter((field) => Object.hasOwn(changes, field));
       if (managed.length) return { status: "invalid", errors: Object.fromEntries(managed.map((field) => [field, "Managed through environment variables; restart after changing configuration."])) };
       // Structured owner settings need the same preflight as scalar copy, before their recursive audit write.
-      const auditFields = Object.fromEntries(Object.entries(parsed.changes).map(([field, value]) =>
+      const auditFields = Object.fromEntries(Object.entries(changes).map(([field, value]) =>
         [field, value !== null && typeof value === "object" ? JSON.stringify(value) : value]));
       const unsafe = auditTextErrors(auditFields, { ownerSetting: true });
       if (unsafe) return { status: "invalid", errors: unsafe };
-      const preview = applySettingsChanges((await stored()).settings, parsed.changes);
+      function plannedChange(row: SettingsRow | null) {
+        const current = settingsState(row).settings;
+        const applied = applySettingsChanges(current, changes);
+        if (!applied.ok) return applied;
+        const receiptChanged = businessReceiptEmail !== undefined && businessReceiptEmail !== row?.businessReceiptEmail;
+        const receiptFields = receiptChanged ? ["businessReceiptEmail"] as const : [];
+        return { ...applied, current, receiptChanged, changed: [...applied.change.changed, ...receiptFields],
+          protectedChanged: [...applied.change.protectedChanged, ...receiptFields] };
+      }
+
+      const previousRow = await ownerRow();
+      const preview = plannedChange(previousRow);
       if (!preview.ok) return { status: "invalid", errors: preview.errors };
-      if (preview.change.changed.length === 0) return { status: "saved", settings: preview.change.next, changed: [], cleared: [] };
+      if (preview.changed.length === 0) return saved(previousRow);
       let confirmed = reentry.sessionAuthorized === true;
-      if (preview.change.protectedChanged.length > 0 && !confirmed) {
-        if (!reentry.password) return { status: "password-required", fields: preview.change.protectedChanged };
+      if (preview.protectedChanged.length > 0 && !confirmed) {
+        if (!reentry.password) return { status: "password-required", fields: preview.protectedChanged };
         const check = await reentry.confirm(reentry.password);
         if (check.status !== "confirmed") {
           await refusedReentry(actor, check);
@@ -252,24 +280,28 @@ export function createSettingsService(database: DatabaseRuntime,
       }
       const at = new Date(now());
       const outcome = await decide<SettingsOutcome>(database, async (tx, rollback) => {
-        const current = effective(await lockSettings(tx, actor, at));
+        await lockSettingsRow(tx, actor, at);
+        const locked = await tx.subscriptionSettings.findUniqueOrThrow({ where: { id: settingsId } });
         // Applied again to the locked row, so a concurrent save is never overwritten with values read before it.
-        const applied = applySettingsChanges(current, parsed.changes);
+        const applied = plannedChange(locked);
         if (!applied.ok) return rollback({ status: "invalid", errors: applied.errors });
-        const { change } = applied;
-        if (change.changed.length === 0) return rollback({ status: "saved", settings: current, changed: [], cleared: [] });
-        if (change.protectedChanged.length > 0 && !confirmed) return rollback({ status: "password-required", fields: change.protectedChanged });
+        const { change, current, changed, protectedChanged, receiptChanged } = applied;
+        if (changed.length === 0) return rollback(saved(locked));
+        if (protectedChanged.length > 0 && !confirmed) return rollback({ status: "password-required", fields: protectedChanged });
+        const receiptWasConfigured = !!locked.businessReceiptEmail;
         const row = await tx.subscriptionSettings.update({ where: { id: settingsId }, data: {
           ...Object.fromEntries(change.changed.map((field) => [field, change.next[field]])),
+          ...(receiptChanged ? { businessReceiptEmail } : {}),
           ...(change.paymentNumbersChanged ? { paymentNumbersChangedAt: at } : {}),
           updatedAt: at, updatedBy: actor,
         } });
         await writeOwnerAudit(tx, { at, actor, action: "settings_changed", targetType: "settings", targetId: String(settingsId), details: {
-          changes: Object.fromEntries(change.changed.map((field) => [field, { from: current[field], to: change.next[field] }])),
+          changes: { ...Object.fromEntries(change.changed.map((field) => [field, { from: current[field], to: change.next[field] }])),
+            ...(receiptChanged ? { businessReceiptEmail: { from: receiptWasConfigured, to: true } } : {}) },
           cleared: change.cleared, passwordConfirmed: confirmed && !reentry.sessionAuthorized,
           ...(reentry.sessionAuthorized ? { sessionAuthorized: true } : {}),
         } });
-        return { status: "saved", settings: effective(settingsFromRow(row)), changed: change.changed, cleared: change.cleared };
+        return saved(row, changed, change.cleared);
       });
       if (outcome.status === "saved" && outcome.changed.length > 0) remember(outcome.settings);
       return outcome;
@@ -283,12 +315,14 @@ export function createSettingsService(database: DatabaseRuntime,
       const next = mode as PaywallMode;
       const at = new Date(now());
       const outcome = await decide<SettingsOutcome>(database, async (tx, rollback) => {
-        const current = effective(await lockSettings(tx, actor, at));
-        if (current.paywallMode === next) return rollback({ status: "saved", settings: current, changed: [], cleared: [] });
+        await lockSettingsRow(tx, actor, at);
+        const current = await tx.subscriptionSettings.findUniqueOrThrow({ where: { id: settingsId } });
+        const previous = current.paywallMode;
+        if (previous === next) return rollback(saved(current));
         const row = await tx.subscriptionSettings.update({ where: { id: settingsId }, data: { paywallMode: next, updatedAt: at, updatedBy: actor } });
         await writeOwnerAudit(tx, { at, actor, action: "paywall_mode_changed", targetType: "settings", targetId: String(settingsId),
-          details: { from: current.paywallMode, to: next } });
-        return { status: "saved", settings: effective(settingsFromRow(row)), changed: [], cleared: [] };
+          details: { from: previous, to: next } });
+        return saved(row);
       });
       if (outcome.status === "saved") remember(outcome.settings);
       return outcome;
