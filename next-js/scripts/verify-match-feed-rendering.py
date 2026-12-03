@@ -169,7 +169,7 @@ def verify_kickoff_sections(visible, records, name):
         if kickoff is None:
             match("Kickoff unavailable", heading)
         else:
-            match(r'<time\b[^>]*\bdatetime="' + re.escape(iso(kickoff)) + r'"', heading)
+            match(r'<time\b[^>]*\bdatetime="' + re.escape(iso(kickoff)) + r'"', heading, flags=re.IGNORECASE)
         fixture_ids = re.findall(r'<article\b[^>]*\bdata-fixture-id="([^"]+)"', section)
         assert set(fixture_ids) == {record["fixtureId"] for record in by_kickoff[kickoff]}, name + ": kickoff group membership"
     if name == "grouping":
