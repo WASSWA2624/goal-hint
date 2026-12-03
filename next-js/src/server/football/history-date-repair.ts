@@ -2,6 +2,7 @@ import "server-only";
 
 import { z } from "zod";
 import { getReportingDate, type ReportingDate, type UtcInstant } from "../../domain/calendar.ts";
+import { DatabaseOperationError } from "../database/client.ts";
 import { evidenceFingerprint } from "../evidence/evidence-input.ts";
 import { API_FOOTBALL_CONTRACT_VERSION, type ApiFootballBounds, type ApiFootballFallbackWorkflow,
   type ApiFootballResult } from "./api-football-contract.ts";
@@ -34,7 +35,7 @@ const observationSchema = z.strictObject({ version: z.literal(1), bounds: z.unkn
 function matchesDate(response: FixtureResponse, date: ReportingDate, now: UtcInstant) {
   const [page] = response.provenance;
   return response.provenance.length === 1 && page?.provider === "api-football" && page.endpoint === "fixtures" &&
-    page.contractVersion === API_FOOTBALL_CONTRACT_VERSION && page.quota.kind === "success" && page.currentPage === 1 &&
+    page.contractVersion === API_FOOTBALL_CONTRACT_VERSION && page.fromCache === false && page.quota.kind === "success" && page.currentPage === 1 &&
     (page.totalPages !== null && page.totalPages > 0 || page.totalPages === 0 && response.data.length === 0) &&
     Object.keys(page.requestParameters).length === 2 && page.requestParameters.date === date &&
     page.requestParameters.timezone === "Africa/Kampala" && page.retrievedAt <= now && getReportingDate(page.retrievedAt) > date;
@@ -46,6 +47,7 @@ const complete = (response: FixtureResponse) => (response.provenance[0]?.totalPa
 
 const deferred = new Set(["quota-denied", "rate-limited", "shared-work-pending", "operation-not-authorized",
   "authentication-error", "invalid-credential", "subscription-expired", "deadline-exceeded"]);
+const retryableStorageCodes = new Set(["unavailable", "conflict", "lock-timeout"]);
 
 /** A past-day provider observation is sealed before catalog writes, so chunked writes can resume under the original identity. */
 export function createFootballHistoryDateRepair(options: Readonly<{
@@ -55,11 +57,15 @@ export function createFootballHistoryDateRepair(options: Readonly<{
   fetch(date: ReportingDate, bounds: ApiFootballBounds, workflow: ApiFootballFallbackWorkflow): Promise<FixtureResponse>;
   importer: Pick<ReturnType<typeof createFootballCatalogImporter>, "importObservation">;
   readComplete(date: ReportingDate): Promise<DateReceipt | null>;
+  hasKnownFixtures(date: ReportingDate): Promise<boolean>;
   now(): UtcInstant;
 }>) {
   const allowed = new Set(options.competitionIds);
   const scope = evidenceFingerprint([...allowed].sort((left, right) => left - right));
   return async (date: ReportingDate, attempt: number, bounds: ApiFootballBounds, workflow: ApiFootballFallbackWorkflow): Promise<HistoricalDateRepair> => {
+    if (date >= getReportingDate(options.now())) {
+      return { status: "deferred", reason: "current-date-awaiting-close", requests: 0, fixtures: 0, changed: 0 };
+    }
     const selector = { endpoint: "fixtureRepairDate" as const, parameters: { date, scope, attempt: String(attempt) } };
     const saved = await options.source.latestPage(selector);
     const hash = evidenceFingerprint(["historical-date-repair", scope, date, attempt]);
@@ -78,9 +84,11 @@ export function createFootballHistoryDateRepair(options: Readonly<{
       }
     } else {
       const receipt = await options.readComplete(date);
-      if (receipt) return { status: receipt.receivedCount === 0 ? "unavailable" : "complete", requests,
+      if (receipt && (receipt.receivedCount > 0 || !await options.hasKnownFixtures(date))) {
+        return { status: receipt.receivedCount === 0 ? "unavailable" : "complete", requests,
         reason: receipt.receivedCount === 0 ? "no-provider-fixtures" : null, fixtures: receipt.receivedCount,
         changed: receipt.changedFixtureIds.length };
+      }
       workflow.check?.();
       response = await options.fetch(date, bounds, workflow);
       requests = response.requestsDispatched;
@@ -93,19 +101,30 @@ export function createFootballHistoryDateRepair(options: Readonly<{
 
     const data = response.data.filter((fixture) => allowed.has(fixture.competition.id));
     const resultComplete = complete(response);
-    if (!data.length) return { status: resultComplete ? "unavailable" : "partial", requests, fixtures: 0, changed: 0,
-      reason: resultComplete ? "no-covered-fixtures" : response.error?.reason ?? "incomplete-date-coverage" };
     const subset = data.length !== response.data.length;
     const observation = subset ? { ...response, data, status: "partial" as const, completeness: { ...response.completeness,
       complete: false, missingCoverage: [...response.completeness.missingCoverage, "history-approved-competition-subset"] } } : response;
 
     try {
+      if (data.length === 0) {
+        if (!resultComplete) return { status: "partial", requests, fixtures: 0, changed: 0,
+          reason: response.error?.reason ?? "incomplete-date-coverage" };
+        if (await options.hasKnownFixtures(date)) return { status: "partial", requests, fixtures: 0, changed: 0,
+          reason: "empty-date-with-known-fixtures" };
+        if (subset) return { status: "unavailable", requests, fixtures: 0, changed: 0, reason: "no-covered-fixtures" };
+      }
       const receipt = await options.importer.importObservation(catalogRequest, observation, workflow.check);
-      const status = resultComplete && receipt.rejectedCount === 0 && receipt.importedCount === data.length ? "complete" : "partial";
-      return { status, requests, reason: status === "complete" ? null : response.error?.reason ?? receipt.reasons[0] ?? "incomplete-date-coverage",
+      const verified = subset ? receipt.status === "partial" && receipt.reasons.length === 1 && receipt.reasons[0] === "retrieval-incomplete"
+        : receipt.status === "complete";
+      const status = resultComplete && verified && receipt.rejectedCount === 0 && receipt.importedCount === data.length
+        ? data.length === 0 ? "unavailable" : "complete" : "partial";
+      return { status, requests, reason: status === "complete" ? null : status === "unavailable" ? "no-provider-fixtures"
+        : response.error?.reason ?? receipt.reasons[0] ?? "incomplete-date-coverage",
         fixtures: data.length + response.completeness.invalidRows, changed: receipt.changedFixtureIds.length };
     } catch (error) {
-      if (!(error instanceof CatalogStoreError && error.reason === "unavailable") && !workflow.signal?.aborted && options.now() < bounds.deadlineAt) throw error;
+      const unavailable = error instanceof CatalogStoreError && error.reason === "unavailable" ||
+        error instanceof DatabaseOperationError && retryableStorageCodes.has(error.code);
+      if (!unavailable && !workflow.signal?.aborted && options.now() < bounds.deadlineAt) throw error;
       return { status: "deferred", reason: catalogPersistenceUnavailable, requests, fixtures: 0, changed: 0, resumeObservation: true };
     }
   };

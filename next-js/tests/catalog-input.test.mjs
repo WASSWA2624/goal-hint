@@ -7,7 +7,8 @@ import { normalizeFixture, normalizeTeam, normalizeCompetition } from "../src/se
 import { CatalogInputError, catalogRequestFingerprint, catalogScopeKey, isSafeCatalogLogo, normalizeCatalogSearch,
   assertCatalogPreparedBatch, parseCatalogEvidenceRef, parseCatalogImportRequest, parseCatalogTeamMapping,
   validateCatalogBatch } from "../src/server/football/catalog-input.ts";
-import { catalogBounds, catalogFixture, createSyntheticCatalogAdapter } from "./helpers/catalog-fixtures.mjs";
+import { verifiedFixtureDatePage, verifiedFixturePage } from "../src/server/selection/fixture-import-receipt.ts";
+import { catalogBounds, catalogFixture, catalogResponse, createSyntheticCatalogAdapter } from "./helpers/catalog-fixtures.mjs";
 
 // All identities, permissions and observations are synthetic contract fixtures.
 // They never qualify live provider evidence and perform no network or database I/O.
@@ -182,6 +183,31 @@ test("complete empty requires verified, exactly scoped successful retrieval whil
   assert.equal(JSON.stringify(batch).includes("98765"), false);
 });
 
+test("the adapter's zero-page fixture response establishes an empty date with a matching complete receipt", async () => {
+  const date = "2026-10-09";
+  const provider = createSyntheticCatalogAdapter({ respond: (url) => catalogResponse(url, [], { paging: { current: 1, total: 0 } }) });
+  const input = request({ kind: "fixtures", query: { date } }, { bounds: catalogBounds() });
+  const observation = await provider.adapter.evidence.fixturesByDate(date, input.bounds);
+  assert.equal(observation.status, "complete");
+  const batch = prepare(input, observation, authority({ verifyObservation: (_, value) => value === observation }), provider.clock);
+  assert.equal(batch.status, "complete");
+  assert.equal(batch.completeEmpty, true);
+  assert.equal(batch.provenance[0].totalPages, 0);
+  const receipt = { provenance: batch.provenance, observedAt: new Date(batch.observedAt), status: batch.status,
+    receivedCount: 0, importedCount: 0, rejectedCount: 0 };
+  assert.ok(verifiedFixtureDatePage(receipt, date));
+  assert.ok(!verifiedFixtureDatePage(receipt, "2026-10-10"));
+  for (const changed of [{ status: "partial" }, { receivedCount: 1 }, { importedCount: 1 }, { rejectedCount: 1 },
+    { observedAt: new Date(batch.observedAt + 1) }, { provenance: [{ ...batch.provenance[0], fromCache: true }] }]) {
+    assert.ok(!verifiedFixtureDatePage({ ...receipt, ...changed }, date));
+  }
+  const idProvenance = [{ ...batch.provenance[0], requestParameters: { id: "1", timezone: "Africa/Kampala" } }];
+  assert.ok(!verifiedFixturePage(idProvenance, { id: "1" }, batch.observedAt));
+  const seasonInput = request({ kind: "fixtures", query: { competitionId: 39, season: 2025 } }, { bounds: catalogBounds() });
+  const seasonObservation = await provider.adapter.evidence.fixtures(seasonInput.selection.query, seasonInput.bounds);
+  assert.equal(prepare(seasonInput, seasonObservation, authority(), provider.clock).completeEmpty, true);
+});
+
 test("empty invalid, partial and failed responses never establish an empty date", () => {
   const cases = [];
   const partial = result([]); partial.status = "partial"; partial.completeness.complete = false; cases.push(partial);
@@ -194,12 +220,33 @@ test("empty invalid, partial and failed responses never establish an empty date"
   for (const observation of cases) {
     const batch = prepare(request(), observation);
     assert.equal(batch.status, "failed"); assert.equal(batch.completeEmpty, false);
+    if (observation.provenance[0]?.totalPages === 1) {
+      observation.provenance[0].totalPages = 0;
+      assert.equal(prepare(request(), observation).completeEmpty, false);
+    }
   }
 });
 
+test("zero pages cannot validate nonempty fixture rows or a non-fixture result", () => {
+  const fixtures = result([fixture()]);
+  fixtures.provenance[0].totalPages = 0;
+  const rejected = prepare(request(), fixtures);
+  assert.equal(rejected.status, "failed");
+  assert.deepEqual(rejected.rows.fixtures, []);
+  assert.ok(rejected.reasons.includes("invalid-source-provenance"));
+  const competitions = result([], "competitions", {});
+  competitions.provenance[0].totalPages = 0;
+  assert.equal(prepare(request({ kind: "competitions", query: {} }), competitions).status, "failed");
+});
+
 test("a complete fixed-fixture response missing its requested identity is incomplete", () => {
-  const batch = prepare(request({ kind: "fixtures", query: { fixtureId: 1 } }), result([], "fixtures", { id: "1", timezone: "Africa/Kampala" }));
-  assert.equal(batch.status, "failed"); assert.deepEqual(batch.missingIds, [1]); assert.equal(batch.completeEmpty, false);
+  const input = request({ kind: "fixtures", query: { fixtureId: 1 } });
+  const observation = result([], "fixtures", { id: "1", timezone: "Africa/Kampala" });
+  for (const totalPages of [0, 1]) {
+    observation.provenance[0].totalPages = totalPages;
+    const batch = prepare(input, observation);
+    assert.equal(batch.status, "failed"); assert.deepEqual(batch.missingIds, [1]); assert.equal(batch.completeEmpty, false);
+  }
 });
 
 test("all catalog retention and observation gates are real verifier hooks rather than evidence labels", () => {

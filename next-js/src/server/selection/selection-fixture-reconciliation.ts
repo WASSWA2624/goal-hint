@@ -8,7 +8,7 @@ import { CatalogStoreError } from "../football/catalog-mysql-store.ts";
 import type { createFootballCatalogImporter } from "../football/catalog-service.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 import type { SelectionLease, SelectionPolicy } from "./selection-contract.ts";
-import { verifiedFixturePage } from "./fixture-import-receipt.ts";
+import { verifiedFixtureDatePage, verifiedFixturePage } from "./fixture-import-receipt.ts";
 
 const provider = "api-football";
 const hourMs = 60 * 60 * 1000;
@@ -73,10 +73,11 @@ export function createHourlyFixtureReconciler(options: Readonly<{
     const receipts = await database.query((client) => client.footballImport.findMany({ where: {
       provider, kind: "fixtures", scopeKey: { in: targets.map(({ scopeKey }) => scopeKey) },
       observedAt: { gte: new Date(scheduledFor), lt: new Date(slotEnd) }, status: "complete", rejectedCount: 0, requestsDispatched: { gt: 0 },
-    }, select: { scopeKey: true, observedAt: true, provenance: true } }));
+    }, select: { scopeKey: true, observedAt: true, provenance: true, status: true,
+      receivedCount: true, importedCount: true, rejectedCount: true } }));
     const completed = new Set(receipts.filter((receipt) => {
       const target = targets.find(({ scopeKey }) => scopeKey === receipt.scopeKey);
-      return target && verifiedFixturePage(receipt.provenance, { date: target.date }, receipt.observedAt.getTime());
+      return target && verifiedFixtureDatePage(receipt, target.date);
     }).map(({ scopeKey }) => scopeKey));
     report.complete = completed.size;
     report.deferred -= completed.size;
@@ -197,7 +198,7 @@ export function createHourlyFixtureReconciler(options: Readonly<{
       const imports = await database.query((client) => client.footballImport.findMany({
         where: { id: { in: [...latest.values(), ...attemptIds] }, provider, kind: "fixtures" },
         select: { id: true, selection: true, status: true, observedAt: true, provenance: true, fixtureIds: true,
-          rejectedCount: true, requestsDispatched: true },
+          receivedCount: true, importedCount: true, rejectedCount: true, requestsDispatched: true },
       }));
       const byId = new Map(imports.map((receipt) => [receipt.id, receipt]));
       const confirmed = new Set<string>();
@@ -226,7 +227,7 @@ export function createHourlyFixtureReconciler(options: Readonly<{
         if (!receipt) continue;
         const observedAt = receipt.observedAt.getTime();
         if (observedAt < scheduledFor || observedAt >= nextSlot || receipt.requestsDispatched < 1 ||
-          !verifiedFixturePage(receipt.provenance, { date }, observedAt)) continue;
+          !verifiedFixtureDatePage(receipt, date)) continue;
         for (const fixtureId of fixtureIds(receipt.fixtureIds)) seen.add(fixtureId);
         if (receipt.status === "complete" && receipt.rejectedCount === 0) completeDates.push(new Date(`${date}T00:00:00Z`));
       }

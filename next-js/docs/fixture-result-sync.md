@@ -66,11 +66,13 @@ to bounded single-ID requests. [Quota contract](quota-limiter.md)
 
 The coordinated runtime serves current live, date and result verification work
 before one eligible historical ID group per tick.
-The scheduled archive fixtures job walks backward from yesterday in
+The scheduled archive fixtures job walks closed dates backward in
 `Africa/Kampala`, using at most one date request from its six-request budget.
-It keeps independent season and round checkpoints, resumes saved date
-observations through the catalog after a partial write, and uses the same
-protected quota. Missing fixture IDs keep their own recheck path.
+It reuses verified receipts, checks missed days newest first and interleaves due
+gaps. Saved date observations resume through the catalog after a partial write.
+The fixture and match-detail phases yield at batch boundaries when the daily or
+hourly fixture selection job has due work. They share the protected quota with
+the live lanes. Missing fixture IDs keep their own recheck path.
 
 Failures and quota denials retain sanitized reasons, use capped exponential
 backoff with jitter on repeated coordinated failures, and honor longer provider

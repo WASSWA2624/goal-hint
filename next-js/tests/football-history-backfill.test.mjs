@@ -33,8 +33,9 @@ function harness(failures = [], upcomingSeasons, progress = {}) {
   const run = createFootballHistoryBackfill({
     competitionIds: [11, 7], retentionEvidenceRef: "verified-history-retention",
     upcomingSeasons,
+    providerDayEndsAt: () => instant + 24 * 3_600_000,
     ...progress,
-    now: () => now, providerDayEndsAt: () => instant + 24 * 3_600_000,
+    now: () => now,
     async competitions(query, bounds) {
       requests.push({ query, bounds });
       const data = [{ id: 11, seasons: [2025, 2027, 2026] }, { id: 7, seasons: [2024, 2026] }, { id: 21, seasons: [2026] }]
@@ -105,6 +106,37 @@ test("archive manifest keys canonical approval scope and rejects invalid cursor 
   assert.equal(await store.read([11, 7], 2021), null);
   stored.rows[0].cursor.deferred.push(0);
   await assert.rejects(store.read([11, 7], 2020), /approved scope/u);
+});
+
+test("recurring current and upcoming discovery yields at an archive boundary and resumes its cursor", async () => {
+  let manifest = null, currentDue = true;
+  const dates = [];
+  const h = harness([], undefined, {
+    currentFixtureWorkDue: async () => currentDue,
+    manifest: { read: async () => structuredClone(manifest), save: async (_ids, _oldest, value) => { manifest = structuredClone(value); } },
+    async repairDate(date) {
+      dates.push(date);
+      currentDue = dates.length === 1;
+      return { status: "complete", reason: null, requests: 1, fixtures: 1, changed: 1 };
+    },
+  });
+  const held = await h.run({ maxRequests: 3 });
+  assert.equal(held.reason, "current-fixture-work-due");
+  assert.equal(held.requests, 0);
+  currentDue = false;
+  const preempted = await h.run({ maxRequests: 3 });
+  assert.equal(preempted.stopped, "current-fixture-work-due");
+  assert.equal(preempted.requests, 2, "the catalog and the first closed date already finished");
+  assert.equal(h.imported.length, 0, "no archive season starts while selection work is due");
+  assert.equal(manifest.dateRepair.nextOlder, "2026-11-10");
+  const stillHeld = await h.run({ maxRequests: 3 });
+  assert.equal(stillHeld.stopped, "current-fixture-work-due");
+  assert.equal(stillHeld.requests, 0);
+  currentDue = false;
+  const resumed = await h.run({ maxRequests: 3 });
+  assert.equal(resumed.dateRepair.completed, 2);
+  assert.equal(resumed.dateRepair.nextOlder, "2026-11-09");
+  assert.deepEqual(dates, ["2026-11-11", "2026-11-10"]);
 });
 
 test("a deferred season remains visible while the fixed scan advances to other history", async () => {
@@ -247,6 +279,80 @@ test("the backward date checkpoint continues across midnight, revisits gaps, and
   assert.deepEqual(observations, [["2026-11-11", 1], ["2026-11-11", 2], ["2026-11-12", 1], ["2026-11-10", 1]]);
 });
 
+test("after several missed days the date checkpoint scans newest first and resumes a retained write without using a request", async () => {
+  let stored = null;
+  const manifest = createFixtureBackfillManifestStore({
+    async latestPage() { return structuredClone(stored); },
+    async savePage(page) { stored = structuredClone(page); },
+  });
+  const observations = [];
+  let persistenceUnavailable = true;
+  const start = () => harness([], undefined, {
+    manifest,
+    providerDayEndsAt: () => Date.parse("2026-11-17T00:00:00Z"),
+    async repairDate(date, attempt) {
+      observations.push([date, attempt]);
+      if (date === "2026-11-15" && persistenceUnavailable) {
+        persistenceUnavailable = false;
+        return { status: "deferred", reason: "catalog-persistence-unavailable", requests: 1, fixtures: 0, changed: 0, resumeObservation: true };
+      }
+      return { status: "complete", reason: null, requests: date === "2026-11-15" ? 0 : 1, fixtures: 5, changed: 2 };
+    },
+  });
+  const input = { maxRequests: 2 };
+  const first = start();
+  assert.equal((await first.run(input)).dateRepair.nextOlder, "2026-11-10");
+  const fourDays = 4 * 24 * 3_600_000;
+  first.advance(fourDays);
+  const missed = await first.run(input);
+  assert.equal(missed.dateRepair.nextRecent, "2026-11-14");
+  assert.equal(missed.dateRepair.deferred, 1);
+  const checkpoint = await manifest.read([11, 7], 1000);
+  assert.deepEqual(checkpoint.dateRepair.pending.slice(0, 3), ["2026-11-14", "2026-11-13", "2026-11-12"].map((date) => ({
+    date, status: "deferred", reason: "missed-date-awaiting-scan", attempt: 1, retryAt: 0,
+  })));
+
+  const restarted = start();
+  restarted.advance(fourDays);
+  await restarted.run(input);
+  restarted.advance(16 * 60_000);
+  const recovered = await restarted.run(input);
+  assert.equal(recovered.dateRepair.deferred, 0);
+  assert.equal(recovered.requests, 2);
+  assert.equal(recovered.completed, 4, "saved date repair leaves both requests for the fixture season scan");
+  await restarted.run(input);
+  assert.equal((await restarted.run(input)).dateRepair.nextRecent, "2026-11-16");
+  assert.deepEqual(stored.rows[0].dateRepair.pending, []);
+  assert.equal((await restarted.run(input)).dateRepair.nextOlder, "2026-11-09");
+  assert.deepEqual(observations, ["2026-11-11", "2026-11-15", "2026-11-14", "2026-11-15", "2026-11-13", "2026-11-12", "2026-11-10"]
+    .map((date) => [date, 1]));
+});
+
+test("the date scan ends at the oldest listed season without certifying unlisted competitions", async () => {
+  let manifest = { version: 1, anchorDate: "2026-11-12", dateScanned: true, catalogAt: Date.parse("2026-11-12T02:00:00Z"),
+    seasons: [{ scope: { competitionId: 11, season: 2025 }, coverage: {} }], unlistedCompetitions: [7],
+    cursor: { next: 1, completed: 1, empty: 0, deferred: [] },
+    dateRepair: { nextOlder: "2025-01-01", nextRecent: "2026-11-12", completed: 0, unavailable: 0, fixtures: 0,
+      changed: 0, pending: [], retryTurn: false, last: null } };
+  const observations = [];
+  const h = harness([], undefined, {
+    manifest: { read: async () => structuredClone(manifest), save: async (_ids, _oldest, value) => { manifest = structuredClone(value); } },
+    async repairDate(date) {
+      observations.push(date);
+      return { status: "unavailable", reason: "no-covered-fixtures", requests: 1, fixtures: 0, changed: 0 };
+    },
+  });
+  const input = { maxRequests: 2 };
+  const result = await h.run(input);
+  assert.equal(result.dateComplete, true);
+  assert.equal(result.dateRepair.nextOlder, "2024-12-31");
+  assert.equal(result.status, "partial");
+  assert.deepEqual(result.unlistedCompetitions, [7]);
+  assert.equal(result.fixtureScopeFingerprint, undefined);
+  assert.equal((await h.run(input)).requests, 0);
+  assert.deepEqual(observations, ["2025-01-01"]);
+});
+
 test("date repair replays its saved observation after catalog coordination failure without a second provider request", async () => {
   const date = "2026-10-08";
   const completed = catalogFixture(818, { kickoff: `${date}T15:00:00Z`, status: "PEN", goals: { home: 2, away: 2 },
@@ -256,7 +362,7 @@ test("date repair replays its saved observation after catalog coordination failu
   const pages = new Map(), writes = [];
   const key = ({ endpoint, parameters }) => JSON.stringify([endpoint, parameters]);
   const repair = createFootballHistoryDateRepair({ competitionIds: [39], retentionEvidenceRef: "verified-history-retention",
-    fetch: adapter.evidence.fixturesByDate, now: () => clock.value, readComplete: async () => null,
+    fetch: adapter.evidence.fixturesByDate, now: () => clock.value, readComplete: async () => null, hasKnownFixtures: async () => false,
     source: { async latestPage(input) { return pages.get(key(input)) ?? null; }, async savePage(input) {
       pages.set(key(input), { rows: structuredClone(input.rows), retrievedAt: new Date(input.retrievedAt), contract: API_FOOTBALL_CONTRACT_VERSION });
     } },
@@ -265,7 +371,8 @@ test("date repair replays its saved observation after catalog coordination failu
       writes.push({ request, response });
       assert.equal(pages.size, 1, "the evidence must be durable before any canonical write");
       if (writes.length === 1) throw new CatalogStoreError("unavailable");
-      return { status: "partial", receivedCount: 1, importedCount: 1, rejectedCount: 0, changedFixtureIds: ["fixture-818"] };
+      return { status: "partial", reasons: ["retrieval-incomplete"], receivedCount: 1, importedCount: 1, rejectedCount: 0,
+        changedFixtureIds: ["fixture-818"] };
     } },
   });
   const signal = new AbortController().signal;
@@ -285,14 +392,26 @@ test("date repair replays its saved observation after catalog coordination failu
   assert.deepEqual(writes[1].response.data[0].penaltyScore, { home: 4, away: 3 });
 });
 
-test("verified empty historical coverage and an authenticated provider error remain distinct", async () => {
-  const { adapter, clock } = createSyntheticCatalogAdapter({ respond(url, _init, call) {
-    return call === 1 ? catalogResponse(url, [], { paging: { current: 1, total: 0 } }) : catalogResponse(url, [], { status: 401 });
+test("historical empties require clean provider proof and no known fixture on the date", async () => {
+  const { adapter, clock, network } = createSyntheticCatalogAdapter({ respond(url) {
+    const date = url.searchParams.get("date");
+    if (date === "2026-10-06") return catalogResponse(url, [], { status: 401 });
+    const total = date === "2026-10-05" ? 2 : 0;
+    return catalogResponse(url, [], { paging: { current: 1, total } });
   } });
+  const sealed = [], writes = [];
+  const importer = createFootballCatalogImporter({ adapter, clock, authority: {
+    authorize() {}, verifyRetention: () => true, verifyObservation: () => true,
+  }, store: { async importBatch(batch) {
+    writes.push(batch);
+    return { status: batch.status, reasons: batch.reasons, rejectedCount: batch.invalidRows,
+      importedCount: batch.rows.fixtures.length, changedFixtureIds: [] };
+  } } });
   const repair = createFootballHistoryDateRepair({ competitionIds: [39], retentionEvidenceRef: "verified-history-retention",
-    fetch: adapter.evidence.fixturesByDate, now: () => clock.value, readComplete: async () => null,
-    source: { latestPage: async () => null, savePage: async () => {} },
-    importer: { importObservation() { throw new Error("No verified rows are available."); } },
+    fetch: adapter.evidence.fixturesByDate, now: () => clock.value,
+    readComplete: async (date) => date === "2026-10-04" ? { receivedCount: 0, changedFixtureIds: [] } : null,
+    hasKnownFixtures: async (date) => date === "2026-10-04",
+    source: { latestPage: async () => null, async savePage(input) { sealed.push(input.parameters.date); } }, importer,
   });
   const signal = new AbortController().signal;
   const run = (date) => {
@@ -301,10 +420,25 @@ test("verified empty historical coverage and an authenticated provider error rem
   };
   const empty = await run("2026-10-07");
   assert.equal(empty.status, "unavailable");
-  assert.equal(empty.reason, "no-covered-fixtures");
+  assert.equal(empty.reason, "no-provider-fixtures");
+  assert.equal(writes[0].completeEmpty, true);
+  assert.equal(writes[0].provenance[0].totalPages, 0);
   const blocked = await run("2026-10-06");
   assert.equal(blocked.status, "deferred");
   assert.equal(blocked.reason, "authentication-error");
+  const paginated = await run("2026-10-05");
+  assert.equal(paginated.status, "partial");
+  assert.equal(paginated.reason, "pagination-incomplete");
+  const suspicious = await run("2026-10-04");
+  assert.equal(suspicious.status, "partial");
+  assert.equal(suspicious.reason, "empty-date-with-known-fixtures");
+  assert.equal(suspicious.requests, 1, "a prior empty receipt cannot close a date with known fixtures");
+  const today = await run("2026-10-09");
+  assert.equal(today.reason, "current-date-awaiting-close");
+  assert.equal(today.requests, 0);
+  assert.equal(network.length, 4);
+  assert.deepEqual(sealed, ["2026-10-07", "2026-10-05", "2026-10-04"]);
+  assert.equal(writes.length, 1, "only the verified noncontradictory empty reaches the catalog");
 });
 
 test("historical batches share a bounded budget, proceed newest first and resume from completed receipts", async () => {

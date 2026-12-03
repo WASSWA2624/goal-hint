@@ -9,9 +9,11 @@ import { getPublicationDeadline, getReportingDate } from "../src/domain/calendar
 import { getDayBoundsInTimeZone } from "../src/domain/device-calendar.ts";
 import { parseRuntimePolicy } from "../src/server/config/runtime-policy.ts";
 import { createDatabase, DatabaseOperationError } from "../src/server/database/client.ts";
-import { createFootballCatalogStore, lockCatalog } from "../src/server/football/catalog-mysql-store.ts";
+import { catalogPersistenceUnavailable, createFootballCatalogStore, lockCatalog } from "../src/server/football/catalog-mysql-store.ts";
 import { createFootballCatalogImporter } from "../src/server/football/catalog-service.ts";
 import { validateCatalogBatch } from "../src/server/football/catalog-input.ts";
+import { createFootballHistoryDetails } from "../src/server/football/history-details.ts";
+import { createFootballHistoryDateRepair } from "../src/server/football/history-date-repair.ts";
 import { createFootballHistoryFixtureReplay } from "../src/server/football/history-fixture-replay.ts";
 import { createFootballHistorySource } from "../src/server/football/history-source.ts";
 import { createLiveLocalEngine } from "../src/server/intelligence/live-local-engine.ts";
@@ -22,7 +24,8 @@ import { fixtureResultValue, insertFixtureResult } from "../src/server/results/r
 import { evidenceFingerprint } from "../src/server/evidence/evidence-input.ts";
 import { createMysqlResultSyncStore } from "../src/server/results/result-sync-mysql-store.ts";
 import { MysqlServerUnavailableError, startIsolatedMysql } from "./helpers/mysql-instance.mjs";
-import { CATALOG_NOW, catalogFixture, catalogTeam, catalogCompetition, catalogRequest, catalogHash,
+import { resultProvider } from "./helpers/result-sync-fixtures.mjs";
+import { CATALOG_NOW, catalogBounds, catalogFixture, catalogTeam, catalogCompetition, catalogRequest, catalogHash,
   catalogResponse, createSyntheticCatalogAdapter } from "./helpers/catalog-fixtures.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -90,6 +93,8 @@ test("canonical football catalog invariants on isolated genuine MySQL", { timeou
     await instance.executeAdmin(`
       GRANT SELECT, INSERT ON goal_hint_test.FixtureResult TO 'catalog_application'@'127.0.0.1';
       GRANT SELECT, INSERT, UPDATE ON goal_hint_test.FixtureResultState TO 'catalog_application'@'127.0.0.1';
+      GRANT SELECT, INSERT, UPDATE ON goal_hint_test.FixtureFacts TO 'catalog_application'@'127.0.0.1';
+      GRANT SELECT, INSERT, UPDATE ON goal_hint_test.FootballHistoryDetailState TO 'catalog_application'@'127.0.0.1';
       GRANT SELECT ON goal_hint_test.FixtureLifecycleState TO 'catalog_application'@'127.0.0.1';
       GRANT SELECT ON goal_hint_test.PredictionCycle TO 'catalog_application'@'127.0.0.1';
       GRANT SELECT ON goal_hint_test.PredictionSchedule TO 'catalog_application'@'127.0.0.1';
@@ -204,6 +209,54 @@ test("canonical football catalog invariants on isolated genuine MySQL", { timeou
       assert.equal(partialReceipt.importedCount, 42);
       assert.equal(partialReceipt.rejectedCount, 1);
       assert.equal((await firstStore.dateCoverage(selection)).lastCompleteImportId, request.id);
+    });
+
+    await t.test("past-date repair retains its original observation through a committed slice and an unavailable checkpoint read", async () => {
+      const date = "2026-10-08";
+      const rows = Array.from({ length: 42 }, (_, index) => catalogFixture(13200 + index, {
+        kickoff: `${date}T16:00:00Z`, competitionId: 1320, homeId: 13210, awayId: 13211,
+      }));
+      const { adapter, authority, clock: providerClock, network } = operation(rows);
+      const selection = { kind: "fixtures", query: { date } };
+      const run = (database, deadlineAfterFirstSlice = false) => {
+        const bounds = catalogBounds(providerClock.value);
+        const store = createFootballCatalogStore(deadlineAfterFirstSlice ? {
+          query: database.query.bind(database),
+          async transaction(operation, options) {
+            const receipt = await database.transaction(operation, options);
+            providerClock.value = bounds.deadlineAt;
+            return receipt;
+          },
+        } : database, { clock: providerClock });
+        const importer = createFootballCatalogImporter({ adapter, store, authority, clock: providerClock });
+        const repair = createFootballHistoryDateRepair({ source: createFootballHistorySource(firstDatabase), importer,
+          competitionIds: [1320], retentionEvidenceRef: "synthetic-catalog-retention", fetch: adapter.evidence.fixturesByDate,
+          now: () => providerClock.value, readComplete: async () => null, hasKnownFixtures: async () => false });
+        return repair(date, 1, bounds, { signal: new AbortController().signal, deadlineAt: bounds.deadlineAt,
+          check() { if (providerClock.value >= bounds.deadlineAt) throw new Error("synthetic date repair deadline elapsed"); } });
+      };
+
+      const deferred = { status: "deferred", reason: catalogPersistenceUnavailable, requests: 1, fixtures: 0, changed: 0, resumeObservation: true };
+      assert.deepEqual(await run(firstDatabase, true), deferred);
+      const firstFixture = await fixture(13200);
+      assert.equal(firstFixture.retrievedAt.getTime(), CATALOG_NOW);
+      assert.equal(await fixture(13240), null);
+      assert.equal((await firstStore.dateCoverage(selection)).state, "unknown");
+
+      const unavailable = { async query() { throw new DatabaseOperationError("unavailable"); } };
+      assert.deepEqual(await run(unavailable), { ...deferred, requests: 0 });
+      providerClock.value += 30 * 60_000;
+      const expected = { status: "complete", reason: null, requests: 0, fixtures: 42, changed: 42 };
+      assert.deepEqual(await run(secondDatabase), expected);
+      assert.deepEqual(await run(firstDatabase), expected);
+      const coverage = await firstStore.dateCoverage(selection);
+      const receipt = await firstStore.findImport(coverage.lastCompleteImportId);
+      assert.equal(receipt.observedAt, CATALOG_NOW);
+      assert.equal(receipt.recordedAt, providerClock.value);
+      assert.equal(receipt.requestsDispatched, 1);
+      assert.equal((await fixture(13200)).dataVersion, firstFixture.dataVersion);
+      assert.equal((await fixture(13241)).retrievedAt.getTime(), CATALOG_NOW);
+      assert.equal(network.length, 1);
     });
 
     await t.test("a transient catalog-coordinator lock failure retries the prepared observation without provider I/O", async () => {
@@ -1160,6 +1213,80 @@ test("canonical football catalog invariants on isolated genuine MySQL", { timeou
       await assert.rejects(untrusted.run(fixtureSelection(2920)),
         (error) => error.name === "CatalogInputError" && error.reason === "unverified-observation");
       assert.equal(await fixture(2920), null);
+    });
+
+    await t.test("historical details start on the Kampala date, cross older dates and resume durable gaps without requesting resolved fixtures", async () => {
+      const competitionId = 68_300, homeId = 68_301, awayId = 68_302;
+      const match = (id, kickoff) => {
+        const row = catalogFixture(id, { kickoff, competitionId, homeId, awayId, status: "FT", goals: { home: 1, away: 0 },
+          score: { fulltime: { home: 1, away: 0 }, extratime: null, penalty: null },
+          events: [{ time: { elapsed: 18, extra: null }, team: { id: homeId }, player: { name: "Synthetic scorer" },
+            type: "Goal", detail: "Normal Goal" }],
+          statistics: [homeId, awayId].map((id) => ({ team: { id }, statistics: [{ type: "Corner Kicks", value: 1 }] })),
+          lineups: [homeId, awayId].map((id) => ({ team: { id }, formation: "4-4-2",
+            startXI: [{ player: { id, name: `Synthetic player ${id}`, number: 1, pos: "G", grid: "1:1" } }] })),
+          players: [homeId, awayId].map((id) => ({ team: { id },
+            players: [{ player: { id }, statistics: [{ games: { minutes: 90 } }] }] })),
+        });
+        row.fixture.referee = "Synthetic referee";
+        return row;
+      };
+      const today = match(68_314, "2026-10-09T02:00:00Z");
+      const gap = match(68_313, "2026-10-08T21:00:00Z");
+      const yesterday = match(68_312, "2026-10-08T20:59:59Z");
+      const older = match(68_311, "2026-10-07T02:00:00Z");
+      const retainedCard = { time: { elapsed: 12, extra: null }, team: { id: homeId }, type: "Card", detail: "Yellow Card" };
+      older.events.unshift(retainedCard);
+      for (const row of [older, yesterday, gap, today]) {
+        const receipt = await operation([row]).run(fixtureSelection(row.fixture.id));
+        assert.equal(receipt.status, "complete");
+        const canonical = await fixture(row.fixture.id);
+        assert.equal(canonical.status, "finished-regulation");
+        assert.ok(canonical.regulationVerifiedAt, "detail candidates require verified regulation proof");
+      }
+      const { id: olderId } = await fixture(older.fixture.id);
+      const observedAt = new Date(CATALOG_NOW - 60_000);
+      await firstDatabase.transaction(async (tx) => {
+        await tx.fixtureFacts.create({ data: { fixtureId: olderId, providerFixtureId: BigInt(older.fixture.id),
+          referee: older.fixture.referee, statistics: older.statistics, lineups: older.lineups, playerStatistics: older.players,
+          events: [retainedCard], eventsHash: evidenceFingerprint([retainedCard]), eventsRetrievedAt: observedAt,
+          infoRetrievedAt: observedAt, statisticsRetrievedAt: observedAt, detailsRetrievedAt: observedAt, updatedAt: observedAt } });
+        await tx.footballHistoryDetailState.create({ data: { fixtureId: olderId, checkedAt: observedAt, nextCheckAt: null,
+          state: { version: 1, attempts: 1, observations: 1, reservation: null,
+            sections: { info: "available", events: "available", statistics: "available", lineups: "available", players: "available" } } } });
+      });
+
+      let now = CATALOG_NOW;
+      const provider = resultProvider({ now: () => now }, { rows: [older, yesterday, today] });
+      const start = () => createFootballHistoryDetails({ database: firstDatabase, adapter: provider.adapter.evidence,
+        competitionIds: [competitionId], batchSize: 2, now: () => now, providerDayEndsAt: () => CATALOG_NOW + 60 * 60_000 });
+      const windows = [];
+      const report = ({ newestDate, oldestDate }) => windows.push([newestDate, oldestDate]);
+      const requested = () => provider.network.map(({ url }) => url.searchParams.get("ids") ?? url.searchParams.get("id"));
+      const first = await start()({ maxRequests: 2 }, report);
+      assert.deepEqual(requested(), ["68313-68314", "68311-68312"], JSON.stringify(first));
+      assert.deepEqual(windows, [["2026-10-09", "2026-10-09"], ["2026-10-08", "2026-10-07"]]);
+      assert.equal(first.completed, 3);
+      assert.equal(first.coverage.temporarilyFailed, 1);
+      assert.equal(first.coverage.nextCheckAt, new Date(CATALOG_NOW + 15 * 60_000).toISOString());
+      const repaired = await firstDatabase.query((tx) => tx.footballHistoryDetailState.findUniqueOrThrow({ where: { fixtureId: olderId } }));
+      assert.equal(repaired.state.sections.events, "available");
+      assert.equal(repaired.state.attempts, 2);
+      const repairedFacts = await firstDatabase.query((tx) => tx.fixtureFacts.findUniqueOrThrow({ where: { fixtureId: olderId } }));
+      assert.deepEqual(repairedFacts.events, older.events);
+      assert.equal(repairedFacts.eventsRetrievedAt.getTime(), CATALOG_NOW);
+      assert.equal(repairedFacts.statisticsRetrievedAt.getTime(), observedAt.getTime());
+
+      provider.state.rows.push(gap);
+      now += 14 * 60_000;
+      assert.equal((await start()({ maxRequests: 1 })).requests, 0);
+      now += 60_000;
+      const recovered = await start()({ maxRequests: 2 }, report);
+      assert.deepEqual(requested(), ["68313-68314", "68311-68312", "68313"]);
+      assert.deepEqual(windows.at(-1), ["2026-10-09", "2026-10-09"]);
+      assert.equal(recovered.fullyCovered, true);
+      assert.equal(recovered.coverage.storedComplete, 4);
+      assert.equal((await start()({ maxRequests: 1 })).requests, 0);
     });
   } finally {
     try { await Promise.all(databases.map((database) => database.disconnect())); }

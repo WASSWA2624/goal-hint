@@ -110,7 +110,7 @@ const quotaSchema = z.object({ kind: z.enum(["success", "uncertain", "rate-limit
 const provenanceSchema = z.object({ provider: z.literal("api-football"), endpoint: z.enum(["fixtures", "teams", "competitions"]),
   requestParameters: z.record(z.string(), z.string().max(512)), contractVersion: z.literal(API_FOOTBALL_CONTRACT_VERSION),
   retrievedAt: instant, providerUpdatedAt: instant.nullable(), fromCache: z.boolean(),
-  currentPage: positive.nullable(), totalPages: positive.nullable(), quota: quotaSchema,
+  currentPage: positive.nullable(), totalPages: nonnegative.nullable(), quota: quotaSchema,
 }).strict();
 const safeCoverage = z.string().min(1).max(512).regex(/^[a-z0-9._-]+$/u);
 const resultSchema = z.object({ status: z.enum(["complete", "partial", "failed"]), data: z.array(z.unknown()),
@@ -279,17 +279,20 @@ export function validateCatalogBatch(input: CatalogImportRequest, result: ApiFoo
     parsed.data.provenance.length > request.bounds.maxRequests + request.bounds.maxPages) throw new CatalogInputError("invalid-result");
   if (!verified(() => authority.verifyObservation(request, result))) throw new CatalogInputError("unverified-observation");
   const observation = parsed.data, expected = parameters(request.selection), reasons = new Set<string>(observation.completeness.reasons);
+  const emptyFixtureResponse = request.selection.kind === "fixtures" && observation.data.length === 0;
   const targeted = request.selection.kind === "fixtures" && request.selection.query.fixtureIds !== undefined;
   const missing = new Set(observation.completeness.missingCoverage), validPages: z.infer<typeof provenanceSchema>[] = [];
   for (const page of observation.provenance) {
     const value = provenanceSchema.safeParse(page);
     if (!value.success || value.data.endpoint !== request.selection.kind || value.data.retrievedAt > now.data ||
+      (value.data.totalPages === 0 && (!emptyFixtureResponse || value.data.currentPage !== 1)) ||
       value.data.providerUpdatedAt !== null && value.data.providerUpdatedAt > value.data.retrievedAt ||
       fingerprint(value.data.requestParameters) !== fingerprint(expected)) { reasons.add("invalid-source-provenance"); continue; }
     validPages.push(value.data);
   }
   if (validPages.length === 0) reasons.add("missing-source-provenance");
-  if (validPages.length !== 1 || validPages.some((page) => page.currentPage !== 1 || page.totalPages !== 1 || page.quota.kind !== "success")) {
+  if (validPages.length !== 1 || validPages.some((page) => page.currentPage !== 1 ||
+    (page.totalPages !== 1 && page.totalPages !== 0) || page.quota.kind !== "success")) {
     reasons.add("retrieval-incomplete");
   }
   const schema = request.selection.kind === "fixtures" ? fixtureSchema : request.selection.kind === "teams" ? teamSchema : competitionSchema;

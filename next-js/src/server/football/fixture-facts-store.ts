@@ -5,6 +5,7 @@ import { evidenceFingerprint } from "../evidence/evidence-input.ts";
 import type { Prisma } from "../generated/prisma/client.ts";
 import { forecastLineupHash, forecastLineupObservationKey, forecastLineupWindow, observedForecastLineup, type ForecastLineupScope }
   from "../refresh/forecast-orchestration.ts";
+import { reconcilesRegulationTimeline, type RegulationEventScope } from "./fixture-event-evidence.ts";
 import type { FixtureDetailFacts } from "./fixture-match-details.ts";
 
 export type FixtureFactObservation = Readonly<{ values: FixtureDetailFacts; retrievedAt: UtcInstant }>;
@@ -16,23 +17,28 @@ function teamId(value: unknown): number | null {
   return team && typeof team === "object" && "id" in team && typeof team.id === "number" ? team.id : null;
 }
 
-/** Fill missing observations from a complete pair and retain saved values for each team. */
-function archiveTeamFacts(previous: unknown, incoming: readonly unknown[] | null, fields: readonly string[]): readonly unknown[] | null {
-  if (!incoming?.length) return null;
-  if (previous == null || Array.isArray(previous) && !previous.length) return incoming;
-  if (!Array.isArray(previous) || previous.length > 2 || incoming.length !== 2) return null;
-  const ids = new Set(previous.map(teamId)), byTeam = new Map(incoming.map((row) => [teamId(row), row]));
-  if (ids.has(null) || ids.size !== previous.length || [...ids].some((id) => !byTeam.has(id))) return null;
-  const combined: unknown[] = previous.map((row: Record<string, unknown>) => {
-    const supplied = byTeam.get(teamId(row)) as Record<string, unknown>;
+/** Fill missing archived team groups and fields while preserving saved values. */
+function archiveTeamFacts(previous: unknown, incoming: readonly unknown[] | null, fields: readonly string[],
+  target: FixtureFactTarget): readonly unknown[] | null {
+  const retained = previous ?? [];
+  if (!incoming?.length || incoming.length > 2 || !Array.isArray(retained) || retained.length > 2) return null;
+  const ids = new Set(retained.map(teamId)), byTeam = new Map(incoming.map((row) => [teamId(row), row]));
+  if (ids.has(null) || byTeam.has(null) || ids.size !== retained.length || byTeam.size !== incoming.length) return null;
+  const { homeExternalId, awayExternalId } = target;
+  if (homeExternalId !== undefined && awayExternalId !== undefined &&
+    [...ids, ...byTeam.keys()].some((id) => id !== homeExternalId && id !== awayExternalId)) return null;
+  const additions = incoming.filter((row) => !ids.has(teamId(row)));
+  if (retained.length + additions.length > 2) return null;
+  const combined: unknown[] = retained.map((row: Record<string, unknown>) => {
+    const supplied = byTeam.get(teamId(row)) as Record<string, unknown> | undefined;
+    if (!supplied) return row;
     const missing = fields.filter((field) => {
       const old = row[field], next = supplied[field];
       return (old == null || Array.isArray(old) && old.length === 0) && Array.isArray(next) && next.length > 0;
     });
     return missing.length ? { ...row, ...Object.fromEntries(missing.map((field) => [field, supplied[field]])) } : row;
   });
-  combined.push(...incoming.filter((row) => !ids.has(teamId(row))));
-  return combined.length !== previous.length || combined.some((row, index) => row !== previous[index]) ? combined : null;
+  return additions.length || combined.some((row, index) => row !== retained[index]) ? [...combined, ...additions] : null;
 }
 
 /** A scoped team response can correct supplied fields without replacing the other team's observations. */
@@ -59,12 +65,12 @@ function withoutLineupObservation(rows: readonly unknown[]) {
 }
 
 type FixtureFactTarget = Readonly<{ fixtureId: string; externalId: number; status?: string; kickoffAt?: number | Date | null }>
-  & Partial<Pick<ForecastLineupScope, "homeExternalId" | "awayExternalId" | "cycleId">>;
+  & RegulationEventScope & Partial<Pick<ForecastLineupScope, "cycleId">>;
 
 function withLineupObservation(previous: unknown, incoming: readonly unknown[] | null, target: FixtureFactTarget,
   retrievedAt: number, now: number, replaceExisting: boolean) {
   const observations = incoming && withoutLineupObservation(incoming);
-  const merged = replaceExisting ? liveTeamFacts(previous, observations) : archiveTeamFacts(previous, observations, ["startXI", "substitutes"]);
+  const merged = replaceExisting ? liveTeamFacts(previous, observations) : archiveTeamFacts(previous, observations, ["startXI", "substitutes"], target);
   if (!merged) return null;
   const unmarked = withoutLineupObservation(merged);
   const { kickoffAt, homeExternalId, awayExternalId, cycleId } = target;
@@ -96,9 +102,14 @@ export async function saveFixtureFacts(tx: Prisma.TransactionClient, target: Fix
   } });
   const at = new Date(observation.retrievedAt);
   const eventsHash = events?.length ? evidenceFingerprint(events) : null;
-  const teamStatistics = replaceExisting ? liveTeamFacts(previous?.statistics, statistics) : archiveTeamFacts(previous?.statistics, statistics, ["statistics"]);
+  const retainedEvents = previous?.events;
+  const canWriteEvents = replaceExisting || retainedEvents == null || Array.isArray(retainedEvents) &&
+    (!retainedEvents.length || events !== null && reconcilesRegulationTimeline(retainedEvents, events, target));
+  const teamStatistics = replaceExisting ? liveTeamFacts(previous?.statistics, statistics)
+    : archiveTeamFacts(previous?.statistics, statistics, ["statistics"], target);
   const teamLineups = withLineupObservation(previous?.lineups, lineups, target, observation.retrievedAt, now.getTime(), replaceExisting);
-  const teamPlayers = replaceExisting ? liveTeamFacts(previous?.playerStatistics, players) : archiveTeamFacts(previous?.playerStatistics, players, ["players"]);
+  const teamPlayers = replaceExisting ? liveTeamFacts(previous?.playerStatistics, players)
+    : archiveTeamFacts(previous?.playerStatistics, players, ["players"], target);
   const statisticsHash = teamStatistics?.length ? evidenceFingerprint(teamStatistics) : null;
   const canWrite = (old: Date | null | undefined) => old == null || at >= old;
   const venueId = info?.venueId == null ? null : BigInt(info.venueId);
@@ -111,8 +122,7 @@ export async function saveFixtureFacts(tx: Prisma.TransactionClient, target: Fix
     ...(info.referee !== null && previous?.referee == null ? { referee: info.referee } : {}),
   } : {};
   const changes = {
-    ...(eventsHash && eventsHash !== previous?.eventsHash && canWrite(previous?.eventsRetrievedAt) &&
-      (replaceExisting || previous?.events == null || Array.isArray(previous.events) && !previous.events.length) ?
+    ...(eventsHash && eventsHash !== previous?.eventsHash && canWrite(previous?.eventsRetrievedAt) && canWriteEvents ?
       { events: events as Prisma.InputJsonArray, eventsHash, eventsRetrievedAt: at } : {}),
     ...(statisticsHash && statisticsHash !== previous?.statisticsHash && canWrite(previous?.statisticsRetrievedAt) ?
       { statistics: teamStatistics as Prisma.InputJsonArray, statisticsHash, statisticsRetrievedAt: at } : {}),

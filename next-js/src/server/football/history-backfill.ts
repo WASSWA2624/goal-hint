@@ -18,6 +18,7 @@ import type { FixtureBackfillManifest, FixtureBackfillManifestStore } from "./hi
 export const historyBackfillLimits = Object.freeze({ defaultRequests: 6, maximumRequests: 100 });
 const retryDelayMs = 15 * 60_000;
 const dateRepairMaxRetryDelayMs = 24 * 60 * 60_000;
+const missedDateAwaitingScan = "missed-date-awaiting-scan";
 const consecutiveTransportLimit = 3;
 const previousWholeSeasonRowLimit = 5_000;
 const transportFailures = new Set(["transport-error", "deadline-exceeded"]);
@@ -123,6 +124,7 @@ export function createFootballHistoryBackfill(options: Readonly<{
   retentionEvidenceRef: string;
   now(): UtcInstant;
   providerDayEndsAt(): number | null;
+  currentFixtureWorkDue?(): Promise<boolean>;
 }>) {
   const approved = new Set(options.competitionIds);
 
@@ -211,6 +213,7 @@ export function createFootballHistoryBackfill(options: Readonly<{
     if (!manifest || input.rediscover || newYear || catalogReviewDue) {
       const reason = signal?.aborted ? "interrupted" : options.providerDayEndsAt() !== dayEnd || options.now() >= dayEnd ? "provider-day-ended" : anchorStop;
       if (reason) return { status: "catalog-unavailable" as const, reason, requests };
+      if (await options.currentFixtureWorkDue?.()) return { status: "catalog-unavailable" as const, reason: "current-fixture-work-due", requests };
       // Discovery may expand compatible scopes but a restart cannot reorder already-manifested work.
       const metadata = await options.competitions(input.competitionId === undefined ? {} : { competitionId: input.competitionId },
         bounds(options.now(), dayEnd));
@@ -262,22 +265,25 @@ export function createFootballHistoryBackfill(options: Readonly<{
       else if (options.providerDayEndsAt() !== verifiedDayEnd || options.now() >= verifiedDayEnd) stopped = "provider-day-ended";
       return stopped === null;
     }
-    function canDispatch() {
+    async function canDispatch() {
       if (!canContinue()) return false;
       if (requests >= input.maxRequests) { stopped = "request-budget"; return false; }
-      return true;
+      if (await options.currentFixtureWorkDue?.()) { stopped = "current-fixture-work-due"; return false; }
+      return canContinue();
     }
 
     // Reserve at most one dated request per archive job. The season scan continues to make progress with the remaining budget.
     let dateRepair = manifest.dateRepair;
     const oldestCoveredSeason = plan.reduce((oldest, { scope }) => Math.min(oldest, scope.season), currentYear);
     const oldestDate = parseReportingDate(`${oldestCoveredSeason}-01-01`);
-    if (options.repairDate && options.manifest && input.competitionId === undefined && canDispatch()) {
-      const state = dateRepair ?? { nextOlder: addReportingDays(today, -1), nextRecent: today, completed: 0, unavailable: 0,
+    if (options.repairDate && options.manifest && input.competitionId === undefined && await canDispatch()) {
+      const state: NonNullable<FixtureBackfillManifest["dateRepair"]> = dateRepair ?? { nextOlder: addReportingDays(today, -1), nextRecent: today, completed: 0, unavailable: 0,
         fixtures: 0, changed: 0, pending: [], retryTurn: false, last: null };
       const now = options.now();
-      const retry = state.pending.find((entry) => entry.retryAt <= now);
-      const unscanned = state.nextRecent < today ? state.nextRecent : state.nextOlder >= oldestDate ? state.nextOlder : null;
+      const retry = state.pending.find((entry) => entry.reason !== missedDateAwaitingScan && entry.retryAt <= now);
+      const missed = state.pending.find((entry) => entry.reason === missedDateAwaitingScan);
+      const newlyClosed = state.nextRecent < today ? addReportingDays(today, -1) : null;
+      const unscanned = newlyClosed ?? missed?.date ?? (state.nextOlder >= oldestDate ? state.nextOlder : null);
       const pending = state.retryTurn || unscanned === null ? retry : undefined;
       const date = pending?.date ?? unscanned;
       if (date !== null) {
@@ -297,13 +303,21 @@ export function createFootballHistoryBackfill(options: Readonly<{
           waiting.push({ date, status: outcome.status, reason: outcome.reason ?? "incomplete-date-coverage",
             attempt: outcome.resumeObservation ? attempt : attempt + 1, retryAt: options.now() + delay });
         }
+        const advancedRecent = !pending && newlyClosed !== null;
+        const missedDates: typeof state.pending = [];
+        if (advancedRecent) {
+          // The v1 worker treats each queued date as due pending work during rollback.
+          for (let skipped = addReportingDays(newlyClosed, -1); skipped >= state.nextRecent; skipped = addReportingDays(skipped, -1)) {
+            missedDates.push({ date: skipped, status: "deferred", reason: missedDateAwaitingScan, attempt: 1, retryAt: 0 });
+          }
+        }
         dateRepair = {
           nextOlder: !pending && date === state.nextOlder ? addReportingDays(state.nextOlder, -1) : state.nextOlder,
-          nextRecent: !pending && date === state.nextRecent ? addReportingDays(state.nextRecent, 1) : state.nextRecent,
+          nextRecent: advancedRecent ? today : state.nextRecent,
           completed: state.completed + Number(outcome.status === "complete"),
           unavailable: state.unavailable + Number(outcome.status === "unavailable"),
           fixtures: state.fixtures + outcome.fixtures, changed: state.changed + outcome.changed,
-          pending: waiting, retryTurn: !pending, last: { date, status: outcome.status, reason: outcome.reason },
+          pending: missedDates.concat(waiting), retryTurn: !pending, last: { date, status: outcome.status, reason: outcome.reason },
         };
         manifest = { ...manifest, dateRepair };
         await options.manifest.save(competitionIds, minSeason, manifest, options.now());
@@ -386,7 +400,7 @@ export function createFootballHistoryBackfill(options: Readonly<{
         if (whole.coolingDown) { deferred++; continue; }
         let oversized = whole.oversized;
         if (!oversized) {
-          if (!canDispatch()) break;
+          if (!await canDispatch()) break;
           const result = await importScope(item, whole.id);
           if (!result.reasons.includes(catalogPersistenceUnavailable) && Object.values(coverage).some((value) => typeof value === "boolean")) {
             await options.recordCoverage?.(item, coverage);
@@ -401,7 +415,7 @@ export function createFootballHistoryBackfill(options: Readonly<{
         if (usedPriorityRequest()) continue;
         let roundRows = await options.rounds.read(item);
         if (roundRows === null) {
-          if (!canDispatch()) break;
+          if (!await canDispatch()) break;
           const started = options.now(), requestBounds = bounds(started, verifiedDayEnd);
           const check = () => {
             if (signal?.aborted || options.providerDayEndsAt() !== verifiedDayEnd || options.now() >= requestBounds.deadlineAt) {
@@ -436,7 +450,7 @@ export function createFootballHistoryBackfill(options: Readonly<{
           }
           if (previous.coolingDown || previous.oversized) continue;
           if (usedPriorityRequest()) break;
-          if (!canDispatch()) break;
+          if (!await canDispatch()) break;
           const result = await importScope(scope, previous.id);
           if (result.status === "complete" && await hasSource(scope, result)) verified++;
           else if (await archivedWithoutCanonicalResults(scope, result)) roundsArchivedOnly++;
@@ -473,11 +487,12 @@ export function createFootballHistoryBackfill(options: Readonly<{
       dateDiscovery: anchor, scannedSeasons: nextSeasonIndex, partialSeasons: pendingSeasons.size,
       nextScope: stopped ? nextScope : nextDeferred === undefined ? null : plan[nextDeferred]!.scope,
       dateComplete, ...(dateRepair && { dateRepair: {
-        nextOlder: dateRepair.nextOlder, nextRecent: dateRepair.nextRecent, completed: dateRepair.completed, unavailable: dateRepair.unavailable,
+        nextOlder: dateRepair.nextOlder, nextRecent: dateRepair.pending.find(({ reason }) => reason === missedDateAwaitingScan)?.date ?? dateRepair.nextRecent,
+        completed: dateRepair.completed, unavailable: dateRepair.unavailable,
         fixtures: dateRepair.fixtures, changed: dateRepair.changed, last: dateRepair.last,
         partial: dateRepair.pending.filter(({ status }) => status === "partial").length,
         failed: dateRepair.pending.filter(({ status }) => status === "failed").length,
-        deferred: dateRepair.pending.filter(({ status }) => status === "deferred").length,
+        deferred: dateRepair.pending.filter(({ status, reason }) => status === "deferred" && reason !== missedDateAwaitingScan).length,
       } }), roundsArchivedOnly, persistenceDeferred, roundsPersistenceDeferred, consecutiveTransportErrors, unlistedCompetitions, stopped };
   };
 }

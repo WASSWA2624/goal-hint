@@ -1,14 +1,16 @@
 import "server-only";
 
 import { z } from "zod";
+import { getReportingDate, getReportingDayBounds, utcInstantFromEpochMilliseconds } from "../../domain/calendar.ts";
 import { historyImportPhases, type historyImportCoverage, type historyImportStatus, type HistoryImportPhase } from "../../domain/football-coverage.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 import type { JobQueue } from "../jobs/job-contract.ts";
 import { jobFingerprint, jobInstant, parseJobEnvelope } from "../jobs/job-input.ts";
 import { defineJob, type JobHandlerContext, type JobOutcome } from "../jobs/job-registry.ts";
+import { DAILY_SELECTION_TYPE, HOURLY_SELECTION_TYPE } from "../selection/selection-trigger.ts";
 
-type HistoryImportReport = Readonly<{ coverage: z.infer<typeof historyImportCoverage>; complete: boolean; stopped: string | null }>;
+type HistoryImportReport = Readonly<{ coverage?: z.infer<typeof historyImportCoverage>; complete: boolean; stopped: string | null }>;
 type ArchiveStep = (signal: AbortSignal) => Promise<HistoryImportReport>;
 const workerPhases = [...historyImportPhases, "reference"] as const;
 type WorkerPhase = HistoryImportPhase | "reference";
@@ -22,7 +24,18 @@ const payload = z.strictObject({ phase: z.enum(workerPhases), slot: jobInstant }
 const quotaStops = new Set(["quota-denied", "rate-limited", "provider-day-ended", "odds-mapping-quota-unavailable"]);
 const unavailableStops = new Set(["operation-not-authorized", "authentication-error", "invalid-credential", "subscription-expired", "unconfigured"]);
 const plannedStops = new Set(["request-budget", "target-limit", "chunk-budget", "interrupted", "shared-work-pending", "detail-work-busy"]);
-const recheckNextProviderDay = new Set<WorkerPhase>(["fixtures", "details", "odds-mapping"]);
+const recheckNextProviderDay = new Set<WorkerPhase>(["fixtures", "odds-mapping"]);
+
+/** The scheduled selection lanes own due fixture discovery for today and the upcoming window. */
+export async function currentFixtureWorkDue(database: Pick<DatabaseRuntime, "query">, at: number): Promise<boolean> {
+  const now = new Date(at);
+  const job = await database.query((tx) => tx.durableJob.findFirst({ where: {
+    type: { in: [DAILY_SELECTION_TYPE, HOURLY_SELECTION_TYPE] }, handlerVersion: 1, expiresAt: { gt: now },
+    OR: [{ state: "pending", availableAt: { lte: now } },
+      { state: "running", leaseExpiresAt: { gt: now }, attemptDeadlineAt: { gt: now } }],
+  }, select: { id: true } }));
+  return job !== null;
+}
 
 export function latestHistoryImportSlot(now: number) {
   return Math.floor(now / intervalMs) * intervalMs;
@@ -59,7 +72,10 @@ export function createHistoryImportJob({ database, queue, enabled, steps }: Read
       if (step && recheckNextProviderDay.has(phase)) {
         const checkpoint = await database.query((tx) => tx.footballHistoryImportStatus.findUnique({ where: { phase },
           select: { status: true, updatedAt: true } }));
-        if (checkpoint?.status === "caught-up" && checkpoint.updatedAt.getTime() >= Math.floor(slot / providerDayMs) * providerDayMs)
+        const providerDayStart = Math.floor(slot / providerDayMs) * providerDayMs;
+        const recheckSince = phase === "fixtures" ? Math.max(providerDayStart,
+          getReportingDayBounds(getReportingDate(utcInstantFromEpochMilliseconds(slot))).startInclusive) : providerDayStart;
+        if (checkpoint?.status === "caught-up" && checkpoint.updatedAt.getTime() >= recheckSince)
           return { status: "succeeded" };
       }
       await record(context, phase, "running");
@@ -82,6 +98,10 @@ export function createHistoryImportJob({ database, queue, enabled, steps }: Read
       if (stopped && unavailableStops.has(stopped)) {
         await record(context, phase, "unavailable", report.coverage);
         return { status: "succeeded" };
+      }
+      if (stopped === "current-fixture-work-due") {
+        await record(context, phase, "pending", report.coverage);
+        return { status: "failed", reason: "handler-failed", retryable: true };
       }
       if (stopped && !plannedStops.has(stopped)) {
         await record(context, phase, "retrying", report.coverage);

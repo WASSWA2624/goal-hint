@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from "./helpers/command-runtime.mjs";
 import { createHash, randomBytes } from 'node:crypto';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { addReportingDays, getReportingDate } from '../src/domain/calendar.ts';
@@ -346,11 +347,23 @@ test('the live runtime imports, publishes fallback forecasts and serves them thr
       try {
         assert.equal(archive.enrichment.historyEnabled, true);
         const slot = latestHistoryImportSlot(Date.now());
-        const fixtureJob = (at) => historyImportEnvelopes(at).find(({ payload }) => payload.phase === 'fixtures');
+       const fixtureJob = (at) => ({ ...historyImportEnvelopes(at).find(({ payload }) => payload.phase === 'fixtures'),
+         backoff: { baseMs: 100, maxMs: 100 } });
         const worker = createJobWorker({ queue: archive.queue, registry: archive.enrichment.registry, ownerId: hash('archive-worker') });
+       const discovery = dailySelectionEnvelope(latestSelectionOccurrence(Date.now()), selectionTriggerBounds);
+       const currentJob = await archive.queue.enqueue({ ...discovery, idempotencyKey: hash('recurring-current-fixture-work') });
         const before = network.length, job = await archive.queue.enqueue(fixtureJob(slot));
         assert.equal((await archive.queue.enqueue(fixtureJob(slot))).id, job.id);
         assert.equal(await worker.runOnce(), true);
+       const waiting = await archive.queue.inspect(job.id);
+       assert.equal(waiting.state, 'pending');
+       assert.equal(waiting.attemptCount, 1);
+       assert.equal(network.length, before, 'ready selection work preempts archive before provider dispatch');
+       const currentLease = await archive.queue.claim(hash('current-fixture-worker'), [discovery]);
+       assert.equal(currentLease.job.id, currentJob.id);
+       await archive.queue.acknowledge(currentLease);
+       await delay(110);
+       assert.equal(await worker.runOnce(), true);
         assert.equal((await archive.queue.inspect(job.id)).state, 'succeeded');
         assert.deepEqual(network.slice(before), ['/leagues?', '/fixtures?league,season']);
         const envelopeNames = await archive.database.query((tx) => tx.footballHistorySourcePage.findMany({

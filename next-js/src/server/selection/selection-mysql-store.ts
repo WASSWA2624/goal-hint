@@ -21,7 +21,7 @@ import { DailySelectionError, selectionFail, type CycleSelectionEligibility, typ
 import { parseCycleSelectionEligibility, parseSelection, parseSelectionPolicy, SELECTION_HOUR_MS } from "./selection-input.ts";
 import { createHourlyEvidenceReader } from "./hourly-evidence.ts";
 import { selectionRunWindow, storedSelectionManifest } from "./selection-read.ts";
-import { verifiedFixturePage } from "./fixture-import-receipt.ts";
+import { verifiedFixtureDatePage } from "./fixture-import-receipt.ts";
 
 type Transaction = Prisma.TransactionClient;
 const json = (value: unknown): Prisma.InputJsonValue => JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
@@ -89,7 +89,7 @@ export function createMysqlDailySelectionStore(database: DatabaseRuntime, queue:
       scopeKey: catalogScopeKey(selection), provider: "api-football", kind: "fixtures", status: "complete",
       rejectedCount: 0, requestsDispatched: { gte: 1 }, observedAt: { gte: new Date(slot - 3 * SELECTION_HOUR_MS), lte: new Date(observedThrough) },
     }, orderBy: [{ observedAt: "desc" }, { sequence: "desc" }] });
-    return receipt && verifiedFixturePage(receipt.provenance, { date }, receipt.observedAt.getTime()) ? receipt : null;
+    return receipt && verifiedFixtureDatePage(receipt, date) ? receipt : null;
   }
   async function coverage(tx: Transaction, runId: string, runDate: string, days: PredictionWindowDays, slotHour: number): Promise<SelectionCoverage[]> {
     const hourly = slotHour > 0;

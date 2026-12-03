@@ -6,7 +6,7 @@ import { COMPLETE_LOCAL_FIRST_FORECAST_CASCADE, goalProfileForLocalFirstCascade,
   QUALIFIED_FORECAST_CASCADE, registryVersionForLocalFirstCascade, SCORE_LOCAL_FIRST_FORECAST_CASCADE,
   type LocalFirstForecastCascade } from "../fallback/fallback-contract.ts";
 
-import { getReportingDayBounds, utcInstantFromEpochMilliseconds } from "../../domain/calendar.ts";
+import { getReportingDayBounds, utcInstantFromEpochMilliseconds, type ReportingDate } from "../../domain/calendar.ts";
 import { LEGACY_LOCAL_FIRST_MARKET_REGISTRY_VERSION, LOCAL_FIRST_MARKET_REGISTRY_VERSION, MARKET_REGISTRY_VERSION,
   SCORE_LOCAL_FIRST_MARKET_REGISTRY_VERSION } from "../../domain/market-registry.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
@@ -31,7 +31,7 @@ import { createFootballHistoryDateRepair } from "../football/history-date-repair
 import { createFootballHistoryDetails } from "../football/history-details.ts";
 import { createFootballHistoryFixtureReplay } from "../football/history-fixture-replay.ts";
 import { createFixtureBackfillManifestStore } from "../football/history-fixture-manifest.ts";
-import { createHistoryImportJob } from "../football/history-import-jobs.ts";
+import { createHistoryImportJob, currentFixtureWorkDue } from "../football/history-import-jobs.ts";
 import { footballHistoryCatalogMaxAgeMs, readUpcomingFootballHistoryPriority, readUpcomingFootballHistorySeasons } from "../football/history-fixture-scope.ts";
 import { createFootballHistoryOddsMapping } from "../football/history-odds-mapping.ts";
 import { createFootballHistoryPlayerProfiles, createFootballHistoryPlayerStatistics } from "../football/history-player-statistics.ts";
@@ -68,7 +68,7 @@ import { DailySelectionError } from "../selection/selection-contract.ts";
 import { hourlySelectionWindow, scheduledHourlySelection, scheduledSelection, selectionWindow } from "../selection/selection-input.ts";
 import { createMysqlDailySelectionStore } from "../selection/selection-mysql-store.ts";
 import { createDailySelectionService } from "../selection/selection-service.ts";
-import { verifiedFixturePage } from "../selection/fixture-import-receipt.ts";
+import { verifiedFixtureDatePage } from "../selection/fixture-import-receipt.ts";
 import { createHourlyFixtureReconciler, HourlyScheduleQuotaUnavailable, type ForwardFixtureSweep } from "../selection/selection-fixture-reconciliation.ts";
 import { HOURLY_SELECTION_TYPE } from "../selection/selection-trigger.ts";
 import { loadOwnerApprovals, missingOwnerApprovals, ownerEvidenceVerifier, type OwnerApprovals } from "./live-approvals.ts";
@@ -311,9 +311,19 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
     const importer = createFootballCatalogImporter({ adapter, store: catalog, authority: authorities.catalog });
     const discoverFixtures = coordinated ? createLiveDiscoveryImport({ importer, competitionIds: policy.choices.competitionIds ?? [],
       retentionEvidenceRef: refs.retention }) : null;
+    const archivePriority = productionHistory ? { currentFixtureWorkDue: () => currentFixtureWorkDue(database, Date.now()) } : {};
     const historyBackfill = historySource && historyAdapter ? (() => {
       const store = createFootballCatalogStore(database, { historicalResults: true, transactionTimeoutMs: 120_000 });
       const roundSelection = (scope: FixtureRoundQuery) => ({ endpoint: "fixtureRounds", parameters: apiFootballFixtureRoundParameters(scope) } as const);
+      const competitionIds = policy.choices.competitionIds ?? [];
+      async function readDateReceipt(date: ReportingDate, earliestObservation: number) {
+        const receipts = await database.query((tx) => tx.footballImport.findMany({ where: { provider: "api-football", kind: "fixtures",
+          status: "complete", rejectedCount: 0, subsetEvidenceRef: null, retentionEvidenceRef: refs.retention,
+          scopeKey: catalogScopeKey({ kind: "fixtures", query: { date } }),
+          observedAt: { gte: new Date(earliestObservation), lte: new Date() } },
+        orderBy: [{ observedAt: "desc" }, { sequence: "desc" }], take: 4 }));
+        return receipts.find((row) => row.receivedCount === row.importedCount && verifiedFixtureDatePage(row, date)) ?? null;
+      }
       return createFootballHistoryBackfill({ competitions: async (query, bounds) => {
         const parameters = query.competitionId === undefined ? {} : { id: String(query.competitionId) };
         const selector = { endpoint: "competitions", parameters } as const;
@@ -339,24 +349,23 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
         return response;
       }, store,
         importer: createFootballCatalogImporter({ adapter: historyAdapter, store, authority: authorities.catalog, deferFixtureWritesAbove: 1_000 }),
-        competitionIds: policy.choices.competitionIds ?? [], retentionEvidenceRef: refs.retention,
+        competitionIds, retentionEvidenceRef: refs.retention,
         manifest: createFixtureBackfillManifestStore(historySource),
         ...(coordinated ? { async initializeDate(date) {
-          const receipt = await database.query(tx => tx.footballImport.findFirst({
-            where: { provider: "api-football", kind: "fixtures", status: "complete", retentionEvidenceRef: refs.retention,
-              scopeKey: catalogScopeKey({ kind: "fixtures", query: { date } }) }, select: { id: true },
-          }));
+          const receipt = await readDateReceipt(date, getReportingDayBounds(date).startInclusive);
           return receipt ? { status: "scanned", reason: null, requests: 0 } :
             { status: "deferred", reason: "current-date-awaiting-discovery", requests: 0 };
         }, repairDate: createFootballHistoryDateRepair({ source: historySource, importer, fetch: adapter.evidence.fixturesByDate,
-          competitionIds: policy.choices.competitionIds ?? [], retentionEvidenceRef: refs.retention,
+          competitionIds, retentionEvidenceRef: refs.retention,
           now: () => utcInstantFromEpochMilliseconds(Date.now()), async readComplete(date) {
-            const receipts = await database.query((tx) => tx.footballImport.findMany({ where: { provider: "api-football", kind: "fixtures",
-              status: "complete", rejectedCount: 0, subsetEvidenceRef: null, retentionEvidenceRef: refs.retention,
-              scopeKey: catalogScopeKey({ kind: "fixtures", query: { date } }), observedAt: { gte: new Date(getReportingDayBounds(date).endExclusive) } },
-            orderBy: [{ observedAt: "desc" }, { sequence: "desc" }], take: 4 }));
-            const receipt = receipts.find((row) => verifiedFixturePage(row.provenance, { date }, row.observedAt.getTime()));
+            const receipt = await readDateReceipt(date, getReportingDayBounds(date).endExclusive);
             return receipt ? catalogImportSummary(receipt) : null;
+          }, async hasKnownFixtures(date) {
+            const fixture = await database.query((tx) => tx.footballFixture.findFirst({ where: { provider: "api-football",
+              eatDate: new Date(`${date}T00:00:00Z`), season: { competition: { providers: { some: {
+                provider: "api-football", externalId: { in: competitionIds.map(BigInt) },
+              } } } } }, select: { id: true } }));
+            return fixture !== null;
           } }), } : {}),
         upcomingSeasons: () => readUpcomingFootballHistorySeasons(database, utcInstantFromEpochMilliseconds(Date.now())),
         ...(productionHistory ? { prioritizeFixtureScope: (scopes, at, signal) => readUpcomingFootballHistoryPriority(database, scopes, at, signal) } : {}),
@@ -380,14 +389,14 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
           await database.query((client) => client.footballSeason.updateMany({ where: { year: season, coverage: { equals: Prisma.DbNull },
             competition: { providers: { some: { provider: "api-football", externalId: BigInt(competitionId) } } } }, data: { coverage } }));
         },
-        now: () => utcInstantFromEpochMilliseconds(Date.now()), providerDayEndsAt: () => quota.current()?.endsAt ?? null });
+        now: () => utcInstantFromEpochMilliseconds(Date.now()), providerDayEndsAt: () => quota.current()?.endsAt ?? null, ...archivePriority });
     })() : null;
     const historyDetails = historySource ? createFootballHistoryDetails({ database, adapter: adapter.evidence,
       competitionIds: policy.choices.competitionIds ?? [], batchSize: 20,
       ...(localEvidence && privateRetention ? {
         onFinalDetails: createFinalImpliedCountCapture(database, () => verify(refs.retention, "football-private-use")),
       } : {}),
-      now: () => utcInstantFromEpochMilliseconds(Date.now()), providerDayEndsAt: () => quota.current()?.endsAt ?? null }) : null;
+      now: () => utcInstantFromEpochMilliseconds(Date.now()), providerDayEndsAt: () => quota.current()?.endsAt ?? null, ...archivePriority }) : null;
     const historyReference = historySource ? (() => {
       const now = () => utcInstantFromEpochMilliseconds(Date.now()), providerDayEndsAt = () => quota.current()?.endsAt ?? null;
       const replay = providerArchive ? { replayMaxAgeMs: REFERENCE_RECEIPT_REPLAY_MS } : {};
@@ -789,6 +798,9 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
       steps: historySource && historyBackfill && historyDetails && historyReference && replayHistory ? {
         async fixtures(signal) {
           const result = await historyBackfill(archiveBatch, undefined, signal);
+          if (result.status === "catalog-unavailable" && result.reason === "current-fixture-work-due") {
+            return { complete: false, stopped: result.reason };
+          }
           if (result.status === "catalog-unavailable") return { complete: false, stopped: result.reason ?? "catalog-unavailable",
             coverage: { imported: null, remaining: null, unavailable: null } };
           return { complete: result.status === "complete", stopped: result.stopped, coverage: {
@@ -809,9 +821,10 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
         },
         async details(signal) {
           const result = await historyDetails(archiveBatch, overrides.onHistoryDetailBatch, signal);
+          if (!result.coverage) return { complete: false, stopped: result.stopped };
           const { eligible, storedComplete, unsupported, exhausted, delayed, due, pending, quotaDelayed, temporarilyFailed, incomplete,
             nextCheckAt } = result.coverage;
-          return { complete: result.passComplete && due + delayed === 0, stopped: result.stopped,
+          return { complete: eligible > 0 && result.passComplete && due + delayed === 0, stopped: result.stopped,
             coverage: { imported: storedComplete, remaining: eligible - storedComplete - unsupported, unavailable: unsupported,
               details: { pending, quotaDelayed, temporarilyFailed, incomplete, legacyExhausted: exhausted, nextCheckAt } } };
         },
