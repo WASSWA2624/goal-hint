@@ -42,6 +42,7 @@ export default function FeedCardExamples() {
       scorePeriod: "regulation", phaseScores: { extraTime: { home: 1, away: 1 }, shootout: { home: 3, away: 4 } } } },
     { fixture: { ...final, fixtureId: "feed-incomplete", status: "finished-extra-time", score: { home: 1, away: 1 }, scorePeriod: "regulation" } },
     { fixture: { ...local, fixtureId: "feed-missing-odds" } },
+    { featured: true, fixture: { ...local, fixtureId: "feed-filtered-odd", filteredPrediction: { ...homeUnder, odds: "1.26" } } },
     { fixture: { ...example("card-delayed"), fixtureId: "feed-gated" }, gated: true, signedIn: false },
     { fixture: { ...pick, fixtureId: "feed-guest-completed" }, signedIn: false },
     { fixture: { ...example("card-delayed"), fixtureId: "feed-expired" }, gated: true },

@@ -139,6 +139,7 @@ const Card = styled.article<{ $headerResult?: HeaderResult | undefined }>`
     }
     &[data-mobile-match-card] { ${mobileMatchCardStyles} }
     &[data-phone-feed-card] {
+      [data-mobile-score] :is([data-score-home], [data-score-away]) { margin-inline-end: var(--gh-spacing-3); }
       ${({ theme, $headerResult }) => $headerResult && css`
         > [data-stack-result] [data-match-status] { color: ${matchHeaderStatusColor(theme, $headerResult)}; }
       `}
@@ -464,6 +465,14 @@ const PickLine = styled.span`
 const FeedPickLine = styled(PickLine)`
   > [data-forecast-source] { align-self: center; }
 `;
+const FeedPickOdd = styled.span`
+  flex: none;
+  color: ${({ theme }) => theme.color.text};
+  font-size: var(--gh-font-reading);
+  font-weight: var(--gh-weight-bold);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+`;
 const NoRecommendedPick = styled.span`
   display: inline-flex; align-items: center; flex: none;
   color: ${({ theme }) => theme.color.mutedText};
@@ -670,19 +679,21 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
     : featured ? featuredCardPrediction(featured, retrospective ? null : fixture.forecast?.publishedAt ?? null,
       retrospective ? false : fixture.forecast?.provisional ?? true)
       : selectedCardPrediction(fixture, coreFamily, !publishedMarket);
-  const observation = phoneFeed || !prediction || snapshotPick || featured || fixture.marketOdds?.kind !== (fixture.status === "live" ? "in-play" : "pre-match")
+  const observation = !prediction || snapshotPick || featured || fixture.marketOdds?.kind !== (fixture.status === "live" ? "in-play" : "pre-match")
     ? null : fixture.marketOdds;
   const selection = prediction?.item.market.selection;
   const livePrice = selection && observation?.kind === "in-play" ? marketOddsPrice(observation, coreFamily, selection) : null;
   const preMatchPrice = featured?.odds ?? (selection && fixture.status === "scheduled" && observation?.kind === "pre-match"
     ? marketOddsPrice(observation, coreFamily, selection) : null);
-  const storedPrice = phoneFeed || retrospective || snapshotPick ? null : filtered ? fixture.prices?.find((quote) => quote.family === filtered.key && quote.selection === selection) ?? null
-    : featured || fixture.status === "live" ? null : selectedCardPrice(fixture, coreFamily, !publishedMarket);
+  const candidatePrice = retrospective || snapshotPick || !selection ? null : filtered
+    ? fixture.prices?.find((quote) => quote.family === filtered.key && quote.selection === selection) ?? null
+    : featured ? null : selectedCardPrice(fixture, coreFamily, !publishedMarket);
+  const storedPrice = !filtered && fixture.status === "live" && (!phoneFeed || !candidatePrice?.recovery) ? null : candidatePrice;
   const replayPick = retrospective?.pick;
-  const historicalReplayPrice = !phoneFeed && selection && replayPick?.historicalOdds && replayPick.odds ? displayMarketOddsPrice(replayPick.odds) : null;
-  const confirmedPrice = phoneFeed ? null : retrospective ? historicalReplayPrice : filtered ? filtered.odds : featured?.odds && preMatchPrice
+  const historicalReplayPrice = selection && replayPick?.historicalOdds && replayPick.odds ? displayMarketOddsPrice(replayPick.odds) : null;
+  const confirmedPrice = retrospective ? historicalReplayPrice : filtered ? filtered.odds : featured?.odds && preMatchPrice
     ? displayMarketOddsPrice(preMatchPrice) : fixture.status === "live" ? livePrice : preMatchPrice;
-  const price = phoneFeed || !selection ? null : snapshotPick ? { price: snapshotPick.odds }
+  const price = !selection ? null : snapshotPick ? { price: snapshotPick.odds }
     : confirmedPrice ? { price: confirmedPrice } : storedPrice;
   const shownPrice = price?.price;
   const oddsKind = historicalReplayPrice ? "historical-pre-match"
@@ -724,6 +735,9 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
     {sourceMarker}
     <FittedCardText full={pick} probability={inlineProbability} />
   </FeedPickLine>;
+  const pickOdd = phoneFeed && pick && shownPrice ? <FeedPickOdd data-match-pick-odd data-odds-kind={oddsKind} title={oddsDescription}>
+    {messages.text("match.cardOdd", { odds: displayMarketOddsPrice(shownPrice) })}
+  </FeedPickOdd> : undefined;
   const unlockAction = gated && !offline ? <UnlockButton locale={locale} signedIn={signedIn} returnTo={unlockReturnTo}
     label={unlockLabel} {...(feedLocked ? { guestView: "login", cardTitle: title } : {})} /> : null;
   const locked = !retrospective && fixture.cycle?.state === "closed";
@@ -796,6 +810,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
       pick={phoneFeed && !offline && !gated ? feedPick
         ?? <span data-pick-label data-no-pick-label data-no-pick={missing ?? undefined}
           title={absenceTitle ?? undefined}>{noPickLabel}</span> : undefined}
+      pickOdd={pickOdd}
       odds={phoneFeed ? undefined : <span data-card-odds data-pick-price={prediction ? "" : undefined} data-odds-kind={oddsKind}
         title={oddsDescription}>{price?.price ?? "—"}{historicalReplayPrice && <VisuallyHidden> {oddsLabel}</VisuallyHidden>}
         {valueLabel}</span>}
@@ -838,9 +853,9 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
       : <Teams data-ledger-teams>{homeTeam}{awayTeam}{progress}</Teams>}
     {redesignedMobile ? !gated && (pick ? <MobileMatchPrediction market={family} pick={pick} probability={inlineProbability}
       source={phoneFeed ? sourceMarker : mobileSource ? <ForecastSourceLabel source={mobileSource} messages={messages} /> : null}
-      odds={snapshotPick && shownPrice ? <span data-ledger-field="odds" data-leg-odds title={oddsDescription}>
+      odds={pickOdd ?? (snapshotPick && shownPrice ? <span data-ledger-field="odds" data-leg-odds title={oddsDescription}>
         <span data-number-label>{oddsCaption}: </span><strong>{shownPrice}</strong>
-      </span> : null}
+      </span> : null)}
       title={forecastDescription ?? undefined} pickState={pickState} />
       : <MobileMatchPrediction note={offline ? "Unavailable offline" : noPickLabel} reason={missing} pickState={pickState} title={absenceTitle ?? undefined} />)
       : <Pick $family={coreFamily} data-ledger-facts data-pick-state={pickState} data-result={result}>

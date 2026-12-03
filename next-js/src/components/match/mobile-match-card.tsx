@@ -110,6 +110,7 @@ export const mobileMatchCardStyles = css`
   [data-mobile-prediction-row] > :is([data-ledger-field="market"], [data-ledger-field="prediction"], [data-no-pick-label]) { ${singleLineCardText} }
   [data-mobile-prediction-row] > [data-forecast-source] { align-self: center; }
   [data-mobile-prediction-row] > :is([data-leg-probability], [data-leg-odds]) { flex: none; white-space: nowrap; }
+  [data-mobile-prediction-row] > [data-match-pick-odd] { margin-inline-start: var(--gh-spacing-1); }
   [data-leg-odds] { margin-inline-start: auto; }
   [data-leg-odds] [data-number-label] { color: ${({ theme }) => theme.color.mutedText}; }
 

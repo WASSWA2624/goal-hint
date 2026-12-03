@@ -167,7 +167,7 @@ def verify_feed_cards(origin):
     articles = re.findall(r'(<article\b[^>]*data-fixture-id="(feed-[^"]+)"[^>]*>)([\s\S]*?)</article>', visible_html(response.text))
     cards = {key: body for _, key, body in articles}
     tags = {key: tag for tag, key, _ in articles}
-    assert len(cards) == 27
+    assert len(cards) == 28
     header_results = {"correct": "won", "incorrect": "lost", "canceled": "cancelled"}
     for article, key, body in articles:
         match(r'data-mobile-match-card=""', article)
@@ -255,11 +255,19 @@ def verify_feed_cards(origin):
     no_match(r'data-priced-fallback=', cards["feed-extended"])
     match(r'data-pick-probability[^>]*>\(96%\)<sup\b[^>]*data-pick-confidence[^>]*>83</sup>', cards["feed-local-priced-fallback"])
     no_match(r'data-pick-confidence=', cards["feed-api-priced-fallback"])
+    for key, odds in [("guest-completed", "1.85"), ("filtered-odd", "1.26"), ("extended", "1.1543"),
+                      ("priced-fallback", "1.01"), ("frozen-lost", "1.1543"), ("replay-live", "1.90")]:
+        body = cards[f"feed-{key}"]
+        price = match(rf'<span\b[^>]*data-match-pick-odd[^>]*>Odd: {re.escape(odds)}</span>', body)
+        assert body.index("data-pick-selection") < body.index("data-pick-probability") < price.start()
+        assert body.count("data-match-pick-odd=") == 1
+    for key in ("gated", "expired", "missing-odds", "forecast-only", "featured-abstained", "upcoming", "replay-empty"):
+        no_match(r'data-match-pick-odd=|Odd: ', cards[f"feed-{key}"])
     for fixture_id, body in cards.items():
         no_match(r'data-ledger-field="odds"|data-leg-odds|data-card-odds|data-pick-price|data-probability-meter|'
                  r'data-public-probability|data-featured-tier|data-positive-value|estimated probability|Estimated return at these odds',
-                 body, f"{fixture_id}: Matches omits odds, standalone probability and decorative forecast markers")
-    print("Matches card score, stoppage clock, market/pick/engine, and access rendering passed.")
+                 body, f"{fixture_id}: Matches omits standalone metrics and decorative forecast markers")
+    print("Matches card score, stoppage clock, market/pick/engine, exact odds, and access rendering passed.")
 
 
 def verify_bookmaker_labels(origin):

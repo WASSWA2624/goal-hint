@@ -1001,6 +1001,7 @@ export const en = {
   "match.noPickReason.short.failed": "Unavailable",
   "match.noPickReason.short.awaiting": "Awaiting",
   "match.pickLabel": "{market} prediction: {selection}, estimated probability {probability}",
+  "match.cardOdd": "Odd: {odds}",
   "match.noPickLabel": "{market} prediction unavailable",
   "match.columns.number": "#",
   "match.columns.dateTime": "Date & Time",

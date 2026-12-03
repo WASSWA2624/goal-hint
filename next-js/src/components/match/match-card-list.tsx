@@ -35,8 +35,15 @@ const Board = styled.div<{ $indexLength: number }>`
       [data-row-unlock] { grid-column: span 2; }
       [data-row-status] { padding-inline-start: 0; }
       [data-row-market] { color: ${({ theme }) => theme.color.mutedText}; }
-      [data-row-pick] { display: flex; align-items: center; color: ${({ theme }) => theme.color.link}; font-weight: var(--gh-weight-bold); }
+      [data-row-pick] {
+        display: flex;
+        align-items: center;
+        column-gap: var(--gh-spacing-2);
+        color: ${({ theme }) => theme.color.link};
+        font-weight: var(--gh-weight-bold);
+      }
       [data-row-pick] > [data-pick-line] { flex: 0 1 auto; }
+      [data-row-pick-odd] { flex: none; white-space: nowrap; }
       [data-row-pick] > [data-no-pick-label] { color: ${({ theme }) => theme.color.mutedText}; font-weight: var(--gh-weight-body); }
     }
     background: ${({ theme }) => theme.color.page};

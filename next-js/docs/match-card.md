@@ -98,8 +98,9 @@ reversing halo; reduced motion keeps a still glow. The supplied minute and phase
 stay above the score.
 
 Matches rows place the market and pick in separate tracks. The method icon
-and parenthesized probability share the pick track. A dot at the icon's
-upper-right identifies a priced fallback. Slip rows use a dedicated odds cell.
+and parenthesized probability share the pick track, followed by the available
+exact price in bold, for example **Odd: 1.26**. A dot at the icon's upper-right
+identifies a priced fallback. Slip rows use a dedicated odds cell.
 
 Actual score figures use a shared 16px presentation and wider en dash. Live
 scores use the theme's red, while only the minute prime has a subtle glow.
@@ -134,12 +135,14 @@ receives an invented time or value.
    right. The time wraps if needed. The next row shows the country and league, separated by a hyphen when
    the country is available. Both names truncate as needed.
 2. The home and away teams appear on separate rows. Each row puts the crest and
-   larger, semibold team name at the left and the score at the right. The score
-   slot stays blank when a score is unavailable.
+   larger, semibold team name at the left and the score at the right. Matches
+   gives the score additional space from the right edge. The score slot stays
+   blank when a score is unavailable.
 3. The prediction row shows the market, available method, pick, parenthesized
-   probability and smaller confidence superscript when available. Matches marks
-   priced fallbacks on the method icon. Slip legs align the saved odds at the
-   right edge of the prediction row.
+   probability and smaller confidence superscript when available. Matches shows
+   the eligible exact price after the pick and probability and marks priced
+   fallbacks on the method icon. Slip legs align the saved odds at the right edge
+   of the prediction row.
 
 The live phase and score still use the recorded match state. Paused phases
 override stale minutes, and terminal phases FT, AET and Pens reflect available
