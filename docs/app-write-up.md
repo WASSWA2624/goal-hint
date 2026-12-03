@@ -8,8 +8,28 @@ The app overview records current features, verified releases and open limits. Th
 
 - The English home opens Matches at `/en/matches`. Published slips use `/en/slips` and stable links at `/en/slips/{day}/{rank}`. Legacy Best Slips links redirect to their current counterparts. Builder lives at `/en/builder` and outcome reporting at `/en/performance`. [Matches and market display](../implementation-docs/markets-and-display.md), [published slips](../implementation-docs/automatic-slips.md), [Builder](../implementation-docs/slip-builder.md).
 - Members and configured administrators sign in by phone and password through the same form. Members can register with a password and receive a trial if eligible. Password recovery requires an administrator to verify control of the registered number before issuing a single-use, 24-hour reset link. [Authentication and recovery](../implementation-docs/authentication.md).
-- Guests can see fixtures, scores, completed predictions and eligible Slips previews. Builder and unfinished predictions require feature access. Paid Access Off gives admitted members feature access and pauses new purchases and auto-renewal. When Paid Access is On, the member needs a current qualifying entitlement. [Subscriptions and access](../implementation-docs/subscriptions.md), [payments](../implementation-docs/payments.md).
+- Guests can see fixtures, scores, completed predictions and eligible Slips previews. Builder and unfinished predictions require feature access. [Subscriptions and access](../implementation-docs/subscriptions.md).
 - Forecast publication uses qualified Local Engine forecasts first and can use configured API-Football fallback for eligible outcomes. Upcoming featured picks require an eligible exact price. [Prediction engine](../implementation-docs/prediction-engine.md), [odds and market updates](../implementation-docs/odds-and-market-updates.md).
+
+### How members pay
+
+Guests open **Login** from a locked match or slip and can register there. A signed-in member who needs access opens **Subscribe** from the locked feature or **Account → Subscription**. Selecting a package shows its duration, current price in UGX and eligible payment methods. The owner manages package names, prices and availability in **Admin → Plans**. [Subscription flow](../implementation-docs/subscriptions.md#end-to-end-flows), [checkout rules](../implementation-docs/payments.md).
+
+| Payment method | What the member does | What confirms the purchase |
+| --- | --- | --- |
+| **Pay by Mobile Money** with Flutterwave | Confirm the quoted UGX total, select the network for the registered phone shown masked, enter a receipt email and accept the terms. Authorize the payment with Flutterwave and the mobile network. | Goal Hint verifies the provider transaction, the payment reference, the exact amount and UGX currency before issuing access. |
+| Manual **MTN MoMo** or **Airtel Money** | Send the quoted amount to the receiving number and account name shown for the chosen method. Submit the transaction details and a transaction message or screenshot. | An administrator verifies the incoming transfer and approves the request. |
+| **Use wallet balance** | Apply spendable credit. Review and confirm a fully funded purchase, or transfer the remaining amount with an eligible manual method. | Full wallet funding is confirmed in checkout. A partial wallet contribution is applied when the manual payment is approved. |
+
+Members follow in-progress Flutterwave requests in **Subscribe**, where **Check payment status** verifies a prior attempt again. **Account → Payments** shows recent manual requests and recorded payment outcomes. Subscribe links to support if an eligible member has no payable package or checkout is temporarily unavailable. **Account → Wallet → Top up** adds credit after a verified manual transfer. Earned referral days can be redeemed separately for access time. [Payment status and review](../implementation-docs/payments.md#where-members-follow-a-payment), [wallet funding and referral rewards](../implementation-docs/wallet-and-referrals.md).
+
+### How subscriptions work
+
+Effective **Paid Access Off** gives eligible signed-in members access to protected features and pauses new purchases and automatic renewals for them. Effective **On** requires a current paid period, eligible trial, referral redemption or owner grant. The global switch is the default. The owner can require Paid Access for an individual account under **Admin → Users → Access**. [Effective access](../implementation-docs/subscriptions.md#effective-access).
+
+Each completed purchase records a fixed access period on the member account. Paid access starts at confirmation when there is no current or queued entitlement, and a renewal normally queues after existing access. The app measures paid days in 24-hour units and shows expiry in East Africa Time. **Account → Subscription** shows current and queued periods. Confirmed direct checkout returns the member to the original feature or to Matches. Manual transfers and Flutterwave buy one period at a time. Members can separately enable wallet auto-renewal in **Account → Wallet**, where a due renewal uses spendable credit and the active plan’s current price. [Access periods and renewal](../implementation-docs/subscriptions.md#end-to-end-flows).
+
+At the 3 December 2026 release verification, global Paid Access was Off in production, the designated test member’s override was On and both manual receiving methods were usable. The live Flutterwave configuration passed production readiness checks. An authenticated staging sandbox webhook issued one verified access period. Live collection and actual settlement remain unverified. [Hosted verification record](../implementation-docs/deployment-and-version-control.md#flutterwave-checkout-configuration).
 
 ## Repository architecture and implementation status
 
@@ -21,7 +41,7 @@ The app overview records current features, verified releases and open limits. Th
 
 Prepared for Wasswa Wilson • 7 October 2026 • Version 1.11 (Best Slips home, all-status subscription gates and open local test flows, 20 October 2026; paid access 1.9, 19 October 2026)
 
-The product decisions and numbered sections below record the October 2026 launch design. Use the current references above for shipped behavior and operational instructions.
+The numbered sections below preserve the October 2026 launch design and its original acceptance criteria. For the released purchasing and access behavior, see [How members pay](#how-members-pay) and [How subscriptions work](#how-subscriptions-work).
 
 | Product setting | Launch decision |
 | --- | --- |
@@ -70,16 +90,16 @@ Every public page and read endpoint works without registration or sign-in, and a
 
 ### Paid access (owner decision, 19 October 2026)
 
-Version 1.9 adds optional paid access. It ships behind a dashboard switch (`off`, `test`, `on`) that stays **off** until the owner turns it on; while off, subscriptions are closed: sign-in and the rest of the app remain available, predictions and odds remain gated, and payments, trials and code activation are refused. Account and Get access entry points stay visible. Existing valid unlocked subscription periods remain honored.
+Version 1.9 proposed optional paid access behind a dashboard switch (`off`, `test`, `on`). In that design, the Off setting kept Account and Get access visible and preserved existing valid periods. It allowed sign-in and general browsing while closing new payments, trials and code activation. Predictions and odds stayed gated.
 
-- **Accounts.** Visitors sign in with a phone number only: digits with the country code and no plus (`256772123456`), shown as `256 772 123 456`. There is no password, OTP, name, email or profile. A number identifies an account; on its own it never shows picks, payment status or subscription details.
-- **Payment.** On one mobile-first "Get access" page the visitor picks a plan, pays the owner's MTN MoMo or Airtel Money number and reports the payment: payer number, transaction ID, amount and a screenshot, mostly filled in for them. The plans are Daily (24 hours from activation, UGX 1,000), Weekly (7 days, UGX 5,000) and Monthly (30 days, UGX 20,000); every plan gives full access to every feature and section, and only the length differs. A day is 24 hours from activation (payment confirmation), never a calendar day or midnight EAT. Payments are whole UGX to the owner's Ugandan wallets; accounts may use any country code.
-- **Approval and codes.** The owner finds the money in their own wallet and approves it on a private, phone-friendly `/admin` dashboard that reuses the analytics owner login. Payments are never approved automatically. Approval issues a 12-character access code (`XXXX-XXXX-XXXX`) that works only on the paying account; the owner sends it by WhatsApp or SMS with a one-tap unlock link.
-- **Periods and devices.** A paid period starts when the owner confirms the payment (for a renewal, when the current period ends) and ends by itself at its expiry date and time; entering the code later does not move it. When it ends, user content is hidden again until the next payment. Entering the code once unlocks that browser; an account has at most two unlocked devices by default.
-- **Free trial.** A new number can ask once for 2 days (48 hours) free. Because numbers are not verified, the owner sends the trial as a code like any other; it starts when sent and ends by itself.
-- **Free and user content.** Fixtures, scores, the live clock, search, factual insights, published-family indicators and performance aggregates remain free. The owner confirmed on 20 October 2026 that every fixture, including finished, canceled and awarded matches, requires entitlement for picks, probabilities, alternatives, prices, prediction analysis/history, slip selections and probability-dependent filters. Best Slips summaries are the owner-approved public exception. Gating happens on the server: nothing premium-only reaches anonymous HTML, page data, API responses or metadata.
+- **Accounts.** The design used phone-only sign-in with canonical country-code digits. Unlocking was required to see private picks, payment status and subscription details.
+- **Payment.** The proposed **Get access** page collected a manual MTN MoMo or Airtel Money transfer report with the payer number, transaction ID, amount and screenshot. The original package prices were UGX 1,000 daily, UGX 5,000 weekly and UGX 20,000 monthly. The plans shared one access tier and used 24-hour days from activation.
+- **Approval and codes.** The owner would verify a transfer in their wallet and approve the report in `/admin`. The design called for the owner to send a 12-character account-bound access code with a one-tap WhatsApp or SMS link.
+- **Periods and devices.** The period would start at confirmation or queue after current access. Entering the code would unlock that browser, with a proposed default cap of two unlocked devices per account.
+- **Free trial.** The original design offered one 48-hour trial by an owner-issued code.
+- **Free and protected content.** The design kept fixtures, scores, factual insights and performance aggregates public. On 20 October 2026 it required entitlement for prediction content on every fixture, including completed matches, and allowed public Best Slips summaries. The server was responsible for withholding gated fields from guest output.
 
-The launch design placed betting, stakes, bookmaker links and automatic payment collection outside its scope. The numbered web plans record the subsequent payment implementation. [Web plans](../next-js/dev-plan/000-index.md), [current payments and approvals](../implementation-docs/payments.md).
+The numbered web plans record the changes that followed this design. [Web plans](../next-js/dev-plan/000-index.md), [current payments and approvals](../implementation-docs/payments.md).
 
 Cover enabled competitions available through the selected plan, expanding only as data quality and operating budgets allow. Do not promise worldwide coverage, guaranteed wins or search rankings. Keep one canonical record per team. Third-party images load from remote URLs; original Goal Hint branding may be bundled locally as described in section 6.
 
@@ -523,13 +543,13 @@ Benchmark 100, 500 and 1,000 refreshes, then the expected seven-day volume. Meas
 
 Keep ads disabled behind a feature flag at launch. Future labeled slots belong between card groups with reserved space, preserving navigation and the free tier. No advertising portal is in scope.
 
-### Manual paid access
+### Historical manual paid-access cost assumption
 
-Paid access (section 1) is manual and adds no paid service: users pay the owner's MTN MoMo or Airtel Money numbers in UGX and report the payment, the owner approves it against their own wallet, and the owner sends codes from their own phone. No payment provider API, automatic collection, SMS gateway, in-app refund or new environment key is in scope. Payment screenshots are stored in the existing database within the hosting budget. Revenue is reported on the private owner dashboard only.
+The October cost model assumed direct transfers to the owner's MTN MoMo or Airtel Money wallet, manual approval and codes sent from the owner's phone. It budgeted screenshot storage within existing hosting and proposed private owner revenue reports. [Current collection and verification](../implementation-docs/payments.md).
 
 ## 15 Acceptance criteria and launch decisions
 
-These handoff requirements need recorded evidence. Confirm proposed workload and latency targets against the deployment before making service commitments.
+These are the original October 2026 acceptance requirements. Use the current implementation references for evidence about the released authentication, payment and subscription flows. Confirm proposed workload and latency targets against the deployment before making service commitments.
 
 | Area | Required evidence |
 | --- | --- |
@@ -548,7 +568,7 @@ These handoff requirements need recorded evidence. Confirm proposed workload and
 
 ### Confirmed product choices
 
-Goal Hint and goalhint.com, free anonymous browsing with optional phone-number paid access (manual mobile-money payments, owner-approved codes, off until the owner switches it on), direct Mega with the US$45 cap, four launch market families, the seven-day/daily EAT schedule, AI priority with fallback, five-minute publication cutoff, English and a light theme are settled requirements.
+The October choices included Goal Hint and goalhint.com, free anonymous browsing, optional manual paid access with owner-approved codes, direct Mega with the US$45 cap, four launch market families, the seven-day daily EAT schedule, AI priority with fallback, a five-minute publication cutoff, English and a light theme.
 
 ### Decisions needed before implementation
 
