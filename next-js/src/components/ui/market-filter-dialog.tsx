@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useMemo, useState, type ComponentProps, type ReactNode } from "react";
-import styled from "styled-components";
+import styled, { css } from "styled-components";
 import { marketFilterCategoryLabel, searchMarketFilters, type MarketFilterMatches } from "@/domain/market-filter-search";
 import type { SlipMarketFamily } from "@/domain/slip-markets";
 import { createMessages, type Messages } from "@/i18n/messages";
@@ -21,8 +21,14 @@ const MarketRow = styled.div`
   [data-enhanced="false"] & { display: none; }
 `;
 
-const SearchHeader = styled.div`
-  position: sticky; inset-block-start: 0; z-index: var(--gh-layer-raised);
+const SearchHeader = styled.div<{ $pinned: boolean }>`
+  ${({ $pinned }) => $pinned ? css`
+    flex: none;
+    padding-inline: var(--gh-spacing-3);
+    padding-block-start: var(--gh-spacing-3);
+  ` : css`
+    position: sticky; inset-block-start: 0; z-index: var(--gh-layer-raised);
+  `}
   display: grid; gap: var(--gh-spacing-2);
   padding-block-end: var(--gh-spacing-2_5);
   ${dialogSurface}
@@ -176,10 +182,16 @@ export function MarketFilterDialog({ id, locale, open, children, selection, summ
   const searchesBuilderMarkets = open && !selection;
   const matches = useMemo(() => searchesBuilderMarkets ? searchMarketFilters(query, messages) : null,
     [searchesBuilderMarkets, query, messages]);
+  const searchHeader = open ? <SearchHeader $pinned={!!selection} data-market-search-header>
+    <SearchBar label={messages.text("filters.searchMarkets")} aria-controls={resultsId} value={query} autoComplete="off"
+      onChange={event => setSearch({ open, query: event.currentTarget.value })}
+      onSearch={() => document.getElementById(resultsId)?.focus({ preventScroll: true })} />
+  </SearchHeader> : null;
 
   return <CriteriaDialog {...props} id={id} locale={locale} windowControls open={open} onCancel={onCancel} onApply={onApply} applyDisabled={applyDisabled}
     closeLabel={messages.text("feed.filters.closeSection", { section: title })}
     title={<CriteriaDialogTitle><ChartIcon />{title}</CriteriaDialogTitle>}
+    beforeBody={selection ? searchHeader : undefined}
     footer={<>
       {footerSummary && <SelectionFooter>{footerSummary}</SelectionFooter>}
       {onReset && <CriteriaDialogButton type="button" variant="secondary" data-dialog-reset onClick={onReset}>
@@ -188,11 +200,7 @@ export function MarketFilterDialog({ id, locale, open, children, selection, summ
       <CriteriaDialogButton type="button" variant="quiet" onClick={onCancel}>{messages.text("feed.filters.cancel")}</CriteriaDialogButton>
       <CriteriaDialogButton type="button" onClick={onApply} disabled={applyDisabled}><CheckIcon />{messages.text("filters.apply")}</CriteriaDialogButton>
     </>}>
-    {open && <SearchHeader>
-      <SearchBar label={messages.text("filters.searchMarkets")} aria-controls={resultsId} value={query} autoComplete="off"
-        onChange={event => setSearch({ open, query: event.currentTarget.value })}
-        onSearch={() => document.getElementById(resultsId)?.focus({ preventScroll: true })} />
-    </SearchHeader>}
+    {!selection && searchHeader}
     <div id={resultsId} tabIndex={-1} aria-busy={selection?.resultsBusy}>
       {selection ? open ? selection.results(query) : selection.fallback : children(matches, open ? query : undefined)}
     </div>

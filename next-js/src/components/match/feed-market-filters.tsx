@@ -18,9 +18,15 @@ import { marketDisplayName } from "@/domain/prediction-label";
 import { groupPredictionMarketOptions, predictionMarketFilterOptions,
   type PredictionMarketFilterOption } from "@/domain/prediction-market-filter-options";
 import { publicPolicy } from "@/domain/public-policy";
-import { createMessages, type Messages } from "@/i18n/messages";
+import { createMessages, type Messages, type TextKey } from "@/i18n/messages";
 
 const MarketStatus = styled(MutedText)`padding-block: var(--gh-spacing-2); font-size: var(--gh-font-body);`;
+const CombinationChoices = styled(MarketFilterChoices)`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--gh-spacing-3);
+  > ${MarketFilterChoice} { flex: none; white-space: nowrap; }
+`;
 const SelectionSummary = styled.div`
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0 var(--gh-spacing-2);
   min-block-size: var(--form-control-height);
@@ -58,6 +64,10 @@ function toggled<Value>(values: readonly Value[], value: Value, checked: boolean
 
 const noPicks: readonly FeedMarketPick[] = [];
 const chooserGroups = new Set(matchesMarketChooserGroups);
+const combinationNames: Readonly<Partial<Record<string, TextKey>>> = {
+  "goal:full-time:combination:double-chance:total:2.5": "feed.filters.doubleChanceAndTotalGoals",
+  "goal:full-time:combination:result:total:2.5": "feed.filters.matchResultAndTotalGoals",
+};
 
 export function FeedMarketPickerDialog({ id, locale, editor, value, locked, publishedMarkets, marketsUnavailable, onRetry,
   onChange, onApply, onReset, onCancel }: {
@@ -114,12 +124,9 @@ export function FeedMarketPickerDialog({ id, locale, editor, value, locked, publ
         {label}
       </MarketFilterChoice>;
     };
-    const goals = (choices: readonly PredictionMarketFilterOption[]) => groupPredictionMarketOptions(choices).map(row =>
-      <MarketFilterGoalRow key={row[0]!.marketKey}>{row.map(renderOption)}</MarketFilterGoalRow>);
-
-    const teamGoals = (side: "home" | "away", choices: readonly PredictionMarketFilterOption[]) =>
-      <MarketFilterGoalRow data-market-team-goal-columns={side}>
-        {(["over", "under"] as const).map(direction => <div key={direction} data-market-goal-direction={direction}>
+    const goalColumns = (scope: "total" | "home" | "away", choices: readonly PredictionMarketFilterOption[]) =>
+      <MarketFilterGoalRow data-market-goal-columns={scope}>
+        {(["under", "over"] as const).map(direction => <div key={direction} data-market-goal-direction={direction}>
           {choices.filter(option => option.direction === direction).map(renderOption)}
         </div>)}
       </MarketFilterGoalRow>;
@@ -147,20 +154,21 @@ export function FeedMarketPickerDialog({ id, locale, editor, value, locked, publ
               return <MarketFilterTeam key={side} label={label}
                 hidden={!sideChoices.length && (selectedOnly || !!query.trim() && !categorySearch?.families.has(family))}>
                 <MarketFilterModes messages={messages} label={label} {...modes(`${side}-team-goals`)} />
-                {teamGoals(side, sideChoices)}
+                {goalColumns(side, sideChoices)}
               </MarketFilterTeam>;
             })}
-          </MarketFilterTeamGroups> : family === "total-goals" ? goals(choices)
+          </MarketFilterTeamGroups> : family === "total-goals" ? goalColumns("total", choices)
             : <MarketFilterChoices>{choices.map(renderOption)}</MarketFilterChoices>}
         </MarketFilterCategory>;
       })}
-      <MarketFilterCatalogue messages={messages} rows={advanced} query={query} selectedOnly={selectedOnly}>
+      <MarketFilterCatalogue messages={messages} rows={advanced} query={query} selectedOnly={selectedOnly} showSectionHeadings={false}>
         {row => {
           const option = row[0]!;
           const { marketKey, definition, marketLabel } = option;
-          return <MarketFilterTeam key={marketKey} label={marketLabel} heading="h5">
+          const name = combinationNames[marketKey];
+          return <MarketFilterTeam key={marketKey} label={name ? messages.text(name) : marketLabel}>
             <MarketFilterModes messages={messages} label={definition.label} {...modes(feedMarketGroupForPick(option))} />
-            <MarketFilterChoices>{row.map(renderOption)}</MarketFilterChoices>
+            <CombinationChoices data-market-combination-options>{row.map(renderOption)}</CombinationChoices>
           </MarketFilterTeam>;
         }}
       </MarketFilterCatalogue>

@@ -32,9 +32,9 @@ const Definitions = styled.div`
 
 const pageSize = 24;
 
-/** One disclosure, with visible period, family and individual market headings. */
-export function MarketFilterCatalogue({ messages, rows, query, selectedOnly = false, note, children }: Readonly<{
-  messages: Messages; rows: readonly PredictionMarketRow[]; query: string; selectedOnly?: boolean; note?: ReactNode;
+/** A market disclosure with optional period and family headings. */
+export function MarketFilterCatalogue({ messages, rows, query, selectedOnly = false, showSectionHeadings = true, note, children }: Readonly<{
+  messages: Messages; rows: readonly PredictionMarketRow[]; query: string; selectedOnly?: boolean; showSectionHeadings?: boolean; note?: ReactNode;
   children(row: PredictionMarketRow): ReactNode;
 }>) {
   const [expanded, setExpanded] = useState(false);
@@ -46,20 +46,20 @@ export function MarketFilterCatalogue({ messages, rows, query, selectedOnly = fa
   if (!rows.length) return null;
 
   const ordered = open ? orderPredictionMarketRows(rows) : [];
-  const sections = sectionPredictionMarketRows(ordered.slice(0, limit));
+  const displayed = ordered.slice(0, limit);
   return <Disclosure $plain open={open} onToggle={event => {
     if (!forceOpen) setExpanded(event.currentTarget.open);
   }}>
     <summary>{messages.text("feed.filters.moreMarkets")}</summary>
     {open && <>
       {note}
-      {[...sections].map(([period, families]) => <Period key={period}>
+      {showSectionHeadings ? [...sectionPredictionMarketRows(displayed)].map(([period, families]) => <Period key={period}>
         <PeriodHeading>{period}</PeriodHeading>
         {[...families].map(([family, definitions]) => <div key={family}>
           {(definitions.length !== 1 || definitions[0]?.[0]?.marketLabel !== family) && <FamilyHeading>{family}</FamilyHeading>}
           <Definitions>{definitions.map(children)}</Definitions>
         </div>)}
-      </Period>)}
+      </Period>) : <Definitions>{displayed.map(children)}</Definitions>}
       {ordered.length > limit && <TextButton onClick={() => setPage({ query: search, selectedOnly, limit: limit + pageSize })}>
         {messages.text("details.moreMarkets")}
       </TextButton>}

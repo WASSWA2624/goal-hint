@@ -10,8 +10,9 @@ Matches opens with an empty search, All statuses, Today and no Markets selection
 The feed uses the usual engine rules in that state. Reset also leaves Markets
 unchecked. The chooser offers full-time result, double chance, match goals,
 both teams to score, separate home and away goals and the two registered
-combinations of match result or double chance with total goals. The two team
-goal groups provide separate Over and Under columns from 0.5 through 6.5.
+combinations of match result or double chance with 2.5 total goals. Match goals
+and each team use ascending 0.5 through 6.5 columns with Under on the left
+and Over on the right. The search stays above the scrolling choices.
 Markets Apply stages the draft. Apply Filters commits it. Each explicit
 outcome and every active numeric limit must match the same prediction. The
 fixture’s highest-ranked qualifying prediction supplies the card values.

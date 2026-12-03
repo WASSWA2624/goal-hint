@@ -840,6 +840,8 @@ export const en = {
   "feed.filters.invalidConfidence": "Enter a confidence score from 0 to 100.",
   "feed.filters.oddsRequired": "Odds required",
   "feed.filters.moreMarkets": "More markets",
+  "feed.filters.doubleChanceAndTotalGoals": "Double chance and total goals 2.5",
+  "feed.filters.matchResultAndTotalGoals": "Match result and total goals 2.5",
   "feed.filters.allPicks": "All",
   "feed.filters.allMarketPicks": "All picks in {market}",
   "feed.filters.probabilityHelp": "Applies to each match's shown prediction: the most likely prediction among the selected markets.",

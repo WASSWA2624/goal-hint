@@ -56,6 +56,16 @@ export const DraftDateFields = styled.div`
 
 export const StatusGroupingFields = styled(FilterFieldRow)`
   > :first-child { grid-column: 1 / -1; }
+  [data-select-options] {
+    background: ${({ theme }) => theme.color.section};
+    border: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.controlBorder};
+    > [aria-selected="false"] { background: ${({ theme }) => theme.color.field}; }
+    > [aria-selected="false"][data-active="true"] { background: ${({ theme }) => theme.color.fieldHover}; }
+  }
+  [data-select-trigger]:focus-visible ~ [data-select-options] > [data-active="true"] {
+    outline: var(--gh-stroke-strong) solid ${({ theme }) => theme.color.focus};
+    outline-offset: calc(-1 * var(--gh-stroke-strong));
+  }
   ${media.desktop} {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     > :first-child { grid-column: auto; }

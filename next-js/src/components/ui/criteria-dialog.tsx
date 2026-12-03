@@ -125,11 +125,12 @@ const ResizeButton = styled(HeaderButton)`
   }
 `;
 
-const Body = styled.div`
+const Body = styled.div<{ $hasBeforeBody: boolean }>`
   ${dialogSurface}
   min-inline-size: 0;
   min-block-size: 0;
   padding: var(--gh-spacing-3);
+  ${({ $hasBeforeBody }) => $hasBeforeBody && css`padding-block-start: 0;`}
   overflow-y: auto;
   overscroll-behavior: contain;
 
@@ -174,6 +175,7 @@ export type CriteriaDialogProps = Readonly<{
   onCancel: () => void;
   closeLabel: string;
   closeButtonRef?: Ref<HTMLButtonElement>;
+  beforeBody?: ReactNode;
   children: ReactNode;
   className?: string;
   locale?: string | undefined;
@@ -188,7 +190,7 @@ export type CriteriaDialogProps = Readonly<{
 
 /** Native modality and focus handling, retaining inline GET-form fields without JavaScript. */
 export function CriteriaDialog({ id, group, title, open, onCancel, onApply, onReset, applyLabel, cancelLabel, closeLabel, closeButtonRef, resetLabel,
-  children, className, locale, windowControls = false, dataAttributes, busy = false, dismissOnEscape = true, hideClose = false, hideFooter = false,
+  beforeBody, children, className, locale, windowControls = false, dataAttributes, busy = false, dismissOnEscape = true, hideClose = false, hideFooter = false,
   applyDisabled = false, footer }: CriteriaDialogProps) {
   const root = useRef<HTMLDialogElement>(null);
   const enhanced = useSyncExternalStore(subscribe, supportsModalDialog, serverSnapshot);
@@ -239,7 +241,8 @@ export function CriteriaDialog({ id, group, title, open, onCancel, onApply, onRe
         {close}
       </HeaderActions> : close}
     </Header>
-    {children != null && <Body data-criteria-dialog-body="">{children}</Body>}
+    {beforeBody}
+    {children != null && <Body data-criteria-dialog-body="" $hasBeforeBody={beforeBody != null}>{children}</Body>}
     {!hideFooter && <Actions>
       {footer ?? <>
         {onReset && <CriteriaDialogButton type="button" variant="secondary" data-dialog-reset disabled={busy} onClick={onReset}><ResetIcon />{resetLabel}</CriteriaDialogButton>}
