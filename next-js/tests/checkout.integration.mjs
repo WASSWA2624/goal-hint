@@ -8,6 +8,7 @@ import { createCheckout } from "../src/server/members/checkout.ts";
 import { createFlutterwaveWebhookHandler } from "../src/server/members/flutterwave-http.ts";
 import { createFlutterwaveClient } from "../src/server/members/flutterwave.ts";
 import { createSettingsService } from "../src/server/members/settings.ts";
+import { parseRuntimePolicy } from "../src/server/config/runtime-policy.ts";
 import { createCheckoutReview } from "../src/server/admin/checkout-review.ts";
 import { createMembersPurge } from "../src/server/members/purge.ts";
 import { createAccessCodes, createAccessPeriod, lockMemberAccount } from "../src/server/members/access-codes.ts";
@@ -186,6 +187,52 @@ test("checkout accounting and concurrent receipt reconciliation on real MySQL", 
     assert.equal(approved.checkoutUrl, null);
     assert.equal((await createAccessCodes({ database, now }).subscriptionStatus(who)).activeUntil, new Date(now() + 7 * 86_400_000).toISOString());
   });
+  await t.test("managed receipt email controls only new Flutterwave attempts", async () => {
+    const who = await member(), another = await member(), selection = select({ method: "flw" });
+    const previous = await database.query(tx => tx.subscriptionSettings.findUniqueOrThrow({ where: { id: 1 }, select: { businessReceiptEmail: true } }));
+    const stored = "stored-receipts@example.test", managed = "managed-receipts@example.test";
+    const charges = [], checkoutUrl = "https://checkout-v2.dev-flutterwave.com/captcha/verify/2363:managed-email/transaction";
+    const client = createFlutterwaveClient("synthetic-key", "sandbox", async (_address, { method, body }) => {
+      if (method !== "POST") return new Response(null, { status: 404 });
+      charges.push(JSON.parse(body));
+      return Response.json({ status: "success", meta: { authorization: { mode: "redirect", redirect: checkoutUrl } } });
+    });
+    const service = value => createCheckout({ database, config, now, flutterwave: { client, checkoutReady: true, mode: "sandbox" },
+      settingsService: createSettingsService(database, { now, environment: null,
+        businessReceiptEmail: parseRuntimePolicy({ GOAL_HINT_BUSINESS_RECEIPT_EMAIL: value }).flutterwave.businessReceiptEmail }) });
+    await database.query(tx => tx.subscriptionSettings.update({ where: { id: 1 }, data: { businessReceiptEmail: stored } }));
+    try {
+      const enabled = service(managed), settings = (await createSettingsService(database).currentFresh()).settings;
+      assert.equal(await enabled.canStartFlutterwave(settings, who.phone), true);
+      assert.equal((await enabled.read(who)).flutterwaveAvailable, true);
+      const quoted = await enabled.quote(who, selection);
+      assert.equal(quoted.ok, true, quoted.message);
+      const input = { selection, requestKey: randomUUID(), quoteKey: quoted.value.quoteKey, confirmed: true,
+        network: "mtn", returnTo: "/en/matches", origin: "http://localhost:3000" };
+      const started = await enabled.startFlutterwave(who, input);
+      assert.equal(started.ok, true, started.message);
+      assert.equal(charges.length, 1);
+      assert.equal(charges[0].email, managed);
+      assert.ok(!JSON.stringify([quoted, started, await enabled.read(who)]).includes(managed));
+
+      const invalid = service("invalid-managed-email"), reference = started.value.request.id;
+      assert.equal(await invalid.canStartFlutterwave(settings, who.phone), false);
+      assert.equal((await invalid.quote(another, selection)).code, "provider-unavailable");
+      assert.equal((await invalid.quote(another, select())).ok, true);
+      const newKey = randomUUID();
+      assert.equal((await invalid.startFlutterwave(another, { ...input, requestKey: newKey })).code, "provider-unavailable");
+      assert.equal(await database.query(tx => tx.paymentSubmission.count({ where: { requestKey: newKey } })), 0);
+      const pending = await invalid.read(who, reference);
+      assert.equal(pending.flutterwaveAvailable, undefined);
+      assert.equal(pending.requests.find(request => request.id === reference).checkoutUrl, checkoutUrl);
+      assert.equal((await invalid.startFlutterwave(who, input)).value.checkoutUrl, checkoutUrl);
+      assert.equal((await invalid.checkFlutterwave(who, reference)).value.status, "provider-pending");
+      assert.equal(charges.length, 1);
+    } finally {
+      await database.query(tx => tx.subscriptionSettings.update({ where: { id: 1 }, data: previous }));
+    }
+  });
+
   await t.test("remembered provider follows the latest approved subscription, including legacy payments", async () => {
     const who = await member(), other = await member();
     let sequence = 0;

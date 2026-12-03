@@ -13,7 +13,7 @@ import { termsNotice } from "../../domain/terms-notice.ts";
 import { auditTextErrors, writeOwnerAudit } from "../admin/audit.ts";
 import type { LoginRefusal, PasswordCheck } from "../analytics/analytics-auth.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
-import { getRuntimePolicy } from "../config/runtime-policy.ts";
+import { getRuntimePolicy, type RuntimePolicy } from "../config/runtime-policy.ts";
 import type { Prisma, SubscriptionSettings as SettingsRow } from "../generated/prisma/client.ts";
 
 /**
@@ -83,12 +83,6 @@ export async function lockSettings(tx: Prisma.TransactionClient, actor: string, 
   return settingsFromRow(await tx.subscriptionSettings.findUniqueOrThrow({ where: { id: settingsId }, omit: { businessReceiptEmail: true } }));
 }
 
-export async function lockCheckoutSettings(tx: Prisma.TransactionClient, actor: string, at: Date) {
-  await lockSettingsRow(tx, actor, at);
-  const row = await tx.subscriptionSettings.findUniqueOrThrow({ where: { id: settingsId } });
-  return { settings: settingsFromRow(row), businessReceiptEmail: validBusinessReceiptEmail(row.businessReceiptEmail) };
-}
-
 /**
  * Runs one decision in one transaction. `rollback` ends it without committing and returns its outcome, so a refused or
  * empty change writes nothing, not even the defaults row the lock created. The database runtime replaces thrown errors
@@ -153,11 +147,16 @@ export function configuredSubscriptionSettings(settings: SubscriptionSettings, e
 export function createSettingsService(database: DatabaseRuntime,
   { now = Date.now, readiness = noticeReadiness,
     // The isolated demo stores its fictional support details in its own row.
-    environment = isDevelopmentDemo() ? null : getRuntimePolicy().choices.subscriptionIdentity }: {
+    environment = isDevelopmentDemo() ? null : getRuntimePolicy().choices.subscriptionIdentity,
+    businessReceiptEmail = getRuntimePolicy().flutterwave.businessReceiptEmail }: {
     now?: () => number; readiness?: ReleaseReadiness;
     environment?: SupportIdentity | null;
+    businessReceiptEmail?: RuntimePolicy["flutterwave"]["businessReceiptEmail"];
   } = {}) {
-  const environmentFields = environmentSupportFields.filter(field => environment?.[field] != null);
+  const environmentFields: readonly ProtectedSettingField[] = [...environmentSupportFields.filter(field => environment?.[field] != null),
+    ...(businessReceiptEmail ? ["businessReceiptEmail"] as const : [])];
+  const configuredReceiptEmail = (stored: string | null | undefined) => businessReceiptEmail
+    ? businessReceiptEmail.address?.read() ?? null : validBusinessReceiptEmail(stored);
   const effective = (settings: SubscriptionSettings) => configuredSubscriptionSettings(settings, environment);
   let cached: Readonly<{ state: SettingsState; until: number }> | null = null;
   let lastGood: SubscriptionSettings | null = null;
@@ -176,7 +175,7 @@ export function createSettingsService(database: DatabaseRuntime,
   const privateSettingsRow = () => database.query((client) => client.subscriptionSettings.findUnique({ where: { id: settingsId } }));
 
   function saved(row: SettingsRow | null, changed: readonly EditableSettingField[] = [], cleared: readonly ShortcutField[] = []): Extract<SettingsOutcome, { status: "saved" }> {
-    return { status: "saved", settings: settingsState(row).settings, businessReceiptEmailConfigured: !!validBusinessReceiptEmail(row?.businessReceiptEmail), changed, cleared };
+    return { status: "saved", settings: settingsState(row).settings, businessReceiptEmailConfigured: !!configuredReceiptEmail(row?.businessReceiptEmail), changed, cleared };
   }
 
   async function refresh(): Promise<SettingsState> {
@@ -235,14 +234,21 @@ export function createSettingsService(database: DatabaseRuntime,
 
     /** This private value is read only for checkout and authorized owner views. */
     async readBusinessReceiptEmail(): Promise<string | null> {
+      if (businessReceiptEmail) return configuredReceiptEmail(null);
       const row = await database.query(client => client.subscriptionSettings.findUnique({ where: { id: settingsId }, select: { businessReceiptEmail: true } }));
-      return row?.businessReceiptEmail ?? null;
+      return configuredReceiptEmail(row?.businessReceiptEmail);
+    },
+
+    async lockCheckoutSettings(tx: Prisma.TransactionClient, at: Date) {
+      await lockSettingsRow(tx, "checkout", at);
+      const row = await tx.subscriptionSettings.findUniqueOrThrow({ where: { id: settingsId } });
+      return { settings: settingsFromRow(row), businessReceiptEmail: configuredReceiptEmail(row.businessReceiptEmail) };
     },
 
     async currentCheckout() {
       try {
         const row = await privateSettingsRow();
-        return { settings: settingsState(row).settings, businessReceiptEmailConfigured: !!validBusinessReceiptEmail(row?.businessReceiptEmail) };
+        return { settings: settingsState(row).settings, businessReceiptEmailConfigured: !!configuredReceiptEmail(row?.businessReceiptEmail) };
       } catch { return { settings: null, businessReceiptEmailConfigured: false }; }
     },
 
@@ -252,11 +258,11 @@ export function createSettingsService(database: DatabaseRuntime,
       const { settings, source } = settingsState(row);
       const facts = await database.query((client) => checkoutFacts(client, readiness));
       const { flutterwave } = getRuntimePolicy();
-      const businessReceiptEmailConfigured = !!validBusinessReceiptEmail(row?.businessReceiptEmail);
+      const businessReceiptEmailConfigured = !!configuredReceiptEmail(row?.businessReceiptEmail);
       const flutterwaveAvailable = flutterwave.checkoutReady && businessReceiptEmailConfigured && (flutterwave.mode !== "live" || hasPublicPhoneSupport(settings));
       return { settings, source, businessReceiptEmailConfigured, environmentFields,
         checkoutReadiness: checkoutReadiness(settings, { ...facts, flutterwaveAvailable }),
-        paymentReadiness: paymentReadiness(settings, flutterwave, businessReceiptEmailConfigured) };
+        paymentReadiness: paymentReadiness(settings, flutterwave, businessReceiptEmailConfigured, businessReceiptEmail !== null) };
     },
 
     /**
@@ -264,11 +270,12 @@ export function createSettingsService(database: DatabaseRuntime,
      * member session or owner password re-entry before row locks. The settings change and audit row commit together.
      */
     async save(actor: string, input: unknown, reentry: PasswordReentry): Promise<SettingsOutcome> {
+      const managed = input !== null && typeof input === "object" && !Array.isArray(input)
+        ? environmentFields.filter(field => Object.hasOwn(input, field)) : [];
+      if (managed.length) return { status: "invalid", errors: Object.fromEntries(managed.map((field) => [field, "Managed through environment variables; restart after changing configuration."])) };
       const parsed = parseSettingsChanges(input);
       if (!parsed.ok) return { status: "invalid", errors: parsed.errors };
       const { changes, businessReceiptEmail } = parsed;
-      const managed = environmentFields.filter((field) => Object.hasOwn(changes, field));
-      if (managed.length) return { status: "invalid", errors: Object.fromEntries(managed.map((field) => [field, "Managed through environment variables; restart after changing configuration."])) };
       // Structured owner settings need the same preflight as scalar copy, before their recursive audit write.
       const auditFields = Object.fromEntries(Object.entries(changes).map(([field, value]) =>
         [field, value !== null && typeof value === "object" ? JSON.stringify(value) : value]));

@@ -3,13 +3,15 @@ import { communityLinksSchema, defaultCommunityLinks, type CommunityLink } from 
 import { normalizePhone, outsideUgandaHint, phoneHint } from "./phone.ts";
 import { validMobilePhone, validUgandanMobilePhone } from "./phone-mobile.ts";
 import { hasPublicPhoneSupport, supportContactsOf, type SupportContact } from "./support-contacts.ts";
-import { flutterwaveCustomerEmail, type FlutterwaveMode } from "./flutterwave-checkout.ts";
+import type { FlutterwaveMode } from "./flutterwave-checkout.ts";
+import { validBusinessReceiptEmail } from "./business-receipt-email.mjs";
 import { parseSupportContacts as parseContacts } from "./support-contacts-input.ts";
 import { defaultMessageTemplates, parseMessageTemplates, type MessageTemplateSettings } from "./message-templates.ts";
 import { parseContactPageEmail } from "./contact-page-email.ts";
 import { contactNotice } from "./contact-notice.ts";
 
 export const parseSupportContacts = (input: unknown) => parseContacts(input, validMobilePhone);
+export { validBusinessReceiptEmail } from "./business-receipt-email.mjs";
 
 /**
  * Paid-access settings the owner edits on /admin/settings (prompts/monetization.md 5.7). They live in one row, id = 1, of
@@ -186,11 +188,6 @@ export function hasManualPaymentProvider(settings: ManualPaymentSettings | null 
   return !!settings && (manualPaymentProvider(settings, "mtn").reason === null || manualPaymentProvider(settings, "airtel").reason === null);
 }
 
-export function validBusinessReceiptEmail(input: unknown): string | null {
-  const parsed = parseContactPageEmail(input);
-  return parsed.ok && flutterwaveCustomerEmail.safeParse(parsed.email).success ? parsed.email : null;
-}
-
 /**
  * Validate the fields a save sends. Phones become canonical digits (an empty field clears the number), shortcuts lose
  * their spaces, text is trimmed, and whole numbers must sit inside the owner's ranges. Unknown fields are refused.
@@ -323,9 +320,11 @@ const flutterwaveSetupMessages: Readonly<Record<FlutterwaveSetupIssue, string>> 
 /** Owner-only details; no receiving account values or provider credentials. */
 export function paymentReadiness(settings: SubscriptionSettings, flutterwave: {
   mode: FlutterwaveMode | null; checkoutIssues: readonly FlutterwaveSetupIssue[];
-}, businessReceiptEmailConfigured: boolean): readonly PaymentReadinessItem[] {
+}, businessReceiptEmailConfigured: boolean, businessReceiptEmailManaged = false): readonly PaymentReadinessItem[] {
   const flutterwaveIssues = flutterwave.checkoutIssues.map(issue => flutterwaveSetupMessages[issue]);
-  if (!businessReceiptEmailConfigured) flutterwaveIssues.push("A business receipt email is required.");
+  if (!businessReceiptEmailConfigured) flutterwaveIssues.push(businessReceiptEmailManaged
+    ? "Set a valid business receipt email in the environment and restart the app."
+    : "A business receipt email is required.");
   if (flutterwave.mode === "live" && !hasPublicPhoneSupport(settings)) flutterwaveIssues.push("A public Call or WhatsApp support contact is required.");
   return [
     { key: "mtn", label: "MTN MoMo", detail: manualPaymentProvider(settings, "mtn").reason ?? "Ready for manual transfers." },

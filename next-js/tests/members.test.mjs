@@ -9,6 +9,7 @@ import { applySettingsChanges, checkoutReadiness, defaultSubscriptionSettings, e
   protectedSettingFields } from "../src/domain/subscription-settings.ts";
 import { auditDetails, auditTextErrors, ownerSignInAudit, UnsafeAuditDetailsError, writeOwnerAudit } from "../src/server/admin/audit.ts";
 import { createSettingsHandlers } from "../src/server/admin/settings-http.ts";
+import { parseRuntimePolicy } from "../src/server/config/runtime-policy.ts";
 import { createPlansService } from "../src/server/members/plans.ts";
 import { accessMode, createSettingsService, settingsCacheRules } from "../src/server/members/settings.ts";
 import { createMemberSignInHandler, createMemberSignOutHandler } from "../src/server/members/member-http.ts";
@@ -230,6 +231,7 @@ test("checkout setup reports missing plans, enabled receiving accounts, support 
   assert.equal(paymentReadiness(complete, sandbox, false).find(item => item.key === "flutterwave").detail,
     "A business receipt email is required.");
   assert.match(paymentReadiness(complete, sandbox, true).find(item => item.key === "flutterwave").detail, /Sandbox settings are ready/u);
+  assert.match(paymentReadiness(complete, sandbox, false, true).find(item => item.key === "flutterwave").detail, /valid business receipt email in the environment/u);
 });
 
 /** A database whose settings read is scripted: a row, null (missing), or an error. */
@@ -269,6 +271,32 @@ test("managed support updates fail before database or password work and payment 
     }
   }
   assert.equal(state.reads, reads, "managed fields are rejected before any database access");
+});
+
+test("a managed business receipt email overrides stored settings privately and rejects owner writes", async () => {
+  const stored = "saved-receipts@example.test", override = "managed-receipts@example.test";
+  const { database, state } = scriptedDatabase({ row: row({ businessReceiptEmail: stored }) });
+  for (const [value, expected, managed] of [["", stored, false], [override, override, true], ["invalid-private-mailbox", null, true]]) {
+    const businessReceiptEmail = parseRuntimePolicy({ GOAL_HINT_BUSINESS_RECEIPT_EMAIL: value }).flutterwave.businessReceiptEmail;
+    const service = createSettingsService(database, { environment: null, businessReceiptEmail });
+    assert.deepEqual(service.environmentFields, managed ? ["businessReceiptEmail"] : []);
+    assert.equal(await service.readBusinessReceiptEmail(), expected);
+    const checkout = await service.currentCheckout();
+    assert.equal(checkout.businessReceiptEmailConfigured, expected !== null);
+    for (const view of [checkout, await service.current(), await service.currentFresh()]) {
+      assert.ok(!JSON.stringify(view).includes(stored));
+      assert.ok(!JSON.stringify(view).includes(override));
+    }
+    if (managed) {
+      const reads = state.reads;
+      for (const replacement of [null, stored]) {
+        assert.deepEqual(await service.save("owner", { businessReceiptEmail: replacement }, {
+          password: "unused", confirm() { assert.fail("password must not be checked"); },
+        }), { status: "invalid", errors: { businessReceiptEmail: "Managed through environment variables; restart after changing configuration." } });
+      }
+      assert.equal(state.reads, reads);
+    }
+  }
 });
 
 test("public reads cache settings for 30 s, serve the last good value on failure, and resolve to free with none", async () => {

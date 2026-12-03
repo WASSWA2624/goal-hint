@@ -11,6 +11,9 @@ const { chromium, devices } = await import(pathToFileURL(resolve(values["playwri
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 const receipt = "business-receipts@example.test";
 const replacement = "new-receipts@example.test";
+const managedReceipt = "managed-receipts@example.test";
+const savedFallback = "saved-fallback@example.test";
+const scenarios = ["writable", "managed-receipt", "invalid-managed-receipt"];
 
 try {
   const profiles = [["desktop", { viewport: { width: 1280, height: 800 } }], ["compact", devices["Pixel 5"]]];
@@ -20,31 +23,39 @@ try {
       await context.addCookies([{ name: "goal-hint-member", value: "z".repeat(43), url: fixture.origin }]);
       const page = await context.newPage();
       page.setDefaultTimeout(10_000);
-      const reset = () => page.request.post(`${fixture.origin}/api/fixture/settings`, {
-        headers: { "Sec-Fetch-Site": "same-origin" }, data: {},
+      const reset = scenario => page.request.post(`${fixture.origin}/api/fixture/settings`, {
+        headers: { "Sec-Fetch-Site": "same-origin", "X-Settings-Fixture-Scenario": scenario }, data: {},
       });
-      assert.equal((await reset()).status(), 200);
+      for (const scenario of scenarios) assert.equal((await reset(scenario)).status(), 200);
       try {
-        await page.goto(`${fixture.origin}/admin/settings`);
-        await page.waitForFunction(mode => document.querySelector('meta[name="color-scheme"]')?.content === mode, colorScheme);
+        async function visit(scenario) {
+          await page.goto(`${fixture.origin}/admin/settings?fixture=${scenario}`);
+          await page.waitForFunction(({ mode, caseCookie }) => document.querySelector('meta[name="color-scheme"]')?.content === mode
+            && document.cookie.split("; ").includes(caseCookie), { mode: colorScheme, caseCookie: `owner-settings-scenario=${scenario}` });
+        }
         const field = page.getByRole("textbox", { name: "Business receipt email" });
-        async function openPayments() {
+        const managed = page.locator("[data-settings-managed]").filter({ hasText: "Business receipt email" });
+        async function openPayments(target) {
           if (layout === "compact") await page.getByRole("button", { name: "Payments", exact: true }).click();
-          await field.waitFor();
-          await field.scrollIntoViewIfNeeded();
-          const bounds = await field.boundingBox();
+          await target.waitFor();
+          await target.scrollIntoViewIfNeeded();
+          const bounds = await target.boundingBox();
           assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= page.viewportSize().width + 1);
         }
-        async function save(email, status) {
-          await field.fill(email);
+        async function submit(status) {
           const reply = page.waitForResponse(response => new URL(response.url()).pathname === "/api/admin/settings"
             && response.request().method() === "POST");
           await page.locator("[data-settings-save]").click();
           const response = await reply;
           assert.equal(response.status(), status);
-          return response.json();
+          return response;
         }
-        await openPayments();
+        async function save(email, status) {
+          await field.fill(email);
+          return (await submit(status)).json();
+        }
+        await visit("writable");
+        await openPayments(field);
         await page.getByText(/Add a business email to enable registered-number payments/u).waitFor();
         assert.equal(await field.inputValue(), "");
         assert.ok((await save("invalid", 400)).errors.businessReceiptEmail);
@@ -59,12 +70,12 @@ try {
         assert.equal(await page.locator("[data-settings-save]").isDisabled(), true);
         const reloaded = await page.reload();
         assert.ok((await reloaded.headers())["cache-control"]?.includes("no-store"));
-        await openPayments();
+        await openPayments(field);
         await configured.waitFor();
         assert.equal(await field.inputValue(), receipt);
         assert.equal((await save(replacement, 200)).businessReceiptEmail, replacement);
         await page.reload();
-        await openPayments();
+        await openPayments(field);
         assert.equal(await field.inputValue(), replacement);
 
         const guest = await browser.newContext();
@@ -74,12 +85,47 @@ try {
           assert.equal((await unauthorized.text()).includes(replacement), false);
           const publicSnapshot = await page.request.get(`${fixture.origin}/api/fixture/settings`);
           assert.equal((await publicSnapshot.text()).includes(replacement), false);
+          const managedHeaders = { "X-Settings-Fixture-Scenario": "managed-receipt" };
+          const unauthorizedManaged = await guest.request.get(`${fixture.origin}/api/admin/settings`, { headers: managedHeaders });
+          assert.equal(unauthorizedManaged.status(), 401);
+          assert.ok(!(await unauthorizedManaged.text()).includes(managedReceipt));
+          const managedSnapshot = await page.request.get(`${fixture.origin}/api/fixture/settings`, { headers: managedHeaders });
+          const snapshotBody = await managedSnapshot.text();
+          assert.equal(managedSnapshot.status(), 200);
+          assert.ok(!snapshotBody.includes(managedReceipt) && !snapshotBody.includes(savedFallback));
         } finally {
           await guest.close();
         }
-        console.log(`PASS ${layout} ${colorScheme}: owner-only receipt email save, replacement, reload and no-op`);
+        await visit("managed-receipt");
+        await openPayments(managed);
+        assert.equal(await field.count(), 0);
+        await managed.getByText(managedReceipt, { exact: true }).waitFor();
+        assert.equal(await managed.getByText("Managed", { exact: true }).getAttribute("title"), "Managed outside this page");
+        await page.getByText(/Change it in the server environment/u).waitFor();
+        assert.equal(await page.getByText(savedFallback, { exact: true }).count(), 0);
+        assert.equal(await page.locator("[data-settings-save]").isDisabled(), true);
+
+        await page.getByRole("combobox", { name: "Accept MTN MoMo payments", exact: true }).selectOption("false");
+        const unrelated = await submit(200);
+        assert.deepEqual(unrelated.request().postDataJSON().changes, { mtnEnabled: false });
+        const managedReply = await unrelated.json();
+        assert.equal(managedReply.businessReceiptEmail, managedReceipt);
+        assert.equal(managedReply.businessReceiptEmailConfigured, true);
+        assert.ok(managedReply.environmentFields.includes("businessReceiptEmail"));
+        assert.ok(!JSON.stringify(managedReply.settings).includes(managedReceipt));
+        await page.reload();
+        await openPayments(managed);
+        await managed.getByText(managedReceipt, { exact: true }).waitFor();
+
+        await visit("invalid-managed-receipt");
+        await openPayments(managed);
+        assert.equal(await field.count(), 0);
+        await managed.getByText("Not configured", { exact: true }).waitFor();
+        await page.getByText(/Set a valid business receipt email in the server environment/u).waitFor();
+        assert.equal(await page.getByText(savedFallback, { exact: true }).count(), 0);
+        console.log(`PASS ${layout} ${colorScheme}: saved and managed receipt email, privacy, reload and unrelated settings saves`);
       } finally {
-        await reset();
+        for (const scenario of scenarios) await reset(scenario);
       }
     } finally {
       await context.close();

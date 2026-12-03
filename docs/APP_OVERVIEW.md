@@ -57,7 +57,7 @@ Guests open Login from locked predictions or slips. Eligible signed-in members o
 
 A failed Flutterwave payment shows its reference and configured admin support channels. Eligible members can start a fresh payment through the usual package and Pay screens. [Flutterwave authorization and support](../implementation-docs/payments.md#flutterwave-authorization).
 
-The verified owner can view and replace the saved **Business receipt email** in **Admin → Settings → Payments**. Goal Hint sends the saved address from its server in new Flutterwave charges. Registered-number checkout requires a valid saved address. Live receipt and notification delivery still need verification. [Payment settings and receipt routing](../implementation-docs/payments.md).
+The verified owner sees the effective **Business receipt email** in **Admin → Settings → Payments**. A nonblank `GOAL_HINT_BUSINESS_RECEIPT_EMAIL` makes it environment-managed and takes precedence over the saved Settings address. Goal Hint sends the valid effective address from its server in new Flutterwave charges. Live receipt and notification delivery still need verification. [Payment settings and receipt routing](../implementation-docs/payments.md).
 
 ### When subscription access starts and ends
 
