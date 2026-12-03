@@ -96,16 +96,12 @@ export const defaultSortDirection: Readonly<Record<FeedSortField, FeedSortDirect
 /** Matches screen and Reset defaults; the public API keeps its existing date and sort defaults. */
 export const matchFeedPageDefaults = Object.freeze({
   dates: Object.freeze({ kind: "today" }),
-  sort: Object.freeze({ by: "live-first", direction: "desc" }),
+  sort: Object.freeze({ by: "kickoff", direction: "asc" }),
   pageSize: feedQueryRules.pageSize,
   picks: "all",
   probability: anyProbability,
   result: "pending",
 } as const satisfies Pick<FeedQuery, "dates" | "sort" | "pageSize" | "picks" | "probability" | "result">);
-const historicalMatchSort: FeedSort = Object.freeze({ by: "kickoff", direction: "desc" });
-export function defaultMatchFeedSort(startDate: ReportingDate, today: ReportingDate): FeedSort {
-  return startDate < today ? historicalMatchSort : matchFeedPageDefaults.sort;
-}
 export const feedDefaults = Object.freeze({
   today: Object.freeze({ dayOffset: 0, status: "all" }),
   results: Object.freeze({ dayOffset: -1, status: "finished" }),
@@ -354,7 +350,7 @@ export function applyFeedPageDefaults(query: FeedQuery, input: FeedParameters, t
     ...(query.result === undefined && !dated && query.status === "all" && !has("result") && startDate >= today
       ? { result: matchFeedPageDefaults.result } : {}),
     dates,
-    sort: has("sort") || has("dir") ? query.sort : defaultMatchFeedSort(startDate, today),
+    sort: has("sort") || has("dir") ? query.sort : matchFeedPageDefaults.sort,
     picks: has("picks") ? query.picks : matchFeedPageDefaults.picks,
   };
 }
@@ -450,7 +446,6 @@ export function feedQueryHref(query: FeedQuery, today: ReportingDate): string {
   const parameters = serializeFeedQuery(query, today);
   // Keep the unrestricted recommendation choice explicit in existing page links.
   if (query.picks === "all") parameters.set("picks", "all");
-  // The API uses kickoff by default, but the Matches filters use Live first.
   const dates = query.dates;
   let path = `/${resolveLocale(query.locale)}`;
   if (!query.interval && (dates.kind === "date" || dates.kind === "range")) {
@@ -463,6 +458,7 @@ export function feedQueryHref(query: FeedQuery, today: ReportingDate): string {
     // Keep the API's rolling date choice explicit on Matches.
     if (dates.kind === defaultFeedDatePreset) parameters.set("when", dates.kind);
   }
+  // Preserve explicit latest-first links, which otherwise serialize without sort or direction on the API.
   if (query.sort.by === "kickoff") parameters.set("sort", "kickoff");
   const search = parameters.toString();
   return search ? `${path}?${search}` : path;

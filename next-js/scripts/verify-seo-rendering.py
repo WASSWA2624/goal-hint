@@ -148,12 +148,16 @@ def verify(origin, cases, *, staging):
         assert urljoin(origin, legacy.headers.get("location")) == origin + "/en/matches?" + query
         checks += 1
         path = "/en/matches?" + query
-        canonical = {"q=Discovery+Home+1": "/en/matches?when=today&q=Discovery+Home+1&prob=above-75&sort=live-first&picks=all",
-                     "when=next-7-days": "/en/matches?when=next-7-days&picks=all&sort=kickoff"}.get(query, path)
+        canonical = {
+            "q=Discovery+Home+1": "/en/matches?result=pending&when=today&q=Discovery+Home+1&dir=asc&picks=all&sort=kickoff",
+            "when=next-7-days": "/en/matches?result=pending&when=next-7-days&dir=asc&picks=all&sort=kickoff",
+        }.get(query, path)
         rendered = page(path, canonical, False)
         if query == "page=2":
             match(r"<title>Daily Football Predictions · Page 2 \| Goal Hint</title>", rendered)
             assert metadata(rendered, "description") == metadata(feed, "description")
+    page("/en/matches?sort=kickoff&dir=asc", "/en/matches", not staging)
+    page("/en/matches?sort=kickoff", "/en/matches?result=pending&when=today&picks=all&sort=kickoff", False)
     detail = cases["details"][cases["publishedId"]]["current"]["data"]
     shared_detail = anonymous(detail["route"]["path"] + "?revision=" + cases["revision"] + "&fbclid=shared")
     assert shared_detail.status == 308

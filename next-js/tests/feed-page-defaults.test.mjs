@@ -23,12 +23,12 @@ test("page defaults leave recommendations unrestricted across date and status fi
   }
 });
 
-test("Matches opens with today's fixtures, no probability or odds requirement, live games first and 50 items", () => {
+test("Matches opens with today's fixtures, earliest kickoff first, no probability or odds requirement and 50 items", () => {
   const query = page();
   assert.equal(query.status, "all");
   assert.equal(query.result, "pending");
   assert.deepEqual(query.dates, { kind: "today" });
-  assert.deepEqual(query.sort, { by: "live-first", direction: "desc" });
+  assert.deepEqual(query.sort, { by: "kickoff", direction: "asc" });
   assert.deepEqual(query.markets, defaultMarkets);
   assert.equal(query.search, "");
   assert.deepEqual(query.leagues, []);
@@ -40,7 +40,8 @@ test("Matches opens with today's fixtures, no probability or odds requirement, l
   const parameters = serializeFeedQuery(query, today);
   assert.equal(parameters.get("when"), "today");
   assert.equal(parameters.has("prob"), false);
-  assert.equal(parameters.get("sort"), "live-first");
+  assert.equal(parameters.get("sort"), null);
+  assert.equal(parameters.get("dir"), "asc");
   assert.deepEqual(parse().dates, { kind: "last-30-days" });
   assert.deepEqual(parse().sort, { by: "kickoff", direction: "desc" });
 });
@@ -69,8 +70,11 @@ test("explicit dates and sorting survive Matches navigation, including API defau
     }
   }
   assert.deepEqual(page("dir=asc").sort, { by: "kickoff", direction: "asc" });
+  assert.deepEqual(page("dir=desc").sort, { by: "kickoff", direction: "desc" });
+  assert.deepEqual(page("sort=kickoff").sort, { by: "kickoff", direction: "desc" });
+  assert.deepEqual(page("sort=live-first").sort, { by: "live-first", direction: "desc" });
   for (const parameters of ["when=today", "when=next-7-days", "from=2026-10-27&to=2026-11-01"]) {
-    assert.deepEqual(page(parameters).sort, { by: "live-first", direction: "desc" });
+    assert.deepEqual(page(parameters).sort, { by: "kickoff", direction: "asc" });
   }
   assert.throws(() => parse("sort=live-first&dir=asc"));
   for (const parameters of ["date=2026-10-26", "from=2026-10-20&to=2026-10-26"]) {
@@ -79,17 +83,16 @@ test("explicit dates and sorting survive Matches navigation, including API defau
   const archived = parseFeedQuery({}, { today, routeDate: "2026-10-20" });
   const result = applyFeedPageDefaults(archived, {}, today, { dated: true });
   assert.deepEqual(result.dates, archived.dates);
-  assert.deepEqual(result.sort, { by: "kickoff", direction: "desc" });
+  assert.deepEqual(result.sort, { by: "kickoff", direction: "asc" });
   assert.equal(result.picks, "all");
-  const earliest = { ...result, sort: { by: "kickoff", direction: "asc" } };
-  const archivedInput = new URL(feedQueryHref(earliest, today), "https://example.test").searchParams;
+  const archivedInput = new URL(feedQueryHref(result, today), "https://example.test").searchParams;
   assert.equal(archivedInput.get("sort"), "kickoff");
   assert.equal(archivedInput.get("dir"), "asc");
-  assert.deepEqual(applyFeedPageDefaults(parseFeedQuery(archivedInput, { today, routeDate: archived.dates.date }), archivedInput, today, { dated: true }), earliest);
+  assert.deepEqual(applyFeedPageDefaults(parseFeedQuery(archivedInput, { today, routeDate: archived.dates.date }), archivedInput, today, { dated: true }), result);
 });
 
-test("historical Matches defaults to all outcomes and latest kickoff across direct links and date controls", () => {
-  const historicalSort = { by: "kickoff", direction: "desc" };
+test("historical Matches defaults to all outcomes and earliest kickoff across direct links and date controls", () => {
+  const historicalSort = { by: "kickoff", direction: "asc" };
   for (const input of ["when=yesterday", "summary=yesterday", "when=last-30-days", "when=last-7-days",
     "date=2026-10-26", "from=2026-10-20&to=2026-10-27", "start=2026-10-26T09%3A00&end=2026-10-26T18%3A00&tz=Africa%2FKampala"]) {
     const historical = page(input);
@@ -117,6 +120,8 @@ test("historical Matches defaults to all outcomes and latest kickoff across dire
   const earlier = selectFeedDates(explicit, { kind: "date", date: "2026-10-25" }, today);
   assert.equal(earlier.result, "pending");
   assert.deepEqual(earlier.sort, { by: "live-first", direction: "desc" });
+  const latest = page("when=yesterday&sort=kickoff");
+  assert.deepEqual(selectFeedDates(latest, { kind: "today" }, today).sort, { by: "kickoff", direction: "desc" });
 });
 
 test("Today uses the browsing time zone without adding a kickoff constraint", () => {

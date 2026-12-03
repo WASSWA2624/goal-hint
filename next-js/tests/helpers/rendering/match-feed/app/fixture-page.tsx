@@ -5,6 +5,7 @@ import { BodyText } from '@/components/ui/layout';
 import { parseFeedQuery, feedQueryKey } from '@/domain/feed-query';
 import { parseReportingDate, utcInstantFromEpochMilliseconds } from '@/domain/calendar';
 import { storedMatchFeedResponseSchema } from '@/domain/match-feed';
+import { gateFeedResponse } from '@/domain/paywall';
 import { MatchFeedError } from '@/server/matches/feed-error';
 import { fullAccess } from '@/../tests/helpers/full-access';
 import type { FeedPageResult } from '@/server/matches/feed-page';
@@ -38,6 +39,17 @@ export default async function FixturePage({ params, searchParams }: {
     return (date ? archive : matches).Page({ params: Promise.resolve({ locale: 'en', ...(date ? { date } : {}) }),
       searchParams: Promise.resolve({ pageSize: '30', ...input }) });
   }
-  const selected = cases[scenario]; if (!selected) notFound();
+  const groupingCase = scenario === 'grouping-locked' || scenario === 'grouping-search';
+  const selected = cases[groupingCase ? 'grouping' : scenario]; if (!selected) notFound();
+  if (groupingCase && selected.result.data) {
+    if (scenario === 'grouping-locked') {
+      const { access, ...stored } = selected.result.data;
+      if (access.tier !== 'full') throw new Error('The grouping fixture requires a full-access capture.');
+      const data = gateFeedResponse(storedMatchFeedResponseSchema.parse(stored), { tier: 'free', signedIn: false });
+      return <MatchFeedPage {...selected} result={{ data, error: null }} />;
+    }
+    const data = { ...selected.result.data, search: { exact: 2, similar: selected.result.data.records.length - 2 } };
+    return <MatchFeedPage {...selected} query={{ ...selected.query, search: 'Synthetic' }} result={{ data, error: null }} />;
+  }
   return <MatchFeedPage {...selected} controls={<BodyText>Synthetic acceptance fixtures only. This isolated app never serves production forecasts.</BodyText>} />;
 }

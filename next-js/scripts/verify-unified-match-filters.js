@@ -11,19 +11,27 @@ async function verifyUnifiedMatchFilters(page) {
     clipboardData.setData('text/plain', text);
     node.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
   }, value);
-  const sortBy = dialog => dialog.getByRole('combobox', { name: /^Sort by:/u });
-  const latestApplied = url => url.searchParams.get('sort') === 'kickoff'
-    && (url.searchParams.get('dir') ?? 'desc') === 'desc';
-  async function chooseLatestSort(target, dialog, activate = control => control.click()) {
-    const before = target.url(), sort = sortBy(dialog);
-    const originalSort = await sort.getAttribute('aria-label');
-    await activate(sort);
-    const options = dialog.getByRole('listbox', { name: 'Sort by', exact: true });
-    await activate(options.getByRole('option', { name: 'Latest first', exact: true }));
-    assert(originalSort !== 'Sort by: Latest first' && await dialog.isVisible() && await sort.getAttribute('aria-label') === 'Sort by: Latest first'
-      && (await sort.innerText()).includes('Latest first') && await sort.getAttribute('aria-expanded') === 'false',
-      'One activation closes the Sort by menu and visibly updates the filter draft');
-    assert(target.url() === before, 'Changing the Sort by draft leaves the route unchanged before Apply');
+  async function checkGrouping(target) {
+    const controls = target.locator('[data-feed-grouping-controls]');
+    const mode = controls.getByRole('combobox', { name: 'Group by', exact: true });
+    const sort = controls.getByRole('combobox', { name: 'Sort by', exact: true });
+    const sections = target.locator('[data-feed-group]');
+    const values = async control => control.locator('option').evaluateAll(options => options.map(option => option.value));
+    const ids = async () => sections.locator('[data-fixture-id]').evaluateAll(rows => rows.map(row => row.dataset.fixtureId).sort());
+    const before = target.url(), originalRows = await ids();
+    assert(originalRows.length > 0 && await mode.inputValue() === 'kickoff' && await sort.inputValue() === 'league',
+      'Matches starts in kickoff sections with league order');
+    assert((await values(mode)).join(',') === 'kickoff,league' && (await values(sort)).includes('country'),
+      'Country is an in-section sort for kickoff grouping');
+    await mode.selectOption('league');
+    await target.locator('[data-feed-group^="league:"]').first().waitFor();
+    assert(await sort.inputValue() === 'kickoff' && !(await values(sort)).includes('country'), 'League sections start with earliest kickoff');
+    await sort.selectOption('market');
+    assert(await sort.inputValue() === 'market' && target.url() === before && (await ids()).join(',') === originalRows.join(','),
+      'In-section sorting keeps the loaded records and URL');
+    await mode.selectOption('kickoff');
+    await target.locator('[data-feed-group^="kickoff:"]').first().waitFor();
+    assert(await sort.inputValue() === 'league', 'Switching grouping restores its default sort');
   }
   const results = [], errors = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -34,7 +42,7 @@ async function verifyUnifiedMatchFilters(page) {
   }
   for (const mode of ["light", "dark"]) for (const width of [320, 390, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 900 });
-    await page.goto(`${origin}/en/matches?when=today&picks=all`);
+    await page.goto(`${origin}/en/matches?when=today&result=all&picks=all`);
     await page.evaluate(value => localStorage.setItem("goal-hint-theme", value), mode);
     await page.reload(); await ready();
     await page.waitForFunction(mode => document.querySelector('meta[name="color-scheme"]')?.content === mode, mode);
@@ -61,6 +69,7 @@ async function verifyUnifiedMatchFilters(page) {
     `${mode}/${width}: Date controls, performance and search ${JSON.stringify(toolbar)}`);
     assert(await page.locator('[data-fixture-id]').count() === 50, 'First page shows fifty available matches');
     assert(/1–50 of 55/u.test(await page.locator('[data-match-count]').innerText()), 'Count reflects fifty of fifty-five');
+    await checkGrouping(page);
     assert(/^[A-Z]{3} \d{2}-[A-Z][a-z]{2}-\d{4}$/u.test(await page.locator('[data-feed-performance-section] [data-performance-period]').innerText()),
       'Matches performance starts with the weekday and uses a date without the zone suffix');
     if (width === 390 || width === 1440) {
@@ -86,13 +95,13 @@ async function verifyUnifiedMatchFilters(page) {
     await opener.click();
     await page.mouse.click(1, 1);
     assert(await dialog.isVisible(), 'Clicking the backdrop keeps the filter draft open');
-    assert((await sortBy(dialog).innerText()).includes('Live first'), 'Today starts with Live first');
-    const paired = await dialog.locator('[data-status-sort-fields], [data-date-time-fields]').evaluateAll(rows => rows.length === 2 && rows.every(row => {
+    assert(await dialog.getByRole('combobox', { name: /^Sort by\b/u }).count() === 0, 'Group sorting stays on the results toolbar');
+    const paired = await dialog.locator('[data-date-time-fields]').evaluate(row => {
       const [first, second] = row.children;
       const left = first.getBoundingClientRect(), right = second.getBoundingClientRect();
       return Math.abs(left.top - right.top) < 1 && right.left >= left.right;
-    }));
-    assert(paired && await dialog.locator('legend:visible').filter({ hasText: /^(Sort by|Match Date & Time)$/u }).count() === 0, 'Status, sort and date pairs share their rows without duplicate headings');
+    });
+    assert(paired && await dialog.locator('legend:visible').filter({ hasText: /^(Sort by|Match Date & Time)$/u }).count() === 0, 'From and To share a row without duplicate headings');
     const sections = await dialog.locator('[data-feed-dialog] > [data-filter-section]').evaluateAll(groups =>
       groups.map(group => parseFloat(getComputedStyle(group).borderBlockStartWidth)));
     assert(sections.length === 7 && sections[0] === 0 && sections.slice(1).every(width => width > 0), 'Subtle dividers separate every Matches filter section');
@@ -272,19 +281,17 @@ async function verifyUnifiedMatchFilters(page) {
     await markets.waitFor({ state: 'hidden' });
     assert(await dialog.isVisible() && page.url() === before && (await marketSection.innerText()).includes('Double chance'), 'Market Apply updates the parent summary without navigating');
     await pasteDate(from, '04-JAN-2026 09:00'); await pasteDate(to, '06-JAN-2026 17:00');
-    await chooseLatestSort(page, dialog);
     const geometry = await dialog.evaluate(node => ({ overflow: node.scrollWidth > node.clientWidth + 1,
       background: getComputedStyle(node).backgroundColor, height: node.getBoundingClientRect().height }));
     assert(!geometry.overflow, 'Dialog fits the viewport');
     await page.screenshot({ path: `output/playwright/match-filters-${mode}-${width}.png` });
     await apply.click();
     await page.waitForURL(url => url.searchParams.get('start') === '2026-01-04T09:00' && url.searchParams.get('end') === '2026-01-06T17:00'
-      && url.searchParams.get('country') === 'Egypt' && latestApplied(url)
+      && url.searchParams.get('country') === 'Egypt' && url.searchParams.get('dir') === 'asc'
       && url.searchParams.get('market')?.split(',').sort().join(',') === 'both-teams-to-score,double-chance,total-goals');
     await ready(); await opener.click();
     assert(await dateText(from) === '04-JAN-2026 09:00' && await dateText(to) === '06-JAN-2026 17:00', 'Reopening prefills applied dates');
     assert((await countries.locator('[data-select-trigger]').innerText()).includes('Egypt'), 'Reopening prefills applied country');
-    assert((await sortBy(dialog).innerText()).includes('Latest first'), 'Reopening prefills the applied sort');
     await marketTrigger.click();
     assert(!(await matchResult.isChecked()), 'Reopening Markets prefills the applied market selection');
     await anyMarket.check(); await markets.getByRole('button', { name: 'Apply', exact: true }).click();
@@ -293,7 +300,7 @@ async function verifyUnifiedMatchFilters(page) {
     await dialog.waitFor({ state: 'hidden' }); await opener.click();
     assert((await marketSection.innerText()).includes('Double chance'), 'Cancelling Filters also discards applied child edits');
     await page.keyboard.press('Escape');
-    await page.goto(`${origin}/en/matches?when=today&picks=all&page=2`); await ready();
+    await page.goto(`${origin}/en/matches?when=today&result=all&picks=all&page=2`); await ready();
     assert(await page.locator('[data-fixture-id]').count() === 5 && /51–55 of 55/u.test(await page.locator('[data-match-count]').innerText()), 'Second page shows the remaining five');
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Page has no horizontal overflow');
     results.push({ mode, width, ...geometry });
@@ -301,17 +308,19 @@ async function verifyUnifiedMatchFilters(page) {
   const touch = await page.context().browser().newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   try {
     const phone = await touch.newPage();
-    await phone.goto(`${origin}/en/matches?when=today&picks=all`);
+    await phone.goto(`${origin}/en/matches?when=today&result=all&picks=all`);
     await phone.locator('[data-feed-filters] [data-criteria-dialog][data-enhanced="true"]').first().waitFor({ state: 'attached' });
+    await phone.locator('[data-feed-group^="kickoff:"]').first().waitFor();
+    await checkGrouping(phone);
+    await phone.goto(`${origin}/en/matches?when=today&result=all&picks=all&sort=kickoff`);
+    await phone.locator('[data-feed-group^="kickoff:"]').first().waitFor();
     const opener = phone.locator('[data-feed-filters] [data-search-filters]');
     const dialog = phone.getByRole('dialog', { name: 'Filters', exact: true });
     await opener.tap();
-    await chooseLatestSort(phone, dialog, control => control.tap());
-    await dialog.getByRole('button', { name: 'Apply Filters', exact: true }).tap();
-    await phone.waitForURL(latestApplied);
-    await phone.locator('[data-feed-filters][aria-busy="false"]').waitFor();
-    await opener.tap();
-    assert((await sortBy(dialog).innerText()).includes('Latest first'), 'Touch reopens with the applied sort');
+    await dialog.waitFor();
+    assert(await phone.locator('[data-feed-filters] input[name="sort"]').inputValue() === 'kickoff'
+      && await phone.locator('[data-feed-filters] input[name="dir"]').inputValue() === 'desc',
+      'A legacy latest-first link retains its transport order');
   } finally { await touch.close(); }
   // Date-only and standalone-time reuse, including successful form values and real leap-day clamping.
   await page.goto(origin); await page.locator('[data-date-gallery] [data-date-time-input]').first().waitFor();

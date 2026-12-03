@@ -43,7 +43,7 @@ export const mobileMatchCardStyles = css`
       gap: var(--gh-spacing-0_5) var(--gh-spacing-1);
     }
   }
-  [data-mobile-kickoff] [data-match-number] {
+  [data-ledger-meta] [data-match-number] {
     display: grid; flex: none; place-items: center;
     inline-size: var(--gh-size-4_5); block-size: var(--gh-size-4_5);
     background: ${({ theme }) => theme.color.brandSoft};
@@ -104,12 +104,15 @@ export const mobileMatchCardStyles = css`
     font-size: var(--gh-font-secondary);
     font-variant-numeric: tabular-nums;
   }
-  [data-mobile-prediction-row] > [data-ledger-field="market"] { flex: 0 2 auto; }
-  [data-mobile-prediction-row] > [data-ledger-field="prediction"] { flex: 0 1 auto; color: ${({ theme }) => theme.color.link}; }
-  [data-mobile-prediction-row] > :is([data-ledger-field="market"], [data-no-pick-label]) { color: ${({ theme }) => theme.color.mutedText}; }
-  [data-mobile-prediction-row] > :is([data-ledger-field="market"], [data-ledger-field="prediction"], [data-no-pick-label]) { ${singleLineCardText} }
-  [data-mobile-prediction-row] > [data-forecast-source] { align-self: center; }
-  [data-mobile-prediction-row] > :is([data-leg-probability], [data-leg-odds]) { flex: none; white-space: nowrap; }
+  [data-mobile-market-source], [data-mobile-pick-probability] { display: contents; }
+  :is([data-mobile-prediction-row], [data-mobile-market-source], [data-mobile-pick-probability]) {
+    > [data-ledger-field="market"] { flex: 0 2 auto; }
+    > [data-ledger-field="prediction"] { flex: 0 1 auto; color: ${({ theme }) => theme.color.link}; }
+    > :is([data-ledger-field="market"], [data-no-pick-label]) { color: ${({ theme }) => theme.color.mutedText}; }
+    > :is([data-ledger-field="market"], [data-ledger-field="prediction"], [data-no-pick-label]) { ${singleLineCardText} }
+    > [data-forecast-source] { align-self: center; }
+    > :is([data-leg-probability], [data-leg-odds]) { flex: none; white-space: nowrap; }
+  }
   [data-mobile-prediction-row] > [data-match-pick-odd] { margin-inline-start: var(--gh-spacing-1); }
   [data-leg-odds] { margin-inline-start: auto; }
   [data-leg-odds] [data-number-label] { color: ${({ theme }) => theme.color.mutedText}; }
@@ -118,6 +121,34 @@ export const mobileMatchCardStyles = css`
     display: flex; grid-area: status; align-self: start; justify-content: flex-end; justify-self: end; min-inline-size: 0;
     [data-match-status] { inline-size: auto; min-block-size: var(--gh-size-5); font-size: var(--gh-font-caption); }
   }
+`;
+
+/** The odds, scores and status share the card's phone end edge. */
+export const groupedPhoneMatchCardStyles = css`
+  grid-template-columns: minmax(0, 1fr) fit-content(40%);
+
+  [data-mobile-score] :is([data-score-home], [data-score-away]) { margin-inline-end: 0; }
+
+  [data-phone-facts-aligned] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) max-content;
+    column-gap: var(--gh-spacing-2);
+
+    [data-mobile-market-source] {
+      display: flex;
+      align-items: baseline;
+      gap: var(--gh-spacing-1);
+    }
+    [data-mobile-pick-probability] { display: block; }
+    :is([data-ledger-field="market"], [data-ledger-field="prediction"]) {
+      overflow: visible;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    > [data-match-pick-odd] { justify-self: end; margin-inline-start: 0; }
+  }
+
+  > [data-stack-result] [data-match-status] { white-space: normal; overflow-wrap: anywhere; }
 `;
 
 export function MobileMatchKickoff({ kickoff, messages, prefix, desktopDateWithYear = false }: {
@@ -135,11 +166,13 @@ export function MobileMatchKickoff({ kickoff, messages, prefix, desktopDateWithY
   </div>;
 }
 
-export function MobileMatchCompetition({ league, country, logo, flag, offline = false, allowLocalLogo = false }: {
-  league: string; country: string | null | undefined; logo: string | null | undefined; flag?: string | null; offline?: boolean; allowLocalLogo?: boolean;
+export function MobileMatchCompetition({ league, country, logo, flag, offline = false, allowLocalLogo = false, prefix }: {
+  league: string; country: string | null | undefined; logo: string | null | undefined; flag?: string | null; offline?: boolean;
+  allowLocalLogo?: boolean; prefix?: ReactNode;
 }) {
   const countryName = countryDisplayName(country);
   return <div data-ledger-competition data-mobile-competition>
+    {prefix}
     {(countryName || flag) && <span data-ledger-country data-mobile-country data-country>
       <CompetitionCountryFlag country={country} url={flag} offline={offline} />
       {countryName && <span data-country-name title={countryName}>{countryName}</span>}
@@ -163,16 +196,21 @@ export function MobileMatchup({ home, away, center, heading, id }: {
   </Container>;
 }
 
-export function MobileMatchPrediction({ market, pick, source, probability, odds, title, description, id, note, reason, pickState }: {
+export function MobileMatchPrediction({ market, pick, source, probability, odds, title, description, id, note, reason, pickState, alignPhoneFacts = false }: {
   market?: string; pick?: string; source?: ReactNode; probability?: ReactNode; odds?: ReactNode;
   title?: string | undefined; description?: string; id?: string; note?: string | undefined; reason?: string | null; pickState?: string;
+  alignPhoneFacts?: boolean;
 }) {
-  return <div data-ledger-facts data-mobile-facts data-mobile-prediction-row data-pick-state={pickState} id={id} title={title}>
+  const marketLabel = market && <span data-ledger-field="market" data-market-label title={market} aria-hidden={description ? true : undefined}>{market}</span>;
+  const pickLabel = pick && <strong data-ledger-field="prediction" data-pick-label data-pick-selection title={title ?? pick} aria-hidden={description ? true : undefined}>{pick}</strong>;
+  const probabilityLabel = probability && <span data-ledger-field="probability" data-leg-probability>{probability}</span>;
+  return <div data-ledger-facts data-mobile-facts data-mobile-prediction-row data-pick-state={pickState}
+    data-phone-facts-aligned={alignPhoneFacts || undefined} id={id} title={title}>
     {description && <VisuallyHidden>{description}</VisuallyHidden>}
-    {market && <span data-ledger-field="market" data-market-label title={market} aria-hidden={description ? true : undefined}>{market}</span>}
-    {source}
-    {pick && <strong data-ledger-field="prediction" data-pick-label data-pick-selection title={title ?? pick} aria-hidden={description ? true : undefined}>{pick}</strong>}
-    {probability && <span data-ledger-field="probability" data-leg-probability>{probability}</span>}
+    {alignPhoneFacts ? <>
+      <span data-mobile-market-source>{marketLabel}{source}</span>
+      <span data-mobile-pick-probability>{pickLabel}{probabilityLabel && <> {probabilityLabel}</>}</span>
+    </> : <>{marketLabel}{source}{pickLabel}{probabilityLabel}</>}
     {odds}
     {note && <span data-no-pick-label data-ledger-field="prediction" data-no-pick={reason ?? undefined}>{note}</span>}
   </div>;

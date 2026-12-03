@@ -2,10 +2,13 @@ import { presentMarketProbabilities, type AcceptedMarket, type MarketFamily, typ
 import type { FixtureSnapshot, liveClockPhases } from "./fixture-snapshot.ts";
 import { isCompletedFixtureStatus, isPlayedFinalStatus, selectionOccurred, type SettlementOutcomeStatus } from "./market-settlement.ts";
 import { recommendationMarket, type DisplayedMarketPick } from "./recommendation-view.ts";
-import { sameMarketOdds } from "./in-play-odds.ts";
+import { displayMarketOddsPrice, marketOddsPrice, sameMarketOdds } from "./in-play-odds.ts";
 import type { UtcInstant } from "./calendar.ts";
 import { isSlipMarketSelection, type SlipMarketFamily, type SlipMarketSelection } from "./slip-markets.ts";
 import { featuredSettlementTone, type FeaturedPrediction } from "./extended-markets.ts";
+import { isFeaturedPickSuppressed } from "./fixture-snapshot.ts";
+import { bestCardFamily } from "./feed-presentation.ts";
+import { defaultMarkets } from "./feed-query.ts";
 
 export function featuredCardPrediction(pick: FeaturedPrediction, publishedAt: UtcInstant | null, provisional: boolean) {
   const roundedPercent = Math.round(pick.probability * 100);
@@ -154,6 +157,64 @@ export function selectedCardPrice(fixture: FixtureSnapshot, family: MarketFamily
   const pick = fixture.forecast?.markets.find((entry) => entry.market.family === family);
   const selected = pick && (preferRecommendation ? recommendationMarket(pick.market, fixture.forecast?.recommendation) : pick.market);
   return selected ? fixture.prices?.find((entry) => entry.family === family && entry.selection === selected.selection) ?? null : null;
+}
+
+export function isPricedFallbackPick(pick: FeaturedPrediction | null | undefined): boolean {
+  return pick?.pricedFallback === true || pick?.tier === "priced-fallback";
+}
+
+type MatchCardPredictionOptions = Readonly<{
+  markets?: readonly MarketFamily[] | undefined; selectedFamily?: MarketFamily | undefined;
+  publishedMarket?: boolean; gated?: boolean; phoneFeed?: boolean; signedIn?: boolean; offline?: boolean;
+  snapshotPick?: CardSnapshotPick | undefined; lockedPrediction?: boolean;
+}>;
+
+/** Resolve the visible card fields and enforce the same access rules for presentation and sorting. */
+export function resolveMatchCardPrediction(fixture: FixtureSnapshot, {
+  markets, selectedFamily, publishedMarket = false, gated: requiresAccess = false, phoneFeed = false,
+  signedIn = false, offline = false, snapshotPick, lockedPrediction = false,
+}: MatchCardPredictionOptions) {
+  const eligible = markets && markets.length > 0 ? markets : selectedFamily ? [selectedFamily] : defaultMarkets;
+  const gatedForecast = fixture.forecast !== null && "gated" in fixture.forecast ? fixture.forecast : null;
+  const filtered = publishedMarket && !snapshotPick ? fixture.filteredPrediction : undefined;
+  const retrospective = publishedMarket && !snapshotPick && filtered === undefined && fixture.featuredPrediction === undefined ? fixture.retrospective : null;
+  const missingFilteredPick = filtered === null && gatedForecast === null;
+  const featuredSuppressed = fixture.featuredPrediction === undefined ? isFeaturedPickSuppressed(fixture) : fixture.featuredPrediction === null;
+  const missingFeaturedPick = publishedMarket && !snapshotPick && filtered === undefined && gatedForecast === null && featuredSuppressed;
+  const suppressPick = missingFilteredPick || missingFeaturedPick;
+  const featured = retrospective?.pick ?? filtered ?? (publishedMarket && !snapshotPick && !suppressPick
+    && (fixture.status === "scheduled" || fixture.featuredDecisionFrozen || isPricedFallbackPick(fixture.featuredPrediction)) ? fixture.featuredPrediction : null);
+  // Only a published eligible family is locked. A filter outside the gated families shows the no-pick reason.
+  const best = snapshotPick?.family ?? featured?.family ?? (suppressPick ? null : bestCardFamily(fixture, eligible, !publishedMarket));
+  const guestFeed = phoneFeed && !offline && !signedIn;
+  const gated = lockedPrediction || (snapshotPick ? requiresAccess || gatedForecast !== null
+    : !isCompletedFixtureStatus(fixture.status) && best !== null && (requiresAccess || gatedForecast !== null || guestFeed));
+  const shownFamily = best ?? eligible[0]!;
+  const coreFamily = shownFamily === "team-goals" ? "total-goals" : shownFamily;
+  const prediction = offline || gated || suppressPick ? null : snapshotPick ? snapshotCardPrediction(snapshotPick)
+    : featured ? featuredCardPrediction(featured, retrospective ? null : fixture.forecast?.publishedAt ?? null,
+      retrospective ? false : fixture.forecast?.provisional ?? true)
+      : selectedCardPrediction(fixture, coreFamily, !publishedMarket);
+  const observation = !prediction || snapshotPick || featured || fixture.marketOdds?.kind !== (fixture.status === "live" ? "in-play" : "pre-match")
+    ? null : fixture.marketOdds;
+  const selection = prediction?.item.market.selection;
+  const livePrice = selection && observation?.kind === "in-play" ? marketOddsPrice(observation, coreFamily, selection) : null;
+  const preMatchPrice = featured?.odds ?? (selection && fixture.status === "scheduled" && observation?.kind === "pre-match"
+    ? marketOddsPrice(observation, coreFamily, selection) : null);
+  const candidatePrice = retrospective || snapshotPick || !selection ? null : filtered
+    ? fixture.prices?.find((quote) => quote.family === filtered.key && quote.selection === selection) ?? null
+    : featured ? null : selectedCardPrice(fixture, coreFamily, !publishedMarket);
+  const storedPrice = !filtered && fixture.status === "live" && (!phoneFeed || !candidatePrice?.recovery) ? null : candidatePrice;
+  const replayPick = retrospective?.pick;
+  const historicalReplayPrice = selection && replayPick?.historicalOdds && replayPick.odds ? displayMarketOddsPrice(replayPick.odds) : null;
+  const confirmedPrice = retrospective ? historicalReplayPrice : filtered ? filtered.odds : featured?.odds && preMatchPrice
+    ? displayMarketOddsPrice(preMatchPrice) : fixture.status === "live" ? livePrice : preMatchPrice;
+  const price = !selection ? null : snapshotPick ? { price: snapshotPick.odds }
+    : confirmedPrice ? { price: confirmedPrice } : storedPrice;
+  const oddsKind = historicalReplayPrice ? "historical-pre-match"
+    : (price === storedPrice ? storedPrice?.recovery?.kind : undefined) ?? observation?.kind ?? ((featured?.odds || filtered) && price?.price ? "pre-match" : undefined);
+  return { gated, gatedForecast, filtered, retrospective, missingFilteredPick, missingFeaturedPick, featured,
+    shownFamily, coreFamily, prediction, selection, price, historicalReplayPrice, oddsKind };
 }
 
 export type LiveClock = { phase: (typeof liveClockPhases)[number]; minute: number | null; stoppageMinutes?: number | null; observedAt?: UtcInstant };

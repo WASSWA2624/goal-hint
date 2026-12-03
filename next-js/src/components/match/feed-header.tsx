@@ -5,7 +5,7 @@ import { AppBrandBar } from "@/components/navigation/app-brand-bar";
 import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { SectionHeader, sectionHeaderMetadata } from "@/components/ui/section-header";
 import { createPredictionWindow, utcInstantFromEpochMilliseconds, type ReportingDate } from "@/domain/calendar";
-import { matchFeedPageDefaults, resolveFeedDates, type FeedQuery, type FeedSort } from "@/domain/feed-query";
+import { resolveFeedDates, type FeedQuery } from "@/domain/feed-query";
 import { feedHeading } from "@/domain/feed-presentation";
 import { publicPolicy } from "@/domain/public-policy";
 import { createMessages } from "@/i18n/messages";
@@ -22,17 +22,11 @@ export function FeedHeader({ query, today, showAccount = false }: {
   </>;
 }
 
-export const feedSortOptions: readonly FeedSort[] = [
-  matchFeedPageDefaults.sort,
-  { by: "probability", direction: "desc" }, { by: "probability", direction: "asc" },
-  { by: "kickoff", direction: "asc" }, { by: "kickoff", direction: "desc" },
-];
-
 const ResultsBar = styled(SectionHeader)`
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   background: ${({ theme }) => theme.color.brandSoft};
-  border: ${({ theme }) => theme.phoneCardFrame.ruleWidth} solid ${({ theme }) => theme.phoneCardFrame.separator};
+  border-block-end: ${({ theme }) => theme.phoneCardFrame.ruleWidth} solid ${({ theme }) => theme.phoneCardFrame.separator};
   border-radius: ${({ theme }) => theme.radius.none};
 `;
 const TitleLine = styled.div`
@@ -82,7 +76,7 @@ export function ResultsToolbar({ query, today, total, first, last, publishedAt =
   const values = { shown: total === 0 || last < first ? "0" : `${messages.number(first)}–${messages.number(last)}`, total: total === null ? "" : messages.number(total) };
   return <ResultsBar data-results-header>
     <TitleLine>
-      <h2><span data-header-mobile>{messages.text("navigation.matches")}</span><span data-header-desktop>{messages.text("feed.results.title")}</span></h2>{" "}
+      <h2>{messages.text("feed.results.title")}</h2>{" "}
       <ResultsPeriod data-results-period data-from={range.startDate} data-to={range.endDate}
         title={publication === null ? undefined : messages.text("feed.results.latestPublication", { time: publication })}>
         <span data-header-mobile>{period}</span>

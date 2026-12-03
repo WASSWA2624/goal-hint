@@ -7,8 +7,7 @@ import { breadcrumbStructuredData, feedDiscovery, homeStructuredData, serializeS
 import { homeHref } from "@/domain/navigation";
 import { publicPolicy } from "@/domain/public-policy";
 import { createMessages } from "@/i18n/messages";
-import { applyFeedPageDefaults, defaultMatchFeedSort, getFeedToday, isFeedDatePreset, resolveFeedDates, serializeFeedQuery } from "@/domain/feed-query";
-import { feedQueryHref } from "@/domain/feed-query";
+import { applyFeedPageDefaults, feedQueryHref, getFeedToday, isFeedDatePreset, serializeFeedQuery } from "@/domain/feed-query";
 import { emptyFeedPerformanceReply, feedPerformanceApiHref, performanceFeedQuery, type FeedPerformanceSeed } from "@/domain/feed-performance-summary";
 import { synchronizeFeedStatusDates } from "@/domain/feed-controls";
 import { usesPremiumFeedOracle, withoutPremiumFeedOracle } from "@/domain/paywall";
@@ -106,9 +105,7 @@ export function createFeedRoute({ dated = false, read = readPublicMatchFeedList,
       if (!dated || query.status === "live" || period !== undefined) {
         const synchronized = synchronizeFeedStatusDates(query, today);
         if (period !== undefined || feedQueryHref(synchronized, today) !== feedQueryHref(query, today)) {
-          const sort = parameters.sort === undefined && parameters.dir === undefined
-            ? defaultMatchFeedSort(resolveFeedDates(synchronized, today).startDate, today) : synchronized.sort;
-          redirect(feedQueryHref({ ...synchronized, sort }, today));
+          redirect(feedQueryHref(synchronized, today));
         }
         query = synchronized;
       }

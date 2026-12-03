@@ -1,10 +1,11 @@
 "use client";
 
-import { Fragment, memo, Suspense, use, useCallback, useEffect, useLayoutEffect, useRef, useState, useTransition, type ReactNode } from "react";
+import { Fragment, memo, Suspense, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import styled from "styled-components";
 import { FeedAppliedSummary, FeedNote } from "@/components/match/feed-controls";
 import { FeedFilters } from "@/components/match/feed-filters";
+import { defaultFeedGrouping, FeedGroupingControls, type FeedGrouping } from "@/components/match/feed-grouping-controls";
 import { FeedHeader, ResultsToolbar } from "@/components/match/feed-header";
 import { plainClick } from "@/components/match/filter-parts";
 import { useLiveRefresh, useMatchesPullToRefresh } from "@/components/match/use-live-refresh";
@@ -15,7 +16,7 @@ import { useFeedRecovery } from "@/components/match/use-feed-recovery";
 import { useLiveFeedSearch } from "@/components/match/use-live-feed-search";
 import { usePublishedFeedMarkets } from "@/components/match/use-published-feed-markets";
 import { MatchCard } from "@/components/match/match-card";
-import { MatchCardList, MatchListDivider } from "@/components/match/match-card-list";
+import { MatchCardBoard, MatchFeedGroup, MatchListDivider } from "@/components/match/match-card-list";
 import { DocumentButtonLink, TextButton, TextLink } from "@/components/ui/controls";
 import { EmptyState } from "@/components/ui/feedback";
 import { joinedDesktopSections, Stack } from "@/components/ui/layout";
@@ -27,6 +28,7 @@ import { LoadingTheme } from "@/styles/loading-theme";
 import type { ReportingDate } from "@/domain/calendar";
 import { feedQueryHref, isFeedDatePreset, resolveFeedDates, type FeedQuery } from "@/domain/feed-query";
 import { synchronizeFeedStatusDates } from "@/domain/feed-controls";
+import { groupFeedMatches } from "@/domain/feed-grouping";
 import { publicPolicy } from "@/domain/public-policy";
 import { feedRowNumber, latestPredictionPublication } from "@/domain/feed-presentation";
 import type { FeedPageResult, MatchFeedResponse } from "@/domain/match-feed";
@@ -46,16 +48,7 @@ const FeedStack = styled(Stack)`
 const PerformanceSection = styled.div`min-inline-size: 0;`;
 const MatchResults = styled.div`
   display: grid;
-  gap: 0;
-  min-inline-size: 0;
-  ${media.phone} {
-    margin-inline: calc(-1 * var(--public-frame-band, 0px));
-    &:has(> [data-match-section]) {
-      row-gap: var(--gh-spacing-1);
-      background: ${({ theme }) => theme.header.gradient};
-    }
-  }
-  ${media.tablet} { > [data-results-header]:has(+ [data-match-section]) { border-block-end: 0; } }
+  grid-template-columns: minmax(0, 1fr);
 `;
 /** Pending navigations dim the list in place instead of inserting a line that shifts it. */
 const Results = styled(FeedStack)`
@@ -92,6 +85,7 @@ export function FeedSurfaceLoading({ query, today, summary }: LoadingSurface) {
           </Suspense> : placeholder}</PerformanceSection>} />
       </div>
       <VisuallyHidden role="status">{messages.text("feed.filters.loading")}</VisuallyHidden>
+      <FeedGroupingControls locale={query.locale} grouping={defaultFeedGrouping} />
       <MatchResults><ResultsToolbar query={query} today={today} total={null} first={0} last={0} /></MatchResults>
     </FeedStack></LoadingTheme>
   </FeedStateProvider>;
@@ -99,9 +93,9 @@ export function FeedSurfaceLoading({ query, today, summary }: LoadingSurface) {
 
 /** Memoized with stable callbacks, so header and filter state changes skip the list. */
 const FeedResults = memo(function FeedResults({ data: initial, query, today, enabled, searchPending,
-  onStatus, onRollover, onObservation, bindSummaryRefresh }: {
+  grouping, onStatus, onRollover, onObservation, bindSummaryRefresh }: {
   data: MatchFeedResponse; query: FeedQuery; today: ReportingDate; enabled: boolean;
-  searchPending: boolean; onRollover: () => void;
+  searchPending: boolean; grouping: FeedGrouping; onRollover: () => void;
   onObservation: (observation: FeedObservation) => void;
   onStatus: (href: string, message: string) => void;
   bindSummaryRefresh: (refresh: () => Promise<void>) => () => void;
@@ -131,8 +125,18 @@ const FeedResults = memo(function FeedResults({ data: initial, query, today, ena
       } else router.refresh();
     } });
   const first = feedRowNumber(view.firstPage, data.pageSize, 0);
-  // Row number of the first similar search result, when this search has any.
-  const similarFrom = data.search && data.search.similar > 0 ? data.search.exact + 1 : null;
+  const exactCount = data.search?.similar ? Math.min(records.length, Math.max(0, data.search.exact + 1 - first)) : records.length;
+  const gated = data.access.tier === "free", signedIn = data.access.signedIn;
+  const groups = useMemo(() => {
+    const options = { ...grouping, locale: query.locale, markets: query.markets, gated, signedIn };
+    const relevance = exactCount === records.length ? [records] : [records.slice(0, exactCount), records.slice(exactCount)];
+    let position = first;
+    return relevance.flatMap((rows, index) => groupFeedMatches(rows, options).map((group, groupIndex) => {
+      const entry = { group, position, similar: index === 1, showDivider: index === 1 && groupIndex === 0 };
+      position += group.records.length;
+      return entry;
+    }));
+  }, [exactCount, first, gated, grouping, query.locale, query.markets, records, signedIn]);
   return <FeedStack $gap="sm" ref={root} tabIndex={-1} role="region" aria-label={messages.text("feed.matchList")}
     aria-busy={foreground} data-feed-pages data-first-page={view.firstPage} data-last-page={view.lastPage}>
     <MatchResults data-feed-match-results data-feed-list-state={data.state} aria-busy={searchPending || foreground}>
@@ -140,19 +144,21 @@ const FeedResults = memo(function FeedResults({ data: initial, query, today, ena
         last={first + records.length - 1} publishedAt={latestPredictionPublication(records)} />
       {data.state !== "ready" && data.state !== "insufficient-data" && <EmptyState title={messages.text(`feed.state.${data.state}`)} description={data.message} />}
       {/* Logos stay lazy: an eager image would be hoisted as a third-party preload ahead of the page's own assets. */}
-      {records.length > 0 && <MatchCardList aria-label={messages.text("feed.matchList")} locale={query.locale} rowNumberMaximum={first + records.length - 1}>
-        {records.map((fixture, index) => <Fragment key={fixture.fixtureId}>
-          {/* Exact matches come first, so similar results start right after the last exact position. */}
-          {similarFrom !== null && first + index === Math.max(first, similarFrom) && <MatchListDivider title={messages.text("feed.search.similar")}
+      {groups.length > 0 && <MatchCardBoard locale={query.locale} rowNumberMaximum={first + records.length - 1}>
+        {groups.map(({ group, position, similar, showDivider }) => <Fragment key={similar ? `similar:${group.key}` : group.key}>
+          {showDivider && <MatchListDivider as="div" title={messages.text("feed.search.similar")}
             note={data.search?.exact === 0 ? messages.text("feed.search.noExact", { query: query.search }) : null} />}
-          <li>
-            <MatchCard fixture={fixture} gated={data.access.tier === "free"} signedIn={data.access.signedIn} analysisSlug={canonicalMatchSlug(fixture.homeTeam.name, fixture.awayTeam.name)}
-              markets={query.markets} publishedMarket phoneFeed locale={query.locale} position={first + index}
-              kickoffPassed={fixture.kickoffAt !== null && fixture.kickoffAt <= data.asOf}
-              titleNote={similarFrom !== null && first + index >= similarFrom ? messages.text("feed.search.similarItem") : undefined} />
-          </li>
+          <MatchFeedGroup group={group} locale={query.locale}>
+            {group.records.map((fixture, index) => <li key={fixture.fixtureId}>
+              <MatchCard fixture={fixture} gated={gated} signedIn={signedIn}
+                analysisSlug={canonicalMatchSlug(fixture.homeTeam.name, fixture.awayTeam.name)} markets={query.markets}
+                publishedMarket phoneFeed feedGrouping={grouping.groupBy} locale={query.locale} position={position + index} headingLevel={4}
+                kickoffPassed={fixture.kickoffAt !== null && fixture.kickoffAt <= data.asOf}
+                titleNote={similar ? messages.text("feed.search.similarItem") : undefined} />
+            </li>)}
+          </MatchFeedGroup>
         </Fragment>)}
-      </MatchCardList>}
+      </MatchCardBoard>}
     </MatchResults>
     {enabled && <FeedPagination firstPage={view.firstPage} shown={records.length} locale={query.locale} data={data}
       busy={searchPending || foreground} loadingMore={phase === "append"} appendError={appendError}
@@ -181,6 +187,7 @@ function FeedSurfaceContent({ query, today, result: initial, access, controls, p
   const refresh = useCallback(() => { router.refresh(); }, [router]);
   const recovery = useFeedRecovery({ initial, query, today, access, suspended: transitionPending, retryInitial, recheckAccess: refresh });
   const { result, cancel: cancelRecovery } = recovery;
+  const [grouping, setGrouping] = useState(defaultFeedGrouping);
   const premiumOnly = access.tier === "free";
   const [navigation, setNavigation] = useState<{ href: string; overdue?: true } | null>(null);
   useEffect(() => {
@@ -264,6 +271,7 @@ function FeedSurfaceContent({ query, today, result: initial, access, controls, p
         </Suspense>
       </PerformanceSection>} /></LoadingTheme>
     {controls}
+    <FeedGroupingControls locale={query.locale} grouping={grouping} onChange={setGrouping} />
     <VisuallyHidden role="status" aria-live="polite" aria-atomic="true">{announcement}</VisuallyHidden>
     <Results $gap="md" aria-busy={pending || recovery.initialRetryPending} data-feed-results
       data-feed-initial-retry={recovery.initialRetryPending ? true : undefined}
@@ -286,7 +294,7 @@ function FeedSurfaceContent({ query, today, result: initial, access, controls, p
       {searchFailure && <FeedNote>{searchFailure}{" "}<TextButton onClick={() => onSearchSubmit(text)}>{messages.text("feed.retry")}</TextButton></FeedNote>}
       {displayed && visible && <FeedResults key={feedQueryHref(visible.query, visible.today) + ":" + resolveFeedDates(visible.query, visible.today).startDate + ":" + visible.data.access.tier + ":" + visible.data.access.signedIn}
         data={displayed.data} query={displayed.query} today={displayed.today} enabled={enabled} onStatus={onPaginationStatus}
-        searchPending={searchPending} onRollover={cancel} onObservation={setObservation} bindSummaryRefresh={bindSummaryRefresh} />}
+        grouping={grouping} searchPending={searchPending} onRollover={cancel} onObservation={setObservation} bindSummaryRefresh={bindSummaryRefresh} />}
       {!result.error && pagination}
     </Results>
   </FeedStack>;

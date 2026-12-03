@@ -6,8 +6,10 @@ phone and desktop. Live selects Today in the active browsing zone, removes
 kickoff-time bounds and locks date/time controls until another status is selected.
 Status changes retain compatible filters and mirror past/future relative periods
 for Upcoming and Completed. Wholly incompatible explicit ranges are repaired.
-Matches opens with an empty search, All statuses, Today, latest kickoff first,
-all four markets and no league, country, time, probability or odds constraints.
+Matches opens with an empty search, All statuses, Today and the default market scope.
+It groups matches by exact local kickoff, earliest first, and sorts leagues
+alphabetically inside each section. League grouping uses country flags and league
+logos in the heading and defaults to earliest kickoff inside each competition.
 Reset restores those choices and the Predictions only default allowed by access,
 in the detected device zone, with fifty matches per page.
 
@@ -17,10 +19,10 @@ outcome cards lead directly into the date controls. Outcome controls keep the
 other filters and restart pagination. Legacy summary-only links use their
 requested day for both sections. Reset restores today’s matches and performance.
 
-Search and title spacing are compact on mobile and desktop, with a separate gap
-before the Matches/Predictions results header. That header reuses the match-card
-frame tokens and joins the first card. Controls retain their shared height and
-both theme palettes. [Match card layout](match-card.md).
+Search and title spacing stay compact on mobile and desktop. Group by and Sort by
+sit above the Predictions heading. Each section heading and row shares the
+header’s horizontal edges, with space between sections. Controls use the shared
+height and both theme palettes. [Match card layout](match-card.md).
 
 The dialog uses From/To date-times rather than a period or time-zone selector.
 Dates display as `04-JAN-2026` with 24-hour time and scrolling date/time columns.
@@ -163,7 +165,7 @@ one search row and its Advanced filters button, with transparent surroundings
 and shared spacing above and below. There is no separate gray filter panel.
 
 One **Advanced Filters** dialog owns status/result, combined From/To
-date-times in the device zone, sorting, Predictions only, markets, leagues,
+date-times in the device zone, Predictions only, markets, leagues,
 countries, probability bounds and inactive odds fields with an on-demand
 availability explanation.
 Each field renders once; desktop and mobile share the same draft and validation.

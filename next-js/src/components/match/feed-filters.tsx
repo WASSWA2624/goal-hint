@@ -2,7 +2,6 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { FilterDateTimeRow, FilterDialogSection, FilterFieldRow, FiltersDialog, FilterSection } from "@/components/ui/advanced-filter-dialog";
-import { SelectInput } from "@/components/ui/controls";
 import { DateTimeField } from "@/components/ui/date-time-field";
 import { FloatingField } from "@/components/ui/floating-field";
 import { MarketFilterChoice, MarketFilterControl } from "@/components/ui/market-filter-dialog";
@@ -16,7 +15,7 @@ import { createFeedMarketEditor, feedMarketDraftKey, type FeedMarketEditor } fro
 import type { FeedMarketPick } from "@/domain/feed-market-picks";
 import { compileFeedFilterDraft, feedFilterDraft, feedFilterDraftDays, feedFilterDraftIssues, feedFilterQueryTooLong, selectFeedFilterDraftDays, type FeedFilterDraft } from "@/domain/feed-filter-draft";
 import { countryOptions, leagueOptions } from "@/domain/feed-presentation";
-import { defaultMarkets, defaultMatchFeedSort, feedQueryRules, feedSortLabelKey, matchFeedPageDefaults, panelFilterCount, resolveFeedDates, serializeFeedQuery, type FeedQuery } from "@/domain/feed-query";
+import { defaultMarkets, feedQueryRules, matchFeedPageDefaults, panelFilterCount, resolveFeedDates, serializeFeedQuery, type FeedQuery } from "@/domain/feed-query";
 import type { MatchFeedResponse } from "@/domain/match-feed";
 import { matchesHref } from "@/domain/navigation";
 import { formatOddsHundredths, oddsRules } from "@/domain/odds";
@@ -29,7 +28,6 @@ import { useAppDispatch } from "@/state/hooks";
 import { DateNavigationFilters, DateStrip, DayStrip } from "./feed-dates";
 import { FeedMarketPickerDialog, feedMarketLabels } from "./feed-market-filters";
 import { FeedStatusSelect } from "./feed-query-selects";
-import { feedSortOptions } from "./feed-header";
 import { OptionLogo } from "./filter-parts";
 import { DialogContent, DraftDateFields, LocationFields, Muted, Panel } from "./feed-filter-styles";
 
@@ -77,7 +75,7 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
   const leagueList = useMemo(() => leagueOptions(leagues, createMessages(query.locale).text("match.competitionUnknown")), [leagues, query.locale]);
   const countryList = useMemo(() => countryOptions(leagues), [leagues]);
   const { startDate } = resolveFeedDates(query, today);
-  const defaultSort = defaultMatchFeedSort(startDate, today);
+  const defaultSort = matchFeedPageDefaults.sort;
   const count = panelFilterCount(query) + Number(query.status !== "all") + Number(!!query.result && (startDate < today || query.result !== matchFeedPageDefaults.result))
     + Number(query.dates.kind !== matchFeedPageDefaults.dates.kind)
     + Number(query.picks !== matchFeedPageDefaults.picks)
@@ -188,12 +186,6 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
               const next = selectFeedStatus(base, status, day);
               return feedFilterDraft(premiumOnly && status !== "finished" ? withoutPremiumFeedOracle(next) : next, day, deviceZone);
             }); }} />
-          <SelectInput label={messages.text("feed.sort.label")} value={`${draft.query.sort.by}-${draft.query.sort.direction}`} onChange={event => {
-            const sort = feedSortOptions.find(value => `${value.by}-${value.direction}` === event.currentTarget.value);
-            if (sort) setDraft(current => ({ ...current, query: { ...current.query, sort } }));
-          }}>{feedSortOptions.map(sort => <option key={`${sort.by}-${sort.direction}`} value={`${sort.by}-${sort.direction}`} disabled={locked && sort.by === "probability"}>
-            {messages.text(feedSortLabelKey(sort))}
-          </option>)}</SelectInput>
         </FilterFieldRow></FilterDialogSection>
         <FilterDialogSection><FilterSection>
           <legend>{messages.text("filters.dateTimeWindow")}</legend>

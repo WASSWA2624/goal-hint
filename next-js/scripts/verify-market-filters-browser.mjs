@@ -103,19 +103,14 @@ async function checkDialogWindow(dialog, layout, closeLabel, context, checkDraft
 
 async function checkFilterWindow(dialog, layout, screen, context) {
   if (screen === "matches") {
-    const sort = dialog.getByRole("combobox", { name: /^Sort by:/u });
-    await sort.click();
-    const options = dialog.getByRole("listbox", { name: "Sort by", exact: true });
-    const original = (await options.getByRole("option", { selected: true }).innerText()).trim();
-    const candidate = options.locator('[role="option"][aria-selected="false"]:not([aria-disabled="true"])').first();
-    const edited = (await candidate.innerText()).trim();
-    await candidate.click();
+    const status = dialog.locator("[data-feed-status]");
+    const original = await status.inputValue();
+    const edited = original === "all" ? "finished" : "all";
+    await status.selectOption(edited);
     await checkDialogWindow(dialog, layout, "Close filters", `${context} Filters`, async () => {
-      assert.equal(await dialog.getByRole("combobox", { name: `Sort by: ${edited}`, exact: true }).count(), 1,
-        `${context} resizing preserves the Filters draft`);
+      assert.equal(await status.inputValue(), edited, `${context} resizing preserves the Filters draft`);
     });
-    await sort.click();
-    await options.getByRole("option", { name: original, exact: true }).click();
+    await status.selectOption(original);
     return;
   }
 

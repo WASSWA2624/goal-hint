@@ -80,10 +80,6 @@ export function featuredPickStatusText(pick: FeaturedPrediction | null | undefin
   return null;
 }
 
-export function isPricedFallbackPick(pick: FeaturedPrediction | null | undefined): boolean {
-  return pick?.pricedFallback === true || pick?.tier === "priced-fallback";
-}
-
 export function FeaturedPickStatus({ pick, description, compact = false }: {
   pick: FeaturedPrediction | null | undefined; description: string | null; compact?: boolean;
 }) {

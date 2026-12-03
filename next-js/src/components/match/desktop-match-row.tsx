@@ -6,6 +6,7 @@ import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { toUtcIsoString, type UtcInstant } from "@/domain/calendar";
 import { countryDisplayName } from "@/domain/country-code";
 import type { ExtendedSettlementStatus } from "@/domain/extended-markets";
+import type { FeedGroupBy } from "@/domain/feed-grouping";
 import type { FixtureSnapshot } from "@/domain/fixture-snapshot";
 import { isPlayedFinalStatus } from "@/domain/market-settlement";
 import type { SlipMarketFamily } from "@/domain/slip-markets";
@@ -22,6 +23,8 @@ type RowCompetition = Readonly<Pick<FixtureSnapshot["competition"], "name" | "co
 
 export type DesktopMatchRowProps = Readonly<{
   fixtureId: string; locale: string; kickoffAt: UtcInstant | null;
+  /** A Matches section supplies this metadata for every row within it. */
+  feedGrouping?: FeedGroupBy | undefined;
   homeTeam: RowTeam; awayTeam: RowTeam; competition: RowCompetition;
   status: FixtureSnapshot["status"]; score: Readonly<{ home: number; away: number }> | null;
   shootout?: NonNullable<FixtureSnapshot["phaseScores"]>["shootout"];
@@ -46,8 +49,9 @@ export function DesktopMatchRow({ fixtureId, locale, kickoffAt, homeTeam, awayTe
   outcome, awaitingResult = false, market, pick, pickOdd, marketFamily, marketDescription, odds, probability, predictionAction, analysisHref, analysisLabel, headingLevel = 4, titleNote, position,
   matchState: suppliedMatchState, savedScore = false, scoreDescription: suppliedScoreDescription, regulationOnly = false, details,
   pickState, eagerLogos = false, offline = false, preview = false, messages, datePrefix, interactive = true, clockInBadge = false, compactMatch = false,
-  exactSettlement, probabilityInMarket = false, hideMetrics = false, kickoffPassed = false }: DesktopMatchRowProps) {
+  exactSettlement, probabilityInMarket = false, hideMetrics = false, kickoffPassed = false, feedGrouping }: DesktopMatchRowProps) {
   const m = messages ?? createMessages(locale), id = useId();
+  const showKickoff = feedGrouping !== "kickoff", showCompetition = feedGrouping !== "league";
   const final = isPlayedFinalStatus(status), clock = !offline && status === "live" ? liveClock : null;
   const halftime = status === "live" && clock?.phase === "half-time";
   const matchState = suppliedMatchState ?? (status === "scheduled" ? "upcoming" : halftime ? "halftime" : final ? "finished" : status);
@@ -58,14 +62,14 @@ export function DesktopMatchRow({ fixtureId, locale, kickoffAt, homeTeam, awayTe
   const title = `${home} ${m.text("match.versus")} ${away}`;
   const league = competition.name?.trim() || m.text("match.competitionUnknown"), country = countryDisplayName(competition.country) || "—";
   const detailsHref = offline ? undefined : analysisHref;
-  const iso = kickoffAt === null ? undefined : toUtcIsoString(kickoffAt);
+  const iso = !showKickoff || kickoffAt === null ? undefined : toUtcIsoString(kickoffAt);
   const scoreDescription = suppliedScoreDescription ?? (score ? m.text("match.scoreline", {
     label: m.text(status === "live" ? "match.liveScore" : "match.regulationScoreNote"), home, away,
     homeScore: m.number(score.home), awayScore: m.number(score.away),
   }) : status === "live" ? m.text("match.scoreUnknown") : final ? m.text("match.finalScoreUnknown") : undefined);
   const scoreTitle = (score || shootout) && status !== "live" ? suppliedScoreDescription ?? m.text("match.regulationScoreNote") : undefined;
   const clockTitle = regulationOnly ? m.text("match.regulationScoreNote") : visibleClock ? m.text(`match.clock.${clock.phase}`) : undefined;
-  const kickoffTitle = kickoffAt === null ? undefined : m.reportingInstant(kickoffAt);
+  const kickoffTitle = !showKickoff || kickoffAt === null ? undefined : m.reportingInstant(kickoffAt);
   const analysisTitle = [...new Set([analysisLabel ? `${analysisLabel}: ${title}` : m.text("match.analysisLabel", { home, away }), kickoffTitle, scoreTitle, clockTitle,
     marketDescription, m.text(`match.status.${status}`)].filter(Boolean))].join(" · ");
   const scoreProps = { id: `${id}-score`, "aria-label": scoreDescription, title: scoreTitle };
@@ -75,23 +79,28 @@ export function DesktopMatchRow({ fixtureId, locale, kickoffAt, homeTeam, awayTe
     : <span data-score {...scoreProps}>{status === "live" || final ? "–" : "VS"}</span>;
   const Heading = `h${headingLevel}` as "h2" | "h3" | "h4";
   const metricIds = hideMetrics ? ["pick"] : probabilityInMarket ? ["odds"] : ["odds", "probability"];
-  const descriptionIds = ["date", "time", "country", "league", "score", ...(visibleClock || clockText ? ["clock"] : []),
+  const descriptionIds = [...(showKickoff ? ["date", "time"] : []), ...(showCompetition ? ["country", "league"] : []),
+    "score", ...(visibleClock || clockText ? ["clock"] : []),
     ...(predictionAction ? ["access"] : ["market", ...metricIds]), "status", ...(details ? ["details"] : [])]
     .map((name) => `${id}-${name}`).join(" ");
   return <div data-desktop-row data-desktop-design="aligned-ledger" data-desktop-preview-row={preview || undefined}
     data-fixture-id={preview ? undefined : fixtureId} data-market={marketFamily} data-outcome={outcome} data-pick-state={pickState}
-    data-row-hide-metrics={hideMetrics || undefined}
+    data-row-hide-metrics={hideMetrics || undefined} data-feed-grouping={feedGrouping}
     data-status={status} data-match-state={matchState} data-numbered-date={datePrefix ? "" : undefined}
     role="group" tabIndex={-1} aria-labelledby={`${id}-teams`} aria-describedby={descriptionIds}>
-    {datePrefix ? <span data-row-date data-kickoff-unknown={kickoffAt === null ? "" : undefined} id={`${id}-date`}>
-      {datePrefix}{kickoffAt === null ? <span>{m.text("match.kickoffUnknown")}</span>
-        : <time data-match-kickoff dateTime={iso} title={kickoffTitle}>{m.shortKickoffDate(kickoffAt, true)}</time>}
-    </span> : kickoffAt === null ? <span data-row-date data-kickoff-unknown id={`${id}-date`}>{m.text("match.kickoffUnknown")}</span>
-      : <time data-row-date id={`${id}-date`} dateTime={iso} title={kickoffTitle}>{m.shortKickoffDate(kickoffAt, true)}</time>}
-    {kickoffAt === null ? <span data-row-time id={`${id}-time`} hidden>—</span>
-      : <time data-row-time id={`${id}-time`} dateTime={iso}>{m.kickoffTime(kickoffAt)}</time>}
-    <span data-row-country id={`${id}-country`}><CompetitionCountryFlag country={competition.country} url={competition.countryFlagUrl} offline={offline} /><TruncatedText interactive={interactive} text={country} href={detailsHref} /></span>
-    <span data-row-league id={`${id}-league`}><CompetitionLogo country={competition.country} url={offline ? undefined : competition.logoUrl} eager={eagerLogos} size={14} /><TruncatedText interactive={interactive} text={league} href={detailsHref} /></span>
+    {showKickoff && <>
+      {datePrefix ? <span data-row-date data-kickoff-unknown={kickoffAt === null ? "" : undefined} id={`${id}-date`}>
+        {datePrefix}{kickoffAt === null ? <span>{m.text("match.kickoffUnknown")}</span>
+          : <time data-match-kickoff dateTime={iso} title={kickoffTitle}>{m.shortKickoffDate(kickoffAt, true)}</time>}
+      </span> : kickoffAt === null ? <span data-row-date data-kickoff-unknown id={`${id}-date`}>{m.text("match.kickoffUnknown")}</span>
+        : <time data-row-date id={`${id}-date`} dateTime={iso} title={kickoffTitle}>{m.shortKickoffDate(kickoffAt, true)}</time>}
+      {kickoffAt === null ? <span data-row-time id={`${id}-time`} hidden>—</span>
+        : <time data-row-time id={`${id}-time`} dateTime={iso}>{m.kickoffTime(kickoffAt)}</time>}
+    </>}
+    {showCompetition && <>
+      <span data-row-country id={`${id}-country`}><CompetitionCountryFlag country={competition.country} url={competition.countryFlagUrl} offline={offline} /><TruncatedText interactive={interactive} text={country} href={detailsHref} /></span>
+      <span data-row-league id={`${id}-league`}><CompetitionLogo country={competition.country} url={offline ? undefined : competition.logoUrl} eager={eagerLogos} size={14} /><TruncatedText interactive={interactive} text={league} href={detailsHref} /></span>
+    </>}
     <Heading data-row-teams id={`${id}-teams`} aria-label={titleNote ? `${title}, ${titleNote}` : title}>
       {position !== undefined && <VisuallyHidden data-row-number>{m.number(position)}. </VisuallyHidden>}
       <span data-home><TruncatedText interactive={interactive} text={home} href={detailsHref} /><TeamLogo name={home} url={offline ? undefined : homeTeam.logoUrl ?? undefined} eager={eagerLogos} size={14} /></span>

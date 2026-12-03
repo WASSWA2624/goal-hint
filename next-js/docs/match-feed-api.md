@@ -43,9 +43,10 @@ The established `src/domain/feed-query.ts` contract is reused. Unknown or
 duplicate parameters and incompatible combinations are rejected before database
 access. All SQL values, limits and offsets are bound parameters.
 
-These are API defaults. The Matches page supplies Today and Live first when
-those choices are absent. Dated archive routes retain their named dates and
-kickoff default. Explicit page choices remain authoritative.
+These are API defaults. Matches supplies Today and ascending kickoff order
+when date and order are absent. Dated archive routes retain their named dates.
+Explicit order parameters preserve the underlying page order for existing links.
+The page groups and sorts the loaded results separately.
 
 | Parameter | Contract |
 | --- | --- |

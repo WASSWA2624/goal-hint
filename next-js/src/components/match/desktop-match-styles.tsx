@@ -61,6 +61,18 @@ export const desktopMatchBaseStyles = css`
   @media (pointer: coarse) { [data-desktop-row] { min-block-size: var(--gh-size-11); } }
 `;
 
+/** Grouped feed rows preserve the ledger grid and give the removed tracks to the remaining columns. */
+export const feedMatchColumns = css`
+  --feed-kickoff-columns: var(--gh-size-20) var(--gh-size-16_8);
+  --feed-competition-columns: minmax(var(--gh-size-12), 0.5fr) minmax(var(--gh-size-14), 0.65fr);
+  --feed-context-columns: var(--feed-kickoff-columns) var(--feed-competition-columns);
+  --desktop-columns: var(--feed-context-columns) minmax(var(--gh-size-52), 2fr) minmax(var(--gh-size-34), 0.7fr)
+    minmax(var(--gh-size-45), 1fr) var(--gh-size-24);
+
+  &[data-feed-grouping="kickoff"] { --feed-context-columns: var(--feed-competition-columns); }
+  &[data-feed-grouping="league"] { --feed-context-columns: var(--feed-kickoff-columns); }
+`;
+
 /** The approved Aligned ledger presentation is identical in every desktop match context. */
 export const alignedLedgerStyles = css`
   --review-date-width: var(--gh-size-22);

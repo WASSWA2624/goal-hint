@@ -10,16 +10,17 @@ import styled, { css } from "styled-components";
 import { toUtcIsoString } from "@/domain/calendar";
 import { countryCode, countryDisplayName, countryShortName } from "@/domain/country-code";
 import { compactLeagueName } from "@/domain/compact-fixture-label";
-import { bestCardFamily, noPickReason } from "@/domain/feed-presentation";
-import { defaultMarkets } from "@/domain/feed-query";
+import type { FeedGroupBy } from "@/domain/feed-grouping";
+import { noPickReason } from "@/domain/feed-presentation";
 import { bookmakerOddsSource } from "@/domain/detail-presentation";
 import { featuredSettlementTone } from "@/domain/extended-markets";
-import { isFeaturedPickSuppressed, type FixtureSnapshot } from "@/domain/fixture-snapshot";
-import { displayMarketOddsPrice, marketOddsPrice } from "@/domain/in-play-odds";
-import { cardResultStatus, featuredCardPrediction, hasFinalScoreStatus, matchCardScore, sameCardFixture, selectedCardPrediction, selectedCardPrice, snapshotCardPrediction, type CardSnapshotPick } from "@/domain/match-card";
+import type { FixtureSnapshot } from "@/domain/fixture-snapshot";
+import { displayMarketOddsPrice } from "@/domain/in-play-odds";
+import { cardResultStatus, featuredCardPrediction, hasFinalScoreStatus, isPricedFallbackPick, matchCardScore,
+  resolveMatchCardPrediction, sameCardFixture, selectedCardPrediction, selectedCardPrice, snapshotCardPrediction,
+  type CardSnapshotPick } from "@/domain/match-card";
 import { liveClockLabel } from "@/domain/match-clock";
 import type { MarketFamily } from "@/domain/markets";
-import { isCompletedFixtureStatus } from "@/domain/market-settlement";
 import { matchHref } from "@/domain/navigation";
 import type { PredictionResult } from "@/domain/performance-summary";
 import { marketDisplayName, marketDisplayPick, slipMarketDisplayContext } from "@/domain/prediction-label";
@@ -34,9 +35,9 @@ import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { ChevronIcon } from "./match-icons";
 import { CompetitionCountryFlag, CompetitionLogo } from "./competition-media";
 import { confidenceScoreLabel, FeaturedPickStatus, FeaturedPriceValue, FeaturedProbability, featuredPickStatusText,
-  featuredPriceValueText, ForecastSourceLabel, isPricedFallbackPick } from "./forecast-labels";
+  featuredPriceValueText, ForecastSourceLabel } from "./forecast-labels";
 import { teamStackStyles } from "./team-stack-styles";
-import { MobileMatchCompetition, MobileMatchKickoff, MobileMatchPrediction, MobileMatchup, mobileMatchCardStyles } from "./mobile-match-card";
+import { groupedPhoneMatchCardStyles, MobileMatchCompetition, MobileMatchKickoff, MobileMatchPrediction, MobileMatchup, mobileMatchCardStyles } from "./mobile-match-card";
 import { matchTableColumns, matchTableGap } from "./match-columns";
 import { TeamLogo } from "./team-logo";
 import { ProbabilityBar } from "./prediction-presentation";
@@ -71,6 +72,8 @@ export type MatchCardProps = {
   position?: number;
   /** The Matches feed uses compact prediction facts and its own kickoff and score layout on phones. */
   phoneFeed?: boolean;
+  /** A Matches section supplies this metadata for every card within it. */
+  feedGrouping?: FeedGroupBy | undefined;
   /** The scheduled kickoff has passed as of the feed observation. */
   kickoffPassed?: boolean;
   /** Appended to the card's accessible title, such as "similar result" for an approximate search match. */
@@ -162,7 +165,8 @@ const Card = styled.article<{ $headerResult?: HeaderResult | undefined }>`
     font-size: var(--gh-font-body);
     &[data-mobile-match-card] {
       [data-mobile-kickoff], [data-mobile-kickoff] time, [data-mobile-teams], [data-mobile-score],
-      [data-mobile-country], [data-mobile-league], [data-mobile-prediction-row] { display: contents; }
+      [data-mobile-country], [data-mobile-league], [data-mobile-prediction-row],
+      [data-mobile-market-source], [data-mobile-pick-probability] { display: contents; }
       [data-mobile-date], [data-desktop-kickoff-date] { grid-area: 1 / 2; }
       [data-mobile-clock] { grid-area: 2 / 2; }
       [data-mobile-competition] { display: contents; }
@@ -176,16 +180,21 @@ const Card = styled.article<{ $headerResult?: HeaderResult | undefined }>`
         grid-column: 3; padding-inline-start: var(--gh-spacing-5);
       }
       [data-mobile-versus] { grid-area: 2 / 5; justify-self: center; }
-      [data-mobile-prediction-row] > * { grid-row: 2; min-inline-size: 0; }
-      [data-mobile-prediction-row] > [data-ledger-field="market"] { ${ellipsis} grid-column: 7; }
-      [data-mobile-prediction-row] > [data-forecast-source] { grid-column: 8; justify-self: start; }
-      [data-mobile-prediction-row] > [data-ledger-field="prediction"] { ${ellipsis} grid-column: 8; }
-      [data-mobile-prediction-row]:has(> [data-forecast-source]) > [data-ledger-field="prediction"] { padding-inline-start: var(--gh-spacing-5); }
-      [data-mobile-prediction-row] > [data-leg-probability] { grid-column: 10; }
-      [data-mobile-prediction-row] > [data-leg-odds] { grid-column: 9; }
+      :is([data-mobile-prediction-row], [data-mobile-market-source], [data-mobile-pick-probability]) {
+        > * { grid-row: 2; min-inline-size: 0; }
+        > [data-ledger-field="market"] { ${ellipsis} grid-column: 7; }
+        > [data-forecast-source] { grid-column: 8; justify-self: start; }
+        > [data-ledger-field="prediction"] { ${ellipsis} grid-column: 8; }
+        > [data-leg-probability] { grid-column: 10; }
+        > [data-leg-odds] { grid-column: 9; }
+      }
+      [data-mobile-prediction-row]:has([data-forecast-source]) [data-ledger-field="prediction"] { padding-inline-start: var(--gh-spacing-5); }
     }
   }
-  ${media.phone} { &[data-phone-feed-card] [data-mobile-kickoff] [data-match-number] { display: none; } }
+  ${media.phone} {
+    &[data-phone-feed-card] [data-ledger-meta] [data-match-number] { display: none; }
+    &[data-phone-feed-card][data-feed-grouping] { ${groupedPhoneMatchCardStyles} }
+  }
   ${wideTable} { grid-template-columns: ${matchTableColumns.full}; }
   /* Touch taps would otherwise leave a stuck tint after returning to the list. */
   ${media.hover} { &:hover { background: var(--match-card-hover, ${({ theme }) => theme.color.rowHover}); } }
@@ -637,36 +646,22 @@ function DesktopCard(props: ComponentProps<typeof DesktopMatchRow>) {
 }
 
 function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, markets, publishedMarket = false, selectedFamily, locale: requestedLocale,
-  headingLevel = 2, eagerLogos = false, position, phoneFeed = false, titleNote, offline = false, snapshotPick, lockedPrediction = false,
+  headingLevel = 2, eagerLogos = false, position, phoneFeed = false, feedGrouping, titleNote, offline = false, snapshotPick, lockedPrediction = false,
   signedIn = false, interactive = true, accessReturnTo, kickoffPassed = false }: MatchCardProps) {
   const locale = resolveLocale(requestedLocale);
   const messages = createMessages(locale);
   const titleId = `gh-match-${useId()}`;
   const desktop = useContext(MatchCardLayoutContext);
-  const eligible = markets && markets.length > 0 ? markets : selectedFamily ? [selectedFamily] : defaultMarkets;
-  const gatedForecast = fixture.forecast !== null && "gated" in fixture.forecast ? fixture.forecast : null;
-  const filtered = publishedMarket && !snapshotPick ? fixture.filteredPrediction : undefined;
-  const retrospective = publishedMarket && !snapshotPick && filtered === undefined && fixture.featuredPrediction === undefined ? fixture.retrospective : null;
-  const missingFilteredPick = filtered === null && gatedForecast === null;
-  const featuredSuppressed = fixture.featuredPrediction === undefined ? isFeaturedPickSuppressed(fixture) : fixture.featuredPrediction === null;
-  const missingFeaturedPick = publishedMarket && !snapshotPick && filtered === undefined && gatedForecast === null && featuredSuppressed;
-  const suppressPick = missingFilteredPick || missingFeaturedPick;
-  const featured = retrospective?.pick ?? filtered ?? (publishedMarket && !snapshotPick && !suppressPick
-    && (fixture.status === "scheduled" || fixture.featuredDecisionFrozen || isPricedFallbackPick(fixture.featuredPrediction)) ? fixture.featuredPrediction : null);
-  // Only a published eligible family is locked: forecast null means none was published, and the gated families already
-  // name the published markets, so a filter outside them shows the user's no-prediction reason.
-  const best = snapshotPick?.family ?? featured?.family ?? (suppressPick ? null : bestCardFamily(fixture, eligible, !publishedMarket));
-  const guestFeed = phoneFeed && !offline && !signedIn;
-  const gated = lockedPrediction || (snapshotPick ? requiresAccess || gatedForecast !== null
-    : !isCompletedFixtureStatus(fixture.status) && best !== null && (requiresAccess || gatedForecast !== null || guestFeed));
+  const { gated, gatedForecast, filtered, retrospective, missingFilteredPick, missingFeaturedPick, featured,
+    shownFamily, coreFamily, prediction, selection, price, historicalReplayPrice, oddsKind } = resolveMatchCardPrediction(fixture, {
+    markets, selectedFamily, publishedMarket, gated: requiresAccess, phoneFeed, signedIn, offline, snapshotPick, lockedPrediction,
+  });
   const feedLocked = phoneFeed && !offline && gated;
   const detailHref = matchHref(fixture.fixtureId, analysisSlug, locale);
   const unlockReturnTo = accessReturnTo ?? detailHref;
   const unlockTarget = accessReturnTo ? "slip" : "prediction";
   const accessLabel = gated ? unlockLabel(messages, unlockTarget, signedIn) : null;
   const targetHref = gated ? subscriptionHref(signedIn, unlockReturnTo) : detailHref;
-  const shownFamily = best ?? eligible[0]!;
-  const coreFamily = shownFamily === "team-goals" ? "total-goals" : shownFamily;
   const publicChance = gatedForecast?.probabilities.find((entry) => entry.family === shownFamily)?.probability;
   const publicChanceLabel = publicChance === undefined ? "—" : messages.number(publicChance, { style: "percent", maximumFractionDigits: 0 });
   const home = fixture.homeTeam.name?.trim() || messages.text("match.homeUnknown");
@@ -676,35 +671,13 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
   const country = fixture.competition.country?.trim();
   const countryName = countryDisplayName(country);
   const flagUrl = countryFlagUrl(fixture);
-  const prediction = offline || gated || suppressPick ? null : snapshotPick ? snapshotCardPrediction(snapshotPick)
-    : featured ? featuredCardPrediction(featured, retrospective ? null : fixture.forecast?.publishedAt ?? null,
-      retrospective ? false : fixture.forecast?.provisional ?? true)
-      : selectedCardPrediction(fixture, coreFamily, !publishedMarket);
-  const observation = !prediction || snapshotPick || featured || fixture.marketOdds?.kind !== (fixture.status === "live" ? "in-play" : "pre-match")
-    ? null : fixture.marketOdds;
-  const selection = prediction?.item.market.selection;
-  const livePrice = selection && observation?.kind === "in-play" ? marketOddsPrice(observation, coreFamily, selection) : null;
-  const preMatchPrice = featured?.odds ?? (selection && fixture.status === "scheduled" && observation?.kind === "pre-match"
-    ? marketOddsPrice(observation, coreFamily, selection) : null);
-  const candidatePrice = retrospective || snapshotPick || !selection ? null : filtered
-    ? fixture.prices?.find((quote) => quote.family === filtered.key && quote.selection === selection) ?? null
-    : featured ? null : selectedCardPrice(fixture, coreFamily, !publishedMarket);
-  const storedPrice = !filtered && fixture.status === "live" && (!phoneFeed || !candidatePrice?.recovery) ? null : candidatePrice;
-  const replayPick = retrospective?.pick;
-  const historicalReplayPrice = selection && replayPick?.historicalOdds && replayPick.odds ? displayMarketOddsPrice(replayPick.odds) : null;
-  const confirmedPrice = retrospective ? historicalReplayPrice : filtered ? filtered.odds : featured?.odds && preMatchPrice
-    ? displayMarketOddsPrice(preMatchPrice) : fixture.status === "live" ? livePrice : preMatchPrice;
-  const price = !selection ? null : snapshotPick ? { price: snapshotPick.odds }
-    : confirmedPrice ? { price: confirmedPrice } : storedPrice;
   const shownPrice = price?.price;
-  const oddsKind = historicalReplayPrice ? "historical-pre-match"
-    : (price === storedPrice ? storedPrice?.recovery?.kind : undefined) ?? observation?.kind ?? ((featured?.odds || filtered) && shownPrice ? "pre-match" : undefined);
   const oddsCaption = messages.text("details.odds");
   const stackOddsCaption = `${oddsCaption}:`;
   const stackProbabilityCaption = `${messages.text("match.columns.probabilityCompact")}:`;
   const oddsLabel = retrospective && historicalReplayPrice ? messages.text("touchline.recoveredOdds")
     : oddsKind === "pre-match" || oddsKind === "historical-pre-match" ? messages.text("touchline.preMatchOdds") : oddsCaption;
-  const quote = featured?.featuredQuote ?? (retrospective?.featuredDecisionSealed ? replayPick?.historicalOdds : undefined);
+  const quote = featured?.featuredQuote ?? (retrospective?.featuredDecisionSealed ? retrospective.pick.historicalOdds : undefined);
   const oddsDescription = `${oddsLabel}: ${shownPrice ?? messages.text("outcome.unavailable")}${shownPrice && quote ? ` · ${bookmakerOddsSource(quote, messages)}` : ""}`;
   const valueDescription = featuredPriceValueText(featured, price?.price, messages);
   const mobileSource = prediction?.item.market.source;
@@ -786,7 +759,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
     const publication = !phoneFeed && prediction && [retrospective ? messages.text("touchline.retrospective") : source ? messages.text(`market.source.${source}`) : null,
       prediction.provisional ? messages.text("match.provisional") : null,
       prediction.publishedAt !== null ? `${messages.text("match.published")}: ${messages.reportingInstant(prediction.publishedAt)}` : null].filter(Boolean).join(" · ");
-    return <DesktopCard fixtureId={fixture.fixtureId} locale={locale} kickoffAt={fixture.kickoffAt} hideMetrics={phoneFeed}
+    return <DesktopCard fixtureId={fixture.fixtureId} locale={locale} kickoffAt={fixture.kickoffAt} hideMetrics={phoneFeed} feedGrouping={feedGrouping}
       homeTeam={{ name: fixture.homeTeam.name, logoUrl: isSafeRemoteImageUrl(fixture.homeTeam.logoUrl) ? fixture.homeTeam.logoUrl : null }}
       awayTeam={{ name: fixture.awayTeam.name, logoUrl: isSafeRemoteImageUrl(fixture.awayTeam.logoUrl) ? fixture.awayTeam.logoUrl : null }}
       competition={{ name: fixture.competition.name, country: fixture.competition.country,
@@ -834,11 +807,12 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
     $headerResult={headerResult} data-match-header-result={headerResult}
     data-status={fixture.status} data-mobile-locked={gated && !offline ? "" : undefined}
     data-mobile-match-card={redesignedMobile ? "" : undefined} data-mobile-design={redesignedMobile ? "fixture" : "team-stack"}
-    data-numbered={position !== undefined ? "" : undefined} data-phone-feed-card={phoneFeed || undefined}>
+    data-numbered={position !== undefined ? "" : undefined} data-phone-feed-card={phoneFeed || undefined} data-feed-grouping={feedGrouping}>
     <VisuallyHidden as={`h${headingLevel}`} id={titleId}>{titleNote ? `${title}, ${titleNote}` : title}</VisuallyHidden>
     {redesignedMobile ? <Meta data-ledger-meta>
-      <DeviceMatchKickoff kickoff={fixture.kickoffAt} locale={locale} prefix={index} desktopDateWithYear={phoneFeed} />
-      <MobileMatchCompetition country={country} league={competition} logo={fixture.competition.logoUrl} flag={flagUrl} offline={offline} />
+      {feedGrouping !== "kickoff" && <DeviceMatchKickoff kickoff={fixture.kickoffAt} locale={locale} prefix={index} desktopDateWithYear={phoneFeed} />}
+      {feedGrouping !== "league" && <MobileMatchCompetition country={country} league={competition} logo={fixture.competition.logoUrl}
+        flag={flagUrl} offline={offline} prefix={feedGrouping === "kickoff" ? index : undefined} />}
     </Meta> : <Meta data-ledger-meta>
       {index}
       <CardKickoff kickoff={fixture.kickoffAt} locale={locale} />
@@ -853,6 +827,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
     {redesignedMobile ? <MobileMatchup home={homeTeam} away={awayTeam} center={progress} />
       : <Teams data-ledger-teams>{homeTeam}{awayTeam}{progress}</Teams>}
     {redesignedMobile ? !gated && (pick ? <MobileMatchPrediction market={family} pick={pick} probability={inlineProbability}
+      alignPhoneFacts={phoneFeed && feedGrouping !== undefined}
       source={phoneFeed ? sourceMarker : mobileSource ? <ForecastSourceLabel source={mobileSource} messages={messages} /> : null}
       odds={pickOdd ?? (snapshotPick && shownPrice ? <span data-ledger-field="odds" data-leg-odds title={oddsDescription}>
         <span data-number-label>{oddsCaption}: </span><strong>{shownPrice}</strong>

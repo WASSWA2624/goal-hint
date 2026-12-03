@@ -319,10 +319,10 @@ test("card picks use the shared display mode and retain the access messages", as
   assert.equal(messages.text("paywall.unlockPredictionPrice", { price: "1,000" }), "Unlock for UGX 1,000");
 });
 
-test("Clean ledger kickoff precedes league metadata and uses the shared date and 24-hour clock with zone", async () => {
+test("Clean ledger uses the shared kickoff format and omits metadata supplied by a section heading", async () => {
   const source = await cardSource;
   const shared = await readFile(new URL("../src/components/match/mobile-match-card.tsx", import.meta.url), "utf8");
-  assert.match(source, /<Meta data-ledger-meta>\s*<\w+Kickoff kickoff=\{fixture\.kickoffAt\} [^>]+\/>\s*<MobileMatchCompetition /u);
+  assert.match(source, /<Meta data-ledger-meta>\s*\{feedGrouping !== "kickoff" && <DeviceMatchKickoff kickoff=\{fixture\.kickoffAt\} [^>]+\/>\}\s*\{feedGrouping !== "league" && <MobileMatchCompetition /u);
   assert.match(source, /<Meta data-ledger-meta>\s*\{index\}\s*<CardKickoff [^>]+\/>\s*<League /u);
   assert.match(shared, /data-mobile-date[^>]*>\{messages\.shortKickoffDate\(kickoff, true, "weekday"\)\}/u);
   assert.match(shared, /messages\.kickoffTime\(kickoff\)/u);

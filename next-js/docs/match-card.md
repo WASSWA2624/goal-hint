@@ -12,7 +12,7 @@ Import directly from the owning module under `@/components/match`:
 
 | Module | Public contract |
 | --- | --- |
-| `match-card` | `MatchCard`, `MatchCardProps`: validated `fixture`, canonical `analysisSlug`, optional eligible `markets`/`selectedFamily`, locale, heading level 2–4, lazy/eager logos, one-based `position`, access state and original `snapshotPick`. The `phoneFeed` option selects the Matches layout on phones. The card owns the authorized pick/gating projection and chooses the list's responsive presentation. |
+| `match-card` | `MatchCard`, `MatchCardProps`: validated `fixture`, canonical `analysisSlug`, optional eligible `markets`/`selectedFamily`, locale, heading level 2–4, lazy/eager logos, one-based `position`, access state and original `snapshotPick`. The `phoneFeed` option selects the Matches layout on phones. `feedGrouping` removes the context supplied by the group heading. The card shares its authorized pick projection with section sorting and chooses the list's responsive presentation. |
 | `match-card-list` | `MatchCardList`: native list with caller-supplied `li` children, optional locale and row-number maximum. It owns one `useDesktopLayout` subscription and provides the result through `MatchCardLayoutContext` to every card. |
 | `match-card-layout` | The shared layout context defaults to the original card presentation during server rendering and hydration. A standalone `MatchCard` also keeps that fallback. No per-card media subscription is needed. |
 | `desktop-match-row` | `DesktopMatchRow`: the shared desktop renderer for feed fixtures and slip selections. Inputs are supplied teams/competition, kickoff, score, match status/clock and already-authorized market, odds, probability and outcome. It selects no forecast and fabricates no missing facts. |
@@ -30,6 +30,8 @@ observations can update the score/clock/result without replacing that original
 selection. Feed fixtures are passed directly through the existing `MatchCard`
 projection; they are never converted into artificial slip selections or a
 manufactured forecast distribution.
+
+Matches uses Joined Cards and Banded Ledger as full-width sections under the Predictions header. Kickoff sections own the exact date and time, while league sections own the league logo, name, country flag and country name. Cards display the remaining context. Grouped phone cards place the market and method at the left, the pick and probability in the middle and the odds at the right edge shared by the status and scores. Matches uses one layout subscription for all sections.
 
 The responsive switch follows the existing `SlipCard` pattern: server HTML
 contains one original card for each fixture. After hydration, the list selects

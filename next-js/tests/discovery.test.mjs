@@ -97,15 +97,16 @@ test('canonical origin is fixed and genuine pagination retains its dated page id
   // An explicit all-fixture page cannot canonicalize to a page that defaults to predictions only.
   assert.equal(feedDiscovery(query({}), today).path, '/en/matches?picks=all&when=last-30-days&sort=kickoff');
   assert.equal(feedDiscovery(query({ page: '2' }), today).path, '/en/matches?page=2&picks=all&when=last-30-days&sort=kickoff');
-  assert.equal(feedDiscovery(query({ when: 'today', sort: 'live-first' }), today).path, '/en/matches');
+  assert.equal(feedDiscovery(browsingQuery({ when: 'today' }), today).path, '/en/matches');
   assert.equal(feedDiscovery(query({ when: 'today', sort: 'kickoff' }), today).eligible, false);
   assert.equal(feedDiscovery(browsingQuery({ when: 'tomorrow', page: '3', result: 'all' }), today).path, '/en/predictions/2026-10-10?page=3');
   assert.equal(feedDiscovery(browsingQuery({ date: '2026-10-08' }), today).path, '/en/predictions/2026-10-08');
   for (const values of [{ q: '<script>' }, { league: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }, { status: 'live' },
-    { market: 'total-goals' }, { market: 'match-result', sort: 'probability' }, { dir: 'asc' }, { pageSize: '10' }, { when: 'next-7-days' }]) {
-    assert.equal(feedDiscovery(query(values), today).eligible, false);
-    assert.equal(feedMetadata(query(values), today, populated, approved).robots.index, false);
+    { market: 'total-goals' }, { market: 'match-result', sort: 'probability' }, { dir: 'desc' }, { when: 'next-7-days' }]) {
+    assert.equal(feedDiscovery(browsingQuery(values), today).eligible, false);
+    assert.equal(feedMetadata(browsingQuery(values), today, populated, approved).robots.index, false);
   }
+  assert.equal(feedDiscovery(query({ when: 'today', dir: 'asc', pageSize: '10' }), today).eligible, false);
   assert.equal(feedDiscovery(query({ dir: 'desc' }), today).path, '/en/matches?picks=all&when=last-30-days&sort=kickoff');
   assert.equal(feedDiscovery(query({ sort: 'live-first' }), today).eligible, false);
 });
@@ -129,7 +130,7 @@ test('rolling default pagination has distinct indexable canonical destinations',
   assert.equal(paths.size, 3, 'Pagination never canonicalizes to page one.');
   assert.equal(feedDiscovery(query({ from: '2026-09-10', to: today, page: '2' }), today).eligible, false,
     'Explicit multiday archives retain their noindex policy.');
-  const dated = feedMetadata(query({ date: today, page: '2', sort: 'live-first' }), today, populated, approved);
+  const dated = feedMetadata(browsingQuery({ date: today, page: '2', result: 'all' }), today, populated, approved);
   assert.equal(dated.alternates.canonical, 'https://goalhint.com/en/predictions/2026-10-09?page=2');
   assert.equal(dated.robots.index, true);
 });
@@ -141,7 +142,7 @@ test('page metadata has independent social fields, real canonical pagination and
   const page = feedMetadata(rollingQuery({ page: '2' }), today, populated, approved);
   assert.equal(page.title, 'Daily Football Predictions · Page 2 | Goal Hint');
   assert.equal(page.description, home.description, 'A rolling collection is not described as only its first day.');
-  assert.equal(page.alternates.canonical, 'https://goalhint.com/en/matches?page=2&picks=all&when=last-30-days&sort=kickoff');
+  assert.equal(page.alternates.canonical, 'https://goalhint.com/en/matches?dir=asc&page=2&picks=all&when=last-30-days&sort=kickoff');
   assert.equal(page.openGraph.url, page.alternates.canonical);
   assert.equal(page.openGraph.title, page.title); assert.equal(page.twitter.title, page.title);
   assert.equal(page.openGraph.images[0].url, 'https://goalhint.com/brand/goal-hint-open-graph.png');

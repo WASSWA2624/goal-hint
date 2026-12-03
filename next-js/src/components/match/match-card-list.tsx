@@ -1,12 +1,18 @@
 "use client";
 
-import type { ComponentPropsWithRef } from "react";
+import { useId, type ComponentPropsWithRef, type ReactNode } from "react";
 import styled, { css } from "styled-components";
+import { toUtcIsoString } from "@/domain/calendar";
+import type { FeedMatchGroup } from "@/domain/feed-grouping";
+import type { FixtureSnapshot } from "@/domain/fixture-snapshot";
 import { createMessages } from "@/i18n/messages";
+import { useMessages } from "@/i18n/use-messages";
 import { useDesktopLayout } from "@/components/ui/use-desktop-layout";
 import { media } from "@/styles/theme";
 import { DesktopContent } from "@/components/ui/layout";
-import { alignedLedgerStyles, desktopMatchBaseStyles } from "./desktop-match-styles";
+import { SectionHeader, sectionHeaderMetadata } from "@/components/ui/section-header";
+import { CompetitionCountryFlag, CompetitionLogo } from "./competition-media";
+import { alignedLedgerStyles, desktopMatchBaseStyles, feedMatchColumns } from "./desktop-match-styles";
 import { MatchCardLayoutContext } from "./match-card-layout";
 
 export type MatchCardListProps = Omit<ComponentPropsWithRef<"ul">, "role"> & {
@@ -29,9 +35,7 @@ const Board = styled.div<{ $indexLength: number }>`
     [data-row-odds] > strong { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; text-align: end; }
     [data-desktop-row][data-row-hide-metrics] {
       --review-centre-width: var(--gh-size-12);
-      --desktop-columns: var(--gh-size-20) var(--gh-size-16_8) minmax(var(--gh-size-12), 0.5fr)
-        minmax(var(--gh-size-14), 0.65fr) minmax(var(--gh-size-52), 2fr) minmax(var(--gh-size-34), 0.7fr)
-        minmax(var(--gh-size-45), 1fr) var(--gh-size-24);
+      ${feedMatchColumns}
       [data-row-unlock] { grid-column: span 2; }
       [data-row-status] { padding-inline-start: 0; }
       [data-row-market] { color: ${({ theme }) => theme.color.mutedText}; }
@@ -52,7 +56,7 @@ const Board = styled.div<{ $indexLength: number }>`
     box-shadow: none;
   }
 `;
-const List = styled.ul`
+const List = styled.ul<{ $joined?: boolean }>`
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 0;
@@ -60,13 +64,13 @@ const List = styled.ul`
   margin: 0;
   list-style: none;
   min-inline-size: 0;
-  border: ${({ theme }) => theme.phoneCardFrame.ruleWidth} solid ${({ theme }) => theme.phoneCardFrame.separator};
+  border: ${({ theme, $joined }) => $joined ? "0" : `${theme.phoneCardFrame.ruleWidth} solid ${theme.phoneCardFrame.separator}`};
 
   > li { display: grid; min-inline-size: 0; }
   /* A row owns the separator even when its contents change layout or include a wrapper. */
   > li ~ li {
     border-block-start: ${({ theme }) => theme.phoneCardFrame.ruleWidth} solid
-      ${({ theme }) => `color-mix(in srgb, ${theme.phoneCardFrame.separator}, ${theme.color.controlBorder} 40%)`};
+      ${({ theme, $joined }) => $joined ? theme.phoneCardFrame.separator : `color-mix(in srgb, ${theme.phoneCardFrame.separator}, ${theme.color.controlBorder} 40%)`};
   }
   > li > :is(article, [data-desktop-row]) {
     border-radius: ${({ theme }) => theme.radius.none};
@@ -81,23 +85,55 @@ const List = styled.ul`
     > li { container-type: inline-size; content-visibility: auto; contain-intrinsic-block-size: auto var(--gh-size-28); }
     > li:has(> article) { box-shadow: ${({ theme }) => theme.phoneCardFrame.shadow}; }
   }
-  ${media.phone} {
-    [data-feed-match-results] & {
-      row-gap: var(--gh-spacing-1);
-      border: 0;
-      > li ~ li { border-block-start: 0; }
-      > li:has(> article) {
-        border: ${({ theme }) => theme.phoneCardFrame.ruleWidth} solid ${({ theme }) => theme.phoneCardFrame.separator};
-        border-radius: ${({ theme }) => theme.phoneCardFrame.radius};
-        > article { border-radius: inherit; }
-      }
-    }
-  }
-
   ${media.desktop} {
     grid-template-columns: minmax(0, 1fr);
     > li { background: ${({ theme }) => theme.color.surface}; }
   }
+`;
+const Group = styled.section`
+  min-inline-size: 0;
+  & + &, & + [data-list-divider] { margin-block-start: var(--gh-spacing-5); }
+`;
+const GroupHeader = styled(SectionHeader)`
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding-block: var(--gh-spacing-1_5);
+  background: ${({ theme }) => theme.phoneCardFrame.header};
+  border-block-end: ${({ theme }) => theme.phoneCardFrame.ruleWidth} solid ${({ theme }) => theme.phoneCardFrame.separator};
+  font-size: var(--gh-font-body);
+  ${media.desktop} {
+    background: ${({ theme }) => `color-mix(in srgb, ${theme.color.brandSoft} 70%, ${theme.color.surface})`};
+  }
+  > h3 {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--gh-spacing-0_5) var(--gh-spacing-2);
+    min-inline-size: 0;
+    font-weight: var(--gh-weight-bold);
+    overflow-wrap: anywhere;
+  }
+`;
+const GroupDetail = styled.span`
+  ${sectionHeaderMetadata}
+  display: inline-flex;
+  align-items: center;
+  min-inline-size: 0;
+  gap: var(--gh-spacing-1);
+  font-size: var(--gh-font-caption);
+`;
+const GroupLeague = styled.span`
+  display: inline-flex;
+  align-items: center;
+  min-inline-size: 0;
+  gap: var(--gh-spacing-1);
+  > [data-competition-logo] > img { background: ${({ theme }) => theme.mode === "dark" ? theme.media.paper : "transparent"}; }
+`;
+const GroupCount = styled.span`
+  ${sectionHeaderMetadata}
+  font-size: var(--gh-font-caption);
+  white-space: nowrap;
 `;
 const Divider = styled.li`
   && {
@@ -123,11 +159,36 @@ export function MatchListDivider({ title, note, as = "li" }: { title: string; no
 
 /** Select the compact fixture cards below 64rem and the aligned ledger rows above it. */
 export function MatchCardList({ locale, rowNumberMaximum, ...props }: MatchCardListProps) {
+  return <DesktopContent data-match-section><MatchCardBoard locale={locale} rowNumberMaximum={rowNumberMaximum}>
+    <List role="list" data-match-list {...props} />
+  </MatchCardBoard></DesktopContent>;
+}
+
+/** Keep one responsive layout subscription for every group in Matches. */
+export function MatchCardBoard({ locale, rowNumberMaximum, children }: { locale?: string | undefined; rowNumberMaximum?: number | undefined; children: ReactNode }) {
   const desktop = useDesktopLayout();
   const messages = createMessages(locale);
   const indexLabel = rowNumberMaximum !== undefined && Number.isSafeInteger(rowNumberMaximum) && rowNumberMaximum > 0
     ? messages.number(Math.min(rowNumberMaximum, 9_999)) : "";
-  return <MatchCardLayoutContext.Provider value={desktop}><DesktopContent data-match-section><Board $indexLength={indexLabel.length} data-match-board>
-    <List role="list" data-match-list {...props} />
-  </Board></DesktopContent></MatchCardLayoutContext.Provider>;
+  return <MatchCardLayoutContext.Provider value={desktop}><Board $indexLength={indexLabel.length} data-match-board>
+    {children}
+  </Board></MatchCardLayoutContext.Provider>;
+}
+
+export function MatchFeedGroup({ group, locale, children }: { group: FeedMatchGroup<FixtureSnapshot>; locale: string; children: ReactNode }) {
+  const messages = useMessages(locale), headingId = useId();
+  const heading = group.kind === "kickoff" ? group.kickoffAt === null ? messages.text("match.kickoffUnknown") : <>
+    <time dateTime={toUtcIsoString(group.kickoffAt)} title={messages.reportingInstant(group.kickoffAt)}>{messages.reportingTime(group.kickoffAt)}</time>
+    <GroupDetail>{messages.shortKickoffDate(group.kickoffAt, true, "weekday")}</GroupDetail>
+  </> : <>
+    <GroupLeague><CompetitionLogo country={group.competition.country} url={group.competition.logoUrl} />{group.league}</GroupLeague>
+    {group.country && <GroupDetail><CompetitionCountryFlag country={group.competition.country} url={group.competition.countryFlagUrl} />{group.country}</GroupDetail>}
+  </>;
+  return <Group data-feed-group={group.key} aria-labelledby={headingId}>
+    <GroupHeader data-feed-group-header>
+      <h3 id={headingId}>{heading}</h3>
+      <GroupCount>{messages.plural("feed.matchCount", group.records.length)}</GroupCount>
+    </GroupHeader>
+    <List $joined role="list" data-match-list aria-labelledby={headingId}>{children}</List>
+  </Group>;
 }

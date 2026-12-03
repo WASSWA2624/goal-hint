@@ -37,9 +37,9 @@ test("Clear filters restores Today in the device zone and removes optional time 
   const cleared = resetFeedFilters(original);
   assert.equal(cleared.zone, zone); assert.equal(cleared.time, undefined);
   assert.deepEqual(cleared.dates, { kind: "today" });
-  assert.deepEqual(cleared.sort, { by: "live-first", direction: "desc" });
+  assert.deepEqual(cleared.sort, { by: "kickoff", direction: "asc" });
   assert.equal(cleared.summary, undefined);
   assert.equal(cleared.picks, "all");
   assert.equal(cleared.result, "pending");
-  assert.equal(feedQueryHref(cleared, today), "/en/matches?result=pending&when=today&tz=America%2FLos_Angeles&sort=live-first&picks=all");
+  assert.equal(feedQueryHref(cleared, today), "/en/matches?result=pending&when=today&tz=America%2FLos_Angeles&dir=asc&picks=all&sort=kickoff");
 });

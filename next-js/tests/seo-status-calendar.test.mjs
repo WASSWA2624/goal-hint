@@ -147,10 +147,22 @@ test('Matches page defaults reach the stored read while retaining viewer eligibi
       const rendered = view(await page.Page(props({}, parameters)), 'MatchFeedPage');
       assert.deepEqual(storedQuery, rendered.query, 'The rendered controls and stored read use the same effective query.');
       assert.deepEqual(storedQuery.dates, { kind: parameters.when ?? 'today' });
-      assert.deepEqual(storedQuery.sort, { by: parameters.sort ?? 'live-first', direction: 'desc' });
+      assert.deepEqual(storedQuery.sort, { by: 'kickoff', direction: parameters.sort ? 'desc' : 'asc' });
       assert.equal(storedQuery.picks, parameters.picks ?? 'all');
       assert.equal(rendered.result.error, 'rate-limited');
     }
+  }
+});
+
+test('the archive reads its first page in chronological order and accepts an explicit latest-first link', async () => {
+  for (const [parameters, direction] of [[{}, 'asc'], [{ sort: 'kickoff' }, 'desc']]) {
+    let storedQuery;
+    const page = feed({ dated: true, policy: closed,
+      read: async (input) => { storedQuery = parseFeedQuery(input, { today }); throw new MatchFeedError('rate-limited'); } });
+    const rendered = view(await page.Page(props({ date: '2026-10-25' }, parameters)), 'MatchFeedPage');
+    assert.deepEqual(storedQuery, rendered.query);
+    assert.deepEqual(storedQuery.dates, { kind: 'date', date: '2026-10-25' });
+    assert.deepEqual(storedQuery.sort, { by: 'kickoff', direction });
   }
 });
 

@@ -6,7 +6,7 @@ import { readJson } from '../src/state/refresh-base.ts';
 import { readRefreshFeedContinuation, readRefreshFeedWindow } from '../src/state/refresh-api.ts';
 import { nextLoadedPage } from '../src/domain/browse-period.ts';
 import { feedCheckpointSchema, matchingFeedCheckpoint, readFeedCheckpoints, restorationRules, writeFeedCheckpoint } from '../src/domain/feed-navigation.ts';
-import { resolveFeedDates, feedQueryKey, feedQueryRules } from '../src/domain/feed-query.ts';
+import { applyFeedPageDefaults, resolveFeedDates, feedQueryKey, feedQueryRules } from '../src/domain/feed-query.ts';
 import { matchFeedResponseSchema } from '../src/domain/match-feed.ts';
 import { fixture, query, today, now } from './helpers/client-state-fixtures.mjs';
 
@@ -37,14 +37,15 @@ test('rolling default navigation stays on the feed while API appends pin its cur
   assert.equal(feedPageApiHref(filtered,today,2),'/api/matches?from=2026-09-10&to=2026-10-09&q=Alias&country=England&status=finished&page=2&pageSize=40');
 });
 test('default Today pages keep stable Matches links while API pagination pins the browsing day', () => {
-  const q = query('when=today&sort=live-first');
-  assert.equal(feedPageApiHref(q, today, 2), '/api/matches?date=2026-10-09&sort=live-first&page=2');
+  const q = applyFeedPageDefaults(query(), {}, today);
+  assert.equal(feedPageApiHref(q, today, 2), '/api/matches?result=pending&date=2026-10-09&dir=asc&page=2');
   assert.equal(feedPageHref(q, today, 2), '/en/matches?page=2');
   assert.throws(() => feedPageHref(q, today, 0));
-  assert.equal(feedPageHref(query('date=2026-10-09&sort=live-first'), today, 2), '/en/predictions/2026-10-09?page=2');
+  assert.equal(feedPageHref(query('date=2026-10-09&dir=asc'), today, 2), '/en/predictions/2026-10-09?page=2');
+  assert.equal(feedPageHref(query('date=2026-10-09&sort=live-first'), today, 2), '/en/predictions/2026-10-09?sort=live-first&page=2&picks=all');
   assert.equal(feedPageHref(query('date=2026-10-09&sort=kickoff'), today, 2), '/en/predictions/2026-10-09?page=2&picks=all&sort=kickoff');
   assert.match(feedPageHref(query('when=today&sort=live-first&prob=above-75'), today, 2), /prob=above-75/);
-  assert.notEqual(feedQueryKey(q, today), feedQueryKey(query('when=today&sort=kickoff'), today));
+  assert.notEqual(feedQueryKey(q, today), feedQueryKey(query('when=today&result=pending&sort=kickoff'), today));
 });
 test('append uses contiguous, stable cohorts and fails atomically on drift or overlap', () => {
   const initial=initialLoadedFeed(page(1,['a','b'])), next=appendFeedPage(initial,page(2,['c','d']));

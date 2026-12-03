@@ -22,6 +22,40 @@ def iso(value):
     return datetime.fromtimestamp(value / 1000, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
+def add_grouping_scenario(scenarios):
+    """Exercise shared kickoffs and recurring leagues with captured forecast records."""
+    scenario = deepcopy(scenarios["earliest"])
+    data = scenario["result"]["data"]
+    records = sorted(data["records"], key=lambda record: record["forecast"] is None)[:6]
+    start = min(record["kickoffAt"] for record in records)
+    final = deepcopy(scenarios["historical"]["result"]["data"]["records"][0])
+    final.update(fixtureId=records[2]["fixtureId"], homeTeam=records[2]["homeTeam"], awayTeam=records[2]["awayTeam"])
+    records[2] = final
+    contexts = [
+        ("premier", "Premier League", "England", 0, "1.45"),
+        ("bundesliga", "Bundesliga", "Germany", 0, "1.76"),
+        ("ligue", "Ligue 1", "France", 0, "1.62"),
+        ("premier", "Premier League", "England", 90, None),
+        ("bundesliga", "Bundesliga", "Germany", 90, None),
+        ("ligue", "Ligue 1", "France", None, None),
+    ]
+    leagues = {}
+    for record, (league, name, country, offset, odds) in zip(records, contexts, strict=True):
+        record["competition"] = dict(id=league, name=name, country=country, countryFlagUrl=None, logoUrl=None)
+        record["kickoffAt"] = start + offset * 60_000 if offset is not None else None
+        if odds is not None:
+            forecast = record["forecast"]
+            record["prices"] = [dict(family=item["market"]["family"], selection=item["market"]["selection"],
+                                     price=odds, basis="bookmaker",
+                                     retrievedAt=forecast["publishedAt"], providerUpdatedAt=None)
+                                for item in forecast["markets"]]
+        leagues.setdefault(league, dict(id=league, name=name, country=country, logoUrl=None, fixtures=0))["fixtures"] += 1
+    data.update(records=records, leagues=list(leagues.values()), page=1, total=len(records), totalPages=1,
+                nextPage=None, previousPage=None, links={"next": None, "previous": None}, performance=None)
+    data["coverage"].update(knownFixtures=len(records), matchingWithMarket=len(records), matchingWithPerformancePick=3)
+    scenarios["grouping"] = scenario
+
+
 def prepare(args):
     include_history = args.history or args.live
     include_detail = args.detail or include_history
@@ -48,6 +82,7 @@ def prepare(args):
         data = scenario["result"].get("data")
         if data and data["access"]["tier"] == "full":
             data["access"]["signedIn"] = True
+    add_grouping_scenario(scenarios)
     if details:
         assert len(details["open"]["data"]["snapshot"]["markets"]) == 4 and details["navigation"]["data"], "Genuine detail projections required."
         long = deepcopy(details["open"])
@@ -121,6 +156,27 @@ def verify_filter_form(visible, name):
     no_match("Recommended picks only", filter_form)
 
 
+def verify_kickoff_sections(visible, records, name):
+    groups = re.findall(r'<section\b[^>]*\bdata-feed-group="([^"]+)"[^>]*>([\s\S]*?)</section>', visible)
+    by_kickoff = {}
+    for record in records:
+        by_kickoff.setdefault(record["kickoffAt"], []).append(record)
+    expected = sorted(by_kickoff, key=lambda kickoff: (kickoff is None, kickoff))
+    assert [key for key, _ in groups] == [f"kickoff:{value if value is not None else 'unknown'}" for value in expected], (
+        name + ": render kickoff sections oldest first, with unavailable kickoff last")
+    for (_, section), kickoff in zip(groups, expected, strict=True):
+        heading = match(r'<header\b[^>]*\bdata-feed-group-header[^>]*>[\s\S]*?</header>', section).group()
+        if kickoff is None:
+            match("Kickoff unavailable", heading)
+        else:
+            match(r'<time\b[^>]*\bdatetime="' + re.escape(iso(kickoff)) + r'"', heading)
+        fixture_ids = re.findall(r'<article\b[^>]*\bdata-fixture-id="([^"]+)"', section)
+        assert set(fixture_ids) == {record["fixtureId"] for record in by_kickoff[kickoff]}, name + ": kickoff group membership"
+    if name == "grouping":
+        first_section = groups[0][1]
+        assert first_section.index("Bundesliga") < first_section.index("Ligue 1") < first_section.index("Premier League")
+
+
 def verify_feed(origin, directory, scenarios):
     verify_status_routes(origin)
     empty_titles = {
@@ -145,16 +201,20 @@ def verify_feed(origin, directory, scenarios):
             heading = match(r'<h2\b[^>]*>' + re.escape(empty_titles[data["state"]]) + r'</h2>', visible)
             assert visible.index("Apply Filters</button>") < heading.start(), name + ": filter footer before empty state"
         records = data["records"] if data else []
-        assert [article[1] for article in articles] == [record["fixtureId"] for record in records]
+        verify_kickoff_sections(visible, records, name)
+        records_by_id = {record["fixtureId"]: record for record in records}
+        assert {article[1] for article in articles} == set(records_by_id), name + ": every returned fixture renders"
         assert len({article[1] for article in articles}) == len(articles), name + ": one server-rendered instance per fixture"
-        for (tag, _, article), record in zip(articles, records):
+        for tag, fixture_id, article in articles:
+            record = records_by_id[fixture_id]
             no_match(r'\baria-describedby=', tag)
             no_match(r'<(?:ul|ol)\b|\bid="[^"]*-notes"|\baria-describedby="[^"]*-notes', article)
             no_match("Update delayed|Limited news coverage|Partial coverage|Prediction update in progress|"
                      "No prediction was locked for this market", article)
             assert record["homeTeam"]["name"] in article and record["awayTeam"]["name"] in article
-            match("Kickoff: |Kickoff unavailable", article)
-            assert article.index("data-mobile-kickoff") < article.index("data-mobile-competition") < article.index("data-mobile-teams")
+            match(r'data-feed-grouping="kickoff"', tag)
+            no_match(r'data-mobile-kickoff', article)
+            assert article.index("data-mobile-competition") < article.index("data-mobile-teams")
             pick = re.search(r'<strong\b[^>]*\bdata-pick-selection(?:="[^"]*")?[^>]*>([^<]+)</strong>', article)
             if pick:
                 assert pick.group(1) in PREDICTION_LABELS.values(), name + ": full-word prediction"
@@ -167,8 +227,6 @@ def verify_feed(origin, directory, scenarios):
                 no_match(r'data-forecast-source=|data-pick-probability=', article)
             assert len(re.findall(r"<a\b", article)) == 1
             match(r'<a\b[^>]*data-match-open', article)
-            if record["kickoffAt"] is not None:
-                assert iso(record["kickoffAt"]) in article
             if record["status"] == "scheduled":
                 no_match(r'data-score-home|data-score-away', article)
             no_match(r'/_next/image|\s\$[\w-]+=|data-card-odds=|data-probability-meter=|'
@@ -206,7 +264,7 @@ def verify_feed(origin, directory, scenarios):
 
 def verify_status_routes(origin):
     """The real page route repairs incompatible filters before accessing any stored data."""
-    defaults = {"picks": "all", "sort": "live-first"}
+    defaults = {"picks": "all", "sort": "kickoff", "dir": "asc"}
     redirects = [
         ({"date": "2026-10-01", "status": "live", "timeFrom": "08:00", "timeTo": "10:00", "tz": "Africa/Kampala",
           "q": "Club", "league": "league-a", "page": "3"}, "/en/matches",
