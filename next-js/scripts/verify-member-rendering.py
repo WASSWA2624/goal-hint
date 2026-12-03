@@ -428,13 +428,16 @@ def checkout_journey(origin):
     unlock = re.escape(destination + "&amp;checkout=1")
     match(rf'<a\b(?=[^>]*\bdata-unlock-link)(?=[^>]*\bhref="{unlock}")[^>]*>', match_page)
     for state, label in [("free", "Restoring checkout"), ("wallet-only", "Restoring checkout"),
-            ("off-inactive", "Subscriptions are not open yet"), ("no-plan", "Plans are unavailable"),
+            ("no-plan", "Plans are unavailable"),
             ("no-payment-method", "No payment method is available")]:
-        checkout = visible_html(request(origin, destination + "&state=" + state, headers=headers).text)
+        checkout = visible_html(request(origin, destination + "&checkout=1&state=" + state, headers=headers).text)
         match(label, checkout)
-        match(rf'<a\b[^>]*href="{re.escape(path)}"[^>]*>Back to match</a>', checkout)
+        no_match(rf'<a\b[^>]*href="{re.escape(path)}"[^>]*>Back to match</a>', checkout)
         if state not in ("free", "wallet-only"):
+            match(r'<a\b[^>]*href="/en/contact"[^>]*>Contact support', checkout)
             no_match("Restoring checkout", checkout)
+    off = request(origin, destination + "&checkout=1&state=off-inactive", headers=headers)
+    assert off.status == 307 and off.headers.get("Location") == path
     topup = visible_html(request(origin, "/en/subscribe?add=credit&state=wallet-only", headers=headers).text)
     match("No payment method is available", topup)
     no_match("Restoring checkout", topup)

@@ -278,15 +278,16 @@ export async function verifyFlutterwaveCheckout(page, { origin }) {
   const address = new URL(origin);
   assert(["127.0.0.1", "localhost", "[::1]"].includes(address.hostname), "Use a local checkout fixture.");
   const receiptEmail = "receipt-fixture@example.test";
-  const providerUrl = "https://checkout.flutterwave.com/v3/hosted/pay/synthetic";
+  const providerUrl = "https://checkout-v2.dev-flutterwave.com/captcha/verify/2363:synthetic-ref";
   const endpoint = /\/api\/account\/checkout(?:\?.*)?$/u;
   const checks = [];
-  let sequence = 0, start = null, statusChecks = 0, providerVisits = 0;
+  let sequence = 0, start = null, statusChecks = 0, providerVisits = 0, quoteRequests = 0;
   let responses = { flutterwaveAvailable: true, availableWalletUgx: 3000, availableReferralDays: 7, requests: [] };
   const checkout = async route => {
     if (route.request().method() === "GET") return route.fulfill({ json: responses });
     const payload = /\r?\n\r?\n(\{[^\r\n]+\})\r?\n/u.exec(route.request().postData() ?? "")?.[1];
     const body = payload ? JSON.parse(payload) : null;
+    if (body?.action === "quote") quoteRequests++;
     if (body?.action === "start-flutterwave") {
       start = body;
       const request = { ...body.selection, id: body.requestKey, reference: "PTEST-FLW", status: "provider-pending",
@@ -310,52 +311,65 @@ export async function verifyFlutterwaveCheckout(page, { origin }) {
   await page.route(providerUrl, hosted);
   await page.addInitScript(() => { try { localStorage.removeItem("goal-hint-theme"); } catch { /* Storage may be unavailable. */ } });
   async function open(mode, width, values = {}) {
-    const parameters = new URLSearchParams({ flutterwave: "1", packages: "standard", scenario: `flutterwave-${Date.now()}-${++sequence}`, ...values });
+    const parameters = new URLSearchParams({ flutterwave: "1", direct: "1", packages: "standard", scenario: `flutterwave-${Date.now()}-${++sequence}`, ...values });
+    responses = { ...responses, flutterwaveAvailable: parameters.get("flutterwave") === "1" };
     await page.setViewportSize({ width, height: 980 });
     await page.emulateMedia({ colorScheme: mode, reducedMotion: "reduce" });
     await page.goto(`${address.origin}/en/subscribe?${parameters}`, { waitUntil: "domcontentloaded" });
     await page.waitForFunction(theme => getComputedStyle(document.documentElement).colorScheme === theme, mode);
   }
   async function selectPackage() {
-    await page.getByRole("radio", { name: /Weekly/u }).check();
-    await page.getByRole("button", { name: "Continue to Pay", exact: true }).click();
+    await page.getByRole("button", { name: /Weekly/u }).click();
+    await page.getByRole("region", { name: "Payment methods" }).waitFor();
   }
+  const hostedMethod = page.getByRole("radio", { name: "Pay by Mobile Money", exact: true });
+  const pay = page.getByRole("button", { name: "Pay UGX 5,000", exact: true });
   try {
     for (const mode of ["light", "dark"]) {
       for (const width of [320, 390, 1024, 1440]) {
         await open(mode, width);
         await selectPackage();
-        await page.getByRole("radio", { name: "Flutterwave", exact: true }).check();
+        assert(await hostedMethod.isChecked(), "Automatic Mobile Money is recommended by default when both methods are available.");
         assert(await page.getByRole("radio", { name: "MTN MoMo", exact: true }).isEnabled(), "Manual payments remain available.");
         assert(await page.locator("[data-pay-recipient]").count() === 0, "Hosted checkout never shows a manual receiving number.");
-        await page.getByRole("button", { name: "Review payment", exact: true }).click();
         const email = page.getByRole("textbox", { name: "Email address" });
-        const submit = page.getByRole("button", { name: "Pay with Flutterwave", exact: true });
-        await email.waitFor();
-        assert(await submit.isDisabled(), "Terms are required before redirect.");
+        const form = page.getByRole("form", { name: "Pay by Mobile Money" });
+        const network = form.getByRole("combobox", { name: /Mobile Money network/u });
+        const terms = form.getByRole("checkbox", { name: /I accept the Terms/u });
+        await pay.waitFor();
+        assert(await pay.isDisabled(), "Consent and a network selection are required before redirect.");
+        assert(await form.getByText("Registered phone ending 101", { exact: true }).isVisible(), "Show the masked registered phone.");
+        assert(!(await form.innerText()).includes("256700000101"), "Keep the full registered phone out of the payment form.");
+        assert(!await page.getByRole("button", { name: "Review payment", exact: true }).count(), "The quote and terms share one Pay action.");
         const metrics = await email.evaluate(element => ({
           height: element.getBoundingClientRect().height,
           expected: parseFloat(getComputedStyle(element).getPropertyValue("--form-control-height")),
           pageFits: document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
         }));
         assert(Math.abs(metrics.height - metrics.expected) <= 1 && metrics.pageFits, `Checkout field metrics at ${width}px ${mode}.`);
-        await page.getByRole("checkbox", { name: /I checked these details/u }).check();
-        await submit.click();
+        await terms.check();
+        assert(await pay.isDisabled(), "Checkout never guesses the account phone network.");
+        const quotesBeforeNetwork = quoteRequests;
+        await network.click();
+        await form.getByRole("option", { name: mode === "light" ? "MTN Mobile Money" : "Airtel Money", exact: true }).click();
+        assert(quoteRequests === quotesBeforeNetwork, "Network selection never changes the package quote.");
+        await terms.check();
+        await pay.click();
         await page.getByText("Enter a valid email address for the payment receipt.").waitFor();
         assert(start === null, "Invalid receipt email never creates a hosted session.");
         await email.fill(receiptEmail);
         assert(!await page.evaluate(email => [localStorage, sessionStorage].some(store => Object.values(store).some(value => value.includes(email))), receiptEmail),
           "Receipt email must stay out of checkout storage.");
-        checks.push({ check: "hosted email, consent and layout", mode, width });
+        checks.push({ check: "direct Mobile Money network, email, consent and layout", mode, width });
       }
     }
-    const submit = page.getByRole("button", { name: "Pay with Flutterwave", exact: true });
-    await Promise.all([page.waitForURL(providerUrl), submit.click()]);
+    await Promise.all([page.waitForURL(providerUrl), pay.click()]);
     await page.getByRole("heading", { name: "Intercepted synthetic Flutterwave checkout" }).waitFor();
     assert(providerVisits === 1 && start?.email === receiptEmail && start.confirmed && start.return === "/en/builder"
+      && start.network === "airtel" && !Object.hasOwn(start, "phone") && !Object.hasOwn(start, "amountUgx")
       && start.selection.method === "flw" && start.selection.walletUgx === 0 && start.selection.referralDays === 0,
     "Hosted request carries the approved amount journey and private one-time email.");
-    checks.push({ check: "intercepted hosted redirect and payload" });
+    checks.push({ check: "intercepted authorization redirect and payload" });
 
     for (const [status, heading] of [["provider-pending", "Flutterwave payment pending"], ["rejected", "Flutterwave payment failed"], ["cancelled", "Flutterwave payment cancelled"]]) {
       responses = { ...responses, requests: [] };
@@ -377,15 +391,14 @@ export async function verifyFlutterwaveCheckout(page, { origin }) {
     }
     await open("light", 320, { ordinarySales: "paused" });
     await selectPackage();
-    await page.getByRole("radio", { name: "Flutterwave", exact: true }).waitFor();
-    assert(await page.getByRole("radio", { name: "Flutterwave", exact: true }).isChecked(), "Flutterwave is the default when it is the only eligible method.");
+    assert(await hostedMethod.isChecked(), "Flutterwave is the default when it is the only eligible method.");
     assert(!await page.getByRole("radio", { name: "MTN MoMo", exact: true }).count() && !await page.locator("[data-pay-wallet]").count(),
       "Sandbox-only availability cannot expose paused manual or wallet sales.");
     checks.push({ check: "Flutterwave-only checkout" });
     await open("light", 320, { flutterwave: "0" });
     await selectPackage();
     await page.locator("[data-checkout-pay]").waitFor();
-    assert(!await page.getByRole("radio", { name: "Flutterwave", exact: true }).count(), "Missing or disabled configuration hides Flutterwave.");
+    assert(!await hostedMethod.count(), "Missing or disabled configuration hides Flutterwave.");
     checks.push({ check: "missing provider configuration" });
     return { passed: true, checks };
   } finally {

@@ -31,10 +31,20 @@ export function privateTokenMatches(value: string, expected: string): boolean {
 /** Binds a provider redirect to this attempt and the original, allowlisted feature. */
 export function flutterwaveReturnUrl(origin: string, reference: string, returnTo: unknown, sign: Sign): string {
   const destination = subscriptionReturnPath(returnTo);
-  const url = new URL(`/api/payments/flutterwave/return/${reference}`, origin);
-  if (destination) url.searchParams.set("return", destination);
-  url.searchParams.set("state", sign(returnPurpose, JSON.stringify([reference, destination])));
-  return url.toString();
+  const state = sign(returnPurpose, JSON.stringify([reference, destination]));
+  const target = destination ? `.${Buffer.from(destination).toString("base64url")}` : "";
+  // Direct charge replaces the redirect URL's query string with its response.
+  return new URL(`/api/payments/flutterwave/return/${reference}.${state}${target}`, origin).toString();
+}
+
+export function flutterwaveReturnTarget(segment: string, query: URLSearchParams) {
+  const [reference, state, target, ...extra] = segment.split(".");
+  // Standard checkout may still return using a URL issued before direct charge.
+  if (state === undefined) return { reference, state: query.get("state"), returnTo: query.get("return") };
+  if (extra.length || !/^[a-f\d]{64}$/iu.test(state) || target !== undefined && !/^[a-z\d_-]{1,2048}$/iu.test(target)) return null;
+  const returnTo = target === undefined ? null : Buffer.from(target, "base64url").toString("utf8");
+  if (target !== undefined && (!returnTo || Buffer.from(returnTo).toString("base64url") !== target)) return null;
+  return { reference, state, returnTo };
 }
 
 export function validFlutterwaveReturn(reference: string, returnTo: string | null, state: string | null, sign: Sign): boolean {

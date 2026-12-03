@@ -14,6 +14,11 @@ export function validMobilePhone(input: unknown): string | null {
   return phone && parsed?.country && parsed.isValid() ? phone : null;
 }
 
+export function validUgandanMobilePhone(input: unknown): string | null {
+  const phone = validMobilePhone(input);
+  return phone?.startsWith("256") ? phone : null;
+}
+
 export type PhoneInputIssue = "required" | "invalid" | "too-long" | "country-code" | "not-mobile";
 /** UI validation uses the same contract as the server: `validMobilePhone` for a new number, `normalizePhone` for a lookup. */
 export function phoneInputIssue(value: string, required = false, lookup = false): PhoneInputIssue | null {

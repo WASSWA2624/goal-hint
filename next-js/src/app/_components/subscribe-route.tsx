@@ -11,7 +11,7 @@ import { ButtonLink } from "@/components/ui/controls";
 import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { accountSectionHref } from "@/domain/account-navigation";
 import { matchReturnPath, memberAuthPath, memberNextPath, memberReturnPath, sharedSlipReturnPath, subscriptionReturnPath } from "@/domain/member-navigation";
-import { bestSlipsHref, builderHref } from "@/domain/navigation-paths";
+import { informationHref, matchesHref } from "@/domain/navigation-paths";
 import { adminLandingPath } from "@/domain/admin-navigation";
 import { checkoutOpenStatuses } from "@/domain/checkout";
 import type { PaymentView } from "@/domain/payment";
@@ -34,6 +34,15 @@ async function readPlans() {
   const { database } = await getAnalyticsServices();
   return database ? (await createPlansService(database).list()).filter((plan) => plan.active) : [];
 }
+
+function CheckoutUnavailable({ locale, message }: { locale: string; message: string }) {
+  return <div><p role="status">{message}</p>
+    <ButtonLink href={informationHref("contact", locale)} variant="quiet" prefetch={false}>
+      {createMessages(locale).text("account.contactSupport")}
+    </ButtonLink>
+  </div>;
+}
+
 export function createSubscribeRoute({ services = () => getMemberServices({ freshSettings: true }), plans = readPlans }: {
   services?: MemberServicesSource; plans?: () => Promise<readonly SubscriptionPlanView[]>;
 } = {}) {
@@ -45,16 +54,15 @@ export function createSubscribeRoute({ services = () => getMemberServices({ fres
     const topUp = parameters.add === "credit";
     const requestedPayment = flutterwaveReference.safeParse(parameters.payment);
     const paymentId = !topUp && requestedPayment.success ? requestedPayment.data : undefined;
-    const checkoutReturn = !topUp && parameters.checkout === "1" ? subscriptionReturnPath(parameters.return) : null;
-    const returnTo = !topUp && parameters.checkout === "1" ? checkoutReturn : memberReturnPath(parameters.return);
+    const checkoutReturn = !topUp && parameters.checkout === "1" ? subscriptionReturnPath(parameters.return) ?? matchesHref(locale) : null;
+    const returnTo = checkoutReturn ?? memberReturnPath(parameters.return);
     const returnMatch = matchReturnPath(returnTo);
-    const slips = bestSlipsHref(locale), sharedSlip = sharedSlipReturnPath(returnTo);
-    const returnLabel = returnMatch ? "subscribe.returnToMatch" : sharedSlip || returnTo?.startsWith(`${slips}/`) ? "slipShare.return"
-      : returnTo === builderHref(locale) ? "subscribe.returnToBuilder" : returnTo === slips ? "subscribe.returnToSlips" : "subscribe.returnToMatches";
-    const back = returnTo && (returnMatch || sharedSlip || checkoutReturn) &&
-      <div><ButtonLink href={returnTo} variant="quiet" prefetch={false} contextBack>{m.text(returnLabel)}</ButtonLink></div>;
+    const back = !checkoutReturn && returnTo && (returnMatch || sharedSlipReturnPath(returnTo)) &&
+      <div><ButtonLink href={returnTo} variant="quiet" prefetch={false} contextBack>
+        {m.text(returnMatch ? "subscribe.returnToMatch" : "slipShare.return")}
+      </ButtonLink></div>;
     if (!resolved) return <PublicShell locale={locale} showAccount><SubscribeLayout>
-      <SubscribeIntro locale={locale} />{back}<MemberNavigationRecovery /><p role="status">{m.text("account.unavailable")}</p>
+      <SubscribeIntro locale={locale} />{back}<MemberNavigationRecovery /><CheckoutUnavailable locale={locale} message={m.text("account.unavailable")} />
     </SubscribeLayout></PublicShell>;
     const session = await readMemberPageSession(resolved, (await cookies()).get(memberCookieName(resolved.config.production))?.value);
     // Authentication always has its own URL, before pricing or checkout reads can fail.
@@ -117,7 +125,7 @@ export function createSubscribeRoute({ services = () => getMemberServices({ fres
       <MemberNavigationRecovery {...(member ? { expectedPhone: member.blocked ? null : member.phone, expectedAdministrator: !!administrator } : {})} />
       {topUp && member && !member.blocked && !administrator
         ? <div><ButtonLink href={accountSectionHref(locale, "wallet", returnTo)} variant="quiet" prefetch={false}>{m.text("wallet.back")}</ButtonLink></div>
-        : !checkoutReturn && back}
+        : back}
       <ApprovalRefresh waiting={waiting} refreshAt={trial?.state === "active" ? trial.endsAt : activeUntil} />
       {!checkoutAvailable && trialNotice}
       {eligible && !showFlow && reports.length > 0 && <div id="report">
@@ -127,18 +135,17 @@ export function createSubscribeRoute({ services = () => getMemberServices({ fres
       {eligible && !checkoutPublished && activeUntil && <SubscriptionSummaryCard locale={locale} subscription={subscriptionStatus} canSubscribe={false} returnTo={returnTo} />}
       {administrator ? <><p>{m.text("account.noSubscriptionNeeded")}</p><div><ButtonLink href={adminLandingPath} prefetch={false}>{m.text("account.dashboard")}</ButtonLink></div></>
         : member?.blocked ? <p role="status">{m.text("account.refused")}</p>
-          : unavailable ? <p role="status">{m.text("account.unavailable")}</p>
-            : !checkoutPublished ? <><p role="status">{m.text(settings?.paywallMode === "off" ? "account.closed" : "subscribe.salesPaused")}</p>
+          : unavailable ? <CheckoutUnavailable locale={locale} message={m.text("account.unavailable")} />
+            : !checkoutPublished ? <>{settings?.paywallMode === "off" ? <p role="status">{m.text("account.closed")}</p>
+              : <CheckoutUnavailable locale={locale} message={m.text("subscribe.salesPaused")} />}
               <div><ButtonLink href={accountSectionHref(locale, "overview", returnTo)} prefetch={false}>{m.text("account.title")}</ButtonLink></div></>
-              : eligible && !newCheckoutAvailable && <p role="status">
-                {m.text(!topUp && !plansForSale.length ? "subscribe.noPlans" : "subscribe.noPaymentMethods")}
-              </p>}
+              : eligible && !newCheckoutAvailable && <CheckoutUnavailable locale={locale}
+                message={m.text(!topUp && !plansForSale.length ? "subscribe.noPlans" : "subscribe.noPaymentMethods")} />}
       {showFlow && settings && eligible && <SubscribeFlow key={`${draftScope}:${topUp ? "credit" : "plans"}`} locale={locale} settings={publicSubscriptionSettings(settings)} plans={offers}
         account={{ id: eligible.accountId, phone: eligible.phone, draftScope }} view={view} returnTo={returnTo} userAgent={userAgent}
         startWithTopUp={topUp} salesOpen={newCheckoutAvailable} ordinarySalesOpen={salesOpen} referralsOpen={referralsOpen} noticeBeforeCheckout={trialNotice}
         direct={!!checkoutReturn} paymentId={currentPayment?.id ?? null}
         paymentCancelled={currentPayment?.status === "provider-pending" && parameters.paymentStatus === "cancelled"} />}
-      {checkoutReturn && back}
     </SubscribeLayout></PublicShell>;
   };
 }

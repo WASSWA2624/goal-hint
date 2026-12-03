@@ -73,7 +73,11 @@ export const DesktopSlipBase = styled.div`
     grid-template-columns: minmax(0, 1fr) auto auto auto var(--gh-size-18) var(--review-status-width, var(--gh-size-28));
     grid-template-areas: "identity odds count average action status";
   }
-  [data-slip-header-action] {
+  &&&[data-shareable] header[data-slip-summary] {
+    grid-template-columns: minmax(0, 1fr) auto auto auto minmax(0, max-content) var(--review-status-width, var(--gh-size-28));
+    [data-slip-header-action] { grid-area: action; min-inline-size: 0; }
+  }
+  > [data-slip-header-action] {
     position: absolute;
     inset-inline-end: calc(var(--slip-header-end) + var(--review-status-width, var(--gh-size-28)) + var(--slip-header-gap) + ${({ theme }) => theme.spacing[2]});
     inset-block-start: calc(var(--slip-header-action-inset) + ${({ theme }) => theme.spacing[2]});

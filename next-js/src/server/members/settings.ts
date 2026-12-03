@@ -3,10 +3,10 @@ import { communityLinksSchema, communityLinksWithDefaults } from "../../domain/c
 
 import { privacyNotice } from "../../domain/privacy-notice.ts";
 import { isDevelopmentDemo } from "../../domain/development-demo.ts";
-import { applySettingsChanges, checkoutReadiness, copyFormats, defaultSubscriptionSettings, paywallModes, parseSettingsChanges, parseSupportContacts,
-  type CheckoutReadinessFacts, type CheckoutReadinessIssue, type CopyFormat, type EditableSettingField, type PaywallMode, type ProtectedSettingField,
+import { applySettingsChanges, checkoutReadiness, copyFormats, defaultSubscriptionSettings, paymentReadiness, paywallModes, parseSettingsChanges, parseSupportContacts,
+  type CheckoutReadinessFacts, type CheckoutReadinessIssue, type CopyFormat, type EditableSettingField, type PaymentReadinessItem, type PaywallMode, type ProtectedSettingField,
   type ShortcutField, type SubscriptionSettings } from "../../domain/subscription-settings.ts";
-import { supportContactsOf } from "../../domain/support-contacts.ts";
+import { hasPublicPhoneSupport, supportContactsOf } from "../../domain/support-contacts.ts";
 import { parseContactPageEmail } from "../../domain/contact-page-email.ts";
 import { defaultMessageTemplates, parseMessageTemplates } from "../../domain/message-templates.ts";
 import { termsNotice } from "../../domain/terms-notice.ts";
@@ -116,6 +116,7 @@ export type SettingsOverview = Readonly<{
   source: "stored" | "defaults";
   environmentFields: readonly ProtectedSettingField[];
   checkoutReadiness: readonly CheckoutReadinessIssue[];
+  paymentReadiness: readonly PaymentReadinessItem[];
 }>;
 
 /** Protected fields require owner password re-entry or an already verified administrative member session. */
@@ -193,6 +194,7 @@ export function createSettingsService(database: DatabaseRuntime,
 
   return Object.freeze({
     environmentFields,
+    withConfiguredSupport: effective,
     /** Cached settings for display and member pages, with the last good value on failure. */
     current(): Promise<SettingsState> {
       if (cached && now() < cached.until) return Promise.resolve(cached.state);
@@ -214,7 +216,10 @@ export function createSettingsService(database: DatabaseRuntime,
     async overview(): Promise<SettingsOverview> {
       const { settings, source } = await stored();
       const facts = await database.query((client) => checkoutFacts(client, readiness));
-      return { settings, source, environmentFields, checkoutReadiness: checkoutReadiness(settings, facts) };
+      const { flutterwave } = getRuntimePolicy();
+      const flutterwaveAvailable = flutterwave.checkoutReady && (flutterwave.mode !== "live" || hasPublicPhoneSupport(settings));
+      return { settings, source, environmentFields, checkoutReadiness: checkoutReadiness(settings, { ...facts, flutterwaveAvailable }),
+        paymentReadiness: paymentReadiness(settings, flutterwave) };
     },
 
     /**

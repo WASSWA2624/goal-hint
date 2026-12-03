@@ -1,7 +1,7 @@
 import "server-only";
 
 import { privacyNotice } from "../../domain/privacy-notice.ts";
-import { supportContactsOf } from "../../domain/support-contacts.ts";
+import { hasPublicPhoneSupport, supportContactsOf } from "../../domain/support-contacts.ts";
 import { hasManualPaymentProvider, type ManualPaymentSettings, type SubscriptionSettings } from "../../domain/subscription-settings.ts";
 import type { SubscriptionPlanView } from "../../domain/subscription-plans.ts";
 import { termsNotice } from "../../domain/terms-notice.ts";
@@ -14,7 +14,7 @@ export function subscriptionCheckoutPublished(settings: SubscriptionSettings | n
 
 export function flutterwaveCheckoutPublished(settings: SubscriptionSettings | null | undefined, production: boolean): boolean {
   return !!settings && subscriptionCheckoutPublished(settings, production)
-    && (!production || supportContactsOf(settings).some(contact => contact.showOnContactPage !== false && (contact.calls || contact.whatsapp)));
+    && (!production || hasPublicPhoneSupport(settings));
 }
 
 /** Every visible package must have a usable payment method. */

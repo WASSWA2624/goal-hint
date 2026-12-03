@@ -487,19 +487,21 @@ test("Flutterwave recognizes only environment-bound credentials and keeps all se
     assert.equal(configured.mode, mode);
     assert.equal(configured.checkoutOrigin, `https://${host}`);
     assert.equal(configured.checkoutReady, true);
+    assert.deepEqual(configured.checkoutIssues, []);
     assert.equal(configured.secretKey.read(), correct);
     assert.equal(configured.webhookSecret.read(), complete.GOAL_HINT_FLUTTERWAVE_WEBHOOK_SECRET);
     assert.equal(configured.webhookUrl.read(), complete.GOAL_HINT_FLUTTERWAVE_WEBHOOK_URL);
     assert.equal(configured.publicKey, null);
     assert.equal(configured.encryptionKey, null);
-    assert.equal(make({ ...complete, GOAL_HINT_FLUTTERWAVE_SECRET_KEY: other }).checkoutReady, false);
+    assert.deepEqual(make({ ...complete, GOAL_HINT_FLUTTERWAVE_SECRET_KEY: other }).checkoutIssues, ["server-key"]);
     for (const endpoint of ["", `https://synthetic.invalid${path}`, `https://${host}${path}?extra=1`]) {
       const misconfigured = make({ ...complete, GOAL_HINT_FLUTTERWAVE_WEBHOOK_URL: endpoint });
       assert.equal(misconfigured.checkoutReady, false);
+      assert.deepEqual(misconfigured.checkoutIssues, ["webhook-url"]);
       assert.equal(misconfigured.secretKey.read(), correct);
       assert.equal(misconfigured.webhookSecret, null);
     }
-    assert.equal(make({ ...complete, GOAL_HINT_FLUTTERWAVE_WEBHOOK_SECRET: "" }).checkoutReady, false);
+    assert.deepEqual(make({ ...complete, GOAL_HINT_FLUTTERWAVE_WEBHOOK_SECRET: "" }).checkoutIssues, ["webhook-secret"]);
     for (const output of [JSON.stringify(configured), inspect(configured, { depth: null })]) {
       assert.ok(Object.values(complete).every(value => !output.includes(value)));
     }

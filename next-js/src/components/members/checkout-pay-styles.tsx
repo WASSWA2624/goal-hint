@@ -113,12 +113,12 @@ export const PayProviderGrid = styled.div`
 `;
 export const PayProvider = styled.label`
   ${choiceSurface}
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--gh-spacing-2); align-items: center;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: var(--gh-spacing-2); align-items: center;
   min-block-size: var(--pay-choice-min-height); padding: var(--gh-spacing-2) var(--gh-spacing-2_5);
   > input { grid-column: 3; grid-row: 1; }
   > span { grid-column: 1; grid-row: 1; }
   > strong { grid-column: 2; grid-row: 1; min-inline-size: 0; font-size: var(--gh-font-secondary); line-height: var(--gh-leading-reading); overflow-wrap: anywhere; }
-  > small { grid-column: 1 / -1; font-size: var(--gh-font-secondary); line-height: var(--gh-leading-reading); color: ${({ theme }) => theme.color.mutedText}; overflow-wrap: anywhere; }
+  > small { grid-column: 1 / -1; font-size: var(--gh-font-secondary); line-height: var(--gh-leading-heading); color: ${({ theme }) => theme.color.mutedText}; overflow-wrap: anywhere; }
 `;
 export const PayProviderMark = styled.span`
   display: flex; align-items: center; min-inline-size: 0;

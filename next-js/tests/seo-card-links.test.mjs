@@ -86,21 +86,21 @@ test("locked cards retain the canonical match as their return destination for gu
     { fixture: locked, gated: true, analysisSlug: slug }, { fixture: gateFixture(upcoming("card-gated"), member), gated: true, signedIn: true, analysisSlug: slug },
     { fixture: upcoming("card-gated"), analysisSlug: slug }] });
   const path = `/en/matches/card-gated/${slug}`, returnTo = encodeURIComponent(path);
-  const guestHref = `/en/account?view=register&return=${returnTo}&checkout=1`, memberHref = `/en/subscribe?return=${returnTo}&checkout=1`;
+  const guestHref = `/en/account?view=login&return=${returnTo}&checkout=1`, memberHref = `/en/subscribe?return=${returnTo}&checkout=1`;
   assert.deepEqual(anchors(guest), [guestHref, guestHref]);
   assert.deepEqual(anchors(signedIn), [memberHref, memberHref]);
   assert.deepEqual(anchors(user), [path]);
   // Locked cards keep the public chance placeholder without private selections, prices or meters.
-  for (const html of [guest, signedIn]) {
+  for (const [html, label] of [[guest, "Log in or register to unlock this prediction"], [signedIn, "Subscribe to unlock this prediction"]]) {
     assert.equal(pickState(html), "locked");
     assert.doesNotMatch(html, prediction);
     assert.deepEqual(cardPick(html), []);
-    assert.match(html, /data-premium-notice="true"[^>]*>Unlock predictions</u);
+    assert.ok(html.includes(`data-premium-notice="true">${label}`));
     assert.match(html, /data-unlock-button="true"/u);
     assert.match(html, /data-public-probability/u);
   }
-  assert.match(guest, /<span>Unlock predictions<\/span>/u);
-  assert.match(signedIn, /<span>Unlock predictions<\/span>/u);
+  assert.match(guest, /<span>Log in or register to unlock this prediction<\/span>/u);
+  assert.match(signedIn, /<span>Subscribe to unlock this prediction<\/span>/u);
   assert.match(user, /data-pick-selection=/u);
 });
 
@@ -143,7 +143,7 @@ test("a delivered forecast stays locked for free viewers, and completed matches 
     { fixture: gateFixture(scenarios.canceled.feed.records[0], anonymous), gated: true, analysisSlug: slug }] });
   assert.equal(pickState(whole), "locked");
   assert.doesNotMatch(whole, prediction);
-  assert.match(whole, /data-premium-notice="true"[^>]*>Unlock predictions</u);
+  assert.match(whole, /data-premium-notice="true"[^>]*>Log in or register to unlock this prediction/u);
   assert.equal(pickState(finished), "settled");
   assert.match(finished, /data-pick-selection=""[^>]*title="Home Or Draw"[^>]*>Home Or Draw</u);
   assert.notEqual(pickState(canceled), "locked");
@@ -217,8 +217,8 @@ test("the match page locks the verdict, markets and analysis only over a publish
   assert.match(locked.verdict, /data-match-access-required="true"/u);
   for (const html of Object.values(locked)) {
     assert.match(html, /data-unlock-link="true"/u);
-    assert.match(html, />Unlock predictions</u);
-    assert.deepEqual(anchors(html), [`/en/account?view=register&return=${encodeURIComponent(published.route.path)}&checkout=1`]);
+    assert.match(html, />Log in or register to unlock this prediction</u);
+    assert.deepEqual(anchors(html), [`/en/account?view=login&return=${encodeURIComponent(published.route.path)}&checkout=1`]);
     assert.doesNotMatch(html, /SENTINEL-|61\.7|62%|data-public-probability/u);
   }
   assert.match(guest.verdict, /data-featured-pick="none"/u);

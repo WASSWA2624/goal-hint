@@ -90,6 +90,7 @@ export function CompactSlipDisclosure({ totalOdds, averageProbability, estimated
   const distinguishAverage = hasWholeSlipEstimate || publicationDay !== undefined;
   const averageLabel = distinguishAverage ? "slips.averagePick" : "slips.average";
   const shortAverageLabel = distinguishAverage ? "slips.averagePickShort" : "slips.averageShort";
+  const inlineAction = variant === "inline-ledger" && !collapsible ? action : null;
   const summary = <>
         <h3 data-summary-identity id={headingId ?? `${id}-heading`}><span>{messages.text("slips.slipTitle", { number: messages.number(index + 1) })}</span>
           <SlipHeaderDate locale={locale} {...(publicationDay ? { publicationDay } : {})} {...(publishedAt !== undefined ? { publishedAt } : {})} />
@@ -101,7 +102,7 @@ export function CompactSlipDisclosure({ totalOdds, averageProbability, estimated
         <span data-summary-count><span aria-hidden="true">{messages.plural("slips.selections", selectionCount)}</span>
           <VisuallyHidden>{messages.text("slips.selectionCount")}: {messages.number(selectionCount)}</VisuallyHidden></span>
         <span data-summary-status><SlipStatusBadge outcome={outcome} status={status} locale={locale} /></span>
-        {hasHeaderAction && <span data-summary-action-space aria-hidden="true" />}
+        {inlineAction ? <span data-slip-header-action>{inlineAction}</span> : hasHeaderAction && <span data-summary-action-space aria-hidden="true" />}
         {collapsible && <span data-toggle-chevron aria-hidden="true" />}
   </>;
   const header = variant === "clean-ledger"
@@ -115,7 +116,7 @@ export function CompactSlipDisclosure({ totalOdds, averageProbability, estimated
     {hasWholeSlipEstimate && <p data-whole-slip-probability>{messages.text("slips.wholeSlipWinProbability")} <strong>{formatSlipProbability(estimatedProbability, messages)}</strong></p>}
     {children}
   </div>;
-  return <CompactCard data-compact-slip={variant} data-slip-id={slipId} data-phone-shareable={action ? "" : undefined}>
+  return <CompactCard data-compact-slip={variant} data-slip-id={slipId} data-phone-shareable={action && !inlineAction ? "" : undefined}>
     {variant !== "clean-ledger" && <VisuallyHidden id={`${id}-average-note`}>{messages.text("slips.averageHint")}</VisuallyHidden>}
     {collapsible ? <details data-slip-disclosure open={initiallyOpen}>
       {header}
@@ -124,7 +125,7 @@ export function CompactSlipDisclosure({ totalOdds, averageProbability, estimated
       {header}
       {content}
     </>}
-    {action && (variant !== "clean-ledger" || collapsible) && <div data-phone-share-action>{action}</div>}
+    {action && !inlineAction && (variant !== "clean-ledger" || collapsible) && <div data-phone-share-action>{action}</div>}
   </CompactCard>;
 }
 

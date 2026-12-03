@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
 
+function unlockLabel(signedIn, slip) {
+  const action = signedIn ? 'Subscribe' : 'Log in or register';
+  return action + ' to unlock this ' + (slip ? 'slip' : 'prediction');
+}
+
 /** Check real desktop access targets, their geometry and surface-specific prediction fields. */
 export async function verifyDesktopPredictionAccess(page, {
   signedIn = false, expectedLocked, expectedUnlocked, expectedOdds = [], expectedProbabilities = [],
@@ -67,7 +72,7 @@ export async function verifyDesktopPredictionAccess(page, {
   }
   for (const card of locked) {
     assert.equal(card.buttons, 1, 'One access target replaces the protected metrics.');
-    assert.equal(card.label, card.inSlip ? 'Unlock slip' : 'Unlock predictions');
+    assert.equal(card.label, unlockLabel(signedIn, card.inSlip));
     assert.ok(card.labelFits, 'The complete action label fits without clipping or overflow.');
     assert.ok(card.decorativeIcon, 'A decorative lock icon accompanies the accessible button text.');
     assert.equal(card.metricCount, 0, 'Market, odds and probability are replaced, including placeholders.');
@@ -77,7 +82,7 @@ export async function verifyDesktopPredictionAccess(page, {
     const target = new URL(card.href, 'https://example.test');
     assert.equal(target.pathname, signedIn ? '/en/subscribe' : '/en/account');
     assert.equal(target.searchParams.get('checkout'), '1');
-    if (!signedIn) assert.equal(target.searchParams.get('view'), card.feed ? 'login' : 'register');
+    if (!signedIn) assert.equal(target.searchParams.get('view'), 'login');
     const returnTo = target.searchParams.get('return');
     assert.ok(returnTo?.startsWith(card.inSlip ? '/en/slips/' : '/en/matches/'), 'Access retains the original match or slip return destination.');
     if (card.inSlip) assert.equal(card.href, card.headerHref, 'Slip row access retains the header return destination.');
@@ -116,11 +121,11 @@ export async function verifyMobilePredictionAccess(page, { signedIn = false } = 
     };
   }));
   for (const card of cards) {
-    assert.equal(card.label, card.inSlip ? 'Unlock slip' : 'Unlock predictions');
+    assert.equal(card.label, unlockLabel(signedIn, card.inSlip));
     const target = new URL(card.href, 'https://example.test');
     assert.equal(target.pathname, signedIn ? '/en/subscribe' : '/en/account');
     assert.equal(target.searchParams.get('checkout'), '1');
-    if (!signedIn) assert.equal(target.searchParams.get('view'), card.feed ? 'login' : 'register');
+    if (!signedIn) assert.equal(target.searchParams.get('view'), 'login');
     assert.ok(target.searchParams.get('return')?.startsWith(card.inSlip ? '/en/slips/' : '/en/matches/'));
     if (card.inSlip) assert.equal(card.href, card.headerHref, 'Slip row access retains the header return destination.');
     assert.ok(card.fillsArea, 'The access button fills the protected region.');
@@ -128,11 +133,13 @@ export async function verifyMobilePredictionAccess(page, { signedIn = false } = 
     assert.equal(card.visibleTeams, 2, 'Both teams remain visible.');
     assert.ok(card.hiddenFields, 'Restricted fields are hidden on locked mobile cards.');
   }
-  const headers = await page.locator('[data-locked-slip] [data-mobile-slip-header]').evaluateAll((elements) => elements.map((header) => {
+  const headers = await page.locator('[data-locked-slip] [data-mobile-slip-header]').evaluateAll((elements, label) => elements.map((header) => {
     const action = header.querySelector('[data-header-actions]'), status = header.querySelector('[data-header-status]');
-    const a = action?.getBoundingClientRect(), b = status?.getBoundingClientRect();
-    return Boolean(a && b && a.left >= b.right && action.querySelector('a[data-unlock-button]')?.textContent.trim() === 'Unlock slip');
-  }));
-  assert.ok(headers.every(Boolean), 'The slip action has its own track beside the status.');
+    const button = action?.querySelector('a[data-unlock-button]');
+    const a = button?.getBoundingClientRect(), b = status?.getBoundingClientRect(), bounds = header.getBoundingClientRect();
+    return Boolean(a && b && (a.left >= b.right || a.top >= b.bottom) && a.right <= bounds.right &&
+      button.textContent.trim() === label && button.scrollWidth <= button.clientWidth + 1);
+  }), unlockLabel(signedIn, true));
+  assert.ok(headers.every(Boolean), 'The complete slip action fits in its own track.');
   return { cards: cards.length, headers: headers.length };
 }

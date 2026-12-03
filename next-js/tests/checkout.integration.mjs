@@ -59,7 +59,7 @@ test("checkout accounting and concurrent receipt reconciliation on real MySQL", 
 
   await t.test("Flutterwave links and verified payments remain idempotent across status changes and concurrent callbacks", async () => {
     const who = await member(), other = await member(), selection = select({ method: "flw" });
-    const checkoutUrl = "https://checkout.flutterwave.com/v3/hosted/pay/synthetic";
+    const checkoutUrl = "https://checkout-v2.dev-flutterwave.com/captcha/verify/2363:synthetic/transaction";
     let providerCreateCount = 0, providerVerifyCount = 0, verified = null;
     let finishCreate, beginCreate;
     const createEntered = new Promise(resolve => { beginCreate = resolve; });
@@ -74,7 +74,8 @@ test("checkout accounting and concurrent receipt reconciliation on real MySQL", 
     assert.equal((await service.quote(who, { ...selection, purpose: "topup", planId: null, topUpUgx: 5000 })).ok, false);
     assert.equal((await service.confirm(who, selection, randomUUID(), quote.value.quoteKey, true)).ok, false);
     const input = { selection, requestKey: randomUUID(), quoteKey: quote.value.quoteKey, confirmed: true,
-      email: "receipt@example.test", returnTo: "/en/slips", origin: "http://localhost:3000" };
+      email: "receipt@example.test", network: "mtn", returnTo: "/en/slips", origin: "http://localhost:3000" };
+    assert.equal((await service.startFlutterwave(who, { ...input, network: "other" })).ok, false);
     const starting = service.startFlutterwave(who, input);
     const sent = await Promise.race([createEntered, starting.then(result => {
       if (!providerCreateCount) assert.fail(result.message ?? "Checkout did not reach Flutterwave");
@@ -83,8 +84,11 @@ test("checkout accounting and concurrent receipt reconciliation on real MySQL", 
     assert.ok(sent);
     assert.equal(sent.amountUgx, 5000);
     assert.equal(sent.email, input.email);
+    assert.equal(sent.phone, who.phone);
+    assert.equal(sent.network, "mtn");
     const redirect = new URL(sent.redirectUrl);
-    assert.equal(redirect.pathname, `/api/payments/flutterwave/return/${sent.reference}`);
+    assert.ok(redirect.pathname.startsWith(`/api/payments/flutterwave/return/${sent.reference}.`));
+    assert.equal(redirect.search, "");
     try {
       assert.equal((await service.startFlutterwave(who, input)).code, "provider-pending");
       assert.equal((await service.startFlutterwave(who, { ...input, requestKey: randomUUID() })).code, "provider-pending");
@@ -183,7 +187,7 @@ test("checkout accounting and concurrent receipt reconciliation on real MySQL", 
       assert.equal((await checkout.quote(who, airtel)).ok, true);
 
       assert.equal((await settings.save("test", { mtnEnabled: true, mtnName: null }, authorized)).status, "saved");
-      assert.match((await checkout.quote(who, mtn)).message, /incomplete or invalid/u);
+      assert.match((await checkout.quote(who, mtn)).message, /registered account name/u);
       assert.equal((await settings.save("test", { mtnNumber: "0700000904", mtnName: "NEW MTN" }, authorized)).status, "saved");
       const current = await checkout.quote(who, mtn);
       assert.deepEqual([current.value.recipient, current.value.recipientName, current.value.priceUgx, current.value.amountToSend, current.value.durationDays],
@@ -242,15 +246,15 @@ test("checkout accounting and concurrent receipt reconciliation on real MySQL", 
       assert.equal((await checkout.read(other)).availableWalletUgx, 5000);
 
       let providerStarts = 0;
-      const checkoutUrl = "https://checkout.flutterwave.com/v3/hosted/pay/synthetic-override";
+      const checkoutUrl = "https://checkout-v2.dev-flutterwave.com/captcha/verify/2363:synthetic-override/transaction";
       const hosted = createCheckout({ database, config, now, flutterwave: { checkoutReady: true, mode: "sandbox",
         client: { async create() { providerStarts++; return checkoutUrl; } } } });
       const hostedSelection = select({ method: "flw" });
       const hostedQuote = await hosted.quote(selected, hostedSelection);
       assert.equal(hostedQuote.ok, true, hostedQuote.message);
       const request = { selection: hostedSelection, requestKey: randomUUID(), quoteKey: hostedQuote.value.quoteKey, confirmed: true,
-        email: "receipt@example.test", returnTo: "/en/slips", origin: "http://localhost:3000" };
-      assert.deepEqual(await hosted.startFlutterwave(other, request), { ok: false, message: "Subscriptions are not open yet." });
+        email: "receipt@example.test", network: "airtel", returnTo: "/en/slips", origin: "http://localhost:3000" };
+      assert.equal((await hosted.startFlutterwave(other, request)).code, "provider-unavailable");
       const started = await hosted.startFlutterwave(selected, request);
       assert.equal(started.ok, true, started.message);
       assert.equal(started.value.checkoutUrl, checkoutUrl);

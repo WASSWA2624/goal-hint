@@ -6,9 +6,15 @@ import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { ButtonLink } from "@/components/ui/controls";
 import { LockIcon } from "@/components/ui/icons";
 import { subscriptionHref } from "@/domain/subscription-navigation";
-import { createMessages } from "@/i18n/messages";
+import { createMessages, type Messages } from "@/i18n/messages";
 
-type UnlockLabelKey = "paywall.unlockPredictions" | "paywall.unlockSlip" | "paywall.unlockSlipBuilder";
+type UnlockTarget = "prediction" | "slip" | "builder";
+type UnlockActionProps = { locale?: string; signedIn?: boolean; returnTo?: string; target?: UnlockTarget };
+
+export function unlockLabel(messages: Messages, target: UnlockTarget, signedIn: boolean) {
+  return messages.text(target === "builder" ? "paywall.unlockSlipBuilder"
+    : signedIn ? `paywall.subscribeToUnlock.${target}` : `paywall.signInToUnlock.${target}`);
+}
 
 const Action = styled(Link)<{ $stretch: boolean; $overlay: boolean }>`
   display: inline-flex; align-items: center; gap: var(--gh-spacing-1_5);
@@ -23,12 +29,10 @@ const Action = styled(Link)<{ $stretch: boolean; $overlay: boolean }>`
 `;
 
 /** A true link keeps pointer, keyboard and modified-click navigation consistent. */
-export function UnlockLink({ locale = "en", signedIn = false, returnTo = "/en", guestView = "register", stretch = false, overlay = false,
-  label = "paywall.unlockPredictions" }: {
-  locale?: string; signedIn?: boolean; returnTo?: string; guestView?: "login" | "register"; stretch?: boolean; overlay?: boolean; label?: UnlockLabelKey;
-}) {
-  const text = createMessages(locale).text(label);
-  return <Action href={subscriptionHref(signedIn, returnTo, guestView)} prefetch={false} $stretch={stretch} $overlay={overlay} data-unlock-link>
+export function UnlockLink({ locale = "en", signedIn = false, returnTo = "/en", target = "prediction", stretch = false, overlay = false }:
+  UnlockActionProps & { stretch?: boolean; overlay?: boolean }) {
+  const text = unlockLabel(createMessages(locale), target, signedIn);
+  return <Action href={subscriptionHref(signedIn, returnTo)} prefetch={false} $stretch={stretch} $overlay={overlay} data-unlock-link>
     {overlay ? <VisuallyHidden>{text}</VisuallyHidden> : <Label><LockIcon aria-hidden="true" />{text}</Label>}
   </Action>;
 }
@@ -64,12 +68,10 @@ const AccessButton = styled(ButtonLink)<{ $embedded: boolean }>`
 `;
 
 /** Access actions reuse the shared button surface and control metric. */
-export function UnlockButton({ locale = "en", signedIn = false, returnTo = "/en", guestView = "register", compact = false,
-  label = "paywall.unlockPredictions", cardTitle }: {
-  locale?: string; signedIn?: boolean; returnTo?: string; guestView?: "login" | "register"; compact?: boolean; label?: UnlockLabelKey; cardTitle?: string;
-}) {
-  const text = createMessages(locale).text(label);
-  return <AccessButton href={subscriptionHref(signedIn, returnTo, guestView)} prefetch={false} variant="secondary" $embedded={compact}
+export function UnlockButton({ locale = "en", signedIn = false, returnTo = "/en", target = "prediction", compact = false, cardTitle }:
+  UnlockActionProps & { compact?: boolean; cardTitle?: string }) {
+  const text = unlockLabel(createMessages(locale), target, signedIn);
+  return <AccessButton href={subscriptionHref(signedIn, returnTo)} prefetch={false} variant="secondary" $embedded={compact}
     data-unlock-button data-unlock-card={cardTitle ? "" : undefined} aria-label={cardTitle ? `${text}: ${cardTitle}` : undefined}>
     <LockIcon aria-hidden="true" /><span>{text}</span>
   </AccessButton>;

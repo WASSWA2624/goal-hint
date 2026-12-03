@@ -5,7 +5,7 @@ import { memberNextPath } from "../../domain/member-navigation.ts";
 import { getRuntimePolicy } from "../config/runtime-policy.ts";
 import { BodyDeadlineError, empty, json, readLimitedBody, redirect } from "../http/private-http.ts";
 import { flutterwaveReference, flutterwaveTransactionId } from "./flutterwave.ts";
-import { privateTokenMatches, validFlutterwaveReturn } from "./flutterwave-navigation.ts";
+import { flutterwaveReturnTarget, privateTokenMatches, validFlutterwaveReturn } from "./flutterwave-navigation.ts";
 import { getMemberServices, type MemberServicesSource } from "./member-http.ts";
 
 const charge = z.object({ data: z.object({ id: flutterwaveTransactionId, tx_ref: flutterwaveReference }) });
@@ -46,11 +46,12 @@ export function createFlutterwaveWebhookHandler({
 }
 
 export function createFlutterwaveReturnHandler(services: MemberServicesSource = getMemberServices) {
-  return async (request: Request, reference: string): Promise<Response> => {
-    if (!flutterwaveReference.safeParse(reference).success) return empty(400);
+  return async (request: Request, segment: string): Promise<Response> => {
     const query = new URL(request.url).searchParams;
+    const target = flutterwaveReturnTarget(segment, query);
+    if (!target || !flutterwaveReference.safeParse(target.reference).success) return empty(400);
+    const { reference, returnTo, state } = target;
     const txRef = query.get("tx_ref"), transaction = query.get("transaction_id");
-    const returnTo = query.get("return"), state = query.get("state");
     if (txRef !== null && txRef !== reference || transaction !== null && !flutterwaveTransactionId.safeParse(transaction).success)
       return empty(400);
     let result: { requestId: string; status: string } | null = null;

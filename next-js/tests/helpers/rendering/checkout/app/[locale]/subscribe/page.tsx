@@ -33,6 +33,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
       ...(scenario ? { draftScope: `checkout-preview-${scenario}` } : {}) }} initialView={initialView}
       topUp={parameters.add === "credit"} salesOpen={parameters.sales !== "paused"}
       ordinarySalesOpen={parameters.ordinarySales !== "paused"} returnTo="/en/builder"
+      direct={parameters.direct === "1"}
       paymentId={providerPayment?.id ?? null} paymentCancelled={parameters.closed === "1"}
       noticeBeforeCheckout={<p data-checkout-notice>Existing trial notice outside Package and Pay.</p>} />
   </SubscribeLayout><details><summary>Sample screenshots for testing</summary>

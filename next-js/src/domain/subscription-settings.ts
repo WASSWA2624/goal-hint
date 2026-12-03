@@ -1,8 +1,9 @@
 import { authCopy } from "../i18n/messages/auth.ts";
 import { communityLinksSchema, defaultCommunityLinks, type CommunityLink } from "./community.ts";
 import { normalizePhone, outsideUgandaHint, phoneHint } from "./phone.ts";
-import { validMobilePhone } from "./phone-mobile.ts";
-import { supportContactsOf, type SupportContact } from "./support-contacts.ts";
+import { validMobilePhone, validUgandanMobilePhone } from "./phone-mobile.ts";
+import { hasPublicPhoneSupport, supportContactsOf, type SupportContact } from "./support-contacts.ts";
+import type { FlutterwaveMode } from "./flutterwave-checkout.ts";
 import { parseSupportContacts as parseContacts } from "./support-contacts-input.ts";
 import { defaultMessageTemplates, parseMessageTemplates, type MessageTemplateSettings } from "./message-templates.ts";
 import { parseContactPageEmail } from "./contact-page-email.ts";
@@ -171,11 +172,10 @@ export type ManualPaymentSettings = Pick<SubscriptionSettings, "mtnEnabled" | "m
 export function manualPaymentProvider(settings: ManualPaymentSettings, network: "mtn" | "airtel"):
   { number: string; name: string; reason: null } | { number: null; name: null; reason: string } {
   if (!settings[`${network}Enabled`]) return { number: null, name: null, reason: "This payment method is disabled." };
-  const number = validMobilePhone(settings[`${network}Number`]);
+  const number = validUgandanMobilePhone(settings[`${network}Number`]);
   const name = text(settings[`${network}Name`], settingsRules.nameMaxLength);
-  if (!number || !("value" in name) || !name.value) {
-    return { number: null, name: null, reason: "Receiving details are incomplete or invalid." };
-  }
+  if (!number) return { number: null, name: null, reason: "Set a valid Ugandan receiving number." };
+  if (!("value" in name) || !name.value) return { number: null, name: null, reason: "Set the registered account name." };
   return { number, name: name.value, reason: null };
 }
 
@@ -224,9 +224,11 @@ export function parseSettingsChanges(input: unknown): ParsedChanges {
       else errors[key] = parsed.error;
     } else if (phoneFields.has(key)) {
       if (value === null || value === "") { changes[key] = null; continue; }
-      const phone = validMobilePhone(value);
-      if (phone === null) errors[key] = phoneHint(value) === "outside-uganda" ? `${outsideUgandaHint}.`
-        : normalizePhone(value) ? "Enter a mobile number that is valid for its country." : "Enter a full number, for example 256 772 123 456.";
+      const receiving = key === "mtnNumber" || key === "airtelNumber";
+      const phone = receiving ? validUgandanMobilePhone(value) : validMobilePhone(value);
+      if (phone === null) errors[key] = receiving ? "Enter a valid Ugandan mobile number, for example 256 772 123 456."
+        : phoneHint(value) === "outside-uganda" ? `${outsideUgandaHint}.`
+          : normalizePhone(value) ? "Enter a mobile number that is valid for its country." : "Enter a full number, for example 256 772 123 456.";
       else changes[key] = phone;
     } else if (shortcutFields.has(key)) {
       if (value !== null && typeof value !== "string") { errors[key] = "Enter the menu shortcut."; continue; }
@@ -292,14 +294,37 @@ export function applySettingsChanges(current: SubscriptionSettings, changes: Set
   } };
 }
 
+export type FlutterwaveSetupIssue = "mode" | "server-key" | "webhook-url" | "webhook-secret";
 export type CheckoutReadinessIssue = Readonly<{ key: "plan" | "payment-number" | "contact" | "privacy" | "terms"; message: string }>;
-export type CheckoutReadinessFacts = Readonly<{ activePlans: number; privacyReleaseReady: boolean; termsReleaseReady: boolean }>;
+export type CheckoutReadinessFacts = Readonly<{ activePlans: number; privacyReleaseReady: boolean; termsReleaseReady: boolean; flutterwaveAvailable?: boolean }>;
+export type PaymentReadinessItem = Readonly<{ key: "mtn" | "airtel" | "flutterwave"; label: string; detail: string }>;
+
+const flutterwaveSetupMessages: Readonly<Record<FlutterwaveSetupIssue, string>> = {
+  mode: "Checkout mode is unavailable for this deployment.",
+  "server-key": "A mode-matched server key is required.",
+  "webhook-url": "The environment's exact HTTPS webhook URL is required.",
+  "webhook-secret": "The webhook signing secret is required.",
+};
+
+/** Owner-only details; no receiving account values or provider credentials. */
+export function paymentReadiness(settings: SubscriptionSettings, flutterwave: {
+  mode: FlutterwaveMode | null; checkoutIssues: readonly FlutterwaveSetupIssue[];
+}): readonly PaymentReadinessItem[] {
+  const flutterwaveIssues = flutterwave.checkoutIssues.map(issue => flutterwaveSetupMessages[issue]);
+  if (flutterwave.mode === "live" && !hasPublicPhoneSupport(settings)) flutterwaveIssues.push("A public Call or WhatsApp support contact is required.");
+  return [
+    { key: "mtn", label: "MTN MoMo", detail: manualPaymentProvider(settings, "mtn").reason ?? "Ready for manual transfers." },
+    { key: "airtel", label: "Airtel Money", detail: manualPaymentProvider(settings, "airtel").reason ?? "Ready for manual transfers." },
+    { key: "flutterwave", label: "Flutterwave", detail: flutterwaveIssues.join(" ") ||
+      `${flutterwave.mode === "live" ? "Live" : "Sandbox"} settings are ready. Verify collection, webhook delivery and settlement in Flutterwave.` },
+  ];
+}
 
 /** Setup for offering purchases to customers, independent of the paid access switch. */
 export function checkoutReadiness(settings: SubscriptionSettings, facts: CheckoutReadinessFacts): readonly CheckoutReadinessIssue[] {
   const missing: CheckoutReadinessIssue[] = [];
   if (facts.activePlans < 1) missing.push({ key: "plan", message: "Activate a subscription plan" });
-  if (!hasManualPaymentProvider(settings)) {
+  if (!hasManualPaymentProvider(settings) && !facts.flutterwaveAvailable) {
     missing.push({ key: "payment-number", message: "Set up a Mobile Money receiving account" });
   }
   if (supportContactsOf(settings).length === 0) missing.push({ key: "contact", message: "Add a support contact" });
@@ -313,6 +338,7 @@ export type SettingsPageData = Readonly<{
   settings: SubscriptionSettings;
   source: "stored" | "defaults";
   checkoutReadiness: readonly CheckoutReadinessIssue[];
+  paymentReadiness: readonly PaymentReadinessItem[];
   protectedFields: readonly string[];
   environmentFields?: readonly ProtectedSettingField[];
   diagnostics: Readonly<{ address: string; headers: readonly Readonly<{ name: string; value: string | null }>[] }>;

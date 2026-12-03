@@ -57,6 +57,8 @@ test("Flutterwave pays for the package without wallet or earned-day contribution
   assert.deepEqual([hosted.useWallet, hosted.walletUgx, hosted.useReferral, hosted.referralDays], [false, "0", false, "0"]);
   assert.equal(withCheckoutProvider(hosted, settings, "mtn", true).method, "flw");
   assert.equal(withCheckoutProvider(hosted, settings, null, false).method, "mtn");
+  assert.equal(withCheckoutProvider(draft, settings, "mtn", true).method, "flw");
+  assert.equal(withCheckoutProvider({ ...draft, method: "airtel" }, settings, "mtn", true).method, "airtel");
   assert.equal(withCheckoutProvider(draft, defaultSubscriptionSettings, null, true).method, "flw");
   assert.equal(withCheckoutProvider({ ...draft, purpose: "topup" }, defaultSubscriptionSettings, null, true).method, "");
 });

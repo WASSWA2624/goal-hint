@@ -39,7 +39,8 @@ const scalarFields = editableSettingFields.filter((field): field is ScalarSettin
 type Section = "payments" | "support" | "community" | "access" | "display" | "messages";
 type Status = Readonly<{ tone: "info" | "error" | "warning"; text: string }> | null;
 /** A successful save may omit refreshed availability when that subsequent read fails. */
-type SavedReply = Omit<SettingsPageData, "source" | "checkoutReadiness"> & Partial<Pick<SettingsPageData, "source" | "checkoutReadiness">> & { cleared?: string[] };
+type SettingsReadiness = Pick<SettingsPageData, "source" | "checkoutReadiness" | "paymentReadiness">;
+type SavedReply = Omit<SettingsPageData, keyof SettingsReadiness> & Partial<SettingsReadiness> & { cleared?: string[] };
 const UndoIcon = (props: IconProps) => <Icon {...props}><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></Icon>;
 const sections = [
   { key: "payments", label: "Payments", Icon: CardIcon }, { key: "support", label: "Support", Icon: ChatIcon },
@@ -182,7 +183,8 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
     const next = reply.body as unknown as SavedReply;
     setView(shown => ({ ...shown, settings: next.settings, protectedFields: next.protectedFields, diagnostics: next.diagnostics,
       ...(next.environmentFields ? { environmentFields: next.environmentFields } : {}),
-      ...(next.checkoutReadiness ? { source: next.source ?? shown.source, checkoutReadiness: next.checkoutReadiness } : {}) }));
+      ...(next.checkoutReadiness ? { source: next.source ?? shown.source, checkoutReadiness: next.checkoutReadiness } : {}),
+      ...(next.paymentReadiness ? { paymentReadiness: next.paymentReadiness } : {}) }));
     if (resetForm) { setDraft(draftOf(next.settings)); setContacts(next.settings.supportContacts ?? supportContactsOf(next.settings));
       setCommunity(communityLinksWithDefaults(next.settings.communityLinks ?? []));
       setMessages(next.settings.messageTemplates ?? structuredClone(defaultMessageTemplates)); setErrors({}); setPassword(""); setAskPassword(false); }
@@ -298,7 +300,14 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
           {section === "payments" && <><NetworkGrid>
             {network("mtn", "MTN MoMo")}
             {network("airtel", "Airtel Money")}
-          </NetworkGrid><PanelBody><h2>Payment alerts</h2><TwoUp>
+          </NetworkGrid><PanelBody>
+            {view.paymentReadiness?.length > 0 && <CheckoutReadinessBox aria-labelledby="settings-payment-readiness">
+              <strong id="settings-payment-readiness">Payment availability</strong>
+              <CheckoutReadinessList>{view.paymentReadiness.map(({ key, label, detail }) => <li key={key}>
+                <span><strong>{label}</strong> · {detail}</span>
+              </li>)}</CheckoutReadinessList>
+            </CheckoutReadinessBox>}
+            <h2>Payment alerts</h2><TwoUp>
             <FieldBlock label="Outbound payment alerts" description={error("paymentAlertsEnabled")}><select {...field("paymentAlertsEnabled")}>
               <option value="false">Disabled</option><option value="true">Enabled</option></select></FieldBlock>
             <FieldBlock label="Foreground sound repeats" description={error("paymentAlertRepeats")}><select {...field("paymentAlertRepeats")}>

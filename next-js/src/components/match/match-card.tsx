@@ -1,7 +1,7 @@
 "use client";
 
 import { CircleMinusIcon, StarIcon } from "@/components/ui/icons";
-import { UnlockButton } from "@/components/members/prediction-unlock";
+import { UnlockButton, unlockLabel } from "@/components/members/prediction-unlock";
 import { subscriptionHref } from "@/domain/subscription-navigation";
 
 import Link from "@/components/navigation/navigation-link";
@@ -662,7 +662,8 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
   const feedLocked = phoneFeed && !offline && gated;
   const detailHref = matchHref(fixture.fixtureId, analysisSlug, locale);
   const unlockReturnTo = accessReturnTo ?? detailHref;
-  const unlockLabel = accessReturnTo ? "paywall.unlockSlip" : "paywall.unlockPredictions";
+  const unlockTarget = accessReturnTo ? "slip" : "prediction";
+  const accessLabel = gated ? unlockLabel(messages, unlockTarget, signedIn) : null;
   const targetHref = gated ? subscriptionHref(signedIn, unlockReturnTo) : detailHref;
   const shownFamily = best ?? eligible[0]!;
   const coreFamily = shownFamily === "team-goals" ? "total-goals" : shownFamily;
@@ -739,7 +740,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
     {messages.text("match.cardOdd", { odds: displayMarketOddsPrice(shownPrice) })}
   </FeedPickOdd> : undefined;
   const unlockAction = gated && !offline ? <UnlockButton locale={locale} signedIn={signedIn} returnTo={unlockReturnTo}
-    label={unlockLabel} {...(feedLocked ? { guestView: "login", cardTitle: title } : {})} /> : null;
+    target={unlockTarget} {...(feedLocked ? { cardTitle: title } : {})} /> : null;
   const locked = !retrospective && fixture.cycle?.state === "closed";
   const exactSettlement = featured?.settlementStatus;
   const originalOutcome = !exactSettlement && filtered && filtered.key === filtered.family ? selectedCardPrediction(fixture, filtered.family, false) : null;
@@ -866,7 +867,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
         <PickShort $family={coreFamily} $available={false} data-ledger-field="prediction"><span data-pick-value="">Unavailable offline</span></PickShort>
         <span data-match-metrics><Odds data-ledger-field="odds" data-stack-label={stackOddsCaption} aria-hidden="true">—</Odds><Probability data-ledger-field="probability" data-stack-label={stackProbabilityCaption} aria-hidden="true"><Percent>—</Percent></Probability></span>
       </PredictionCell> : gated ? <><GatedPick data-ledger-field="prediction"><StarIcon />
-        <span data-premium-notice>{messages.text(unlockLabel)}</span>
+        <span data-premium-notice>{accessLabel}</span>
       </GatedPick>
         <span data-match-metrics><Odds data-ledger-field="odds" aria-hidden="true">—</Odds>
         <Probability data-ledger-field="probability" data-stack-label={stackProbabilityCaption} aria-label={messages.text("details.probability")}><Percent data-public-probability>{publicChanceLabel}</Percent></Probability></span>
@@ -903,7 +904,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
     </Result>
     {!offline && interactive && !feedLocked && <Open data-match-open href={targetHref} prefetch={false}
       title={gated ? undefined : absenceTitle ?? (phoneFeed ? forecastDescription ?? reason : pickDescription || null) ?? undefined}>
-      <VisuallyHidden>{gated ? `${messages.text(unlockLabel)}: ${title}` : messages.text("match.analysisLabel", { home, away })}</VisuallyHidden><ChevronIcon />
+      <VisuallyHidden>{gated ? `${accessLabel}: ${title}` : messages.text("match.analysisLabel", { home, away })}</VisuallyHidden><ChevronIcon />
     </Open>}
   </Card>;
 }

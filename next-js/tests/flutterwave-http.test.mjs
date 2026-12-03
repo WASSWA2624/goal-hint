@@ -14,22 +14,30 @@ const key = (purpose, value) => createHmac("sha256", "synthetic-return-key").upd
 const successful = { id: 12345, tx_ref: reference, amount: 5000, currency: "UGX", status: "successful", created_at: "2026-11-22T06:07:00Z" };
 const hostedLink = "https://checkout.flutterwave.com/v3/hosted/pay/test-link";
 const sandboxLink = "https://checkout-v2.dev-flutterwave.com/v3/hosted/pay/test-link";
+const authorizationLink = "https://checkout-v2.dev-flutterwave.com/captcha/verify/2363:synthetic-ref/transaction";
+const redirectsTo = (redirect) => ({ status: "success", meta: { authorization: { mode: "redirect", redirect } } });
+function standardReturn(destination) {
+  const callback = new URL(`/api/payments/flutterwave/return/${reference}`, staging);
+  callback.searchParams.set("return", destination);
+  callback.searchParams.set("state", key("flutterwave-return", JSON.stringify([reference, destination])));
+  return callback;
+}
 
-test("Flutterwave v3 checkout stays server-side and authenticates only the pinned API", async () => {
+test("Flutterwave Uganda charge uses the registered phone and returns the pinned authorization URL", async () => {
   const observed = [];
   const client = createFlutterwaveClient(testKey, "sandbox", async (address, init) => {
     observed.push([address.href, init]);
-    return Response.json({ status: "success", data: init.method === "POST" ? { link: sandboxLink } : successful });
+    return Response.json(init.method === "POST" ? redirectsTo(authorizationLink) : { status: "success", data: successful });
   });
   const redirectUrl = flutterwaveReturnUrl(staging, reference, "/en/slips", key);
-  assert.equal(await client.create({ reference, amountUgx: 5000, email: "sandbox@example.com", phone: "256700000101", redirectUrl }), sandboxLink);
+  assert.equal(await client.create({ reference, amountUgx: 5000, email: "sandbox@example.com", phone: "256700000101", network: "mtn", redirectUrl }), authorizationLink);
   const [createUrl, createRequest] = observed[0];
-  assert.equal(createUrl, "https://api.flutterwave.com/v3/payments");
+  assert.equal(createUrl, "https://api.flutterwave.com/v3/charges?type=mobile_money_uganda");
   assert.equal(createRequest.redirect, "error");
   assert.equal(createRequest.headers.Authorization, `Bearer ${testKey}`);
   assert.deepEqual(JSON.parse(createRequest.body), {
-    tx_ref: reference, amount: 5000, currency: "UGX", redirect_url: redirectUrl, payment_options: "mobilemoneyuganda", configuration: { session_duration: 30 },
-    customer: { email: "sandbox@example.com", phone_number: "+256700000101" }, customizations: { title: "Goal Hint subscription" },
+    tx_ref: reference, amount: 5000, currency: "UGX", redirect_url: redirectUrl,
+    email: "sandbox@example.com", phone_number: "+256700000101", network: "MTN",
   });
   assert.deepEqual(await client.verify(reference, "12345"), {
     id: "12345", reference, status: "successful", amountUgx: 5000, currency: "UGX", paidAt: new Date(successful.created_at),
@@ -41,23 +49,29 @@ test("Flutterwave v3 checkout stays server-side and authenticates only the pinne
   assert.equal(observed.length, 3);
 });
 
-test("provider failures and unexpected hosted domains reveal no credentials or provider details", async () => {
-  const invalid = createFlutterwaveClient(testKey, "sandbox", async () => Response.json({ status: "success", data: { link: `${hostedLink}@example.com` } }));
-  await assert.rejects(invalid.create({ reference, amountUgx: 5000, phone: "256700000101", email: "sandbox@example.com", redirectUrl: staging }),
-    { message: "Flutterwave checkout is temporarily unavailable." });
+test("new charges reject a Standard URL, off-site redirect, or unsupported authorization", async () => {
+  for (const body of [redirectsTo(sandboxLink), redirectsTo(authorizationLink.replace("flutterwave.com/", "flutterwave.com.example/")),
+    { status: "success", meta: { authorization: { mode: "pin" } } }]) {
+    const invalid = createFlutterwaveClient(testKey, "sandbox", async () => Response.json(body));
+    await assert.rejects(invalid.create({ reference, amountUgx: 5000, phone: "256700000101", email: "sandbox@example.com", network: "airtel", redirectUrl: staging }),
+      { message: "Flutterwave checkout is temporarily unavailable." });
+  }
   const error = createFlutterwaveClient(testKey, "sandbox", async () => { throw new Error(`Error containing ${testKey}`); });
   await assert.rejects(error.verify(reference), { message: "Flutterwave is temporarily unavailable." });
   assert.equal(await createFlutterwaveClient(testKey, "sandbox", async () => new Response(null, { status: 404 })).verify(reference), null);
 });
 
-test("only sandbox or a trusted browser response permits the observed development hosted origin", async () => {
+test("sandbox authorization and pre-existing hosted links are only accepted on pinned URLs", async () => {
   assert.equal(validFlutterwaveCheckoutUrl(sandboxLink, "sandbox"), true);
   assert.equal(validFlutterwaveCheckoutUrl(sandboxLink), true);
   assert.equal(validFlutterwaveCheckoutUrl(sandboxLink, "live"), false);
   assert.equal(validFlutterwaveCheckoutUrl(hostedLink, "live"), true);
   assert.equal(validFlutterwaveCheckoutUrl(sandboxLink.replace(".com/", ".com.other.example/"), "sandbox"), false);
-  const client = createFlutterwaveClient(testKey, "live", async () => Response.json({ status: "success", data: { link: sandboxLink } }));
-  await assert.rejects(client.create({ reference, amountUgx: 5000, phone: "256700000101", email: "sandbox@example.com", redirectUrl: production }),
+  assert.equal(validFlutterwaveCheckoutUrl(authorizationLink, "sandbox"), true);
+  assert.equal(validFlutterwaveCheckoutUrl(authorizationLink, "live"), false);
+  assert.equal(validFlutterwaveCheckoutUrl(`${authorizationLink}?next=https://example.com`), false);
+  const client = createFlutterwaveClient(testKey, "live", async () => Response.json(redirectsTo(authorizationLink)));
+  await assert.rejects(client.create({ reference, amountUgx: 5000, phone: "256700000101", email: "sandbox@example.com", network: "mtn", redirectUrl: production }),
     { message: "Flutterwave checkout is temporarily unavailable." });
 });
 
@@ -93,7 +107,7 @@ test("the signed browser return preserves the current attempt and destination wi
     assert.equal(ref, reference); assert.equal(id, "12345"); calls++;
     return { requestId: ref, status: approved ? "approved" : "provider-pending" };
   } } }));
-  const callback = new URL(flutterwaveReturnUrl(staging, reference, "/en/slips", key));
+  const callback = standardReturn("/en/slips");
   callback.searchParams.set("tx_ref", reference);
   callback.searchParams.set("transaction_id", "12345");
   callback.searchParams.set("status", "cancelled");
@@ -115,7 +129,7 @@ test("the signed browser return preserves the current attempt and destination wi
 
 test("a failed Standard return with only a reference guides recovery and honors approval verified by reference", async () => {
   const match = "/en/matches/a-17/sample-home-away";
-  const callback = new URL(flutterwaveReturnUrl(staging, reference, match, key));
+  const callback = standardReturn(match);
   callback.searchParams.set("tx_ref", reference);
   callback.searchParams.set("status", "failed");
   let verifiedStatus = "provider-pending", calls = 0;
@@ -139,6 +153,27 @@ test("a failed Standard return with only a reference guides recovery and honors 
   assert.deepEqual(Object.fromEntries(new URL(approved.headers.get("location"), staging).searchParams),
     { return: match, checkout: "1", payment: reference });
   assert.equal(calls, 2);
+});
+
+test("direct return retains its signed path when Flutterwave replaces the entire query", async () => {
+  let calls = 0;
+  const handle = createFlutterwaveReturnHandler(async () => ({ config: { key }, checkout: { async reconcileFlutterwave(ref, transaction) {
+    assert.equal(ref, reference);
+    assert.equal(transaction, undefined, "Response JSON does not select a transaction");
+    calls++;
+    return { requestId: ref, status: "approved" };
+  } } }));
+  const callback = new URL(flutterwaveReturnUrl(staging, reference, "/en/slips", key));
+  const segment = callback.pathname.split("/").at(-1);
+  assert.equal(callback.search, "");
+  callback.searchParams.set("resp", JSON.stringify({ status: "success", data: { id: 987, txRef: "fake" } }));
+  const forged = `${segment.slice(0, segment.lastIndexOf("."))}.${Buffer.from("/en/builder").toString("base64url")}`;
+  assert.equal((await handle(new Request(callback), forged)).status, 403);
+  const response = await handle(new Request(callback), segment);
+  const next = new URL(response.headers.get("location"), staging);
+  assert.equal(response.status, 303);
+  assert.deepEqual(Object.fromEntries(next.searchParams), { return: "/en/slips", checkout: "1", payment: reference });
+  assert.equal(calls, 1);
 });
 
 test("live, hosted sandbox and local sandbox checkout use only their own app origin", () => {

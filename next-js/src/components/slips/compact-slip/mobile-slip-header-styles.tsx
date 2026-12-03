@@ -135,8 +135,12 @@ export const MobileHeaderRow = styled.summary`
     }
   }
   &&:not([data-header-variant])[data-header-only][data-header-action] {
-    grid-template-columns: minmax(0, 1fr) var(--gh-size-24) max-content;
+    grid-template-columns: minmax(0, 1fr) var(--gh-size-24) fit-content(45%);
     [data-header-actions] { grid-column: 3; grid-row: 1; align-self: center; min-inline-size: 0; }
+    @container compact-slip (max-width: ({ theme }) => theme.viewport[21]) {
+      grid-template-columns: minmax(0, 1fr) var(--gh-size-24);
+      [data-header-actions] { grid-column: 1 / -1; grid-row: auto; }
+    }
   }
   /* Keep the sibling Share icon and status on the same compact row. */
   &&:not([data-header-variant])[data-header-action]:not([data-header-only]) {

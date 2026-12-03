@@ -50,7 +50,7 @@ const BuilderResultCard = memo(function BuilderResultCard({ shareCriteria, ...ca
 
 export function SlipAccessRequired({ locale, showAccount = false, signedIn = false }: { locale: string; showAccount?: boolean; signedIn?: boolean }) {
   return <SlipStack><AppBrandBar locale={locale} showAccount={showAccount} />
-    <UnlockPanel locale={locale} signedIn={signedIn} returnTo={builderHref(locale)} guestView="login" label="paywall.unlockSlipBuilder" />
+    <UnlockPanel locale={locale} signedIn={signedIn} returnTo={builderHref(locale)} target="builder" />
   </SlipStack>;
 }
 
@@ -408,7 +408,7 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
   const shownSlips = useMemo(() => orderedSlips.slice(0, page * slipPageSize), [orderedSlips, page]);
   const shareCriteria = generated ? serializeSlipCriteria(criteria).toString() : "";
   const emptyState = result?.state === "generated" ? "data-unavailable" : result?.state;
-  const accessRequired = <UnlockPanel locale={locale} signedIn={signedIn} returnTo={action} guestView="login" label="paywall.unlockSlipBuilder" />;
+  const accessRequired = <UnlockPanel locale={locale} signedIn={signedIn} returnTo={action} target="builder" />;
   const { targets, limits: limitsFields, kickoff: kickoffFields, markets: marketFields, reuse: reuseField } = renderSlipCriteriaFields({
     locale, prefix, draft, resetDraft, error, errorId, feedbackKey, enhanced, showJoint, marketDraft, reuse,
     ...(kickoffZone ? { timeZone: kickoffZone, interval: true } : {}),
@@ -483,7 +483,7 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
             <div data-criteria-actions data-toolbar-group="actions">
               {entryState === "access-unavailable" ? <BuildButton data-slip-access-action type="button" disabled={pending} onClick={recheckAccess}>
                 <ResetIcon />{messages.text("feed.retry")}
-              </BuildButton> : premiumOnly ? <BuildLink data-slip-access-action href={subscriptionHref(signedIn, action, "login")} prefetch={false}>
+              </BuildButton> : premiumOnly ? <BuildLink data-slip-access-action href={subscriptionHref(signedIn, action)} prefetch={false}>
                 <LockIcon /><SlipBuildActionLabel locale={locale} restricted />
               </BuildLink> : <BuildButton data-slip-access-action type="submit" disabled={pending}>
                 <SlipIcon /><SlipBuildActionLabel locale={locale} restricted={false} />

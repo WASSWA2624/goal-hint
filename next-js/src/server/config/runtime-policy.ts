@@ -9,6 +9,7 @@ import { defaultOfficialBestPickPolicy } from "../../domain/official-best-pick.t
 import { publicPolicy } from "../../domain/public-policy.ts";
 import { normalizePhone } from "../../domain/phone.ts";
 import { androidAppLinkFingerprints } from "../../domain/slip-app-links.ts";
+import type { FlutterwaveSetupIssue } from "../../domain/subscription-settings.ts";
 import { deepFreeze } from "../shared/deep-freeze.ts";
 import { parseMemberAdminPhones } from "../members/member-admin.ts";
 
@@ -327,7 +328,15 @@ function flutterwaveConfig(settings: z.output<typeof environmentSchema>) {
     value.length > prefix.length + keySuffix.length ? value : null;
   const usableSecretKey = configuredKey(secretKey, "FLWSECK");
   const webhookUrl = mode ? validFlutterwaveWebhookUrl(settings.GOAL_HINT_FLUTTERWAVE_WEBHOOK_URL, hostedOrigin) : null;
-  const webhookSecret = webhookUrl ? privateFlutterwaveToken(settings.GOAL_HINT_FLUTTERWAVE_WEBHOOK_SECRET) : null;
+  const configuredWebhookSecret = privateFlutterwaveToken(settings.GOAL_HINT_FLUTTERWAVE_WEBHOOK_SECRET);
+  const webhookSecret = webhookUrl ? configuredWebhookSecret : null;
+  const checkoutIssues: FlutterwaveSetupIssue[] = [];
+  if (!mode) checkoutIssues.push("mode");
+  else {
+    if (!usableSecretKey) checkoutIssues.push("server-key");
+    if (hosted && !webhookUrl) checkoutIssues.push("webhook-url");
+    if (hosted && !configuredWebhookSecret) checkoutIssues.push("webhook-secret");
+  }
 
   return {
     mode,
@@ -337,7 +346,8 @@ function flutterwaveConfig(settings: z.output<typeof environmentSchema>) {
     webhookUrl: secret(webhookSecret ? webhookUrl : null),
     publicKey: secret(configuredKey(publicKey, "FLWPUBK")),
     encryptionKey: secret(mode ? privateFlutterwaveToken(settings.GOAL_HINT_FLUTTERWAVE_ENCRYPTION_KEY) : null),
-    checkoutReady: usableSecretKey !== null && (local || webhookSecret !== null),
+    checkoutIssues,
+    checkoutReady: checkoutIssues.length === 0,
   } as const;
 }
 

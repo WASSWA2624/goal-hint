@@ -147,8 +147,9 @@ test("manual providers require an enabled flag, a valid number and a registered 
   const providers = { ...defaultSubscriptionSettings, airtelEnabled: true, airtelNumber: "0700 000 902", airtelName: " TEST AIRTEL " };
   assert.deepEqual(manualPaymentProvider(providers, "airtel"), { number: "256700000902", name: "TEST AIRTEL", reason: null });
   assert.match(manualPaymentProvider({ ...providers, airtelEnabled: false }, "airtel").reason, /disabled/u);
-  assert.match(manualPaymentProvider({ ...providers, airtelName: " " }, "airtel").reason, /incomplete or invalid/u);
-  assert.match(manualPaymentProvider({ ...providers, airtelNumber: "256600000001" }, "airtel").reason, /incomplete or invalid/u);
+  assert.match(manualPaymentProvider({ ...providers, airtelName: " " }, "airtel").reason, /registered account name/u);
+  assert.match(manualPaymentProvider({ ...providers, airtelNumber: "256600000001" }, "airtel").reason, /Ugandan receiving number/u);
+  assert.match(manualPaymentProvider({ ...providers, airtelNumber: "254712345678" }, "airtel").reason, /Ugandan receiving number/u);
 });
 
 test("partial wallet funding remains editable and survives provider changes without spending", () => {

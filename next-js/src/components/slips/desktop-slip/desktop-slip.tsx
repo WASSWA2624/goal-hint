@@ -21,10 +21,11 @@ export type DesktopSlipDisclosureProps = {
 } & SlipHeaderPublication;
 
 /** Public aggregate previews and full desktop slips use the same selected native disclosure. */
-export function DesktopSlipDisclosure({ children, headerAction, ...props }: DesktopSlipDisclosureProps) {
+export function DesktopSlipDisclosure({ children, headerAction, collapsible = true, ...props }: DesktopSlipDisclosureProps) {
   return <DesktopSlipLayout data-desktop-design="aligned-ledger" data-production-desktop-slip data-shareable={headerAction ? "true" : undefined}>
-    <CompactSlipDisclosure {...props} variant="inline-ledger" fullProbabilityLabel hasHeaderAction={!!headerAction}>{children}</CompactSlipDisclosure>
-    {headerAction && <div data-slip-header-action>{headerAction}</div>}
+    <CompactSlipDisclosure {...props} variant="inline-ledger" fullProbabilityLabel collapsible={collapsible}
+      hasHeaderAction={collapsible && !!headerAction} action={collapsible ? undefined : headerAction}>{children}</CompactSlipDisclosure>
+    {collapsible && headerAction && <div data-slip-header-action>{headerAction}</div>}
   </DesktopSlipLayout>;
 }
 

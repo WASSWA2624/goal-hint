@@ -253,15 +253,15 @@ test('completed analysis is public only with verified canonical terminal status'
 });
 
 test('locked destinations carry checkout intent only with a safe return path', () => {
-  for (const [signedIn, path, guestView] of [[false, '/en/slips/2026-10-09/1', 'register'],
-    [false, '/en/matches', 'register'], [true, '/en/builder', 'register'], [false, '/en', 'login']]) {
-    const href = new URL(subscriptionHref(signedIn, path, guestView), 'https://goalhint.test');
+  for (const [signedIn, path] of [[false, '/en/slips/2026-10-09/1'], [false, '/en/matches'],
+    [true, '/en/builder'], [false, '/en/builder'], [false, '/en']]) {
+    const href = new URL(subscriptionHref(signedIn, path), 'https://goalhint.test');
     assert.equal(href.pathname, signedIn ? '/en/subscribe' : '/en/account');
-    assert.equal(href.searchParams.get('view'), signedIn ? null : guestView);
+    assert.equal(href.searchParams.get('view'), signedIn ? null : 'login');
     assert.equal(href.searchParams.get('return'), path);
     assert.equal(href.searchParams.get('checkout'), '1');
   }
-  assert.equal(subscriptionHref(false, 'https://outside.test', 'login'), '/en/account?view=login');
+  assert.equal(subscriptionHref(false, 'https://outside.test'), '/en/account?view=login');
   assert.equal(subscriptionHref(true, '//outside.test'), '/en/subscribe');
 });
 

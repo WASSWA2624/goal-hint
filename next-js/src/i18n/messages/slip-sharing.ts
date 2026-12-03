@@ -1,5 +1,3 @@
-import { authLabels } from "./auth.ts";
-
 export const slipSharingMessages = {
   "slipShare.share": "Share",
   "slipShare.title": "Share slip",
@@ -45,9 +43,6 @@ export const slipSharingMessages = {
   "slipShare.whatsAppHint": "Choose a chat in WhatsApp to send the link. If it did not open, copy the link instead. Images are shared separately.",
   "slipShare.whatsAppLink": "WhatsApp link",
   "slipShare.accessTitle": "Access required",
-  "slipShare.accessGuest": "Log in to check access to this unfinished slip. Eligible access is required to view its selections.",
-  "slipShare.accessMember": "Your account needs eligible access to view this unfinished slip. Check your access or choose a package.",
-  "slipShare.signIn": authLabels.signIn,
   "slipShare.return": "Return to shared slip",
   "slipShare.captionAccess": "When paid access is on, unfinished selections require eligible access. Completed slips are public.",
   "slipShare.unavailableTitle": "Slip unavailable",

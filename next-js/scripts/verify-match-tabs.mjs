@@ -428,7 +428,7 @@ export async function verifyMatchTabs(page, { origin = "http://127.0.0.1:3118", 
     await capture("shared-tabs-dark-mobile");
     await page.getByRole("button", { name: "Switch to light theme", exact: true }).click();
     await page.goto(origin + "/en/matches/10000000-0000-4000-8000-000000000001/scheduled", { waitUntil: "networkidle" });
-    const access = page.getByRole("link", { name: "Unlock predictions", exact: true }).first();
+    const access = page.getByRole("link", { name: "Log in or register to unlock this prediction", exact: true }).first();
     await access.waitFor();
     check(await access.isVisible()
       && await page.locator("[data-detail-market]:visible").count() === 0, "unfinished guest access stays restricted");

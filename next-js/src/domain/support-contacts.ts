@@ -29,3 +29,7 @@ export function supportContactsOf(settings: SupportContactSettings): readonly Su
     phone: settings.whatsappPhone, calls: false, whatsapp: true, enabled: true, primary: contacts.length === 0 });
   return contacts;
 }
+
+export function hasPublicPhoneSupport(settings: SupportContactSettings): boolean {
+  return supportContactsOf(settings).some(contact => contact.showOnContactPage !== false && (contact.calls || contact.whatsapp));
+}

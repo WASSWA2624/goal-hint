@@ -1,14 +1,13 @@
 import "server-only";
 import { notFound } from "next/navigation";
 import { PublicShell } from "./public-shell";
+import { UnlockButton } from "@/components/members/prediction-unlock";
 import { SlipCard } from "@/components/slips/slip-card";
 import { ButtonLink } from "@/components/ui/controls";
 import { DesktopContent, Inline, PageHeading, Stack, MutedText } from "@/components/ui/layout";
 import { publicPolicy } from "@/domain/public-policy";
 import { sharedSlipPath } from "@/domain/shared-slips";
 import { bestSlipsHref, builderHref } from "@/domain/navigation";
-import { memberAuthPath } from "@/domain/member-navigation";
-import { subscriptionHref } from "@/domain/subscription-navigation";
 import { readSharedSlipLanding } from "@/server/slips/shared-slips";
 import { pageMetadata } from "@/server/seo/metadata";
 import { createMessages } from "@/i18n/messages";
@@ -32,15 +31,12 @@ export function createSharedSlipRoute(read = readSharedSlipLanding) {
     try { landing = await read(id); } catch { /* No private diagnostic enters the page. */ }
     if (landing?.result.state === "missing") notFound();
     const shared = landing?.result.state === "available" ? landing.result.shared : null;
-    const path = landing ? sharedSlipPath(id) : null;
     return <PublicShell locale={locale} current="slips" app compact><DesktopContent><Stack $gap="md">
       <Inline><PageHeading>{m.text(shared ? "slipShare.sharedTitle" : landing ? "slipShare.accessTitle" : "slipShare.unavailableTitle")}</PageHeading>
         {shared && <MutedText>{m.text("slipShare.createdWith", { name: publicPolicy.name })}</MutedText>}</Inline>
       {shared ? <SlipCard slip={shared.slip} index={0} locale={locale} sharedSlip={shared} publicShareHref={shared.url ?? sharedSlipPath(id)} initiallyOpen />
-        : landing ? <><p>{m.text(landing.access.signedIn ? "slipShare.accessMember" : "slipShare.accessGuest")}</p><Inline>
-          {!landing.access.signedIn && <ButtonLink href={memberAuthPath("login", path)} prefetch={false}>{m.text("slipShare.signIn")}</ButtonLink>}
-          <ButtonLink variant="secondary" href={subscriptionHref(landing.access.signedIn, path)} prefetch={false}>{m.text("paywall.unlockSlip")}</ButtonLink>
-        </Inline></> : <><p role="status">{m.text("slipShare.unavailable")}</p><ButtonLink href={`/s/${encodeURIComponent(id)}`} prefetch={false}>{m.text("slipShare.retry")}</ButtonLink></>}
+        : landing ? <Inline><UnlockButton locale={locale} signedIn={landing.access.signedIn} returnTo={sharedSlipPath(id)} target="slip" /></Inline>
+          : <><p role="status">{m.text("slipShare.unavailable")}</p><ButtonLink href={`/s/${encodeURIComponent(id)}`} prefetch={false}>{m.text("slipShare.retry")}</ButtonLink></>}
       <Inline><ButtonLink href={builderHref(locale)} variant="secondary" prefetch={false}>{m.text("slipShare.buildOwn")}</ButtonLink>
         <ButtonLink href={bestSlipsHref(locale)} variant="secondary" prefetch={false}>{m.text("bestSlips.title")}</ButtonLink></Inline>
     </Stack></DesktopContent></PublicShell>;

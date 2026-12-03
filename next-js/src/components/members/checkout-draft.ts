@@ -19,14 +19,15 @@ export function restoredCheckoutStep(step: CheckoutDraft["step"], { validPackage
   return step === 2 && !external ? 3 : step;
 }
 
-/** Only preselect a transfer provider before evidence entry; wallet spending remains explicit. */
+/** Preserve an available selection and recommend hosted Mobile Money for a fresh purchase. */
 export function withCheckoutProvider(draft: CheckoutDraft, settings: ManualPaymentSettings, lastMethod: string | null, flutterwaveAvailable = false): CheckoutDraft {
   if (draft.step >= 2 || draft.attachingId) return draft;
-  const provider = [draft.method, draft.mobileMethod, lastMethod, "mtn", "airtel"].find(
-    (method): method is "mtn" | "airtel" => (method === "mtn" || method === "airtel") && !manualPaymentProvider(settings, method).reason);
+  const usableManual = (method: string | null | undefined): method is "mtn" | "airtel" =>
+    (method === "mtn" || method === "airtel") && !manualPaymentProvider(settings, method).reason;
+  const provider = [draft.method, draft.mobileMethod, lastMethod, "mtn", "airtel"].find(usableManual);
   const hosted = flutterwaveAvailable && draft.purpose === "plan" && !draft.useWallet;
-  const method = draft.method === "wallet" || draft.method === "referral" || draft.method === "flw" && hosted ? draft.method
-    : provider ?? (hosted ? "flw" : "");
+  const method = draft.method === "wallet" || draft.method === "referral" || usableManual(draft.method) ? draft.method
+    : hosted ? "flw" : provider ?? "";
   return method === draft.method && provider === draft.mobileMethod ? draft
     : { ...draft, method, mobileMethod: provider, accepted: false };
 }

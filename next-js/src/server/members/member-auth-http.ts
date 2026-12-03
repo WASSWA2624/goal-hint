@@ -78,8 +78,9 @@ export function createMemberAuthHandler(action: AuthAction, source: MemberAuthSe
         : await services.auth.changePassword(body.password, binding);
       if (result.status !== "authenticated") return failure(result);
       const locale = typeof body.locale === "string" ? body.locale : undefined;
-      const checkout = !login && body.checkout === "1";
-      const returnTo = login ? undefined : checkout ? subscriptionReturnPath(body.return) : body.return;
+      const opensMatches = login || action === "register";
+      const checkout = !opensMatches && body.checkout === "1";
+      const returnTo = opensMatches ? undefined : checkout ? subscriptionReturnPath(body.return) : body.return;
       const completesSignIn = action === "register" || action === "verify" || action === "reset";
       const stepReturn = checkout ? returnTo : completesSignIn ? memberLandingPath(false, returnTo, false, locale) : memberReturnPath(returnTo);
       const next = result.requiresPasswordChange ? memberAuthPath("new-password", stepReturn, checkout, locale)

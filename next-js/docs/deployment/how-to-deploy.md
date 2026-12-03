@@ -406,8 +406,8 @@ To remove an optional override, preview and then apply
 `--clear KEY`. Run `npm run env:sync -- --help` for the eligible web settings.
 Keep Flutterwave settings in the private profile for the intended target. Use
 sandbox credentials in development and staging and live credentials in production.
-Flutterwave Standard uses `GOAL_HINT_FLUTTERWAVE_SECRET_KEY` on the server. The
-public and encryption key slots are optional for Standard. Treat every slot as
+Flutterwave Uganda Mobile Money uses `GOAL_HINT_FLUTTERWAVE_SECRET_KEY` on the server. The
+public and encryption key slots are optional. Treat every slot as
 private. Hosted sync validates the public and secret key mode and requires the
 webhook URL to be the target HTTPS origin with `/api/payments/flutterwave/webhook`.
 It checks that staging and production use different webhook secrets. Configure
@@ -425,10 +425,12 @@ For production use `--target production` after confirming the release's checkout
 prerequisites, the live merchant's collection and settlement setup, and the
 production webhook registration. Check Privacy and Terms publication, an enabled
 public support contact, paid access, and an active plan. Verify that an unsigned
-request receives an authentication error from the webhook. Qualify staging with
-the provider's sandbox checkout and a successful server-verified entitlement
-grant. Use merchant account and webhook readiness checks for production without
-creating a live charge. Development can verify browser returns locally with a
+request receives HTTP 401 from the webhook. Qualify staging with the actual
+provider authorization step, webhook or return reconciliation, and a
+server-verified entitlement grant. Merchant account and webhook readiness can
+be checked without creating a live charge. A live test involves separate
+authorization and the owner completing the provider's phone step.
+Development can verify browser returns locally with a
 sandbox key. To receive real development webhooks, use a separate HTTPS endpoint
 and secret configured for that sandbox deployment.
 

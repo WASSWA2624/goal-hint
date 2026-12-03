@@ -2,7 +2,7 @@
 
 import styled from "styled-components";
 import { Button } from "@/components/ui/controls";
-import { controlRow } from "@/components/ui/control-layout";
+import { controlHeight, controlRow } from "@/components/ui/control-layout";
 import { ChevronRightIcon } from "@/components/ui/icons";
 import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { formatPlanLength, formatUgx, type SubscriptionPlanView } from "@/domain/subscription-plans";
@@ -69,6 +69,20 @@ const Package = styled.label`
     gap: var(--gh-spacing-2);
     input { grid-column: 2; grid-row: 1; margin-block-start: var(--gh-spacing-0_5); }
   }
+`;
+const PackageAction = styled(Package)`
+  ${controlHeight}
+  grid-template-columns: minmax(0, 1fr) var(--gh-size-4_5);
+  font: inherit;
+  text-align: start;
+  svg { inline-size: var(--gh-size-4_5); block-size: var(--gh-size-4_5); }
+  &:disabled { opacity: var(--gh-opacity-55); cursor: not-allowed; }
+  &:focus-visible {
+    outline: ${({ theme }) => theme.border.focusWidth} solid ${({ theme }) => theme.color.focus};
+    outline-offset: ${({ theme }) => theme.border.focusOffset};
+  }
+  ${media.hover} { &:not(:disabled):hover { border-color: ${({ theme }) => theme.color.link}; } }
+  ${media.desktop} { svg { grid-column: 2; grid-row: 1; } }
 `;
 const PackageBody = styled.span`
   display: flex;
@@ -139,27 +153,31 @@ export function PackageSelection({ plans, selectedPlanId, disabled, onSelect, on
   selectedPlanId: string;
   disabled: boolean;
   onSelect: (planId: string) => void;
-  onContinue: () => void;
+  onContinue?: () => void;
 }) {
   const selectedPlan = plans.find(plan => plan.id === selectedPlanId);
   return <Selection data-package-selection>
     {plans.length > 0 ? <Packages disabled={disabled}>
       <VisuallyHidden as="legend">Packages</VisuallyHidden>
-      {plans.map(plan => <Package key={plan.id}>
-        <input type="radio" name="checkout-package" value={plan.id} checked={plan.id === selectedPlanId}
-          disabled={disabled} onChange={() => onSelect(plan.id)} />
-        <PackageBody>
+      {plans.map(plan => {
+        const content = <PackageBody>
           <PackageDetails><strong>{plan.name}</strong><small>{formatPlanLength(plan.durationDays)}</small></PackageDetails>
           <Price><small>UGX</small><span>{formatUgx(plan.priceUgx).slice(4)}</span></Price>
-        </PackageBody>
-      </Package>)}
+        </PackageBody>;
+        return onContinue ? <Package key={plan.id}>
+          <input type="radio" name="checkout-package" value={plan.id} checked={plan.id === selectedPlanId}
+            disabled={disabled} onChange={() => onSelect(plan.id)} />{content}
+        </Package> : <PackageAction as="button" type="button" key={plan.id} disabled={disabled} onClick={() => onSelect(plan.id)}>
+          {content}<ChevronRightIcon />
+        </PackageAction>;
+      })}
     </Packages> : <EmptyState role="status">No packages are available right now.</EmptyState>}
-    <Footer>
+    {onContinue && <Footer>
       <Summary aria-live="polite">{selectedPlan ? <>
         <span><span>Selected package</span><strong>{selectedPlan.name} · {formatPlanLength(selectedPlan.durationDays)}</strong></span>
         <strong>{formatUgx(selectedPlan.priceUgx)}</strong>
       </> : <span>Select a package to continue.</span>}</Summary>
       <Button type="button" disabled={disabled || !selectedPlan} onClick={onContinue}>Continue to Pay<ChevronRightIcon /></Button>
-    </Footer>
+    </Footer>}
   </Selection>;
 }

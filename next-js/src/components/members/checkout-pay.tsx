@@ -45,8 +45,11 @@ export function CheckoutPay({ locale, plan, settings, method, useWallet, walletU
   const id = useId(), m = createMessages(locale);
   const walletOnly = method === "wallet" && !!plan && walletUgx === plan.priceUgx && walletUgx <= availableWalletUgx;
   const flutterwave = method === "flw" && flutterwaveAvailable;
-  const selectedProvider = providers.find(provider => provider.method === method);
-  const methodReady = flutterwave || ordinarySalesOpen && (walletOnly || !!selectedProvider && !manualPaymentProvider(settings, selectedProvider.method).reason);
+  const manual = ordinarySalesOpen ? providers.map(provider => ({ ...provider, unavailable: manualPaymentProvider(settings, provider.method).reason })) : [];
+  const selectedProvider = manual.find(provider => provider.method === method);
+  const methodReady = ordinarySalesOpen && (walletOnly || selectedProvider?.unavailable === null);
+  const walletAvailable = ordinarySalesOpen && !!plan && availableWalletUgx > 0 &&
+    (availableWalletUgx >= plan.priceUgx || manual.some(provider => !provider.unavailable));
   return <PayLayout data-checkout-pay>
     <PayHelper>Choose how you’d like to pay.</PayHelper>
     <PayColumns>
@@ -62,29 +65,28 @@ export function CheckoutPay({ locale, plan, settings, method, useWallet, walletU
       <PayMethods aria-label="Payment methods" data-pay-methods>
         <PayProviders disabled={disabled}>
           <legend data-pay-methods-heading>Mobile Money</legend>
-          <PayProviderGrid>{ordinarySalesOpen && providers.map(provider => {
-            const unavailable = manualPaymentProvider(settings, provider.method).reason;
-            return <PayProvider key={provider.method} data-pay-provider={provider.method}>
-              <input type="radio" name="checkout-method" value={provider.method} aria-label={provider.name}
-                aria-describedby={unavailable ? `${id}-${provider.method}-unavailable` : undefined}
-                checked={method === provider.method} disabled={disabled || !!unavailable}
-                onChange={() => onMethodChange(provider.method, true)} />
-              <PayProviderMark><MobileMoneyLogo network={provider.method} /></PayProviderMark>
-              <strong>{provider.name}</strong>
-              {unavailable && <small id={`${id}-${provider.method}-unavailable`}>{unavailable}</small>}
-            </PayProvider>;
-          })}
+          <PayProviderGrid>
             {flutterwaveAvailable && <PayProvider data-pay-provider="flw">
               <input type="radio" name="checkout-method" value="flw" aria-label={m.text("checkout.flutterwave.method")}
                 checked={flutterwave} disabled={disabled} onChange={() => onMethodChange("flw", true)} />
               <PayProviderMark><ShieldIcon /></PayProviderMark>
               <strong>{m.text("checkout.flutterwave.method")}</strong>
+              <small>{m.text("checkout.flutterwave.recommended")}</small>
             </PayProvider>}
+            {manual.map(({ method: network, name, unavailable }) => <PayProvider key={network} data-pay-provider={network}>
+              <input type="radio" name="checkout-method" value={network} aria-label={name}
+                aria-describedby={unavailable ? `${id}-${network}-unavailable` : undefined}
+                checked={method === network} disabled={disabled || !!unavailable}
+                onChange={() => onMethodChange(network, true)} />
+              <PayProviderMark><MobileMoneyLogo network={network} /></PayProviderMark>
+              <strong>{name}</strong>
+              <small id={unavailable ? `${id}-${network}-unavailable` : undefined}>{unavailable ?? m.text("checkout.manualTransfer")}</small>
+            </PayProvider>)}
           </PayProviderGrid>
           {walletOnly ? <PayNote>Wallet covers this payment. Select a provider to use Mobile Money instead.</PayNote>
             : selectedProvider && lastProvider === method && <PayNote data-pay-remembered>Selected from your last subscription payment.</PayNote>}
         </PayProviders>
-        {ordinarySalesOpen && availableWalletUgx > 0 && <div data-pay-wallet>
+        {walletAvailable && <div data-pay-wallet>
           <PayWallet><CardIcon /><span><strong>Use wallet balance</strong><small>{formatUgx(availableWalletUgx)} available</small></span>
             <input type="checkbox" name="checkout-wallet" checked={useWallet} disabled={disabled || !plan}
               onChange={event => onMethodChange("wallet", event.target.checked)} />
@@ -100,16 +102,15 @@ export function CheckoutPay({ locale, plan, settings, method, useWallet, walletU
     </PayColumns>
     <PayFooter>
       <PayTextAction type="button" variant="quiet" disabled={disabled} onClick={onChangePackage}><ChevronLeftIcon />Back</PayTextAction>
-      <div><Button type="button" disabled={disabled || !plan || !methodReady} onClick={onContinue} data-pay-continue>
-        {flutterwave ? m.text("checkout.flutterwave.review") : walletOnly ? "Review payment" : "I’ve paid — continue"}<ChevronRightIcon />
-      </Button>{walletOnly && <PayNote>Confirm before using your wallet</PayNote>}</div>
+      {!flutterwave && <div><Button type="button" disabled={disabled || !plan || !methodReady} onClick={onContinue} data-pay-continue>
+        {walletOnly ? "Review payment" : "I’ve paid — continue"}<ChevronRightIcon />
+      </Button>{walletOnly && <PayNote>Confirm before using your wallet</PayNote>}</div>}
     </PayFooter>
   </PayLayout>;
 }
 
 /** Keep provider fields mounted while the caller revalidates current server-provided values. */
-export function CheckoutPayTransfer({ locale = "en", quote, availableWalletUgx, pending, failed, copied, onCopy }: {
-  locale?: string;
+export function CheckoutPayTransfer({ quote, availableWalletUgx, pending, failed, copied, onCopy }: {
   quote: CheckoutPayPreview;
   availableWalletUgx: number;
   pending: boolean;
@@ -119,15 +120,6 @@ export function CheckoutPayTransfer({ locale = "en", quote, availableWalletUgx, 
 }) {
   const walletOnly = quote.method === "wallet" && quote.amountToSend === 0;
   const provider = providers.find(item => item.method === quote.method);
-  if (quote.method === "flw") {
-    const m = createMessages(locale);
-    return <PayTransfer aria-label={m.text("checkout.flutterwave.choose")} aria-live="polite" aria-atomic="true" aria-busy={pending} data-payment-destination>
-      <PayTransferHeading><ShieldIcon />{m.text("checkout.flutterwave.choose")}</PayTransferHeading>
-      <PayAmount data-pay-amount>{formatUgx(quote.amountToSend)}</PayAmount>
-      <PayNote>{m.text("checkout.flutterwave.hosted")}</PayNote>
-      {failed && <PayNote role="alert">{m.text("checkout.flutterwave.unavailable")}</PayNote>}
-    </PayTransfer>;
-  }
   return <PayTransfer aria-label="Payment details" aria-live="polite" aria-atomic="true" aria-busy={pending} data-payment-destination>
     {walletOnly ? <>
       <PayTransferHeading><CardIcon />Pay from your wallet</PayTransferHeading>

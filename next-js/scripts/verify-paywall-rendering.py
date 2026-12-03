@@ -45,13 +45,17 @@ def verify_checkout_entry(origin):
         page = request(origin, path, headers={"x-test-viewer": viewer})
         assert page.status == 307 and page.headers["Location"] == "/en/builder", (viewer, "entitled return missing")
     unsafe = request(origin, "/en/subscribe?checkout=1&return=%2F%2Fevil.example")
-    assert unsafe.status == 307 and unsafe.headers["Location"] == "/en/account?view=login"
+    assert unsafe.status == 307
+    fallback = urlsplit(unsafe.headers["Location"])
+    assert fallback.path == "/en/account" and parse_qs(fallback.query) == {"view": ["login"], "checkout": ["1"], "return": ["/en/matches"]}
     paused = request(origin, path, headers={"x-test-viewer": "expired", "x-test-sales": "production"})
     assert paused.status == 200 and "Subscription purchases are temporarily unavailable." in paused.text
-    assert "Restoring checkout" not in paused.text and 'href="/en/builder"' in paused.text
+    assert "Restoring checkout" not in paused.text and "Back to Slip Builder" not in paused.text
+    assert 'href="/en/contact"' in paused.text and "Contact support" in paused.text
     no_method = request(origin, path, headers={"x-test-viewer": "expired", "x-test-sales": "production-no-payment-method"})
     assert no_method.status == 200 and "No payment method is available for this purchase." in no_method.text
-    assert "Restoring checkout" not in no_method.text and 'href="/en/builder"' in no_method.text
+    assert "Restoring checkout" not in no_method.text and "Back to Slip Builder" not in no_method.text
+    assert 'href="/en/contact"' in no_method.text and "Contact support" in no_method.text
     return 10
 
 
@@ -101,6 +105,10 @@ def main():
             checks = 0
             headers = {"x-test-viewer": viewer}
             full = viewer in FULL_VIEWERS
+            signed_in = viewer not in SIGNED_OUT_VIEWERS
+            unlock_prefix = "Subscribe" if signed_in else "Log in or register"
+            unlock_prediction = f"{unlock_prefix} to unlock this prediction"
+            unlock_slip = f"{unlock_prefix} to unlock this slip"
             builder_path = "/en/builder?build=1&markets=match-result"
             for name, scenario in scenarios.items():
                 detail = scenario["detail"]
@@ -143,7 +151,7 @@ def main():
                                 linked = re.search(rf'href="/en/matches/{fixture_id}/[a-z0-9-]+"', text)
                                 assert bool(linked) == (full or free_fixture or forecastless), (viewer, url, "appropriate card link")
                                 if not full and not free_fixture and not forecastless:
-                                    assert "return=%2Fen%2Fmatches%2F" in text and "checkout=1" in text and "Unlock predictions" in text
+                                    assert "return=%2Fen%2Fmatches%2F" in text and "checkout=1" in text and unlock_prediction in text
                             if url.startswith("/en/matches?q=") and not full:
                                 assert re.search(r'<option(?=[^>]*value="probability-desc")(?=[^>]*disabled)[^>]*>', text)
                                 unlock_card = re.search(r'<a\b[^>]*\bdata-unlock-card(?:\s|=)', text)
@@ -151,7 +159,7 @@ def main():
                                 if not free_fixture:
                                     assert 'data-fixture-id=' in text, (viewer, url, "unfinished public match preview")
                             if not full and not free_fixture and not forecastless and not url.startswith("/en/matches?q="):
-                                assert 'data-match-access-required' in text and 'Unlock predictions' in text, (viewer, url, "prediction unlock")
+                                assert 'data-match-access-required' in text and unlock_prediction in text, (viewer, url, "prediction unlock")
                                 assert 'data-featured-pick="top"' not in text
                                 assert 'return=%2Fen%2Fmatches%2F' in text and 'checkout=1' in text
                             if url.startswith("/en/matches?q="):
@@ -185,9 +193,9 @@ def main():
                     checks += 2
                 slips = request(server.origin, builder_path, headers=headers)
                 assert slips.status == 200 and not re.search(SENTINELS, slips.text)
-                builder = document(slips.text).root
+                builders = document(slips.text).root.nodes(attr="data-slip-builder-page")
+                builder, = [node for node in builders if node.attrs.get("aria-busy") == "false"]
                 actions = builder.nodes(attr="data-criteria-actions")
-                signed_in = viewer not in SIGNED_OUT_VIEWERS
                 label = "Unlock slip builder"
                 assert len(actions) == 1, (viewer, "one Slip Builder action group")
                 links = builder.nodes("a", "data-slip-access-action")
@@ -245,7 +253,7 @@ def main():
                         slip_headers = markup.nodes("header", "data-slip-summary")
                         assert len(slip_headers) == 1 and "10.98" in slip_headers[0].text and "66.0%" in slip_headers[0].text
                         slip_actions = markup.nodes("a", "data-unlock-button")
-                        assert len(slip_actions) == 3 and all(action.text.strip() == "Unlock slip" for action in slip_actions)
+                        assert len(slip_actions) == 3 and all(action.text.strip() == unlock_slip for action in slip_actions)
                         destinations = [parse_qs(urlsplit(action.attrs["href"]).query) for action in slip_actions]
                         assert len({tuple(query["return"]) for query in destinations}) == 1
                         assert all(query["return"][0].startswith("/en/slips/") and query.get("checkout") == ["1"] for query in destinations)

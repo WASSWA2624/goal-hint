@@ -1,7 +1,7 @@
 import "server-only";
 
 import { z } from "zod";
-import { validFlutterwaveCheckoutUrl, type FlutterwaveMode } from "../../domain/flutterwave-checkout.ts";
+import { validFlutterwaveAuthorizationUrl, type FlutterwaveMode, type FlutterwaveNetwork } from "../../domain/flutterwave-checkout.ts";
 import { readLimitedBody } from "../http/private-http.ts";
 
 export { flutterwaveCustomerEmail, validFlutterwaveCheckoutUrl } from "../../domain/flutterwave-checkout.ts";
@@ -16,17 +16,19 @@ export type FlutterwaveTransaction = Readonly<{
   id: string; reference: string; status: string; amountUgx: number; currency: string; paidAt: Date | null;
 }>;
 export type FlutterwaveClient = Readonly<{
-  create(input: { reference: string; amountUgx: number; email: string; phone: string; redirectUrl: string }): Promise<string>;
+  create(input: { reference: string; amountUgx: number; email: string; phone: string; network: FlutterwaveNetwork; redirectUrl: string }): Promise<string>;
   verify(reference: string, transactionId?: string): Promise<FlutterwaveTransaction | null>;
 }>;
 
-const linkResponse = z.object({ status: z.literal("success"), data: z.object({ link: z.string() }) });
+const chargeResponse = z.object({ status: z.literal("success"), meta: z.object({
+  authorization: z.object({ mode: z.literal("redirect"), redirect: z.string() }),
+}) });
 const verificationResponse = z.object({ status: z.literal("success"), data: z.object({
   id: flutterwaveTransactionId, tx_ref: z.string(), status: z.string(), amount: z.number().int().nonnegative(),
   currency: z.string(), created_at: z.iso.datetime({ offset: true }).optional(),
 }) });
 
-/** v3 Standard uses the API key's mode for both API requests. Provider errors remain private. */
+/** v3 Uganda Mobile Money charges the server-supplied number and returns a provider authorization step. */
 export function createFlutterwaveClient(secretKey: string, mode: FlutterwaveMode, transport: typeof fetch = fetch): FlutterwaveClient {
   async function call(path: string, init?: RequestInit) {
     try {
@@ -43,17 +45,17 @@ export function createFlutterwaveClient(secretKey: string, mode: FlutterwaveMode
   }
 
   return Object.freeze({
-    async create({ reference, amountUgx, email, phone, redirectUrl }) {
-      const response = linkResponse.safeParse(await call("payments", {
+    async create({ reference, amountUgx, email, phone, network, redirectUrl }) {
+      const response = chargeResponse.safeParse(await call("charges?type=mobile_money_uganda", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
           tx_ref: reference, amount: amountUgx, currency: "UGX", redirect_url: redirectUrl,
-          payment_options: "mobilemoneyuganda", configuration: { session_duration: flutterwaveSessionMinutes },
-          customer: { email, phone_number: `+${phone}` }, customizations: { title: "Goal Hint subscription" },
+          email, phone_number: `+${phone}`, network: network.toUpperCase(),
         }),
       }));
-      if (!response.success || !validFlutterwaveCheckoutUrl(response.data.data.link, mode))
+      const authorization = response.success ? response.data.meta.authorization.redirect : null;
+      if (!authorization || !validFlutterwaveAuthorizationUrl(authorization, mode))
         throw new Error("Flutterwave checkout is temporarily unavailable.");
-      return response.data.data.link;
+      return authorization;
     },
     async verify(reference, transactionId) {
       if (!flutterwaveReference.safeParse(reference).success || transactionId && !flutterwaveTransactionId.safeParse(transactionId).success) return null;

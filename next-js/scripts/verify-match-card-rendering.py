@@ -216,7 +216,8 @@ def verify_feed_cards(origin):
         match(r'\bdata-mobile-locked=', tags[fixture_id])
         unlocks = [contents for attrs, contents in links if "data-unlock-card" in attrs]
         assert len(unlocks) == 1, f"{fixture_id}: one visible unlock button"
-        match(r'<svg\b[^>]*aria-hidden="true"[^>]*>[\s\S]*?</svg>[\s\S]*?>Unlock predictions</span>', unlocks[0])
+        label = "Log in or register to unlock this prediction" if view else "Subscribe to unlock this prediction"
+        match(rf'<svg\b[^>]*aria-hidden="true"[^>]*>[\s\S]*?</svg>[\s\S]*?>{label}</span>', unlocks[0])
         no_match(r'data-pick-selection=|data-pick-probability=|data-forecast-source=|data-prediction="home-win"', body)
     for fixture_id in ("feed-live", "feed-guest-completed", "feed-upcoming"):
         details_link = match(r'<a\b(?=[^>]*\bdata-match-open)(?=[^>]*\bhref="([^"]+)")[^>]*>', cards[fixture_id])

@@ -1,20 +1,23 @@
 """Production sharing/recipient fixture; all storage and access states are synthetic."""
 from pathlib import Path
+import re
 from lib.rendering import Server, build_fixture, create_fixture, environment, parse_args, request, visible_html
 from lib.runtime import ROOT, main_guard
 
 
 def verify(origin):
     token = "a" * 32
-    for viewer, expected in [("guest", "Login"), ("member", "Unlock slip"), ("eligible", "Arsenal")]:
+    for viewer, expected in [("guest", "Log in or register to unlock this slip"), ("member", "Subscribe to unlock this slip"), ("eligible", "Arsenal")]:
         response = request(origin, "/s/" + token, headers={"Cookie": "fixture-sharing-viewer=" + viewer})
         assert response.status == 200
         assert expected in visible_html(response.text)
         if viewer != "eligible":
             for private in ["Arsenal", "home-win", "Premier League", "fixtureId", "totalOdds", "averageProbability"]:
                 assert private not in response.text, (viewer, private)
-            assert "Unlock slip" in visible_html(response.text)
-            assert "return=%2Fs%2F" + token + "&amp;checkout=1" in response.text
+            destination = "/en/account?view=login&amp;" if viewer == "guest" else "/en/subscribe?"
+            target = destination + "return=%2Fs%2F" + token + "&amp;checkout=1"
+            unlocks = re.findall(r'<a\b(?=[^>]*\bdata-unlock-button)[^>]*>', visible_html(response.text))
+            assert len(unlocks) == 1 and f'href="{target}"' in unlocks[0]
         # Generic metadata is independent of entitlement and never includes slip facts.
         head = response.text.split("</head>", 1)[0]
         assert 'noindex' in head and 'og:description' in head

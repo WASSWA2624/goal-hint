@@ -157,7 +157,10 @@ test("settings fields parse to canonical numbers, tested shortcuts, trimmed text
   assert.equal(refused.ok, false);
   assert.deepEqual(Object.keys(refused.errors).sort(), ["airtelMenuShortcut", "airtelNumber", "copyFormat", "mtnMenuShortcut",
     "mtnName", "mtnNumber", "paymentNote", "reviewTime", "screenshotRetentionDays", "trialDays"].sort());
-  assert.match(refused.errors.mtnNumber, /^For a number outside Uganda, delete 256/);
+  assert.match(refused.errors.mtnNumber, /^Enter a valid Ugandan mobile number/);
+  assert.deepEqual(parseSettingsChanges({ mtnNumber: "254712345678" }), { ok: false, errors: {
+    mtnNumber: "Enter a valid Ugandan mobile number, for example 256 772 123 456.",
+  } });
   assert.deepEqual(parseSettingsChanges({ whatsappPhone: "447700900001" }), { ok: false, errors: { whatsappPhone: "Enter a mobile number that is valid for its country." } },
     "A canonical number that is not a mobile number for its country is refused.");
   for (const [field, values] of [["trialDays", [-1, 1.5, "2", 367]], ["screenshotRetentionDays", [366]]]) {

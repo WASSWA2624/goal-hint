@@ -760,7 +760,7 @@ test("verification and recovery preserve allowed shared returns, while completed
         const url = new URL(next, "https://goal-hint.test");
         assert.equal(url.pathname, "/en/account");
         assert.equal(url.searchParams.get("view"), flags.requiresVerification ? "verify" : "new-password");
-        assert.equal(url.searchParams.get("return"), action === "login" ? null : shared);
+        assert.equal(url.searchParams.get("return"), action === "login" ? null : action === "register" ? "/en/matches" : shared);
       } else assert.equal(next, action === "register" || action === "login" ? "/en/matches" : shared);
     }
   }
@@ -802,11 +802,12 @@ test("HTTP registers a usable member immediately and preserves a restricted Http
 
 test("signup completion goes home while keeping pending accounts restricted", async () => {
   const token = "s".repeat(43);
-  for (const returnTo of [undefined, "/en/matches/example/home-away", "https://evil.test", "/en?phone=256700000001"]) {
+  for (const journey of [{}, { return: "/en/matches/example/home-away" }, { return: "/en/matches/example/home-away", checkout: "1" },
+    { return: "/en/slips/2026-11-30/1234", checkout: "1" }, { return: "https://evil.test" }, { return: "/en?phone=256700000001" }]) {
     for (const requiresVerification of [false, true]) {
       const source = async () => ({ config: { production: false, cookies: { secure: false, session: "goal-hint-analytics", exclude: "goal-hint-analytics-exclude" } }, sessions: { async verify() { return null; } },
         auth: { async register() { return { status: "authenticated", token, phone, ...(requiresVerification ? { requiresVerification: true } : {}) }; } } });
-      const response = await createMemberAuthHandler("register", source)(authRequest("register", { phone, password, ...(returnTo ? { return: returnTo } : {}) }));
+      const response = await createMemberAuthHandler("register", source)(authRequest("register", { phone, password, ...journey }));
       assert.equal(response.status, 200);
       const result = await response.json();
       assert.equal(result.next, requiresVerification ? "/en/account?view=verify&return=%2Fen%2Fmatches" : "/en/matches");

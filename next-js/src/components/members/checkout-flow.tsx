@@ -4,7 +4,7 @@ import { AppLoading } from "@/components/navigation/navigation-progress";
 import { backToWorkflowStep, workflowPage, workflowStep, writeWorkflowStep } from "@/components/navigation/workflow-history";
 import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { useRouter } from "next/navigation";
-import { Button, InputControl, TextInput } from "@/components/ui/controls";
+import { Button, InputControl, SelectInput, TextInput } from "@/components/ui/controls";
 import { FloatingField } from "@/components/ui/floating-field";
 import { AmountInput } from "@/components/ui/amount-input";
 import { CriteriaDialogButton } from "@/components/ui/criteria-dialog";
@@ -13,7 +13,7 @@ import { randomId } from "@/components/ui/random-id";
 import { CheckIcon, ClipboardIcon, CloseIcon, CopyIcon } from "@/components/ui/icons";
 import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { checkoutLabels, checkoutMethodAvailable, checkoutOpenStatuses, duplicateReceiptMessage, fundingAmounts, type CheckoutEvidenceCheck, type CheckoutQuote, type CheckoutRequest, type CheckoutSelection, type CheckoutView } from "@/domain/checkout";
-import { flutterwaveCustomerEmail, validFlutterwaveCheckoutUrl } from "@/domain/flutterwave-checkout";
+import { flutterwaveCustomerEmail, flutterwaveNetwork, validFlutterwaveCheckoutUrl, type FlutterwaveNetwork } from "@/domain/flutterwave-checkout";
 import { parseScreenshotOcr, screenshotOcrNeedsReview, screenshotOcrUncertainFields, type ScreenshotMetadata } from "@/domain/payment-screenshot";
 import { formatUgx, type SubscriptionPlanView } from "@/domain/subscription-plans";
 import type { PublicSubscriptionSettings } from "@/domain/public-subscription-settings";
@@ -24,12 +24,13 @@ import { paymentEvidenceDate } from "@/domain/payment-evidence-date";
 import { formatPeriodEnd } from "@/domain/subscription-period";
 import { validMobilePhone } from "@/domain/phone-mobile";
 import { normalizeTransactionId } from "@/domain/payment";
-import { localUgandaPhone } from "@/domain/phone";
+import { localUgandaPhone, maskPhone } from "@/domain/phone";
 import { shareUnchanged } from "@/domain/structural-sharing";
 import { formatNationalPhone, splitPhoneValue } from "@/domain/phone-countries";
 import { validTopUp, walletRules } from "@/domain/wallet";
 import { createMessages } from "@/i18n/messages";
-import { memberNextPath } from "@/domain/member-navigation";
+import { memberNextPath, subscriptionReturnPath } from "@/domain/member-navigation";
+import { informationHref, matchesHref } from "@/domain/navigation-paths";
 import { refreshMemberSession } from "./member-session";
 import { PaymentWizard, WizardActions, WizardNotice, WizardReview } from "./payment-wizard";
 import { PackageSelection } from "./package-selection";
@@ -37,7 +38,7 @@ import { CheckoutMessageField, CheckoutTransactionFields } from "./checkout-deta
 import { PaymentTranscriptionStatus } from "./payment-transcription-status";
 import { CheckoutPay, CheckoutPayTransfer } from "./checkout-pay";
 import { FlutterwavePaymentStatus } from "./flutterwave-payment-status";
-import { EarnedDaysRedemption } from "./checkout-pay-styles";
+import { EarnedDaysRedemption, PayAmount, PayNote, PayTransfer } from "./checkout-pay-styles";
 import { CheckoutActions, CheckoutChoices, CheckoutDialog, CheckoutFundingInput, CheckoutMessage, CheckoutPanel, CheckoutPayee, CheckoutPaySummary, CheckoutProviderMark, CheckoutSupport, FundingBreakdown } from "./checkout-parts";
 import { PaymentScreenshot, screenshotDigest } from "./payment-screenshot";
 import { PaymentImagePreview } from "./payment-image-preview";
@@ -47,6 +48,7 @@ import { createCheckoutRefresh, hasNewCheckoutApproval, revalidateCheckout } fro
 import { MobileMoneyLogo } from "./mobile-money-logo";
 import { capCheckoutFunding, chooseCheckoutMethod, chooseCheckoutPackage, loadCheckoutDraft, restoredCheckoutStep, saveCheckoutDraft, withCheckoutProvider, type CheckoutDraft } from "./checkout-draft";
 import { clearProtectedDrafts } from "./draft-storage";
+import { Assent } from "./subscribe-styles";
 
 const emptyView: CheckoutView = { availableWalletUgx: 0, availableReferralDays: 0, lastMethod: null, requests: [] };
 const methodNames = { mtn: "MTN Mobile Money", airtel: "Airtel Money", wallet: "Wallet balance", referral: "Earned days" };
@@ -79,7 +81,7 @@ export function CheckoutFlow({ locale, settings, plans: offeredPlans, account, i
     paidAt: localDate(), text: "", extracted: {}, originalText: "", editedEvidence: [], accepted: false, attachingId: null });
   const [draft, setDraft] = useState(initial), [image, setImage] = useState<Blob | null>(null), [loaded, setLoaded] = useState(false);
   const canStartDraft = salesOpen || canRedeem && draft.purpose === "referral";
-  const [quote, setQuote] = useState<CheckoutQuote | null>(null), [error, setError] = useState(""), [busy, setBusy] = useState(false);
+  const [pricedSelection, setPricedSelection] = useState<DisplayedQuote | null>(null), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const [finishedQuote, setFinishedQuote] = useState<string>();
   const [reading, setReading] = useState("");
   const [notice, setNotice] = useState<{ title: string; message: string; confirm?: () => void; confirmLabel?: string; cancelLabel?: string } | null>(null);
@@ -87,13 +89,14 @@ export function CheckoutFlow({ locale, settings, plans: offeredPlans, account, i
   const [warningDialog, setWarningDialog] = useState<{ warnings: EvidenceWarning[]; key: string; continue?: () => void } | null>(null);
   const [warningsAccepted, setWarningsAccepted] = useState(""), autoWarningKey = useRef("");
   const [showNew, setShowNew] = useState(false), submitting = useRef(false), heading = useRef<HTMLHeadingElement>(null);
-  const [quoteEpoch, setQuoteEpoch] = useState(0), lastQuoteKey = useRef<string | null>(null);
+  const [quoteEpoch, setQuoteEpoch] = useState(0), lastQuote = useRef<DisplayedQuote | null>(null);
   const payQuote = useRef<DisplayedQuote | null>(null);
   const backgroundRefresh = useRef<ReturnType<typeof createCheckoutRefresh> | null>(null);
   const foregroundRefreshes = useRef(0);
   const evidenceId = useId(), messageInput = useRef<HTMLTextAreaElement>(null);
   const emailInput = useRef<HTMLInputElement>(null);
   const [emailError, setEmailError] = useState<string>();
+  const [mobileNetwork, setMobileNetwork] = useState<FlutterwaveNetwork | "">("");
   const pasteGeneration = useRef(0);
   const invalidatePaste = useCallback(() => { pasteGeneration.current++; }, []);
   useEffect(() => {
@@ -105,6 +108,7 @@ export function CheckoutFlow({ locale, settings, plans: offeredPlans, account, i
   const selectedPlanPrice = plans.find(plan => plan.id === draft.planId)?.priceUgx ?? 0;
   const flutterwaveAvailable = !topUp && salesOpen && view.flutterwaveAvailable === true;
   const flutterwaveCanStart = flutterwaveAvailable && !pendingFlutterwave;
+  const flutterwave = draft.method === "flw";
   const networkAvailable = (method: string) => method === "flw" ? flutterwaveCanStart
     : (ordinarySalesOpen || method === "referral") && checkoutMethodAvailable(method, view, settings);
   const normalizeDraft = useCallback((value: CheckoutDraft, balances = view) => {
@@ -122,7 +126,7 @@ export function CheckoutFlow({ locale, settings, plans: offeredPlans, account, i
     const attaching = !!value.attachingId && journeyRequests.some(r => r.id === value.attachingId &&
       (checkoutOpenStatuses as readonly string[]).includes(r.status));
     if (value.attachingId && !attaching) return 0;
-    return restoredCheckoutStep(target, {
+    return restoredCheckoutStep(value.method === "flw" && target >= 2 ? 1 : target, {
       validPackage: attaching || (topUp ? validTopUp(Number(value.topUpUgx))
         : value.purpose !== "plan" || plans.some(plan => plan.id === value.planId)),
       methodAvailable: attaching || !!value.method && networkAvailable(value.method),
@@ -213,10 +217,10 @@ export function CheckoutFlow({ locale, settings, plans: offeredPlans, account, i
     };
   }, [acceptView, paymentId, router]);
   const update = (values: Partial<CheckoutDraft>) => { setDraft(d => normalizeDraft({ ...d, ...values, accepted: values.accepted ?? false })); setError(""); };
-  function goTo(step: CheckoutDraft["step"], mode: "push" | "replace" = "push") {
+  function goTo(step: CheckoutDraft["step"], mode: "push" | "replace" = "push", values?: Partial<Omit<CheckoutDraft, "step">>) {
     if (page.current !== workflowPage(window.location.href)) return;
     writeWorkflowStep(draft.requestKey, step, mode);
-    update({ step });
+    update({ ...values, step });
   }
   function goBack(step: CheckoutDraft["step"]) {
     if (!backToWorkflowStep(draft.requestKey, step)) goTo(step, "replace");
@@ -224,7 +228,8 @@ export function CheckoutFlow({ locale, settings, plans: offeredPlans, account, i
   function resetCheckout() {
     const start = normalizeDraft({ ...initial(), requestKey: randomId() });
     if (page.current === workflowPage(window.location.href)) writeWorkflowStep(start.requestKey, 0, "replace");
-    setDraft(start); setImage(null); setQuote(null);
+    lastQuote.current = null;
+    setDraft(start); setImage(null); setPricedSelection(null); setFinishedQuote(undefined); setMobileNetwork(""); setEmailError(undefined);
   }
   function chooseRedemption() {
     const redemption = { purpose: "referral", usePackage: false, method: "referral", useWallet: false, walletUgx: "0",
@@ -233,8 +238,8 @@ export function CheckoutFlow({ locale, settings, plans: offeredPlans, account, i
     if (page.current !== workflowPage(window.location.href)) return;
     const start = normalizeDraft({ ...initial(), ...redemption, requestKey: randomId(), step: 1 });
     writeWorkflowStep(start.requestKey, 1, "push");
-    lastQuoteKey.current = null;
-    setShowNew(true); setDraft(start); setImage(null); setQuote(null); setError("");
+    lastQuote.current = null;
+    setShowNew(true); setDraft(start); setImage(null); setPricedSelection(null); setError("");
   }
   const chooseMethod = (method: CheckoutSelection["method"], selected: boolean) => {
     setDraft(current => normalizeDraft(chooseCheckoutMethod(current, method, selected, view, plans))); setError("");
@@ -242,7 +247,11 @@ export function CheckoutFlow({ locale, settings, plans: offeredPlans, account, i
   const selection = (): CheckoutSelection => ({ purpose: draft.purpose, planId: draft.purpose === "plan" ? draft.planId : null,
     method: draft.method as CheckoutSelection["method"], walletUgx: Number(draft.walletUgx), referralDays: Number(draft.referralDays), topUpUgx: Number(draft.topUpUgx) });
   const selectionKey = JSON.stringify(selection());
-  const reviewQuoteKey = loaded && canStartDraft && draft.step >= 2 && !draft.attachingId ? `${quoteEpoch}:${draft.step}:${selectionKey}` : null;
+  const quote = pricedSelection?.selectionKey === selectionKey ? pricedSelection.quote : null;
+  const reviewQuoteKey = loaded && canStartDraft && (draft.step >= 2 || draft.step === 1 && flutterwave) && !draft.attachingId
+    ? `${quoteEpoch}:${draft.step}:${selectionKey}` : null;
+  const quotePending = !!reviewQuoteKey && finishedQuote !== reviewQuoteKey;
+  const hostedQuote = flutterwave ? quote : null;
   useEffect(() => {
     const retry = () => setQuoteEpoch(epoch => epoch + 1);
     window.addEventListener("online", retry);
@@ -252,12 +261,12 @@ export function CheckoutFlow({ locale, settings, plans: offeredPlans, account, i
     if (!reviewQuoteKey) return;
     let alive = true;
     void send<CheckoutQuote>({ action: "quote", selection: JSON.parse(selectionKey) }).then(value => { if (alive) {
-      if (lastQuoteKey.current && lastQuoteKey.current !== value.quoteKey) {
+      if (lastQuote.current?.selectionKey === selectionKey && lastQuote.current.quote.quoteKey !== value.quoteKey) {
         setDraft(d => ({ ...d, accepted: false })); setError("Funding changed. Check the updated summary and confirm again.");
       }
-      lastQuoteKey.current = value.quoteKey; setQuote(value);
+      lastQuote.current = { selectionKey, quote: value }; setPricedSelection(lastQuote.current);
     } })
-      .catch(e => { if (alive) { setQuote(null); setError(e.message); } })
+      .catch(e => { if (alive) { setPricedSelection(null); setError(e.message); } })
       .finally(() => { if (alive) setFinishedQuote(reviewQuoteKey); });
     return () => { alive = false; };
   }, [reviewQuoteKey, selectionKey]);
@@ -287,14 +296,13 @@ export function CheckoutFlow({ locale, settings, plans: offeredPlans, account, i
           : "Review the confirmed transfer details before continuing.");
         return;
       }
-      lastQuoteKey.current = value.quoteKey; setQuote(value); goTo(value.amountToSend > 0 && value.method !== "flw" ? 2 : 3);
+      lastQuote.current = { selectionKey, quote: value }; setPricedSelection(lastQuote.current); goTo(value.amountToSend > 0 ? 2 : 3);
     }
     catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
   const attaching = journeyRequests.find(r => r.id === draft.attachingId);
   const external = !!attaching || ["mtn", "airtel"].includes(draft.method);
-  const flutterwave = draft.method === "flw";
   const receiptProvider = (attaching?.method ?? draft.method) === "airtel" ? "airtel" : "mtn";
   const screenshotReady = !!image && draft.screenshot?.version === 1;
   const numbers = useMemo(() => ({ mtn: settings.mtnNumber, airtel: settings.airtelNumber,
@@ -347,7 +355,7 @@ export function CheckoutFlow({ locale, settings, plans: offeredPlans, account, i
   }
   async function submit(event?: FormEvent, adjustmentAccepted = false, reuseAccepted = false, acceptedWarningKey = warningsAccepted) {
     event?.preventDefault(); if (submitting.current || readingActive) return;
-    if (draft.step !== 3) return;
+    if (draft.step !== (flutterwave ? 1 : 3) || flutterwave && (!hostedQuote || quotePending || !flutterwaveCanStart || !mobileNetwork)) return;
     if (!draft.accepted) { setError("Check the details and confirm the purchase terms."); return; }
     const receiptEmail = emailInput.current?.value.trim() ?? "";
     if (flutterwave && !flutterwaveCustomerEmail.safeParse(receiptEmail).success) {
@@ -385,10 +393,14 @@ export function CheckoutFlow({ locale, settings, plans: offeredPlans, account, i
         warningsAccepted: !warnings.length || acceptedWarningKey === warningKey, paidAt: evidenceDate ?? new Date().toISOString(), original: { text: draft.text.trim(),
           extracted: { ...draft.extracted, paymentDateSource: evidenceDate ? "evidence" : "submission" } } } : undefined;
       const q = attaching ? null : await send<CheckoutQuote>({ action: "quote", selection: selection() });
-      if (q && (!quote || q.quoteKey !== quote.quoteKey)) { setQuote(q); update({ accepted: false }); throw new Error("Funding changed. Check the updated summary and confirm again."); }
+      if (q && (!quote || q.quoteKey !== quote.quoteKey)) {
+        lastQuote.current = { selectionKey, quote: q }; setPricedSelection(lastQuote.current); update({ accepted: false });
+        throw new Error("Funding changed. Check the updated summary and confirm again.");
+      }
       if (flutterwave && q) {
         const result = await send<{ checkoutUrl: string; request: CheckoutRequest }>({ action: "start-flutterwave", selection: selection(),
-          requestKey: draft.requestKey, quoteKey: q.quoteKey, confirmed: true, email: receiptEmail, return: returnTo });
+          requestKey: draft.requestKey, quoteKey: q.quoteKey, confirmed: true, email: receiptEmail, network: mobileNetwork,
+          return: subscriptionReturnPath(returnTo) ?? matchesHref(locale) });
         if (typeof result.checkoutUrl !== "string" || !validFlutterwaveCheckoutUrl(result.checkoutUrl)) throw new Error(m.text("checkout.flutterwave.unavailable"));
         if (emailInput.current) emailInput.current.value = "";
         setView(current => ({ ...current, requests: [result.request, ...current.requests.filter(request => request.id !== result.request.id)] }));
@@ -472,7 +484,7 @@ export function CheckoutFlow({ locale, settings, plans: offeredPlans, account, i
     : ["Choose your package", draft.purpose === "referral" ? "Redeem earned days" : "Pay for your package", "Payment Details", "Review payment"][draft.step]!;
   const summary = effectiveQuote && <FundingBreakdown quote={effectiveQuote} {...(external && draft.amountUgx !== "" ? { reportedUgx: Number(draft.amountUgx) + (attaching?.verifiedUgx ?? 0) } : {})} />;
   function startReceipt(request: CheckoutRequest) {
-    setQuote(null); setShowNew(true); setImage(null);
+    setPricedSelection(null); setShowNew(true); setImage(null);
     const requestKey = randomId();
     writeWorkflowStep(requestKey, 2, "push");
     setDraft({ ...initial(), requestKey, step: 2, purpose: request.purpose as CheckoutDraft["purpose"], planId: request.planId ?? "",
@@ -524,7 +536,7 @@ export function CheckoutFlow({ locale, settings, plans: offeredPlans, account, i
   const statusAfterForm = (direct || focusedRequest) && showForm && !active;
   return <>
     {loaded && (!showForm || !packageStep && !payStep && draft.step !== 2) && noticeBeforeCheckout}
-    <AppLoading active={!loaded || busy || readingActive || !!reviewQuoteKey && finishedQuote !== reviewQuoteKey} />
+    <AppLoading active={!loaded || busy || readingActive || quotePending} />
     {warningDialog && <PaymentEvidenceWarning warnings={warningDialog.warnings} onCancel={() => setWarningDialog(null)}
       {...(!attaching ? { onChangeMethod: () => { setWarningDialog(null); goBack(1); } } : {})}
       onContinue={() => { const action = warningDialog.continue; setWarningsAccepted(warningDialog.key); setWarningDialog(null); action?.(); }} />}
@@ -547,7 +559,9 @@ export function CheckoutFlow({ locale, settings, plans: offeredPlans, account, i
       {draft.step === 0 && <>
         {topUp ? <><AmountInput label={m.text("credit.amount")} hint={m.text("credit.amountHint", topUpLimits)} value={draft.topUpUgx} onValueChange={topUpUgx => update({ topUpUgx })} />
           <WizardActions><Button disabled={busy} onClick={next}>Next</Button></WizardActions></>
-          : <PackageSelection plans={plans} selectedPlanId={draft.planId} disabled={busy} onSelect={planId => update({ planId })} onContinue={() => void next()} />}
+          : <PackageSelection plans={plans} selectedPlanId={draft.planId} disabled={busy}
+            onSelect={planId => direct ? goTo(1, "push", { planId }) : update({ planId })}
+            {...(!direct && { onContinue: () => void next() })} />}
       </>}
       {draft.step === 1 && (topUp ? <>
         <CheckoutChoices><VisuallyHidden as="legend">Payment method</VisuallyHidden>{(["mtn", "airtel"] as const).map(method =>
@@ -571,7 +585,34 @@ export function CheckoutFlow({ locale, settings, plans: offeredPlans, account, i
         flutterwaveAvailable={flutterwaveCanStart} ordinarySalesOpen={ordinarySalesOpen}
         lastProvider={view.lastMethod} disabled={busy} onMethodChange={chooseMethod} onChangePackage={() => goBack(0)} onContinue={() => void next()}
          onRedeem={chooseRedemption}>
-        <PaymentDestination redesigned locale={locale} availableWalletUgx={view.availableWalletUgx} selection={selection()} settings={settings} plans={plans} quoteEpoch={quoteEpoch} displayed={payQuote} onError={setError} />
+        {flutterwave && flutterwaveCanStart ? <PayTransfer as="form" aria-label={m.text("checkout.flutterwave.method")} noValidate
+          onSubmit={submit} aria-busy={busy || quotePending}>
+          <div>
+            {hostedQuote && <PayAmount data-pay-amount>{formatUgx(hostedQuote.amountToSend)}</PayAmount>}
+            <PayNote>{m.text("checkout.flutterwave.phone", { phone: maskPhone(account.phone) })}</PayNote>
+          </div>
+          <SelectInput label={m.text("checkout.flutterwave.network")} name="network" value={mobileNetwork} required disabled={busy}
+            onChange={event => {
+              const network = flutterwaveNetwork.safeParse(event.currentTarget.value);
+              if (network.success) { setMobileNetwork(network.data); update({ accepted: false }); }
+            }}>
+            <option value="" disabled>{m.text("checkout.flutterwave.chooseNetwork")}</option>
+            {flutterwaveNetwork.options.map(network => <option key={network} value={network}>{methodNames[network]}</option>)}
+          </SelectInput>
+          <TextInput ref={emailInput} label={m.text("checkout.flutterwave.email")} hint={m.text("checkout.flutterwave.emailHint")}
+            {...(emailError ? { error: emailError } : {})} name="receiptEmail" type="email" maxLength={254} autoComplete="off" required disabled={busy}
+            spellCheck={false} autoCapitalize="none" data-analytics-ignore onChange={() => setEmailError(undefined)} />
+          <Assent><input type="checkbox" required disabled={busy} checked={draft.accepted} onChange={event => update({ accepted: event.target.checked })} />
+            <span>{m.text("checkout.flutterwave.acceptTerms")} <a href={informationHref("terms", locale)} target="_blank" rel="noopener">{m.text("account.terms")}</a>.</span>
+          </Assent>
+          {!hostedQuote && !quotePending
+            ? <Button type="button" variant="secondary" onClick={() => setQuoteEpoch(epoch => epoch + 1)}>{m.text("checkout.flutterwave.retryQuote")}</Button>
+            : <Button type="submit" disabled={busy || quotePending || !draft.accepted || !hostedQuote || !mobileNetwork}>
+              {hostedQuote ? m.text("subscribe.payAmount", { amount: m.number(hostedQuote.amountToSend) }) : m.text("checkout.flutterwave.loadingQuote")}
+            </Button>}
+          <PayNote>{m.text("checkout.flutterwave.authorization")}</PayNote>
+        </PayTransfer> : <PaymentDestination redesigned availableWalletUgx={view.availableWalletUgx} selection={selection()} settings={settings}
+          plans={plans} quoteEpoch={quoteEpoch} displayed={payQuote} onError={setError} />}
       </CheckoutPay>)}
       {draft.step === 2 && <form onSubmit={review} noValidate style={{ display: "grid", gap: "var(--gh-spacing-3)" }}>
         {external && <>
@@ -618,25 +659,22 @@ export function CheckoutFlow({ locale, settings, plans: offeredPlans, account, i
           </WizardReview>
           {draft.text.trim() && <details><summary>{messageSource === "image" ? "Text from image" : "Transaction message"}</summary><p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{draft.text}</p></details>}
         </div>}
-        {flutterwave && <TextInput ref={emailInput} label={m.text("checkout.flutterwave.email")} hint={m.text("checkout.flutterwave.emailHint")}
-          {...(emailError ? { error: emailError } : {})} name="receiptEmail" type="email" maxLength={254} autoComplete="off" required disabled={busy}
-          spellCheck={false} autoCapitalize="none" data-analytics-ignore onChange={() => setEmailError(undefined)} />}
         <label><input type="checkbox" disabled={busy} checked={draft.accepted} onChange={e => update({ accepted: e.target.checked })} /> I checked these details and confirm this {draft.purpose === "referral" ? "redemption" : "purchase"}. I accept the <a href="/en/terms" target="_blank" rel="noopener">terms</a>.</label>
         <WizardActions><Button type="button" variant="secondary" disabled={busy || readingActive} onClick={() => goBack(external ? 2 : 1)}>Back</Button>
           <Button type="submit" disabled={busy || readingActive || !draft.accepted || !attaching && !quote || external && (!!image && !screenshotReady || !image && !draft.text.trim())}>
-            {flutterwave ? m.text("checkout.flutterwave.choose") : "Submit"}
+            Submit
           </Button></WizardActions>
         {external ? <Button variant="quiet" disabled={busy || readingActive} onClick={() => setNotice({ title: "Payment verification", message: "Reported details and extraction do not verify payment. The admin checks the incoming transfer." })}>About payment verification</Button>
-          : <WizardNotice>{flutterwave ? m.text("checkout.flutterwave.hosted") : "Your available balance is debited only when you confirm."}</WizardNotice>}
+          : <WizardNotice>Your available balance is debited only when you confirm.</WizardNotice>}
       </form>}
     </PaymentWizard>}
     {statusAfterForm && paymentStatus}
   </>;
 }
 
-function PaymentDestination({ selection, settings, plans, quoteEpoch, displayed, onError, redesigned = false, availableWalletUgx = 0, locale = "en" }: { selection: CheckoutSelection; settings: PublicSubscriptionSettings;
+function PaymentDestination({ selection, settings, plans, quoteEpoch, displayed, onError, redesigned = false, availableWalletUgx = 0 }: { selection: CheckoutSelection; settings: PublicSubscriptionSettings;
   plans: readonly SubscriptionPlanView[]; quoteEpoch: number; displayed: RefObject<DisplayedQuote | null>; onError: (message: string) => void;
-  redesigned?: boolean; availableWalletUgx?: number; locale?: string }) {
+  redesigned?: boolean; availableWalletUgx?: number }) {
   const [result, setResult] = useState<{ identity: string; quote: CheckoutQuote } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [copiedNumber, setCopiedNumber] = useState<string | null>(null);
@@ -667,7 +705,7 @@ function PaymentDestination({ selection, settings, plans, quoteEpoch, displayed,
   const copied = copiedNumber === quote.recipient && !!quote.recipient;
   const pending = canQuote && !current && failed !== identity;
   const copy = () => { if (quote.recipient) void navigator.clipboard.writeText(quote.recipient).then(() => setCopiedNumber(quote.recipient)).catch(() => onError("Select and copy the receiving number.")); };
-  if (redesigned) return <><AppLoading active={pending} /><CheckoutPayTransfer locale={locale} quote={quote} availableWalletUgx={availableWalletUgx}
+  if (redesigned) return <><AppLoading active={pending} /><CheckoutPayTransfer quote={quote} availableWalletUgx={availableWalletUgx}
     pending={pending} failed={failed === identity} copied={copied} onCopy={copy} /></>;
   return <div data-payment-destination aria-busy={pending}><AppLoading active={pending} /><CheckoutPaySummary quote={quote} />
     {quote.recipient && (quote.method === "mtn" || quote.method === "airtel") && <CheckoutPayee>
