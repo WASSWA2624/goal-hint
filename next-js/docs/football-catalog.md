@@ -81,7 +81,7 @@ Aliases preserve provider-observed names, normalized search values, observation 
 
 ## Country flags
 
-Cards show the competition's country beside its flag. The flag URL comes from
+Desktop Matches cards show the competition's country beside its flag. The flag URL comes from
 two provider fields, both run through the logo path (structural check in the
 normalizer, the catalog authority's `verifyLogo`, then `permittedLogo` in the
 store):

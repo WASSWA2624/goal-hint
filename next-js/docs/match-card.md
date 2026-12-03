@@ -130,9 +130,8 @@ receives an invented time or value.
 ### Phone and tablet (below 64rem)
 
 1. The header shows the date (day and abbreviated month, such as `3-Dec`),
-   kickoff time and time zone, then the country flag and name and league logo
-   and name. Competition names truncate as needed to leave room for the match
-   status at the right.
+   kickoff time, time zone and league name. The league name truncates as needed
+   to leave room for the match status at the right.
 2. The home and away teams appear on separate rows. Each row puts the crest and
    larger, semibold team name at the left and the score at the right. The score
    slot stays blank when a score is unavailable.

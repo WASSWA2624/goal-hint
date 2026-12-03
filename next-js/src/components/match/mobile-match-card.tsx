@@ -49,19 +49,14 @@ export const mobileMatchCardStyles = css`
     line-height: var(--gh-leading-solid);
   }
   [data-mobile-competition] {
-    display: flex; flex: 1 1 0; align-items: center;
-    gap: var(--gh-spacing-1);
+    flex: 1 1 0;
     min-inline-size: 0;
     color: ${({ theme }) => theme.color.mutedText};
     font-size: var(--gh-font-caption);
-    --gh-flag-width: var(--gh-size-3_75);
-    --gh-flag-height: var(--gh-size-2_5);
-    --gh-league-mark-size: var(--gh-size-4);
   }
-  [data-mobile-country], [data-mobile-league] { display: flex; align-items: center; gap: var(--gh-spacing-0_75); }
-  [data-mobile-country] { flex: 0 1 auto; min-inline-size: var(--gh-flag-width); max-inline-size: 50%; }
-  [data-mobile-league] { flex: 1 1 0; min-inline-size: var(--gh-league-mark-size); }
-  [data-country-name], [data-league-name] { ${singleLineCardText} }
+  [data-mobile-country], [data-mobile-league] > [data-competition-logo] { display: none; }
+  [data-mobile-league], [data-league-name] { display: block; }
+  [data-league-name] { ${singleLineCardText} }
 
   [data-mobile-teams] {
     display: grid; grid-area: teams;

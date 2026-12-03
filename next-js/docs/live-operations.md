@@ -263,7 +263,7 @@ Recovery repair expires a stalled `teams.codes` job once its slot has ended.
 
 ## Country flags
 
-Cards show the competition's country beside its flag. The flag URL arrives with the fixtures the daily
+Desktop Matches cards show the competition's country beside its flag. The flag URL arrives with the fixtures the daily
 selection already imports (`league.flag` on `/fixtures?date=`), so it costs no requests and has no switch.
 It needs migration `20261011075627_competition_country_flag` (`npm run db:deploy`; it adds one nullable column to
 `FootballCompetition`). Until then the web app and the runner fail on the missing column, so deploy it before
