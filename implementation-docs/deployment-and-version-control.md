@@ -6,7 +6,7 @@ This document follows the shared web app through local development, GitHub, arti
 
 Web deployments, football worker releases, Best Slips publisher releases and VPS monitoring have separate release identities and recovery procedures. Use the active web receipt, the relevant worker selector or the monitoring instance to identify what is running. [Server management and worker optimization](server-management-and-worker-optimization.md).
 
-Staging serves `2e8e7e64` with Next build `kDCcqF1b2cTYTbcjuUTVP`. Production serves `7f906750` with Next build `q_63tWJC-YUZGjndS5iym`. Both environments verified all 101 required MariaDB migrations. [Classic checkout staging qualification](#classic-checkout-staging-qualification).
+Staging and production serve `2e8e7e64` with Next build `kDCcqF1b2cTYTbcjuUTVP`. Both environments verified all 101 required MariaDB migrations. [Classic checkout production promotion](#classic-checkout-production-promotion).
 
 ## Environments and dependencies
 
@@ -693,3 +693,9 @@ On 3 December 2026, development and staging advanced to `2e8e7e64`. The canonica
 The verified staging owner saved a sandbox-only **Business receipt email**. MTN request `PMHPA` and Airtel request `PVXNP` each completed for UGX 1,000. Flutterwave matched separate provider transaction IDs and the registered phone on each request. Staging recorded one verified receipt and one access period per account. Airtel's signed return replay retained one accounting result. Its signed-in checkout also refused to expose the MTN member's request. Two earlier sandbox attempts stopped before authorization. [Checkout and reconciliation](payments.md#flutterwave-authorization).
 
 Both successful sandbox verification records returned the same email, which differed from the configured staging address. Receipt and notification delivery remain unverified. Production promotion was held at `7f906750`. A read-only comparison confirmed that the existing production receipt setting matches the approved address. [Flutterwave testing](https://developer.flutterwave.com/docs/testing).
+
+### Classic checkout production promotion
+
+On 3 December 2026, the owner directed production promotion while receipt delivery remained unverified. Production activated `2e8e7e64` using the same verified staging archive and served Next build `kDCcqF1b2cTYTbcjuUTVP`. The migration inventory matched the previous release and production verified all 101 required migrations. The Chrome gate verified populated Matches and Best Slips, history navigation and Matches continuation from 50 to 100 to 120 rows with zero page errors. Follow-up HTTPS checks verified the active build manifest, guest Account session, owner Settings access guard and unsigned Flutterwave webhook refusal. [VPS release and recovery procedure](../next-js/docs/deployment/how-to-deploy.md#vps-staging-and-release-promotion).
+
+The approved Business receipt address was verified in staging and production. The promotion did not run a live charge. Flutterwave merchant email matching and receipt delivery remain unverified. The previous production archive checksum was verified for rollback. [Payment verification limits](payments.md#implementation-limits).
