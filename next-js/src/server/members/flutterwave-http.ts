@@ -8,15 +8,15 @@ import { flutterwaveReference, flutterwaveTransactionId } from "./flutterwave.ts
 import { flutterwaveReturnTarget, privateTokenMatches, validFlutterwaveReturn } from "./flutterwave-navigation.ts";
 import { getMemberServices, type MemberServicesSource } from "./member-http.ts";
 
-const charge = z.object({ data: z.object({ id: flutterwaveTransactionId, tx_ref: flutterwaveReference }) });
+const charge = z.object({ data: z.object({ id: flutterwaveTransactionId, tx_ref: flutterwaveReference }) })
+  .transform(({ data }) => ({ id: data.id, reference: data.tx_ref }));
 const event = z.object({ event: z.string() });
-const directCharge = z.union([
-  z.object({ id: flutterwaveTransactionId, txRef: flutterwaveReference, paymentType: z.literal("mobilemoneyug") })
-    .transform(({ id, txRef }) => ({ id, reference: txRef })),
-  z.object({ id: flutterwaveTransactionId, tx_ref: flutterwaveReference, payment_type: z.literal("mobilemoneyug") })
-    .transform(({ id, tx_ref }) => ({ id, reference: tx_ref })),
-]);
-const directEnvelope = z.union([z.object({ data: directCharge }).transform(({ data }) => data), directCharge]);
+// Uganda direct charge can post a flat v3 notification with a literal event.type key.
+const directCharge = z.object({
+  "event.type": z.string().trim().min(1).max(128),
+  id: flutterwaveTransactionId,
+  txRef: flutterwaveReference,
+}).transform(({ id, txRef }) => ({ id, reference: txRef }));
 const object = z.record(z.string(), z.unknown());
 
 function paymentShape(value: unknown) {
@@ -68,14 +68,11 @@ export function createFlutterwaveWebhookHandler({
       catch { return invalid(); }
       const type = event.safeParse(payload);
       if (type.success && type.data.event !== "charge.completed") return json({ received: true });
-      const standard = type.success ? charge.safeParse(payload) : null;
-      const direct = standard?.success ? null : directEnvelope.safeParse(payload);
-      const payment = standard?.success ? { reference: standard.data.data.tx_ref, id: standard.data.data.id }
-        : direct?.success ? direct.data : null;
-      if (!payment) return invalid(payload);
+      const payment = type.success ? charge.safeParse(payload) : directCharge.safeParse(payload);
+      if (!payment.success) return invalid(payload);
       const checkout = (await services()).checkout;
       if (!checkout) return empty(503);
-      await checkout.reconcileFlutterwave(payment.reference, payment.id);
+      await checkout.reconcileFlutterwave(payment.data.reference, payment.data.id);
       return json({ received: true });
     } catch (error) {
       return empty(error instanceof BodyDeadlineError ? 408 : 503);

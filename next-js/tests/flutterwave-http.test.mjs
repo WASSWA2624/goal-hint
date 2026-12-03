@@ -101,8 +101,8 @@ test("a v3 webhook authenticates the environment hash and acknowledges events on
   assert.equal((await createFlutterwaveWebhookHandler({ services, configuration: () => ({ webhookSecret: null, webhookUrl: null }) })(request(secret))).status, 503);
 });
 
-test("authenticated Uganda notifications with direct-charge field names reconcile the same verified request", async () => {
-  const payment = { id: 12345, txRef: reference, paymentType: "mobilemoneyug" };
+test("authenticated flat Uganda notifications reconcile by their provider transaction identity", async () => {
+  const payment = { "event.type": "synthetic-charge-event", id: 12345, txRef: reference };
   const seen = [];
   const webhook = createFlutterwaveWebhookHandler({
     configuration: () => ({ webhookSecret: { read: () => secret }, webhookUrl: { read: () => url } }),
@@ -111,13 +111,12 @@ test("authenticated Uganda notifications with direct-charge field names reconcil
   const send = (payload, signature = secret) => webhook(new Request(url, {
     method: "POST", headers: { "verif-hash": signature }, body: JSON.stringify(payload),
   }));
-  assert.equal((await send({ data: payment }, "incorrect")).status, 401);
-  assert.equal((await send({ data: { ...payment, paymentType: "card" } })).status, 400);
-  assert.equal((await send({ event: "charge.completed", data: payment })).status, 200);
-  assert.equal((await send({ data: payment })).status, 200);
+  assert.equal((await send(payment, "incorrect")).status, 401);
+  assert.equal((await send({ ...payment, "event.type": "" })).status, 400);
+  assert.equal((await send({ ...payment, txRef: "unknown" })).status, 400);
+  assert.equal((await send({ id: payment.id, txRef: reference })).status, 400);
   assert.equal((await send(payment)).status, 200);
-  assert.equal((await send({ data: { id: 12345, tx_ref: reference, payment_type: "mobilemoneyug" } })).status, 200);
-  assert.deepEqual(seen, Array.from({ length: 4 }, () => [reference, "12345"]));
+  assert.deepEqual(seen, [[reference, "12345"]]);
 });
 
 test("the signed browser return preserves the current attempt and destination without trusting query status", async () => {
