@@ -9,11 +9,11 @@ import type { Messages } from "@/i18n/messages";
 import { CompetitionCountryFlag, CompetitionLogo } from "./competition-media";
 import { singleLineCardText } from "./fitted-card-text";
 
-/** Match feed entries and compact slip selections use the same four rows and status slot. */
+/** Match feed entries and compact slip selections share the same header and team rows. */
 export const mobileMatchCardStyles = css`
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: "kickoff status" "competition competition" "teams teams" "facts facts";
+  grid-template-areas: "meta status" "teams teams" "facts facts";
   align-items: center;
   gap: var(--gh-spacing-1) var(--gh-spacing-1_5);
   min-inline-size: 0;
@@ -24,16 +24,20 @@ export const mobileMatchCardStyles = css`
   line-height: var(--gh-leading-label);
 
   [data-desktop-only] { display: none; }
-  [data-ledger-meta] { display: contents; }
-  [data-mobile-kickoff] {
-    display: flex; grid-area: kickoff; align-items: center;
-    gap: var(--gh-spacing-1_5);
+  [data-ledger-meta] {
+    display: flex; grid-area: meta; align-items: center;
+    gap: var(--gh-spacing-1);
     min-inline-size: 0;
+    overflow: hidden;
+  }
+  [data-mobile-kickoff] {
+    display: flex; flex: none; align-items: center;
+    gap: var(--gh-spacing-1);
     color: ${({ theme }) => theme.color.mutedText};
     font-size: var(--gh-font-secondary);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
-    time { display: flex; gap: var(--gh-spacing-1_5); }
+    time { display: flex; gap: var(--gh-spacing-1); }
   }
   [data-mobile-kickoff] [data-match-number] {
     display: grid; flex: none; place-items: center;
@@ -45,8 +49,8 @@ export const mobileMatchCardStyles = css`
     line-height: var(--gh-leading-solid);
   }
   [data-mobile-competition] {
-    display: flex; grid-area: competition; align-items: center;
-    gap: var(--gh-spacing-1_25);
+    display: flex; flex: 1 1 0; align-items: center;
+    gap: var(--gh-spacing-1);
     min-inline-size: 0;
     color: ${({ theme }) => theme.color.mutedText};
     font-size: var(--gh-font-caption);
@@ -54,15 +58,17 @@ export const mobileMatchCardStyles = css`
     --gh-flag-height: var(--gh-size-2_5);
     --gh-league-mark-size: var(--gh-size-4);
   }
-  [data-mobile-country], [data-mobile-league] { display: contents; }
+  [data-mobile-country], [data-mobile-league] { display: flex; align-items: center; gap: var(--gh-spacing-0_75); }
+  [data-mobile-country] { flex: 0 1 auto; min-inline-size: var(--gh-flag-width); max-inline-size: 50%; }
+  [data-mobile-league] { flex: 1 1 0; min-inline-size: var(--gh-league-mark-size); }
   [data-country-name], [data-league-name] { ${singleLineCardText} }
-  [data-country-name] { flex: none; max-inline-size: calc(100% - var(--gh-size-24)); }
 
   [data-mobile-teams] {
     display: grid; grid-area: teams;
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "home home-score" "away away-score";
     align-items: center;
-    gap: var(--gh-spacing-1_5);
+    gap: var(--gh-spacing-0_5) var(--gh-spacing-1_5);
     margin: 0;
     min-inline-size: 0;
     --gh-logo-size: var(--gh-size-4);
@@ -70,16 +76,19 @@ export const mobileMatchCardStyles = css`
   }
   [data-mobile-teams] > [data-team-side] {
     display: flex; align-items: center; gap: var(--gh-spacing-1_25);
-    min-inline-size: 0;
+    min-inline-size: 0; text-align: start;
     font-weight: var(--gh-weight-medium);
   }
-  [data-mobile-teams] > [data-team-side="home"] { flex-direction: row-reverse; text-align: end; }
+  [data-mobile-teams] > [data-team-side="home"] { grid-area: home; }
+  [data-mobile-teams] > [data-team-side="away"] { grid-area: away; }
   [data-mobile-teams] [data-team-name] { flex: 1; ${singleLineCardText} }
   [data-mobile-teams] [data-standing="ahead"] { font-weight: var(--gh-weight-bold); }
   [data-mobile-teams] [data-result="loss"], [data-mobile-teams] [data-loss] { color: ${({ theme }) => theme.color.mutedText}; }
-  [data-mobile-score] { display: flex; align-items: center; justify-content: center; }
-  [data-mobile-score] [data-ledger-versus] { color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-caption); font-weight: var(--gh-weight-semibold); }
-  [data-mobile-score] :is([data-score-clock], [data-match-phase]) { display: none; }
+  [data-mobile-score], [data-mobile-score] :is([data-match-state], [data-score]) { display: contents; }
+  [data-mobile-score] [data-score-home] { grid-area: home-score; }
+  [data-mobile-score] [data-score-away] { grid-area: away-score; }
+  [data-mobile-score] :is([data-score-home], [data-score-away]) { justify-self: end; text-align: end; }
+  [data-mobile-score] :is([data-ledger-versus], [data-score-separator], [data-score-unavailable], [data-score-clock], [data-match-phase]) { display: none; }
 
   [data-mobile-prediction-row] {
     display: flex; grid-area: facts; align-items: baseline;

@@ -345,7 +345,6 @@ const Versus = styled.span`
 `;
 const Score = styled(Scoreline)`
   ${table} { grid-column: 5; grid-row: 2; justify-self: center; }
-  /* A score takes the same compact central slot as VS. */
   ${tile} {
     color: ${({ theme }) => theme.color.text};
     > [data-loss] { color: ${({ theme }) => theme.color.mutedText}; }
@@ -530,7 +529,7 @@ const Open = styled(Link)`
 
 type LiveClock = ReturnType<typeof liveClockLabel>;
 
-/** `lead` names the winner of a decided final score; live phase and minute stay beside the score. */
+/** `lead` names the winner of a decided final score. */
 function MatchState({ fixture, display, description, lead, clock, messages, snapshot = false, phoneFeed, mobileFixture }: {
   fixture: FixtureSnapshot; display: ReturnType<typeof matchCardScore>; description: string | undefined;
   lead: number; clock: LiveClock | null; messages: Messages; snapshot?: boolean; phoneFeed: boolean; mobileFixture: boolean;
@@ -538,9 +537,10 @@ function MatchState({ fixture, display, description, lead, clock, messages, snap
   const { status } = fixture, { score, shootout, regulationOnly } = display;
   const final = hasFinalScoreStatus(status);
   const showFigures = (score || shootout) && (snapshot || status === "live" || final) || phoneFeed && (status === "live" || final);
+  const missingScore = mobileFixture && shootout ? "" : "—";
   const scoreline = showFigures ? <>
-    <Score data-score aria-hidden="true"><ScoreFigures home={score ? messages.number(score.home) : "—"}
-      away={score ? messages.number(score.away) : "—"} lead={lead} {...(mobileFixture ? { separator: "-" } : {})}
+    <Score data-score data-score-unavailable={!score && !shootout || undefined} aria-hidden="true"><ScoreFigures home={score ? messages.number(score.home) : missingScore}
+      away={score ? messages.number(score.away) : missingScore} lead={lead} {...(mobileFixture ? { separator: "-" } : {})}
       shootout={shootout && { home: messages.number(shootout.home), away: messages.number(shootout.away) }} /></Score>
     {description && <VisuallyHidden>{description}</VisuallyHidden>}
   </> : <>

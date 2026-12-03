@@ -49,8 +49,7 @@ export const MobileSlipLayout = styled.div`
   }
   &[data-mobile-design="minimal-type"] {
     [data-mobile-row] { row-gap: var(--gh-spacing-0_75); padding-block: var(--gh-spacing-1_25); }
-    [data-mobile-teams] { grid-template-columns: minmax(0, max-content) auto minmax(0, max-content); justify-content: start; font-weight: var(--gh-weight-semibold); }
-    [data-home] { justify-content: flex-start; }
+    [data-mobile-teams] { font-weight: var(--gh-weight-semibold); }
     [data-mobile-field="prediction"] strong { color: inherit; }
     [data-mobile-field="odds"] strong, [data-mobile-field="probability"] strong { font-weight: var(--gh-weight-semibold); }
   }

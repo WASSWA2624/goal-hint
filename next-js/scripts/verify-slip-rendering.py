@@ -101,7 +101,9 @@ def verify_clean_ledger_selection(card, path):
     meta = card.nodes(attr="data-ledger-meta")
     teams = card.nodes("h4", "data-teams")
     facts = card.nodes(attr="data-ledger-facts")
-    assert len(meta) == len(teams) == len(facts) == 1, f"{path}: one metadata, match and prediction row"
+    status = card.nodes(attr="data-stack-result")
+    assert len(meta) == len(teams) == len(facts) == len(status) == 1, f"{path}: one header, matchup, prediction and status region"
+    assert len(status[0].nodes(attr="data-match-status")) == 1, f"{path}: the shared header status retains its match status"
     descendants = card.nodes()
     assert descendants.index(meta[0]) < descendants.index(teams[0]) < descendants.index(facts[0]), f"{path}: metadata precedes teams and prediction facts"
     kickoff = meta[0].nodes("time", "data-kickoff")
@@ -113,10 +115,16 @@ def verify_clean_ledger_selection(card, path):
     assert re.search(r"\b\d{1,2}-[A-Z][a-z]{2}\s*\d{2}:\d{2}\s+EAT\b", kickoff[0].text), f"{path}: compact day-month and 24-hour time with zone"
     assert kickoff[0].attrs.get("datetime", "").endswith("Z"), f"{path}: kickoff retains its machine-readable UTC instant"
     assert "EAT" in kickoff[0].text + kickoff[0].attrs.get("title", ""), f"{path}: kickoff identifies the reporting timezone"
-    versus = teams[0].nodes(attr="data-mobile-versus")
-    scores = teams[0].nodes(attr="data-score")
-    assert len(versus) + len(scores) == 1, f"{path}: the center shows a score or versus label"
-    assert not versus or versus[0].text == "VS", f"{path}: concise match separator"
+    sides = teams[0].nodes(attr="data-team-side")
+    assert [side.attrs["data-team-side"] for side in sides] == ["home", "away"], f"{path}: home precedes away"
+    for side in sides:
+        logo = side.nodes(attr="data-team-logo")
+        name = side.nodes(attr="data-team-name")
+        children = side.nodes()
+        assert len(logo) == len(name) == 1 and children.index(logo[0]) < children.index(name[0]), f"{path}: each team logo precedes its name"
+    home_score = teams[0].nodes(attr="data-score-home")
+    away_score = teams[0].nodes(attr="data-score-away")
+    assert len(home_score) == len(away_score) <= 1, f"{path}: available scores are distinct home and away figures"
     fields = [facts[0].nodes(attr=attribute) for attribute in ("data-market-label", "data-pick-label", "data-leg-probability", "data-leg-odds")]
     assert all(len(field) == 1 for field in fields), f"{path}: market, prediction, odds and probability are distinct"
     facts_order = facts[0].nodes()

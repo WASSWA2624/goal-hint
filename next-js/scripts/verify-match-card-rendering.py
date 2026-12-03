@@ -171,9 +171,13 @@ def verify_feed_cards(origin):
     header_results = {"correct": "won", "incorrect": "lost", "canceled": "cancelled"}
     for article, key, body in articles:
         match(r'data-mobile-match-card=""', article)
-        order = [body.index(marker) for marker in ('data-mobile-kickoff', 'data-mobile-competition', 'data-mobile-teams')]
-        assert order == sorted(order), f"{key}: kickoff, country/league and matchup retain reading order"
-        status = match(r'data-match-status="([^"]+)"', body).group(1)
+        order = [body.index(marker) for marker in ('data-ledger-meta', 'data-mobile-kickoff', 'data-mobile-competition',
+                                                  'data-mobile-teams', 'data-team-side="home"', 'data-team-side="away"')]
+        assert order == sorted(order), f"{key}: header metadata precedes the home and away team rows"
+        for side in ("home", "away"):
+            match(rf'data-team-side="{side}"[^>]*>(?:(?!data-team-side)[\s\S])*?data-team-logo'
+                  r'(?:(?!data-team-side)[\s\S])*?data-team-name', body, f"{key}: {side} logo precedes its name")
+        status = match(r'data-stack-result[^>]*>\s*<span\b[^>]*data-match-status="([^"]+)"', body).group(1)
         header = "half-time" if key == "feed-halftime" else header_results.get(status, status)
         match(rf'data-match-header-result="{header}"', article)
     for key, label in {"live": "67:00", "stoppage": r"90\+04:00", "first-half-stoppage": r"45\+02:00", "halftime": "HT"}.items():

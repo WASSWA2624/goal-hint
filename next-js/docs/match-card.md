@@ -18,7 +18,7 @@ Import directly from the owning module under `@/components/match`:
 | `desktop-match-row` | `DesktopMatchRow`: the shared desktop renderer for feed fixtures and slip selections. Inputs are supplied teams/competition, kickoff, score, match status/clock and already-authorized market, odds, probability and outcome. It selects no forecast and fabricates no missing facts. |
 | `desktop-match-styles` | `desktopMatchBaseStyles` and `alignedLedgerStyles`: one row geometry reused by `MatchCardList`, production desktop slips and their approved design review. |
 | `truncated-text` | Full desktop names remain in the DOM. Only clipped text becomes a keyboard-accessible tooltip trigger; focus, hover and Escape retain access to the full value. |
-| `mobile-match-card` | Shared kickoff, competition, centered matchup and prediction rows for compact Matches and slips. |
+| `mobile-match-card` | Shared fixture header, stacked team rows and prediction row for compact Matches and slips. |
 | Domain `match-clock` | Shared localized mobile live-clock labels, added time, paused phases and extra-time indicators; supplied observations only. |
 | `team-logo` | Shared team/league image treatment, reserved dimensions and initials fallback. Its container controls size through `--gh-logo-size`; missing or failed media retains the supplied name. |
 | Domain `prediction-label` | Generic full-word prediction wording and extended market-rule descriptions, without participant-name substitution or lost goal lines. |
@@ -129,12 +129,13 @@ receives an invented time or value.
 
 ### Phone and tablet (below 64rem)
 
-1. The first row shows the date, kickoff time and time zone with the match status.
-2. The competition row shows the country flag and name, then the league logo and
-   name. The league name uses the remaining width and truncates when needed.
-3. The matchup centers the home name and crest, VS or the available score, then
-   the away crest and name. The two score figures are separated by a hyphen.
-4. The prediction row shows the market, available method, pick, parenthesized
+1. The header shows the date, kickoff time and time zone, then the country flag
+   and name and league logo and name. Competition names truncate as needed to
+   leave room for the match status at the right.
+2. The home and away teams appear on separate rows. Each row puts the crest and
+   name at the left and the score at the right. The score slot stays blank when
+   a score is unavailable.
+3. The prediction row shows the market, available method, pick, parenthesized
    probability and smaller confidence superscript when available. Matches marks
    priced fallbacks on the method icon. Slip legs align the saved odds at the
    right edge of the prediction row.
