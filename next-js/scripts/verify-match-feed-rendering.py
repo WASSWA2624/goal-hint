@@ -168,8 +168,10 @@ def verify_kickoff_sections(visible, records, name):
         heading = match(r'<header\b[^>]*\bdata-feed-group-header[^>]*>[\s\S]*?</header>', section).group()
         if kickoff is None:
             match("Kickoff unavailable", heading)
+            no_match(r"data-feed-group-clock", heading)
         else:
-            match(r'<time\b[^>]*\bdatetime="' + re.escape(iso(kickoff)) + r'"', heading, flags=re.IGNORECASE)
+            time = match(r'<time\b[^>]*\bdatetime="' + re.escape(iso(kickoff)) + r'"[^>]*>(.*?)</time>', heading, flags=re.IGNORECASE).group(1)
+            match(r'^<svg\b(?=[^>]*\bdata-feed-group-clock)(?=[^>]*\baria-hidden="true")[^>]*>.*?</svg>\d{2}:\d{2}$', time)
         fixture_ids = re.findall(r'<article\b[^>]*\bdata-fixture-id="([^"]+)"', section)
         assert set(fixture_ids) == {record["fixtureId"] for record in by_kickoff[kickoff]}, name + ": kickoff group membership"
     if name == "grouping":

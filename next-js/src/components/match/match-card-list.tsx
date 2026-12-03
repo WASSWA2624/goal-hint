@@ -10,6 +10,7 @@ import { useMessages } from "@/i18n/use-messages";
 import { useDesktopLayout } from "@/components/ui/use-desktop-layout";
 import { media } from "@/styles/theme";
 import { DesktopContent } from "@/components/ui/layout";
+import { ClockIcon } from "@/components/ui/icons";
 import { SectionHeader, sectionHeaderMetadata } from "@/components/ui/section-header";
 import { CompetitionCountryFlag, CompetitionLogo } from "./competition-media";
 import { alignedLedgerStyles, desktopMatchBaseStyles, feedMatchColumns } from "./desktop-match-styles";
@@ -130,6 +131,18 @@ const GroupLeague = styled.span`
   gap: var(--gh-spacing-1);
   > [data-competition-logo] > img { background: ${({ theme }) => theme.mode === "dark" ? theme.media.paper : "transparent"}; }
 `;
+const GroupKickoff = styled.time`
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gh-spacing-1);
+  font-variant-numeric: tabular-nums;
+  > svg {
+    flex: none;
+    inline-size: var(--gh-size-3);
+    block-size: var(--gh-size-3);
+    color: ${({ theme }) => theme.color.mutedText};
+  }
+`;
 const GroupCount = styled.span`
   ${sectionHeaderMetadata}
   font-size: var(--gh-font-caption);
@@ -178,7 +191,10 @@ export function MatchCardBoard({ locale, rowNumberMaximum, children }: { locale?
 export function MatchFeedGroup({ group, locale, children }: { group: FeedMatchGroup<FixtureSnapshot>; locale: string; children: ReactNode }) {
   const messages = useMessages(locale), headingId = useId();
   const heading = group.kind === "kickoff" ? group.kickoffAt === null ? messages.text("match.kickoffUnknown") : <>
-    <time dateTime={toUtcIsoString(group.kickoffAt)} title={messages.reportingInstant(group.kickoffAt)}>{messages.reportingTime(group.kickoffAt)}</time>
+    <GroupKickoff dateTime={toUtcIsoString(group.kickoffAt)} title={messages.reportingInstant(group.kickoffAt)}>
+      <ClockIcon data-feed-group-clock aria-hidden="true" focusable="false" />
+      {messages.reportingTime(group.kickoffAt)}
+    </GroupKickoff>
     <GroupDetail>{messages.shortKickoffDate(group.kickoffAt, true, "weekday")}</GroupDetail>
   </> : <>
     <GroupLeague><CompetitionLogo country={group.competition.country} url={group.competition.logoUrl} />{group.league}</GroupLeague>
