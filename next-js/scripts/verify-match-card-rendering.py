@@ -177,6 +177,8 @@ def verify_feed_cards(origin):
         if "data-kickoff-unknown" not in body:
             match(r'data-mobile-date[^>]*>\d{1,2}-[A-Z][a-z]{2}</span>', body,
                   f"{key}: the mobile kickoff shows day and abbreviated month")
+            match(r'data-desktop-kickoff-date[^>]*>\d{2}-\d{2}-\d{4}</span>', body,
+                  f"{key}: the pre-hydration desktop kickoff retains the full date")
         for side in ("home", "away"):
             match(rf'data-team-side="{side}"[^>]*>(?:(?!data-team-side)[\s\S])*?data-team-logo'
                   r'(?:(?!data-team-side)[\s\S])*?data-team-name', body, f"{key}: {side} logo precedes its name")

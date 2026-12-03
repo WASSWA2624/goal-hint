@@ -49,14 +49,17 @@ export const mobileMatchCardStyles = css`
     line-height: var(--gh-leading-solid);
   }
   [data-mobile-competition] {
-    flex: 1 1 0;
+    display: flex; flex: 1 1 0; align-items: center;
+    gap: var(--gh-spacing-1);
     min-inline-size: 0;
     color: ${({ theme }) => theme.color.mutedText};
     font-size: var(--gh-font-caption);
   }
-  [data-mobile-country], [data-mobile-league] > [data-competition-logo] { display: none; }
-  [data-mobile-league], [data-league-name] { display: block; }
-  [data-league-name] { ${singleLineCardText} }
+  [data-mobile-country], [data-mobile-league] { display: contents; }
+  [data-mobile-country] > [data-country-flag], [data-mobile-league] > [data-competition-logo] { display: none; }
+  [data-country-name], [data-league-name] { ${singleLineCardText} }
+  [data-country-name] { flex: 0 1 auto; max-inline-size: 50%; }
+  [data-league-name] { flex: 1 1 0; }
 
   [data-mobile-teams] {
     display: grid; grid-area: teams;
@@ -111,15 +114,16 @@ export const mobileMatchCardStyles = css`
   }
 `;
 
-export function MobileMatchKickoff({ kickoff, messages, prefix }: {
-  kickoff: UtcInstant | null; messages: Messages; prefix?: ReactNode;
+export function MobileMatchKickoff({ kickoff, messages, prefix, desktopDateWithYear = false }: {
+  kickoff: UtcInstant | null; messages: Messages; prefix?: ReactNode; desktopDateWithYear?: boolean;
 }) {
   return <div data-ledger-kickoff data-mobile-kickoff>
     {prefix}
     {kickoff === null ? <span data-kickoff-unknown data-mobile-date>{messages.text("match.kickoffUnknown")}</span>
       : <time data-kickoff dateTime={toUtcIsoString(kickoff)} title={messages.reportingInstant(kickoff)}>
         <VisuallyHidden>{messages.text("match.kickoff")}: </VisuallyHidden>
-        <span data-kickoff-date data-date data-mobile-date>{messages.shortKickoffDate(kickoff)}</span>
+        <span data-kickoff-date data-date data-mobile-date data-mobile-only={desktopDateWithYear ? "" : undefined}>{messages.shortKickoffDate(kickoff)}</span>
+        {desktopDateWithYear && <span data-desktop-only data-desktop-kickoff-date>{messages.shortKickoffDate(kickoff, true, "numeric")}</span>}
         <span data-kickoff-time data-clock data-mobile-clock>{messages.kickoffTime(kickoff)}</span>
       </time>}
   </div>;

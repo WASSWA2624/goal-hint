@@ -162,7 +162,7 @@ const Card = styled.article<{ $headerResult?: HeaderResult | undefined }>`
     &[data-mobile-match-card] {
       [data-mobile-kickoff], [data-mobile-kickoff] time, [data-mobile-teams], [data-mobile-score],
       [data-mobile-country], [data-mobile-league], [data-mobile-prediction-row] { display: contents; }
-      [data-mobile-date] { grid-area: 1 / 2; }
+      [data-mobile-date], [data-desktop-kickoff-date] { grid-area: 1 / 2; }
       [data-mobile-clock] { grid-area: 2 / 2; }
       [data-mobile-competition] { display: contents; }
       [data-mobile-country] > [data-country-flag], [data-mobile-league] > [data-competition-logo] {
@@ -600,11 +600,11 @@ function CardKickoff({ kickoff, locale }: { kickoff: FixtureSnapshot["kickoffAt"
     </When>;
 }
 
-function DeviceMatchKickoff({ kickoff, locale, prefix }: {
-  kickoff: FixtureSnapshot["kickoffAt"]; locale: string; prefix?: ReactNode;
+function DeviceMatchKickoff({ kickoff, locale, prefix, desktopDateWithYear }: {
+  kickoff: FixtureSnapshot["kickoffAt"]; locale: string; prefix?: ReactNode; desktopDateWithYear: boolean;
 }) {
   const messages = useMessages(locale);
-  return <MobileMatchKickoff kickoff={kickoff} messages={messages} prefix={prefix} />;
+  return <MobileMatchKickoff kickoff={kickoff} messages={messages} prefix={prefix} desktopDateWithYear={desktopDateWithYear} />;
 }
 
 function PredictionCell({ prediction, price, reason, locale, children }: {
@@ -821,7 +821,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
     data-numbered={position !== undefined ? "" : undefined} data-phone-feed-card={phoneFeed || undefined}>
     <VisuallyHidden as={`h${headingLevel}`} id={titleId}>{titleNote ? `${title}, ${titleNote}` : title}</VisuallyHidden>
     {redesignedMobile ? <Meta data-ledger-meta>
-      <DeviceMatchKickoff kickoff={fixture.kickoffAt} locale={locale} prefix={index} />
+      <DeviceMatchKickoff kickoff={fixture.kickoffAt} locale={locale} prefix={index} desktopDateWithYear={phoneFeed} />
       <MobileMatchCompetition country={country} league={competition} logo={fixture.competition.logoUrl} flag={flagUrl} offline={offline} />
     </Meta> : <Meta data-ledger-meta>
       {index}

@@ -20,7 +20,7 @@ retain their independently selected compact layout and spacing.
 can select a saved preset from Filters. Each slip keeps its total odds,
 average forecast probability and selection count in its title. Its selections
 use the shared compact slip selection rows, including visible full team names,
-league name, kickoff in EAT, market/pick, odds and individual probability.
+kickoff in EAT, country and league names, market/pick, odds and individual probability.
 Best slips, completed saved slips and published performance slips reuse that
 presentation too. A browser-safe adapter
 preserves each original selection's kickoff, teams, pick, probability and price;
