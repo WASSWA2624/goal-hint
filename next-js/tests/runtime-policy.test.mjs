@@ -171,7 +171,7 @@ test("the complete documented environment example parses safely without approval
     // Member messaging credentials do not grant football, research, AI or publication capabilities.
     "YOOLA_SMS_API_KEY", "YOOLA_SMS_SENDER",
     "GOAL_HINT_FLUTTERWAVE_PUBLIC_KEY", "GOAL_HINT_FLUTTERWAVE_SECRET_KEY", "GOAL_HINT_FLUTTERWAVE_ENCRYPTION_KEY",
-    "GOAL_HINT_FLUTTERWAVE_WEBHOOK_SECRET", "GOAL_HINT_FLUTTERWAVE_WEBHOOK_URL", "GOAL_HINT_BUSINESS_RECEIPT_EMAIL",
+    "GOAL_HINT_FLUTTERWAVE_WEBHOOK_SECRET", "GOAL_HINT_FLUTTERWAVE_WEBHOOK_URL",
   ]);
   for (const key of ["NODE_ENV", "GOAL_HINT_PROBABILITY_SUM_TOLERANCE", "GOAL_HINT_CONSISTENCY_TOLERANCE"]) documentedKeys.delete(key);
   assert.deepEqual(Object.keys(env).sort(), [...documentedKeys].sort());
@@ -521,24 +521,6 @@ test("Flutterwave recognizes only environment-bound credentials and keeps all se
   }
   assert.equal(development(`https://development.example.net${path}`).webhookSecret.read(), "synthetic-development-webhook");
   policyError(() => parseRuntimePolicy({ GOAL_HINT_FLUTTERWAVE_SECRET: "" }), ["GOAL_HINT_*"]);
-});
-
-test("the private business receipt mailbox recognizes blank, valid, and invalid environment configuration", () => {
-  const key = "GOAL_HINT_BUSINESS_RECEIPT_EMAIL", address = "synthetic-receipts@example.test", invalid = "invalid-private-value";
-  for (const [mode, deployment] of [["development", "development"], ["production", "staging"], ["production", "production"]]) {
-    const environment = { NODE_ENV: mode, GOAL_HINT_DEPLOYMENT_ENVIRONMENT: deployment };
-    assert.equal(parseRuntimePolicy(environment).flutterwave.businessReceiptEmail, null);
-    assert.equal(parseRuntimePolicy({ ...environment, [key]: " \t " }).flutterwave.businessReceiptEmail, null);
-    const configured = parseRuntimePolicy({ ...environment, [key]: ` ${address} ` });
-    assert.equal(configured.flutterwave.businessReceiptEmail.address.read(), address);
-    const rejected = parseRuntimePolicy({ ...environment, [key]: invalid });
-    assert.deepEqual(rejected.flutterwave.businessReceiptEmail, { address: null });
-    assert.equal(rejected.flutterwave.checkoutReady, configured.flutterwave.checkoutReady);
-    for (const output of [JSON.stringify(configured), inspect(configured, { depth: null }), JSON.stringify(rejected)]) {
-      assert.ok(!output.includes(address));
-      assert.ok(!output.includes(invalid));
-    }
-  }
 });
 
 test("only empty settings masked by the local launcher bypass the unknown-key checks", () => {

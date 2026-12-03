@@ -1,12 +1,7 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
 import test from "node:test";
 import { parseEnv } from "node:util";
-import { applyConfig, hostedConfigProgram, localChanges, patchSettings } from "../scripts/sync-hosted-env.mjs";
-import { validBusinessReceiptEmail } from "../src/domain/business-receipt-email.mjs";
-import { parseContactPageEmail } from "../src/domain/contact-page-email.ts";
-import { flutterwaveCustomerEmail } from "../src/domain/flutterwave-checkout.ts";
+import { applyConfig, localChanges, patchSettings } from "../scripts/sync-hosted-env.mjs";
 
 const staging = "GOAL_HINT_DEPLOYMENT_ENVIRONMENT=staging\n";
 const production = "GOAL_HINT_DEPLOYMENT_ENVIRONMENT=production\n";
@@ -84,47 +79,6 @@ test("Flutterwave sync accepts only credentials and the webhook URL for the sele
       assert.throws(select, error => error.message === key + " has an invalid value.");
     }
   }
-});
-
-test("optional receipt email sync normalizes the selected mailbox without printing it", () => {
-  const key = "GOAL_HINT_BUSINESS_RECEIPT_EMAIL", address = "test+receipts@example.test";
-  for (const [target, profile] of [["staging", staging], ["production", production]]) {
-    const selected = localChanges(profile + `${key}='  ${address}  '\n`, target, [key], []);
-    assert.deepEqual(selected, [{ key, action: "set", value: address }]);
-    const added = patchSettings(profile, selected);
-    assert.equal(parseEnv(added.updated)[key], address);
-    assert.deepEqual(added.summary, [`${key}: add`]);
-    const blank = localChanges(profile + `${key}='  '\n`, target, [key], []);
-    assert.deepEqual(patchSettings(added.updated, blank), { updated: added.updated, summary: [`${key}: skipped (blank or absent locally)`] });
-    assert.deepEqual(patchSettings(added.updated, localChanges(profile, target, [], [key])), { updated: profile, summary: [`${key}: clear`] });
-    assert.throws(() => localChanges(profile + `${key}=${address}\n${key}=${address}\n`, target, [key], []), /more than once/u);
-  }
-});
-
-test("shared receipt email validation keeps the existing contact and Flutterwave constraints", () => {
-  const maxEmail = `${"a".repeat(64)}@${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(61)}`;
-  const key = "GOAL_HINT_BUSINESS_RECEIPT_EMAIL";
-  const invalidMailboxes = ["private-invalid-value", "Person <receipt@example.test>", "a..b@example.test", "a'@example.test",
-    "a/b@example.test", "a@example-.test", "a@b.c", `${"a".repeat(65)}@example.test`, `${maxEmail}d`];
-  for (const input of [null, false, "", "   ", " Test.Receipt+UGX@example.test ", "o'neill@example.test", maxEmail, ...invalidMailboxes]) {
-    const parsed = parseContactPageEmail(input);
-    const previous = parsed.ok && flutterwaveCustomerEmail.safeParse(parsed.email).success ? parsed.email : null;
-    assert.equal(validBusinessReceiptEmail(input), previous);
-  }
-  for (const input of invalidMailboxes) {
-    assert.throws(() => localChanges(production + `${key}="${input}"\n`, "production", [key], []),
-      error => error.message === `${key} has an invalid value.`);
-  }
-});
-
-test("the streamed receiver validates the optional receipt key without hosted source or emitting its value", () => {
-  const key = "GOAL_HINT_BUSINESS_RECEIPT_EMAIL";
-  const input = hostedConfigProgram({ environment: "production", apply: true,
-    changes: [{ key, action: "set", value: "synthetic-invalid-receipt" }] });
-  const run = spawnSync(process.execPath, ["--input-type=module", "-"], { cwd: tmpdir(), input, encoding: "utf8", timeout: 15_000 });
-  assert.equal(run.status, 0);
-  assert.equal(run.stderr, "");
-  assert.deepEqual(JSON.parse(run.stdout), { ok: false, error: `${key} has an invalid value.` });
 });
 
 test("the actual Node dotenv parse protects an unselected value from an ambiguous assignment", () => {

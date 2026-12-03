@@ -9,7 +9,6 @@ import { defaultOfficialBestPickPolicy } from "../../domain/official-best-pick.t
 import { publicPolicy } from "../../domain/public-policy.ts";
 import { normalizePhone } from "../../domain/phone.ts";
 import { androidAppLinkFingerprints } from "../../domain/slip-app-links.ts";
-import { validBusinessReceiptEmail } from "../../domain/business-receipt-email.mjs";
 import type { FlutterwaveSetupIssue } from "../../domain/subscription-settings.ts";
 import { deepFreeze } from "../shared/deep-freeze.ts";
 import { parseMemberAdminPhones } from "../members/member-admin.ts";
@@ -163,7 +162,6 @@ const environmentSchema = z.object({
   GOAL_HINT_FLUTTERWAVE_ENCRYPTION_KEY: flutterwaveSetting.describe("Optional private Flutterwave encryption key for this environment."),
   GOAL_HINT_FLUTTERWAVE_WEBHOOK_SECRET: flutterwaveSetting.describe("Private Flutterwave webhook secret unique to this environment."),
   GOAL_HINT_FLUTTERWAVE_WEBHOOK_URL: flutterwaveSetting.describe("The exact HTTPS Flutterwave webhook address registered for this environment."),
-  GOAL_HINT_BUSINESS_RECEIPT_EMAIL: flutterwaveSetting.describe("Private override for the business receipt email sent to Flutterwave. Blank uses the stored owner setting."),
   GOAL_HINT_FOOTBALL_ENABLED: enabled.describe("Use true or false; paid calls require approved bounded policy."),
   GOAL_HINT_AI_ENABLED: enabled.describe("Use true or false; AI calls require an approved billing policy."),
   GOAL_HINT_RESEARCH_ENABLED: enabled.describe("Use true or false; research calls require licensing and a separate budget."),
@@ -332,7 +330,6 @@ function flutterwaveConfig(settings: z.output<typeof environmentSchema>) {
   const webhookUrl = mode ? validFlutterwaveWebhookUrl(settings.GOAL_HINT_FLUTTERWAVE_WEBHOOK_URL, hostedOrigin) : null;
   const configuredWebhookSecret = privateFlutterwaveToken(settings.GOAL_HINT_FLUTTERWAVE_WEBHOOK_SECRET);
   const webhookSecret = webhookUrl ? configuredWebhookSecret : null;
-  const receiptEmailOverride = settings.GOAL_HINT_BUSINESS_RECEIPT_EMAIL?.trim();
   const checkoutIssues: FlutterwaveSetupIssue[] = [];
   if (!mode) checkoutIssues.push("mode");
   else {
@@ -345,7 +342,6 @@ function flutterwaveConfig(settings: z.output<typeof environmentSchema>) {
     mode,
     checkoutOrigin: hostedOrigin,
     secretKey: secret(usableSecretKey),
-    businessReceiptEmail: receiptEmailOverride ? { address: secret(validBusinessReceiptEmail(receiptEmailOverride)) } : null,
     webhookSecret: secret(webhookSecret),
     webhookUrl: secret(webhookSecret ? webhookUrl : null),
     publicKey: secret(configuredKey(publicKey, "FLWPUBK")),

@@ -1,11 +1,10 @@
 import "server-only";
 import { defaultSubscriptionSettings, type SubscriptionSettings } from "@/domain/subscription-settings";
 import { createSettingsService, type SettingsService } from "@/server/members/settings";
-import { parseRuntimePolicy } from "@/server/config/runtime-policy";
 import type { DatabaseRuntime } from "@/server/database/client";
 import { seed } from "./fixture";
 
-export const settingsScenarios = ["writable", "managed", "managed-receipt", "invalid-managed-receipt", "missing", "save-failed", "saved-without-checkout-readiness"] as const;
+export const settingsScenarios = ["writable", "managed", "missing", "save-failed", "saved-without-checkout-readiness"] as const;
 export type SettingsScenario = typeof settingsScenarios[number];
 type Row = Omit<SubscriptionSettings, "updatedAt" | "paymentNumbersChangedAt" | "lastMembersPurgeAt"> & {
   id: number; updatedAt: Date | null; paymentNumbersChangedAt: Date | null; lastMembersPurgeAt: Date | null;
@@ -25,9 +24,7 @@ export function requestSettingsScenario(request: Request): SettingsScenario {
 function stateFor(scenario: SettingsScenario): State {
   const states = shared.goalHintSettingsFixture ??= new Map();
   const existing = states.get(scenario); if (existing) return existing;
-  const receiptEnvironment = scenario === "managed-receipt" ? "managed-receipts@example.test"
-    : scenario === "invalid-managed-receipt" ? "invalid-address" : undefined;
-  const row: Row = { ...defaultSubscriptionSettings, id: 1, businessReceiptEmail: receiptEnvironment ? "saved-fallback@example.test" : null,
+  const row: Row = { ...defaultSubscriptionSettings, id: 1, businessReceiptEmail: null,
     mtnEnabled: true, mtnNumber: "256700000901", mtnName: "SYNTHETIC MTN PAYEE", mtnMenuShortcut: "*000*{amount}#",
     airtelEnabled: true, airtelNumber: "256700000902", airtelName: "SYNTHETIC AIRTEL PAYEE", airtelMenuShortcut: "*001*{amount}#",
     contactPhone: "256700000903", whatsappPhone: "256700000904", reviewTime: "Usually within 30 minutes", paymentNote: "Keep your payment receipt.",
@@ -52,9 +49,7 @@ function stateFor(scenario: SettingsScenario): State {
     } } as unknown as DatabaseRuntime;
   const service = createSettingsService(database, { environment: scenario === "managed" ? {
     contactPhone: row.contactPhone, whatsappPhone: row.whatsappPhone,
-  } : null, businessReceiptEmail: receiptEnvironment === undefined ? null
-    : parseRuntimePolicy({ GOAL_HINT_BUSINESS_RECEIPT_EMAIL: receiptEnvironment }).flutterwave.businessReceiptEmail,
-  readiness: () => ({ privacy: scenario !== "missing", terms: scenario !== "missing" }) });
+  } : null, readiness: () => ({ privacy: scenario !== "missing", terms: scenario !== "missing" }) });
   state.service = { ...service,
     async overview() { if (failOverview) { failOverview = false; throw new Error("Synthetic post-commit read failure."); } return service.overview(); },
     async save(...args: Parameters<SettingsService["save"]>) { const result = await service.save(...args); if (scenario === "saved-without-checkout-readiness" && result.status === "saved") failOverview = true; return result; },

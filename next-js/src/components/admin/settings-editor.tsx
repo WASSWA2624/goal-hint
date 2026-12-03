@@ -256,15 +256,15 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
       "aria-describedby": described || undefined, onChange: (event: { target: { value: string } }) => update(key, event.target.value) };
   };
   const error = (key: EditableSettingField) => errors[key] && <FieldError id={`setting-${key}-error`}>{errors[key]}</FieldError>;
-  const shown = (key: ReadableScalarSettingField) =>
-    settings[key] ? phoneFields.has(key) ? `+${formatPhone(String(settings[key]))}` : String(settings[key]) : "Not set";
+  const shown = (key: ReadableScalarSettingField, value?: ReactNode) => value
+    ?? (settings[key] ? phoneFields.has(key) ? `+${formatPhone(String(settings[key]))}` : String(settings[key]) : "Not set");
   const badge = <ManagedBadge title="Managed outside this page"><LockIcon />Managed</ManagedBadge>;
-  const fact = (label: string, value: string) => <ManagedFact data-settings-managed="true"><div>
-    <dt>{label}{badge}</dt><dd>{value}</dd>
+  const fact = (key: ReadableScalarSettingField, label: string, value?: ReactNode) => <ManagedFact data-settings-managed="true"><div>
+    <dt>{label}{badge}</dt><dd>{shown(key, value)}</dd>
   </div></ManagedFact>;
-  const phone = (key: ReadableScalarSettingField, label: string) => managed.includes(key) ? fact(label, shown(key))
+  const phone = (key: ReadableScalarSettingField, label: string) => managed.includes(key) ? fact(key, label)
     : <PhoneInput id={`setting-${key}`} label={label} value={draft[key]} disabled={busy} error={errors[key]} onValueChange={value => update(key, value)} />;
-  const text = (key: ReadableScalarSettingField, label: string, maximum: number, placeholder?: string) => managed.includes(key) ? fact(label, shown(key))
+  const text = (key: ReadableScalarSettingField, label: string, maximum: number, placeholder?: string) => managed.includes(key) ? fact(key, label)
     : <FieldBlock label={label} description={<>{error(key)}</>}><input {...field(key)} maxLength={maximum} autoComplete="off" placeholder={placeholder} /></FieldBlock>;
   const drawer = (key: string, label: string, children: ReactNode) =>
     <Drawer $plain open={!!advanced[key]} onToggle={event => { const open = event.currentTarget.open; setAdvanced(shown => shown[key] === open ? shown : { ...shown, [key]: open }); }}>
@@ -310,16 +310,11 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
             {network("mtn", "MTN MoMo")}
             {network("airtel", "Airtel Money")}
           </NetworkGrid><PanelBody>
-            {managed.includes("businessReceiptEmail") ? <>
-              {fact(settingLabels.businessReceiptEmail, view.businessReceiptEmail ?? (view.businessReceiptEmailConfigured ? "Address unavailable" : "Not configured"))}
-              <SettingsHint>{view.businessReceiptEmailConfigured
-                ? "Goal Hint sends this address to Flutterwave for receipts and notifications. Change it in the server environment."
-                : "Set a valid business receipt email in the server environment to enable registered-number payments when Flutterwave is ready."}</SettingsHint>
-            </> : <TextInput {...field("businessReceiptEmail")} label={settingLabels.businessReceiptEmail} type="email" autoComplete="off"
-                maxLength={contactPageRules.emailMaxLength} error={errors.businessReceiptEmail}
-                onBlur={event => { if (!event.currentTarget.value.trim() && view.businessReceiptEmail) update("businessReceiptEmail", view.businessReceiptEmail); }}
-                hint={view.businessReceiptEmailConfigured ? "Goal Hint sends this address to Flutterwave for receipts and notifications. Enter a new address to replace it."
-                  : "Not configured. Add a business email to enable registered-number payments when Flutterwave is ready."} />}
+            <TextInput {...field("businessReceiptEmail")} label={settingLabels.businessReceiptEmail} type="email" autoComplete="off"
+              maxLength={contactPageRules.emailMaxLength} error={errors.businessReceiptEmail}
+              onBlur={event => { if (!event.currentTarget.value.trim() && view.businessReceiptEmail) update("businessReceiptEmail", view.businessReceiptEmail); }}
+              hint={view.businessReceiptEmailConfigured ? "Goal Hint sends this address to Flutterwave for receipts and notifications. Enter a new address to replace it."
+                : "Not configured. Add a business email to enable registered-number payments when Flutterwave is ready."} />
             {view.paymentReadiness?.length > 0 && <CheckoutReadinessBox aria-labelledby="settings-payment-readiness">
               <strong id="settings-payment-readiness">Payment availability</strong>
               <CheckoutReadinessList>{view.paymentReadiness.map(({ key, label, detail }) => <li key={key}>

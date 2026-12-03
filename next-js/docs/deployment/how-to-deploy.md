@@ -421,18 +421,6 @@ to the command after reviewing the name-only changes.
 npm run env:sync -- --target staging --key GOAL_HINT_FLUTTERWAVE_SECRET_KEY --key GOAL_HINT_FLUTTERWAVE_WEBHOOK_SECRET --key GOAL_HINT_FLUTTERWAVE_WEBHOOK_URL
 ```
 
-To manage the Business receipt email from the environment, save
-`GOAL_HINT_BUSINESS_RECEIPT_EMAIL` in the target's private profile. The owner
-Settings page marks the field **Managed** and shows the effective value.
-A nonblank variable takes precedence over the saved Settings address. Invalid
-values close new Flutterwave checkout. Clearing the override restores the saved
-address as the effective setting. Preview the specific key before applying it.
-Clear the override before restoring an older release that predates the key.
-
-```sh
-npm run env:sync -- --target production --key GOAL_HINT_BUSINESS_RECEIPT_EMAIL
-```
-
 For production use `--target production` after confirming the release's checkout
 prerequisites, the live merchant's collection and settlement setup, and the
 production webhook registration. Check Privacy and Terms publication, an enabled

@@ -3,7 +3,6 @@ import { closeSync, constants, fchownSync, fstatSync, fsyncSync, lstatSync, mkdt
 import { posix } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs, parseEnv } from "node:util";
-import { validBusinessReceiptEmail } from "../src/domain/business-receipt-email.mjs";
 
 const { basename, dirname, join } = posix;
 const address = "104.207.86.22";
@@ -15,11 +14,9 @@ const targets = {
 };
 const flutterwaveWebhookPath = "/api/payments/flutterwave/webhook";
 const flutterwaveWebhookSecretKey = "GOAL_HINT_FLUTTERWAVE_WEBHOOK_SECRET";
-const businessReceiptEmailKey = "GOAL_HINT_BUSINESS_RECEIPT_EMAIL";
 const webKeys = new Set([
   "YOOLA_SMS_API_KEY", "YOOLA_SMS_SENDER",
   "GOAL_HINT_ADMIN_PHONES", "GOAL_HINT_ADMIN_PASSWORD",
-  businessReceiptEmailKey,
   "GOAL_HINT_ANALYTICS_ENABLED", "GOAL_HINT_ANALYTICS_SECRET", "GOAL_HINT_ANALYTICS_RETENTION_DAYS",
   "GOAL_HINT_ANALYTICS_GEO_SOURCE",
 ]);
@@ -88,12 +85,10 @@ function validateValue(target, key, value) {
   const token = /^\S+$/u;
   const keySuffix = target === "staging" ? "_TEST-" : "-";
   const flutterwaveKey = (kind) => value.startsWith(kind + keySuffix) && value.length > kind.length + keySuffix.length && token.test(value);
-  const receiptEmail = key === businessReceiptEmailKey ? validBusinessReceiptEmail(value) : null;
   const rules = {
     YOOLA_SMS_API_KEY: token.test(value),
     YOOLA_SMS_SENDER: /^[a-z\d]+$/iu.test(value),
     GOAL_HINT_ADMIN_PASSWORD: value.length >= 8 && value.length <= 128,
-    [businessReceiptEmailKey]: receiptEmail !== null,
     GOAL_HINT_ANALYTICS_SECRET: value.length >= 32 && token.test(value),
     GOAL_HINT_ANALYTICS_ENABLED: /^(?:true|false)$/u.test(value),
     GOAL_HINT_ANALYTICS_RETENTION_DAYS: /^[1-9]\d*$/u.test(value) && Number(value) <= 1095,
@@ -112,7 +107,6 @@ function validateValue(target, key, value) {
       typeof phone === "string" && /^[1-9]\d{9,14}$/u.test(phone) &&
       (!phone.startsWith("256") || /^2567\d{8}$/u.test(phone))), `${key} must be a JSON array of canonical phone strings.`);
   }
-  return receiptEmail ?? value;
 }
 
 export function localChanges(text, target, setKeys, clearKeys) {
@@ -132,7 +126,8 @@ export function localChanges(text, target, setKeys, clearKeys) {
       requireUnique(records, key);
       const value = settings[key];
       if (!value?.trim()) return { key, action: "skip" };
-      return { key, action, value: validateValue(target, key, value) };
+      validateValue(target, key, value);
+      return { key, action, value };
     });
 }
 
@@ -349,19 +344,20 @@ function verifySeparateWebhookSecret(environment, changes) {
 export function remoteMain(request) {
   process.umask(0o077);
   try {
-    const { environment, changes: requestedChanges, apply } = request;
-    ensure(Object.hasOwn(targets, environment) && typeof apply === "boolean" && Array.isArray(requestedChanges) && requestedChanges.length > 0,
+    const { environment, changes, apply } = request;
+    ensure(Object.hasOwn(targets, environment) && typeof apply === "boolean" && Array.isArray(changes) && changes.length > 0,
       "Invalid hosted config request.");
     const target = targets[environment];
     const keys = new Set();
-    const changes = requestedChanges.map(({ key, action, value }) => {
+    for (const { key, action, value } of changes) {
       ensure(["set", "clear", "skip"].includes(action) && !keys.has(key), "Invalid hosted config request.");
       keys.add(key);
       validateSelection(environment, key, action);
-      if (action !== "set") return { key, action };
-      ensure(typeof value === "string" && value.trim(), "Invalid hosted config request.");
-      return { key, action, value: validateValue(environment, key, value) };
-    });
+      if (action === "set") {
+        ensure(typeof value === "string" && value.trim(), "Invalid hosted config request.");
+        validateValue(environment, key, value);
+      }
+    }
     const state = hostedFiles(environment, target);
     verifySeparateWebhookSecret(environment, changes);
     const patch = patchSettings(state.settings, changes);
@@ -394,16 +390,6 @@ export function remoteMain(request) {
   }
 }
 
-export function hostedConfigProgram(request) {
-  // The receiver runs from SSH stdin with no dependency on the installed release's source tree.
-  const validator = "../src/domain/business-receipt-email.mjs";
-  const importClause = `from "${validator}"`;
-  const source = readFileSync(fileURLToPath(import.meta.url), "utf8");
-  ensure(source.includes(importClause), "Cannot prepare the hosted receipt validator.");
-  const embedded = readFileSync(new URL(validator, import.meta.url)).toString("base64");
-  return `${source.replace(importClause, `from "data:text/javascript;base64,${embedded}"`)}\nremoteMain(${JSON.stringify(request)});\n`;
-}
-
 function sshRequest(request, identityFile) {
   const target = targets[request.environment];
   // Lock both targets in one order when comparing webhook secrets. Read-only descriptors keep dry runs from creating files.
@@ -413,7 +399,8 @@ function sshRequest(request, identityFile) {
   const holdLocks = locks.map((_, index) => `/usr/bin/flock --exclusive --wait 20 ${9 - index}`).join(" && ");
   const descriptors = locks.map((lock, index) => `${9 - index}<${lock}`).join(" ");
   const remote = `${verifyLocks} && { ${holdLocks} && exec /usr/bin/env -i PATH=/usr/bin:/bin ${node} --input-type=module -; } ${descriptors}`;
-  const input = hostedConfigProgram(request);
+  const source = readFileSync(fileURLToPath(import.meta.url), "utf8");
+  const input = `${source}\nremoteMain(${JSON.stringify(request)});\n`;
   const options = ["-F", "none", "-T", "-p", sshPort,
     "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile=~/.ssh/goalhint_hypernova_known_hosts",
     "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"];
