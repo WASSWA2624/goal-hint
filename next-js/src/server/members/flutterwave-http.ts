@@ -87,8 +87,10 @@ export function createFlutterwaveReturnHandler(services: MemberServicesSource = 
   return async (request: Request, segment: string): Promise<Response> => {
     const query = new URL(request.url).searchParams;
     const target = flutterwaveReturnTarget(segment, query);
-    if (!target || !flutterwaveReference.safeParse(target.reference).success) return empty(400);
-    const { reference, returnTo, state } = target;
+    const attempt = flutterwaveReference.safeParse(target?.reference);
+    if (!target || !attempt.success) return empty(400);
+    const reference = attempt.data;
+    const { returnTo, state } = target;
     const txRef = query.get("tx_ref"), transaction = query.get("transaction_id");
     if (txRef !== null && txRef !== reference || transaction !== null && !flutterwaveTransactionId.safeParse(transaction).success)
       return empty(400);
