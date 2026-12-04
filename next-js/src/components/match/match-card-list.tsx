@@ -94,6 +94,9 @@ const List = styled.ul<{ $joined?: boolean }>`
 const Group = styled.section`
   min-inline-size: 0;
   & + &, & + [data-list-divider] { margin-block-start: var(--gh-spacing-5); }
+  ${media.phone} {
+    & + &, & + [data-list-divider] { margin-block-start: var(--gh-spacing-3); }
+  }
 `;
 const GroupHeader = styled(SectionHeader)`
   display: grid;

@@ -44,9 +44,10 @@ export const SlipStack = styled(Stack)<{ $builderFrame?: boolean }>`
     > p { ${desktopContentPadding()} }
   }
 `;
-/** Slip collections share one generous gap at every viewport width. */
+/** Slip collections use the same page spacing in the archive, builder and history. */
 export const SlipList = styled.div<{ $inset?: boolean }>`
   display: grid; min-inline-size: 0; gap: ${({ theme }) => theme.layout.slipGap};
+  ${media.phone} { row-gap: var(--gh-spacing-3); }
   ${({ $inset = true }) => $inset && desktopContentPadding()}
 `;
 export const SlipHeading = styled(PageHeading)`font-size: var(--gh-font-heading); ${media.desktop} { font-size: var(--gh-font-headline); }`;

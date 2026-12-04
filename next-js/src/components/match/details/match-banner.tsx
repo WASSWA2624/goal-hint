@@ -63,6 +63,10 @@ const Box = styled.section<{ $workspace: boolean }>`
     ${({ theme }) => theme.color.surface};
   ${scrollClearance}
   ${desktopContentPadding(true)}
+  ${media.phone} {
+    row-gap: var(--gh-spacing-2);
+    padding-block: var(--gh-spacing-2);
+  }
   ${({ $workspace }) => $workspace && css`
     align-items: center;
     gap: var(--gh-spacing-3) var(--gh-spacing-5);

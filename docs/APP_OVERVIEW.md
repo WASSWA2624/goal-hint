@@ -32,6 +32,8 @@ When a fixture has no qualifying official pick, Matches and the featured section
 
 Filters and Markets open full-screen on phones. Larger screens place Maximize or Restore beside Close, and resizing keeps the draft intact. [Shared dialog behavior](../implementation-docs/ui-implementation.md).
 
+On phones, fixture cards and the Match Details scoreboard use compact vertical padding. Matches groups, slip cards in Slips and Builder, and sections in Performance use smaller vertical gaps. [Responsive spacing](../implementation-docs/ui-implementation.md#phone-spacing).
+
 Matches and Slips start with six outcome cards, followed by the date controls. Each summary card uses the count's font size for its label and percentage. The desktop Slips results caption starts with the date and puts the filters and counts on the same row. On phones the date is on the left and the odds range is on the right. [Shared interface](../implementation-docs/ui-implementation.md), [Slips browsing](../implementation-docs/automatic-slips.md#filters-order-and-layout).
 
 Average pick probability is the mean of the leg probabilities. New Best Slips omit a whole-slip win estimate because the joint model is awaiting qualification. Archived publications can retain earlier approved estimates. [Slip probabilities and limits](../implementation-docs/automatic-slips.md).

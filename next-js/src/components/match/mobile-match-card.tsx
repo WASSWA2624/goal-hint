@@ -6,6 +6,7 @@ import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { toUtcIsoString, type UtcInstant } from "@/domain/calendar";
 import { countryDisplayName } from "@/domain/country-code";
 import type { Messages } from "@/i18n/messages";
+import { media } from "@/styles/theme";
 import { CompetitionCountryFlag, CompetitionLogo } from "./competition-media";
 import { singleLineCardText } from "./fitted-card-text";
 
@@ -127,6 +128,13 @@ export const mobileMatchCardStyles = css`
     display: flex; grid-area: status; align-self: start; justify-content: flex-end; justify-self: end; min-inline-size: 0;
     [data-match-status] { inline-size: auto; min-block-size: var(--gh-size-5); font-size: var(--gh-font-caption); }
     [data-flat-match-status] { font-size: var(--gh-font-secondary); }
+  }
+
+  ${media.phone} {
+    padding-block: var(--gh-spacing-1);
+    row-gap: var(--gh-spacing-0_5);
+    [data-ledger-meta] { row-gap: var(--gh-spacing-0_5); }
+    [data-mobile-teams] { row-gap: 0; }
   }
 `;
 

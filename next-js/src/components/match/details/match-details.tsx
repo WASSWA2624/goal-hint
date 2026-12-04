@@ -36,6 +36,7 @@ const Page = styled.article`
   gap: var(--gh-spacing-2);
   min-inline-size: 0;
   overflow-wrap: anywhere;
+  ${media.phone} { row-gap: var(--gh-spacing-1_5); }
   ${desktop} { display: none; }
 `;
 /**
