@@ -6,7 +6,7 @@ This document follows the shared web app through local development, GitHub, arti
 
 Web deployments, football worker releases, Best Slips publisher releases and VPS monitoring have separate release identities and recovery procedures. Use the active web receipt, the relevant worker selector or the monitoring instance to identify what is running. [Server management and worker optimization](server-management-and-worker-optimization.md).
 
-Staging and production serve `38031914` with Next build `rOY0xMujX12lRu-w7-HDP`. Both environments verified all 101 required MariaDB migrations. [Forecast readiness and result recovery promotion](#forecast-readiness-and-result-recovery-promotion).
+Staging and production serve `eccaf8e4` with Next build `UMPDcx4wXD9O8G2U7UsuO`. Both environments verified all 101 required MariaDB migrations. [Match card team-name copy rollout](#match-card-team-name-copy-rollout).
 
 ## Environments and dependencies
 
@@ -761,3 +761,9 @@ The 03:30 Kampala Best Slips publisher run confirmed its paired odds refresh suc
 On 4 December 2026 at 03:29 Kampala time, Apache restarted during cPanel maintenance. Regeneration used stale Passenger settings. Production's stored runtime pointed to cPanel's missing-Node helper, causing HTTP 500. Staging's runtime path contained a trailing newline, so cPanel removed its generated application includes and staging returned HTTP 404.
 
 Both durable cPanel application registrations now use `/opt/cpanel/goalhint-nodejs24/bin/node`, a cPanel-valid path to the installed Node 24.18.1 binary. The recovery backed up Apache and Passenger configuration, regenerated both HTTP and HTTPS includes, validated Apache syntax, and gracefully reloaded Apache. Both sites served their existing `rOY0xMujX12lRu-w7-HDP` build. Matches, the bounded list and summary APIs, and the guest session returned HTTP 200. Chrome verified both hosted feeds with zero page errors, including production Matches pagination from 50 to 100 and 150 fixtures. [Production Matches](https://goalhint.com/en/matches), [staging Matches](https://test.goalhint.com/en/matches), [hosted browser gate](../next-js/scripts/verify-hosted-feed-browser.mjs).
+
+## Match card team-name copy rollout
+
+On 4 December 2026, `eccaf8e4` reached `development`, `staging` and `production`. The running local development server returned 50 Matches cards with 100 copy buttons from the Last 30 Days view. A mobile browser check exercised both controls. [Match card controls](../next-js/docs/match-card.md#copying-team-names).
+
+Staging and production passed the HTTPS and Chrome release gates for the same web archive with SHA-256 `e3102ddafc83390b3e3611979c52c5c2a13fe65f69d4ab1cd90724df222b3043`. Both served Next build `UMPDcx4wXD9O8G2U7UsuO` and verified the unchanged inventory of 101 required MariaDB migrations. Staging retained `noindex`. Because its Matches cohort was empty, the staging clipboard check used a sample fixture supplied only to the browser and verified both buttons on mobile and desktop. Production returned 100 copy buttons in the first 50 Matches cards and paginated to 150 cards in the release gate. Live clipboard checks copied both names on a locked mobile card in dark mode and on an unlocked desktop row in light mode. [Staging Matches](https://test.goalhint.com/en/matches), [production Matches](https://goalhint.com/en/matches), [hosted browser gate](../next-js/scripts/verify-hosted-feed-browser.mjs).
