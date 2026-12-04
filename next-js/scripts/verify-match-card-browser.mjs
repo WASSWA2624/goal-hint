@@ -91,6 +91,7 @@ function cardGeometry(card) {
     homeCopyIcon: bounds(find('[data-team-side="home"] [data-team-copy] svg')),
     awayCopy: bounds(find('[data-team-side="away"] [data-team-copy]')),
     awayCopyIcon: bounds(find('[data-team-side="away"] [data-team-copy] svg')),
+    rowGaps: [card, find("[data-ledger-meta]"), find("[data-mobile-teams]")].map(element => element && getComputedStyle(element).rowGap),
     facts: factsLabels?.length ? {
       top: Math.min(...factsLabels.map(({ top }) => top)),
       bottom: Math.max(...factsLabels.map(({ bottom }) => bottom)),
@@ -120,6 +121,12 @@ async function verifyMatchesCardSpacing(page, phone) {
   assert.equal(kickoffGap, phone ? 32 : archiveGap, "Only phone Matches separates kickoff groups by 32px");
   assert.equal(await groups("matches", "league-").evaluateAll(gapBetweenGroups),
     await groups("archive", "league-").evaluateAll(gapBetweenGroups), "League grouping keeps the established separation");
+  const phoneRowGaps = ["4px", "4px", "4px"];
+  if (phone) {
+    const leagueCard = page.locator('[data-fixture-id="layout-matches-league-first"]');
+    await leagueCard.scrollIntoViewIfNeeded();
+    assert.deepEqual((await leagueCard.evaluate(cardGeometry)).rowGaps, phoneRowGaps, "League cards use the shared phone row gaps");
+  }
   let scoreColumn;
   let pricedGaps;
   for (const id of ["priced", "no-pick", "feed-halftime", "feed-pen", "feed-overdue", "feed-upcoming", "feed-cancelled", "feed-gated"]) {
@@ -147,18 +154,19 @@ async function verifyMatchesCardSpacing(page, phone) {
       assert.ok(await matchCopy.evaluate(copyIconHasHitTarget), `${id}: the visible league icon activates the match copy button`);
     }
     if (id === "priced") assert.notEqual(after.oddsColon, null);
+    assert.deepEqual(after.rowGaps, phoneRowGaps, `${id}: kickoff cards use the shared phone row gaps`);
     for (const key of ["status", "headerText", "statusText", "factsText", "dividerStyle", "width"]) {
       assert.deepEqual(after[key], before[key], `${id}: ${key} stays the same`);
     }
     const leagueGap = after.homeText.top - after.leagueText.bottom;
-    assert.ok(leagueGap >= 0 && leagueGap <= 4, `${id}: the league sits directly above the home label (${leagueGap}px)`);
+    assert.ok(leagueGap >= 3 && leagueGap <= 7, `${id}: the league sits directly above the home label (${leagueGap}px)`);
     const teamGap = after.awayText.top - after.homeText.bottom;
-    assert.ok(teamGap >= 0 && teamGap <= 4, `${id}: the team labels are separated by ${teamGap}px`);
+    assert.ok(teamGap >= 3 && teamGap <= 7, `${id}: the team labels are separated by ${teamGap}px`);
     assert.ok(after.homeCopyIcon.top >= after.homeCopy.top && after.homeCopyIcon.bottom <= after.homeCopy.bottom,
       `${id}: the raised home icon stays inside its copy target`);
     if (after.facts) {
       const factsGap = after.facts.top - after.awayText.bottom;
-      assert.ok(factsGap >= 0 && factsGap <= 4, `${id}: facts follow the away label by ${factsGap}px`);
+      assert.ok(factsGap >= 3 && factsGap <= 7, `${id}: facts follow the away label by ${factsGap}px`);
       assert.ok(after.facts.top >= after.awayCopyIcon.bottom, `${id}: facts clear the copy icon`);
       if (after.divider !== null) {
         const dividerGap = after.divider - after.facts.bottom;

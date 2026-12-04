@@ -168,15 +168,19 @@ export const groupedPhoneMatchCardStyles = css`
   }
 `;
 
-/** Keep the team lines compact while their copy targets extend away from the shared edge. */
+const phoneMatchRowSpacing = css`
+  row-gap: var(--gh-spacing-1);
+  [data-ledger-meta], [data-mobile-teams] { row-gap: var(--gh-spacing-1); }
+`;
+
+/** Keep the team copy targets extending away from the shared edge. */
 export const compactPhoneMatchSpacing = css`
+  ${phoneMatchRowSpacing}
   --match-team-line-size: calc(var(--gh-size-5) + var(--gh-spacing-0_25));
   --match-copy-block-margin: calc(var(--match-team-line-size) - var(--form-control-height));
-  row-gap: var(--gh-spacing-0_25);
 
   [data-ledger-meta] { align-self: end; }
   [data-ledger-meta] [data-match-copy] { z-index: var(--gh-layer-control); }
-  [data-mobile-teams] { row-gap: var(--gh-spacing-0_25); }
   [data-mobile-teams] > [data-team-side] { min-block-size: var(--match-team-line-size); }
   [data-mobile-teams] [data-team-name] { line-height: var(--match-team-line-size); }
   [data-mobile-score] :is([data-score-home], [data-score-away]) { line-height: var(--match-team-line-size); }
@@ -196,20 +200,26 @@ export const compactPhoneMatchSpacing = css`
 
 /** Refine the Matches feed on phones while preserving the shared copy control boxes. */
 export const phoneMatchesCardStyles = css`
-  --match-copy-block-gap: 0px;
-  row-gap: var(--gh-spacing-0_25);
-
-  &:not([data-feed-grouping="kickoff"]):has([data-team-side="home"] > [data-team-copy]):has([data-team-side="away"] > [data-team-copy]) {
-    --match-copy-block-gap: var(--gh-spacing-0_5);
-  }
-  [data-mobile-teams] { row-gap: var(--match-copy-block-gap); }
   &[data-feed-grouping="kickoff"] { ${compactPhoneMatchSpacing} }
-  &:not([data-feed-grouping="kickoff"]) [data-mobile-teams]:has([data-team-side="home"] > [data-team-copy]) {
-    > [data-team-side="home"], [data-score-home] { --match-team-offset: calc(-1 * var(--gh-spacing-0_75)); }
-  }
-  &:not([data-feed-grouping="kickoff"]) [data-mobile-teams]:has([data-team-side="away"] > [data-team-copy]) {
-    > [data-team-side="away"], [data-score-away] {
-      --match-team-offset: calc(-1 * (var(--gh-spacing-2) + var(--match-copy-block-gap)));
+  &:not([data-feed-grouping="kickoff"]) {
+    ${phoneMatchRowSpacing}
+    --match-copy-block-offset: 0px;
+
+    &:has([data-team-side="home"] > [data-team-copy]):has([data-team-side="away"] > [data-team-copy]) {
+      --match-copy-block-offset: var(--gh-spacing-0_5);
+    }
+    [data-mobile-teams]:has([data-team-side="home"] > [data-team-copy]) {
+      > [data-team-side="home"], [data-score-home] { --match-team-offset: calc(-1 * var(--gh-spacing-0_75)); }
+    }
+    [data-mobile-teams]:has([data-team-side="away"] > [data-team-copy]) {
+      > [data-team-side="away"], [data-score-away] {
+        --match-team-offset: calc(-1 * (var(--gh-spacing-2) + var(--match-copy-block-offset)));
+      }
+    }
+    &:has([data-mobile-prediction-row]) { padding-block-end: var(--gh-spacing-3); }
+    &:has([data-team-side="away"] > [data-team-copy]) [data-mobile-prediction-row] {
+      /* Use the space below the away label inside its full-height copy control. */
+      margin-block-start: calc(-1 * (var(--gh-spacing-2_5) + var(--match-copy-block-offset)));
     }
   }
   [data-team-side] > :is([data-team-logo], [data-team-name]), [data-team-copy] > svg {
@@ -222,12 +232,6 @@ export const phoneMatchesCardStyles = css`
     font-size: var(--gh-font-subheading);
     font-weight: var(--gh-weight-heavy);
     translate: 0 var(--match-team-offset, 0px);
-  }
-
-  &:not([data-feed-grouping="kickoff"]):has([data-mobile-prediction-row]) { padding-block-end: var(--gh-spacing-3); }
-  &:not([data-feed-grouping="kickoff"]):has([data-team-side="away"] > [data-team-copy]) [data-mobile-prediction-row] {
-    /* Use the space below the away label inside its full-height copy control. */
-    margin-block-start: calc(-1 * (var(--gh-spacing-2_5) + var(--match-copy-block-gap)));
   }
 `;
 
