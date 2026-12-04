@@ -6,7 +6,7 @@ This document follows the shared web app through local development, GitHub, arti
 
 Web deployments, football worker releases, Best Slips publisher releases and VPS monitoring have separate release identities and recovery procedures. Use the active web receipt, the relevant worker selector or the monitoring instance to identify what is running. [Server management and worker optimization](server-management-and-worker-optimization.md).
 
-Staging and production serve `4b455aba` with Next build `Jlb8TiP7KA96a5IJNBWaa`. Both environments verified all 101 required MariaDB migrations. [Competition line copy rollout](#competition-line-copy-rollout).
+Staging and production serve `0b8b5e1a` with Next build `YmYt8KJfrdGqzNsoz2Q6F`. Both environments verified all 101 required MariaDB migrations. [Phone spacing and Matches recovery rollout](#phone-spacing-and-matches-recovery-rollout).
 
 ## Environments and dependencies
 
@@ -773,3 +773,11 @@ Staging and production passed the HTTPS and Chrome release gates for the same we
 On 4 December 2026, `4b455aba` reached development, staging and production. The running development checkout returned HTTP 200 for Matches and Match Details and verified the exact team and full-match text at 390px and 1440px. [Match card copy actions](../next-js/docs/match-card.md#copying-team-names), [Match Details banner](../next-js/docs/match-details.md).
 
 Both hosts passed the HTTPS and Chrome release gates using the same archive with SHA-256 `68e14d2af1ecbd90dfe92e1fa74c61a197edc75b578ff07c84a420b5d74b0393` and served Next build `Jlb8TiP7KA96a5IJNBWaa`. The migration inventory stayed at 101. Staging retained `noindex` and verified all three Matches copy actions on mobile and desktop with a sample fixture supplied only to the browser. Its stored Matches cohort was empty and the sampled Match Details route returned 404. Production returned 100 team copy buttons and 50 full-match buttons in the initial 50 cards and paginated to 150 cards. Live clipboard checks passed on Matches and canonical Match Details at 390px in dark mode and 1440px in light mode. [Staging Matches](https://test.goalhint.com/en/matches), [production Matches](https://goalhint.com/en/matches), [hosted browser gate](../next-js/scripts/verify-hosted-feed-browser.mjs).
+
+## Phone spacing and Matches recovery rollout
+
+On 4 December 2026, `0b8b5e1a` advanced through local development, staging and production. The hosts activated the same web archive with SHA-256 `d4b59d48619982004849351205f80e9dedc7b91fc9a7c8cb17324bbf40f9e2e0` and Next build `YmYt8KJfrdGqzNsoz2Q6F`. Each transferred 2,968,450 bytes across 129 files and verified all 101 required MariaDB migrations. Both passed the HTTPS and Chrome release gates with zero page errors. Production continued Matches from 50 to 100 and 150 rows. [Hosted release procedure](../next-js/docs/deployment/how-to-deploy.md#vps-staging-and-release-promotion), [hosted browser gate](../next-js/scripts/verify-hosted-feed-browser.mjs).
+
+In the isolated Chrome fault test, the exact reported Matches query loaded successfully through the service worker with a 20-second header delay. Under the same fault, another document reached the usual 15-second recovery screen and loaded on retry. Separately, desktop and phone fixtures checked the spacing in light and dark themes. The phone match cards measured 14–16px shorter and the Match Details scoreboard measured 12px shorter. [Connection recovery](../next-js/docs/offline-startup.md), [phone spacing](ui-implementation.md#phone-spacing).
+
+On both hosted environments, a fresh Chrome session loaded the reported Today Pending Matches URL through the updated service worker and retained every filter. Staging showed its explicit coverage state and production rendered 50 fixtures. Both environments prepared the offline connection page. [Staging Matches](https://test.goalhint.com/en/matches?result=pending&when=today&dir=asc&picks=all&sort=kickoff), [production Matches](https://goalhint.com/en/matches?result=pending&when=today&dir=asc&picks=all&sort=kickoff).
