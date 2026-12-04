@@ -6,7 +6,7 @@ Goal Hint is an English-language football information and prediction app. Visito
 
 | Surface | Last verified deployment |
 | --- | --- |
-| Web | On 4 December 2026, staging and production activated `0b8b5e1a`, Next build `YmYt8KJfrdGqzNsoz2Q6F`, and verified 101 MariaDB migrations. Staging uses `noindex` and keeps live provider jobs disabled. [Web rollout](../implementation-docs/deployment-and-version-control.md#phone-spacing-and-matches-recovery-rollout). |
+| Web | On 4 December 2026, staging and production activated `d5c07a84`, Next build `w9_P2j2GSruRsBqQVFWG0`, and verified 101 MariaDB migrations. Staging uses `noindex` and keeps live provider jobs disabled. [Web rollout](../implementation-docs/deployment-and-version-control.md#mobile-match-cards-and-pull-to-refresh-rollout). |
 | Android | Production offers the signed universal APK `1.0.0+8`. The public download matched the signed artifact, and a clean API 36 emulator opened live Matches. Staging showed an empty release catalog. [Download](https://goalhint.com/en/download), [native rollout](../implementation-docs/deployment-and-version-control.md#native-app-downloads). |
 | Scheduled jobs | On 4 December, production verified football worker `38031914` with Local Engine-first forecasts, provider forecast fallback disabled and fresh result polling. Best Slips runs on a separate schedule. [Football worker promotion](../implementation-docs/deployment-and-version-control.md#forecast-readiness-and-result-recovery-promotion), [operations](../implementation-docs/server-management-and-worker-optimization.md). |
 
