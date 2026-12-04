@@ -201,3 +201,23 @@ available before cutoff on only November 20 and November 21. On November
 20, the earliest appeared at 22:19 Kampala time. Those two dates fall
 short of the study's 14 distinct days per phase. The original November 21
 four-match smoke capture remains separate from these windows.
+
+### December 4 kickoff and win-score comparison
+
+A read-only production replay checked 3,132 archived occurrences across 13
+morning snapshots and 2,752 across 12 later snapshots. None passed the original
+forecast and publication receipt checks. One separate sealed prospective capture
+had one four-leg slip with a completed result, so it provided no alternative to compare.
+
+A descriptive rerank used 368 sealed Best Slips from November 22 through
+December 3, grouped by exact odds band and release slot. It compared only slips
+that were already published. In the 2.50–5.00 band, 61 release groups had decisive
+outcomes for both top choices. The original top choices won 15 times (24.6%) and
+the top choices under the win-first sort won 13 times (21.3%). The mean time from
+release to the last scheduled kickoff in the band comparison moved from about
+403 to 427 minutes. That timing uses scheduled kickoffs. Higher bands had at
+most four comparable release groups each.
+
+These results cover the archived selections and leave the live win-rate effect
+unknown. The implementation uses kickoff grouping at exact quality ties, with
+no tolerance that allows a lower score to take priority.

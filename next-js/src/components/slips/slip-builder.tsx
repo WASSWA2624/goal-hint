@@ -25,7 +25,7 @@ import type { SlipMarketFamily } from "@/domain/slip-markets";
 import { createMessages } from "@/i18n/messages";
 import { useDeviceTimeZone } from "@/i18n/use-messages";
 import type { SlipBuildPageResult } from "@/domain/slip-page";
-import { compareSlipDisplayProbability, slipPageSize } from "@/domain/slip-pagination";
+import { slipPageSize } from "@/domain/slip-pagination";
 import { SlipCard } from "./slip-card";
 import { SlipMatchRefreshProvider } from "./slip-match-refresh";
 import { useDesktopLayout } from "@/components/ui/use-desktop-layout";
@@ -404,10 +404,10 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
   const slips = data?.slips;
   const pageCount = Math.ceil((slips?.length ?? 0) / slipPageSize);
   const page = Math.min(pagination.page, Math.max(1, pageCount));
-  const orderedSlips = useMemo(() => slips ? [...slips].sort(compareSlipDisplayProbability) : [], [slips]);
-  const shownSlips = useMemo(() => orderedSlips.slice(0, page * slipPageSize), [orderedSlips, page]);
+  const shownSlips = useMemo(() => slips?.slice(0, page * slipPageSize) ?? [], [slips, page]);
   const shareCriteria = generated ? serializeSlipCriteria(criteria).toString() : "";
   const emptyState = result?.state === "generated" ? "data-unavailable" : result?.state;
+  const kickoffNoteId = `${prefix}-kickoff-window`;
   const accessRequired = <UnlockPanel locale={locale} signedIn={signedIn} returnTo={action} target="builder" />;
   const { targets, limits: limitsFields, kickoff: kickoffFields, reuse: reuseField } = renderSlipCriteriaFields({
     locale, prefix, draft, resetDraft, error, errorId, feedbackKey, enhanced, showJoint, reuse,
@@ -420,9 +420,11 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
     onReuseChange: setReuse,
     resetKickoffOnFeedback: true,
   });
-  const kickoffContents = <>{kickoffFields}{enhanced && <Note>
-    {messages.text("slipConfigs.timeZone", { zone: (kickoffZone ?? publicPolicy.reportingTimeZone).replaceAll("_", " ") })}
-  </Note>}{errorMessage("kickoff")}</>;
+  const kickoffContents = <>{kickoffFields}
+    <Note id={kickoffNoteId} data-builder-kickoff-window-note>{messages.text("slips.kickoffWindowHint")}</Note>
+    {enhanced && <Note>
+      {messages.text("slipConfigs.timeZone", { zone: (kickoffZone ?? publicPolicy.reportingTimeZone).replaceAll("_", " ") })}
+    </Note>}{errorMessage("kickoff")}</>;
 
   return <SlipStack data-slip-builder-page aria-busy={pending}>
     {!hideChrome && <SlipBuilderChrome locale={locale} showAccount={showAccount} />}
@@ -443,7 +445,7 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
               <VisuallyHidden as="legend">{messages.text("slips.dialog.limits")}</VisuallyHidden>
               {limitsFields}{errorMessage("limits")}
             </FieldGroup></FilterDialogSection>
-            <FilterDialogSection><FilterSection data-criteria-field="kickoff">
+            <FilterDialogSection><FilterSection data-criteria-field="kickoff" aria-describedby={kickoffNoteId}>
               {kickoffContents}
             </FilterSection></FilterDialogSection>
             <FilterDialogSection>{reuseField}</FilterDialogSection>

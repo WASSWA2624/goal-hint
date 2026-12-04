@@ -3,14 +3,15 @@ import "server-only";
 import { setTimeout as sleep } from "node:timers/promises";
 import { bestSlipOddsBands, type BestSlipOddsBand } from "../../domain/best-slip-odds-bands.ts";
 import { bestSlipActivePublicationDays, bestSlipAppendBatchSize, bestSlipFixtureInterval, bestSlipFixtureWindow,
-  bestSlipKickoffBufferMs, bestSlipKickoffSpanStepMs, bestSlipPreferredKickoffWindowMs, bestSlipPublicationHour,
+  bestSlipKickoffBufferMs, bestSlipPreferredKickoffWindowMs, bestSlipPublicationHour,
   bestSlipPublicationIntervalMs } from "../../domain/best-slip-publication-hour.ts";
 import { automaticBestSlipPriority, bestSlipCombinationIdentity, buildHourlyBestSlips, buildUpcomingBestSlipProofs,
-  compareAutomaticBestSlipPriority } from "../../domain/best-slips.ts";
+  compareAutomaticBestSlipQuality, compareAutomaticBestSlipTiming } from "../../domain/best-slips.ts";
 import { utcInstantFromEpochMilliseconds, type ReportingDate, type UtcInstant } from "../../domain/calendar.ts";
 import { feedQueryRules } from "../../domain/feed-query.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
 import type { BuiltSlip, SlipSelection } from "../../domain/slip-builder.ts";
+import { compareKickoffWindows, slipKickoffWindow, type SlipKickoffWindow } from "../../domain/slip-kickoff-flow.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import type { SlipOddsRefreshStatus } from "../odds/slip-odds-refresh-slot.ts";
 import { provenTrue } from "../shared/authority-proof.ts";
@@ -44,53 +45,86 @@ function usesFixtures(slip: BuiltSlip, fixtures: ReadonlySet<string>) {
   return slip.selections.some(({ fixtureId }) => fixtures.has(fixtureId));
 }
 
-/** Allocate retained alternatives from the narrowest span step before considering wider slips. */
+function mergeKickoffWindows(windows: readonly SlipKickoffWindow[]) {
+  const union: SlipKickoffWindow[] = [];
+  for (const interval of [...windows].sort(compareKickoffWindows)) {
+    if (interval.start === interval.end) continue;
+    const previous = union.at(-1);
+    if (previous && interval.start <= previous.end) {
+      union[union.length - 1] = { start: previous.start, end: Math.max(interval.end, previous.end) };
+    } else union.push(interval);
+  }
+  return union;
+}
+
+/** Allocate the strongest offers first, using the batch's intervals to resolve equal-quality choices. */
 function allocateBandSlips(plans: readonly BandPlan[], hourAt: number, releaseCutoff: number,
-  buildUpcoming: (band: BestSlipOddsBand) => UpcomingProofs) {
+  priorWindows: readonly SlipKickoffWindow[], buildUpcoming: (band: BestSlipOddsBand) => UpcomingProofs) {
   const rotation = Math.floor(hourAt / bestSlipPublicationIntervalMs) % bestSlipOddsBands.length;
   const bandOrder = (band: BestSlipOddsBand) => (bestSlipOddsBands.findIndex(({ id }) => id === band)
     + bestSlipOddsBands.length - rotation) % bestSlipOddsBands.length;
   const ranked = plans.flatMap(({ band, candidates }) => {
     const order = bandOrder(band);
     return candidates.map(slip => ({ band, order, slip, priority: automaticBestSlipPriority(slip) }));
-  }).sort((a, b) => compareAutomaticBestSlipPriority(a.priority, b.priority) || a.order - b.order);
+  }).sort((a, b) => compareAutomaticBestSlipQuality(a.priority, b.priority) || a.order - b.order);
   const selected = new Map(plans.map(({ band }) => [band, new Set<BuiltSlip>()])), fixtures = new Set<string>();
   const futureByBand = new Map<BestSlipOddsBand, UpcomingProofs>();
+  let coveredWindows = mergeKickoffWindows(priorWindows);
   type RankedSlip = typeof ranked[number];
   const canSelect = ({ band, slip }: RankedSlip) => selected.get(band)!.size < bestSlipAppendBatchSize && !usesFixtures(slip, fixtures);
-  const select = ({ band, slip }: RankedSlip) => {
+  const select = ({ band, slip, priority: { window } }: RankedSlip) => {
     selected.get(band)!.add(slip);
     for (const { fixtureId } of slip.selections) fixtures.add(fixtureId);
+    coveredWindows = mergeKickoffWindows([...coveredWindows, window]);
   };
   function protectsUpcoming({ band, slip, priority }: RankedSlip) {
-    if (priority.spanBucket === 1 || slip.selections.at(-1)!.kickoffAt <= releaseCutoff) return false;
+    if (priority.window.end <= releaseCutoff) return false;
     const lastReleased = slip.selections.reduce((latest, { kickoffAt }) =>
-      kickoffAt <= releaseCutoff ? Math.max(latest, kickoffAt) : latest, slip.selections[0]!.kickoffAt);
+      kickoffAt <= releaseCutoff ? Math.max(latest, kickoffAt) : latest, priority.window.start);
     const upcoming = futureByBand.get(band) ?? buildUpcoming(band);
     futureByBand.set(band, upcoming);
     return slip.selections.some(({ fixtureId, kickoffAt }) => kickoffAt > releaseCutoff
-      && upcoming.byFixture.get(fixtureId)?.some(({ slip: later, priority: laterPriority }) =>
-        laterPriority.spanBucket < priority.spanBucket && laterPriority.lowerBound >= priority.lowerBound
-        && later.selections[0]!.kickoffAt - lastReleased > laterPriority.spanBucket * bestSlipKickoffSpanStepMs
-        && !usesFixtures(later, fixtures)));
+      && upcoming.byFixture.get(fixtureId)?.some(({ slip: later, priority: laterPriority }) => {
+        const quality = compareAutomaticBestSlipQuality(laterPriority, priority);
+        return (quality < 0 || quality === 0 && laterPriority.span < priority.span)
+          && laterPriority.window.start - lastReleased > laterPriority.span && !usesFixtures(later, fixtures);
+      }));
   }
-  const held: RankedSlip[] = [];
-  for (const candidate of ranked) {
-    if (!canSelect(candidate)) continue;
-    if (protectsUpcoming(candidate)) held.push(candidate);
-    else select(candidate);
-  }
-  // A later allocation can invalidate the evidence behind an earlier deferral.
-  const deferred = new Map<BestSlipOddsBand, number>();
-  for (const candidate of held) {
-    if (!canSelect(candidate)) continue;
-    if (protectsUpcoming(candidate)) {
-      const { band } = candidate;
-      deferred.set(band, (deferred.get(band) ?? 0) + 1);
-    } else {
-      select(candidate);
+  function pickComparable(candidates: readonly RankedSlip[], onHeld: (candidate: RankedSlip) => void) {
+    for (let start = 0; start < candidates.length;) {
+      let end = start + 1;
+      while (end < candidates.length && compareAutomaticBestSlipQuality(candidates[start]!.priority, candidates[end]!.priority) === 0) end++;
+      const comparable = candidates.slice(start, end).filter(candidate => {
+        if (!canSelect(candidate)) return false;
+        if (!protectsUpcoming(candidate)) return true;
+        onHeld(candidate);
+        return false;
+      });
+      while (comparable.length) {
+        let bestIndex = -1, bestOverlap = Infinity;
+        for (const [index, candidate] of comparable.entries()) {
+          if (!canSelect(candidate)) continue;
+          const { start, end } = candidate.priority.window;
+          const overlap = coveredWindows.reduce((sum, window) =>
+            sum + Math.max(0, Math.min(end, window.end) - Math.max(start, window.start)), 0);
+          if (overlap < bestOverlap || overlap === bestOverlap &&
+            compareAutomaticBestSlipTiming(candidate.priority, comparable[bestIndex]!.priority) < 0) {
+            bestIndex = index;
+            bestOverlap = overlap;
+          }
+        }
+        if (bestIndex < 0) break;
+        select(comparable[bestIndex]!);
+        comparable.splice(bestIndex, 1);
+      }
+      start = end;
     }
   }
+  const held: RankedSlip[] = [];
+  pickComparable(ranked, candidate => held.push(candidate));
+  // A later allocation can invalidate the evidence behind an earlier deferral.
+  const deferred = new Map<BestSlipOddsBand, number>();
+  pickComparable(held, ({ band }) => deferred.set(band, (deferred.get(band) ?? 0) + 1));
   return { selected, fixtures, deferred, futureByBand };
 }
 
@@ -185,14 +219,15 @@ export function createDailySlipPublisher({ database, competitionIds, verifyPubli
         preferredKickoffWindowMs, { includeAlternatives: true });
       return { band, search, candidates: search.alternatives ?? search.slips };
     });
-    const allocation = allocateBandSlips(plans, slot.hourAt, evaluatedAt + preferredKickoffWindowMs,
+    const allocation = allocateBandSlips(plans, slot.hourAt, evaluatedAt + preferredKickoffWindowMs, stored.kickoffWindows ?? [],
       band => buildUpcomingBestSlipProofs(day, band, evaluatedAt, selections, combinations, preferredKickoffWindowMs));
     let searchLimited = cohort.searchLimited;
 
     let newBands = 0, newSlips = 0, alreadyPublished = false, unavailable = false;
     for (const { band, search, candidates } of plans) {
       const picks = allocation.selected.get(band);
-      const chosen = candidates.filter(slip => picks?.has(slip));
+      const chosen = candidates.filter(slip => picks?.has(slip)).sort((left, right) =>
+        compareKickoffWindows(slipKickoffWindow(left), slipKickoffWindow(right)));
       const limited = search.searchLimited || search.slips.length === bestSlipAppendBatchSize;
       const upcoming = allocation.futureByBand.get(band);
       searchLimited ||= limited;

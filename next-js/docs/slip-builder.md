@@ -106,7 +106,7 @@ browser-safe `src/domain/slip-builder.ts` contract:
 
 | Criteria | Supported values | Default |
 | --- | --- | --- |
-| Kickoff window | Continuous From–To interval in the selected time zone, inclusive of the end minute and up to 31 days | Today, 00:00–23:59 in Africa/Kampala |
+| Kickoff window | Continuous From–To interval in the selected time zone, inclusive of the end minute and up to 31 days. Select a window covering both dates to build across midnight. | Today, 00:00–23:59 in Africa/Kampala |
 | Markets | Match result, double chance, match total goals, both teams to score and team total goals | All enabled |
 | Market outcomes | Automatic or one or more supported results within each enabled group. Home and away goals can use separate modes. | Automatic |
 | Total odds | Inclusive minimum from 1.01; optional maximum | 5.00–10.00 |
@@ -244,12 +244,16 @@ probability filters continue to use the verified binding described below.
 
 ## Ranking and separate slips
 
-Without a joint-model binding, the search ranks qualifying combinations by the
-Fréchet lower bound, the minimum chance of all picks winning given their forecast
-probabilities under arbitrary dependence. Higher exact total odds and fewer
-selections break ties, followed by canonical identifiers. This bound is internal
-to ranking. Rows within a slip follow kickoff and canonical identifier order.
-Identical combinations never appear as separate slips.
+The search considers the full selected kickoff window. Whole-slip win strength
+comes first among batches of the same size. Without a joint-model binding, the
+score is the Fréchet lower bound, the minimum chance of all picks winning given
+their forecast probabilities under arbitrary dependence. The engine compares
+the ordered scores of equal-sized batches. If those scores tie exactly, it
+prefers less overlap across kickoff windows, then shorter combined spans.
+If two lower bounds are zero, weakest and average leg probability distinguish
+quality before timing.
+The existing odds, selection count and canonical order distinguish remaining
+ties. Rows within a slip follow kickoff and canonical identifier order.
 
 `src/domain/joint-slip-model.ts` shares the same joint-model contract, validity
 check, marginal probability bounds and estimator ranking between custom and
@@ -259,8 +263,8 @@ calibration or correlation evidence. `createStoredSlipBuild` accepts that
 optional binding. The production reader supplies none; the displayed independence
 estimate does not qualify a model or enable model-dependent ranking and filters.
 
-The builder displays generated slips by descending average match probability
-before pagination. Equal averages keep their generation order.
+The server sorts the chosen batch by first kickoff and then last kickoff. The
+builder keeps that order when displaying and paginating generated slips.
 
 `boundJointSlipModel` resolves the request-time binding for the stored reader and
 the page's capability check. The page offers combined bounds only with verified
@@ -269,10 +273,9 @@ The service independently verifies that binding; a display capability cannot
 authorize an estimator. Explicit editorial/publisher builds retain their own
 model and do not resolve the custom reader's binding.
 
-With a verified current binding, the bounded search considers all allowed
-selection counts and ranks whole-slip probability first. Higher exact total odds
-and fewer selections break equal-probability ties. A longer slip can outrank a shorter
-one. `totalProbMin` and `totalProbMax` filter the unrounded joint estimate;
+With a verified current binding, the joint probability is the whole-slip win
+score. The same kickoff comparisons apply to tied scores.
+`totalProbMin` and `totalProbMax` filter the unrounded joint estimate;
 individual `probMin` / `probMax` still filter each original pick separately.
 Missing or mathematically impossible estimates exclude that combination. The
 result carries estimates only for returned slips, separately from its unchanged
@@ -301,7 +304,7 @@ behavior. If fewer slips can be produced, only qualifying slips are returned.
 ## Stored reads, bounded work and result states
 
 `src/server/slips/slip-service.ts` reads the public stored cohort with one
-pinned request clock, selected market families, scheduled status and highest
+pinned request clock, selected market families, scheduled status and descending
 probability order. The repeatable-read transaction selects at most 500 fixtures
 and hydrates their forecasts and prices. The selection query excludes fixtures
 at or past the kickoff cutoff, closed prediction cycles, and current occurrences
@@ -313,9 +316,10 @@ one fresh read checks the selected fixtures. Slips whose fixture status,
 schedule or forecast changed during the build are withheld. Other qualifying
 slips can still be returned. The service checks the cutoff again before return.
 
-The pure engine retains at most 800 qualifying selection candidates, keeping a
-quote per outcome before spending the remaining budget on quote alternatives.
-Candidate order uses probability, odds and canonical identifiers. Any leaves the requested filter
+The pure engine retains at most 800 qualifying selection candidates. When the
+cap is reached, it reserves a ranked offer per fixture before retaining more
+outcomes, and uses available space for additional prices. Builder orders
+candidates by leg probability, odds and canonical identifiers. Any leaves the requested filter
 unrestricted; the retained candidates and distinct fixtures still bound the
 physical slip length. Combination enumeration has a 100,000-node budget, with at
 most one quarter used to seed disjoint slips. Persistent suffix price multisets
@@ -334,12 +338,11 @@ candidate, enumeration, retention or batch bound sets `searchLimited`. Limited
 results are ranked among the explored candidates and do not claim global
 optimality or that all possible qualifying slips were found.
 
-The daily Best Slips criteria retain their previous eight-match and odds bounds;
-the custom builder's configured defaults do not change that publication policy.
+Daily Best Slips uses its own kickoff grouping, match count and odds bounds.
 
 The page distinguishes generated slips, no qualifying selections, no valid
-combinations, odds unavailable, combined model unavailable, data unavailable and rate limiting. It reports
-limited searches and partial coverage. Missing-price or missing-forecast counts
+combinations, odds unavailable, combined model unavailable, data unavailable and rate limiting.
+It reports a smaller returned count, limited searches and partial coverage. Missing-price or missing-forecast counts
 refer to fixtures excluded entirely for that reason; a fixture that qualifies
 through another requested family does not inflate those excluded counts.
 

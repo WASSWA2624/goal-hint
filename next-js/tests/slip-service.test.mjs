@@ -214,6 +214,32 @@ test('a continuous Build reads the exact zoned cohort when its browsing day diff
   assert.equal(result.data.slips[0].selections[0].fixtureId, candidate.fixtureId);
 });
 
+test('personal builds group overnight fixtures without a hard kickoff span', async () => {
+  const input = parseSlipCriteria({ start: `${today}T22:00`, end: '2026-10-10T06:00', tz: 'Africa/Kampala',
+    markets: 'match-result', probMin: '50', totalMin: '3.00', totalMax: '6.00',
+    teamsMin: '2', teamsMax: '2', slips: '2', reuse: '0' }, today);
+  const first = record('before-midnight', { kickoffAt: Date.parse(`${today}T23:15:00+03:00`) });
+  const second = record('after-midnight', { kickoffAt: Date.parse('2026-10-10T01:15:00+03:00') });
+  const third = record('early-morning', { kickoffAt: Date.parse('2026-10-10T04:00:00+03:00') });
+  const fourth = record('before-dawn', { kickoffAt: Date.parse('2026-10-10T05:45:00+03:00') });
+  const build = (records) => service(undefined, { readCohort: async (parameters, context) => {
+    const query = parseFeedQuery(parameters, { today, ...context });
+    assert.deepEqual(query.sort, { by: 'probability', direction: 'desc' });
+    const range = resolveFeedDates(query, today);
+    return { records, asOf: now, today, range: { from: range.startDate, to: range.endDate, ...range.window },
+      selectionPrices: Object.fromEntries(records.map((fixture) => [fixture.fixtureId, fixture.prices])),
+      partialCoverage: false, searchLimited: false };
+  } }).query(input);
+
+  const laterAfterMidnight = { ...second, kickoffAt: second.kickoffAt + 25 * 60_000 };
+  const result = await build([fourth, third, laterAfterMidnight, first]);
+  assert.equal(result.state, 'generated');
+  assert.equal(result.data.qualifyingMatches, 4);
+  assert.deepEqual(result.data.slips.map(slip => slip.selections.map(leg => leg.fixtureId)),
+    [[first.fixtureId, second.fixtureId], [third.fixtureId, fourth.fixtureId]]);
+  assert.equal(result.searchLimited, false);
+});
+
 test('an unchanged quote cannot conceal a source revision changing during the final cohort probe', async () => {
   const records = [record('fixture-1'), record('fixture-2')];
   let reads = 0;

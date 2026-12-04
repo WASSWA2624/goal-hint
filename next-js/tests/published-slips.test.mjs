@@ -340,7 +340,9 @@ test('automatic append seals a wide qualifying pair across Kampala midnight', as
   assert.equal(view.id, sealed.id);
   assert.equal(view.rank, sealed.rank);
   assert.deepEqual(view.slip.selections.map(({ kickoffAt }) => kickoffAt), [midnight - 3_600_000, midnight + 3_600_000]);
-  assert.equal((await f.store.hourlyState(today)).counts.get('1.5-5'), 1);
+  const state = await f.store.hourlyState(today);
+  assert.equal(state.counts.get('1.5-5'), 1);
+  assert.deepEqual(state.kickoffWindows, [{ start: midnight - 3_600_000, end: midnight + 3_600_000 }]);
   assert.deepEqual(f.rows[0], sealed);
 });
 

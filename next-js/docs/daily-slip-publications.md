@@ -40,15 +40,15 @@ actionable rows from the closing set with their original day and rank.
 Explicit dates continue to browse their original publications.
 
 The earliest leg must be inside the release lookahead. Later legs can kick off
-through the end of the operational set. The engine searches 0–15 minutes between
-the first and last verified kickoffs, then over 15 through 30, then over 30
-through 45, continuing in 15-minute steps. These are elapsed spans, including
-across midnight. Within each step, the conservative whole-slip probability bound
-ranks first, followed by the exact shortest span. Constituent risk, exact
-bookmaker support and price distinguish remaining ties within an odds band.
-Each open band searches the same pool. The publisher allocates fixtures to the
-narrowest eligible span step first and carries unused fixtures forward. Odds
-band precedence rotates at exact ties. Each commit appends at most 32 slips per band and slot
+through the end of the operational set, including across midnight. One bounded
+search per exact odds band considers same-book combinations across the window.
+The conservative whole-slip win bound ranks first. Equal zero bounds compare
+weakest and average leg probability before applying kickoff preferences.
+Each open band searches the same pool. Among equal-quality candidates, the
+publisher prefers less overlap with slips already allocated or sealed in the
+same operational set. Smaller gaps between kickoffs, shorter spans and earlier
+final kickoffs distinguish further ties. Odds-band precedence rotates at exact
+ties. Each commit appends up to 32 slips per band and slot in first-kickoff order
 to bound transaction work. The daily set has no publication quota. Later
 checks can append new qualifying slips after any prior count. Search limits
 are reported in the run and recorded on affected batches. Private `bandResults`
@@ -56,14 +56,13 @@ record the selected and committed counts, the retained feasible alternatives
 before allocation, fixture conflicts, and why a band did not publish. Branch
 counts describe bounded search work and can include repeated branches.
 
-When a wide candidate reaches beyond the earliest-leg release horizon, the worker
-can compare a tighter upcoming alternative in the same exact odds band using the
-stored verified quotes. It leaves the shared fixtures available for that upcoming
-alternative when every leg is unclaimed, its narrower span step is shorter than
-the gap to the wide candidate's latest released kickoff, and its conservative
-win-probability bound matches or exceeds the wide candidate's bound. An eligible
-wider slip with the stronger bound can be published in the current slot. Each
-later slot makes a fresh decision from the current fixture and price evidence.
+When a candidate reaches beyond the earliest-leg release horizon, the worker
+can compare an upcoming alternative in the same exact odds band using the stored
+verified quotes. It leaves the shared fixtures available when the alternative is
+unclaimed and has stronger win evidence, or has equal evidence with a tighter
+span. The gap to the original candidate's latest released kickoff must exceed
+the upcoming span. Each later slot makes a fresh decision from the current
+fixture and price evidence.
 
 The first anchor, the append batch, slip snapshots and normalized original
 forecast membership commit together. Each band can commit one nonempty

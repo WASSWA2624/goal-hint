@@ -15,8 +15,8 @@ import type { CardSnapshotPick } from "./match-card.ts";
 import type { PeriodPerformance } from "./browse-period.ts";
 import type { ContentAccess } from "./paywall.ts";
 import { bestSlipBand, bestSlipBandLimit, bestSlipExactRange, bestSlipOddsBands, dailyBestSlipBandLimit, defaultBestSlipOddsBand, type BestSlipOddsBand } from "./best-slip-odds-bands.ts";
-import { bestSlipAppendBatchSize, bestSlipFixtureWindow, bestSlipKickoffBufferMs, bestSlipKickoffSpanMs, bestSlipKickoffSpanStepMs,
-  bestSlipPreferredKickoffWindowMs, bestSlipPublicationIntervalMs } from "./best-slip-publication-hour.ts";
+import { bestSlipAppendBatchSize, bestSlipFixtureWindow, bestSlipKickoffBufferMs, bestSlipPreferredKickoffWindowMs } from "./best-slip-publication-hour.ts";
+import { slipKickoffWindow } from "./slip-kickoff-flow.ts";
 import { slipMarketFamilies } from "./slip-markets.ts";
 import { slipProbabilityLowerBound } from "./slip-probability.ts";
 import { isEditorialSlipOfferFresh } from "./slip-quote.ts";
@@ -102,23 +102,6 @@ function cachedPriceOrder() {
   return (left: BuiltSlip, right: BuiltSlip) => compareBestSlipPrices(exactPrice(left), exactPrice(right));
 }
 
-function kickoffGroups(selections: readonly SlipSelection[]) {
-  const kickoffs = [...new Set(selections.map(({ kickoffAt }) => kickoffAt))];
-  const gaps = kickoffs.slice(1).map((kickoffAt, index) => kickoffAt - kickoffs[index]!);
-  const sortedGaps = [...gaps].sort((left, right) => left - right);
-  let nearbyGap = bestSlipPublicationIntervalMs;
-  if (sortedGaps.length >= 4) {
-    const last = sortedGaps.length - 1, firstQuartile = sortedGaps[Math.floor(last / 4)]!, thirdQuartile = sortedGaps[Math.floor(last * 3 / 4)]!;
-    // Break on unusually long gaps in this slate. The cadence remains the fallback for sparse fixtures.
-    nearbyGap = Math.min(nearbyGap, thirdQuartile + 1.5 * (thirdQuartile - firstQuartile));
-  }
-  let group = 0;
-  return new Map(kickoffs.map((kickoffAt, index) => {
-    if (index > 0 && gaps[index - 1]! > nearbyGap) group++;
-    return [kickoffAt, group];
-  }));
-}
-
 type HourlyBestSlipResult = Omit<SlipBuildResult, "editorialSearch"> & Readonly<{
   alternatives?: readonly BuiltSlip[];
   searchDiagnostics?: Omit<NonNullable<SlipBuildResult["editorialSearch"]>, "alternatives"> & Readonly<{ priorCombinationConflicts: number }>;
@@ -126,15 +109,28 @@ type HourlyBestSlipResult = Omit<SlipBuildResult, "editorialSearch"> & Readonly<
 
 /** The Fréchet bound ranks stored marginal probabilities without assuming independent legs. */
 export function automaticBestSlipPriority(slip: BuiltSlip) {
-  const probabilitySum = slip.selections.reduce((sum, { probability }) => sum + probability, 0);
-  const span = bestSlipKickoffSpanMs(slip.selections);
-  return { spanBucket: Math.max(1, Math.ceil(span / bestSlipKickoffSpanStepMs)),
-    lowerBound: slipProbabilityLowerBound(probabilitySum, slip.selections.length), span };
+  const window = slipKickoffWindow(slip);
+  let probabilitySum = 0, weakestProbability = 1, longestGap = 0, previousKickoff = window.start;
+  for (const { kickoffAt, probability } of slip.selections) {
+    probabilitySum += probability;
+    weakestProbability = Math.min(weakestProbability, probability);
+    longestGap = Math.max(longestGap, kickoffAt - previousKickoff);
+    previousKickoff = kickoffAt;
+  }
+  return { window, span: window.end - window.start, longestGap, weakestProbability, averageProbability: slip.averageProbability,
+    lowerBound: slipProbabilityLowerBound(probabilitySum, slip.selections.length) };
 }
 
-export function compareAutomaticBestSlipPriority(left: ReturnType<typeof automaticBestSlipPriority>,
-  right: ReturnType<typeof automaticBestSlipPriority>) {
-  return left.spanBucket - right.spanBucket || right.lowerBound - left.lowerBound || left.span - right.span;
+type AutomaticBestSlipPriority = ReturnType<typeof automaticBestSlipPriority>;
+
+export function compareAutomaticBestSlipQuality(left: AutomaticBestSlipPriority, right: AutomaticBestSlipPriority) {
+  return right.lowerBound - left.lowerBound || (left.lowerBound === 0
+    ? right.weakestProbability - left.weakestProbability || right.averageProbability - left.averageProbability : 0);
+}
+
+export function compareAutomaticBestSlipTiming(left: AutomaticBestSlipPriority, right: AutomaticBestSlipPriority) {
+  return left.longestGap - right.longestGap || left.span - right.span || left.window.end - right.window.end ||
+    left.window.start - right.window.start;
 }
 
 /** Rank same-book combinations whose first kickoff is within the slot's release horizon. */
@@ -161,23 +157,18 @@ export function buildHourlyBestSlips(day: ReportingDate, band: BestSlipOddsBand,
     selectionSupport.set(selection, support);
     eligible.push(selection);
   }
-  const groups = kickoffGroups(eligible.sort((left, right) => left.kickoffAt - right.kickoffAt));
-
   // The shared search creates each combination in kickoff order.
   const firstKickoff = (slip: BuiltSlip) => slip.selections[0]!.kickoffAt;
   function summarize(slip: BuiltSlip) {
-    const first = firstKickoff(slip), last = slip.selections.at(-1)!.kickoffAt;
-    let maximumPrice = 0n, weakestProbability = 1, minimumSupport = Infinity, totalSupport = 0;
+    let maximumPrice = 0n, minimumSupport = Infinity, totalSupport = 0;
     for (const selection of slip.selections) {
       const { minimumPrice, bookmakers } = selectionSupport.get(selection)!;
       // A different verified quote for the same pick does not change its outcome risk.
       if (minimumPrice > maximumPrice) maximumPrice = minimumPrice;
-      weakestProbability = Math.min(weakestProbability, selection.probability);
       minimumSupport = Math.min(minimumSupport, bookmakers.size);
       totalSupport += bookmakers.size;
     }
-    return { ...automaticBestSlipPriority(slip), first, firstGroup: groups.get(first)!, lastGroup: groups.get(last)!,
-      maximumPrice, weakestProbability, minimumSupport, meanSupport: totalSupport / slip.selections.length };
+    return { ...automaticBestSlipPriority(slip), maximumPrice, minimumSupport, meanSupport: totalSupport / slip.selections.length };
   }
   const scores = new WeakMap<BuiltSlip, ReturnType<typeof summarize>>();
   const score = (slip: BuiltSlip) => {
@@ -190,10 +181,11 @@ export function buildHourlyBestSlips(day: ReportingDate, band: BestSlipOddsBand,
   const comparePrice = cachedPriceOrder();
   const compare = (left: BuiltSlip, right: BuiltSlip) => {
     const a = score(left), b = score(right);
-    return compareAutomaticBestSlipPriority(a, b) || b.weakestProbability - a.weakestProbability
-      || right.averageProbability - left.averageProbability || b.minimumSupport - a.minimumSupport || b.meanSupport - a.meanSupport
+    return compareAutomaticBestSlipQuality(a, b) || compareAutomaticBestSlipTiming(a, b) ||
+      b.weakestProbability - a.weakestProbability || b.averageProbability - a.averageProbability ||
+      b.minimumSupport - a.minimumSupport || b.meanSupport - a.meanSupport
       || (a.maximumPrice < b.maximumPrice ? -1 : a.maximumPrice > b.maximumPrice ? 1 : 0)
-      || left.selections.length - right.selections.length || a.lastGroup - b.lastGroup || b.firstGroup - a.firstGroup || a.first - b.first
+      || left.selections.length - right.selections.length
       || comparePrice(left, right) || left.id.localeCompare(right.id);
   };
   let priorCombinationConflicts = 0;
@@ -209,7 +201,7 @@ export function buildHourlyBestSlips(day: ReportingDate, band: BestSlipOddsBand,
     },
     compare,
   }, { editorial: { ...editorial, selections: eligible, prioritizeRank: true,
-    latestFirstKickoffAt, kickoffSpanStepMs: bestSlipKickoffSpanStepMs, includeAlternatives: options.includeAlternatives === true,
+    latestFirstKickoffAt, searchAcrossKickoffs: true, includeAlternatives: options.includeAlternatives === true,
     combinationIdentity: bestSlipCombinationIdentity, exclusiveMaximum: bestSlipExactRange(band).exclusiveMaximum } });
   const slips = [...result.slips].sort(compare);
   if (!editorialSearch) return { ...result, slips };

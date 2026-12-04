@@ -1,6 +1,6 @@
 # Best Slips selection verification, 27 November 2026
 
-The initial staging trial used a 30-minute maximum. The current selection policy widens in 15-minute kickoff-span steps and ranks by the conservative win-probability bound within each step. Any span allowed by the operational set can qualify. The earlier measurements remain below for comparison.
+The initial staging trial used a 30-minute maximum. The 27 November follow-up widened in 15-minute kickoff-span steps and ranked by the conservative win-probability bound within each step. The measurements below document those releases. [Current publication rules](../daily-slip-publications.md).
 
 ## Production baseline
 

@@ -78,13 +78,19 @@ export function syntheticPricePage(parameters: FeedParameters, asOf = now) {
 export function syntheticBuild(input: SlipCriteria = criteria, longNames = false, manualHome = false, joint = false): SlipBuildPageResult {
   if (hasJointProbabilityBounds(input) && !joint) return failure("model-unavailable");
   const available = manualHome ? [syntheticRecord(6, false, true)] : longNames ? Array.from({ length: 6 }, (_, index) => syntheticRecord(index, true)) : records;
-  const builder = joint ? jointSlipBuilder(syntheticJointModel) : buildSlips;
-  const data = builder(input, available, now);
+  const builder = joint ? jointSlipBuilder(syntheticJointModel, "exact-odds") : buildSlips;
+  const data = builder(input, available, now, undefined, { groupByKickoff: true });
   return { state: data.slips.length ? "generated" : data.qualifyingMatches ? "no-combinations" : "no-qualifying", data,
     asOf: now, examined: available.length, partialCoverage: false, searchLimited: data.searchLimited, retryAfterSeconds: null };
 }
 const manualCriteria: SlipCriteria = { ...criteria, markets: ["match-result"], outcomes: { "match-result": ["home-win"] },
   totalMin: 101, totalMax: 10000000, oddsMin: 101, oddsMax: 100000, probMin: 0, teamsMin: 1, teamsMax: 1, slips: 1 };
+const noCombinationsCriteria: SlipCriteria = { ...criteria, totalMin: 9000000, totalMax: 10000000 };
+const partialCriteria: SlipCriteria = { ...criteria, totalMin: 101, teamsMin: 2, teamsMax: 2, slips: 3 };
+const partialBuild = syntheticBuild({ ...partialCriteria, slips: 2 });
+const partialData = { ...partialBuild.data!,
+  // A lower average pick probability first catches a display-side sort overriding the server order.
+  slips: [...partialBuild.data!.slips].sort((left, right) => left.averageProbability - right.averageProbability) };
 function failure(state: SlipBuildPageResult["state"]): SlipBuildPageResult {
   return { state, data: null, asOf: now, examined: 0, partialCoverage: false, searchLimited: false,
     retryAfterSeconds: state === "rate-limited" ? 11 : null };
@@ -93,8 +99,8 @@ export const cases: Readonly<Record<string, { criteria: SlipCriteria; result: Sl
   generated: { criteria, result: syntheticBuild() },
   idle: { criteria, result: null },
   "no-qualifying": { criteria: { ...criteria, probMin: 95 }, result: syntheticBuild({ ...criteria, probMin: 95 }) },
-  "no-combinations": { criteria: { ...criteria, totalMin: 9000000, totalMax: 10000000 },
-    result: syntheticBuild({ ...criteria, totalMin: 9000000, totalMax: 10000000 }) },
+  "no-combinations": { criteria: noCombinationsCriteria, result: syntheticBuild(noCombinationsCriteria) },
+  "partial-server-order": { criteria: partialCriteria, result: { ...partialBuild, data: partialData } },
   "odds-unavailable": { criteria, result: failure("odds-unavailable") },
   "model-unavailable": { criteria: { ...criteria, totalProbMin: 70 }, result: failure("model-unavailable") },
   "joint-generated": { criteria: { ...criteria, totalProbMin: 60, totalProbMax: 90 },

@@ -162,6 +162,7 @@ def verify_expanded_disclosure(disclosure, path):
 SCENARIOS = {
     "generated": ("generated", 3), "idle": ("idle", 0), "no-qualifying": ("no-qualifying", 0),
     "no-combinations": ("no-combinations", 0), "odds-unavailable": ("odds-unavailable", 0),
+    "partial-server-order": ("generated", 2),
     "model-unavailable": ("model-unavailable", 0), "joint-generated": ("generated", 3),
     "data-unavailable": ("data-unavailable", 0), "rate-limited": ("rate-limited", 0),
     "limited": ("generated", 3), "long-names": ("generated", 3),
@@ -238,6 +239,9 @@ def criteria_groups(document, path, error_group=None):
     assert all(by_name[name] in advanced.nodes() and by_name[name] not in markets.nodes() for name in ("limits", "kickoff")), f"{path}: ranges belong to Filters"
     date_headings = [child for child in by_name["kickoff"].children if isinstance(child, Element) and child.tag == "legend"]
     assert len(date_headings) == 1 and date_headings[0].text.strip() == "Date and time window", f"{path}: Date and time window groups both endpoints"
+    kickoff_note, = by_name["kickoff"].nodes(attr="data-builder-kickoff-window-note")
+    assert "closer kickoffs when slips are equally strong" in kickoff_note.text and "window that crosses midnight" in kickoff_note.text
+    assert by_name["kickoff"].attrs["aria-describedby"] == kickoff_note.attrs["id"], f"{path}: kickoff fields describe the window and preference"
     expected_families = {"match-result": "Match result", "double-chance": "Double chance",
                          "total-goals": "Match goals", "both-teams-to-score": "Both teams to score", "team-goals": "Team goals"}
     families = by_name["markets"].nodes("fieldset", "data-market-family")
@@ -535,20 +539,21 @@ def verify_generated_limits(document, *, total_min, total_max, odds_min, odds_ma
 
 
 def verify_joint_builder_results(document):
-    estimates = []
+    kickoff_windows = []
     for slip in document.nodes(attr="data-slip-id"):
         rows = slip.nodes("li", "data-slip-selection")
         pick_chances = [Decimal(selection_probability(row).rstrip("%")) for row in rows]
         # The isolated joint model subtracts five points from the weakest pick in a multi-match slip.
         estimate = min(pick_chances) - (5 if len(pick_chances) > 1 else 0)
         assert 60 <= estimate <= 90, "Each slip meets the synthetic combined probability bounds"
-        estimates.append(estimate)
+        kickoffs = [row.nodes("time", "data-kickoff")[0].attrs["datetime"] for row in rows]
+        kickoff_windows.append((min(kickoffs), max(kickoffs)))
         summary, = slip.nodes(attr="data-slip-summary")
         average, = [field for field in summary.nodes(attr="data-header-field") if field.attrs["data-header-field"] == "probability"]
         displayed, = average.nodes("strong")
         assert Decimal(displayed.text.rstrip("%")) == sum(pick_chances) / len(pick_chances), "The header retains the average pick probability"
         assert not slip.nodes(attr="data-whole-slip-probability"), "Builder slips keep the joint estimate out of the card"
-    assert estimates == sorted(estimates, reverse=True), "Qualified slips are ordered by the synthetic joint estimate"
+    assert kickoff_windows == sorted(kickoff_windows), "Accepted Builder slips render in kickoff order"
 
 
 def verify_best_slips(origin, directory):
@@ -665,6 +670,15 @@ def verify(origin, directory):
             assert "search reached its limit" in document.text and "Fixture coverage is incomplete" in document.text, "Source and search limits remain visible"
         if scenario == "joint-generated":
             verify_joint_builder_results(document)
+        if scenario == "partial-server-order":
+            feedback, = document.nodes(attr="data-slip-build-feedback")
+            assert "Only 2 slips found with these filters; 3 requested." in feedback.text
+            probabilities = [Decimal(field.nodes("strong")[0].text.rstrip("%"))
+                             for slip in document.nodes(attr="data-slip-id")
+                             for field in slip.nodes(attr="data-header-field") if field.attrs["data-header-field"] == "probability"]
+            assert len(probabilities) == 2 and probabilities[0] < probabilities[1], "Builder keeps server order when the later card has higher average pick probability"
+        if scenario == "no-combinations":
+            assert "No combination met all your filters." in document.text
     idle = inspect(origin, "/en/builder", directory, "route-idle", "idle", 0)
     verify_defaults(idle)
     explicit_defaults = [(name, value) for name, value in native_inputs(idle) if name != "build"]

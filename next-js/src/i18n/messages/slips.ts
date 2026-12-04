@@ -4,6 +4,7 @@ export const slipsMessages = {
   "slips.emptyPrompt": "Open Filters to adjust your settings, then select Build slips.",
   "slips.generatedCount": { one: "{count} slip generated.", other: "{count} slips generated." },
   "slips.generatedFewer": { one: "Only {count} slip found with these filters; {requested} requested.", other: "Only {count} slips found with these filters; {requested} requested." },
+  "slips.kickoffWindowHint": "Builder prefers closer kickoffs when slips are equally strong. For overnight matches, choose a window that crosses midnight.",
   "bestSlips.filters.oddsRange": "Combined odds",
   "bestSlips.filters.oddsGuide": "The combined price guides which band each slip goes into.",
   "slips.signInToBuild": `${authLabels.signIn} to build slips`,

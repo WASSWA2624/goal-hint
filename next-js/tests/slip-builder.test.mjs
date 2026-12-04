@@ -490,6 +490,37 @@ test('no-reuse finds a full compatible batch when the individually best slip wou
   const all = separate.slips.flatMap((slip) => fixtureIds(slip)); assert.equal(new Set(all).size, all.length);
 });
 
+test('Builder puts the stronger whole slip first in selection even when the wider kickoff span exceeds two hours', () => {
+  const scheduled = (id, minutes, probability) => record(id, '2.00', probability, { kickoffAt: kickoffAt + minutes * 60_000 });
+  const records = [scheduled('late', 270, 0.98), scheduled('last', 90, 0.97), scheduled('near', 45, 0.80), scheduled('first', 0, 0.95)];
+  const bounds = criteria({ teamsMin: 2, teamsMax: 2, slips: 1 });
+  const ranked = buildSlips(bounds, records, asOf, undefined, { groupByKickoff: true });
+  assert.deepEqual(ranked.slips.map(fixtureIds), [['last', 'late']]);
+  const model = { ...jointModel, estimate: selections => Math.min(...selections.map(({ probability }) => probability)) };
+  const modelRanked = jointSlipBuilder(model)(bounds, records, asOf, undefined, { groupByKickoff: true });
+  assert.deepEqual(modelRanked.slips.map(fixtureIds), [['last', 'late']]);
+});
+
+test('Builder plans equally strong slips together and displays them in kickoff order', () => {
+  const records = [0, 100, 101, 200].map((minutes, index) => record(`match-${index}`, '2.00', 0.80,
+    { kickoffAt: kickoffAt + minutes * 60_000 }));
+  const bounds = criteria({ teamsMin: 2, teamsMax: 2, slips: 2, reuse: false });
+  const result = buildSlips(bounds, records.reverse(), asOf, undefined, { groupByKickoff: true });
+  // The tightest individual pair is the two middle kickoffs. Using it creates an avoidable overlap across the batch.
+  assert.deepEqual(result.slips.map(fixtureIds), [['match-0', 'match-1'], ['match-2', 'match-3']]);
+  assert.equal(result.searchLimited, false);
+  const reusable = buildSlips({ ...bounds, reuse: true }, records, asOf, undefined, { groupByKickoff: true });
+  assert.deepEqual(reusable.slips.map(fixtureIds), [['match-1', 'match-2'], ['match-2', 'match-3']]);
+});
+
+test('Builder prefers stronger legs before timing when neither slip has a positive conservative win bound', () => {
+  const at = (id, minutes, probability) => record(id, '2.00', probability, { kickoffAt: kickoffAt + minutes * 60_000 });
+  const records = [at('near-a', 0, 0.55), at('near-b', 1, 0.55), at('strong-a', 0, 0.65),
+    at('strong-b', 120, 0.65), at('strong-c', 240, 0.65)];
+  const result = buildSlips(criteria({ teamsMin: 3, teamsMax: 3, slips: 1 }), records, asOf, undefined, { groupByKickoff: true });
+  assert.deepEqual(result.slips.map(fixtureIds), [['strong-a', 'strong-b', 'strong-c']]);
+});
+
 test('missing forecasts, provisional/delayed/closed records and nonfuture fixtures never build slips', () => {
   const base = record('base');
   const records = [

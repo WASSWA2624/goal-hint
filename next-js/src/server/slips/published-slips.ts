@@ -18,6 +18,7 @@ import { slipMatchStatesFromResults } from "../../domain/slip-match-state.ts";
 import { compareSlipDisplayProbability } from "../../domain/slip-pagination.ts";
 import { isEditorialSlipOfferFresh } from "../../domain/slip-quote.ts";
 import { parseSlipCriteria, serializeSlipCriteria, type BuiltSlip, type SlipCriteria } from "../../domain/slip-builder.ts";
+import type { SlipKickoffWindow } from "../../domain/slip-kickoff-flow.ts";
 import { DatabaseOperationError, getDatabase, type DatabaseRuntime } from "../database/client.ts";
 import { evidenceFingerprint } from "../evidence/evidence-input.ts";
 import { Prisma } from "../generated/prisma/client.ts";
@@ -212,7 +213,8 @@ async function lockPublicationFixtures(tx: Prisma.TransactionClient, ids: readon
   return fixtures;
 }
 
-async function readHourlyPublicationState(tx: Prisma.TransactionClient, day: ReportingDate, asOf: number, includeAdjacent = true) {
+async function readHourlyPublicationState(tx: Prisma.TransactionClient, day: ReportingDate, asOf: number,
+  { includeAdjacent = true, includeKickoffWindows = false } = {}) {
   const date = publicationDate(day);
   const parents = new Map((await tx.$queryRaw<PublicationRow[]>`SELECT *,integrity=SHA2(CAST(bodyJson AS CHAR),256) AS validIntegrity
     FROM DailySlipPublication WHERE eatDate=${date}`).map(row => [row.id, publication(row)]));
@@ -221,6 +223,7 @@ async function readHourlyPublicationState(tx: Prisma.TransactionClient, day: Rep
   const counts = new Map<BestSlipOddsBand, number>(), publishedHours = new Map<BestSlipOddsBand, ReadonlySet<number>>();
   const bandFixtures = new Map<BestSlipOddsBand, Set<string>>(), fixtures = new Set<string>(), combinations = new Set<string>();
   const closed = new Set<BestSlipOddsBand>();
+  const kickoffWindows: SlipKickoffWindow[] = [];
   for (const [id, parent] of parents) {
     if (!parent.oddsBand) {
       for (const { id: band } of bestSlipOddsBands) closed.add(band);
@@ -240,6 +243,10 @@ async function readHourlyPublicationState(tx: Prisma.TransactionClient, day: Rep
         inBand?.add(fixtureId);
       }
       if (parent.oddsBand && inBand) bandFixtures.set(parent.oddsBand, inBand);
+      if (includeKickoffWindows) {
+        const kickoffs = snapshot.slip.selections.map(({ kickoffAt }) => kickoffAt);
+        kickoffWindows.push({ start: Math.min(...kickoffs), end: Math.max(...kickoffs) });
+      }
     }
   }
   if (includeAdjacent) {
@@ -255,7 +262,7 @@ async function readHourlyPublicationState(tx: Prisma.TransactionClient, day: Rep
       after = rows.at(-1)!.fixtureId;
     }
   }
-  return { parents, counts, publishedHours, bandFixtures, fixtures, combinations, closed };
+  return { parents, counts, publishedHours, bandFixtures, fixtures, combinations, closed, kickoffWindows };
 }
 
 /** Append-only editorial publications, independent of member saves, erasure and visitor requests. */
@@ -268,9 +275,9 @@ export function createPublishedSlips(database: DatabaseRuntime, {
     async hourlyState(day: ReportingDate) {
       parseReportingDate(day);
       return transaction(async tx => {
-        const { counts, publishedHours, bandFixtures, fixtures, combinations, closed } =
-          await readHourlyPublicationState(tx, day, await databaseTime(tx));
-        return { counts, publishedHours, bandFixtures, fixtures, combinations, closed };
+        const { counts, publishedHours, bandFixtures, fixtures, combinations, closed, kickoffWindows } =
+          await readHourlyPublicationState(tx, day, await databaseTime(tx), { includeKickoffWindows: true });
+        return { counts, publishedHours, bandFixtures, fixtures, combinations, closed, kickoffWindows };
       });
     },
     async append(input: Readonly<{ day: ReportingDate; oddsBand: BestSlipOddsBand; hourAt: number; slips: readonly BuiltSlip[];
@@ -409,7 +416,7 @@ export function createPublishedSlips(database: DatabaseRuntime, {
     },
     async publishedSelections(day: ReportingDate) {
       return transaction(async (tx) => {
-        const { fixtures, combinations } = await readHourlyPublicationState(tx, day, await databaseTime(tx), false);
+        const { fixtures, combinations } = await readHourlyPublicationState(tx, day, await databaseTime(tx), { includeAdjacent: false });
         return { fixtures, combinations };
       });
     },

@@ -152,9 +152,9 @@ export function createSlipBuildService(options: Readonly<SlipReadSource & {
       const current = records.filter((record) => record.kickoffAt === null || completedAt < getPublicationDeadline(record.kickoffAt));
       if (joint && !approvedSlipJointModel(joint, completedAt)) return { ...base, state: "model-unavailable" };
       readStage = "build";
-      const build = joint ? jointSlipBuilder(joint.model, "exact-odds") : options.build;
-      let data = build ? build(criteria, current, asOf)
-        : buildSlips(criteria, current, asOf, undefined, { allowPublishedFallback: true, reserveCandidateFixtures: true });
+      let data = joint ? jointSlipBuilder(joint.model, "exact-odds")(criteria, current, asOf, undefined, { groupByKickoff: true })
+        : options.build ? options.build(criteria, current, asOf)
+        : buildSlips(criteria, current, asOf, undefined, { allowPublishedFallback: true, reserveCandidateFixtures: true, groupByKickoff: true });
       let checkedAt = completedAt;
       if (options.recheck && data.slips.length) {
         readStage = "recheck-selected-fixtures";

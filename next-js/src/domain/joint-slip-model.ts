@@ -47,13 +47,13 @@ export function jointSlipRanking(model: JointSlipModel) {
   return { ranking, probability, unestimated: () => unestimated };
 }
 
-/** Shared by custom and daily slips: whole-slip probability precedes count, mean and price. No multiplication fallback. */
+/** Bind verified joint estimates to the solver and its optional kickoff policy. */
 export function jointSlipBuilder(model: JointSlipModel, order: "legacy" | "exact-odds" = "legacy"): typeof buildSlips {
-  return (criteria, records, asOf) => {
+  return (criteria, records, asOf, _ranking, options) => {
     if (!qualifiedJointModel(model, asOf)) throw new RangeError("A current calibrated joint model is required.");
     const joint = jointSlipRanking(model);
     const ranking = order === "exact-odds" ? { accepts: joint.ranking.accepts, probability: joint.probability } : joint.ranking;
-    const result = buildSlips(criteria, records, asOf, ranking);
+    const result = buildSlips(criteria, records, asOf, ranking, options);
     return { ...result, excludedUnestimated: joint.unestimated() };
   };
 }
