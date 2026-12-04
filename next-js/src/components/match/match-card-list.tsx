@@ -96,6 +96,12 @@ const Group = styled.section`
   & + &, & + [data-list-divider] { margin-block-start: var(--gh-spacing-5); }
   ${media.phone} {
     & + &, & + [data-list-divider] { margin-block-start: var(--gh-spacing-3); }
+    [data-phone-matches-cards] &[data-match-group-kind="kickoff"] + &[data-match-group-kind="kickoff"] {
+      margin-block-start: var(--gh-spacing-8);
+    }
+    [data-phone-matches-cards] &[data-match-group-kind="kickoff"] > [data-match-list] > li:has(+ li) > [data-phone-feed-card] {
+      padding-block-end: var(--gh-spacing-5);
+    }
   }
 `;
 const GroupHeader = styled(SectionHeader)`
@@ -204,7 +210,7 @@ export function MatchFeedGroup({ group, locale, children }: { group: FeedMatchGr
     <GroupLeague><CompetitionLogo country={group.competition.country} url={group.competition.logoUrl} />{group.league}</GroupLeague>
     {group.country && <GroupDetail><CompetitionCountryFlag country={group.competition.country} url={group.competition.countryFlagUrl} />{group.country}</GroupDetail>}
   </>;
-  return <Group data-feed-group={group.key} aria-labelledby={headingId}>
+  return <Group data-feed-group={group.key} data-match-group-kind={group.kind} aria-labelledby={headingId}>
     <GroupHeader data-feed-group-header>
       <h2 id={headingId}>{heading}</h2>
       <GroupCount>{messages.plural("feed.matchCount", group.records.length)}</GroupCount>
