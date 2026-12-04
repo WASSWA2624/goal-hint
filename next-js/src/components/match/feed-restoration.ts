@@ -1,12 +1,13 @@
 "use client";
 
-import { matchingFeedCheckpoint, readFeedCheckpoints, writeFeedCheckpoint, type FeedCheckpoint } from "@/domain/feed-navigation";
+import { feedNavigationStorageKey, matchingFeedCheckpoint, readFeedCheckpoints, writeFeedCheckpoint, type FeedCheckpoint } from "@/domain/feed-navigation";
 import { randomId } from "@/components/ui/random-id";
+import { restoreSubscriptionPosition, subscriptionBrowseHistory } from "@/components/members/subscription-origin";
 
-export const feedNavigationStorageKey = "goal-hint.feed-navigation.v1";
-const markerKey = "goalHintFeed";
+const markerKey = subscriptionBrowseHistory.feed;
 /** Keep all router-owned fields. This marker identifies one history entry only. */
 export function ensureFeedEntry(href: string): string {
+  restoreSubscriptionPosition(href, markerKey);
   const state = window.history.state as Record<string, unknown> | null;
   const marker = state?.[markerKey] as { href?: unknown; entryId?: unknown } | undefined;
   if (marker?.href === href && typeof marker.entryId === "string" && /^[a-zA-Z0-9_-]{1,128}$/u.test(marker.entryId)) return marker.entryId;

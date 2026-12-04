@@ -49,8 +49,10 @@ export function refreshNotificationUnread({ afterMutation = false } = {}): Promi
       const page: AccountNotificationPage = await response.json();
       request.signal.throwIfAborted();
       if (!Number.isSafeInteger(page?.unread) || page.unread < 0 || !Array.isArray(page.items)) return;
+      const newNotice = unread !== null && page.unread > unread;
       activeInbox?.accept(page);
       publish(page.unread);
+      if (newNotice) void refreshMemberSession();
     } catch { /* Keep the last confirmed count during a temporary outage. */ }
     finally {
       clearDeadline();
@@ -59,6 +61,14 @@ export function refreshNotificationUnread({ afterMutation = false } = {}): Promi
   });
   pending = { result, controller: request };
   return result;
+}
+
+/** The write response supersedes any earlier read, even when the network subsequently drops. */
+export function acceptNotificationUnread(unread: number) {
+  if (!hasConsumers() || !identity || !Number.isSafeInteger(unread) || unread < 0) return;
+  cancel();
+  publish(unread);
+  schedule();
 }
 
 function sessionChanged() {

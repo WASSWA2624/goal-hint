@@ -31,12 +31,15 @@ export type PhoneInputProps = Omit<TextInputProps, "type" | "inputMode" | "autoC
   /** The field finds an existing account (sign-in, recovery, search), so a number stored before the mobile check still passes. */
   lookup?: boolean;
   formatValue?: boolean;
+  autoComplete?: string;
+  validateOnBlur?: boolean;
 };
 
 type PhoneDraft = PhoneValueParts & Readonly<{ value: string }>;
 
 /** A fixed country prefix and a national field share the original canonical-value and native validation contract. */
-export function PhoneInput({ ref, value, defaultValue = "256", onValueChange, lookup = false, formatValue = false, label, name, hint, error, onBlur, onInvalid, ...props }: PhoneInputProps) {
+export function PhoneInput({ ref, value, defaultValue = "256", onValueChange, lookup = false, formatValue = false, autoComplete = "tel-national",
+  validateOnBlur = true, label, name, hint, error, onBlur, onInvalid, ...props }: PhoneInputProps) {
   const [draft, setDraft] = useState<PhoneDraft>(() => ({ ...splitPhoneValue(value ?? defaultValue), value: value ?? defaultValue }));
   const [touched, setTouched] = useState(false), [pasteError, setPasteError] = useState<string | null>(null);
   const [open, setOpen] = useState(false), [query, setQuery] = useState("");
@@ -109,7 +112,7 @@ export function PhoneInput({ ref, value, defaultValue = "256", onValueChange, lo
         </CountryTrigger>
         <FloatingOutline label={messages.text("phone.code")} />
       </CountryField>
-      <FloatingField label={label}><InputControl {...props} name={undefined} ref={control} id={field.id} type="tel" inputMode="numeric" autoComplete="tel-national"
+      <FloatingField label={label}><InputControl {...props} name={undefined} ref={control} id={field.id} type="tel" inputMode="numeric" autoComplete={autoComplete}
         value={formatValue ? formatNationalPhone(parts) : parts.national} dir="ltr" spellCheck={false} autoCapitalize="none" maxLength={phoneInputMaxLength} data-phone-input data-analytics-ignore
         aria-describedby={field.describedBy} aria-invalid={field.invalid} $invalid={field.isInvalid}
         placeholder={props.placeholder ?? messages.text("phone.nationalPlaceholder")}
@@ -137,7 +140,7 @@ export function PhoneInput({ ref, value, defaultValue = "256", onValueChange, lo
           const incoming = internationalValue(pasted);
           if (incoming) { event.preventDefault(); change(incoming); }
         }}
-        onBlur={event => { setTouched(true); if (!inactive && canonical) change(splitPhoneValue(canonical, parts.country ?? "UG")); onBlur?.(event); }}
+        onBlur={event => { if (validateOnBlur) setTouched(true); if (!inactive && canonical) change(splitPhoneValue(canonical, parts.country ?? "UG")); onBlur?.(event); }}
         onInvalid={event => { setTouched(true); onInvalid?.(event); }} /></FloatingField>
       <input type="hidden" name={name} value={canonical ?? fullValue} disabled={props.disabled} data-phone-canonical data-analytics-ignore />
     </PhoneControl>

@@ -2,23 +2,25 @@
 
 import { useEffect, useRef, useState } from "react";
 import styled from "styled-components";
-import { visuallyHidden } from "@/components/admin/desk-styles";
+import { TextAction, visuallyHidden } from "@/components/admin/desk-styles";
 import { RecordItemTitle, RecordRowContent } from "@/components/admin/record-workspace";
-import { Button } from "@/components/ui/controls";
+import { Button, TextLink } from "@/components/ui/controls";
 import { CardIcon, ClockIcon, GiftIcon, ShieldIcon } from "@/components/ui/icons";
 import { ShowMore } from "@/components/ui/show-more";
 import { AppendResponseError, appendUniqueRecords, useAppendRequest } from "@/components/ui/use-append-request";
-import { accountSectionHref } from "@/domain/account-navigation";
-import { notificationCursor, notificationSection, type AccountNotification, type AccountNotificationPage } from "@/domain/account-notifications";
+import { accountPaymentHref, accountSectionHref } from "@/domain/account-navigation";
+import { isPaymentNotification, notificationCursor, notificationSection, type AccountNotification, type AccountNotificationPage } from "@/domain/account-notifications";
 import { referralReviewReasonLabel } from "@/domain/referral-review-labels";
 import { formatSubscriptionExpiry } from "@/domain/subscription-expiry";
 import { createMessages } from "@/i18n/messages";
+import { media } from "@/styles/theme";
 import { AccountActionLink, AccountFine } from "./account-overview";
 import { AccountRecords } from "./account-records";
 import { accountRequest } from "./account-request";
 import { AccountError } from "./account-styles";
 import { AccountSectionActions } from "./account-workspace";
-import { refreshNotificationUnread, subscribeNotificationPage } from "./notification-state";
+import { acceptNotificationUnread, refreshNotificationUnread, subscribeNotificationPage } from "./notification-state";
+import { getMemberSessionSnapshot } from "./member-session";
 
 const NoticeTitle = styled(RecordItemTitle)`
   &[data-unread]::before {
@@ -33,11 +35,35 @@ const NoticeTitle = styled(RecordItemTitle)`
   }
 `;
 const UnreadLabel = styled.span`${visuallyHidden}`;
+const NoticeWorkspace = styled.div`
+  [data-record-detail-scroll] p { margin: 0; }
+  ${media.belowDesktop} {
+    [data-account-records][data-record-detail-open] {
+      block-size: auto;
+      max-block-size: calc(100dvh - var(--app-header-height) - var(--app-mobile-tab-height) - env(safe-area-inset-bottom));
+    }
+  }
+`;
+const NoticeActions = styled.div`
+  display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--gh-spacing-2);
+`;
+const NoticeLink = styled(TextLink)`
+  display: inline-flex; align-items: center; min-block-size: var(--form-control-height); padding-inline: var(--gh-spacing-1);
+  font-weight: ${({ theme }) => theme.typography.weight.bold};
+`;
+type NoticeAction = "read" | "dismiss" | "read-all";
+
+function updateNoticeItems(items: readonly AccountNotification[], action: NoticeAction, id?: string) {
+  return action === "dismiss" ? items.filter(item => item.id !== id)
+    : items.map(item => !item.read && (action === "read-all" || item.id === id) ? { ...item, read: true } : item);
+}
 
 export function AccountNotifications({ locale, initial, before, returnTo }: {
   locale: string; initial: AccountNotificationPage | null; before: string | null; returnTo?: string | null;
 }) {
-  const m = createMessages(locale), inFlight = useRef(false);
+  const m = createMessages(locale), interactive = useRef(false);
+  const open = useRef(true), writes = useRef<Promise<void>>(Promise.resolve()), writeCount = useRef(0);
+  const markingRead = useRef(new Set<string>());
   const [head, setHead] = useState({ before, page: initial });
   const [tail, setTail] = useState<{ items: readonly AccountNotification[]; next: string | null } | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
@@ -46,6 +72,10 @@ export function AccountNotifications({ locale, initial, before, returnTo }: {
   if (head.before !== before) {
     setHead({ before, page: initial }); setTail(null);
   }
+  useEffect(() => {
+    open.current = true;
+    return () => { open.current = false; };
+  }, []);
   useEffect(() => subscribeNotificationPage({ before, accept: page => {
     if (!page) { cancel(); setTail(null); }
     setHead(previous => previous.before === before && JSON.stringify(previous.page) === JSON.stringify(page) ? previous : { before, page });
@@ -56,7 +86,7 @@ export function AccountNotifications({ locale, initial, before, returnTo }: {
   const items = page ? appendUniqueRecords(page.items, tail?.items ?? [], item => item.id) : [];
 
   function loadMore() {
-    if (!cursor || inFlight.current) return;
+    if (!cursor || interactive.current) return;
     void continuation.append(async signal => {
       const response = await fetch(`/api/account/notifications?${new URLSearchParams({ before: cursor })}`,
         { cache: "no-store", headers: { Accept: "application/json" }, signal });
@@ -68,26 +98,45 @@ export function AccountNotifications({ locale, initial, before, returnTo }: {
     });
   }
 
-  async function update(action: "read" | "dismiss" | "read-all", id?: string) {
-    if (inFlight.current) return;
-    cancel();
-    inFlight.current = true; setBusy(true); setError("");
-    try {
-      await accountRequest("notifications", { action, ...(id ? { id } : {}) });
-      setTail(previous => {
-        if (!previous) return previous;
-        const items = action === "dismiss" ? previous.items.filter(item => item.id !== id)
-          : previous.items.map(item => action === "read-all" || item.id === id ? { ...item, read: true } : item);
-        return { ...previous, items };
-      });
-      await refreshNotificationUnread({ afterMutation: true });
-    } catch { setError(m.text("notifications.updateFailed")); }
-    finally { inFlight.current = false; setBusy(false); }
+  function update(action: NoticeAction, id?: string) {
+    if (action === "read") {
+      if (!id || markingRead.current.has(id)) return;
+      markingRead.current.add(id);
+    } else {
+      if (interactive.current) return;
+      cancel();
+      interactive.current = true;
+      setBusy(true);
+    }
+    writeCount.current++;
+    const owner = getMemberSessionSnapshot();
+    setError("");
+    writes.current = writes.current.then(async () => {
+      try {
+        if (!open.current || owner && owner !== getMemberSessionSnapshot()) return;
+        const { unread } = await accountRequest<{ unread: number }>("notifications", { action, ...(id ? { id } : {}) });
+        if (owner && owner !== getMemberSessionSnapshot()) return;
+        acceptNotificationUnread(unread);
+        if (!open.current) return;
+        setHead(previous => previous.page ? { ...previous, page: { ...previous.page,
+          items: updateNoticeItems(previous.page.items, action, id), unread: Number.isSafeInteger(unread) && unread >= 0 ? unread : previous.page.unread } } : previous);
+        setTail(previous => previous ? { ...previous, items: updateNoticeItems(previous.items, action, id) } : previous);
+      } catch { if (open.current) setError(m.text("notifications.updateFailed")); }
+      finally {
+        if (action === "read" && id) markingRead.current.delete(id);
+        if (action !== "read") {
+          interactive.current = false;
+          if (open.current) setBusy(false);
+        }
+        if (--writeCount.current === 0) void refreshNotificationUnread({ afterMutation: true });
+      }
+    });
   }
 
   const inboxHref = accountSectionHref(locale, "notifications", returnTo);
-  return <div data-account-notification-feed>
+  return <NoticeWorkspace data-account-notification-feed>
     <AccountRecords locale={locale} title={m.text("notifications.inbox")} items={items} busy={busy}
+      onOpen={item => { if (!item.read) update("read", item.id); }}
       toolbar={!!page?.unread && <Button type="button" variant="quiet" disabled={busy} onClick={() => void update("read-all")}>{m.text("notifications.readAll")}</Button>}
       feedback={error && <AccountError role="alert">{error}</AccountError>}
       empty={<AccountFine role="status">{m.text(page ? "notifications.empty" : "notifications.unavailable")}</AccountFine>}
@@ -101,6 +150,9 @@ export function AccountNotifications({ locale, initial, before, returnTo }: {
       }}
       detail={item => <>
         <h3>{m.text(`notifications.${item.kind}`)}</h3>
+        {item.paymentReference && <AccountFine>{m.text("notifications.reference", { reference: item.paymentReference })}</AccountFine>}
+        {isPaymentNotification(item.kind) && <p>{m.text(item.memberCancelled ? "notifications.body.member-cancelled" : `notifications.body.${item.kind}`)}</p>}
+        {item.kind === "access-activated" && <p>{m.text("notifications.body.access-activated")}</p>}
         {item.reason && <AccountFine>Reason: {referralReviewReasonLabel[item.reason]}</AccountFine>}
         {item.kind === "access-expiring" && item.expiresAt && <AccountFine>{m.text("notifications.expiry", { date: formatSubscriptionExpiry(new Date(item.expiresAt)) })}</AccountFine>}
         <AccountFine><time dateTime={item.occurredAt}>{formatSubscriptionExpiry(new Date(item.occurredAt))}</time></AccountFine>
@@ -108,11 +160,12 @@ export function AccountNotifications({ locale, initial, before, returnTo }: {
       actions={item => {
         const section = notificationSection(item.kind);
         const href = accountSectionHref(locale, section, returnTo);
-        return <AccountSectionActions data-record-actions>
-          <AccountActionLink href={item.relatedCaseId ? `${href}#review-${item.relatedCaseId}` : href} prefetch={false}>{m.text(`notifications.view.${section}`)}</AccountActionLink>
-          {!item.read && <Button type="button" variant="quiet" disabled={busy} onClick={() => void update("read", item.id)}>{m.text("notifications.read")}</Button>}
-          <Button type="button" variant="quiet" disabled={busy} onClick={() => void update("dismiss", item.id)}>{m.text("notifications.dismiss")}</Button>
-        </AccountSectionActions>;
+        const destination = item.relatedPaymentId ? accountPaymentHref(locale, item.relatedPaymentId)
+          : item.relatedCaseId ? `${href}#review-${item.relatedCaseId}` : href;
+        return <NoticeActions>
+          <NoticeLink href={destination} prefetch={false}>{m.text(`notifications.view.${section}`)}</NoticeLink>
+          <TextAction type="button" disabled={busy} onClick={() => update("dismiss", item.id)}>{m.text("notifications.dismiss")}</TextAction>
+        </NoticeActions>;
       }}
       continuation={page && cursor && <ShowMore hasMore messages={m} scope={before} disabled={busy}
         loading={continuation.loading} failed={continuation.failed} retryable={continuation.retryable} onShowMore={loadMore} />}
@@ -120,5 +173,5 @@ export function AccountNotifications({ locale, initial, before, returnTo }: {
         <AccountActionLink href={inboxHref} prefetch={false}>{m.text("notifications.latest")}</AccountActionLink>
       </AccountSectionActions>}
     />
-  </div>;
+  </NoticeWorkspace>;
 }

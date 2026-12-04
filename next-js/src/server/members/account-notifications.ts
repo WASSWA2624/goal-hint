@@ -1,6 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { accountNotificationKinds, accountNotificationRules, notificationCursor, notificationId, subscriptionReminder,
+import { accountNotificationKinds, accountNotificationRules, checkoutNoticeKind, notificationCursor, notificationId, subscriptionReminder,
   type AccountNotificationKind, type AccountNotificationPage } from "../../domain/account-notifications.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import type { Prisma } from "../generated/prisma/client.ts";
@@ -10,6 +10,7 @@ import { hasMemberAdmission, memberAdmissionWhere } from "./member-admission.ts"
 import type { MemberIdentity } from "./member-sessions.ts";
 import { purgeReferralReviewEvidence } from "./referral-reviews.ts";
 import { referralReviewReasons, type ReferralReviewReason } from "../../domain/referral-reviews.ts";
+import { formatPaymentReference } from "../../domain/payment.ts";
 
 async function authorized(tx: Prisma.TransactionClient, member: MemberIdentity, at: Date) {
   if (member.blocked || member.administrator) return false;
@@ -60,7 +61,37 @@ async function synchronize(tx: Prisma.TransactionClient, accountId: string, at: 
 const visible = (accountId: string, at: Date) => ({ accountId, dismissedAt: null, withdrawnAt: null,
   occurredAt: { gte: new Date(+at - accountNotificationRules.retentionMs), lte: at } });
 
+async function paymentNoticeRecords(tx: Prisma.TransactionClient, accountId: string, rows: ReadonlyArray<{ eventKey: string }>) {
+  const eventIds = rows.flatMap(({ eventKey }) => eventKey.startsWith("payment-event:") ? [eventKey.slice("payment-event:".length)] : []).filter(notificationId);
+  const events = eventIds.length ? await tx.paymentEvent.findMany({ where: { id: { in: eventIds } },
+    select: { id: true, submissionId: true, action: true, actor: true, reason: true } }) : [];
+  const decisionIds = rows.flatMap(({ eventKey }) => /^payment-(approved|rejected):/u.test(eventKey) ? [eventKey.split(":")[1]] : []).filter(notificationId);
+  const paymentIds = [...new Set([...decisionIds, ...events.map(event => event.submissionId)])];
+  const payments = paymentIds.length ? await tx.paymentSubmission.findMany({ where: { accountId, id: { in: paymentIds } },
+    select: { id: true, reference: true, method: true, decidedBy: true } }) : [];
+  return { events: new Map(events.map(event => [event.id, event])), payments: new Map(payments.map(payment => [payment.id, payment])) };
+}
+
 export function createAccountNotifications({ database, now = Date.now }: { database: DatabaseRuntime; now?: () => number }) {
+  async function updateWithUnread(member: MemberIdentity, action: "read" | "dismiss" | "read-all", id?: unknown) {
+    if (member.blocked || member.administrator || !["read", "dismiss", "read-all"].includes(action) || action !== "read-all" && !notificationId(id)) return null;
+    return accessCodeTransaction(database, async tx => {
+      const at = new Date(now());
+      if (!await authorized(tx, member, at)) return null;
+      const where = visible(member.accountId, at);
+      if (action === "read-all") {
+        await tx.memberNotification.updateMany({ where: { ...where, readAt: null }, data: { readAt: at } });
+        return { unread: 0 };
+      }
+      const owned = { accountId: member.accountId, id: id as string, occurredAt: where.occurredAt };
+      const row = await tx.memberNotification.findFirst({ where: owned, select: { readAt: true, dismissedAt: true } });
+      if (!row) return null;
+      await tx.memberNotification.updateMany({ where: owned, data: {
+        readAt: row.readAt ?? at, ...(action === "dismiss" ? { dismissedAt: row.dismissedAt ?? at } : {}),
+      } });
+      return { unread: await tx.memberNotification.count({ where: { ...where, readAt: null } }) };
+    });
+  }
   return Object.freeze({
     async read(member: MemberIdentity, before?: unknown, summary = false): Promise<AccountNotificationPage | null> {
       if (member.blocked || member.administrator) return null;
@@ -77,39 +108,36 @@ export function createAccountNotifications({ database, now = Date.now }: { datab
           select: { id: true, kind: true, occurredAt: true, expiresAt: true, readAt: true, eventKey: true } });
         const page = rows.slice(0, accountNotificationRules.pageSize), last = page.at(-1);
         const reviewIds = page.filter(row => row.eventKey.startsWith("referral-review:")).map(row => row.eventKey.split(":")[1]).filter(notificationId);
-        const reviews = reviewIds.length ? await tx.referralReviewCase.findMany({ where: { id: { in: reviewIds } },
-          select: { id: true, grantId: true, accountId: true, reason: true, reversal: { select: { holderAccountId: true } } } }) : [];
+        const [reviews, { events, payments }] = await Promise.all([
+          reviewIds.length ? tx.referralReviewCase.findMany({ where: { id: { in: reviewIds } },
+            select: { id: true, grantId: true, accountId: true, reason: true, reversal: { select: { holderAccountId: true } } } }) : [],
+          paymentNoticeRecords(tx, member.accountId, page),
+        ]);
         const grantOwners = reviews.length ? await tx.accessCode.findMany({ where: { id: { in: reviews.map(row => row.grantId) } }, select: { id: true, accountId: true } }) : [];
         const ownerByGrant = new Map(grantOwners.map(row => [row.id, row.accountId]));
         const ownedReviews = new Map(reviews.filter(row => (row.reversal?.holderAccountId ?? ownerByGrant.get(row.grantId) ?? row.accountId) === member.accountId)
           .map(row => [row.id, row]));
         return { unread, items: page.filter(row => accountNotificationKinds.includes(row.kind as AccountNotificationKind)).map(row => {
-          const review = ownedReviews.get(row.eventKey.split(":")[1] ?? "");
+          const [source, sourceId = ""] = row.eventKey.split(":");
+          const review = source === "referral-review" ? ownedReviews.get(sourceId) : undefined;
+          const event = source === "payment-event" ? events.get(sourceId) : undefined;
+          const payment = event ? payments.get(event.submissionId)
+            : source === "payment-approved" || source === "payment-rejected" ? payments.get(sourceId) : undefined;
+          const linkedKind = payment && event && row.kind === "payment-updated" ? checkoutNoticeKind(event.action, event.reason ?? undefined) : null;
+          const kind = row.kind === "payment-rejected" && payment?.method === "flw" && payment.decidedBy === "flutterwave" ? "payment-failed" : linkedKind ?? row.kind as AccountNotificationKind;
           return {
-            id: row.id, kind: row.kind as AccountNotificationKind, occurredAt: row.occurredAt.toISOString(), expiresAt: row.expiresAt?.toISOString() ?? null, read: !!row.readAt,
+            id: row.id, kind, occurredAt: row.occurredAt.toISOString(), expiresAt: row.expiresAt?.toISOString() ?? null, read: !!row.readAt,
             ...(review && referralReviewReasons.includes(review.reason as ReferralReviewReason) ? { relatedCaseId: review.id, reason: review.reason as ReferralReviewReason } : {}),
+            ...(payment ? { relatedPaymentId: payment.id, ...(payment.reference ? { paymentReference: formatPaymentReference(payment.reference) } : {}),
+              ...(kind === "payment-cancelled" && event?.actor === "member" ? { memberCancelled: true as const } : {}) } : {}),
           };
         }), next: rows.length > page.length && last ? `${last.occurredAt.toISOString()}_${last.id}` : null };
       });
     },
     async update(member: MemberIdentity, action: "read" | "dismiss" | "read-all", id?: unknown): Promise<boolean> {
-      if (member.blocked || member.administrator || !["read", "dismiss", "read-all"].includes(action) || action !== "read-all" && !notificationId(id)) return false;
-      return accessCodeTransaction(database, async tx => {
-        const at = new Date(now());
-        if (!await authorized(tx, member, at)) return false;
-        const where = visible(member.accountId, at);
-        if (action === "read-all") {
-          await tx.memberNotification.updateMany({ where: { ...where, readAt: null }, data: { readAt: at } }); return true;
-        }
-        const owned = { accountId: member.accountId, id: id as string, occurredAt: where.occurredAt };
-        const row = await tx.memberNotification.findFirst({ where: owned, select: { readAt: true, dismissedAt: true } });
-        if (!row) return false;
-        await tx.memberNotification.updateMany({ where: owned, data: {
-          readAt: row.readAt ?? at, ...(action === "dismiss" ? { dismissedAt: row.dismissedAt ?? at } : {}),
-        } });
-        return true;
-      });
+      return await updateWithUnread(member, action, id) !== null;
     },
+    updateWithUnread,
     async run() {
       const at = new Date(now()), result = { checked: 0, failed: 0 };
       await purgeReferralReviewEvidence(database, now);

@@ -59,6 +59,11 @@ test("real MySQL payment transactions, budgets, snapshots, assent and retired tr
     assert.equal(result.status, "duplicate"); assert.equal(await count(), before);
     const otherDevice = await payments.view(await member(first.phone), settings); assert.equal(otherDevice.status.reference, a.reference);
     const visible = await payments.view(first, settings); assert.equal(visible.status.reference, a.reference); assert.ok(visible.status.endsAt);
+    const selected = await payments.view(first, row.id);
+    assert.equal(selected.selectedStatus.id, row.id);
+    assert.equal(selected.selectedStatus.reference, a.reference);
+    assert.equal(selected.selectedStatus.status, "approved");
+    assert.equal((await payments.view(second, row.id)).selectedStatus, undefined);
   });
   await t.test("current account assent survives reversal and a new login", async () => {
     const who = await member(); assert.equal((await report(who, fields({ accepted: false }))).status, "invalid");

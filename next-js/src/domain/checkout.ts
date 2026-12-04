@@ -38,8 +38,37 @@ export type CheckoutRequest = { id: string; reference: string; status: string; p
   planName: string; priceUgx: number; durationDays: number; walletUgx: number; referralDays: number; amountToSend: number;
   reportedUgx: number; verifiedUgx: number; remainingUgx: number; excessUgx: number; endsAt: string | null;
   reservationUntil: string | null; reason: string | null; revision: number; checkoutUrl?: string | null;
-  receipts: { id: string; transactionId: string; amountUgx: number; paidAt: string; verified: boolean; disputed: boolean; withdrawn: boolean }[] };
+  submittedAt?: string; receivingNumber?: string | null; decisionActor?: "member" | "admin" | "provider" | "system" | null;
+  canReconfirmWithClosedSales?: boolean;
+  receipts: { id: string; transactionId: string; amountUgx: number; paidAt: string; verified: boolean; disputed: boolean; withdrawn: boolean;
+    canWithdraw?: boolean }[] };
 export type CheckoutView = { availableWalletUgx: number; availableReferralDays: number; lastMethod: string | null; requests: CheckoutRequest[]; flutterwaveAvailable?: boolean };
+
+export function canAttachCheckoutProof(request: CheckoutRequest): boolean {
+  return (request.method === "mtn" || request.method === "airtel") && !!request.reservationUntil
+    && (checkoutOpenStatuses as readonly string[]).includes(request.status) && request.status !== "disputed";
+}
+
+export function awaitingCheckoutProof(request: CheckoutRequest): boolean {
+  return (request.method === "mtn" || request.method === "airtel") && ["pending", "remaining"].includes(request.status)
+    && request.remainingUgx > 0 && !request.receipts.some(receipt => !receipt.withdrawn && !receipt.verified);
+}
+
+export function checkoutRequestLabel(request: CheckoutRequest): string {
+  if (request.method === "flw") {
+    if (request.status === "provider-pending") return "Payment pending";
+    if (request.status === "rejected") return "Payment failed";
+    if (request.status === "cancelled") return "Payment cancelled";
+  }
+  if (request.status === "cancelled") return request.decisionActor === "member" ? "You cancelled this request"
+    : request.decisionActor === "admin" ? "Admin cancelled this request" : "Request cancelled";
+  if (request.status === "pending" && awaitingCheckoutProof(request)) return "Awaiting payment proof";
+  if (request.status === "pending") return "Awaiting approval";
+  if (request.status === "approved") return "Payment successful";
+  if (request.status === "rejected") return "Payment rejected";
+  if (request.status === "reversed") return "Payment reversed";
+  return checkoutLabels[request.status] ?? "Payment status unavailable";
+}
 export function checkoutMethodAvailable(method: string, balances: Pick<CheckoutView, "availableWalletUgx" | "availableReferralDays" | "flutterwaveAvailable">,
   providers: ManualPaymentSettings) {
   if (method === "flw") return balances.flutterwaveAvailable === true;

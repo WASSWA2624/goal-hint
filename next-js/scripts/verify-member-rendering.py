@@ -370,11 +370,11 @@ def user_dashboard(origin):
             no_match(r'action="/api/account/devices"', signed_in)
         if section == "notifications":
             match(r'data-account-notification-feed', body)
-            for label in ["Inbox", "Payment approved", "Payment rejected", "Access activated", "Access ends soon", "Access expired", "1 free day earned", "Mark all as read", "Dismiss"]:
+            for label in ["Inbox", "Payment approved", "Payment rejected", "Subscription activated", "Access ends soon", "Access expired", "1 free day earned", "Mark all as read", "Dismiss"]:
                 match(label, body)
             match(r'data-unread="true"', body)
             footer = match(r'<[^>]+data-record-footer[^>]*>([\s\S]*?)</[^>]+>', body).group(1)
-            match("View payments", footer)
+            match("Payments", footer)
             no_match(r'eventKey|accountId|tokenHash|WhatsApp preferences|/api/account/preferences', body)
         if section == "referrals":
             match(r'data-account-referrals', body)

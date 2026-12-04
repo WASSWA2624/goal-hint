@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createHash, randomUUID } from "node:crypto";
+import { paymentRequestId } from "../../domain/account-navigation.ts";
 import { formatPaymentReference, parseTransactionId, paymentRules, transactionKey, type PaymentFields, type PaymentStatus, type PaymentView } from "../../domain/payment.ts";
 import { validMobilePhone } from "../../domain/phone-mobile.ts";
 import { termsNotice } from "../../domain/terms-notice.ts";
@@ -117,8 +118,9 @@ export function createPayments({ database, config, now = Date.now }: {
     },
 
     /** Account-level: any authenticated, current session of an open account sees the account's latest report (068). */
-    async view(member: MemberIdentity): Promise<PaymentView> {
+    async view(member: MemberIdentity, exactId?: string): Promise<PaymentView> {
       if (member.blocked || member.administrator) return unavailableView;
+      const selectedId = paymentRequestId(exactId);
       return database.transaction(async (tx) => {
         const at = new Date(now());
         const account = await tx.memberAccount.findFirst({ where: { id: member.accountId, phone: member.phone,
@@ -127,18 +129,19 @@ export function createPayments({ database, config, now = Date.now }: {
           select: { creditUgx: true, autoRenew: true, autoRenewPlanId: true } });
         if (!account) return unavailableView;
         const reportOf = { accountId: member.accountId };
-        const shown = { reference: true, status: true, rejectText: true, rejectReason: true, planName: true, priceUgx: true, submittedAt: true, purpose: true,
+        const shown = { id: true, reference: true, status: true, method: true, rejectText: true, rejectReason: true, planName: true, priceUgx: true, submittedAt: true, purpose: true,
           decidedAt: true, reversedAt: true, code: { select: { endsAt: true } } } as const;
-        const [terms, status, history, reserved] = await Promise.all([
+        const [terms, status, history, reserved, selected] = await Promise.all([
           acceptedTerms(tx, member, at),
           tx.paymentSubmission.findFirst({ where: reportOf, orderBy: [{ submittedAt: "desc" }, { id: "desc" }], select: shown }),
           walletHistory(tx, member.accountId),
           reservedWalletCredit(tx, member.accountId),
+          selectedId ? tx.paymentSubmission.findFirst({ where: { ...reportOf, id: selectedId, workflowVersion: 1 }, select: shown }) : null,
         ]);
         const hidden = status ? await tx.paymentSubmission.findFirst({ where: { ...reportOf, purpose: status.purpose === "topup" ? "plan" : "topup" },
           orderBy: [{ submittedAt: "desc" }, { id: "desc" }], select: shown }) : null;
         type Shown = NonNullable<typeof status>;
-        const view = (row: Shown): PaymentStatus => ({ reference: formatPaymentReference(row.reference), status: row.status, rejectText: row.rejectText,
+        const view = (row: Shown): PaymentStatus => ({ id: row.id, reference: formatPaymentReference(row.reference), status: row.status, rejectText: row.method === "flw" ? null : row.rejectText,
           rejectReason: row.rejectReason, planName: row.planName, priceUgx: row.priceUgx, submittedAt: row.submittedAt.toISOString(),
           endsAt: row.code?.endsAt.toISOString() ?? null, purpose: row.purpose === "topup" ? "topup" : "plan" });
         // A newer report of one purpose hides the other's; the hidden one still shows while it waits or once it is decided against later.
@@ -148,7 +151,8 @@ export function createPayments({ database, config, now = Date.now }: {
         const topUp = status?.purpose === "topup" ? status : hidden?.purpose === "topup" ? hidden : null;
         const credit = { balanceUgx: account.creditUgx, availableBalanceUgx: Math.max(0, account.creditUgx - reserved),
           autoRenew: account.autoRenew, autoRenewPlanId: account.autoRenewPlanId, history };
-        return { acceptedTerms: terms, credit, status: status ? view(status) : null, otherStatus, topUpStatus: topUp ? view(topUp) : null };
+        return { acceptedTerms: terms, credit, status: status ? view(status) : null, otherStatus, topUpStatus: topUp ? view(topUp) : null,
+          ...(selected ? { selectedStatus: { ...view(selected), id: selected.id } } : {}) };
       }, { isolationLevel: "RepeatableRead", timeout: 10_000 });
     },
   });

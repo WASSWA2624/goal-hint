@@ -8,6 +8,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   const amount = (value: string | undefined, maximum: number, fallback: number) => value !== undefined && /^\d+$/u.test(value)
     ? Math.min(maximum, Number(value)) : fallback;
   const current = view(), scenario = parameters.scenario?.replace(/[^a-z0-9-]/giu, "").slice(0, 80);
+  const receipt = current.requests.find(request => request.id === parameters.receipt);
+  const cancelled = current.requests.find(request => request.id === parameters.cancelled && request.status === "cancelled");
   const flutterwaveAvailable = parameters.flutterwave === "1" && parameters.receipt !== "missing";
   const providerStatus = parameters.providerStatus;
   const providerPayment: CheckoutRequest | null = providerStatus && ["provider-pending", "cancelled", "rejected"].includes(providerStatus)
@@ -38,6 +40,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
       topUp={parameters.add === "credit"} salesOpen={parameters.sales !== "paused"}
       ordinarySalesOpen={parameters.ordinarySales !== "paused"} returnTo="/en/builder"
       direct={parameters.direct === "1"}
+      receiptId={receipt?.id ?? null} cancelledId={cancelled?.id ?? null} fromCheckout={parameters.from === "checkout"}
       paymentId={providerPayment?.id ?? null} paymentCancelled={parameters.closed === "1"}
       noticeBeforeCheckout={<p data-checkout-notice>Existing trial notice outside Package and Pay.</p>} />
   </SubscribeLayout><details><summary>Sample screenshots for testing</summary>

@@ -14,6 +14,8 @@
 
 **Top up** requires open sales and a usable manual receiver. The Wallet shows recorded and spendable credit, any debt and top-up status. Up to 20 recent entries show the time, change, resulting balance and related payment or access reference. Wallet credit is non-refundable and available for eligible Goal Hint purchases. [Wallet UI](../next-js/src/components/members/account-wallet.tsx), [wallet ledger](../next-js/src/server/members/wallet.ts), [payment methods](payments.md), [checkout](../next-js/src/server/members/checkout.ts).
 
+Manual checkout compares the reported transfer with the quoted cash due after wallet funding, or with the remaining cash due after earlier verified receipts on an existing request. Payment Details and Review show any submitted shortfall or estimated wallet credit on approval. **Manage** opens the exact record in **Account → Payments** for an eligible correction or funding confirmation. [Amount calculation](../next-js/src/components/members/checkout-evidence-entry.ts), [payment records](../next-js/src/components/members/account-payments.tsx).
+
 ### Reservations and ledger
 
 - Active holds reduce spendable credit and earned days to a minimum of zero. Pending manual checkout can hold selected funding for 48 hours. Cancellation or expiry releases the funding and keeps verified receipts for reconciliation. Reconfirmation rechecks the balance and cash remainder before taking a new hold. Disputed requests remain in review. [Checkout rules](../next-js/src/domain/checkout.ts), [reservation and receipt tests](../next-js/tests/checkout.integration.mjs).

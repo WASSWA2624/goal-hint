@@ -4,13 +4,13 @@ import type { ScreenshotMetadata } from "@/domain/payment-screenshot";
 import { manualPaymentProvider, type ManualPaymentSettings } from "../../domain/subscription-settings.ts";
 import { checkoutProviderStep, type WorkflowStep } from "../navigation/workflow-history.ts";
 import { decodeDraftProgress, readDraftMemory, readDraftProgress, writeDraftProgress } from "./draft-storage.ts";
+import type { CheckoutEvidenceFields } from "./checkout-evidence-entry.ts";
 
 export type CheckoutDraft = { requestKey: string; step: WorkflowStep; purpose: CheckoutSelection["purpose"]; planId: string;
   usePackage?: boolean; mobileMethod?: "mtn" | "airtel" | undefined;
   method: CheckoutSelection["method"] | ""; useWallet: boolean; useReferral: boolean; walletUgx: string; referralDays: string; topUpUgx: string;
-  transactionId: string; amountUgx: string; payerPhone: string; paidAt: string; text: string;
-  extracted: Record<string, string | number | null>; originalText: string; accepted: boolean; attachingId: string | null; screenshot?: ScreenshotMetadata | null;
-  editedEvidence?: readonly ("transactionId" | "amountUgx" | "payerPhone")[] };
+  payerPhone: string; text: string; screenshotText: string;
+  accepted: boolean; attachingId: string | null; screenshot?: ScreenshotMetadata | null } & CheckoutEvidenceFields;
 
 export const isCheckoutEvidenceStep = (step: WorkflowStep) => step === 2 || step === 3;
 

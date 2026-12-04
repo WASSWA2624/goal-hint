@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { accountNotificationRules, notificationCursor, subscriptionReminder } from "../src/domain/account-notifications.ts";
+import { accountNotificationRules, checkoutNoticeKind, notificationCursor, subscriptionReminder } from "../src/domain/account-notifications.ts";
 import { createAccountNotifications } from "../src/server/members/account-notifications.ts";
 import { createAccountNotificationsHandler } from "../src/server/members/account-notifications-http.ts";
 import { createMemberAuthFixture } from "./helpers/member-auth-fixture.mjs";
@@ -95,6 +95,40 @@ test("queued activations wait for their start and payment reversal preserves the
   assert.equal(page.items.filter(item => item.kind === "access-activated").length, 1);
   assert.equal(page.items.find(item => item.kind === "payment-approved").id, approvalId);
   assert.equal(page.items.some(item => item.kind === "access-expiring"), false);
+});
+
+test("payment notices link exact owned requests, show verified outcomes and retain legacy notices without guessing", async () => {
+  const f = await fixture(), at = new Date(f.now()), accountId = f.member.accountId;
+  const add = (action, actor, owner = accountId) => {
+    const id = randomUUID(), eventId = randomUUID();
+    f.payments.set(id, { id, accountId: owner, status: "cancelled", reference: "N4KY" });
+    f.paymentEvents.set(eventId, { id: eventId, submissionId: id, action, actor, reason: "private diagnosis" });
+    const notice = randomUUID();
+    f.notifications.set(notice, { id: notice, accountId, eventKey: `payment-event:${eventId}`, kind: "payment-updated", occurredAt: at,
+      dismissedAt: null, withdrawnAt: null, readAt: null });
+    return { id, notice };
+  };
+  const withdrawn = add("evidence_withdrawn", "member"), cancelled = add("cancelled", "member");
+  const foreign = add("correction_requested", "owner", randomUUID());
+  const failedId = randomUUID();
+  f.payments.set(failedId, { id: failedId, accountId, status: "rejected", reference: "QR21", method: "flw", decidedBy: "flutterwave", decidedAt: at });
+  const oldId = randomUUID();
+  f.notifications.set(oldId, { id: oldId, accountId, eventKey: `payment-update:${randomUUID()}`, kind: "payment-updated", occurredAt: at,
+    dismissedAt: null, withdrawnAt: null, readAt: null });
+
+  const page = await f.notificationsService.read(f.member), record = id => page.items.find(item => item.id === id);
+  assert.equal(record(withdrawn.notice).kind, "payment-withdrawn");
+  assert.equal(record(withdrawn.notice).relatedPaymentId, withdrawn.id);
+  assert.equal(record(withdrawn.notice).paymentReference, "PN4KY");
+  assert.equal(record(cancelled.notice).memberCancelled, true);
+  assert.equal(record(foreign.notice).relatedPaymentId, undefined);
+  assert.equal(record(oldId).relatedPaymentId, undefined);
+  assert.equal(page.items.find(item => item.relatedPaymentId === failedId)?.kind, "payment-failed");
+  assert.doesNotMatch(JSON.stringify(page), /private diagnosis|flutterwave|eventKey/iu);
+  assert.equal(checkoutNoticeKind("provider_payment_closed", "rejected"), null);
+  assert.equal(checkoutNoticeKind("reconfirmed"), "payment-resubmitted");
+  assert.deepEqual(await f.notificationsService.updateWithUnread(f.member, "read", withdrawn.notice), { unread: page.unread - 1 });
+  assert.deepEqual(await f.notificationsService.updateWithUnread(f.member, "read", withdrawn.notice), { unread: page.unread - 1 });
 });
 
 test("bounded pagination and 90-day retention do not regenerate dismissed or retired old events", async () => {

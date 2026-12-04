@@ -80,12 +80,14 @@ function SubscribeSignIn({ locale, returnTo, settings }: { locale: string; retur
 }
 /** startWithTopUp opens the form on Add credit (the account page's link); a signed-out visitor always sees plans. */
 export function SubscribeFlow(props: Parameters<typeof LegacySubscribeFlow>[0] & { salesOpen?: boolean; ordinarySalesOpen?: boolean; referralsOpen?: boolean;
-  noticeBeforeCheckout?: ReactNode; direct?: boolean; paymentId?: string | null; paymentCancelled?: boolean }) {
+  noticeBeforeCheckout?: ReactNode; direct?: boolean; paymentId?: string | null; paymentCancelled?: boolean;
+  receiptId?: string | null; cancelledId?: string | null; fromCheckout?: boolean }) {
   return props.account && props.view?.checkout ? <CheckoutFlow locale={props.locale} settings={props.settings} plans={props.plans}
     account={props.account} initialView={props.view.checkout} topUp={props.startWithTopUp ?? false}
     salesOpen={props.salesOpen ?? true} ordinarySalesOpen={props.ordinarySalesOpen ?? true} referralsOpen={props.referralsOpen ?? true}
     noticeBeforeCheckout={props.noticeBeforeCheckout} direct={props.direct ?? false} returnTo={props.returnTo}
-    paymentId={props.paymentId ?? null} paymentCancelled={props.paymentCancelled ?? false} /> : <LegacySubscribeFlow {...props} />;
+    paymentId={props.paymentId ?? null} paymentCancelled={props.paymentCancelled ?? false} receiptId={props.receiptId ?? null}
+    cancelledId={props.cancelledId ?? null} fromCheckout={props.fromCheckout ?? false} /> : <LegacySubscribeFlow {...props} />;
 }
 function LegacySubscribeFlow({ locale, settings, plans, account, view, returnTo, userAgent, startWithTopUp = false }: {
   locale: string; settings: PublicSubscriptionSettings; plans: readonly SubscriptionPlanView[];
@@ -94,7 +96,7 @@ function LegacySubscribeFlow({ locale, settings, plans, account, view, returnTo,
   const m = createMessages(locale), router = useRouter(), ids = useId();
   const desktop = useDesktopLayout();
   const networks = useMemo(() => (["mtn", "airtel"] as const).filter((key) => manualPaymentProvider(settings, key).reason === null), [settings]);
-  const initial = useMemo<PaymentDraft>(() => ({ purpose: startWithTopUp && account ? "topup" : "plan", planId: plans[0]?.id ?? "", topUpAmount: "", payerPhone: account?.phone ?? "256",
+  const initial = useMemo<PaymentDraft>(() => ({ purpose: startWithTopUp && account ? "topup" : "plan", planId: plans[0]?.id ?? "", topUpAmount: "", payerPhone: "",
     network: networks.find((network) => network === networkForPrefix(account?.phone ?? "")) ?? networks[0] ?? "", transactionId: "", accepted: false }), [account, networks, plans, startWithTopUp]);
   const restored = useSyncExternalStore(subscribeNothing, clientReady, serverReady);
   const scope = account?.draftScope ?? account?.id;

@@ -5,6 +5,8 @@ import { rememberContextArrival, rememberContextOrigin, returnToContext } from "
 import { backToWorkflowStep, checkoutProviderStep, workflowPage, workflowStep, writeWorkflowStep } from "../src/components/navigation/workflow-history.ts";
 import { loadCheckoutDraft, restoredCheckoutStep, saveCheckoutDraft } from "../src/components/members/checkout-draft.ts";
 import { clearProtectedDrafts, decodeDraftProgress, readDraftProgress } from "../src/components/members/draft-storage.ts";
+import { prepareSubscriptionReturn, rememberSubscriptionOrigin, restoreSubscriptionPosition, subscriptionBrowseHistory } from "../src/components/members/subscription-origin.ts";
+import { feedNavigationStorageKey, readFeedCheckpoints, writeFeedCheckpoint } from "../src/domain/feed-navigation.ts";
 
 const origin = "https://goalhint.test";
 const subscription = `${origin}/en/subscribe?add=credit#plans`;
@@ -129,4 +131,42 @@ test("restored payment steps recover safely when choices or evidence are gone", 
   assert.equal(restoredCheckoutStep(3, { ...state, methodAvailable: false }), 1);
   assert.equal(restoredCheckoutStep(3, { ...state, validPackage: false }), 0);
   assert.equal(restoredCheckoutStep(checkoutProviderStep, { ...state, methodAvailable: false }), checkoutProviderStep);
+});
+
+test("purchase list restoration consumes the matching position only after confirmed return", t => {
+  const store = new Map();
+  const location = { pathname: "/en/matches" };
+  const history = { state: {}, replaceState(state) { this.state = state; } };
+  for (const [name, value] of Object.entries({ sessionStorage: { getItem: key => store.get(key) ?? null, setItem: (key, item) => store.set(key, item),
+    removeItem: key => store.delete(key) }, location, history })) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => previous ? Object.defineProperty(globalThis, name, previous) : delete globalThis[name]);
+  }
+  const feed = "/en/matches?when=yesterday", slips = "/en/slips?period=yesterday&status=all";
+  const checkpoint = { entryId: "matches-1", href: feed, queryKey: "en?when=yesterday", firstPage: 1, lastPage: 3, scrollY: 901,
+    focusFixtureId: null, paginationVersion: null, createdAt: Date.now() };
+  store.set(feedNavigationStorageKey, writeFeedCheckpoint([], checkpoint, checkpoint.createdAt));
+  for (const [href, key, position] of [[feed, subscriptionBrowseHistory.feed, { href: feed, entryId: "matches-1" }],
+    [slips, subscriptionBrowseHistory.slips, { href: slips, depth: 3, scrollY: 1440 }]]) {
+    location.pathname = href.split("?")[0];
+    history.state = key === subscriptionBrowseHistory.slips ? { [key]: position } : {};
+    rememberSubscriptionOrigin(href);
+    store.delete(feedNavigationStorageKey);
+    history.state = { router: "current" };
+    restoreSubscriptionPosition(href, key);
+    assert.equal(history.state[key], undefined);
+    prepareSubscriptionReturn(href);
+    restoreSubscriptionPosition("/en/matches", key);
+    assert.equal(history.state[key], undefined);
+    restoreSubscriptionPosition(href, key);
+    assert.deepEqual(history.state, { router: "current", [key]: position });
+    if (key === subscriptionBrowseHistory.feed) {
+      const [restored] = readFeedCheckpoints(store.get(feedNavigationStorageKey), Date.now());
+      assert.equal(restored.lastPage, 3);
+      assert.equal(restored.scrollY, 901);
+      store.delete(feedNavigationStorageKey);
+    }
+    assert.equal(store.size, 0);
+  }
 });

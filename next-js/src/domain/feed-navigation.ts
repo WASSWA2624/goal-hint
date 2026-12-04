@@ -3,6 +3,7 @@ import { feedQueryRules } from "./feed-query.ts";
 
 export const restorationRules = Object.freeze({ maximumEntries: 20, maximumAgeMilliseconds: 30 * 60 * 1000 });
 export const feedNavigationRules = Object.freeze({ maximumCharacters: 65_536, maximumScroll: 10_000_000 });
+export const feedNavigationStorageKey = "goal-hint.feed-navigation.v1";
 const page = z.number().int().min(1).max(feedQueryRules.maximumPage);
 export const feedCheckpointSchema = z.strictObject({
   entryId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/u), queryKey: z.string().min(1).max(4096),

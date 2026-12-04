@@ -1,7 +1,9 @@
 import { reviewReturnPath } from "./payment-alerts.ts";
 import { adminLandingPath } from "./admin-navigation.ts";
 import { parseBestSlipPublicRank } from "./best-slip-odds-bands.ts";
-import { parseReportingDate } from "./calendar.ts";
+import { getReportingDate, parseReportingDate, utcInstantFromEpochMilliseconds } from "./calendar.ts";
+import { bestSlipsRangeFields, parseBestSlipsQuery } from "./best-slips-query.ts";
+import { feedQueryKeys, parseFeedPageGrouping, parseFeedQuery } from "./feed-query.ts";
 import { bestSlipsHref, builderHref, localePath, matchesHref } from "./navigation-paths.ts";
 import { publicBestSlipPath } from "./public-best-slip.ts";
 
@@ -40,15 +42,43 @@ export function memberReturnPath(value: unknown): string | null {
 
 /** A subscription journey can return only to public or premium features. */
 export function subscriptionReturnPath(value: unknown): string | null {
-  if (typeof value !== "string" || value.length > 512 || /\s/u.test(value)) return null;
+  if (typeof value !== "string" || value.length > 1536 || /[\\\s\p{Cc}#]/u.test(value)) return null;
   const slips = bestSlipsHref();
   if (value === "/en/best-slips") return slips;
   if ([localePath(), memberHomePath, slips, builderHref()].includes(value)) return value;
+  const browse = subscriptionBrowseReturn(value);
+  if (browse) return browse;
   const published = /^\/en\/(?:slips|best-slips)\/(\d{4}-\d{2}-\d{2})\/([1-9]\d{0,10})$/u.exec(value);
   if (!published) return sharedSlipReturnPath(value) ?? matchReturnPath(value);
   const rank = parseBestSlipPublicRank(published[2]!);
   if (rank === null) return null;
   try { return publicBestSlipPath("en", parseReportingDate(published[1]), rank); } catch { return null; }
+}
+
+const slipQueryKeys = new Set(["period", "status", "oddsBand", "from", "to", "page", "cursor", "summary", ...bestSlipsRangeFields]);
+
+/** Carry only actual Matches and Slips filters on known list routes. */
+export function subscriptionBrowseReturn(value: string): string | null {
+  if (!/^\/en\/(?:matches|slips|predictions\/\d{4}-\d{2}-\d{2})(?:\?|$)/u.test(value)
+    || value.length > 1536 || /[\\\s\p{Cc}#]/u.test(value)) return null;
+  const url = new URL(value, "https://goal-hint.invalid"), query = url.searchParams;
+  if ([...query.values()].some(entry => /[\p{Cc}]/u.test(entry))) return null;
+  const today = getReportingDate(utcInstantFromEpochMilliseconds(Date.now()));
+  try {
+    if (url.pathname === bestSlipsHref()) {
+      if ([...query.keys()].some(key => !slipQueryKeys.has(key))) return null;
+      parseBestSlipsQuery(query, today);
+    } else {
+      const routeDate = url.pathname.startsWith("/en/predictions/") ? url.pathname.slice("/en/predictions/".length) : undefined;
+      if ([...query.keys()].some(key => !feedQueryKeys.has(key) && key !== "groupBy" && key !== "groupSort")) return null;
+      parseFeedPageGrouping(query);
+      const filters = new URLSearchParams(query);
+      filters.delete("groupBy"); filters.delete("groupSort");
+      parseFeedQuery(filters, { today, providerOdds: true, ...(routeDate ? { routeDate } : {}) });
+    }
+    const path = url.pathname + url.search;
+    return path.length <= 1536 ? path : null;
+  } catch { return null; }
 }
 
 export function matchReturnPath(value: unknown): string | null {

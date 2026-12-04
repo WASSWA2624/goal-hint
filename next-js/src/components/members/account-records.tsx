@@ -38,25 +38,27 @@ const Workspace = styled(RecordWorkspace)`
 `;
 
 export function AccountRecords<T extends { id: string }>({ title, items, row, detail, actions, toolbar, pagination, continuation, empty, feedback,
-  busy, hashPrefix, locale = "en" }: {
+  busy, hashPrefix, linkedId, onBack, onOpen, locale = "en" }: {
   title: string; items: readonly T[]; row: (item: T) => ReactNode; detail: (item: T) => ReactNode; actions?: (item: T) => ReactNode;
   toolbar?: ReactNode; pagination?: ReactNode; continuation?: ReactNode; empty?: ReactNode; feedback?: ReactNode; busy?: boolean;
-  hashPrefix?: string; locale?: string;
+  hashPrefix?: string; linkedId?: string | null; onBack?: () => void; onOpen?: (item: T) => void; locale?: string;
 }) {
   const id = useId();
-  const [selectedId, setSelectedId] = useState<string>();
+  const [selectedId, setSelectedId] = useState(linkedId ?? undefined);
   const list = useRef<HTMLOListElement>(null);
-  const { detailOpen, openDetail, closeDetail } = useRecordView({ accountHistory: true });
+  const { detailOpen, openDetail, closeDetail } = useRecordView({ accountHistory: true, initiallyOpen: !!linkedId });
   const selected = items.find(item => item.id === selectedId) ?? items[0];
   const footer = selected && actions?.(selected);
   const restoreLinkedRecord = useEffectEvent((allowHash: boolean) => {
     const historySelection = accountRecordSelection();
     const item = items.find(candidate => candidate.id === historySelection)
+      ?? (allowHash && linkedId ? items.find(candidate => candidate.id === linkedId) : undefined)
       ?? (allowHash && hashPrefix ? items.find(candidate => window.location.hash === `#${hashPrefix}${candidate.id}`) : undefined);
     if (item) {
       setSelectedId(item.id);
       const trigger = list.current?.querySelector<HTMLButtonElement>(`button[data-account-record-id="${CSS.escape(item.id)}"]`);
       openDetail(trigger, { pushHistory: false });
+      onOpen?.(item);
     }
   });
   useEffect(() => {
@@ -69,7 +71,7 @@ export function AccountRecords<T extends { id: string }>({ title, items, row, de
       window.removeEventListener("hashchange", restore);
       window.removeEventListener("popstate", onPop);
     };
-  }, [hashPrefix]);
+  }, [hashPrefix, linkedId]);
 
   return <Workspace $compact $detailOpen={detailOpen && !!selected} data-account-records data-account-records-empty={!items.length || undefined} aria-labelledby={id} aria-busy={busy || undefined}>
     <RecordHead><h2 id={id}>{title}</h2></RecordHead>
@@ -82,6 +84,7 @@ export function AccountRecords<T extends { id: string }>({ title, items, row, de
             aria-current={selected?.id === item.id || undefined} onClick={event => {
               setSelectedId(item.id);
               openDetail(event.currentTarget, { selection: item.id });
+              onOpen?.(item);
             }}>{row(item)}</RecordItem>
         </li>)}
         {continuation && <li>{continuation}</li>}
@@ -89,7 +92,7 @@ export function AccountRecords<T extends { id: string }>({ title, items, row, de
       {pagination && <RecordListFooter>{pagination}</RecordListFooter>}
     </RecordList>
     {selected && <RecordDetails aria-labelledby={id}>
-      <RecordBack onClick={closeDetail}>{createMessages(locale).text("details.backToList")}</RecordBack>
+      <RecordBack onClick={event => { onBack?.(); closeDetail(event); }}>{createMessages(locale).text("details.backToList")}</RecordBack>
       <RecordCard>
         <RecordScroll><RecordBody>{detail(selected)}</RecordBody></RecordScroll>
         {footer && <RecordFooter>{footer}</RecordFooter>}

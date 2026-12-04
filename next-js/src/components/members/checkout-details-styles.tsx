@@ -34,17 +34,24 @@ export const CheckoutMessageField = styled(FloatingField)`
   }
 `;
 
-export const CheckoutTranscriptionStatus = styled.div`
+export const CheckoutEvidenceGroup = styled.fieldset`
+  display: grid; gap: var(--gh-spacing-2); min-inline-size: 0; margin: 0; padding: var(--gh-spacing-2_5);
+  border: ${({ theme }) => theme.border.thin} solid ${({ theme }) => theme.color.border};
+  border-radius: ${({ theme }) => theme.radius.surface};
+  &[aria-invalid="true"] { border-color: ${({ theme }) => theme.color.outcome.incorrect.text}; }
+  legend { padding-inline: var(--gh-spacing-1); font-weight: ${({ theme }) => theme.typography.weight.bold}; }
+  [data-proof-alternative] { justify-self: center; color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-caption); }
+`;
+
+export const CheckoutEvidenceMessage = styled.p<{ $error?: boolean }>`
+  margin: 0;
+  color: ${({ theme, $error }) => $error ? theme.color.outcome.incorrect.text : theme.color.mutedText};
+  font-size: var(--gh-font-secondary); line-height: var(--gh-leading-reading);
+`;
+
+export const CheckoutReviewConfirmation = styled.div`
   display: grid; gap: var(--gh-spacing-1); min-inline-size: 0;
-  color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-secondary); line-height: var(--gh-leading-reading);
-  > strong { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gh-spacing-1_5); color: ${({ theme }) => theme.color.text}; }
-  [data-ocr-confidence] { margin-inline-start: auto; font-weight: var(--gh-weight-body); color: ${({ theme }) => theme.color.mutedText}; }
-  svg { inline-size: var(--gh-size-4); block-size: var(--gh-size-4); flex: none; }
-  p { margin: 0; overflow-wrap: anywhere; }
-  details { min-inline-size: 0; }
-  summary { cursor: pointer; }
-  details p { white-space: pre-wrap; margin-block-start: var(--gh-spacing-2); }
-  dl { display: grid; gap: var(--gh-spacing-1); margin: var(--gh-spacing-2) 0 0; }
-  dl > div { display: flex; justify-content: space-between; gap: var(--gh-spacing-2); }
-  dd { margin: 0; }
+  > label { display: flex; align-items: flex-start; gap: var(--gh-spacing-2); }
+  input { flex: none; margin-block-start: var(--gh-spacing-1); }
+  > p { margin: 0; color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-secondary); }
 `;

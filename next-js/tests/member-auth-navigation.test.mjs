@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { matchReturnPath, memberAuthPath, memberHomePath, memberLandingPath, memberLoginPath, memberReturnPath, signedOutPath } from "../src/domain/member-navigation.ts";
+import { matchReturnPath, memberAuthPath, memberHomePath, memberLandingPath, memberLoginPath, memberReturnPath, signedOutPath, subscriptionReturnPath } from "../src/domain/member-navigation.ts";
 import { subscriptionHref } from "../src/domain/subscription-navigation.ts";
 
 const sharedSlip = `/s/${"a".repeat(32)}`;
@@ -32,6 +32,21 @@ test("authentication links keep a validated journey separate from the requested 
       assert.equal(url.searchParams.get("view"), view);
     }
   }
+});
+
+test("checkout carries filtered list URLs through both auth and signed-in entry", () => {
+  for (const target of ["/en/matches?when=last-7-days&status=finished&page=2&groupBy=league", "/en/predictions/2026-11-30?result=all",
+    "/en/slips?period=yesterday&status=all&oddsBand=5-10&page=2"]) {
+    assert.equal(subscriptionReturnPath(target), target);
+    for (const signedIn of [true, false]) {
+      const url = new URL(subscriptionHref(signedIn, target), "https://goal-hint.test");
+      assert.equal(url.searchParams.get("return"), target);
+      assert.equal(url.searchParams.get("checkout"), "1");
+    }
+  }
+  for (const invalid of ["//outside.test/en/matches", "/en/matches/../account", "/en/matches?return=https%3A%2F%2Foutside.test",
+    "/en/slips?oddsBand=made-up", "/en/matches?q=%0a", "/en/matches#private", "/fr/matches", "/en/predictions/2026-02-30"])
+    assert.equal(subscriptionReturnPath(invalid), null);
 });
 
 test("authentication and logout land on Matches while role-specific deep links stay constrained", () => {

@@ -2,6 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { inspectAppLayout } from "./verify-layout-bounds.mjs";
+import { verifyAccountPaymentManagement } from "./verify-account-payment-management.mjs";
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -16,7 +17,7 @@ async function assertProgress(page, expected, current) {
 }
 
 const endpoint = /\/api\/account\/checkout(?:\?.*)?$/u;
-const widths = [320, 390, 1024, 1440];
+const widths = [320, 390, 768, 1024, 1440];
 const themes = ["light", "dark"];
 const providerNames = { mtn: "MTN Mobile Money", airtel: "Airtel Money" };
 const registeredSteps = ["Package", "Pay"];
@@ -161,17 +162,20 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory } = {}) 
       document.querySelector("[data-manual-provider-step] [data-payment-destination]")?.getAttribute("aria-busy") === "false");
     const value = await manual.locator("[data-pay-recipient]").textContent();
     assert(value.replace(/\D/gu, "").endsWith(suffix), "Wrong receiving number");
-    assert(/Names:\s*SYNTHETIC (MTN|AIRTEL) PAYEE/u.test(await destination.innerText()), "Show the registered receiving name.");
+    assert(/^SYNTHETIC (MTN|AIRTEL) PAYEE$/u.test(await destination.locator("[data-pay-recipient-name]").textContent()), "Show the registered receiving name.");
+    const copy = destination.getByRole("button", { name: "Copy receiving number", exact: true });
+    assert(await copy.isVisible(), "Offer the full receiving-number copy action.");
   }
 
   try {
-    for (const mode of themes) for (const width of [390, 1440]) {
+    for (const mode of themes) for (const width of [320, 390, 768, 1440]) {
       await open({ mode, width });
       assert(!await pay.locator("[data-pay-wallet], [data-pay-earned-days]").count(), "Hide zero balances.");
       await openManual();
       await assertProgress(page, manualSteps, "Pay");
       await chooseProvider("mtn");
       await recipient("901");
+      assert(await manual.getByText("UGX 5,000", { exact: true }).count() === 1, "Show the amount to transfer once.");
       await inspectCheckout(page, "[data-manual-provider-step]", mode + " " + width + " manual layout");
       await capturePay(page, outputDirectory, "manual-" + width + "-" + mode);
       await chooseProvider("airtel");
@@ -198,10 +202,8 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory } = {}) 
     await panel.dispose();
     changedQuote = true;
     await manual.locator("[data-pay-continue]").click();
-    const changed = page.getByRole("dialog", { name: "Check payment details" });
-    await changed.getByText(/Transfer details changed/u).waitFor();
+    await page.getByRole("alert").filter({ hasText: /Transfer details changed/u }).waitFor();
     assert(!await step(3).count(), "Changed receiving details must stop progression.");
-    await changed.getByRole("button", { name: "OK", exact: true }).click();
     await page.reload({ waitUntil: "domcontentloaded" });
     await manual.waitFor();
     await recipient("902");
@@ -261,21 +263,105 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory } = {}) 
     await step(3).waitFor();
     await assertProgress(page, manualSteps, "Payment Details");
     const message = step(3).getByRole("textbox", { name: "Transaction message" });
-    await message.fill("MTN Mobile Money payment successful. Paid UGX 5,000. Transaction ID: 888877776666. To: 0700000901.");
     const transaction = step(3).getByRole("textbox", { name: "Transaction ID" });
-    await transaction.focus();
+    const payer = step(3).getByRole("textbox", { name: "Number used to pay" });
+    assert(await payer.inputValue() === "", "Manual payment never inherits the registered phone number.");
+    await step(3).getByRole("button", { name: "Next", exact: true }).click();
+    await step(3).getByText("Message or screenshot required.", { exact: true }).waitFor();
+    assert(await step(3).getByRole("group", { name: "Proof of payment" }).getAttribute("aria-invalid") === "true"
+      && !await message.getAttribute("aria-invalid"), "Mark the evidence group rather than separate proof sources.");
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      readText: () => Promise.reject(new DOMException("Denied", "NotAllowedError")),
+      read: () => Promise.reject(new DOMException("Denied", "NotAllowedError")),
+    } }));
+    await step(3).getByRole("button", { name: "Paste", exact: true }).click();
+    await step(3).getByText("Paste into the message field.", { exact: true }).waitFor();
+    assert(await message.evaluate(element => element === document.activeElement), "Clipboard fallback focuses native text input.");
+    await step(3).getByRole("button", { name: "Paste photo", exact: true }).click();
+    await step(3).getByText("Paste here or upload a photo.", { exact: true }).waitFor();
+    assert(!await page.getByRole("dialog").count(), "Clipboard permission failures use inline fallback.");
+    const photo = await page.request.get(origin + "/checkout-samples/not-payment.png");
+    assert(photo.ok(), "The synthetic unrelated photo is available.");
+    const file = { name: "not-payment.png", mimeType: "image/png", buffer: await photo.body() };
+    const upload = page.waitForEvent("filechooser");
+    await step(3).getByRole("button", { name: "Upload photo", exact: true }).click();
+    await (await upload).setFiles(file);
+    await step(3).getByText("Add a payment screenshot or message.", { exact: true }).waitFor({ timeout: 45_000 });
+    assert(await transaction.inputValue() === "" && await message.inputValue() === "", "An unrelated photo never fills evidence fields.");
+    await step(3).getByRole("button", { name: "Remove", exact: true }).click();
+    await step(3).getByText("Message or screenshot required.", { exact: true }).waitFor();
+    await page.evaluate(async () => {
+      const screenshot = await (await fetch("/checkout-samples/another-payment.png")).blob();
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+        read: async () => [{ types: ["image/png"], getType: async () => screenshot }],
+      } });
+    });
+    await step(3).getByRole("button", { name: "Paste photo", exact: true }).click();
+    await step(3).getByRole("button", { name: "Cancel reading", exact: true }).click();
+    await step(3).getByText("Message or screenshot required.", { exact: true }).waitFor();
+    assert(await transaction.inputValue() === "", "An aborted OCR read cannot fill evidence fields.");
+    await step(3).getByRole("button", { name: "Paste photo", exact: true }).click();
+    const photoPreview = step(3).getByRole("button", { name: "Preview payment screenshot" });
+    await photoPreview.waitFor({ timeout: 45_000 });
+    await photoPreview.click();
+    const photoDialog = page.getByRole("dialog", { name: "Payment screenshot", exact: true });
+    await photoDialog.getByRole("img", { name: "Payment screenshot", exact: true }).waitFor();
+    await photoDialog.getByRole("button", { name: "Close preview", exact: true }).click();
+    await page.evaluate(() => Object.defineProperty(navigator, "userAgent", { configurable: true, value: "GoalHintNative/android" }));
+    const camera = page.waitForEvent("filechooser");
+    await step(3).getByRole("button", { name: "Take photo", exact: true }).click();
+    const capture = await camera;
+    assert(await capture.element().getAttribute("capture") === "environment", "Mobile photo capture opens the camera input.");
+    const replacement = await page.request.get(origin + "/checkout-samples/valid-payment.png");
+    assert(replacement.ok(), "The synthetic replacement is available.");
+    await capture.setFiles({ name: "valid-payment.png", mimeType: "image/png", buffer: await replacement.body() });
+    await page.getByRole("dialog", { name: "Replace screenshot?", exact: true })
+      .getByRole("button", { name: "Replace screenshot", exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('[data-payment-step="3"] [id$="-transactionId"]')?.value === "888877776666", null,
+      { timeout: 45_000 });
+    await step(3).getByRole("button", { name: "Remove", exact: true }).click();
+    assert(await transaction.inputValue() === "", "Removing the screenshot clears its extracted ID.");
+    checks.push("manual proof validation, clipboard fallback, photo paste, camera handoff, replacement and OCR cancellation");
+
+    const messageFor = amount => `MTN Mobile Money payment successful. Paid UGX ${amount}. Transaction ID: 888877776666. To: 0700000901.`;
+    await message.fill(messageFor("4,000"));
+    await step(3).getByText("UGX 1,000 remaining", { exact: true }).waitFor();
+    await message.fill(messageFor("5,000"));
+    assert(!await step(3).getByText(/remaining|Wallet credit on approval/u).count(), "Exact payment needs no adjustment hint.");
+    await message.fill(messageFor("6,000"));
+    await step(3).getByText("Wallet credit on approval: UGX 1,000", { exact: true }).waitFor();
     assert(await transaction.inputValue() === "888877776666", "The transaction message populates the manual evidence fields.");
+    await transaction.fill("888877776665");
+    await step(3).getByRole("button", { name: "Clear transaction message" }).click();
+    assert(await transaction.inputValue() === "888877776665", "Clearing proof preserves a manually corrected ID.");
+    assert(await step(3).getByRole("textbox", { name: "Amount paid (UGX)" }).inputValue() === "", "Clearing proof invalidates the extracted amount.");
+    await transaction.fill("888877776666");
+    await message.fill(messageFor("6,000"));
+    await payer.fill("0700000999");
     await step(3).getByRole("button", { name: "Next", exact: true }).click();
     await step(4).waitFor();
     await assertProgress(page, manualSteps, "Review");
     assert((await step(4).innerText()).includes("888877776666"), "Manual review shows the transfer evidence.");
+    await step(4).getByText(/Wallet credit on approval/u).waitFor();
+    assert(await step(4).locator("[data-checkout-support]").count() === 1 && !await step(4).getByText(/OCR|reading confidence/iu).count(),
+      "Review shows one support section and keeps extraction diagnostics private.");
+    for (const colorScheme of themes) for (const width of [320, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await page.waitForFunction(theme => getComputedStyle(document.documentElement).colorScheme === theme, colorScheme);
+      await inspectCheckout(page, '[data-payment-step="4"]', colorScheme + " " + width + " review layout");
+    }
     await confirm("purchase").check();
     const response = page.waitForResponse(result => endpoint.test(result.url()) && checkoutPayload(result.request())?.action === "confirm");
     await submit.click();
     const saved = await response;
     assert(saved.ok() && (await saved.json()).status === "pending" && submissions === 1,
       "Manual receipt awaits administrator approval.");
-    checks.push("manual receipt entry, review and submission");
+    await page.getByRole("heading", { name: "Awaiting approval", exact: true }).waitFor();
+    const manage = new URL(await page.getByRole("link", { name: "Manage", exact: true }).getAttribute("href"), origin);
+    assert(manage.pathname === "/en/account" && manage.searchParams.get("payment") === (await saved.json()).id && !await page.getByRole("dialog").count(),
+      "An overpayment submits directly and Manage links the exact existing request.");
+    checks.push("manual underpayment, stale evidence, disclosed overpayment and exact Manage after submission");
     return checks;
   } finally {
     releaseQuote?.();
@@ -407,9 +493,7 @@ export async function verifyFlutterwaveCheckout(page, { origin, outputDirectory 
     failQuote = true;
     await open("light", 390);
     await selectPackage();
-    const unavailable = page.getByRole("dialog", { name: "Check payment details" });
-    await unavailable.getByText("Synthetic quote unavailable.").waitFor();
-    await unavailable.getByRole("button", { name: "OK", exact: true }).click();
+    await page.getByRole("alert").filter({ hasText: "Couldn’t open payment. Try again." }).waitFor();
     await acceptRegisteredPayment("mtn");
     assert(await continueButton.isDisabled(), "A failed quote blocks Continue.");
     failQuote = false;
@@ -440,32 +524,32 @@ export async function verifyFlutterwaveCheckout(page, { origin, outputDirectory 
     assert(providerVisits === 2 && payments.length === 2, "Each network follows a single provider redirect.");
     checks.push("MTN and Airtel authorization redirects and charge payloads");
 
-    for (const [status, heading] of [["provider-pending", "Flutterwave payment pending"], ["cancelled", "Flutterwave payment cancelled"]]) {
+    for (const [status, heading] of [["provider-pending", "Payment pending"], ["cancelled", "Payment cancelled"]]) {
       await open("dark", 390, { providerStatus: status, ...(status === "provider-pending" ? { closed: "1" } : {}) });
       await page.getByRole("heading", { name: heading }).waitFor();
       assert(!await page.locator("[data-package-selection]").count(), "Provider status takes precedence over the picker.");
       assert(!await page.getByRole("button", { name: "Add payment / correction" }).count(), "Automatic payment skips manual evidence.");
       if (status === "provider-pending") {
         await page.getByText(/Checkout was closed/u).waitFor();
-        await page.getByRole("button", { name: "Continue on Flutterwave" }).waitFor();
+        await page.getByRole("button", { name: "Continue payment" }).waitFor();
         await page.getByRole("button", { name: "Check payment status" }).click();
         await page.waitForFunction(() => document.querySelector('[data-checkout-status="provider-pending"]')?.getAttribute("aria-busy") === "false");
         assert(statusChecks === 1, "A pending attempt can be checked.");
       } else {
-        await page.getByRole("button", { name: "Choose a payment method" }).click();
+        await page.getByRole("button", { name: "New purchase" }).click();
         await page.locator("[data-package-selection]").waitFor();
       }
       checks.push(status + " recovery");
     }
     await open("dark", 390, { providerStatus: "provider-pending", receipt: "missing" });
-    await page.getByRole("button", { name: "Continue on Flutterwave" }).waitFor();
+    await page.getByRole("button", { name: "Continue payment" }).waitFor();
     assert(!await form.count(), "An existing pending session remains resumable without enabling new charges.");
     checks.push("pending continuation after receipt setting removal");
     for (const [mode, width, support] of [["light", 390, "both"], ["dark", 1440, "both"],
       ["light", 320, "email-fallback"], ["dark", 390, "whatsapp-only"], ["dark", 1024, "none"]]) {
       await open(mode, width, { providerStatus: "rejected", ...(support === "both" ? {} : { support }) });
       const failed = page.locator('[data-checkout-status="rejected"]');
-      await failed.getByRole("heading", { name: "Flutterwave payment failed" }).waitFor();
+      await failed.getByRole("heading", { name: "Payment failed" }).waitFor();
       assert(await failed.getByText("PTEST-FLW", { exact: true }).isVisible(), "Keep the failed payment reference.");
       assert(!await failed.getByText(/Synthetic provider failure detail|We could not verify a successful payment/iu).count()
         && !await failed.getByRole("button", { name: /Check payment status|Choose a payment method/u }).count(),
@@ -474,12 +558,12 @@ export async function verifyFlutterwaveCheckout(page, { origin, outputDirectory 
       const call = failed.getByRole("link", { name: "Call admin", exact: true });
       const emailAdmin = failed.getByRole("link", { name: "Email admin", exact: true });
       if (support === "none") {
-        assert(await failed.getByRole("link").count() === 0, "Show only configured support channels.");
+        assert(await failed.locator("[data-checkout-support]").count() === 0, "Show only configured support channels.");
       } else {
         const link = new URL(await whatsapp.getAttribute("href"));
         const message = link.searchParams.get("text");
-        assert(link.hostname === "wa.me" && link.pathname === "/256700000904" && /Flutterwave payment.*did not complete/iu.test(message)
-          && /Weekly/u.test(message) && /UGX 5,000/u.test(message) && /PTEST-FLW/u.test(message) && !/PIN|charged/iu.test(message),
+        assert(link.hostname === "wa.me" && link.pathname === "/256700000904" && /payment was unsuccessful/iu.test(message)
+          && /Weekly/u.test(message) && /UGX 5,000/u.test(message) && /PTEST-FLW/u.test(message) && !/Flutterwave|PIN|charged/iu.test(message),
         "Address the WhatsApp draft to configured support and include the payment context.");
       }
       assert(support === "both" ? await call.getAttribute("href") === "tel:+256700000903" : !await call.count(),
@@ -490,6 +574,7 @@ export async function verifyFlutterwaveCheckout(page, { origin, outputDirectory 
       if (outputDirectory && support === "both") {
         await failed.screenshot({ path: join(outputDirectory, "failed-" + width + "-" + mode + ".png") });
       }
+      await failed.getByRole("button", { name: "New purchase", exact: true }).click();
       await selectPackage();
       await form.waitFor();
       await assertProgress(page, registeredSteps, "Pay");
@@ -521,6 +606,10 @@ if (import.meta.main) {
       for (const check of checks) process.stdout.write("PASS " + check + "\n");
       await page.close();
     }
+    const account = await browser.newPage();
+    await verifyAccountPaymentManagement(account, origin);
+    process.stdout.write("PASS exact account payment, support, provider recovery, withdrawal and cancellation\n");
+    await account.close();
   } finally {
     await browser.close();
   }

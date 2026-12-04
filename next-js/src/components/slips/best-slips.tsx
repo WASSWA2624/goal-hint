@@ -3,10 +3,11 @@
 import { memo, useCallback, useMemo, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { AppBrandBar } from "@/components/navigation/app-brand-bar";
+import { SubscriptionListOrigin } from "@/components/members/prediction-unlock";
 import { TextLink } from "@/components/ui/controls";
 import { Stack } from "@/components/ui/layout";
 import { useDesktopLayout } from "@/components/ui/use-desktop-layout";
-import { matchesHref } from "@/domain/navigation";
+import { bestSlipsHref, matchesHref } from "@/domain/navigation";
 import type { SlipsBrowseResult } from "@/domain/best-slips";
 import { bestSlipsPageSearch } from "@/domain/best-slips-query";
 import { bestSlipBand } from "@/domain/best-slip-odds-bands";
@@ -71,9 +72,11 @@ export function BestSlips({ result, locale, signedIn = false, initialRead = fals
     </Stack></CriteriaPanel> :
       <SlipMatchRefreshProvider slips={watchedSlips} initialStates={initialStates} enabled={desktop && browse.entitled} editorial onAccessRevoked={browse.revokeAccess}
         {...(content.summary?.asOf !== undefined ? { initialAsOf: content.summary.asOf } : {})}>
-        <div tabIndex={-1} aria-busy={browse.updating}><SlipList data-slip-list>{content.slips.map(view => <div key={slipViewKey(view)} data-slip-key={slipViewKey(view)}>
-          <MemoBestSlipCard view={view} day={content.day} locale={locale} signedIn={content.access?.signedIn ?? signedIn} />
-        </div>)}</SlipList></div>
+        <SubscriptionListOrigin signedIn={content.access?.signedIn ?? signedIn} returnTo={bestSlipsHref(locale) + bestSlipsPageSearch(browse.displayQuery)}>
+          <div tabIndex={-1} aria-busy={browse.updating}><SlipList data-slip-list>{content.slips.map(view => <div key={slipViewKey(view)} data-slip-key={slipViewKey(view)}>
+            <MemoBestSlipCard view={view} day={content.day} locale={locale} signedIn={content.access?.signedIn ?? signedIn} />
+          </div>)}</SlipList></div>
+        </SubscriptionListOrigin>
       </SlipMatchRefreshProvider>}
     <BestSlipsPagination onShowMore={browse.showMore} hasMore={browse.hasMore} loading={browse.loadingMore}
       failed={browse.appendError} disabled={browse.updating} locale={locale} scope={bestSlipsPageSearch(browse.displayQuery)}

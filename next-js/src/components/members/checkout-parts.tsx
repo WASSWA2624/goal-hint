@@ -2,13 +2,15 @@
 import styled from "styled-components";
 import { textFieldSurface } from "@/components/ui/filled-surfaces";
 import type { CheckoutQuote } from "@/domain/checkout";
-import { fundingAmounts } from "@/domain/checkout";
 import { formatUgx } from "@/domain/subscription-plans";
-import { supportContactsOf, type SupportContactSettings } from "@/domain/support-contacts";
-import { telHref, waHref } from "@/domain/phone";
-import { WizardReview } from "./payment-wizard";
+import type { SupportContactSettings } from "@/domain/support-contacts";
+import { paymentSupportLinks, type PaymentSupportContext } from "@/domain/payment-support";
+import { ChatIcon, ChevronLeftIcon, ChevronRightIcon, PhoneIcon } from "@/components/ui/icons";
+import { media } from "@/styles/theme";
+import { WizardActions, WizardReview } from "./payment-wizard";
 import { Button, TextInput, focusTreatment } from "@/components/ui/controls";
 import { CriteriaDialog, type CriteriaDialogProps } from "@/components/ui/criteria-dialog";
+import { ActionLink, HelpTitle } from "./subscribe-styles";
 
 export function CheckoutDialog(props: CriteriaDialogProps) {
   return <CriteriaDialog {...props} />;
@@ -52,19 +54,20 @@ export function CheckoutFundingInput({ label, value, maximum, maxLabel, disabled
     onChange={event => onValueChange(event.target.value)} trailing={<MaxButton type="button" variant="quiet" aria-label={maxLabel}
       disabled={disabled || maximum === 0 || value !== "" && Number(value) === maximum} onClick={() => onValueChange(String(maximum))}>Max</MaxButton>} />;
 }
-export const CheckoutPayee = styled.div`
-  display: grid; gap: var(--gh-spacing-0_5); padding-block-start: var(--gh-spacing-2); margin-block-start: var(--gh-spacing-1_5);
-  border-block-start: 0;
-  > div { display: flex; align-items: center; gap: var(--gh-spacing-2); min-inline-size: 0; }
-  strong { font-size: var(--gh-font-heading); line-height: var(--gh-size-7); font-variant-numeric: tabular-nums; }
-  small { color: ${({ theme }) => theme.color.mutedText}; overflow-wrap: anywhere; font-size: var(--gh-font-body); line-height: var(--gh-size-4_5); }
-  button { flex: none; min-inline-size: var(--gh-size-9); min-block-size: var(--form-control-height); padding: var(--gh-spacing-1_5); }
-  button svg { inline-size: var(--gh-size-4_5); block-size: var(--gh-size-4_5); }
-`;
 export const CheckoutActions = styled.div`
   display: flex; flex-wrap: wrap; gap: var(--gh-spacing-2); min-inline-size: 0;
   > button, > a { min-block-size: var(--form-control-height); }
 `;
+export function CheckoutStepActions({ onBack, onNext, disabled, advanceDisabled, label = "Next" }: {
+  onBack: () => void; onNext?: () => void; disabled?: boolean; advanceDisabled?: boolean; label?: string;
+}) {
+  return <WizardActions>
+    <Button type="button" variant="secondary" disabled={disabled} onClick={onBack}><ChevronLeftIcon />Back</Button>
+    <Button type={onNext ? "button" : "submit"} disabled={disabled || advanceDisabled} onClick={onNext} data-pay-continue={!!onNext || undefined}>
+      {label}{label === "Next" && <ChevronRightIcon />}
+    </Button>
+  </WizardActions>;
+}
 export const CheckoutEvidenceField = styled.div`
   display: grid; gap: var(--gh-spacing-1_5); min-inline-size: 0; inline-size: 100%;
   > header { display: flex; align-items: center; justify-content: space-between; gap: var(--gh-spacing-2); }
@@ -85,8 +88,11 @@ export const CheckoutScreenshot = styled.div`
   button { min-block-size: var(--form-control-height); padding: var(--gh-spacing-1_5) var(--gh-spacing-2_5); font-size: var(--gh-font-body); }
   svg { inline-size: var(--gh-size-4_5); block-size: var(--gh-size-4_5); }
   p { margin: 0; color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-body); line-height: var(--gh-size-4_5); }
-  [data-screenshot-actions] { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gh-spacing-2); }
-  [data-screenshot-actions] > button { inline-size: 100%; min-inline-size: 0; padding-inline: var(--gh-spacing-1_5); font-size: var(--gh-font-secondary); white-space: nowrap; }
+  [data-screenshot-actions] { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--gh-size-28)), 1fr)); gap: var(--gh-spacing-2); }
+  [data-screenshot-actions] > button {
+    inline-size: 100%; min-inline-size: 0; padding-inline: var(--gh-spacing-1_5);
+    font-size: var(--gh-font-secondary); white-space: normal; overflow-wrap: anywhere;
+  }
   @media (max-width: ${({ theme }) => theme.viewport[25]}) { [data-screenshot-actions] > button > svg { display: none; } }
   [data-screenshot-preview] { display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: var(--gh-spacing-2); }
   [data-screenshot-preview] > button:last-child { flex: none; min-block-size: var(--form-control-height); padding: var(--gh-spacing-1) var(--gh-spacing-2); }
@@ -109,26 +115,46 @@ export function CheckoutPaySummary({ quote: q }: { quote: CheckoutPayPreview }) 
     {q.walletUgx > 0 && q.amountToSend > 0 && <small>Package {formatUgx(q.priceUgx)} · wallet {formatUgx(q.walletUgx)}</small>}
   </PayLine>;
 }
-export function FundingBreakdown({ quote: q, reportedUgx }: { quote: Pick<CheckoutQuote, "purpose" | "planName" | "priceUgx" | "durationDays" | "referralDays" | "walletUgx" | "amountToSend">; reportedUgx?: number }) {
-  const amounts = fundingAmounts(q.priceUgx, q.walletUgx, reportedUgx ?? 0);
+export function FundingBreakdown({ quote: q, reportedUgx, verifiedUgx = 0, amountNotice }: {
+  quote: Pick<CheckoutQuote, "purpose" | "planName" | "priceUgx" | "durationDays" | "referralDays" | "walletUgx" | "amountToSend">;
+  reportedUgx?: number; verifiedUgx?: number; amountNotice?: string;
+}) {
+  const cashDue = Math.max(0, q.amountToSend - verifiedUgx);
   return <div data-funding-breakdown>
     <WizardReview>
       {q.purpose === "referral" ? <div><dt>Earned days</dt><dd>{q.referralDays} {q.referralDays === 1 ? "day" : "days"}</dd></div> : <>
-        <div><dt>{q.purpose === "topup" ? "Wallet top-up" : "Package price"}</dt><dd>{q.planName} · {formatUgx(q.priceUgx)}</dd></div>
+        {q.purpose === "plan" && <div><dt>Package</dt><dd>{q.planName}</dd></div>}
+        {q.durationDays > 0 && <div><dt>Access</dt><dd>{q.durationDays} {q.durationDays === 1 ? "day" : "days"}{q.referralDays > 0 ? ` + ${q.referralDays} earned ${q.referralDays === 1 ? "day" : "days"}` : ""}</dd></div>}
+        <div><dt>{q.purpose === "topup" ? "Top-up amount" : "Package price"}</dt><dd>{formatUgx(q.priceUgx)}</dd></div>
         {q.walletUgx > 0 && <div><dt>Wallet contribution</dt><dd>{formatUgx(q.walletUgx)}</dd></div>}
-        {q.durationDays > 0 && <div><dt>Access time</dt><dd>{q.durationDays} purchased {q.durationDays === 1 ? "day" : "days"}{q.referralDays > 0 ? ` + ${q.referralDays} earned ${q.referralDays === 1 ? "day" : "days"}` : ""}</dd></div>}
       </>}
-      <div><dt>{q.amountToSend > 0 ? "Amount to send" : "Cash due"}</dt><dd><strong>{formatUgx(q.amountToSend)}</strong></dd></div>
+      {verifiedUgx > 0 && <div><dt>Previously verified</dt><dd>{formatUgx(verifiedUgx)}</dd></div>}
+      {cashDue > 0 && reportedUgx !== cashDue && (q.walletUgx > 0 || verifiedUgx > 0) && <div><dt>Cash due</dt><dd>{formatUgx(cashDue)}</dd></div>}
       {reportedUgx !== undefined && <div><dt>Amount paid</dt><dd>{formatUgx(reportedUgx)}</dd></div>}
-      {reportedUgx !== undefined && amounts.remainingUgx > 0 && <div><dt>Remaining if confirmed</dt><dd>{formatUgx(amounts.remainingUgx)}</dd></div>}
     </WizardReview>
+    {amountNotice && <p role="status">{amountNotice}</p>}
   </div>;
 }
-export function CheckoutSupport({ settings, reference }: { settings: SupportContactSettings; reference: string }) {
-  const contacts = supportContactsOf(settings), call = contacts.find(c => c.calls), whatsapp = contacts.find(c => c.whatsapp);
-  const text = `Please help with payment request ${reference}.`;
-  return <CheckoutActions data-checkout-support>
-    {whatsapp && <a href={waHref(whatsapp.phone, text)}>WhatsApp admin</a>}
-    {call && <><a href={telHref(call.phone)}>Call admin</a><a href={`sms:+${call.phone}?body=${encodeURIComponent(text)}`}>SMS admin</a></>}
-  </CheckoutActions>;
+const PaymentSupport = styled.section`
+  display: grid; gap: var(--gh-spacing-2); min-inline-size: 0;
+  margin-block-start: var(--gh-spacing-4); padding-block-start: var(--gh-spacing-3);
+  border-block-start: ${({ theme }) => theme.border.thin} solid ${({ theme }) => theme.color.border};
+  h3 { margin: 0; }
+  > div { display: grid; gap: var(--gh-spacing-2); }
+  ${media.desktop} { > div { display: flex; flex-wrap: wrap; } }
+`;
+
+export function CheckoutSupport({ settings, context }: {
+  settings: SupportContactSettings; context: PaymentSupportContext;
+}) {
+  const links = paymentSupportLinks(settings, context);
+  if (!links.whatsapp && !links.call && !links.text) return null;
+  return <PaymentSupport aria-label="Payment support" data-checkout-support>
+    <HelpTitle as="h3">Need help with your payment?</HelpTitle>
+    <div>
+      {links.whatsapp && <ActionLink href={links.whatsapp} variant="secondary" data-analytics-ignore><ChatIcon />WhatsApp admin</ActionLink>}
+      {links.call && <ActionLink href={links.call} variant="secondary" data-analytics-ignore><PhoneIcon />Call admin</ActionLink>}
+      {links.text && <ActionLink href={links.text} variant="secondary" data-analytics-ignore><ChatIcon />Text admin</ActionLink>}
+    </div>
+  </PaymentSupport>;
 }

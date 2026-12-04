@@ -1,15 +1,28 @@
 "use client";
 
 import styled from "styled-components";
+import { createContext, useContext, useMemo, type MouseEvent, type ReactNode } from "react";
 import Link from "@/components/navigation/navigation-link";
 import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { ButtonLink } from "@/components/ui/controls";
 import { LockIcon } from "@/components/ui/icons";
 import { subscriptionHref } from "@/domain/subscription-navigation";
 import { createMessages, type Messages } from "@/i18n/messages";
+import { rememberSubscriptionOrigin } from "./subscription-origin";
 
 type UnlockTarget = "prediction" | "slip" | "builder";
 type UnlockActionProps = { locale?: string; signedIn?: boolean; returnTo?: string; target?: UnlockTarget };
+
+const UnlockOrigin = createContext<{ href: string; onClick(event: MouseEvent<HTMLAnchorElement>): void } | null>(null);
+export const useSubscriptionListOrigin = () => useContext(UnlockOrigin);
+
+/** List cards share the current list's checkout destination. Detail links retain their own destination. */
+export function SubscriptionListOrigin({ signedIn, returnTo, children }: { signedIn: boolean; returnTo: string; children: ReactNode }) {
+  const value = useMemo(() => ({ href: subscriptionHref(signedIn, returnTo), onClick(event: MouseEvent<HTMLAnchorElement>) {
+    if (event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) rememberSubscriptionOrigin(returnTo);
+  } }), [signedIn, returnTo]);
+  return <UnlockOrigin value={value}>{children}</UnlockOrigin>;
+}
 
 export function unlockLabel(messages: Messages, target: UnlockTarget, signedIn: boolean) {
   return messages.text(target === "builder" ? "paywall.unlockSlipBuilder"
@@ -72,7 +85,8 @@ const AccessButton = styled(ButtonLink)<{ $embedded: boolean }>`
 export function UnlockButton({ locale = "en", signedIn = false, returnTo = "/en", target = "prediction", compact = false, cardTitle }:
   UnlockActionProps & { compact?: boolean; cardTitle?: string }) {
   const text = unlockLabel(createMessages(locale), target, signedIn);
-  return <AccessButton href={subscriptionHref(signedIn, returnTo)} prefetch={false} variant="secondary" $embedded={compact}
+  const origin = useSubscriptionListOrigin();
+  return <AccessButton href={origin?.href ?? subscriptionHref(signedIn, returnTo)} {...(origin ? { onClick: origin.onClick } : {})} prefetch={false} variant="secondary" $embedded={compact}
     data-unlock-button data-unlock-card={cardTitle ? "" : undefined} aria-label={cardTitle ? `${text}: ${cardTitle}` : undefined}>
     <LockIcon aria-hidden="true" /><span>{text}</span>
   </AccessButton>;

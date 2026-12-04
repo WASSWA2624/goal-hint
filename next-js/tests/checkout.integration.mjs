@@ -620,12 +620,37 @@ test("checkout accounting and concurrent receipt reconciliation on real MySQL", 
     const after = await review.detail(request.id);
     assert.equal(after.claims[0].original.text, original.original.text);
     assert.equal(after.claims[0].amountUgx, 5000); assert.ok(Array.isArray(after.claims[0].corrections));
-    assert.equal((await checkout.withdraw(who, request.id, before.claims[0].id)).ok, true);
-    assert.equal((await checkout.read(who)).requests[0].receipts[0].withdrawn, true);
+    const withdrawn = await checkout.withdraw(who, request.id, before.claims[0].id);
+    assert.equal(withdrawn.ok, true);
+    assert.equal(withdrawn.value.revision, after.revision + 1);
+    assert.equal(withdrawn.value.status, request.status);
+    assert.equal(withdrawn.value.receipts[0].withdrawn, true);
+    assert.equal(withdrawn.value.receipts[0].canWithdraw, false);
+    assert.deepEqual(await checkout.withdraw(who, request.id, before.claims[0].id), withdrawn);
+    assert.equal(await database.query(tx => tx.paymentEvent.count({ where: { submissionId: request.id, action: "evidence_withdrawn" } })), 1);
+    assert.deepEqual((await checkout.read(who, request.id)).requests[0], withdrawn.value);
     assert.equal((await checkout.attach(who, request.id, corrected)).ok, true);
     assert.equal((await verify(request.id, 5000)).ok, true);
     assert.equal((await checkout.withdraw(who, request.id, before.claims[0].id)).ok, false);
     assert.equal((await act(request.id, { action: "approve-checkout" })).ok, true);
+  });
+  await t.test("an exact older manual request stays available to its holder", async () => {
+    const who = await member(), other = await member();
+    const selected = await submit(who);
+    const cancellation = await checkout.cancel(who, selected.id);
+    assert.equal(cancellation.ok, true);
+    assert.equal(cancellation.value.decisionActor, "member");
+    const row = await database.query(tx => tx.paymentSubmission.findUniqueOrThrow({ where: { id: selected.id } }));
+    await database.query(tx => tx.paymentSubmission.createMany({ data: Array.from({ length: 20 }, (_, index) => ({
+      ...row, id: randomUUID(), requestKey: null, reference: `0Q${String(index).padStart(2, "0")}`,
+      submittedAt: new Date(+row.submittedAt + index + 1),
+    })) }));
+    assert.equal((await checkout.read(who)).requests.some(request => request.id === selected.id), false);
+    const exact = (await checkout.read(who, selected.id)).requests.find(request => request.id === selected.id);
+    assert.equal(exact.status, "cancelled");
+    assert.equal(exact.receivingNumber, selected.receivingNumber);
+    assert.equal(exact.receipts[0].transactionId, selected.receipts[0].transactionId);
+    assert.equal((await checkout.read(other, selected.id)).requests.some(request => request.id === selected.id), false);
   });
   await t.test("concurrent distinct wallet confirmations cannot spend the same funds twice", async () => {
     const who = await member(); await fund(who, 5000);

@@ -91,18 +91,18 @@ def compact_status_rendering(origin):
         assert "a synthetic review interval" not in visible_status
         links = [(unescape(href), unescape(re.sub(r'<[^>]+>', "", re.sub(r'<svg\b[\s\S]*?</svg>', "", body))).strip())
             for href, body in re.findall(r'<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)</a>', html)]
-        # Both responsive contact variants are present in SSR; compare their
-        # destinations rather than counting CSS-hidden copies as extra actions.
-        calls = list(dict.fromkeys(href for href, label in links if label == "Call"))
-        chats = list(dict.fromkeys(href for href, label in links if label == "WhatsApp"))
+        calls = [href for href, label in links if label == "Call admin"]
+        texts = [href for href, label in links if label == "Text admin"]
+        chats = [href for href, label in links if label == "WhatsApp admin"]
         assert calls == ([] if state in ["pending-whatsapp-only", "pending-no-contact"] else ["tel:+256700000903"]), state
+        assert len(texts) == len(calls), state
         assert len(chats) == (0 if state in ["pending-call-only", "pending-no-contact"] else 1), state
         if chats:
             chat = urlsplit(chats[0])
             assert chat.scheme == "https" and chat.netloc == "wa.me" and chat.path == "/256700000904"
             text = parse_qs(chat.query)["text"][0]
-            context = ["5000", "Weekly"] if status == "pending" else ["was not approved" if status == "rejected" else "was reversed"]
-            assert all(value in text for value in ["PFAKE", "256 700 000 101", *context]), text
+            assert all(value in text for value in ["PFAKE", "Weekly", "UGX 5,000"]), text
+            assert "256 700 000 101" not in text, text
         assert len(set(link for link in links if link[1] == "Contact support")) == (1 if state == "pending-no-contact" else 0), "Report cards expose the configured contact channels directly."
         if state == "pending-no-contact": assert ("/en/contact", "Contact support") in links
         if status == "rejected":
@@ -110,7 +110,7 @@ def compact_status_rendering(origin):
             assert reason in visible_status, "The rejection reason must remain visible without opening details."
         if status == "reversed": assert "Access from this payment has ended." in visible_status
         assert re.sub(r'<[^>]+>', "", html).count("More details") == 1, "One visible More details entry is enough."
-        assert "Need help?" not in html, "The compact status must not repeat the support entry below the card."
+        assert html.count("data-checkout-support") == (0 if state == "pending-no-contact" else 1), state
         assert not re.search(r'<button\b[^>]*>\s*Change\s*</button>', html), "Account controls do not belong in the payment status."
 
 
@@ -150,19 +150,19 @@ def account_reports(origin):
     for state in ["pending", "pending-active", "pending-call-only", "pending-no-contact", "rejected", "rejected-fallback", "reversed"]:
         html = visible_html(request(origin, f"/en/account?state={state}&section=payments").text)
         status = state.split("-")[0]
-        notice = re.search(rf'<section\b[^>]*data-payment-status="{status}"[^>]*>([\s\S]*?)</section>', html)
+        notice = re.search(r'<section\b[^>]*data-record-details[^>]*>([\s\S]*?)</article>', html)
         assert notice, state
         text = unescape(re.sub(r'<[^>]+>', "", notice.group(1)))
-        assert "UGX 5,000" in text and "ref PFAKE" in text, (state, text)
-        if status == "pending": assert "for the Weekly plan is waiting for approval" in text and "Checking usually takes a synthetic review interval" in text, text
-        if status == "rejected": assert "was not approved" in text and ("We couldn't find this payment in our wallet." if state == "rejected-fallback" else "Synthetic rejection reason") in text, text
-        if status == "reversed": assert "was reversed. Access from this payment has ended." in text, text
-        links = [(unescape(href), unescape(re.sub(r'<[^>]+>', "", body)).strip()) for href, body in re.findall(r'<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)</a>', notice.group(1))]
-        links = list(dict.fromkeys((href, "Call admin" if label == "Call" else label) for href, label in links))
+        assert "UGX 5,000" in text and "PFAKE" in text and "Weekly" in text, (state, text)
+        if status == "pending": assert "awaiting admin approval" in text and "Checking usually takes a synthetic review interval" in text, text
+        if status == "rejected": assert ("We couldn't find this payment in our wallet." if state == "rejected-fallback" else "Synthetic rejection reason") in text, text
+        if status == "reversed": assert "Access from this payment has ended." in text, text
+        links = [(unescape(href), unescape(re.sub(r'<[^>]+>', "", re.sub(r'<svg\b[\s\S]*?</svg>', "", body))).strip())
+            for href, body in re.findall(r'<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)</a>', notice.group(1))]
         labels = [label for _, label in links]
         if state == "pending-no-contact": assert links == [("/en/contact", "Contact support")], links
-        elif state == "pending-call-only": assert links == [("tel:+256700000903", "Call admin")], links
-        else: assert labels == ["Call admin", "WhatsApp"] and links[0][0] == "tel:+256700000903" and links[1][0].startswith("https://wa.me/256700000904?text="), links
+        elif state == "pending-call-only": assert labels == ["Call admin", "Text admin"] and links[0][0] == "tel:+256700000903", links
+        else: assert labels == ["WhatsApp admin", "Call admin", "Text admin"] and links[0][0].startswith("https://wa.me/256700000904?text=") and links[1][0] == "tel:+256700000903", links
         overview = visible_html(request(origin, f"/en/account?state={state}").text)
         summary = re.search(r'<section\b[^>]*data-subscription-summary="(active|inactive)"[^>]*>([\s\S]*?)</section>', overview)
         assert summary and summary.group(1) == ("active" if state.endswith("-active") else "inactive"), state

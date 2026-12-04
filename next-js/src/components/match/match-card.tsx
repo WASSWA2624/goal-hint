@@ -1,7 +1,7 @@
 "use client";
 
 import { CircleMinusIcon, StarIcon } from "@/components/ui/icons";
-import { UnlockButton, unlockLabel } from "@/components/members/prediction-unlock";
+import { UnlockButton, unlockLabel, useSubscriptionListOrigin } from "@/components/members/prediction-unlock";
 import { subscriptionHref } from "@/domain/subscription-navigation";
 
 import Link from "@/components/navigation/navigation-link";
@@ -676,7 +676,8 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
   const unlockReturnTo = accessReturnTo ?? detailHref;
   const unlockTarget = accessReturnTo ? "slip" : "prediction";
   const accessLabel = gated ? unlockLabel(messages, unlockTarget, signedIn) : null;
-  const targetHref = gated ? subscriptionHref(signedIn, unlockReturnTo) : detailHref;
+  const listOrigin = useSubscriptionListOrigin();
+  const targetHref = gated ? listOrigin?.href ?? subscriptionHref(signedIn, unlockReturnTo) : detailHref;
   const publicChance = gatedForecast?.probabilities.find((entry) => entry.family === shownFamily)?.probability;
   const publicChanceLabel = publicChance === undefined ? "—" : messages.number(publicChance, { style: "percent", maximumFractionDigits: 0 });
   const homeName = fixture.homeTeam.name?.trim(), awayName = fixture.awayTeam.name?.trim();
@@ -901,7 +902,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
         liveClock={fixture.liveClock ?? null} awaitingResult={awaitingResult} kickoffPassed={kickoffPassed} compactMatch={phoneFeed}
         regulationOnly={regulationOnly} exactSettlement={exactSettlement} flatText={groupedFeed} />
     </Result>
-    {!offline && interactive && !feedLocked && <Open data-match-open href={targetHref} prefetch={false}
+    {!offline && interactive && !feedLocked && <Open data-match-open href={targetHref} {...(gated && listOrigin ? { onClick: listOrigin.onClick } : {})} prefetch={false}
       title={gated ? undefined : absenceTitle ?? (phoneFeed ? forecastDescription ?? reason : pickDescription || null) ?? undefined}>
       <VisuallyHidden>{gated ? `${accessLabel}: ${title}` : messages.text("match.analysisLabel", { home, away })}</VisuallyHidden><ChevronIcon />
     </Open>}

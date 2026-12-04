@@ -2,7 +2,8 @@
 
 import { useId, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/controls";
-import { CardIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, CopyIcon, PhoneIcon } from "@/components/ui/icons";
+import { CardIcon, CheckIcon, ChevronRightIcon, CopyIcon } from "@/components/ui/icons";
+import { useCopyFeedback } from "@/components/ui/use-copy-feedback";
 import type { FlutterwaveNetwork } from "@/domain/flutterwave-checkout";
 import { informationHref } from "@/domain/navigation-paths";
 import { formatPhone, localUgandaPhone } from "@/domain/phone";
@@ -11,17 +12,17 @@ import { formatPlanLength, formatUgx, type SubscriptionPlanView } from "@/domain
 import { manualPaymentProvider } from "@/domain/subscription-settings";
 import { createMessages } from "@/i18n/messages";
 import type { CheckoutDraft } from "./checkout-draft";
-import type { CheckoutPayPreview } from "./checkout-parts";
+import { CheckoutStepActions, type CheckoutPayPreview } from "./checkout-parts";
 import { MobileMoneyLogo } from "./mobile-money-logo";
 import { Assent } from "./subscribe-styles";
 import {
-  PayAmount, PayChoiceList, PayDirectForm, PayEyebrow, PayFooter, PayLayout, PayMethod, PayMethods, PayNote,
-  PayPackage, PayProvider, PayProviderMark, PayProviders, PayRecipient, PayRecipientActions, PayRewards,
-  PayTextAction, PayTransfer, PayTransferHeading, PayTransferOverview, PayTransferSlot, PayWallet,
+  PayAmount, PayChoiceList, PayDirectForm, PayLayout, PayMethod, PayMethods, PayNote, PayPrimary,
+  PayPackage, PayProvider, PayProviderMark, PayProviders, PayRecipient, PayRecipientDetails, PayRewards,
+  PayTextAction, PayTransfer, PayTransferCard, PayTransferHeading, PayTransferSlot, PayWallet,
 } from "./checkout-pay-styles";
 
-const providers = [{ method: "mtn", name: "MTN Mobile Money", shortName: "MTN", transferName: "MTN MoMo" },
-  { method: "airtel", name: "Airtel Money", shortName: "Airtel", transferName: "Airtel Money" }] as const;
+const providers = [{ method: "mtn", name: "MTN Mobile Money", shortName: "MTN" },
+  { method: "airtel", name: "Airtel Money", shortName: "Airtel" }] as const;
 type Network = typeof providers[number]["method"];
 
 function CheckoutNetworks({ label, name, selected, disabled, settings, onChange }: {
@@ -74,7 +75,7 @@ export function CheckoutRegisteredPayment({ locale, accepted, onAccept, busy, qu
     <Assent><input type="checkbox" required disabled={busy} checked={accepted} onChange={event => onAccept(event.currentTarget.checked)} />
       <span>{m.text("checkout.flutterwave.acceptTerms")} <a href={informationHref("terms", locale)} target="_blank" rel="noopener">{m.text("account.terms")}</a>.</span>
     </Assent>
-    <Button type="submit" disabled={!canContinue}>{m.text("subscribe.wizard.continue")}</Button>
+    <PayPrimary type="submit" disabled={!canContinue}>{m.text("subscribe.wizard.continue")}</PayPrimary>
     {!quoteReady && !quotePending && <Button type="button" variant="secondary" disabled={busy} onClick={onRetry}>{m.text("checkout.flutterwave.retryQuote")}</Button>}
   </PayDirectForm>;
 }
@@ -114,7 +115,6 @@ export function CheckoutPay({ locale, registeredPhone, plan, settings, manualSte
   const registered = method === "flw" && flutterwaveAvailable;
   const manualReady = ordinarySalesOpen && providers.some(({ method }) => !manualPaymentProvider(settings, method).reason);
   const selectedProvider = providers.find(provider => provider.method === method);
-  const methodReady = ordinarySalesOpen && (walletOnly || !!selectedProvider && !manualPaymentProvider(settings, selectedProvider.method).reason);
   const walletAvailable = ordinarySalesOpen && !!plan && availableWalletUgx > 0 &&
     (availableWalletUgx >= plan.priceUgx || manualReady);
   const [currency, amount] = plan ? formatUgx(plan.priceUgx).split(" ") : ["", "—"];
@@ -124,7 +124,7 @@ export function CheckoutPay({ locale, registeredPhone, plan, settings, manualSte
         <strong data-pay-package-part="name">{plan?.name ?? "Choose a package"}</strong>
         <span data-pay-package-part="duration">{plan ? formatPlanLength(plan.durationDays) : "—"}</span>
       </div>
-      <strong data-pay-package-part="amount">{currency && <span>{currency}</span>}{currency && " "}{amount}</strong>
+      {!manualStep && <strong data-pay-package-part="amount">{currency && <span>{currency}</span>}{currency && " "}{amount}</strong>}
       <PayTextAction type="button" variant="quiet" disabled={disabled} onClick={onChangePackage} data-pay-package-part="change">Change package</PayTextAction>
     </PayPackage>
     <PayMethods aria-label="Payment methods" data-pay-methods>
@@ -168,52 +168,46 @@ export function CheckoutPay({ locale, registeredPhone, plan, settings, manualSte
       </PayRewards>}
     </PayMethods>
     {children && <PayTransferSlot data-pay-transfer-slot>{children}</PayTransferSlot>}
-    {(manualStep || walletOnly) && <PayFooter>
-      <PayTextAction type="button" variant="quiet" disabled={disabled} onClick={manualStep ? onBackToPay : onChangePackage}><ChevronLeftIcon />Back</PayTextAction>
-      <div><Button type="button" disabled={disabled || !plan || !methodReady} onClick={onContinue} data-pay-continue>
-        {walletOnly ? "Review payment" : "I’ve paid — continue"}<ChevronRightIcon />
-      </Button>{walletOnly && <PayNote>Confirm before using your wallet</PayNote>}</div>
-    </PayFooter>}
+    {(manualStep || walletOnly) && <CheckoutStepActions onBack={manualStep ? onBackToPay : onChangePackage}
+      disabled={disabled} onNext={onContinue} label={walletOnly ? "Review payment" : "Next"} />}
   </PayLayout>;
 }
 
 /** Keep provider fields mounted while the caller revalidates current server-provided values. */
-export function CheckoutPayTransfer({ quote, availableWalletUgx, pending, failed, copied, onCopy }: {
+export function CheckoutPayTransfer({ quote, availableWalletUgx, pending, failed }: {
   quote: CheckoutPayPreview;
   availableWalletUgx: number;
   pending: boolean;
   failed: boolean;
-  copied: boolean;
-  onCopy: () => void;
 }) {
   const walletOnly = quote.method === "wallet" && quote.amountToSend === 0;
-  const provider = providers.find(item => item.method === quote.method);
+  const receiver = quote.method === "mtn" || quote.method === "airtel" ? quote.recipient : null;
+  const { copy, status: copyStatus } = useCopyFeedback(quote.recipient ?? "");
   return <PayTransfer aria-label="Payment details" aria-live="polite" aria-atomic="true" aria-busy={pending} data-payment-destination>
-    {walletOnly ? <>
+    {walletOnly ? <PayTransferCard>
       <PayTransferHeading><CardIcon />Pay from your wallet</PayTransferHeading>
       <PayAmount data-pay-amount>{formatUgx(quote.walletUgx)}</PayAmount>
       <PayNote>Your balance covers this package. No Mobile Money transfer is needed.</PayNote>
       <PayNote>{formatUgx(Math.max(0, availableWalletUgx - quote.walletUgx))} will remain in your wallet.</PayNote>
       {failed && <PayNote role="alert">Payment details could not be confirmed. Check your connection and try again.</PayNote>}
-    </> : <>
-      <PayTransferOverview data-pay-transfer-overview>
-        <PayTransferHeading><PhoneIcon />{provider ? `Send with ${provider.transferName}` : "Amount to pay"}</PayTransferHeading>
-        <PayEyebrow>Receiving number</PayEyebrow>
+    </PayTransferCard> : <>
+      <PayTransferCard>
+        <PayTransferHeading>{quote.purpose === "topup" ? "Top-up amount" : "Amount to transfer"}</PayTransferHeading>
         <PayAmount data-pay-amount>{formatUgx(quote.amountToSend)}</PayAmount>
-        <strong data-pay-recipient>{quote.recipient ? localUgandaPhone(quote.recipient) : "—"}</strong>
-      </PayTransferOverview>
-      {quote.walletUgx > 0 && <PayNote data-pay-wallet-breakdown>{formatUgx(quote.priceUgx)} package − {formatUgx(quote.walletUgx)} wallet</PayNote>}
-      <PayRecipient>
-        <PayRecipientActions>
-          <strong>Names: {quote.recipientName ?? "—"}</strong>
-          <Button type="button" variant="secondary" disabled={pending || failed || !provider || !quote.recipient} onClick={onCopy}
-            aria-label={copied ? "Number copied" : `Copy ${provider?.transferName ?? "payment"} receiving number`}>
-            {copied ? <CheckIcon /> : <CopyIcon />}{copied ? "Copied" : "Copy"}
-          </Button>
-        </PayRecipientActions>
-        {failed && <PayNote role="alert">Payment details could not be confirmed. Check your connection and try again.</PayNote>}
-        {!failed && (!provider || !quote.recipient) && <PayNote role="status">Choose an available payment method to view its receiving details.</PayNote>}
-      </PayRecipient>
+        {quote.walletUgx > 0 && <PayNote data-pay-wallet-breakdown>{formatUgx(quote.priceUgx)} package − {formatUgx(quote.walletUgx)} wallet</PayNote>}
+      </PayTransferCard>
+      {receiver && <PayRecipient>
+        <PayRecipientDetails>
+          <div><dt>Receiving number</dt><dd data-pay-recipient>{localUgandaPhone(receiver)}</dd></div>
+          <div><dt>Name</dt><dd data-pay-recipient-name>{quote.recipientName ?? "—"}</dd></div>
+        </PayRecipientDetails>
+        <Button type="button" variant="secondary" disabled={pending || failed} onClick={() => void copy()}>
+          {copyStatus === "copied" ? <CheckIcon /> : <CopyIcon />}{copyStatus === "copied" ? "Number copied" : "Copy receiving number"}
+        </Button>
+        <PayNote>{copyStatus === "failed" ? "Select and copy the receiving number." : "Check the receiving name before sending."}</PayNote>
+      </PayRecipient>}
+      {failed && <PayNote role="alert">Couldn’t confirm payment details. Try again.</PayNote>}
+      {!failed && !receiver && <PayNote role="status">Choose a payment method to see the receiving details.</PayNote>}
     </>}
   </PayTransfer>;
 }

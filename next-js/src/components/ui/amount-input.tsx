@@ -5,11 +5,12 @@ import { FloatingField } from "./floating-field";
 import { preserveDigitCaret } from "./formatted-input";
 import { deleteGroupedDigit, groupInteger, integerDigits } from "@/domain/input-format";
 
-export function AmountInput({ label, value, onValueChange, disabled, required, hint }: {
+export function AmountInput({ id, label, value, onValueChange, disabled, required, hint, error }: {
+  id?: string;
   label: string; value: string; onValueChange: (value: string) => void; disabled?: boolean; required?: boolean;
-  hint?: ReactNode;
+  hint?: ReactNode; error?: ReactNode;
 }) {
-  return <FloatingField label={label} hint={hint}><InputControl $invalid={false} type="text" inputMode="numeric" value={groupInteger(value)}
+  return <FloatingField label={label} hint={hint} error={error}><InputControl id={id} $invalid={!!error} type="text" inputMode="numeric" value={groupInteger(value)}
     disabled={disabled} required={required} autoComplete="off"
     onChange={event => {
       const control = event.currentTarget, before = integerDigits(control.value.slice(0, control.selectionStart ?? control.value.length)).length;

@@ -5,15 +5,16 @@ import { useRouter } from "next/navigation";
 import NavigationLink from "@/components/navigation/navigation-link";
 import { ChevronDownIcon, ClockIcon, InfoIcon, ResetIcon } from "@/components/ui/icons";
 import type { PaymentStatus } from "@/domain/payment";
-import { walletTopUpHref } from "@/domain/account-navigation";
+import { accountPaymentHref, walletTopUpHref } from "@/domain/account-navigation";
 import { memberNextPath } from "@/domain/member-navigation";
-import { formatPhone } from "@/domain/phone";
+import { informationHref } from "@/domain/navigation-paths";
+import { paymentSupportLinks, type PaymentSupportContext } from "@/domain/payment-support";
 import { formatPeriodEnd } from "@/domain/subscription-period";
 import type { SubscriptionSettings } from "@/domain/subscription-settings";
-import { supportContactsOf, type SupportContactSettings } from "@/domain/support-contacts";
+import type { SupportContactSettings } from "@/domain/support-contacts";
 import { createMessages } from "@/i18n/messages";
-import { AccountSupportLink, AdminContactLinks } from "./admin-contact";
-import { AccountActionLink, AccountBlock, AccountBlockActions, AccountBlockText, AccountContactLinks, AccountFine } from "./account-overview";
+import { AccountActionLink, AccountBlock, AccountBlockText, AccountFine } from "./account-overview";
+import { CheckoutSupport } from "./checkout-parts";
 import { richText } from "./rich-text";
 import { refreshMemberSession } from "./member-session";
 import { Action, Disclosure, Note, PaymentReviewBox, StatusFacts, StatusTitle } from "./subscribe-styles";
@@ -23,6 +24,17 @@ export type StatusSettings = SupportContactSettings & Pick<SubscriptionSettings,
 const rejectReasons = ["unreadable", "amount-mismatch", "not-received", "duplicate", "wrong-number", "other"] as const;
 type RejectReason = (typeof rejectReasons)[number];
 const reasonOf = (code: string | null): RejectReason => rejectReasons.find((reason) => reason === code) ?? "other";
+
+export function PaymentStatusSupport({ locale, settings, context }: { locale: string; settings: SupportContactSettings; context: PaymentSupportContext }) {
+  const links = paymentSupportLinks(settings, context);
+  return links.call || links.whatsapp || links.text ? <CheckoutSupport settings={settings} context={context} />
+    : <AccountActionLink href={informationHref("contact", locale)} prefetch={false}>{createMessages(locale).text("account.contactSupport")}</AccountActionLink>;
+}
+
+function reportSupportContext(status: PaymentStatus): PaymentSupportContext {
+  return { stage: "status", purpose: status.purpose ?? "plan", planName: status.planName,
+    amountUgx: status.priceUgx, reference: status.reference, status: status.status };
+}
 
 /** While a report waits, re-read the page every 20 s and whenever the tab comes back. router.refresh also drops the
  * client router cache, so the render that first shows the approval already carries the unlocked tier to every gated page. */
@@ -80,7 +92,7 @@ function PaymentDetails({ locale, status, pending, reviewTime }: {
 
 /** The account's latest report while it waits for review or after it was refused or reversed.
  * An approval shows no card: access opens on the account's signed-in devices by itself. */
-export function PaymentStatusCard({ locale, status, settings, phone, heading = "h3", replace, newPayment, returnTo = null, direct = false }: {
+export function PaymentStatusCard({ locale, status, settings, heading = "h3", replace, newPayment, returnTo = null, direct = false }: {
   locale: string; status: PaymentStatus | null; settings: StatusSettings; phone: string;
   heading?: "h2" | "h3"; replace?: Readonly<{ open: boolean; controls: string; toggle: () => void; disabled?: boolean }> | undefined;
   newPayment?: Readonly<{ controls: string; start: () => void }> | undefined;
@@ -88,9 +100,14 @@ export function PaymentStatusCard({ locale, status, settings, phone, heading = "
 }) {
   const m = createMessages(locale);
   if (!status) return null;
+  const support = <PaymentStatusSupport locale={locale} settings={settings} context={reportSupportContext(status)} />;
   if (["remaining", "disputed", "correction", "reconfirm", "cancelled"].includes(status.status)) return <PaymentReviewBox data-payment-status={status.status}>
     <StatusTitle as={heading}>{checkoutLabels[status.status]}</StatusTitle><p>Request {status.reference}{status.rejectText ? ` · ${status.rejectText}` : ""}</p>
-    <NavigationLink prefetch={false} href={status.purpose === "topup" ? walletTopUpHref(locale, returnTo) : returnTo ? memberNextPath("subscribe", returnTo, undefined, direct) : `/${locale}/subscribe`}>View payment status and corrections</NavigationLink>
+    <NavigationLink prefetch={false} href={status.id ? accountPaymentHref(locale, status.id, returnTo, direct, true)
+      : status.purpose === "topup" ? walletTopUpHref(locale, returnTo) : memberNextPath("subscribe", returnTo, undefined, direct)}>
+      {status.id ? "Manage" : "View payment status and corrections"}
+    </NavigationLink>
+    {support}
   </PaymentReviewBox>;
   const pending = status.status === "pending" || status.status === "superseded", rejected = status.status === "rejected", reversed = status.status === "reversed";
   if (!pending && !rejected && !reversed) return null;
@@ -101,9 +118,6 @@ export function PaymentStatusCard({ locale, status, settings, phone, heading = "
   const reason = reasonOf(status.rejectReason);
   const message = rejected ? status.rejectText ?? m.text(topUp && reason === "amount-mismatch" ? "credit.reason.amount-mismatch" : `subscribe.reason.${reason}`)
     : m.text(pending ? topUp ? "credit.pendingLead" : "subscribe.pendingLead" : topUp ? "credit.reversedLead" : "subscribe.reversedLead");
-  const contactDetails = { reference: status.reference, phone: formatPhone(phone) };
-  const supportText = pending ? m.text("subscribe.helpPaid", { ...contactDetails, price: String(status.priceUgx), plan: status.planName })
-    : m.text(reversed ? "subscribe.helpReversed" : "subscribe.helpRejected", contactDetails);
   const nextAction = reversed
     ? newPayment && <Action id={`${newPayment.controls}-toggle`} type="button" variant="quiet" onClick={newPayment.start} data-payment-resubmit>{m.text("subscribe.submitAnother")}</Action>
     : replace && <Action id={`${replace.controls}-toggle`} type="button" variant="quiet" disabled={replace.disabled}
@@ -116,31 +130,31 @@ export function PaymentStatusCard({ locale, status, settings, phone, heading = "
       <p>{message}</p>
     </header>
     <PaymentDetails locale={locale} status={status} pending={pending} reviewTime={pending ? settings.reviewTime : null} />
-    {settings.contactPhone || settings.whatsappPhone || supportContactsOf(settings).length
-      ? <AdminContactLinks locale={locale} contact={settings} compact text={supportText} />
-      : <AccountSupportLink locale={locale} contact={settings} />}
     {nextAction}
+    {support}
   </PaymentReviewBox>;
 }
 
 /** The account page's sentence for a report that waits, was refused or was reversed; the subscribe page keeps the card. */
-export function PaymentNotice({ locale, status, settings, phone, part = "notice", returnTo = null }: {
+export function PaymentNotice({ locale, status, settings, part = "notice", returnTo = null }: {
   locale: string; status: PaymentStatus | null; settings: StatusSettings; phone: string;
   part?: "notice" | "summary" | "actions"; returnTo?: string | null;
 }) {
   const m = createMessages(locale);
   if (!status) return null;
+  const support = <PaymentStatusSupport locale={locale} settings={settings} context={reportSupportContext(status)} />;
+  const manage = status.id && <AccountActionLink href={accountPaymentHref(locale, status.id, returnTo)} prefetch={false}>Manage</AccountActionLink>;
   const amount = <strong>UGX {m.number(status.priceUgx)}</strong>;
   const amountLine = <p>{m.text("subscribe.amountLabel")} {amount}</p>;
   if (["remaining", "disputed", "correction", "reconfirm", "cancelled"].includes(status.status)) {
     const summary = <p>{checkoutLabels[status.status]} · {status.reference}</p>;
-    const action = <AccountActionLink href={status.purpose === "topup" ? walletTopUpHref(locale, returnTo) : memberNextPath("subscribe", returnTo)} prefetch={false}>
+    const action = manage || <AccountActionLink href={status.purpose === "topup" ? walletTopUpHref(locale, returnTo) : memberNextPath("subscribe", returnTo)} prefetch={false}>
       {part === "notice" ? "View request" : m.text("account.viewPayment")}
     </AccountActionLink>;
     if (part === "summary") return <div data-payment-status={status.status}>{amountLine}</div>;
     if (part === "actions") return action;
     return <AccountBlock $attention role="status" data-payment-status={status.status}>
-      <AccountBlockText>{summary}</AccountBlockText>{action}
+      <AccountBlockText>{summary}{action}{support}</AccountBlockText>
     </AccountBlock>;
   }
   const pending = status.status === "pending" || status.status === "superseded", rejected = status.status === "rejected", reversed = status.status === "reversed";
@@ -152,18 +166,13 @@ export function PaymentNotice({ locale, status, settings, phone, part = "notice"
   const sentence = pending ? richText(m.text(topUp ? "account.topUpWaiting" : "account.paymentWaiting"), { ...facts, plan: status.planName })
     : rejected ? richText(m.text("account.paymentRejected"), { ...facts, reason: detail })
     : richText(m.text("account.paymentReversed"), { ...facts, lead: detail });
-  const contactDetails = { reference: status.reference, phone: formatPhone(phone) };
-  const supportText = pending ? m.text("subscribe.helpPaid", { ...contactDetails, price: String(status.priceUgx), plan: status.planName })
-    : m.text(reversed ? "subscribe.helpReversed" : "subscribe.helpRejected", contactDetails);
   const state = pending ? "pending" : status.status;
   const reviewTime = pending && settings.reviewTime && <AccountFine>{m.text("subscribe.reviewTime", { time: settings.reviewTime })}</AccountFine>;
-  const contact = <AccountContactLinks locale={locale} contact={settings} text={supportText} />;
   if (part === "summary") return <div data-payment-status={state}>
     {amountLine}{detail && <AccountFine>{detail}</AccountFine>}{reviewTime}
   </div>;
-  if (part === "actions") return contact;
+  if (part === "actions") return support;
   return <AccountBlock $attention role="status" data-payment-status={state}>
-    <AccountBlockText><p>{sentence}</p>{reviewTime}</AccountBlockText>
-    <AccountBlockActions>{contact}</AccountBlockActions>
+    <AccountBlockText><p>{sentence}</p>{reviewTime}{manage}{support}</AccountBlockText>
   </AccountBlock>;
 }

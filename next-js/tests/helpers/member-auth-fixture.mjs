@@ -15,6 +15,7 @@ export function createMemberAuthFixture({ admins = [], adminPassword, trialDays 
   let time = Date.parse("2026-10-20T18:00:00Z"), queue = Promise.resolve();
   const accounts = new Map(), sessions = new Map(), challenges = new Map(), buckets = new Map(), accessCodes = new Map(), referrals = new Map(), notifications = new Map(), payments = new Map(), sent = [], messages = [];
   const reviewCases = new Map(), reviewEvidence = new Map(), reviewEvents = new Map(), reversals = new Map();
+  const paymentEvents = new Map();
   const referralCredits = new Map();
   const passwordRequests = new Map();
   function matches(row, where = {}) {
@@ -74,6 +75,7 @@ export function createMemberAuthFixture({ admins = [], adminPassword, trialDays 
       generatedAt: null, generatedBy: null, expiresAt: null, tokenHash: null, tokenCiphertext: null, markedSentAt: null,
       markedSentBy: null, markedSentChannel: null, completedAt: null, cancelledAt: null }),
     paymentSubmission: table(payments, "id", { decidedAt: null }),
+    paymentEvent: table(paymentEvents, "id"),
     accessCode: table(accessCodes, "id", { revokedAt: null, extensionDays: 0 }),
     subscriptionSettings: { async findUnique() { return settings; }, async findUniqueOrThrow() { return settings; } },
     ownerAuditEvent: { async create({ data }) { sent.push(data); return data; } },
@@ -89,7 +91,7 @@ export function createMemberAuthFixture({ admins = [], adminPassword, trialDays 
   };
   const database = { async query(run) { return run(tx); }, transaction(run) {
     const result = queue.then(async () => {
-      const stores = [accounts, sessions, challenges, buckets, accessCodes, referrals, referralCredits, notifications, reviewCases, reviewEvidence, reviewEvents, reversals, passwordRequests];
+      const stores = [accounts, sessions, challenges, buckets, accessCodes, referrals, referralCredits, notifications, reviewCases, reviewEvidence, reviewEvents, reversals, passwordRequests, paymentEvents];
       const snapshots = stores.map((rows) => structuredClone(rows));
       const auditCount = sent.length;
       try { return await run(tx); } catch (error) { sent.length = auditCount; stores.forEach((rows, i) => { rows.clear(); for (const entry of snapshots[i]) rows.set(...entry); }); throw error; }
@@ -121,7 +123,7 @@ export function createMemberAuthFixture({ admins = [], adminPassword, trialDays 
     return code;
   }
   return { service, database, tx, settings, accounts, sessions, challenges, buckets, accessCodes, sent, messages, referrals, notifications, payments, sessionService, account, authenticate, legacyCode, adminPhones, restart,
-    reviewCases, reviewEvidence, reviewEvents, reversals, referralCredits, config: { key }, passwordRequests,
+    reviewCases, reviewEvidence, reviewEvents, reversals, referralCredits, config: { key }, passwordRequests, paymentEvents,
     recovery: restartRecovery(), restartRecovery,
     legacyResetCode: (accountId, code, channel) => legacyCode(accountId, code, channel, "reset"),
     now: () => time, advance: (ms) => { time += ms; } };

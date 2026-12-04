@@ -19,7 +19,7 @@ def main():
             if args.output:
                 command.append(args.output.resolve())
             logfile = directory / "browser.log"
-            result = run_node(command, logfile=logfile, timeout=180)
+            result = run_node(command, logfile=logfile, timeout=240)
             print(result.stdout, end="")
             return
         print(f"Checkout fixture: {server.origin}", flush=True)

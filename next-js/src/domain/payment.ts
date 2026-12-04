@@ -44,7 +44,7 @@ export const paymentRules = Object.freeze({ bodyBytes: 3_200_000, imageBytes: 3_
  * The account's latest report. rejectText is the owner's own words (null when none); rejectReason is the chosen reason code.
  * A top-up (purpose "topup") has planName "Account credit" and priceUgx the amount to add.
  */
-export type PaymentStatus = Readonly<{ reference: string; status: string; rejectText: string | null; rejectReason: string | null;
+export type PaymentStatus = Readonly<{ id?: string; reference: string; status: string; rejectText: string | null; rejectReason: string | null;
   planName: string; priceUgx: number; submittedAt: string; endsAt: string | null; purpose?: "plan" | "topup" }>;
 /**
  * credit is the account's balance, auto-renewal and recent history; null when the session cannot see it. otherStatus is the
@@ -53,6 +53,7 @@ export type PaymentStatus = Readonly<{ reference: string; status: string; reject
  */
 export type PaymentView = Readonly<{ acceptedTerms: boolean; status: PaymentStatus | null; credit?: CreditView | null; topUpStatus?: PaymentStatus | null;
   checkout?: CheckoutView | null;
+  selectedStatus?: (PaymentStatus & { id: string }) | null;
   otherStatus?: PaymentStatus | null }>;
 
 export function canOpenMoneyMenu(userAgent: string): boolean {

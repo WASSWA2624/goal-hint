@@ -27,6 +27,7 @@ export function createAccountNotificationsHandler(action: "read" | "write", serv
     const data = value as { action: "read" | "dismiss" | "read-all"; id?: unknown };
     if (Object.keys(value).some(key => !["action", "id"].includes(key))
       || data.action === "read-all" && Object.keys(value).length !== 1 || data.action !== "read-all" && !notificationId(data.id)) return json({ error: "invalid" }, 400);
-    return await resolved.notifications.update(member!, data.action, data.id) ? json({ status: "saved" }) : json({ error: "not-found" }, 404);
+    const result = await resolved.notifications.updateWithUnread(member!, data.action, data.id);
+    return result ? json({ status: "saved", unread: result.unread }) : json({ error: "not-found" }, 404);
   }, { services, access: "account" });
 }

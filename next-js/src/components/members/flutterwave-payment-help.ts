@@ -1,21 +1,16 @@
 import type { CheckoutRequest } from "../../domain/checkout.ts";
 import { contactPageEmailHref } from "../../domain/contact-page-email.ts";
-import { telHref, waHref } from "../../domain/phone.ts";
-import { formatUgx } from "../../domain/subscription-plans.ts";
-import { supportContactsOf, type SupportContactSettings } from "../../domain/support-contacts.ts";
+import { paymentSupportLinks } from "../../domain/payment-support.ts";
+import type { SupportContactSettings } from "../../domain/support-contacts.ts";
 
 export function flutterwavePaymentHelp(settings: SupportContactSettings & { supportEmail: string | null },
   request: Pick<CheckoutRequest, "planName" | "priceUgx" | "reference">) {
-  const contacts = supportContactsOf(settings);
-  const whatsapp = contacts.find(contact => contact.whatsapp);
-  const call = contacts.find(contact => contact.calls);
-  const plan = request.planName.trim();
-  const amount = request.priceUgx > 0 ? formatUgx(request.priceUgx) : "";
-  const purchase = plan && amount ? `${plan} (${amount})` : plan || amount;
-  const text = `Hi Goal Hint, my Flutterwave payment${purchase ? ` for ${purchase}` : ""} did not complete. Could you check payment request ${request.reference}?`;
+  const { whatsapp, call } = paymentSupportLinks(settings, {
+    stage: "status", status: "rejected", amountUgx: request.priceUgx, planName: request.planName, reference: request.reference,
+  });
   return {
-    whatsapp: whatsapp ? waHref(whatsapp.phone, text) : null,
-    call: call ? telHref(call.phone) : null,
+    whatsapp,
+    call,
     email: !call && settings.supportEmail ? contactPageEmailHref(settings.supportEmail) : null,
   };
 }

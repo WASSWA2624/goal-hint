@@ -10,12 +10,13 @@ import { acceptsSlipBrowseAccess, appendSlipPage, canRetainSlipBrowseSeed, check
 import { singleSlipPage } from "@/domain/slip-pagination";
 import { shareUnchanged } from "@/domain/structural-sharing";
 import { takeBestSlipsNavigation } from "./best-slips-navigation-read";
+import { restoreSubscriptionPosition, subscriptionBrowseHistory } from "@/components/members/subscription-origin";
 
 type Mode = "append" | "replace" | "refresh" | "background";
 type Intent = { query: BestSlipsQuery; mode: Mode; revision: number; depth: number; pushHistory: boolean; scrollY?: number | undefined;
   navigationRead?: true | undefined };
 type Failure = { mode: Mode; issue: "changed" | "access" | "limited" | "unavailable"; retryable: boolean; retryAfter?: number };
-const historyKey = "goalHintBestSlips";
+const historyKey = subscriptionBrowseHistory.slips;
 
 function withoutSlipAccess(page: SlipBrowsePage, signedIn: boolean): SlipBrowsePage {
   return { ...page, state: "data-unavailable", slips: [], statistics: null,
@@ -27,13 +28,13 @@ function withoutSlipAccess(page: SlipBrowsePage, signedIn: boolean): SlipBrowseP
 function historyPosition(state: Record<string, unknown> | null) {
   const value = state?.[historyKey] as { href?: unknown; depth?: unknown; scrollY?: unknown } | undefined;
   return value && value.href === window.location.pathname + window.location.search
-    && typeof value.depth === "number" && Number.isInteger(value.depth) && value.depth > 1
+    && typeof value.depth === "number" && Number.isInteger(value.depth) && value.depth >= 1
     && value.depth <= bestSlipsQueryRules.maximumPage && typeof value.scrollY === "number" && Number.isFinite(value.scrollY)
     && value.scrollY >= 0 ? { depth: value.depth, scrollY: value.scrollY } : null;
 }
 
-function savePosition(depth: number) {
-  if (depth > 1) window.history.replaceState({ ...window.history.state,
+function savePosition(depth: number, leavingForCheckout = false) {
+  if (depth > 1 || leavingForCheckout) window.history.replaceState({ ...window.history.state,
     [historyKey]: { href: window.location.pathname + window.location.search, depth, scrollY: window.scrollY } }, "");
 }
 /** Both slip collections share paging, pinned dates, cancellation and access-safe refreshes. */
@@ -243,6 +244,7 @@ export function useBestSlipsBrowse(input: SlipsBrowseResult, onAccessChanged: ()
   }, [cancel, request]);
   useEffect(() => {
     const pathname = window.location.pathname;
+    restoreSubscriptionPosition(pathname + window.location.search, historyKey);
     function restore(state: Record<string, unknown> | null) {
       let query: BestSlipsQuery;
       try { query = parseBestSlipsQuery(new URLSearchParams(window.location.search), initial.day); }
@@ -262,7 +264,9 @@ export function useBestSlipsBrowse(input: SlipsBrowseResult, onAccessChanged: ()
     const leaving = (event: MouseEvent) => {
       if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
-      if (link && !link.download && (!link.target || link.target === "_self") && link.href !== window.location.href) savePosition(latest.current.length);
+      if (link && !link.download && (!link.target || link.target === "_self") && link.href !== window.location.href) {
+        savePosition(latest.current.length, link.hasAttribute("data-unlock-button") || link.hasAttribute("data-match-open"));
+      }
     };
     document.addEventListener("click", leaving, true);
     window.addEventListener("popstate", onPopState);

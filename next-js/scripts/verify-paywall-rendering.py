@@ -151,7 +151,12 @@ def main():
                                 linked = re.search(rf'href="/en/matches/{fixture_id}/[a-z0-9-]+"', text)
                                 assert bool(linked) == (full or free_fixture or forecastless), (viewer, url, "appropriate card link")
                                 if not full and not free_fixture and not forecastless:
-                                    assert "return=%2Fen%2Fmatches%2F" in text and "checkout=1" in text and unlock_prediction in text
+                                    assert unlock_prediction in text
+                                    cards = document(text).root.nodes("a", "data-unlock-card")
+                                    destination = parse_qs(urlsplit(cards[0].attrs["href"]).query)
+                                    saved = urlsplit(destination["return"][0])
+                                    assert saved.path == "/en/matches" and parse_qs(saved.query)["q"] == [name]
+                                    assert destination["checkout"] == ["1"]
                             if url.startswith("/en/matches?q=") and not full:
                                 assert re.search(r'<option(?=[^>]*value="probability-desc")(?=[^>]*disabled)[^>]*>', text)
                                 unlock_card = re.search(r'<a\b[^>]*\bdata-unlock-card(?:\s|=)', text)
@@ -256,7 +261,7 @@ def main():
                         assert len(slip_actions) == 3 and all(action.text.strip() == unlock_slip for action in slip_actions)
                         destinations = [parse_qs(urlsplit(action.attrs["href"]).query) for action in slip_actions]
                         assert len({tuple(query["return"]) for query in destinations}) == 1
-                        assert all(query["return"][0].startswith("/en/slips/") and query.get("checkout") == ["1"] for query in destinations)
+                        assert all(urlsplit(query["return"][0]).path == "/en/slips" and query.get("checkout") == ["1"] for query in destinations)
                         assert not markup.nodes(attr="data-user-panel")
                         assert not markup.nodes(attr="data-best-slips-access"), (viewer, "no duplicate mobile access panel beneath filters")
                 checks += 1

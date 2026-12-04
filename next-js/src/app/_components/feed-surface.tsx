@@ -2,6 +2,7 @@
 
 import { Fragment, memo, Suspense, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import { SubscriptionListOrigin } from "@/components/members/prediction-unlock";
 import styled from "styled-components";
 import { FeedAppliedSummary, FeedNote } from "@/components/match/feed-controls";
 import { FeedFilters } from "@/components/match/feed-filters";
@@ -287,9 +288,11 @@ function FeedSurfaceContent({ query, today, result: initial, access, controls, p
         <FeedAppliedSummary query={visible.query} leagues={visible.data.leagues} />
       </Stack>}
       {searchFailure && <FeedNote>{searchFailure}{" "}<TextButton onClick={() => onSearchSubmit(text)}>{messages.text("feed.retry")}</TextButton></FeedNote>}
-      {displayed && <FeedResults key={feedQueryHref({ ...displayed.query, grouping: undefined }, displayed.today) + ":" + resolveFeedDates(displayed.query, displayed.today).startDate + ":" + displayed.data.access.tier + ":" + displayed.data.access.signedIn}
-        data={displayed.data} query={displayed.query} today={displayed.today} enabled={enabled} onStatus={onPaginationStatus}
-        searchPending={searchPending} onRollover={cancel} onObservation={setObservation} bindSummaryRefresh={bindSummaryRefresh} />}
+      {displayed && <SubscriptionListOrigin signedIn={displayed.data.access.signedIn} returnTo={displayedHref}>
+        <FeedResults key={feedQueryHref({ ...displayed.query, grouping: undefined }, displayed.today) + ":" + resolveFeedDates(displayed.query, displayed.today).startDate + ":" + displayed.data.access.tier + ":" + displayed.data.access.signedIn}
+          data={displayed.data} query={displayed.query} today={displayed.today} enabled={enabled} onStatus={onPaginationStatus}
+          searchPending={searchPending} onRollover={cancel} onObservation={setObservation} bindSummaryRefresh={bindSummaryRefresh} />
+      </SubscriptionListOrigin>}
       {!result.error && pagination}
     </Results>
   </FeedStack>;

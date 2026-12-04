@@ -24,10 +24,11 @@ import { AppLoading } from "@/components/navigation/navigation-progress";
 import { logoutUnconfirmedStatus, memberLandingPath, memberNextPath, memberReturnPath, passwordResetSuccessStatus, subscriptionReturnPath } from "@/domain/member-navigation";
 import { matchesHref } from "@/domain/navigation-paths";
 import { publicSupportContactSettings } from "@/domain/public-subscription-settings";
+import { publicContactPageEmail } from "@/domain/contact-page";
 import { effectiveSubscriptionSettings, hasManualPaymentProvider } from "@/domain/subscription-settings";
 import { checkoutOpenStatuses } from "@/domain/checkout";
 import { formatSubscriptionExpiry } from "@/domain/subscription-expiry";
-import { accountSection, accountSectionHref } from "@/domain/account-navigation";
+import { accountSection, accountSectionHref, paymentRequestId } from "@/domain/account-navigation";
 import { notificationCursor } from "@/domain/account-notifications";
 import { referralReviewCursor } from "@/domain/referral-reviews";
 import { formatPhone } from "@/domain/phone";
@@ -40,7 +41,7 @@ import type { SubscriptionPlanView } from "@/domain/subscription-plans";
 import { getAnalyticsServices } from "@/server/analytics/analytics-http";
 import { getMemberAuthServices, getMemberServices, type MemberAuthServicesSource, type MemberServices, type MemberServicesSource } from "@/server/members/member-http";
 import { createPlansService } from "@/server/members/plans";
-import { memberCookieName } from "@/server/members/member-sessions";
+import { memberCookieName, memberTokenHash } from "@/server/members/member-sessions";
 import { readMemberPageSession } from "@/server/members/member-page-session";
 import { payableCheckoutPlans, subscriptionCheckoutPublished } from "@/server/members/sales-readiness";
 import { ServerThemeUntilHydrated } from "@/styles/provider";
@@ -99,6 +100,7 @@ export function createAccountRoute({ services = getMemberServices, plans = readP
     const returnTo = checkout ? subscriptionReturnPath(parameters.return) : memberReturnPath(parameters.return);
     const section = accountSection(parameters.section), summarySection = section === "overview" || section === "subscription";
     const walletSection = section === "wallet";
+    const exactPaymentId = section === "payments" ? paymentRequestId(parameters.payment) : null;
     // Older Forgot password URLs still open the recovery dialog.
     const authView: AccountAuthView = parameters.view === "register" ? "register" : parameters.view === "forgot" || parameters.view === "reset" ? "forgot" : "login";
     const session = await accountIdentity(auth === services ? readServices : auth);
@@ -146,14 +148,16 @@ export function createAccountRoute({ services = getMemberServices, plans = readP
         const canReadReferrals = member.phoneVerified === true, contact = contactFor(settings);
         const now = new Date();
         const notificationBefore = typeof parameters.before === "string" && notificationCursor(parameters.before) ? parameters.before : null;
-        const [view, paymentView, subscription, dashboard, referrals, notifications, referralReviews] = await Promise.all([
+        const [view, paymentView, subscription, dashboard, referrals, notifications, referralReviews, checkoutView] = await Promise.all([
           summarySection || section === "devices" ? resolved.codes?.accountView(member).catch(() => null) ?? null : null,
-          (walletSection || settings && (summarySection || section === "payments")) ? resolved.payments?.view(member).catch(() => null) ?? null : null,
+          (walletSection || section === "payments" || settings && summarySection)
+            ? resolved.payments?.view(member, exactPaymentId ?? undefined).catch(() => null) ?? null : null,
           summarySection || section === "payments" || walletSection ? resolved.codes?.subscriptionStatus(member).catch(() => null) ?? null : null,
           summarySection || section === "payments" || section === "activity" ? resolved.dashboard?.read(member).catch(() => null) ?? null : null,
           canReadReferrals && (section === "overview" || section === "referrals") ? resolved.referrals?.read(member).catch(() => null) ?? null : null,
           section === "notifications" ? resolved.notifications?.read(member, notificationBefore).catch(() => null) ?? null : null,
           canReadReferrals && section === "referrals" ? resolved.referralReviews?.member(member, referralReviewCursor(parameters.reviewBefore) ? parameters.reviewBefore as string : undefined).catch(() => null) ?? null : null,
+          section === "payments" ? resolved.checkout?.read(member, exactPaymentId ?? undefined).catch(() => null) ?? null : null,
         ]);
         const queued = view?.codes.filter((code) => codeStatus(code, now) === "queued") ?? [];
         const last = view?.codes.filter((code) => codeStatus(code, now) === "expired").at(-1);
@@ -163,7 +167,8 @@ export function createAccountRoute({ services = getMemberServices, plans = readP
         const refreshAt = subscription?.trial?.state === "active" ? subscription.trial.endsAt : activeUntil;
         const waiting = (subscription?.paymentPending ?? (!!status && ["pending", "superseded"].includes(status.status)))
           || ["pending", "superseded"].includes(paymentView?.otherStatus?.status ?? "")
-          || (walletSection && [...checkoutOpenStatuses, "superseded"].some(state => state === topUpStatus?.status));
+          || (walletSection && [...checkoutOpenStatuses, "superseded"].some(state => state === topUpStatus?.status))
+          || !!checkoutView?.requests.some(request => [...checkoutOpenStatuses, "provider-pending"].some(state => state === request.status));
         const salesOpen = mode === "on";
         const checkoutPublished = subscriptionCheckoutPublished(settings, resolved.config.production);
         const topUpOpen = checkoutPublished && hasManualPaymentProvider(settings);
@@ -223,8 +228,11 @@ export function createAccountRoute({ services = getMemberServices, plans = readP
             {walletSection && <AccountWallet locale={locale} credit={credit} topUpStatus={topUpStatus} contact={contact}
               phone={member.phone} returnTo={returnTo} topUpOpen={topUpOpen} salesOpen={salesOpen} plans={offers}
               acceptedTerms={paymentView?.acceptedTerms === true} active={!!activeUntil} />}
-            {section === "payments" && <AccountPayments locale={locale} dashboard={dashboard} reports={[status, paymentView?.otherStatus]}
-              contact={contact} phone={member.phone} returnTo={returnTo} />}
+            {section === "payments" && <AccountPayments key={exactPaymentId} locale={locale} dashboard={dashboard} reports={[status, paymentView?.otherStatus]}
+              contact={{ ...contact, supportEmail: publicContactPageEmail(settings) }} phone={member.phone} returnTo={returnTo}
+              checkout={checkoutView} paymentId={exactPaymentId} selectedStatus={paymentView?.selectedStatus}
+              direct={checkout} fromCheckout={parameters.from === "checkout"} salesOpen={checkoutPublished} referralsOpen={salesOpen}
+              accessActive={!!activeUntil && Date.parse(activeUntil) > +now} draftScope={memberTokenHash(`purchase-progress:${member.tokenHash}`)} />}
             {(section === "phone" || section === "password") && <AccountFormPanel>
               {section === "phone" && <AccountFacts>
                 <div><dt>{messages.text("account.phoneLabel")}</dt><dd>+{formatPhone(member.phone)}</dd></div>
