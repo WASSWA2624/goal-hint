@@ -97,6 +97,17 @@ export default function FeedCardExamples() {
     ...["feed-halftime", "feed-pen", "feed-overdue", "feed-upcoming", "feed-cancelled", "feed-gated"].map(id =>
       cases.find(({ fixture }) => fixture.fixtureId === id)!),
   ];
+  const nextKickoff = utcInstantFromEpochMilliseconds(kickoffAt + 3_600_000);
+  const kickoffGroups: { key: string; kickoffAt: typeof kickoffAt; fixtures: typeof cases }[] = [
+    { key: "layout-first", kickoffAt, fixtures: layoutCases },
+    { key: "layout-next", kickoffAt: nextKickoff, fixtures: [
+      { fixture: { ...pick, fixtureId: "next-kickoff", kickoffAt: nextKickoff } },
+    ] },
+  ];
+  const leagueGroups = [
+    { ...pick, fixtureId: "league-first" },
+    { ...pick, fixtureId: "league-next", competition: { ...pick.competition, name: "Second synthetic league" } },
+  ];
 
   return <PageMain><Container>
     <PerformanceSummary locale="en" kind="matches" counts={{ total: 5, won: 1, lost: 1, pending: 1, void: 1, cancelled: 1 }} />
@@ -121,14 +132,21 @@ export default function FeedCardExamples() {
     </section>
     {[false, true].map(refined => <section key={Number(refined)} data-layout-example={refined ? "matches" : "archive"}
       data-phone-matches-cards={refined || undefined}>
-      <MatchCardBoard locale="en"><MatchFeedGroup locale="en" group={{ kind: "kickoff", key: "layout", kickoffAt,
-        records: layoutCases.map(({ fixture }) => fixture) }}>
-        {layoutCases.map(({ fixture, featured = false, gated = false, signedIn = true, kickoffPassed = false }) => <li key={fixture.fixtureId}>
-          <MatchCard fixture={{ ...fixture, fixtureId: `layout-${refined ? "matches" : "archive"}-${fixture.fixtureId}` }}
-            analysisSlug="example-home-v-away" phoneFeed feedGrouping="kickoff" publishedMarket={featured}
-            gated={gated} signedIn={signedIn} kickoffPassed={kickoffPassed} />
-        </li>)}
-      </MatchFeedGroup></MatchCardBoard>
+      <MatchCardBoard locale="en">
+        {kickoffGroups.map(({ key, kickoffAt: groupKickoff, fixtures }) => <MatchFeedGroup key={key} locale="en" group={{ kind: "kickoff",
+          key, kickoffAt: groupKickoff, records: fixtures.map(({ fixture }) => fixture) }}>
+          {fixtures.map(({ fixture, featured = false, gated = false, signedIn = true, kickoffPassed = false }) => <li key={fixture.fixtureId}>
+            <MatchCard fixture={{ ...fixture, fixtureId: `layout-${refined ? "matches" : "archive"}-${fixture.fixtureId}` }}
+              analysisSlug="example-home-v-away" phoneFeed feedGrouping="kickoff" publishedMarket={featured}
+              gated={gated} signedIn={signedIn} kickoffPassed={kickoffPassed} />
+          </li>)}
+        </MatchFeedGroup>)}
+        {leagueGroups.map(fixture => <MatchFeedGroup key={fixture.fixtureId} locale="en" group={{ kind: "league", key: fixture.fixtureId,
+          competition: fixture.competition, league: fixture.competition.name ?? "", country: "", records: [fixture] }}>
+          <li><MatchCard fixture={{ ...fixture, fixtureId: `layout-${refined ? "matches" : "archive"}-${fixture.fixtureId}` }}
+            analysisSlug="example-home-v-away" phoneFeed feedGrouping="league" signedIn /></li>
+        </MatchFeedGroup>)}
+      </MatchCardBoard>
     </section>)}
     <BookmakerOddsPanel messages={createMessages("en")} search="" observation={{
       kind: "pre-match", fixtureId: "00000000-0000-4000-8000-000000000001", kickoffAt, checkedAt: kickoffAt - 60_000,
