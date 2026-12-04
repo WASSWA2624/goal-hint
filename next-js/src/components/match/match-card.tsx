@@ -37,7 +37,7 @@ import { CompetitionCountryFlag, CompetitionLogo } from "./competition-media";
 import { confidenceScoreLabel, FeaturedPickStatus, FeaturedPriceValue, FeaturedProbability, featuredPickStatusText,
   featuredPriceValueText, ForecastSourceLabel } from "./forecast-labels";
 import { teamStackStyles } from "./team-stack-styles";
-import { groupedPhoneMatchCardStyles, MobileMatchCompetition, MobileMatchKickoff, MobileMatchPrediction, MobileMatchup, mobileMatchCardStyles, phoneMatchesCardStyles } from "./mobile-match-card";
+import { compactPhoneMatchSpacing, groupedPhoneMatchCardStyles, MobileMatchCompetition, MobileMatchKickoff, MobileMatchPrediction, MobileMatchup, mobileMatchCardStyles, phoneMatchesCardStyles } from "./mobile-match-card";
 import { matchTableColumns, matchTableGap } from "./match-columns";
 import { TeamLogo } from "./team-logo";
 import { ProbabilityBar } from "./prediction-presentation";
@@ -60,6 +60,8 @@ export type MatchCardProps = {
   accessReturnTo?: string;
   /** A published slip selection whose private fields were removed by the server. */
   lockedPrediction?: boolean;
+  /** Slip previews can expose public fixture copying independently of analysis navigation. */
+  showCopyActions?: boolean;
   signedIn?: boolean;
   analysisSlug: string;
   /** Show the most likely available pick among these eligible families. */
@@ -203,12 +205,12 @@ const Card = styled.article<{ $headerResult?: HeaderResult | undefined }>`
     }
   }
   ${media.phone} {
+    &[data-mobile-match-card]:not([data-phone-feed-card]) { ${compactPhoneMatchSpacing} }
     &[data-phone-feed-card] [data-ledger-meta] [data-match-number] { display: none; }
     &[data-phone-feed-card][data-feed-grouping] { ${groupedPhoneMatchCardStyles} }
     [data-phone-matches-cards] &[data-phone-feed-card] { ${phoneMatchesCardStyles} }
   }
   ${wideTable} { grid-template-columns: ${matchTableColumns.full}; }
-  &[data-phone-feed-card] [data-team-name]:has(+ [data-team-copy]) { flex: 0 1 auto; }
   /* Touch taps would otherwise leave a stuck tint after returning to the list. */
   ${media.hover} { &:hover { background: var(--match-card-hover, ${({ theme }) => theme.color.rowHover}); } }
 `;
@@ -662,7 +664,7 @@ function DesktopCard(props: ComponentProps<typeof DesktopMatchRow>) {
 
 function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, markets, publishedMarket = false, selectedFamily, locale: requestedLocale,
   headingLevel = 2, eagerLogos = false, position, phoneFeed = false, feedGrouping, titleNote, offline = false, snapshotPick, lockedPrediction = false,
-  signedIn = false, interactive = true, accessReturnTo, kickoffPassed = false }: MatchCardProps) {
+  signedIn = false, interactive = true, accessReturnTo, kickoffPassed = false, showCopyActions = phoneFeed && interactive }: MatchCardProps) {
   const locale = resolveLocale(requestedLocale);
   const messages = createMessages(locale);
   const titleId = `gh-match-${useId()}`;
@@ -684,7 +686,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
   const homeName = fixture.homeTeam.name?.trim(), awayName = fixture.awayTeam.name?.trim();
   const home = homeName || messages.text("match.homeUnknown");
   const away = awayName || messages.text("match.awayUnknown");
-  const copyActions = phoneFeed && !offline && interactive;
+  const copyActions = showCopyActions && !offline;
   const title = messages.text("match.title", { home, away });
   const competition = fixture.competition.name?.trim() || messages.text("match.competitionUnknown");
   const country = fixture.competition.country?.trim();

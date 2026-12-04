@@ -86,17 +86,26 @@ def verify_frame(document, path, total="21.95", average="72.4%", count=3):
         assert home.nodes(attr="data-team-logo") and away.nodes(attr="data-team-logo"), f"{path}: tiny team crest slots"
         assert [child for child in home.children if isinstance(child, Element)][-1].attrs.get("data-team-logo") == "", f"{path}: home crest after its name"
         assert "data-team-logo" in [child for child in away.children if isinstance(child, Element)][0].attrs, f"{path}: away crest before its name"
+        assert len(row.nodes("button", "data-team-copy")) == 2, f"{path}: two team copy actions"
+        for side in (home, away):
+            name = single(side.nodes(attr="data-truncation"), f"{path}: complete team name")
+            team_copy = single(side.nodes("button", "data-team-copy"), f"{path}: one copy action per team")
+            assert team_copy.attrs.get("type") == "button" and team_copy.attrs.get("aria-label") == f"Copy {name.text}", f"{path}: copy action is named for the complete team"
+        league = single(row.nodes(attr="data-row-league"), f"{path}: league cell")
+        match_copy = single(row.nodes("button", "data-match-copy"), f"{path}: one fixture copy action")
+        assert match_copy in league.nodes("button"), f"{path}: match copy is beside the league"
+        assert match_copy.attrs.get("type") == "button" and match_copy.attrs.get("aria-label") == "Copy match", f"{path}: named fixture copy action"
         analysis = single(row.nodes("a", "data-match-analysis-link"), f"{path}: one accessible analysis link")
         assert analysis.attrs.get("aria-label") and urlsplit(analysis.attrs["href"]).path.startswith("/en/matches/"), f"{path}: canonical analysis destination"
-        assert not analysis.nodes("button"), f"{path}: analysis never nests tooltip buttons"
+        assert analysis in children and not analysis.nodes("button"), f"{path}: analysis never nests copy or tooltip buttons"
         assert row.nodes(attr="data-centre") and row.nodes(attr="data-score"), f"{path}: dedicated score anchor"
         assert single(row.nodes(attr="data-row-odds"), f"{path}: original odds").nodes("strong"), f"{path}: numerical price"
         market = single(row.nodes(attr="data-row-market"), f"{path}: market and prediction")
         pick = single(market.nodes(attr="data-pick-label"), f"{path}: one compact pick")
-        probability = single(pick.nodes(attr="data-pick-probability"), f"{path}: original probability beside the pick")
+        probability = single(re.findall(r"\d+(?:\.\d+)?%", pick.text), f"{path}: original probability beside the pick")
         assert not row.nodes(attr="data-row-probability") and pick.attrs.get("aria-hidden") == "true", f"{path}: no extra probability column or duplicate announcement"
         assert market.attrs.get("id") in analysis.attrs["aria-describedby"].split(), f"{path}: analysis describes the original market, pick and probability"
-        assert market.text.count(probability.text[1:-1]) == 2, f"{path}: one visible and one accessible percentage"
+        assert market.text.count(probability) == 2, f"{path}: one visible and one accessible percentage"
         status = single(row.nodes(attr="data-match-status"), f"{path}: one clear match status")
         assert ("data-match-label" in status.attrs) != ("data-outcome-label" in status.attrs), f"{path}: show progress or outcome once"
     return rows
@@ -108,9 +117,9 @@ def verify_desktop(document, path, saved=False):
     assert all(row.attrs.get("data-match-state") == ("snapshot" if saved else "unknown") for row in rows), f"{path}: no invented live/final state"
     assert rows[1].nodes(attr="data-row-date")[0].nodes("time")[0].text.strip() == "30-Oct-2026" and rows[1].nodes(attr="data-row-time")[0].text.strip() == "00:00 EAT", f"{path}: EAT midnight rollover"
     assert rows[1].nodes(attr="data-row-odds")[0].nodes("strong")[0].text == "7.73", f"{path}: original alternative price"
-    assert rows[1].nodes(attr="data-pick-probability")[0].text == "(61.7%)", f"{path}: original forecast precision"
-    assert rows[1].nodes(attr="data-pick-label")[0].text == "U 2.5 (61.7%)", f"{path}: original alternative selection and probability"
-    assert "synthetic-metropolitan-international-athletic-football-club" in rows[2].nodes("a")[0].attrs["href"], f"{path}: original full-name canonical slug"
+    assert rows[1].nodes(attr="data-pick-label")[0].text == "U 2.5 61.7%", f"{path}: original alternative selection and probability precision"
+    analysis = single(rows[2].nodes("a", "data-match-analysis-link"), f"{path}: long-name analysis link")
+    assert "synthetic-metropolitan-international-athletic-football-club" in analysis.attrs["href"], f"{path}: original full-name canonical slug"
     if saved:
         assert [row.attrs["data-outcome"] for row in rows] == ["correct", "incorrect", "void"], f"{path}: original saved outcomes"
         scores = [row.nodes(attr="data-score")[0].text for row in rows]
@@ -173,6 +182,8 @@ def verify(origin, directory):
             assert not document.nodes(attr="data-desktop-row"), "Responsive SSR retains the existing mobile fallback"
             count = 3 if scenario == "responsive" else 6 if scenario.endswith("-auto") else 10
             assert len(document.nodes("li", "data-slip-selection")) == count, "Responsive SSR sends one original selection set per slip"
+            assert len(document.nodes("button", "data-team-copy")) == count * 2, "Responsive SSR includes both team actions per leg"
+            assert len(document.nodes("button", "data-match-copy")) == count, "Responsive SSR includes one match action per leg"
             if scenario.endswith("-auto"):
                 assert "00000000-0000-4000-8000-00000000a001" in response.text, "Automatic fixture retains valid original UUID identities"
                 cards = document.nodes(attr="data-compact-slip")

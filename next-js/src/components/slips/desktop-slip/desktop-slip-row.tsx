@@ -43,7 +43,7 @@ export function DesktopSlipRow({ selection, locale, result, matchStates, analysi
       status={status} score={score} liveClock={state?.liveClock ?? null} outcome={state?.outcome ?? prediction.status}
       clockInBadge={showLiveBadge} compactMatch={showLiveBadge}
       {...(status === "unknown" && !state && hasResult ? { matchState: "snapshot" } : {})}
-      savedScore={hasResult && score !== null} preview={preview} marketFamily={selection.family}
+      savedScore={hasResult && score !== null} preview={preview} marketFamily={selection.family} copyActions
       marketDescription={description}
       market={<><span data-market-label data-row-market-label aria-hidden="true">{market}</span>
         <strong data-pick-label aria-hidden="true"><FittedCardText full={pick} probability={displayProbability} /></strong>

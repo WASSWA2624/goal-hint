@@ -26,7 +26,7 @@ export type DesktopMatchRowProps = Readonly<{
   fixtureId: string; locale: string; kickoffAt: UtcInstant | null;
   /** A Matches section supplies this metadata for every row within it. */
   feedGrouping?: FeedGroupBy | undefined;
-  /** Matches offers copy actions for known public fixture names. */
+  /** Offer copy actions for known public fixture names. */
   copyActions?: boolean;
   homeTeam: RowTeam; awayTeam: RowTeam; competition: RowCompetition;
   status: FixtureSnapshot["status"]; score: Readonly<{ home: number; away: number }> | null;

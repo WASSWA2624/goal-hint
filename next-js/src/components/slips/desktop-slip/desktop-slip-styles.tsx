@@ -9,13 +9,16 @@ import { slipDisclosureIndicator, slipHeaderActionMetrics } from "../slip-disclo
 export const slipLedgerStyles = css`
   ${alignedLedgerStyles}
   --review-status-width: var(--gh-size-26);
+  --slip-market-width: var(--gh-size-56);
   [data-desktop-row] {
-    --desktop-columns: var(--review-date-width) var(--gh-size-17_8) var(--review-country-width) var(--review-league-width) minmax(0, 1fr) var(--gh-size-56) var(--gh-size-21) var(--review-status-width);
+    --desktop-columns: var(--review-date-width) var(--gh-size-17_8) var(--review-country-width) var(--review-league-width) minmax(0, 1fr) var(--slip-market-width) var(--gh-size-21) var(--review-status-width);
   }
   [data-row-status] { justify-content: flex-end; padding-inline-start: 0; }
   @media (max-width: ${({ theme }) => theme.viewport[79.99]}) {
     --review-country-width: var(--gh-size-18);
     --review-league-width: var(--gh-size-21);
+    --review-centre-width: var(--gh-size-12);
+    --slip-market-width: clamp(var(--gh-size-36), 14vw, var(--gh-size-56));
   }
   ${media.desktop} {
     &:has([data-toggle-chevron]) {
@@ -87,7 +90,7 @@ export const DesktopSlipBase = styled.div`
 
   ${desktopMatchBaseStyles}
   [data-row-market] > [data-row-market-label] { ${singleLineCardText} }
-  [data-row-market] > [data-pick-label] { flex: 0 0 auto; }
+  [data-row-market] > [data-pick-label] { flex: 0 1 auto; min-inline-size: 0; }
   [data-desktop-row][data-numbered-date] { --review-date-width: var(--gh-size-29); }
   [data-numbered-date] [data-row-date] { display: flex; align-items: center; gap: var(--gh-spacing-1_25); }
   @media (max-width: ${({ theme }) => theme.viewport[79.99]}) {

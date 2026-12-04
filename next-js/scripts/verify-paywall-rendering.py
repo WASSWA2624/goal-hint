@@ -257,8 +257,16 @@ def main():
                         assert not toggles and markup.nodes(attr="data-locked-slip"), (viewer, "single whole-slip access target")
                         slip_headers = markup.nodes("header", "data-slip-summary")
                         assert len(slip_headers) == 1 and "10.98" in slip_headers[0].text and "66.0%" in slip_headers[0].text
+                        previews = markup.nodes("article", "data-fixture-id")
+                        assert len(previews) == 2, (viewer, "only projected public fixture facts appear in locked previews")
+                        for preview in previews:
+                            team_buttons = preview.nodes("button", "data-team-copy")
+                            assert len(team_buttons) == 2 and all(button.attrs.get("aria-label", "").startswith("Copy ") for button in team_buttons), (viewer, "both visible team names can be copied")
+                            match_buttons = preview.nodes("button", "data-match-copy")
+                            assert len(match_buttons) == 1 and match_buttons[0].attrs.get("aria-label") == "Copy match", (viewer, "the public fixture can be copied")
                         slip_actions = markup.nodes("a", "data-unlock-button")
                         assert len(slip_actions) == 3 and all(action.text.strip() == unlock_slip for action in slip_actions)
+                        assert not any(action.nodes("button") for action in slip_actions), (viewer, "copying is independent of the access links")
                         destinations = [parse_qs(urlsplit(action.attrs["href"]).query) for action in slip_actions]
                         assert len({tuple(query["return"]) for query in destinations}) == 1
                         assert all(urlsplit(query["return"][0]).path == "/en/slips" and query.get("checkout") == ["1"] for query in destinations)

@@ -35,7 +35,7 @@ export function BestSlipCard({ view, day, locale, signedIn = false }: { view: Sl
     headerAction={<UnlockButton locale={locale} signedIn={signedIn} returnTo={returnTo} target="slip" compact />}>
     <MatchCardLayoutContext value={desktop}>
       {view.preview?.map(({ fixture, pick }, index) => <MatchCard key={fixture.fixtureId} fixture={fixture} locale={locale}
-        interactive={!desktop} signedIn={signedIn} accessReturnTo={returnTo} position={index + 1} headingLevel={3} lockedPrediction={pick === null}
+        interactive={!desktop} signedIn={signedIn} accessReturnTo={returnTo} position={index + 1} headingLevel={3} lockedPrediction={pick === null} showCopyActions
         analysisSlug={canonicalMatchSlug(fixture.homeTeam.name, fixture.awayTeam.name)} {...(pick ? { snapshotPick: pick } : {})} />)}
     </MatchCardLayoutContext>
   </SlipCardSummary></LockedSurface>;

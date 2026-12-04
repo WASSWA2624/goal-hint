@@ -97,6 +97,7 @@ def verify_mobile_header(header, path, selection_count=None, distinguish_average
 
 def verify_clean_ledger_selection(card, path):
     """A compact selection shares the fixture layout and keeps its original betting facts."""
+    assert card.tag == "div" and card.attrs.get("role") == "group", f"{path}: selection has independent interactive controls"
     assert "data-mobile-match-card" in card.attrs, f"{path}: shared mobile fixture layout"
     meta = card.nodes(attr="data-ledger-meta")
     teams = card.nodes("h4", "data-teams")
@@ -120,11 +121,22 @@ def verify_clean_ledger_selection(card, path):
     assert "EAT" in kickoff[0].text + kickoff[0].attrs.get("title", ""), f"{path}: kickoff identifies the reporting timezone"
     sides = teams[0].nodes(attr="data-team-side")
     assert [side.attrs["data-team-side"] for side in sides] == ["home", "away"], f"{path}: home precedes away"
+    assert len(card.nodes("button", "data-team-copy")) == 2, f"{path}: two team copy actions"
     for side in sides:
         logo = side.nodes(attr="data-team-logo")
         name = side.nodes(attr="data-team-name")
         children = side.nodes()
         assert len(logo) == len(name) == 1 and children.index(logo[0]) < children.index(name[0]), f"{path}: each team logo precedes its name"
+        team_copy, = side.nodes("button", "data-team-copy")
+        assert children.index(name[0]) + 1 == children.index(team_copy), f"{path}: team copy follows its name"
+        assert team_copy.attrs.get("type") == "button" and team_copy.attrs.get("aria-label") == f"Copy {name[0].text}", f"{path}: copy action is named for the complete team"
+    match_copy, = card.nodes("button", "data-match-copy")
+    assert match_copy in competition[0].nodes("button"), f"{path}: match copy is beside the league"
+    assert match_copy.attrs.get("type") == "button" and match_copy.attrs.get("aria-label") == "Copy match", f"{path}: named fixture copy action"
+    analysis, = card.nodes("a", "data-match-analysis-link")
+    assert analysis in card.children and not analysis.nodes("button"), f"{path}: native match link sits outside the copy controls"
+    assert urlsplit(analysis.attrs["href"]).path.startswith("/en/matches/") and analysis.attrs.get("aria-label"), f"{path}: accessible canonical analysis destination"
+    assert facts[0].attrs["id"] in analysis.attrs["aria-describedby"].split(), f"{path}: analysis link describes the original selection"
     home_score = teams[0].nodes(attr="data-score-home")
     away_score = teams[0].nodes(attr="data-score-away")
     assert len(home_score) == len(away_score) <= 1, f"{path}: available scores are distinct home and away figures"
@@ -396,16 +408,15 @@ def inspect(origin, path, directory, name, expected_state, expected_slips, selec
             assert len(content.nodes("li", "data-slip-selection")) == selections_per_slip, f"{path}: expandable content retains every original selection"
             summary = header.text
             assert "%" in summary and re.search(r"\d+\.\d{2}", summary), f"{path}: title odds and average probability"
-            assert len(slip.nodes("a", "data-fixture-id")) == selections_per_slip, f"{path}: one compact analysis link per original selection"
+            assert len(slip.nodes("a", "data-match-analysis-link")) == selections_per_slip, f"{path}: one compact analysis link per original selection"
             assert not slip.nodes("table"), f"{path}: no duplicate selection table"
         for row in rows:
             assert "Synthetic" in row.text and "%" in row.text, f"{path}: real synthetic selection details"
             assert re.search(r"\d+\.\d{2}", row.text), f"{path}: selection price"
-            cards = row.nodes("a", "data-fixture-id")
+            cards = row.nodes("div", "data-fixture-id")
             assert len(cards) == 1 and cards[0].attrs["data-fixture-id"] == row.attrs["data-slip-selection"], f"{path}: compact analysis row retains fixture identity"
             card = cards[0]
             verify_clean_ledger_selection(card, path)
-            assert card.attrs["href"].startswith("/en/matches/"), f"{path}: original fixture remains linked to analysis"
             labels = card.nodes(attr="data-pick-label")
             assert len(labels) == 1 and re.fullmatch(r"1|X|2|1X|X2|12|[OU] \d+(?:\.\d+)?|Yes|No", labels[0].text), f"{path}: one recognized prediction code with its full accessible meaning"
             assert labels[0].attrs.get("title") and labels[0].attrs["title"] != labels[0].text, f"{path}: compact outcomes retain their full meaning"
@@ -573,6 +584,7 @@ def verify_best_slips(origin, directory):
         assert all(node.attrs["data-compact-slip"] == "clean-ledger" for node in document.nodes(attr="data-compact-slip")), f"Best Slips {scenario}: selected Clean ledger disclosure serves every viewer"
         if locked:
             assert not document.nodes(attr="data-fixture-id") and not document.nodes(attr="data-slip-id"), "Aggregate access summaries expose no private picks or identities"
+            assert not document.nodes("button", "data-team-copy") and not document.nodes("button", "data-match-copy"), "Aggregate access summaries expose no fixture copy actions"
             assert not document.nodes(attr="data-best-slips-access"), "Mobile access guidance belongs in the confirmed-session header banner"
             assert "Synthetic" not in document.text, "Public summaries contain no synthetic picks"
             assert not re.search(r"synthetic-best-|synthetic-slip-|\"selections\"|\"homeTeam\"|\"awayTeam\"|\"forecast\"", response.text), "Locked HTML and flight data contain no private slip details"
@@ -591,8 +603,9 @@ def verify_best_slips(origin, directory):
             assert average == Decimal("80") + Decimal(rank - 1) / 10, "Every viewer sees the original mean, distinct from the joint win estimate"
             averages.append(average)
             if not locked:
-                assert len(content.nodes("li", "data-slip-selection")) == 2, "Expanding reveals the original matches"
-                for selection in content.nodes("a", "data-fixture-id"):
+                selections = content.nodes("div", "data-fixture-id")
+                assert len(selections) == len(content.nodes("li", "data-slip-selection")) == 2, "Expanding reveals the original matches"
+                for selection in selections:
                     verify_clean_ledger_selection(selection, f"Best Slips {scenario}")
         assert averages == sorted(averages, reverse=True), "The legacy Today view displays the highest average pick probability first"
         assert "Fewer than ten" not in document.text, "The removed ten-slip restriction is absent from displayed copy"
@@ -622,7 +635,7 @@ def verify(origin, directory):
     compact_headers = compact.nodes(attr="data-mobile-slip-header")
     assert len(compact_headers) == 1, "Compact saved slips share the selected mobile header"
     verify_mobile_header(compact_headers[0], "Compact saved slip", 1)
-    compact_row = compact.nodes("a", "data-fixture-id")[0]
+    compact_row, = compact.nodes("div", "data-fixture-id")
     verify_clean_ledger_selection(compact_row, "Compact saved selection")
     assert compact_row.attrs["data-fixture-id"] == "snapshot-compact-authorized", "Compact saved rows retain original fixture identity"
     assert compact_row.nodes(attr="data-leg-odds")[0].nodes("strong")[0].text == "7.73", "Compact saved rows retain the original alternative price"
@@ -652,11 +665,12 @@ def verify(origin, directory):
         assert selection_probability(row) == "82.0%"
         assert not row.nodes(attr="data-pick-confidence"), "Legacy selections omit confidence without inventing a value"
     print("PASS all named slip-leg markets use canonical names, compact picks and full accessible wording.", flush=True)
-    live = Document(snapshots.text).root.nodes(attr="data-live-snapshot")[0].nodes("a", "data-fixture-id")
+    live = Document(snapshots.text).root.nodes(attr="data-live-snapshot")[0].nodes("div", "data-fixture-id")
     clocks = [("2nd half", "67:00"), ("HT", "HT"), ("1st half", "47:00"), ("2nd half", "94:00"),
         ("Extra time", "ET 104:00"), ("Extra time", "ET 121:00"), ("Penalties", "Penalties")]
     assert len(live) == len(clocks), "Every supplied live observation is rendered"
     for row, (phase, badge) in zip(live, clocks):
+        verify_clean_ledger_selection(row, f"Live slip selection {phase}")
         assert row.nodes(attr="data-score-home")[0].text == "1" and row.nodes(attr="data-score-away")[0].text == "0", "Live score uses the supplied progress"
         assert row.nodes(attr="data-score-clock")[0].text == phase, "The supplied match phase remains beside the scores"
         assert row.nodes(attr="data-status-clock")[0].text == f"Live {badge}", "Live badges retain observed minutes, added time and paused phases"

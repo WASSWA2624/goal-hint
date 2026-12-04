@@ -1,4 +1,5 @@
 import { css } from "styled-components";
+import { media } from "@/styles/theme";
 
 /** One joined selection stack for compact and desktop slips, without clipping focus or tooltips. */
 export const joinedSlipSelections = css`
@@ -18,9 +19,14 @@ export const joinedSlipSelections = css`
     border-end-start-radius: ${({ theme }) => theme.phoneCardFrame.radius};
     border-end-end-radius: ${({ theme }) => theme.phoneCardFrame.radius};
   }
-  [data-slip-selections] > [data-slip-selection] > [data-fixture-id] > [data-row-analysis] { border-radius: inherit; }
+  [data-slip-selections] > [data-slip-selection] > [data-fixture-id] > [data-match-analysis-link] { border-radius: inherit; }
+  ${media.phone} {
+    [data-slip-selections] > [data-slip-selection]:has(+ [data-slip-selection]) > [data-mobile-match-card] {
+      padding-block-end: var(--gh-spacing-5);
+    }
+  }
   @media (hover: hover) {
-    [data-slip-selections] > [data-slip-selection] > [data-fixture-id]:is([href], :has([data-row-analysis])):hover {
+    [data-slip-selections] > [data-slip-selection] > [data-fixture-id]:is([href], :has(> [data-match-analysis-link])):hover {
       background: ${({ theme }) => theme.color.rowHover};
     }
   }
