@@ -161,12 +161,18 @@ disclosure controls. Slip market and pick labels use the [shared vocabulary](pre
 Interactive Matches feed cards show an always-visible copy button alongside each
 available team name, including when the prediction is locked. Compact cards put
 each button after its name, with scores in the right-hand column. Desktop places
-the buttons beside the names in the mirrored matchup cell. Targets use the shared
-control height for the pointer type. Copy writes the full name to the clipboard
-even when the card truncates it. The team buttons and the card's navigation or
-prediction access link are separate controls. Each button identifies its team for
-assistive technology and announces the copy result. A successful copy briefly
-shows a checkmark in the same space.
+the buttons beside the names in the mirrored matchup cell. The icons sit flush
+against their labels. The buttons use zero padding and margin. Copy writes the
+full name to the clipboard even when the card truncates it.
+
+A separate copy icon sits beside the competition, or beside kickoff when the
+league section heading already supplies the competition. It copies
+`Home vs Away Country League` with both names in fixture order, followed by the
+available country and league. The full fixture action requires both team names.
+Each copy action uses the same default glyph and announces its result. A
+successful copy briefly shows a checkmark in the same space. The card's
+navigation and prediction access links are separate controls.
+[Match Details banner](match-details.md#layout).
 
 ## Time, images and offline behavior
 

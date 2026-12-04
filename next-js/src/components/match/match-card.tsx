@@ -45,7 +45,7 @@ import { DesktopMatchRow } from "./desktop-match-row";
 import { MatchCardLayoutContext } from "./match-card-layout";
 import { MatchStatus } from "./match-status";
 import { MatchNumber } from "./match-number";
-import { TeamNameCopyButton } from "./team-name-copy-button";
+import { MatchCopyButton, TeamNameCopyButton } from "./team-name-copy-button";
 import { matchScoreDescription, ScoreFigures, Scoreline } from "./score-presentation";
 import { FittedCardText } from "./fitted-card-text";
 
@@ -180,6 +180,12 @@ const Card = styled.article<{ $headerResult?: HeaderResult | undefined }>`
         ${ellipsis}
         grid-column: 3; padding-inline-start: var(--gh-spacing-5);
       }
+      [data-mobile-league-copy] {
+        grid-area: 2 / 3;
+        padding-inline-start: var(--gh-spacing-5);
+        [data-league-name] { padding-inline-start: 0; }
+      }
+      [data-mobile-kickoff] > [data-match-copy] { grid-area: 2 / 3; justify-self: start; }
       [data-mobile-versus] { grid-area: 2 / 5; justify-self: center; }
       :is([data-mobile-prediction-row], [data-mobile-pick-method], [data-mobile-pick-probability]) {
         > * { grid-row: 2; min-inline-size: 0; }
@@ -626,11 +632,11 @@ function CardKickoff({ kickoff, locale }: { kickoff: FixtureSnapshot["kickoffAt"
     </When>;
 }
 
-function DeviceMatchKickoff({ kickoff, locale, prefix, desktopDateWithYear }: {
-  kickoff: FixtureSnapshot["kickoffAt"]; locale: string; prefix?: ReactNode; desktopDateWithYear: boolean;
+function DeviceMatchKickoff({ kickoff, locale, prefix, desktopDateWithYear, copyAction }: {
+  kickoff: FixtureSnapshot["kickoffAt"]; locale: string; prefix?: ReactNode; desktopDateWithYear: boolean; copyAction?: ReactNode;
 }) {
   const messages = useMessages(locale);
-  return <MobileMatchKickoff kickoff={kickoff} messages={messages} prefix={prefix} desktopDateWithYear={desktopDateWithYear} />;
+  return <MobileMatchKickoff kickoff={kickoff} messages={messages} prefix={prefix} desktopDateWithYear={desktopDateWithYear} copyAction={copyAction} />;
 }
 
 function PredictionCell({ prediction, price, reason, locale, children }: {
@@ -676,7 +682,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
   const homeName = fixture.homeTeam.name?.trim(), awayName = fixture.awayTeam.name?.trim();
   const home = homeName || messages.text("match.homeUnknown");
   const away = awayName || messages.text("match.awayUnknown");
-  const copyTeamNames = phoneFeed && !offline && interactive;
+  const copyActions = phoneFeed && !offline && interactive;
   const title = messages.text("match.title", { home, away });
   const competition = fixture.competition.name?.trim() || messages.text("match.competitionUnknown");
   const country = fixture.competition.country?.trim();
@@ -771,7 +777,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
       prediction.provisional ? messages.text("match.provisional") : null,
       prediction.publishedAt !== null ? `${messages.text("match.published")}: ${messages.reportingInstant(prediction.publishedAt)}` : null].filter(Boolean).join(" · ");
     return <DesktopCard fixtureId={fixture.fixtureId} locale={locale} kickoffAt={fixture.kickoffAt} hideMetrics={phoneFeed} feedGrouping={feedGrouping}
-      copyTeamNames={copyTeamNames}
+      copyActions={copyActions}
       homeTeam={{ name: fixture.homeTeam.name, logoUrl: isSafeRemoteImageUrl(fixture.homeTeam.logoUrl) ? fixture.homeTeam.logoUrl : null }}
       awayTeam={{ name: fixture.awayTeam.name, logoUrl: isSafeRemoteImageUrl(fixture.awayTeam.logoUrl) ? fixture.awayTeam.logoUrl : null }}
       competition={{ name: fixture.competition.name, country: fixture.competition.country,
@@ -806,14 +812,17 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
     />;
   }
   const redesignedMobile = phoneFeed || accessReturnTo !== undefined;
+  const matchCopy = copyActions && homeName && awayName
+    ? <MatchCopyButton home={homeName} away={awayName} country={country} league={fixture.competition.name} messages={messages} />
+    : null;
   const index = position === undefined ? null
     : <Index position={position} $wrap={position > 9_999} aria-hidden="true" data-row-number>{messages.number(position)}</Index>;
   const homeTeam = <CardTeam team={fixture.homeTeam} side="home" name={home} eager={eagerLogos} result={lead > 0 ? "win" : lead < 0 ? "loss" : null}
     standing={liveLead > 0 ? "ahead" : liveLead < 0 ? "behind" : null}
-    copyAction={copyTeamNames && homeName ? <TeamNameCopyButton name={homeName} messages={messages} /> : null} />;
+    copyAction={copyActions && homeName ? <TeamNameCopyButton name={homeName} messages={messages} /> : null} />;
   const awayTeam = <CardTeam team={fixture.awayTeam} side="away" name={away} eager={eagerLogos} result={lead < 0 ? "win" : lead > 0 ? "loss" : null}
     standing={liveLead < 0 ? "ahead" : liveLead > 0 ? "behind" : null}
-    copyAction={copyTeamNames && awayName ? <TeamNameCopyButton name={awayName} messages={messages} /> : null} />;
+    copyAction={copyActions && awayName ? <TeamNameCopyButton name={awayName} messages={messages} /> : null} />;
   const progress = showProgress && (!redesignedMobile || phoneFeed || !gated)
     ? <MatchState fixture={fixture} display={display} description={scoreDescription} lead={lead} clock={clock}
       messages={messages} snapshot={snapshotPick !== undefined} phoneFeed={phoneFeed} mobileFixture={redesignedMobile} /> : null;
@@ -824,9 +833,10 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
     data-numbered={position !== undefined ? "" : undefined} data-phone-feed-card={phoneFeed || undefined} data-feed-grouping={feedGrouping}>
     <VisuallyHidden as={`h${headingLevel}`} id={titleId}>{titleNote ? `${title}, ${titleNote}` : title}</VisuallyHidden>
     {redesignedMobile ? <Meta data-ledger-meta>
-      {feedGrouping !== "kickoff" && <DeviceMatchKickoff kickoff={fixture.kickoffAt} locale={locale} prefix={index} desktopDateWithYear={phoneFeed} />}
+      {feedGrouping !== "kickoff" && <DeviceMatchKickoff kickoff={fixture.kickoffAt} locale={locale} prefix={index}
+        desktopDateWithYear={phoneFeed} copyAction={feedGrouping === "league" ? matchCopy : null} />}
       {feedGrouping !== "league" && <MobileMatchCompetition country={country} league={competition} logo={fixture.competition.logoUrl}
-        flag={flagUrl} offline={offline} prefix={feedGrouping === "kickoff" ? index : undefined} />}
+        flag={flagUrl} offline={offline} prefix={feedGrouping === "kickoff" ? index : undefined} copyAction={matchCopy} />}
     </Meta> : <Meta data-ledger-meta>
       {index}
       <CardKickoff kickoff={fixture.kickoffAt} locale={locale} />

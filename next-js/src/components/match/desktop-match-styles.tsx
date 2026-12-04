@@ -25,6 +25,9 @@ export const desktopMatchBaseStyles = css`
   [data-row-time] { white-space: normal; overflow-wrap: anywhere; }
   [data-row-date], [data-row-time], [data-row-league], [data-row-country] { color: ${({ theme }) => theme.color.mutedText}; }
   [data-row-date][data-kickoff-unknown] { grid-column: span 2; white-space: normal; }
+  :is([data-row-date][data-kickoff-unknown]:has(> [data-match-copy]), [data-row-kickoff-copy]) {
+    display: flex; align-items: center; gap: var(--gh-spacing-1); min-inline-size: 0;
+  }
   [data-row-league], [data-row-country], [data-row-market], [data-row-odds], [data-row-probability], [data-row-result] {
     display: flex; align-items: center; min-inline-size: 0; gap: var(--gh-spacing-1);
   }
@@ -42,6 +45,11 @@ export const desktopMatchBaseStyles = css`
   [data-truncation]:focus-visible { outline: var(--gh-stroke-strong) solid ${({ theme }) => theme.color.focus}; outline-offset: var(--gh-size-0_5); }
   [data-team-logo] { --gh-logo-size: var(--gh-size-3_25); --gh-logo-font: var(--gh-size-1_75); --gh-logo-radius: 0; flex: none; }
   [data-row-league] [data-competition-logo] { --gh-league-mark-size: var(--gh-size-3); }
+  [data-row-league]:has(> [data-match-copy]) [data-truncation] { flex: 0 1 auto; }
+  [data-desktop-row] [data-match-copy] {
+    --match-copy-hit-inline-start: 0px;
+    --match-copy-hit-inline-end: calc(-1 * var(--gh-spacing-1));
+  }
   [data-row-market] { gap: var(--gh-spacing-1_25); }
   [data-row-market] > strong { color: ${({ theme }) => theme.color.link}; font-size: var(--gh-font-body); }
   [data-desktop-row] [data-market-label], [data-desktop-row] [data-number-label] { color: ${({ theme }) => theme.color.mutedText}; }
@@ -142,6 +150,7 @@ export const alignedLedgerStyles = css`
   [data-home]:has(> [data-team-copy]) {
     grid-template-columns: var(--form-control-height) minmax(0, max-content) var(--gh-size-3_25);
     justify-content: end;
+    --match-copy-icon-align: end;
   }
   [data-away]:has(> [data-team-copy]) {
     grid-template-columns: var(--gh-size-3_25) minmax(0, max-content) var(--form-control-height);

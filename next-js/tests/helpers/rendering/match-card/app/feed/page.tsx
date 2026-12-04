@@ -16,6 +16,7 @@ const example = (id: string) => parseFixtureSnapshot(examples.find(({ fixture })
 
 export default function FeedCardExamples() {
   const live = example("card-pending"), final = example("card-unavailable"), pick = example("card-correct");
+  const unknown = example("card-unknown");
   const { homeTeam: longHome, awayTeam: longAway } = example("card-long");
   const names = (fixture: FixtureSnapshot, home: string, away: string) => ({ ...fixture,
     homeTeam: { ...fixture.homeTeam, name: home }, awayTeam: { ...fixture.awayTeam, name: away } });
@@ -99,6 +100,10 @@ export default function FeedCardExamples() {
           fixtureId: `phone-${id}`, status: "scheduled", score: null, featuredPrediction: prediction }} analysisSlug="example-home-v-away"
           selectedFamily={prediction.family} feedGrouping={grouping} phoneFeed signedIn publishedMarket />
       </li>)}
+      <li><MatchCard fixture={{ ...pick, fixtureId: "phone-copy-missing-competition", competition: unknown.competition, kickoffAt: null }}
+        analysisSlug="example-home-v-away" feedGrouping="league" phoneFeed signedIn /></li>
+      <li><MatchCard fixture={{ ...pick, fixtureId: "phone-copy-missing-away", awayTeam: unknown.awayTeam }}
+        analysisSlug="example-home-v-away" phoneFeed signedIn /></li>
     </MatchCardList>
     <MatchCardList id="feed-card-examples">
       {cases.map(({ fixture, gated = false, signedIn = true, featured = false, family = "match-result", kickoffPassed = false }) => <li key={fixture.fixtureId}>

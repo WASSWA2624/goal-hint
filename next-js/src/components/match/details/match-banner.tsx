@@ -6,6 +6,7 @@ import Link from "@/components/navigation/navigation-link";
 import { OutcomeBadge } from "@/components/match/prediction-presentation";
 import { CompetitionLogo } from "@/components/match/competition-media";
 import { LiveMatchTime, ScoreFigures, liveScoreText, matchScoreDescription } from "@/components/match/score-presentation";
+import { MatchCopyButton, TeamNameCopyButton } from "@/components/match/team-name-copy-button";
 import { matchCardScore } from "@/domain/match-card";
 import { formLetters } from "@/domain/match-details";
 import type { MarketFamily } from "@/domain/markets";
@@ -87,6 +88,12 @@ const Context = styled.p`
   text-align: center;
   text-wrap: balance;
   > [data-competition-logo] { margin-inline-end: var(--gh-spacing-1_5); vertical-align: calc(-1 * var(--gh-size-0_75)); }
+  > [data-match-copy] {
+    --match-copy-hit-inline-start: calc(var(--gh-size-4) - var(--form-control-height));
+    --match-copy-hit-inline-end: 0px;
+    --match-copy-hit-block-start: calc(-1 * var(--gh-spacing-2));
+    --match-copy-hit-block-end: calc(var(--gh-size-4) + var(--gh-spacing-2) - var(--form-control-height));
+  }
   > span { white-space: nowrap; }
   /* Desktop clips the one line; the padding, taken back by the margin, keeps the day link's focus ring inside the clip. */
   ${desktop} {
@@ -96,6 +103,8 @@ const Context = styled.p`
 `;
 /** The kickoff day links to that EAT day's predictions in the line's own colour; hover and focus show it is a link. */
 const DayLink = styled(Link)`
+  position: relative;
+  z-index: var(--gh-layer-control);
   color: inherit;
   text-decoration: none;
   [data-kickoff-full-date] { display: none; }
@@ -123,13 +132,33 @@ const Team = styled.div<{ $side: "home" | "away" }>`
 /** Name over recent form; phones keep both as direct items of the centred team stack. */
 const TeamText = styled.div`
   display: contents;
-  > strong { font-size: ${size("emphasis")}; line-height: var(--gh-leading-control); overflow-wrap: anywhere; }
   ${desktop} {
     display: grid;
     gap: var(--gh-spacing-1_25);
     > small { color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-secondary); }
     min-inline-size: 0;
+  }
+`;
+const TeamName = styled.span`
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  > strong { min-inline-size: 0; font-size: ${size("emphasis")}; line-height: var(--gh-leading-control); overflow-wrap: anywhere; }
+  > [data-team-copy] {
+    --match-copy-hit-inline-start: calc(var(--gh-size-4) - var(--form-control-height));
+    --match-copy-hit-inline-end: 0px;
+  }
+  ${desktop} {
     > strong { font-size: var(--gh-font-feature); text-wrap: balance; }
+    [data-details-team="home"] & {
+      flex-direction: row-reverse;
+      > [data-team-copy] {
+        --match-copy-hit-inline-start: 0px;
+        --match-copy-hit-inline-end: calc(var(--gh-size-4) - var(--form-control-height));
+      }
+    }
   }
 `;
 const Versus = styled.div`
@@ -179,20 +208,38 @@ export const MatchBanner = memo(function MatchBanner({ workspace = false, summar
   const shootout = display.shootout && { home: messages.number(display.shootout.home), away: messages.number(display.shootout.away) };
   const delayed = (fixture.status === "scheduled" || fixture.status === "unknown") && fixture.kickoffAt !== null &&
     fixture.kickoffAt <= data.asOf && fixture.update?.statusFreshness?.state === "awaiting-update";
-  const form = (side: "home" | "away") => {
-    const team = side === "home" ? fixture.homeTeam : fixture.awayTeam, records = preview?.sections.form[side] ?? [];
-    return records.length ? <FormLetters letters={formLetters(records, team.id, 5)} label={messages.text("details.lastFive", { team: side === "home" ? home : away })} /> : null;
+  const renderTeam = (side: "home" | "away") => {
+    const team = side === "home" ? fixture.homeTeam : fixture.awayTeam;
+    const name = side === "home" ? home : away;
+    const copyName = team.name?.trim();
+    const records = preview?.sections.form[side] ?? [];
+    return <Team $side={side} data-details-team={side}>
+      <Crest name={team.name} url={team.logoUrl} size={48} eager />
+      <TeamText>
+        <TeamName>
+          <strong title={name}>{name}</strong>
+          {copyName && <TeamNameCopyButton embedded name={copyName} messages={messages} />}
+        </TeamName>
+        {workspace ? <small>{messages.text(`touchline.${side}`)}</small>
+          : records.length > 0 ? <FormLetters letters={formLetters(records, team.id, 5)} label={messages.text("details.lastFive", { team: name })} /> : null}
+      </TeamText>
+    </Team>;
   };
   const status = currentLiveScore && fixture.liveClock && (fixture.liveClock.minute !== null || fixture.liveClock.phase !== "in-play")
     ? <LiveMatchTime clock={fixture.liveClock} messages={messages} showStoppageSeconds />
     : delayed ? messages.text("match.result.delayed") : messages.text(`match.status.${fixture.status}`);
-  const competition = [fixture.competition.name || messages.text("match.competitionUnknown"), context?.competition.round].filter(Boolean).join("\u00a0· ");
+  const competitionName = fixture.competition.name || messages.text("match.competitionUnknown");
+  const round = context?.competition.round;
+  const competition = [competitionName, round].filter(Boolean).join("\u00a0· ");
   const titleId = `${summaryId}-title`;
   return <Box $workspace={workspace} id={summaryId} aria-label={workspace ? messages.text("touchline.scoreboard") : undefined}
     aria-labelledby={workspace ? undefined : titleId}>
     <Context title={competition}>
       <CompetitionLogo country={fixture.competition.country} url={fixture.competition.logoUrl} />
-      {competition}{"\u00a0· "}
+      {competitionName}{"\u2060"}
+      <MatchCopyButton home={fixture.homeTeam.name} away={fixture.awayTeam.name}
+        country={fixture.competition.country} league={fixture.competition.name} messages={messages} />
+      {round && <>{"\u00a0· "}{round}</>}{"\u00a0· "}
       {fixture.kickoffAt !== null ? <span><DayLink href={matchArchiveHref(fixture.kickoffAt, locale)!} prefetch={false}>
         <time dateTime={toUtcIsoString(fixture.kickoffAt)}>
           <span data-kickoff-short-date>{messages.reportingDay(fixture.kickoffAt)}</span>
@@ -203,8 +250,7 @@ export const MatchBanner = memo(function MatchBanner({ workspace = false, summar
     {!workspace && <VisuallyHidden as="h1" id={titleId}>
       {messages.text("match.title", { home, away })}
     </VisuallyHidden>}
-    <Team $side="home"><Crest name={fixture.homeTeam.name} url={fixture.homeTeam.logoUrl} size={48} eager />
-      <TeamText><strong title={home}>{home}</strong>{workspace ? <small>{messages.text("touchline.home")}</small> : form("home")}</TeamText></Team>
+    {renderTeam("home")}
     <Versus>
       {score ? <b data-score data-live-score={currentLiveScore || undefined}
         title={shootout || display.regulationOnly ? matchScoreDescription(display, { home, away }, messages, final, false) : undefined}>
@@ -215,7 +261,6 @@ export const MatchBanner = memo(function MatchBanner({ workspace = false, summar
         title={delayed ? messages.text("match.result.delayedDetail") : undefined}>{workspace && currentLiveScore && typeof status !== "string"
           ? <>{messages.text("match.status.live")} · {status}</> : status}</span>}
     </Versus>
-    <Team $side="away"><Crest name={fixture.awayTeam.name} url={fixture.awayTeam.logoUrl} size={48} eager />
-      <TeamText><strong title={away}>{away}</strong>{workspace ? <small>{messages.text("touchline.away")}</small> : form("away")}</TeamText></Team>
+    {renderTeam("away")}
   </Box>;
 });

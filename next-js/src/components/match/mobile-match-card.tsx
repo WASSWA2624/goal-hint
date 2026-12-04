@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { css } from "styled-components";
+import styled, { css } from "styled-components";
 import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { toUtcIsoString, type UtcInstant } from "@/domain/calendar";
 import { countryDisplayName } from "@/domain/country-code";
@@ -30,6 +30,7 @@ export const mobileMatchCardStyles = css`
     gap: var(--gh-spacing-1);
     min-inline-size: 0;
     overflow: hidden;
+    [data-match-copy] { --match-copy-hit-block-end: 0px; }
   }
   [data-mobile-kickoff] {
     display: flex; align-items: center;
@@ -158,8 +159,16 @@ export const groupedPhoneMatchCardStyles = css`
   }
 `;
 
-export function MobileMatchKickoff({ kickoff, messages, prefix, desktopDateWithYear = false }: {
-  kickoff: UtcInstant | null; messages: Messages; prefix?: ReactNode; desktopDateWithYear?: boolean;
+const LeagueCopyLine = styled.span`
+  display: flex;
+  align-items: center;
+  gap: var(--gh-spacing-1);
+  min-inline-size: 0;
+  &[data-mobile-league-copy] [data-league-name] { flex: 0 1 auto; }
+`;
+
+export function MobileMatchKickoff({ kickoff, messages, prefix, desktopDateWithYear = false, copyAction }: {
+  kickoff: UtcInstant | null; messages: Messages; prefix?: ReactNode; desktopDateWithYear?: boolean; copyAction?: ReactNode;
 }) {
   return <div data-ledger-kickoff data-mobile-kickoff>
     {prefix}
@@ -170,14 +179,16 @@ export function MobileMatchKickoff({ kickoff, messages, prefix, desktopDateWithY
         {desktopDateWithYear && <span data-desktop-only data-desktop-kickoff-date>{messages.shortKickoffDate(kickoff, true, "numeric")}</span>}
         <span data-kickoff-time data-clock data-mobile-clock>{messages.kickoffTime(kickoff)}</span>
       </time>}
+    {copyAction}
   </div>;
 }
 
-export function MobileMatchCompetition({ league, country, logo, flag, offline = false, allowLocalLogo = false, prefix }: {
+export function MobileMatchCompetition({ league, country, logo, flag, offline = false, allowLocalLogo = false, prefix, copyAction }: {
   league: string; country: string | null | undefined; logo: string | null | undefined; flag?: string | null; offline?: boolean;
-  allowLocalLogo?: boolean; prefix?: ReactNode;
+  allowLocalLogo?: boolean; prefix?: ReactNode; copyAction?: ReactNode;
 }) {
   const countryName = countryDisplayName(country);
+  const leagueName = <span data-league-name data-ledger-name title={league}>{league}</span>;
   return <div data-ledger-competition data-mobile-competition>
     {prefix}
     {(countryName || flag) && <span data-ledger-country data-mobile-country data-country>
@@ -187,7 +198,7 @@ export function MobileMatchCompetition({ league, country, logo, flag, offline = 
     {countryName && <span data-mobile-only data-competition-separator aria-hidden="true">-</span>}
     <span data-ledger-league data-mobile-league data-competition>
       <CompetitionLogo url={offline ? null : logo} country={country} allowLocal={allowLocalLogo} />
-      <span data-league-name data-ledger-name title={league}>{league}</span>
+      {copyAction ? <LeagueCopyLine data-mobile-league-copy>{leagueName}{copyAction}</LeagueCopyLine> : leagueName}
     </span>
   </div>;
 }

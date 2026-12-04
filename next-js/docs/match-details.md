@@ -12,6 +12,12 @@ mobile layout. Both use the same information panels. Rows can open nested item v
 | Below 64rem | Compact branded header with contextual Back, scoreboard, Verdict or replay card, and a horizontally scrolling information tab strip. An unscoped URL opens Team Stats. |
 | Desktop (≥ 64rem) | A sidebar and section pane scroll independently below the shared header and progress bar. Match Details is the first and default item. Its scoreboard and Top Predictions have no repeated visible page title. Site footer links follow the content inside the right pane. |
 
+The banner puts a compact copy icon beside each available team name and beside
+the competition for the whole fixture. Team buttons copy the full displayed
+names. Copy match uses `Home vs Away Country League`, requires both team names
+and omits unavailable country or league values. The actions work with the public
+fixture facts alongside locked predictions. [Matches card copy behavior](match-card.md#copying-team-names).
+
 Desktop navigation continues with Match Statistics, Match Events, Lineups,
 Form & H2H, Standings, Players, Markets & Odds, Analysis, News & Insights,
 Match Info, Referees and Pick History. The selected link names its section.

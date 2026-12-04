@@ -31,6 +31,12 @@ function pickFacts(row) {
   };
 }
 
+function copyGeometry(button) {
+  const { width, height, left, top } = button.getBoundingClientRect();
+  const card = button.closest("[data-fixture-id]").getBoundingClientRect();
+  return { width, height, x: left - card.left, y: top - card.top };
+}
+
 async function verifyTeamCopy(page, compact) {
   const card = id => page.locator(`[data-fixture-id="${id}"]`);
   const side = (row, team) => row.locator(compact ? `[data-team-side="${team}"]` : `[data-${team}]`);
@@ -50,7 +56,7 @@ async function verifyTeamCopy(page, compact) {
       const label = document.createRange();
       label.selectNodeContents(element.querySelector(name));
       const text = label.getBoundingClientRect();
-      const copy = element.querySelector("button[data-team-copy]").getBoundingClientRect();
+      const copy = element.querySelector("button[data-team-copy] svg").getBoundingClientRect();
       return copyBeforeName ? text.left - copy.right : copy.left - text.right;
     }, { name, copyBeforeName: !compact && team === "home" });
     assert.ok(gap >= -1 && gap <= 8, `${team}: copy button sits directly beside the name (gap ${gap}px)`);
@@ -62,7 +68,7 @@ async function verifyTeamCopy(page, compact) {
     assert.ok(await text.evaluate(element => element.scrollWidth > element.clientWidth), `${team}: long name is clipped on screen`);
     const copy = longTeam.getByRole("button", { name: `Copy ${fullName}`, exact: true });
     await copy.scrollIntoViewIfNeeded();
-    const buttonBounds = await copy.boundingBox();
+    const buttonBounds = await copy.evaluate(copyGeometry);
     if (compact) {
       const reachable = await copy.evaluate(button => {
         const { x, y, width, height } = button.getBoundingClientRect();
@@ -79,7 +85,7 @@ async function verifyTeamCopy(page, compact) {
     }
     await longTeam.locator('button[data-team-copy][data-copy-state="copied"]').waitFor();
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), fullName);
-    assert.deepEqual(await copy.boundingBox(), buttonBounds, "Copy confirmation retains the button's position and size");
+    assert.deepEqual(await copy.evaluate(copyGeometry), buttonBounds, "Copy confirmation retains the button's position and size");
     assert.equal(page.url(), initialUrl, "Copying a team name leaves the match card page open");
   }
 
@@ -107,6 +113,59 @@ async function verifyTeamCopy(page, compact) {
   await page.waitForURL(new URL(target, fixture).href);
 }
 
+async function verifyMatchCopy(page, compact) {
+  const competition = compact ? "[data-mobile-league-copy]" : "[data-row-league]";
+  const kickoff = compact ? "[data-mobile-kickoff]" : "[data-row-kickoff-copy]";
+  const unknownKickoff = compact ? kickoff : "[data-row-date][data-kickoff-unknown]";
+  const usual = "Example Home FC vs Example Away FC Synthetic league";
+  const initialUrl = page.url();
+  const cases = [
+    ["feed-local-priced-fallback", competition,
+      "Example Home FC vs Example Away FC Bosnia and Herzegovina Synthetic International Association Championship of Metropolitan Football Clubs"],
+    ["phone-team-total", competition, usual],
+    ["phone-provider-double-chance", kickoff, usual],
+    ["feed-gated", competition, usual],
+    ["phone-copy-missing-competition", unknownKickoff, "Example Home FC vs Example Away FC"],
+  ];
+  for (const [id, selector, expected] of cases) {
+    const row = page.locator(`[data-fixture-id="${id}"]`);
+    const copy = row.locator(`${selector} > button[data-match-copy]`);
+    assert.equal(await row.getByRole("button", { name: "Copy match", exact: true }).count(), 1, id);
+    await copy.scrollIntoViewIfNeeded();
+    assert.ok(await copy.isVisible(), id);
+
+    const controls = await row.locator("button:is([data-team-copy], [data-match-copy])").evaluateAll(buttons =>
+      buttons.map(button => {
+        const svg = button.querySelector("svg");
+        const { width, height } = svg.getBoundingClientRect();
+        const { backgroundColor, margin, padding } = getComputedStyle(button);
+        return { markup: svg.innerHTML, width, height, backgroundColor, margin, padding };
+      }));
+    assert.equal(controls.length, 3, id);
+    for (const control of controls) {
+      assert.deepEqual(control, { markup: controls[0].markup, width: 16, height: 16,
+        backgroundColor: "rgba(0, 0, 0, 0)", margin: "0px", padding: "0px" }, id);
+    }
+    const buttonBounds = await copy.evaluate(copyGeometry);
+    assert.equal(buttonBounds.width, 16, id);
+    assert.equal(buttonBounds.height, 16, id);
+
+    if (!compact) {
+      await copy.hover();
+      assert.equal(await copy.evaluate(button => getComputedStyle(button).backgroundColor), "rgba(0, 0, 0, 0)", id);
+    }
+    if (id === "phone-provider-double-chance") await copy.press("Enter");
+    else await copy.click();
+    await row.locator('button[data-match-copy][data-copy-state="copied"]').waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), expected, id);
+    assert.deepEqual(await copy.evaluate(copyGeometry), buttonBounds, id);
+    assert.equal(page.url(), initialUrl, `${id}: copying the match leaves the Matches page open`);
+  }
+  const missing = page.locator('[data-fixture-id="phone-copy-missing-away"]');
+  assert.equal(await missing.locator("button[data-match-copy]").count(), 0);
+  assert.equal(await missing.locator("button[data-team-copy]").count(), 1);
+}
+
 try {
   const profiles = ["light", "dark"].flatMap(colorScheme => [true, false].map(compact => ({ colorScheme, compact })));
   for (const { colorScheme, compact } of profiles) {
@@ -122,6 +181,8 @@ try {
         if (!compact) {
           await page.locator('[data-fixture-id="phone-team-total"][data-desktop-row] [data-match-pick-odd]').waitFor();
           assert.notEqual(await example("team-total").getAttribute("data-desktop-row"), null);
+          await verifyMatchCopy(page, false);
+          console.log(`PASS ${colorScheme}/${width}: the competition or kickoff icon copies the complete match`);
           if (width === 1440) {
             await verifyTeamCopy(page, false);
             console.log(`PASS ${colorScheme}/${width}: both team names copy independently of the match details link`);
@@ -154,6 +215,8 @@ try {
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
         console.log(`PASS ${colorScheme}/${width}: grouped picks stay together and long selections wrap without overflow`);
         if (width === 320) {
+          await verifyMatchCopy(page, true);
+          console.log(`PASS ${colorScheme}/${width}: the competition or kickoff icon copies the complete match`);
           await verifyTeamCopy(page, true);
           console.log(`PASS ${colorScheme}/${width}: both team names copy independently of the match details link`);
         }
