@@ -21,7 +21,8 @@ async function setFault(mode, delayMs = 0) {
 
 const target = new URL("/en/matches?when=today&recovery=fixture", root).href;
 const offlineTarget = new URL("/en/matches?when=today&recovery=offline", root).href;
-const slowTarget = new URL("/en/matches?when=today&recovery=timeout", root).href;
+const slowTarget = new URL("/en/matches?result=pending&when=today&dir=asc&picks=all&sort=kickoff", root).href;
+const timeoutTarget = new URL("/en?recovery=timeout", root).href;
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 const results = [];
 
@@ -64,13 +65,21 @@ try {
 
       let lastHealthy = offlineTarget;
       if (theme === "dark") {
-        await setFault("delay-headers", 17_000);
-        await navigate(page, slowTarget);
+        await setFault("delay-headers", 20_000);
+        const slowMatches = await navigate(page, slowTarget);
+        assert.equal(slowMatches.status(), 200);
+        assert.equal(slowMatches.fromServiceWorker(), true);
+        await page.locator("[data-offline-fixture]").waitFor();
+        assert.equal(page.url(), slowTarget);
+
+        await navigate(page, timeoutTarget);
         await page.getByRole("heading", { name: "This page took too long to respond" }).waitFor();
+        assert.equal(page.url(), timeoutTarget);
         await setFault(null);
         await page.getByRole("link", { name: "Try again" }).click();
         await page.locator("[data-offline-fixture]").waitFor();
-        lastHealthy = slowTarget;
+        assert.equal(page.url(), timeoutTarget);
+        lastHealthy = timeoutTarget;
       }
 
       await page.goto(new URL("/en/crash", root).href);
@@ -84,7 +93,8 @@ try {
       assert.equal(page.url(), lastHealthy);
       await page.goForward();
       await page.getByRole("button", { name: "Trigger render failure" }).waitFor();
-      results.push({ theme, server503: true, reconnect: true, runtime: true, history: true, timeout: theme === "dark" });
+      results.push({ theme, server503: true, reconnect: true, runtime: true, history: true,
+        slowMatches: theme === "dark", timeout: theme === "dark" });
     } finally { await context.close(); }
   }
 } finally {

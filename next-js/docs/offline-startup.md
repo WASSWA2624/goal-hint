@@ -1,6 +1,6 @@
 # Connection recovery
 
-Goal Hint gives slow live document requests time to respond. If a GET navigation fails, receives a server error, or waits more than 15 seconds for headers, the service worker can display the prepared connection page at the original URL. A verified HTTP 5xx shows the temporary service message and keeps the original status and any Retry-After header. A header deadline has its own message, and an explicit offline signal shows Wi-Fi or mobile data guidance. An unhandled render error uses the themed recovery frame with Reload and Matches actions. The branded recovery frame follows the active light or dark theme.
+If a GET navigation fails, receives a server error, or reaches its header deadline, the service worker can display the prepared connection page at the original URL. The rolling Matches page has 30 seconds for headers, including when filters are present. Other documents have 15 seconds. A verified HTTP 5xx shows the temporary service message and keeps the original status and any Retry-After header. A header deadline has its own message, and an explicit offline signal shows Wi-Fi or mobile data guidance. An unhandled render error uses the themed recovery frame with Reload and Matches actions. The branded recovery frame follows the active light or dark theme.
 
 **Try again** reloads the original document with its filters and blocks duplicate activation while navigation is pending. A direct visit to `/offline` sends the retry to Matches after hydration. The fallback can retry once on a browser offline-to-online event for Matches, Best Slips, Performance and the Builder entry page. Explicit builds, checkout and other account or action pages require manual recovery.
 
@@ -20,7 +20,7 @@ The worker prepares the static entry and assets only. The failure marker is adde
 | Entry or asset | Up to 4 MiB individually. |
 | Required assets | Up to 256, with bounded concurrent downloads. |
 | Preparation network | 8 seconds per fetch and body read. 45 seconds for the full preparation. |
-| Document navigation | 15 seconds to receive headers. A network failure can fall back sooner. |
+| Document navigation | 30 seconds for rolling Matches and 15 seconds for other documents. A network failure or HTTP 5xx can fall back sooner. |
 
 `PREPARE` and `STATUS` expose the verified `connection-page` version, with preparation outcomes when relevant. The worker shares concurrent attempts, takes a nonqueued Web Lock where available and releases work when its last owner cancels. It uses the browser’s normal update lifecycle. A previous worker can keep serving its earlier fallback until its clients close. When the replacement activates, it removes the recognized V1 Saved Matches caches. Cookies and unrelated storage are separate. The old anonymous snapshot endpoint remains available to previously deployed clients during the transition.
 

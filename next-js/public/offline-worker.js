@@ -16,6 +16,7 @@ const ASSET_CONCURRENCY = 4;
 const FETCH_TIMEOUT_MS = 8_000;
 const PREPARATION_TIMEOUT_MS = 45_000;
 const NAVIGATION_RESPONSE_TIMEOUT_MS = 15_000;
+const MATCHES_NAVIGATION_RESPONSE_TIMEOUT_MS = 30_000;
 const hashPattern = /^[a-f0-9]{64}$/;
 const brandAssets = new Set(["/brand/goal-hint-logo-primary.svg", "/brand/goal-hint-logo-inverse.svg",
   "/brand/goal-hint-mark-primary.svg", "/brand/goal-hint-mark-inverse.svg",
@@ -346,11 +347,13 @@ async function recoveryDocument(saved, reason, response) {
     { headers, status: response?.status ?? 200 });
 }
 
-async function navigate(request) {
+async function navigate(request, pathname) {
   try {
     // Give slow live documents time to return headers. Once they arrive, the
     // response body can keep streaming without the offline deadline.
-    const response = await boundedFetch(request, {}, NAVIGATION_RESPONSE_TIMEOUT_MS, request.signal);
+    const timeout = pathname === "/en/matches" || pathname === "/en/matches/"
+      ? MATCHES_NAVIGATION_RESPONSE_TIMEOUT_MS : NAVIGATION_RESPONSE_TIMEOUT_MS;
+    const response = await boundedFetch(request, {}, timeout, request.signal);
     // Authorization and application 4xx responses remain server-owned.
     if (response.status < 500 || request.signal.aborted) return response;
     const saved = await offlineDocument();
@@ -428,7 +431,7 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET" || url.origin !== self.location.origin) return;
   if (url.pathname === "/offline-cache/status" && !url.search) {
     event.respondWith(status().then((value) => jsonResponse(value, value.ok ? 200 : 503)));
-  } else if (request.mode === "navigate") event.respondWith(navigate(request));
+  } else if (request.mode === "navigate") event.respondWith(navigate(request, url.pathname));
   else if (!url.search && assetPath(url.pathname)) event.respondWith(savedAsset(request));
 });
 

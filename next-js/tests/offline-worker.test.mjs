@@ -573,7 +573,7 @@ test("HTTP authorization errors remain authoritative while an unavailable server
     "The server reason must not be stored in the verified connection page.");
 });
 
-test("slow live documents take precedence over the connection page while a stalled request falls back", async (t) => {
+test("slow Matches documents can return headers after 15 seconds and continue streaming", async (t) => {
   const initial = await bundle(), warm = worker({ current: initial }); await warm.message();
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const host = worker({ storage: warm.storage, current: initial });
@@ -585,23 +585,44 @@ test("slow live documents take precedence over the connection page while a stall
       headers: { "cache-control": "private, no-store" },
     }));
   });
-  const url = "/en/matches?result=won&when=today&sort=live-first&picks=all";
+  const url = "/en/matches?result=pending&when=today&dir=asc&picks=all&sort=kickoff";
   const live = host.request(url, { mode: "navigate" });
-  t.mock.timers.tick(8_000);
+  t.mock.timers.tick(24_000);
   assert.equal(fetchSignal.aborted, false);
   sendHeaders();
   const document = await live;
-  t.mock.timers.tick(15_000);
+  t.mock.timers.tick(30_000);
   assert.equal(fetchSignal.aborted, false);
   streaming.enqueue(encode("Live match results"));
   streaming.close();
   assert.equal(await document.text(), "Live match results");
+  assert.deepEqual(host.calls.map(({ url }) => url), [absolute(url)]);
+});
 
-  const stalled = host.request(url, { mode: "navigate" });
-  t.mock.timers.tick(15_000);
-  assert.equal(fetchSignal.aborted, true);
-  assert.equal(await (await stalled).text(),
-    initial.entryBody.replace("<html>", '<html data-goalhint-offline-reason="navigation-timeout">'));
+test("only rolling Matches documents get the 30-second deadline", async (t) => {
+  const initial = await bundle(), warm = worker({ current: initial }); await warm.message();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const host = worker({ storage: warm.storage });
+  host.network.respond = ({ options }) => new Promise((_, reject) => {
+    options.signal.addEventListener("abort", () => reject(options.signal.reason), { once: true });
+  });
+  const paths = [
+    ["/en/matches?result=pending&when=today&dir=asc&picks=all&sort=kickoff", 30_000],
+    ["/en/matches/", 30_000],
+    ["/en/account", 15_000],
+    ["/en/matches/example", 15_000],
+  ];
+  for (const [path, timeout] of paths) {
+    const stalled = host.request(path, { mode: "navigate" });
+    const { options: { signal } } = host.calls.at(-1);
+    t.mock.timers.tick(timeout - 1);
+    assert.equal(signal.aborted, false, path);
+    t.mock.timers.tick(1);
+    assert.equal(signal.aborted, true, path);
+    assert.equal(await (await stalled).text(),
+      initial.entryBody.replace("<html>", '<html data-goalhint-offline-reason="navigation-timeout">'));
+  }
+  assert.deepEqual(host.calls.map(({ url }) => url), paths.map(([path]) => absolute(path)));
 });
 
 test("an abandoned document request cancels its network work without reading saved content", async () => {
