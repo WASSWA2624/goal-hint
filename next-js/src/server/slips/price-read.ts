@@ -16,7 +16,6 @@ import type { Prisma } from "../generated/prisma/client.ts";
 import { storedCurrentBookmakerQuotes, type StoredCurrentBookmakerQuotes } from "../odds/odds-mysql-store.ts";
 import { completePriceGroups, storedUpcomingOddsRows } from "../odds/odds-read.ts";
 import { historyTime } from "../predictions/history-read.ts";
-import { readAutomaticSlipPicks, type AutomaticSlipCriteria } from "./slip-automatic.ts";
 
 const totalsBet = binaryGoalTotalOddsMapping["full-time"];
 const goalBet = (metric: "total" | "home" | "away") => metric === "total" ? totalsBet : fullTimeTeamTotalOddsMapping[metric];
@@ -91,11 +90,11 @@ type SlipPriceOptions = Readonly<{ enabled?: boolean; primaryBookmakerOnly?: boo
     additionalGoalForecasts?: Readonly<Record<string, SlipAdditionalGoalForecast>>;
 }>;
 
-/** Price and rank a bounded stored cohort using the same bookmaker snapshots. */
-export async function storedSlipPriceEvidence(tx: Prisma.TransactionClient, records: readonly StoredMatchFeedRecord[], asOf: number,
-  options: SlipPriceOptions & Readonly<{ automatic?: AutomaticSlipCriteria }>) {
-  if (!(options.enabled ?? publicPolicy.features.providerOdds)) return { selectionPrices: Object.fromEntries(records.map(({ fixtureId }) => [fixtureId, []])) };
-  if (options.primaryBookmakerOnly && !options.automatic) return { selectionPrices: await storedPrimarySlipPrices(tx, records, asOf) };
+/** Price the published outcomes from exact current bookmaker snapshots. */
+export async function storedSlipPricePools(tx: Prisma.TransactionClient, records: readonly StoredMatchFeedRecord[], asOf: number,
+  options: SlipPriceOptions = {}) {
+  if (!(options.enabled ?? publicPolicy.features.providerOdds)) return Object.fromEntries(records.map(({ fixtureId }) => [fixtureId, []]));
+  if (options.primaryBookmakerOnly) return storedPrimarySlipPrices(tx, records, asOf);
   const families = options.families ?? publicPolicy.markets;
   const scheduled = records.filter(({ fixtureId, forecast, status }) => status === "scheduled"
     && (options.total15Forecasts?.[fixtureId] || options.additionalGoalForecasts?.[fixtureId] ||
@@ -106,21 +105,10 @@ export async function storedSlipPriceEvidence(tx: Prisma.TransactionClient, reco
     if (market) betIds.add(goalBet(market.metric).betId);
   }
   if (options.total15Forecasts) betIds.add(totalsBet.betId);
-  const stored = await storedCurrentBookmakerQuotes(tx, scheduled, asOf, [...betIds]);
-  const quotes = options.primaryBookmakerOnly ? new Map([...stored].map(([fixtureId, evidence]) => [fixtureId, { ...evidence,
-    bookmakers: evidence.bookmakers.filter(({ bookmakerId }) => bookmakerId === evidence.primaryBookmakerId),
-  }])) : stored;
-  const displayed = Object.fromEntries(records.map((record) => {
+  const quotes = await storedCurrentBookmakerQuotes(tx, scheduled, asOf, [...betIds]);
+  return Object.fromEntries(records.map((record) => {
     const current = quotes.get(record.fixtureId);
     return [record.fixtureId, current ? slipPricesFromBookmakers(record, current, families, options.total15Forecasts?.[record.fixtureId],
       options.additionalGoalForecasts?.[record.fixtureId]) : []];
   }));
-  const selectionPrices = options.primaryBookmakerOnly ? await storedPrimarySlipPrices(tx, records, asOf) : displayed;
-  const automaticPicks = options.automatic && await readAutomaticSlipPicks(tx, records, asOf, quotes, displayed, options.automatic);
-  return { selectionPrices, ...(automaticPicks ? { automaticPicks } : {}) };
-}
-
-export async function storedSlipPricePools(tx: Prisma.TransactionClient, records: readonly StoredMatchFeedRecord[], asOf: number,
-  options: SlipPriceOptions = {}) {
-  return (await storedSlipPriceEvidence(tx, records, asOf, options)).selectionPrices;
 }

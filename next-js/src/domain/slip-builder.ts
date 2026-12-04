@@ -9,7 +9,7 @@ import { publicPolicy } from "./public-policy.ts";
 import type { SlipForecastReference } from "./slip-forecast-reference.ts";
 import { slipProbabilityLowerBound } from "./slip-probability.ts";
 import type { EditorialSlipOffer, SlipBookmaker } from "./slip-quote.ts";
-import { additionalSlipGoalMarket, allowedSlipMarketOutcomes, automaticSlipGroup, isSlipGoalExtensionSelection, isSlipMarketFamily, isSlipMarketSelection, matchesSlipForecast,
+import { additionalSlipGoalMarket, allowedSlipMarketOutcomes, isSlipGoalExtensionSelection, isSlipMarketFamily, isSlipMarketSelection, matchesSlipForecast,
   slipMarketFamilies, slipMarketOutcomeMaximumLength, slipMarketSelections, type SlipAdditionalGoalForecast, type SlipMarketFamily, type SlipMarketSelection,
   slipTeamGoalSides, type SlipTeamGoalSide, type SlipTotal15Forecast } from "./slip-markets.ts";
 export type { SlipForecastReference } from "./slip-forecast-reference.ts";
@@ -33,7 +33,7 @@ export type SlipCriteria = Readonly<{
   /** An exact continuous range takes precedence over the legacy recurring kickoff window. */
   interval?: SlipDateTimeInterval;
   markets: readonly SlipMarketFamily[];
-  /** Missing family means Automatic; explicit choices use their own published probabilities and prices. */
+  /** Missing family admits all supported outcomes; explicit lists restrict the choices. */
   outcomes?: Readonly<Partial<Record<SlipMarketFamily, readonly SlipMarketSelection[]>>>;
   /** Independent Automatic sides when team goals uses a partial selection. */
   automaticTeamGoals?: readonly SlipTeamGoalSide[];
@@ -50,12 +50,8 @@ export type SlipInputs = Partial<Record<typeof slipInputFields[number], string>>
 export type SlipSelectionPrice = Omit<StoredMatchFeedRecord["prices"][number], "family"> & Readonly<{
   family: SlipMarketFamily; bookmaker?: SlipBookmaker | undefined;
 }>;
-export type AutomaticSlipPick = Readonly<{
-  family: SlipMarketFamily; selection: SlipMarketSelection; probability: number; prices: readonly SlipSelectionPrice[];
-}>;
 export type SlipMatchRecord = StoredMatchFeedRecord & Readonly<{
   selectionPrices?: readonly SlipSelectionPrice[];
-  automaticPicks?: readonly AutomaticSlipPick[];
   total15Forecast?: SlipTotal15Forecast;
   additionalGoalForecast?: SlipAdditionalGoalForecast;
 }>;
@@ -464,7 +460,7 @@ export type EditorialSlipSearch = Readonly<{
 }>;
 
 export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRecord[], asOf: number, ranking?: SlipRanking,
-  options: Readonly<{ allowPublishedFallback?: boolean; editorial?: EditorialSlipSearch }> = {}): SlipBuildResult {
+  options: Readonly<{ allowPublishedFallback?: boolean; reserveCandidateFixtures?: boolean; editorial?: EditorialSlipSearch }> = {}): SlipBuildResult {
   serializeSlipCriteria(criteria); utcInstantFromEpochMilliseconds(asOf);
   if (hasJointProbabilityBounds(criteria) && !ranking?.probability) throw new RangeError("Whole-slip probability bounds require a qualified joint estimator.");
   const range = slipCriteriaRange(criteria);
@@ -519,6 +515,13 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
       || forecast.publishedAt >= kickoff - calendarRules.cutoffSecondsBeforeKickoff * 1000) { excludedMissingForecast++; continue; }
     const provisionalMinimum = Math.max(minimumProbability, slipBuilderRules.minimumPickPercent / 100);
     const quotes: readonly SlipSelectionPrice[] = record.selectionPrices ?? record.prices;
+    const quotesByPick = new Map<string, SlipSelectionPrice[]>();
+    for (const quote of quotes) {
+      const key = `${quote.family}\0${quote.selection}`;
+      const offers = quotesByPick.get(key);
+      if (offers) offers.push(quote);
+      else quotesByPick.set(key, [quote]);
+    }
     const reference: SlipForecastReference = { cycleId: record.cycleId, revisionId: forecast.revisionId, publishedAt: forecast.publishedAt };
     const available: { family: SlipMarketFamily; probabilities: Readonly<Record<string, number>>; minimum: number }[] =
       forecast.markets.flatMap(({ market, outcome }) =>
@@ -545,18 +548,14 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
       // The feed's featured recommendation does not constrain this custom search.
       const requested = marketOutcomes.get(family)!;
       for (const selection of requested) {
-        const publishedProbability = probabilities[selection];
-        if (!isSlipMarketSelection(family, selection) || publishedProbability === undefined || !Number.isFinite(publishedProbability)) continue;
+        const probability = probabilities[selection];
+        if (!isSlipMarketSelection(family, selection) || probability === undefined || !Number.isFinite(probability)) continue;
         hasRequestedForecast = true;
-        const automatic = record.automaticPicks && automaticSlipGroup(family, selection, criteria)
-          ? record.automaticPicks.find((pick) => pick.family === family && pick.selection === selection) ?? null : undefined;
-        if (automatic === null) continue;
-        const probability = automatic?.probability ?? publishedProbability;
         if (probability < minimum || probability > maximumProbability) continue;
         let chosen: QuotedPrice | null = null, priced = false;
         const prices = considerAlternativePrices ? new Map<bigint, QuotedPrice>() : null;
-        for (const quote of automatic?.prices ?? quotes) {
-          if (quote.family !== family || quote.selection !== selection || quote.basis !== "bookmaker" ||
+        for (const quote of quotesByPick.get(`${family}\0${selection}`) ?? []) {
+          if (quote.basis !== "bookmaker" ||
             isSlipGoalExtensionSelection(selection) && !quote.bookmaker ||
             quote.retrievedAt > asOf || quote.providerUpdatedAt !== null && quote.providerUpdatedAt > asOf) continue;
           const odds = parseDecimalOdds(quote.price);
@@ -600,15 +599,15 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
       - Number(right.selection.kickoffAt > latestFirstKickoffAt));
   }
   if (candidates.length > slipBuilderRules.maximumCandidates) {
-    if (options.editorial) {
+    if (options.reserveCandidateFixtures || options.editorial) {
       // Preserve one ranked offer per fixture before spending the rest of the existing budget on alternatives.
-      const featured = new Map<string, Candidate>(), alternatives: Candidate[] = [];
+      const firstByFixture = new Map<string, Candidate>(), alternatives: Candidate[] = [];
       for (const candidate of candidates) {
         const fixture = candidate.selection.fixtureId;
-        if (!featured.has(fixture)) featured.set(fixture, candidate);
+        if (!firstByFixture.has(fixture)) firstByFixture.set(fixture, candidate);
         else alternatives.push(candidate);
       }
-      const kept = new Set([...featured.values(), ...alternatives.slice(0, Math.max(0, slipBuilderRules.maximumCandidates - featured.size))]);
+      const kept = new Set([...firstByFixture.values(), ...alternatives.slice(0, Math.max(0, slipBuilderRules.maximumCandidates - firstByFixture.size))]);
       candidates = candidates.filter((candidate) => kept.has(candidate));
     }
     candidates.length = Math.min(candidates.length, slipBuilderRules.maximumCandidates);

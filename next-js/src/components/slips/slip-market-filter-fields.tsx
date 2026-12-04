@@ -1,20 +1,19 @@
 "use client";
 
-import { useMemo } from "react";
+import type { ReactNode } from "react";
 import styled from "styled-components";
-import { MutedText } from "@/components/ui/layout";
-import { MarketFilterCatalogue } from "@/components/ui/market-filter-catalogue";
-import { MarketFilterCategory, MarketFilterChoice, MarketFilterChoices, MarketFilterGoalRow, MarketFilterModes, MarketFilterTeam, MarketFilterTeamGroups,
+import { CatalogueMarketPicker, MarketPickerStatus } from "@/components/ui/catalogue-market-picker";
+import { MarketFilterCategory, MarketFilterChoice, MarketFilterChoices, MarketFilterGoalRow, MarketFilterTeam, MarketFilterTeamGroups,
   marketAllCheck, marketFilterCategories } from "@/components/ui/market-filter-dialog";
 import { VisuallyHidden } from "@/components/ui/visually-hidden";
-import { predictionCatalogueFeedPicks } from "@/domain/feed-market-picks";
-import { searchPublishedMarkets, slipMarketFamilyLabel, type MarketFilterMatches } from "@/domain/market-filter-search";
+import { matchesMarketPicksForGroup } from "@/domain/feed-market-chooser";
+import { feedMarketPickId, type FeedMarketPick } from "@/domain/feed-market-picks";
+import { slipMarketFamilyLabel } from "@/domain/market-filter-search";
 import { activeSlipMarketOutcomes, type SlipMarketFilterDraft } from "@/domain/slip-market-filter-draft";
 import { marketSelections } from "@/domain/markets";
 import { marketDisplayName, marketDisplayPick, slipMarketDisplayContext } from "@/domain/prediction-label";
-import { groupPredictionMarketOptions, marketDialogPickOptions } from "@/domain/prediction-market-filter-options";
 import type { SlipCriteria } from "@/domain/slip-builder";
-import { additionalSlipGoalMarkets, slipMarketFamilies, slipMarketSelections, total15SlipSelections,
+import { additionalSlipGoalMarkets, canonicalSlipOutcome, slipMarketFamilies, slipMarketSelections, total15SlipSelections,
   slipTeamGoalMode, slipTeamGoalSelections, slipTeamGoalSides, type SlipMarketFamily, type SlipMarketSelection,
   type SlipTeamGoalSide } from "@/domain/slip-markets";
 import type { Messages } from "@/i18n/messages";
@@ -36,6 +35,14 @@ const teamGoalRows = slipTeamGoalSides.map((side) => ({
   rows: goalRows(side),
 }));
 const unpricedMode = { disabled: true, checked: false } as const;
+type SlipPickerChoice = { family: SlipMarketFamily; side?: SlipTeamGoalSide; selection: SlipMarketSelection };
+const slipPickerChoices = new Map<FeedMarketPick, SlipPickerChoice>(slipMarketFamilies.flatMap(family =>
+  slipMarketSelections[family].flatMap(selection => {
+    const identity = canonicalSlipOutcome(family, selection);
+    const id = identity && feedMarketPickId(identity.marketKey, identity.pickKey);
+    const side = family === "team-goals" ? slipTeamGoalSides.find(value => slipTeamGoalSelections(value).includes(selection)) : undefined;
+    return id ? [[id, { family, selection, ...(side && { side }) }] as const] : [];
+  })));
 
 type SelectedOutcomes = NonNullable<SlipCriteria["outcomes"]>;
 
@@ -86,50 +93,30 @@ export function slipMarketFilterSummary(messages: Messages, markets: readonly Sl
   }).join(" · ");
 }
 
-export function SlipMarketFilterFields({ messages, matches, query, enhanced, draft, invalidField, errorId,
-  onMarketToggle, onAutomaticChange, onOutcomesChange }: Readonly<{
+/** Retain the same field names and team-side inputs when JavaScript cannot enhance the form. */
+function NativeSlipMarketFields({ messages, draft, invalidField, errorId, onMarketToggle, onOutcomesChange }: Readonly<{
   messages: Messages;
-  matches: MarketFilterMatches | null;
-  query?: string | undefined;
-  enhanced: boolean;
   draft: SlipMarketFilterDraft;
   invalidField: string | undefined;
   errorId: string;
   onMarketToggle: (family: SlipMarketFamily) => void;
-  onAutomaticChange: (family: SlipMarketFamily, checked: boolean, side?: SlipTeamGoalSide) => void;
   onOutcomesChange: (family: SlipMarketFamily, values: readonly SlipMarketSelection[], checked: boolean, side?: SlipTeamGoalSide) => void;
 }>) {
   const { markets, automatic, automaticTeamGoals } = draft;
   const activeOutcomes = activeSlipMarketOutcomes(draft);
-  const marketSearchOpen = query !== undefined;
-  const advanced = useMemo(() => marketSearchOpen
-    ? marketDialogPickOptions(messages, predictionCatalogueFeedPicks).filter(({ category }) => category === null) : [],
-  [messages, marketSearchOpen]);
-  const unpriced = groupPredictionMarketOptions(searchPublishedMarkets(advanced, query ?? ""));
-  const noPricedMatches = matches !== null && matches.families.size === 0 && matches.outcomes.size === 0;
   // Preserve the untouched side when a native GET switches the other side to manual.
   const nativeAutomaticSides = automatic.includes("team-goals") ? slipTeamGoalSides : automaticTeamGoals;
 
   return <MarketFields data-criteria-field="markets" aria-invalid={invalidField === "outcomes" || undefined}
     aria-describedby={invalidField === "markets" || invalidField === "outcomes" ? errorId : undefined}>
     <VisuallyHidden as="legend">{messages.text("slips.accordion.markets")}</VisuallyHidden>
-    {noPricedMatches && !unpriced.length && <MutedText role="status">{messages.text("filters.noMatchingMarkets")}</MutedText>}
     {marketFilterCategories.map((family) => {
-      const enabled = markets.includes(family), allAutomatic = enabled && automatic.includes(family);
+      const enabled = markets.includes(family);
       const selected = new Set(activeOutcomes[family]);
-      const visible = matches?.outcomes.get(family);
-      const all = (choices: readonly SlipMarketSelection[], side?: SlipTeamGoalSide) => ({
-        checked: marketAllCheck(choices, selected),
-        onChange: (checked: boolean) => onOutcomesChange(family, choices, checked, side),
-      });
-      const automaticChoice = (side?: SlipTeamGoalSide) => ({
-        checked: allAutomatic || !!side && enabled && automaticTeamGoals.includes(side),
-        onChange: (checked: boolean) => onAutomaticChange(family, checked, side),
-      });
       const renderChoice = (selection: SlipMarketSelection, side?: SlipTeamGoalSide) => {
         const context = slipMarketDisplayContext(family, selection);
         const optionLabel = marketDisplayPick(messages, selection, context);
-        return <MarketFilterChoice key={selection} hidden={visible !== undefined && !visible.has(selection)}>
+        return <MarketFilterChoice key={selection}>
           <input type="checkbox" name={`picks.${family}`} value={selection}
             checked={selected.has(selection)}
             aria-label={side ? `${marketDisplayName(messages, context)}: ${optionLabel}` : undefined}
@@ -138,25 +125,20 @@ export function SlipMarketFilterFields({ messages, matches, query, enhanced, dra
         </MarketFilterChoice>;
       };
       const renderPair = (row: readonly [SlipMarketSelection, SlipMarketSelection], side?: SlipTeamGoalSide) =>
-        <MarketFilterGoalRow key={row[0]} hidden={visible !== undefined && !row.some((selection) => visible.has(selection))}>
+        <MarketFilterGoalRow key={row[0]}>
           {row.map(selection => renderChoice(selection, side))}
         </MarketFilterGoalRow>;
 
       return <MarketFilterCategory key={family} messages={messages} family={family}
-        hidden={matches !== null && !matches.families.has(family) && !visible}
-        enabled={enhanced ? undefined : { name: "markets", value: family, checked: enabled, onChange: () => onMarketToggle(family),
-          "aria-invalid": invalidField === "markets" || undefined }}
-        {...(enhanced && family !== "team-goals" ? { all: all(slipMarketSelections[family]), automatic: automaticChoice() } : {})}>
+        enabled={{ name: "markets", value: family, checked: enabled, onChange: () => onMarketToggle(family),
+          "aria-invalid": invalidField === "markets" || undefined }}>
         {family === "total-goals" ? matchGoalRows.map(row => renderPair(row)) : family === "team-goals"
           ? <MarketFilterTeamGroups>
-            {!enhanced && enabled && nativeAutomaticSides.length > 0 &&
+            {enabled && nativeAutomaticSides.length > 0 &&
               <input type="hidden" name="auto.team-goals" value={nativeAutomaticSides.join(",")} />}
             {teamGoalRows.map(({ side, rows }) => {
               const label = teamGoalLabel(messages, side);
-              return <MarketFilterTeam key={side} label={label}
-                hidden={visible !== undefined && !rows.some(row => row.some(selection => visible.has(selection)))}>
-                {enhanced && <MarketFilterModes messages={messages} label={label} all={all(slipTeamGoalSelections(side), side)}
-                  automatic={automaticChoice(side)} />}
+              return <MarketFilterTeam key={side} label={label}>
                 {rows.map(row => renderPair(row, side))}
               </MarketFilterTeam>;
             })}
@@ -164,14 +146,41 @@ export function SlipMarketFilterFields({ messages, matches, query, enhanced, dra
           : <MarketFilterChoices>{slipMarketSelections[family].map(selection => renderChoice(selection))}</MarketFilterChoices>}
       </MarketFilterCategory>;
     })}
-    {enhanced && query !== undefined && <MarketFilterCatalogue messages={messages} rows={unpriced} query={query}
-      note={<MutedText role="status">{messages.text("slips.unpricedMarkets")}</MutedText>}>
-        {row => <MarketFilterTeam key={row[0]!.marketKey} label={row[0]!.marketLabel} heading="h5">
-          <MarketFilterModes messages={messages} label={row[0]!.definition.label} all={unpricedMode} automatic={unpricedMode} />
-          <MarketFilterChoices>{row.map(({ id, label, accessibleLabel }) => <MarketFilterChoice key={id} data-unpriced-pick={id}>
-            <input type="checkbox" disabled aria-label={accessibleLabel} />{label}
-          </MarketFilterChoice>)}</MarketFilterChoices>
-        </MarketFilterTeam>}
-    </MarketFilterCatalogue>}
   </MarketFields>;
+}
+
+export function SlipMarketPickerDialog({ id, locale, messages, open, enhanced, draft, activeOutcomes, error, invalidField, errorId,
+  onMarketToggle, onAutomaticChange, onOutcomesChange, onReset, onApply, onCancel }: Readonly<{
+  id: string; locale: string; messages: Messages; open: boolean; enhanced: boolean; draft: SlipMarketFilterDraft; activeOutcomes: SelectedOutcomes;
+  error?: ReactNode; invalidField: string | undefined; errorId: string;
+  onMarketToggle: (family: SlipMarketFamily) => void;
+  onAutomaticChange: (family: SlipMarketFamily, checked: boolean, side?: SlipTeamGoalSide) => void;
+  onOutcomesChange: (family: SlipMarketFamily, values: readonly SlipMarketSelection[], checked: boolean, side?: SlipTeamGoalSide) => void;
+  onReset: () => void; onApply: () => void; onCancel: () => void;
+}>) {
+  const selectedIds = [...slipPickerChoices].filter(([, { family, selection }]) => activeOutcomes[family]?.includes(selection))
+    .map(([id]) => id);
+  const invalid = invalidField === "markets" || invalidField === "outcomes";
+  return <CatalogueMarketPicker id={id} locale={locale} open={enhanced && open} selectedIds={selectedIds} status={error}
+    invalid={invalid || undefined} describedBy={invalid ? errorId : undefined}
+    onReset={onReset} onApply={onApply} onCancel={onCancel} pickDisabled={id => !slipPickerChoices.has(id)}
+    onPick={(id, checked) => {
+      const pick = slipPickerChoices.get(id);
+      if (pick) onOutcomesChange(pick.family, [pick.selection], checked, pick.side);
+    }}
+    groupModes={group => {
+      const choices = matchesMarketPicksForGroup(group).flatMap(id => slipPickerChoices.get(id) ?? []);
+      const first = choices[0];
+      if (!first) return { all: unpricedMode, automatic: unpricedMode };
+      const { family, side } = first, selections = choices.map(({ selection }) => selection);
+      const automatic = draft.markets.includes(family) &&
+        (draft.automatic.includes(family) || (side !== undefined && draft.automaticTeamGoals.includes(side)));
+      return {
+        all: { checked: marketAllCheck(selections, new Set(activeOutcomes[family])),
+          onChange: checked => onOutcomesChange(family, selections, checked, side) },
+        automatic: { checked: automatic, onChange: checked => onAutomaticChange(family, checked, side) },
+      };
+    }}
+    unavailableNote={<MarketPickerStatus>{messages.text("slips.unpricedMarkets")}</MarketPickerStatus>}
+    fallback={!enhanced && <>{error}<NativeSlipMarketFields {...{ messages, draft, invalidField, errorId, onMarketToggle, onOutcomesChange }} /></>} />;
 }

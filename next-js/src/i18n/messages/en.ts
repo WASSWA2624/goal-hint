@@ -626,7 +626,7 @@ export const en = {
   "slips.state.rate-limited.title": "Build requests are busy",
   "slips.state.rate-limited.description": "Wait a moment before building again.",
   "slips.oddsNotice": "Public odds are currently unavailable. Qualifying prices and predictions are needed to build slips.",
-  "slips.unpricedMarkets": "These outcomes are available in Matches. Builder uses supported full-match outcomes with verified prices and settlement.",
+  "slips.unpricedMarkets": "Builder needs verified prices and supported settlement for these combinations.",
   "slips.error.invalid-query": "Check the slip criteria and try again.",
   "slips.error.invalid-date-range": "Choose a valid kickoff date range of up to 31 days, earliest date first.",
   "slips.error.invalid-time-range": "Enter both times, earliest time first, or leave both blank.",

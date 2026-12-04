@@ -51,10 +51,13 @@ top of this dialog. Selecting a preset fills the editable form. Apply updates
 the next build settings. **Create**, **Update**, **Rename** and **Delete** share
 one row in the management dialog. [Saved filters](saved-slip-configurations.md).
 
-**Markets** opens a searchable child dialog. An enabled group in **Automatic**
-mode lets the Builder consider every eligible outcome in that group. Checking
-specific outcomes restricts eligibility to those selections. Match goal lines
-pair Over and Under, and each team goal group has its own Automatic control.
+**Markets** uses the same catalogue and child dialog as Matches, including
+pinned search. An enabled group in **Automatic** mode lets Builder consider
+every eligible outcome in that group. Checking specific outcomes restricts
+eligibility to those selections. Match goal lines pair Under and Over, and each
+team goal group has its own Automatic control. The two combination groups in
+**More markets** are visible with disabled controls pending verified Builder
+price and settlement bindings.
 **Reset** enables every supported market in Automatic mode. **Apply** stages
 the changes for **Apply Filters**, which updates the summary and the next build.
 
@@ -172,7 +175,7 @@ from the resulting criteria, so native forms can deselect a market without
 JavaScript updating its outcome controls. Invalid choices still fail validation.
 Canonical serialization omits Automatic and inactive fields and orders manual
 selections by the Builder catalog. Regulation match totals and home or away
-team totals support Over and Under at 1.5, 2.5, 3.5, 4.5 and 5.5. The original
+team totals support Under and Over at each half-goal line from 0.5 through 6.5. The original
 match totals retain their outcome keys. Team totals use side-qualified keys,
 such as `picks.team-goals=home-under-2.5`. With a team-goal restriction,
 `auto.team-goals=away` keeps away goals Automatic in this example. Older

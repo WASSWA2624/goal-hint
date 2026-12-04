@@ -56,13 +56,6 @@ export function allowedSlipMarketOutcomes(family: SlipMarketFamily, criteria: Re
     automaticSides.some((side) => selection.startsWith(`${side}-`)));
 }
 
-export function automaticSlipGroup(family: SlipMarketFamily, selection: SlipMarketSelection,
-  criteria: Parameters<typeof allowedSlipMarketOutcomes>[1]): SlipMarketFamily | SlipTeamGoalSide | null {
-  if (family !== "team-goals") return criteria.outcomes?.[family] === undefined ? family : null;
-  const side = selection.startsWith("home-") ? "home" : "away";
-  return slipTeamGoalMode(criteria.outcomes?.[family], criteria.automaticTeamGoals, side) === "automatic" ? side : null;
-}
-
 const teamOutcomeMaximumLength = teamSelections.join(",").length;
 export const slipMarketOutcomeMaximumLength = (family: SlipMarketFamily) => family === "team-goals" ? teamOutcomeMaximumLength : 256;
 

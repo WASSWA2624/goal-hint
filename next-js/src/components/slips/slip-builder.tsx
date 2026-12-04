@@ -7,7 +7,7 @@ import { AppBrandBar } from "@/components/navigation/app-brand-bar";
 import { FilterDialogContent, FilterDialogSection, FiltersDialog, FilterSection } from "@/components/ui/advanced-filter-dialog";
 import { ButtonLink } from "@/components/ui/controls";
 import { LockIcon, ResetIcon, SlipIcon } from "@/components/ui/icons";
-import { MarketFilterControl, MarketFilterDialog } from "@/components/ui/market-filter-dialog";
+import { MarketFilterControl } from "@/components/ui/market-filter-dialog";
 import { EmptyState } from "@/components/ui/feedback";
 import { ShowMore } from "@/components/ui/show-more";
 import { VisuallyHidden } from "@/components/ui/visually-hidden";
@@ -29,8 +29,9 @@ import { compareSlipDisplayProbability, slipPageSize } from "@/domain/slip-pagin
 import { SlipCard } from "./slip-card";
 import { SlipMatchRefreshProvider } from "./slip-match-refresh";
 import { useDesktopLayout } from "@/components/ui/use-desktop-layout";
-import { commitNumericParameters, criteriaDraft, isDateTimeField, isNumericRange, renderSlipCriteriaFields, slipMarketFilterSummary,
+import { commitNumericParameters, criteriaDraft, isDateTimeField, isNumericRange, renderSlipCriteriaFields,
   type BuilderIssue, type NumericRangeField, type SlipCriteriaIssue } from "./slip-criteria-fields";
+import { SlipMarketPickerDialog, slipMarketFilterSummary } from "./slip-market-filter-fields";
 import { slipNumberErrorMessage } from "./slip-numeric-input";
 import { SlipCriteriaSummary } from "./slip-criteria-summary";
 import { BuildButton, BuildLink, BuilderFilters, BuilderOptions, SettingsLayout } from "./slip-builder-settings-styles";
@@ -264,7 +265,6 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
   const invalidMarkets = error?.field === "markets" || error?.field === "outcomes";
   const allAutomatic = resetCriteria.markets.every(family => marketDraft.markets.includes(family) && marketDraft.automatic.includes(family));
   const activeOutcomes = activeSlipMarketOutcomes(marketDraft);
-  const marketSelectionCount = Object.values(activeOutcomes).reduce((count, selections) => count + selections.length, 0);
   const marketsSummary = slipMarketFilterSummary(messages, marketDraft.markets, activeOutcomes, marketDraft.automaticTeamGoals);
   const errorGroup = issueGroup(error);
   const marketsTitle = messages.text("slips.dialog.markets"), filtersTitle = messages.text("filters.title");
@@ -409,18 +409,14 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
   const shareCriteria = generated ? serializeSlipCriteria(criteria).toString() : "";
   const emptyState = result?.state === "generated" ? "data-unavailable" : result?.state;
   const accessRequired = <UnlockPanel locale={locale} signedIn={signedIn} returnTo={action} target="builder" />;
-  const { targets, limits: limitsFields, kickoff: kickoffFields, markets: marketFields, reuse: reuseField } = renderSlipCriteriaFields({
-    locale, prefix, draft, resetDraft, error, errorId, feedbackKey, enhanced, showJoint, marketDraft, reuse,
+  const { targets, limits: limitsFields, kickoff: kickoffFields, reuse: reuseField } = renderSlipCriteriaFields({
+    locale, prefix, draft, resetDraft, error, errorId, feedbackKey, enhanced, showJoint, reuse,
     ...(kickoffZone ? { timeZone: kickoffZone, interval: true } : {}),
     onFieldChange: updateField,
     onKickoffChange: (endpoint, day, minute) => {
       setDraft(current => ({ ...current, [`date${endpoint}`]: day, [`time${endpoint}`]: minute }));
       setError(current => issueGroup(current) === "kickoff" ? null : current);
     },
-    onMarketToggle: family => setMarketDraft(current => toggleSlipMarket(current, family)),
-    onAutomaticChange: (family, checked, side) => setMarketDraft(current => setSlipMarketGroupAutomatic(current, family, checked, side)),
-    onOutcomesChange: (family, selections, checked, side) =>
-      setMarketDraft(current => setSlipMarketGroupOutcomes(current, family, selections, checked, side)),
     onReuseChange: setReuse,
     resetKickoffOnFeedback: true,
   });
@@ -462,11 +458,13 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
             </ButtonLink>}
           </FilterDialogContent>
         </FiltersDialog>
-        <MarketFilterDialog id={marketsId} locale={locale} group="markets" open={marketsOpen}
-          summary={<span role="status">{messages.plural("feed.filters.marketSelected", marketSelectionCount)}</span>}
-          onReset={() => resetDialog("markets")} onCancel={() => cancelDialog("markets")} onApply={() => applyDialog("markets")}>
-          {(matches, query) => <>{errorMessage("markets")}{marketFields(matches, query)}</>}
-        </MarketFilterDialog>
+        <SlipMarketPickerDialog id={marketsId} locale={locale} messages={messages} open={marketsOpen} enhanced={enhanced}
+          draft={marketDraft} activeOutcomes={activeOutcomes} error={errorMessage("markets")} invalidField={error?.field} errorId={errorId}
+          onMarketToggle={family => setMarketDraft(current => toggleSlipMarket(current, family))}
+          onAutomaticChange={(family, checked, side) => setMarketDraft(current => setSlipMarketGroupAutomatic(current, family, checked, side))}
+          onOutcomesChange={(family, selections, checked, side) =>
+            setMarketDraft(current => setSlipMarketGroupOutcomes(current, family, selections, checked, side))}
+          onReset={() => resetDialog("markets")} onCancel={() => cancelDialog("markets")} onApply={() => applyDialog("markets")} />
         {errorMessage(null)}
         <SettingsLayout>
           <SlipCriteriaSummary locale={locale} criteria={appliedCriteria}

@@ -1,8 +1,8 @@
 "use client";
 
 import { useId, useMemo, useState, type ComponentProps, type ReactNode } from "react";
-import styled, { css } from "styled-components";
-import { marketFilterCategoryLabel, searchMarketFilters, type MarketFilterMatches } from "@/domain/market-filter-search";
+import styled from "styled-components";
+import { marketFilterCategoryLabel } from "@/domain/market-filter-search";
 import type { SlipMarketFamily } from "@/domain/slip-markets";
 import { createMessages, type Messages } from "@/i18n/messages";
 import { CriteriaDialog, CriteriaDialogButton, CriteriaDialogTitle } from "./criteria-dialog";
@@ -21,14 +21,10 @@ const MarketRow = styled.div`
   [data-enhanced="false"] & { display: none; }
 `;
 
-const SearchHeader = styled.div<{ $pinned: boolean }>`
-  ${({ $pinned }) => $pinned ? css`
-    flex: none;
-    padding-inline: var(--gh-spacing-3);
-    padding-block-start: var(--gh-spacing-3);
-  ` : css`
-    position: sticky; inset-block-start: 0; z-index: var(--gh-layer-raised);
-  `}
+const SearchHeader = styled.div`
+  flex: none;
+  padding-inline: var(--gh-spacing-3);
+  padding-block-start: var(--gh-spacing-3);
   display: grid; gap: var(--gh-spacing-2);
   padding-block-end: var(--gh-spacing-2_5);
   ${dialogSurface}
@@ -164,25 +160,20 @@ export function MarketFilterTeam({ label, status, hidden, heading = "h4", childr
 
 type MarketSelectionBody = Readonly<{
   summary?: ReactNode; fallback: ReactNode; resultsBusy?: boolean; results(query: string): ReactNode;
+  invalid?: boolean | undefined; describedBy?: string | undefined;
 }>;
-type MarketFilterBody = { children: (matches: MarketFilterMatches | null, query?: string) => ReactNode; selection?: never } |
-  { children?: never; selection: MarketSelectionBody };
 
-export function MarketFilterDialog({ id, locale, open, children, selection, summary, onApply, onCancel, onReset, applyDisabled = false, ...props }: {
+export function MarketFilterDialog({ id, locale, open, selection, onApply, onCancel, onReset, applyDisabled = false, ...props }: {
   locale: string; id: string; open: boolean; group?: string;
-  onApply: () => void; onCancel: () => void; onReset?: () => void; applyDisabled?: boolean; summary?: ReactNode;
-} & MarketFilterBody) {
+  onApply: () => void; onCancel: () => void; onReset?: () => void; applyDisabled?: boolean; selection: MarketSelectionBody;
+}) {
   const messages = useMemo(() => createMessages(locale), [locale]);
   const title = messages.text("feed.filters.markets");
   const resultsId = `${id}-results`;
   const [search, setSearch] = useState({ open, query: "" });
   if (search.open !== open) setSearch({ open, query: "" });
   const query = search.open === open ? search.query : "";
-  const footerSummary = summary ?? selection?.summary;
-  const searchesBuilderMarkets = open && !selection;
-  const matches = useMemo(() => searchesBuilderMarkets ? searchMarketFilters(query, messages) : null,
-    [searchesBuilderMarkets, query, messages]);
-  const searchHeader = open ? <SearchHeader $pinned={!!selection} data-market-search-header>
+  const searchHeader = open ? <SearchHeader data-market-search-header>
     <SearchBar label={messages.text("filters.searchMarkets")} aria-controls={resultsId} value={query} autoComplete="off"
       onChange={event => setSearch({ open, query: event.currentTarget.value })}
       onSearch={() => document.getElementById(resultsId)?.focus({ preventScroll: true })} />
@@ -191,18 +182,17 @@ export function MarketFilterDialog({ id, locale, open, children, selection, summ
   return <CriteriaDialog {...props} id={id} locale={locale} windowControls open={open} onCancel={onCancel} onApply={onApply} applyDisabled={applyDisabled}
     closeLabel={messages.text("feed.filters.closeSection", { section: title })}
     title={<CriteriaDialogTitle><ChartIcon />{title}</CriteriaDialogTitle>}
-    beforeBody={selection ? searchHeader : undefined}
+    beforeBody={searchHeader}
     footer={<>
-      {footerSummary && <SelectionFooter>{footerSummary}</SelectionFooter>}
+      {selection.summary && <SelectionFooter>{selection.summary}</SelectionFooter>}
       {onReset && <CriteriaDialogButton type="button" variant="secondary" data-dialog-reset onClick={onReset}>
         <ResetIcon />{messages.text("feed.filters.reset")}
       </CriteriaDialogButton>}
       <CriteriaDialogButton type="button" variant="quiet" onClick={onCancel}>{messages.text("feed.filters.cancel")}</CriteriaDialogButton>
       <CriteriaDialogButton type="button" onClick={onApply} disabled={applyDisabled}><CheckIcon />{messages.text("filters.apply")}</CriteriaDialogButton>
     </>}>
-    {!selection && searchHeader}
-    <div id={resultsId} tabIndex={-1} aria-busy={selection?.resultsBusy}>
-      {selection ? open ? selection.results(query) : selection.fallback : children(matches, open ? query : undefined)}
+    <div id={resultsId} tabIndex={-1} aria-busy={selection.resultsBusy} aria-invalid={selection.invalid} aria-describedby={selection.describedBy}>
+      {open ? selection.results(query) : selection.fallback}
     </div>
   </CriteriaDialog>;
 }

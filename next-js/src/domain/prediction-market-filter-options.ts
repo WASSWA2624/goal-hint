@@ -1,7 +1,6 @@
 import type { Messages } from "../i18n/messages.ts";
 import { periodShortForms } from "./betting-short-forms.ts";
 import { feedAutomaticMarketFamily, feedMarketPickIdentity, type FeedMarketPick, type FeedMarketPickIdentity } from "./feed-market-picks.ts";
-import { binaryGoalLines } from "./goal-market-lines.ts";
 import { marketRegistry, type RegisteredMarketFamily } from "./market-registry.ts";
 import { isMarketFamily } from "./markets.ts";
 import { marketDisplayName, marketDisplayPick, predictionLabel } from "./prediction-label.ts";
@@ -56,14 +55,6 @@ export function predictionMarketFilterOptions(messages: Messages, ids: readonly 
     || goalMarketPeriods.indexOf(left.definition.period) - goalMarketPeriods.indexOf(right.definition.period)
     || left.scopeKey.localeCompare(right.scopeKey) || (left.line ?? 0) - (right.line ?? 0)
     || left.marketKey.localeCompare(right.marketKey) || left.selectionOrder - right.selectionOrder);
-}
-
-const marketDialogGoalLines: ReadonlySet<number> = new Set(binaryGoalLines);
-
-export function marketDialogPickOptions(messages: Messages, ids: readonly FeedMarketPick[]) {
-  return predictionMarketFilterOptions(messages, ids).filter(({ family, direction, line }) =>
-    (family !== "total-goals" && family !== "team-goals") || direction === null ||
-    (line !== null && marketDialogGoalLines.has(line)));
 }
 
 export function groupPredictionMarketOptions(options: readonly PredictionMarketFilterOption[]) {

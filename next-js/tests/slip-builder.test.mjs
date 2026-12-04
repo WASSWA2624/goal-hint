@@ -607,6 +607,20 @@ test('bounded candidate and search budgets disclose limited results and remain d
   assert.equal(retained.searchLimited, true); assert.equal(retained.slips.length, 10);
 });
 
+test('the candidate cap keeps one offer per fixture before retaining more picks from the same fixture', () => {
+  const records = Array.from({ length: 300 }, (_, index) => {
+    const fixture = record(`crowded-${index}`, '1.05', 0.6);
+    return { ...fixture, selectionPrices: ['home-win', 'draw', 'away-win'].map(selection => ({ ...fixture.prices[0], selection })) };
+  });
+  const lowRanked = record('low-ranked', '2.00', 0.15, { prices: [] });
+  const last = { ...lowRanked, selectionPrices: [{ ...records[0].prices[0], price: '2.00' }] };
+  const result = buildSlips(criteria({ teamsMax: 1, totalMin: 200, totalMax: 200 }), [...records, last], asOf, undefined,
+    { reserveCandidateFixtures: true });
+  assert.equal(result.searchLimited, true);
+  assert.equal(result.qualifyingMatches, 301);
+  assert.deepEqual(result.slips.map(fixtureIds), [['low-ranked']]);
+});
+
 test('price reachability bounds remain safe when probability order puts the lowest odds first', () => {
   const result = buildSlips(criteria({ totalMin: 480, totalMax: 490, teamsMax: 2, slips: 1 }), [
     record('highest-probability', '1.20', 0.95), record('first-priced', '2.20', 0.7), record('second-priced', '2.20', 0.7),

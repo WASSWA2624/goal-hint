@@ -2,14 +2,10 @@ import { FilterDateTimeRow, FilterSection } from "@/components/ui/advanced-filte
 import type { TextInputProps } from "@/components/ui/controls";
 import { DateTimeField } from "@/components/ui/date-time-field";
 import { fullDayKickoffTime } from "@/domain/kickoff-time";
-import type { MarketFilterMatches } from "@/domain/market-filter-search";
 import { publicPolicy } from "@/domain/public-policy";
 import { serializeSlipCriteria, slipBuilderRules, slipInputFields, type SlipCriteria, type SlipCriteriaErrorCode, type SlipInputs } from "@/domain/slip-builder";
 import { commitSlipNumber, slipDateBounds, slipNumberRangeIssue, type SlipDateTimeField, type SlipNumericField } from "@/domain/slip-input-guards";
-import type { SlipMarketFilterDraft } from "@/domain/slip-market-filter-draft";
-import type { SlipMarketFamily, SlipMarketSelection, SlipTeamGoalSide } from "@/domain/slip-markets";
 import { createMessages } from "@/i18n/messages";
-import { SlipMarketFilterFields } from "./slip-market-filter-fields";
 import { SlipNumericInput } from "./slip-numeric-input";
 import { BuilderCriteriaGrid, Fields, Note, ReuseRow } from "./slip-styles";
 
@@ -61,24 +57,19 @@ export function criteriaDraft(criteria: SlipCriteria, inputs: SlipInputs = {}): 
   }));
 }
 
-export { slipMarketFilterSummary } from "./slip-market-filter-fields";
-
 type CriteriaFieldsOptions = Readonly<{
   locale: string; prefix: string; draft: SlipInputs; resetDraft: SlipInputs; error: BuilderIssue | null; errorId: string;
   feedbackKey: number; enhanced: boolean; showJoint: boolean;
-  marketDraft: SlipMarketFilterDraft; reuse: boolean;
+  reuse: boolean;
   onFieldChange: (field: SlipInputField, value: string) => void;
   onKickoffChange: (endpoint: KickoffEndpoint, day: string, minute: string) => void;
-  onMarketToggle: (family: SlipMarketFamily) => void;
-  onAutomaticChange: (family: SlipMarketFamily, checked: boolean, side?: SlipTeamGoalSide) => void;
-  onOutcomesChange: (family: SlipMarketFamily, selections: readonly SlipMarketSelection[], checked: boolean, side?: SlipTeamGoalSide) => void;
   onReuseChange: (enabled: boolean) => void;
   resetKickoffOnFeedback?: boolean; timeZone?: string; interval?: boolean;
 }>;
 
 /** Builder and saved filters share field controls and validation feedback. */
 export function renderSlipCriteriaFields({ locale, prefix, draft, resetDraft, error, errorId, feedbackKey, enhanced, showJoint,
-  marketDraft, reuse, onFieldChange, onKickoffChange, onMarketToggle, onAutomaticChange, onOutcomesChange, onReuseChange,
+  reuse, onFieldChange, onKickoffChange, onReuseChange,
   resetKickoffOnFeedback = false, timeZone = publicPolicy.reportingTimeZone, interval = false }: CriteriaFieldsOptions) {
   const messages = createMessages(locale);
   const invalidField = error?.field;
@@ -174,8 +165,5 @@ export function renderSlipCriteriaFields({ locale, prefix, draft, resetDraft, er
     <Note id={`${prefix}-reuse-hint`}>{messages.text("slips.reuseHint")}</Note>
   </ReuseRow>;
 
-  const markets = (matches: MarketFilterMatches | null, query?: string) => <SlipMarketFilterFields draft={marketDraft} query={query}
-    {...{ messages, matches, enhanced, invalidField, errorId, onMarketToggle, onAutomaticChange, onOutcomesChange }} />;
-
-  return { targets, limits, kickoff, markets, reuse: reuseField };
+  return { targets, limits, kickoff, reuse: reuseField };
 }

@@ -9,7 +9,7 @@ const cases = [
   ["match-result", "Home Win"], ["double-chance", "Draw Or Away"], ["total-goals", "Over 1.5"],
   ["both-teams-to-score", "Yes"], ["team-goals", "Over 1.5"],
 ];
-const goalPicks = [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5].flatMap(line => [`Over ${line}`, `Under ${line}`]);
+const goalLines = [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5];
 const fixturePicks = ["match-result:home-win", "match-result:draw", "match-result:away-win", "double-chance:home-or-draw",
   "double-chance:away-or-draw", "double-chance:home-or-away", "total-goals:over-1.5", "total-goals:under-2.5",
   "both-teams-to-score:yes", "both-teams-to-score:no", "goal:full-time:totals:home:1.5:binary~over",
@@ -103,14 +103,19 @@ async function checkDialogWindow(dialog, layout, closeLabel, context, checkDraft
 
 async function checkFilterWindow(dialog, layout, screen, context) {
   if (screen === "matches") {
-    const status = dialog.locator("[data-feed-status]");
-    const original = await status.inputValue();
-    const edited = original === "all" ? "finished" : "all";
-    await status.selectOption(edited);
+    const group = dialog.locator("[data-feed-group-by]");
+    const selected = () => group.locator("[data-current]").innerText();
+    const original = await selected();
+    const edited = original === "League" ? "Kickoff" : "League";
+    const choose = async value => {
+      await group.click();
+      await dialog.getByRole("option", { name: value, exact: true }).click();
+    };
+    await choose(edited);
     await checkDialogWindow(dialog, layout, "Close filters", `${context} Filters`, async () => {
-      assert.equal(await status.inputValue(), edited, `${context} resizing preserves the Filters draft`);
+      assert.equal(await selected(), edited, `${context} resizing preserves the Filters draft`);
     });
-    await status.selectOption(original);
+    await choose(original);
     return;
   }
 
@@ -138,7 +143,7 @@ async function checkMarketWindow(dialog, layout, context) {
   await mode.check();
 }
 
-async function verifyPresentation(dialog, context) {
+async function verifyPresentation(dialog, screen, context) {
   const categories = dialog.locator("[data-market-family]");
   assert.deepEqual(await categories.locator("h3").allTextContents(), titles, context);
   assert.equal(await automatic(dialog).count(), 6, context);
@@ -149,7 +154,8 @@ async function verifyPresentation(dialog, context) {
     return labels.map(label => label.textContent.trim()).join(",") === "All,Automatic"
       && labels.every(label => label.control instanceof HTMLInputElement && label.control.type === "checkbox");
   })), `${context} each market has separate All and Automatic checkboxes`);
-  assert.ok(await automatic(dialog).evaluateAll(inputs => inputs.every(input => input.checked && !input.indeterminate)), context);
+  assert.ok(await automatic(dialog).evaluateAll((inputs, initial) => inputs.every(input => input.checked === initial && !input.indeterminate),
+    screen === "builder"), context);
   assert.ok(await all(dialog).evaluateAll(inputs => inputs.every(input => !input.checked && !input.indeterminate)), context);
   assert.ok(await dialog.evaluate(element => {
     const bounds = element.getBoundingClientRect();
@@ -176,31 +182,57 @@ async function checkGoalLines(dialog, screen, context) {
   const home = team.getByRole("group", { name: "Home team goals" });
   const away = team.getByRole("group", { name: "Away team goals" });
   for (const [label, group] of [["Match", match], ["Home", home], ["Away", away]]) {
-    assert.deepEqual(await manualChoices(group).evaluateAll(inputs => inputs.map(input => input.labels[0].textContent.trim())),
-      goalPicks, `${context} ${label} goals shows both picks at every allowed line`);
+    const columns = group.locator("[data-market-goal-direction]");
+    assert.deepEqual(await columns.evaluateAll(nodes => nodes.map(node => node.dataset.marketGoalDirection)), ["under", "over"], context);
+    for (const direction of ["Under", "Over"]) {
+      const column = group.locator(`[data-market-goal-direction="${direction.toLowerCase()}"]`);
+      assert.deepEqual(await manualChoices(column).evaluateAll(inputs => inputs.map(input => input.labels[0].textContent.trim())),
+        goalLines.map(line => `${direction} ${line}`), `${context} ${label} goals shows ascending ${direction} picks`);
+    }
   }
 
   const search = dialog.getByRole("searchbox", { name: "Search markets" });
-  const pickAttribute = screen === "matches" ? "data-market-outcome" : "data-unpriced-pick";
   await search.fill("6.5");
-  for (const period of ["half-time", "second-half"]) {
-    for (const metric of ["total", "home", "away"]) {
-      for (const direction of ["over", "under"]) {
-        const id = `goal:${period}:totals:${metric}:6.5:binary~${direction}`;
-        assert.ok(await dialog.locator(`[${pickAttribute}="${id}"]`).isVisible(), `${context} retains ${id}`);
-      }
-    }
-  }
+  assert.equal(await dialog.locator("[data-market-outcome]").count(), 6, `${context} uses the shared full-time catalogue`);
+  assert.equal(await dialog.locator('[data-market-outcome*="half-time"]').count(), 0, context);
 
   await search.fill("3.25");
   assert.ok(await dialog.getByText("No matching markets", { exact: true }).isVisible(), `${context} Asian goal totals are hidden`);
   await search.fill("2.5");
-  assert.ok(await dialog.locator(`[${pickAttribute}="goal:full-time:combination:result:total:2.5~home-over"]`).isVisible(),
-    `${context} retains result and goals combinations`);
+  const combinations = dialog.locator("[data-market-combination-options]");
+  assert.equal(await combinations.count(), 2, context);
+  for (const name of ["Double chance and total goals 2.5", "Match result and total goals 2.5"]) {
+    const group = dialog.getByRole("group", { name, exact: true });
+    const picks = manualChoices(group.locator("[data-market-combination-options]"));
+    assert.equal(await picks.count(), 6, context);
+    for (const input of await picks.all()) assert.equal(await input.isDisabled(), screen === "builder", context);
+    assert.equal(await all(group).isDisabled(), screen === "builder", context);
+    assert.equal(await automatic(group).isDisabled(), screen === "builder", context);
+  }
+  assert.equal(await dialog.getByText("Builder needs verified prices and supported settlement for these combinations.").isVisible(), screen === "builder", context);
   await search.fill("");
+  await dialog.locator('[data-market-outcome="goal:full-time:totals:home:6.5:binary~over"]').waitFor();
+  const disclosure = dialog.getByText("More markets", { exact: true });
+  if (!await combinations.count()) await disclosure.click();
+  await combinations.first().waitFor();
+  const outcomes = dialog.locator("[data-market-outcome]");
+  assert.equal(await outcomes.count(), 62, `${context} exposes the same 62 canonical choices`);
+  assert.equal(await outcomes.locator("input:enabled").count(), screen === "builder" ? 50 : 62, context);
+  assert.ok(await dialog.evaluate(element => {
+    const search = element.querySelector(":scope > [data-market-search-header]");
+    const body = element.querySelector(":scope > [data-criteria-dialog-body]");
+    if (!search || !body) return false;
+    body.scrollTop = 0;
+    const before = search.getBoundingClientRect().top;
+    body.scrollTop = body.scrollHeight;
+    const pinned = body.scrollTop > 0 && Math.abs(search.getBoundingClientRect().top - before) < 1;
+    body.scrollTop = 0;
+    return pinned;
+  }), `${context} keeps search above the scrolling catalogue`);
+  await disclosure.click();
 }
 
-async function checkBulkSelection(dialog, screen, context) {
+async function checkBulkSelection(dialog, context) {
   const category = dialog.locator('[data-market-family="total-goals"]');
   const mode = automatic(category), bulk = all(category);
   const manual = manualChoices(category);
@@ -226,22 +258,6 @@ async function checkBulkSelection(dialog, screen, context) {
   assert.ok(await manual.evaluateAll(inputs => inputs.every(input => !input.checked)), context);
   await mode.check();
 
-  await search.fill("Draw no bet");
-  await dialog.getByRole("heading", { name: "First half", exact: true }).waitFor();
-  await dialog.getByRole("heading", { name: "Full match", exact: true }).waitFor();
-  const exact = dialog.getByRole("checkbox", { name: "All picks in Full time · Draw no bet", exact: true });
-  const exactAutomatic = dialog.getByRole("checkbox", { name: "Full time · Draw no bet: Automatic", exact: true });
-  if (screen === "matches") {
-    assert.equal(await exactAutomatic.isChecked(), true, context);
-    await exact.check();
-    assert.equal(await exactAutomatic.isChecked(), false, context);
-    await dialog.getByRole("checkbox", { name: "Draw no bet · Full match · Home 0", exact: true }).uncheck();
-    assert.equal(await exact.evaluate(input => input.indeterminate), true, context);
-  } else {
-    assert.ok(await dialog.getByRole("checkbox", { name: "Draw no bet · Full match · Home 0", exact: true }).isDisabled(), context);
-    assert.ok(await exact.isDisabled(), context);
-    assert.ok(await exactAutomatic.isDisabled(), context);
-  }
   await dialog.getByRole("button", { name: "Reset", exact: true }).click();
   await search.fill("");
 }
@@ -255,7 +271,7 @@ async function checkDialog(page, origin, screen, fixture, layout, mode) {
   const filters = await openFilters(page, screen);
   await checkFilterWindow(filters, layout, screen, context);
   let dialog = await openMarkets(page);
-  await verifyPresentation(dialog, context);
+  await verifyPresentation(dialog, screen, context);
   await checkMarketWindow(dialog, layout, context);
 
   if (fixture || screen === "builder") {
@@ -266,7 +282,7 @@ async function checkDialog(page, origin, screen, fixture, layout, mode) {
       for (const label of options) await choice(category, label).waitFor();
     }
     await checkGoalLines(dialog, screen, context);
-    await checkBulkSelection(dialog, screen, context);
+    await checkBulkSelection(dialog, context);
     const chosen = [];
     for (const [family, label] of cases) chosen.push(await selectManual(dialog, family, label));
     const team = dialog.locator('[data-market-family="team-goals"]');
@@ -275,6 +291,9 @@ async function checkDialog(page, origin, screen, fixture, layout, mode) {
     await away.check();
     assert.ok(await chosen.at(-1).manual.isChecked(), `${context} independent team choices`);
     await dialog.getByText("6 outcomes selected", { exact: true }).waitFor();
+    await dialog.getByRole("button", { name: "Show selected", exact: true }).click();
+    assert.equal(await dialog.locator("[data-market-outcome]").count(), 6, `${context} Show selected is shared`);
+    await dialog.getByRole("button", { name: "Show all", exact: true }).click();
     for (const { manual, mode } of chosen) {
       assert.equal(await manual.isChecked(), true, `${context} other categories retain their choices`);
       await mode.click();
@@ -298,7 +317,7 @@ async function checkDialog(page, origin, screen, fixture, layout, mode) {
     assert.equal(await away.isChecked(), true, `${context} reopening preserves the parent draft`);
     await dialog.getByRole("button", { name: "Reset", exact: true }).click();
     assert.equal(await away.isChecked(), false, `${context} Reset updates only the open draft`);
-    assert.equal(await automatic(awayGroup).isChecked(), true, context);
+    assert.equal(await automatic(awayGroup).isChecked(), screen === "builder", context);
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
     assert.equal(await trigger(page).evaluate(button => document.activeElement === button), true, `${context} Escape restores trigger focus`);
@@ -318,8 +337,7 @@ async function checkCatalogueFailure(page, origin) {
   const category = dialog.locator('[data-market-family="match-result"]');
   assert.ok(await all(category).isDisabled());
   const mode = automatic(category);
-  assert.equal(await mode.isChecked(), true);
-  await mode.uncheck();
+  assert.equal(await mode.isChecked(), false);
   await mode.check();
   assert.equal(await mode.isChecked(), true);
   await dialog.getByRole("button", { name: "Apply", exact: true }).click();
@@ -355,6 +373,12 @@ async function checkNativeBuilder(browser, origin) {
     assert.equal(await team.locator('input[name="picks.team-goals"][value="home-under-2.5"]').isChecked(), true);
     assert.equal(await team.locator('input[name="auto.team-goals"]').getAttribute("value"), "away");
     assert.equal(await automatic(team).count(), 0, "native GET keeps existing successful input names");
+    const invalid = new URL(legacyBuilderPath, origin);
+    invalid.searchParams.set("picks.team-goals", "unsupported");
+    assert.equal((await page.goto(invalid.href))?.status(), 200);
+    assert.ok(await team.locator('input[name="markets"][value="team-goals"]').evaluate(input =>
+      !input.disabled && input.form?.method === "get" && input.closest("dialog").dataset.enhanced === "false"),
+    "a server-rendered market error retains the native GET field");
   } finally {
     await context.close();
   }

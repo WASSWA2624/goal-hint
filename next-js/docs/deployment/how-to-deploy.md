@@ -280,6 +280,13 @@ The Flutter app is a separate build of the web host shell. A web deployment
 updates the website used by installed Flutter clients. Publish a new Flutter
 binary through the native release process when the shell itself changes.
 
+Both cPanel Passenger app registrations use `/opt/cpanel/goalhint-nodejs24/bin/node`.
+That path resolves to the pinned Node 24 installation and passes cPanel's
+interpreter validation when it regenerates Apache includes. After cPanel
+maintenance or a Node upgrade, verify the stored interpreter for both app
+registrations, the generated HTTP and HTTPS includes, and the live Matches
+and session endpoints. [Passenger recovery record](../../../implementation-docs/deployment-and-version-control.md#cpanel-passenger-recovery).
+
 1. Work on `development`, run the applicable tests, and push the approved
    commit to GitHub. Build it locally from `next-js/` with the pinned Node.js
    and npm versions. The package contains the standalone runtime dependencies.

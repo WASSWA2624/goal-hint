@@ -19,8 +19,7 @@ import { storedFeedSearch } from "../matches/feed-search.ts";
 import { parseMatchFeedQuery } from "../matches/feed-service.ts";
 import { storedFeedFixtures } from "../matches/fixture-read.ts";
 import { readFeaturedSlipSelections } from "./best-slip-recommendations.ts";
-import { storedSlipPriceEvidence, storedSlipPricePools } from "./price-read.ts";
-import type { AutomaticSlipCriteria } from "./slip-automatic.ts";
+import { storedSlipPricePools } from "./price-read.ts";
 import { storedSlipGoalForecasts } from "./slip-goal-forecast.ts";
 
 export type FeaturedSlipCursor = Readonly<{ kickoffAt: number; fixtureId: string }>;
@@ -28,7 +27,6 @@ export type FeaturedSlipCursor = Readonly<{ kickoffAt: number; fixtureId: string
 export type SlipCohortReader = (parameters: FeedParameters,
   context: Readonly<{ locale?: string; primaryBookmakerOnly?: boolean; featured?: boolean; total15?: "include" | "only";
     minimumKickoffLeadMs?: number; includeAdditionalFeaturedGoals?: boolean; currentForecastsOnly?: true;
-    automatic?: AutomaticSlipCriteria;
     automaticPage?: Readonly<{ day: ReportingDate; after?: FeaturedSlipCursor }>;
     additionalGoals?: Readonly<{ keys: readonly AdditionalSlipGoalMarketKey[]; only: boolean }> }>, clock: Clock) => Promise<SlipCohort>;
 
@@ -81,13 +79,12 @@ export function createStoredSlipCohort(options: Readonly<{
     return database.transaction(async (tx) => {
       const search = await storedFeedSearch(tx, query.search, range, configured, query.locale);
       const featured = context.featured === true;
-      const automaticCriteria = featured ? undefined : context.automatic;
       const primaryOnly = !featured && context.primaryBookmakerOnly === true;
-      const manualPrices = !featured && !primaryOnly;
+      const allBookmakerPrices = !featured && !primaryOnly;
       const sql = feedSql(query, range, configured, primaryOnly && enabled, search, false, !primaryOnly,
         null, !primaryOnly && !context.currentForecastsOnly);
-      const total15 = manualPrices ? context.total15 : undefined;
-      const additionalGoals = manualPrices ? context.additionalGoals : undefined;
+      const total15 = allBookmakerPrices ? context.total15 : undefined;
+      const additionalGoals = allBookmakerPrices ? context.additionalGoals : undefined;
       const hasExtendedGoals = !!(total15 || additionalGoals?.keys.length);
       const extendedOnly = total15 === "only" || additionalGoals?.only;
       const goals = hasExtendedGoals ? Prisma.sql`LEFT JOIN GoalMarketExtension goal ON goal.revisionId=rp.id` : Prisma.empty;
@@ -137,17 +134,13 @@ export function createStoredSlipCohort(options: Readonly<{
         if (featured) {
           featuredSelections.push(...await readFeaturedSlipSelections(tx, batch, asOf, undefined, context.includeAdditionalFeaturedGoals));
           for (const { fixtureId } of batch) selectionPrices[fixtureId] = [];
-        } else if (primaryOnly && !automaticCriteria) Object.assign(selectionPrices, await storedSlipPricePools(tx, batch, asOf, { enabled, primaryBookmakerOnly: true }));
+        } else if (primaryOnly) Object.assign(selectionPrices, await storedSlipPricePools(tx, batch, asOf, { enabled, primaryBookmakerOnly: true }));
       }
       const goalForecasts = hasExtendedGoals ? await storedSlipGoalForecasts(tx, records, asOf, !!total15, additionalGoals?.keys ?? []) : {};
       const families = extendedOnly ? total15 ? ["total-goals" as const] : [] : query.markets;
-      const priceOptions = { enabled, families, ...goalForecasts, ...(additionalGoals ? { additionalGoalKeys: additionalGoals.keys } : {}) };
-      const evidence = automaticCriteria && await storedSlipPriceEvidence(tx, records, asOf, { ...priceOptions,
-        primaryBookmakerOnly: primaryOnly, automatic: automaticCriteria });
-      if (evidence) Object.assign(selectionPrices, evidence.selectionPrices);
-      else if (manualPrices) Object.assign(selectionPrices, await storedSlipPricePools(tx, records, asOf, priceOptions));
+      if (allBookmakerPrices) Object.assign(selectionPrices, await storedSlipPricePools(tx, records, asOf,
+        { enabled, families, ...goalForecasts, ...(additionalGoals ? { additionalGoalKeys: additionalGoals.keys } : {}) }));
       return freezeEvidence(slipCohortSchema.parse({ records, selectionPrices, asOf, today, ...goalForecasts,
-        ...(evidence && evidence.automaticPicks ? { automaticPicks: evidence.automaticPicks } : {}),
         ...(featured ? { featuredSelections } : {}),
         range: { from: range.startDate, to: range.endDate, ...range.window }, searchLimited: rows.length > selected.length, partialCoverage }));
     }, { isolationLevel: "RepeatableRead", maxWait: 5000, timeout: 60_000 });

@@ -28,15 +28,15 @@ def verify(origin):
     assert collection.status == 200 and len(json.loads(collection.text)["configurations"]) <= 10
     assert request(origin, "/api/account/slip-configurations", headers={"Sec-Fetch-Site": "same-origin"}).status == 403
     for family, outcome, label in [
-        ("total-goals", "under-3.5", "Under 3.5"),
-        ("team-goals", "home-under-2.5", "Home team Under 2.5"),
-        ("team-goals", "away-under-2.5", "Away team Under 2.5"),
+        ("total-goals", "under-3.5", "Match goals: Under 3.5"),
+        ("team-goals", "home-under-2.5", "Home team goals: Under 2.5"),
+        ("team-goals", "away-under-2.5", "Away team goals: Under 2.5"),
     ]:
         query = urlencode({"build": "1", "markets": family, f"picks.{family}": outcome,
             "totalMin": "1.01", "totalMax": "", "teamsMin": 1, "teamsMax": 1, "probMin": 75})
         result = request(origin, f"/en/builder?{query}", headers=headers)
         assert result.status == 200 and 'data-slip-state="generated"' in result.text, f"{family} {outcome} must generate a slip"
-        assert label in visible_html(result.text)
+        assert f'title="{label} · Published:' in visible_html(result.text), f"The generated leg must show {label}"
     print("Builder and account rendering, private presets and goal-market generation checks passed.", flush=True)
 
 

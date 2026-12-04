@@ -1,128 +1,85 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { verifiedLocalFeaturedBinding } from "../src/domain/local-featured-decision.ts";
-import { defaultOfficialBestPickPolicy } from "../src/domain/official-best-pick.ts";
-import { predictionPickDefinition } from "../src/domain/prediction-pick-catalogue.ts";
-import { buildSlips, parseSlipCriteria } from "../src/domain/slip-builder.ts";
-import { canonicalSlipOutcome, slipMarketSelections } from "../src/domain/slip-markets.ts";
-import { hasAutomaticSlipPicks, readAutomaticSlipPicks } from "../src/server/slips/slip-automatic.ts";
+import { parseFeedQuery, resolveFeedDates } from "../src/domain/feed-query.ts";
+import { marketRules, validateMarketSnapshot } from "../src/domain/markets.ts";
+import { parseSlipCriteria } from "../src/domain/slip-builder.ts";
+import { slipMarketSelections } from "../src/domain/slip-markets.ts";
+import { slipPricesFromBookmakers } from "../src/server/slips/price-read.ts";
+import { createSlipBuildService } from "../src/server/slips/slip-service.ts";
+import { liveRecord } from "./helpers/live-refresh-fixtures.mjs";
 import { additionalGoalFixture, now, today } from "./helpers/slip-additional-goal-fixture.mjs";
 
-const total = "total-goals", team = "team-goals";
-const quoteClocks = { observedAt: now - 5_000, checkedAt: now - 2_000, providerUpdatedAt: now - 6_000,
-  snapshotId: "a".repeat(64), receiptId: "b".repeat(64) };
+const at = { now: () => now };
+const resultFamily = "match-result";
+const teamFamily = "team-goals";
 const criteriaFor = (markets, overrides = {}) => parseSlipCriteria({ markets, probMin: "0", totalMin: "1.01",
   teamsMax: "1", slips: "1", ...overrides }, today);
 
-function storedPick(record, family, selection, probability, confidence = 75, overrides = {}) {
-  const { marketKey, pickKey } = canonicalSlipOutcome(family, selection);
-  const scope = predictionPickDefinition(marketKey, pickKey);
-  return { fixtureId: record.fixtureId, cycleId: record.cycleId, revisionId: record.forecast.revisionId,
-    marketKey, pickKey, family: scope.family, period: scope.period, side: scope.side, line: scope.line,
-    status: "estimated", source: "local-engine", modelVersion: "poisson-test", calibrationVersion: null, confidence,
-    probability, lossProbability: 1 - probability, pushProbability: 0, halfWinProbability: 0, halfLossProbability: 0, ...overrides };
+function matchResult(probabilities) {
+  const record = liveRecord({ fixtureId: randomUUID(), cycleId: randomUUID(), kickoffAt: now + 3_600_000 });
+  const snapshot = validateMarketSnapshot({ [resultFamily]: { source: "local-engine", period: marketRules.period, probabilities } });
+  return { ...record, prices: [], forecast: { ...record.forecast, revisionId: randomUUID(), provisional: false,
+    markets: Object.values(snapshot.markets).filter(({ available }) => available).map(({ market }) => ({ market, reasons: [], uncertainty: null })) } };
 }
 
-function bookmaker(id, entries, clocks = {}) {
-  const offers = new Map();
-  for (const [family, selection, odd] of entries) {
-    const { marketKey, pickKey } = canonicalSlipOutcome(family, selection);
-    const { betId, betName, label } = verifiedLocalFeaturedBinding(marketKey, pickKey);
-    const offer = offers.get(betId) ?? { betId, betName, values: [], ...quoteClocks, ...clocks };
-    offer.values.push({ label, odd });
-    offers.set(betId, offer);
-  }
-  return { bookmakerId: id, bookmakerName: `Book ${id}`, offers: [...offers.values()] };
+function bookmaker(bookmakerId, values) {
+  return { bookmakerId, bookmakerName: `Book ${bookmakerId}`, offers: [{ betId: 1, betName: "Match Winner",
+    providerUpdatedAt: now - 7_000, values: values.map(([label, odd]) => ({ label, odd })) }] };
 }
 
-function price(family, selection, decimal, id = 1) {
-  return { family, selection, basis: "bookmaker", price: decimal, retrievedAt: quoteClocks.observedAt,
-    providerUpdatedAt: quoteClocks.providerUpdatedAt, bookmaker: { id, name: `Book ${id}` } };
+function storedBuild(entries) {
+  const records = entries.map(([record]) => record);
+  const selectionPrices = Object.fromEntries(entries.map(([record, bookmakers]) => [record.fixtureId,
+    slipPricesFromBookmakers(record, { fixtureId: record.fixtureId, kickoffAt: record.kickoffAt, checkedAt: now - 5_000, bookmakers })]));
+  return createSlipBuildService({ clock: at, providerOdds: true, consume: async () => {},
+    officialBestPick: () => assert.fail("The official-pick policy does not govern Builder"),
+    readCohort: async (parameters) => {
+      const range = resolveFeedDates(parseFeedQuery(parameters, { today }), today);
+      return { records, selectionPrices, asOf: now, today, range: { from: range.startDate, to: range.endDate, ...range.window },
+        partialCoverage: false, searchLimited: false };
+    } });
 }
 
-function automaticFixture(record, rows, books, displayedPrices) {
-  const selectorReads = [];
-  const tx = { fixturePickPrediction: { findMany: async ({ where }) => {
-    selectorReads.push(where);
-    return rows.filter(({ revisionId, marketKey }) => where.revisionId.in.includes(revisionId) && where.marketKey.in.includes(marketKey));
-  } } };
-  const quotes = new Map([[record.fixtureId, { fixtureId: record.fixtureId, kickoffAt: record.kickoffAt,
-    checkedAt: quoteClocks.checkedAt, primaryBookmakerId: 1, bookmakers: books }]]);
-  const prices = { [record.fixtureId]: displayedPrices };
-  return { selectorReads, select: async (criteria, policy = defaultOfficialBestPickPolicy, at = now) =>
-    (await readAutomaticSlipPicks(tx, [record], at, quotes, prices, { criteria, policy }))[record.fixtureId] ?? [] };
-}
-
-test("Builder Automatic uses exact stored probabilities and breaks close estimates by evidence before price", async () => {
-  const { record } = additionalGoalFixture();
-  const estimates = [
-    ["over-1.5", 0.80, 72, "2.45"],
-    ["under-3.5", 0.795, 89, "1.70"],
-    ["under-4.5", 0.70, 99, "5.00"],
-  ];
-  const rows = estimates.map(([selection, probability, confidence]) => storedPick(record, total, selection, probability, confidence));
-  const quotes = estimates.map(([selection, , , odd]) => [total, selection, odd]);
-  const prices = quotes.map(([family, selection, odd]) => price(family, selection, odd));
-  const { select, selectorReads } = automaticFixture(record, rows, [bookmaker(1, quotes)], prices);
-  const criteria = criteriaFor(total);
-  assert.equal(hasAutomaticSlipPicks(criteria), true);
-  assert.deepEqual(await select(criteria), [{ family: total, selection: "under-3.5", probability: 0.795, prices: [prices[1]] }]);
-  assert.equal((await select(criteria, { ...defaultOfficialBestPickPolicy, minimumConfidence: 90 }))[0].selection, "under-4.5");
-  assert.equal((await select(criteria, { ...defaultOfficialBestPickPolicy, probabilityTieTolerance: 0 }))[0].selection, "over-1.5");
-  assert.deepEqual(selectorReads[0].revisionId.in, [record.forecast.revisionId]);
-  assert.ok(selectorReads[0].marketKey.in.every((key) => key.startsWith("goal:full-time:totals:total:")));
+test("Builder Automatic finds a non-featured outcome and its lower exact offer when whole-slip bounds require both", async () => {
+  const first = matchResult({ "home-win": 0.65, draw: 0.25, "away-win": 0.1 });
+  const second = matchResult({ "home-win": 0.77, draw: 0.13, "away-win": 0.1 });
+  const service = storedBuild([
+    [first, [bookmaker(1, [["Home", "1.06"], ["Draw", "2.50"]]), bookmaker(2, [["Draw", "2.00"]])]],
+    [second, [bookmaker(1, [["Home", "2.00"]])]],
+  ]);
+  const criteria = criteriaFor(resultFamily, { probMin: "20", totalMin: "4.00", totalMax: "4.00", teamsMin: "2", teamsMax: "2" });
+  const result = await service.query(criteria);
+  assert.equal(result.state, "generated");
+  assert.equal(result.data.qualifyingMatches, 2);
+  assert.equal(result.data.slips[0].totalOdds, "4.00");
+  assert.deepEqual(result.data.slips[0].selections.map(({ fixtureId, selection, odds, bookmaker, probability }) =>
+    [fixtureId, selection, odds, bookmaker.id, probability]).sort(), [
+    [first.fixtureId, "draw", "2.00", 2, 0.25], [second.fixtureId, "home-win", "2.00", 1, 0.77],
+  ].sort());
+  const manual = await service.query({ ...criteria, outcomes: { [resultFamily]: ["home-win"] } });
+  assert.equal(manual.state, "no-combinations");
+  assert.equal(manual.data.qualifyingMatches, 2);
 });
 
-test("Builder Automatic rejects stale, future and mismatched quotes and applies inclusive user bounds before ranking", async () => {
-  const { record } = additionalGoalFixture();
-  const rows = [
-    ["over-0.5", 0.75], ["under-6.5", 0.74], ["under-5.5", 0.73], ["under-4.5", 0.72],
-    ["under-3.5", 0.76], ["over-2.5", 0.59], ["over-1.5", 0.6], ["over-6.5", 0.70],
-  ].map(([selection, probability]) => storedPick(record, total, selection, probability));
-  const books = [
-    bookmaker(1, [[total, "over-0.5", "1.80"]], { observedAt: now - 61_000 }),
-    bookmaker(2, [[total, "under-6.5", "1.80"]], { observedAt: now + 1, checkedAt: now + 2 }),
-    bookmaker(3, [[total, "under-5.5", "1.80"]]),
-    bookmaker(4, [[total, "under-4.5", "2.01"], [total, "under-3.5", "1.80"], [total, "over-2.5", "1.80"], [total, "over-1.5", "1.50"]]),
-  ];
-  const prices = [
-    price(total, "over-0.5", "1.80"), price(total, "under-6.5", "1.80", 2),
-    price(total, "under-5.5", "1.81", 3), price(total, "under-4.5", "2.01", 4), price(total, "under-3.5", "1.80", 4),
-    price(total, "over-2.5", "1.80", 4), price(total, "over-6.5", "1.80", 4), price(total, "over-1.5", "1.50", 4),
-  ];
-  const { select } = automaticFixture(record, rows, books, prices);
-  const policy = { ...defaultOfficialBestPickPolicy, quoteFreshnessMs: 60_000 };
-  const criteria = criteriaFor(total, { probMin: "60", probMax: "75", oddsMin: "1.50", oddsMax: "2.00" });
-  assert.deepEqual(await select(criteria, policy),
-    [{ family: total, selection: "over-1.5", probability: 0.6, prices: [prices.at(-1)] }]);
-  assert.deepEqual(await select({ ...criteria, oddsMax: undefined, totalMax: 200 }, policy), await select(criteria, policy));
-  assert.deepEqual(await select({ ...criteria, oddsMin: 151 }, policy), []);
-  assert.deepEqual(await select({ ...criteria, probMin: 60.01 }, policy), []);
-  assert.deepEqual(await select(criteria, policy, record.kickoffAt), []);
+test("Builder Automatic accepts an exact bookmaker offer below the official pick minimum when Builder permits it", async () => {
+  const record = matchResult({ "home-win": 0.8, draw: 0.1, "away-win": 0.1 });
+  const service = storedBuild([[record, [bookmaker(1, [["Home", "1.06"]])]]]);
+  const criteria = criteriaFor(resultFamily, { probMin: "75", oddsMin: "1.06", totalMin: "1.06", totalMax: "1.06" });
+  const result = await service.query(criteria);
+  assert.equal(result.state, "generated");
+  assert.equal(result.data.slips[0].selections[0].odds, "1.06");
+  assert.equal((await service.query({ ...criteria, oddsMin: 107 })).state, "no-qualifying");
 });
 
-test("Builder selects one Automatic outcome per team side while preserving an exact manual pick", async () => {
-  const { record, reference } = additionalGoalFixture();
-  const estimates = [
-    ["home-under-2.5", 0.74, "1.80"], ["home-under-3.5", 0.86, "1.95"],
-    ["away-under-2.5", 0.70, "1.60"], ["away-under-3.5", 0.67, "2.15"],
-  ];
-  const rows = estimates.map(([selection, probability]) => storedPick(record, team, selection, probability));
-  const quotes = estimates.map(([selection, , odd]) => [team, selection, odd]);
-  const prices = quotes.map(([family, selection, odd]) => price(family, selection, odd));
-  const { select } = automaticFixture(record, rows, [bookmaker(1, quotes)], prices);
-  const mixed = criteriaFor(team, { "picks.team-goals": "home-under-2.5", "auto.team-goals": "away" });
-  assert.deepEqual((await select(criteriaFor(team))).map(({ selection }) => selection), ["home-under-3.5", "away-under-2.5"]);
-  const automaticPicks = await select(mixed);
-  assert.deepEqual(automaticPicks.map(({ selection }) => selection), ["away-under-2.5"]);
-  const additionalGoalForecast = { reference, markets: rows.map(({ marketKey, probability }) =>
-    ({ key: marketKey, source: "local-poisson", probabilities: { under: probability, over: 1 - probability } })) };
-  const build = (selectedCriteria) => buildSlips(selectedCriteria, [{ ...record, selectionPrices: prices, automaticPicks, additionalGoalForecast }],
-    now, undefined, { allowPublishedFallback: true });
-  assert.equal(build(mixed).slips[0].selections[0].selection, "home-under-2.5");
-  assert.equal(build(criteriaFor(team, { "auto.team-goals": "away" })).slips[0].selections[0].selection, "away-under-2.5");
-  const manualAll = criteriaFor(team, { "picks.team-goals": slipMarketSelections[team].join(",") });
-  assert.equal(hasAutomaticSlipPicks(manualAll), false);
-  assert.deepEqual(await select(manualAll), []);
-  assert.equal(build(manualAll).slips[0].selections[0].selection, "home-under-3.5");
+test("Builder Automatic and All admit the same team-goal choices and preserve independent manual side filters", async () => {
+  const fixture = additionalGoalFixture();
+  const service = createSlipBuildService({ clock: at, providerOdds: true, consume: async () => {}, readCohort: fixture.readCohort });
+  const criteria = criteriaFor(teamFamily, { slips: "10", reuse: "1" });
+  const all = criteriaFor(teamFamily, { slips: "10", reuse: "1", "picks.team-goals": slipMarketSelections[teamFamily].join(",") });
+  const mixed = criteriaFor(teamFamily, { slips: "10", reuse: "1", "picks.team-goals": "home-under-2.5", "auto.team-goals": "away" });
+  const chosen = result => result.data.slips.map(({ selections }) => selections[0].selection).sort();
+  assert.deepEqual(chosen(await service.query(criteria)), ["away-under-2.5", "home-under-2.5", "home-under-3.5"]);
+  assert.deepEqual(chosen(await service.query(all)), chosen(await service.query(criteria)));
+  assert.deepEqual(chosen(await service.query(mixed)), ["away-under-2.5", "home-under-2.5"]);
 });
