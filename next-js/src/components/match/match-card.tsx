@@ -45,6 +45,7 @@ import { DesktopMatchRow } from "./desktop-match-row";
 import { MatchCardLayoutContext } from "./match-card-layout";
 import { MatchStatus } from "./match-status";
 import { MatchNumber } from "./match-number";
+import { TeamNameCopyButton } from "./team-name-copy-button";
 import { matchScoreDescription, ScoreFigures, Scoreline } from "./score-presentation";
 import { FittedCardText } from "./fitted-card-text";
 
@@ -200,6 +201,7 @@ const Card = styled.article<{ $headerResult?: HeaderResult | undefined }>`
     &[data-phone-feed-card][data-feed-grouping] { ${groupedPhoneMatchCardStyles} }
   }
   ${wideTable} { grid-template-columns: ${matchTableColumns.full}; }
+  &[data-phone-feed-card] [data-team-name]:has(+ [data-team-copy]) { flex: 0 1 auto; }
   /* Touch taps would otherwise leave a stuck tint after returning to the list. */
   ${media.hover} { &:hover { background: var(--match-card-hover, ${({ theme }) => theme.color.rowHover}); } }
 `;
@@ -592,14 +594,16 @@ function MatchState({ fixture, display, description, lead, clock, messages, snap
   </Center>;
 }
 
-function CardTeam({ team, side, name, eager, result, standing }: {
+function CardTeam({ team, side, name, eager, result, standing, copyAction }: {
   team: FixtureSnapshot["homeTeam"]; side: "home" | "away"; name: string; eager: boolean; result: TeamResult; standing: TeamStanding;
+  copyAction?: ReactNode;
 }) {
   const url = isSafeRemoteImageUrl(team.logoUrl) ? team.logoUrl : undefined;
   return <Team data-team-side={side} data-ledger-home={side === "home" ? "" : undefined} data-ledger-away={side === "away" ? "" : undefined}
     data-result={result ?? undefined} data-standing={standing ?? undefined} aria-label={name}>
     <TeamLogo key={`${team.id}:${url ?? "missing"}`} name={team.name} url={url} eager={eager} />
     <TeamName data-team-name="" title={name}><span data-mobile-only data-ledger-name>{name}</span><span data-desktop-only>{name}</span></TeamName>
+    {copyAction}
   </Team>;
 }
 
@@ -669,8 +673,10 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
   const targetHref = gated ? subscriptionHref(signedIn, unlockReturnTo) : detailHref;
   const publicChance = gatedForecast?.probabilities.find((entry) => entry.family === shownFamily)?.probability;
   const publicChanceLabel = publicChance === undefined ? "—" : messages.number(publicChance, { style: "percent", maximumFractionDigits: 0 });
-  const home = fixture.homeTeam.name?.trim() || messages.text("match.homeUnknown");
-  const away = fixture.awayTeam.name?.trim() || messages.text("match.awayUnknown");
+  const homeName = fixture.homeTeam.name?.trim(), awayName = fixture.awayTeam.name?.trim();
+  const home = homeName || messages.text("match.homeUnknown");
+  const away = awayName || messages.text("match.awayUnknown");
+  const copyTeamNames = phoneFeed && !offline && interactive;
   const title = messages.text("match.title", { home, away });
   const competition = fixture.competition.name?.trim() || messages.text("match.competitionUnknown");
   const country = fixture.competition.country?.trim();
@@ -765,6 +771,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
       prediction.provisional ? messages.text("match.provisional") : null,
       prediction.publishedAt !== null ? `${messages.text("match.published")}: ${messages.reportingInstant(prediction.publishedAt)}` : null].filter(Boolean).join(" · ");
     return <DesktopCard fixtureId={fixture.fixtureId} locale={locale} kickoffAt={fixture.kickoffAt} hideMetrics={phoneFeed} feedGrouping={feedGrouping}
+      copyTeamNames={copyTeamNames}
       homeTeam={{ name: fixture.homeTeam.name, logoUrl: isSafeRemoteImageUrl(fixture.homeTeam.logoUrl) ? fixture.homeTeam.logoUrl : null }}
       awayTeam={{ name: fixture.awayTeam.name, logoUrl: isSafeRemoteImageUrl(fixture.awayTeam.logoUrl) ? fixture.awayTeam.logoUrl : null }}
       competition={{ name: fixture.competition.name, country: fixture.competition.country,
@@ -802,9 +809,11 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
   const index = position === undefined ? null
     : <Index position={position} $wrap={position > 9_999} aria-hidden="true" data-row-number>{messages.number(position)}</Index>;
   const homeTeam = <CardTeam team={fixture.homeTeam} side="home" name={home} eager={eagerLogos} result={lead > 0 ? "win" : lead < 0 ? "loss" : null}
-    standing={liveLead > 0 ? "ahead" : liveLead < 0 ? "behind" : null} />;
+    standing={liveLead > 0 ? "ahead" : liveLead < 0 ? "behind" : null}
+    copyAction={copyTeamNames && homeName ? <TeamNameCopyButton name={homeName} messages={messages} /> : null} />;
   const awayTeam = <CardTeam team={fixture.awayTeam} side="away" name={away} eager={eagerLogos} result={lead < 0 ? "win" : lead > 0 ? "loss" : null}
-    standing={liveLead < 0 ? "ahead" : liveLead > 0 ? "behind" : null} />;
+    standing={liveLead < 0 ? "ahead" : liveLead > 0 ? "behind" : null}
+    copyAction={copyTeamNames && awayName ? <TeamNameCopyButton name={awayName} messages={messages} /> : null} />;
   const progress = showProgress && (!redesignedMobile || phoneFeed || !gated)
     ? <MatchState fixture={fixture} display={display} description={scoreDescription} lead={lead} clock={clock}
       messages={messages} snapshot={snapshotPick !== undefined} phoneFeed={phoneFeed} mobileFixture={redesignedMobile} /> : null;

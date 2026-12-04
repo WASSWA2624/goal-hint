@@ -139,6 +139,14 @@ export const alignedLedgerStyles = css`
   }
   [data-home] { grid-template-columns: minmax(0, 1fr) var(--gh-size-3_25); }
   [data-away] { grid-template-columns: var(--gh-size-3_25) minmax(0, 1fr); }
+  [data-home]:has(> [data-team-copy]) {
+    grid-template-columns: var(--form-control-height) minmax(0, max-content) var(--gh-size-3_25);
+    justify-content: end;
+  }
+  [data-away]:has(> [data-team-copy]) {
+    grid-template-columns: var(--gh-size-3_25) minmax(0, max-content) var(--form-control-height);
+    justify-content: start;
+  }
   [data-home] [data-truncation], [data-away] [data-truncation] { inline-size: 100%; }
   [data-home] [data-truncation] { justify-content: flex-end; }
   [data-home] [data-team-logo] { justify-self: end; }

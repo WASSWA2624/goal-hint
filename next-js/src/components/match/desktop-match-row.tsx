@@ -16,6 +16,7 @@ import { TeamLogo } from "./team-logo";
 import { CompetitionCountryFlag, CompetitionLogo } from "./competition-media";
 import { TruncatedText } from "./truncated-text";
 import { MatchStatus } from "./match-status";
+import { TeamNameCopyButton } from "./team-name-copy-button";
 import { LiveMatchTime, ScoreFigures, Scoreline } from "./score-presentation";
 
 type RowTeam = Readonly<Pick<FixtureSnapshot["homeTeam"], "name" | "logoUrl">>;
@@ -25,6 +26,8 @@ export type DesktopMatchRowProps = Readonly<{
   fixtureId: string; locale: string; kickoffAt: UtcInstant | null;
   /** A Matches section supplies this metadata for every row within it. */
   feedGrouping?: FeedGroupBy | undefined;
+  /** Matches exposes one copy action beside each known public team name. */
+  copyTeamNames?: boolean;
   homeTeam: RowTeam; awayTeam: RowTeam; competition: RowCompetition;
   status: FixtureSnapshot["status"]; score: Readonly<{ home: number; away: number }> | null;
   shootout?: NonNullable<FixtureSnapshot["phaseScores"]>["shootout"];
@@ -49,7 +52,7 @@ export function DesktopMatchRow({ fixtureId, locale, kickoffAt, homeTeam, awayTe
   outcome, awaitingResult = false, market, pick, pickOdd, marketFamily, marketDescription, odds, probability, predictionAction, analysisHref, analysisLabel, headingLevel = 4, titleNote, position,
   matchState: suppliedMatchState, savedScore = false, scoreDescription: suppliedScoreDescription, regulationOnly = false, details,
   pickState, eagerLogos = false, offline = false, preview = false, messages, datePrefix, interactive = true, clockInBadge = false, compactMatch = false,
-  exactSettlement, probabilityInMarket = false, hideMetrics = false, kickoffPassed = false, feedGrouping }: DesktopMatchRowProps) {
+  exactSettlement, probabilityInMarket = false, hideMetrics = false, kickoffPassed = false, feedGrouping, copyTeamNames = false }: DesktopMatchRowProps) {
   const m = messages ?? createMessages(locale), id = useId();
   const showKickoff = feedGrouping !== "kickoff", showCompetition = feedGrouping !== "league";
   const final = isPlayedFinalStatus(status), clock = !offline && status === "live" ? liveClock : null;
@@ -58,7 +61,8 @@ export function DesktopMatchRow({ fixtureId, locale, kickoffAt, homeTeam, awayTe
   const clockText = !offline && final ? m.text(compactMatch && status === "finished-penalties" ? "match.final.shootoutCompact"
     : `match.final.${status as "finished-regulation" | "finished-extra-time" | "finished-penalties"}`) + (regulationOnly && !compactMatch ? "*" : "") : "";
   const visibleClock = !clockInBadge && !!clock && (clock.minute !== null || clock.phase !== "in-play");
-  const home = homeTeam.name?.trim() || m.text("match.homeUnknown"), away = awayTeam.name?.trim() || m.text("match.awayUnknown");
+  const homeName = homeTeam.name?.trim(), awayName = awayTeam.name?.trim();
+  const home = homeName || m.text("match.homeUnknown"), away = awayName || m.text("match.awayUnknown");
   const title = `${home} ${m.text("match.versus")} ${away}`;
   const league = competition.name?.trim() || m.text("match.competitionUnknown"), country = countryDisplayName(competition.country) || "—";
   const detailsHref = offline ? undefined : analysisHref;
@@ -103,13 +107,19 @@ export function DesktopMatchRow({ fixtureId, locale, kickoffAt, homeTeam, awayTe
     </>}
     <Heading data-row-teams id={`${id}-teams`} aria-label={titleNote ? `${title}, ${titleNote}` : title}>
       {position !== undefined && <VisuallyHidden data-row-number>{m.number(position)}. </VisuallyHidden>}
-      <span data-home><TruncatedText interactive={interactive} text={home} href={detailsHref} /><TeamLogo name={home} url={offline ? undefined : homeTeam.logoUrl ?? undefined} eager={eagerLogos} size={14} /></span>
+      <span data-home>
+        {copyTeamNames && homeName && <TeamNameCopyButton name={homeName} messages={m} />}
+        <TruncatedText interactive={interactive} text={home} href={detailsHref} /><TeamLogo name={home} url={offline ? undefined : homeTeam.logoUrl ?? undefined} eager={eagerLogos} size={14} />
+      </span>
       <span data-centre>{scoreContent}
         {(visibleClock || clockText) && <span data-clock id={`${id}-clock`}
           title={clockTitle}>
           {visibleClock ? <LiveMatchTime clock={clock} messages={m} /> : clockText}{regulationOnly && <VisuallyHidden>. {m.text("match.regulationScoreNote")}</VisuallyHidden>}
         </span>}</span>
-      <span data-away><TeamLogo name={away} url={offline ? undefined : awayTeam.logoUrl ?? undefined} eager={eagerLogos} size={14} /><TruncatedText interactive={interactive} text={away} href={detailsHref} /></span>
+      <span data-away>
+        <TeamLogo name={away} url={offline ? undefined : awayTeam.logoUrl ?? undefined} eager={eagerLogos} size={14} /><TruncatedText interactive={interactive} text={away} href={detailsHref} />
+        {copyTeamNames && awayName && <TeamNameCopyButton name={awayName} messages={m} />}
+      </span>
     </Heading>
     {predictionAction ? <div data-row-unlock id={`${id}-access`}>{predictionAction}</div> : <>
     <span data-row-market id={`${id}-market`} title={marketDescription}>{market}</span>

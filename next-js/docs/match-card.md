@@ -117,8 +117,8 @@ targets. No separate desktop `#` column is introduced: one-based feed positions
 remain available in accessible text, and the existing results toolbar keeps the
 visible match range/count.
 
-The complete unlocked row opens the corresponding match details through a native analysis
-link using `matchHref`, the canonical fixture ID and supplied slug, with prefetch
+An unlocked row opens the corresponding match details through a stretched native
+analysis link using `matchHref`, the canonical fixture ID and supplied slug, with prefetch
 disabled. Its contextual accessible name identifies both teams. Team, country
 and league names remain on one line; their native link aliases share that
 destination while preserving the complete-text tooltip on hover and focus.
@@ -155,6 +155,18 @@ Expanded slip legs use the same geometry inside the slip disclosure. They retain
 the saved pick, odds and chance as selection-bound observations update the score
 and clock. The mobile slip header maintains its own status, summary metrics and
 disclosure controls. Slip market and pick labels use the [shared vocabulary](prediction-outcomes.md).
+
+### Copying team names
+
+Interactive Matches feed cards show an always-visible copy button alongside each
+available team name, including when the prediction is locked. Compact cards put
+each button after its name, with scores in the right-hand column. Desktop places
+the buttons beside the names in the mirrored matchup cell. Targets use the shared
+control height for the pointer type. Copy writes the full name to the clipboard
+even when the card truncates it. The team buttons and the card's navigation or
+prediction access link are separate controls. Each button identifies its team for
+assistive technology and announces the copy result. A successful copy briefly
+shows a checkmark in the same space.
 
 ## Time, images and offline behavior
 

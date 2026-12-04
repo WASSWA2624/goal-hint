@@ -31,19 +31,104 @@ function pickFacts(row) {
   };
 }
 
+async function verifyTeamCopy(page, compact) {
+  const card = id => page.locator(`[data-fixture-id="${id}"]`);
+  const side = (row, team) => row.locator(compact ? `[data-team-side="${team}"]` : `[data-${team}]`);
+  const name = compact ? "[data-team-name]" : "[data-ellipsis-text]";
+  const link = compact ? "[data-match-open]" : "[data-row-analysis]";
+  const normal = card("feed-live");
+  const long = card("phone-long-pick");
+  const locked = card("feed-gated");
+  const initialUrl = page.url();
+  assert.equal(await page.evaluate(() => matchMedia("(pointer: coarse)").matches), compact);
+  for (const row of [normal, long, locked]) assert.equal(await row.locator("button[data-team-copy]").count(), 2);
+
+  for (const team of ["home", "away"]) {
+    const shortTeam = side(normal, team);
+    await shortTeam.scrollIntoViewIfNeeded();
+    const gap = await shortTeam.evaluate((element, { name, copyBeforeName }) => {
+      const label = document.createRange();
+      label.selectNodeContents(element.querySelector(name));
+      const text = label.getBoundingClientRect();
+      const copy = element.querySelector("button[data-team-copy]").getBoundingClientRect();
+      return copyBeforeName ? text.left - copy.right : copy.left - text.right;
+    }, { name, copyBeforeName: !compact && team === "home" });
+    assert.ok(gap >= -1 && gap <= 8, `${team}: copy button sits directly beside the name (gap ${gap}px)`);
+
+    const longTeam = side(long, team);
+    const text = longTeam.locator(name);
+    await longTeam.scrollIntoViewIfNeeded();
+    const fullName = await longTeam.locator(compact ? `${name} [data-mobile-only]` : name).textContent();
+    assert.ok(await text.evaluate(element => element.scrollWidth > element.clientWidth), `${team}: long name is clipped on screen`);
+    const copy = longTeam.getByRole("button", { name: `Copy ${fullName}`, exact: true });
+    await copy.scrollIntoViewIfNeeded();
+    const buttonBounds = await copy.boundingBox();
+    if (compact) {
+      const reachable = await copy.evaluate(button => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        const centerX = x + width / 2, centerY = y + height / 2;
+        return [[centerX - 21, centerY], [centerX + 21, centerY], [centerX, centerY - 21], [centerX, centerY + 21]]
+          .every(([left, top]) => document.elementFromPoint(left, top)?.closest("button") === button);
+      });
+      assert.ok(reachable, `${team}: the icon has a 44px effective touch target`);
+    }
+    if (team === "home") await copy.click();
+    else {
+      await copy.press("Space");
+      assert.ok(await copy.evaluate(button => button === document.activeElement && button.matches(":focus-visible")));
+    }
+    await longTeam.locator('button[data-team-copy][data-copy-state="copied"]').waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), fullName);
+    assert.deepEqual(await copy.boundingBox(), buttonBounds, "Copy confirmation retains the button's position and size");
+    assert.equal(page.url(), initialUrl, "Copying a team name leaves the match card page open");
+  }
+
+  await locked.scrollIntoViewIfNeeded();
+  const lockedHome = side(locked, "home");
+  const lockedName = await lockedHome.locator(compact ? `${name} [data-mobile-only]` : name).textContent();
+  const lockedCopy = lockedHome.getByRole("button", { name: `Copy ${lockedName}`, exact: true });
+  await lockedCopy.click();
+  await lockedHome.locator('button[data-team-copy][data-copy-state="copied"]').waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), lockedName);
+  assert.equal(page.url(), initialUrl, "Copying a public team name leaves the locked match card page open");
+  const unlock = locked.locator("a[data-unlock-card]");
+  const unlockTarget = new URL(await unlock.getAttribute("href"), fixture);
+  assert.equal(unlockTarget.pathname, "/en/account");
+  assert.equal(unlockTarget.searchParams.get("view"), "login");
+  const lockedBounds = await locked.boundingBox();
+  await page.mouse.click(lockedBounds.x + 4, lockedBounds.y + 4);
+  await page.waitForURL(unlockTarget.href);
+  await page.goBack();
+
+  const analysis = normal.locator(link);
+  const target = "/en/matches/feed-live/example-home-v-away";
+  assert.equal(await analysis.getAttribute("href"), target);
+  await analysis.press("Enter");
+  await page.waitForURL(new URL(target, fixture).href);
+}
+
 try {
-  for (const colorScheme of ["light", "dark"]) {
-    const page = await browser.newPage({ colorScheme, serviceWorkers: "block" });
+  const profiles = ["light", "dark"].flatMap(colorScheme => [true, false].map(compact => ({ colorScheme, compact })));
+  for (const { colorScheme, compact } of profiles) {
+    const page = await browser.newPage({ colorScheme, isMobile: compact, hasTouch: compact, serviceWorkers: "block",
+      permissions: ["clipboard-read", "clipboard-write"] });
     try {
-      for (const width of [320, 360, 390, 1440]) {
+      for (const width of compact ? [320, 360, 390] : [1024, 1440]) {
         await page.setViewportSize({ width, height: 844 });
         await page.goto(fixture.href);
         await page.waitForFunction(mode => document.querySelector('meta[name="color-scheme"]')?.content === mode, colorScheme);
         await page.evaluate(() => document.fonts.ready);
         const example = id => page.locator(`[data-fixture-id="phone-${id}"]`);
-        if (width === 1440) {
-          await example("team-total").locator("[data-match-pick-odd]").waitFor();
+        if (!compact) {
+          await page.locator('[data-fixture-id="phone-team-total"][data-desktop-row] [data-match-pick-odd]').waitFor();
           assert.notEqual(await example("team-total").getAttribute("data-desktop-row"), null);
+          if (width === 1440) {
+            await verifyTeamCopy(page, false);
+            console.log(`PASS ${colorScheme}/${width}: both team names copy independently of the match details link`);
+          } else {
+            assert.equal(await example("team-total").locator("button[data-team-copy]:visible").count(), 2);
+            console.log(`PASS ${colorScheme}/${width}: both team copy controls are visible at the desktop breakpoint`);
+          }
           continue;
         }
         for (const [id, expected] of [
@@ -68,6 +153,10 @@ try {
         assert.ok(long.pickLines.every(line => line.right <= long.rowRight) && long.oddsRight <= long.rowRight + 1);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
         console.log(`PASS ${colorScheme}/${width}: grouped picks stay together and long selections wrap without overflow`);
+        if (width === 320) {
+          await verifyTeamCopy(page, true);
+          console.log(`PASS ${colorScheme}/${width}: both team names copy independently of the match details link`);
+        }
       }
     } finally {
       await page.close();

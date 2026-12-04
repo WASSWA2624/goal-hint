@@ -58,7 +58,8 @@ const AccessButton = styled(ButtonLink)<{ $embedded: boolean }>`
   > svg { flex: none; inline-size: var(--gh-size-3_5); block-size: var(--gh-size-3_5); }
   ${({ $embedded }) => $embedded && `&& { min-block-size: var(--slip-header-action-size); padding: var(--gh-spacing-0_75) var(--gh-spacing-1_5); font-size: var(--gh-font-secondary); }`}
   &&[data-unlock-card] {
-    position: static;
+    /* The stretched hit area sits below independent controls, including in flex containers. */
+    position: static; z-index: auto;
     &::after { content: ""; position: absolute; inset: 0; z-index: var(--gh-layer-content); border-radius: inherit; }
     &:focus-visible::after {
       outline: ${({ theme }) => theme.border.focusWidth} solid ${({ theme }) => theme.color.focus};

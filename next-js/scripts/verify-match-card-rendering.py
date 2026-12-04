@@ -37,6 +37,7 @@ def verify(origin, directory):
         assert header.find("data-kickoff") < header.find("data-ledger-competition"), "Compact kickoff precedes the league and country"
         match(r'<svg[^>]*aria-hidden="true"[^>]*focusable="false"', article)
         assert len(re.findall(r"<a\b", article)) == 1, "One keyboard destination per card"
+        no_match(r"\bdata-team-copy\b", article, "Standalone legacy cards keep their existing controls.")
         match(r"prediction: [^<]+, estimated probability|prediction unavailable", article)
         outcome = match(r'data-outcome="(correct|incorrect|pending|void|unavailable)"', article).group(1)
         fixture_status = match(r'data-status="([^"]+)"', tag).group(1)
