@@ -15,11 +15,11 @@ new refreshes. The Material indicator follows web appearance and ends when the
 adapter reports completion, failure or cancelled navigation. The browser widget
 and its persistent session stay mounted.
 
-On Matches and its dated archive, the rebuilt Android host passes the release of
-the gesture to the owned web document. Next.js requests the current page in
-place and uses the shared progress bar below the app header. A pull that arrives
-during a passive read joins it. The native ring and document-load indicator are
-unused on this path. Other pages retain the original native reload behavior.
+On updated pages, Android and iOS WebViews advertise `GoalHintWebRefresh/1`
+and let the web document handle the pull and its progress feedback. The host
+checks that the owned document mounted the listener before it disables the
+native gesture. Android keeps the earlier in-page Matches and dated archive
+handoff and the native document reload for older pages. [WebView integration](../docs/web-app-integration.md#navigation-and-appearance).
 
 ## References and platform boundary
 
@@ -27,10 +27,9 @@ unused on this path. Other pages retain the original native reload behavior.
 - [Flutter pointer listener](https://api.flutter.dev/flutter/widgets/Listener-class.html)
 - [Material refresh indicator](https://api.flutter.dev/flutter/material/RefreshProgressIndicator-class.html)
 
-Use the pinned Flutter 3.44.6 / Dart 3.12.2 toolchain. This is Android hosting
-behavior; the shared website remains the product interface. Installed Android
-apps require a rebuilt native binary to receive this feature. The web update
-alone cannot add a native gesture observer to an existing installation.
+Use the pinned Flutter 3.44.6 / Dart 3.12.2 toolchain. The shared website owns
+screen refresh behavior. Installed Android and iOS apps require a rebuilt
+native binary to advertise the web handoff.
 
 ## Verification
 

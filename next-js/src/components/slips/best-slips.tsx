@@ -15,6 +15,7 @@ import { createMessages } from "@/i18n/messages";
 import { CriteriaPanel, SlipList, SlipStack } from "./slip-styles";
 import { BestSlipCard } from "./best-slip-card";
 import { SlipMatchRefreshProvider } from "./slip-match-refresh";
+import { useMobileScreenRefresh } from "@/components/navigation/mobile-refresh";
 import { BestSlipsFilters } from "./best-slips-filters";
 import { BestSlipsPagination, BestSlipsSummary } from "./best-slips-browse-presentation";
 import { slipViewKey } from "@/domain/slip-browse-window";
@@ -33,6 +34,7 @@ export function BestSlips({ result, locale, signedIn = false, initialRead = fals
   const [, startRefresh] = useTransition();
   const recheckAccess = useCallback(() => { startRefresh(() => router.refresh()); }, [router]);
   const browse = useBestSlipsBrowse(result, recheckAccess, "/api/best-slips", initialRead);
+  useMobileScreenRefresh({ refresh: browse.refresh, blocked: browse.initialLoading || browse.updating || browse.loadingMore });
   const content = browse.result;
   const oddsRange = bestSlipBand(browse.displayQuery.oddsBand).label, listWindow = content.browse;
   const searchContinues = listWindow?.total === null && browse.hasMore;

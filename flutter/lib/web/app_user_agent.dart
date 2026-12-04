@@ -18,8 +18,9 @@ String appUserAgentSuffix({
 Future<String> installedAppUserAgent(
   String browserAgent,
   String platform,
-  AppEnvironment environment,
-) async {
+  AppEnvironment environment, {
+  bool supportsWebRefresh = false,
+}) async {
   var version = '', build = '';
   try {
     final info = await PackageInfo.fromPlatform();
@@ -28,5 +29,12 @@ Future<String> installedAppUserAgent(
   } on Exception {
     // Failed metadata reads still identify the host and suppress install offers.
   }
-  return '$browserAgent ${appUserAgentSuffix(platform: platform, environment: environment, version: version, build: build)}';
+  final identity = appUserAgentSuffix(
+    platform: platform,
+    environment: environment,
+    version: version,
+    build: build,
+  );
+  final capability = supportsWebRefresh ? ' GoalHintWebRefresh/1' : '';
+  return '$browserAgent $identity$capability';
 }

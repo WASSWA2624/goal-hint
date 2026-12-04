@@ -8,7 +8,8 @@ import { FeedAppliedSummary, FeedNote } from "@/components/match/feed-controls";
 import { FeedFilters } from "@/components/match/feed-filters";
 import { FeedHeader } from "@/components/match/feed-header";
 import { plainClick } from "@/components/match/filter-parts";
-import { useLiveRefresh, useMatchesPullToRefresh } from "@/components/match/use-live-refresh";
+import { useLiveRefresh } from "@/components/match/use-live-refresh";
+import { useMobileScreenRefresh } from "@/components/navigation/mobile-refresh";
 import { feedRefreshInterval } from "@/domain/live-refresh";
 import { FeedPagination } from "@/components/match/feed-pagination";
 import { useFeedPagination } from "@/components/match/use-feed-pagination";
@@ -92,12 +93,13 @@ export function FeedSurfaceLoading({ query, today, summary }: LoadingSurface) {
 
 /** Memoized with stable callbacks, so header and filter state changes skip the list. */
 const FeedResults = memo(function FeedResults({ data: initial, query, today, enabled, searchPending,
-  onStatus, onRollover, onObservation, bindSummaryRefresh }: {
+  onStatus, onRollover, onObservation, bindSummaryRefresh, bindPullRefresh }: {
   data: MatchFeedResponse; query: FeedQuery; today: ReportingDate; enabled: boolean;
   searchPending: boolean; onRollover: () => void;
   onObservation: (observation: FeedObservation) => void;
   onStatus: (href: string, message: string) => void;
   bindSummaryRefresh: (refresh: () => Promise<void>) => () => void;
+  bindPullRefresh: (refresh: () => Promise<void>) => () => void;
 }) {
   const messages = createMessages(query.locale, undefined, query.zone ?? query.time?.zone ?? publicPolicy.reportingTimeZone);
   const router = useRouter();
@@ -114,7 +116,7 @@ const FeedResults = memo(function FeedResults({ data: initial, query, today, ena
   useLayoutEffect(() => {
     if (data !== initial) onObservation({ initial, data });
   }, [data, initial, onObservation]);
-  useMatchesPullToRefresh(canRefresh, refreshInPlace);
+  useLayoutEffect(() => bindPullRefresh(refreshInPlace), [bindPullRefresh, refreshInPlace]);
   // Read when each wait is armed, so the kickoff window always uses the current clock.
   useLiveRefresh({ today, zone: query.zone ?? query.time?.zone ?? null, enabled, interval: () => feedRefreshInterval(data, records, Date.now()), refresh,
     rollover: (day) => {
@@ -176,10 +178,10 @@ function searchAnnouncement(data: MatchFeedResponse, query: FeedQuery): string {
 }
 
 /** Successful server projections remain visible if a later navigation fails. */
-function FeedSurfaceContent({ query, today, result: initial, access, controls, pagination, showAccount = false, summary, retryInitial = false,
+function FeedSurfaceContent({ query, today, result: initial, access, controls, pagination, showAccount = false, summary, retryInitial = false, phoneMatchesCards = false,
   providerOdds = publicPolicy.features.providerOdds }: {
   query: FeedQuery; today: ReportingDate; result: FeedPageResult; access: MatchFeedResponse["access"]; controls?: ReactNode; pagination?: ReactNode; showAccount?: boolean;
-  summary?: Promise<FeedPerformanceSeed>; providerOdds?: boolean; retryInitial?: boolean;
+  summary?: Promise<FeedPerformanceSeed>; providerOdds?: boolean; retryInitial?: boolean; phoneMatchesCards?: boolean;
 }) {
   const router = useRouter(), [transitionPending, startTransition] = useTransition();
   const refresh = useCallback(() => { router.refresh(); }, [router]);
@@ -207,6 +209,11 @@ function FeedSurfaceContent({ query, today, result: initial, access, controls, p
     return () => { if (summaryRefresh.current === refresh) summaryRefresh.current = null; };
   }, []);
   const refreshSummaryGeneration = useCallback(() => summaryRefresh.current?.(), []);
+  const pullRefresh = useRef<(() => Promise<void>) | null>(null);
+  const bindPullRefresh = useCallback((read: () => Promise<void>) => {
+    pullRefresh.current = read;
+    return () => { if (pullRefresh.current === read) pullRefresh.current = null; };
+  }, []);
   if (result.data && previous?.data !== result.data) setPrevious({ query, today, data: result.data });
   const visible = result.data ? { query, today, data: result.data } : result.error === "subscription-required" ? null : previous;
   const markets = usePublishedFeedMarkets(premiumOnly || visible?.data.access.tier !== "full");
@@ -226,6 +233,8 @@ function FeedSurfaceContent({ query, today, result: initial, access, controls, p
   const { accepted, cancel, edit, error: searchError, pending: searchPending, search, text, reset } = useLiveFeedSearch({
     query, today, data: result.data, access, suspended: pending, navigate, refresh,
   });
+  useMobileScreenRefresh({ blocked: transitionPending || searchPending || recovery.pending,
+    refresh: () => result.error ? recovery.retry() : pullRefresh.current?.() ?? refresh() });
   const displayed = accepted ? { ...accepted, today } : visible;
   const displayedHref = displayed ? feedQueryHref(displayed.query, displayed.today) : href;
   const filterQuery = accepted?.query ?? query;
@@ -256,7 +265,7 @@ function FeedSurfaceContent({ query, today, result: initial, access, controls, p
     ? messages.text(unavailableDescription)
     : paginationStatus?.href === displayedHref ? paginationStatus.message
     : displayed ? searchAnnouncement(displayed.data, displayed.query) : messages.text("feed.state.data-unavailable"));
-  return <FeedStack $gap="sm" data-matches-feed>
+  return <FeedStack $gap="sm" data-matches-feed data-phone-matches-cards={phoneMatchesCards || undefined}>
     <StableFeedHeader query={query} today={today} showAccount={showAccount} />
     <LoadingTheme><FeedFilters scope={`${href}:${today}`} premiumOnly={premiumOnly} providerOdds={providerOdds} query={filterQuery} today={today}
       dateQuery={displayed?.query ?? query} dateToday={displayed?.today ?? today} leagues={leagues} onApply={apply} pending={pending} {...markets}
@@ -291,7 +300,8 @@ function FeedSurfaceContent({ query, today, result: initial, access, controls, p
       {displayed && <SubscriptionListOrigin signedIn={displayed.data.access.signedIn} returnTo={displayedHref}>
         <FeedResults key={feedQueryHref({ ...displayed.query, grouping: undefined }, displayed.today) + ":" + resolveFeedDates(displayed.query, displayed.today).startDate + ":" + displayed.data.access.tier + ":" + displayed.data.access.signedIn}
           data={displayed.data} query={displayed.query} today={displayed.today} enabled={enabled} onStatus={onPaginationStatus}
-          searchPending={searchPending} onRollover={cancel} onObservation={setObservation} bindSummaryRefresh={bindSummaryRefresh} />
+          searchPending={searchPending} onRollover={cancel} onObservation={setObservation} bindSummaryRefresh={bindSummaryRefresh}
+          bindPullRefresh={bindPullRefresh} />
       </SubscriptionListOrigin>}
       {!result.error && pagination}
     </Results>

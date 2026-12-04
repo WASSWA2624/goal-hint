@@ -453,6 +453,7 @@ export const en = {
   "account.signedInWith": "You're logged in as {phone}.",
   "account.unlockedOn": { one: "Unlocked on {count} device, last used {times}.", other: "Unlocked on {count} devices, last used {times}." },
   "navigation.loading": "Loading page",
+  "navigation.refreshFailed": "The screen could not refresh. Pull down to try again.",
   "feed.date.zone": "Match dates: {zone}",
   "feed.date.useLocal": "Use my local dates",
   "feed.date.useReporting": "Use East Africa dates",

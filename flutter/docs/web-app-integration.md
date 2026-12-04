@@ -114,6 +114,16 @@ discarding form input, or clearing storage. Closing a browser does not clear its
 normal profile. Server cookie flags and session validity remain authoritative;
 a persistent cookie never overrides expiry, revocation, roles, or logout.
 
+Android and iOS system WebViews advertise `GoalHintWebRefresh/1`. When the
+owned document starts its touch refresh listener, it signals readiness. The
+host checks the marker in the main document and disables Android's native
+gesture and progress ring for that document. The page can then refresh its
+active scroll container and render progress below the existing web header.
+Older documents still use Android's native reload, or the in-page Matches
+refresh on its current and dated feeds. The recovery screen retains its retry
+action. Existing Android installations keep their native behavior until the
+updated host is installed.
+
 Android explicitly commits the ordinary WebView cookie store after a completed
 page and on pause/background. A no-argument Flutter-to-native method invokes
 `CookieManager.flush()` on a background executor, with an `onStop` fallback.

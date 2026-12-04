@@ -8,6 +8,7 @@ import { KeyIcon } from "@/components/ui/icons";
 import { SearchBar } from "@/components/ui/search-bar";
 import { ShowMore } from "@/components/ui/show-more";
 import { appendUniqueRecords, useAppendRequest } from "@/components/ui/use-append-request";
+import { useMobileScreenRefresh } from "@/components/navigation/mobile-refresh";
 import { AppLoading } from "@/components/navigation/navigation-progress";
 import { authCopy } from "@/i18n/messages/auth";
 import { useMessages } from "@/i18n/use-messages";
@@ -188,6 +189,12 @@ export function PasswordRequestsEditor({ initialRequestId }: { initialRequestId?
       }
     }
   }
+
+  useMobileScreenRefresh({
+    blocked: () => accessEnded.current || writing.current || listBusy || detailBusy ||
+      Boolean(appending.current && !appending.current.aborted) || confirmation !== null || draftFilter !== null,
+    refresh: () => Promise.all([read(null), selectedId === null ? undefined : read(selectedId)]),
+  });
 
   function appendPage() {
     const current = latestList.current;

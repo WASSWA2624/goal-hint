@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import styled from "styled-components";
 import { TextAction, visuallyHidden } from "@/components/admin/desk-styles";
+import { useMobileScreenRefresh } from "@/components/navigation/mobile-refresh";
 import { RecordItemTitle, RecordRowContent } from "@/components/admin/record-workspace";
 import { Button, TextLink } from "@/components/ui/controls";
 import { CardIcon, ClockIcon, GiftIcon, ShieldIcon } from "@/components/ui/icons";
@@ -69,6 +70,7 @@ export function AccountNotifications({ locale, initial, before, returnTo }: {
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   const continuation = useAppendRequest(before, 20_000);
   const { cancel } = continuation;
+  useMobileScreenRefresh({ refresh: refreshNotificationUnread, blocked: () => writeCount.current > 0 || continuation.loading });
   if (head.before !== before) {
     setHead({ before, page: initial }); setTail(null);
   }

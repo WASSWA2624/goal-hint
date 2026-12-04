@@ -131,10 +131,10 @@ class _WebViewPullToRefreshState extends State<WebViewPullToRefresh> {
       children: [
         Listener(
           behavior: HitTestBehavior.translucent,
-          onPointerDown: _down,
-          onPointerMove: _move,
-          onPointerUp: _up,
-          onPointerCancel: _cancel,
+          onPointerDown: widget.enabled ? _down : null,
+          onPointerMove: widget.enabled ? _move : null,
+          onPointerUp: widget.enabled ? _up : null,
+          onPointerCancel: widget.enabled ? _cancel : null,
           child: widget.child,
         ),
         if (show)

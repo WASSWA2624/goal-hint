@@ -5,6 +5,7 @@ import { AdvancedFilterDialog } from "@/components/ui/advanced-filter-dialog";
 import { randomId } from "@/components/ui/random-id";
 import { ShowMore } from "@/components/ui/show-more";
 import { AppendResponseError, appendUniqueRecords, useAppendRequest } from "@/components/ui/use-append-request";
+import { useMobileScreenRefresh } from "@/components/navigation/mobile-refresh";
 
 import { useId, useRef, useState, type FormEvent } from "react";
 import type { ReferralReviewCase, ReferralReviewGrant, ReferralReviewMutation } from "@/domain/referral-reviews";
@@ -12,6 +13,7 @@ import { referralReviewNextCursor, referralReviewReasons, referralReviewRules, r
 import { referralReviewReasonLabel, referralReviewStatusLabel, referralReviewTime } from "@/domain/referral-review-labels";
 import { formatPhone } from "@/domain/phone";
 import { formatSubscriptionExpiry } from "@/domain/subscription-expiry";
+import { startRequestDeadline } from "@/domain/request-deadline";
 import { createMessages } from "@/i18n/messages";
 import { CriteriaDialog, CriteriaDialogButton } from "@/components/ui/criteria-dialog";
 import { ChevronDownIcon, GiftIcon, PlusIcon } from "@/components/ui/icons";
@@ -65,6 +67,27 @@ export function ReferralReviewsEditor({ initial }: { initial: readonly ReferralR
     if (!Array.isArray(reply.body.cases)) throw new Error("Unable to load cases.");
     return reply.body.cases as ReferralReviewCase[];
   }
+  useMobileScreenRefresh({ blocked: () => lock.current || continuation.loading || filtersOpen || create || decision !== null || grantLoading,
+    refresh: async () => {
+      const controller = new AbortController(), clearDeadline = startRequestDeadline(controller);
+      lock.current = true; setBusy(true); setError("");
+      try {
+        let fresh: readonly ReferralReviewCase[] = await readCases(status, null, appliedSearch, controller.signal);
+        const first = referralReviewNextCursor(fresh);
+        let cursor = first;
+        while (tail && cursor && fresh.length < cases.length) {
+          const batch = await readCases(status, cursor, appliedSearch, controller.signal);
+          const next = referralReviewNextCursor(batch);
+          if (next === cursor) throw new Error("The referral review cursor did not advance.");
+          fresh = appendUniqueRecords(fresh, batch, item => item.id);
+          cursor = next;
+        }
+        controller.signal.throwIfAborted();
+        setCases(fresh); setAvailable(true); setFirstCursor(first); setTail(tail ? { cursor } : null);
+        if (selected) setSavedCase(fresh.some(item => item.id === selected.id) ? null : selected);
+      } catch { setError("Unable to load cases. Try again."); }
+      finally { clearDeadline(); lock.current = false; setBusy(false); }
+    } });
   function loadMore() {
     if (!nextCursor || lock.current) return;
     void continuation.append(async signal => {

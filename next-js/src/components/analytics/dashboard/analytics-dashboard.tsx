@@ -13,6 +13,7 @@ import { parseReportingDate, type ReportingDate } from "@/domain/calendar";
 import { publicPolicy } from "@/domain/public-policy";
 import { authCopy } from "@/i18n/messages/auth";
 import { VisuallyHidden } from "@/components/ui/visually-hidden";
+import { useMobileScreenRefresh } from "@/components/navigation/mobile-refresh";
 import { AppLoading } from "@/components/navigation/navigation-progress";
 import { BarList, ColumnChart, EmptyChart, Heatmap, SplitBar, TrendChart } from "./charts";
 import { DataTable } from "./data-table";
@@ -137,6 +138,7 @@ export function AnalyticsDashboard({ today, initial }: { today: ReportingDate; i
   const [metric, setMetric] = useState<TrendMetric>("visitors");
   const finishedInitial = useRef<Promise<InitialAnalyticsReport> | null>(null);
   const refreshReport = useCallback(() => setAttempt(value => value + 1), []);
+  useMobileScreenRefresh({ refresh: refreshReport, blocked: !hydrated || load.status === "loading" || load.refreshing });
 
   useEffect(() => {
     if (initial) return;

@@ -194,8 +194,14 @@ class _WebAppShellState extends State<WebAppShell> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _pullToRefresh() =>
-      _browser.webOwnsPullToRefresh ? _browser.refreshInPage() : _retry();
+  Future<void> _pullToRefresh() async {
+    if (!await _browser.canRefreshFromNativePull() || !mounted) return;
+    if (_browser.usesLegacyMatchesRefresh) {
+      await _browser.refreshInPage();
+    } else {
+      await _retry();
+    }
+  }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -290,6 +296,7 @@ class _WebAppShellState extends State<WebAppShell> with WidgetsBindingObserver {
                           child: WebViewPullToRefresh(
                             enabled:
                                 _browser.supportsPullToRefresh &&
+                                !_browser.webHandlesPullToRefresh &&
                                 !starting &&
                                 failure == null &&
                                 !_hidden,
@@ -297,7 +304,7 @@ class _WebAppShellState extends State<WebAppShell> with WidgetsBindingObserver {
                             loading: _browser.loading,
                             color: _browser.appearance?.accent,
                             backgroundColor: _browser.appearance?.surface,
-                            showIndicator: !_browser.webOwnsPullToRefresh,
+                            showIndicator: !_browser.usesLegacyMatchesRefresh,
                             onRefresh: () => unawaited(_pullToRefresh()),
                             child: _browser.buildView(),
                           ),

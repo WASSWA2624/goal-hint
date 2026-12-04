@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Mo
 import { flushSync } from "react-dom";
 import styled from "styled-components";
 import { NavigationProgress } from "@/components/navigation/navigation-progress";
+import { useMobileScreenRefresh } from "@/components/navigation/mobile-refresh";
 import { Header, HeaderContent, ShellFrame } from "@/components/navigation/shell-styles";
 import { HeaderBrand } from "@/components/ui/brand";
 import { DocumentButtonLink } from "@/components/ui/controls";
@@ -95,6 +96,7 @@ export function OfflineView({ runtimeFailure = false }: { runtimeFailure?: boole
     if (directOfflinePage()) location.replace(retryDocument());
     else location.reload();
   }, []);
+  useMobileScreenRefresh({ refresh: retry, blocked: () => retryPending.current });
 
   useEffect(() => {
     let wasOffline = navigator.onLine === false;

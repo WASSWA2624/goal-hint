@@ -11,12 +11,15 @@ import { authCopy } from "@/i18n/messages/auth";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "@/components/navigation/navigation-link";
+import { useMobileScreenRefresh } from "@/components/navigation/mobile-refresh";
+import { refreshAdminData } from "@/app/(owner)/actions";
 import styled, { css } from "styled-components";
 import { Notice } from "@/components/analytics/dashboard/dashboard-styles";
 import { formatPhone } from "@/domain/phone";
 import { PhoneInput } from "@/components/ui/phone-input";
 import { ChevronDownIcon, PlusIcon, TicketIcon } from "@/components/ui/icons";
 import { media } from "@/styles/theme";
+import { startRequestDeadline } from "@/domain/request-deadline";
 import { formatPeriodEnd } from "@/domain/subscription-period";
 import { paymentNotificationNotice } from "@/domain/payment-notification";
 import type { SubscriptionPlanView } from "@/domain/subscription-plans";
@@ -213,13 +216,27 @@ export function CodesEditor({ initialCodes, plans, preview }: { initialCodes: re
   const [filtersOpen, setFiltersOpen] = useState(false), [draftStatus, setDraftStatus] = useState("all");
   const appliedSearch = useRef({ search: "", status: "all" });
   const request = preview?.request ?? postAdmin;
-  const action = useCodeAction(async () => {
-    if (!appliedSearch.current.search && appliedSearch.current.status === "all") { setFound(null); return; }
-    const reply = await request("/api/admin/codes", { action: "search", ...appliedSearch.current });
+  async function readAppliedSearch(signal?: AbortSignal) {
+    const query = appliedSearch.current;
+    if (!query.search && query.status === "all") { setFound(null); return; }
+    const reply = await request("/api/admin/codes", { action: "search", ...query }, signal);
+    signal?.throwIfAborted();
     if (!preview && (reply.status === 401 || reply.status === 403 && reply.body.error === "forbidden")) router.refresh();
     if (!reply.ok || !Array.isArray(reply.body.codes)) throw new Error("Code refresh failed");
-    setFound(reply.body.codes as OwnerCode[]);
-  }, preview ? { request, localOnly: true } : undefined);
+    if (appliedSearch.current === query) setFound(reply.body.codes as OwnerCode[]);
+  }
+  const action = useCodeAction(() => readAppliedSearch(), preview ? { request, localOnly: true } : undefined);
+  useMobileScreenRefresh({ blocked: action.busy || filtersOpen || grantOpen, refresh: preview ? undefined : async () => {
+    if (!appliedSearch.current.search && appliedSearch.current.status === "all") {
+      const query = appliedSearch.current;
+      await refreshAdminData();
+      if (appliedSearch.current === query) setFound(null);
+      return;
+    }
+    const controller = new AbortController(), clearDeadline = startRequestDeadline(controller);
+    try { await readAppliedSearch(controller.signal); }
+    finally { clearDeadline(); }
+  } });
   const codes = (found ?? initialCodes).filter(c => status === "all" || c.status === status);
   const matched = codes.find(code => code.id === selectedId);
   const selected = matched ?? codes[0];

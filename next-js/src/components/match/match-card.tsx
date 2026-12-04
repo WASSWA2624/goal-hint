@@ -37,7 +37,7 @@ import { CompetitionCountryFlag, CompetitionLogo } from "./competition-media";
 import { confidenceScoreLabel, FeaturedPickStatus, FeaturedPriceValue, FeaturedProbability, featuredPickStatusText,
   featuredPriceValueText, ForecastSourceLabel } from "./forecast-labels";
 import { teamStackStyles } from "./team-stack-styles";
-import { groupedPhoneMatchCardStyles, MobileMatchCompetition, MobileMatchKickoff, MobileMatchPrediction, MobileMatchup, mobileMatchCardStyles } from "./mobile-match-card";
+import { groupedPhoneMatchCardStyles, MobileMatchCompetition, MobileMatchKickoff, MobileMatchPrediction, MobileMatchup, mobileMatchCardStyles, phoneMatchesCardStyles } from "./mobile-match-card";
 import { matchTableColumns, matchTableGap } from "./match-columns";
 import { TeamLogo } from "./team-logo";
 import { ProbabilityBar } from "./prediction-presentation";
@@ -205,6 +205,7 @@ const Card = styled.article<{ $headerResult?: HeaderResult | undefined }>`
   ${media.phone} {
     &[data-phone-feed-card] [data-ledger-meta] [data-match-number] { display: none; }
     &[data-phone-feed-card][data-feed-grouping] { ${groupedPhoneMatchCardStyles} }
+    [data-phone-matches-cards] &[data-phone-feed-card] { ${phoneMatchesCardStyles} }
   }
   ${wideTable} { grid-template-columns: ${matchTableColumns.full}; }
   &[data-phone-feed-card] [data-team-name]:has(+ [data-team-copy]) { flex: 0 1 auto; }

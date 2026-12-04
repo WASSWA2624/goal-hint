@@ -17,7 +17,9 @@ class FakeWebViewAdapter extends WebViewAdapter {
   @override
   bool atTop = true;
   @override
-  bool webOwnsPullToRefresh = false;
+  bool webHandlesPullToRefresh = false;
+  @override
+  bool usesLegacyMatchesRefresh = false;
   @override
   String? error;
   Uri? loadedUri;

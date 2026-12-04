@@ -311,7 +311,9 @@ export function PaymentsEditor({ queue, plans, filters, sort, initialPaymentId }
   const feedback = { ...action, notice: action.notice && `${actionReference ? `${actionReference} · ` : ""}${action.notice}`,
     message: refreshMessage || (action.message && `${actionReference ? `${actionReference} · ` : ""}${action.message}`) };
 
-  return <PaymentLayout aria-busy={action.busy || undefined} data-payments-editor data-payment-mobile-queue={!reviewing || undefined} data-layout="balanced" data-analytics-ignore>
+  return <PaymentLayout aria-busy={action.busy || undefined} data-payments-editor data-payment-mobile-queue={!reviewing || undefined}
+    data-mobile-refresh-blocked={action.busy || refreshing || append.loading || Boolean(dirtyId && dirtyId === selectedKey) || undefined}
+    data-layout="balanced" data-analytics-ignore>
     <PaymentHead $reviewing={reviewing}>
       <h1>Payments</h1>
       {reviewing && <ReviewBack ref={backButton} type="button" disabled={action.busy} onClick={back} data-review-back>

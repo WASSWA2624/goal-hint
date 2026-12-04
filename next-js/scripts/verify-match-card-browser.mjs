@@ -37,6 +37,114 @@ function copyGeometry(button) {
   return { width, height, x: left - card.left, y: top - card.top };
 }
 
+function fullTouchTarget(button) {
+  const { x, y, width, height } = button.getBoundingClientRect();
+  const centerX = x + width / 2, centerY = y + height / 2;
+  return [[centerX - 21, centerY], [centerX + 21, centerY], [centerX, centerY - 21], [centerX, centerY + 21]]
+    .every(([left, top]) => document.elementFromPoint(left, top)?.closest("button") === button);
+}
+
+function cardGeometry(card) {
+  const frame = card.getBoundingClientRect();
+  const bounds = element => {
+    if (!element || !element.getClientRects().length) return null;
+    const { left, right, top, bottom } = element.getBoundingClientRect();
+    return { left: left - frame.left, right: right - frame.left, top: top - frame.top, bottom: bottom - frame.top };
+  };
+  const find = selector => card.querySelector(selector);
+  const score = side => {
+    const element = find(`[data-score-${side}]`);
+    const box = bounds(element);
+    if (!box) return null;
+    const { fontSize, fontWeight, color } = getComputedStyle(element);
+    return { ...box, fontSize: parseFloat(fontSize), fontWeight: Number(fontWeight), color, text: element.textContent };
+  };
+  const price = find("[data-match-pick-odd]");
+  let oddsColon = null;
+  if (price?.firstChild && price.textContent.includes(":")) {
+    const colon = price.textContent.indexOf(":");
+    const range = document.createRange();
+    range.setStart(price.firstChild, colon);
+    range.setEnd(price.firstChild, colon + 1);
+    oddsColon = range.getBoundingClientRect().right - frame.left;
+  }
+  const divider = card.parentElement.nextElementSibling;
+  const dividerStyle = divider && getComputedStyle(divider);
+  return {
+    header: bounds(find("[data-ledger-meta]")), status: bounds(find("[data-stack-result]")),
+    headerText: find("[data-ledger-meta]")?.textContent, statusText: find("[data-stack-result]")?.textContent,
+    home: bounds(find('[data-team-side="home"] [data-team-name]')),
+    away: bounds(find('[data-team-side="away"] [data-team-name]')),
+    homeCopy: bounds(find('[data-team-side="home"] [data-team-copy]')),
+    awayCopy: bounds(find('[data-team-side="away"] [data-team-copy]')),
+    awayCopyIcon: bounds(find('[data-team-side="away"] [data-team-copy] svg')),
+    facts: bounds(find("[data-mobile-prediction-row]")), factsText: find("[data-mobile-prediction-row]")?.textContent,
+    divider: divider && divider.getBoundingClientRect().top - frame.top,
+    dividerStyle: dividerStyle && [dividerStyle.borderBlockStartWidth, dividerStyle.borderBlockStartColor],
+    width: frame.width, height: frame.height, homeScore: score("home"), awayScore: score("away"), oddsColon,
+  };
+}
+
+async function verifyMatchesCardSpacing(page, phone) {
+  // Use actual row heights when comparing offscreen divider positions.
+  await page.addStyleTag({ content: "[data-layout-example] [data-match-list] > li { content-visibility: visible; }" });
+  const group = layout => page.locator(`[data-layout-example="${layout}"] [data-feed-group-header]`);
+  const groupShape = element => ({ text: element.textContent, height: element.getBoundingClientRect().height,
+    background: getComputedStyle(element).backgroundColor });
+  assert.deepEqual(await group("matches").evaluate(groupShape), await group("archive").evaluate(groupShape));
+  let scoreColumn;
+  for (const id of ["priced", "no-pick", "feed-halftime", "feed-pen", "feed-overdue", "feed-upcoming", "feed-cancelled", "feed-gated"]) {
+    const measure = async layout => {
+      const card = page.locator(`[data-fixture-id="layout-${layout}-${id}"]`);
+      await card.scrollIntoViewIfNeeded();
+      return card.evaluate(cardGeometry);
+    };
+    const before = await measure("archive"), after = await measure("matches");
+    if (!phone) {
+      assert.deepEqual(after, before, id);
+      continue;
+    }
+    if (id === "no-pick") {
+      assert.equal(after.factsText, "No pick available");
+      const card = page.locator('[data-fixture-id="layout-matches-no-pick"]');
+      for (const side of ["home", "away"]) {
+        const button = card.locator(`[data-team-side="${side}"] [data-team-copy]`);
+        await button.scrollIntoViewIfNeeded();
+        assert.ok(await button.evaluate(fullTouchTarget), `${side}: the compact icon retains an effective 44px touch target`);
+      }
+    }
+    if (id === "priced") assert.notEqual(after.oddsColon, null);
+    for (const key of ["header", "status", "headerText", "statusText", "factsText", "dividerStyle", "width"]) {
+      assert.deepEqual(after[key], before[key], `${id}: ${key} stays the same`);
+    }
+    assert.ok(after.home.top >= after.header.bottom && after.home.top < before.home.top, `${id}: home moves toward the header`);
+    assert.ok(after.away.top >= after.home.bottom && after.away.top - after.home.bottom < before.away.top - before.home.bottom,
+      `${id}: team rows are closer`);
+    if (after.facts) {
+      assert.ok(after.facts.top >= after.away.bottom && after.facts.top - after.away.bottom < before.facts.top - before.away.bottom,
+        `${id}: facts move toward the away team`);
+      assert.ok(after.facts.top >= after.awayCopyIcon.bottom, `${id}: facts clear the copy icon`);
+      if (after.divider !== null) {
+        assert.ok(after.divider - after.facts.bottom > before.divider - before.facts.bottom, `${id}: more space above the same divider`);
+      }
+    }
+    for (const side of ["home", "away"]) {
+      const copy = after[`${side}Copy`], oldCopy = before[`${side}Copy`];
+      assert.equal(copy.right - copy.left, oldCopy.right - oldCopy.left, `${id}: copy width stays intact`);
+      assert.equal(copy.bottom - copy.top, oldCopy.bottom - oldCopy.top, `${id}: copy height stays intact`);
+      const score = after[`${side}Score`], oldScore = before[`${side}Score`];
+      assert.equal(score?.text, oldScore?.text, `${id}: score value and visibility stay intact`);
+      if (!score) continue;
+      assert.equal(score.color, oldScore.color, `${id}: score color stays intact`);
+      assert.ok(score.left >= copy.right && score.right < oldScore.right, `${id}: score shifts left with room for the copy control`);
+      assert.ok(score.fontSize > oldScore.fontSize && score.fontWeight > oldScore.fontWeight, `${id}: scores grow slightly bolder and larger`);
+      scoreColumn ??= score.right;
+      assert.ok(Math.abs(scoreColumn - score.right) < 1, `${id}: all scores share one column`);
+      if (after.oddsColon !== null) assert.ok(Math.abs(after.oddsColon - score.right) < 8, `${id}: scores align near the odds colon`);
+    }
+  }
+}
+
 async function verifyTeamCopy(page, compact) {
   const card = id => page.locator(`[data-fixture-id="${id}"]`);
   const side = (row, team) => row.locator(compact ? `[data-team-side="${team}"]` : `[data-${team}]`);
@@ -70,12 +178,7 @@ async function verifyTeamCopy(page, compact) {
     await copy.scrollIntoViewIfNeeded();
     const buttonBounds = await copy.evaluate(copyGeometry);
     if (compact) {
-      const reachable = await copy.evaluate(button => {
-        const { x, y, width, height } = button.getBoundingClientRect();
-        const centerX = x + width / 2, centerY = y + height / 2;
-        return [[centerX - 21, centerY], [centerX + 21, centerY], [centerX, centerY - 21], [centerX, centerY + 21]]
-          .every(([left, top]) => document.elementFromPoint(left, top)?.closest("button") === button);
-      });
+      const reachable = await copy.evaluate(fullTouchTarget);
       assert.ok(reachable, `${team}: the icon has a 44px effective touch target`);
     }
     if (team === "home") await copy.click();
@@ -172,15 +275,20 @@ try {
     const page = await browser.newPage({ colorScheme, isMobile: compact, hasTouch: compact, serviceWorkers: "block",
       permissions: ["clipboard-read", "clipboard-write"] });
     try {
-      for (const width of compact ? [320, 360, 390] : [1024, 1440]) {
+      for (const width of compact ? [320, 360, 390, 768] : [1024, 1440]) {
         await page.setViewportSize({ width, height: 844 });
         await page.goto(fixture.href);
         await page.waitForFunction(mode => document.querySelector('meta[name="color-scheme"]')?.content === mode, colorScheme);
         await page.evaluate(() => document.fonts.ready);
         const example = id => page.locator(`[data-fixture-id="phone-${id}"]`);
+        if (compact && width === 768) {
+          await verifyMatchesCardSpacing(page, false);
+          continue;
+        }
         if (!compact) {
           await page.locator('[data-fixture-id="phone-team-total"][data-desktop-row] [data-match-pick-odd]').waitFor();
           assert.notEqual(await example("team-total").getAttribute("data-desktop-row"), null);
+          await verifyMatchesCardSpacing(page, false);
           await verifyMatchCopy(page, false);
           console.log(`PASS ${colorScheme}/${width}: the competition or kickoff icon copies the complete match`);
           if (width === 1440) {
@@ -192,6 +300,7 @@ try {
           }
           continue;
         }
+        await verifyMatchesCardSpacing(page, true);
         for (const [id, expected] of [
           ["team-total", ["Away team goals", "Under 2.5", "(93%)", "52", "Odd: 1.13"]],
           ["provider-double-chance", ["Double chance", "Draw Or Away", "(55%)", undefined, "Odd: 9.10"]],

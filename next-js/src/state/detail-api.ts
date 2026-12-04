@@ -5,7 +5,7 @@ import { matchSections, type MatchSection } from "../domain/match-view.ts";
 import { failure, readJson, publicRefreshApi } from "./refresh-base.ts";
 
 /** Match reads use the shared anonymous request API; validators load alongside the first request. */
-export const detailApi = publicRefreshApi.injectEndpoints({
+export const detailApi = publicRefreshApi.enhanceEndpoints({ addTagTypes: ["MatchInsights"] }).injectEndpoints({
   // Fast Refresh re-evaluates this module alone; development replaces the endpoint bodies instead of keeping stale ones.
   overrideExisting: process.env.NODE_ENV === "development",
   endpoints: (build) => ({
@@ -13,6 +13,7 @@ export const detailApi = publicRefreshApi.injectEndpoints({
     insights: build.query<{ asOf: number; section: MatchSection; data: InsightSections[MatchSection] }, { id: string; section: MatchSection }>({
       serializeQueryArgs: ({ queryArgs: { id, section } }) => `${id}:${section}`,
       keepUnusedDataFor: 600,
+      providesTags: (_result, _error, { id }) => [{ type: "MatchInsights", id }],
       async queryFn({ id, section }, api) {
         try {
           if (!/^[a-f0-9-]{36}$/u.test(id) || !(matchSections as readonly string[]).includes(section)) throw new FeedPaginationError("invalid-response");

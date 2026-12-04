@@ -1,6 +1,7 @@
 "use client";
 
 import { AppLoading } from "@/components/navigation/navigation-progress";
+import { useMobileScreenRefresh } from "@/components/navigation/mobile-refresh";
 import { backToWorkflowStep, checkoutProviderStep, workflowPage, workflowStep, writeWorkflowStep } from "@/components/navigation/workflow-history";
 import { writeContextHistory } from "@/components/navigation/context-history";
 import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
@@ -193,18 +194,18 @@ export function CheckoutFlow({ locale, settings, plans: offeredPlans, account, i
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
-  const acceptView = useCallback((next: CheckoutView, background: boolean) => {
+  const acceptView = useCallback((next: CheckoutView, background: boolean, navigateOnApproval = true) => {
     const approved = hasNewCheckoutApproval(lastRead.current, next, topUp);
     lastRead.current = next;
     setView(current => shareUnchanged(current, next)); setDraft(current => normalizeDraft(current, next));
     if (background || approved) void refreshMemberSession();
-    if (approved) {
+    if (approved && navigateOnApproval) {
       const currentApproved = next.requests.some(request => request.id === paymentId && request.status === "approved");
       if (direct && returnTo && paymentId && !currentApproved) router.replace(memberNextPath("subscribe", returnTo, undefined, true));
       else router.refresh();
     }
   }, [direct, normalizeDraft, paymentId, returnTo, router, topUp]);
-  async function refresh() {
+  async function refresh(navigateOnApproval = true) {
     return revalidateCheckout({
       paymentId: readId,
       pause() {
@@ -212,7 +213,7 @@ export function CheckoutFlow({ locale, settings, plans: offeredPlans, account, i
         const resume = backgroundRefresh.current?.pause();
         return () => { foregroundRefreshes.current--; resume?.(); };
       },
-      accept(next) { acceptView(next, false); },
+      accept(next) { acceptView(next, false, navigateOnApproval); },
     });
   }
   useEffect(() => {
@@ -281,6 +282,8 @@ export function CheckoutFlow({ locale, settings, plans: offeredPlans, account, i
   const reviewQuoteKey = loaded && canStartDraft && (isCheckoutEvidenceStep(draft.step) || flutterwave && flutterwaveCanStart) && !draft.attachingId
     ? quoteIdentity : null;
   const quotePending = !!reviewQuoteKey && finishedQuote !== reviewQuoteKey;
+  useMobileScreenRefresh({ refresh: () => refresh(false), blocked: () => !loaded || busy || readingActive || quotePending ||
+    submitting.current || foregroundRefreshes.current > 0 });
   const hostedQuote = flutterwave && flutterwaveCanStart ? quote : null;
   useEffect(() => {
     const retry = () => setQuoteEpoch(epoch => epoch + 1);

@@ -43,6 +43,27 @@ void main() {
     );
   });
 
+  test('the mobile handoff has a separate user agent capability', () async {
+    PackageInfo.setMockInitialValues(
+      appName: 'Goal Hint',
+      packageName: 'goal_hint',
+      version: '1.2.3',
+      buildNumber: '4',
+      buildSignature: '',
+    );
+    for (final platform in ['android', 'iOS']) {
+      expect(
+        await installedAppUserAgent(
+          'Mozilla/5.0',
+          platform,
+          AppEnvironment.production,
+          supportsWebRefresh: true,
+        ),
+        'Mozilla/5.0 GoalHintNative/$platform/1.2.3/4/production GoalHintWebRefresh/1',
+      );
+    }
+  });
+
   test(
     'Windows reads the initialized WebView2 user agent and appends its marker',
     () async {

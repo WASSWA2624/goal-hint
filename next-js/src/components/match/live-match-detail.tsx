@@ -2,7 +2,9 @@
 
 import { Suspense, use, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import { refreshCurrentScreen } from "@/app/_components/refresh-current-screen";
 import { MatchDetails } from "@/components/match/details/match-details";
+import { useMobileScreenRefresh } from "@/components/navigation/mobile-refresh";
 import { hasMatchPredictionAccess } from "@/domain/match-detail-tabs";
 import type { SubscriptionOffer } from "@/domain/subscription-offer";
 import type { InsightsPreview } from "@/domain/match-insights";
@@ -90,6 +92,10 @@ function LiveDetail({ initial, today, locale, children, preview: initialPreview 
   };
   useLiveRefresh({ today, enabled: true, interval,
     refresh, rollover: () => { void refresh(); } });
+  useMobileScreenRefresh({ refresh: async () => {
+    dispatch(detailApi.util.invalidateTags([{ type: "MatchInsights", id: initial.fixture.fixtureId }]));
+    await Promise.all([refreshCurrentScreen(), ...dispatch(detailApi.util.getRunningQueriesThunk())]);
+  } });
   const sections = preview ? gateInsights(preview, data.access, isCompletedFixtureStatus(data.fixture.status)).sections : null;
   const allowed = hasMatchPredictionAccess(data);
   const currentPreview = !allowed ? null : preview && sections !== preview.sections ? { ...preview, sections: sections!, totals: { ...preview.totals, news: sections!.news.items.length } } : preview;

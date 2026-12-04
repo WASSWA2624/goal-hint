@@ -1,7 +1,7 @@
 "use client";
 
 import { MatchCard } from "@/components/match/match-card";
-import { MatchCardList } from "@/components/match/match-card-list";
+import { MatchCardBoard, MatchCardList, MatchFeedGroup } from "@/components/match/match-card-list";
 import { BookmakerOddsPanel, MarketOddsPanel } from "@/components/match/details/in-play-odds";
 import { PerformanceSummary } from "@/components/performance/performance-summary";
 import { Container, PageMain } from "@/components/ui/layout";
@@ -90,6 +90,13 @@ export default function FeedCardExamples() {
       ...replay.pick, odds: "1.9", historicalOdds: { bookmakerId: 8, bookmakerName: "Example Bookmaker", observedAt: generatedAt,
         providerUpdatedAt: utcInstantFromEpochMilliseconds(kickoffAt - 60_000) } } } } },
   ];
+  const layoutCases: typeof cases = [
+    { ...cases[0]!, featured: true, fixture: { ...cases[0]!.fixture, fixtureId: "priced", featuredDecisionFrozen: true, featuredPrediction: phoneFacts[0].prediction } },
+    { featured: true, fixture: { ...live, fixtureId: "no-pick", featuredPrediction: null, prices: [], score: { home: 12, away: 3 },
+      homeTeam: longHome, awayTeam: longAway, competition: { ...live.competition, name: "International Championship of Metropolitan Football Clubs" } } },
+    ...["feed-halftime", "feed-pen", "feed-overdue", "feed-upcoming", "feed-cancelled", "feed-gated"].map(id =>
+      cases.find(({ fixture }) => fixture.fixtureId === id)!),
+  ];
 
   return <PageMain><Container>
     <PerformanceSummary locale="en" kind="matches" counts={{ total: 5, won: 1, lost: 1, pending: 1, void: 1, cancelled: 1 }} />
@@ -112,6 +119,17 @@ export default function FeedCardExamples() {
       </li>)}
     </MatchCardList>
     </section>
+    {[false, true].map(refined => <section key={Number(refined)} data-layout-example={refined ? "matches" : "archive"}
+      data-phone-matches-cards={refined || undefined}>
+      <MatchCardBoard locale="en"><MatchFeedGroup locale="en" group={{ kind: "kickoff", key: "layout", kickoffAt,
+        records: layoutCases.map(({ fixture }) => fixture) }}>
+        {layoutCases.map(({ fixture, featured = false, gated = false, signedIn = true, kickoffPassed = false }) => <li key={fixture.fixtureId}>
+          <MatchCard fixture={{ ...fixture, fixtureId: `layout-${refined ? "matches" : "archive"}-${fixture.fixtureId}` }}
+            analysisSlug="example-home-v-away" phoneFeed feedGrouping="kickoff" publishedMarket={featured}
+            gated={gated} signedIn={signedIn} kickoffPassed={kickoffPassed} />
+        </li>)}
+      </MatchFeedGroup></MatchCardBoard>
+    </section>)}
     <BookmakerOddsPanel messages={createMessages("en")} search="" observation={{
       kind: "pre-match", fixtureId: "00000000-0000-4000-8000-000000000001", kickoffAt, checkedAt: kickoffAt - 60_000,
       version: "a".repeat(64), books: [{ bookmakerId: 1, name: "Synthetic bookmaker", markets: [

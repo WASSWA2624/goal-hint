@@ -4,6 +4,7 @@ import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef,
 import { useRouter, useSearchParams } from "next/navigation";
 import styled from "styled-components";
 import { goHistoryBack, writeContextHistory } from "@/components/navigation/context-history";
+import { useMobileScreenRefresh } from "@/components/navigation/mobile-refresh";
 import { UserIcon, UserPlusIcon } from "@/components/ui/icons";
 import { AppendResponseError, appendUniqueRecords, useAppendRequest } from "@/components/ui/use-append-request";
 import { getReportingDate, utcInstantFromEpochMilliseconds } from "@/domain/calendar";
@@ -347,6 +348,14 @@ export function UsersWorkspace({ accounts, detail: initialDetail, plans: seedPla
       detailChanged ? loadDetail(accountId) : true]);
     if (results.includes(false)) throw new Error("User data could not be refreshed.");
   }, { request: postUserAction, refreshRoute: false });
+
+  useMobileScreenRefresh({ blocked: sessionEnded || adding || action.busy || listRead.busy || detailRead.busy || append.loading,
+    refresh: async () => {
+      const accountId = currentRecord.current.accountId;
+      listRead.cancelBackground();
+      const results = await Promise.all([loadDirectory("background"), accountId ? loadDetail(accountId) : true]);
+      if (results.includes(false)) throw new Error("User data could not be refreshed.");
+    } });
 
   const refreshVisibleDirectory = useEffectEvent(() => {
     if (!sessionEnded && !listRead.busy && !append.loading && !action.busy) void loadDirectory("background");

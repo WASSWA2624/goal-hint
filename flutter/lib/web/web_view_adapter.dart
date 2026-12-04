@@ -16,7 +16,8 @@ abstract class WebViewAdapter extends ChangeNotifier {
   WebAppearance? get appearance => null;
   bool get supportsPullToRefresh => false;
   bool get atTop => false;
-  bool get webOwnsPullToRefresh => false;
+  bool get webHandlesPullToRefresh => false;
+  bool get usesLegacyMatchesRefresh => false;
   WebThemePreference? _pendingTheme;
   bool _applyingTheme = false;
 
@@ -50,6 +51,7 @@ abstract class WebViewAdapter extends ChangeNotifier {
   Future<void> initialize();
   Future<void> load(Uri uri);
   Future<void> reload();
+  Future<bool> canRefreshFromNativePull() async => !webHandlesPullToRefresh;
   Future<void> refreshInPage() async {}
   Future<void> goBack();
 

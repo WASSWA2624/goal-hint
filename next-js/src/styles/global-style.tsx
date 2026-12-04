@@ -29,8 +29,9 @@ export const GlobalStyle = createGlobalStyle<{ $windowsHost: boolean }>`
     /* Match tabs reserve their own space; anchoring a visible footer would move the page instead. */
     html:has([data-match-detail]) { scrollbar-gutter: ${({ $windowsHost }) => $windowsHost ? "auto" : "stable"}; overflow-anchor: none; }
   }
-  /* Matches handles deliberate pulls in place. Suppress the browser's own pull and top-edge effect. */
-  html:has([data-matches-feed]), body:has([data-matches-feed]) { overscroll-behavior-y: none; }
+  /* Keep the browser's gesture off while the app owns refresh. Matches also claims its gesture before hydration. */
+  html:has([data-matches-feed]), body:has([data-matches-feed]),
+  html[data-goal-hint-custom-refresh], html[data-goal-hint-custom-refresh] body { overscroll-behavior-y: none; }
 
   body {
     margin: 0;

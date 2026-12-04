@@ -2,6 +2,7 @@
 
 import { AdvancedFilterDialog } from "@/components/ui/advanced-filter-dialog";
 import { SearchBar } from "@/components/ui/search-bar";
+import { useMobileScreenRefresh } from "@/components/navigation/mobile-refresh";
 
 import { useEffect, useId, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { useRouter } from "next/navigation";
@@ -16,7 +17,7 @@ import { TextAction } from "./desk-styles";
 import { FloatingField } from "./floating-field";
 import { PlanDeleteDialog } from "./plan-delete-dialog";
 import { RecordFormDialog, RecordPrimaryAction, RecordToolbar } from "./record-toolbar";
-import { useAdminRefresh } from "./use-admin-refresh";
+import { readAdminSnapshot, useAdminRefresh } from "./use-admin-refresh";
 import { RecordBack, RecordBody, RecordCard, RecordDetailHead, RecordDetails, RecordEmpty, RecordFeedback, RecordFooter, RecordItem,
   RecordItemTitle, RecordList, RecordListFooter, RecordListScroll, RecordRowContent, RecordScroll, RecordWorkspace, useRecordView } from "./record-workspace";
 
@@ -43,6 +44,7 @@ const firstInvalid = (prefix: string, errors: Record<string, string>) => {
  */
 export function PlansEditor({ initialPlans, initialSelectedId }: { initialPlans: readonly SubscriptionPlanView[]; initialSelectedId?: string }) {
   const router = useRouter(), desktop = useDesktopLayout(), inFlight = useRef(false), id = useId();
+  const mutationVersion = useRef(0);
   const { detailOpen, openDetail, closeDetail } = useRecordView({ initiallyOpen: !!initialSelectedId });
   const [plans, setPlans] = useState(initialPlans);
   const [status, setStatus] = useState<Status>(null);
@@ -65,6 +67,15 @@ export function PlansEditor({ initialPlans, initialSelectedId }: { initialPlans:
   const savedDraft = selected && draftOf(selected);
   const activeEdit = selected && savedDraft ? editing?.id === selected.id ? editing : { id: selected.id, draft: savedDraft, errors: {} } : null;
   const dirty = !!savedDraft && !!activeEdit && fieldKeys.some(key => activeEdit.draft[key] !== savedDraft[key]);
+  useMobileScreenRefresh({
+    blocked: () => inFlight.current || busy || dirty || adding || removing !== null || filtersOpen,
+    refresh: async () => {
+      const version = mutationVersion.current;
+      const { plans: next } = await readAdminSnapshot<{ plans: SubscriptionPlanView[] }>("/api/admin/plans");
+      if (!Array.isArray(next)) throw new Error("Plans could not be refreshed.");
+      if (version === mutationVersion.current) setPlans(next);
+    },
+  });
   // Every button is disabled while a change is saved, which drops focus; put it back once the reply has rendered.
   const refocus = useRef<(() => HTMLElement | null | undefined) | null>(null);
   useEffect(() => {
@@ -73,6 +84,7 @@ export function PlansEditor({ initialPlans, initialSelectedId }: { initialPlans:
   });
 
   async function send(body: Record<string, unknown>, done: string): Promise<Record<string, string> | null> {
+    mutationVersion.current++;
     inFlight.current = true;
     setSaving(true); setStatus(null);
     const reply = await postAdmin("/api/admin/plans", body);

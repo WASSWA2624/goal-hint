@@ -295,6 +295,10 @@ export function useBestSlipsBrowse(input: SlipsBrowseResult, onAccessChanged: ()
     onAccessChanged();
   }, [cancel, initial, onAccessChanged]);
   const loadingMore = busy && intent.mode === "append";
+  const refresh = () => {
+    if (lock.current === "background") cancel();
+    request(latest.current[0]!.browse.query, "refresh", { depth: latest.current.length, pushHistory: false });
+  };
   const initialLoading = accepted.state === "data-unavailable" && !failed && (startsInitialRead || busy);
   return { displayQuery: accepted.browse.query, change, goToFirstPage, showMore, loadingMore,
     hasMore: nextSlipPageQuery(pages.at(-1)!) !== null, appendError: failed?.mode === "append",
@@ -302,10 +306,10 @@ export function useBestSlipsBrowse(input: SlipsBrowseResult, onAccessChanged: ()
     readError: failed?.mode === "replace" || failed?.mode === "refresh" ? failed.issue : null,
     entitled: accepted.entitled === true, revokeAccess,
     result: accepted, initialLoading, updating: initialLoading || busy && !loadingMore,
-    retry: () => {
+    refresh, retry: () => {
       if (lock.current === "background") cancel();
       if (failed?.mode === "replace") request(intent.query, "replace", intent);
-      else request(latest.current[0]!.browse.query, "refresh", { depth: latest.current.length, pushHistory: false });
+      else refresh();
     },
   };
 }

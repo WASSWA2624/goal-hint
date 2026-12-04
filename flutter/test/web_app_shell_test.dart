@@ -152,6 +152,32 @@ void main() {
     },
   );
 
+  testWidgets('a web-owned pull leaves the native gesture idle', (
+    tester,
+  ) async {
+    final browser = FakeWebViewAdapter()
+      ..supportsPullToRefresh = true
+      ..webHandlesPullToRefresh = true
+      ..usesLegacyMatchesRefresh = true;
+    await tester.pumpWidget(
+      GoalHintApp(configuration: configuration, webViewAdapter: browser),
+    );
+    await tester.pumpAndSettle();
+
+    final view = find.byType(WebViewPullToRefresh);
+    final touch = await tester.startGesture(tester.getCenter(view));
+    await touch.moveBy(const Offset(0, 150));
+    await tester.pump();
+    expect(find.byType(RefreshProgressIndicator), findsNothing);
+    await touch.up();
+    await tester.pumpAndSettle();
+
+    expect(browser.inPageRefreshes, 0);
+    expect(browser.reloads, 0);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(find.text('Embedded web application'), findsOneWidget);
+  });
+
   for (final brightness in Brightness.values) {
     testWidgets('a Matches pull delegates silently in $brightness mode', (
       tester,
@@ -163,7 +189,7 @@ void main() {
       );
       final browser = FakeWebViewAdapter()
         ..supportsPullToRefresh = true
-        ..webOwnsPullToRefresh = true;
+        ..usesLegacyMatchesRefresh = true;
       await tester.pumpWidget(
         GoalHintApp(configuration: configuration, webViewAdapter: browser),
       );
@@ -186,7 +212,7 @@ void main() {
 
       // The legacy document path owns both indicators. Verify its phases
       // alongside the silent Matches transport using the same mounted host.
-      browser.webOwnsPullToRefresh = false;
+      browser.usesLegacyMatchesRefresh = false;
       browser.reloadCompletion = Completer<void>();
       browser.finishDocument();
       await tester.pump();

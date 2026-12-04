@@ -2,13 +2,14 @@
 
 import { media } from "@/styles/theme";
 
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Notice } from "@/components/analytics/dashboard/dashboard-styles";
 import { MobileMoneyLogo } from "@/components/members/mobile-money-logo";
 import { TextInput } from "@/components/ui/controls";
 import { refreshCommunitySettings } from "@/components/navigation/community";
+import { useMobileScreenRefresh } from "@/components/navigation/mobile-refresh";
 import { refreshContactPageSettings } from "@/components/members/contact-page";
 import { PhoneInput } from "@/components/ui/phone-input";
 import { authCopy } from "@/i18n/messages/auth";
@@ -28,7 +29,7 @@ import { SettingsMessageEditor } from "./settings-message-editor";
 import { SettingsCommunityEditor } from "./settings-community-editor";
 import { PaymentAlertControls } from "./payment-alert-controls";
 import { communityLinksWithDefaults, type CommunityLink } from "@/domain/community";
-import { useAdminRefresh } from "./use-admin-refresh";
+import { readAdminSnapshot, useAdminRefresh } from "./use-admin-refresh";
 import { CheckoutReadinessBox, CheckoutReadinessList, ConfirmBox, DialField, DialRow, ManagedBadge, ManagedFact, ModeTile, ModeTiles,
   NarrowField, NetworkGrid, NetworkTitle, SectionPanel, SettingsHint, TwoUp,
   DesktopOnly, DesktopSettingItem, SettingsFooter, SettingsForm, SettingsWorkspace } from "./settings-styles";
@@ -116,6 +117,7 @@ const savedTime = (iso: string) => new Intl.DateTimeFormat("en-GB", { timeZone: 
 /** Section navigation shares one draft. Paid-access switches have a separate confirmation. */
 export function SettingsEditor({ initial, username, sessionAuthorized = false }: { initial: SettingsPageData; username: string; sessionAuthorized?: boolean }) {
   const router = useRouter(), inFlight = useRef(false);
+  const mutationVersion = useRef(0);
   const [view, setView] = useState(initial);
   const [draft, setDraft] = useState<Draft>(() => draftOf(initial));
   const [contacts, setContacts] = useState<readonly SupportContact[]>(() => initial.settings.supportContacts ?? supportContactsOf(initial.settings));
@@ -148,6 +150,20 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
     : settings.updatedAt ? `Saved ${savedTime(settings.updatedAt)} EAT` : "No changes";
   const selectedMode = armed ?? settings.paywallMode;
   const sectionTitle = sections.find(item => item.key === section)?.label ?? "Settings";
+  const refreshBlocked = busy || changed.length > 0 || armed !== null;
+  const latestRefreshBlocked = useRef(refreshBlocked);
+  useLayoutEffect(() => { latestRefreshBlocked.current = refreshBlocked; }, [refreshBlocked]);
+  useMobileScreenRefresh({
+    blocked: () => inFlight.current || latestRefreshBlocked.current,
+    refresh: async () => {
+      const version = mutationVersion.current;
+      const next = await readAdminSnapshot<SettingsPageData>("/api/admin/settings");
+      if (!next?.settings) throw new Error("Settings could not be refreshed.");
+      if (version !== mutationVersion.current || latestRefreshBlocked.current) return;
+      setView(next);
+      resetFields(next);
+    },
+  });
 
   useEffect(() => {
     const key = editableSettingFields.find(field => errors[field]);
@@ -179,10 +195,14 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
     setSection(next); setArmed(null);
   }
   function cancelMode() { pendingFocus.current = `setting-mode-${settings.paywallMode}`; setArmed(null); }
-  function undo() { setDraft(draftOf(view)); setContacts(settings.supportContacts ?? supportContactsOf(settings));
-    setCommunity(communityLinksWithDefaults(settings.communityLinks ?? []));
-    setMessages(settings.messageTemplates ?? structuredClone(defaultMessageTemplates)); setErrors({}); setStatus(null); setArmed(null);
-    setPassword(""); setAskPassword(false); }
+  function resetFields(next: Pick<SettingsPageData, "settings" | "businessReceiptEmail">) {
+    setDraft(draftOf(next));
+    setContacts(next.settings.supportContacts ?? supportContactsOf(next.settings));
+    setCommunity(communityLinksWithDefaults(next.settings.communityLinks ?? []));
+    setMessages(next.settings.messageTemplates ?? structuredClone(defaultMessageTemplates));
+    setErrors({}); setPassword(""); setAskPassword(false);
+  }
+  function undo() { resetFields(view); setStatus(null); setArmed(null); }
 
   function accept(reply: AdminReply, message: string, resetForm: boolean) {
     const next = reply.body as unknown as SavedReply;
@@ -193,10 +213,7 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
       ...(next.environmentFields ? { environmentFields: next.environmentFields } : {}),
       ...(next.checkoutReadiness ? { source: next.source ?? shown.source, checkoutReadiness: next.checkoutReadiness } : {}),
       ...(next.paymentReadiness ? { paymentReadiness: next.paymentReadiness } : {}) }));
-    if (resetForm) { setDraft(draftOf({ settings: next.settings, businessReceiptEmail: businessReceiptEmail ?? null }));
-      setContacts(next.settings.supportContacts ?? supportContactsOf(next.settings));
-      setCommunity(communityLinksWithDefaults(next.settings.communityLinks ?? []));
-      setMessages(next.settings.messageTemplates ?? structuredClone(defaultMessageTemplates)); setErrors({}); setPassword(""); setAskPassword(false); }
+    if (resetForm) resetFields({ settings: next.settings, businessReceiptEmail: businessReceiptEmail ?? null });
     const cleared = (next.cleared ?? []).map(field => settingLabels[field as EditableSettingField] ?? field);
     const notes = [message, ...(cleared.length ? [`${cleared.join(" and ")} cleared after the number changed.`] : []),
       ...(next.checkoutReadiness ? [] : ["Reload to update checkout setup."])];
@@ -226,6 +243,7 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
   async function save(event: FormEvent) {
     event.preventDefault();
     if (inFlight.current || busy || changed.length === 0) return;
+    mutationVersion.current++;
     inFlight.current = true;
     setArmed(null); setSaving(true); setStatus(null);
     const reply = await postAdmin("/api/admin/settings", { action: "save", changes, ...(needsPassword ? { password } : {}) });
@@ -237,6 +255,7 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
 
   async function confirmMode() {
     if (inFlight.current || busy || !armed || armed === settings.paywallMode) return;
+    mutationVersion.current++;
     inFlight.current = true;
     const mode = armed;
     setSaving(true); setStatus(null);

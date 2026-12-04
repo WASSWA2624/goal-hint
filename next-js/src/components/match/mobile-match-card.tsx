@@ -138,7 +138,7 @@ export const mobileMatchCardStyles = css`
   }
 `;
 
-/** The odds, scores and status share the card's phone end edge. */
+/** The grouped prediction's odds align with the card's phone end edge. */
 export const groupedPhoneMatchCardStyles = css`
   grid-template-columns: minmax(0, 1fr) fit-content(40%);
 
@@ -164,6 +164,42 @@ export const groupedPhoneMatchCardStyles = css`
       overflow-wrap: anywhere;
     }
     > [data-match-pick-odd] { flex: none; margin-inline-start: 0; }
+  }
+`;
+
+/** Refine the Matches feed on phones while preserving the shared copy control boxes. */
+export const phoneMatchesCardStyles = css`
+  --match-copy-block-gap: 0px;
+  row-gap: var(--gh-spacing-0_25);
+
+  &:has([data-team-side="home"] > [data-team-copy]):has([data-team-side="away"] > [data-team-copy]) {
+    --match-copy-block-gap: var(--gh-spacing-0_5);
+  }
+  [data-mobile-teams] { row-gap: var(--match-copy-block-gap); }
+  [data-mobile-teams]:has([data-team-side="home"] > [data-team-copy]) {
+    > [data-team-side="home"], [data-score-home] { --match-team-offset: calc(-1 * var(--gh-spacing-0_75)); }
+  }
+  [data-mobile-teams]:has([data-team-side="away"] > [data-team-copy]) {
+    > [data-team-side="away"], [data-score-away] {
+      --match-team-offset: calc(-1 * (var(--gh-spacing-2) + var(--match-copy-block-gap)));
+    }
+  }
+  [data-team-side] > :is([data-team-logo], [data-team-name]), [data-team-copy] > svg {
+    translate: 0 var(--match-team-offset, 0px);
+  }
+  [data-team-copy] > svg { pointer-events: none; }
+  [data-mobile-score] :is([data-score-home], [data-score-away]) {
+    /* Keep a consistent offset near the odds colon, even when odds are absent. */
+    margin-inline-end: var(--gh-size-8);
+    font-size: var(--gh-font-subheading);
+    font-weight: var(--gh-weight-heavy);
+    translate: 0 var(--match-team-offset, 0px);
+  }
+
+  &:has([data-mobile-prediction-row]) { padding-block-end: var(--gh-spacing-3); }
+  &:has([data-team-side="away"] > [data-team-copy]) [data-mobile-prediction-row] {
+    /* Use the space below the away label inside its full-height copy control. */
+    margin-block-start: calc(-1 * (var(--gh-spacing-2_5) + var(--match-copy-block-gap)));
   }
 `;
 

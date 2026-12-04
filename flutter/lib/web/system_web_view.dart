@@ -59,6 +59,8 @@ class SystemWebViewAdapter extends WebViewAdapter {
   bool _loading = false;
   bool _canGoBack = false;
   bool _atTop = true;
+  bool _webHandlesPullToRefresh = false;
+  int _documentGeneration = 0;
   bool _disposed = false;
   bool _hidden = false;
   WebViewFailure? _failure;
@@ -98,7 +100,10 @@ class SystemWebViewAdapter extends WebViewAdapter {
   bool get atTop => _atTop;
 
   @override
-  bool get webOwnsPullToRefresh =>
+  bool get webHandlesPullToRefresh => _webHandlesPullToRefresh;
+
+  @override
+  bool get usesLegacyMatchesRefresh =>
       supportsPullToRefresh &&
       _currentUri.origin == configuration.origin.origin &&
       _matchesFeedPath.hasMatch(_currentUri.path);
@@ -135,6 +140,9 @@ class SystemWebViewAdapter extends WebViewAdapter {
       final controller = WebViewController.fromPlatformCreationParams(params);
       _controller = controller;
       await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
+      final supportsWebRefresh =
+          controller.platform is AndroidWebViewController ||
+          defaultTargetPlatform == TargetPlatform.iOS;
       if ([
         TargetPlatform.android,
         TargetPlatform.iOS,
@@ -145,7 +153,18 @@ class SystemWebViewAdapter extends WebViewAdapter {
             await controller.getUserAgent() ?? '',
             defaultTargetPlatform.name,
             configuration.environment,
+            supportsWebRefresh: supportsWebRefresh,
           ),
+        );
+      }
+      if (supportsWebRefresh) {
+        await controller.addJavaScriptChannel(
+          'GoalHintWebRefresh',
+          onMessageReceived: (message) {
+            if (message.message == 'ready') {
+              unawaited(_updateWebPullOwner(controller));
+            }
+          },
         );
       }
       await controller.addJavaScriptChannel(
@@ -180,6 +199,9 @@ class SystemWebViewAdapter extends WebViewAdapter {
             }
             if (_failure == null &&
                 navigationPolicy.evaluate(url) == NavigationAction.allow) {
+              if (supportsWebRefresh) {
+                unawaited(_updateWebPullOwner(controller));
+              }
               try {
                 final health = webScriptScalar(
                   await _controller!.runJavaScriptReturningResult(
@@ -229,9 +251,11 @@ class SystemWebViewAdapter extends WebViewAdapter {
             final url = change.url;
             if (url != null &&
                 navigationPolicy.evaluate(url) == NavigationAction.allow) {
-              final previousRefreshOwner = webOwnsPullToRefresh;
+              final usedLegacyMatchesRefresh = usesLegacyMatchesRefresh;
               _currentUri = Uri.parse(url);
-              if (previousRefreshOwner != webOwnsPullToRefresh) _notify();
+              if (usedLegacyMatchesRefresh != usesLegacyMatchesRefresh) {
+                _notify();
+              }
             }
             unawaited(_refreshHistory());
           },
@@ -273,7 +297,7 @@ class SystemWebViewAdapter extends WebViewAdapter {
           final atTop = position.y <= 0;
           if (_atTop == atTop) return;
           _atTop = atTop;
-          _notify();
+          if (!_webHandlesPullToRefresh) _notify();
         });
         await (controller.platform as AndroidWebViewController)
             .setOnShowFileSelector(selectAndroidFiles);
@@ -336,6 +360,50 @@ class SystemWebViewAdapter extends WebViewAdapter {
     }
   }
 
+  Future<void> _updateWebPullOwner(WebViewController controller) async {
+    if (_disposed ||
+        _webHandlesPullToRefresh ||
+        _currentUri.origin != configuration.origin.origin) {
+      return;
+    }
+    final generation = _documentGeneration;
+    final origin = jsonEncode(configuration.origin.origin);
+    try {
+      final handles =
+          webScriptScalar(
+            await controller.runJavaScriptReturningResult('''
+location.origin === $origin &&
+  document.documentElement.dataset.goalHintWebRefresh === 'true'
+'''),
+          ) ==
+          true;
+      if (_disposed || generation != _documentGeneration) return;
+      if (handles && !_webHandlesPullToRefresh) {
+        _webHandlesPullToRefresh = true;
+        _notify();
+      }
+    } on Exception {
+      // The current document can go away before the script returns.
+    }
+  }
+
+  @override
+  Future<bool> canRefreshFromNativePull() async {
+    final controller = _controller;
+    if (controller == null || _webHandlesPullToRefresh) return false;
+    final generation = _documentGeneration;
+    // The web gesture listener can become ready after the native touch began.
+    await _updateWebPullOwner(controller);
+    return !_disposed &&
+        generation == _documentGeneration &&
+        _hasDocument &&
+        !_loading &&
+        _failure == null &&
+        !_hidden &&
+        _atTop &&
+        !_webHandlesPullToRefresh;
+  }
+
   @override
   Future<void> refreshInPage() async {
     if (_disposed ||
@@ -345,7 +413,8 @@ class SystemWebViewAdapter extends WebViewAdapter {
         _failure != null ||
         _hidden ||
         !_atTop ||
-        !webOwnsPullToRefresh) {
+        _webHandlesPullToRefresh ||
+        !usesLegacyMatchesRefresh) {
       return;
     }
     final origin = jsonEncode(configuration.origin.origin);
@@ -464,6 +533,8 @@ class SystemWebViewAdapter extends WebViewAdapter {
     _currentUri = Uri.parse(url);
     if (!isHostingInterstitial(_currentUri)) _retryUri = _currentUri;
     _atTop = true;
+    _webHandlesPullToRefresh = false;
+    _documentGeneration++;
     // Some engines emit a late start/finish for their built-in error document.
     // Only an explicit new navigation or retry clears the failure above.
     _loading = _failure == null;

@@ -31,7 +31,9 @@ selection. Feed fixtures are passed directly through the existing `MatchCard`
 projection; they are never converted into artificial slip selections or a
 manufactured forecast distribution.
 
-Matches uses Joined Cards and Banded Ledger as full-width sections. Kickoff sections own the exact date and time with a decorative clock, while league sections own the league logo, name, country flag and country name. Cards display the remaining context. Grouped phone cards place the market at the left, the method icon and emphasized pick and probability in the middle and the odds at the right edge shared by the status and scores. Kickoff and status use larger text in both layouts. Desktop status uses a flat label. Matches uses one layout subscription for all sections.
+Matches uses Joined Cards and Banded Ledger as full-width sections. Kickoff sections own the exact date and time with a decorative clock, while league sections own the league logo, name, country flag and country name. Cards display the remaining context. Grouped phone cards place the market at the left, the method icon and emphasized pick and probability in the middle, and the odds at the right edge shared by the status. Kickoff and status use larger text in both layouts. Desktop status uses a flat label. Matches uses one layout subscription for all sections.
+
+Below 48rem, Matches brings the visible team rows and prediction or no-pick text closer together and leaves more space before the row divider. The larger, bolder scores share a column inset near the odds colon, including in scored fixtures without odds. The team copy buttons keep their full shared control boxes. Dated Predictions uses the shared card spacing.
 
 The responsive switch follows the existing `SlipCard` pattern: server HTML
 contains one original card for each fixture. After hydration, the list selects

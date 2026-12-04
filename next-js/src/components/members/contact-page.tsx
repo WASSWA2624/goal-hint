@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import styled from "styled-components";
+import { useMobileScreenRefresh } from "@/components/navigation/mobile-refresh";
 import { TextLink } from "@/components/ui/controls";
 import { MailIcon } from "@/components/ui/icons";
 import { MutedText, Stack } from "@/components/ui/layout";
@@ -30,26 +31,38 @@ const ContactDirectory = styled(Stack)`
 
 export function ContactPageContacts({ locale, initial }: { locale: string; initial: PublicContactPageSettings | null }) {
   const [contact, setContact] = useState(initial);
+  const refreshContacts = useRef<(() => Promise<boolean>) | null>(null);
   const messages = createMessages(locale);
+  useMobileScreenRefresh({ refresh: async () => {
+    const refresh = refreshContacts.current;
+    if (refresh && !await refresh()) throw new Error("Contact details could not be refreshed.");
+  } });
   useEffect(() => {
     let active = true, pending = false;
     let controller: AbortController | null = null;
-    async function refresh(force = false) {
-      if (controller) { pending ||= force; return; }
-      controller = new AbortController();
+    let inFlight: Promise<boolean> | null = null;
+    async function read(controller: AbortController) {
       const clearDeadline = startRequestDeadline(controller);
       try {
         const response = await fetch("/api/contact", { cache: "no-store", signal: controller.signal });
-        if (!response.ok) return;
+        if (!response.ok) return false;
         const next = parsePublicContactPageSettings(await response.json());
         if (active && next) setContact(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
-      } catch { /* A temporary outage keeps the last confirmed contact details visible. */ }
-      finally {
-        clearDeadline();
+        return next !== null;
+      } catch { return false; }
+      finally { clearDeadline(); }
+    }
+    function refresh(force = false) {
+      if (inFlight) { pending ||= force; return inFlight; }
+      controller = new AbortController();
+      inFlight = read(controller).finally(() => {
+        inFlight = null;
         controller = null;
         if (active && pending) { pending = false; void refresh(); }
-      }
+      });
+      return inFlight;
     }
+    refreshContacts.current = refresh;
     const onUpdate = () => { void refresh(true); };
     const onFocus = () => { void refresh(); };
     const onVisible = () => { if (document.visibilityState === "visible") void refresh(); };
@@ -62,6 +75,7 @@ export function ContactPageContacts({ locale, initial }: { locale: string; initi
     void refresh();
     return () => {
       active = false;
+      refreshContacts.current = null;
       controller?.abort();
       clearInterval(timer);
       window.removeEventListener(updateEvent, onUpdate);
