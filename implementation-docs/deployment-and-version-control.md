@@ -6,7 +6,7 @@ This document follows the shared web app through local development, GitHub, arti
 
 Web deployments, football worker releases, Best Slips publisher releases and VPS monitoring have separate release identities and recovery procedures. Use the active web receipt, the relevant worker selector or the monitoring instance to identify what is running. [Server management and worker optimization](server-management-and-worker-optimization.md).
 
-Staging and production serve `eccaf8e4` with Next build `UMPDcx4wXD9O8G2U7UsuO`. Both environments verified all 101 required MariaDB migrations. [Match card team-name copy rollout](#match-card-team-name-copy-rollout).
+Staging and production serve `4b455aba` with Next build `Jlb8TiP7KA96a5IJNBWaa`. Both environments verified all 101 required MariaDB migrations. [Competition line copy rollout](#competition-line-copy-rollout).
 
 ## Environments and dependencies
 
@@ -767,3 +767,9 @@ Both durable cPanel application registrations now use `/opt/cpanel/goalhint-node
 On 4 December 2026, `eccaf8e4` reached `development`, `staging` and `production`. The running local development server returned 50 Matches cards with 100 copy buttons from the Last 30 Days view. A mobile browser check exercised both controls. [Match card controls](../next-js/docs/match-card.md#copying-team-names).
 
 Staging and production passed the HTTPS and Chrome release gates for the same web archive with SHA-256 `e3102ddafc83390b3e3611979c52c5c2a13fe65f69d4ab1cd90724df222b3043`. Both served Next build `UMPDcx4wXD9O8G2U7UsuO` and verified the unchanged inventory of 101 required MariaDB migrations. Staging retained `noindex`. Because its Matches cohort was empty, the staging clipboard check used a sample fixture supplied only to the browser and verified both buttons on mobile and desktop. Production returned 100 copy buttons in the first 50 Matches cards and paginated to 150 cards in the release gate. Live clipboard checks copied both names on a locked mobile card in dark mode and on an unlocked desktop row in light mode. [Staging Matches](https://test.goalhint.com/en/matches), [production Matches](https://goalhint.com/en/matches), [hosted browser gate](../next-js/scripts/verify-hosted-feed-browser.mjs).
+
+## Competition line copy rollout
+
+On 4 December 2026, `4b455aba` reached development, staging and production. The running development checkout returned HTTP 200 for Matches and Match Details and verified the exact team and full-match text at 390px and 1440px. [Match card copy actions](../next-js/docs/match-card.md#copying-team-names), [Match Details banner](../next-js/docs/match-details.md).
+
+Both hosts passed the HTTPS and Chrome release gates using the same archive with SHA-256 `68e14d2af1ecbd90dfe92e1fa74c61a197edc75b578ff07c84a420b5d74b0393` and served Next build `Jlb8TiP7KA96a5IJNBWaa`. The migration inventory stayed at 101. Staging retained `noindex` and verified all three Matches copy actions on mobile and desktop with a sample fixture supplied only to the browser. Its stored Matches cohort was empty and the sampled Match Details route returned 404. Production returned 100 team copy buttons and 50 full-match buttons in the initial 50 cards and paginated to 150 cards. Live clipboard checks passed on Matches and canonical Match Details at 390px in dark mode and 1440px in light mode. [Staging Matches](https://test.goalhint.com/en/matches), [production Matches](https://goalhint.com/en/matches), [hosted browser gate](../next-js/scripts/verify-hosted-feed-browser.mjs).
