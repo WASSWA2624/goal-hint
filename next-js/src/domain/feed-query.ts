@@ -49,6 +49,8 @@ export type FeedQuery = Readonly<{
   locale: Locale;
   dates: DateSelection;
   search: string;
+  /** One Kampala match day from 03:00, addressed by its civil start date. */
+  matchWindow?: true | undefined;
   /** Browsing calendar zone; independent of whether a kickoff-time constraint is active. */
   zone?: string | null;
   /** Local kickoff minutes and IANA device zone; absent means all times. */
@@ -102,12 +104,13 @@ export const defaultSortDirection: Readonly<Record<FeedSortField, FeedSortDirect
 /** Matches screen and Reset defaults; the public API keeps its existing date and sort defaults. */
 export const matchFeedPageDefaults = Object.freeze({
   dates: Object.freeze({ kind: "today" }),
+  matchWindow: true,
   sort: Object.freeze({ by: "kickoff", direction: "asc" }),
   pageSize: feedQueryRules.pageSize,
   picks: "best",
   pricedFixturesOnly: true,
   probability: anyProbability,
-} as const satisfies Pick<FeedQuery, "dates" | "sort" | "pageSize" | "picks" | "pricedFixturesOnly" | "probability">);
+} as const satisfies Pick<FeedQuery, "dates" | "matchWindow" | "sort" | "pageSize" | "picks" | "pricedFixturesOnly" | "probability">);
 export const feedDefaults = Object.freeze({
   today: Object.freeze({ dayOffset: 0, status: "all" }),
   results: Object.freeze({ dayOffset: -1, status: "finished" }),
@@ -140,7 +143,7 @@ export function normalizeFeedSearch(value: string): string {
   if (value.length > feedQueryRules.maximumSearchLength || /[\u0000-\u001f\u007f]/u.test(value)) fail();
   return value.normalize("NFC").trim().replace(/\s+/gu, " ");
 }
-const keys = new Set(["result", "summary", "date", "from", "to", "when", "start", "end", "timeFrom", "timeTo", "tz", "q", "league", "country", "status", "market", "marketAuto", "marketAll", "marketOff", "marketPick", "prob", "confidence", "odds", "oddsRequired", "priced", "picks", "sort", "dir", "page", "pageSize"]);
+const keys = new Set(["result", "summary", "date", "from", "to", "when", "start", "end", "matchWindow", "timeFrom", "timeTo", "tz", "q", "league", "country", "status", "market", "marketAuto", "marketAll", "marketOff", "marketPick", "prob", "confidence", "odds", "oddsRequired", "priced", "picks", "sort", "dir", "page", "pageSize"]);
 export const feedQueryKeys: ReadonlySet<string> = keys;
 const leaguePattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u;
 const countryPattern = /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .'()&-]{0,127}$/u;
@@ -231,7 +234,7 @@ export function isAnyProbability(range: ProbabilityRange): boolean {
   return range.min === anyProbability.min && range.max === anyProbability.max;
 }
 
-type FeedCalendarQuery = Partial<Pick<FeedQuery, "zone" | "time" | "interval">>;
+type FeedCalendarQuery = Partial<Pick<FeedQuery, "zone" | "time" | "interval" | "matchWindow">>;
 export function getFeedToday(query: FeedCalendarQuery, asOf: number): ReportingDate {
   const zone = query.zone ?? query.time?.zone ?? publicPolicy.reportingTimeZone;
   if (!validTimeZone(zone)) fail();
@@ -242,9 +245,15 @@ export function getFeedToday(query: FeedCalendarQuery, asOf: number): ReportingD
 export function resolveFeedDates(query: Pick<FeedQuery, "dates"> & FeedCalendarQuery, today: ReportingDate, asOf?: number): ReportingDateRange {
   const zone = query.zone ?? query.time?.zone ?? publicPolicy.reportingTimeZone;
   if (!validTimeZone(zone)) fail();
-  if (query.interval) return dateTimeIntervalRange(query.interval, zone, feedQueryRules.maximumDays);
   const localToday = asOf === undefined ? today : getFeedToday(query, asOf);
   const dates = query.dates;
+  if (query.matchWindow) {
+    if (query.zone || query.time || query.interval || dates.kind !== "date" && dates.kind !== "today") fail();
+    const day = dates.kind === "date" ? dates.date : parseReportingDate(localToday);
+    const { window } = dateTimeIntervalRange({ from: `${day}T03:00`, to: `${addReportingDays(day, 1)}T02:59` }, publicPolicy.reportingTimeZone);
+    return { startDate: day, endDate: day, dayCount: 1, window };
+  }
+  if (query.interval) return dateTimeIntervalRange(query.interval, zone, feedQueryRules.maximumDays);
   let range: ReportingDateRange;
   if (dates.kind === "date" || dates.kind === "range") {
     const from = dates.kind === "date" ? dates.date : dates.from;
@@ -308,13 +317,15 @@ export function parseFeedQuery(input: FeedParameters, context: { today: Reportin
       dates = { kind: (when ?? defaultFeedDatePreset) as FeedDatePreset };
     }
   }
-  const timeFrom = get("timeFrom"), timeTo = get("timeTo"), zone = get("tz");
+  const timeFrom = get("timeFrom"), timeTo = get("timeTo"), zone = get("tz"), windowParameter = get("matchWindow");
+  if (windowParameter !== undefined && (windowParameter !== "1" || zone !== undefined || timeFrom !== undefined || timeTo !== undefined)) fail();
+  const matchWindow = windowParameter === "1" ? true : undefined;
   if (zone !== undefined && !validTimeZone(zone)) fail();
   const bounds = { from: timeFrom ?? "", to: timeTo ?? timeFrom ?? "" };
   const time = (bounds.from === "" && bounds.to === "") || isAnyKickoffTime(bounds) ? null
     : { ...bounds, zone: zone ?? "" };
   if (time && !validKickoffTime(time)) fail();
-  resolveFeedDates({ dates, ...(zone === undefined ? {} : { zone }), ...(time ? { time } : {}), ...(interval ? { interval } : {}) }, context.today, context.asOf);
+  resolveFeedDates({ dates, matchWindow, ...(zone === undefined ? {} : { zone }), ...(time ? { time } : {}), ...(interval ? { interval } : {}) }, context.today, context.asOf);
   const search = normalizeFeedSearch(get("q") ?? "");
   const leagues = list(get("league"), leaguePattern, feedQueryRules.maximumLeagues);
   const countries = list(get("country"), countryPattern, feedQueryRules.maximumCountries);
@@ -347,6 +358,7 @@ export function parseFeedQuery(input: FeedParameters, context: { today: Reportin
   if (priced !== undefined && priced !== "1") fail();
   return {
     locale: resolveLocale(context.locale), ...(summary ? { summary } : {}), ...(result && result !== "all" ? { result: result as PredictionResultFilter } : {}), dates, search, ...(zone === undefined ? {} : { zone }), ...(time ? { time } : {}), ...(interval ? { interval } : {}),
+    ...(matchWindow ? { matchWindow } : {}),
     leagues, countries, status: parseFeedStatus(get("status")), markets, ...(marketPicks.length ? { marketPicks } : {}),
     ...(marketAutomatic !== undefined ? { marketAutomatic } : {}),
     ...(marketAll.length ? { marketAll } : {}), ...(marketExcluded.length ? { marketExcluded } : {}),
@@ -372,9 +384,11 @@ export function applyFeedPageDefaults(query: FeedQuery, input: FeedParameters, _
   const { summary, grouping: previousGrouping, ...scope } = query; void previousGrouping;
   const dates: DateSelection = dated || explicitDates ? query.dates : summary ? { kind: summary } : matchFeedPageDefaults.dates;
   const grouping = parseFeedPageGrouping(input);
+  const defaultWindow = !dated && dates.kind === "today" && !query.zone && !query.time && !["tz", "timeFrom", "timeTo"].some(has);
   return { ...scope,
     pageSize: matchFeedPageDefaults.pageSize,
     dates,
+    ...(defaultWindow && { matchWindow: matchFeedPageDefaults.matchWindow }),
     ...(grouping ? { grouping } : {}),
     sort: has("sort") || has("dir") ? query.sort : matchFeedPageDefaults.sort,
     picks: has("picks") || dated ? query.picks : matchFeedPageDefaults.picks,
@@ -412,6 +426,7 @@ export function serializeFeedQuery(query: FeedQuery, today: ReportingDate): URLS
   } else if (dates.kind === "date") result.set("date", dates.date);
   else if (dates.kind === "range") { result.set("from", dates.from); result.set("to", dates.to); }
   else if (dates.kind !== defaultFeedDatePreset) result.set("when", dates.kind);
+  if (query.matchWindow) result.set("matchWindow", "1");
   if (query.time) {
     if (!validKickoffTime(query.time)) fail();
     if (!isAnyKickoffTime(query.time)) {
@@ -465,7 +480,7 @@ export function serializeFeedQuery(query: FeedQuery, today: ReportingDate): URLS
       checked.probability.min !== query.probability.min || checked.probability.max !== query.probability.max ||
       checked.probability.minExclusive !== query.probability.minExclusive ||
       checked.minimumConfidence !== query.minimumConfidence || checked.oddsRequired !== query.oddsRequired ||
-      checked.pricedFixturesOnly !== query.pricedFixturesOnly ||
+      checked.pricedFixturesOnly !== query.pricedFixturesOnly || checked.matchWindow !== query.matchWindow ||
       checked.odds?.min !== odds?.min || checked.odds?.max !== odds?.max || checked.picks !== query.picks ||
       checked.zone !== (query.zone ?? query.time?.zone)) fail();
   return result;

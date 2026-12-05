@@ -28,7 +28,7 @@ test('Best Slips and Matches default to today', () => {
   const filtered = selectFeedDates(matches, { kind: 'date', date: '2026-10-01' }, today);
   assert.deepEqual(performanceFeedQuery(filtered).dates, filtered.dates);
   assert.deepEqual(resetFeedFilters(filtered).dates, { kind: 'today' });
-  const zoned = performanceFeedQuery({ ...matches, zone: 'America/New_York' });
+  const zoned = performanceFeedQuery({ ...matches, matchWindow: undefined, zone: 'America/New_York' });
   const deviceDay = getFeedToday(zoned, Date.parse('2026-12-31T22:00:00Z'));
   assert.equal(resolveFeedDates(zoned, deviceDay).startDate, '2026-12-31');
 });

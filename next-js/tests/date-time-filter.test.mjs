@@ -49,6 +49,22 @@ test('choosing days edits just the draft and keeps interval clocks in the browsi
   assert.deepEqual(selected.countries, query.countries);
 });
 
+test('Today shows Kampala clocks on another device and an actual date or time edit creates a custom interval', () => {
+  const query = parse({ when: 'today', matchWindow: '1', country: 'Uganda' });
+  const deviceToday = parseReportingDate('2026-11-03');
+  const draft = feedFilterDraft(query, today, 'America/Los_Angeles');
+  assert.equal(draft.zone, 'Africa/Kampala');
+  assert.deepEqual(draft.dateTimes, { from: '2026-11-04T03:00', to: '2026-11-05T02:59' });
+  const applied = compileFeedFilterDraft({ ...draft, query: { ...draft.query, search: 'Club' } }, deviceToday);
+  assert.equal(applied.search, 'Club'); assert.equal(applied.matchWindow, true); assert.equal(applied.zone, undefined);
+  const partialDay = compileFeedFilterDraft({ ...draft, dateTimes: { ...draft.dateTimes, from: '2026-11-04T04:00' } }, deviceToday);
+  assert.equal(partialDay.matchWindow, undefined); assert.equal(partialDay.zone, 'Africa/Kampala');
+  assert.equal(partialDay.interval.from, '2026-11-04T04:00');
+  const explicitDay = compileFeedFilterDraft(selectFeedFilterDraftDays(draft, deviceToday, deviceToday), deviceToday);
+  assert.equal(explicitDay.matchWindow, undefined);
+  assert.deepEqual(explicitDay.interval, { from: '2026-11-03T00:00', to: '2026-11-03T23:59' });
+});
+
 test('the draft calendar can repair incomplete dates and preserves same-day order and Live validation', () => {
   const draft = feedFilterDraft(parse({ status: 'live', when: 'today', tz: zone }), today, zone);
   const yesterday = parseReportingDate('2026-11-03');

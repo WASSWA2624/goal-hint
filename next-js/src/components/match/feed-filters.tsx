@@ -8,15 +8,14 @@ import { MarketFilterChoice, MarketFilterControl } from "@/components/ui/market-
 import { SearchBar } from "@/components/ui/search-bar";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { UnavailableField } from "@/components/ui/unavailable-field";
-import { utcInstantFromEpochMilliseconds, type ReportingDate } from "@/domain/calendar";
-import { getDateInTimeZone } from "@/domain/device-calendar";
-import { resetFeedFilters, selectFeedStatus } from "@/domain/feed-controls";
+import type { ReportingDate } from "@/domain/calendar";
+import { resetFeedFilterSection, resetFeedFilters, selectFeedStatus } from "@/domain/feed-controls";
 import { createFeedMarketEditor, feedMarketDraftKey, type FeedMarketEditor } from "@/domain/feed-market-filter-draft";
 import type { FeedMarketPick } from "@/domain/feed-market-picks";
 import { compileFeedFilterDraft, feedFilterDraft, feedFilterDraftDays, feedFilterDraftIssues, feedFilterQueryTooLong, selectFeedFilterDraftDays, type FeedFilterDraft } from "@/domain/feed-filter-draft";
 import { defaultFeedGrouping } from "@/domain/feed-grouping-preference";
 import { countryOptions, leagueOptions } from "@/domain/feed-presentation";
-import { defaultMarkets, feedQueryRules, matchFeedPageDefaults, panelFilterCount, serializeFeedQuery, type FeedQuery } from "@/domain/feed-query";
+import { defaultMarkets, feedQueryRules, getFeedToday, matchFeedPageDefaults, panelFilterCount, serializeFeedQuery, type FeedQuery } from "@/domain/feed-query";
 import type { MatchFeedResponse } from "@/domain/match-feed";
 import { matchesHref } from "@/domain/navigation";
 import { formatOddsHundredths, oddsRules } from "@/domain/odds";
@@ -72,7 +71,7 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
   const queryTooLong = useMemo(() => open && !!complete && feedFilterQueryTooLong(complete, today), [open, complete, today]);
   useEffect(() => { dispatch(queryApplied(query)); }, [dispatch, query]);
   useEffect(() => { if (complete) dispatch(draftChanged(complete)); }, [complete, dispatch]);
-  if (draftScope === scope && draft.zone !== deviceZone) setDraft({ ...feedFilterDraft(complete ?? draft.query, today, deviceZone),
+  if (draftScope === scope && !draft.query.matchWindow && draft.zone !== deviceZone) setDraft({ ...feedFilterDraft(complete ?? draft.query, today, deviceZone),
     probability: draft.probability, confidence: draft.confidence, odds: draft.odds });
   const leagueList = useMemo(() => leagueOptions(leagues, createMessages(query.locale).text("match.competitionUnknown")), [leagues, query.locale]);
   const countryList = useMemo(() => countryOptions(leagues), [leagues]);
@@ -86,7 +85,8 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
   const marketSummary = feedMarketLabels(messages, draft.query).join(", ") || messages.text("feed.filters.any");
   const readPublishedMarkets = () => { if (!locked) onMarketsOpen?.(draft.query.status); };
   const issues = feedFilterDraftIssues(draft);
-  const draftDays = open ? feedFilterDraftDays(draft, today) : null;
+  const draftToday = draft.windowToday ?? today;
+  const draftDays = open ? feedFilterDraftDays(draft, draftToday) : null;
   const dateError = issues.range === "order" ? messages.text(lastDate === "from" ? "feed.filters.fromAfterTo" : "feed.filters.toBeforeFrom")
     : issues.range === "maximum" ? messages.text("feed.filters.rangeLimit", { days: messages.number(feedQueryRules.maximumDays) }) : undefined;
   function probabilityError(field: "min" | "max") {
@@ -119,10 +119,20 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
     snapshot.current = null; setOpen(false); onApply(sameFeed ? { ...complete, page: query.page } : complete);
   }
   function reset() {
-    const day = getDateInTimeZone(utcInstantFromEpochMilliseconds(Date.now()), deviceZone);
+    const reset = resetFeedFilters(draft.query);
     setMarketEditor(null);
     setRememberedMarketPicks([]);
-    setDraft(feedFilterDraft(resetFeedFilters({ ...draft.query, zone: deviceZone }), day, deviceZone));
+    setDraft(feedFilterDraft(reset, getFeedToday(reset, Date.now()), deviceZone));
+  }
+  function selectDraftDays(from: ReportingDate, to: ReportingDate) {
+    setLastDate("to");
+    setDraft(current => {
+      if (from !== to || from !== draftToday) return selectFeedFilterDraftDays(current, from, to);
+      const next = resetFeedFilterSection(current.query, "dates");
+      const day = getFeedToday(next, Date.now());
+      return { ...current, ...feedFilterDraft(next, day, deviceZone),
+        probability: current.probability, confidence: current.confidence, odds: current.odds };
+    });
   }
   const probabilityInput = (field: "min" | "max") => <FloatingField label={messages.text(field === "min" ? "filters.minimum" : "filters.maximum")}
     error={probabilityError(field)}><input value={draft.probability[field]} inputMode="decimal" autoComplete="off"
@@ -148,15 +158,18 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
   }
   const resultFilter = draft.query.result;
   const picksLabel = messages.text("feed.filters.matchScope");
+  const nativeQuery = complete ?? query;
+  const fixedNativeWindow = nativeQuery.matchWindow === true;
   const native = useMemo(() => {
-    const parameters = serializeFeedQuery({ ...(complete ?? query), search: "", page: 1 }, today);
-    for (const key of ["q", "date", "from", "to", "when", "start", "end", "timeFrom", "timeTo", "tz", "status", "result",
+    const parameters = serializeFeedQuery({ ...nativeQuery, search: "", page: 1 }, today);
+    if (!fixedNativeWindow) for (const key of ["date", "when"]) parameters.delete(key);
+    for (const key of ["q", "from", "to", "start", "end", "timeFrom", "timeTo", "tz", "status", "result",
       "league", "country", "market", "marketPick", "marketAuto", "marketAll", "marketOff", "picks"]) parameters.delete(key);
     if (resultFilter) parameters.set("status", draft.query.status);
     if (!parameters.has("prob")) parameters.set("prob", "0-100");
     parameters.set("sort", draft.query.sort.by); parameters.set("dir", draft.query.sort.direction);
     return [...parameters];
-  }, [complete, draft.query, query, resultFilter, today]);
+  }, [draft.query, fixedNativeWindow, nativeQuery, resultFilter, today]);
   return <Panel ref={form} data-feed-filters action={matchesHref(query.locale)} method="get" aria-label={messages.text("feed.filters.form")} aria-busy={pending}
     onReset={event => { event.preventDefault(); reset(); }} onSubmit={event => {
       event.preventDefault();
@@ -164,7 +177,7 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
       else if (!composing.current) onSearchSubmit(searchText);
     }}>
     {native.map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
-    <input type="hidden" name="tz" value={draft.zone} />
+    {!fixedNativeWindow && <input type="hidden" name="tz" value={draft.zone} />}
     {performance}
     <DayStrip query={dateQuery} today={dateToday} onApply={onApply} filters={
       <DateNavigationFilters locale={query.locale} dialogId={`${prefix}-filters`} open={open}
@@ -196,8 +209,9 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
             onResultChange={result => setDraft(current => ({ ...current, query: { ...current.query, result, page: 1 } }))}
             onChange={status => { setDraft(current => {
               const compiled = compileFeedFilterDraft(current, today, oddsEnabled) ?? current.query;
-              const base = status === "live" ? { ...compiled, interval: undefined, time: null, zone: deviceZone } : compiled;
-              const day = getDateInTimeZone(utcInstantFromEpochMilliseconds(Date.now()), base.zone ?? deviceZone);
+              const base = status === "live" && !compiled.matchWindow
+                ? { ...compiled, interval: undefined, time: null, zone: deviceZone } : compiled;
+              const day = getFeedToday(base.matchWindow ? base : { ...base, zone: base.zone ?? deviceZone }, Date.now());
               const next = selectFeedStatus(base, status, day);
               return feedFilterDraft(premiumOnly && status !== "finished" ? withoutPremiumFeedOracle(next) : next, day, deviceZone);
             }); }} />
@@ -207,15 +221,14 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
         <FilterDialogSection><FilterSection>
           <legend>{messages.text("filters.dateTimeWindow")}</legend>
           <DraftDateFields>
-            {draftDays && <DateStrip locale={query.locale} today={today} {...draftDays} onDatesChange={(from, to) => {
-              setLastDate("to");
-              setDraft(current => selectFeedFilterDraftDays(current, from, to));
-            }} />}
+            {draftDays && <DateStrip locale={query.locale} today={draftToday} {...draftDays} onDatesChange={selectDraftDays} />}
             <FilterDateTimeRow data-date-time-fields>
-              <DateTimeField mode="datetime" locale={query.locale} timeZone={draft.zone} name="start" label={messages.text("feed.filters.from")} required value={draft.dateTimes.from}
+              <DateTimeField mode="datetime" locale={query.locale} timeZone={draft.zone} name={fixedNativeWindow ? undefined : "start"}
+                label={messages.text("feed.filters.from")} required value={draft.dateTimes.from}
                 min="1000-01-01T00:00" error={lastDate === "from" ? dateError : undefined}
                 onValueChange={from => { setLastDate("from"); setDraft(current => ({ ...current, dateTimes: { ...current.dateTimes, from } })); }} />
-              <DateTimeField mode="datetime" locale={query.locale} timeZone={draft.zone} name="end" label={messages.text("feed.filters.to")} required value={draft.dateTimes.to}
+              <DateTimeField mode="datetime" locale={query.locale} timeZone={draft.zone} name={fixedNativeWindow ? undefined : "end"}
+                label={messages.text("feed.filters.to")} required value={draft.dateTimes.to}
                 min="1000-01-01T00:00" error={lastDate === "to" ? dateError : undefined}
                 onValueChange={to => { setLastDate("to"); setDraft(current => ({ ...current, dateTimes: { ...current.dateTimes, to } })); }} />
             </FilterDateTimeRow>

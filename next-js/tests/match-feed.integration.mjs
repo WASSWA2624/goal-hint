@@ -260,6 +260,62 @@ test('priced browser scope admits odds without forecasts and verifies the explic
   }, { migrationTimeoutMs: 360_000 });
 });
 
+test('the Kampala Matches window shares kickoff boundaries, coverage and continuation with its summary', { timeout: 240_000 }, async (t) => {
+  await withPredictionPipeline(t, async (p) => {
+    const date = '2026-10-09', nextDate = '2026-10-10';
+    const start = Date.parse(`${date}T00:00:00Z`), end = Date.parse(`${nextDate}T00:00:00Z`);
+    const kickoffTimes = [start - 1, start, end - 1, end];
+    const fixtures = kickoffTimes.map((kickoff, index) => {
+      const id = 3950 + index;
+      const row = catalogFixture(id, { kickoff: new Date(kickoff).toISOString(), homeId: id * 2, awayId: id * 2 + 1 });
+      row.fixture.timestamp = Math.floor(kickoff / 1000);
+      return row;
+    });
+    const provider = createSyntheticCatalogAdapter({ respond: (url) => catalogResponse(url,
+      url.searchParams.get('date') === date ? fixtures.slice(0, 2) : fixtures.slice(2)) });
+    const importer = createFootballCatalogImporter({ adapter: provider.adapter, store: p.catalog,
+      authority: catalogSelectionAuthority, clock: provider.clock });
+    for (const eatDate of [date, nextDate]) {
+      const receipt = await importer.import(catalogRequest({ kind: 'fixtures', query: { date: eatDate } }));
+      assert.equal(receipt.status, 'complete');
+    }
+
+    const options = { database: p.a, competitionIds: [39], clock: { now: () => PUBLICATION_NOW }, providerOdds: false };
+    const feed = createMatchFeedService(options), summary = createMatchFeedSummaryService(options);
+    const criteria = { when: 'today', matchWindow: '1', dir: 'asc', pageSize: '1' };
+    const first = await feed.query(criteria);
+    assert.deepEqual(first.range, { from: date, to: date, startInclusive: start, endExclusive: end });
+    assert.equal(first.total, 2);
+    assert.equal(first.coverage.knownFixtures, 2);
+    assert.equal(first.coverage.partial, false);
+    assert.deepEqual(first.coverage.dates.map(({ date, authoritative }) => [date, authoritative]), [[date, true], [nextDate, true]]);
+    assert.deepEqual(first.records.map(({ kickoffAt }) => kickoffAt), [start]);
+
+    const next = new URL(first.links.next, 'http://localhost').searchParams;
+    assert.equal(next.get('date'), date);
+    assert.equal(next.get('matchWindow'), '1');
+    assert.equal(next.get('when'), null);
+    const hash = await hashFeedContinuation(1, first.records.map(({ fixtureId }) => fixtureId));
+    const second = await feed.query(next, { continuation: { firstPage: 1, hash } });
+    assert.deepEqual(second.records.map(({ kickoffAt }) => kickoffAt), [end - 1]);
+    assert.equal(second.nextPage, null);
+    assert.deepEqual(second.range, first.range);
+    assert.equal(second.paginationVersion, first.paginationVersion);
+
+    const audit = await summary.query(next);
+    assert.equal(audit.total, 2);
+    assert.equal(audit.performance.total, first.total);
+    assert.equal(audit.performance.unavailable, 2);
+    assert.equal(audit.performanceScope, first.performanceScope);
+    assert.equal(audit.paginationVersion, first.performanceVersion);
+
+    const civil = await feed.query({ date, dir: 'asc' });
+    assert.deepEqual(civil.records.map(({ kickoffAt }) => kickoffAt), [start - 1, start]);
+    assert.deepEqual(civil.coverage.dates.map(({ date }) => date), [date]);
+    assert.notEqual(civil.performanceScope, first.performanceScope);
+  });
+});
+
 test('stored public match feed on genuine isolated MySQL', { timeout: 480_000 }, async (t) => {
   await withPredictionPipeline(t, async (p) => {
     const rows = Array.from({ length: 75 }, (_, index) => catalogFixture(3000 + index, {

@@ -24,7 +24,7 @@ export function feedDiscovery(query: FeedQuery, today: ReportingDate) {
   const matchesToday = query.dates.kind === "today";
   const defaultPicks = matchesToday ? matchFeedPageDefaults.picks : "all";
   const filtered = Boolean(query.zone) || activeFeedFilterCount(query) > 0 || query.picks !== defaultPicks ||
-    !!query.pricedFixturesOnly !== matchesToday || !defaultOrder ||
+    !!query.pricedFixturesOnly !== matchesToday || !!query.matchWindow !== matchesToday || !defaultOrder ||
     query.pageSize !== feedQueryRules.pageSize || range.dayCount !== 1 && query.dates.kind !== defaultFeedDatePreset;
   const page = query.page === 1 ? "" : `?page=${query.page}`;
   const path = filtered || query.dates.kind === defaultFeedDatePreset ? feedQueryHref({ ...query, grouping: undefined }, today)

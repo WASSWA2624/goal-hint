@@ -103,6 +103,9 @@ test('canonical origin is fixed and genuine pagination retains its dated page id
   assert.equal(tomorrow.eligible, false);
   assert.match(tomorrow.path, /priced=1&picks=best/u);
   assert.equal(feedDiscovery(browsingQuery({ date: '2026-10-08' }), today).path, '/en/predictions/2026-10-08');
+  const pinnedMatchWindow = feedDiscovery(browsingQuery({ date: '2026-10-08', matchWindow: '1' }), today);
+  assert.equal(pinnedMatchWindow.eligible, false);
+  assert.match(pinnedMatchWindow.path, /^\/en\/predictions\/2026-10-08\?.*matchWindow=1/u);
   for (const values of [{ q: '<script>' }, { league: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }, { status: 'live' },
     { market: 'total-goals' }, { market: 'match-result', sort: 'probability' }, { dir: 'desc' }, { when: 'next-7-days' }]) {
     assert.equal(feedDiscovery(browsingQuery(values), today).eligible, false);

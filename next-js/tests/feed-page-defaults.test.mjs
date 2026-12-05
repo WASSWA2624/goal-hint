@@ -91,7 +91,7 @@ test("Matches sends Best picks and the fixture odds requirement while the standa
   }
 });
 
-test("Matches opens with today's fixtures, earliest kickoff first, no probability or odds requirement and 50 items", () => {
+test("Matches opens with today's Kampala match window, earliest kickoff first and 50 items", () => {
   const query = page();
   assert.equal(query.status, "all");
   assert.equal(query.result, undefined);
@@ -107,6 +107,17 @@ test("Matches opens with today's fixtures, earliest kickoff first, no probabilit
   assert.equal(query.page, 1); assert.equal(query.pageSize, 50); assert.equal(query.summary, undefined);
   const parameters = serializeFeedQuery(query, today);
   assert.equal(parameters.get("when"), "today");
+  assert.equal(parameters.get("matchWindow"), "1");
+  assert.equal(page("when=today").matchWindow, true);
+  const range = resolveFeedDates(query, today);
+  assert.deepEqual([range.startDate, range.endDate, range.dayCount], [today, today, 1]);
+  assert.deepEqual(range.window, { startInclusive: Date.parse(`${today}T00:00:00Z`), endExclusive: Date.parse("2026-10-28T00:00:00Z") });
+  assert.equal(getFeedToday(query, Date.parse("2026-10-26T22:00:00Z")), today);
+  assert.equal(resolveFeedDates(parse("when=today"), today).window.startInclusive, Date.parse("2026-10-26T21:00:00Z"));
+  for (const input of ["matchWindow=0", "matchWindow=1&when=tomorrow", "matchWindow=1&when=today&tz=Africa%2FKampala",
+    "matchWindow=1&when=today&timeFrom=03%3A00", "matchWindow=1&from=2026-10-27&to=2026-10-28"]) {
+    assert.throws(() => parse(input));
+  }
   assert.equal(parameters.has("prob"), false);
   assert.equal(parameters.get("sort"), null);
   assert.equal(parameters.get("dir"), "asc");
@@ -203,6 +214,7 @@ test("Today uses the browsing time zone without adding a kickoff constraint", ()
   assert.equal(range.endDate, localToday);
   assert.equal(range.dayCount, 1);
   assert.equal(query.time, undefined);
+  assert.equal(query.matchWindow, undefined);
 });
 
 test("explicit picks choices survive page defaults and navigation", () => {
@@ -228,7 +240,7 @@ test("Reset restores today's priced Best picks across all outcomes", () => {
   assert.equal(resetFeedFilters(original).page, 1);
   const changed = page("when=next-7-days&status=scheduled&picks=all&q=Club&league=one&country=England&market=total-goals&prob=50-90&sort=kickoff&dir=asc&timeFrom=12:00&timeTo=18:00&tz=Africa%2FKampala&page=3&pageSize=40");
   const reset = resetFeedFilters(changed);
-  assert.deepEqual(reset, page("tz=Africa%2FKampala&pageSize=40"));
+  assert.deepEqual(reset, page("pageSize=40"));
   assert.deepEqual(resetFeedFilters(reset), reset);
   assert.deepEqual(page(new URL(feedQueryHref(reset, today), "https://example.test").searchParams.toString()), reset);
 });
@@ -237,6 +249,6 @@ test("fresh device navigation leaves the picks choice to the page default", () =
   for (const entry of ["today", "live", "results"]) {
     const parameters = new URL(deviceFeedEntryHref(entry, today, "Africa/Kampala"), "https://example.test").searchParams;
     assert.equal(parameters.has("picks"), false);
-    assert.equal(parameters.get("tz"), "Africa/Kampala");
+    assert.equal(parameters.get("tz"), entry === "today" ? null : "Africa/Kampala");
   }
 });

@@ -49,7 +49,9 @@ test('an explicit date outside Today clears Live so the selected period can open
     assert.deepEqual(selected.dates, dates); assert.equal(selected.status, 'all');
     assert.equal(selected.page, 1);
   }
-  assert.equal(selectFeedDates(live, { kind: 'today' }, today).status, 'live');
+  const fixedToday = selectFeedDates(live, { kind: 'today' }, today);
+  assert.equal(fixedToday.status, 'live'); assert.equal(fixedToday.matchWindow, true);
+  assert.equal(selectFeedDates(fixedToday, { kind: 'tomorrow' }, today).matchWindow, undefined);
   for (const dates of [{ kind: 'yesterday' }, { kind: 'date', date: '2026-10-01' }, { kind: 'range', from: '2026-10-01', to: '2026-10-04' }]) {
     const archived = selectFeedDates({ ...live, probability: defaultMatchProbability }, dates, today);
     assert.deepEqual(archived.dates, dates); assert.equal(archived.status, 'all'); assert.equal(archived.page, 1);
@@ -121,9 +123,9 @@ test('date-section reset stays compatible with status while reset-all clears the
     const original = query({ status, when: 'next-7-days', q: 'Example', timeFrom: '08:00', timeTo: '10:00', tz: 'America/New_York' });
     const section = resetFeedFilterSection(original, 'dates');
     assert.deepEqual(section.dates, { kind: 'today' }); assert.equal(section.status, status); assert.equal(section.time, undefined);
-    assert.equal(section.search, 'Example'); assert.equal(section.zone, 'America/New_York');
+    assert.equal(section.search, 'Example'); assert.equal(section.zone, undefined); assert.equal(section.matchWindow, true);
     const all = resetFeedFilters(original);
     assert.equal(all.status, 'all'); assert.deepEqual(all.dates, { kind: 'today' }); assert.equal(all.time, undefined);
-    assert.equal(all.zone, 'America/New_York'); assert.equal(all.search, '');
+    assert.equal(all.zone, undefined); assert.equal(all.matchWindow, true); assert.equal(all.search, '');
   }
 });

@@ -43,9 +43,9 @@ The established `src/domain/feed-query.ts` contract is reused. Unknown or
 duplicate parameters and incompatible combinations are rejected before database
 access. All SQL values, limits and offsets are bound parameters.
 
-These are API defaults. Rolling Matches supplies Today, ascending kickoff
-order, Best Picks and verified odds eligibility. Dated archive routes retain
-their named dates.
+These are API defaults. Rolling Matches supplies the Kampala Today window from
+03:00 through 02:59 the next day, ascending kickoff order, Best Picks and
+verified odds eligibility. Dated archive routes retain their named dates.
 Explicit order parameters preserve the underlying page order for existing links.
 The page groups and sorts the loaded results separately.
 
@@ -54,6 +54,7 @@ The page groups and sorts the loaded results separately.
 | `date` | Exact EAT Gregorian `YYYY-MM-DD`, including historical dates whose UTC bounds fit MySQL DATETIME (earliest EAT date 1000-01-02). |
 | `from`, `to` | Both required; inclusive named EAT dates spanning at most 366 days (the default view is the last 30 days). |
 | `when` | `last-30-days` (default, today and the preceding 29 calendar days), `last-7-days`, `last-3-days`, `yesterday`, `today`, `tomorrow`, `next-3-days`, `next-7-days`, `next-30-days`. Mutually exclusive with `date` or `from`/`to`. |
+| `matchWindow` | `1` uses 03:00 Kampala time on `when=today` or the named `date` through 02:59 the next day. The response dates retain the start date and the UTC endpoint excludes 03:00 the next day. This window uses Kampala time and excludes custom timezone, time and date-range parameters. |
 | `q` | At most 120 characters under the shared URL validator; ranked matching of team, competition, country and historical alias names, including typos, abbreviations, prefixes, reordered words, nicknames and descriptive sentences ("Arsenal vs Chelsea"). Exact matches precede similar results; see `search` in the response. Controls are rejected; punctuation never becomes a SQL pattern or expression. |
 | `league` | Comma list of canonical competition IDs (matching `competition.id`), at most 50. Absent or empty selects all leagues. |
 | `country` | Comma list of stored competition country names (`competition.country`), at most 50. Absent or empty selects all countries. |

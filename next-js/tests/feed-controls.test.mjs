@@ -31,13 +31,13 @@ test('native GET controls and canonical URLs produce the same applied query', ()
   assert.throws(() => applyFeedDraft({ ...query, markets: [] }, today));
   assert.throws(() => applyFeedDraft({ ...query, probability: { min: 80, max: 20 } }, today));
 });
-test('Clear filters resets status, dates and limits while retaining the browsing zone and restoring fifty per page', () => {
+test('Clear filters restores the Kampala match window, status and fifty per page', () => {
   for (const dates of [{ date: today }, { from: today, to: '2026-10-15' }, { when: 'today' }, { when: 'tomorrow' }, { when: 'next-30-days' }]) {
     const query = parseFeedQuery({ ...dates, q: 'team', league: 'league-a,league-b', country: 'Spain', status: 'live', market: 'total-goals,both-teams-to-score',
       prob: '60-100', timeFrom: '12:00', timeTo: '18:00', tz: 'Africa/Kampala', picks: 'only', sort: 'probability', dir: 'asc', page: '3', pageSize: '40' }, { today });
     const reset = resetFeedFilters(query);
     assert.deepEqual(reset.dates, { kind: 'today' }); assert.equal(reset.pageSize, 50); assert.equal(reset.page, 1);
-    assert.equal(reset.time, undefined); assert.equal(reset.zone, query.zone);
+    assert.equal(reset.time, undefined); assert.equal(reset.zone, undefined); assert.equal(reset.matchWindow, true);
     assert.equal(reset.search, ''); assert.deepEqual(reset.leagues, []); assert.deepEqual(reset.countries, []);
     assert.equal(reset.status, 'all', 'Live and Completed are filters on the unified Matches page');
     assert.deepEqual(reset.markets, defaultMarkets); assert.deepEqual(reset.probability, anyProbability); assert.equal(reset.picks, 'best');
@@ -62,7 +62,7 @@ test('each dialog reset changes only its own filters and preserves the original 
     status: 'finished', market: 'total-goals', prob: '65-90', odds: '1.50-3.00', timeFrom: '08:00', timeTo: '18:00',
     tz: 'America/New_York', picks: 'only', sort: 'probability', dir: 'asc', page: '4', pageSize: '40' }, { today, providerOdds: true });
   const draft = Object.freeze({ ...applied, search: '  Raw team  ' }), original = structuredClone(draft);
-  const groupFields = { dates: ['dates', 'time'], leagues: ['leagues'], countries: ['countries'], markets: ['markets'], limits: ['probability', 'odds'] };
+  const groupFields = { dates: ['dates', 'time', 'zone'], leagues: ['leagues'], countries: ['countries'], markets: ['markets'], limits: ['probability', 'odds'] };
   for (const [section, fields] of Object.entries(groupFields)) {
     const reset = resetFeedFilterSection(draft, section);
     assert.notEqual(reset, draft); assert.equal(reset.page, 1);
@@ -71,7 +71,7 @@ test('each dialog reset changes only its own filters and preserves the original 
     }
     if (section === 'dates') {
       assert.deepEqual(reset.dates, { kind: 'today' }); assert.equal(reset.time, undefined);
-      assert.equal(reset.zone, 'America/New_York');
+      assert.equal(reset.zone, undefined); assert.equal(reset.matchWindow, true);
     } else if (section === 'leagues') {
       assert.deepEqual(reset.leagues, []);
     } else if (section === 'countries') {
@@ -132,7 +132,7 @@ test('Reset clears odds bounds (052); Apply never carries them while provider od
   const query = parseFeedQuery({ odds: '1.50-3.00', prob: '60-100' }, { today, providerOdds: true });
   assert.deepEqual(query.odds, { min: 150, max: 300 });
   const reset = resetFeedFilters(query);
-  assert.equal(reset.odds, null); assert.equal(feedQueryHref(reset, today), '/en/matches?when=today&priced=1&picks=best&dir=asc&sort=kickoff');
+  assert.equal(reset.odds, null); assert.equal(feedQueryHref(reset, today), '/en/matches?when=today&matchWindow=1&priced=1&picks=best&dir=asc&sort=kickoff');
   // The odds controls stay disabled while publicPolicy.features.providerOdds is false; a forged draft fails closed.
   assert.throws(() => applyFeedDraft(query, today));
   assert.equal(applyFeedDraft(reset, today).odds, null);

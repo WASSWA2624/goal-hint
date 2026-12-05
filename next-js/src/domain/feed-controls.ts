@@ -23,10 +23,14 @@ export function synchronizeFeedStatusDates(query: FeedQuery, today: ReportingDat
     return synchronized;
   }
   if (query.status === "scheduled" && range.endDate < today) {
-    return { ...query, interval: undefined, dates: { kind: "next-30-days" }, page: 1 };
+    const next = { ...query, interval: undefined, dates: { kind: "next-30-days" as const }, page: 1 };
+    delete next.matchWindow;
+    return next;
   }
   if (query.status === "finished" && range.startDate > today) {
-    return { ...query, interval: undefined, dates: { kind: defaultFeedDatePreset }, page: 1 };
+    const next = { ...query, interval: undefined, dates: { kind: defaultFeedDatePreset }, page: 1 };
+    delete next.matchWindow;
+    return next;
   }
   return query;
 }
@@ -56,7 +60,14 @@ export function selectFeedDateScope(query: FeedQuery, today: ReportingDate): Fee
 export function selectFeedDates(query: FeedQuery, dates: DateSelection, today: ReportingDate): FeedQuery {
   const chosenStart = dates.kind === "date" ? dates.date : dates.kind === "range" ? dates.from : null;
   const status = query.status === "finished" && chosenStart && chosenStart > today ? "all" : query.status;
-  return synchronizeFeedStatusDates(selectFeedDateScope({ ...query, status, summary: undefined, interval: undefined, dates, page: 1 }, today), today);
+  const next = { ...query, status, summary: undefined, interval: undefined, dates, page: 1 };
+  delete next.matchWindow;
+  if (dates.kind === "today") {
+    next.matchWindow = matchFeedPageDefaults.matchWindow;
+    delete next.zone;
+    delete next.time;
+  }
+  return synchronizeFeedStatusDates(selectFeedDateScope(next, today), today);
 }
 
 /** Draft text stays editable; normalization happens once, at submission. */
@@ -81,8 +92,9 @@ export type FeedFilterSection = "dates" | "leagues" | "countries" | "markets" | 
 export function resetFeedFilterSection(draft: FeedQuery, section: FeedFilterSection): FeedQuery {
   switch (section) {
     case "dates": {
-      const reset = { ...draft, interval: undefined, dates: matchFeedPageDefaults.dates, page: 1 };
+      const reset = { ...draft, interval: undefined, dates: matchFeedPageDefaults.dates, matchWindow: matchFeedPageDefaults.matchWindow, page: 1 };
       delete reset.time;
+      delete reset.zone;
       return reset;
     }
     case "leagues": return { ...draft, leagues: [], page: 1 };
@@ -104,13 +116,13 @@ export function resetFeedFilterSection(draft: FeedQuery, section: FeedFilterSect
   }
 }
 
-/** Restore every page filter and fifty-item limit, retaining the browsing zone. */
+/** Restore the default Kampala match window and page filters. */
 export function resetFeedFilters(query: FeedQuery): FeedQuery {
   const reset = { ...query };
   delete reset.time; delete reset.result; delete reset.summary; delete reset.marketPicks; delete reset.marketAutomatic;
   delete reset.marketAll; delete reset.marketExcluded;
   delete reset.interval; delete reset.minimumConfidence; delete reset.oddsRequired;
-  delete reset.grouping;
+  delete reset.grouping; delete reset.zone;
   return { ...reset, ...matchFeedPageDefaults, status: "all", search: "", leagues: [], countries: [], markets: [...defaultMarkets],
     odds: null, page: 1 };
 }

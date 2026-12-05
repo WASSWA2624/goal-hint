@@ -11,6 +11,7 @@ type RangeFields = Readonly<{ min: string; max: string }>;
 
 export type FeedFilterDraft = Readonly<{
   query: FeedQuery; dateTimes: DateTimeInterval; zone: string; probability: RangeFields; confidence: string; odds: RangeFields;
+  windowToday?: ReportingDate;
   probabilityEdited?: boolean;
 }>;
 
@@ -30,10 +31,17 @@ export function feedFilterDraftDays({ dateTimes }: FeedFilterDraft, today: Repor
   } catch { return { from, to: from }; }
 }
 
-/** Change only the civil dates. The existing interval compiler owns time, zone, and status validation. */
+/** Choose whole civil days from the default match window. Custom drafts keep their selected hours. */
 export function selectFeedFilterDraftDays(draft: FeedFilterDraft, from: ReportingDate, to: ReportingDate): FeedFilterDraft {
+  if (draft.windowToday && sameDateTimes(draft.dateTimes, feedFilterDraft(draft.query, draft.windowToday, draft.zone).dateTimes)) {
+    return { ...draft, dateTimes: { from: `${from}T00:00`, to: `${to}T23:59` } };
+  }
   const startTime = draft.dateTimes.from.slice(11) || "00:00", endTime = draft.dateTimes.to.slice(11) || "23:59";
   return { ...draft, dateTimes: { from: `${from}T${startTime}`, to: `${to}T${endTime}` } };
+}
+
+function sameDateTimes(left: DateTimeInterval, right: DateTimeInterval): boolean {
+  return left.from === right.from && left.to === right.to;
 }
 
 function parseOddsBound(value: string, fallback: number): number | null {
@@ -74,12 +82,14 @@ export function feedFilterQueryTooLong(query: FeedQuery, today: ReportingDate): 
   return 1 + parameters.toString().length > matchFeedRules.maximumQueryBytes;
 }
 
-/** Prefill applied instants in the device zone, including shared links created in another zone. */
+/** Keep the fixed Today window in Kampala. Show other applied instants in the device zone. */
 export function feedFilterDraft(query: FeedQuery, today: ReportingDate, zone: string): FeedFilterDraft {
   const range = resolveFeedDates(query, today);
   const windows = query.time ? kickoffTimeWindows(range, query.time) : [];
   const first = windows[0]?.start ?? range.window.startInclusive, last = windows.at(-1)?.end ?? range.window.endExclusive;
-  return { query, zone, dateTimes: { from: localDateTimeValue(first, zone), to: localDateTimeValue(last - 60_000, zone) },
+  const editorZone = query.matchWindow ? publicPolicy.reportingTimeZone : zone;
+  return { query, zone: editorZone, ...(query.matchWindow && { windowToday: today }),
+    dateTimes: { from: localDateTimeValue(first, editorZone), to: localDateTimeValue(last - 60_000, editorZone) },
     probability: { min: query.probability.min === 0 ? "" : formatProbabilityValue(query.probability.min),
       max: query.probability.max === 100 ? "" : formatProbabilityValue(query.probability.max) },
     confidence: query.minimumConfidence === undefined ? "" : formatProbabilityValue(query.minimumConfidence),
@@ -92,6 +102,7 @@ export function feedFilterDraft(query: FeedQuery, today: ReportingDate, zone: st
 /** Unedited legacy links retain their scope; editing either endpoint creates one continuous interval. */
 export function compileFeedFilterDraft(draft: FeedFilterDraft, today: ReportingDate, oddsEnabled = publicPolicy.features.providerOdds): FeedQuery | null {
   try {
+    const editorToday = draft.windowToday ?? today;
     const parsed = parseProbabilityInputs(draft.probability);
     const minimumConfidence = draft.confidence === "" ? undefined : parseProbabilityValue(draft.confidence);
     if (!parsed || minimumConfidence === null) return null;
@@ -101,18 +112,18 @@ export function compileFeedFilterDraft(draft: FeedFilterDraft, today: ReportingD
       if (min === null || max === null || reversed) return null;
       odds = { min, max };
     }
-    const original = feedFilterDraft(draft.query, today, draft.zone);
+    const original = feedFilterDraft(draft.query, editorToday, draft.zone);
     const probability = !draft.probabilityEdited && draft.probability.min === original.probability.min &&
       draft.probability.max === original.probability.max ? draft.query.probability : parsed;
     const query = { ...draft.query, probability, minimumConfidence, odds,
       oddsRequired: oddsEnabled ? draft.query.oddsRequired : undefined, page: 1 };
-    if (original.dateTimes.from === draft.dateTimes.from && original.dateTimes.to === draft.dateTimes.to) {
-      return applyFeedDraft(query, today, oddsEnabled);
+    if (sameDateTimes(original.dateTimes, draft.dateTimes)) {
+      return applyFeedDraft(query, editorToday, oddsEnabled);
     }
     const range = dateTimeIntervalRange(draft.dateTimes, draft.zone);
     const dates: FeedQuery["dates"] = range.startDate === range.endDate ? { kind: "date", date: parseReportingDate(range.startDate) }
       : { kind: "range", from: range.startDate, to: range.endDate };
-    const changed = { ...query, summary: undefined, time: null, interval: draft.dateTimes, zone: draft.zone, dates };
-    return applyFeedDraft(selectFeedDateScope(changed, today), today, oddsEnabled);
+    const changed = { ...query, summary: undefined, matchWindow: undefined, time: null, interval: draft.dateTimes, zone: draft.zone, dates };
+    return applyFeedDraft(selectFeedDateScope(changed, editorToday), editorToday, oddsEnabled);
   } catch { return null; }
 }
