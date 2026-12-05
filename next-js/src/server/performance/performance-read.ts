@@ -5,6 +5,7 @@ import { performanceRules } from "../../domain/performance.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 import { publicFixtureCohortScope } from "../matches/feed-read.ts";
 import { MatchFeedError } from "../matches/feed-error.ts";
+import { forecastRunVisible, visibleForecastSetSql } from "../matches/forecast-embargo.ts";
 import { cycleFromRows, revisionFromRows, type HistoryRow } from "../predictions/history-read.ts";
 import { fixtureResultFromRow } from "../results/result-read.ts";
 import { settlementRevisionFromRow, projectSettlementCycle } from "../settlement/settlement-read.ts";
@@ -17,8 +18,8 @@ type Tx = Prisma.TransactionClient;
 type PerformanceReadBudget = { remainingBytes: number; overflow?: () => never };
 class PerformanceBatchBudgetError extends Error {}
 
-async function performanceFixtureIds(tx: Tx, query: PerformanceQuery, competitionIds: readonly number[]) {
-  const scope = publicFixtureCohortScope(query.range, competitionIds);
+async function performanceFixtureIds(tx: Tx, query: PerformanceQuery, competitionIds: readonly number[], embargoRunIds: readonly string[] = []) {
+  const scope = publicFixtureCohortScope(query.range, competitionIds, false, embargoRunIds);
   const selected = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT f.id FROM FootballFixture f
     JOIN FootballSeason s ON s.id=f.seasonId JOIN FootballCompetition l ON l.id=s.competitionId
     LEFT JOIN PredictionCycle c ON c.id=f.activeCycleId AND c.fixtureId=f.id WHERE ${scope}
@@ -31,8 +32,8 @@ async function performanceFixtureIds(tx: Tx, query: PerformanceQuery, competitio
  * decoded batch stays within the existing payload cap; dense batches split before
  * their JSON is fetched, so a large period never accumulates raw candidate bodies. */
 export async function* readPerformanceBatches(tx: Tx, query: PerformanceQuery, competitionIds: readonly number[],
-  quotePolicy: PerformanceQuotePolicy | null = null): AsyncGenerator<PerformanceSnapshot> {
-  const ids = await performanceFixtureIds(tx, query, competitionIds);
+  quotePolicy: PerformanceQuotePolicy | null = null, embargoRunIds: readonly string[] = []): AsyncGenerator<PerformanceSnapshot> {
+  const ids = await performanceFixtureIds(tx, query, competitionIds, embargoRunIds);
   // Reuse a size proven safe for this snapshot. Repeating an oversized preflight
   // for every outer batch would repeatedly serialize large immutable JSON bodies
   // in MySQL before discarding the same metadata and splitting them again.
@@ -40,7 +41,7 @@ export async function* readPerformanceBatches(tx: Tx, query: PerformanceQuery, c
   async function* bounded(batchIds: string[], includeHistorical: boolean): AsyncGenerator<PerformanceSnapshot> {
     try {
       yield await readPerformanceBatch(tx, query, batchIds, { remainingBytes: performanceRules.maximumStoredBytes,
-        overflow: () => { throw new PerformanceBatchBudgetError(); } }, includeHistorical, quotePolicy);
+        overflow: () => { throw new PerformanceBatchBudgetError(); } }, includeHistorical, quotePolicy, embargoRunIds);
     } catch (error) {
       if (!(error instanceof PerformanceBatchBudgetError)) throw error;
       if (batchIds.length <= 1) throw new MatchFeedError("unavailable");
@@ -76,7 +77,7 @@ export async function readPerformanceSnapshot(tx: Tx, query: PerformanceQuery, c
 
 /** All rows are validated in their bounded batch before entering aggregate state. */
 async function readPerformanceBatch(tx: Tx, query: PerformanceQuery, ids: string[], budget: PerformanceReadBudget, includeHistorical: boolean,
-  quotePolicy: PerformanceQuotePolicy | null) {
+  quotePolicy: PerformanceQuotePolicy | null, embargoRunIds: readonly string[] = []) {
   const fixtures = await tx.footballFixture.findMany({ where: { id: { in: ids } },
     select: { id: true, dataVersion: true, activeCycleId: true, status: true, regulationHome: true, regulationAway: true,
       regulationVerifiedAt: true, regulationEvidenceRef: true, homeTeam: { select: { name: true } }, awayTeam: { select: { name: true } },
@@ -90,16 +91,21 @@ async function readPerformanceBatch(tx: Tx, query: PerformanceQuery, ids: string
   const scheduleMap = new Map(schedules.map((s) => [`${s.cycleId}:${s.version}`, s]));
   const cycleMap = new Map(cycles.map((c) => [c.id, cycleFromRows(c, scheduleMap.get(`${c.id}:${c.scheduleVersion}`) ?? null)]));
   if (cycleMap.size !== cycleIds.length) throw new MatchFeedError("unavailable");
-  const locks = cycles.flatMap((c) => c.lockedSetId ? [c.lockedSetId] : []);
+  const storedLocks = cycles.flatMap((c) => c.lockedSetId ? [c.lockedSetId] : []);
   // Resolve only small relational identities first. Every payload, including the
   // final quote sidecars, must fit before any JSON body is fetched or validated.
   // Otherwise a late overflow would discard already decoded, sealed revisions.
-  const setMetadata = locks.length ? await tx.predictionSet.findMany({ where: { id: { in: locks } },
-    select: { id: true, modelVersionId: true } }) : [];
-  if (setMetadata.length !== locks.length) throw new MatchFeedError("unavailable");
-  const modelIds = [...new Set(setMetadata.flatMap((row) => row.modelVersionId ? [row.modelVersionId] : []))];
+  const setMetadata = storedLocks.length ? await tx.predictionSet.findMany({ where: { id: { in: storedLocks } },
+    select: { id: true, modelVersionId: true, runId: true } }) : [];
+  if (setMetadata.length !== storedLocks.length) throw new MatchFeedError("unavailable");
+  const visible = setMetadata.filter(({ runId }) => !embargoRunIds.includes(runId));
+  const locks = visible.map(({ id }) => id);
+  const visibleLocks = new Set(locks);
+  const settlementCycles = cycles.filter(({ lockedSetId }) => lockedSetId === null || visibleLocks.has(lockedSetId)).map(({ id }) => id);
+  const modelIds = [...new Set(visible.flatMap((row) => row.modelVersionId ? [row.modelVersionId] : []))];
   const resultIds = fixtures.flatMap((f) => f.resultState?.resultId ? [f.resultState.resultId] : []);
-  const quotedLocks = quotePolicy ? cycles.flatMap((cycle) => cycle.state === "closed" && cycle.lockedSetId ? [cycle.lockedSetId] : []) : [];
+  const quotedLocks = quotePolicy ? cycles.flatMap((cycle) => cycle.state === "closed" && cycle.lockedSetId && visibleLocks.has(cycle.lockedSetId)
+    ? [cycle.lockedSetId] : []) : [];
   async function preflightJsonRows(from: Prisma.Sql, payload: Prisma.Sql, seal: Prisma.Sql, limit: number) {
     const [size] = await tx.$queryRaw<{ bytes: bigint; total: bigint }[]>(Prisma.sql`SELECT COALESCE(SUM(OCTET_LENGTH(CAST(${payload} AS CHAR))),0) AS bytes, COUNT(*) AS total ${from}`);
     const bytes = Number(size?.bytes), total = Number(size?.total);
@@ -121,9 +127,9 @@ async function readPerformanceBatch(tx: Tx, query: PerformanceQuery, ids: string
     Prisma.sql`r.integrity=SHA2(CAST(r.payloadJson AS CHAR),256)`, locks.length * 4) : null;
   const resultPlan = resultIds.length ? await preflightJsonRows(Prisma.sql`FROM FixtureResult r WHERE r.id IN (${Prisma.join(resultIds)})`, Prisma.sql`r.body`,
     Prisma.sql`r.integrity=SHA2(CAST(r.body AS CHAR),256)`, resultIds.length) : null;
-  const settlementPlan = cycleIds.length ? await preflightJsonRows(Prisma.sql`FROM MarketSettlementRevision r JOIN MarketSettlement p ON p.revisionId=r.id
-    AND p.cycleId=r.cycleId AND p.family=r.family WHERE p.cycleId IN (${Prisma.join(cycleIds)})`, Prisma.sql`r.body`,
-    Prisma.sql`r.integrity=SHA2(CAST(r.body AS CHAR),256)`, cycleIds.length * 4) : null;
+  const settlementPlan = settlementCycles.length ? await preflightJsonRows(Prisma.sql`FROM MarketSettlementRevision r JOIN MarketSettlement p ON p.revisionId=r.id
+    AND p.cycleId=r.cycleId AND p.family=r.family WHERE p.cycleId IN (${Prisma.join(settlementCycles)})`, Prisma.sql`r.body`,
+    Prisma.sql`r.integrity=SHA2(CAST(r.body AS CHAR),256)`, settlementCycles.length * 4) : null;
   const modelPlan = modelIds.length ? await preflightJsonRows(Prisma.sql`FROM ModelVersion r WHERE r.id IN (${Prisma.join(modelIds)})`, Prisma.sql`r.configurationJson`,
     Prisma.sql`r.integrity=SHA2(CONCAT(r.id,':',CAST(r.configurationJson AS CHAR)),256)`, modelIds.length) : null;
   const readQuotes = quotedLocks.length ? await preparePerformanceQuotes(tx, quotedLocks, budget) : null;
@@ -148,7 +154,8 @@ async function readPerformanceBatch(tx: Tx, query: PerformanceQuery, ids: string
   const models = new Map(modelRows.map((r) => [String(r.id), modelVersionFromRow(r)]));
   if (models.size !== modelIds.length) throw new MatchFeedError("unavailable");
   const records = fixtures.map((fixture) => {
-    const cycle = fixture.activeCycleId ? cycleMap.get(fixture.activeCycleId)! : null;
+    const stored = fixture.activeCycleId ? cycleMap.get(fixture.activeCycleId)! : null;
+    const cycle = stored?.lockedSetId && !visibleLocks.has(stored.lockedSetId) ? null : stored;
     const revision = cycle?.lockedSetId ? revisions.get(cycle.lockedSetId)! : null;
     const result = fixture.resultState?.resultId ? results.get(fixture.resultState.resultId)! : null;
     if (result && result.fixtureId !== fixture.id) throw new MatchFeedError("unavailable");
@@ -163,6 +170,7 @@ async function readPerformanceBatch(tx: Tx, query: PerformanceQuery, ids: string
     JOIN FootballFixture f ON f.id=c.fixtureId WHERE c.state='void'
     AND c.cutoffAt>=${new Date(query.range.window.startInclusive - delta)} AND c.cutoffAt<${new Date(query.range.window.endExclusive - delta)}
     AND c.kickoffAt>=${new Date(query.range.window.startInclusive)} AND c.kickoffAt<${new Date(query.range.window.endExclusive)}
+    AND (c.lockedSetId IS NULL OR ${visibleForecastSetSql(Prisma.sql`c.lockedSetId`, embargoRunIds)} IS NOT NULL)
     AND f.provider='api-football' AND (f.activeCycleId IS NULL OR f.activeCycleId<>c.id)
     LIMIT ${performanceRules.maximumCohortFixtures + 1}`) : [];
   if (historical.length > performanceRules.maximumCohortFixtures) throw new MatchFeedError("unavailable");
@@ -170,9 +178,11 @@ async function readPerformanceBatch(tx: Tx, query: PerformanceQuery, ids: string
   const jobs = ids.length ? await tx.$queryRaw<{ fixtureId: string; state: string }[]>(Prisma.sql`SELECT rf.fixtureId,j.state FROM DailyRun d
     JOIN RunFixture rf ON rf.runId=d.id JOIN DurableJob j ON j.id=rf.jobId
     WHERE rf.fixtureId IN (${Prisma.join(ids)}) AND d.sequence>=${firstRun} AND d.sequence<=${lastRun}
+    AND ${forecastRunVisible(Prisma.sql`d.id`, embargoRunIds)}
     LIMIT ${performanceRules.maximumFixtures * performanceRules.maximumDays + 1}`) : [];
   const delayed = ids.length ? await tx.$queryRaw<{ fixtureId: string }[]>(Prisma.sql`SELECT r.fixtureId FROM DailyRun d JOIN PredictionRefreshResult r ON r.runId=d.id
     WHERE r.fixtureId IN (${Prisma.join(ids)}) AND d.sequence>=${firstRun} AND d.sequence<=${lastRun} AND r.outcome='retained-previous'
+    AND ${forecastRunVisible(Prisma.sql`d.id`, embargoRunIds)}
     LIMIT ${performanceRules.maximumFixtures * performanceRules.maximumDays + 1}`) : [];
   if (Math.max(jobs.length, delayed.length) > performanceRules.maximumFixtures * performanceRules.maximumDays) throw new MatchFeedError("unavailable");
   const failed = jobs.filter((j) => ["failed", "expired"].includes(j.state));

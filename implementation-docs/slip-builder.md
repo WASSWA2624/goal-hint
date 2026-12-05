@@ -4,6 +4,8 @@
 
 **Builder** at `/en/builder` generates transient slips on request from stored forecasts and eligible bookmaker offers. An initial visit opens the standard criteria. Match reuse applies within the returned set, so later builds and automatic publications can still use the same fixture. **Slips** at `/en/slips` opens the separate publication archive. [Builder route](../next-js/src/app/_components/slips-route.tsx), [Automatic slips](automatic-slips.md), [Shared interface](ui-implementation.md), [Worker operations](server-management-and-worker-optimization.md).
 
+A dated pre-match batch becomes eligible for public Builder queries after its release time and verified processing receipt. The private slips generator can read the exact batch run before then to stage automatic publications. [Release visibility](../next-js/src/server/matches/forecast-embargo.ts), [Stored cohort](../next-js/src/server/slips/slip-cohort.ts).
+
 ## Inputs and validation
 
 The settings summary shows the applied slip count, total and individual odds, matches per slip, pick probability, match reuse, kickoff window and markets. Desktop places **Filters** and Build or Unlock beside it. Narrow screens place the actions below. The summary stays mounted during enhanced updates and long market values can wrap. [Criteria summary](../next-js/src/components/slips/slip-criteria-summary.tsx), [Settings layout](../next-js/src/components/slips/slip-builder-settings-styles.ts), [Form and list gutters](../next-js/src/components/slips/slip-styles.tsx).

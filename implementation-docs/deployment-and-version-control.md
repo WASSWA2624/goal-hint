@@ -4,6 +4,8 @@
 
 Use the [hosted release runbook](../next-js/docs/deployment/how-to-deploy.md#vps-staging-and-release-promotion) to promote or restore a web build. Identify the running web app by its active receipt, football by its selector and ready event, and Best Slips publication by its own launcher and slot result. Dated rollout entries below record verification at the time of each release. [Server and worker operations](server-management-and-worker-optimization.md).
 
+Before enabling the opt-in pre-match batch, deploy the matching web reader and staged plan migration. The football role writes private plans and reads existing allocations. The publisher role reads the plan and successful process receipt before it uses its existing append grants. Verify both private worker profiles and the publisher cadence separately from the web build. [Batch operations](server-management-and-worker-optimization.md#pre-match-batch), [Role grants](../next-js/docs/deployment/staged-best-slip-grants.sql).
+
 On 4 December 2026, staging and production activated web commit `d5c07a84`, Next build `w9_P2j2GSruRsBqQVFWG0`, from the same archive. Both targets verified all 101 required MariaDB migrations. [Mobile Match cards and pull-to-refresh rollout](#mobile-match-cards-and-pull-to-refresh-rollout).
 
 ## Environments and dependencies

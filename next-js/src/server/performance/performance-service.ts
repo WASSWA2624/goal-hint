@@ -26,6 +26,7 @@ import { performanceQuoteKey, verifiedQuotePolicy, type PerformanceQuoteBinding 
 import { prepareDemoRange } from "../demo/read-seed.ts";
 import { demoAnalyticsCacheDescriptor } from "../demo/analytics-cache.ts";
 import { countOfficialFixtureResults, newOfficialPerformance } from "../matches/official-performance.ts";
+import { forecastEmbargoRunIds, forecastVisibilityPhase } from "../matches/forecast-embargo.ts";
 
 /** A trusted server binding, never an HTTP input or checksum-as-approval shortcut. */
 export type PerformancePolicyBinding = Readonly<{ protocol: EvaluationProtocol; verifyProtocol(protocol: EvaluationProtocol): boolean }>;
@@ -245,6 +246,7 @@ export function createPerformanceService(options: Readonly<{ database: DatabaseR
         }
       };
       const read = () => options.database.transaction(async (tx) => {
+        const embargoRunIds = await forecastEmbargoRunIds(tx, asOf);
         const collect = async () => {
           const current = verifiedPolicy(policy, asOf), active = current?.id === protocol?.id ? current : null;
           const currentQuotes = verifiedQuotePolicy(quoteBinding);
@@ -253,7 +255,7 @@ export function createPerformanceService(options: Readonly<{ database: DatabaseR
           const grantedQuotes = evidenceFingerprint(currentQuotes) === evidenceFingerprint(quotePolicy) ? quotePolicy : null;
           const accumulator = createPerformanceAccumulator(query, asOf, active);
           const official = newOfficialPerformance();
-          for await (const batch of readPerformanceBatches(tx, query, configured.data, grantedQuotes)) {
+          for await (const batch of readPerformanceBatches(tx, query, configured.data, grantedQuotes, embargoRunIds)) {
             accumulator.add(batch);
             official.total += batch.records.length;
             official.unavailable += batch.records.length;
@@ -278,7 +280,8 @@ export function createPerformanceService(options: Readonly<{ database: DatabaseR
         // bounded snapshot for its full month while production keeps its budget.
         timeout: demo ? 240_000 : 30_000 });
       const descriptor = publicCacheDescriptor({ kind: "performance", locale: "en", now: asOf,
-        query: { projection: 9, ...query }, range: query.range, scope: { competitionIds: [...configured.data].sort((a, b) => a - b), protocol, quotePolicy },
+        query: { projection: 10, forecastVisibility: forecastVisibilityPhase(asOf), ...query }, range: query.range,
+        scope: { competitionIds: [...configured.data].sort((a, b) => a - b), protocol, quotePolicy },
         parse: (value) => performanceResponseSchema.parse(value) });
       let response: PerformanceResponse;
       if (demo && options.cache) {
