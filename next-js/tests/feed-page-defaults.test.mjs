@@ -86,7 +86,7 @@ test("Matches sends Best picks and the fixture odds requirement while the standa
   for (const status of ["all", "live", "finished"]) {
     assert.equal(page(`status=${status}&market=match-result`).picks, "best");
     const expanded = page(`status=${status}&market=match-result&picks=all`);
-    assert.equal(expanded.picks, "all");
+    assert.equal(expanded.picks, "best");
     assert.equal(expanded.pricedFixturesOnly, true);
   }
 });
@@ -114,10 +114,13 @@ test("Matches opens with today's Kampala match window, earliest kickoff first an
   assert.deepEqual(range.window, { startInclusive: Date.parse(`${today}T00:00:00Z`), endExclusive: Date.parse("2026-10-28T00:00:00Z") });
   assert.equal(getFeedToday(query, Date.parse("2026-10-26T22:00:00Z")), today);
   assert.equal(resolveFeedDates(parse("when=today"), today).window.startInclusive, Date.parse("2026-10-26T21:00:00Z"));
-  for (const input of ["matchWindow=0", "matchWindow=1&when=tomorrow", "matchWindow=1&when=today&tz=Africa%2FKampala",
-    "matchWindow=1&when=today&timeFrom=03%3A00", "matchWindow=1&from=2026-10-27&to=2026-10-28"]) {
+  for (const input of ["matchWindow=0", "matchWindow=1&when=today&tz=Africa%2FKampala", "matchWindow=1&when=today&timeFrom=03%3A00"]) {
     assert.throws(() => parse(input));
   }
+  assert.deepEqual(resolveFeedDates(parse("matchWindow=1&when=tomorrow"), today).window,
+    { startInclusive: Date.parse("2026-10-28T00:00:00Z"), endExclusive: Date.parse("2026-10-29T00:00:00Z") });
+  assert.deepEqual(resolveFeedDates(parse("matchWindow=1&from=2026-10-27&to=2026-10-28"), today).window,
+    { startInclusive: Date.parse("2026-10-27T00:00:00Z"), endExclusive: Date.parse("2026-10-29T00:00:00Z") });
   assert.equal(parameters.has("prob"), false);
   assert.equal(parameters.get("sort"), null);
   assert.equal(parameters.get("dir"), "asc");
@@ -163,8 +166,9 @@ test("explicit dates and sorting survive Matches navigation, including API defau
   const result = applyFeedPageDefaults(archived, {}, today, { dated: true });
   assert.deepEqual(result.dates, archived.dates);
   assert.deepEqual(result.sort, { by: "kickoff", direction: "asc" });
-  assert.equal(result.picks, "all");
-  assert.equal(result.pricedFixturesOnly, undefined);
+  assert.equal(result.picks, "best");
+  assert.equal(result.pricedFixturesOnly, true);
+  assert.equal(result.matchWindow, true);
   const archivedInput = new URL(feedQueryHref(result, today), "https://example.test").searchParams;
   assert.equal(archivedInput.get("sort"), "kickoff");
   assert.equal(archivedInput.get("dir"), "asc");
@@ -217,15 +221,18 @@ test("Today uses the browsing time zone without adding a kickoff constraint", ()
   assert.equal(query.matchWindow, undefined);
 });
 
-test("explicit picks choices survive page defaults and navigation", () => {
-  for (const picks of ["best", "all", "only"]) assert.equal(page(`picks=${picks}`).picks, picks);
+test("legacy picks URLs preserve the page's official scope while standalone API parsing retains explicit choices", () => {
+  for (const picks of ["best", "all", "only"]) {
+    assert.equal(parse(`picks=${picks}`).picks, picks);
+    assert.equal(page(`picks=${picks}`).picks, "best");
+  }
   const original = page("when=last-7-days&picks=all&q=Club&page=3");
   const href = feedQueryHref(original, today);
   const parameters = new URL(href, "https://example.test").searchParams;
-  assert.equal(parameters.get("picks"), "all");
+  assert.equal(parameters.get("picks"), "best");
   assert.deepEqual(applyFeedPageDefaults(parseFeedQuery(parameters, { today }), parameters, today), original);
-  assert.equal(applyFeedDraft({ ...original, search: "  Other   Club " }, today).picks, "all");
-  assert.equal(applyFeedPageDefaults(parse(), { picks: "all" }, today).picks, "all");
+  assert.equal(applyFeedDraft({ ...original, search: "  Other   Club " }, today).picks, "best");
+  assert.equal(applyFeedPageDefaults(parse(), { picks: "all" }, today).picks, "best");
   assert.equal(applyFeedPageDefaults(parse(), {}, today).picks, "best");
 });
 

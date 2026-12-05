@@ -4,7 +4,7 @@ import type { ReportingDateRange } from "../../domain/calendar.ts";
 import { prepareFootballSearch, type FootballSearchMatch } from "../../domain/football-search.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 import { MatchFeedError } from "./feed-error.ts";
-import { publicFixtureCohortScope } from "./feed-read.ts";
+import { publicFixtureCohortScope, publicFixtureScope } from "./feed-read.ts";
 
 export const feedSearchRules = Object.freeze({ maximumCatalogRows: 50_000, maximumIdentities: 10_000, maximumWords: 16 });
 /** `covered` and `direct` hold the query words this identity's names match (directly: exactly, by alias or prefix);
@@ -29,7 +29,7 @@ type Identity = { score: number; covered: number; direct: number; anchor: number
  * (away) into a full match of "Barcelona vs Real Madrid", which feedSql decides per fixture.
  * Explicit bounds fail closed rather than returning a truncated search cohort on a shared host. */
 export async function storedFeedSearch(tx: Prisma.TransactionClient, search: string, range: ReportingDateRange,
-  competitionIds: readonly number[], locale?: string, completedOnly = false): Promise<FeedSearch | null> {
+  competitionIds: readonly number[], locale?: string, completedOnly = false, includeBatchOccurrences = false): Promise<FeedSearch | null> {
   if (!search) return null;
   const prepared = prepareFootballSearch(search, locale);
   const words = prepared.tokens.length, full = 2 ** Math.min(words, feedSearchRules.maximumWords) - 1;
@@ -44,6 +44,16 @@ export async function storedFeedSearch(tx: Prisma.TransactionClient, search: str
         JOIN FootballCompetition l ON l.id=s.competitionId
         LEFT JOIN PredictionCycle c ON c.id=f.activeCycleId AND c.fixtureId=f.id
         WHERE ${publicFixtureCohortScope(range, competitionIds, completedOnly)}
+        ${includeBatchOccurrences ? Prisma.sql`UNION
+          SELECT DISTINCT f.homeTeamId, f.awayTeamId, l.id AS competitionId
+          FROM DailyRun r JOIN RunFixture member ON member.runId=r.id
+          JOIN FootballFixture f ON f.id=member.fixtureId JOIN FootballSeason s ON s.id=f.seasonId
+          JOIN FootballCompetition l ON l.id=s.competitionId
+          JOIN PredictionCycle c ON c.id=member.cycleId AND c.fixtureId=f.id
+          WHERE r.eatDate BETWEEN DATE_SUB(DATE(${new Date(range.window.startInclusive)}),INTERVAL 1 DAY) AND DATE(${new Date(range.window.endExclusive)})
+            AND JSON_CONTAINS_PATH(r.selectionJson,'one','$.preMatchBatch')
+            AND member.kickoffAt>=${new Date(range.window.startInclusive)} AND member.kickoffAt<${new Date(range.window.endExclusive)}
+            AND ${publicFixtureScope(competitionIds, completedOnly)}` : Prisma.empty}
       ), teams AS (
         SELECT homeTeamId AS id FROM cohort UNION SELECT awayTeamId AS id FROM cohort
       ), competitions AS (

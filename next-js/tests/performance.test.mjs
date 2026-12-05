@@ -19,11 +19,11 @@ const cell = (report, family = 'match-result', source = 'combined', horizon = nu
 const report = (records = [], policy = null, parameters = '') => aggregatePerformance(performanceSnapshot(records), query(parameters), asOf, policy);
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-12, `${a} != ${b}`);
 
-test('bounded dates use exact EAT boundaries and a 30 day default', () => {
+test('bounded dates use the 03:00 EAT match-day boundary and a 30 day default', () => {
   const q = query(); assert.equal(q.range.startDate, '2026-09-10'); assert.equal(q.range.endDate, today);
   const range = query('from=2026-10-01&to=2026-10-31').range;
-  assert.equal(new Date(range.window.startInclusive).toISOString(), '2026-09-30T21:00:00.000Z');
-  assert.equal(new Date(range.window.endExclusive).toISOString(), '2026-10-31T21:00:00.000Z');
+  assert.equal(new Date(range.window.startInclusive).toISOString(), '2026-10-01T00:00:00.000Z');
+  assert.equal(new Date(range.window.endExclusive).toISOString(), '2026-11-01T00:00:00.000Z');
   assert.equal(query(`market=double-chance&source=ai&model=${modelVersion().id}&version=synthetic-v1`).market, 'double-chance');
 });
 test('official market filters expose the exact catalogue and preserve legacy URLs and outcomes', () => {

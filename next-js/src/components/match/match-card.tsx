@@ -64,6 +64,7 @@ export type MatchCardProps = {
   showCopyActions?: boolean;
   signedIn?: boolean;
   analysisSlug: string;
+  analysisRevision?: string | undefined;
   /** Show the most likely available pick among these eligible families. */
   markets?: readonly MarketFamily[];
   /** Public browsing shows the best published market rather than the separate recommendation. */
@@ -662,7 +663,7 @@ function DesktopCard(props: ComponentProps<typeof DesktopMatchRow>) {
   return <DesktopMatchRow {...props} messages={messages} clockInBadge />;
 }
 
-function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, markets, publishedMarket = false, selectedFamily, locale: requestedLocale,
+function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, analysisRevision, markets, publishedMarket = false, selectedFamily, locale: requestedLocale,
   headingLevel = 2, eagerLogos = false, position, phoneFeed = false, feedGrouping, titleNote, offline = false, snapshotPick, lockedPrediction = false,
   signedIn = false, interactive = true, accessReturnTo, kickoffPassed = false, showCopyActions = phoneFeed && interactive }: MatchCardProps) {
   const locale = resolveLocale(requestedLocale);
@@ -675,7 +676,8 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, m
     markets, selectedFamily, publishedMarket, gated: requiresAccess, phoneFeed, signedIn, offline, snapshotPick, lockedPrediction,
   });
   const feedLocked = phoneFeed && !offline && gated;
-  const detailHref = matchHref(fixture.fixtureId, analysisSlug, locale);
+  const matchPath = matchHref(fixture.fixtureId, analysisSlug, locale);
+  const detailHref = analysisRevision ? `${matchPath}?revision=${encodeURIComponent(analysisRevision)}` : matchPath;
   const unlockReturnTo = accessReturnTo ?? detailHref;
   const unlockTarget = accessReturnTo ? "slip" : "prediction";
   const accessLabel = gated ? unlockLabel(messages, unlockTarget, signedIn) : null;

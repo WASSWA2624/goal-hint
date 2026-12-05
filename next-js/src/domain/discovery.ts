@@ -22,9 +22,9 @@ export function feedDiscovery(query: FeedQuery, today: ReportingDate) {
   const order = matchFeedPageDefaults.sort;
   const defaultOrder = query.sort.direction === order.direction && query.sort.by === order.by;
   const matchesToday = query.dates.kind === "today";
-  const defaultPicks = matchesToday ? matchFeedPageDefaults.picks : "all";
-  const filtered = Boolean(query.zone) || activeFeedFilterCount(query) > 0 || query.picks !== defaultPicks ||
-    !!query.pricedFixturesOnly !== matchesToday || !!query.matchWindow !== matchesToday || !defaultOrder ||
+  const defaultDateScope = matchesToday || query.dates.kind === "date" || query.dates.kind === defaultFeedDatePreset;
+  const filtered = Boolean(query.zone) || activeFeedFilterCount(query) > 0 || query.picks !== matchFeedPageDefaults.picks ||
+    !query.pricedFixturesOnly || !query.matchWindow || !defaultOrder || !defaultDateScope ||
     query.pageSize !== feedQueryRules.pageSize || range.dayCount !== 1 && query.dates.kind !== defaultFeedDatePreset;
   const page = query.page === 1 ? "" : `?page=${query.page}`;
   const path = filtered || query.dates.kind === defaultFeedDatePreset ? feedQueryHref({ ...query, grouping: undefined }, today)

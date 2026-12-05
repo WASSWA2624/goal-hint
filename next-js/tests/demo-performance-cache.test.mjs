@@ -50,8 +50,8 @@ const setup = `
     descriptors.push(descriptor); return ordinaryCache.read(descriptor, load);
   } };
   // The synthetic locked research prediction has no official close decision.
-  const tx = { $queryRaw: async query => {
-    assert.match(query.sql, /featuredDecisionJson/);
+  const tx = { dailyRun: { findMany: async () => [] }, $queryRaw: async query => {
+    assert.match(query.sql, /featuredDecisionJson|FROM DailyRun r JOIN RunFixture member/);
     return [];
   } };
   const { createPerformanceService } = await import("./src/server/performance/performance-service.ts");
@@ -68,7 +68,8 @@ test("demo cache hits skip materialization and snapshots while invalidation relo
   run(setup + `
     const first = await service.query(), originalAsOf = first.asOf;
     assert.equal(main(first).returns.returnsSampleCount, 1);
-    assert.equal(first.official.total, 1); assert.equal(first.official.unavailable, 1);
+    assert.equal(first.cohort.fixtureCount, 1);
+    assert.equal(first.official.total, 0); assert.equal(first.official.unavailable, 0);
     assert.deepEqual([prepares, quotePrepares, reads, transactions], [1, 1, 1, 1]);
     assert.deepEqual([acceptedFills, rejectedFills], [1, 1]);
     assert.ok(descriptors.every(descriptor => descriptor.lifetimeMs === 3_600_000));

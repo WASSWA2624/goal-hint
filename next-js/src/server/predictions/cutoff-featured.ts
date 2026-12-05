@@ -3,6 +3,7 @@ import "server-only";
 import { utcInstantFromEpochMilliseconds, type UtcInstant } from "../../domain/calendar.ts";
 import { decideLocalFeaturedPick } from "../../domain/local-featured-decision.ts";
 import type { OfficialBestPickPolicy } from "../../domain/official-best-pick.ts";
+import { readAcceptedBatchOfficialPicks } from "../matches/batch-official-picks.ts";
 import { collectUpcomingLocalFeaturedCandidates } from "../matches/upcoming-featured-pick.ts";
 import { frozenLocalFeaturedPickSchema, type FrozenLocalFeaturedPick } from "../matches/frozen-featured-picks.ts";
 import { estimateOfficialBestPick } from "../matches/official-best-pick-store.ts";
@@ -24,6 +25,13 @@ export async function freezeCutoffLocalFeaturedPick(tx: Prisma.TransactionClient
     beforeCutoff < revision.publishedAt || beforeCutoff >= kickoffAt) return null;
   const decisionAt = utcInstantFromEpochMilliseconds(beforeCutoff);
   const identity = { fixtureId: fixture.id, cycleId: revision.cycleId, revisionId: revision.id, kickoffAt, decisionAt };
+  const batch = (await readAcceptedBatchOfficialPicks(tx, [revision.id], decisionAt)).get(revision.id);
+  if (batch) {
+    if (batch.fixtureId !== fixture.id || batch.cycleId !== revision.cycleId || batch.runId !== revision.runId ||
+      batch.kickoffAt !== kickoffAt || batch.publishedAt !== revision.publishedAt || !batch.decision) return null;
+    return frozenLocalFeaturedPickSchema.parse({ ...identity, homeTeamId, awayTeamId, decisionAt: batch.decision.selectedAt,
+      decision: batch.decision, batch: { runId: batch.runId, publicationReceiptId: batch.publicationReceiptId } });
+  }
   const readQuotes = () => storedCutoffFeaturedBookmakerQuotes(tx, identity, auditedAt);
   const official = officialPolicy && await estimateOfficialBestPick(tx, identity, { policy: officialPolicy, oddsPermitted }, readQuotes);
   if (official) return frozenLocalFeaturedPickSchema.parse({ ...identity, homeTeamId, awayTeamId, decision: official });

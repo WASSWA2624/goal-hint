@@ -159,8 +159,9 @@ test('stored performance acceptance on owned genuine MySQL', { timeout: 300_000 
       const providerVersion = states.get(3002).revision.candidate.markets['match-result'].provenance.source.contractVersion;
       assert.equal(cell(await read(`${period}&version=${providerVersion}`)).coverage.available, 2);
       assert.equal(cell(await read(`${period}&version=no-such-version`)).coverage.filteredOut, 5);
-      assert.equal((await read('from=2026-10-09&to=2026-10-09')).cohort.fixtureCount, 4);
-      assert.equal((await read('from=2026-10-10&to=2026-10-10')).cohort.fixtureCount, 1);
+      assert.equal((await read('from=2026-10-09&to=2026-10-09')).cohort.fixtureCount, 5,
+        'The 00:03 Kampala kickoff belongs to the previous 03:00 match day.');
+      assert.equal((await read('from=2026-10-10&to=2026-10-10')).cohort.fixtureCount, 0);
       const empty = await read('from=2026-09-01&to=2026-09-02'); assert.equal(empty.cohort.fixtureCount, 0); assert.equal(cell(empty).metrics.hitRate, null);
       capture('empty',empty);
     });

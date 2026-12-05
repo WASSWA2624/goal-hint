@@ -20,7 +20,7 @@ const approved = { deployment: 'production', index: true };
 const populated = { data: { records: [{}], state: 'ready' }, error: null };
 const query = values => parseFeedQuery(values, { today });
 const browsingQuery = values => applyFeedPageDefaults(query(values), values, today, { dated: 'date' in values });
-const rollingQuery = (values = {}) => query({ when: 'last-30-days', dir: 'asc', ...values });
+const rollingQuery = (values = {}) => browsingQuery({ when: 'last-30-days', dir: 'asc', ...values });
 
 test('search and social attribution redirects to a clean landing URL without changing application state', () => {
   const proxy = createDiscoveryProxy(() => approved);
@@ -104,8 +104,8 @@ test('canonical origin is fixed and genuine pagination retains its dated page id
   assert.match(tomorrow.path, /priced=1&picks=best/u);
   assert.equal(feedDiscovery(browsingQuery({ date: '2026-10-08' }), today).path, '/en/predictions/2026-10-08');
   const pinnedMatchWindow = feedDiscovery(browsingQuery({ date: '2026-10-08', matchWindow: '1' }), today);
-  assert.equal(pinnedMatchWindow.eligible, false);
-  assert.match(pinnedMatchWindow.path, /^\/en\/predictions\/2026-10-08\?.*matchWindow=1/u);
+  assert.equal(pinnedMatchWindow.eligible, true);
+  assert.equal(pinnedMatchWindow.path, '/en/predictions/2026-10-08');
   for (const values of [{ q: '<script>' }, { league: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }, { status: 'live' },
     { market: 'total-goals' }, { market: 'match-result', sort: 'probability' }, { dir: 'desc' }, { when: 'next-7-days' }]) {
     assert.equal(feedDiscovery(browsingQuery(values), today).eligible, false);
@@ -147,7 +147,7 @@ test('page metadata has independent social fields, real canonical pagination and
   const page = feedMetadata(rollingQuery({ page: '2' }), today, populated, approved);
   assert.equal(page.title, 'Daily Football Predictions · Page 2 | Goal Hint');
   assert.equal(page.description, home.description, 'A rolling collection is not described as only its first day.');
-  assert.equal(page.alternates.canonical, 'https://goalhint.com/en/matches?dir=asc&page=2&picks=all&when=last-30-days&sort=kickoff');
+  assert.equal(page.alternates.canonical, 'https://goalhint.com/en/matches?matchWindow=1&priced=1&picks=best&dir=asc&page=2&when=last-30-days&sort=kickoff');
   assert.equal(page.openGraph.url, page.alternates.canonical);
   assert.equal(page.openGraph.title, page.title); assert.equal(page.twitter.title, page.title);
   assert.equal(page.openGraph.images[0].url, 'https://goalhint.com/brand/goal-hint-open-graph.png');

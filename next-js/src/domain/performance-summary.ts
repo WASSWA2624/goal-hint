@@ -17,6 +17,7 @@ export type PerformanceSummaryCounts = Readonly<{
   cancelled?: number;
   unavailable?: number;
   pricedFallbacks?: number | undefined;
+  /** Current official Best Picks already counted in Pending. */
   provisional?: number | undefined;
   filteredOut?: number;
 }>;

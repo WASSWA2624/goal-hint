@@ -23,14 +23,10 @@ export function synchronizeFeedStatusDates(query: FeedQuery, today: ReportingDat
     return synchronized;
   }
   if (query.status === "scheduled" && range.endDate < today) {
-    const next = { ...query, interval: undefined, dates: { kind: "next-30-days" as const }, page: 1 };
-    delete next.matchWindow;
-    return next;
+    return { ...query, interval: undefined, dates: { kind: "next-30-days" as const }, page: 1 };
   }
   if (query.status === "finished" && range.startDate > today) {
-    const next = { ...query, interval: undefined, dates: { kind: defaultFeedDatePreset }, page: 1 };
-    delete next.matchWindow;
-    return next;
+    return { ...query, interval: undefined, dates: { kind: defaultFeedDatePreset }, page: 1 };
   }
   return query;
 }
@@ -61,7 +57,6 @@ export function selectFeedDates(query: FeedQuery, dates: DateSelection, today: R
   const chosenStart = dates.kind === "date" ? dates.date : dates.kind === "range" ? dates.from : null;
   const status = query.status === "finished" && chosenStart && chosenStart > today ? "all" : query.status;
   const next = { ...query, status, summary: undefined, interval: undefined, dates, page: 1 };
-  delete next.matchWindow;
   if (dates.kind === "today") {
     next.matchWindow = matchFeedPageDefaults.matchWindow;
     delete next.zone;

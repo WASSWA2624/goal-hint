@@ -160,15 +160,16 @@ export function buildHourlyBestSlips(day: ReportingDate, band: BestSlipOddsBand,
   // The shared search creates each combination in kickoff order.
   const firstKickoff = (slip: BuiltSlip) => slip.selections[0]!.kickoffAt;
   function summarize(slip: BuiltSlip) {
-    let maximumPrice = 0n, minimumSupport = Infinity, totalSupport = 0;
+    let maximumPrice = 0n, minimumSupport = Infinity, totalSupport = 0, laterLegs = 0;
     for (const selection of slip.selections) {
       const { minimumPrice, bookmakers } = selectionSupport.get(selection)!;
+      if (editorial.preferFewerLaterLegs && selection.kickoffAt > latestFirstKickoffAt) laterLegs++;
       // A different verified quote for the same pick does not change its outcome risk.
       if (minimumPrice > maximumPrice) maximumPrice = minimumPrice;
       minimumSupport = Math.min(minimumSupport, bookmakers.size);
       totalSupport += bookmakers.size;
     }
-    return { ...automaticBestSlipPriority(slip), maximumPrice, minimumSupport, meanSupport: totalSupport / slip.selections.length };
+    return { ...automaticBestSlipPriority(slip), laterLegs, maximumPrice, minimumSupport, meanSupport: totalSupport / slip.selections.length };
   }
   const scores = new WeakMap<BuiltSlip, ReturnType<typeof summarize>>();
   const score = (slip: BuiltSlip) => {
@@ -181,7 +182,7 @@ export function buildHourlyBestSlips(day: ReportingDate, band: BestSlipOddsBand,
   const comparePrice = cachedPriceOrder();
   const compare = (left: BuiltSlip, right: BuiltSlip) => {
     const a = score(left), b = score(right);
-    return compareAutomaticBestSlipQuality(a, b) || compareAutomaticBestSlipTiming(a, b) ||
+    return a.laterLegs - b.laterLegs || compareAutomaticBestSlipQuality(a, b) || compareAutomaticBestSlipTiming(a, b) ||
       b.weakestProbability - a.weakestProbability || b.averageProbability - a.averageProbability ||
       b.minimumSupport - a.minimumSupport || b.meanSupport - a.meanSupport
       || (a.maximumPrice < b.maximumPrice ? -1 : a.maximumPrice > b.maximumPrice ? 1 : 0)

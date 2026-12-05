@@ -7,19 +7,25 @@ import { isPlayedFinalStatus, type SettlementStatus } from "../../domain/market-
 import { freezeEvidence } from "../evidence/evidence-input.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 import { historyFail } from "../predictions/history-contract.ts";
-import { historyId, historyInstant } from "../predictions/history-input.ts";
+import { historyHash, historyId, historyInstant } from "../predictions/history-input.ts";
 import { assertHistorySeal, historyJson } from "../predictions/history-read.ts";
 
 export const frozenLocalFeaturedPickSchema = z.strictObject({
   fixtureId: historyId, cycleId: historyId, revisionId: historyId,
   homeTeamId: historyId, awayTeamId: historyId,
   kickoffAt: historyInstant, decisionAt: historyInstant, decision: featuredPickDecisionSchema,
-}).refine(({ homeTeamId, awayTeamId, kickoffAt, decisionAt, decision }) => homeTeamId !== awayTeamId &&
+  batch: z.strictObject({ runId: historyId, publicationReceiptId: historyHash }).optional(),
+}).refine(({ homeTeamId, awayTeamId, kickoffAt, decisionAt, decision, batch }) => homeTeamId !== awayTeamId &&
+  (!batch || isOfficialBestPickDecision(decision)) &&
   decisionAt < kickoffAt && (!isOfficialBestPickDecision(decision) || decision.selectedAt === decisionAt) && (decision.status !== "priced" ||
     decision.quote.checkedAt <= decisionAt && Boolean(decision.quote.snapshotId && decision.quote.receiptId)));
 
 export type FrozenLocalFeaturedPick = Readonly<z.infer<typeof frozenLocalFeaturedPickSchema>>;
 const sameOccurrenceVoidStatuses = ["canceled", "abandoned", "awarded"] as const;
+
+export function frozenFeaturedDecisionMatchesClose(pick: FrozenLocalFeaturedPick, effectiveCloseAt: number) {
+  return Number.isSafeInteger(effectiveCloseAt) && (pick.batch ? pick.decisionAt < effectiveCloseAt : pick.decisionAt + 1 === effectiveCloseAt);
+}
 
 export function eligibleFrozenFeaturedStatus(status: SettlementStatus, cycleState: string | undefined): boolean {
   return cycleState === "closed" && (status === "scheduled" || status === "live" || isPlayedFinalStatus(status)) ||
@@ -55,7 +61,7 @@ export async function readFrozenLocalFeaturedPicks(tx: Prisma.TransactionClient,
       assertHistorySeal(row.validOperation);
       const pick = frozenLocalFeaturedPickSchema.parse(historyJson(row.featuredDecisionJson));
       if (pick.fixtureId !== row.fixtureId || pick.cycleId !== row.cycleId || pick.revisionId !== row.revisionId ||
-        pick.decisionAt + 1 !== Number(row.effectiveCloseAt)) return historyFail("invalid-state");
+        !frozenFeaturedDecisionMatchesClose(pick, Number(row.effectiveCloseAt))) return historyFail("invalid-state");
       if (pick.kickoffAt !== row.kickoffAt.getTime() || pick.homeTeamId !== row.homeTeamId || pick.awayTeamId !== row.awayTeamId) continue;
       // Corrected earlier play invalidates the display decision even when
       // the original forecast was published early enough to stay locked.

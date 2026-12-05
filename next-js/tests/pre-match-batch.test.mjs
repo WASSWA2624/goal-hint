@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { getReportingDate, parseReportingDate } from "../src/domain/calendar.ts";
+import { defaultOfficialBestPickPolicy } from "../src/domain/official-best-pick.ts";
 import {
   preMatchBatchAllowsWork, preMatchBatchForecastDeadline, preMatchBatchIncludesKickoff, preMatchBatchMayRelease, preMatchBatchWindow,
   preMatchBatchWorkDeadline,
 } from "../src/domain/pre-match-batch.ts";
 import {
-  createPreMatchBatchStageJob, preMatchBatchStageEnvelope, reconcilePreMatchBatchStages,
+  createPreMatchBatchStageJob, hasSuccessfulPreMatchPreparation, preMatchBatchStageEnvelope, reconcilePreMatchBatchStages,
 } from "../src/server/football/pre-match-batch-job.ts";
 import { durableJobId } from "../src/server/jobs/job-input.ts";
 import { createJobRegistry } from "../src/server/jobs/job-registry.ts";
 import { collectPreMatchBatchDateOdds, createPreMatchBatchWork, inspectPreMatchForecastJobs } from "../src/server/live/pre-match-batch-runtime.ts";
+import { readPreMatchForecastReadiness } from "../src/server/live/pre-match-forecast-readiness.ts";
 import { schedulePreMatchBatches } from "../src/server/live/live-runner.ts";
 import { evidenceFingerprint } from "../src/server/evidence/evidence-input.ts";
 import { oddsPolicyHash, oddsScopeKey } from "../src/server/odds/odds-input.ts";
@@ -147,23 +150,60 @@ test("the durable stage scheduler opens preparation once and starts process from
   const queue = stageQueue();
   assert.deepEqual(await reconcilePreMatchBatchStages(queue, window, window.startAt - 1), { prepare: null, process: null, policyMatches: true });
   const initial = await reconcilePreMatchBatchStages(queue, window, window.startAt);
+  assert.equal(initial.prepare.envelope.notBefore, at(day, "05:00"));
   assert.equal(initial.prepare.envelope.expiresAt, window.prepareDeadlineAt);
   assert.equal(initial.process, null);
   assert.equal((await reconcilePreMatchBatchStages(queue, window, window.startAt + 1)).process, null);
+  const early = await queue.inspect(durableJobId(preMatchBatchStageEnvelope(window, "prepare-early")));
+  queue.finish(early, "succeeded");
+  assert.equal((await reconcilePreMatchBatchStages(queue, window, at(day, "05:00"))).process, null);
   queue.finish(initial.prepare, "succeeded");
   const changedReserve = preMatchBatchWindow(day, day, 60);
   const ready = await reconcilePreMatchBatchStages(queue, changedReserve, window.prepareDeadlineAt);
   assert.equal(ready.policyMatches, true);
   assert.equal(ready.process.envelope.expiresAt, window.deadlineAt);
   assert.equal(ready.process.envelope.payload.processReserveMinutes, 45);
-  assert.deepEqual(queue.writes, ["prepare", "process"]);
+  assert.deepEqual(queue.writes, ["prepare", "prepare-early", "process"]);
   assert.equal((await reconcilePreMatchBatchStages(queue, preMatchBatchWindow(day), window.startAt)).policyMatches, false);
   assert.equal((await reconcilePreMatchBatchStages(queue, window, window.deadlineAt)).process.id, ready.process.id);
+  assert.deepEqual(queue.writes, ["prepare", "prepare-early", "process"]);
+});
+
+test("the longest preparation resumes in bounded segments without treating a segment boundary as a failure", async () => {
+  const window = preMatchBatchWindow(day, undefined, 15);
+  const stages = ["prepare-early", "prepare-middle", "prepare"].map(stage => preMatchBatchStageEnvelope(window, stage));
+  assert.deepEqual(stages.map(({ notBefore, expiresAt }) => [notBefore, expiresAt]),
+    [[at(day, "00:00"), at(day, "01:00")], [at(day, "01:00"), at(day, "02:00")], [at(day, "02:00"), at(day, "02:15")]]);
+  let now = window.startAt, fixturePreparations = 0;
+  const work = createPreMatchBatchWork({ now: () => now, async pause(ms) { now += ms; },
+    async prepareFixtures() { fixturePreparations++; return true; }, async collectOdds() {}, async collectHistory() {} });
+  const queue = stageQueue();
+  const definition = createPreMatchBatchStageJob({ queue, windowForDate: () => window, now: () => now, ...work });
+  for (const stage of stages) {
+    now = stage.notBefore;
+    const job = await queue.enqueue(stage);
+    const context = { lease: { job }, deadlineAt: stage.expiresAt, signal: new AbortController().signal,
+      async checkpoint() { assert.ok(now < stage.expiresAt); } };
+    assert.deepEqual(await definition.handle(stage.payload, context), { status: "succeeded" });
+    queue.finish(job, "succeeded");
+    assert.equal(now, stage.expiresAt - 60_000);
+  }
+  assert.equal(fixturePreparations, 1);
+});
+
+test("an already queued legacy preparation remains eligible without adding overlapping segments", async () => {
+  const window = preMatchBatchWindow(day), queue = stageQueue();
+  const legacy = await queue.enqueue({ ...preMatchBatchStageEnvelope(window, "prepare"), notBefore: window.startAt });
+  assert.equal((await reconcilePreMatchBatchStages(queue, window, window.startAt)).policyMatches, true);
+  assert.deepEqual(queue.writes, ["prepare"]);
+  queue.finish(legacy, "succeeded");
+  assert.equal(hasSuccessfulPreMatchPreparation(await queue.inspect(legacy.id), window), true);
+  assert.equal((await reconcilePreMatchBatchStages(queue, window, window.prepareDeadlineAt)).process.state, "pending");
   assert.deepEqual(queue.writes, ["prepare", "process"]);
 });
 
 test("the independent scheduler wakes at the exact batch start and hands off once after preparation succeeds", async () => {
-  const window = preMatchBatchWindow(day, day), queue = stageQueue(), controller = new AbortController();
+  const window = preMatchBatchWindow(day, day, 90), queue = stageQueue(), controller = new AbortController();
   const logs = [], wakes = [];
   const prepareId = durableJobId(preMatchBatchStageEnvelope(window, "prepare"));
   let now = window.startAt - 5_000;
@@ -186,7 +226,7 @@ test("the independent scheduler wakes at the exact batch start and hands off onc
 });
 
 test("the independent scheduler retries a transient database failure without repeating identical logs", async () => {
-  const window = preMatchBatchWindow(day, day), queue = stageQueue(), controller = new AbortController();
+  const window = preMatchBatchWindow(day, day, 90), queue = stageQueue(), controller = new AbortController();
   const logs = [];
   let now = window.startAt, attempts = 0, waits = 0;
   const inspect = queue.inspect;
@@ -213,11 +253,11 @@ test("expired, failed and never recorded preparation cannot enqueue processing",
     assert.equal(progress.prepare.state, state);
     assert.equal(progress.process, null);
   }
-  assert.deepEqual(queue.writes, ["prepare"]);
+  assert.deepEqual(queue.writes, ["prepare", "prepare-early"]);
 });
 
 test("handlers verify policy, preserve the cutoff and require the preparation receipt before processing", async () => {
-  const window = preMatchBatchWindow(day, day), queue = stageQueue(), calls = [];
+  const window = preMatchBatchWindow(day, day, 90), queue = stageQueue(), calls = [];
   let now = window.startAt, enabled = true;
   const definition = createPreMatchBatchStageJob({
     queue, windowForDate: date => enabled ? preMatchBatchWindow(date, day, 60) : null, now: () => now,
@@ -311,6 +351,36 @@ test("preparation retries missing prices without blocking history collection", a
   assert.equal(now, window.prepareDeadlineAt - 60_000);
 });
 
+test("forecast readiness short-circuits proven play and reports independent history and odds gaps otherwise", async () => {
+  const window = preMatchBatchWindow(day), home = { teamId: randomUUID() }, away = { teamId: randomUUID() };
+  const fixtureId = randomUUID(), cycleId = randomUUID(), kickoffAt = window.firstKickoffAt;
+  const member = { cycle: { id: cycleId }, context: { fixtureId, externalFixtureId: 10, home, away, kickoffAt, cutoffAt: window.prepareDeadlineAt } };
+  const observation = { provider: "api-football", fixtureId, cycleId, externalFixtureId: 10, kickoffAt, status: "live",
+    retrievedAt: window.prepareDeadlineAt, providerUpdatedAt: null, actualStartedAt: null, evidenceRef: "verified-play" };
+  const calls = [];
+  let earlyPlay = true;
+  const database = { transaction: (read) => read({ async $queryRaw(query) {
+    const statement = Array.isArray(query) ? query.join("?") : query.sql;
+    if (statement.includes("FROM PredictionPublicationBarrier")) {
+      calls.push("barrier");
+      return earlyPlay ? [{ fixtureId, closedAt: new Date(observation.retrievedAt), recordedAt: new Date(observation.retrievedAt),
+        observationJson: JSON.stringify(observation), validIntegrity: true }] : [];
+    }
+    if (statement.includes("FROM FootballSeason")) calls.push("history");
+    else if (statement.includes("JOIN FixtureOddsState")) calls.push("odds");
+    else assert.fail("unexpected SQL query");
+    return [];
+  } }) };
+  const policy = { policy: defaultOfficialBestPickPolicy, oddsPermitted: () => true };
+  assert.deepEqual(await readPreMatchForecastReadiness(database, member, policy), { eligibilityIssue: "early-play", inputIssues: [] });
+  assert.deepEqual(calls, ["barrier"]);
+  earlyPlay = false;
+  calls.length = 0;
+  assert.deepEqual(await readPreMatchForecastReadiness(database, member, policy),
+    { eligibilityIssue: null, inputIssues: ["insufficient-local-history", "no-verified-pre-match-odds"] });
+  assert.deepEqual(calls, ["barrier", "history", "odds"]);
+});
+
 test("the processor waits for scoped forecast jobs before planning slips", async () => {
   const window = preMatchBatchWindow(day, day);
   let now = window.prepareDeadlineAt;
@@ -337,4 +407,37 @@ test("the processor waits for scoped forecast jobs before planning slips", async
   assert.deepEqual(await work.process(window, context), { status: "succeeded" });
   assert.deepEqual(calls, ["inspect", "wait", "inspect", "slips"]);
   assert.equal(scopedRun.terminal, 0, "The cached run projection does not gate processing.");
+});
+
+test("the dated production workload can be replayed against the 40-minute forecast deadline", async (t) => {
+  const window = preMatchBatchWindow(day), total = 1_011, forecastDeadline = preMatchBatchForecastDeadline(window);
+  // Approximate the dated batch's successful-attempt mean 6.38 s, median 6.26 s and p95 7.61 s.
+  // Every fixture is treated as ready, with a deterministic permutation of the latency distribution.
+  const latency = [[25, 4_900], [50, 6_260], [86, 6_700], [95, 7_610], [99, 9_000], [100, 13_000]];
+  async function replay(lanes, slowdown = 1) {
+    const laneClocks = Array.from({ length: lanes }, () => window.prepareDeadlineAt), completions = [];
+    for (let index = 0; index < total; index++) {
+      const quantile = (index * 73 % total + 0.5) / total * 100;
+      const duration = latency.find(([upper]) => quantile <= upper)[1];
+      const lane = laneClocks.indexOf(Math.min(...laneClocks));
+      laneClocks[lane] += Math.round(duration * slowdown);
+      if (laneClocks[lane] < forecastDeadline) completions.push(laneClocks[lane]);
+    }
+    let now = window.prepareDeadlineAt, readyAt = 0;
+    const work = createPreMatchBatchWork({ now: () => now, async pause(ms) { now += ms; },
+      async inspectRun() { return { runId: "synthetic-run", total,
+        terminal: now >= forecastDeadline ? total : completions.filter(at => at <= now).length }; },
+      async processSlips() { readyAt = now; return { status: "succeeded" }; } });
+    const context = { deadlineAt: window.deadlineAt, signal: new AbortController().signal, async checkpoint() {} };
+    assert.deepEqual(await work.process(window, context), { status: "succeeded" });
+    const finishSeconds = Math.round((Math.max(...laneClocks) - window.prepareDeadlineAt) / 1_000);
+    assert.ok(readyAt < window.deadlineAt);
+    t.diagnostic(`${lanes} lanes at ${slowdown}x latency: ${completions.length}/${total} finished, ${finishSeconds}s for full modeled workload`);
+    return completions.length;
+  }
+  assert.ok(await replay(2) < total);
+  assert.equal(await replay(3), total);
+  assert.equal(await replay(4), total);
+  assert.ok(await replay(3, 1.2) < total);
+  assert.equal(await replay(4, 1.2), total);
 });

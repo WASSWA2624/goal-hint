@@ -170,6 +170,7 @@ const fixtureSnapshotBaseSchema = z.strictObject({
   status: z.enum(statuses), score: score.nullable(),
   partialCoverage: z.boolean().optional(),
   cycleId: identity.nullable(), forecast: publicForecastSchema.nullable(),
+  originalOccurrenceRevision: z.uuid().optional(),
   cycle: fixtureCycleSchema.nullable().optional(),
   unavailableMarkets: z.array(unavailableMarketSchema).max(4).optional(),
   update: fixtureUpdateSchema.optional(),
@@ -199,7 +200,15 @@ function refineFixture(value: z.infer<typeof wireFixtureBaseSchema>, context: z.
   const startedOrPlayed = value.status === "live" || isPlayedFinalStatus(value.status);
   const sameOccurrenceVoid = value.cycle?.state === "void" && value.cycle.voidReason?.code === `fixture-${value.status}` &&
     (value.status === "canceled" || value.status === "abandoned" || value.status === "awarded");
-  const frozenStatus = sameOccurrenceVoid || value.cycle?.state === "closed" && (value.status === "scheduled" || startedOrPlayed);
+  const archivedOccurrence = value.originalOccurrenceRevision !== undefined && value.originalOccurrenceRevision === value.forecast?.revisionId &&
+    (sameOccurrenceVoid || value.cycle?.state === "void" && value.status === "postponed" && value.cycle.voidReason?.code === "formal-postponement") &&
+    value.kickoffAt !== null && value.score === null && value.scorePeriod == null &&
+    (!value.featuredPrediction || frozen && value.featuredPrediction.settlementStatus === "void" && !value.featuredPrediction.pricedFallback &&
+      value.featuredPrediction.source === "local-engine" && value.featuredPrediction.featuredQuote != null);
+  if (value.originalOccurrenceRevision !== undefined && !archivedOccurrence) {
+    context.addIssue({ code: "custom", message: "An archived occurrence requires the original voided cycle and forecast." });
+  }
+  const frozenStatus = archivedOccurrence || sameOccurrenceVoid || value.cycle?.state === "closed" && (value.status === "scheduled" || startedOrPlayed);
   const featuredStatus = value.featuredPrediction?.pricedFallback
     ? frozenStatus || value.status === "scheduled" && value.cycle?.state === "open"
     : value.status === "scheduled" || frozen && frozenStatus;

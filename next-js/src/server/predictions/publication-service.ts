@@ -4,6 +4,7 @@ import { predictionRunOrder } from "../../domain/prediction-run-order.ts";
 import { isInWindow, utcInstantFromEpochMilliseconds } from "../../domain/calendar.ts";
 import { COMPLETE_LOCAL_FIRST_MARKET_REGISTRY_VERSION } from "../../domain/market-registry.ts";
 import type { SettlementStatus } from "../../domain/market-settlement.ts";
+import { preMatchBatchWorkDeadline } from "../../domain/pre-match-batch.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import { evidenceFingerprint, evidenceSerialize, freezeEvidence } from "../evidence/evidence-input.ts";
 import { createMysqlEvidenceStore } from "../evidence/evidence-mysql-store.ts";
@@ -17,6 +18,7 @@ import { storedCurrentBookmakerQuotes } from "../odds/odds-mysql-store.ts";
 import { publicOddsEnabled } from "../odds/public-odds-policy.ts";
 import { createMysqlModelVersionStore } from "../predictor/predictor-mysql-store.ts";
 import type { SelectionManifest } from "../selection/selection-contract.ts";
+import { parseSelectionPolicy } from "../selection/selection-input.ts";
 import { selectionRunWindow } from "../selection/selection-read.ts";
 import { PredictionHistoryError } from "./history-contract.ts";
 import { historyHash, historyId, historyVersion } from "./history-input.ts";
@@ -106,6 +108,18 @@ export function createRevisionPublicationService(options: Readonly<{
           const envelope = parseJobEnvelope(member.envelopeJson), jobId = durableJobId(envelope);
           if (member.jobId !== jobId || candidate.context.jobId !== jobId || lease.jobId !== jobId ||
             evidenceFingerprint(envelope.refresh) !== evidenceFingerprint(identity)) return publicationFail("invalid-request");
+          const batch = parseSelectionPolicy(run.selectionJson).preMatchBatch;
+          const refreshPayload = envelope.payload as { preMatchBatch?: unknown } | null;
+          if (evidenceFingerprint(batch ?? null) !== evidenceFingerprint(manifest.preMatchBatch ?? null) ||
+            evidenceFingerprint(batch ?? null) !== evidenceFingerprint(refreshPayload?.preMatchBatch ?? null)) return publicationFail("invalid-request");
+          let batchDeadline: number | null = null;
+          if (batch) {
+            batchDeadline = preMatchBatchWorkDeadline(batch.window, entry.kickoffAt);
+            if (batchDeadline === null || envelope.expiresAt !== batchDeadline || envelope.notBefore < batch.processNotBefore ||
+              context.kickoffAt !== entry.kickoffAt || Object.values(candidate.markets).some(item => item.available &&
+                (item.market.source !== "local-engine" || item.provenance.kind !== "local-engine"))) return publicationFail("invalid-request");
+            if (now >= batchDeadline || now < envelope.notBefore) return publicationFail("eligibility-expired");
+          }
           const fixture = await tx.footballFixture.findUniqueOrThrow({ where: { id: context.fixtureId } });
           const cycle = await storedCycle(tx, identity.cycleId);
           if (!cycle || cycle.fixtureId !== fixture.id || fixture.externalId !== BigInt(context.externalFixtureId) ||
@@ -262,7 +276,7 @@ export function createRevisionPublicationService(options: Readonly<{
             if (quoteCapture && (!options.quotes || !provenTrue(options.quotes.verify))) return publicationFail("eligibility-expired");
             if (impliedSnapshot && (finished - impliedSnapshot.confirmedAt > impliedSnapshot.freshnessMs ||
                 impliedSnapshot.snapshots.some((snapshot) => snapshot.retainUntil <= finished))) return publicationFail("eligibility-expired");
-            if (finished < now || finished >= cycle.cutoffAt || finished - input.observation.retrievedAt > policy.maxObservationAgeMs ||
+            if (finished < now || finished >= Math.min(cycle.cutoffAt, batchDeadline ?? Infinity) || finished - input.observation.retrievedAt > policy.maxObservationAgeMs ||
               Object.values(candidate.markets).some((item) => item.available && (!publicationSourceIsFresh(item.timestamps, policy.sources[item.market.source], finished) ||
                 item.provenance.kind === "ai" && !publicationSourceIsFresh(item.timestamps, item.provenance.outputTiming, finished)))) return publicationFail("eligibility-expired");
           }

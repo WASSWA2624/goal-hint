@@ -36,6 +36,26 @@ export function publicFixtureCohortScope(range: ReportingDateRange, competitionI
   embargoRunIds: readonly string[] = []) {
   return Prisma.sql`${publicFixtureScope(competitionIds, completedOnly, embargoRunIds)} AND f.kickoff>=${new Date(range.window.startInclusive)} AND f.kickoff<${new Date(range.window.endExclusive)}`;
 }
+
+/** Apply the same fixture filters to either the current kickoff or a stored occurrence. */
+function feedFixtureFilters(query: FeedQuery, range: ReportingDateRange, competitionIds: readonly number[], completedOnly: boolean,
+  embargoRunIds: readonly string[], kickoff: Prisma.Sql, status: Prisma.Sql) {
+  const timeWindows = query.time ? kickoffTimeWindows(range, query.time) : null;
+  const days = query.time ? kickoffTimeWindows(range, { ...query.time, from: "00:00", to: "23:59" }) : null;
+  const inWindows = (windows: readonly { start: number; end: number }[]) => windows.length
+    ? Prisma.sql`(${Prisma.join(windows.map((window) => Prisma.sql`(${kickoff}>=${new Date(window.start)} AND ${kickoff}<${new Date(window.end)})`), " OR ")})`
+    : Prisma.sql`FALSE`;
+  const dateWindow = days ? inWindows(days) : inWindows([{ start: range.window.startInclusive, end: range.window.endExclusive }]);
+  const scope = Prisma.sql`${publicFixtureScope(competitionIds, false, embargoRunIds)} AND ${dateWindow}
+    ${completedOnly ? Prisma.sql`AND ${status} IN (${Prisma.join(completedFixtureStatuses)})` : Prisma.empty}`;
+  const filters = [scope];
+  if (timeWindows) filters.push(inWindows(timeWindows));
+  if (query.leagues.length > 0) filters.push(Prisma.sql`l.id IN (${Prisma.join(query.leagues)})`);
+  if (query.countries.length > 0) filters.push(Prisma.sql`l.country IN (${Prisma.join(query.countries)})`);
+  if (query.status !== "all") filters.push(query.status === "finished"
+    ? Prisma.sql`${status} IN (${Prisma.join(playedFinalFixtureStatuses)})` : Prisma.sql`${status}=${query.status}`);
+  return { scope, filters };
+}
 /** Fixture f is supplied by the caller; these aliases are shared by feed and market inventory. */
 export const feedFixtureRelations = Prisma.sql`JOIN FootballSeason s ON s.id=f.seasonId JOIN FootballCompetition l ON l.id=s.competitionId
   LEFT JOIN PredictionCycle c ON c.id=f.activeCycleId AND c.fixtureId=f.id`;
@@ -68,6 +88,19 @@ function liveProgressOrder(): Prisma.Sql {
   return Prisma.sql`CASE WHEN f.status='live' THEN ${phase} END DESC,
     CASE WHEN ${running} THEN ${elapsed} END DESC,
     CASE WHEN ${running} AND ${elapsed} IS NOT NULL THEN COALESCE(${stoppage},0) END DESC`;
+}
+
+export function feedFixtureOrder(query: FeedQuery, kickoff: Prisma.Sql, status: Prisma.Sql, probability: Prisma.Sql): Prisma.Sql {
+  const descending = query.sort.direction === "desc";
+  const kickoffOrder = descending ? Prisma.sql`${kickoff} DESC, f.id DESC` : Prisma.sql`${kickoff} ASC, f.id ASC`;
+  const liveFirst = query.sort.by === "live-first";
+  return query.sort.by === "probability"
+    ? Prisma.sql`${probability} IS NULL ASC, ${probability} ${descending ? Prisma.sql`DESC` : Prisma.sql`ASC`}, ${kickoff} ASC, f.id ASC`
+    : liveFirst && query.status === "all" ? Prisma.sql`CASE ${status} WHEN 'live' THEN 0 WHEN 'scheduled' THEN 1 ELSE 2 END,
+      ${liveProgressOrder()}, CASE WHEN ${status}='scheduled' THEN ${kickoff} IS NULL END ASC,
+      CASE WHEN ${status}='scheduled' THEN ${kickoff} END ASC, ${kickoffOrder}`
+    : liveFirst && query.status === "live" ? Prisma.sql`${liveProgressOrder()}, ${kickoffOrder}`
+    : liveFirst && query.status === "scheduled" ? Prisma.sql`${kickoff} IS NULL ASC, ${kickoff} ASC, f.id ASC` : kickoffOrder;
 }
 
 /** The effective display permission keeps the SQL join and filter in sync with the record prices. */
@@ -118,19 +151,7 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
   // The provider equality is low-selectivity across a season archive. Keep this
   // date-bounded read on the kickoff index instead of scanning every provider row.
   const cohortJoins = Prisma.sql`FROM FootballFixture f FORCE INDEX (FootballFixture_kickoff_idx) ${feedFixtureRelations}`;
-  const timeWindows = query.time ? kickoffTimeWindows(range, query.time) : null;
-  const days = query.time ? kickoffTimeWindows(range, { ...query.time, from: "00:00", to: "23:59" }) : null;
-  const inWindows = (windows: { start: number; end: number }[]) => windows.length
-    ? Prisma.sql`(${Prisma.join(windows.map((window) => Prisma.sql`(f.kickoff>=${new Date(window.start)} AND f.kickoff<${new Date(window.end)})`), " OR ")})`
-    : Prisma.sql`FALSE`;
-  const scope = days ? Prisma.sql`${publicFixtureScope(competitionIds, completedOnly, embargoRunIds)} AND ${inWindows(days)}`
-    : publicFixtureCohortScope(range, competitionIds, completedOnly, embargoRunIds);
-  const filters: Prisma.Sql[] = [scope];
-  if (timeWindows) filters.push(inWindows(timeWindows));
-  if (query.leagues.length > 0) filters.push(Prisma.sql`l.id IN (${Prisma.join(query.leagues)})`);
-  if (query.countries.length > 0) filters.push(Prisma.sql`l.country IN (${Prisma.join(query.countries)})`);
-  if (query.status !== "all") filters.push(query.status === "finished"
-    ? Prisma.sql`f.status IN (${Prisma.join(playedFinalFixtureStatuses)})` : Prisma.sql`f.status=${query.status}`);
+  const { scope, filters } = feedFixtureFilters(query, range, competitionIds, completedOnly, embargoRunIds, Prisma.sql`f.kickoff`, Prisma.sql`f.status`);
   const cohortFilters = [...filters];
   if (exactOutcome) filters.push(displayAvailable);
   if (requireExactPrice) filters.push(providerOdds ? Prisma.sql`${displayPrice} IS NOT NULL` : Prisma.sql`FALSE`);
@@ -186,16 +207,7 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
       ranking = matched.order;
     }
   }
-  const descending = query.sort.direction === "desc";
-  const kickoffOrder = descending ? Prisma.sql`f.kickoff DESC, f.id DESC` : Prisma.sql`f.kickoff ASC, f.id ASC`;
-  const liveFirst = query.sort.by === "live-first";
-  const order = query.sort.by === "probability"
-    ? Prisma.sql`${displayProbability} IS NULL ASC, ${displayProbability} ${descending ? Prisma.sql`DESC` : Prisma.sql`ASC`}, f.kickoff ASC, f.id ASC`
-    : liveFirst && query.status === "all" ? Prisma.sql`CASE f.status WHEN 'live' THEN 0 WHEN 'scheduled' THEN 1 ELSE 2 END,
-      ${liveProgressOrder()}, CASE WHEN f.status='scheduled' THEN f.kickoff IS NULL END ASC,
-      CASE WHEN f.status='scheduled' THEN f.kickoff END ASC, ${kickoffOrder}`
-    : liveFirst && query.status === "live" ? Prisma.sql`${liveProgressOrder()}, ${kickoffOrder}`
-    : liveFirst && query.status === "scheduled" ? Prisma.sql`f.kickoff IS NULL ASC, f.kickoff ASC, f.id ASC` : kickoffOrder;
+  const order = feedFixtureOrder(query, Prisma.sql`f.kickoff`, Prisma.sql`f.status`, displayProbability);
   // `searchJoin` belongs to the filtered reads only: known counts and league options keep the whole date cohort.
   // Availability counts and kickoff/live-first pagination need only the existence of an
   // eligible pick. They do not need probability/price ranking across the cohort.
@@ -224,7 +236,7 @@ const feedSearchWords = 16;
  *   competition name ("Leeds" for "Leeds United", either team of "Barcelona vs Real Madrid"); a country alone never does;
  * - it is exact when every word is matched directly, otherwise a similar result;
  * - exact fixtures come first, then fixtures covering more words, then the best single relevance, then the chosen sort. */
-function searchMatches(search: FeedSearch, range: ReportingDateRange) {
+function searchMatches(search: FeedSearch, range: ReportingDateRange, directFixture = false) {
   const grouped = (identities: FeedSearch["teams"]) => {
     // Broad country/name matches share values. Grouped IN predicates avoid one CASE branch per club.
     const groups = new Map<bigint, string[]>();
@@ -245,18 +257,37 @@ function searchMatches(search: FeedSearch, range: ReportingDateRange) {
     candidates.push(Prisma.sql`sf.homeTeamId IN (${ids})`, Prisma.sql`sf.awayTeamId IN (${ids})`);
   }
   if (search.competitions.length > 0) candidates.push(Prisma.sql`ss.competitionId IN (${Prisma.join(search.competitions.map((item) => item.id))})`);
-  const join = Prisma.sql`JOIN (SELECT sf.id AS fixtureId, ${packed(Prisma.sql`sf.homeTeamId`, teams)} AS home,
+  const join = directFixture ? Prisma.empty : Prisma.sql`JOIN (SELECT sf.id AS fixtureId, ${packed(Prisma.sql`sf.homeTeamId`, teams)} AS home,
       ${packed(Prisma.sql`sf.awayTeamId`, teams)} AS away, ${packed(Prisma.sql`ss.competitionId`, competitions)} AS competition
     FROM FootballFixture sf JOIN FootballSeason ss ON ss.id=sf.seasonId
     WHERE sf.kickoff>=${new Date(range.window.startInclusive)} AND sf.kickoff<${new Date(range.window.endExclusive)}
       AND (${Prisma.join(candidates, " OR ")})) sm ON sm.fixtureId=f.id`;
-  const all = 2 ** search.words - 1, mask = Prisma.sql`(sm.home | sm.away | sm.competition)`;
+  const [home, away, competition] = directFixture ? [packed(Prisma.sql`f.homeTeamId`, teams), packed(Prisma.sql`f.awayTeamId`, teams),
+    packed(Prisma.sql`l.id`, competitions)] : [Prisma.sql`sm.home`, Prisma.sql`sm.away`, Prisma.sql`sm.competition`];
+  const all = 2 ** search.words - 1, mask = Prisma.sql`(${home} | ${away} | ${competition})`;
   const covered = Prisma.sql`(${mask} & ${all})`, direct = Prisma.sql`((${mask} >> 16) & ${all})`;
   const stands = search.distinctive === 0 ? Prisma.sql`${covered}=${all}`
     : Prisma.sql`(${covered}=${all} OR ((${mask} >> 32) & ${search.distinctive})<>0)`;
   const exact = Prisma.sql`${direct}=${all}`;
   return { join, stands, exact,
-    order: Prisma.sql`${exact} DESC, BIT_COUNT(${covered}) DESC, GREATEST(sm.home >> 48, sm.away >> 48, sm.competition >> 48) DESC` };
+    order: Prisma.sql`${exact} DESC, BIT_COUNT(${covered}) DESC, GREATEST(${home} >> 48, ${away} >> 48, ${competition} >> 48) DESC` };
+}
+
+export type OfficialFixtureScope = Readonly<{ query: FeedQuery; range: ReportingDateRange; competitionIds: readonly number[];
+  search: FeedSearch | null; completedOnly?: boolean | undefined; embargoRunIds: readonly string[] }>;
+
+export function officialOccurrenceFilters({ query, range, competitionIds, search, completedOnly, embargoRunIds }: OfficialFixtureScope,
+  kickoff: Prisma.Sql, status: Prisma.Sql) {
+  const { filters } = feedFixtureFilters(query, range, competitionIds, completedOnly ?? false, embargoRunIds, kickoff, status);
+  let matches: ReturnType<typeof searchMatches> | null = null;
+  if (search) {
+    if (search.words < 1 || search.words > feedSearchWords || !search.teams.length && !search.competitions.length) filters.push(Prisma.sql`FALSE`);
+    else {
+      matches = searchMatches(search, range, true);
+      filters.push(matches.stands);
+    }
+  }
+  return { where: Prisma.join(filters, " AND "), exact: matches?.exact ?? null, searchOrder: matches?.order ?? null };
 }
 
 /** Three batched reads cover the whole range (latest receipt per day, latest run attempt per day, and which of those

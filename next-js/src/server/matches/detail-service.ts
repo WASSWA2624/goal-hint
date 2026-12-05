@@ -1,5 +1,6 @@
 import "server-only";
 
+import { bestSlipKickoffBufferMs } from "../../domain/best-slip-publication-hour.ts";
 import { getReportingDate, utcInstantFromEpochMilliseconds, validateReportingDateRange, type Clock } from "../../domain/calendar.ts";
 import { storedMatchDetailResponseSchema, type StoredMatchDetailResponse } from "../../domain/match-detail.ts";
 import { total15MarketKey, type Total15Odds } from "../../domain/extended-markets.ts";
@@ -36,8 +37,20 @@ import { eligibleFrozenFeaturedStatus, readFrozenLocalFeaturedPicks } from "./fr
 import { readExactMatchDetailPicks } from "./detail-pick-read.ts";
 import { readPricedForecastFallbacks } from "./priced-forecast-fallback.ts";
 import { forecastEmbargoRunIds, forecastVisibilityPhase, visibleForecastDisplay } from "./forecast-embargo.ts";
+import { readAcceptedBatchOfficialPicks, type AcceptedBatchOfficialPick } from "./batch-official-picks.ts";
+import type { StoredMatchFeedRecord } from "../../domain/match-feed.ts";
+import type { StoredRevision } from "../predictions/history-contract.ts";
 
 export { canonicalMatchSlug } from "../../domain/match-slug.ts";
+
+const archivedBatchVoidReasons = ["formal-postponement", "fixture-canceled", "fixture-abandoned", "fixture-awarded"];
+
+function detailBatchOccurrenceMatches(batch: AcceptedBatchOfficialPick, fixture: StoredMatchFeedRecord, revision: StoredRevision) {
+  const { kickoffAt, home, away } = revision.candidate.context.context;
+  return batch.fixtureId === fixture.fixtureId && batch.cycleId === revision.cycleId &&
+    batch.runId === revision.runId && batch.revisionId === revision.id && batch.kickoffAt === kickoffAt &&
+    batch.publishedAt === revision.publishedAt && home.teamId === fixture.homeTeam.id && away.teamId === fixture.awayTeam.id;
+}
 
 /** Public readers supply their verified odds permission. */
 export function createMatchDetailService(options: Readonly<{ database: DatabaseRuntime; clock?: Clock; cache?: PublicResponseCache;
@@ -59,7 +72,8 @@ export function createMatchDetailService(options: Readonly<{ database: DatabaseR
           const embargoRunIds = await forecastEmbargoRunIds(tx, asOf);
           const visibleRun = embargoRunIds.length ? { runId: { notIn: embargoRunIds } } : {};
           const readSettlement = createSettlementProjectionReader(tx);
-          const known = await tx.footballFixture.findUnique({ where: { id }, select: { id: true, kickoff: true, activeCycleId: true } });
+          const known = await tx.footballFixture.findUnique({ where: { id }, select: { id: true, kickoff: true, activeCycleId: true,
+            lifecycleState: { select: { actualStartedAt: true } } } });
           if (!known) throw new MatchFeedError("not-found");
           const embargoSetIds = new Set(embargoRunIds.length ? (await tx.predictionSet.findMany({ where: { fixtureId: id,
             runId: { in: embargoRunIds } }, select: { id: true } })).map(({ id: setId }) => setId) : []);
@@ -74,14 +88,27 @@ export function createMatchDetailService(options: Readonly<{ database: DatabaseR
           const currentRevisionId = fixture.forecast?.revisionId ?? null;
           const applicable = !query.cycle && !query.revision;
           const eligibleFrozen = currentRevisionId && eligibleFrozenFeaturedStatus(fixture.status, fixture.cycle?.state);
-          const frozen = eligibleFrozen ? (await readFrozenLocalFeaturedPicks(tx, [id])).get(id) : undefined;
+          const currentRevision = currentDisplay?.revision;
+          // A previously stored fixture-cutoff decision may predate the scoped batch's pinned audit.
+          const currentBatch = applicable && providerOdds && currentRevision && (eligibleFrozen || fixture.status === "scheduled")
+            ? (await readAcceptedBatchOfficialPicks(tx, [currentRevision.id], asOf)).get(currentRevision.id) : undefined;
+          const batchDecision = currentBatch && currentRevision && detailBatchOccurrenceMatches(currentBatch, fixture, currentRevision) &&
+            (known.lifecycleState?.actualStartedAt == null || currentBatch.publishedAt < known.lifecycleState.actualStartedAt.getTime()) &&
+            fixture.kickoffAt !== null && (fixture.kickoffAt === currentBatch.kickoffAt ||
+              fixture.kickoffAt - currentBatch.publishedAt > bestSlipKickoffBufferMs) ? currentBatch.decision : null;
+          const frozen = eligibleFrozen && !currentBatch ? (await readFrozenLocalFeaturedPicks(tx, [id])).get(id) : undefined;
           if (applicable) {
-            if (frozen) fixture.featuredDecisionFrozen = true;
-            const fallback = providerOdds && eligibleFrozen && frozen?.status !== "priced"
-              ? (await readPricedForecastFallbacks(tx, [id], asOf, providerOdds)).get(id) : undefined;
-            fixture.featuredPrediction = providerOdds && frozen?.status === "priced" ? toFeaturedLocalDecision(frozen) : fallback ?? null;
+            if (currentBatch) {
+              if (eligibleFrozen) fixture.featuredDecisionFrozen = true;
+              fixture.featuredPrediction = batchDecision?.status === "priced" ? toFeaturedLocalDecision(batchDecision) : null;
+            } else if (eligibleFrozen || fixture.cycle?.state !== "open" || fixture.status !== "scheduled") {
+              if (frozen) fixture.featuredDecisionFrozen = true;
+              const fallback = providerOdds && eligibleFrozen && frozen?.status !== "priced"
+                ? (await readPricedForecastFallbacks(tx, [id], asOf, providerOdds)).get(id) : undefined;
+              fixture.featuredPrediction = providerOdds && frozen?.status === "priced" ? toFeaturedLocalDecision(frozen) : fallback ?? null;
+            }
           }
-          const replay = applicable && fixture.kickoffAt !== null &&
+          const replay = applicable && !currentBatch && fixture.kickoffAt !== null &&
             (!currentRevisionId || fixture.cycle?.state === "closed") && (fixture.status === "live" || isPlayedFinalStatus(fixture.status))
             ? projectRetrospectiveForecast(fixture, (await readNovemberReplayProjections(tx, [id])).get(id), "en", undefined, providerOdds) : null;
           if (replay?.card) fixture.retrospective = replay.card;
@@ -117,14 +144,25 @@ export function createMatchDetailService(options: Readonly<{ database: DatabaseR
             .filter((source) => source.reuse.retainUntil >= asOf).map((source) => source.reuse.retainUntil + 1));
           const snapshot = revision && display ? await publicDetailSnapshot(tx, revision, display.cycle, currentRevisionId, evidence!.snapshot,
             asOf, options.cache, readSettlement, embargoSetIds) : null;
+          const selectedBatch = !applicable && providerOdds && revision && snapshot?.applicability === "void" &&
+            display?.cycle.voidReason && archivedBatchVoidReasons.includes(display.cycle.voidReason)
+            ? (await readAcceptedBatchOfficialPicks(tx, [revision.id], asOf)).get(revision.id) : undefined;
+          const selectedDecision = selectedBatch && revision && detailBatchOccurrenceMatches(selectedBatch, fixture, revision) &&
+            (fixture.cycleId !== selectedBatch.cycleId || known.lifecycleState?.actualStartedAt == null ||
+              selectedBatch.publishedAt < known.lifecycleState.actualStartedAt.getTime()) ? selectedBatch.decision : null;
+          const selectedPick = selectedDecision?.status === "priced" ? toFeaturedLocalDecision(selectedDecision) : null;
+          const selectedFeaturedPrediction = selectedBatch && selectedPick ? { revisionId: selectedBatch.revisionId,
+            kickoffAt: selectedBatch.kickoffAt, pick: { ...selectedPick, settlementStatus: "void" as const } } : undefined;
           const [odds, extendedMarkets] = await Promise.all([
             storedFixtureOddsGroups(tx, id, providerOdds && !!snapshot?.markets.length),
             extendedMarketsEnabled && revision && display && snapshot?.applicability === display.mode && display.revision?.id === revision.id &&
               (display.cycle.state === "open" ? display.cycle.currentSetId : display.cycle.lockedSetId) === revision.id
               ? readExtendedMarketSnapshot(tx, display, { enabled: true }) : null,
           ]);
+          const sameRevision = snapshot !== null && snapshot.revisionId === currentRevisionId;
+          const official = selectedDecision ?? (sameRevision ? currentBatch ? batchDecision : frozen : null);
           const exactPicks = query.cycle && !snapshot ? undefined : await readExactMatchDetailPicks(tx, id, snapshot, extendedMarkets,
-            snapshot !== null && snapshot.revisionId === currentRevisionId && frozen?.status === "priced" ? frozen : undefined);
+            official?.status === "priced" ? official : undefined);
           const latestRevision = query.revisionAnchor === null ? await tx.predictionSet.findFirst({ where: { fixtureId: id, ...visibleRun },
             orderBy: { fixtureRevision: "desc" }, select: { fixtureRevision: true } }) : null;
           const latestCycle = query.cycleAnchor === null ? await tx.predictionCycle.findFirst({ where: { fixtureId: id }, orderBy: { ordinal: "desc" }, select: { ordinal: true } }) : null;
@@ -161,6 +199,7 @@ export function createMatchDetailService(options: Readonly<{ database: DatabaseR
             run, odds, route: { fixtureId: id, slug, path: matchHref(id, slug, "en") },
             currentRevisionId, selection: query.revision ? "revision" : query.cycle ? "cycle" : "applicable",
             selectedCycle: display ? publicDetailCycle(display.cycle, embargoSetIds) : null, snapshot,
+            ...(selectedFeaturedPrediction && { selectedFeaturedPrediction }),
             ...(extendedMarketsEnabled ? { extendedMarkets } : {}), ...(replay ? { retrospectiveMarkets: replay.markets } : {}),
             ...(exactPicks === undefined ? {} : { exactPicks }),
             history: { limit: query.limit, revisions: { anchor: anchors.revision, entries: revisions,
@@ -172,25 +211,27 @@ export function createMatchDetailService(options: Readonly<{ database: DatabaseR
         } catch (error) { if (error instanceof MatchFeedError) refused = error; throw error; }
       }, { isolationLevel: "RepeatableRead", maxWait: 5000, timeout: 30_000 });
       const descriptor = publicCacheDescriptor({ kind: "detail", locale: "en", now: asOf, fixtureId: id,
-        query: { id, projection: 21, forecastVisibility: forecastVisibilityPhase(asOf), providerOdds, extendedMarketsEnabled, ...query },
+        query: { id, projection: 22, forecastVisibility: forecastVisibilityPhase(asOf), providerOdds, extendedMarketsEnabled, ...query },
         parse: (value) => storedMatchDetailResponseSchema.parse(value) });
       const response = options.cache ? await options.cache.read({ ...descriptor, validUntil: () => permissionDeadline }, read) : await read();
       const historical = response.selection !== "applicable", kickoffAt = response.fixture.kickoffAt;
       const total15Available = response.extendedMarkets?.markets.some(({ key, source }) => key === total15MarketKey && source !== "market-implied");
       if (!historical && response.fixture.status === "scheduled") {
+        // The cached snapshot resolves a scoped batch's audit, including an explicit abstention.
+        const needsUpcomingPick = response.fixture.cycle?.state === "open" && response.fixture.featuredPrediction === undefined;
         const [[entry], quotes, featured] = kickoffAt !== null && kickoffAt > asOf ? await Promise.all([
           providerOdds ? options.database.query((tx) => storedUpcomingOddsForFixtures(tx, [id], asOf)).catch(() => []) : [],
           providerOdds ? options.database.transaction((tx) => storedCurrentBookmakerQuotes(tx, [{ fixtureId: id, kickoffAt }], asOf),
             { isolationLevel: "RepeatableRead", maxWait: 2_000, timeout: 5_000 }).then((read) => read.get(id)).catch(() => undefined)
             : undefined,
-          providerOdds && response.fixture.cycle?.state === "open" ? options.database.transaction(
+          providerOdds && needsUpcomingPick ? options.database.transaction(
             (tx) => readUpcomingFeaturedOutcomes(tx, [response.fixture], asOf, providerOdds),
             { isolationLevel: "RepeatableRead", maxWait: 2_000, timeout: 5_000 }).then((read) => read.get(id)).catch(() => undefined) : undefined,
         ]) : [[], null, undefined] as const;
         const marketOdds = entry?.kickoffAt === kickoffAt ? entry.observation : null;
         const extendedOdds = total15Available ? total15OddsForBookmaker(quotes) : null;
         const withObservation = { ...response.fixture, ...(providerOdds ? { marketOdds } : {}) };
-        const featuredPrediction = response.fixture.cycle?.state === "open" ? featured ?? null : response.fixture.featuredPrediction;
+        const featuredPrediction = needsUpcomingPick ? featured ?? null : response.fixture.featuredPrediction;
         const fixture = { ...withObservation, featuredPrediction };
         const compact = { ...response, asOf, fixture, ...(extendedOdds ? { extendedOdds } : {}) };
         const bytes = Buffer.byteLength(JSON.stringify(compact), "utf8");

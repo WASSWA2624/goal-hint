@@ -27,7 +27,8 @@ export type FeaturedSlipCursor = Readonly<{ kickoffAt: number; fixtureId: string
 
 export type SlipCohortReader = (parameters: FeedParameters,
   context: Readonly<{ locale?: string; primaryBookmakerOnly?: boolean; featured?: boolean; total15?: "include" | "only";
-    minimumKickoffLeadMs?: number; includeAdditionalFeaturedGoals?: boolean; currentForecastsOnly?: true; forecastRunId?: string;
+    minimumKickoffLeadMs?: number; includeAdditionalFeaturedGoals?: boolean; officialFeaturedOnly?: true;
+    currentForecastsOnly?: true; forecastRunId?: string; acceptedBatchOnly?: true;
     automaticPage?: Readonly<{ day: ReportingDate; after?: FeaturedSlipCursor }>;
     additionalGoals?: Readonly<{ keys: readonly AdditionalSlipGoalMarketKey[]; only: boolean }> }>, clock: Clock) => Promise<SlipCohort>;
 
@@ -84,6 +85,8 @@ export function createStoredSlipCohort(options: Readonly<{
     return database.transaction(async (tx) => {
       const search = await storedFeedSearch(tx, query.search, range, configured, query.locale);
       const featured = context.featured === true;
+      const batchRunId = context.acceptedBatchOnly ? context.forecastRunId : undefined;
+      if (context.acceptedBatchOnly && (!featured || !batchRunId)) throw new MatchFeedError("unavailable");
       // The private slip planner and its targeted odds job can prepare against the staged cohort.
       const embargoRunIds = context.currentForecastsOnly ? [] : await forecastEmbargoRunIds(tx, asOf);
       const primaryOnly = !featured && context.primaryBookmakerOnly === true;
@@ -100,6 +103,12 @@ export function createStoredSlipCohort(options: Readonly<{
       // Expired rows can still be scheduled in storage. Exclude them before counting toward the decision cohort.
       const eligibility = preMatchSlipEligibility(asOf, context.minimumKickoffLeadMs);
       const requiredRun = context.forecastRunId ? Prisma.sql`AND rp.runId=${context.forecastRunId}` : Prisma.empty;
+      // Prefilter the strict cohort before hydration. The reader still verifies the audited decision and exact quotes.
+      const officialOnly = batchRunId ? Prisma.sql`AND EXISTS (
+        SELECT 1 FROM OfficialBestPickRevision decision WHERE decision.revisionId=rp.id AND decision.decidedAt=rp.publishedAt
+          AND decision.status='priced')` : featured && context.officialFeaturedOnly ? Prisma.sql`AND (
+        SELECT decision.status FROM OfficialBestPickRevision decision WHERE decision.revisionId=rp.id AND decision.decidedAt<=${new Date(asOf)}
+        ORDER BY decision.decidedAt DESC, decision.sequence DESC LIMIT 1)='priced'` : Prisma.empty;
       const automatic = featured ? context.automaticPage : undefined;
       const after = automatic?.after;
       const cursor = after ? Prisma.sql`AND (f.kickoff > ${new Date(after.kickoffAt)}
@@ -112,7 +121,7 @@ export function createStoredSlipCohort(options: Readonly<{
           AND ${new Date(`${addReportingDays(automatic.day, 1)}T00:00:00Z`)})` : Prisma.empty;
       const order = automatic ? Prisma.sql`f.kickoff ASC, f.id ASC` : sql.order;
       const rows = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT f.id ${sql.joins} ${goals} ${sql.searchJoin}
-        WHERE (${where}) AND ${eligibility} ${requiredRun} ${cursor} ${unused}
+        WHERE (${where}) AND ${eligibility} ${requiredRun} ${officialOnly} ${cursor} ${unused}
         ORDER BY ${order} LIMIT ${slipCohortRules.maximumRecords + 1}`);
       if (rows.length > slipCohortRules.maximumRecords + 1 || new Set(rows.map((row) => row.id)).size !== rows.length) {
         throw new MatchFeedError("unavailable");
@@ -140,7 +149,8 @@ export function createStoredSlipCohort(options: Readonly<{
         });
         records.push(...batch);
         if (featured) {
-          featuredSelections.push(...await readFeaturedSlipSelections(tx, batch, asOf, undefined, context.includeAdditionalFeaturedGoals));
+          featuredSelections.push(...await readFeaturedSlipSelections(tx, batch, asOf, undefined, context.includeAdditionalFeaturedGoals,
+            context.officialFeaturedOnly, batchRunId));
           for (const { fixtureId } of batch) selectionPrices[fixtureId] = [];
         } else if (primaryOnly) Object.assign(selectionPrices, await storedSlipPricePools(tx, batch, asOf, { enabled, primaryBookmakerOnly: true }));
       }

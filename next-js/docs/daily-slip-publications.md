@@ -39,7 +39,7 @@ and continues to check every half hour. The Today view can include still
 actionable rows from the closing set with their original day and rank.
 Explicit dates continue to browse their original publications.
 
-The earliest leg must be inside the release lookahead. Later legs can kick off
+In standalone half-hour mode, the earliest leg must be inside the release lookahead. Later legs can kick off
 through the end of the operational set, including across midnight. One bounded
 search per exact odds band considers same-book combinations across the window.
 The conservative whole-slip win bound ranks first. Equal zero bounds compare
@@ -132,6 +132,10 @@ launcher. The change adds no migration and writes no historical records.
 ## Opt-in batch launcher
 
 Before enabling `GOAL_HINT_PRE_MATCH_BATCH_ENABLED` on the matching football and slips profiles, qualify the staged plan migration and worker grants. Keep one supervised stored publisher under the existing writer lock. Run `node --conditions=react-server src/workers/slips.ts --stored` to let it check every five seconds for an ordinary process receipt between 00:00 and 02:30 Kampala time. One-shot `--stored --once` checks once. A half-hour one-shot launcher can miss a plan completed after 02:00 because the next check at 02:30 is too late. [Migration](../prisma/mariadb/20261205120000_staged_best_slip_plans.sql), [Worker grants](deployment/staged-best-slip-grants.sql), [Publisher command](../src/server/slips/slip-publication-command.ts), [Staged publisher](../src/server/slips/staged-best-slip-plan.ts).
+
+The batch planner starts after the linked forecast jobs reach terminal state. It reads the official Local Engine Best Picks from the accepted publication receipts for that run and checks offers for the same selection. For each half-hour kickoff window it searches its own picks first, then can borrow from the next half hour to reach an unfilled exact odds band. Each band can receive one slip per window and up to 48 in its daily append. Reuse checks span all bands and the next window receives any unallocated picks. A timed-out planner cannot seal partial output, and the ordinary append must pass the 02:30 database clock check. At 03:00 the previous kickoff set is closed to publication. Original legs continue to settle from verified results. When promoting the change, switch the compatible publisher before the football worker starts writing staged plan version 2. The new publisher can read previously sealed plans. [Chronological selector](../src/domain/staged-best-slips.ts), [Append and archive](../src/server/slips/published-slips.ts).
+
+A local replay planned 48 windows from 1,056 priced picks with a simulated 02:25 start. An isolated MySQL check published and browsed 48 chronological slips and rejected an append that crossed 02:30. Verify the actual job receipt and append times after promotion. [Planner regression](../tests/published-slips.test.mjs), [MySQL publication regression](../tests/published-slips.integration.mjs).
 
 The dated exception requires a matching successful process receipt within its 04:00–06:30 work window and the sealed plan before any append from 07:00. The publisher uses that plan's exact combinations and retries against existing archive membership. A 07:30 kickoff can have a released forecast, while its staged slip needs the final database check to occur by 07:00 to retain the full 30-minute lead. A changed forecast, quote or kickoff can also make a staged combination ineligible. Verify the process receipt and the append result independently. [Batch window](../src/domain/pre-match-batch.ts), [Forecast release](../src/server/matches/forecast-embargo.ts), [Archive commit checks](../src/server/slips/published-slips.ts).
 

@@ -85,7 +85,7 @@ test('detail history preserves requested order while batching hydration and hono
   tx.footballFixture = { findUnique: async () => fixture, findUniqueOrThrow: async () => fixture };
   tx.footballImport = { findMany: async () => [] };
   tx.dailyRunImport = { findMany: async () => [] };
-  tx.dailyRun = { findUnique: async () => null, findMany: async () => fixtures.map((entry) => ({ id: entry.row.runId,
+  tx.dailyRun = { findUnique: async () => null, findMany: async ({ where }) => where.slotHour === 4 ? [] : fixtures.map((entry) => ({ id: entry.row.runId,
     eatDate: new Date('2026-10-09T00:00:00Z'), sequence: 20261009n, createdAt: new Date(at) })) };
   tx.predictionSet = { findFirst: async () => { throw new Error('An anchored read queried the latest revision.'); },
     findMany: async () => ordered.map((entry) => ({ id: entry.row.id })) };

@@ -148,7 +148,9 @@ test('Matches page defaults reach the stored read while retaining viewer eligibi
       assert.deepEqual(storedQuery, rendered.query, 'The rendered controls and stored read use the same effective query.');
       assert.deepEqual(storedQuery.dates, { kind: parameters.when ?? 'today' });
       assert.deepEqual(storedQuery.sort, { by: 'kickoff', direction: parameters.sort ? 'desc' : 'asc' });
-      assert.equal(storedQuery.picks, parameters.picks ?? 'all');
+      assert.equal(storedQuery.picks, 'best');
+      assert.equal(storedQuery.pricedFixturesOnly, true);
+      assert.equal(storedQuery.matchWindow, true);
       assert.equal(rendered.result.error, 'rate-limited');
     }
   }
@@ -186,11 +188,11 @@ test('Matches and dated archives accept grouping without sending it to stored re
   }
 });
 
-test('only an explicit recommendation filter narrows the page and streamed summary to recommended picks', async () => {
-  for (const [parameters, predicted, expected] of [
-    [{}, 34, 'all'], [{ country: 'England' }, 34, 'all'], [{ page: '2' }, 34, 'all'],
-    [{ picks: 'only' }, 0, 'only'], [{ market: 'total-goals' }, 0, 'all'],
-    [{ result: 'won' }, 0, 'all'], [{ when: 'yesterday' }, 0, 'all'],
+test('every Matches list and streamed summary uses the same official priced pick scope', async () => {
+  for (const [parameters, predicted] of [
+    [{}, 34], [{ country: 'England' }, 34], [{ page: '2' }, 34],
+    [{ picks: 'only' }, 34], [{ market: 'total-goals' }, 7],
+    [{ result: 'won' }, 0], [{ when: 'yesterday' }, 34],
   ]) {
     const queries = [], summaries = [];
     const page = createFeedRoute({ instant: async () => at, policy: closed, document: fullDocument,
@@ -200,13 +202,16 @@ test('only an explicit recommendation filter narrows the page and streamed summa
         return { records: [], total, state: total ? 'ready' : 'no-filter-matches', coverage: { knownFixtures: 192 } };
       }, readSummary: async (scope) => { summaries.push(scope); throw new Error('test stream'); } });
     const rendered = view(await page.Page(props({}, parameters)), 'MatchFeedPage');
-    assert.equal(rendered.query.picks, expected);
+    assert.equal(rendered.query.picks, 'best');
     assert.equal(rendered.result.data.total, predicted);
-    assert.deepEqual(queries.map((input) => input.get('picks')), [expected === 'only' ? 'only' : null]);
-    assert.equal(queries.at(-1).get('country'), parameters.country ?? null);
-    const seed = await rendered.summary;
-    assert.equal(new URL(seed.href, 'https://example.test').searchParams.get('picks'), expected === 'only' ? 'only' : null);
-    assert.equal(summaries.at(-1).get('picks'), expected === 'only' ? 'only' : null);
+    const summaryLink = new URL((await rendered.summary).href, 'https://example.test').searchParams;
+    for (const input of [queries.at(-1), summaries.at(-1), summaryLink]) {
+      assert.equal(input.get('picks'), 'best');
+      assert.equal(input.get('priced'), '1');
+      assert.equal(input.get('matchWindow'), '1');
+      assert.equal(input.get('country'), parameters.country ?? null);
+    }
+    assert.equal(summaryLink.has('result'), false);
   }
 });
 
@@ -215,19 +220,19 @@ test('the list can seed zero pick outcomes for its own generation without starti
   let summaryReads = 0;
   const page = createFeedRoute({ instant: async () => at, policy: closed, document: fullDocument,
     resolveAccess: fullAccess, read: async (input) => {
-      const imported = input.get('when') !== 'tomorrow', total = imported && !input.has('result') ? 192 : 0;
-      const matchingWithMarket = total && input.get('country') === 'England' ? 34 : 0;
+      const imported = input.get('when') !== 'tomorrow';
+      const total = imported && !input.has('result') && input.get('country') === 'England' ? 34 : 0;
       return { records: [], total, state: !imported ? 'data-unavailable' : total ? 'ready' : 'no-filter-matches',
-        coverage: { knownFixtures: imported ? 192 : 0, matchingWithMarket, matchingWithPerformancePick: 0 },
+        coverage: { knownFixtures: imported ? 192 : 0, matchingWithMarket: total, matchingWithPerformancePick: total },
         performanceVersion, asOf: at, access };
     }, readSummary: async () => { summaryReads++; throw new Error('audit unavailable'); } });
   const feed = view(await page.Page(props({}, { result: 'all' })), 'MatchFeedPage');
   const seed = await feed.summary;
-  assert.deepEqual(seed.reply, { performance: { total: 192, won: 0, lost: 0, pending: 0, void: 0, cancelled: 0, unavailable: 192, pricedFallbacks: 0 },
+  assert.deepEqual(seed.reply, { performance: { total: 0, won: 0, lost: 0, pending: 0, void: 0, cancelled: 0, unavailable: 0, provisional: 0 },
     paginationVersion: performanceVersion, asOf: at, access });
   assert.equal(summaryReads, 0);
-  const potentialFallbacks = view(await page.Page(props({}, { result: 'all', country: 'England' })), 'MatchFeedPage');
-  assert.equal((await potentialFallbacks.summary).reply, null);
+  const matchingPicks = view(await page.Page(props({}, { result: 'all', country: 'England' })), 'MatchFeedPage');
+  assert.equal((await matchingPicks.summary).reply, null);
   assert.equal(summaryReads, 1);
   const filtered = view(await page.Page(props({}, { result: 'won' })), 'MatchFeedPage');
   assert.equal((await filtered.summary).reply, null);
@@ -328,7 +333,7 @@ test('validated public filters can stream while redirects and data-dependent sta
   await assert.rejects(page.Page(malformed), missing);
   await assert.rejects(page.Page(distant), missing);
   await assert.rejects(page.Page(props({}, { status: 'live', when: 'yesterday' })), error => error.digest?.startsWith('NEXT_REDIRECT;'));
-  assert.equal(boundary(await page.Page(props({}, { picks: 'only' }))), undefined);
+  assert.ok(boundary(await page.Page(props({}, { picks: 'only' }))));
   assert.equal(boundary(await page.Page(props({}, { page: '2' }))), undefined);
 });
 
@@ -370,7 +375,7 @@ test('Matches and dated archives publish stable, distinct canonicals for each ac
 
 test('client navigations, non-indexing deployments, variants and busy searches keep the 200 in-page retry', async () => {
   for (const [options, query] of [[{ document: rscRequest }, { picks: 'all' }], [{ document: async () => false }, { picks: 'all' }], [{ policy: closed }, { picks: 'all' }],
-    [{}, { picks: 'only' }], [{}, { status: 'finished' }], [{}, { from: '2026-10-20', to: '2026-10-22' }]]) {
+    [{}, { market: 'total-goals' }], [{}, { status: 'finished' }], [{}, { from: '2026-10-20', to: '2026-10-22' }]]) {
     const page = feed(options), element = await page.Page(props({}, query));
     assert.equal(view(element, 'MatchFeedPage').result.error, 'unavailable', JSON.stringify(query));
     assert.equal((await page.generateMetadata(props({}, query))).robots.index, false);

@@ -124,9 +124,10 @@ export function createPreMatchBatchWork(options: Readonly<{
     }
   }
   return {
-    async prepare(window: PreMatchBatchWindow, context: JobHandlerContext): Promise<JobOutcome> {
-      if (!await options.prepareFixtures(window, context)) return retry;
-      const through = Math.min(window.prepareDeadlineAt, context.deadlineAt);
+    async prepare(window: PreMatchBatchWindow, context: JobHandlerContext, segmentEndAt: number = window.prepareDeadlineAt,
+      fixturesPrepared = false): Promise<JobOutcome> {
+      if (!fixturesPrepared && !await options.prepareFixtures(window, context)) return retry;
+      const through = Math.min(segmentEndAt, context.deadlineAt);
       while (through - now() > minute) {
         await collect("odds", options.collectOdds, window, context);
         if (through - now() > minute) await collect("history", options.collectHistory, window, context);
@@ -134,7 +135,7 @@ export function createPreMatchBatchWork(options: Readonly<{
         if (remaining > 0) await pause(Math.min(5 * minute, remaining), context.signal);
       }
       await context.checkpoint();
-      return through < window.prepareDeadlineAt ? retry : complete;
+      return through < segmentEndAt ? retry : complete;
     },
     async process(window: PreMatchBatchWindow, context: JobHandlerContext): Promise<JobOutcome> {
       while (context.deadlineAt - now() > 5_000) {

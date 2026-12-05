@@ -1,14 +1,14 @@
 import "server-only";
 
 import { localFeaturedBookmakerBetIds, type LocalFeaturedBookmakerQuotes } from "../../domain/local-featured-decision.ts";
-import { decideOfficialBestPick, isOfficialBestPickDecision, officialBestPickDecisionSchema, officialBestPickDecisionVersion,
+import { decideOfficialBestPick, isOfficialBestPickDecision, officialBestPickDecisionVersion,
   officialBestPickQuoteIsCurrent, type FeaturedPickDecision, type OfficialBestPickDecision, type OfficialBestPickPolicy } from "../../domain/official-best-pick.ts";
 import { evidenceFingerprint, evidenceSerialize, freezeEvidence } from "../evidence/evidence-input.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 import { storedCurrentBookmakerQuotes } from "../odds/odds-mysql-store.ts";
 import { readFixturePickPredictions, type FixturePickPrediction } from "../predictions/fixture-pick-store.ts";
 import { historyFail } from "../predictions/history-contract.ts";
-import { assertHistorySeal, historyJson, historyTime } from "../predictions/history-read.ts";
+import { parseOfficialDecisionAudit, readAcceptedBatchOfficialPicks, type OfficialDecisionAuditRow } from "./batch-official-picks.ts";
 
 export type OfficialBestPickOptions = Readonly<{ policy: OfficialBestPickPolicy; oddsPermitted(): boolean }>;
 type DecisionOccurrence = Readonly<{ fixtureId: string; revisionId: string; cycleId: string; kickoffAt: number; decisionAt: number }>;
@@ -49,32 +49,15 @@ export function officialPickOutcomes(rows: readonly FixturePickPrediction[], occ
       } }] : []);
 }
 
-type CurrentDecisionRow = {
-  id: string; revisionId: string; fixtureId: string; cycleId: string; decidedAt: Date; decisionVersion: string;
-  status: string; marketKey: string | null; pickKey: string | null; triggerKey: string; decisionJson: unknown; valid: unknown;
-};
-
-function parseAudit(row: CurrentDecisionRow) {
-  assertHistorySeal(row.valid);
-  const decision = officialBestPickDecisionSchema.parse(historyJson(row.decisionJson));
-  const decidedAt = historyTime(row.decidedAt);
-  if (row.id !== evidenceFingerprint({ revisionId: row.revisionId, triggerKey: row.triggerKey, decisionVersion: row.decisionVersion }) ||
-    decision.version !== row.decisionVersion || decision.selectedAt !== decidedAt || decision.status !== row.status ||
-    (decision.status === "priced" ? decision.marketKey !== row.marketKey || decision.selection !== row.pickKey : row.marketKey !== null || row.pickKey !== null))
-    return historyFail("invalid-state");
-  return freezeEvidence({ id: row.id, revisionId: row.revisionId, cycleId: row.cycleId, fixtureId: row.fixtureId,
-    triggerKey: row.triggerKey, decidedAt, decision });
-}
-
 export async function appendOfficialBestPickRevision(tx: Prisma.TransactionClient, input: DecisionOccurrence & Readonly<{ triggerKey: string }>,
   options: OfficialBestPickOptions) {
   const { fixtureId, revisionId, cycleId, kickoffAt, decisionAt, triggerKey } = input;
   const decisionVersion = officialBestPickDecisionVersion, id = evidenceFingerprint({ revisionId, triggerKey, decisionVersion });
-  const [existing] = await tx.$queryRaw<CurrentDecisionRow[]>`SELECT *, integrity = SHA2(CAST(decisionJson AS CHAR CHARACTER SET utf8mb4), 256) AS valid
+  const [existing] = await tx.$queryRaw<OfficialDecisionAuditRow[]>`SELECT *, integrity = SHA2(CAST(decisionJson AS CHAR CHARACTER SET utf8mb4), 256) AS valid
     FROM OfficialBestPickRevision WHERE revisionId = ${revisionId} AND triggerKey = ${triggerKey}`;
   if (existing) {
     if (existing.fixtureId !== fixtureId || existing.cycleId !== cycleId) return historyFail("invalid-state");
-    return parseAudit(existing).decision;
+    return parseOfficialDecisionAudit(existing).decision;
   }
   const decision = await estimateOfficialBestPick(tx, input, options, async () => {
     const quotes = (await storedCurrentBookmakerQuotes(tx, [{ fixtureId, kickoffAt }], decisionAt, localFeaturedBookmakerBetIds)).get(fixtureId);
@@ -103,34 +86,38 @@ export async function appendOfficialBestPickForOdds(tx: Prisma.TransactionClient
   } });
   if (cycle?.state !== "open" || !cycle.currentSetId || cycle.kickoffAt.getTime() !== kickoffAt || cycle.cutoffAt.getTime() <= decisionAt) return;
   const revisionId = cycle.currentSetId;
+  if ((await readAcceptedBatchOfficialPicks(tx, [revisionId], decisionAt)).has(revisionId)) return;
   return appendOfficialBestPickRevision(tx, { fixtureId, kickoffAt, decisionAt, cycleId, revisionId, triggerKey: receiptId }, options);
 }
 
 async function readOfficialFeaturedDecisionAudits(tx: Prisma.TransactionClient, revisionIds: readonly string[], asOf: number) {
-  const audits = new Map<string, ReturnType<typeof parseAudit>>();
+  const audits = new Map<string, ReturnType<typeof parseOfficialDecisionAudit>>();
   const ids = [...new Set(revisionIds)];
   for (let offset = 0; offset < ids.length; offset += 400) {
-    const rows = await tx.$queryRaw<CurrentDecisionRow[]>(Prisma.sql`SELECT *,
+    const rows = await tx.$queryRaw<OfficialDecisionAuditRow[]>(Prisma.sql`SELECT *,
       integrity = SHA2(CAST(decisionJson AS CHAR CHARACTER SET utf8mb4), 256) AS valid FROM (
         SELECT *, ROW_NUMBER() OVER (PARTITION BY revisionId ORDER BY decidedAt DESC, sequence DESC) AS position
         FROM OfficialBestPickRevision WHERE revisionId IN (${Prisma.join(ids.slice(offset, offset + 400))}) AND decidedAt <= ${new Date(asOf)}
       ) ranked WHERE position = 1`);
-    for (const row of rows) audits.set(row.revisionId, parseAudit(row));
+    for (const row of rows) audits.set(row.revisionId, parseOfficialDecisionAudit(row));
   }
   return audits;
 }
 
 export async function readOfficialBestPickFixtureHistory(tx: Prisma.TransactionClient, fixtureId: string) {
-  const rows = await tx.$queryRaw<CurrentDecisionRow[]>`SELECT *,
+  const rows = await tx.$queryRaw<OfficialDecisionAuditRow[]>`SELECT *,
     integrity = SHA2(CAST(decisionJson AS CHAR CHARACTER SET utf8mb4), 256) AS valid
     FROM OfficialBestPickRevision WHERE fixtureId = ${fixtureId} ORDER BY decidedAt DESC, sequence DESC LIMIT 25`;
-  return rows.map(parseAudit);
+  return rows.map(parseOfficialDecisionAudit);
 }
 
 export async function readOfficialFeaturedDecisions(tx: Prisma.TransactionClient, revisionIds: readonly string[], asOf: number) {
-  const audits = await readOfficialFeaturedDecisionAudits(tx, revisionIds, asOf);
-  return new Map<string, OfficialBestPickDecision>([...audits].map(([revisionId, { decision }]) => [revisionId,
+  const batch = await readAcceptedBatchOfficialPicks(tx, revisionIds, asOf);
+  const audits = await readOfficialFeaturedDecisionAudits(tx, revisionIds.filter(id => !batch.has(id)), asOf);
+  const decisions = new Map<string, OfficialBestPickDecision>([...audits].map(([revisionId, { decision }]) => [revisionId,
     decision.status === "priced" && !officialBestPickQuoteIsCurrent(decision.quote, asOf, decision.policy)
       ? freezeEvidence({ version: decision.version, policy: decision.policy, selectedAt: decision.selectedAt, status: "abstained",
         code: "NO_ELIGIBLE_BEST_PICK", reason: "no-verified-odds" }) : decision]));
+  for (const [id, { decision }] of batch) if (decision) decisions.set(id, decision);
+  return decisions;
 }

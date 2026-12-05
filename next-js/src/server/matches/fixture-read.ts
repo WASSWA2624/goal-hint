@@ -1,6 +1,6 @@
 import "server-only";
 
-import { isPlayedFinalStatus } from "../../domain/market-settlement.ts";
+import { isPlayedFinalStatus, type SettlementStatus } from "../../domain/market-settlement.ts";
 import { liveClockFromProvider } from "../../domain/match-card.ts";
 import { marketSelections, type MarketFamily } from "../../domain/markets.ts";
 import { utcInstantFromEpochMilliseconds, type InstantWindow, type UtcInstant } from "../../domain/calendar.ts";
@@ -31,7 +31,9 @@ const fixtureSelect = {
   resultState: { select: { resultId: true, lastVerifiedAt: true, nextCheckAt: true, delayReason: true } }, lifecycleState: { select: { issue: true } },
 } satisfies Prisma.FootballFixtureSelect;
 type FeedFixture = Prisma.FootballFixtureGetPayload<{ select: typeof fixtureSelect }>;
-type FeedPriceOptions = Readonly<{ prices?: boolean; preferRecommendation?: boolean; asOf?: UtcInstant; embargoRunIds?: readonly string[] }>;
+type OriginalFeedOccurrence = Readonly<{ kickoffAt: number; cycleId: string; revisionId: string; status: SettlementStatus; rescheduled: boolean }>;
+type FeedPriceOptions = Readonly<{ prices?: boolean; preferRecommendation?: boolean; asOf?: UtcInstant; embargoRunIds?: readonly string[];
+  originalOccurrences?: ReadonlyMap<string, OriginalFeedOccurrence> }>;
 type FeedFixtureSource = Readonly<{ fixture: FeedFixture; display: CycleDisplay | null; result: StoredFixtureResult | null;
   settlement: Pick<Awaited<ReturnType<typeof storedSettlementProjection>>, "result" | "cycles"> | null;
   refreshOutcome: string | null; jobState: string | null; priceRows: readonly FixturePriceRow[] }>;
@@ -152,7 +154,20 @@ export async function storedFeedFixtures(tx: Prisma.TransactionClient, ids: read
   if (!ids.length) return [];
   if (ids.length > 100 || new Set(ids).size !== ids.length) return historyFail("invalid-state");
   const embargoRunIds = options.embargoRunIds ?? [];
-  const fixtures = await tx.footballFixture.findMany({ where: { id: { in: [...ids] } }, select: fixtureSelect });
+  const currentFixtures = await tx.footballFixture.findMany({ where: { id: { in: [...ids] } }, select: fixtureSelect });
+  const originalSets = new Map<string, string>();
+  const fixtures = currentFixtures.map((fixture) => {
+    const original = options.originalOccurrences?.get(fixture.id);
+    if (!original) return fixture;
+    originalSets.set(original.cycleId, original.revisionId);
+    if (!original.rescheduled) {
+      if (fixture.activeCycleId !== original.cycleId || fixture.kickoff === null) return historyFail("invalid-state");
+      return fixture;
+    }
+    // A replacement kickoff has its own score and lifecycle. Archive the old prediction on its own occurrence.
+    return { ...fixture, activeCycleId: original.cycleId, kickoff: new Date(original.kickoffAt), status: original.status, providerStatus: null,
+      regulationHome: null, regulationAway: null, regulationVerifiedAt: null, regulationEvidenceRef: null, resultState: null, lifecycleState: null };
+  });
   const fixtureMap = new Map(fixtures.map((fixture) => [fixture.id, fixture]));
   if (fixtureMap.size !== ids.length || ids.some((id) => !fixtureMap.has(id))) return historyFail("invalid-state");
   const cycleIds = fixtures.flatMap((fixture) => fixture.activeCycleId ? [fixture.activeCycleId] : []);
@@ -168,8 +183,8 @@ export async function storedFeedFixtures(tx: Prisma.TransactionClient, ids: read
     SELECT s.id,s.cycleId FROM PredictionSet s WHERE s.cycleId IN (${Prisma.join(retained.map((cycle) => cycle.id))})
       AND s.cycleRevision=(SELECT MAX(p.cycleRevision) FROM PredictionSet p WHERE p.cycleId=s.cycleId)`) : [];
   const retainedMap = new Map(retainedRows.map((row) => [row.cycleId, row.id]));
-  const shown = new Map(cycles.map((cycle) => [cycle.id, cycle.state === "open" ? cycle.currentSetId
-    : cycle.lockedSetId ?? (cycle.state === "void" ? cycle.currentSetId ?? retainedMap.get(cycle.id) ?? null : null)]));
+  const shown = new Map(cycles.map((cycle) => [cycle.id, originalSets.get(cycle.id) ?? (cycle.state === "open" ? cycle.currentSetId
+    : cycle.lockedSetId ?? (cycle.state === "void" ? cycle.currentSetId ?? retainedMap.get(cycle.id) ?? null : null))]));
   const sets = [...new Set([...shown.values()].filter((id): id is string => id !== null))];
   const setRows = sets.length ? await tx.$queryRaw<HistoryRow[]>(Prisma.sql`SELECT r.*,
     r.integrity=SHA2(CONCAT(r.id,':',r.requestHash,':',CAST(r.candidateJson AS CHAR)),256) AS validIntegrity

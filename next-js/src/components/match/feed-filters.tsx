@@ -80,7 +80,6 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
   const appliedGrouping = query.grouping ?? defaultFeedGrouping;
   const count = panelFilterCount(query) + Number(query.status !== "all") + Number(!!query.result)
     + Number(query.dates.kind !== matchFeedPageDefaults.dates.kind)
-    + Number(query.picks !== matchFeedPageDefaults.picks)
     + Number(query.sort.by !== defaultSort.by || query.sort.direction !== defaultSort.direction);
   const marketSummary = feedMarketLabels(messages, draft.query).join(", ") || messages.text("feed.filters.any");
   const readPublishedMarkets = () => { if (!locked) onMarketsOpen?.(draft.query.status); };
@@ -157,7 +156,6 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
       }} /></FloatingField>;
   }
   const resultFilter = draft.query.result;
-  const picksLabel = messages.text("feed.filters.matchScope");
   const nativeQuery = complete ?? query;
   const fixedNativeWindow = nativeQuery.matchWindow === true;
   const native = useMemo(() => {
@@ -194,17 +192,6 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
       applyError={queryTooLong ? messages.text("feed.filters.queryTooLong") : undefined}>
       <DialogContent data-feed-dialog>
         <FilterDialogSection><StatusGroupingFields data-fields data-status-sort-fields>
-          <FloatingField label={picksLabel}>
-            <select name="picks" data-feed-picks aria-label={picksLabel} value={draft.query.picks}
-              onChange={event => {
-                const picks = event.currentTarget.value as FeedQuery["picks"];
-                setDraft(current => ({ ...current, query: { ...current.query, picks, page: 1 } }));
-              }}>
-              <option value="best">{messages.text("feed.filters.bestPicks")}</option>
-              <option value="only" disabled={locked}>{messages.text("feed.filters.availablePicks")}</option>
-              <option value="all">{messages.text("feed.filters.allMatches")}</option>
-            </select>
-          </FloatingField>
           <FeedStatusSelect name="status" locale={query.locale} value={draft.query.status} result={resultFilter}
             onResultChange={result => setDraft(current => ({ ...current, query: { ...current.query, result, page: 1 } }))}
             onChange={status => { setDraft(current => {

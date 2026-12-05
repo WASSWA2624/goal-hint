@@ -52,9 +52,10 @@ export function gateFeedResponse(response: StoredMatchFeedResponse, access: Cont
 export function gateDetailResponse(response: StoredMatchDetailResponse, access: ContentAccess): MatchDetailResponse {
   if (access.tier === "full" || isCompletedFixtureStatus(response.fixture.status)) return { ...response, access: wireAccess(access) };
   const { odds: _odds, inPlayOdds: _inPlayOdds, bookmakerOdds: _bookmakerOdds, recoveredBookmakerOdds: _recoveredBookmakerOdds,
-    extendedMarkets: _extendedMarkets, extendedOdds: _extendedOdds, retrospectiveMarkets: _retrospectiveMarkets, exactPicks: _exactPicks, ...rest } = response;
+    extendedMarkets: _extendedMarkets, extendedOdds: _extendedOdds, retrospectiveMarkets: _retrospectiveMarkets, exactPicks: _exactPicks,
+    selectedFeaturedPrediction: _selectedFeaturedPrediction, ...rest } = response;
   void _odds; void _inPlayOdds; void _bookmakerOdds; void _recoveredBookmakerOdds; void _extendedMarkets; void _extendedOdds;
-  void _retrospectiveMarkets; void _exactPicks;
+  void _retrospectiveMarkets; void _exactPicks; void _selectedFeaturedPrediction;
   const snapshot = response.snapshot;
   return { ...rest, ...(response.liveMatch !== undefined ? { liveMatch: null } : {}), fixture: gateFixture(response.fixture, access), history: { gated: true },
     snapshot: snapshot ? { gated: true, revisionId: snapshot.revisionId, cycleId: snapshot.cycleId, historical: snapshot.historical,

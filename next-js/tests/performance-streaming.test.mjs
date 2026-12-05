@@ -243,7 +243,7 @@ test("a quote grant received and revoked mid-query cannot price stored picks", a
       let calls = 0;
       // The locked research fixture has no official close decision.
       const tx = { dailyRun: { findMany: async () => [] }, $queryRaw: async query => {
-        assert.match(query.sql, /featuredDecisionJson/);
+        assert.match(query.sql, /featuredDecisionJson|FROM DailyRun r JOIN RunFixture member/);
         return [];
       } };
       const service = createPerformanceService({ competitionIds: [39],
@@ -288,7 +288,10 @@ test("only development demo reporting receives the bounded full-cohort transacti
           database: { transaction: async (operation, options) => {
             assert.equal(options.isolationLevel, "RepeatableRead");
             assert.equal(options.timeout, ${expectedTimeout});
-            return operation({ dailyRun: { findMany: async () => [] } });
+            return operation({ dailyRun: { findMany: async () => [] }, $queryRaw: async query => {
+              assert.match(query.sql, /featuredDecisionJson|FROM DailyRun r JOIN RunFixture member/);
+              return [];
+            } });
           } },
         });
         await service.query();

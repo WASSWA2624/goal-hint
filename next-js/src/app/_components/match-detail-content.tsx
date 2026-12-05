@@ -3,11 +3,13 @@ import { TextLink } from "@/components/ui/controls";
 import { LocalTime } from "@/components/ui/local-time";
 import type { UtcInstant } from "@/domain/calendar";
 import type { StoredDetailSnapshot as DetailSnapshot, MatchDetailResponse } from "@/domain/match-detail";
+import { displayMarketOddsPrice } from "@/domain/in-play-odds";
 import { PremiumNotice } from "@/components/members/premium-notice";
 import type { MarketFamily, MarketSelection } from "@/domain/markets";
 import { publicPolicy } from "@/domain/public-policy";
-import { marketDisplayName } from "@/domain/prediction-label";
+import { marketDisplayName, marketDisplayPick } from "@/domain/prediction-label";
 import { PredictionOutcome } from "@/components/match/prediction-outcome";
+import { PredictionOdds } from "@/components/match/prediction-presentation";
 import { createMessages, type TextKey } from "@/i18n/messages";
 import { detailAnalysis, detailMarket } from "@/domain/detail-presentation";
 import { DetailMarket, DetailMarketGrid } from "@/components/match/detail-styles";
@@ -128,8 +130,22 @@ export function HistorySnapshot({ data, locale }: { data: MatchDetailResponse; l
   const snapshot = data.snapshot;
   if (!snapshot) return null;
   if ("gated" in snapshot) return <PremiumNotice locale={locale} signedIn={data.access.signedIn} returnTo={data.route.path} />;
-  const analysis = detailAnalysis(snapshot.analysis), scope = `history-${snapshot.revisionId}-`;
+  const messages = createMessages(locale), analysis = detailAnalysis(snapshot.analysis), scope = `history-${snapshot.revisionId}-`;
+  const archived = data.selectedFeaturedPrediction, pick = archived?.pick;
   return <Stack data-history-snapshot={snapshot.revisionId}>
+    {archived && pick && <Surface aria-labelledby={`${scope}featured`} data-archived-best-pick>
+      <Stack $gap="sm">
+        <SectionHeading as="h3" id={`${scope}featured`}>{messages.text("touchline.featured")}</SectionHeading>
+        <Inline>
+          <BodyText>{marketDisplayName(messages, { marketKey: pick.key, marketLabel: pick.label })} · <strong>
+            {marketDisplayPick(messages, pick.selection, { marketKey: pick.key, label: pick.selectionLabel })}</strong>
+            <PredictionOdds odds={pick.odds && displayMarketOddsPrice(pick.odds)} title={messages.text("details.odds")} />
+          </BodyText>
+          <OutcomeBadge status="void" locale={locale} />
+        </Inline>
+        <DetailTime label="match.kickoff" at={archived.kickoffAt} locale={locale} />
+      </Stack>
+    </Surface>}
     <DetailMarketGrid>
       {publicPolicy.markets.map((family) => <Surface key={family} aria-labelledby={`${scope}market-${family}`}>
         <MarketPrediction data={data} family={family} locale={locale} sources={analysis.sources} scope={scope} />

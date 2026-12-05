@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { predictorHarness } from './helpers/predictor-service-fixtures.mjs';
 import { fallbackServiceSetup } from './helpers/fallback-service-fixtures.mjs';
 import { createEvidenceService } from '../src/server/evidence/evidence-service.ts';
@@ -66,4 +67,29 @@ test('refresh settlement repairs only missing terminal outcomes and keeps progre
   calls.length = 0;
   assert.deepEqual(await service.reconcileRun(runId), { total: 2, terminal: 2, finished: true });
   assert.deepEqual(calls, [['inspect', runId], ['missing', runId], ['progress', runId]]);
+});
+
+test('scoped forecast intake preserves independent gaps and refuses proven early play before analysis', async () => {
+  const refresh = { runId: randomUUID(), fixtureId: randomUUID(), cycleId: randomUUID() };
+  const payload = { ...refresh, input: {}, runDate: '2026-12-05', rank: 0 };
+  const context = { lease: { jobId: 'synthetic-job', job: { envelope: { payload, refresh } } },
+    signal: new AbortController().signal, async checkpoint() {} };
+  const outcomes = [];
+  const inputIssues = ['insufficient-local-history', 'no-verified-pre-match-odds'];
+  let readiness = { eligibilityIssue: null, inputIssues };
+  const service = createPredictionRefreshService({ type: 'prediction.daily-refresh', handlerVersion: 1,
+    costs: { ai: null, research: null }, clock: { now: () => Date.parse('2026-12-05T03:05:00Z') },
+    inputReadiness: async () => readiness,
+    configure: () => assert.fail('Incomplete inputs must never configure analysis'),
+    store: { publication: async () => null, outcome: async () => null, loadMember: async () => ({}), intent: async () => null,
+      async finish(_lease, outcome) { outcomes.push(outcome); } },
+  });
+  assert.deepEqual(await service.definition.handle(payload, context), { status: 'succeeded' });
+  assert.equal(outcomes[0].outcome, 'unavailable');
+  assert.equal(outcomes[0].reason, inputIssues[0]);
+  assert.deepEqual(outcomes[0].inputIssues, inputIssues);
+  readiness = { eligibilityIssue: 'early-play', inputIssues: [] };
+  assert.deepEqual(await service.definition.handle(payload, context), { status: 'succeeded' });
+  assert.equal(outcomes[1].outcome, 'skipped');
+  assert.equal(outcomes[1].reason, 'early-play');
 });

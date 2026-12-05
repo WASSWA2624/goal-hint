@@ -586,6 +586,11 @@ test('the editorial reader retains the sealed featured outcome with verified off
   assert.equal(sealedReads.length, 2, 'ineligible prices, occurrences and cutoffs never trigger sealed revision reads');
   assert.deepEqual(await load(legacyRecord, { ...quotes, fixtureId: legacyRecord.fixtureId }), []);
   assert.equal(sealedReads.length, 4, 'a valid legacy Local Engine revision does not prove numerical qualification');
+  const loadOfficialOnly = (official) => readFeaturedSlipSelections(tx, [record], now,
+    async () => ({ goals: new Map(), quotes: new Map([[record.fixtureId, quotes]]), total15: {}, official }), false, true);
+  assert.deepEqual(await loadOfficialOnly(new Map()), [], 'a read-time priced Local Engine fallback is excluded from the staged batch');
+  assert.deepEqual(await loadOfficialOnly(new Map([[record.forecast.revisionId, { status: 'abstained' }]])), []);
+  assert.equal(sealedReads.length, 4, 'an absent official pick does not hydrate the forecast revision');
   const [item] = record.forecast.markets;
   assert.deepEqual(await load({ ...record, forecast: { ...record.forecast, markets: [{ ...item,
     market: { ...item.market, probabilities: { ...item.market.probabilities, 'home-win': 0.79 } } }] } }), []);
@@ -620,9 +625,11 @@ test('the publication recheck locks the occurrence and verifies the chosen non-p
   assert.equal(await recheck({ ...quotes, bookmakers: [{ ...book, offers: [original, original] }] }), false);
   const official = { status: 'priced', marketKey: 'goal:full-time:result', selection: 'home', probability: selection.probability,
     policy: { quoteFreshnessMs: 43_200_000, minimumOdds: '1.1' } };
-  const recheckOfficial = (decision) => verifyFeaturedSlipOffers(locked, [selection], now, async () => new Map([[fixtureId, quotes]]),
-    async () => new Map([[selection.forecast.revisionId, decision]]));
+  const recheckOfficial = (decision, proposed = selection) => verifyFeaturedSlipOffers(locked, [proposed], now,
+    async () => new Map([[fixtureId, quotes]]), async () => new Map([[selection.forecast.revisionId, decision]]), true);
   assert.equal(await recheckOfficial(official), true);
+  assert.equal(await recheckOfficial(undefined), false);
+  assert.equal(await recheckOfficial(official, { ...selection, source: 'api-football' }), false);
   assert.equal(await recheckOfficial({ ...official, selection: 'away' }), false);
   assert.equal(await recheckOfficial({ ...official, probability: selection.probability - 0.01 }), false);
   assert.equal(await recheckOfficial({ status: 'abstained' }), false);

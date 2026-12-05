@@ -1,7 +1,7 @@
 import "server-only";
 
 import { z } from "zod";
-import { addReportingDays, validateReportingDateRange, type ReportingDate } from "../../domain/calendar.ts";
+import { addReportingDays, kickoffReportingRange, validateReportingDateRange, type ReportingDate } from "../../domain/calendar.ts";
 import { matchFeedRules } from "../../domain/match-feed.ts";
 import { performanceMarketSchema, performanceRules, performanceSourceSchema } from "../../domain/performance.ts";
 import { MatchFeedError } from "../matches/feed-error.ts";
@@ -17,7 +17,8 @@ export function parsePerformanceQuery(parameters: URLSearchParams, today: Report
     const entries = [...parameters];
     if (new Set(entries.map(([key]) => key)).size !== entries.length) throw new Error();
     const query = schema.parse(Object.fromEntries(entries));
-    const range = validateReportingDateRange(query.from ?? addReportingDays(today, 1 - performanceRules.defaultDays), query.to ?? today, performanceRules.maximumDays);
+    const range = kickoffReportingRange(validateReportingDateRange(query.from ?? addReportingDays(today, 1 - performanceRules.defaultDays),
+      query.to ?? today, performanceRules.maximumDays));
     if (range.startDate < "1000-01-02") throw new Error();
     return { market: query.market, source: query.source, model: query.model ?? null, version: query.version ?? null, leaguePage: query.leaguePage, range };
   } catch { throw new MatchFeedError("invalid-query"); }

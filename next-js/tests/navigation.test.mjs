@@ -24,7 +24,7 @@ test("regular and admin headers share complete destinations, with Dashboard adde
   assert.deepEqual(ownerDestinations.slice(0, -1), destinations);
   assert.deepEqual(ownerDestinations.at(-1), { key: "dashboard", href: "/admin", label: "Dashboard", tab: "Dashboard", icon: "dashboard", tone: "blue" });
   const zoned = navigationDestinations(date, "en", "Africa/Kampala");
-  assert.ok(zoned.find(item => item.key === "today").href.includes("tz=Africa%2FKampala"));
+  assert.equal(zoned.find(item => item.key === "today").href, homeHref("en"));
 });
 
 test("legacy Live and Results sections select Matches while other destinations retain their identity", () => {

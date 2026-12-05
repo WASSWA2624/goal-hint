@@ -498,6 +498,11 @@ export type EditorialSlipSearch = Readonly<{
   /** Search the full eligible window, in separate pools for each bookmaker. */
   searchAcrossKickoffs?: boolean;
   includeAlternatives?: boolean;
+  preferFewerLaterLegs?: boolean;
+  /** The selector ranks within each permitted later-leg count by its conservative probability lower bound. */
+  rankSingleByLowerBound?: boolean;
+  maximumSearchNodes?: number;
+  shouldContinue?: () => boolean;
 }>;
 
 export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRecord[], asOf: number, ranking?: SlipRanking,
@@ -636,7 +641,10 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
   }
   const latestFirstKickoffAt = options.editorial?.latestFirstKickoffAt;
   const searchAcrossKickoffs = options.editorial?.searchAcrossKickoffs === true;
-  if (latestFirstKickoffAt !== undefined && !searchAcrossKickoffs) {
+  const preferFewerLaterLegs = options.editorial?.preferFewerLaterLegs === true && latestFirstKickoffAt !== undefined;
+  const rankSingleByLowerBound = options.editorial?.rankSingleByLowerBound === true && criteria.slips === 1 && !options.editorial.includeAlternatives;
+  const shouldContinue = options.editorial?.shouldContinue;
+  if (latestFirstKickoffAt !== undefined && (!searchAcrossKickoffs || preferFewerLaterLegs)) {
     // Put first legs inside the release horizon ahead of later legs. Preserve candidate order within both groups.
     candidates.sort((left, right) => Number(left.selection.kickoffAt > latestFirstKickoffAt)
       - Number(right.selection.kickoffAt > latestFirstKickoffAt));
@@ -717,10 +725,13 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
   const minimumProducts = denominators.map((denominator) => BigInt(criteria.totalMin) * denominator);
   const maximumProducts = criteria.totalMax === undefined ? null : denominators.map((denominator) => BigInt(criteria.totalMax!) * denominator);
   const candidateIndexes = new Map(candidates.map((candidate, index) => [candidate, index]));
+  const maximumSearchNodes = options.editorial?.maximumSearchNodes ?? slipBuilderRules.maximumSearchNodes;
+  const maximumSearchWork = Math.min(maximumSearchNodes, slipBuilderRules.maximumSearchWork);
   // At most one quarter of the existing node budget seeds disjoint slips before broad ranked enumeration.
-  const diversificationBudget = Math.floor(slipBuilderRules.maximumSearchNodes / 4), seedResults = new Map<string, boolean>();
-  const diversificationWork = Math.floor(slipBuilderRules.maximumSearchWork / 4);
+  const diversificationBudget = Math.floor(maximumSearchNodes / 4), seedResults = new Map<string, boolean>();
+  const diversificationWork = Math.floor(maximumSearchWork / 4);
   let diversificationLimited = false;
+  let fewestLaterLegs = Infinity;
   const selected: Candidate[] = [], fixtures = new Set<string>();
   const lastReleasedByPool = new WeakMap<readonly Candidate[], number>();
   const alternatives: BuiltSlip[] | undefined = options.editorial?.includeAlternatives ? [] : undefined;
@@ -756,6 +767,10 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
       && value.slip.selections.every((item) => !diversifiedFixtures.has(item.fixtureId))) {
       diversified.push(value); value.slip.selections.forEach((item) => diversifiedFixtures.add(item.fixtureId));
     }
+    if (rankSingleByLowerBound) {
+      if (!retained.length || compare(value, retained[0]!) < 0) retained[0] = value;
+      return true;
+    }
     const variantPosition = retainedPriceGroups?.get(value.priceGroup);
     if (variantPosition !== undefined) {
       if (compare(value, retained[variantPosition]!) < 0) {
@@ -787,7 +802,11 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
     return true;
   }
   function enumerate(pool: readonly Candidate[], prices: CompletionBounds, start: number, target: number, product: bigint,
-    diversifying = false): boolean {
+    diversifying = false, laterLegs = 0, bestPossibleBound = 1): boolean {
+    if (laterLegs > fewestLaterLegs) return false;
+    // Remaining selections can contribute at most one each, so they cannot improve this partial bound.
+    if (rankSingleByLowerBound && (!preferFewerLaterLegs || laterLegs === fewestLaterLegs)
+      && (retained[0]?.probabilityLowerBound ?? 0) > Math.max(0, bestPossibleBound) + Number.EPSILON * target * 4) return false;
     const remaining = target - selected.length;
     let end = pool.length;
     // A full-window search visits legs by quality. The earliest kickoff can be any leg in the combination.
@@ -815,6 +834,7 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
       const seedKey = !criteria.reuse ? selected.map((candidate) => candidateIndexes.get(candidate)!).join(",") : "";
       if (seedResults.has(seedKey)) return seedResults.get(seedKey)!;
       const accepted = retain(combination(selected, product, hasAlternativePrices));
+      if (accepted && preferFewerLaterLegs) fewestLaterLegs = Math.min(fewestLaterLegs, laterLegs);
       if (diversifying) seedResults.set(seedKey, accepted);
       return accepted;
     }
@@ -825,13 +845,18 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
       if (needsReleasedLeg && remaining === 1 && candidate.selection.kickoffAt > latestFirstKickoffAt!) continue;
       // Preserve the former <=8-leg node allowance while charging longer paths for materialization work.
       const weight = Math.max(1, Math.ceil(target / 8));
+      if (shouldContinue && searchNodes % 256 === 0 && !shouldContinue()) {
+        exhausted = true; diversificationLimited = true; searchLimited = true; break;
+      }
       if (diversifying && (searchNodes >= diversificationBudget || searchWork + weight > diversificationWork)) {
         diversificationLimited = true; searchLimited = true; break;
       }
-      if (searchNodes >= slipBuilderRules.maximumSearchNodes || searchWork + weight > slipBuilderRules.maximumSearchWork) {
+      if (searchNodes >= maximumSearchNodes || searchWork + weight > maximumSearchWork) {
         exhausted = true; searchLimited = true; break;
       }
       searchNodes++; searchWork += weight;
+      const nextLaterLegs = laterLegs + Number(preferFewerLaterLegs && candidate.selection.kickoffAt > latestFirstKickoffAt!);
+      if (nextLaterLegs > fewestLaterLegs) continue;
       if (fixtures.has(candidate.selection.fixtureId) || first && candidate.selection.oddsBasis !== first.oddsBasis) continue;
       if (first && options.editorial && candidate.selection.bookmaker?.id !== first.bookmaker?.id) {
         bookmakerPrunedBranches++;
@@ -843,7 +868,8 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
         continue;
       }
       selected.push(candidate); fixtures.add(candidate.selection.fixtureId);
-      const accepted = enumerate(pool, prices, index + 1, target, nextProduct, diversifying);
+      const nextBound = rankSingleByLowerBound ? bestPossibleBound - (1 - candidate.selection.probability) : 1;
+      const accepted = enumerate(pool, prices, index + 1, target, nextProduct, diversifying, nextLaterLegs, nextBound);
       selected.pop(); fixtures.delete(candidate.selection.fixtureId);
       if (diversifying && (accepted || diversificationLimited)) return accepted;
     }

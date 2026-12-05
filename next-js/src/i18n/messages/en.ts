@@ -43,7 +43,7 @@ export const en = {
   "bestSlips.probability": "Win probability",
   "bestSlips.emptyTitle": "No Best Slips available yet",
   "bestSlips.oddsUnavailable": "Best Slips need current bookmaker odds approved for display. You can still browse matches and results.",
-  "bestSlips.awaitingPublication": "Best Slips checks for eligible combinations in the {oddsRange} band every 30 minutes.",
+  "bestSlips.awaitingPublication": "No slips have been published in the {oddsRange} band yet.",
   "bestSlips.modelUnavailable": "Best Slips are waiting for verified probability estimates. You can still browse matches and results.",
   "bestSlips.insufficient": "There are not enough qualifying upcoming matches with current odds and verified estimates. Check back later.",
   "bestSlips.browseMatches": "Browse matches",

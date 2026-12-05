@@ -66,7 +66,8 @@ test('the sealed Local Engine score profile stays available while upcoming and c
   const body = { ...prepared, fixtureId, cycleId, revisionId, recordedAt: at - 500, contentHash: evidenceFingerprint(prepared) };
   const newKeys = new Set(localFirstRegulationScoreMarketDefinitions.map(({ key }) => key));
   assert.ok(prepared.markets.some(({ definition, derivation }) => newKeys.has(definition.key) && derivation.available));
-  const tx = { $queryRaw: async () => [{ revisionId, contentHash: body.contentHash, validIntegrity: 1, body }] };
+  const tx = { $queryRaw: async (query) => query.sql?.includes('JOIN DailyRun r') ? []
+    : [{ revisionId, contentHash: body.contentHash, validIntegrity: 1, body }] };
   const goals = (await readFeaturedGoalMarkets(tx, [revisionId])).get(revisionId);
   const kickoffAt = at + 3_600_000, homeTeamId = '40000000-0000-4000-8000-000000000001', awayTeamId = '50000000-0000-4000-8000-000000000001';
   const fixture = { fixtureId, kickoffAt, status: 'scheduled', forecast: { markets: [], publishedAt: at - 1000 } };

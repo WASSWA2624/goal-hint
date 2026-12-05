@@ -98,7 +98,7 @@ test("production Builder filters closed and expired fixtures before the bounded 
     import {liveRecord,now,today} from './tests/helpers/live-refresh-fixtures.mjs';
     const feed=await import('./src/server/matches/feed-read.ts');
     let active=0,peak=0,globalVersion=1,hydrates=0,priceReads=0,transactions=0,empty=false,authoritative=true;
-    const tx={version:1,async $queryRaw(query){
+    const tx={version:1,dailyRun:{findMany:async()=>[]},async $queryRaw(query){
       if(!/LIMIT 1\s*$/u.test(query.sql)) {
         assert.equal(query.values.at(-1),501);
         const eligibility = query.sql.slice(query.sql.lastIndexOf('AND f.kickoff>=?'), query.sql.lastIndexOf('LIMIT'));
@@ -160,7 +160,7 @@ test("Builder final fixture read is bounded to distinct selections and rejects c
   const row = (selection) => ({ id: selection.fixtureId, kickoff: new Date(selection.kickoffAt), cycleId: selection.forecast.cycleId,
     revisionId: selection.forecast.revisionId, homeTeamId: selection.homeTeam.id, awayTeamId: selection.awayTeam.id });
   let queries = 0;
-  const database = { query: (operation) => operation({ $queryRaw: async (query) => {
+  const database = { query: (operation) => operation({ dailyRun: { findMany: async () => [] }, $queryRaw: async (query) => {
     queries++;
     assert.deepEqual(query.values.slice(0, 4), ["current", "moved", "started", "replaced"]);
     assert.match(query.sql, /WHERE f\.id IN \(\?,\?,\?,\?\) AND f\.kickoff>=\?/u);

@@ -97,14 +97,14 @@ export function featuredFamily(data: MatchDetailResponse): MarketFamily | null {
 export function currentFeaturedOutcome(data: MatchDetailResponse) {
   const snapshot = fullDetailSnapshot(data);
   const { fixture, asOf, bookmakerOdds } = data;
-  if (data.selection !== "applicable") return null;
+  if (data.selection !== "applicable") return data.selectedFeaturedPrediction?.pick ?? null;
   if (fixture.featuredPrediction?.odds && (fixture.featuredDecisionFrozen || fixture.featuredPrediction.pricedFallback)) return fixture.featuredPrediction;
   if (isFeaturedPickSuppressed(fixture)) return null;
   if (fixture.retrospective) return fixture.retrospective.pick;
   if (fixture.featuredDecisionFrozen) return fixture.featuredPrediction ?? null;
-  if (snapshot?.applicability !== "current" || fixture.status !== "scheduled" || fixture.kickoffAt === null ||
-    asOf >= getPublicationDeadline(fixture.kickoffAt)) return null;
+  if (snapshot?.applicability !== "current" || fixture.status !== "scheduled" || fixture.kickoffAt === null) return null;
   if (fixture.featuredPrediction !== undefined) return fixture.featuredPrediction?.odds ? fixture.featuredPrediction : null;
+  if (asOf >= getPublicationDeadline(fixture.kickoffAt)) return null;
   const fresh = ({ checkedAt }: { checkedAt: number }) => checkedAt <= asOf && asOf - checkedAt <= preMatchReferenceOddsFreshMs;
   const books = bookmakerOdds?.fixtureId === fixture.fixtureId && bookmakerOdds.kickoffAt === fixture.kickoffAt && fresh(bookmakerOdds)
     ? bookmakerOdds : null;

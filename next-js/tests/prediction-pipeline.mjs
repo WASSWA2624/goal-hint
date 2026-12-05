@@ -97,6 +97,9 @@ export async function withPredictionPipeline(t, operation, instanceOptions) {
       GRANT SELECT, UPDATE ON goal_hint_test.DurableJobEnqueueLock TO 'cutoff_app'@'127.0.0.1';
       GRANT SELECT ON goal_hint_test.PublicCacheTag TO 'cutoff_app'@'127.0.0.1';
       GRANT SELECT ON goal_hint_test.NovemberReplayProjection TO 'cutoff_app'@'127.0.0.1';
+      GRANT SELECT ON goal_hint_test.DailySlipPublication TO 'cutoff_app'@'127.0.0.1';
+      GRANT SELECT ON goal_hint_test.PublishedSlip TO 'cutoff_app'@'127.0.0.1';
+      GRANT SELECT ON goal_hint_test.PublishedSlipLeg TO 'cutoff_app'@'127.0.0.1';
       GRANT SELECT, INSERT, UPDATE, DELETE ON goal_hint_test.PublicResponseCache TO 'cutoff_app'@'127.0.0.1';
       GRANT SELECT, UPDATE (acknowledgedAt) ON goal_hint_test.PublicCacheInvalidation TO 'cutoff_app'@'127.0.0.1';
       GRANT SELECT, UPDATE ON goal_hint_test.PublicSearchLimit TO 'cutoff_app'@'127.0.0.1';

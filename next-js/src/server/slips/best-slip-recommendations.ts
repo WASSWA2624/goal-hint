@@ -14,6 +14,7 @@ import { editorialSlipOfferSchema, type EditorialSlipOffer } from "../../domain/
 import type { SlipForecastReference, SlipSelection } from "../../domain/slip-builder.ts";
 import { evidenceFingerprint } from "../evidence/evidence-input.ts";
 import { Prisma } from "../generated/prisma/client.ts";
+import { readAcceptedBatchOfficialPicks } from "../matches/batch-official-picks.ts";
 import { readOfficialFeaturedDecisions } from "../matches/official-best-pick-store.ts";
 import { collectUpcomingLocalFeaturedCandidates, upcomingFeaturedPick } from "../matches/upcoming-featured-pick.ts";
 import { storedCurrentBookmakerQuotes, type StoredCurrentBookmakerQuotes } from "../odds/odds-mysql-store.ts";
@@ -80,7 +81,7 @@ function supportedFeaturedSlipPick(forecast: NonNullable<StoredMatchFeedRecord["
 
 function featuredSlipCandidates(record: StoredMatchFeedRecord, goals: FeaturedGoalMarkets | undefined,
   quotes: StoredCurrentBookmakerQuotes | undefined, total15: SlipTotal15Forecast | undefined, at: number,
-  includeAdditionalGoals: boolean, official?: OfficialBestPickDecision): PricedFeaturedSelection[] {
+  includeAdditionalGoals: boolean, official?: OfficialBestPickDecision, acceptedBatch?: boolean): PricedFeaturedSelection[] {
   const reference = currentFeaturedSlipForecast(record, at);
   if (!reference) return [];
   const pick = upcomingFeaturedPick(record, goals, quotes, at, true, official);
@@ -89,12 +90,14 @@ function featuredSlipCandidates(record: StoredMatchFeedRecord, goals: FeaturedGo
   if (!supported) return [];
   const [quotedMarket, quotedSelection] = official?.status === "priced" ? [official.marketKey, official.selection] : [pick.key, pick.selection];
   const offers = exactOffers(quotes, reference, quotedMarket, quotedSelection, at);
-  // First prove the site's featured price. Alternatives can only price that same outcome.
-  const chosen = offers.get(pick.featuredQuote.bookmakerId);
-  if (!chosen) return [];
-  const { snapshotId: _snapshotId, receiptId: _receiptId, ...featuredQuote } = chosen;
-  void _snapshotId; void _receiptId;
-  if (evidenceFingerprint(featuredQuote) !== evidenceFingerprint(pick.featuredQuote)) return [];
+  // A batch's audited choice can use a newly verified offer for the same outcome.
+  if (!acceptedBatch) {
+    const chosen = offers.get(pick.featuredQuote.bookmakerId);
+    if (!chosen) return [];
+    const { snapshotId: _snapshotId, receiptId: _receiptId, ...featuredQuote } = chosen;
+    void _snapshotId; void _receiptId;
+    if (evidenceFingerprint(featuredQuote) !== evidenceFingerprint(pick.featuredQuote)) return [];
+  }
   return [...offers.values()].flatMap((offer): PricedFeaturedSelection[] =>
     !offer || official?.status === "priced" && !officialBestPickQuoteIsEligible(offer, at, official.policy) ? [] : [
     { ...reference, ...supported, competition: record.competition, odds: displayMarketOddsPrice(offer.decimal), oddsBasis: "bookmaker",
@@ -103,24 +106,52 @@ function featuredSlipCandidates(record: StoredMatchFeedRecord, goals: FeaturedGo
   ]);
 }
 
-async function readFeaturedSlipInputs(tx: Prisma.TransactionClient, upcoming: readonly StoredMatchFeedRecord[], at: number) {
+async function readSlipBatchDecisions(tx: Prisma.TransactionClient, occurrences: readonly Readonly<{
+  fixtureId: string; kickoffAt: number | null; cycleId?: string | null;
+  forecast?: Readonly<{ revisionId: string; cycleId?: string; publishedAt: number }> | null;
+}>[], runId: string, at: number) {
+  const ids = occurrences.flatMap(({ forecast }) => forecast ? [forecast.revisionId] : []);
+  const accepted = await readAcceptedBatchOfficialPicks(tx, ids, at);
+  const decisions = new Map<string, OfficialBestPickDecision>();
+  for (const { fixtureId, kickoffAt, cycleId, forecast } of occurrences) {
+    if (!forecast) continue;
+    const member = accepted.get(forecast.revisionId);
+    if (member?.runId === runId && member.fixtureId === fixtureId && member.cycleId === (cycleId ?? forecast.cycleId) && member.kickoffAt === kickoffAt
+        && member.publishedAt === forecast.publishedAt && member.decision) decisions.set(forecast.revisionId, member.decision);
+  }
+  return decisions;
+}
+
+async function readFeaturedSlipInputs(tx: Prisma.TransactionClient, upcoming: readonly StoredMatchFeedRecord[], at: number,
+  officialFeaturedOnly?: true, batchRunId?: string) {
   const revisionIds = upcoming.map(({ forecast }) => forecast!.revisionId);
-  const official = await readOfficialFeaturedDecisions(tx, revisionIds, at);
+  const official = batchRunId ? await readSlipBatchDecisions(tx, upcoming, batchRunId, at) : await readOfficialFeaturedDecisions(tx, revisionIds, at);
+  const quoteOccurrences = officialFeaturedOnly
+    ? upcoming.filter(({ forecast }) => official.get(forecast!.revisionId)?.status === "priced") : upcoming;
+  const total15Occurrences = officialFeaturedOnly ? quoteOccurrences.filter(({ forecast }) => {
+    const decision = official.get(forecast!.revisionId);
+    return decision?.status === "priced" && decision.marketKey === total15MarketKey;
+  }) : upcoming;
   const [goals, quotes, total15] = await Promise.all([
-    readFeaturedGoalMarkets(tx, revisionIds.filter((revisionId) => !official.has(revisionId))),
-    storedCurrentBookmakerQuotes(tx, upcoming, at, localFeaturedBookmakerBetIds),
-    storedSlipTotal15Forecasts(tx, upcoming, at),
+    readFeaturedGoalMarkets(tx, officialFeaturedOnly ? [] : revisionIds.filter((revisionId) => !official.has(revisionId))),
+    storedCurrentBookmakerQuotes(tx, quoteOccurrences, at, localFeaturedBookmakerBetIds),
+    storedSlipTotal15Forecasts(tx, total15Occurrences, at),
   ]);
   return { goals, quotes, total15, official };
 }
 
 export async function readFeaturedSlipSelections(tx: Prisma.TransactionClient, records: readonly StoredMatchFeedRecord[], at: number,
-  readInputs = readFeaturedSlipInputs, includeAdditionalGoals = false) {
+  readInputs = readFeaturedSlipInputs, includeAdditionalGoals = false, officialFeaturedOnly?: true, batchRunId?: string) {
   const upcoming = records.filter(({ forecast, kickoffAt }) => forecast && kickoffAt !== null && at < getPublicationDeadline(kickoffAt));
   if (!upcoming.length) return [];
-  const { goals, quotes, total15, official } = await readInputs(tx, upcoming, at);
-  const priced = upcoming.flatMap((record) => featuredSlipCandidates(record, goals.get(record.forecast!.revisionId),
-    quotes.get(record.fixtureId), total15[record.fixtureId], at, includeAdditionalGoals, official?.get(record.forecast!.revisionId)));
+  const { goals, quotes, total15, official } = await readInputs(tx, upcoming, at, officialFeaturedOnly, batchRunId);
+  const priced = upcoming.flatMap((record) => {
+    const revisionId = record.forecast!.revisionId;
+    const decision = official?.get(revisionId);
+    if ((officialFeaturedOnly || batchRunId) && decision?.status !== "priced") return [];
+    return featuredSlipCandidates(record, goals.get(revisionId), quotes.get(record.fixtureId), total15[record.fixtureId],
+      at, includeAdditionalGoals, decision, batchRunId !== undefined);
+  });
   const additionalRevisions = [...new Set(priced.flatMap(({ selection, forecast }) =>
     additionalSlipGoalSelection(selection) ? [forecast.revisionId] : []))];
   const [revisions, extensions] = await Promise.all([
@@ -175,19 +206,21 @@ export async function lockFeaturedSlipOdds(tx: Prisma.TransactionClient, fixture
 
 /** The fixture locks are already held. Hold the current odds state through the publication commit. */
 export async function verifyFeaturedSlipOffers(tx: Prisma.TransactionClient, selections: readonly SlipSelection[], at: number,
-  readQuotes = storedCurrentBookmakerQuotes, readOfficial = readOfficialFeaturedDecisions) {
+  readQuotes = storedCurrentBookmakerQuotes, readOfficial = readOfficialFeaturedDecisions, officialFeaturedOnly = false, batchRunId?: string) {
   if (!selections.length) return false;
   const ids = [...new Set(selections.map(({ fixtureId }) => fixtureId))];
   const locked = await lockFeaturedSlipOdds(tx, ids);
   if (locked.length !== ids.length) return false;
-  const [quotes, officialPicks] = await Promise.all([readQuotes(tx, selections, at, localFeaturedBookmakerBetIds),
-    readOfficial(tx, selections.flatMap(({ forecast }) => forecast ? [forecast.revisionId] : []), at)]);
-  return selections.every(({ fixtureId, kickoffAt, forecast, family, selection, probability, offer }) => {
+  const [quotes, officialPicks] = await Promise.all([readQuotes(tx, selections, at, localFeaturedBookmakerBetIds), batchRunId
+    ? readSlipBatchDecisions(tx, selections, batchRunId, at)
+    : readOfficial(tx, selections.flatMap(({ forecast }) => forecast ? [forecast.revisionId] : []), at)]);
+  return selections.every(({ fixtureId, kickoffAt, forecast, family, selection, probability, source, offer }) => {
     const additional = additionalSlipGoalSelection(selection);
     if (!offer || additional && additional.family !== family) return false;
     const [marketKey, choice] = additional ? [additional.key, selection === additional.over ? "over" : "under"]
       : isTotal15SlipSelection(selection) ? [total15MarketKey, total15Direction(selection)] : [family, selection];
     const official = forecast && officialPicks.get(forecast.revisionId);
+    if ((officialFeaturedOnly || batchRunId) && (source !== "local-engine" || official?.status !== "priced")) return false;
     if (official) {
       if (official.status !== "priced" || official.probability !== probability) return false;
       const legacy = legacyForecastOutcome(official.marketKey, official.selection);

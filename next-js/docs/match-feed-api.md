@@ -43,22 +43,25 @@ The established `src/domain/feed-query.ts` contract is reused. Unknown or
 duplicate parameters and incompatible combinations are rejected before database
 access. All SQL values, limits and offsets are bound parameters.
 
-These are API defaults. Rolling Matches supplies the Kampala Today window from
-03:00 through 02:59 the next day, ascending kickoff order, Best Picks and
-verified odds eligibility. Dated archive routes retain their named dates.
-Explicit order parameters preserve the underlying page order for existing links.
-The page groups and sorts the loaded results separately.
+The table describes the standalone API. The Matches browser pages always
+request `picks=best` and `priced=1`, including after Advanced Filters, on dated
+archive routes and on continuation requests. Named dates and relative date
+presets use the Kampala reporting window from 03:00 on the first date to just
+before 03:00 after the last date. Today resolves to the current Kampala calendar
+date. Explicit date and time intervals keep their chosen bounds. Matches
+defaults to ascending kickoff order and groups and sorts the loaded results
+separately.
 
 | Parameter | Contract |
 | --- | --- |
 | `date` | Exact EAT Gregorian `YYYY-MM-DD`, including historical dates whose UTC bounds fit MySQL DATETIME (earliest EAT date 1000-01-02). |
 | `from`, `to` | Both required; inclusive named EAT dates spanning at most 366 days (the default view is the last 30 days). |
 | `when` | `last-30-days` (default, today and the preceding 29 calendar days), `last-7-days`, `last-3-days`, `yesterday`, `today`, `tomorrow`, `next-3-days`, `next-7-days`, `next-30-days`. Mutually exclusive with `date` or `from`/`to`. |
-| `matchWindow` | `1` uses 03:00 Kampala time on `when=today` or the named `date` through 02:59 the next day. The response dates retain the start date and the UTC endpoint excludes 03:00 the next day. This window uses Kampala time and excludes custom timezone, time and date-range parameters. |
+| `matchWindow` | `1` uses 03:00 Kampala time on the first date through 02:59 after the last date. It supports a named `date`, date range or `when` preset. The response dates retain their names. It excludes custom timezone, time-of-day and explicit date-time interval parameters. |
 | `q` | At most 120 characters under the shared URL validator; ranked matching of team, competition, country and historical alias names, including typos, abbreviations, prefixes, reordered words, nicknames and descriptive sentences ("Arsenal vs Chelsea"). Exact matches precede similar results; see `search` in the response. Controls are rejected; punctuation never becomes a SQL pattern or expression. |
 | `league` | Comma list of canonical competition IDs (matching `competition.id`), at most 50. Absent or empty selects all leagues. |
 | `country` | Comma list of stored competition country names (`competition.country`), at most 50. Absent or empty selects all countries. |
-| `market` | Comma list of one or more of `match-result`, `double-chance`, `total-goals`, `both-teams-to-score`. Omitted means Any: all supported families, showing the highest-probability available pick. An explicit complete list is omitted from canonical URLs. Duplicates are rejected. |
+| `market` | Comma list of one or more of `match-result`, `double-chance`, `total-goals`, `both-teams-to-score`. Omitted means Any. Generic reads show the highest-probability available pick in the applicable family scope. Strict Best Picks reads match the saved official pick against the selected scope. An explicit complete list is omitted from canonical URLs. Duplicates are rejected. |
 | `marketAuto` | Opts into unified published-selection filtering. Supply `all`, a list of supported group IDs, or an empty value for manual-only mode. Group IDs include the base families, `home-team-goals`, `away-team-goals`, and exact catalogue market keys. The legacy `team-goals` ID selects both sides. A request using `marketAuto` cannot specify legacy `market`. |
 | `marketAll` | Comma list of market group IDs whose complete outcomes are selected manually. A complete group and separate manual picks cannot overlap. |
 | `marketOff` | Comma list of individually disabled group IDs. Available with `marketAuto=all`. Manual groups and exact manual picks also take precedence over this Automatic default. |
@@ -66,11 +69,11 @@ The page groups and sorts the loaded results separately.
 | `prob` | `MIN-MAX` inclusive percentage bounds for the pick's unrounded probability. It accepts plain decimals from 0 to 100 and equal bounds. Canonical URLs remove unnecessary decimal zeros and omit the unrestricted `0-100`. |
 | `confidence` | Inclusive evidence-quality floor as a plain decimal in 0–100. A pick must have a stored confidence score to pass this filter. |
 | `odds` | Inclusive `MIN-MAX` decimal-price bounds with exactly two places, 1.01 ≤ MIN ≤ MAX ≤ 1000.00. The unrestricted `1.01-1000.00` is omitted from canonical URLs. This filter requires provider odds display rights. |
-| `oddsRequired` | `1` requires a usable exact pre-match price for the pick without narrowing its price range. This filter requires provider odds display rights. Omit both odds parameters to include qualifying unpriced predictions. |
-| `picks` | `all` (API default), `only` for fixtures with a shown pick, or `best` for current and frozen official picks. |
-| `priced` | `1` requires eligible verified fixture odds. An explicit market filter requires a price for the exact displayed selection. |
+| `oddsRequired` | `1` requires a usable exact pre-match price for the pick without narrowing its price range. This filter requires provider odds display rights. Generic scopes can include qualifying unpriced predictions when both odds filters are omitted and no separate price requirement applies. |
+| `picks` | `all` (standalone API default), `only` for fixtures with a shown pick, or `best` for published official Local Engine picks with a valid forecast and verified exact pre-match odds. |
+| `priced` | `1` requires eligible verified fixture odds. A market filter requires a price for the exact displayed selection. Strict Best Picks already require an original verified exact pre-match price. |
 | `status` | `all` (default), `scheduled`, `live`, `finished`, `postponed`, `canceled`, `abandoned`, `awarded`, `unknown`. `finished` includes regulation, extra-time and penalty finals. |
-| `result` | `all` (default), `won`, `lost`, `pending`, `void`, `cancelled`, or `others` for either void or cancelled. The Matches drilldowns grade frozen official selections. |
+| `result` | `all` (default), `won`, `lost`, `pending`, `void`, `cancelled`, or `others` for either void or cancelled. The Matches drilldowns show the official selection associated with the result. |
 | `sort` | `kickoff` (default), `probability` or `live-first`. |
 | `dir` | `asc` or `desc`. The default is `desc` for kickoff (Latest first) and probability; a default direction is omitted from canonical URLs. |
 | `page` | Integer 1–10,000, default 1. |
@@ -146,29 +149,31 @@ matching identities per request. Exceeding either bound returns the recoverable
 unavailable response instead of silently omitting matches. The existing shared
 search rate limit applies before this work.
 
-Each fixture has at most one **shown pick**: in its displayed revision, the
-available family among the selected `market` families with the highest stored
-unrounded DOUBLE `selectedProbability`, then the highest fresh public odds for
-that exact family and selection when probabilities tie, then policy order. The SQL joins
-this pick once per fixture; `bestCardFamily` in `src/domain/feed-presentation.ts`
-applies the same rule to the same values, so cards show the pick that ordering and
-filters used. A family outside the selection never supplies a probability.
+In the standalone generic scopes, each fixture has at most one **shown pick**.
+In its displayed revision, this is the available family among the selected
+`market` families with the highest stored unrounded DOUBLE `selectedProbability`.
+Ties use the highest fresh public odds for that exact family and selection,
+then policy order. SQL joins this pick once per fixture. `bestCardFamily` in
+`src/domain/feed-presentation.ts` applies the same rule to the same values, so
+cards show the pick that ordering and filters used.
 
-Published-selection filters require a qualifying stored pick before counts and
-pagination. Explicit Automatic groups use the official best-pick criterion on
-the eligible local predictions and verified exact pre-match offers in scope.
-Archived fixtures use the applicable saved policy and retained point-in-time
-evidence. The default Matches view follows the saved global official selection.
-All expands the entire manual group and manual IDs select individual outcomes.
-Manual estimates can qualify without a price when no price filter is applied.
-Probability, confidence and any price bounds apply to the same selection.
-Full-time goal lines outside the core price table can use verified scheduled
-pre-match bookmaker quotes bound to the exact fixture, market and selection.
-Archived selections use their applicable stored price evidence. The count and
-continuation revision covers eligible extended prices as well as core prices.
-The list, summaries and continuation use the same authorization rules. A free
-viewer can submit these constraints for `status=finished`, while unfinished
-scopes require full access.
+In `picks=best`, market groups and exact outcomes restrict the original
+official selection before counts, sorting and pagination. Automatic and All
+match its market group. Exact choices match its outcome, line, period and side.
+Probability, confidence and odds limits, plus probability sorting, use the
+same forecast and original verified price. The list, summary and continuation
+use the same membership and authorization. A free viewer can submit
+eligible published-pick constraints for `status=finished`. Unfinished scopes
+require full access for those constraints.
+
+The standalone generic scopes retain selection ranking. Explicit Automatic
+groups apply the official ranking criterion to the eligible local predictions
+and verified exact pre-match offers within their selected groups. Manual
+estimates can qualify without a price when no price requirement applies.
+Eligible scheduled full-time goal lines outside the core price table can use
+verified pre-match bookmaker quotes for that fixture, market and selection.
+Archived generic selections use their applicable point-in-time price
+evidence. Count and continuation cover eligible extended and core prices.
 
 When a search is applied, relevance is the primary order: exact fixtures precede
 similar ones, then fixtures covering more query words, then the strongest single
@@ -188,7 +193,7 @@ while a nearby forecast that also displays as 60% is excluded. Fixtures without 
 or `picks=only` is set. `league` and `country` match the stored competition ID and
 country. Every fixture appears once, using its applicable cycle.
 
-Once provider odds are public (prompt 052; not yet), `odds` keeps fixtures whose
+When provider odds display is enabled, generic `odds` keeps fixtures whose
 shown pick has a fresh stored price for exactly that family and selection with
 `displayHundredths` between MIN and MAX inclusive. The SQL left-joins
 `FixtureOddsPrice` on the fixture, the shown pick's family and selection, and
@@ -270,29 +275,25 @@ returns the original `asOf` time and current access projection. Clients can
 still parse earlier responses that omit `performanceScope` and use the exact
 generation check for those responses.
 
-`GET /api/matches/summary` also returns `performance.provisional` to viewers
-with full prediction access. It counts scheduled fixtures in the same
-filtered period whose current official Local Engine pick has an eligible
-pre-match price and is still open before cutoff at `asOf`. Its fixtures
-belong to `unavailable` for the frozen audit. They contribute to the
-**Provisional** line beneath **Pending** and leave the official totals,
-percentages and outcome drilldowns unchanged. The field is omitted for
-viewers with restricted prediction access.
+`GET /api/matches/summary` includes current official Local Engine picks with
+eligible pre-match prices in **Pending**. Viewers with full prediction access
+also receive `performance.provisional` for the subset of those picks still
+open before cutoff at `asOf`. Viewers with restricted access receive the
+aggregate Pending count and the normal locked match projection.
 
 `picks=best` limits fixture membership to eligible current and frozen official
-choices. Date, status, competition, search and market filters apply before the
-summary audit. With `priced=1`, the match list and summary use the same odds
-eligibility. An explicit market selection needs a verified price for that
-exact displayed outcome. The outcome counts and every outcome drilldown use the frozen
-official choice for each fixture in that scope. A market filter can change the
-pick displayed on the match row while its official selection supplies the
-grade for the cards. Pending counts frozen choices with pending settlement.
+choices. Fixture and saved-pick filters apply before the summary audit. The
+summary counts the entire filtered official cohort before outcome filtering
+and pagination. An outcome drilldown shows the original choice that supplied
+the grade. Pending includes current official choices and frozen choices with
+pending settlement. The official Performance report uses the same eligibility
+and 03:00 Kampala reporting boundaries.
 
-In the featured scope, `picks=only` also includes priced fallbacks before
-pagination. A card's `featuredPrediction.pricedFallback` flag identifies this
-display choice. The summary can return `performance.pricedFallbacks` for the
-broader scope as a subset of `unavailable`. The six outcome cards use the
-frozen official choices when the broader view includes fallbacks.
+An explicit standalone request for `picks=only` in the featured scope can
+include priced fallbacks before pagination. A card's
+`featuredPrediction.pricedFallback` flag identifies this display choice.
+The generic summary can return `performance.pricedFallbacks` as a subset of
+`unavailable`. Its six outcome counts still represent official choices.
 
 `records` contains shared `FixtureSnapshot` values, with the feed metadata
 required by `matchFeedRecordSchema`. Maximum query size is 2,048 UTF-8 bytes;
@@ -310,17 +311,22 @@ The feed omits analysis reasons and uncertainty text; detail delivery belongs to
 029. It exposes no provider bodies, evidence/provenance internals, private void
 proofs, prompts, worker diagnostics or credentials.
 
-Open cycles display the current complete revision. Closed cycles display only
-the immutable lock and remain unavailable when no lock exists. Void cycles
-retain their last preview/lock with a sanitized public void reason and Void
-outcomes. A new applicable cycle displaces the historical cycle in the feed;
-the prior cycle remains in immutable history. Correct/Incorrect badges require
-an audited settlement whose input hash still matches the canonical verified
-result, cycle and locked selection. A result correction immediately displays
-Pending until settlement catches up, and then includes its correction time.
-No public read writes a settlement. Live scores and separately verified final
-regulation scores carry `scorePeriod`; extra-time/penalty aggregates are not
-substituted for regulation.
+Open cycles can display a current complete revision. Closed cycles use their
+immutable lock. Strict Best Picks can also use an accepted original batch
+occurrence. A corrected kickoff keeps the original day and time if the revision
+remains current or locked in the same cycle and still meets the corrected
+30-minute publication lead. The pick uses verified results from that cycle.
+A formally rescheduled or cancelled occurrence belongs to its
+original kickoff window and can show the recorded Void or Cancelled outcome
+with its original forecast and price. The row links to that forecast revision
+and omits any replacement score. A fixture appears at most once per query. If
+several eligible occurrences fall in a wide range, the latest original kickoff
+is selected. Correct and Incorrect badges require an audited settlement whose
+input hash still matches the canonical verified result, cycle and locked
+selection. A result correction displays Pending until settlement catches up
+and then includes its correction time. Public reads never write settlements.
+Live scores and verified regulation finals carry `scorePeriod`. Regulation
+settlement uses the verified regulation result.
 
 `syncedAt` is the result-sync cursor's actual last sync, falling back to the
 catalog retrieval time. Response `asOf` is observation time, not data freshness.

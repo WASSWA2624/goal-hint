@@ -707,7 +707,7 @@ export async function seedDemoDatabase(database: DatabaseRuntime, options: Reado
     options.onProgress?.("Demo default performance ready.");
     options.onProgress?.("Preparing the validated default match summaries.");
     const { warmDemoFeedSummaries } = await import("./feed-summary.ts");
-    await warmDemoFeedSummaries(warmClock, demoFootballCatalog.leagues.map((league) => league.id));
+    await warmDemoFeedSummaries(warmClock);
     options.onProgress?.("Demo default match summaries ready.");
   }
   return { dates: dates.length, matchesPerDay: DEMO_MATCHES_PER_DAY, fixtures: expected, leagues: demoFootballCatalog.leagues.length, teams: demoFootballCatalog.teams.length };

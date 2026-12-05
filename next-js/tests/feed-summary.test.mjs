@@ -37,19 +37,21 @@ test('deferred summaries retain period filters, exclude table outcomes and pagin
   assert.throws(() => checkedFeedPerformance({ ...value, performance: { ...counts, won: 1 } }, feed), error => error.code === 'invalid-response');
 });
 
-test('provisional and priced fallback coverage stay outside the official outcomes and inside the unavailable subset', () => {
+test('provisional Best Picks contribute to Pending while priced fallbacks stay outside the official outcomes', () => {
   const feed = data(), seed = summary(feed);
-  const performance = { ...counts, total: 3, unavailable: 2, pricedFallbacks: 1, provisional: 1 };
+  const performance = { ...counts, total: 2, unavailable: 1, pricedFallbacks: 1, provisional: 1 };
   assert.deepEqual(checkedFeedPerformance({ ...seed, performance }, feed).performance, performance);
-  assert.throws(() => checkedFeedPerformance({ ...seed, performance: { ...performance, provisional: 2 } }, feed),
-    (error) => error.code === 'invalid-response');
+  for (const extra of [{ provisional: 2 }, { pricedFallbacks: 2 }]) {
+    assert.throws(() => checkedFeedPerformance({ ...seed, performance: { ...performance, ...extra } }, feed),
+      (error) => error.code === 'invalid-response');
+  }
 });
 
-test('the official audit counts each frozen settlement once and keeps open choices provisional', () => {
+test('the official audit counts each frozen settlement once and includes open choices in Pending', () => {
   const settled = ['won', 'lost', 'pending', 'void', 'cancelled'].map(result => ({ frozen: true, result }));
   const membership = [...settled, { frozen: true, result: 'unavailable' }, { frozen: false, result: 'pending' }];
   assert.deepEqual(summarizeOfficialFeedMembership(8, membership),
-    { total: 8, won: 1, lost: 1, pending: 1, void: 1, cancelled: 1, unavailable: 3, provisional: 1 });
+    { total: 8, won: 1, lost: 1, pending: 2, void: 1, cancelled: 1, unavailable: 2, provisional: 1 });
 });
 
 test('a nonempty list must audit official choices even when its selected market has no performance pick', () => {

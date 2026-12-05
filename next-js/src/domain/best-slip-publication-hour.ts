@@ -6,6 +6,7 @@ export const bestSlipPublicationIntervalMs = 30 * 60_000;
 export const bestSlipKickoffBufferMs = 30 * 60_000;
 export const bestSlipPreferredKickoffWindowMs = 6 * 3_600_000;
 export const bestSlipAppendBatchSize = 32;
+export const stagedBestSlipBandCapacity = 24 * 3_600_000 / bestSlipPublicationIntervalMs;
 
 export function bestSlipKickoffSpanMs(selections: readonly Readonly<{ kickoffAt: number }>[]): number {
   if (selections.length < 2) return 0;

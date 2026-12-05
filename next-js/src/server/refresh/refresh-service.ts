@@ -20,7 +20,7 @@ import { RevisionPublicationError } from "../predictions/publication-contract.ts
 import { parseGoalMarketExtensionInput } from "../predictions/goal-market-store.ts";
 import type { DailySelectionStore } from "../selection/selection-mysql-store.ts";
 import { PredictionRefreshError, refreshFail, type RefreshAuthority, type RefreshIntent, type RefreshMember,
-  type RefreshOutcome, type RefreshPhase, type RefreshPlan } from "./refresh-contract.ts";
+  type RefreshInputReadiness, type RefreshOutcome, type RefreshPhase, type RefreshPlan } from "./refresh-contract.ts";
 import { parseRefreshPlan, refreshPayload, refreshPin, refreshReference } from "./refresh-input.ts";
 import type { RefreshStore } from "./refresh-mysql-store.ts";
 import { isUndispatchedObservation, type createRefreshObservationCollector } from "./refresh-observation.ts";
@@ -46,7 +46,7 @@ export function createPredictionRefreshService(options: Readonly<{
   localOnly?: boolean;
   /** Optional bounded input imports before the immutable analysis cutoff is captured. */
   prepare?(member: RefreshMember, context: JobHandlerContext): Promise<void | Readonly<{ sources: readonly import("../evidence/evidence-contract.ts").EvidenceSource[]; research?: Readonly<{ status: "completed" | "denied"; reason: string | null }> }>>;
-  inputIssue?(member: RefreshMember): Promise<string | null>;
+  inputReadiness?(member: RefreshMember): Promise<RefreshInputReadiness>;
   models: Pick<ModelRegistry, "resolve">; evidence: Pick<ReturnType<typeof createEvidenceService>, "collect">;
   predictor: Pick<ReturnType<typeof createPredictorService>, "predict">;
   fallback: Pick<ReturnType<typeof createFallbackService>, "resolve" | "resolveWithoutProvider">;
@@ -86,11 +86,13 @@ export function createPredictionRefreshService(options: Readonly<{
     if (!lease.job.envelope.refresh) return { status: "failed", reason: "invalid-payload", retryable: false };
     const identity = lease.job.envelope.refresh;
     const phases: Partial<Record<RefreshPhase, string>> = {};
-    async function finish(outcome: RefreshOutcome["outcome"], reason: string, published?: PublicationResult): Promise<JobOutcome> {
+    async function finish(outcome: RefreshOutcome["outcome"], reason: string, published?: PublicationResult,
+      inputIssues?: readonly string[]): Promise<JobOutcome> {
       await context.checkpoint();
       await options.store.finish(lease, { ...identity, jobId: lease.jobId, at: now(), outcome, reason,
         revisionId: published?.refresh.revisionId ?? null, publicationId: published?.refresh.id ?? null,
         ...(published?.refresh.forecastDecision === undefined ? {} : { forecastDecisionHash: published.refresh.forecastDecision.hash }),
+        ...(inputIssues === undefined ? {} : { inputIssues }),
         costs: await costs(lease.jobId), phases });
       return outcome === "failed" ? { status: "failed", reason: "non-retryable", retryable: false } : { status: "succeeded" };
     }
@@ -128,8 +130,12 @@ export function createPredictionRefreshService(options: Readonly<{
         // Imports keep their original retrieval clocks. Analysis begins only after them.
         member = await options.store.loadMember(lease);
       }
-      const inputIssue = await options.inputIssue?.(member);
-      if (inputIssue) return finish("unavailable", inputIssue);
+      const readiness = await options.inputReadiness?.(member);
+      if (readiness?.eligibilityIssue) return finish("skipped", readiness.eligibilityIssue);
+      if (readiness) {
+        const [firstIssue] = readiness.inputIssues;
+        if (firstIssue) return finish("unavailable", firstIssue, undefined, readiness.inputIssues);
+      }
       let configured: RefreshPlan;
       try { configured = await options.configure(member, planned); }
       catch (error) {

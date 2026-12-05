@@ -51,7 +51,7 @@ test('an explicit date outside Today clears Live so the selected period can open
   }
   const fixedToday = selectFeedDates(live, { kind: 'today' }, today);
   assert.equal(fixedToday.status, 'live'); assert.equal(fixedToday.matchWindow, true);
-  assert.equal(selectFeedDates(fixedToday, { kind: 'tomorrow' }, today).matchWindow, undefined);
+  assert.equal(selectFeedDates(fixedToday, { kind: 'tomorrow' }, today).matchWindow, true);
   for (const dates of [{ kind: 'yesterday' }, { kind: 'date', date: '2026-10-01' }, { kind: 'range', from: '2026-10-01', to: '2026-10-04' }]) {
     const archived = selectFeedDates({ ...live, probability: defaultMatchProbability }, dates, today);
     assert.deepEqual(archived.dates, dates); assert.equal(archived.status, 'all'); assert.equal(archived.page, 1);

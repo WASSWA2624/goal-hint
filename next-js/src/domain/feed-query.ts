@@ -1,6 +1,6 @@
 import { isAnyKickoffTime, validKickoffTime, type KickoffTimeFilter } from "./kickoff-time.ts";
 import {
-  addReportingDays, parseReportingDate, utcInstantFromEpochMilliseconds, validateReportingDateRange, type ReportingDate, type ReportingDateRange,
+  addReportingDays, kickoffReportingRange, parseReportingDate, utcInstantFromEpochMilliseconds, validateReportingDateRange, type ReportingDate, type ReportingDateRange,
 } from "./calendar.ts";
 import { getDateInTimeZone, getDayBoundsInTimeZone, validTimeZone } from "./device-calendar.ts";
 import { dateTimeIntervalRange, parseLocalDateTime, type DateTimeInterval } from "./date-time.ts";
@@ -41,7 +41,7 @@ export function feedSortLabelKey({ by, direction }: FeedSort) {
   return by === "live-first" ? "feed.sort.live-first-desc" : `feed.sort.${by}-${direction}` as const;
 }
 export type ProbabilityRange = Readonly<{ min: number; max: number; minExclusive?: true }>;
-/** The page defaults to verified best picks. The wider scopes can include display fallbacks. */
+/** The Matches pages use official Best Picks. Standalone API reads can choose a wider scope. */
 export type PicksFilter = "best" | "only" | "all";
 export type FeedQuery = Readonly<{
   summary?: "today" | "yesterday" | undefined;
@@ -49,7 +49,7 @@ export type FeedQuery = Readonly<{
   locale: Locale;
   dates: DateSelection;
   search: string;
-  /** One Kampala match day from 03:00, addressed by its civil start date. */
+  /** Kampala match days from 03:00, addressed by their civil start dates. */
   matchWindow?: true | undefined;
   /** Browsing calendar zone; independent of whether a kickoff-time constraint is active. */
   zone?: string | null;
@@ -247,12 +247,7 @@ export function resolveFeedDates(query: Pick<FeedQuery, "dates"> & FeedCalendarQ
   if (!validTimeZone(zone)) fail();
   const localToday = asOf === undefined ? today : getFeedToday(query, asOf);
   const dates = query.dates;
-  if (query.matchWindow) {
-    if (query.zone || query.time || query.interval || dates.kind !== "date" && dates.kind !== "today") fail();
-    const day = dates.kind === "date" ? dates.date : parseReportingDate(localToday);
-    const { window } = dateTimeIntervalRange({ from: `${day}T03:00`, to: `${addReportingDays(day, 1)}T02:59` }, publicPolicy.reportingTimeZone);
-    return { startDate: day, endDate: day, dayCount: 1, window };
-  }
+  if (query.matchWindow && (query.zone || query.time || query.interval)) fail();
   if (query.interval) return dateTimeIntervalRange(query.interval, zone, feedQueryRules.maximumDays);
   let range: ReportingDateRange;
   if (dates.kind === "date" || dates.kind === "range") {
@@ -264,6 +259,7 @@ export function resolveFeedDates(query: Pick<FeedQuery, "dates"> & FeedCalendarQ
     const from = addReportingDays(parseReportingDate(localToday), preset.offset);
     range = validateReportingDateRange(from, addReportingDays(from, preset.days - 1), feedQueryRules.maximumDays);
   }
+  if (query.matchWindow) return kickoffReportingRange(range);
   if (zone === publicPolicy.reportingTimeZone) return range;
   const start = getDayBoundsInTimeZone(range.startDate, zone), end = getDayBoundsInTimeZone(range.endDate, zone);
   return { ...range, window: { startInclusive: start.startInclusive, endExclusive: end.endExclusive } };
@@ -384,15 +380,15 @@ export function applyFeedPageDefaults(query: FeedQuery, input: FeedParameters, _
   const { summary, grouping: previousGrouping, ...scope } = query; void previousGrouping;
   const dates: DateSelection = dated || explicitDates ? query.dates : summary ? { kind: summary } : matchFeedPageDefaults.dates;
   const grouping = parseFeedPageGrouping(input);
-  const defaultWindow = !dated && dates.kind === "today" && !query.zone && !query.time && !["tz", "timeFrom", "timeTo"].some(has);
+  const defaultWindow = !query.zone && !query.time && !query.interval && !["tz", "timeFrom", "timeTo"].some(has);
   return { ...scope,
     pageSize: matchFeedPageDefaults.pageSize,
     dates,
     ...(defaultWindow && { matchWindow: matchFeedPageDefaults.matchWindow }),
     ...(grouping ? { grouping } : {}),
     sort: has("sort") || has("dir") ? query.sort : matchFeedPageDefaults.sort,
-    picks: has("picks") || dated ? query.picks : matchFeedPageDefaults.picks,
-    ...(!dated && { pricedFixturesOnly: matchFeedPageDefaults.pricedFixturesOnly }),
+    picks: matchFeedPageDefaults.picks,
+    pricedFixturesOnly: matchFeedPageDefaults.pricedFixturesOnly,
   };
 }
 

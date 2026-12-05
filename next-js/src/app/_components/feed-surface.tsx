@@ -109,9 +109,8 @@ const FeedResults = memo(function FeedResults({ data: initial, query, today, ena
   const foreground = phase === "refresh" || phase === "restore";
   const { data, records } = view;
   useEffect(() => {
-    // A single response cannot replace membership in an appended list.
-    if (canRefresh && view.pages === 1) return bindSummaryRefresh(refresh);
-  }, [bindSummaryRefresh, canRefresh, refresh, view.pages]);
+    if (canRefresh) return bindSummaryRefresh(refresh);
+  }, [bindSummaryRefresh, canRefresh, refresh]);
   // Refresh the summary from the same list observation without remounting its controls.
   useLayoutEffect(() => {
     if (data !== initial) onObservation({ initial, data });
@@ -151,7 +150,8 @@ const FeedResults = memo(function FeedResults({ data: initial, query, today, ena
           <MatchFeedGroup group={group} locale={query.locale}>
             {group.records.map((fixture, index) => <li key={fixture.fixtureId}>
               <MatchCard fixture={fixture} gated={gated} signedIn={signedIn}
-                analysisSlug={canonicalMatchSlug(fixture.homeTeam.name, fixture.awayTeam.name)} markets={query.markets}
+                analysisSlug={canonicalMatchSlug(fixture.homeTeam.name, fixture.awayTeam.name)} analysisRevision={fixture.originalOccurrenceRevision}
+                markets={query.markets}
                 publishedMarket phoneFeed feedGrouping={grouping.groupBy} locale={query.locale} position={position + index} headingLevel={3}
                 kickoffPassed={fixture.kickoffAt !== null && fixture.kickoffAt <= data.asOf}
                 titleNote={similar ? messages.text("feed.search.similarItem") : undefined} />

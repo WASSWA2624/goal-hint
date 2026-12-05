@@ -29,7 +29,7 @@ import { catalogImportSummary, createFootballCatalogStore, historyReplayKind } f
 import { catalogScopeKey, parseCatalogImportRequest } from "../football/catalog-input.ts";
 import { createFootballCatalogImporter } from "../football/catalog-service.ts";
 import { createForecastHistoryPreparation, latestForecastHistorySlot } from "../football/forecast-history-preparation.ts";
-import { createPreMatchBatchStageJob, preMatchBatchStageEnvelope } from "../football/pre-match-batch-job.ts";
+import { createPreMatchBatchStageJob, hasSuccessfulPreMatchPreparation, preMatchBatchStageEnvelope } from "../football/pre-match-batch-job.ts";
 import { createCurrentDayContextJob, currentPlayerRequestLimit, currentReferenceFreshness } from "../football/current-day-refresh.ts";
 import { createFootballHistoryBackfill, historyBackfillLimits, normalizeHistoryCompetition } from "../football/history-backfill.ts";
 import { createFootballHistoryDateRepair } from "../football/history-date-repair.ts";
@@ -89,7 +89,7 @@ import { liveAiEvidencePolicy } from "./live-ai-plan.ts";
 import { canRunLiveRefresh } from "./live-refresh-quota.ts";
 import { collectPreMatchBatchDateOdds, collectPreMatchBatchOddsCatalogs, createPreMatchBatchWork,
   inspectPreMatchForecastJobs } from "./pre-match-batch-runtime.ts";
-import { readPreMatchForecastInputIssue } from "./pre-match-forecast-readiness.ts";
+import { readPreMatchForecastReadiness } from "./pre-match-forecast-readiness.ts";
 import { fallbackRefreshPlan, LIVE_REFRESH_TYPE, liveCascadePlan, liveLocalFirstPlan, liveReferences, liveWorkload,
   resultSyncPolicy, selectionPolicy, cutoffPolicy, lifecyclePolicy, providerFallbackPolicy, publicationPolicy,
   oddsPolicy, oddsImportBounds, oddsFixtureBounds, oddsCatalogBounds, oddsMaxRequests, ODDS_FRESHNESS_MS, teamCodeBounds, teamCodeImportsEnabled,
@@ -211,8 +211,8 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
   const productionHistory = !localFootball && archiveEnabled && privateRetention && (syntheticArchive || productionTarget);
   const coordinated = policy.choices.coordinatedFootball.enabled && (productionTarget || syntheticArchive || localFootball);
   const localFirstForecasts = privateRetention && (productionTarget || coordinated || localFootball);
-  const apiFallbackEnabled = !productionTarget && policy.choices.forecasts.apiFallbackEnabled;
   const batchPolicy = policy.choices.preMatchBatch;
+  const apiFallbackEnabled = !productionTarget && !batchPolicy.enabled && policy.choices.forecasts.apiFallbackEnabled;
   const batchWindowForDate = (date: ReportingDate) => batchPolicy.enabled
     ? preMatchBatchWindow(date, batchPolicy.exceptionDate ?? undefined, batchPolicy.processReserveMinutes) : null;
   const batchWindowNow = () => batchWindowForDate(getReportingDate(utcInstantFromEpochMilliseconds(Date.now())));
@@ -597,7 +597,8 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
     const footballPreparation = !localFirstForecasts && (ai !== null || sourceOrder === "ai-first")
       ? createLiveFootballPreparation({ importer, refs, pacing: workload.pacing,
         ...(ai !== null || localFootball ? { adapter: adapter.evidence, database } : {}) }) : null;
-    const refresh = createPredictionRefreshService({ type: LIVE_REFRESH_TYPE, handlerVersion: 1, store: refreshStore, localOnly: productionTarget,
+    const refresh = createPredictionRefreshService({ type: LIVE_REFRESH_TYPE, handlerVersion: 1, store: refreshStore,
+      localOnly: productionTarget || batchPolicy.enabled,
       selection: selectionStore, authority: authorities.refresh,
       ...(selection.forecastLifecycle ? { forecastLifecycle: selection.forecastLifecycle } : {}),
       ...(localFirstForecasts ? { compatibleForecastLifecycles: [
@@ -605,7 +606,7 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
         localFirstLifecycle(LOCAL_FIRST_FORECAST_CASCADE, legacyLocalFeaturedDecisionVersion),
         localFirstLifecycle(LOCAL_FIRST_FORECAST_CASCADE),
         localFirstLifecycle(LEGACY_LOCAL_FIRST_FORECAST_CASCADE)] } : {}),
-      ...(batchPolicy.enabled ? { inputIssue: (member) => readPreMatchForecastInputIssue(database, member, officialBestPick) }
+      ...(batchPolicy.enabled ? { inputReadiness: (member) => readPreMatchForecastReadiness(database, member, officialBestPick) }
         : forecastHistory ? { prepare: (member, context) => forecastHistory.prepare(member.entry.fixtureId, context) } : !localFirstForecasts ? { prepare: async (member, context) => {
         const football = await footballPreparation?.(member, context);
         let news: readonly import("../evidence/evidence-contract.ts").EvidenceSource[] = [];
@@ -655,7 +656,7 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
           scope.window.deadlineAt <= Date.now()) return { status: "failed", reason: "eligibility-expired", retryable: false };
         const preparation = preMatchBatchStageEnvelope(scope.window, "prepare");
         const prepared = await queue.inspect(durableJobId(preparation));
-        if (prepared?.state !== "succeeded" || evidenceFingerprint(prepared.envelope) !== evidenceFingerprint(preparation)) {
+        if (!hasSuccessfulPreMatchPreparation(prepared, scope.window)) {
           return { status: "failed", reason: "handler-failed", retryable: true };
         }
       }

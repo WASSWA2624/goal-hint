@@ -4,7 +4,8 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { getReportingDate, getReportingDayBounds, addReportingDays, utcInstantFromEpochMilliseconds } from '../src/domain/calendar.ts';
 import { defaultBestSlipsQuery } from '../src/domain/best-slips-query.ts';
-import { bestSlipFixtureWindow, bestSlipPublicationHour } from '../src/domain/best-slip-publication-hour.ts';
+import { bestSlipFixtureWindow, bestSlipPublicationHour, bestSlipPublicationIntervalMs, stagedBestSlipBandCapacity } from '../src/domain/best-slip-publication-hour.ts';
+import { bestSlipPublicRank } from '../src/domain/best-slip-odds-bands.ts';
 import { createPublishedSlips, slipPublicationIdentity } from '../src/server/slips/published-slips.ts';
 import { evidenceFingerprint } from '../src/server/evidence/evidence-input.ts';
 import { liveRecord } from './helpers/live-refresh-fixtures.mjs';
@@ -13,7 +14,7 @@ import { paidDatabase } from './helpers/paid-database.mjs';
 import { pricedEditorialSelection } from './helpers/best-slip-publication-fixtures.mjs';
 
 const migration = name => readFile(new URL(`../prisma/migrations/${name}/migration.sql`, import.meta.url), 'utf8');
-test('MySQL cleanup preserves presets, legacy publications and explicit public links; bands seal independently and concurrently', { timeout: 180000 }, async t => {
+test('MySQL preserves legacy slips and links, seals concurrent bands, and publishes all 48 staged windows before cutoff', { timeout: 180000 }, async t => {
   let f;
   try { f = await paidDatabase(); }
   catch (error) { if (!(error instanceof MysqlServerUnavailableError)) throw error; t.skip(error.message); return; }
@@ -165,6 +166,66 @@ test('MySQL cleanup preserves presets, legacy publications and explicit public l
   const retried = await Promise.all(adjacentClaims.map(input => store.append(input)));
   assert.deepEqual(retried.map(({ status }) => status).sort(), ['already-published', 'no-qualifying']);
   assert.equal((await root.query('SELECT fixtureId FROM PublishedSlipLeg WHERE fixtureId=?', [crossover.fixtureId])).length, 1);
+
+  const stagedDay = addReportingDays(day, 3);
+  const deadline = getReportingDayBounds(stagedDay).startInclusive + 150 * 60_000;
+  const { startInclusive: firstStagedKickoff } = bestSlipFixtureWindow(stagedDay);
+  decisionAt = deadline - 5 * 60_000;
+  const stagedSlips = [];
+  for (let bucket = 0; bucket < stagedBestSlipBandCapacity; bucket++) {
+    stagedSlips.push({ ...additionalSlip, id: `staged-${bucket}`, selections: [pricedEditorialSelection(bucket, {
+      kickoffAt: firstStagedKickoff + bucket * bestSlipPublicationIntervalMs,
+      at: decisionAt, ...await scheduledFixture(), probability,
+    })] });
+  }
+  const runId = randomUUID();
+  let strictChecks = 0;
+  const stagedStore = createPublishedSlips(clockedDatabase, { bindForecasts: async (_tx, value) => value,
+    verifyOffers: async (_tx, selections, _at, _readQuote, _readOfficial, officialOnly, acceptedRunId) => {
+      strictChecks++;
+      assert.equal(officialOnly, true);
+      assert.equal(acceptedRunId, runId);
+      assert.equal(selections.length, stagedBestSlipBandCapacity);
+      return true;
+    }, resolveResults: async () => [] });
+  const stagedInput = { ...hourly, day: stagedDay, hourAt: bestSlipPublicationHour(decisionAt).hourAt,
+    slips: [...stagedSlips].reverse(), commitBefore: deadline };
+  await assert.rejects(() => stagedStore.append(stagedInput), /invalid-input/u);
+  const appendStarted = performance.now();
+  assert.deepEqual(await stagedStore.append({ ...stagedInput, staged: true, runId }), { status: 'published', appended: 48 });
+  const appendElapsed = Math.round(performance.now() - appendStarted);
+  assert.equal(strictChecks, 1);
+  t.diagnostic(`Full 48-window MySQL append completed in ${appendElapsed} ms from the 02:25 simulated start.`);
+  const published = (await stagedStore.day(stagedDay, false, '1.5-5')).slips;
+  assert.equal(published.length, 48);
+  assert.deepEqual(published.map(({ slip }) => slip.id), stagedSlips.map(({ id }) => id));
+  const query = { ...defaultBestSlipsQuery(), status: 'all' };
+  const pageRanks = [];
+  for (let page = 1; page <= 3; page++) {
+    const result = await stagedStore.browse({ ...query, page }, stagedDay);
+    assert.equal(result.browse.total, 48);
+    pageRanks.push(...result.slips.map(({ rank }) => rank));
+  }
+  assert.deepEqual(pageRanks, published.map(({ rank }) => rank));
+  assert.equal((await stagedStore.byRank(stagedDay, bestSlipPublicRank('1.5-5', 48))).slips[0].slip.id, 'staged-47');
+  assert.deepEqual(await stagedStore.append({ ...stagedInput, staged: true, runId }), { status: 'already-published', appended: 0 });
+
+  const cutoffDay = addReportingDays(stagedDay, 1);
+  const cutoff = getReportingDayBounds(cutoffDay).startInclusive + 150 * 60_000;
+  decisionAt = cutoff - 1;
+  const cutoffSelection = pricedEditorialSelection(50, { kickoffAt: bestSlipFixtureWindow(cutoffDay).startInclusive,
+    at: decisionAt, ...await scheduledFixture(), probability });
+  const cutoffStore = createPublishedSlips(clockedDatabase, { bindForecasts: async (_tx, value) => value,
+    verifyOffers: async () => { decisionAt = cutoff; return true; } });
+  const cutoffInput = { ...hourly, day: cutoffDay, hourAt: bestSlipPublicationHour(decisionAt).hourAt,
+    slips: [{ ...additionalSlip, selections: [cutoffSelection] }], staged: true, runId, commitBefore: cutoff };
+  assert.deepEqual(await cutoffStore.append(cutoffInput), { status: 'stale', appended: 0 });
+  assert.equal(await cutoffStore.day(cutoffDay), null);
+
+  // The same guarded path also refuses a slip when fewer than 30 minutes remain to kickoff.
+  decisionAt = cutoff + 1;
+  assert.deepEqual(await cutoffStore.append({ ...cutoffInput,
+    hourAt: bestSlipPublicationHour(decisionAt).hourAt, commitBefore: decisionAt + 60_000 }), { status: 'no-qualifying', appended: 0 });
 
   await assert.rejects(root.query('DELETE FROM DailyBestSlipAppendBatch'), /batches are immutable/u);
   await assert.rejects(root.query('DELETE FROM DailyBestSlipCombination'), /membership is immutable/u);

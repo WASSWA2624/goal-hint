@@ -2,9 +2,9 @@ import "server-only";
 
 import { z } from "zod";
 import { createHash } from "node:crypto";
-import { addReportingDays, getReportingDate, utcInstantFromEpochMilliseconds, type Clock } from "../../domain/calendar.ts";
+import { addReportingDays, getReportingDate, utcInstantFromEpochMilliseconds, validateReportingDateRange, type Clock } from "../../domain/calendar.ts";
 import { isDevelopmentDemo } from "../../domain/development-demo.ts";
-import { maximumCompetitionScope } from "../../domain/feed-query.ts";
+import { maximumCompetitionScope, parseFeedQuery } from "../../domain/feed-query.ts";
 import { matchFeedRules } from "../../domain/match-feed.ts";
 import { officialPerformanceMarketMatches, performanceResearchFamilies, performanceResponseSchema, performanceRules, performanceSources,
   type PerformanceCell, type PerformanceCoverage, type PerformanceLeague, type PerformanceResponse, type PerformanceSource } from "../../domain/performance.ts";
@@ -25,8 +25,11 @@ import { summarizePickPerformance, type PickPerformanceSample } from "../../doma
 import { performanceQuoteKey, verifiedQuotePolicy, type PerformanceQuoteBinding } from "./performance-quotes.ts";
 import { prepareDemoRange } from "../demo/read-seed.ts";
 import { demoAnalyticsCacheDescriptor } from "../demo/analytics-cache.ts";
-import { countOfficialFixtureResults, newOfficialPerformance } from "../matches/official-performance.ts";
+import { summarizeOfficialFeedMembership } from "../matches/official-performance.ts";
+import { feedSql } from "../matches/feed-read.ts";
+import { readOfficialFeedMembership } from "../matches/feed-result-filter.ts";
 import { forecastEmbargoRunIds, forecastVisibilityPhase } from "../matches/forecast-embargo.ts";
+import { publicOddsEnabled } from "../odds/public-odds-policy.ts";
 
 /** A trusted server binding, never an HTTP input or checksum-as-approval shortcut. */
 export type PerformancePolicyBinding = Readonly<{ protocol: EvaluationProtocol; verifyProtocol(protocol: EvaluationProtocol): boolean }>;
@@ -225,7 +228,8 @@ export function aggregatePerformance(snapshot: PerformanceSnapshot, query: Perfo
 }
 
 export function createPerformanceService(options: Readonly<{ database: DatabaseRuntime; competitionIds: readonly number[];
-  clock?: Clock; policy?: PerformancePolicyBinding | null; quoteBinding?: PerformanceQuoteBinding | null; cache?: PublicResponseCache }>) {
+  clock?: Clock; policy?: PerformancePolicyBinding | null; quoteBinding?: PerformanceQuoteBinding | null; cache?: PublicResponseCache;
+  providerOdds?: boolean }>) {
   const clock = options.clock ?? { now: () => utcInstantFromEpochMilliseconds(Date.now()) };
   const policy = options.policy ?? null;
   const quoteBinding = options.quoteBinding ?? null;
@@ -235,14 +239,20 @@ export function createPerformanceService(options: Readonly<{ database: DatabaseR
     if (!configured.success || new Set(configured.data).size !== configured.data.length) throw new MatchFeedError("unavailable");
     const protocol = verifiedPolicy(policy, asOf);
     const quotePolicy = verifiedQuotePolicy(quoteBinding);
+    const providerOdds = options.providerOdds ?? publicOddsEnabled();
+    // Cache tags and fixture imports still use provider civil dates, including the following morning.
+    const sourceRange = validateReportingDateRange(getReportingDate(query.range.window.startInclusive),
+      getReportingDate(utcInstantFromEpochMilliseconds(query.range.window.endExclusive - 1)), performanceRules.maximumDays + 1);
+    const officialQuery = parseFeedQuery({ from: query.range.startDate, to: query.range.endDate, matchWindow: "1", picks: "best", priced: "1" },
+      { today: getReportingDate(asOf), providerOdds });
     const demo = isDevelopmentDemo();
     try {
       const prepare = async () => {
-        await prepareDemoRange(options.database, query.range, asOf);
+        await prepareDemoRange(options.database, sourceRange, asOf);
         if (demo) {
           const { ensureDemoPublicationQuotes } = await import("../demo/publication-quotes.ts");
           await ensureDemoPublicationQuotes(options.database,
-            Array.from({ length: query.range.dayCount }, (_, index) => addReportingDays(query.range.startDate, index)), asOf);
+            Array.from({ length: sourceRange.dayCount }, (_, index) => addReportingDays(sourceRange.startDate, index)), asOf);
         }
       };
       const read = () => options.database.transaction(async (tx) => {
@@ -254,17 +264,17 @@ export function createPerformanceService(options: Readonly<{ database: DatabaseR
           // created without it; a changed or revoked original grant yields no prices.
           const grantedQuotes = evidenceFingerprint(currentQuotes) === evidenceFingerprint(quotePolicy) ? quotePolicy : null;
           const accumulator = createPerformanceAccumulator(query, asOf, active);
-          const official = newOfficialPerformance();
           for await (const batch of readPerformanceBatches(tx, query, configured.data, grantedQuotes, embargoRunIds)) {
             accumulator.add(batch);
-            official.total += batch.records.length;
-            official.unavailable += batch.records.length;
-            if ((query.source === "combined" || query.source === "local-engine") && query.model === null) {
-              await countOfficialFixtureResults(tx, official, batch.records.filter(({ cycle }) => cycle?.lockedSetId).map(({ fixture }) => fixture),
-                (choice) => officialPerformanceMarketMatches(query.market, choice.marketKey, choice.selection) &&
-                  (query.version === null || ("modelVersion" in choice && choice.modelVersion === query.version)));
-            }
           }
+          const scope = { query: officialQuery, range: query.range, competitionIds: configured.data, search: null, embargoRunIds };
+          const officialChoices = providerOdds && (query.source === "combined" || query.source === "local-engine") && query.model === null
+            ? [...(await readOfficialFeedMembership(tx, feedSql(officialQuery, query.range, configured.data, providerOdds, null,
+              false, false, null, true, [], [], embargoRunIds, asOf), asOf, providerOdds, "en", true, scope)).values()]
+              .filter(({ pick, modelVersion }) => officialPerformanceMarketMatches(query.market, pick.key, pick.selection) &&
+                (query.version === null || modelVersion === query.version)) : [];
+          const { provisional: _provisional, ...official } = summarizeOfficialFeedMembership(officialChoices.length, officialChoices);
+          void _provisional;
           const response = accumulator.finish();
           return { response: { ...response, official, freshness: { ...response.freshness,
             snapshotKey: evidenceFingerprint({ research: response.freshness.snapshotKey, official }) } }, policyId: active?.id ?? null, quotes: grantedQuotes };
@@ -280,7 +290,7 @@ export function createPerformanceService(options: Readonly<{ database: DatabaseR
         // bounded snapshot for its full month while production keeps its budget.
         timeout: demo ? 240_000 : 30_000 });
       const descriptor = publicCacheDescriptor({ kind: "performance", locale: "en", now: asOf,
-        query: { projection: 10, forecastVisibility: forecastVisibilityPhase(asOf), ...query }, range: query.range,
+        query: { projection: 11, providerOdds, forecastVisibility: forecastVisibilityPhase(asOf), ...query }, range: sourceRange,
         scope: { competitionIds: [...configured.data].sort((a, b) => a - b), protocol, quotePolicy },
         parse: (value) => performanceResponseSchema.parse(value) });
       let response: PerformanceResponse;

@@ -1,7 +1,8 @@
 import "server-only";
 
-import { type SettlementStatus } from "../../domain/market-settlement.ts";
-import { utcInstantFromEpochMilliseconds } from "../../domain/calendar.ts";
+import { playedFinalFixtureStatuses, type SettlementStatus } from "../../domain/market-settlement.ts";
+import { bestSlipKickoffBufferMs } from "../../domain/best-slip-publication-hour.ts";
+import { addReportingDays, getReportingDate, utcInstantFromEpochMilliseconds } from "../../domain/calendar.ts";
 import type { FeaturedPrediction } from "../../domain/extended-markets.ts";
 import { isOfficialBestPickDecision, officialBestPickDecisionVersions } from "../../domain/official-best-pick.ts";
 import { matchesPredictionResult, type PredictionResult, type PredictionResultFilter } from "../../domain/performance-summary.ts";
@@ -13,11 +14,13 @@ import { evidenceFingerprint } from "../evidence/evidence-input.ts";
 import { readFeaturedSettlements, type FeaturedSettlementPick } from "./featured-settlement.ts";
 import { MatchFeedError } from "./feed-error.ts";
 import { feedPerformanceCacheKey, readFeedPerformance, restrictFeedResultSql, type FeedResultOverrides } from "./feed-performance.ts";
-import type { feedSql } from "./feed-read.ts";
+import { officialOccurrenceFilters, type feedSql, type OfficialFixtureScope } from "./feed-read.ts";
 import { eligibleFrozenFeaturedStatus, readFrozenLocalFeaturedPicks } from "./frozen-featured-picks.ts";
 import { toFeaturedLocalDecision } from "./featured-pick-presentation.ts";
 import { readPricedForecastFallbacks } from "./priced-forecast-fallback.ts";
 import { readUpcomingFeaturedOutcomes } from "./upcoming-featured-pick.ts";
+import { readAcceptedBatchOfficialPicks, type AcceptedBatchOfficialPick } from "./batch-official-picks.ts";
+import { forecastRunVisible } from "./forecast-embargo.ts";
 
 export { adjustPerformanceAvailability } from "./feed-performance.ts";
 
@@ -114,11 +117,12 @@ export function resultOverridesFor(overrides: FeedResultOverrides, result: Predi
   return result ? new Map([...overrides].filter(([, outcome]) => matchesPredictionResult(outcome.result, result))) : overrides;
 }
 
-type FeaturedMembership = Readonly<{ pick: FeaturedPrediction; frozen: boolean; status: SettlementStatus }>;
-type OfficialFeedSelection = Readonly<{ pick: FeaturedPrediction; frozen: boolean; result: Result }>;
+type FeaturedMembership = Readonly<{ pick: FeaturedPrediction; frozen: boolean; status: SettlementStatus; kickoffAt: number;
+  cycleId: string; modelVersion?: string; original?: AcceptedBatchOfficialPick; rescheduled?: true; correctedKickoff?: true }>;
+export type OfficialFeedSelection = FeaturedMembership & Readonly<{ result: Result }>;
 
 async function readFeaturedMembership(tx: Prisma.TransactionClient, sql: ReturnType<typeof feedSql>,
-  asOf: number, oddsPermitted: boolean, locale: string, officialOnly: boolean): Promise<ReadonlyMap<string, FeaturedMembership>> {
+  asOf: number, oddsPermitted: boolean, locale: string, officialOnly: boolean, includeBatch = true): Promise<ReadonlyMap<string, FeaturedMembership>> {
   const picks = new Map<string, FeaturedMembership>();
   if (!oddsPermitted && !officialOnly) return picks;
   type Row = { id: string; kickoff: Date; status: SettlementStatus; cycleId: string; state: string; revisionId: string; publishedAt: Date };
@@ -134,12 +138,14 @@ async function readFeaturedMembership(tx: Prisma.TransactionClient, sql: ReturnT
         AND JSON_VALUE(decision.featuredDecisionJson,'$.decision.status')='priced'
         AND JSON_VALUE(decision.featuredDecisionJson,'$.decision.version') IN (${Prisma.join(officialBestPickDecisionVersions)}))))`
     : Prisma.sql`AND (c.state IN ('closed','void') OR c.state='open' AND f.status='scheduled')`;
+  const ownsArchivedBatch = includeBatch ? Prisma.empty : Prisma.sql`AND NOT EXISTS (SELECT 1 FROM DailyRun batch
+    WHERE batch.id=rp.runId AND JSON_CONTAINS_PATH(batch.selectionJson,'one','$.preMatchBatch'))`;
   let after: Pick<Row, "id" | "kickoff"> | undefined;
   const batchSize = 100;
   for (;;) {
     const rows: Row[] = await tx.$queryRaw(Prisma.sql`SELECT STRAIGHT_JOIN f.id,f.kickoff,f.status,c.id AS cycleId,c.state,
       rp.id AS revisionId,rp.publishedAt
-      ${from} ${sql.searchJoin} WHERE ${scope} ${pricedOfficial}
+      ${from} ${sql.searchJoin} WHERE ${scope} ${pricedOfficial} ${ownsArchivedBatch}
       ${after ? Prisma.sql`AND f.kickoff>=${after.kickoff} AND (f.kickoff>${after.kickoff} OR f.id>${after.id})` : Prisma.empty}
       ORDER BY f.kickoff,f.id LIMIT ${batchSize}`);
     if (!rows.length) break;
@@ -152,19 +158,23 @@ async function readFeaturedMembership(tx: Prisma.TransactionClient, sql: ReturnT
       })), asOf, oddsPermitted, locale, !officialOnly),
       readFrozenLocalFeaturedPicks(tx, archived.map(({ id }) => id)),
     ]);
-    for (const [id, pick] of current) picks.set(id, { pick, frozen: false, status: "scheduled" });
-    for (const { id, status } of archived) {
+    for (const { id, kickoff, cycleId } of open) {
+      const pick = current.get(id);
+      if (pick) picks.set(id, { pick, frozen: false, status: "scheduled", kickoffAt: kickoff.getTime(), cycleId });
+    }
+    for (const { id, status, kickoff, cycleId } of archived) {
       const decision = frozen.get(id);
       const pick = decision?.status === "priced" && (!officialOnly || isOfficialBestPickDecision(decision))
         ? toFeaturedLocalDecision(decision, locale) : null;
-      if (pick) picks.set(id, { pick, frozen: true, status });
+      if (pick) picks.set(id, { pick, frozen: true, status, kickoffAt: kickoff.getTime(), cycleId,
+        ...(decision?.status === "priced" && isOfficialBestPickDecision(decision) ? { modelVersion: decision.modelVersion } : {}) });
     }
     if (!officialOnly) {
       const fallbacks = await readPricedForecastFallbacks(tx, archived.filter(({ id }) => !picks.has(id)).map(({ id }) => id),
         asOf, oddsPermitted, locale);
-      for (const { id, status } of archived) {
+      for (const { id, status, kickoff, cycleId } of archived) {
         const pick = fallbacks.get(id);
-        if (pick) picks.set(id, { pick, frozen: true, status });
+        if (pick) picks.set(id, { pick, frozen: true, status, kickoffAt: kickoff.getTime(), cycleId });
       }
     }
     if (rows.length < batchSize) break;
@@ -180,18 +190,78 @@ export async function readPricedDisplayMembership(tx: Prisma.TransactionClient, 
   return new Map([...choices].map(([id, { pick }]) => [id, pick]));
 }
 
-/** Keep current official choices provisional and grade only the exact frozen official choice. */
+/** Find original kickoff occurrences, including a formally voided occurrence with a replacement fixture cycle. */
+async function readBatchFeedMembership(tx: Prisma.TransactionClient, asOf: number, locale: string, scope: OfficialFixtureScope,
+  choices: Map<string, FeaturedMembership>) {
+  const sameCycle = Prisma.sql`f.activeCycleId=member.cycleId`;
+  const isCurrent = Prisma.sql`${sameCycle} AND (c.state='open' AND f.status='scheduled' OR c.state='closed' AND
+    f.status IN ('scheduled','live',${Prisma.join(playedFinalFixtureStatuses)})) AND f.kickoff IS NOT NULL
+    AND (f.kickoff=member.kickoffAt OR (p.id=CASE WHEN c.state='open' THEN c.currentSetId ELSE c.lockedSetId END
+      AND TIMESTAMPDIFF(MICROSECOND,p.publishedAt,f.kickoff)>${bestSlipKickoffBufferMs * 1000}))`;
+  const status = Prisma.sql`CASE WHEN ${isCurrent} THEN f.status WHEN c.voidReason='fixture-canceled' THEN 'canceled'
+    WHEN c.voidReason='fixture-abandoned' THEN 'abandoned' WHEN c.voidReason='fixture-awarded' THEN 'awarded' ELSE 'postponed' END`;
+  const { where } = officialOccurrenceFilters(scope, Prisma.sql`member.kickoffAt`, status);
+  const runDateFrom = addReportingDays(getReportingDate(scope.range.window.startInclusive), -1);
+  const runDateTo = getReportingDate(utcInstantFromEpochMilliseconds(scope.range.window.endExclusive - 1));
+  type Row = { fixtureId: string; revisionId: string; kickoffAt: Date; canonicalKickoff: Date | null; currentOccurrence: number | bigint | boolean;
+    state: string; status: SettlementStatus };
+  let after: Pick<Row, "kickoffAt" | "revisionId"> | undefined;
+  const limit = 400;
+  for (;;) {
+    const rows: Row[] = await tx.$queryRaw(Prisma.sql`SELECT f.id AS fixtureId,p.id AS revisionId,member.kickoffAt,f.kickoff AS canonicalKickoff,
+      COALESCE(${isCurrent},FALSE) AS currentOccurrence,c.state,${status} AS status
+      FROM DailyRun r JOIN RunFixture member ON member.runId=r.id
+      JOIN PredictionSet p ON p.runId=r.id AND p.fixtureId=member.fixtureId AND p.cycleId=member.cycleId AND p.jobId=member.jobId
+      JOIN FootballFixture f ON f.id=p.fixtureId JOIN FootballSeason s ON s.id=f.seasonId JOIN FootballCompetition l ON l.id=s.competitionId
+      JOIN PredictionCycle c ON c.id=member.cycleId AND c.fixtureId=f.id
+      LEFT JOIN FixtureLifecycleState life ON life.fixtureId=f.id
+      WHERE r.eatDate BETWEEN ${new Date(`${runDateFrom}T00:00:00Z`)} AND ${new Date(`${runDateTo}T00:00:00Z`)}
+        AND JSON_CONTAINS_PATH(r.selectionJson,'one','$.preMatchBatch') AND ${forecastRunVisible(Prisma.sql`r.id`, scope.embargoRunIds)}
+        AND p.publishedAt<=${new Date(asOf)} AND ${where}
+        AND (${isCurrent} OR (c.state='void' AND c.voidReason IN ('formal-postponement','fixture-canceled','fixture-abandoned','fixture-awarded')))
+        AND (NOT COALESCE(${sameCycle},FALSE) OR life.actualStartedAt IS NULL OR life.actualStartedAt>p.publishedAt)
+        AND JSON_UNQUOTE(JSON_EXTRACT(p.candidateJson,'$.context.context.home.teamId'))=f.homeTeamId
+        AND JSON_UNQUOTE(JSON_EXTRACT(p.candidateJson,'$.context.context.away.teamId'))=f.awayTeamId
+        ${after ? Prisma.sql`AND (member.kickoffAt>${after.kickoffAt} OR (member.kickoffAt=${after.kickoffAt} AND p.id>${after.revisionId}))` : Prisma.empty}
+      ORDER BY member.kickoffAt,p.id LIMIT ${limit}`);
+    if (!rows.length) break;
+    const accepted = await readAcceptedBatchOfficialPicks(tx, rows.map(({ revisionId }) => revisionId), asOf);
+    for (const row of rows) {
+      const original = accepted.get(row.revisionId);
+      if (!original) throw new MatchFeedError("unavailable");
+      const previous = choices.get(row.fixtureId);
+      if (previous && previous.kickoffAt > original.kickoffAt) continue;
+      const decision = original.decision;
+      const pick = decision?.status === "priced" ? toFeaturedLocalDecision(decision, locale) : null;
+      if (!pick) {
+        if (previous?.cycleId === original.cycleId) choices.delete(row.fixtureId);
+        continue;
+      }
+      const rescheduled = !Boolean(row.currentOccurrence);
+      choices.set(row.fixtureId, { pick, original, status: row.status, kickoffAt: original.kickoffAt, cycleId: original.cycleId,
+        frozen: row.state !== "open" || row.status !== "scheduled", ...(rescheduled && { rescheduled: true }),
+        ...(!rescheduled && row.canonicalKickoff?.getTime() !== original.kickoffAt && { correctedKickoff: true }),
+        ...(decision?.status === "priced" && { modelVersion: decision.modelVersion }) });
+    }
+    if (rows.length < limit) break;
+    after = rows.at(-1)!;
+  }
+}
+
+/** Keep one audited result and quote per fixture across list, outcomes and report. */
 export async function readOfficialFeedMembership(tx: Prisma.TransactionClient, sql: ReturnType<typeof feedSql>,
-  asOf: number, oddsPermitted: boolean, locale: string, includeSettlements = true): Promise<ReadonlyMap<string, OfficialFeedSelection>> {
-  const choices = await readFeaturedMembership(tx, sql, asOf, oddsPermitted, locale, true);
+  asOf: number, oddsPermitted: boolean, locale: string, includeSettlements = true, scope?: OfficialFixtureScope): Promise<ReadonlyMap<string, OfficialFeedSelection>> {
+  const choices = new Map(await readFeaturedMembership(tx, sql, asOf, oddsPermitted, locale, true, scope === undefined));
+  if (scope && oddsPermitted) await readBatchFeedMembership(tx, asOf, locale, scope, choices);
   const graded = new Map<string, Result>();
-  const frozen = includeSettlements ? [...choices].filter(([, choice]) => choice.frozen) : [];
+  const frozen = includeSettlements ? [...choices].filter(([, choice]) => choice.frozen && !choice.rescheduled) : [];
   for (let index = 0; index < frozen.length; index += 500) {
     const batch = frozen.slice(index, index + 500);
     const settlements = await readFeaturedSettlements(tx, new Map(batch.map(([id, { pick }]) => [id, pick])));
     for (const [id, { status }] of batch) graded.set(id, displayedFeedResult(settlements.get(id), status === "canceled"));
   }
-  return new Map([...choices].map(([id, { pick, frozen }]) => [id, { pick, frozen, result: graded.get(id) ?? "pending" }]));
+  return new Map([...choices].map(([id, choice]) => [id, { ...choice, result: choice.rescheduled
+    ? choice.status === "canceled" ? "cancelled" : "void" : graded.get(id) ?? "pending" }]));
 }
 
 /** Resolve membership from the same selected-pick audit as the summary, before count and pagination.

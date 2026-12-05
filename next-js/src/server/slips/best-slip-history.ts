@@ -15,7 +15,7 @@ import type { DatabaseRuntime } from "../database/client.ts";
 import { wilson } from "../evaluation/evaluation-metrics.ts";
 import { freezeEvidence } from "../evidence/evidence-input.ts";
 import { Prisma } from "../generated/prisma/client.ts";
-import { frozenLocalFeaturedPickSchema } from "../matches/frozen-featured-picks.ts";
+import { frozenFeaturedDecisionMatchesClose, frozenLocalFeaturedPickSchema } from "../matches/frozen-featured-picks.ts";
 import { assertHistorySeal, historyJson, historyTime, type HistoryRow } from "../predictions/history-read.ts";
 import { fixtureResultFromRow } from "../results/result-read.ts";
 import { settlementRevisionFromRow } from "../settlement/settlement-read.ts";
@@ -184,7 +184,7 @@ function readDecision(row: DecisionRow) {
     pick.fixtureId !== row.fixtureId || pick.cycleId !== row.cycleId || pick.revisionId !== row.revisionId ||
     pick.homeTeamId !== row.homeTeamId || pick.awayTeamId !== row.awayTeamId ||
     kickoffAt !== historyTime(row.kickoffAt) || decisionAt >= historyTime(row.cutoffAt) ||
-    decisionAt + 1 !== Number(row.effectiveCloseAt) || historyTime(row.scheduleObservedAt) > decisionAt ||
+    !frozenFeaturedDecisionMatchesClose(pick, Number(row.effectiveCloseAt)) || historyTime(row.scheduleObservedAt) > decisionAt ||
     historyTime(row.revisionRecordedAt) > decisionAt || historyTime(row.revisionPublishedAt) > decisionAt) return null;
   const { quote } = decision, mapping = verifiedLocalFeaturedBinding(decision.marketKey, decision.selection);
   if (!mapping || quote.betId !== mapping.betId || quote.betName !== mapping.betName || quote.providerSelection !== mapping.label ||

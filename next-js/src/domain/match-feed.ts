@@ -20,7 +20,7 @@ const recordFields = { cycle: fixtureCycleSchema.nullable(),
 export const feedPerformanceSchema = z.strictObject({ total: count, won: count, lost: count, pending: count, void: count,
   cancelled: count.optional(), unavailable: count, pricedFallbacks: count.optional(), provisional: count.optional() })
   .refine((value) => value.total === value.won + value.lost + value.pending + value.void + (value.cancelled ?? 0) + value.unavailable &&
-    (value.pricedFallbacks ?? 0) + (value.provisional ?? 0) <= value.unavailable,
+    (value.pricedFallbacks ?? 0) <= value.unavailable && (value.provisional ?? 0) <= value.pending,
     "Performance counts must account for every matching fixture.");
 export const storedMatchFeedRecordSchema = storedFixtureSnapshotSchema.safeExtend(recordFields);
 export const matchFeedRecordSchema = fixtureSnapshotSchema.safeExtend(recordFields);

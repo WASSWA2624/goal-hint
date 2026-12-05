@@ -98,7 +98,9 @@ export function appendFeedPage(view: LoadedFeed, page: MatchFeedResponse, prefix
     if (known.has(record.fixtureId)) throw new FeedPaginationError("changed");
     known.add(record.fixtureId);
   }
-  const data = page.asOf >= view.data.asOf ? page : { ...page, asOf: view.data.asOf, run: view.data.run };
+  const data = page.asOf >= view.data.asOf ? page : { ...page, asOf: view.data.asOf, run: view.data.run,
+    performanceVersion: page.performanceScope && page.performanceScope === view.data.performanceScope
+      ? view.data.performanceVersion ?? page.performanceVersion : page.performanceVersion };
   return { ...view, data, records: [...view.records, ...page.records], lastPage: page.page, pages: view.pages + 1 };
 }
 export function replaceFeedPages(previous: LoadedFeed, pages: readonly MatchFeedResponse[]): LoadedFeed {
@@ -165,7 +167,7 @@ export async function continueFeedPages(view: LoadedFeed, read: (page: number) =
   return replaceFeedPages(view, pages);
 }
 
-/** One observation updates matching fixtures without applying partial offset membership. */
+/** A page observes current fixtures and the independent summary while preserving appended membership. */
 export function observeFeedPage(previous: LoadedFeed, page: MatchFeedResponse): LoadedFeed {
   if (page.page < previous.firstPage || page.page > previous.lastPage || page.asOf < previous.data.asOf
     || page.access.tier !== previous.data.access.tier || page.access.signedIn !== previous.data.access.signedIn) return previous;
@@ -176,7 +178,9 @@ export function observeFeedPage(previous: LoadedFeed, page: MatchFeedResponse): 
     const order = fixtureAdvance(record, next);
     return order > 0 ? next : order === 0 ? mergeFixtureObservation(record, next) : record;
   });
-  return { ...previous, data: { ...previous.data, asOf: page.asOf, run: page.run },
+  const performanceVersion = page.state !== "data-unavailable" && page.performanceScope && page.performanceScope === previous.data.performanceScope
+    ? page.performanceVersion ?? previous.data.performanceVersion : previous.data.performanceVersion;
+  return { ...previous, data: { ...previous.data, asOf: page.asOf, run: page.run, performanceVersion },
     records: records.some((record, index) => record !== previous.records[index]) ? records : previous.records };
 }
 

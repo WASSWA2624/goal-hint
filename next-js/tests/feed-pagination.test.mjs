@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { hashFeedContinuation, supportsFeedContinuation } from '../src/domain/feed-continuation.ts';
 import { appendFeedPage, applyServerFeedPage, checkedFeedPage, checkedFeedWindow, continueFeedPages, FeedPaginationError, feedPageApiHref, feedPageHref, feedWindowApiHref, initialLoadedFeed, observeFeedPage, replaceFeedPages, supportsFeedWindow } from '../src/domain/feed-pagination.ts';
+import { checkedFeedPerformance, feedPerformanceApiHref } from '../src/domain/feed-performance-summary.ts';
 import { readJson } from '../src/state/refresh-base.ts';
 import { readRefreshFeedContinuation, readRefreshFeedWindow } from '../src/state/refresh-api.ts';
 import { nextLoadedPage } from '../src/domain/browse-period.ts';
@@ -41,7 +42,8 @@ test('default Today pages keep stable Matches links while API pagination pins th
   assert.equal(feedPageApiHref(q, today, 2), '/api/matches?date=2026-10-09&matchWindow=1&priced=1&picks=best&dir=asc&page=2');
   assert.equal(feedPageHref(q, today, 2), '/en/matches?page=2');
   assert.throws(() => feedPageHref(q, today, 0));
-  assert.equal(feedPageHref(query('date=2026-10-09&dir=asc'), today, 2), '/en/predictions/2026-10-09?page=2');
+  const dated = { ...q, dates: { kind: 'date', date: today } };
+  assert.equal(feedPageHref(dated, today, 2), '/en/predictions/2026-10-09?page=2');
   assert.equal(feedPageHref(query('date=2026-10-09&sort=live-first'), today, 2), '/en/predictions/2026-10-09?sort=live-first&page=2&picks=all');
   assert.equal(feedPageHref(query('date=2026-10-09&sort=kickoff'), today, 2), '/en/predictions/2026-10-09?page=2&picks=all&sort=kickoff');
   assert.match(feedPageHref(query('when=today&sort=live-first&prob=above-75'), today, 2), /prob=above-75/);
@@ -306,6 +308,35 @@ test('passive browsing rotates one loaded page and accepts observations only for
   assert.equal(observed.data.nextPage, original.data.nextPage);
   assert.equal(observeFeedPage(observed, original.data), observed);
 });
+
+test('a rotated member page confirms newer premium outcome counts without changing loaded membership', () => {
+  const performanceScope = 'c'.repeat(64), access = { tier: 'full', signedIn: true };
+  const previousGeneration = { performanceScope, performanceVersion: version, access };
+  const original = appendFeedPage(initialLoadedFeed(page(1, ['a', 'b'], version, previousGeneration)),
+    page(2, ['c', 'd'], version, previousGeneration));
+  const updated = page(2, ['c', 'e'], otherVersion, { ...previousGeneration, performanceVersion: otherVersion, asOf: now + 10 });
+  const href = feedPerformanceApiHref(query('market=total-goals'), today);
+  const request = { requestedHref: href, currentHref: href, publicCohort: false };
+  const summary = { asOf: now + 15, access, performanceScope, paginationVersion: otherVersion,
+    performance: { total: 6, won: 2, lost: 1, pending: 2, void: 1, cancelled: 0, unavailable: 0 } };
+  assert.throws(() => checkedFeedPerformance(summary, original.data, request), error => error.code === 'changed');
+
+  const observed = observeFeedPage(original, updated);
+  assert.deepEqual(checkedFeedPerformance(summary, observed.data, request), summary);
+  assert.deepEqual(observed.records.map(row => row.fixtureId), ['a', 'b', 'c', 'd']);
+  assert.equal(observed.data.paginationVersion, version);
+  assert.equal(observed.pages, 2);
+  for (const incompatible of [{ ...updated, performanceScope: 'd'.repeat(64) }, { ...updated, performanceScope: undefined },
+    { ...updated, access: { tier: 'free', signedIn: true } }, { ...updated, state: 'data-unavailable' }]) {
+    const retained = observeFeedPage(original, incompatible);
+    assert.throws(() => checkedFeedPerformance(summary, retained.data, request), error => error.code === 'changed');
+  }
+  const cachedAppend = appendFeedPage(observed, page(3, ['e', 'f'], version, previousGeneration));
+  assert.equal(cachedAppend.data.asOf, observed.data.asOf);
+  assert.equal(cachedAppend.data.performanceVersion, otherVersion);
+  assert.deepEqual(cachedAppend.records.map(row => row.fixtureId), ['a', 'b', 'c', 'd', 'e', 'f']);
+});
+
 test('continuous browsing retains all appended pages and can restore them after navigation', () => {
   const batch = (number) => page(number, [`a-${number}`, `b-${number}`], version, {
     total: 26, totalPages: 13, coverage: { ...page(1, ["a", "b"]).coverage, knownFixtures: 26 }, nextPage: number < 13 ? number + 1 : null,

@@ -5,7 +5,7 @@ import { dailyRunProgressSchema, matchFeedRecordSchema, storedMatchFeedRecordSch
 import { contentAccessSchema } from "./content-access.ts";
 import { liveMatchSnapshotSchema } from "./live-match.ts";
 import { inPlayOddsObservationSchema } from "./in-play-odds.ts";
-import { extendedSettlementStatuses, publicExtendedMarketSnapshotSchema, retrospectivePredictionSchema, total15OddsSchema } from "./extended-markets.ts";
+import { extendedSettlementStatuses, featuredPredictionSchema, publicExtendedMarketSnapshotSchema, retrospectivePredictionSchema, total15OddsSchema } from "./extended-markets.ts";
 import { marketSources } from "./markets.ts";
 import { isVerifiedPreMatchObservation, preMatchBookmakerOddsSchema } from "./bookmaker-odds.ts";
 
@@ -96,6 +96,7 @@ const storedDetailBaseSchema = z.strictObject({ fixture: storedMatchFeedRecordSc
   extendedOdds: total15OddsSchema.nullable().optional(),
   retrospectiveMarkets: z.array(retrospectivePredictionSchema).max(256).nullable().optional(),
   exactPicks: z.array(detailPick).max(2048).optional(),
+  selectedFeaturedPrediction: z.strictObject({ revisionId: id, kickoffAt: at, pick: featuredPredictionSchema }).optional(),
   route: z.strictObject({ fixtureId: id, slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u).max(160), path: z.string().max(512) }),
   currentRevisionId: id.nullable(), selection: z.enum(["applicable", "revision", "cycle"]), selectedCycle: detailCycleSchema.nullable(), snapshot: storedDetailSnapshotSchema.nullable(),
   history: z.strictObject({ limit: z.number().int().min(1).max(matchDetailRules.maximumLimit),
@@ -135,6 +136,13 @@ function refineDetail(v: z.infer<typeof wireDetailBaseSchema>, ctx: z.Refinement
   if ((v.fixture.featuredPrediction?.featuredQuote?.checkedAt ?? 0) > v.asOf) {
     ctx.addIssue({ code: "custom", message: "A featured quote must be available when the detail was read." });
   }
+  const selected = v.selectedFeaturedPrediction;
+  if (selected && (v.selection === "applicable" || !v.snapshot || "gated" in v.snapshot || v.snapshot.applicability !== "void" ||
+    selected.revisionId !== v.snapshot.revisionId || selected.pick.source !== "local-engine" || selected.pick.pricedFallback ||
+    selected.pick.settlementStatus !== "void" || !selected.pick.featuredQuote || !selected.pick.odds ||
+    selected.pick.featuredQuote.checkedAt > v.asOf || selected.pick.featuredQuote.checkedAt >= selected.kickoffAt)) {
+    ctx.addIssue({ code: "custom", message: "A selected Best Pick must belong to the original voided forecast." });
+  }
   if (v.liveMatch) {
     const cycleId = v.selection === "applicable" ? v.fixture.cycleId : v.selectedCycle?.id ?? null;
     const kickoffAt = v.selection === "applicable" ? v.fixture.kickoffAt : v.selectedCycle?.kickoffAt ?? null;
@@ -173,7 +181,7 @@ export const matchDetailResponseSchema = wireDetailBaseSchema.superRefine(refine
     || v.fixture.forecast !== null && (!("gated" in v.fixture.forecast) || v.fixture.forecast.probabilities.length !== 0)
     || v.snapshot !== null && "gated" in v.snapshot && v.snapshot.probabilities.length !== 0
     || v.liveMatch != null || v.inPlayOdds != null || v.bookmakerOdds != null || v.recoveredBookmakerOdds != null || v.extendedMarkets != null || v.extendedOdds != null
-    || v.exactPicks !== undefined
+    || v.exactPicks !== undefined || v.selectedFeaturedPrediction !== undefined
     || v.fixture.marketOdds != null || v.fixture.featuredPrediction != null || v.fixture.featuredDecisionFrozen != null || v.fixture.retrospective != null ||
       v.fixture.retrospectiveSuppression != null || v.fixture.prices.length !== 0
     : "gated" in v.history || v.snapshot !== null && "gated" in v.snapshot || v.fixture.forecast !== null && "gated" in v.fixture.forecast) {

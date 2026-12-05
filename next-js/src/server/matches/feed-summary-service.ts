@@ -6,6 +6,7 @@ import { getDayBoundsInTimeZone } from "../../domain/device-calendar.ts";
 import { feedPerformanceReplySchema, performanceFeedQuery } from "../../domain/feed-performance-summary.ts";
 import { activeFeedFilterCount, feedQueryRules, getFeedToday, maximumCompetitionScope, resolveFeedDates, type FeedParameters } from "../../domain/feed-query.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
+import { officialFeedPickFilter, officialFixtureFeedQuery } from "../../domain/official-feed-filters.ts";
 import { publicCacheDescriptor, publicCacheRules, type CacheDescriptor, type PublicResponseCache } from "../cache/public-cache.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import { prepareDemoRange } from "../demo/read-seed.ts";
@@ -48,9 +49,9 @@ export function createMatchFeedSummaryService(options: Readonly<{ database: Data
     const officialOnly = query.picks === "best";
     const coversFallbacks = publishedForecasts && !officialOnly && isDefaultFeaturedScope(query);
     const pricedOnly = coversFallbacks && query.picks === "only";
-    const cohortQuery = pricedOnly ? { ...query, picks: "all" as const } : query;
+    const cohortQuery = officialOnly ? officialFixtureFeedQuery(query) : pricedOnly ? { ...query, picks: "all" as const } : query;
     const today = getFeedToday(query, asOf), range = resolveFeedDates(query, today);
-    const requestedManual = requestedFeedManualQuotes(query, providerOdds, !context.completedOnly && range.window.endExclusive > asOf);
+    const requestedManual = requestedFeedManualQuotes(officialOnly ? cohortQuery : query, providerOdds, !context.completedOnly && range.window.endExclusive > asOf);
     const cohortCache = requestedManual.length ? undefined : cache;
     const historyBefore = publishedOnly ? historicalFeedCutoff(query, range, today) : null;
     const sourceRange = validateReportingDateRange(getReportingDate(range.window.startInclusive),
@@ -59,12 +60,13 @@ export function createMatchFeedSummaryService(options: Readonly<{ database: Data
       await prepareDemoRange(database, sourceRange, asOf);
       if (query.search) await createMysqlPublicSearchLimiter(database).consume();
       const read = () => timedRequestPhase("summary-transaction", () => database.transaction(async (tx) => {
-        const [search, embargoRunIds] = await Promise.all([storedFeedSearch(tx, query.search, range, competitionIds, query.locale, context.completedOnly),
+        const [search, embargoRunIds] = await Promise.all([storedFeedSearch(tx, query.search, range, competitionIds, query.locale, context.completedOnly, officialOnly),
           forecastEmbargoRunIds(tx, asOf)]);
+        const officialScope = officialOnly ? { query: cohortQuery, range, competitionIds, search, completedOnly: context.completedOnly, embargoRunIds } : undefined;
         const cohort = feedSql(cohortQuery, range, competitionIds, providerOdds, search, context.completedOnly,
           publishedOnly && !pricedOnly, historyBefore, publishedForecasts, [], [], embargoRunIds, asOf);
         const [automatic, manual] = await Promise.all([
-          readFeedAutomaticPicks(tx, query, cohort, asOf, providerOdds),
+          readFeedAutomaticPicks(tx, officialOnly ? cohortQuery : query, cohort, asOf, providerOdds),
           readFeedManualExactQuotes(tx, requestedManual, cohort, asOf),
         ]);
         const { performanceVersion: paginationVersion, performanceScope } = await timedRequestPhase("summary-generation",
@@ -76,8 +78,11 @@ export function createMatchFeedSummaryService(options: Readonly<{ database: Data
         const pricedDisplay = pricedOnly ? await timedRequestPhase("summary-membership",
           () => readPricedDisplayMembership(tx, priced, asOf, providerOdds, query.locale)) : null;
         const sql = pricedDisplay ? restrictFeedResultSql(priced, [...pricedDisplay.keys()], true) : priced;
-        const official = publishedForecasts || officialOnly ? await timedRequestPhase("summary-official-membership",
-          () => readOfficialFeedMembership(tx, sql, asOf, providerOdds, query.locale)) : null;
+        const officialChoices = publishedForecasts || officialOnly ? await timedRequestPhase("summary-official-membership",
+          () => readOfficialFeedMembership(tx, sql, asOf, providerOdds, query.locale, true, officialScope)) : null;
+        const pickMatchesFilters = officialOnly ? officialFeedPickFilter(query) : null;
+        const official = officialChoices && pickMatchesFilters
+          ? new Map([...officialChoices].filter(([, choice]) => pickMatchesFilters(choice.pick))) : officialChoices;
         const [matching] = officialOnly ? [] : await timedRequestPhase("summary-count", () => tx.$queryRaw<{
           total: bigint; available?: bigint | Prisma.Decimal | null; void?: bigint | Prisma.Decimal | null; cancelled?: bigint | Prisma.Decimal | null;
         }[]>(Prisma.sql`
@@ -100,7 +105,7 @@ export function createMatchFeedSummaryService(options: Readonly<{ database: Data
       if (!cohortCache || pricedOnly) return await read();
       const descriptor = publicCacheDescriptor({ kind: "feed", locale: query.locale, now: asOf, range: sourceRange,
         deadlineAt: getDayBoundsInTimeZone(today, query.zone ?? query.time?.zone ?? publicPolicy.reportingTimeZone).endExclusive,
-        query: { ...query, projection: "feed-summary-v22", forecastVisibility, providerOdds, completedOnly: context.completedOnly === true,
+        query: { ...query, projection: "feed-summary-v24", forecastVisibility, providerOdds, completedOnly: context.completedOnly === true,
           publishedOnly, publishedForecasts, today, dates: { from: range.startDate, to: range.endDate } },
         scope: [...competitionIds].sort((a, b) => a - b), parse: (value) => storedSummarySchema.parse(value) });
       // The public Today audit is shared by the busiest entry point. Keep its

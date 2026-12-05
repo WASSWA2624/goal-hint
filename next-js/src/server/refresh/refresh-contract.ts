@@ -50,12 +50,15 @@ export type RefreshPlan = Readonly<{
 export type { ForecastSourceOrder };
 export type RefreshIntent = Readonly<{ member: RefreshMember; plan: RefreshPlan; pin: ModelPin | null }>;
 export type RefreshPhase = "preparation" | "evidence" | "evidence-empty" | "ai" | "fallback" | "observation" | "status-retry";
+export type RefreshInputReadiness = Readonly<{ eligibilityIssue: string | null; inputIssues: readonly string[] }>;
 export type RefreshOutcome = Readonly<{
   jobId: string; runId: string; fixtureId: string; cycleId: string; at: number;
   outcome: "published" | "retained-previous" | "unavailable" | "skipped" | "failed";
   reason: string; revisionId: string | null; publicationId: string | null;
   /** Links resumable completion to the original sealed numerical decision when one exists. */
   forecastDecisionHash?: string;
+  /** Independently evaluated missing inputs for a scoped preparation. */
+  inputIssues?: readonly string[];
   /** Original ledger references and separate estimates/observations/liability, never guessed spend. */
   costs: Readonly<{ ai: unknown; research: unknown }>;
   phases: Readonly<Partial<Record<RefreshPhase, string>>>;

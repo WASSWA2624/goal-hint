@@ -201,6 +201,15 @@ export function getReportingDayBounds(value: ReportingDate): InstantWindow {
   return Object.freeze({ startInclusive: startOfDay(day), endExclusive: startOfDay(day + 1) });
 }
 
+/** The official Kampala match day starts three hours after the civil boundary. */
+export function kickoffReportingRange(range: ReportingDateRange): ReportingDateRange {
+  const offset = 3 * 3_600_000;
+  return { ...range, window: {
+    startInclusive: utcInstantFromEpochMilliseconds(range.window.startInclusive + offset),
+    endExclusive: utcInstantFromEpochMilliseconds(range.window.endExclusive + offset),
+  } };
+}
+
 export function createPredictionWindow(runDate: ReportingDate, windowDays: PredictionWindowDays = calendarRules.windowDays): PredictionWindow {
   if (windowDays !== 7 && windowDays !== 8) throw new CalendarValidationError("Prediction horizon must be seven or eight EAT dates.");
   const date = parseReportingDate(runDate);

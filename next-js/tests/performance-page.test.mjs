@@ -13,7 +13,8 @@ test("dashboard queries separate slip pagination from exact EAT prediction filte
   const result = parsePerformancePageQuery({ ...filters, page: "3" }, today);
   assert.equal(result.page, 3); assert.equal(result.parameters.has("page"), false);
   assert.equal(result.query.range.startDate, filters.from); assert.equal(result.query.market, "double-chance");
-  assert.equal(result.query.range.window.startInclusive, Date.parse("2026-09-30T21:00:00Z"));
+  assert.equal(result.query.range.window.startInclusive, Date.parse("2026-10-01T00:00:00Z"));
+  assert.equal(result.query.range.window.endExclusive, Date.parse("2026-10-26T00:00:00Z"));
   const defaults = parsePerformancePageQuery({}, today);
   assert.equal(defaults.page, 1); assert.equal(defaults.query.range.startDate, "2026-09-26");
 });

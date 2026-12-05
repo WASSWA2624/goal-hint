@@ -4,13 +4,13 @@
 
 The production batch is opt-in. The ordinary Kampala run starts at 00:00 and finishes by 02:30 for fixtures kicking off from 03:00 through the following 02:59. An optional reporting date runs from 04:00 through 06:30 and releases from 07:00. Its first eligible kickoff is 07:30. Publication rechecks the minimum 30-minute lead against the actual commit clock.
 
-A durable preparation stage imports the two calendar dates that meet the kickoff window. It retries scoped history and odds while the collection window is open. The forecast worker checks ready history and exact attributable odds before opening the analysis intent. It uses Local Engine forecasts. Completion, unavailable inputs and transport failures retain their own receipts. Forecasts have a separate deadline before the end of the batch to leave time for slip selection.
+Durable preparation segments import the two calendar dates that meet the kickoff window and retry history and odds with the same run and receipt identities. Each segment stays within the job timeout. The Local Engine worker checks fixture eligibility, history and exact attributable odds before opening the analysis intent. Forecasts finish before 02:25 on ordinary days to leave time for slip selection and publication.
 
 ## Storage and publication
 
-Selection uses the canonical provider fixture IDs, retained receipts, and the same locked forecast-cycle publication. The selected run seals its kickoff range and timing. A new accepted forecast becomes the current revision for its occurrence. A dated exception keeps those revisions out of the public read until release. The slip process seals the selected combinations, then the publisher verifies the plan and reruns the existing quote, match and allocation checks before it appends public rows. Original revisions, published slip links and settled results retain their original evidence and identity.
+The selected run seals its kickoff range and timing. The accepted forecast, original kickoff, official Best Pick and exact verified quote are bound to the same immutable publication receipt. Matches, Performance and Slips read that accepted identity. The slip process searches successive half-hour windows and can use a pick from the next window when necessary. The publisher rechecks exact same-bookmaker offers, fixtures and allocations before appending. A dated exception keeps its forecasts private until release. At 03:00 the prior kickoff set closes to new forecasts, picks and slips. Verified scores, statistics and settlement can still update the original occurrence.
 
-The official pick version first tries eligible prices above 1.10. With no preferred candidate, it applies the same model and confidence checks to eligible prices down to the configured minimum, which defaults to 1.01. New priced display fallbacks use Local Engine forecasts.
+The official pick requires a Local Engine outright win probability of at least 50% and a verified exact quote. Prices at or above 1.10 take priority, with shorter valid quotes eligible under the same evidence rules.
 
 ## Qualification and rollout
 

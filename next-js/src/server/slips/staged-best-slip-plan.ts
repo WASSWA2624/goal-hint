@@ -3,7 +3,8 @@ import "server-only";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import { bestSlipOddsBands } from "../../domain/best-slip-odds-bands.ts";
-import { bestSlipAppendBatchSize, bestSlipPublicationHour } from "../../domain/best-slip-publication-hour.ts";
+import { bestSlipAppendBatchSize, bestSlipFixtureWindow, bestSlipPublicationHour, bestSlipPublicationIntervalMs,
+  stagedBestSlipBandCapacity } from "../../domain/best-slip-publication-hour.ts";
 import { addReportingDays, getReportingDate, utcInstantFromEpochMilliseconds, type ReportingDate } from "../../domain/calendar.ts";
 import { preMatchBatchAllowsWork, preMatchBatchIncludesKickoff, preMatchBatchMayRelease, type PreMatchBatchWindow } from "../../domain/pre-match-batch.ts";
 import type { BuiltSlip } from "../../domain/slip-builder.ts";
@@ -21,11 +22,11 @@ import { createDailySlipPublisher, type DailySlipPublicationResult, type StagedB
 import { createPublishedSlips } from "./published-slips.ts";
 
 const maximumPlanBytes = 4 * 1024 * 1024;
-const planSchema = z.strictObject({ version: z.literal(1), day: z.iso.date(), processJobId: jobHash, runId: z.uuid(),
+const planSchema = z.strictObject({ version: z.literal([1, 2]), day: z.iso.date(), processJobId: jobHash, runId: z.uuid(),
   preparedAt: jobInstant, startAt: jobInstant, deadlineAt: jobInstant, releaseAt: jobInstant,
   firstKickoffAt: jobInstant, endKickoffExclusive: jobInstant,
   batches: z.array(z.strictObject({ oddsBand: z.enum(bestSlipOddsBands.map(({ id }) => id)),
-    slips: z.array(slipSnapshotSchema).min(1).max(bestSlipAppendBatchSize), searchLimited: z.boolean(),
+    slips: z.array(slipSnapshotSchema).min(1).max(stagedBestSlipBandCapacity), searchLimited: z.boolean(),
     partialCoverage: z.boolean() })).max(bestSlipOddsBands.length) });
 type Plan = z.infer<typeof planSchema>;
 type PlanRow = Readonly<{ processJobId: string; preparedAt: Date; deadlineAt: Date; releaseAt: Date; planText: string; valid: number | bigint }>;
@@ -38,6 +39,7 @@ const processJobId = (window: PreMatchBatchWindow) => durableJobId(preMatchBatch
 function parsePlan(input: unknown, window: PreMatchBatchWindow, jobId: string): Plan {
   const plan = planSchema.parse(input);
   const fixtures = new Set<string>(), bands = new Set<string>();
+  const { startInclusive } = bestSlipFixtureWindow(window.date);
   if (plan.day !== window.date || plan.processJobId !== jobId || plan.startAt !== window.startAt ||
       plan.deadlineAt !== window.deadlineAt || plan.releaseAt !== window.releaseAt ||
       plan.firstKickoffAt !== window.firstKickoffAt || plan.endKickoffExclusive !== window.endKickoffExclusive ||
@@ -45,11 +47,24 @@ function parsePlan(input: unknown, window: PreMatchBatchWindow, jobId: string): 
   for (const { oddsBand, slips } of plan.batches) {
     if (bands.has(oddsBand)) throw new Error("Duplicate pre-match slip band.");
     bands.add(oddsBand);
-    for (const { selections } of slips) for (const { fixtureId, kickoffAt, forecast, source, offer } of selections) {
-      if (fixtures.has(fixtureId) || !preMatchBatchIncludesKickoff(window, kickoffAt) || source !== "local-engine" ||
-          !forecast || forecast.publishedAt < window.startAt || forecast.publishedAt > plan.preparedAt ||
-          !offer || offer.checkedAt > plan.preparedAt) throw new Error("Invalid pre-match slip plan leg.");
-      fixtures.add(fixtureId);
+    if (plan.version === 1 && slips.length > bestSlipAppendBatchSize) throw new Error("Invalid legacy pre-match slip capacity.");
+    let previousAnchor = -1;
+    for (const { selections } of slips) {
+      if (plan.version === 2) {
+        const earliest = selections[0]!.kickoffAt;
+        const anchor = Math.floor((earliest - startInclusive) / bestSlipPublicationIntervalMs);
+        const borrowThrough = startInclusive + (anchor + 2) * bestSlipPublicationIntervalMs;
+        if (anchor <= previousAnchor || selections.some(({ kickoffAt }, index) => kickoffAt >= borrowThrough
+          || index > 0 && kickoffAt < selections[index - 1]!.kickoffAt))
+          throw new Error("Invalid pre-match slip kickoff windows.");
+        previousAnchor = anchor;
+      }
+      for (const { fixtureId, kickoffAt, forecast, source, offer } of selections) {
+        if (fixtures.has(fixtureId) || !preMatchBatchIncludesKickoff(window, kickoffAt) || source !== "local-engine" ||
+            !forecast || forecast.publishedAt < window.startAt || forecast.publishedAt > plan.preparedAt ||
+            !offer || offer.checkedAt > plan.preparedAt) throw new Error("Invalid pre-match slip plan leg.");
+        fixtures.add(fixtureId);
+      }
     }
   }
   return plan;
@@ -77,7 +92,7 @@ async function savePlan(dependencies: ProcessDependencies, window: PreMatchBatch
     const saved = await readPlan(tx, window);
     if (saved?.runId === dependencies.runId) return;
     if (saved) throw new Error("Conflicting pre-match slip plan run.");
-    const plan = parsePlan({ version: 1, day: window.date, processJobId: context.lease.jobId, runId: dependencies.runId, preparedAt, startAt: window.startAt,
+    const plan = parsePlan({ version: 2, day: window.date, processJobId: context.lease.jobId, runId: dependencies.runId, preparedAt, startAt: window.startAt,
       deadlineAt: window.deadlineAt, releaseAt: window.releaseAt, firstKickoffAt: window.firstKickoffAt, endKickoffExclusive: window.endKickoffExclusive,
       batches }, window, processJobId(window));
     const text = evidenceSerialize(plan);
@@ -130,8 +145,9 @@ export async function activateBestSlipPlan({ database, verifyPublicOdds, now = D
     const checkedAt = now();
     if (bestSlipPublicationHour(checkedAt).hourAt !== slot.hourAt || !canRelease(checkedAt)) { failed = true; break; }
     try {
-      const result = await store.append({ ...batch, day: window.date, hourAt: slot.hourAt, slips: batch.slips as BuiltSlip[],
-        verifyPublicOdds, commitBefore: window.mode === "daily" ? window.deadlineAt : window.endKickoffExclusive });
+      const input = { ...batch, day: window.date, hourAt: slot.hourAt, slips: batch.slips as BuiltSlip[],
+        verifyPublicOdds, commitBefore: window.mode === "daily" ? window.deadlineAt : window.endKickoffExclusive };
+      const result = await store.append(plan.version === 2 ? { ...input, staged: true, runId: plan.runId } : input);
       if (result.status === "published") { newBands++; newSlips += result.appended; }
       else if (result.status === "already-published" || result.status === "full") seen = true;
       else if (result.status === "stale") failed = true;
