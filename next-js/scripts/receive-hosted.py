@@ -374,9 +374,9 @@ def smoke_request(target, path, build, probe, *, legacy_rollback=False, browser_
         if target.environment == "production" and re.search(MATCHES_INCOMPLETE, body):
             return "Matches fixture coverage unavailable"
         if re.search(MATCHES_LIST, body):
-            performance = re.search(MATCHES_PERFORMANCE, body)
-            if not performance or (performance[1] == b"loading" and
-                    (legacy_rollback or b'data-feed-performance-deferred="true"' not in performance[0])):
+            if not any(match[1] == b"ready" or
+                       (not legacy_rollback and b'data-feed-performance-deferred="true"' in match[0])
+                       for match in re.finditer(MATCHES_PERFORMANCE, body)):
                 return "Matches summary shell unavailable"
         else:
             retry = re.search(MATCHES_INITIAL_RETRY, body) if browser_verification and not legacy_rollback else None

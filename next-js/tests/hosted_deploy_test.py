@@ -52,6 +52,8 @@ class HostedDeployTest(unittest.TestCase):
             self.assertIsNone(request(target, "/en/matches", "build-fixture", None))
             self.assertEqual(request(target, "/en/matches", "build-fixture", None, legacy_rollback=True),
                              "Matches summary shell unavailable")
+            run.return_value.stdout = headers + matches + deferred + ready + marker + b"1.25"
+            self.assertIsNone(request(target, "/en/matches", "build-fixture", None, legacy_rollback=True))
             run.return_value.stdout = headers + matches + deferred.replace(b' data-feed-performance-deferred="true"', b'') + marker + b"1.25"
             self.assertEqual(request(target, "/en/matches", "build-fixture", None), "Matches summary shell unavailable")
 
