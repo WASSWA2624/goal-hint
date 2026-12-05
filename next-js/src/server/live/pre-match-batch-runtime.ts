@@ -1,12 +1,13 @@
 import "server-only";
 
 import { setTimeout as wait } from "node:timers/promises";
+import { addReportingDays } from "../../domain/calendar.ts";
 import type { PreMatchBatchWindow } from "../../domain/pre-match-batch.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import { evidenceFingerprint } from "../evidence/evidence-input.ts";
 import type { JobHandlerContext, JobOutcome } from "../jobs/job-registry.ts";
 import type { OddsPolicy } from "../odds/odds-contract.ts";
-import { oddsPolicyHash } from "../odds/odds-input.ts";
+import { oddsPolicyHash, oddsScopeKey } from "../odds/odds-input.ts";
 import { oddsQuotaAllows, type OddsQuotaAllowance, type OddsQuotaUsage } from "../odds/odds-jobs.ts";
 import type { createMysqlOddsStore } from "../odds/odds-mysql-store.ts";
 import { ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS } from "../odds/odds-reconciliation.ts";
@@ -41,6 +42,50 @@ export async function collectPreMatchBatchOddsCatalogs(window: PreMatchBatchWind
     await context.checkpoint();
     await context.recordUsage({ provider: "football", requestReference: evidenceFingerprint({ id, roundId: options.roundId }),
       costReference: null, phase: summary ? "completed" : "uncertain", requests: summary?.requestsDispatched ?? 0, durationMs: null });
+  }
+}
+
+/** Recover a stale restarted walk once per batch date, keeping each verified page available. */
+export async function collectPreMatchBatchDateOdds(window: PreMatchBatchWindow, context: JobHandlerContext, options: Readonly<{
+  database: Pick<DatabaseRuntime, "query">; providerDay: Pick<QuotaDay, "accountId" | "endsAt">; policy: OddsPolicy;
+  service: Pick<OddsImportService, "importDate">; usage(): Promise<OddsQuotaUsage | null>; allowance: OddsQuotaAllowance; now?: () => number;
+}>): Promise<void> {
+  const now = options.now ?? Date.now;
+  const { database, policy, providerDay } = options;
+  const policyHash = oddsPolicyHash(policy), through = Math.min(window.prepareDeadlineAt, context.deadlineAt, providerDay.endsAt);
+  for (const date of [window.date, addReportingDays(window.date, 1)]) {
+    const at = now();
+    if (through - at <= ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS) return;
+    await context.checkpoint();
+    const scopeKey = oddsScopeKey({ kind: "prices", date, policy });
+    const first = evidenceFingerprint({ purpose: "pre-match-batch-odds", date, slot: window.startAt });
+    const repair = evidenceFingerprint({ purpose: "pre-match-batch-odds-stale-repair", originalRequestId: first });
+    const [receipt] = await database.query(tx => tx.$queryRaw<{ complete: bigint | number; firstStalled: bigint | number;
+      repairStalled: bigint | number }[]>`
+      SELECT COALESCE(MAX(status = 'complete'), 0) AS complete,
+        COALESCE(MAX(requestId = ${first} AND stalled), 0) AS firstStalled,
+        COALESCE(MAX(requestId = ${repair} AND stalled), 0) AS repairStalled
+      FROM (
+        SELECT status, JSON_VALUE(body, '$.requestId') AS requestId,
+          (status = 'partial' AND JSON_CONTAINS(body, '"pagination-restarted"', '$.reasons')
+            AND JSON_CONTAINS(body, '"stale-page-checkpoint"', '$.reasons')) AS stalled
+        FROM OddsImportBatch
+        WHERE kind = 'prices' AND scopeKey = ${scopeKey} AND policyHash = ${policyHash} AND accountId = ${providerDay.accountId}
+          AND receivedAt BETWEEN ${new Date(window.startAt)} AND ${new Date(at)}
+          AND JSON_VALUE(body, '$.date') = ${date} AND JSON_VALUE(body, '$.slot') = ${window.startAt}
+          AND JSON_CONTAINS_PATH(body, 'one', '$.checkpoint', '$.recovery') = 0
+          AND JSON_VALUE(body, '$.requestId') IN (${first}, ${repair})
+          AND integrity = SHA2(CAST(body AS CHAR), 256)
+      ) batchReceipts`);
+    if (Number(receipt?.complete) === 1 || Number(receipt?.repairStalled) === 1) continue;
+    const id = Number(receipt?.firstStalled) === 1 ? repair : first;
+    const usage = await options.usage();
+    if (!usage || !oddsQuotaAllows(usage, options.allowance, 1) || through - now() <= ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS) return;
+    await context.checkpoint();
+    const summary = await options.service.importDate({ id, kind: "prices", date, slot: window.startAt, policy }, context.signal,
+      () => context.checkpoint());
+    await context.recordUsage({ provider: "football", requestReference: evidenceFingerprint({ id, batchId: summary.batchId }),
+      costReference: null, phase: "completed", requests: summary.requestsDispatched, durationMs: null });
   }
 }
 

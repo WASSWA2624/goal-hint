@@ -8,7 +8,7 @@ import { COMPLETE_LOCAL_FIRST_FORECAST_CASCADE, goalProfileForLocalFirstCascade,
   QUALIFIED_FORECAST_CASCADE, registryVersionForLocalFirstCascade, SCORE_LOCAL_FIRST_FORECAST_CASCADE,
   type LocalFirstForecastCascade } from "../fallback/fallback-contract.ts";
 
-import { addReportingDays, getReportingDate, getReportingDayBounds, utcInstantFromEpochMilliseconds, type ReportingDate } from "../../domain/calendar.ts";
+import { getReportingDate, getReportingDayBounds, utcInstantFromEpochMilliseconds, type ReportingDate } from "../../domain/calendar.ts";
 import { preMatchBatchIncludesKickoff, preMatchBatchWindow, type PreMatchBatchWindow } from "../../domain/pre-match-batch.ts";
 import { LEGACY_LOCAL_FIRST_MARKET_REGISTRY_VERSION, LOCAL_FIRST_MARKET_REGISTRY_VERSION, MARKET_REGISTRY_VERSION,
   SCORE_LOCAL_FIRST_MARKET_REGISTRY_VERSION } from "../../domain/market-registry.ts";
@@ -87,7 +87,8 @@ import { createLiveFootballPreparation, fitLiveFootballSources, readLiveFootball
 import { createLiveResearchRuntime } from "./live-research.ts";
 import { liveAiEvidencePolicy } from "./live-ai-plan.ts";
 import { canRunLiveRefresh } from "./live-refresh-quota.ts";
-import { collectPreMatchBatchOddsCatalogs, createPreMatchBatchWork, inspectPreMatchForecastJobs } from "./pre-match-batch-runtime.ts";
+import { collectPreMatchBatchDateOdds, collectPreMatchBatchOddsCatalogs, createPreMatchBatchWork,
+  inspectPreMatchForecastJobs } from "./pre-match-batch-runtime.ts";
 import { readPreMatchForecastInputIssue } from "./pre-match-forecast-readiness.ts";
 import { fallbackRefreshPlan, LIVE_REFRESH_TYPE, liveCascadePlan, liveLocalFirstPlan, liveReferences, liveWorkload,
   resultSyncPolicy, selectionPolicy, cutoffPolicy, lifecyclePolicy, providerFallbackPolicy, publicationPolicy,
@@ -101,7 +102,7 @@ import { createOddsReconciliationCandidates, createOddsReconciliationJob, latest
   ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS } from "../odds/odds-reconciliation.ts";
 import { createMysqlOddsStore } from "../odds/odds-mysql-store.ts";
 import { storedPreMatchCatalogCoverage } from "../odds/bookmaker-odds-read.ts";
-import { oddsPolicyHash, oddsScopeKey } from "../odds/odds-input.ts";
+import { oddsPolicyHash } from "../odds/odds-input.ts";
 import { createOddsImportService } from "../odds/odds-service.ts";
 import { createSlipOddsRefreshCandidates } from "../odds/slip-odds-refresh-candidates.ts";
 import { createSlipOddsRefreshJob, slipOddsRefreshRequestTimeoutMs } from "../odds/slip-odds-refresh-job.ts";
@@ -819,8 +820,10 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
           return result.status === "committed";
         },
         async collectOdds(window, context) {
-          const collectUntil = Math.min(window.prepareDeadlineAt, context.deadlineAt);
-          const providerDay = quota.current(), roundId = randomUUID();
+          const providerDay = quota.current();
+          if (!providerDay) return;
+          const roundId = randomUUID();
+          const collectUntil = Math.min(window.prepareDeadlineAt, context.deadlineAt, providerDay.endsAt);
           const service = createOddsImportService({ adapter: adapter.odds, authority: authorities.odds,
             accountId: () => quota.current()?.accountId ?? oddsFail("unavailable"), resumePricePages: true,
             store: { ...batchStore, async resolveFixtures(ids) {
@@ -829,35 +832,22 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
             }, async markWithdrawn() { return 0; } },
             bounds(request) {
               if (request.kind !== "prices") {
-                const deadline = Math.min(collectUntil, providerDay?.endsAt ?? collectUntil, Date.now() + ODDS_PROVIDER_WINDOW_MS);
+                const deadline = Math.min(collectUntil, Date.now() + ODDS_PROVIDER_WINDOW_MS);
                 return oddsCatalogBounds(utcInstantFromEpochMilliseconds(deadline));
               }
               return request.fixtureId === undefined
                 ? oddsImportBounds(utcInstantFromEpochMilliseconds(Math.min(collectUntil, Date.now() + ODDS_PROVIDER_WINDOW_MS)), workload.odds.maxPages)
-                : oddsFixtureBounds(utcInstantFromEpochMilliseconds(Math.min(collectUntil, Date.now() + ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS)),
+                : oddsFixtureBounds(utcInstantFromEpochMilliseconds(Math.min(collectUntil, request.reconciliationDeadlineAt ?? Infinity,
+                  Date.now() + ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS)),
                   ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS);
             },
           });
-          if (providerDay) await collectPreMatchBatchOddsCatalogs(window, context, { providerDay, roundId, policy: odds,
+          await collectPreMatchBatchOddsCatalogs(window, context, { providerDay, roundId, policy: odds,
             service, store: batchStore, usage: oddsUsage, allowance: enrichmentAllowance, maxRequests: oddsMaxRequests("bets", 1) });
-          for (const date of [window.date, addReportingDays(window.date, 1)]) {
-            if (collectUntil - Date.now() <= ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS) return;
-            const id = evidenceFingerprint({ purpose: "pre-match-batch-odds", date, slot: window.startAt });
-            const request = { id, kind: "prices" as const, date, slot: window.startAt, policy: odds };
-            const scopeKey = oddsScopeKey(request), policyHash = oddsPolicyHash(odds);
-            const [complete] = await database.query(tx => tx.$queryRaw<{ complete: number | bigint }[]>`
-              SELECT EXISTS(SELECT 1 FROM OddsImportBatch WHERE scopeKey = ${scopeKey} AND policyHash = ${policyHash}
-                AND receivedAt >= ${new Date(window.startAt)} AND status = 'complete' AND JSON_VALUE(body, '$.requestId') = ${id}) AS complete`);
-            if (Number(complete?.complete) === 1) continue;
-            const usage = await oddsUsage();
-            if (!usage || !oddsQuotaAllows(usage, enrichmentAllowance, 1)) return;
-            await context.checkpoint();
-            const summary = await service.importDate(request, context.signal, () => context.checkpoint());
-            await context.recordUsage({ provider: "football", requestReference: evidenceFingerprint({ id, batchId: summary.batchId }),
-              costReference: null, phase: "completed", requests: summary.requestsDispatched, durationMs: null });
-          }
+          await collectPreMatchBatchDateOdds(window, context, { database, providerDay, policy: odds, service, usage: oddsUsage,
+            allowance: enrichmentAllowance });
           const targets = createOddsReconciliationCandidates({ database, competitionIds: policy.choices.competitionIds ?? [], policy: odds,
-            kickoffWindow: () => window });
+            batchScope: { window, officialPolicy: officialBestPick.policy } });
           const reconciliation = createOddsReconciliationJob({ enabled: () => true, policy: () => odds,
             candidates: targets, usage: oddsUsage, allowance: enrichmentAllowance, service, batchRoundId: roundId,
             ...(overrides.onOddsReconciliation ? { report: overrides.onOddsReconciliation } : {}),

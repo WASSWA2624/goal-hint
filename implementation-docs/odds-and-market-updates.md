@@ -36,6 +36,10 @@ Each batch reconciliation round records its own fixture page checkpoints and pro
 
 Batch preparation refreshes each catalog until it records a complete, nonempty receipt for the batch, provider period and odds policy. Both catalogs use the same quota and preparation deadline as the scoped price collection. An unavailable catalog can be retried in later rounds, and price collection can continue with the last verified catalog. [Batch collection](../next-js/src/server/live/pre-match-batch-runtime.ts).
 
+A batch round can check up to 60 fixtures under the existing provider admission and reserve. It selects fixtures without an exact quote that will still qualify at preparation close. Within the due set, it first checks fixtures without an exact check recorded for the batch. Prior verified odds and the season's odds coverage flag help order that group. Every competition stays eligible for a check, and verified empty responses still use their cooldown. The ordinary reconciliation schedule and its 24-fixture limit continue outside the batch. [Target selection](../next-js/src/server/odds/odds-reconciliation.ts), [Shared quote verification](../next-js/src/server/odds/pre-match-quote-readiness.ts).
+
+Each batch date sweep keeps its sealed partial pages and resumes its existing walk. After a restarted walk records a stale checkpoint, the batch opens one fresh walk for that date. A complete walk or a second stale restart ends date-wide retries while scoped fixture checks continue. [Date sweep recovery](../next-js/src/server/live/pre-match-batch-runtime.ts).
+
 ## Delivery to Matches, Match Details and slips
 
 Recognized bookmaker rows use the shared market and pick wording where an exact market mapping supplies the period, side and line. Other rows retain the applicable provider terminology. The original market name, outcome label and provider identifiers still govern quote verification. [Market display](markets-and-display.md).

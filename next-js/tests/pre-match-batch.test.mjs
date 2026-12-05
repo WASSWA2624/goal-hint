@@ -10,17 +10,76 @@ import {
 } from "../src/server/football/pre-match-batch-job.ts";
 import { durableJobId } from "../src/server/jobs/job-input.ts";
 import { createJobRegistry } from "../src/server/jobs/job-registry.ts";
-import { createPreMatchBatchWork, inspectPreMatchForecastJobs } from "../src/server/live/pre-match-batch-runtime.ts";
+import { collectPreMatchBatchDateOdds, createPreMatchBatchWork, inspectPreMatchForecastJobs } from "../src/server/live/pre-match-batch-runtime.ts";
 import { schedulePreMatchBatches } from "../src/server/live/live-runner.ts";
 import { evidenceFingerprint } from "../src/server/evidence/evidence-input.ts";
+import { oddsPolicyHash, oddsScopeKey } from "../src/server/odds/odds-input.ts";
 import { parseSelectionPolicy } from "../src/server/selection/selection-input.ts";
 import { createMysqlDailySelectionStore } from "../src/server/selection/selection-mysql-store.ts";
 import { createDailySelectionService } from "../src/server/selection/selection-service.ts";
+import { oddsHash, oddsPolicy } from "./helpers/odds-fixtures.mjs";
 import { selectionAuthority, selectionHash, selectionPolicy } from "./helpers/selection-fixtures.mjs";
 
 const day = parseReportingDate("2026-12-05");
 const tomorrow = parseReportingDate("2026-12-06");
 const at = (date, time) => Date.parse(`${date}T${time}:00+03:00`);
+
+test("batch date odds start one fresh walk after the restarted checkpoint stalls", async () => {
+  const window = preMatchBatchWindow(day), policy = oddsPolicy(), sealed = new Map(), requests = [], usageRecords = [];
+  const providerDay = { accountId: oddsHash("batch-odds-account"), endsAt: window.prepareDeadlineAt + 60_000 };
+  const first = (date) => evidenceFingerprint({ purpose: "pre-match-batch-odds", date, slot: window.startAt });
+  const repair = (date) => evidenceFingerprint({ purpose: "pre-match-batch-odds-stale-repair", originalRequestId: first(date) });
+  const database = { query: (read) => read({ async $queryRaw(sql, original, repaired, scope, hash, account, from, to, date, slot, ...roots) {
+    assert.deepEqual(roots, [first(date), repair(date)]);
+    assert.equal(original, first(date));
+    assert.equal(repaired, repair(date));
+    assert.equal(scope, oddsScopeKey({ kind: "prices", date, policy }));
+    assert.equal(hash, oddsPolicyHash(policy));
+    assert.equal(account, providerDay.accountId);
+    assert.equal(from.getTime(), window.startAt);
+    assert.equal(to.getTime(), current);
+    assert.equal(slot, window.startAt);
+    const query = sql.join("?");
+    assert.match(query, /integrity = SHA2\(CAST\(body AS CHAR\), 256\)/u);
+    assert.match(query, /JSON_CONTAINS_PATH\(body, 'one', '\$\.checkpoint', '\$\.recovery'\) = 0/u);
+    assert.match(query, /pagination-restarted[\s\S]*stale-page-checkpoint/u);
+    return [sealed.get(date) ?? {}];
+  } }) };
+  const signal = new AbortController().signal;
+  const context = { deadlineAt: window.prepareDeadlineAt, signal, async checkpoint() {},
+    async recordUsage(record) { usageRecords.push(record); } };
+  let current = window.startAt + 60_000, allow = true;
+  const collect = () => collectPreMatchBatchDateOdds(window, context, { database, providerDay, policy,
+    service: { async importDate(request, requestSignal, checkpoint) {
+      assert.equal(requestSignal, signal);
+      await checkpoint();
+      requests.push(request);
+      return { batchId: oddsHash(`receipt-${requests.length}`), requestsDispatched: 1 };
+    } }, usage: async () => ({ remaining: allow ? 100 : 5, used: 0, oddsUsed: 0 }),
+    allowance: { floor: 10, spare: 20, reserve: 0 }, now: () => current });
+
+  await collect();
+  sealed.set(day, { firstStalled: 1n });
+  sealed.set(tomorrow, { complete: 1n });
+  current += 10 * 60_000;
+  await collect();
+  current += 10 * 60_000;
+  await collect();
+  sealed.set(day, { firstStalled: 1n, repairStalled: 1n });
+  await collect();
+  sealed.clear();
+  allow = false;
+  await collect();
+  allow = true;
+  current = window.prepareDeadlineAt - 1_000;
+  await collect();
+
+  assert.deepEqual(requests.map(({ date, id }) => [date, id]),
+    [[day, first(day)], [tomorrow, first(tomorrow)], [day, repair(day)], [day, repair(day)]]);
+  assert.ok(requests.every(({ slot, kind }) => slot === window.startAt && kind === "prices"));
+  assert.equal(usageRecords.length, 4);
+  assert.equal(new Set(usageRecords.map(({ requestReference }) => requestReference)).size, usageRecords.length);
+});
 
 test("the daily batch processes from midnight to 02:30 Kampala and covers the existing operational day", () => {
   const window = preMatchBatchWindow(day);

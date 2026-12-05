@@ -1,19 +1,13 @@
 import "server-only";
 
-import { inspectExactLocalFeaturedQuote, localFeaturedBookmakerBetIds, localFeaturedQuoteScopeReason,
-  verifiedLocalFeaturedBinding } from "../../domain/local-featured-decision.ts";
-import { officialBestPickQuoteIsEligible, type OfficialBestPickPolicy } from "../../domain/official-best-pick.ts";
-import { predictionPickCatalogue } from "../../domain/prediction-pick-catalogue.ts";
+import { localFeaturedBookmakerBetIds } from "../../domain/local-featured-decision.ts";
+import type { OfficialBestPickPolicy } from "../../domain/official-best-pick.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import { readLiveLocalGoalHistory } from "../intelligence/live-local-history.ts";
 import { hasLocalGoalSamples, weightLocalGoalHistory } from "../intelligence/local-goals-fit.ts";
 import { storedCurrentBookmakerQuotes } from "../odds/odds-mysql-store.ts";
+import { hasVerifiedPreMatchQuote } from "../odds/pre-match-quote-readiness.ts";
 import type { RefreshMember } from "../refresh/refresh-contract.ts";
-
-const pickBindings = predictionPickCatalogue.flatMap(({ marketKey, pickKey }) => {
-  const binding = verifiedLocalFeaturedBinding(marketKey, pickKey);
-  return binding ? [binding] : [];
-});
 
 export type PreMatchForecastInputIssue = "insufficient-local-history" | "no-verified-pre-match-odds";
 
@@ -33,13 +27,7 @@ export function readPreMatchForecastInputIssue(database: Pick<DatabaseRuntime, "
     const quotes = quotesPermitted
       ? (await storedCurrentBookmakerQuotes(tx, [{ fixtureId, kickoffAt }], cutoffAt, localFeaturedBookmakerBetIds)).get(fixtureId)
       : undefined;
-    if (!quotes || localFeaturedQuoteScopeReason({ fixtureId, kickoffAt, decisionAt: cutoffAt, quotes, quotesPermitted })) {
-      return "no-verified-pre-match-odds";
-    }
-    const hasPrice = quotes.bookmakers.some((book) => pickBindings.some((binding) => {
-      const inspected = inspectExactLocalFeaturedQuote(book, binding, cutoffAt);
-      return inspected && "quote" in inspected && officialBestPickQuoteIsEligible(inspected.quote, cutoffAt, selection.policy);
-    }));
-    return hasPrice ? null : "no-verified-pre-match-odds";
+    return hasVerifiedPreMatchQuote({ fixtureId, kickoffAt, decisionAt: cutoffAt, quotes, quotesPermitted }, selection.policy)
+      ? null : "no-verified-pre-match-odds";
   }, { isolationLevel: "RepeatableRead", maxWait: 2000, timeout: 5000 });
 }

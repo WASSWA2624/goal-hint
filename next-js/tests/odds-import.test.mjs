@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getReportingDate, getReportingDayBounds } from '../src/domain/calendar.ts';
 import { binaryFeaturedSettlement, verifiedLocalFeaturedBinding } from '../src/domain/local-featured-decision.ts';
-import { decideOfficialBestPick } from '../src/domain/official-best-pick.ts';
+import { decideOfficialBestPick, defaultOfficialBestPickPolicy } from '../src/domain/official-best-pick.ts';
 import { preMatchBatchWindow } from '../src/domain/pre-match-batch.ts';
 import { evidenceFingerprint } from '../src/server/evidence/evidence-input.ts';
 import { collectPreMatchBatchOddsCatalogs } from '../src/server/live/pre-match-batch-runtime.ts';
@@ -15,7 +15,7 @@ import { createOddsJobDefinitions, latestOddsSlot, ODDS_CATALOG_TYPE, ODDS_HISTO
   oddsSlotEnvelopes } from '../src/server/odds/odds-jobs.ts';
 import { canonicalOddsValues, oddsValuesHash, storedOddsBatchSchema } from '../src/server/odds/odds-mysql-store.ts';
 import { createOddsReconciliationCandidates, createOddsReconciliationJob, latestOddsReconciliationSlot, oddsReconciliationDue, oddsReconciliationEnvelope,
-  ODDS_RECONCILIATION_FIXTURE_LIMIT, preMatchOddsCoverage } from '../src/server/odds/odds-reconciliation.ts';
+  ODDS_RECONCILIATION_FIXTURE_LIMIT, PRE_MATCH_BATCH_ODDS_FIXTURE_LIMIT, preMatchOddsCoverage } from '../src/server/odds/odds-reconciliation.ts';
 import { classifyHistoricalOddsRow, classifyOddsRow, createOddsImportService } from '../src/server/odds/odds-service.ts';
 import { createSyntheticOddsAdapter, launchBetCatalog, launchBets, oddsAuthority, oddsBounds, oddsHash, oddsPolicy, oddsRequest, oddsResponse, offsetTime,
   rawOddsRow } from './helpers/odds-fixtures.mjs';
@@ -529,6 +529,30 @@ test('reconciliation prioritizes published forecasts with no exact price in effe
   assert.equal(bounded.selectedWithoutForecastOdds, 0);
 });
 
+test('batch targets unchecked fixtures with evidence of odds coverage ahead of repeats and retains all competitions', async () => {
+  const policy = oddsPolicy(), window = preMatchBatchWindow(getReportingDate(NOW)), now = window.startAt + HOUR;
+  const fixture = (externalId, odds, oddsState = null) => ({ id: `fixture-${externalId}`, externalId: BigInt(externalId),
+    kickoff: new Date(window.firstKickoffAt + externalId * 60_000), activeCycle: null, lifecycleState: null, oddsState,
+    season: { coverage: odds === null ? null : { odds } } });
+  const fixtures = [fixture(101, false), fixture(102, true), fixture(103, false, {
+    policyHash: oddsPolicyHash(policy), lastRetrievedAt: new Date(now - 1_000), withdrawnAt: null,
+  }), fixture(104, true), fixture(105, true)];
+  const date = window.date;
+  const check = (fixtureId, status) => ({ scopeKey: oddsScopeKey({ kind: 'prices', fixtureId, date, policy }), status,
+    receivedAt: new Date(now - 60_000), providerEmpty: status === 'complete', providerInvalid: false });
+  const tx = { footballFixture: { findMany: async () => fixtures }, oddsImportBatch: { findFirst: async () => ({ id: 'catalog' }) },
+    async $queryRaw(query) {
+      return query.text?.includes('ROW_NUMBER() OVER (PARTITION BY scopeKey') ? [check(104, 'failed'), check(105, 'complete')] : [];
+    } };
+  const choose = createOddsReconciliationCandidates({ database: { transaction: (read) => read(tx) }, competitionIds: [39], policy,
+    batchScope: { window, officialPolicy: defaultOfficialBestPickPolicy } });
+  const result = await choose(now, PRE_MATCH_BATCH_ODDS_FIXTURE_LIMIT);
+  assert.deepEqual(result.candidates.map(item => item.fixtureId), [103, 102, 101, 104]);
+  assert.ok(result.candidates.every(item => item.forecastCutoffAt === window.prepareDeadlineAt));
+  assert.equal(result.readyAtPreparationClose, 0);
+  assert.equal(result.deferred, 1);
+});
+
 test('reconciliation uses one fenced job per staggered slot, reports provider empties, and retries a transient failure', async () => {
   const now = NOW + 5 * 60_000;
   const slot = latestOddsReconciliationSlot(now);
@@ -567,8 +591,8 @@ test('reconciliation uses one fenced job per staggered slot, reports provider em
 });
 
 test('batch reconciliation repeats a fixture in the same and later slots with independent checkpoints and usage', async () => {
-  const h = harness(), policy = oddsPolicy(), pages = [], receipts = [], reports = [], records = new Map();
-  const fixtureId = 101;
+  const h = harness(), policy = oddsPolicy(), pages = [], receipts = [], reports = [], requests = [], records = new Map();
+  const fixtureId = 101, cutoff = NOW + 2 * HOUR;
   h.odds.state.rows = [row(fixtureId)];
   const store = {
     async pricePageBatches(id) { return pages.filter(({ requestId }) => requestId === id); },
@@ -578,15 +602,19 @@ test('batch reconciliation repeats a fixture in the same and later slots with in
   };
   const service = createOddsImportService({ adapter: h.odds.adapter.odds, store, authority: oddsAuthority(), clock: h.clock,
     accountId: () => oddsHash('account'), bounds: () => oddsBounds(h.clock.now(), { maxRequests: 1, maxPages: 1 }), resumePricePages: true });
-  const dependencies = { enabled: () => true, now: h.clock.now, policy: () => policy, service,
-    candidates: async () => ({ candidates: [{ fixtureId, date: DATE, kickoffAt: KICKOFF }] }),
+  const dependencies = { enabled: () => true, now: h.clock.now, policy: () => policy,
+    service: { importFixture(request, ...args) { requests.push(request); return service.importFixture(request, ...args); } },
+    candidates: async (_now, limit) => {
+      assert.equal(limit, PRE_MATCH_BATCH_ODDS_FIXTURE_LIMIT);
+      return { candidates: [{ fixtureId, date: DATE, kickoffAt: KICKOFF, forecastCutoffAt: cutoff }] };
+    },
     usage: async () => ({ remaining: 100, used: 10, oddsUsed: 2 }), allowance: { floor: 50, spare: 20, reserve: 5 },
     report: (report) => reports.push(report) };
   const context = { lease: { jobId: oddsHash('batch-prepare'), attemptId: oddsHash('batch-attempt') }, signal: new AbortController().signal,
     async checkpoint() {}, async recordUsage(record) {
       assert.equal(records.has(record.requestReference), false, 'one prepare attempt must record each targeted call separately');
       records.set(record.requestReference, record);
-    }, remainingMs: () => 300_000 };
+    }, deadlineAt: NOW + 3 * HOUR, remainingMs: () => 300_000 };
   const roundTimes = [NOW + 5 * 60_000, NOW + 10 * 60_000, NOW + 35 * 60_000];
   for (const [round, at] of roundTimes.entries()) {
     h.set(at);
@@ -595,6 +623,7 @@ test('batch reconciliation repeats a fixture in the same and later slots with in
     assert.deepEqual(await job.handle(payload, context), { status: 'succeeded' });
   }
   assert.deepEqual(h.odds.network.map(url => url.searchParams.get('fixture')), ['101', '101', '101']);
+  assert.deepEqual(requests.map(({ reconciliationDeadlineAt }) => reconciliationDeadlineAt), roundTimes.map(() => cutoff));
   assert.deepEqual(pages.map(({ slot }) => slot), roundTimes.map(at => latestOddsReconciliationSlot(at)));
   assert.equal(new Set(pages.map(({ scopeKey }) => scopeKey)).size, 3);
   assert.equal(new Set(receipts.map(({ scopeKey }) => scopeKey)).size, 1, 'the fixture cooldown uses the same scope in every round');

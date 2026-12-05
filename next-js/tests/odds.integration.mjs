@@ -2,11 +2,15 @@ import assert from 'node:assert/strict';
 import { execFile } from "./helpers/command-runtime.mjs";
 import { promisify } from 'node:util';
 import test from 'node:test';
+import { defaultOfficialBestPickPolicy } from '../src/domain/official-best-pick.ts';
+import { getReportingDate, parseReportingDate } from '../src/domain/calendar.ts';
+import { preMatchBatchWindow } from '../src/domain/pre-match-batch.ts';
 import { deMargin, parseDecimalOdds } from '../src/domain/odds.ts';
 import { evidenceFingerprint } from '../src/server/evidence/evidence-input.ts';
 import { createFootballCatalogImporter } from '../src/server/football/catalog-service.ts';
 import { API_FOOTBALL_CONTRACT_VERSION } from '../src/server/football/api-football-contract.ts';
 import { normalizeOdds } from '../src/server/football/api-football-normalize.ts';
+import { collectPreMatchBatchDateOdds } from '../src/server/live/pre-match-batch-runtime.ts';
 import { OddsError } from '../src/server/odds/odds-contract.ts';
 import { oddsPolicyHash, oddsPricePageRestartRequestId, oddsPricePageScopeKey, oddsScopeKey } from '../src/server/odds/odds-input.ts';
 import { createMysqlOddsStore, fixtureQuoteManifests, oddsValuesHash, storedArchivedFallbackBookmakerQuotes, storedClosingBookmakerQuotes,
@@ -242,6 +246,17 @@ test('odds import persistence on isolated genuine MySQL', { timeout: 300_000 }, 
         assert.equal(restarted.providerEmpty, 1);
         assert.equal(restarted.deferred, 1);
         assert.deepEqual(restarted.candidates.map(({ fixtureId }) => fixtureId), [ids.S, ids.E, ids.G]);
+
+        const batchQuotes = (prepareDeadlineAt) => createOddsReconciliationCandidates({ database: a, competitionIds: [39], policy,
+          batchScope: { officialPolicy: defaultOfficialBestPickPolicy,
+            window: { startAt: p.now() - HOUR, prepareDeadlineAt, firstKickoffAt: kickoffs.A, endKickoffExclusive: kickoffs.G + 1 } },
+        })(p.now(), 60);
+        const ready = await batchQuotes(p.now() + HOUR);
+        assert.equal(ready.readyAtPreparationClose, 3);
+        assert.deepEqual(ready.candidates.map(({ fixtureId }) => fixtureId), [ids.S, ids.E, ids.G]);
+        const aging = await batchQuotes(p.now() + 12 * HOUR);
+        assert.equal(aging.readyAtPreparationClose, 0);
+        assert.deepEqual(aging.candidates.map(({ fixtureId }) => fixtureId), [ids.A, ids.B, ids.C, ids.S, ids.E, ids.G]);
         assert.deepEqual(await untouched(), baseline);
       });
 
@@ -883,6 +898,41 @@ test('odds import persistence on isolated genuine MySQL', { timeout: 300_000 }, 
           'a later date sweep cannot withdraw the quote from an earlier decision');
       });
 
+      await t.test('batch date odds replace only an exact sealed stale restarted checkpoint', async () => {
+        const window = preMatchBatchWindow(parseReportingDate('2026-10-25'));
+        const tomorrow = getReportingDate(window.endKickoffExclusive);
+        p.setTime(window.startAt + 2 * MINUTE);
+        const otherAccount = oddsHash('unrelated-batch-date-odds-account');
+        await a.query(tx => tx.apiQuotaAccount.create({ data: { id: otherAccount } }));
+        const first = (date) => evidenceFingerprint({ purpose: 'pre-match-batch-odds', date, slot: window.startAt });
+        const repair = (date) => evidenceFingerprint({ purpose: 'pre-match-batch-odds-stale-repair', originalRequestId: first(date) });
+        const stalled = ['pagination-restarted', 'stale-page-checkpoint'];
+        const saveReceipt = (date, requestId, reasons, overrides = {}) => {
+          const body = { accountId, kind: 'prices', scopeKey: oddsScopeKey({ kind: 'prices', date, policy }), policyHash: oddsPolicyHash(policy),
+            status: 'partial', requestsDispatched: 0, receivedAt: p.now(), requestId, slot: window.startAt, date,
+            contractVersion: policy.contractVersion, reasons, missingCoverage: [], pages: [], fixtures: [], catalog: [], ...overrides };
+          return store.saveBatch({ id: evidenceFingerprint(body), ...body });
+        };
+        await saveReceipt(window.date, first(window.date), stalled);
+        await saveReceipt(window.date, repair(window.date), ['pagination-restarted']);
+        await saveReceipt(window.date, repair(window.date), ['stale-page-checkpoint']);
+        await saveReceipt(tomorrow, first(tomorrow), stalled, { slot: window.startAt - 1 });
+        await saveReceipt(tomorrow, first(tomorrow), [], { accountId: otherAccount, status: 'complete' });
+
+        const requests = [], providerDay = { accountId, endsAt: window.prepareDeadlineAt + HOUR };
+        const context = { deadlineAt: window.prepareDeadlineAt, signal: new AbortController().signal,
+          async checkpoint() {}, async recordUsage() {} };
+        const collect = () => collectPreMatchBatchDateOdds(window, context, { database: a, providerDay, policy, now: p.now,
+          service: { async importDate(request) { requests.push(request); return { batchId: request.id, requestsDispatched: 0 }; } },
+          usage: async () => ({ remaining: 100, used: 0, oddsUsed: 0 }), allowance: { floor: 10, spare: 20, reserve: 0 } });
+        await collect();
+        assert.deepEqual(requests.map(({ date, id }) => [date, id]), [[window.date, repair(window.date)], [tomorrow, first(tomorrow)]]);
+        advance(MINUTE);
+        await saveReceipt(window.date, repair(window.date), stalled);
+        await saveReceipt(tomorrow, first(tomorrow), [], { status: 'complete' });
+        await collect();
+        assert.equal(requests.length, 2);
+      });
     } finally {
       globalThis.fetch = realFetch;
     }

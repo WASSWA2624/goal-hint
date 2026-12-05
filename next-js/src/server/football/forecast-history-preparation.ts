@@ -20,6 +20,9 @@ const interval = 10 * minute;
 const forwardScanEvery = 3;
 const requestTimeout = 12_000;
 const forecastReserve = minute;
+const scanFixtureLimit = 128;
+const scanCompetitionLimit = 16;
+const scanRequestLimit = 6;
 const type = "football.forecast-history";
 const payload = z.strictObject({ slot: jobInstant.refine(value => value % interval === 0), fixtureId: z.uuid().nullable() });
 
@@ -34,7 +37,9 @@ export function forecastHistoryEnvelope(slot: number, fixtureId: string | null =
 }
 
 type Target = Readonly<{ fixtureId: string; competitionId: string; leagueId: bigint; season: number;
-  homeTeamId: string; awayTeamId: string; homeExternalId: bigint; awayExternalId: bigint; cutoffAt: Date }>;
+  homeTeamId: string; awayTeamId: string; homeExternalId: bigint; awayExternalId: bigint; kickoffAt: Date; cutoffAt: Date }>;
+type KickoffWindow = Readonly<{ firstKickoffAt: number; endKickoffExclusive: number; prepareDeadlineAt?: number }>;
+type ScanCursor = Pick<Target, "kickoffAt" | "fixtureId">;
 type Support = Pick<ReturnType<typeof weightLocalGoalHistory>, "effectiveMatches" | "teamEffectiveMatches">;
 type FixtureSelection = Extract<CatalogSelection, { kind: "fixtures" }>;
 
@@ -64,21 +69,22 @@ export function createForecastHistoryPreparation({ database, queue, importer, co
   database: Pick<DatabaseRuntime, "query">; queue: Pick<JobQueue, "enqueue" | "inspect">;
   importer: Pick<ReturnType<typeof createFootballCatalogImporter>, "import">; competitionIds: readonly number[];
   retentionEvidenceRef: string; providerDayEndsAt(): number | null; now?(): number;
-  kickoffWindow?(): Readonly<{ firstKickoffAt: number; endKickoffExclusive: number }> | null;
+  kickoffWindow?(): KickoffWindow | null;
   report?(value: Readonly<{ targeted: boolean; checked: number; ready: number; insufficient: number; requests: number; skipped: number; deferred: boolean }>): void;
 }>) {
   const leagues = competitionIds.map(BigInt);
   const positiveId = (value: bigint) => value > 0n && value <= BigInt(Number.MAX_SAFE_INTEGER);
-  function targets(at: number, fixtureId: string | null, forward = false) {
+  // Successive rounds in a sealed batch visit different parts of its kickoff range.
+  let batchScan: { window: KickoffWindow; after: ScanCursor | null } | null = null;
+  function targets(at: number, fixtureId: string | null, forward: boolean, scoped: KickoffWindow | null, after: ScanCursor | null = null) {
     const today = getReportingDate(utcInstantFromEpochMilliseconds(at));
-    const scoped = kickoffWindow?.();
     const from = Math.max(at, scoped?.firstKickoffAt ?? (forward ? getReportingDayBounds(addReportingDays(today, 2)).startInclusive : at));
     const until = scoped?.endKickoffExclusive ?? getReportingDayBounds(addReportingDays(today, forward ? 7 : 1)).endExclusive;
     const leadSeconds = -calendarRules.cutoffSecondsBeforeKickoff;
     if (!leagues.length) return Promise.resolve([]);
     return database.query(tx => tx.$queryRaw<Target[]>(Prisma.sql`
       SELECT f.id AS fixtureId, s.competitionId, league.externalId AS leagueId, s.year AS season,
-        f.homeTeamId, f.awayTeamId, home.externalId AS homeExternalId, away.externalId AS awayExternalId,
+        f.homeTeamId, f.awayTeamId, home.externalId AS homeExternalId, away.externalId AS awayExternalId, f.kickoff AS kickoffAt,
         COALESCE(c.cutoffAt, TIMESTAMPADD(SECOND, ${leadSeconds}, f.kickoff)) AS cutoffAt
       FROM FootballFixture f JOIN FootballSeason s ON s.id=f.seasonId
       JOIN FootballCompetitionProvider league ON league.competitionId=s.competitionId AND league.provider=f.provider
@@ -97,7 +103,8 @@ export function createForecastHistoryPreparation({ database, queue, importer, co
           AND ((alternate.teamId=home.teamId AND alternate.externalId<>home.externalId) OR (alternate.teamId=away.teamId AND alternate.externalId<>away.externalId)))
         AND (input.fixtureId IS NULL OR input.cycleId<>c.id OR input.evidenceReady=FALSE)
         ${fixtureId === null ? Prisma.empty : Prisma.sql`AND f.id=${fixtureId}`}
-      ORDER BY f.kickoff,f.id,league.externalId,home.externalId,away.externalId LIMIT ${fixtureId === null ? 128 : 2}`));
+        ${after === null ? Prisma.empty : Prisma.sql`AND (f.kickoff>${after.kickoffAt} OR (f.kickoff=${after.kickoffAt} AND f.id>${after.fixtureId}))`}
+      ORDER BY f.kickoff,f.id,league.externalId,home.externalId,away.externalId LIMIT ${fixtureId === null ? scanFixtureLimit : 2}`));
   }
   async function readSupport(competitionId: string) {
     const at = now();
@@ -110,19 +117,34 @@ export function createForecastHistoryPreparation({ database, queue, importer, co
     const supportByCompetition = new Map<string, Support>(), attempted = new Set<string>();
     // Reserve periodic checks for fixtures discovered farther ahead, even when today's gaps remain due.
     const forward = fixtureId === null && slot / interval % forwardScanEvery === forwardScanEvery - 1;
-    const rows = await targets(now(), fixtureId, forward);
-    const seen = new Set<string>();
+    const scoped = kickoffWindow?.() ?? null;
+    const prepareDeadlineAt = scoped?.prepareDeadlineAt ?? Infinity;
     try {
+      if (now() >= prepareDeadlineAt) { counts.deferred = true; return { status: "succeeded" } as const; }
+      if (fixtureId === null && scoped && (batchScan?.window.firstKickoffAt !== scoped.firstKickoffAt ||
+        batchScan.window.endKickoffExclusive !== scoped.endKickoffExclusive)) batchScan = { window: scoped, after: null };
+      const progress = fixtureId === null && scoped ? batchScan : null;
+      let rows = await targets(now(), fixtureId, forward, scoped, progress?.after);
+      if (progress?.after && rows.length === 0) {
+        progress.after = null;
+        rows = await targets(now(), fixtureId, forward, scoped);
+      }
+      const seen = new Set<string>();
       for (const target of rows) {
-        if (seen.has(target.fixtureId) || ![target.leagueId, target.homeExternalId, target.awayExternalId].every(positiveId)) continue;
+        if (now() >= prepareDeadlineAt || (progress !== null && counts.requests >= scanRequestLimit)) { counts.deferred = true; break; }
+        if (seen.has(target.fixtureId) || ![target.leagueId, target.homeExternalId, target.awayExternalId].every(positiveId)) {
+          if (progress) progress.after = target;
+          continue;
+        }
         seen.add(target.fixtureId);
         await context.checkpoint();
         let support = supportByCompetition.get(target.competitionId);
         if (support === undefined) {
-          if (supportByCompetition.size >= 16) break;
+          if (supportByCompetition.size >= scanCompetitionLimit) break;
           support = await readSupport(target.competitionId);
           supportByCompetition.set(target.competitionId, support);
         }
+        if (progress) progress.after = target;
         counts.checked++;
         for (const selection of forecastHistoryQueries(target, support, now())) {
           if (supportSufficient(target, support)) break;
@@ -138,8 +160,9 @@ export function createForecastHistoryPreparation({ database, queue, importer, co
             select: { status: true, recordedAt: true, rejectedCount: true } }));
           if (last && (last.status === "complete" && last.rejectedCount === 0 || now() - last.recordedAt.getTime() < 30 * minute)) { counts.skipped++; continue; }
           const dayEnd = providerDayEndsAt();
-          const deadlineAt = Math.min(context.deadlineAt, target.cutoffAt.getTime() - forecastReserve, dayEnd ?? 0, now() + requestTimeout + 3_000);
-          if (counts.requests >= (fixtureId === null ? 6 : 3) || deadlineAt - now() <= 3_000) { counts.deferred = true; break; }
+          const deadlineAt = Math.min(context.deadlineAt, prepareDeadlineAt, target.cutoffAt.getTime() - forecastReserve, dayEnd ?? 0,
+            now() + requestTimeout + 3_000);
+          if (counts.requests >= (fixtureId === null ? scanRequestLimit : 3) || deadlineAt - now() <= 3_000) { counts.deferred = true; break; }
           const check = () => {
             if (context.signal.aborted || providerDayEndsAt() !== dayEnd || now() >= deadlineAt) throw new Error("Forecast history request expired.");
           };
@@ -166,12 +189,13 @@ export function createForecastHistoryPreparation({ database, queue, importer, co
   } });
 
   return { definition, async prepare(fixtureId: string, context: JobHandlerContext) {
-    const at = now();
-    if (context.remainingMs() < 2 * minute) return;
-    const [target, alias] = await targets(at, fixtureId);
+    const at = now(), scoped = kickoffWindow?.() ?? null, prepareDeadlineAt = scoped?.prepareDeadlineAt ?? Infinity;
+    if (context.remainingMs() < 2 * minute || at >= prepareDeadlineAt) return;
+    const [target, alias] = await targets(at, fixtureId, false, scoped);
     if (!target || alias || supportSufficient(target, await readSupport(target.competitionId))) return;
+    if (now() >= prepareDeadlineAt) return;
     const job = await queue.enqueue(forecastHistoryEnvelope(latestForecastHistorySlot(now()), fixtureId));
-    const until = Math.min(now() + 15_000, target.cutoffAt.getTime() - forecastReserve);
+    const until = Math.min(now() + 15_000, prepareDeadlineAt, target.cutoffAt.getTime() - forecastReserve);
     let current = job;
     while ((current.state === "pending" || current.state === "running") && now() < until && !context.signal.aborted) {
       await wait(1_000, undefined, { signal: context.signal });
