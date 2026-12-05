@@ -12,8 +12,9 @@ import { catalogScopeKey, parseCatalogImportRequest } from "../football/catalog-
 import { minimumFixturePrice } from "../odds/odds-read.ts";
 import { selectionRunWindow, storedSelectionManifest } from "../selection/selection-read.ts";
 import { MatchFeedError } from "./feed-error.ts";
+import { feedFixtureMembership } from "./feed-performance.ts";
 import type { FeedSearch } from "./feed-search.ts";
-import { feedSelectedPickJoin, verifiedProjectedOdds } from "./feed-selected-picks.ts";
+import { feedSelectedPickJoin, selectedFeedPickColumns, verifiedProjectedOdds, type FeedSelectedPick } from "./feed-selected-picks.ts";
 import type { FeedAutomaticPick } from "./feed-automatic-picks.ts";
 import type { FeedManualQuote } from "./feed-manual-quotes.ts";
 import { searchesPredictionOutcomes } from "./default-featured-scope.ts";
@@ -21,6 +22,52 @@ import { forecastRunVisible, visibleForecastSetSql } from "./forecast-embargo.ts
 export { exactLegacyFeedPickSource, exactExtendedFeedPickSource } from "./feed-selected-picks.ts";
 
 type Tx = Prisma.TransactionClient;
+type SupplementalForecast = Readonly<{ id: string; kickoff: Date; activeCycleId: string; externalId: bigint; revisionId: string;
+  indexed: number | bigint | boolean }>;
+type SupplementalForecastScope = Readonly<{ officialIds: readonly string[]; fixtures: readonly SupplementalForecast[] | null }>;
+export type SupplementalForecastPick = FeedSelectedPick & Readonly<{ id: string }>;
+const maximumInlineForecastFixtures = 8_000;
+
+/** Pin visible revisions in one indexed read before expanding their exact forecast outcomes. */
+export async function readSupplementalForecastScope(tx: Tx, sql: ReturnType<typeof feedSql>,
+  officialIds: readonly string[]): Promise<SupplementalForecastScope> {
+  const fixtures = await tx.$queryRaw<SupplementalForecast[]>(Prisma.sql`SELECT STRAIGHT_JOIN f.id,f.kickoff,f.activeCycleId,f.externalId,
+    ${sql.displayedSet} AS revisionId,EXISTS (SELECT 1 FROM FixturePickPrediction existing FORCE INDEX (FixturePickPrediction_revision_key)
+      WHERE existing.revisionId=${sql.displayedSet}) AS indexed ${sql.cohortJoins} ${sql.searchJoin}
+    WHERE ${sql.cohortWhere} AND ${sql.displayedSet} IS NOT NULL
+      ${officialIds.length ? Prisma.sql`AND ${feedFixtureMembership(officialIds, false)}` : Prisma.empty}
+    LIMIT ${maximumInlineForecastFixtures + 1}`);
+  return { officialIds, fixtures: fixtures.length > maximumInlineForecastFixtures ? null : fixtures };
+}
+
+/** Resolve one matching Local Engine outcome for each pinned supplemental fixture. */
+export async function readSupplementalForecastPicks(tx: Tx, query: FeedQuery, fixtures: readonly SupplementalForecast[],
+  providerOdds: boolean, automatic: readonly FeedAutomaticPick[], manual: readonly FeedManualQuote[], asOf: number) {
+  const selected: SupplementalForecastPick[] = [];
+  const partitions = { indexed: fixtures.filter(({ indexed }) => Boolean(indexed)), legacy: fixtures.filter(({ indexed }) => !indexed) };
+  for (const source of ["indexed", "legacy"] as const) {
+    const partition = partitions[source], batchSize = source === "indexed" ? 160 : 40;
+    for (let offset = 0; offset < partition.length; offset += batchSize) {
+      const batch = partition.slice(offset, offset + batchSize), ids = new Set(batch.map(({ id }) => id));
+      const cohort = inlineForecastCohort(batch);
+      const projection = feedSelectedPickJoin(query, Prisma.sql`f.revisionId`, false, providerOdds, true,
+        automatic.filter(({ fixtureId }) => ids.has(fixtureId)), manual.filter(({ fixtureId }) => ids.has(fixtureId)),
+        providerOdds ? asOf : undefined, source);
+      selected.push(...await tx.$queryRaw<SupplementalForecastPick[]>(Prisma.sql`SELECT STRAIGHT_JOIN f.id,${selectedFeedPickColumns}
+        ${cohort} ${projection.join(cohort, Prisma.sql`TRUE`)} WHERE feedPick.marketKey IS NOT NULL AND feedPick.selection IS NOT NULL`));
+    }
+  }
+  return selected;
+}
+
+function inlineForecastCohort(fixtures: readonly SupplementalForecast[]) {
+  return Prisma.sql`FROM JSON_TABLE(${JSON.stringify(fixtures.map(({ id, kickoff, activeCycleId, externalId, revisionId }) =>
+    [id, kickoff.toISOString().slice(0, -1).replace("T", " "), activeCycleId, String(externalId), revisionId]))},'$[*]' COLUMNS (
+      id CHAR(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PATH '$[0]', kickoff DATETIME(3) PATH '$[1]',
+      activeCycleId CHAR(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PATH '$[2]', externalId BIGINT UNSIGNED PATH '$[3]',
+      revisionId CHAR(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PATH '$[4]')) f`;
+}
+
 /** Shared indexed fixture cohort; aliases f/l/c denote fixture, competition and applicable cycle. */
 export function publicFixtureScope(competitionIds: readonly number[], completedOnly = false, embargoRunIds: readonly string[] = []) {
   const configuredCompetition = competitionIds.length ? Prisma.sql`EXISTS (SELECT 1 FROM FootballCompetitionProvider cp
@@ -107,7 +154,8 @@ export function feedFixtureOrder(query: FeedQuery, kickoff: Prisma.Sql, status: 
 export function feedSql(query: FeedQuery, range: ReportingDateRange, competitionIds: readonly number[],
   providerOdds: boolean = publicPolicy.features.providerOdds, search: FeedSearch | null = null, completedOnly = false, publishedOnly = false,
   historyBefore: UtcInstant | null = null, publishedForecasts = publishedOnly, automaticPicks: readonly FeedAutomaticPick[] = [],
-  manualQuotes: readonly FeedManualQuote[] = [], embargoRunIds: readonly string[] = [], quoteAsOf?: number) {
+  manualQuotes: readonly FeedManualQuote[] = [], embargoRunIds: readonly string[] = [], quoteAsOf?: number,
+  supplementalScope?: SupplementalForecastScope) {
   const visibleSet = visibleForecastSetSql(displayedSet, embargoRunIds);
   const hasStoredForecastAttempt = Prisma.sql`(rp.id IS NOT NULL OR EXISTS (
     SELECT 1 FROM PredictionRefreshResult attempt WHERE attempt.fixtureId=f.id AND attempt.cycleId=c.id
@@ -128,10 +176,12 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
   const localForecast = query.picks === "forecast";
   const exactOutcome = localForecast || filtersPublishedFeedOutcomes(query) || publishedForecasts && searchesPredictionOutcomes(query);
   const requireExactPrice = query.pricedFixturesOnly === true && searchesPredictionOutcomes(query);
+  // Official rows already carry their verified quote. Supplemental forecasts use odds verification only for a price filter.
+  const readSelectedPrice = providerOdds && (!localForecast || query.odds !== null || query.oddsRequired === true || query.pricedFixturesOnly === true);
   const replayScope = !localForecast && publishedForecasts && (exactOutcome || !isAnyMarkets(query.markets) ||
     !isAnyProbability(query.probability) || Boolean(query.odds) || query.picks === "only" || publishedOnly || query.sort.by === "probability");
-  const projected = exactOutcome || replayScope ? feedSelectedPickJoin(query, visibleSet, replayScope, providerOdds, exactOutcome, automaticPicks, manualQuotes,
-    requireExactPrice || localForecast ? quoteAsOf : undefined) : null;
+  const projected = exactOutcome || replayScope ? feedSelectedPickJoin(query, visibleSet, replayScope, readSelectedPrice, exactOutcome, automaticPicks, manualQuotes,
+    readSelectedPrice && (requireExactPrice || localForecast) ? quoteAsOf : undefined) : null;
   const displayUsesProjection = exactOutcome ? Prisma.sql`TRUE` : projected?.replayActive ?? Prisma.sql`FALSE`;
   const projectedOr = (value: Prisma.Sql, original: Prisma.Sql) => exactOutcome ? value
     : projected ? Prisma.sql`CASE WHEN ${displayUsesProjection} THEN ${value} ELSE ${original} END` : original;
@@ -154,6 +204,8 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
   const cohortJoins = Prisma.sql`FROM FootballFixture f FORCE INDEX (FootballFixture_kickoff_idx) ${feedFixtureRelations}`;
   const { scope, filters } = feedFixtureFilters(query, range, competitionIds, completedOnly, embargoRunIds, Prisma.sql`f.kickoff`, Prisma.sql`f.status`);
   const cohortFilters = [...filters];
+  // Keep official rows out of the exact-outcome projection before it expands and ranks their markets.
+  if (localForecast && supplementalScope?.officialIds.length) cohortFilters.push(feedFixtureMembership(supplementalScope.officialIds, false));
   if (exactOutcome) filters.push(displayAvailable);
   if (requireExactPrice) filters.push(providerOdds ? Prisma.sql`${displayPrice} IS NOT NULL` : Prisma.sql`FALSE`);
   const currentBookmakerPrice = verifiedProjectedOdds(Prisma.sql`op`, Prisma.sql`f`, requireExactPrice ? quoteAsOf : undefined);

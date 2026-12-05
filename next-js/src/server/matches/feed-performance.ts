@@ -43,7 +43,7 @@ type Sample = HistoryRow & Readonly<{
   marketPayload: unknown; marketValidIntegrity: unknown;
 }>;
 
-function feedFixtureMembership(ids: readonly string[], include: boolean) {
+export function feedFixtureMembership(ids: readonly string[], include: boolean) {
   // These are opaque stored IDs. Compare bytes so table and connection
   // collations do not change membership or reject a historical range.
   return ids.length ? Prisma.sql`CAST(f.id AS BINARY) ${include ? Prisma.empty : Prisma.sql`NOT`} IN (

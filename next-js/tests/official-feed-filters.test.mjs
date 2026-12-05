@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseReportingDate } from '../src/domain/calendar.ts';
-import { parseFeedQuery } from '../src/domain/feed-query.ts';
+import { parseFeedQuery, resolveFeedDates } from '../src/domain/feed-query.ts';
 import { officialFeedPickFilter, officialFixtureFeedQuery } from '../src/domain/official-feed-filters.ts';
+import { feedSql } from '../src/server/matches/feed-read.ts';
 
 const today = parseReportingDate('2026-12-05');
 const query = (...parameters) => parseFeedQuery(new URLSearchParams(parameters), { today, providerOdds: true });
@@ -42,4 +43,20 @@ test('official probability, confidence and price bounds use the original unround
   assert.equal(cohort.minimumConfidence, undefined);
   assert.deepEqual(cohort.probability, { min: 0, max: 100 });
   assert.equal(cohort.sort.by, 'kickoff');
+});
+
+test('supplemental Local Engine rows rank the reduced date cohort before any requested quote verification', () => {
+  const fixtureIds = ['54141477-0d35-4ac1-9cd3-247a3d279858'];
+  const at = Date.parse('2026-12-06T05:00:00Z');
+  const selection = (...filters) => {
+    const scoped = query(['date', today], ['matchWindow', '1'], ['picks', 'forecast'], ...filters);
+    return feedSql(scoped, resolveFeedDates(scoped, today), [39], true, null, false, false,
+      null, true, [], [], [], at, { officialIds: fixtureIds, fixtures: null }).pageJoins;
+  };
+  const unpriced = selection();
+  assert.match(unpriced.sql, /WITH FeedPickScope AS \(SELECT DISTINCT STRAIGHT_JOIN[\s\S]*FootballFixture_kickoff_idx[\s\S]*CAST\(f.id AS BINARY\) NOT IN/u);
+  assert.ok(unpriced.values.includes(JSON.stringify(fixtureIds)));
+  assert.match(unpriced.sql, /FORCE INDEX \(FixturePickPrediction_revision_key\)[\s\S]*p.source='local-engine'/u);
+  assert.doesNotMatch(unpriced.sql, /JOIN OddsImportBatch/u);
+  assert.match(selection(['odds', '1.10-2.00']).sql, /JOIN OddsImportBatch/u);
 });
