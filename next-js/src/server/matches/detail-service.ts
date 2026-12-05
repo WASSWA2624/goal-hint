@@ -35,6 +35,7 @@ import { readExactPickSettlementEvaluator } from "./featured-settlement.ts";
 import { eligibleFrozenFeaturedStatus, readFrozenLocalFeaturedPicks } from "./frozen-featured-picks.ts";
 import { readExactMatchDetailPicks } from "./detail-pick-read.ts";
 import { readPricedForecastFallbacks } from "./priced-forecast-fallback.ts";
+import { forecastEmbargoRunIds, forecastVisibilityPhase, visibleForecastDisplay } from "./forecast-embargo.ts";
 
 export { canonicalMatchSlug } from "../../domain/match-slug.ts";
 
@@ -55,16 +56,21 @@ export function createMatchDetailService(options: Readonly<{ database: DatabaseR
       await prepareDemoFixture(options.database, id, asOf);
       const read = () => options.database.transaction(async (tx) => {
         try {
+          const embargoRunIds = await forecastEmbargoRunIds(tx, asOf);
+          const visibleRun = embargoRunIds.length ? { runId: { notIn: embargoRunIds } } : {};
           const readSettlement = createSettlementProjectionReader(tx);
           const known = await tx.footballFixture.findUnique({ where: { id }, select: { id: true, kickoff: true, activeCycleId: true } });
           if (!known) throw new MatchFeedError("not-found");
+          const embargoSetIds = new Set(embargoRunIds.length ? (await tx.predictionSet.findMany({ where: { fixtureId: id,
+            runId: { in: embargoRunIds } }, select: { id: true } })).map(({ id: setId }) => setId) : []);
           const date = known.kickoff ? getReportingDate(utcInstantFromEpochMilliseconds(known.kickoff.getTime())) : today;
           const range = validateReportingDateRange(date, date, 1), coverage = await storedFeedCoverage(tx, range);
-          const { run, window } = await storedFeedRunContext(tx, today, range);
+          const { run, window } = await storedFeedRunContext(tx, today, range, embargoRunIds);
           // The card projection and full current detail share this transaction's
           // verified cycle/revision instead of reading the same archive twice.
-          const currentDisplay = known.activeCycleId ? await storedCycleDisplay(tx, known.activeCycleId) : null;
-          const fixture = await storedFeedFixture(tx, id, !coverage[0]?.authoritative, window, "en", { prices: providerOdds, display: currentDisplay, readSettlement, asOf });
+          const currentDisplay = visibleForecastDisplay(known.activeCycleId ? await storedCycleDisplay(tx, known.activeCycleId) : null, embargoRunIds);
+          const fixture = await storedFeedFixture(tx, id, !coverage[0]?.authoritative, window, "en",
+            { prices: providerOdds, display: currentDisplay, readSettlement, asOf, embargoRunIds });
           const currentRevisionId = fixture.forecast?.revisionId ?? null;
           const applicable = !query.cycle && !query.revision;
           const eligibleFrozen = currentRevisionId && eligibleFrozenFeaturedStatus(fixture.status, fixture.cycle?.state);
@@ -95,21 +101,22 @@ export function createMatchDetailService(options: Readonly<{ database: DatabaseR
           if (query.cycle) {
             const owned = await tx.predictionCycle.findFirst({ where: { id: query.cycle, fixtureId: id }, select: { id: true } });
             if (!owned) throw new MatchFeedError("not-found");
-            display = await storedCycleDisplay(tx, owned.id);
+            display = visibleForecastDisplay(await storedCycleDisplay(tx, owned.id), embargoRunIds);
           }
           let revision = display?.revision ?? null;
           if (query.revision) {
-            const owned = await tx.predictionSet.findFirst({ where: { id: query.revision, fixtureId: id }, select: { id: true } });
+            const owned = await tx.predictionSet.findFirst({ where: { id: query.revision, fixtureId: id, ...visibleRun }, select: { id: true } });
             if (!owned) throw new MatchFeedError("not-found");
             revision = await storedRevision(tx, owned.id);
-            display = revision ? await storedCycleDisplay(tx, revision.cycleId) : null;
+            display = visibleForecastDisplay(revision ? await storedCycleDisplay(tx, revision.cycleId) : null, embargoRunIds);
             if (!revision || !display) throw new MatchFeedError("unavailable");
           }
           const evidence = revision ? await evidenceStore.findInTransaction(tx, revision.evidenceSnapshotId) : null;
           if (revision && (!evidence || evidence.snapshot.hash !== revision.evidenceHash || evidence.snapshot.context.fixtureId !== id)) throw new MatchFeedError("unavailable");
           if (evidence) permissionDeadline = Math.min(permissionDeadline, ...evidence.snapshot.sources
             .filter((source) => source.reuse.retainUntil >= asOf).map((source) => source.reuse.retainUntil + 1));
-          const snapshot = revision && display ? await publicDetailSnapshot(tx, revision, display.cycle, currentRevisionId, evidence!.snapshot, asOf, options.cache, readSettlement) : null;
+          const snapshot = revision && display ? await publicDetailSnapshot(tx, revision, display.cycle, currentRevisionId, evidence!.snapshot,
+            asOf, options.cache, readSettlement, embargoSetIds) : null;
           const [odds, extendedMarkets] = await Promise.all([
             storedFixtureOddsGroups(tx, id, providerOdds && !!snapshot?.markets.length),
             extendedMarketsEnabled && revision && display && snapshot?.applicability === display.mode && display.revision?.id === revision.id &&
@@ -118,10 +125,12 @@ export function createMatchDetailService(options: Readonly<{ database: DatabaseR
           ]);
           const exactPicks = query.cycle && !snapshot ? undefined : await readExactMatchDetailPicks(tx, id, snapshot, extendedMarkets,
             snapshot !== null && snapshot.revisionId === currentRevisionId && frozen?.status === "priced" ? frozen : undefined);
-          const latestRevision = query.revisionAnchor === null ? await tx.predictionSet.findFirst({ where: { fixtureId: id }, orderBy: { fixtureRevision: "desc" }, select: { fixtureRevision: true } }) : null;
+          const latestRevision = query.revisionAnchor === null ? await tx.predictionSet.findFirst({ where: { fixtureId: id, ...visibleRun },
+            orderBy: { fixtureRevision: "desc" }, select: { fixtureRevision: true } }) : null;
           const latestCycle = query.cycleAnchor === null ? await tx.predictionCycle.findFirst({ where: { fixtureId: id }, orderBy: { ordinal: "desc" }, select: { ordinal: true } }) : null;
           const anchors = { revision: query.revisionAnchor ?? latestRevision?.fixtureRevision ?? 0, cycle: query.cycleAnchor ?? latestCycle?.ordinal ?? 0 };
-          const rows = await tx.predictionSet.findMany({ where: { fixtureId: id, fixtureRevision: { lte: anchors.revision ?? 0, ...(query.revisionBefore ? { lt: query.revisionBefore } : {}) } },
+          const rows = await tx.predictionSet.findMany({ where: { fixtureId: id, ...visibleRun,
+            fixtureRevision: { lte: anchors.revision ?? 0, ...(query.revisionBefore ? { lt: query.revisionBefore } : {}) } },
             orderBy: { fixtureRevision: "desc" }, take: query.limit + 1, select: { id: true } });
           const cycles = await tx.predictionCycle.findMany({ where: { fixtureId: id, ordinal: { lte: anchors.cycle ?? 0, ...(query.cycleBefore ? { lt: query.cycleBefore } : {}) } },
             orderBy: { ordinal: "desc" }, take: query.limit + 1, select: { id: true } });
@@ -145,12 +154,13 @@ export function createMatchDetailService(options: Readonly<{ database: DatabaseR
           const runDates = new Map(runs.map((row) => { const run = runFromRow(row); return [run.id, run.eatDate]; }));
           const revisions = published.map((entry) => ({ ...publicDetailRevision(entry), runDate: runDates.get(entry.runId),
             sources: [...new Set(Object.values(entry.candidate.markets).flatMap((market) => market.available ? [market.market.source] : []))],
-            cycle: publicDetailCycle(cycleFor(entry.cycleId)) }));
-          const cycleHistory = cycles.slice(0, query.limit).map((row) => publicDetailCycle(cycleFor(row.id)));
+            cycle: publicDetailCycle(cycleFor(entry.cycleId), embargoSetIds) }));
+          const cycleHistory = cycles.slice(0, query.limit).map((row) => publicDetailCycle(cycleFor(row.id), embargoSetIds));
           const slug = canonicalMatchSlug(fixture.homeTeam.name, fixture.awayTeam.name);
           const response = storedMatchDetailResponseSchema.parse({ fixture, asOf: Math.max(asOf, replay?.metadata.activatedAt ?? asOf),
             run, odds, route: { fixtureId: id, slug, path: matchHref(id, slug, "en") },
-            currentRevisionId, selection: query.revision ? "revision" : query.cycle ? "cycle" : "applicable", selectedCycle: display ? publicDetailCycle(display.cycle) : null, snapshot,
+            currentRevisionId, selection: query.revision ? "revision" : query.cycle ? "cycle" : "applicable",
+            selectedCycle: display ? publicDetailCycle(display.cycle, embargoSetIds) : null, snapshot,
             ...(extendedMarketsEnabled ? { extendedMarkets } : {}), ...(replay ? { retrospectiveMarkets: replay.markets } : {}),
             ...(exactPicks === undefined ? {} : { exactPicks }),
             history: { limit: query.limit, revisions: { anchor: anchors.revision, entries: revisions,
@@ -162,7 +172,8 @@ export function createMatchDetailService(options: Readonly<{ database: DatabaseR
         } catch (error) { if (error instanceof MatchFeedError) refused = error; throw error; }
       }, { isolationLevel: "RepeatableRead", maxWait: 5000, timeout: 30_000 });
       const descriptor = publicCacheDescriptor({ kind: "detail", locale: "en", now: asOf, fixtureId: id,
-        query: { id, projection: 20, providerOdds, extendedMarketsEnabled, ...query }, parse: (value) => storedMatchDetailResponseSchema.parse(value) });
+        query: { id, projection: 21, forecastVisibility: forecastVisibilityPhase(asOf), providerOdds, extendedMarketsEnabled, ...query },
+        parse: (value) => storedMatchDetailResponseSchema.parse(value) });
       const response = options.cache ? await options.cache.read({ ...descriptor, validUntil: () => permissionDeadline }, read) : await read();
       const historical = response.selection !== "applicable", kickoffAt = response.fixture.kickoffAt;
       const total15Available = response.extendedMarkets?.markets.some(({ key, source }) => key === total15MarketKey && source !== "market-implied");

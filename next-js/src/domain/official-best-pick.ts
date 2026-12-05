@@ -5,7 +5,10 @@ import { featuredNetReturnSchema, inspectExactLocalFeaturedQuote, localFeaturedD
 import { parseDecimalOdds } from "./odds.ts";
 import { preMatchReferenceOddsFreshMs } from "./reference-odds.ts";
 
-export const officialBestPickDecisionVersion = "local-featured-pre-match-v7";
+export const officialBestPickDecisionVersion = "local-featured-pre-match-v8";
+export const officialBestPickDecisionVersions = ["local-featured-pre-match-v7", officialBestPickDecisionVersion] as const;
+type OfficialBestPickDecisionVersion = typeof officialBestPickDecisionVersions[number];
+const preferredOddsThreshold = parseDecimalOdds("1.10")!.scaled;
 export const officialBestPickPolicySchema = z.strictObject({
   minimumConfidence: z.number().min(0).max(100),
   minimumOdds: z.string().refine((value) => parseDecimalOdds(value)?.text === value),
@@ -14,10 +17,10 @@ export const officialBestPickPolicySchema = z.strictObject({
 });
 export type OfficialBestPickPolicy = Readonly<z.infer<typeof officialBestPickPolicySchema>>;
 export const defaultOfficialBestPickPolicy: OfficialBestPickPolicy = Object.freeze({ minimumConfidence: 50,
-  minimumOdds: "1.1", probabilityTieTolerance: 0.01, quoteFreshnessMs: preMatchReferenceOddsFreshMs });
+  minimumOdds: "1.01", probabilityTieTolerance: 0.01, quoteFreshnessMs: preMatchReferenceOddsFreshMs });
 
 const instant = z.number().int().nonnegative().max(253_402_300_799_999);
-const decisionBase = { version: z.literal(officialBestPickDecisionVersion), selectedAt: instant, policy: officialBestPickPolicySchema };
+const decisionBase = { version: z.literal(officialBestPickDecisionVersions), selectedAt: instant, policy: officialBestPickPolicySchema };
 const identity = z.string().min(1).max(128);
 const modelVersion = z.string().min(1).max(512);
 const probability = z.number().min(0).max(1);
@@ -42,6 +45,10 @@ export const officialBestPickDecisionSchema = z.discriminatedUnion("status", [
 export type OfficialBestPickDecision = Readonly<z.infer<typeof officialBestPickDecisionSchema>>;
 export const featuredPickDecisionSchema = z.union([localFeaturedDecisionSchema, officialBestPickDecisionSchema]);
 export type FeaturedPickDecision = Readonly<z.infer<typeof featuredPickDecisionSchema>>;
+
+export function isOfficialBestPickDecision(decision: FeaturedPickDecision | null | undefined): decision is OfficialBestPickDecision {
+  return officialBestPickDecisionVersions.some((version) => decision?.version === version);
+}
 
 type OfficialOutcome = LocalFeaturedOutcome & Readonly<{ confidence: number; modelVersion: string; calibrationVersion: string | null }>;
 type OfficialInput = Omit<FeaturedDecisionInput, "outcomes"> & Readonly<{
@@ -68,9 +75,10 @@ const lexical = (left: string, right: string) => left < right ? -1 : Number(left
 const comparePrice = (left: bigint, right: bigint) => left > right ? -1 : Number(left < right);
 
 /** Use one band anchored to the highest eligible estimate so near-ties cannot chain across larger gaps. */
-export function decideOfficialBestPick(input: OfficialInput, policy: OfficialBestPickPolicy = defaultOfficialBestPickPolicy): OfficialBestPickDecision {
+export function decideOfficialBestPick(input: OfficialInput, policy: OfficialBestPickPolicy = defaultOfficialBestPickPolicy,
+  version: OfficialBestPickDecisionVersion = officialBestPickDecisionVersion): OfficialBestPickDecision {
   const { decisionAt, kickoffAt, quotes, outcomes, quotesPermitted } = input;
-  const base = { version: officialBestPickDecisionVersion, selectedAt: decisionAt, policy } as const;
+  const base = { version, selectedAt: decisionAt, policy } as const;
   const abstain = (reason: AbstentionReason) => officialBestPickDecisionSchema.parse({ ...base,
     status: "abstained", code: "NO_ELIGIBLE_BEST_PICK", reason });
   if (!validLocalFeaturedDecisionTime(kickoffAt, decisionAt)) return abstain("invalid-decision-time");
@@ -104,14 +112,16 @@ export function decideOfficialBestPick(input: OfficialInput, policy: OfficialBes
     return [{ pick, expectedNetReturn, ...best, supportingBookmakers: offers.length }];
   });
   if (!candidates.length) return abstain(quotedAboveFloor ? "unusable-modeled-outcome" : comparableQuotes ? "below-minimum-odds" : "no-comparable-quote");
-  const highest = Math.max(...candidates.map(({ pick }) => pick.settlementProbabilities.win));
-  const chosen = candidates.filter(({ pick }) => withinProbabilityBand(pick.settlementProbabilities.win, highest, policy.probabilityTieTolerance))
+  const preferred = version === officialBestPickDecisionVersion ? candidates.filter(({ price }) => price.scaled > preferredOddsThreshold) : [];
+  const eligible = preferred.length ? preferred : candidates;
+  const highest = Math.max(...eligible.map(({ pick }) => pick.settlementProbabilities.win));
+  const chosen = eligible.filter(({ pick }) => withinProbabilityBand(pick.settlementProbabilities.win, highest, policy.probabilityTieTolerance))
     .sort((left, right) => right.pick.confidence - left.pick.confidence || comparePrice(left.price.scaled, right.price.scaled) ||
       right.supportingBookmakers - left.supportingBookmakers || right.pick.settlementProbabilities.win - left.pick.settlementProbabilities.win ||
       lexical(left.pick.marketKey, right.pick.marketKey) || lexical(left.pick.selection, right.pick.selection))[0]!;
   const { marketKey, selection, settlementProbabilities, confidence, modelVersion, calibrationVersion } = chosen.pick;
   return officialBestPickDecisionSchema.parse({ ...base, status: "priced", marketKey, selection, probability: settlementProbabilities.win,
     confidence, modelVersion, calibrationVersion, quote: chosen.quote, expectedNetReturn: chosen.expectedNetReturn,
-    reason: "probability-band-then-evidence-then-odds", highestEligibleProbability: highest, eligibleOutcomes: candidates.length,
+    reason: "probability-band-then-evidence-then-odds", highestEligibleProbability: highest, eligibleOutcomes: eligible.length,
     supportingBookmakers: chosen.supportingBookmakers });
 }

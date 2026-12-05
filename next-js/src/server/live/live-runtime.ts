@@ -6,7 +6,8 @@ import { COMPLETE_LOCAL_FIRST_FORECAST_CASCADE, goalProfileForLocalFirstCascade,
   QUALIFIED_FORECAST_CASCADE, registryVersionForLocalFirstCascade, SCORE_LOCAL_FIRST_FORECAST_CASCADE,
   type LocalFirstForecastCascade } from "../fallback/fallback-contract.ts";
 
-import { getReportingDayBounds, utcInstantFromEpochMilliseconds, type ReportingDate } from "../../domain/calendar.ts";
+import { addReportingDays, getReportingDate, getReportingDayBounds, utcInstantFromEpochMilliseconds, type ReportingDate } from "../../domain/calendar.ts";
+import { preMatchBatchIncludesKickoff, preMatchBatchWindow, type PreMatchBatchWindow } from "../../domain/pre-match-batch.ts";
 import { LEGACY_LOCAL_FIRST_MARKET_REGISTRY_VERSION, LOCAL_FIRST_MARKET_REGISTRY_VERSION, MARKET_REGISTRY_VERSION,
   SCORE_LOCAL_FIRST_MARKET_REGISTRY_VERSION } from "../../domain/market-registry.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
@@ -25,7 +26,8 @@ import { API_FOOTBALL_CONTRACT_VERSION, apiFootballFixtureRoundParameters, parse
 import { catalogImportSummary, createFootballCatalogStore, historyReplayKind } from "../football/catalog-mysql-store.ts";
 import { catalogScopeKey, parseCatalogImportRequest } from "../football/catalog-input.ts";
 import { createFootballCatalogImporter } from "../football/catalog-service.ts";
-import { createForecastHistoryPreparation } from "../football/forecast-history-preparation.ts";
+import { createForecastHistoryPreparation, latestForecastHistorySlot } from "../football/forecast-history-preparation.ts";
+import { createPreMatchBatchStageJob, preMatchBatchStageEnvelope } from "../football/pre-match-batch-job.ts";
 import { createCurrentDayContextJob, currentPlayerRequestLimit, currentReferenceFreshness } from "../football/current-day-refresh.ts";
 import { createFootballHistoryBackfill, historyBackfillLimits, normalizeHistoryCompetition } from "../football/history-backfill.ts";
 import { createFootballHistoryDateRepair } from "../football/history-date-repair.ts";
@@ -48,6 +50,7 @@ import { createMysqlQuotaStore } from "../football/quota-mysql-store.ts";
 import { createLiveLocalEngine, verifiesLocalBaselineMarket } from "../intelligence/live-local-engine.ts";
 import { LOCAL_GOALS_VERSION } from "../intelligence/local-goals-model.ts";
 import { JobQueueError } from "../jobs/job-contract.ts";
+import { durableJobId } from "../jobs/job-input.ts";
 import { createMysqlJobQueue } from "../jobs/job-mysql-store.ts";
 import { createJobRegistry, defineJob, type JobDefinition } from "../jobs/job-registry.ts";
 import { ModelRegistryError } from "../predictor/predictor-registry.ts";
@@ -82,6 +85,8 @@ import { createLiveFootballPreparation, fitLiveFootballSources, readLiveFootball
 import { createLiveResearchRuntime } from "./live-research.ts";
 import { liveAiEvidencePolicy } from "./live-ai-plan.ts";
 import { canRunLiveRefresh } from "./live-refresh-quota.ts";
+import { createPreMatchBatchWork } from "./pre-match-batch-runtime.ts";
+import { readPreMatchForecastInputIssue } from "./pre-match-forecast-readiness.ts";
 import { fallbackRefreshPlan, LIVE_REFRESH_TYPE, liveCascadePlan, liveLocalFirstPlan, liveReferences, liveWorkload,
   resultSyncPolicy, selectionPolicy, cutoffPolicy, lifecyclePolicy, providerFallbackPolicy, publicationPolicy,
   oddsPolicy, oddsImportBounds, oddsFixtureBounds, oddsCatalogBounds, oddsMaxRequests, ODDS_FRESHNESS_MS, teamCodeBounds, teamCodeImportsEnabled,
@@ -90,10 +95,11 @@ import { oddsFail } from "../odds/odds-contract.ts";
 import { approvedOddsDisplay } from "../odds/public-odds-policy.ts";
 import { createOddsJobDefinitions, oddsHistoryDeadline, oddsHistoryScopeId, oddsQuotaAllows, ODDS_PROVIDER_WINDOW_MS, PRE_MATCH_PROVIDER_LOOKAHEAD_DAYS,
   type OddsQuotaUsage, type OddsJobDependencies } from "../odds/odds-jobs.ts";
-import { createOddsReconciliationCandidates, createOddsReconciliationJob, ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS } from "../odds/odds-reconciliation.ts";
+import { createOddsReconciliationCandidates, createOddsReconciliationJob, latestOddsReconciliationSlot,
+  ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS } from "../odds/odds-reconciliation.ts";
 import { createMysqlOddsStore } from "../odds/odds-mysql-store.ts";
 import { storedPreMatchCatalogCoverage } from "../odds/bookmaker-odds-read.ts";
-import { oddsPolicyHash } from "../odds/odds-input.ts";
+import { oddsPolicyHash, oddsScopeKey } from "../odds/odds-input.ts";
 import { createOddsImportService } from "../odds/odds-service.ts";
 import { createSlipOddsRefreshCandidates } from "../odds/slip-odds-refresh-candidates.ts";
 import { createSlipOddsRefreshJob, slipOddsRefreshRequestTimeoutMs } from "../odds/slip-odds-refresh-job.ts";
@@ -111,6 +117,7 @@ import { liveMatchPolicy, type LiveWorkload } from "./live-plan.ts";
 import { bindLiveProviderArchive } from "./live-provider-archive.ts";
 import { createLiveDiscoveryImport } from "./live-discovery-import.ts";
 import type { NormalizedFixtureMatchDetails } from "../football/fixture-match-details.ts";
+import { processBestSlipBatch } from "../slips/staged-best-slip-plan.ts";
 
 const DAY_MS = 86_400_000;
 const REFERENCE_RECEIPT_REPLAY_MS = 5 * 60_000;
@@ -180,6 +187,7 @@ export type LiveRuntimeOverrides = Readonly<{
   onHistoricalOdds?: NonNullable<OddsJobDependencies["historical"]>["report"];
   onHistoryDetailBatch?: Parameters<ReturnType<typeof createFootballHistoryDetails>>[1];
   onForecastHistory?: Parameters<typeof createForecastHistoryPreparation>[0]["report"];
+  onPreMatchBatchCollectionFailure?: (phase: "odds" | "history") => void;
   onDateImportFailure?: Parameters<typeof createDailySelectionService>[0]["onDateImportFailure"];
   onCurrentDayCoverage?: Parameters<typeof createCurrentDayContextJob>[0]["onCoverage"];
 }>;
@@ -201,6 +209,10 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
   const coordinated = policy.choices.coordinatedFootball.enabled && (productionTarget || syntheticArchive || localFootball);
   const localFirstForecasts = privateRetention && (productionTarget || coordinated || localFootball);
   const apiFallbackEnabled = !productionTarget && policy.choices.forecasts.apiFallbackEnabled;
+  const batchPolicy = policy.choices.preMatchBatch;
+  const batchWindowForDate = (date: ReportingDate) => batchPolicy.enabled
+    ? preMatchBatchWindow(date, batchPolicy.exceptionDate ?? undefined, batchPolicy.processReserveMinutes) : null;
+  const batchWindowNow = () => batchWindowForDate(getReportingDate(utcInstantFromEpochMilliseconds(Date.now())));
   const forecastConcurrency = coordinated ? policy.choices.coordinatedFootball.forecastConcurrency : 0;
   if (localFootball) {
     if (policy.mode !== "development" || databaseTarget.hostname !== "127.0.0.1" || !/^\/goal_hint_football_\d{6}$/u.test(databaseTarget.pathname))
@@ -317,6 +329,7 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
       importer: createFootballCatalogImporter({ adapter: historyAdapter,
         store: createFootballCatalogStore(database, { historicalResults: true, transactionTimeoutMs: 30_000 }), authority: authorities.catalog }),
       providerDayEndsAt: () => quota.current()?.endsAt ?? null,
+      ...(batchPolicy.enabled ? { kickoffWindow: batchWindowNow } : {}),
       ...(overrides.onForecastHistory ? { report: overrides.onForecastHistory } : {}),
     }) : null;
     const discoverFixtures = coordinated ? createLiveDiscoveryImport({ importer, competitionIds: policy.choices.competitionIds ?? [],
@@ -589,7 +602,8 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
         localFirstLifecycle(LOCAL_FIRST_FORECAST_CASCADE, legacyLocalFeaturedDecisionVersion),
         localFirstLifecycle(LOCAL_FIRST_FORECAST_CASCADE),
         localFirstLifecycle(LEGACY_LOCAL_FIRST_FORECAST_CASCADE)] } : {}),
-      ...(forecastHistory ? { prepare: (member, context) => forecastHistory.prepare(member.entry.fixtureId, context) } : !localFirstForecasts ? { prepare: async (member, context) => {
+      ...(batchPolicy.enabled ? { inputIssue: (member) => readPreMatchForecastInputIssue(database, member, officialBestPick) }
+        : forecastHistory ? { prepare: (member, context) => forecastHistory.prepare(member.entry.fixtureId, context) } : !localFirstForecasts ? { prepare: async (member, context) => {
         const football = await footballPreparation?.(member, context);
         let news: readonly import("../evidence/evidence-contract.ts").EvidenceSource[] = [];
         let reason: string | null = policy.capabilities.research ? "unavailable" : "unconfigured";
@@ -630,6 +644,18 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
 
     // Only remaining outbound calls consume the reserve kept for selection and result checks.
     const refreshDefinition: JobDefinition = Object.freeze({ ...refresh.definition, async handle(payload, context) {
+      if (batchPolicy.enabled) {
+        const scope = (payload as { preMatchBatch?: { window: PreMatchBatchWindow } }).preMatchBatch;
+        const window = batchWindowNow();
+        if (!scope || !window || scope.window.date !== window.date || scope.window.mode !== window.mode ||
+          scope.window.startAt !== window.startAt || scope.window.releaseAt !== window.releaseAt ||
+          scope.window.deadlineAt <= Date.now()) return { status: "failed", reason: "eligibility-expired", retryable: false };
+        const preparation = preMatchBatchStageEnvelope(scope.window, "prepare");
+        const prepared = await queue.inspect(durableJobId(preparation));
+        if (prepared?.state !== "succeeded" || evidenceFingerprint(prepared.envelope) !== evidenceFingerprint(preparation)) {
+          return { status: "failed", reason: "handler-failed", retryable: true };
+        }
+      }
       if (!await canRunLiveRefresh({ store: refreshStore, jobId: context.lease.jobId, primaryEnabled: ai !== null,
         ...(localFirstForecasts ? { localFirstFallbackEnabled: apiFallbackEnabled } : {}),
         floor: workload.refreshFloor, remaining: () => quota.remaining() })) return { status: "failed", reason: "rate-limited", retryable: true };
@@ -637,7 +663,7 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
       finally { ai?.release(context.lease.jobId); }
     } });
     // After repeated incomplete imports, the owner's degradation policy finalizes known coverage as partial.
-    const selectionDefinition = defineJob({ type: "daily.selection", handlerVersion: 1, payload: scheduledSelection,
+    const selectionDefinition = defineJob({ type: "daily.selection", handlerVersion: 1, payload: scheduledSelection, eligible: () => !batchPolicy.enabled,
       async handle(payload, context) {
         await context.checkpoint();
         const runDate = selectionWindow(payload.scheduledFor).runDate;
@@ -653,7 +679,7 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
             ["incomplete-import", "lost-lease", "unavailable"].includes(error.reason) };
         }
       } });
-    const hourlySelectionDefinition = defineJob({ type: HOURLY_SELECTION_TYPE, handlerVersion: 1, payload: scheduledHourlySelection,
+    const hourlySelectionDefinition = defineJob({ type: HOURLY_SELECTION_TYPE, handlerVersion: 1, payload: scheduledHourlySelection, eligible: () => !batchPolicy.enabled,
       async handle(payload, context) {
         if (!hourlySelectionEnabled) return { status: "succeeded" };
         await context.checkpoint();
@@ -672,7 +698,6 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
             : error instanceof DailySelectionError && ["incomplete-import", "lost-lease", "unavailable"].includes(error.reason) };
         }
       } });
-    const registry = createJobRegistry([selectionDefinition, hourlySelectionDefinition, refreshDefinition, createCutoffJob(cutoff)]);
 
     // Odds (052): imported only when the owner enables them AND the verified plan leaves spare ordinary quota.
     // A separate registry runs on its own worker, so odds never occupy refresh or cutoff workers.
@@ -748,26 +773,100 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
         policyHash: oddsPolicyHash(odds), catalog, limit: 500, verify: verifyOddsProjection }) };
     }
     const oddsDefinitions = createOddsJobDefinitions({ service: oddsService, policy: () => odds ?? oddsFail("unverified-policy"), resumePricePages,
-      enabled: () => oddsEnabled, usage: oddsUsage, allowance: enrichmentAllowance,
+      enabled: () => oddsEnabled && !batchPolicy.enabled, usage: oddsUsage, allowance: enrichmentAllowance,
       ...(overrides.onOddsImport ? { report: overrides.onOddsImport } : {}),
       ...(oddsRecoveryCapable ? { historical: { scopeId: (date: string) => oddsHistoryScopeId(day.status.accountKey, date),
         ...(overrides.onHistoricalOdds ? { report: overrides.onHistoricalOdds } : {}) } } : {}),
       maxRequests: (kind) => oddsMaxRequests(kind, workload.odds.maxPages) });
     const oddsRegistry = createJobRegistry(oddsDefinitions);
     const slipOddsRefresh = createSlipOddsRefreshJob({
-      enabled: () => slipOddsRefreshEnabled && authorities.odds.verifyPublicDisplay(),
+      enabled: () => !batchPolicy.enabled && slipOddsRefreshEnabled && authorities.odds.verifyPublicDisplay(),
       policy: () => odds ?? oddsFail("unverified-policy"),
       candidates: odds ? createSlipOddsRefreshCandidates({ database, competitionIds: policy.choices.competitionIds ?? [], policy: odds })
         : async () => [],
       usage: oddsUsage, allowance: enrichmentAllowance, service: oddsService,
     });
-    const oddsReconciliation = createOddsReconciliationJob({ enabled: () => oddsRecoveryEnabled,
+    const oddsReconciliation = createOddsReconciliationJob({ enabled: () => oddsRecoveryEnabled && !batchPolicy.enabled,
       policy: () => odds ?? oddsFail("unverified-policy"),
       candidates: odds ? createOddsReconciliationCandidates({ database, competitionIds: policy.choices.competitionIds ?? [], policy: odds })
         : () => oddsFail("unverified-policy"),
       usage: oddsUsage, allowance: enrichmentAllowance, service: oddsService,
       ...(overrides.onOddsReconciliation ? { report: overrides.onOddsReconciliation } : {}),
     });
+
+    if (batchPolicy.enabled && (!coordinated || !localFirstForecasts || !hourlySelectionEnabled || !forecastHistory || !oddsEnabled || !verifyOddsProjection())) {
+      throw new LiveConfigurationError(["Pre-match batches require coordinated Local Engine forecasting, fixture history and verified odds."]);
+    }
+    const batchDefinition = batchPolicy.enabled && forecastHistory && odds ? (() => {
+      const batchStore = createMysqlOddsStore(database);
+      const argumentsFor = (window: PreMatchBatchWindow) => ({ window, processNotBefore: window.prepareDeadlineAt });
+      const batchRuntime = createPreMatchBatchWork({
+        ...(overrides.onPreMatchBatchCollectionFailure ? { reportCollectionFailure: overrides.onPreMatchBatchCollectionFailure } : {}),
+        async prepareFixtures(window, context) {
+          const scope = argumentsFor(window), scopedSelection = { ...selection, preMatchBatch: scope };
+          const service = createDailySelectionService({ policy: scopedSelection, store: selectionStore, importer, hourlyImporter, cutoff,
+            authority: { ...authorities.selection, verifyPolicy(value) {
+              const { preMatchBatch, ...base } = value;
+              return !!preMatchBatch && authorities.selection.verifyPolicy(base) && evidenceFingerprint(preMatchBatch) === evidenceFingerprint(scope);
+            } } });
+          const action = context.lease.job.attemptCount >= 3 && selection.degradationPolicyRef ? {
+            actor: LIVE_ACTOR, policyRef: selection.degradationPolicyRef, evidenceRef: `${selection.degradationPolicyRef}:${window.date}`,
+          } : undefined;
+          const result = await (window.mode === "exception" ? service.runHourly(window.startAt, context.signal, action)
+            : service.run(window.startAt, action, context.signal));
+          return result.status === "committed";
+        },
+        async collectOdds(window, context) {
+          const collectUntil = Math.min(window.prepareDeadlineAt, context.deadlineAt);
+          const service = createOddsImportService({ adapter: adapter.odds, authority: authorities.odds,
+            accountId: () => quota.current()?.accountId ?? oddsFail("unavailable"), resumePricePages: true,
+            store: { ...batchStore, async resolveFixtures(ids) {
+              const fixtures = await batchStore.resolveFixtures(ids);
+              return new Map([...fixtures].filter(([, fixture]) => fixture.kickoff !== null && preMatchBatchIncludesKickoff(window, fixture.kickoff)));
+            }, async markWithdrawn() { return 0; } },
+            bounds: (request) => request.fixtureId === undefined
+              ? oddsImportBounds(utcInstantFromEpochMilliseconds(Math.min(collectUntil, Date.now() + ODDS_PROVIDER_WINDOW_MS)), workload.odds.maxPages)
+              : oddsFixtureBounds(utcInstantFromEpochMilliseconds(Math.min(collectUntil, Date.now() + ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS)),
+                ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS),
+          });
+          for (const date of [window.date, addReportingDays(window.date, 1)]) {
+            if (collectUntil - Date.now() <= ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS) return;
+            const id = evidenceFingerprint({ purpose: "pre-match-batch-odds", date, slot: window.startAt });
+            const request = { id, kind: "prices" as const, date, slot: window.startAt, policy: odds };
+            const scopeKey = oddsScopeKey(request), policyHash = oddsPolicyHash(odds);
+            const [complete] = await database.query(tx => tx.$queryRaw<{ complete: number | bigint }[]>`
+              SELECT EXISTS(SELECT 1 FROM OddsImportBatch WHERE scopeKey = ${scopeKey} AND policyHash = ${policyHash}
+                AND receivedAt >= ${new Date(window.startAt)} AND status = 'complete' AND JSON_VALUE(body, '$.requestId') = ${id}) AS complete`);
+            if (Number(complete?.complete) === 1) continue;
+            const usage = await oddsUsage();
+            if (!usage || !oddsQuotaAllows(usage, enrichmentAllowance, 1)) return;
+            await context.checkpoint();
+            const summary = await service.importDate(request, context.signal, () => context.checkpoint());
+            await context.recordUsage({ provider: "football", requestReference: evidenceFingerprint({ id, batchId: summary.batchId }),
+              costReference: null, phase: "completed", requests: summary.requestsDispatched, durationMs: null });
+          }
+          const targets = createOddsReconciliationCandidates({ database, competitionIds: policy.choices.competitionIds ?? [], policy: odds,
+            kickoffWindow: () => window });
+          const reconciliation = createOddsReconciliationJob({ enabled: () => true, policy: () => odds,
+            candidates: targets, usage: oddsUsage, allowance: enrichmentAllowance, service });
+          const intervalMs = settings.oddsReconciliationMs;
+          const slot = latestOddsReconciliationSlot(Date.now(), intervalMs);
+          if (collectUntil - Date.now() > ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS) await reconciliation.handle({ slot, intervalMs }, context);
+        },
+        async collectHistory(window, context) {
+          if (window.prepareDeadlineAt <= Date.now()) return;
+          await forecastHistory.definition.handle({ slot: latestForecastHistorySlot(Date.now()), fixtureId: null }, context);
+        },
+        async inspectRun(window) {
+          return selectionStore.inspectPreMatchBatch(argumentsFor(window));
+        },
+        processSlips: (window, context, runId) => processBestSlipBatch({ database, queue, competitionIds: policy.choices.competitionIds ?? [],
+          verifyPublicOdds: officialBestPick.oddsPermitted, runId }, window, context),
+      });
+      return createPreMatchBatchStageJob({ queue, windowForDate: batchWindowForDate, ...batchRuntime });
+    })() : null;
+    const registry = createJobRegistry([selectionDefinition, hourlySelectionDefinition, refreshDefinition, createCutoffJob(cutoff),
+      ...(batchDefinition ? [batchDefinition] : [])]);
 
     // Team codes: on unless the owner turns them off, but only on plans with the odds spare (never Free or slow). Each
     // hourly slot imports /teams for a few nearest-kickoff competition-seasons with codeless teams through the ordinary
@@ -859,7 +958,8 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
     });
     // The same worker serializes these gates. Odds and team codes claim before the archive.
     const enrichmentRegistry = createJobRegistry([...oddsDefinitions, slipOddsRefresh, oddsReconciliation, ...teamCodeDefinitions, historyJob,
-      ...(forecastHistory ? [forecastHistory.definition] : []),
+      ...(forecastHistory ? [{ ...forecastHistory.definition, eligible: async (payload: unknown, signal: AbortSignal) =>
+        !batchPolicy.enabled && forecastHistory.definition.eligible(payload, signal) }] : []),
       ...(currentDayContext ? [currentDayContext] : [])]);
     const retainInPlayOdds = coordinated || hostedOddsArchive;
     const inPlayOdds = localFootball || retainInPlayOdds ? createInPlayOddsPoller({
@@ -939,6 +1039,7 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
     return Object.freeze({ policy, database, queue, quota, workload, registry, hourlySelectionEnabled, settlement, cache, catalog: importer,
       historyBackfill, historyDetails, historyReference, resultPoller, liveMatchPoller, inPlayOdds, day,
       coordinated, forecastConcurrency, forecastRecovery, localFirstForecasts, apiFallbackEnabled, currentDayContextEnabled: currentDayContext !== null,
+      preMatchBatch: batchDefinition ? { windowForDate: batchWindowForDate, definition: batchDefinition } : null,
       odds: Object.freeze({ enabled: oddsEnabled, slipRefreshEnabled: slipOddsRefreshEnabled, recoveryEnabled: oddsRecoveryEnabled,
         registry: oddsRegistry, horizonDays: workload.odds.dates,
         sweepMs: settings.oddsSweepMs, reconciliationMs: settings.oddsReconciliationMs,

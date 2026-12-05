@@ -98,9 +98,10 @@ export function createMysqlRefreshStore(database: DatabaseRuntime, queue: JobQue
     const latest = await tx.predictionSet.findFirst({ where: { fixtureId: fixture.id }, orderBy: { fixtureRevision: "desc" }, select: { runSequence: true } });
     if (latest && predictionRunOrder(latest.runSequence) >= predictionRunOrder(row.run.sequence)) return refreshFail("ineligible", "older-run");
     const external = (team: typeof fixture.homeTeam) => Number(team.providers.find((item) => item.provider === "api-football")?.externalId);
+    const cutoffAt = manifest.preMatchBatch ? Math.min(now, manifest.preMatchBatch.window.prepareDeadlineAt) : now;
     const context = parseEvidenceContext({ ...identity, fixtureVersion: fixture.dataVersion, provider: "api-football", externalFixtureId: Number(fixture.externalId),
       home: { teamId: fixture.homeTeamId, externalId: external(fixture.homeTeam) }, away: { teamId: fixture.awayTeamId, externalId: external(fixture.awayTeam) },
-      kickoffAt: cycle.kickoffAt, analysisAt: now, cutoffAt: now });
+      kickoffAt: cycle.kickoffAt, analysisAt: now, cutoffAt });
     return freezeEvidence({ jobId: lease.jobId, manifest, entry, cycle, context, now });
   }
   return Object.freeze({

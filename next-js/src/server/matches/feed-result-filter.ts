@@ -12,7 +12,7 @@ import { evidenceFingerprint } from "../evidence/evidence-input.ts";
 import { readFeaturedSettlements, type FeaturedSettlementPick } from "./featured-settlement.ts";
 import { MatchFeedError } from "./feed-error.ts";
 import { feedPerformanceCacheKey, readFeedPerformance, restrictFeedResultSql, type FeedResultOverrides } from "./feed-performance.ts";
-import { displayedSet, hasStoredForecastAttempt, type feedSql } from "./feed-read.ts";
+import type { feedSql } from "./feed-read.ts";
 import { eligibleFrozenFeaturedStatus, readFrozenLocalFeaturedPicks } from "./frozen-featured-picks.ts";
 import { toFeaturedLocalDecision } from "./featured-pick-presentation.ts";
 import { readPricedForecastFallbacks } from "./priced-forecast-fallback.ts";
@@ -21,7 +21,7 @@ import { readUpcomingFeaturedOutcomes } from "./upcoming-featured-pick.ts";
 export { adjustPerformanceAvailability } from "./feed-performance.ts";
 
 type Result = PredictionResult | "unavailable";
-type OutcomeRow = { id: string; kickoff: Date; cycleState: string | null; fixtureStatus: SettlementStatus; legacyAvailable: unknown;
+type OutcomeRow = { id: string; kickoff: Date; cycleState: string | null; fixtureStatus: SettlementStatus; legacyAvailable: unknown; visibleRevision: string | null;
   marketKey: string | null; selection: string | null };
 type MembershipOptions = Readonly<{ publishedForecasts: boolean; useDefaultFeatured: boolean; includeSettlements?: boolean }>;
 type MembershipSnapshot = Readonly<{ database: DatabaseRuntime; version: string; locale: string; providerOdds: boolean }>;
@@ -74,17 +74,18 @@ async function readFeedMembership(tx: Prisma.TransactionClient, sql: ReturnType<
   const overrides = new Map<string, { baseline: Result; result: Result; hasPrediction: boolean }>();
   const defaults = options.publishedForecasts && options.useDefaultFeatured;
   if (!defaults && (!sql.projectPick || options.useDefaultFeatured)) return overrides;
-  const eligible = defaults ? hasStoredForecastAttempt : sql.displayUsesProjection;
+  const eligible = defaults ? sql.hasStoredForecastAttempt : sql.displayUsesProjection;
   let after: Pick<OutcomeRow, "id" | "kickoff"> | null = null;
   for (;;) {
     const rows: OutcomeRow[] = await tx.$queryRaw(Prisma.sql`SELECT STRAIGHT_JOIN f.id,f.kickoff,c.state AS cycleState,f.status AS fixtureStatus,
-      IF(${sql.pickAvailable},TRUE,FALSE) AS legacyAvailable,
+      IF(${sql.pickAvailable},TRUE,FALSE) AS legacyAvailable, ${sql.displayedSet} AS visibleRevision,
       ${defaults ? Prisma.sql`NULL AS marketKey,NULL AS selection` : Prisma.sql`feedPick.marketKey,feedPick.selection`}
       ${sql.countJoins} ${sql.searchJoin} WHERE ${sql.where} AND f.kickoff IS NOT NULL AND ${eligible}
       ${after ? Prisma.sql`AND f.kickoff>=${after.kickoff} AND (f.kickoff>${after.kickoff} OR f.id>${after.id})` : Prisma.empty}
       ORDER BY f.kickoff,f.id LIMIT 500`);
     if (!rows.length) break;
-    const frozen = defaults ? await readFrozenLocalFeaturedPicks(tx, rows.filter(({ cycleState }) => cycleState !== "open").map(({ id }) => id)) : null;
+    const frozen = defaults ? await readFrozenLocalFeaturedPicks(tx, rows.filter(({ cycleState, visibleRevision }) => cycleState !== "open" && visibleRevision !== null)
+      .map(({ id }) => id)) : null;
     const picks = new Map<string, FeaturedSettlementPick>();
     for (const row of rows) {
       if (!(row.kickoff instanceof Date) || overrides.has(row.id)) throw new MatchFeedError("unavailable");
@@ -123,7 +124,7 @@ export async function readPricedDisplayMembership(tx: Prisma.TransactionClient, 
   for (;;) {
     const rows: Row[] = await tx.$queryRaw(Prisma.sql`SELECT STRAIGHT_JOIN f.id,f.kickoff,f.status,c.id AS cycleId,c.state,
       rp.id AS revisionId,rp.publishedAt
-      ${sql.cohortJoins} JOIN PredictionSet rp ON rp.id=${displayedSet}
+      ${sql.cohortJoins} JOIN PredictionSet rp ON rp.id=${sql.displayedSet}
       ${sql.searchJoin} WHERE ${sql.cohortWhere} AND (c.state IN ('closed','void') OR c.state='open' AND f.status='scheduled')
       ${after ? Prisma.sql`AND f.kickoff>=${after.kickoff} AND (f.kickoff>${after.kickoff} OR f.id>${after.id})` : Prisma.empty}
       ORDER BY f.kickoff,f.id LIMIT ${batchSize}`);

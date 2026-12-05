@@ -1,8 +1,9 @@
 import "server-only";
 
 import { z } from "zod";
-import { createPredictionWindow, getReportingDate, utcInstantFromEpochMilliseconds, type PredictionWindowDays } from "../../domain/calendar.ts";
+import { createPredictionWindow, getReportingDate, parseReportingDate, utcInstantFromEpochMilliseconds, type PredictionWindowDays } from "../../domain/calendar.ts";
 import { maximumCompetitionScope } from "../../domain/feed-query.ts";
+import { preMatchBatchForecastDeadline, preMatchBatchProcessReserve, preMatchBatchWindow } from "../../domain/pre-match-batch.ts";
 import { freezeEvidence } from "../evidence/evidence-input.ts";
 import { parseCatalogImportRequest } from "../football/catalog-input.ts";
 import { jobHash, jobInstant, jobVersion, parseJobEnvelope } from "../jobs/job-input.ts";
@@ -39,6 +40,22 @@ export function parseCycleSelectionEligibility(input: unknown): CycleSelectionEl
   return parseSelection(z.strictObject({ id: jobHash, fixtureId: z.uuid(), previousCycleId: z.uuid(), previousVersion: jobVersion,
     kickoffAt: jobInstant, state: z.enum(["postponed", "void"]), actor, evidenceRef: ref }), input);
 }
+export const preMatchBatchSelectionScope = z.strictObject({
+  window: z.strictObject({ date: z.iso.date().refine(value => !value.startsWith("0000")), mode: z.enum(["daily", "exception"]),
+    startAt: jobInstant, prepareDeadlineAt: jobInstant, deadlineAt: jobInstant, releaseAt: jobInstant, firstKickoffAt: jobInstant,
+    endKickoffExclusive: jobInstant, processReserveMinutes: z.number().int().min(preMatchBatchProcessReserve.minimumMinutes)
+      .max(preMatchBatchProcessReserve.maximumMinutes) }),
+  processNotBefore: jobInstant,
+}).transform(({ window, processNotBefore }, context) => {
+  const date = parseReportingDate(window.date);
+  const expected = preMatchBatchWindow(date, window.mode === "exception" ? date : undefined, window.processReserveMinutes);
+  const valid = window.startAt === expected.startAt && window.prepareDeadlineAt === expected.prepareDeadlineAt && window.deadlineAt === expected.deadlineAt &&
+    window.releaseAt === expected.releaseAt && window.firstKickoffAt === expected.firstKickoffAt &&
+    window.endKickoffExclusive === expected.endKickoffExclusive && processNotBefore >= window.startAt && processNotBefore < preMatchBatchForecastDeadline(expected);
+  if (valid) return { window: expected, processNotBefore };
+  context.addIssue({ code: "custom", message: "Invalid pre-match batch scope." });
+  return z.NEVER;
+});
 const policy = z.strictObject({ version: z.literal(1), evidenceRef: ref,
   competitionIds: z.array(z.number().int().positive().max(Number.MAX_SAFE_INTEGER)).min(1).max(maximumCompetitionScope)
     .refine((ids) => new Set(ids).size === ids.length), eligibleStatuses: z.tuple([z.literal("scheduled")]),
@@ -52,6 +69,7 @@ const policy = z.strictObject({ version: z.literal(1), evidenceRef: ref,
   // Optional minimum time before the publication cutoff; omitted keeps the cutoff itself as the limit.
   refreshLeadMs: z.number().int().min(0).max(24 * 60 * 60 * 1000).optional(),
   forecastLifecycle: forecastLifecyclePolicy.optional(),
+  preMatchBatch: preMatchBatchSelectionScope.optional(),
   importBounds: z.strictObject({ priority: z.literal("daily-inputs"), deadlineMs: z.number().int().min(100).max(3_600_000),
     timeoutMs: z.number().int().positive(), maxRequests: z.number().int().positive(), maxPages: z.number().int().positive(),
     maxRows: z.number().int().positive(), maxResponseBytes: z.number().int().positive(),

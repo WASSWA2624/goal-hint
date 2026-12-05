@@ -28,8 +28,10 @@ export function createDailySelectionService(options: Readonly<{
   sweepUpcoming?(lease: SelectionLease, scheduledFor: number, signal?: AbortSignal): Promise<void>;
   sweepOddsHorizon?(lease: SelectionLease, scheduledFor: number, signal?: AbortSignal): Promise<void>;
   onDateImportFailure?(date: string, hourly: boolean, reason: string): void;
+  now?: () => number;
 }>) {
   const policy = parseSelectionPolicy(options.policy);
+  const now = options.now ?? Date.now;
   function authorize() {
     try { options.authority.authorize(policy); } catch { return selectionFail("unauthorized"); }
     let verified = false;
@@ -39,6 +41,8 @@ export function createDailySelectionService(options: Readonly<{
   async function run(scheduledFor: number, input: DegradedSelectionAction | undefined, signal: AbortSignal | undefined, hourly: boolean) {
     const days = policy.windowDays ?? 7;
     const { window, slotHour } = hourly ? hourlySelectionWindow(scheduledFor, days) : { window: selectionWindow(scheduledFor, days), slotHour: 0 };
+    const batch = policy.preMatchBatch?.window;
+    if (batch && batch.startAt !== scheduledFor) return selectionFail("invalid-request");
     let action: DegradedSelectionAction | null = null;
     authorize();
     if (input !== undefined) {
@@ -59,17 +63,17 @@ export function createDailySelectionService(options: Readonly<{
     }, Math.max(100, Math.floor(leaseMs / 3)));
     const checkpoint = async () => {
       await renewal;
-      if (lost || signal?.aborted) return selectionFail("lost-lease");
+      if (lost || signal?.aborted || batch && now() >= batch.prepareDeadlineAt) return selectionFail("lost-lease");
       authorize(); await options.store.renew(lease, leaseMs);
     };
     try {
       const previous = await options.store.inspect(lease.runId);
       if (!previous?.manifest) {
         // An authorized recovery uses the failed attempt's existing receipts.
-        const recover = hourly && action !== null && await options.store.hasIncompleteHourlyImport(lease);
+        const recover = !batch && hourly && action !== null && await options.store.hasIncompleteHourlyImport(lease);
         const importer = hourly ? options.hourlyImporter ?? options.importer : options.importer;
         // Dates beyond a plan's horizon are never requested and remain explicit missing coverage.
-        const importDays = recover ? 0 : policy.importDays ?? days;
+        const importDays = batch ? 2 : recover ? 0 : policy.importDays ?? days;
         for (let offset = 0; offset < importDays; offset++) {
           const date = addReportingDays(window.runDate, offset);
           for (let attempt = 0; attempt < (hourly ? 1 : policy.attemptsPerInvocation); attempt++) {
@@ -78,8 +82,8 @@ export function createDailySelectionService(options: Readonly<{
             if (!pending) break;
             let failed = false;
             const deadlineAt = pending.request.bounds.deadlineAt;
-            const workflow = hourly && signal ? { signal, deadlineAt, check: () => {
-              if (signal.aborted || Date.now() >= deadlineAt) return selectionFail("lost-lease");
+            const workflow = (hourly || batch) && signal ? { signal, deadlineAt, check: () => {
+              if (signal.aborted || now() >= deadlineAt) return selectionFail("lost-lease");
             } } : undefined;
             try { await importer.import(pending.request, undefined, workflow); }
             catch (error) {
@@ -91,7 +95,7 @@ export function createDailySelectionService(options: Readonly<{
           }
         }
         // Reuse the midnight date sweep when it completes in its own hourly slot.
-        const confirmed = hourly || Date.now() < scheduledFor + SELECTION_HOUR_MS
+        const confirmed = !batch && (hourly || now() < scheduledFor + SELECTION_HOUR_MS)
           ? await options.reconcileHourly?.(lease, scheduledFor, signal, recover) ?? [] : [];
         await checkpoint();
         // Reverify an explicit degraded action immediately before immutable commit.
@@ -99,7 +103,7 @@ export function createDailySelectionService(options: Readonly<{
         await options.store.commit(lease, policy, action, confirmed, recover);
       }
       await checkpoint();
-      if (hourly && options.sweepUpcoming) {
+      if (!batch && hourly && options.sweepUpcoming) {
         await options.sweepUpcoming(lease, scheduledFor, signal);
         await checkpoint();
       }
@@ -109,7 +113,7 @@ export function createDailySelectionService(options: Readonly<{
         await options.cutoff.scheduleRun(lease.runId);
         await checkpoint();
       }
-      if (options.sweepOddsHorizon) {
+      if (!batch && options.sweepOddsHorizon) {
         await options.sweepOddsHorizon(lease, scheduledFor, signal);
         await checkpoint();
       }

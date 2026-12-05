@@ -17,20 +17,24 @@ import { feedSelectedPickJoin } from "./feed-selected-picks.ts";
 import type { FeedAutomaticPick } from "./feed-automatic-picks.ts";
 import type { FeedManualQuote } from "./feed-manual-quotes.ts";
 import { searchesPredictionOutcomes } from "./default-featured-scope.ts";
+import { forecastRunVisible, visibleForecastSetSql } from "./forecast-embargo.ts";
 export { exactLegacyFeedPickSource, exactExtendedFeedPickSource } from "./feed-selected-picks.ts";
 
 type Tx = Prisma.TransactionClient;
 /** Shared indexed fixture cohort; aliases f/l/c denote fixture, competition and applicable cycle. */
-export function publicFixtureScope(competitionIds: readonly number[], completedOnly = false) {
+export function publicFixtureScope(competitionIds: readonly number[], completedOnly = false, embargoRunIds: readonly string[] = []) {
   const configuredCompetition = competitionIds.length ? Prisma.sql`EXISTS (SELECT 1 FROM FootballCompetitionProvider cp
     WHERE cp.competitionId=l.id AND cp.provider='api-football' AND cp.externalId IN (${Prisma.join(competitionIds)}))` : Prisma.sql`FALSE`;
   return Prisma.sql`f.provider='api-football' AND (${configuredCompetition}
-      OR (c.state IN ('closed','void') AND (c.lockedSetId IS NOT NULL OR c.currentSetId IS NOT NULL))
-      OR (c.state='void' AND EXISTS (SELECT 1 FROM PredictionSet p WHERE p.cycleId=c.id)))
+      OR (c.state IN ('closed','void') AND (${visibleForecastSetSql(Prisma.sql`c.lockedSetId`, embargoRunIds)} IS NOT NULL
+        OR ${visibleForecastSetSql(Prisma.sql`c.currentSetId`, embargoRunIds)} IS NOT NULL))
+      OR (c.state='void' AND EXISTS (SELECT 1 FROM PredictionSet p WHERE p.cycleId=c.id
+        AND ${forecastRunVisible(Prisma.sql`p.runId`, embargoRunIds)})))
       ${completedOnly ? Prisma.sql`AND f.status IN (${Prisma.join(completedFixtureStatuses)})` : Prisma.empty}`;
 }
-export function publicFixtureCohortScope(range: ReportingDateRange, competitionIds: readonly number[], completedOnly = false) {
-  return Prisma.sql`${publicFixtureScope(competitionIds, completedOnly)} AND f.kickoff>=${new Date(range.window.startInclusive)} AND f.kickoff<${new Date(range.window.endExclusive)}`;
+export function publicFixtureCohortScope(range: ReportingDateRange, competitionIds: readonly number[], completedOnly = false,
+  embargoRunIds: readonly string[] = []) {
+  return Prisma.sql`${publicFixtureScope(competitionIds, completedOnly, embargoRunIds)} AND f.kickoff>=${new Date(range.window.startInclusive)} AND f.kickoff<${new Date(range.window.endExclusive)}`;
 }
 /** Fixture f is supplied by the caller; these aliases are shared by feed and market inventory. */
 export const feedFixtureRelations = Prisma.sql`JOIN FootballSeason s ON s.id=f.seasonId JOIN FootballCompetition l ON l.id=s.competitionId
@@ -40,10 +44,6 @@ export const displayedSet = Prisma.sql`CASE
       WHEN c.state='open' THEN c.currentSetId WHEN c.state='closed' THEN c.lockedSetId
       WHEN c.state='void' THEN COALESCE(c.lockedSetId,c.currentSetId,
         (SELECT p.id FROM PredictionSet p WHERE p.cycleId=c.id ORDER BY p.cycleRevision DESC LIMIT 1)) END`;
-export const hasStoredForecastAttempt = Prisma.sql`(rp.id IS NOT NULL OR EXISTS (
-  SELECT 1 FROM PredictionRefreshResult attempt WHERE attempt.fixtureId=f.id AND attempt.cycleId=c.id
-    AND attempt.outcome='unavailable' AND EXISTS (
-      SELECT 1 FROM FixturePickPrediction pick WHERE pick.refreshResultId=attempt.id)))`;
 
 const archivedFixtureStatuses = [...completedFixtureStatuses, "postponed"] as const;
 export function historicalFeedCutoff(query: FeedQuery, range: ReportingDateRange, today: ReportingDate): UtcInstant | null {
@@ -74,7 +74,12 @@ function liveProgressOrder(): Prisma.Sql {
 export function feedSql(query: FeedQuery, range: ReportingDateRange, competitionIds: readonly number[],
   providerOdds: boolean = publicPolicy.features.providerOdds, search: FeedSearch | null = null, completedOnly = false, publishedOnly = false,
   historyBefore: UtcInstant | null = null, publishedForecasts = publishedOnly, automaticPicks: readonly FeedAutomaticPick[] = [],
-  manualQuotes: readonly FeedManualQuote[] = []) {
+  manualQuotes: readonly FeedManualQuote[] = [], embargoRunIds: readonly string[] = []) {
+  const visibleSet = visibleForecastSetSql(displayedSet, embargoRunIds);
+  const hasStoredForecastAttempt = Prisma.sql`(rp.id IS NOT NULL OR EXISTS (
+    SELECT 1 FROM PredictionRefreshResult attempt WHERE attempt.fixtureId=f.id AND attempt.cycleId=c.id
+      AND attempt.outcome='unavailable' AND ${forecastRunVisible(Prisma.sql`attempt.runId`, embargoRunIds)} AND EXISTS (
+        SELECT 1 FROM FixturePickPrediction pick WHERE pick.refreshResultId=attempt.id)))`;
   const markets = Prisma.join(query.markets);
   const hasDecision = Prisma.sql`rp.feedRecommendation IS NOT NULL`;
   const recommendedFamily = Prisma.sql`NULLIF(JSON_UNQUOTE(JSON_EXTRACT(rp.feedRecommendation,'$.family')),'null')`;
@@ -90,7 +95,7 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
   const exactOutcome = filtersPublishedFeedOutcomes(query) || publishedForecasts && searchesPredictionOutcomes(query);
   const replayScope = publishedForecasts && (exactOutcome || !isAnyMarkets(query.markets) ||
     !isAnyProbability(query.probability) || Boolean(query.odds) || query.picks === "only" || publishedOnly || query.sort.by === "probability");
-  const projected = exactOutcome || replayScope ? feedSelectedPickJoin(query, displayedSet, replayScope, providerOdds, exactOutcome, automaticPicks, manualQuotes) : null;
+  const projected = exactOutcome || replayScope ? feedSelectedPickJoin(query, visibleSet, replayScope, providerOdds, exactOutcome, automaticPicks, manualQuotes) : null;
   const displayUsesProjection = exactOutcome ? Prisma.sql`TRUE` : projected?.replayActive ?? Prisma.sql`FALSE`;
   const projectedOr = (value: Prisma.Sql, original: Prisma.Sql) => exactOutcome ? value
     : projected ? Prisma.sql`CASE WHEN ${displayUsesProjection} THEN ${value} ELSE ${original} END` : original;
@@ -116,7 +121,8 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
   const inWindows = (windows: { start: number; end: number }[]) => windows.length
     ? Prisma.sql`(${Prisma.join(windows.map((window) => Prisma.sql`(f.kickoff>=${new Date(window.start)} AND f.kickoff<${new Date(window.end)})`), " OR ")})`
     : Prisma.sql`FALSE`;
-  const scope = days ? Prisma.sql`${publicFixtureScope(competitionIds, completedOnly)} AND ${inWindows(days)}` : publicFixtureCohortScope(range, competitionIds, completedOnly);
+  const scope = days ? Prisma.sql`${publicFixtureScope(competitionIds, completedOnly, embargoRunIds)} AND ${inWindows(days)}`
+    : publicFixtureCohortScope(range, competitionIds, completedOnly, embargoRunIds);
   const filters: Prisma.Sql[] = [scope];
   if (timeWindows) filters.push(inWindows(timeWindows));
   if (query.leagues.length > 0) filters.push(Prisma.sql`l.id IN (${Prisma.join(query.leagues)})`);
@@ -133,11 +139,11 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
     const ranked = Prisma.sql`SELECT STRAIGHT_JOIN f.id AS fixtureId,b.setId,b.family,
     ROW_NUMBER() OVER (PARTITION BY f.id ORDER BY b.selectedProbability DESC, CASE b.source WHEN 'local-engine' THEN 1 ELSE 0 END DESC,
       ${candidatePriceOrder} b.family ASC, b.selection ASC) AS pickRank
-    ${source} LEFT JOIN PredictionSet rp ON rp.id=${displayedSet}
+    ${source} LEFT JOIN PredictionSet rp ON rp.id=${visibleSet}
     JOIN MarketPrediction b FORCE INDEX (MarketPrediction_feed_choice_idx) ON b.setId=rp.id AND ${rankedCandidateMarket}
     ${candidatePriceJoin} ${searchJoin} WHERE ${Prisma.join(cohortFilters, " AND ")} ${fixtures}`;
     return Prisma.sql`${source}
-    LEFT JOIN PredictionSet rp ON rp.id=${displayedSet}
+    LEFT JOIN PredictionSet rp ON rp.id=${visibleSet}
     LEFT JOIN (${ranked}) picked ON picked.fixtureId=f.id AND picked.pickRank=1
     LEFT JOIN MarketPrediction m USE INDEX (MarketPrediction_feed_choice_idx) ON m.setId=picked.setId AND m.family=picked.family
     ${providerOdds ? Prisma.sql`LEFT JOIN FixtureOddsPrice op ON op.fixtureId=f.id AND op.marketKey=m.family
@@ -196,13 +202,14 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
     ? Prisma.sql`CASE WHEN ${useRecommendation} THEN ${recommendedFamily} ELSE ${availableFamily} END`
     : availableFamily;
   const countJoins = exactOutcome || isAnyProbability(query.probability) && !query.odds ? Prisma.sql`${cohortJoins}
-    LEFT JOIN PredictionSet rp ON rp.id=${displayedSet}
+    LEFT JOIN PredictionSet rp ON rp.id=${visibleSet}
     LEFT JOIN MarketPrediction m USE INDEX (MarketPrediction_feed_choice_idx) ON m.setId=rp.id AND m.family=${countFamily}
     ${projected?.join(Prisma.sql`${cohortJoins} ${searchJoin}`, Prisma.join(cohortFilters, " AND ")) ?? Prisma.empty}` : joins;
   const pageJoins = query.sort.by === "probability" ? joins
     : projected || publishedOnly || query.picks === "only" || !isAnyProbability(query.probability) || (query.odds && providerOdds) ? countJoins : cohortJoins;
   return { joins, countJoins, pageJoins, joinsForFixtures, cohortJoins, cohortWhere: Prisma.join(cohortFilters, " AND "), searchJoin, scope, where: Prisma.join(filters, " AND "), order: ranking ? Prisma.sql`${ranking}, ${order}` : order,
-    exact, exactOutcome, pickProbability, pickSelection, pickAvailable, displayAvailable, projectPick: projected !== null, displayUsesProjection };
+    exact, exactOutcome, pickProbability, pickSelection, pickAvailable, displayAvailable, projectPick: projected !== null, displayUsesProjection,
+    displayedSet: visibleSet, hasStoredForecastAttempt };
 }
 
 const feedSearchWords = 16;
@@ -289,10 +296,11 @@ export async function storedFeedCoverage(tx: Tx, range: ReportingDateRange): Pro
 }
 
 /** The frozen current run authorizes its projection horizon; a deployment cannot extend an old seven-day run. */
-export async function storedFeedRunContext(tx: Tx, today: ReportingDate, range: ReportingDateRange): Promise<Readonly<{
+export async function storedFeedRunContext(tx: Tx, today: ReportingDate, range: ReportingDateRange, embargoRunIds: readonly string[] = []): Promise<Readonly<{
   window: PredictionWindow; run: StoredMatchFeedResponse["run"];
 }>> {
-  const row = await tx.dailyRun.findUnique({ where: { eatDate_slotHour: { eatDate: new Date(`${today}T00:00:00Z`), slotHour: 0 } } });
+  const stored = await tx.dailyRun.findUnique({ where: { eatDate_slotHour: { eatDate: new Date(`${today}T00:00:00Z`), slotHour: 0 } } });
+  const row = stored && !embargoRunIds.includes(stored.id) ? stored : null;
   const window = row ? selectionRunWindow(row) : createPredictionWindow(today);
   const result = (run: StoredMatchFeedResponse["run"]) => ({ window, run });
   if (range.window.endExclusive <= window.startInclusive || range.window.startInclusive >= window.endExclusive) return result(null);

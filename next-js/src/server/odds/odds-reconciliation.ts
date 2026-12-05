@@ -82,7 +82,8 @@ export function oddsReconciliationDue(now: number, { kickoffAt, observedAt, last
   const near = kickoffAt - now <= ODDS_RECONCILIATION_NEAR_KICKOFF_MS;
   if (kickoffAt <= now) return false;
   const checkedAt = lastCheck?.receivedAt.getTime() ?? -Infinity;
-  if (lastCheck?.status !== undefined && lastCheck.status !== "complete" && checkedAt >= (observedAt ?? -Infinity)) {
+  const failed = lastCheck && (lastCheck.status !== "complete" || Boolean(Number(lastCheck.providerInvalid)));
+  if (failed && checkedAt >= (observedAt ?? -Infinity)) {
     return now - checkedAt >= PROVIDER_FAILURE_RETRY_MS;
   }
   const latest = Math.max(observedAt ?? -Infinity, checkedAt);
@@ -90,8 +91,9 @@ export function oddsReconciliationDue(now: number, { kickoffAt, observedAt, last
   return now - latest >= (near ? ODDS_RECONCILIATION_MS : providerEmpty ? PROVIDER_UPDATE_MS : HOUR);
 }
 
-export function createOddsReconciliationCandidates({ database, competitionIds, policy }: Readonly<{
+export function createOddsReconciliationCandidates({ database, competitionIds, policy, kickoffWindow }: Readonly<{
   database: DatabaseRuntime; competitionIds: readonly number[]; policy: OddsPolicy;
+  kickoffWindow?(): Readonly<{ firstKickoffAt: number; endKickoffExclusive: number }> | null;
 }>) {
   const policyHash = oddsPolicyHash(policy), externalIds = [...new Set(competitionIds)].map(BigInt);
   return async (now: number, limit: number): Promise<CandidateSelection> => {
@@ -104,10 +106,12 @@ export function createOddsReconciliationCandidates({ database, competitionIds, p
       selectedWithoutForecastOdds: 0, forecastPriceReadFailed: false, priceAgeP95Ms: null };
     const today = getReportingDate(utcInstantFromEpochMilliseconds(now));
     const { endExclusive } = getReportingDayBounds(addReportingDays(today, PRE_MATCH_PROVIDER_LOOKAHEAD_DAYS));
+    const scoped = kickoffWindow?.();
 
     await database.transaction(async (tx) => {
       const fixtures = await tx.footballFixture.findMany({
-        where: { provider: "api-football", status: "scheduled", kickoff: { gt: new Date(now), lt: new Date(endExclusive) },
+        where: { provider: "api-football", status: "scheduled", kickoff: { gt: new Date(now),
+          ...(scoped ? { gte: new Date(scoped.firstKickoffAt) } : {}), lt: new Date(scoped?.endKickoffExclusive ?? endExclusive) },
           season: { competition: { providers: { some: { provider: "api-football", externalId: { in: externalIds } } } } } },
         select: { id: true, externalId: true, kickoff: true,
           activeCycle: { select: { id: true, state: true, kickoffAt: true, cutoffAt: true, scheduleVersion: true,
@@ -199,26 +203,33 @@ export function createOddsReconciliationCandidates({ database, competitionIds, p
         (leftNear || leftTodayMissing ? left.kickoffAt - right.kickoffAt : left.checkedAt - right.checkedAt) ||
         left.kickoffAt - right.kickoffAt || left.fixtureId - right.fixtureId;
     });
+    // Keep an early chance at a first price when urgent forecast repairs fill the queue.
+    const early = candidates.filter(({ kickoffAt, missingPrice }) => missingPrice && kickoffAt - now > ODDS_RECONCILIATION_NEAR_KICKOFF_MS)
+      .sort((left, right) => left.checkedAt - right.checkedAt || left.kickoffAt - right.kickoffAt || left.fixtureId - right.fixtureId)
+      .slice(0, Math.floor(limit / 4));
+    const earlyIds = new Set(early.map(({ fixtureId }) => fixtureId));
+    const priorityLimit = limit - early.length;
     forecastCandidates.sort((left, right) => left.candidate.forecastCutoffAt - right.candidate.forecastCutoffAt ||
       left.candidate.fixtureId - right.candidate.fixtureId);
-    const shortlist = forecastCandidates.slice(0, limit * FORECAST_COVERAGE_BATCHES);
+    const shortlist = forecastCandidates.filter(({ candidate }) => !earlyIds.has(candidate.fixtureId))
+      .slice(0, priorityLimit * FORECAST_COVERAGE_BATCHES);
     const priority = shortlist.length ? await database.transaction(async (tx) => {
       const selected: Candidate[] = [];
       // Keep the ordinary recovery work available if this independent exact-price read times out.
-      for (let offset = 0; offset < shortlist.length && selected.length < limit; offset += limit) {
+      for (let offset = 0; offset < shortlist.length && selected.length < priorityLimit; offset += limit) {
         const batch = shortlist.slice(offset, offset + limit);
         const { eligible, available } = await readUpcomingFeaturedCoverage(tx, batch.map(({ fixture }) => fixture), now, true);
         for (const { candidate, fixture } of batch) {
-          if (eligible.has(fixture.fixtureId) && !available.has(fixture.fixtureId) && selected.length < limit) selected.push(candidate);
+          if (eligible.has(fixture.fixtureId) && !available.has(fixture.fixtureId) && selected.length < priorityLimit) selected.push(candidate);
         }
       }
       return selected;
     }, { isolationLevel: "RepeatableRead", maxWait: 2000, timeout: 5000 }).catch(() => null) : [];
     const selected = new Set((priority ?? []).map(({ fixtureId }) => fixtureId));
-    const ordinary = candidates.filter(({ fixtureId }) => !selected.has(fixtureId));
-    const remaining = limit - selected.size;
+    const ordinary = candidates.filter(({ fixtureId }) => !selected.has(fixtureId) && !earlyIds.has(fixtureId));
+    const remaining = priorityLimit - selected.size;
     priceAges.sort((left, right) => left - right);
-    return { candidates: [...(priority ?? []), ...ordinary.slice(0, remaining)], coverage, ...counts,
+    return { candidates: [...(priority ?? []), ...early, ...ordinary.slice(0, remaining)], coverage, ...counts,
       backlog: Math.max(0, ordinary.length - remaining), selectedWithoutForecastOdds: selected.size, forecastPriceReadFailed: priority === null,
       priceAgeP95Ms: priceAges[Math.ceil(priceAges.length * 0.95) - 1] ?? null };
   };

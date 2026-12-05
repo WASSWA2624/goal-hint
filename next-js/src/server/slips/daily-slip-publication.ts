@@ -8,7 +8,9 @@ import { bestSlipActivePublicationDays, bestSlipAppendBatchSize, bestSlipFixture
 import { automaticBestSlipPriority, bestSlipCombinationIdentity, buildHourlyBestSlips, buildUpcomingBestSlipProofs,
   compareAutomaticBestSlipQuality, compareAutomaticBestSlipTiming } from "../../domain/best-slips.ts";
 import { utcInstantFromEpochMilliseconds, type ReportingDate, type UtcInstant } from "../../domain/calendar.ts";
+import { localDateTimeValue } from "../../domain/date-time.ts";
 import { feedQueryRules } from "../../domain/feed-query.ts";
+import { preMatchBatchAllowsWork, type PreMatchBatchWindow } from "../../domain/pre-match-batch.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
 import type { BuiltSlip, SlipSelection } from "../../domain/slip-builder.ts";
 import { compareKickoffWindows, slipKickoffWindow, type SlipKickoffWindow } from "../../domain/slip-kickoff-flow.ts";
@@ -40,6 +42,9 @@ export type DailySlipPublicationResult = Readonly<{ day: string; status:
 const automaticCohortPagesPerSlot = 4;
 
 type BandPlan = Readonly<{ band: BestSlipOddsBand; search: BandSearch; candidates: readonly BuiltSlip[] }>;
+export type StagedBestSlipBatch = Readonly<{ oddsBand: BestSlipOddsBand; slips: readonly BuiltSlip[];
+  searchLimited: boolean; partialCoverage: boolean }>;
+type BatchScope = Readonly<{ window: PreMatchBatchWindow; runId: string; staged: StagedBestSlipBatch[] }>;
 
 function usesFixtures(slip: BuiltSlip, fixtures: ReadonlySet<string>) {
   return slip.selections.some(({ fixtureId }) => fixtures.has(fixtureId));
@@ -128,23 +133,30 @@ function allocateBandSlips(plans: readonly BandPlan[], hourAt: number, releaseCu
   return { selected, fixtures, deferred, futureByBand };
 }
 
-async function readPublicationCohort(read: SlipCohortReader, day: ReportingDate, calendarDay: ReportingDate, asOf: UtcInstant) {
-  const interval = bestSlipFixtureInterval(day), window = bestSlipFixtureWindow(day);
+async function readPublicationCohort(read: SlipCohortReader, day: ReportingDate, calendarDay: ReportingDate, asOf: UtcInstant,
+  batch?: BatchScope) {
+  const window = batch ? { startInclusive: batch.window.firstKickoffAt, endExclusive: batch.window.endKickoffExclusive } : bestSlipFixtureWindow(day);
+  const interval = batch ? { from: localDateTimeValue(window.startInclusive, publicPolicy.reportingTimeZone),
+    to: localDateTimeValue(window.endExclusive - 1, publicPolicy.reportingTimeZone) } : bestSlipFixtureInterval(day);
   const parameters = new URLSearchParams({ start: interval.from, end: interval.to, status: "scheduled",
     market: publicPolicy.markets.join(","), sort: "kickoff", dir: "asc", pageSize: String(feedQueryRules.maximumPageSize) });
   const selections: SlipSelection[] = [], seen = new Set<string>();
   let after: FeaturedSlipCursor | undefined, forecastFixtures = 0, partialCoverage = false, searchLimited = false;
   for (let page = 0; page < automaticCohortPagesPerSlot; page++) {
     const cohort = await read(parameters, { featured: true, includeAdditionalFeaturedGoals: true,
-      minimumKickoffLeadMs: bestSlipKickoffBufferMs, automaticPage: { day, ...(after ? { after } : {}) } }, { now: () => asOf });
+      minimumKickoffLeadMs: bestSlipKickoffBufferMs, automaticPage: { day, ...(after ? { after } : {}) },
+      ...(batch ? { currentForecastsOnly: true, forecastRunId: batch.runId } : {}) }, { now: () => asOf });
     if (cohort.asOf !== asOf || cohort.today !== calendarDay || cohort.range.startInclusive !== window.startInclusive
       || cohort.range.endExclusive !== window.endExclusive || !cohort.featuredSelections) throw new Error("Invalid automatic slip cohort.");
-    selections.push(...cohort.featuredSelections.filter(({ fixtureId, kickoffAt }) => !seen.has(fixtureId)
-      && kickoffAt >= window.startInclusive && kickoffAt < window.endExclusive));
+    const stagedFixtures = batch ? new Set(cohort.records.filter(({ forecast }) => forecast?.runId === batch.runId
+      && forecast.publishedAt >= batch.window.startAt && forecast.publishedAt < batch.window.deadlineAt).map(({ fixtureId }) => fixtureId)) : null;
+    selections.push(...cohort.featuredSelections.filter(({ fixtureId, kickoffAt, forecast }) => !seen.has(fixtureId)
+      && kickoffAt >= window.startInclusive && kickoffAt < window.endExclusive
+      && (!stagedFixtures || forecast !== undefined && stagedFixtures.has(fixtureId))));
     for (const { fixtureId, forecast } of cohort.records) {
       if (seen.has(fixtureId)) continue;
       seen.add(fixtureId);
-      if (forecast !== null) forecastFixtures++;
+      if (forecast !== null && (!stagedFixtures || stagedFixtures.has(fixtureId))) forecastFixtures++;
     }
     partialCoverage ||= cohort.partialCoverage;
     searchLimited = cohort.searchLimited;
@@ -170,7 +182,8 @@ export function createDailySlipPublisher({ database, competitionIds, verifyPubli
   const oddsEnabled = () => providerOdds && provenTrue(verifyPublicOdds);
   const storedRead = read ?? createStoredSlipCohort({ database: () => database, competitionIds: () => competitionIds, providerOdds });
 
-  async function publishDay(day: ReportingDate, asOf: UtcInstant, slot: ReturnType<typeof bestSlipPublicationHour>): Promise<DailySlipPublicationResult> {
+  async function publishDay(day: ReportingDate, asOf: UtcInstant, slot: ReturnType<typeof bestSlipPublicationHour>,
+    batch?: BatchScope): Promise<DailySlipPublicationResult> {
     const bandResults = new Map<BestSlipOddsBand, BandPublicationResult>();
     const empty = { eligibleFixtures: 0, exactOffers: 0, fixturesWithoutForecast: 0, forecastFixturesWithoutQualifiedOffer: 0,
       priorFixtureConflicts: 0, feasibleBeforeAllocation: 0, selected: 0, published: 0,
@@ -178,7 +191,9 @@ export function createDailySlipPublisher({ database, competitionIds, verifyPubli
     const report = (band: BestSlipOddsBand, reason: BandPublicationResult["reason"], values: Partial<BandPublicationResult> = {}) =>
       bandResults.set(band, { ...empty, ...values, day, band, reason });
     const summarize = () => bestSlipOddsBands.map(({ id }) => bandResults.get(id)!);
-    if (asOf + bestSlipKickoffBufferMs >= bestSlipFixtureWindow(day).endExclusive) {
+    const canProcessAt = (at: number) => oddsEnabled() && (batch ? preMatchBatchAllowsWork(batch.window, at)
+      : bestSlipPublicationHour(at).hourAt === slot.hourAt);
+    if (asOf + bestSlipKickoffBufferMs >= (batch?.window.endKickoffExclusive ?? bestSlipFixtureWindow(day).endExclusive)) {
       for (const { id } of bestSlipOddsBands) report(id, "no-eligible-fixtures");
       return { day, status: "no-qualifying", bandResults: summarize() };
     }
@@ -194,8 +209,8 @@ export function createDailySlipPublisher({ database, competitionIds, verifyPubli
     for (const { id } of bestSlipOddsBands) if (!canAppend(id)) report(id, "already-published");
     if (!openBands.length) return { day, status: "already-published", bandResults: summarize() };
 
-    const cohort = await readPublicationCohort(storedRead, day, slot.day, asOf);
-    const evaluatedAt = now();
+    const cohort = await readPublicationCohort(storedRead, day, slot.day, asOf, batch);
+    const checkedAt = now(), evaluatedAt = batch?.window.mode === "exception" ? batch.window.releaseAt : checkedAt;
     const selections = cohort.selections.filter(({ fixtureId, kickoffAt }) => !fixtures.has(fixtureId)
       && kickoffAt - evaluatedAt >= bestSlipKickoffBufferMs);
     const eligibleSelections = new Set(selections.map(({ fixtureId }) => fixtureId)).size;
@@ -204,7 +219,7 @@ export function createDailySlipPublisher({ database, competitionIds, verifyPubli
       fixturesWithoutForecast: cohort.fixtures - cohort.forecastFixtures,
       forecastFixturesWithoutQualifiedOffer: Math.max(0, cohort.forecastFixtures - pricedFixtures.size),
       priorFixtureConflicts: [...pricedFixtures].filter(id => fixtures.has(id)).length, searchLimited: cohort.searchLimited };
-    const earlyReason = bestSlipPublicationHour(evaluatedAt).hourAt !== slot.hourAt || !oddsEnabled() ? "unavailable"
+    const earlyReason = !canProcessAt(checkedAt) ? "unavailable"
       : !eligibleSelections ? cohort.forecastFixtures && !pricedFixtures.size ? "no-eligible-prices" : "no-eligible-fixtures"
       : !selections.some(({ kickoffAt }) => kickoffAt - evaluatedAt <= preferredKickoffWindowMs) ? "release-window" : null;
     if (earlyReason) {
@@ -241,15 +256,20 @@ export function createDailySlipPublisher({ database, competitionIds, verifyPubli
         continue;
       }
       const current = now();
-      if (bestSlipPublicationHour(current).hourAt !== slot.hourAt || !oddsEnabled()) {
+      if (!canProcessAt(current)) {
         unavailable = true;
         report(band, "unavailable", details);
         continue;
       }
       if (!canAppend(band)) { alreadyPublished = true; report(band, "already-published", details); continue; }
+      const leadAt = batch?.window.mode === "exception" ? evaluatedAt : current;
       const slips = chosen.filter(slip => !usesFixtures(slip, fixtures) && !combinations.has(bestSlipCombinationIdentity(slip.selections))
-        && slip.selections.every(({ kickoffAt }) => kickoffAt - current >= bestSlipKickoffBufferMs));
+        && slip.selections.every(({ kickoffAt }) => kickoffAt - leadAt >= bestSlipKickoffBufferMs));
       if (!slips.length) { report(band, "eligibility-recheck", details); continue; }
+      if (batch?.staged) {
+        batch.staged.push({ oddsBand: band, slips, searchLimited: details.searchLimited, partialCoverage: cohort.partialCoverage });
+        continue;
+      }
       try {
         const appended = await store.append({ day, oddsBand: band, hourAt: slot.hourAt, slips, verifyPublicOdds,
           searchLimited: details.searchLimited, partialCoverage: cohort.partialCoverage });
@@ -281,6 +301,14 @@ export function createDailySlipPublisher({ database, competitionIds, verifyPubli
   }
 
   return Object.freeze({
+    async prepareBatch(window: PreMatchBatchWindow, runId: string): Promise<readonly StagedBestSlipBatch[] | null> {
+      const asOf = utcInstantFromEpochMilliseconds(now());
+      if (!preMatchBatchAllowsWork(window, asOf) || !oddsEnabled()) return null;
+      const staged: StagedBestSlipBatch[] = [];
+      const activationSlot = bestSlipPublicationHour(window.mode === "exception" ? window.releaseAt : asOf);
+      const result = await publishDay(window.date, asOf, activationSlot, { window, runId, staged });
+      return result.status === "unavailable" || !preMatchBatchAllowsWork(window, now()) ? null : staged;
+    },
     async publish(requestedHour?: number): Promise<DailySlipPublicationResult> {
       const asOf = utcInstantFromEpochMilliseconds(now()), slot = bestSlipPublicationHour(asOf);
       if (requestedHour !== undefined && requestedHour !== slot.hourAt) return { day: slot.day, status: "unavailable" };

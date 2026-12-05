@@ -455,6 +455,10 @@ test('new fixtures are immediately due while empty odds and failures have indepe
   assert.equal(oddsReconciliationDue(NOW, { ...near, ...prior(10_000, 'failed') }), false);
   assert.equal(oddsReconciliationDue(NOW, { ...near, ...prior(60_000, 'failed') }), true);
   assert.equal(oddsReconciliationDue(NOW, { ...near, ...prior(60_000, 'failed'), observedAt: NOW - 30_000 }), false);
+  assert.equal(oddsReconciliationDue(NOW, { ...future,
+    lastCheck: { receivedAt: new Date(NOW - 10_000), status: 'complete', providerInvalid: 1 } }), false);
+  assert.equal(oddsReconciliationDue(NOW, { ...future,
+    lastCheck: { receivedAt: new Date(NOW - 60_000), status: 'complete', providerInvalid: 1 } }), true);
   assert.equal(oddsReconciliationDue(NOW, { ...near, kickoffAt: NOW }), false);
 });
 

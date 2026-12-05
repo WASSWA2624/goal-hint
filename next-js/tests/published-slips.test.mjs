@@ -4,9 +4,13 @@ import { addReportingDays, getReportingDayBounds } from '../src/domain/calendar.
 import { bestSlipOddsBands } from '../src/domain/best-slip-odds-bands.ts';
 import { bestSlipFixtureWindow, bestSlipPublicationHour } from '../src/domain/best-slip-publication-hour.ts';
 import { bestSlipViews } from '../src/domain/best-slips.ts';
+import { preMatchBatchWindow } from '../src/domain/pre-match-batch.ts';
 import { gateBestSlips } from '../src/server/slips/best-slips.ts';
 import { createPublishedSlips, parsePublishedSlipHistoryQuery, slipPublicationIdentity } from '../src/server/slips/published-slips.ts';
 import { createDailySlipPublisher, runDailySlipPublisher } from '../src/server/slips/daily-slip-publication.ts';
+import { activateBestSlipPlan, runPreMatchSlipPublisher } from '../src/server/slips/staged-best-slip-plan.ts';
+import { preMatchBatchStageEnvelope } from '../src/server/football/pre-match-batch-job.ts';
+import { durableJobId } from '../src/server/jobs/job-input.ts';
 import { now, today } from './helpers/live-refresh-fixtures.mjs';
 import { evidenceFingerprint } from '../src/server/evidence/evidence-input.ts';
 import { pricedEditorialSelection } from './helpers/best-slip-publication-fixtures.mjs';
@@ -20,7 +24,7 @@ function slip(last = 1) {
     selections: [pricedEditorialSelection(last, { cycleId: fixtureId(90), revisionId: fixtureId(91), at: now + 900 })] };
 }
 const priceSelection = (selection, odds) => ({ ...selection, odds, offer: { ...selection.offer, decimal: parseDecimalOdds(odds).text } });
-function fixture() {
+function fixture(overrides = {}) {
   const parents = [], batches = [], rows = [], legs = [], combinations = [], bound = [], outcomes = new Map(), fixtureCompletion = new Map(), fixtureStatuses = new Map();
   const currentKickoffs = new Map();
   let at = now, corrupted = false, ignored = false, normalized = false, afterMembership = () => {};
@@ -123,6 +127,7 @@ function fixture() {
           regulationVerified: true, regulationHome: outcomes.get(item.fixtureId) === 'lost' ? 0 : 2, regulationAway: 1 };
       });
     },
+    ...overrides,
   });
   const publish = (changes = {}) => store.publish({ day: today, slips: [slip()], model,
     searchLimited: false, partialCoverage: false, verifyModel: () => true, verifyPublicOdds: () => true, ...changes });
@@ -511,6 +516,104 @@ test('hourly publisher skips frozen legacy days and checks retained odds rights 
   await runDailySlipPublisher({ async publish() { return { day: today, status: 'no-qualifying' }; } }, controller.signal, value => output.push(value), true);
   assert.deepEqual(output, [{ day: today, status: 'no-qualifying' }]);
   controller.abort(); await runDailySlipPublisher(options.store, controller.signal, () => assert.fail('aborted worker'), true);
+});
+
+test('exception slip plan binds the batch run, stages only scoped legs and releases through the normal guarded append', async () => {
+  const date = '2026-12-05', window = preMatchBatchWindow(date, date);
+  const preparedAt = window.deadlineAt - 60_000, runId = fixtureId(95);
+  const first = pricedEditorialSelection(1, { odds: '1.07', kickoffAt: window.firstKickoffAt, at: preparedAt });
+  const second = pricedEditorialSelection(2, { odds: '2.40', kickoffAt: window.firstKickoffAt + 3_600_000, at: preparedAt });
+  const early = pricedEditorialSelection(3, { odds: '3.50', kickoffAt: window.firstKickoffAt - 60_000, at: preparedAt });
+  const old = pricedEditorialSelection(4, { odds: '3.50', kickoffAt: window.firstKickoffAt + 3_600_000, at: preparedAt });
+  const allocated = pricedEditorialSelection(5, { odds: '3.50', kickoffAt: window.firstKickoffAt + 3_600_000, at: preparedAt });
+  const source = [first, second, early, old, allocated];
+  let at = preparedAt, reads = 0;
+  const prepared = fixture({ bindForecasts: async (_tx, slip) => slip });
+  const publisher = createDailySlipPublisher({ database: {}, competitionIds: [39], verifyPublicOdds: () => true, now: () => at,
+    async read(parameters, context, clock) {
+      reads++;
+      assert.equal(parameters.get('start'), `${date}T07:30`);
+      assert.equal(parameters.get('end'), '2026-12-06T02:59');
+      assert.ok(context.currentForecastsOnly);
+      assert.equal(context.forecastRunId, runId);
+      assert.equal(clock.now(), preparedAt);
+      return { asOf: preparedAt, today: date, range: { startInclusive: window.firstKickoffAt, endExclusive: window.endKickoffExclusive },
+        records: source.map(({ fixtureId, kickoffAt, forecast }) => ({ fixtureId, kickoffAt,
+          forecast: { ...forecast, runId: fixtureId === old.fixtureId ? 'another-run' : runId } })),
+        featuredSelections: source, partialCoverage: false, searchLimited: false };
+    }, store: { async hourlyState() { return { ...await prepared.store.hourlyState(date), fixtures: new Set([allocated.fixtureId]) }; },
+      append: () => assert.fail('Preparation must not append a public slip') } });
+  const batches = await publisher.prepareBatch(window, runId);
+  assert.equal(reads, 1);
+  assert.equal(prepared.rows.length, 0);
+  assert.equal(batches.length, 1);
+  assert.deepEqual(batches[0].slips[0].selections.map(({ fixtureId, odds }) => [fixtureId, odds]),
+    [[first.fixtureId, '1.07'], [second.fixtureId, '2.40']]);
+
+  const processJobId = durableJobId(preMatchBatchStageEnvelope(window, 'process'));
+  const plan = { version: 1, day: date, processJobId, runId, preparedAt, startAt: window.startAt,
+    deadlineAt: window.deadlineAt, releaseAt: window.releaseAt, firstKickoffAt: window.firstKickoffAt,
+    endKickoffExclusive: window.endKickoffExclusive, batches };
+  let jobState = 'running', valid = 1, stagedReads = 0;
+  const stagedDatabase = { query: (callback) => callback({ durableJob: { findUnique: async ({ where }) => {
+    assert.equal(where.id, processJobId);
+    return { state: jobState, finishedAt: new Date(preparedAt + 1000) };
+  } }, $queryRaw: async () => {
+    stagedReads++;
+    return [{ processJobId, preparedAt: new Date(preparedAt), deadlineAt: new Date(window.deadlineAt),
+      releaseAt: new Date(window.releaseAt), planText: JSON.stringify(plan), valid }];
+  } }) };
+  const activate = () => activateBestSlipPlan({ database: stagedDatabase, verifyPublicOdds: () => true, now: () => at, store: prepared.store }, window);
+  assert.equal((await activate()).status, 'unavailable');
+  assert.equal(stagedReads, 0);
+  at = window.deadlineAt;
+  assert.equal(await publisher.prepareBatch(window, runId), null);
+  at = window.releaseAt;
+  assert.equal((await activate()).status, 'unavailable');
+  jobState = 'succeeded';
+  valid = 0;
+  await assert.rejects(activate, /Invalid|unavailable/i);
+  valid = 1;
+
+  prepared.advance(at + 1);
+  assert.equal((await activate()).status, 'no-qualifying');
+  assert.equal(prepared.rows.length, 0, 'Actual commit needs the full 30-minute lead.');
+  prepared.advance(at);
+  assert.equal((await activate()).status, 'published');
+  assert.deepEqual(prepared.rows[0].snapshotJson.slip.selections.map(({ forecast, offer }) => [forecast, offer]),
+    batches[0].slips[0].selections.map(({ forecast, offer }) => [forecast, offer]));
+  assert.equal((await activate()).status, 'already-published');
+  assert.equal(prepared.rows.length, 1);
+});
+
+test('an ordinary batch append crossing its processing deadline rolls back the publication', async () => {
+  const window = preMatchBatchWindow('2026-12-06'), at = window.deadlineAt - 1;
+  const f = fixture(); f.advance(at);
+  f.afterMembership(() => f.advance(window.deadlineAt));
+  const eligible = modelFreeSlip([1], { at, kickoffAt: window.firstKickoffAt + 3_600_000 });
+  const result = await f.store.append({ ...hourlyInput(at, [eligible]), day: window.date, commitBefore: window.deadlineAt });
+  assert.equal(result.status, 'stale');
+  assert.equal(f.rows.length, 0);
+  assert.equal(f.batches.length, 0);
+});
+
+test('supervised ordinary release checks again promptly within its window while the dated exception waits until 07:00', async () => {
+  const date = '2026-12-06';
+  for (const exception of [date, undefined]) {
+    const window = preMatchBatchWindow(date, exception), start = exception ? window.releaseAt : window.startAt;
+    let at = start - 1000;
+    const controller = new AbortController(), activations = [], results = [], waits = [];
+    await runPreMatchSlipPublisher({ windowForDate: day => preMatchBatchWindow(day, exception), signal: controller.signal, once: false,
+      onResult: result => results.push(result.status), now: () => at, activate: async () => {
+        activations.push(at);
+        const status = !exception && activations.length === 1 ? 'unavailable' : 'published';
+        if (status === 'published') controller.abort();
+        return { day: date, status, newSlips: status === 'published' ? 1 : 0 };
+      }, wait: async duration => { waits.push(duration); at += duration; } });
+    assert.deepEqual(activations, exception ? [start] : [start, start + 5000]);
+    assert.deepEqual(results, exception ? ['published'] : ['unavailable', 'published']);
+    assert.deepEqual(waits.slice(0, exception ? 1 : 2), exception ? [1000] : [1000, 5000]);
+  }
 });
 
 test('an ignored non-duplicate insert is unavailable and a slow write crossing cutoff rolls back the batch', async () => {

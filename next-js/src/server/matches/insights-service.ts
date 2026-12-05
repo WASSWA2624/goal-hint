@@ -1,7 +1,7 @@
 import "server-only";
 
 import { z } from "zod";
-import { utcInstantFromEpochMilliseconds, type Clock } from "../../domain/calendar.ts";
+import { utcInstantFromEpochMilliseconds, type Clock, type UtcInstant } from "../../domain/calendar.ts";
 import { storedMatchInsightsSchema, type StoredMatchInsights } from "../../domain/match-insights.ts";
 import { matchSections, type MatchSection } from "../../domain/match-view.ts";
 import { publicCacheDescriptor, type PublicResponseCache } from "../cache/public-cache.ts";
@@ -16,6 +16,7 @@ import { viewerAccessFromRequest } from "../members/viewer-access.ts";
 import type { SettlementStatus } from "../../domain/market-settlement.ts";
 import { prepareDemoFixture } from "../demo/read-seed.ts";
 import { isDevelopmentDemo } from "../../domain/development-demo.ts";
+import { forecastVisibilityPhase } from "./forecast-embargo.ts";
 
 /**
  * Reads in flight per database and fixture. Services are created per request, so concurrent section
@@ -27,8 +28,7 @@ const inflight = new WeakMap<DatabaseRuntime, Map<string, Promise<StoredMatchIns
 export function createMatchInsightsService(options: Readonly<{ database: DatabaseRuntime; clock?: Clock; cache?: PublicResponseCache }>) {
   const clock = options.clock ?? { now: () => utcInstantFromEpochMilliseconds(Date.now()) };
   const evidenceStore = createMysqlEvidenceStore(options.database);
-  async function load(id: string): Promise<StoredMatchInsights> {
-    const asOf = clock.now();
+  async function load(id: string, asOf: UtcInstant): Promise<StoredMatchInsights> {
     try {
       const demo = isDevelopmentDemo();
       if (demo) await prepareDemoFixture(options.database, id, asOf);
@@ -42,7 +42,8 @@ export function createMatchInsightsService(options: Readonly<{ database: Databas
       // Demo availability follows its current simulation clock across confirmation
       // boundaries, independently of the cached immutable prediction evidence.
       return !demo && options.cache ? await options.cache.read(publicCacheDescriptor({ kind: "detail", locale: "en", now: asOf, fixtureId: id,
-        query: { view: "match-insights-v2", id }, parse: (value) => storedMatchInsightsSchema.parse(value) }), read) : await read();
+        query: { view: "match-insights-v2", id, forecastVisibility: forecastVisibilityPhase(asOf) },
+        parse: (value) => storedMatchInsightsSchema.parse(value) }), read) : await read();
     } catch (error) {
       if (error instanceof MatchFeedError) throw error;
       throw new MatchFeedError("unavailable");
@@ -50,11 +51,12 @@ export function createMatchInsightsService(options: Readonly<{ database: Databas
   }
   return Object.freeze({ async query(id: string): Promise<StoredMatchInsights> {
     if (!z.uuid().safeParse(id).success) throw new MatchFeedError("invalid-query");
-    const key = id.toLowerCase(), pending = inflight.get(options.database) ?? new Map<string, Promise<StoredMatchInsights>>();
+    const fixtureId = id.toLowerCase(), asOf = clock.now(), key = `${fixtureId}:${forecastVisibilityPhase(asOf)}`;
+    const pending = inflight.get(options.database) ?? new Map<string, Promise<StoredMatchInsights>>();
     inflight.set(options.database, pending);
     const shared = pending.get(key);
     if (shared) return shared;
-    const promise = load(key).finally(() => pending.delete(key));
+    const promise = load(fixtureId, asOf).finally(() => pending.delete(key));
     pending.set(key, promise);
     return promise;
   } });

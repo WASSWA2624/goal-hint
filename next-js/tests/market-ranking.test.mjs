@@ -108,30 +108,31 @@ test("qualified local extended picks win equal-probability ties only when the ex
   assert.deepEqual([pricedLocal.key, pricedLocal.odds, pricedLocal.source], [local.key, "1.3", "local-engine"]);
 });
 
-test("the current fallback prices only the exact timely occurrence and closes at the normal forecast deadline", () => {
+test("the legacy Local Engine featured choice prices only the exact timely occurrence before cutoff", () => {
   const now = Date.parse("2026-11-26T08:00:00Z"), kickoffAt = now + 3_600_000;
   const fixtureId = "9bec2a11-ea91-44a5-b272-de378001cb54";
-  const forecast = { publishedAt: now - 1, markets: [{ market: { family: "match-result", source: "api-football", selection: "home-win",
+  const forecast = { publishedAt: now - 1, markets: [{ market: { family: "match-result", source: "local-engine", selection: "home-win",
     selectedProbability: 0.70, probabilities: { "home-win": 0.7, draw: 0.2, "away-win": 0.1 } } }] };
   const fixture = { fixtureId, kickoffAt, status: "scheduled", forecast };
   const quote = { fixtureId, kickoffAt, checkedAt: now, primaryBookmakerId: 1, bookmakers: [{ bookmakerId: 1, bookmakerName: "Test bookmaker",
     offers: [{ betId: 1, betName: "Match Winner", providerUpdatedAt: null, observedAt: now - 4, checkedAt: now,
+      snapshotId: "a".repeat(64), receiptId: "b".repeat(64),
       values: [{ label: "Home", odd: "1.80" }, { label: "Draw", odd: "9.50" }] }] }] };
   const read = (record = fixture, odds = quote, at = now, permitted = true) => upcomingFeaturedPick(record, undefined, odds, at, permitted);
   assert.deepEqual([read().selection, read().odds], ["home-win", "1.8"]);
   for (const drift of [{ fixtureId: "24181605-bcab-4d3d-9a98-a39538bea2d7" }, { kickoffAt: kickoffAt + 1 },
     { checkedAt: now + 1 }, { checkedAt: now - preMatchReferenceOddsFreshMs - 1 },
     { provenance: "historical-pre-match" }]) assert.equal(read(fixture, { ...quote, ...drift }), null);
-  const projection = { kind: "pre-match", checkedAt: now - preMatchReferenceOddsFreshMs - 1,
-    prices: { state: "available", markets: [{ family: "match-result", selections: [{ selection: "home-win", price: "1.90" }] }] } };
-  assert.equal(read({ ...fixture, marketOdds: projection }, null), null);
-  assert.equal(read({ ...fixture, marketOdds: { ...projection, checkedAt: now } }, null).odds, "1.90");
+  for (const source of ["api-football", "ai"]) {
+    const markets = forecast.markets.map(({ market }) => ({ market: { ...market, source } }));
+    assert.equal(read({ ...fixture, forecast: { ...forecast, markets } }), null);
+  }
   assert.equal(read(fixture, quote, now, false), null);
   assert.equal(read(fixture, quote, getPublicationDeadline(kickoffAt)), null);
   assert.equal(read({ ...fixture, forecast: { ...forecast, publishedAt: now + 1 } }), null);
 });
 
-test("an unpriced stored recommendation leaves the best priced market eligible in Matches and Match Details", () => {
+test("an AI history revision keeps its published markets when the applicable featured slot is empty", () => {
   const now = Date.parse("2026-11-26T08:00:00Z"), kickoffAt = now + 3_600_000;
   const result = { family: "match-result", source: "ai", selection: "home-win", selectedProbability: 0.80,
     probabilities: { "home-win": 0.80, draw: 0.12, "away-win": 0.08 } };
@@ -143,13 +144,11 @@ test("an unpriced stored recommendation leaves the best priced market eligible i
   const fixture = { fixtureId: "fixture", kickoffAt, status: "scheduled", forecast, marketOdds: { kind: "pre-match", checkedAt: now,
     prices: { state: "available", markets: [{ family: total.family, selections: [{ selection: total.selection, price: "1.75" }] }] } } };
   const pick = upcomingFeaturedPick(fixture, undefined, null, now, true);
-  assert.deepEqual([pick.key, pick.selection, pick.odds], [total.family, total.selection, "1.75"]);
-  const detail = { fixture, asOf: now, selection: "applicable", snapshot: { ...forecast, applicability: "current" } };
-  assert.deepEqual(currentFeaturedOutcome(detail), pick);
-  assert.deepEqual(currentFeaturedOutcome({ ...detail, fixture: { ...fixture, featuredPrediction: pick } }), pick);
-  const noPrice = { ...detail, fixture: { ...fixture, marketOdds: null } };
-  assert.equal(currentFeaturedOutcome(noPrice), null);
-  assert.equal(featuredFamily(noPrice), null);
+  assert.equal(pick, null);
+  const detail = { fixture: { ...fixture, featuredPrediction: pick }, asOf: now, selection: "applicable",
+    snapshot: { ...forecast, applicability: "current" } };
+  assert.equal(currentFeaturedOutcome(detail), null);
+  assert.equal(featuredFamily(detail), null);
   assert.equal(featuredFamily({ ...detail, selection: "revision" }), result.family);
 });
 

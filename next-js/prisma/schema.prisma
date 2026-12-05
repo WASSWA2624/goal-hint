@@ -323,6 +323,17 @@ model SlipNumber {
   fingerprint String @unique @db.Char(64)
 }
 
+// Private release artifact owned by the pre-match process job and the slips publisher.
+model StagedBestSlipPlan {
+  reportingDate DateTime @id @db.Date
+  processJobId  String   @unique @db.Char(64)
+  preparedAt    DateTime @db.DateTime(3)
+  deadlineAt    DateTime @db.DateTime(3)
+  releaseAt     DateTime @db.DateTime(3)
+  planText      String   @db.LongText
+  integrity     String   @db.Char(64)
+}
+
 // Public editorial publications have no member/account relation. Bodies and membership are append-only.
 model DailySlipPublication {
   id          String          @id @db.Char(64)

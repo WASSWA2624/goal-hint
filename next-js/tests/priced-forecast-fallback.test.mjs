@@ -24,11 +24,11 @@ const rank = (outcomes, offers, extra = {}) => rankPricedForecastFallback({ fixt
   outcomes, quotes: offers, quotesPermitted: true, ...extra });
 
 test("preferred prices strictly exceed 1.10 and the second tier admits 1.01 to 1.10", () => {
-  const local = outcome(goals, "over", 0.9), provider = outcome(result, "away", 0.45, "api-football");
-  const preferred = rank([local, provider], quotes(book(1, [offer(goals, "over", "1.10"), offer(result, "away", "1.1001")])));
-  assert.equal(preferred.pick, provider);
+  const local = outcome(goals, "over", 0.9), alternative = outcome(result, "away", 0.45);
+  const preferred = rank([local, alternative], quotes(book(1, [offer(goals, "over", "1.10"), offer(result, "away", "1.1001")])));
+  assert.equal(preferred.pick, alternative);
   assert.equal(preferred.quote.decimal, "1.1001");
-  const second = rank([local, provider], quotes(book(1, [offer(goals, "over", "1.01"), offer(result, "away", "1.10")])));
+  const second = rank([local, alternative], quotes(book(1, [offer(goals, "over", "1.01"), offer(result, "away", "1.10")])));
   assert.equal(second.pick, local);
   assert.equal(second.quote.decimal, "1.01");
   assert.equal(rank([local], quotes(book(1, [offer(goals, "over", "1.0099")]))), null);
@@ -36,16 +36,27 @@ test("preferred prices strictly exceed 1.10 and the second tier admits 1.01 to 1
   assert.equal(rank([zero], quotes(book(1, [offer(goals, "over", "1.09")]))).pick, zero);
 });
 
-test("the probability band uses its maximum and compares confidence only among scored local estimates", () => {
+test("the probability band uses its maximum and compares confidence among scored local estimates", () => {
   const highest = outcome(goals, "over", 0.8, "local-engine", 60), supported = outcome(btts, "yes", 0.79, "local-engine", 88);
   const allQuotes = quotes(book(3, [offer(goals, "over", "2.10"), offer(btts, "yes", "1.55"), offer(result, "away", "3.20")]),
     book(1, [offer(result, "away", "3.20")]));
-  assert.equal(rank([highest, supported, outcome(result, "away", 0.78, "api-football")], allQuotes).pick, supported);
-  const closeProvider = outcome(result, "away", 0.797, "api-football");
-  const chosen = rank([highest, supported, closeProvider], allQuotes);
-  assert.equal(chosen.pick, closeProvider);
+  assert.equal(rank([highest, supported, outcome(result, "away", 0.78)], allQuotes).pick, supported);
+  const unscoredLocal = outcome(result, "away", 0.797);
+  const chosen = rank([highest, supported, unscoredLocal], allQuotes);
+  assert.equal(chosen.pick, unscoredLocal);
   assert.equal(chosen.pick.confidence, undefined);
   assert.equal(chosen.quote.bookmakerId, 1);
+});
+
+test("priced fallback excludes API-Football and AI forecasts at current and historical quote clocks", () => {
+  const chance = "goal:full-time:double-chance";
+  const local = outcome(goals, "over", 0.7), provider = outcome(chance, "draw-away", 0.90, "api-football"), ai = outcome(btts, "yes", 0.95, "ai");
+  const allQuotes = quotes(book(1, [offer(goals, "over", "1.05"), offer(chance, "draw-away", "14.00"), offer(btts, "yes", "3.00")]));
+  for (const provenance of ["pre-match", "historical-pre-match"]) {
+    const observed = { ...allQuotes, provenance };
+    assert.equal(rank([provider, ai], observed), null);
+    assert.equal(rank([local, provider, ai], observed).pick, local);
+  }
 });
 
 test("fallback rejects unavailable rights, incompatible markets and unverified or post-cutoff offers", () => {
@@ -64,13 +75,12 @@ test("fallback rejects unavailable rights, incompatible markets and unverified o
   assert.equal(rank([local], quotes(book(1, [offer(goals, "under", "1.09")]))), null);
 });
 
-test("the public fallback projection publishes neither unsupported confidence nor receipt identities", () => {
-  const priced = rank([outcome(result, "away", 0.5, "api-football")], quotes(book(1, [offer(result, "away", "1.10")])));
+test("the public fallback projection withholds internal price receipt identities", () => {
+  const priced = rank([outcome(result, "away", 0.5, "local-engine", 74)], quotes(book(1, [offer(result, "away", "1.10")])));
   const { snapshotId, receiptId, ...featuredQuote } = priced.quote;
   const view = { key: "match-result", family: "match-result", label: "Match result", code: null, selection: "away-win",
-    selectionLabel: "Away Win", source: "api-football", probability: 0.5, odds: "1.1", featuredQuote, pricedFallback: true };
+    selectionLabel: "Away Win", source: "local-engine", probability: 0.5, confidence: 74, odds: "1.1", featuredQuote, pricedFallback: true };
   assert.equal(featuredPredictionSchema.parse(view).pricedFallback, true);
-  assert.equal(featuredPredictionSchema.safeParse({ ...view, confidence: 0 }).success, false);
   assert.equal(featuredPredictionSchema.safeParse({ ...view, featuredQuote: { ...featuredQuote, snapshotId, receiptId } }).success, false);
   assert.equal(featuredPredictionSchema.safeParse({ ...view, odds: null }).success, false);
 });

@@ -18,6 +18,7 @@ import { feedSql, storedFeedCoverage, storedFeedRunContext } from "../matches/fe
 import { storedFeedSearch } from "../matches/feed-search.ts";
 import { parseMatchFeedQuery } from "../matches/feed-service.ts";
 import { storedFeedFixtures } from "../matches/fixture-read.ts";
+import { forecastEmbargoRunIds, visibleForecastSetSql } from "../matches/forecast-embargo.ts";
 import { readFeaturedSlipSelections } from "./best-slip-recommendations.ts";
 import { storedSlipPricePools } from "./price-read.ts";
 import { storedSlipGoalForecasts } from "./slip-goal-forecast.ts";
@@ -26,7 +27,7 @@ export type FeaturedSlipCursor = Readonly<{ kickoffAt: number; fixtureId: string
 
 export type SlipCohortReader = (parameters: FeedParameters,
   context: Readonly<{ locale?: string; primaryBookmakerOnly?: boolean; featured?: boolean; total15?: "include" | "only";
-    minimumKickoffLeadMs?: number; includeAdditionalFeaturedGoals?: boolean; currentForecastsOnly?: true;
+    minimumKickoffLeadMs?: number; includeAdditionalFeaturedGoals?: boolean; currentForecastsOnly?: true; forecastRunId?: string;
     automaticPage?: Readonly<{ day: ReportingDate; after?: FeaturedSlipCursor }>;
     additionalGoals?: Readonly<{ keys: readonly AdditionalSlipGoalMarketKey[]; only: boolean }> }>, clock: Clock) => Promise<SlipCohort>;
 
@@ -46,11 +47,15 @@ export async function currentSlipFixtures(database: Pick<DatabaseRuntime, "query
   for (const slip of slips) {
     for (const selection of slip.selections) selections.set(selection.fixtureId, selection);
   }
-  const rows = await database.query((db) => db.$queryRaw<{
-    id: string; kickoff: Date; cycleId: string; revisionId: string; homeTeamId: string; awayTeamId: string;
-  }[]>(Prisma.sql`SELECT f.id, f.kickoff, c.id AS cycleId, c.currentSetId AS revisionId, f.homeTeamId, f.awayTeamId
-    FROM FootballFixture f JOIN PredictionCycle c ON c.id=f.activeCycleId AND c.fixtureId=f.id
-    WHERE f.id IN (${Prisma.join([...selections.keys()])}) AND ${preMatchSlipEligibility(asOf)}`));
+  if (!selections.size) return new Set<string>();
+  const rows = await database.query(async (db) => {
+    const embargoRunIds = await forecastEmbargoRunIds(db, asOf);
+    return db.$queryRaw<{ id: string; kickoff: Date; cycleId: string; revisionId: string; homeTeamId: string; awayTeamId: string }[]>(Prisma.sql`
+      SELECT f.id, f.kickoff, c.id AS cycleId, c.currentSetId AS revisionId, f.homeTeamId, f.awayTeamId
+      FROM FootballFixture f JOIN PredictionCycle c ON c.id=f.activeCycleId AND c.fixtureId=f.id
+      WHERE f.id IN (${Prisma.join([...selections.keys()])}) AND ${preMatchSlipEligibility(asOf)}
+        AND ${visibleForecastSetSql(Prisma.sql`c.currentSetId`, embargoRunIds)} IS NOT NULL`);
+  });
   return new Set(rows.filter(({ id, kickoff, cycleId, revisionId, homeTeamId, awayTeamId }) => {
     const selection = selections.get(id);
     return selection?.kickoffAt === kickoff.getTime() && selection.forecast?.cycleId === cycleId
@@ -79,10 +84,12 @@ export function createStoredSlipCohort(options: Readonly<{
     return database.transaction(async (tx) => {
       const search = await storedFeedSearch(tx, query.search, range, configured, query.locale);
       const featured = context.featured === true;
+      // The private slip planner and its targeted odds job can prepare against the staged cohort.
+      const embargoRunIds = context.currentForecastsOnly ? [] : await forecastEmbargoRunIds(tx, asOf);
       const primaryOnly = !featured && context.primaryBookmakerOnly === true;
       const allBookmakerPrices = !featured && !primaryOnly;
       const sql = feedSql(query, range, configured, primaryOnly && enabled, search, false, !primaryOnly,
-        null, !primaryOnly && !context.currentForecastsOnly);
+        null, !primaryOnly && !context.currentForecastsOnly, [], [], embargoRunIds);
       const total15 = allBookmakerPrices ? context.total15 : undefined;
       const additionalGoals = allBookmakerPrices ? context.additionalGoals : undefined;
       const hasExtendedGoals = !!(total15 || additionalGoals?.keys.length);
@@ -92,6 +99,7 @@ export function createStoredSlipCohort(options: Readonly<{
       const where = extendedOnly ? extended : hasExtendedGoals ? Prisma.sql`((${sql.where}) OR (${extended}))` : sql.where;
       // Expired rows can still be scheduled in storage. Exclude them before counting toward the decision cohort.
       const eligibility = preMatchSlipEligibility(asOf, context.minimumKickoffLeadMs);
+      const requiredRun = context.forecastRunId ? Prisma.sql`AND rp.runId=${context.forecastRunId}` : Prisma.empty;
       const automatic = featured ? context.automaticPage : undefined;
       const after = automatic?.after;
       const cursor = after ? Prisma.sql`AND (f.kickoff > ${new Date(after.kickoffAt)}
@@ -104,7 +112,7 @@ export function createStoredSlipCohort(options: Readonly<{
           AND ${new Date(`${addReportingDays(automatic.day, 1)}T00:00:00Z`)})` : Prisma.empty;
       const order = automatic ? Prisma.sql`f.kickoff ASC, f.id ASC` : sql.order;
       const rows = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT f.id ${sql.joins} ${goals} ${sql.searchJoin}
-        WHERE (${where}) AND ${eligibility} ${cursor} ${unused}
+        WHERE (${where}) AND ${eligibility} ${requiredRun} ${cursor} ${unused}
         ORDER BY ${order} LIMIT ${slipCohortRules.maximumRecords + 1}`);
       if (rows.length > slipCohortRules.maximumRecords + 1 || new Set(rows.map((row) => row.id)).size !== rows.length) {
         throw new MatchFeedError("unavailable");
@@ -115,7 +123,7 @@ export function createStoredSlipCohort(options: Readonly<{
         const known = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT f.id ${sql.cohortJoins} WHERE ${sql.scope} LIMIT 1`);
         if (!known.length) throw new MatchFeedError("unavailable");
       }
-      const { window } = await storedFeedRunContext(tx, reportingToday, range);
+      const { window } = await storedFeedRunContext(tx, reportingToday, range, embargoRunIds);
       const selected = rows.slice(0, slipCohortRules.maximumRecords), records: StoredMatchFeedRecord[] = [];
       const selectionPrices: SlipCohort["selectionPrices"] = {};
       const featuredSelections: NonNullable<SlipCohort["featuredSelections"]> = [];
@@ -123,7 +131,7 @@ export function createStoredSlipCohort(options: Readonly<{
       for (let offset = 0; offset < selected.length; offset += batchSize) {
         const ids = selected.slice(offset, offset + batchSize).map(({ id }) => id);
         const hydrated = await storedFeedFixtures(tx, ids, false, window, query.locale, { prices: false,
-          preferRecommendation: primaryOnly });
+          preferRecommendation: primaryOnly, embargoRunIds });
         const batch = hydrated.map((record, index) => {
           if (record.fixtureId !== ids[index]) throw new MatchFeedError("unavailable");
           const date = record.kickoffAt === null ? null : getReportingDate(record.kickoffAt);

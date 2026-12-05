@@ -18,6 +18,7 @@ import { feedSql, historicalFeedCutoff } from "./feed-read.ts";
 import { readOfficialFeedPerformance, readProvisionalFeedCount } from "./official-performance.ts";
 import { storedFeedSearch } from "./feed-search.ts";
 import { parseMatchFeedQuery, storedFeedVersions, type MatchFeedReadContext } from "./feed-service.ts";
+import { forecastEmbargoRunIds, forecastVisibilityPhase } from "./forecast-embargo.ts";
 import { createMysqlPublicSearchLimiter } from "./search-limit.ts";
 import { readFeedAutomaticPicks } from "./feed-automatic-picks.ts";
 import { readFeedManualExactQuotes, requestedFeedManualQuotes } from "./feed-manual-quotes.ts";
@@ -41,6 +42,7 @@ export function createMatchFeedSummaryService(options: Readonly<{ database: Data
     const publishedOnly = context.publishedOnly === true;
     const publishedForecasts = context.publishedForecasts ?? publishedOnly;
     const asOf = clock.now(), reportingToday = getReportingDate(asOf);
+    const forecastVisibility = forecastVisibilityPhase(asOf);
     const query = performanceFeedQuery(parseMatchFeedQuery(input, reportingToday, { ...context, providerOdds, asOf }));
     const coversFallbacks = publishedForecasts && isDefaultFeaturedScope(query);
     const pricedOnly = coversFallbacks && query.picks === "only";
@@ -55,21 +57,22 @@ export function createMatchFeedSummaryService(options: Readonly<{ database: Data
       await prepareDemoRange(database, sourceRange, asOf);
       if (query.search) await createMysqlPublicSearchLimiter(database).consume();
       const read = () => timedRequestPhase("summary-transaction", () => database.transaction(async (tx) => {
-        const search = await storedFeedSearch(tx, query.search, range, competitionIds, query.locale, context.completedOnly);
+        const [search, embargoRunIds] = await Promise.all([storedFeedSearch(tx, query.search, range, competitionIds, query.locale, context.completedOnly),
+          forecastEmbargoRunIds(tx, asOf)]);
         const cohort = feedSql(cohortQuery, range, competitionIds, providerOdds, search, context.completedOnly,
-          publishedOnly && !pricedOnly, historyBefore, publishedForecasts);
+          publishedOnly && !pricedOnly, historyBefore, publishedForecasts, [], [], embargoRunIds);
         const [automatic, manual] = await Promise.all([
           readFeedAutomaticPicks(tx, query, cohort, asOf, providerOdds),
           readFeedManualExactQuotes(tx, requestedManual, cohort, asOf),
         ]);
         const { performanceVersion: paginationVersion, performanceScope } = await timedRequestPhase("summary-generation",
           () => storedFeedVersions(tx, query, today, sourceRange, competitionIds, context.completedOnly,
-            publishedOnly, historyBefore, providerOdds, publishedForecasts, false, requestedManual.length ? evidenceFingerprint(manual) : undefined));
+            publishedOnly, historyBefore, providerOdds, publishedForecasts, false, requestedManual.length ? evidenceFingerprint(manual) : undefined, forecastVisibility));
         const pricedDisplay = pricedOnly ? await timedRequestPhase("summary-membership",
           () => readPricedDisplayMembership(tx, cohort, asOf, providerOdds, query.locale)) : null;
         const sql = pricedDisplay ? restrictFeedResultSql(cohort, [...pricedDisplay.keys()], true)
           : automatic.size || manual.length ? feedSql(query, range, competitionIds, providerOdds, search, context.completedOnly, publishedOnly,
-            historyBefore, publishedForecasts, [...automatic.values()], manual) : cohort;
+            historyBefore, publishedForecasts, [...automatic.values()], manual, embargoRunIds) : cohort;
         const [matching] = await timedRequestPhase("summary-count", () => tx.$queryRaw<{ total: bigint; available: bigint | Prisma.Decimal | null; void: bigint | Prisma.Decimal | null; cancelled: bigint | Prisma.Decimal | null }[]>(Prisma.sql`
           SELECT STRAIGHT_JOIN COUNT(*) AS total, SUM(CASE WHEN ${sql.pickAvailable} THEN 1 ELSE 0 END) AS available,
             SUM(CASE WHEN ${sql.pickAvailable} AND c.state='void' AND f.status<>'canceled' THEN 1 ELSE 0 END) AS void,
@@ -95,7 +98,7 @@ export function createMatchFeedSummaryService(options: Readonly<{ database: Data
       if (!cohortCache || pricedOnly) return await read();
       const descriptor = publicCacheDescriptor({ kind: "feed", locale: query.locale, now: asOf, range: sourceRange,
         deadlineAt: getDayBoundsInTimeZone(today, query.zone ?? query.time?.zone ?? publicPolicy.reportingTimeZone).endExclusive,
-        query: { ...query, projection: "feed-summary-v20", providerOdds, completedOnly: context.completedOnly === true,
+        query: { ...query, projection: "feed-summary-v21", forecastVisibility, providerOdds, completedOnly: context.completedOnly === true,
           publishedOnly, publishedForecasts, today, dates: { from: range.startDate, to: range.endDate } },
         scope: [...competitionIds].sort((a, b) => a - b), parse: (value) => storedSummarySchema.parse(value) });
       // The public Today audit is shared by the busiest entry point. Keep its

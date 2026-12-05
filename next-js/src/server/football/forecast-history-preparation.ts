@@ -17,6 +17,7 @@ import type { createFootballCatalogImporter } from "./catalog-service.ts";
 
 const minute = 60_000, day = 24 * 60 * minute;
 const interval = 10 * minute;
+const forwardScanEvery = 3;
 const requestTimeout = 12_000;
 const forecastReserve = minute;
 const type = "football.forecast-history";
@@ -59,16 +60,20 @@ export function forecastHistoryQueries(target: Target, support: Support, at: num
 }
 
 export function createForecastHistoryPreparation({ database, queue, importer, competitionIds, retentionEvidenceRef, providerDayEndsAt, report,
-  now = Date.now }: Readonly<{
+  now = Date.now, kickoffWindow }: Readonly<{
   database: Pick<DatabaseRuntime, "query">; queue: Pick<JobQueue, "enqueue" | "inspect">;
   importer: Pick<ReturnType<typeof createFootballCatalogImporter>, "import">; competitionIds: readonly number[];
   retentionEvidenceRef: string; providerDayEndsAt(): number | null; now?(): number;
+  kickoffWindow?(): Readonly<{ firstKickoffAt: number; endKickoffExclusive: number }> | null;
   report?(value: Readonly<{ targeted: boolean; checked: number; ready: number; insufficient: number; requests: number; skipped: number; deferred: boolean }>): void;
 }>) {
   const leagues = competitionIds.map(BigInt);
   const positiveId = (value: bigint) => value > 0n && value <= BigInt(Number.MAX_SAFE_INTEGER);
-  function targets(at: number, fixtureId: string | null) {
-    const until = getReportingDayBounds(addReportingDays(getReportingDate(utcInstantFromEpochMilliseconds(at)), 1)).endExclusive;
+  function targets(at: number, fixtureId: string | null, forward = false) {
+    const today = getReportingDate(utcInstantFromEpochMilliseconds(at));
+    const scoped = kickoffWindow?.();
+    const from = Math.max(at, scoped?.firstKickoffAt ?? (forward ? getReportingDayBounds(addReportingDays(today, 2)).startInclusive : at));
+    const until = scoped?.endKickoffExclusive ?? getReportingDayBounds(addReportingDays(today, forward ? 7 : 1)).endExclusive;
     const leadSeconds = -calendarRules.cutoffSecondsBeforeKickoff;
     if (!leagues.length) return Promise.resolve([]);
     return database.query(tx => tx.$queryRaw<Target[]>(Prisma.sql`
@@ -83,7 +88,8 @@ export function createForecastHistoryPreparation({ database, queue, importer, co
       LEFT JOIN PredictionCycle c ON c.id=f.activeCycleId AND c.fixtureId=f.id
       LEFT JOIN PredictionPublicationBarrier barrier ON barrier.cycleId=c.id AND barrier.fixtureId=f.id
       LEFT JOIN SelectionFixtureInput input ON input.fixtureId=f.id
-      WHERE f.provider='api-football' AND f.status='scheduled' AND f.kickoff BETWEEN ${new Date(at)} AND ${new Date(until - 1)}
+      WHERE f.provider='api-football' AND f.status='scheduled' AND f.kickoff >= ${new Date(from)}
+        AND f.kickoff < ${new Date(until)}
         AND league.externalId IN (${Prisma.join(leagues)}) AND life.issue IS NULL AND life.actualStartedAt IS NULL
         AND barrier.cycleId IS NULL AND (f.activeCycleId IS NULL OR (c.state='open' AND c.kickoffAt=f.kickoff))
         AND COALESCE(c.cutoffAt, TIMESTAMPADD(SECOND, ${leadSeconds}, f.kickoff))>${new Date(at + forecastReserve)}
@@ -99,10 +105,12 @@ export function createForecastHistoryPreparation({ database, queue, importer, co
     return weightLocalGoalHistory(history, at);
   }
 
-  const definition = defineJob({ type, handlerVersion: 1, payload, async handle({ fixtureId }, context) {
+  const definition = defineJob({ type, handlerVersion: 1, payload, async handle({ fixtureId, slot }, context) {
     const counts = { targeted: fixtureId !== null, checked: 0, ready: 0, insufficient: 0, requests: 0, skipped: 0, deferred: false };
     const supportByCompetition = new Map<string, Support>(), attempted = new Set<string>();
-    const rows = await targets(now(), fixtureId);
+    // Reserve periodic checks for fixtures discovered farther ahead, even when today's gaps remain due.
+    const forward = fixtureId === null && slot / interval % forwardScanEvery === forwardScanEvery - 1;
+    const rows = await targets(now(), fixtureId, forward);
     const seen = new Set<string>();
     try {
       for (const target of rows) {

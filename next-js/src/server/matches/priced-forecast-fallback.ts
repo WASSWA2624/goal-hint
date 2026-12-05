@@ -7,7 +7,6 @@ import { binaryFeaturedSettlement, localFeaturedBookmakerBetIds, verifiedLocalFe
 import type { SettlementStatus } from "../../domain/market-settlement.ts";
 import { predictionPickCatalogue } from "../../domain/prediction-pick-catalogue.ts";
 import { rankPricedForecastFallback, type PricedFallbackOutcome } from "../../domain/priced-forecast-fallback.ts";
-import type { ResolvedForecastMarket } from "../fallback/fallback-contract.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 import { mayRetainRecoveredPreMatchFixtureStatus } from "../odds/odds-contract.ts";
 import { storedArchivedFallbackBookmakerQuotes, storedCurrentBookmakerQuotes } from "../odds/odds-mysql-store.ts";
@@ -68,57 +67,44 @@ async function readArchivedOccurrences(tx: Tx, rows: readonly Occurrence[], asOf
   });
 }
 
-function safeSource(item: ResolvedForecastMarket, externalId: bigint): item is Extract<ResolvedForecastMarket, { available: true }> {
-  if (!item.available) return false;
-  const { provenance } = item;
-  return provenance.kind === "local-engine" || provenance.kind === "ai" && !provenance.provisional && provenance.evaluation.status === "evaluated" ||
-    provenance.kind === "api-football" && BigInt(provenance.source.externalFixtureId) === externalId;
-}
-
 function acceptedOutcomes(occurrence: TimedOccurrence, revision: StoredRevision, indexed: readonly FixturePickPrediction[] | undefined,
   goals: FeaturedGoalMarkets | undefined): PricedFallbackOutcome[] {
   const context = revision.candidate.context.context;
   if (revision.fixtureId !== occurrence.fixtureId || revision.cycleId !== occurrence.cycleId || revision.publishedAt > occurrence.decisionAt ||
     context.kickoffAt !== occurrence.kickoffAt || context.home.teamId !== occurrence.homeTeamId || context.away.teamId !== occurrence.awayTeamId ||
     BigInt(context.externalFixtureId) !== occurrence.externalId) return [];
-  const supported = Object.values(revision.candidate.markets).filter(item => safeSource(item, occurrence.externalId));
-  const provider = new Set(supported.flatMap(item => item.provenance.kind === "api-football"
-    ? [legacyForecastMarketKey(item.market.family)] : []));
-  const qualifiedAi = supported.some(item => item.provenance.kind === "ai");
   if (indexed) return indexed.flatMap((row): PricedFallbackOutcome[] => {
-    if (row.fixtureId !== occurrence.fixtureId || row.cycleId !== occurrence.cycleId || row.status !== "estimated" ||
+    if (row.fixtureId !== occurrence.fixtureId || row.cycleId !== occurrence.cycleId || row.status !== "estimated" || row.source !== "local-engine" ||
       row.probability === null || row.lossProbability === null || row.pushProbability === null || row.halfWinProbability === null ||
       row.halfLossProbability === null || row.modelVersion === null) return [];
-    const source = row.source === "local-engine" ? "local-engine" : row.source === "api-football" && provider.has(row.marketKey) ? "api-football"
-      : (row.source === "ai" || row.source === "ai-score-distribution") && qualifiedAi ? "ai" : undefined;
-    return source ? [{ marketKey: row.marketKey, selection: row.pickKey, source,
-      ...(source === "local-engine" && row.confidence !== null ? { confidence: row.confidence } : {}),
+    return [{ marketKey: row.marketKey, selection: row.pickKey, source: row.source,
+      ...(row.confidence !== null ? { confidence: row.confidence } : {}),
       settlementProbabilities: { win: row.probability, loss: row.lossProbability, push: row.pushProbability,
-        "half-win": row.halfWinProbability, "half-loss": row.halfLossProbability } }] : [];
+        "half-win": row.halfWinProbability, "half-loss": row.halfLossProbability } }];
   });
 
-  const launch = supported.flatMap((item): PricedFallbackOutcome[] => {
+  const launch = Object.values(revision.candidate.markets).flatMap((item): PricedFallbackOutcome[] => {
+    if (!item.available || item.provenance.kind !== "local-engine" || item.market.source !== "local-engine") return [];
     const { market, provenance } = item;
     return Object.entries(market.probabilities).flatMap(([legacy, probability]) => {
       const selection = canonicalLegacyForecastSelection(market.family, legacy);
       return selection ? [{ marketKey: legacyForecastMarketKey(market.family), selection, source: market.source,
-        ...(provenance.kind === "local-engine" ? { confidence: predictionEvidenceConfidence(provenance.sample) } : {}),
+        confidence: predictionEvidenceConfidence(provenance.sample),
         settlementProbabilities: binaryFeaturedSettlement(probability) }] : [];
     });
   });
   const used = new Set(launch.map(({ marketKey }) => marketKey));
-  const confidence = launch.find(({ source }) => source === "local-engine")?.confidence;
+  const confidence = launch[0]?.confidence;
   const extension = (goals?.published ?? []).flatMap((market): PricedFallbackOutcome[] => {
-    if (used.has(market.key) || market.source !== "local-poisson" && !(market.source === "ai-score-distribution" && qualifiedAi)) return [];
-    const source = market.source === "local-poisson" ? "local-engine" : "ai";
+    if (used.has(market.key) || market.source !== "local-poisson") return [];
     return market.selections.flatMap(({ key, settlementProbabilities }) => settlementProbabilities ? [{ marketKey: market.key,
-      selection: key, source, settlementProbabilities, ...(source === "local-engine" && confidence !== undefined ? { confidence } : {}),
+      selection: key, source: "local-engine", settlementProbabilities, ...(confidence !== undefined ? { confidence } : {}),
       ...(market.unrepresentedProbability === undefined ? {} : { unrepresentedProbability: market.unrepresentedProbability }) }] : []);
   });
   return [...launch, ...extension];
 }
 
-/** Display-only research across an applicable occurrence after its strict official decision abstains. */
+/** Price a stored Local Engine outcome for display when the official decision abstains. */
 export async function readPricedForecastFallbacks(tx: Tx, fixtureIds: readonly string[], asOf: number, oddsPermitted: boolean, locale = "en",
   expectedOccurrences?: ReadonlyMap<string, ForecastIdentity>): Promise<ReadonlyMap<string, FeaturedPrediction>> {
   const picks = new Map<string, FeaturedPrediction>();

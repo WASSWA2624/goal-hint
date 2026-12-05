@@ -14,9 +14,11 @@ import { goalMarketDefinitionSchema } from "../../domain/score-distribution-mark
 import { parseImpliedMarketExtensionInput } from "../predictions/implied-market-contract.ts";
 import { matchFrozenRecommendationPolicy } from "../predictions/recommendation-input.ts";
 import { forecastLifecyclePolicy } from "./forecast-orchestration.ts";
+import { preMatchBatchSelectionScope } from "../selection/selection-input.ts";
 
 export const refreshPayload = z.strictObject({ input: z.unknown(), runId: z.uuid(), fixtureId: z.uuid(), cycleId: z.uuid(),
-  runDate: z.iso.date(), rank: z.number().int().nonnegative(), forecastLifecycle: forecastLifecyclePolicy.optional() });
+  runDate: z.iso.date(), rank: z.number().int().nonnegative(), forecastLifecycle: forecastLifecyclePolicy.optional(),
+  preMatchBatch: preMatchBatchSelectionScope.optional() });
 export const refreshReference = (jobId: string, phase: string) => evidenceFingerprint({ jobId, phase, version: 1 });
 const duration = (value: number) => Number.isSafeInteger(value) && value > 0 && value <= 2_147_483_647;
 /** One HTTP dispatch per phase. Retries only wait out undispatched quota pacing, because a

@@ -1,5 +1,7 @@
 import "server-only";
 
+import { forecastEmbargoRunIds, visibleForecastDisplay } from "./forecast-embargo.ts";
+
 import { canonicalMatchSlug } from "../../domain/match-slug.ts";
 import { injuryStatus, storedMatchInsightsSchema, type InsightResult, type StoredMatchInsights } from "../../domain/match-insights.ts";
 import { isSafeRemoteImageUrl } from "../../domain/remote-image.ts";
@@ -78,14 +80,17 @@ export async function storedMatchInsights(tx: Prisma.TransactionClient, fixtureI
   const rest = (form: readonly InsightResult[]) => fixture.kickoff && form[0] ? Math.round((fixture.kickoff.getTime() - form[0].kickoffAt) / 3_600_000) / 24 : null;
 
   // The prediction's own evidence snapshot supplies lineups, injuries, statistics and news.
-  const display = fixture.activeCycleId ? await storedCycleDisplay(tx, fixture.activeCycleId) : null;
+  const embargoRunIds = await forecastEmbargoRunIds(tx, asOf);
+  const display = visibleForecastDisplay(fixture.activeCycleId ? await storedCycleDisplay(tx, fixture.activeCycleId) : null, embargoRunIds);
   const revision = display?.revision ?? null;
   let evidence: EvidenceSnapshot | null = null;
   if (revision) {
     const stored = await evidenceStore.findInTransaction(tx, revision.evidenceSnapshotId);
     if (stored && stored.snapshot.hash === revision.evidenceHash && stored.snapshot.context.fixtureId === fixtureId) evidence = stored.snapshot;
   } else {
-    const latest = await tx.fixtureEvidenceSnapshot.findFirst({ where: { fixtureId }, orderBy: { analysisAt: "desc" }, select: { requestId: true } });
+    const latest = await tx.fixtureEvidenceSnapshot.findFirst({ where: { fixtureId,
+      ...(embargoRunIds.length ? { OR: [{ runId: null }, { runId: { notIn: embargoRunIds } }] } : {}) },
+      orderBy: { analysisAt: "desc" }, select: { requestId: true } });
     const stored = latest ? await evidenceStore.findInTransaction(tx, latest.requestId) : null;
     if (stored && stored.snapshot.context.fixtureId === fixtureId) evidence = stored.snapshot;
   }

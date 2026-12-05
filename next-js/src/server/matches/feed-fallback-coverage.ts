@@ -12,7 +12,7 @@ export async function readFeedPricedFallbackCount(tx: Prisma.TransactionClient, 
   let after: Candidate | undefined, count = 0;
   for (;;) {
     const candidates: Candidate[] = await tx.$queryRaw(Prisma.sql`SELECT STRAIGHT_JOIN f.id,f.kickoff
-      ${sql.countJoins} ${sql.searchJoin} WHERE ${sql.where} AND f.kickoff IS NOT NULL AND (
+      ${sql.countJoins} ${sql.searchJoin} WHERE ${sql.where} AND f.kickoff IS NOT NULL AND rp.id IS NOT NULL AND (
         (c.state='open' AND f.status='scheduled' AND c.currentSetId IS NOT NULL AND c.cutoffAt>${at}
           AND EXISTS (SELECT 1 FROM FixtureOddsState receipt WHERE receipt.fixtureId=f.id AND receipt.withdrawnAt IS NULL))
         OR (c.lockedSetId IS NOT NULL AND (

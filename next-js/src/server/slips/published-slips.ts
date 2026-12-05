@@ -281,9 +281,10 @@ export function createPublishedSlips(database: DatabaseRuntime, {
       });
     },
     async append(input: Readonly<{ day: ReportingDate; oddsBand: BestSlipOddsBand; hourAt: number; slips: readonly BuiltSlip[];
-      searchLimited: boolean; partialCoverage: boolean; verifyPublicOdds: () => boolean }>) {
+      searchLimited: boolean; partialCoverage: boolean; verifyPublicOdds: () => boolean; commitBefore?: number }>) {
       const oddsBand = oddsBandSchema.parse(input.oddsBand), slot = bestSlipPublicationHour(input.hourAt);
       if (!bestSlipActivePublicationDays(input.hourAt).includes(input.day) || slot.hourAt !== input.hourAt
+        || input.commitBefore !== undefined && (!Number.isSafeInteger(input.commitBefore) || input.commitBefore <= input.hourAt)
         || !input.slips.length || input.slips.length > bestSlipAppendBatchSize)
         return fail("invalid-input");
       const range = bestSlipExactRange(oddsBand), window = bestSlipFixtureWindow(input.day), interval = bestSlipFixtureInterval(input.day);
@@ -308,7 +309,8 @@ export function createPublishedSlips(database: DatabaseRuntime, {
       }
       const authorized = (at: number) => {
         if (!provenTrue(input.verifyPublicOdds)) fail("unauthorized");
-        return bestSlipPublicationHour(at).hourAt === input.hourAt && bestSlipActivePublicationDays(at).includes(input.day);
+        return bestSlipPublicationHour(at).hourAt === input.hourAt && bestSlipActivePublicationDays(at).includes(input.day)
+          && (input.commitBefore === undefined || at < input.commitBefore);
       };
       // Return a retry status after throwing through the transaction boundary so every provisional row rolls back.
       let rolledBack = false;

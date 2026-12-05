@@ -98,6 +98,22 @@ function assertDeepFrozen(value) {
   for (const child of Object.values(value)) assertDeepFrozen(child);
 }
 
+test("the pre-match batch is opt-in for the production deployment, including its stored-only publisher", () => {
+  const config = { GOAL_HINT_PRE_MATCH_BATCH_ENABLED: "true", GOAL_HINT_PRE_MATCH_BATCH_EXCEPTION_DATE: "2026-12-05",
+    GOAL_HINT_PRE_MATCH_BATCH_PROCESS_RESERVE_MINUTES: "60" };
+  const production = { ...syntheticProduction, ...config, GOAL_HINT_DEPLOYMENT_ENVIRONMENT: "production" };
+  assert.deepEqual(parseRuntimePolicy(production).choices.preMatchBatch,
+    { enabled: true, exceptionDate: "2026-12-05", processReserveMinutes: 60 });
+  assert.equal(parseRuntimePolicy({ ...production, GOAL_HINT_DEPLOYMENT_ENVIRONMENT: "staging" }).choices.preMatchBatch.enabled, false);
+  assert.equal(parseRuntimePolicy({ ...production, GOAL_HINT_OPERATION_SCOPE: "disabled" }).choices.preMatchBatch.enabled, true);
+  assert.equal(parseRuntimePolicy({ ...config, GOAL_HINT_DEPLOYMENT_ENVIRONMENT: "production" }).choices.preMatchBatch.enabled, false);
+  assert.equal(parseRuntimePolicy({ ...production, GOAL_HINT_PRE_MATCH_BATCH_ENABLED: "false" }).choices.preMatchBatch.enabled, false);
+  policyError(() => parseRuntimePolicy({ ...production, GOAL_HINT_PRE_MATCH_BATCH_EXCEPTION_DATE: "2026-02-29" }),
+    ["GOAL_HINT_PRE_MATCH_BATCH_EXCEPTION_DATE"]);
+  policyError(() => parseRuntimePolicy({ ...production, GOAL_HINT_PRE_MATCH_BATCH_PROCESS_RESERVE_MINUTES: "0" }),
+    ["GOAL_HINT_PRE_MATCH_BATCH_PROCESS_RESERVE_MINUTES"]);
+});
+
 test("legacy receiving wallet variables are ignored and optional support numbers still normalize independently", () => {
   const identity = parseRuntimePolicy({
     GOAL_HINT_MTN_MOMO_NUMBER: "obsolete value", GOAL_HINT_AIRTEL_MONEY_NAME: "OLD PAYEE",
@@ -159,6 +175,7 @@ test("the complete documented environment example parses safely without approval
     "GOAL_HINT_ODDS_BOOKMAKER_FALLBACK_IDS", "GOAL_HINT_ODDS_BOOKMAKER_SCOPE", "GOAL_HINT_FOOTBALL_ODDS_RIGHTS_REF",
     "GOAL_HINT_TEAM_CODES_IMPORT_ENABLED", "GOAL_HINT_LIVE_DETAILS_ENABLED", "GOAL_HINT_HISTORY_IMPORT_ENABLED",
     "GOAL_HINT_FOOTBALL_RESPONSE_ARCHIVE_ENABLED", "GOAL_HINT_COORDINATED_FOOTBALL_ENABLED", "GOAL_HINT_FOOTBALL_FORECAST_CONCURRENCY", "GOAL_HINT_AI_BILLING_MODE",
+    "GOAL_HINT_PRE_MATCH_BATCH_ENABLED", "GOAL_HINT_PRE_MATCH_BATCH_EXCEPTION_DATE", "GOAL_HINT_PRE_MATCH_BATCH_PROCESS_RESERVE_MINUTES",
     "GOAL_HINT_FOOTBALL_REQUESTS_PER_SECOND", "GOAL_HINT_FOOTBALL_REQUESTS_PER_MINUTE",
     "GOAL_HINT_FOOTBALL_ACTIVE_POLL_SECONDS", "GOAL_HINT_FOOTBALL_APPROACH_POLL_SECONDS", "GOAL_HINT_FOOTBALL_IDLE_POLL_SECONDS",
     "GOAL_HINT_FOOTBALL_LIVE_STATISTICS_SECONDS", "GOAL_HINT_FOOTBALL_LINEUP_LEAD_MINUTES", "GOAL_HINT_FOOTBALL_LINEUP_POLL_MINUTES",
@@ -187,7 +204,8 @@ test("the complete documented environment example parses safely without approval
     }
   }
   const { database, probabilitySumTolerance, consistencyTolerance, odds, teamCodes, liveDetails, historyImport,
-    footballResponseArchive, coordinatedFootball, officialBestPick, footballScheduler, budgets, analytics, forecasts, football, ...unresolvedChoices } = policy.choices;
+    footballResponseArchive, coordinatedFootball, preMatchBatch, officialBestPick, footballScheduler, budgets, analytics, forecasts, football,
+    ...unresolvedChoices } = policy.choices;
   assert.deepEqual(forecasts, { sourceOrder: "ai-first", apiFallbackEnabled: false, aiPromotionRef: null });
   assert.deepEqual(officialBestPick, { minimumConfidence: 50, minimumOdds: "1.1", probabilityTieTolerance: 0.01, quoteFreshnessMs: 43_200_000 });
   assert.deepEqual(footballScheduler, {
@@ -209,6 +227,7 @@ test("the complete documented environment example parses safely without approval
   assert.deepEqual(historyImport, { enabled: false });
   assert.deepEqual(footballResponseArchive, { enabled: false });
   assert.deepEqual(coordinatedFootball, { enabled: false, forecastConcurrency: 1 });
+  assert.deepEqual(preMatchBatch, { enabled: false, exceptionDate: null, processReserveMinutes: 45 });
   assert.equal(probabilitySumTolerance, marketRules.probabilitySumTolerance);
   assert.equal(consistencyTolerance, marketRules.consistencyTolerance);
   assert.deepEqual(database, {

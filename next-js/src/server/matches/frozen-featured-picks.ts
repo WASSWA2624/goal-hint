@@ -2,7 +2,7 @@ import "server-only";
 
 import { z } from "zod";
 import { localFeaturedDecisionVersion } from "../../domain/local-featured-decision.ts";
-import { featuredPickDecisionSchema, officialBestPickDecisionVersion, type FeaturedPickDecision } from "../../domain/official-best-pick.ts";
+import { featuredPickDecisionSchema, isOfficialBestPickDecision, type FeaturedPickDecision } from "../../domain/official-best-pick.ts";
 import { isPlayedFinalStatus, type SettlementStatus } from "../../domain/market-settlement.ts";
 import { freezeEvidence } from "../evidence/evidence-input.ts";
 import { Prisma } from "../generated/prisma/client.ts";
@@ -15,7 +15,7 @@ export const frozenLocalFeaturedPickSchema = z.strictObject({
   homeTeamId: historyId, awayTeamId: historyId,
   kickoffAt: historyInstant, decisionAt: historyInstant, decision: featuredPickDecisionSchema,
 }).refine(({ homeTeamId, awayTeamId, kickoffAt, decisionAt, decision }) => homeTeamId !== awayTeamId &&
-  decisionAt < kickoffAt && (decision.version !== officialBestPickDecisionVersion || decision.selectedAt === decisionAt) && (decision.status !== "priced" ||
+  decisionAt < kickoffAt && (!isOfficialBestPickDecision(decision) || decision.selectedAt === decisionAt) && (decision.status !== "priced" ||
     decision.quote.checkedAt <= decisionAt && Boolean(decision.quote.snapshotId && decision.quote.receiptId)));
 
 export type FrozenLocalFeaturedPick = Readonly<z.infer<typeof frozenLocalFeaturedPickSchema>>;
@@ -60,7 +60,7 @@ export async function readFrozenLocalFeaturedPicks(tx: Prisma.TransactionClient,
       // Corrected earlier play invalidates the display decision even when
       // the original forecast was published early enough to stay locked.
       const decision: FeaturedPickDecision = row.actualStartedAt && row.actualStartedAt.getTime() <= pick.decisionAt
-        ? pick.decision.version === officialBestPickDecisionVersion ? { version: pick.decision.version, selectedAt: pick.decision.selectedAt,
+        ? isOfficialBestPickDecision(pick.decision) ? { version: pick.decision.version, selectedAt: pick.decision.selectedAt,
           policy: pick.decision.policy, status: "abstained", code: "NO_ELIGIBLE_BEST_PICK", reason: "invalid-decision-time" }
           : { version: localFeaturedDecisionVersion, status: "abstained", reason: "invalid-decision-time" }
         : pick.decision;

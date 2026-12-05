@@ -113,7 +113,7 @@ node --conditions=react-server src/workers/slips.ts --stored --once
 The stored binding verifies database approval and public odds rights against
 the private register. The worker reads existing data and consumes no provider
 quota. A trusted local binding can be supplied with `--binding` instead.
-Schedule the one-shot command at `*-*-* *:00,30:00 Africa/Kampala`. A continuous
+With the opt-in batch disabled, schedule the one-shot command at `*-*-* *:00,30:00 Africa/Kampala`. A continuous
 `--stored` process waits for the same boundaries throughout the day. Pause the old publisher before changing
 the trigger and switching writers. Verify both boundaries and archive reads
 on staging before enabling the production schedule. Archive pages and APIs
@@ -128,6 +128,12 @@ archive, fixture membership and migration ledger during rollback.
 For the early-start eligibility release, the previous append-aware web and
 publisher releases can also be restored using their existing release link and
 launcher. The change adds no migration and writes no historical records.
+
+## Opt-in batch launcher
+
+Before enabling `GOAL_HINT_PRE_MATCH_BATCH_ENABLED` on the matching football and slips profiles, qualify the staged plan migration and worker grants. Keep one supervised stored publisher under the existing writer lock. Run `node --conditions=react-server src/workers/slips.ts --stored` to let it check every five seconds for an ordinary process receipt between 00:00 and 02:30 Kampala time. One-shot `--stored --once` checks once. A half-hour one-shot launcher can miss a plan completed after 02:00 because the next check at 02:30 is too late. [Migration](../prisma/mariadb/20261205120000_staged_best_slip_plans.sql), [Worker grants](deployment/staged-best-slip-grants.sql), [Publisher command](../src/server/slips/slip-publication-command.ts), [Staged publisher](../src/server/slips/staged-best-slip-plan.ts).
+
+The dated exception requires a matching successful process receipt within its 04:00–06:30 work window and the sealed plan before any append from 07:00. The publisher uses that plan's exact combinations and retries against existing archive membership. A 07:30 kickoff can have a released forecast, while its staged slip needs the final database check to occur by 07:00 to retain the full 30-minute lead. A changed forecast, quote or kickoff can also make a staged combination ineligible. Verify the process receipt and the append result independently. [Batch window](../src/domain/pre-match-batch.ts), [Forecast release](../src/server/matches/forecast-embargo.ts), [Archive commit checks](../src/server/slips/published-slips.ts).
 
 ## Targeted odds refresh
 

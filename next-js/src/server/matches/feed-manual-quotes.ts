@@ -5,7 +5,7 @@ import type { FeedQuery } from "../../domain/feed-query.ts";
 import { oddsDisplayHundredths } from "../../domain/odds.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 import { storedCurrentBookmakerQuotes, type StoredCurrentBookmakerQuotes } from "../odds/odds-mysql-store.ts";
-import { displayedSet, type feedSql } from "./feed-read.ts";
+import type { feedSql } from "./feed-read.ts";
 import { exactFeedPicks } from "./feed-selected-picks.ts";
 
 type Binding = NonNullable<ReturnType<typeof verifiedLocalFeaturedBinding>>;
@@ -45,7 +45,7 @@ export async function readFeedManualExactQuotes(tx: Prisma.TransactionClient, re
   for (;;) {
     const fixtures: { id: string; kickoff: Date }[] = await tx.$queryRaw(Prisma.sql`SELECT STRAIGHT_JOIN f.id,f.kickoff
       ${sql.cohortJoins} JOIN FixtureOddsState receipt ON receipt.fixtureId=f.id AND receipt.withdrawnAt IS NULL
-      ${sql.searchJoin} WHERE ${sql.cohortWhere} AND f.status='scheduled' AND f.kickoff>${now} AND ${displayedSet} IS NOT NULL
+      ${sql.searchJoin} WHERE ${sql.cohortWhere} AND f.status='scheduled' AND f.kickoff>${now} AND ${sql.displayedSet} IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM FixtureLifecycleState life WHERE life.fixtureId=f.id AND life.actualStartedAt<=${now})
       ${after ? Prisma.sql`AND f.kickoff>=${after.kickoff} AND (f.kickoff>${after.kickoff} OR f.id>${after.id})` : Prisma.empty}
       ORDER BY f.kickoff,f.id LIMIT ${batchSize}`);

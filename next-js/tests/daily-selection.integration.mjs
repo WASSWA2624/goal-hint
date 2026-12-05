@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
 import test from 'node:test';
 import { getReportingDate, getReportingDayBounds } from '../src/domain/calendar.ts';
+import { preMatchBatchForecastDeadline, preMatchBatchWindow } from '../src/domain/pre-match-batch.ts';
 import { parseRuntimePolicy } from '../src/server/config/runtime-policy.ts';
 import { createDatabase } from '../src/server/database/client.ts';
 import { createFootballCatalogStore } from '../src/server/football/catalog-mysql-store.ts';
@@ -141,6 +142,63 @@ test('daily and hourly selection manifests and recovery on isolated genuine MySQ
       assert.equal((await noFetch.service.run(occurrence(0))).total, 2);
       assert.deepEqual((await store.inspect(result.runId)).manifest, manifest);
       assert.equal(await database.query((tx) => tx.durableJob.count({ where: { refreshRunId: result.runId } })), 2);
+    });
+    await t.test('the scoped 04:00 run uses two dates, preserves prior cycles and seals one replacement job per in-window fixture', async () => {
+      const dateOffset = 90, date = reportingDate(dateOffset), nextDate = reportingDate(dateOffset + 1);
+      const window = preMatchBatchWindow(date, date), scopedAt = window.startAt + 3_600_000;
+      const scope = { window, processNotBefore: window.prepareDeadlineAt };
+      const fixtures = [
+        [10051, window.firstKickoffAt - 60_000], [10052, window.firstKickoffAt],
+        [10053, window.endKickoffExclusive - 60_000], [10054, window.endKickoffExclusive],
+        [10055, window.endKickoffExclusive + day],
+      ].map(([id, start]) => catalogFixture(id, { competitionId: 39, kickoff: new Date(start).toISOString() }));
+      const base = selectionPolicy({ maxFixtures: 5000 });
+      const prior = await setup({ rows: fixtures, policy: base }).service.run(occurrence(dateOffset));
+      const byFixture = new Map((await store.inspect(prior.runId)).manifest.entries.map(entry => [entry.fixtureId, entry]));
+      const scopedClient = client => new Proxy(client, { get(target, property) {
+        if (property === '$queryRaw') return (query, ...values) => Array.isArray(query) && query[0] === 'SELECT UTC_TIMESTAMP(3) AS at'
+          ? Promise.resolve([{ at: new Date(scopedAt) }]) : target.$queryRaw(query, ...values);
+        return Reflect.get(target, property, target);
+      } });
+      let transactionError;
+      const scopedDatabase = {
+        query: operation => database.query(client => operation(scopedClient(client))),
+        transaction: (operation, options) => database.transaction(async client => {
+          try { return await operation(scopedClient(client)); }
+          catch (error) { transactionError = error; throw error; }
+        }, options),
+      };
+      const scopedStore = createMysqlDailySelectionStore(scopedDatabase, queue, { hourly: { localEvidence: false } });
+      const parsed = selectionPolicy({ ...base, preMatchBatch: scope });
+      const { provider, importer } = setup({ rows: fixtures, policy: parsed });
+      const service = createDailySelectionService({ policy: parsed, authority: selectionAuthority(), store: scopedStore, importer,
+        now: () => scopedAt, cutoff: { scheduleRun: async () => assert.fail('04:00 uses the hourly cutoff path') } });
+
+      const result = await service.runHourly(window.startAt).catch(error => { throw transactionError ?? error; });
+      assert.equal(result.total, 2);
+      const progress = await scopedStore.inspectPreMatchBatch(scope);
+      assert.equal(progress.runId, result.runId);
+      assert.equal(progress.manifest.sequence, `${date.replaceAll('-', '')}04`);
+      assert.deepEqual(progress.manifest.preMatchBatch, scope);
+      assert.equal(progress.manifest.partial, false);
+      assert.equal(progress.manifest.coverage.length, 7);
+      assert.deepEqual(progress.manifest.coverage.slice(0, 2).map(entry => entry.date), [date, nextDate]);
+      assert.ok(progress.manifest.coverage.slice(2).every(entry => entry.status === 'outside-pre-match-batch' && entry.importId === null));
+      assert.deepEqual(provider.network.map(entry => entry.url.searchParams.get('date')), [date, nextDate]);
+      assert.deepEqual(progress.manifest.entries.map(entry => entry.kickoffAt), [window.firstKickoffAt, window.endKickoffExclusive - 60_000]);
+      for (const [rank, entry] of progress.manifest.entries.entries()) {
+        const previous = byFixture.get(entry.fixtureId);
+        assert.ok(previous);
+        assert.equal(entry.cycleId, previous.cycleId);
+        assert.notEqual(entry.envelope.idempotencyKey, previous.envelope.idempotencyKey);
+        assert.equal(entry.envelope.notBefore, scope.processNotBefore + rank);
+        assert.equal(entry.envelope.expiresAt, preMatchBatchForecastDeadline(window));
+        assert.deepEqual(entry.envelope.payload.preMatchBatch, scope);
+        assert.equal(entry.envelope.refresh.runId, result.runId);
+      }
+      assert.equal((await service.runHourly(window.startAt)).runId, result.runId);
+      assert.equal(provider.network.length, 2);
+      assert.equal(await database.query(tx => tx.durableJob.count({ where: { refreshRunId: result.runId } })), 2);
     });
     await t.test('pagination failure retries without dispatch; restart resumes only incomplete dates and keeps receipts', async () => {
       let fail = true; const row = catalogFixture(1101, { kickoff: kickoff(2) });

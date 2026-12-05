@@ -91,6 +91,7 @@ export async function withPredictionPipeline(t, operation, instanceOptions) {
       GRANT SELECT, INSERT, UPDATE ON goal_hint_test.DailyRun TO 'cutoff_app'@'127.0.0.1';
       GRANT SELECT, INSERT, UPDATE (finishedAt, failure) ON goal_hint_test.DailyRunImport TO 'cutoff_app'@'127.0.0.1';
       GRANT SELECT, INSERT, UPDATE (jobId, jobState, terminalReason) ON goal_hint_test.RunFixture TO 'cutoff_app'@'127.0.0.1';
+      GRANT SELECT, INSERT, UPDATE ON goal_hint_test.SelectionFixtureInput TO 'cutoff_app'@'127.0.0.1';
       GRANT SELECT, INSERT, UPDATE (consumedRunId, previousVersion, kickoffAt, state, actor, evidenceRef, recordedAt, eligibleAfter) ON goal_hint_test.SelectionCycleEligibility TO 'cutoff_app'@'127.0.0.1';
       GRANT SELECT, INSERT, UPDATE ON goal_hint_test.DurableJob TO 'cutoff_app'@'127.0.0.1';
       GRANT SELECT, UPDATE ON goal_hint_test.DurableJobEnqueueLock TO 'cutoff_app'@'127.0.0.1';
@@ -113,19 +114,24 @@ export async function withPredictionPipeline(t, operation, instanceOptions) {
     const cohorts = new Map();
     async function cohort(date = '2026-10-09', cutoff = first, options = {}) {
       if (cohorts.has(date)) return cohorts.get(date);
-      const type = options.refresh?.type ?? `test.cutoff-refresh-${date}`, rawPolicy = selectionPolicy(); rawPolicy.refresh = { ...rawPolicy.refresh, type, ...options.refresh };
+      const type = options.refresh?.type ?? `test.cutoff-refresh-${date}`, rawPolicy = selectionPolicy(options.policy); rawPolicy.refresh = { ...rawPolicy.refresh, type, ...options.refresh };
       const rows = options.rows ?? Array.from({ length: 30 }, (_, index) => catalogFixture(3000 + index, {
         kickoff: index < 4 ? new Date(PUBLICATION_NOW + 301_000).toISOString()
           : index === 4 ? '2026-10-09T21:03:00Z' : '2026-10-12T12:00:00Z' }));
       const provider = createSyntheticCatalogAdapter({ respond: (url) => catalogResponse(url, rows.filter((row) => getReportingDate(Date.parse(row.fixture.date)) === url.searchParams.get('date'))) });
       const importer = createFootballCatalogImporter({ adapter: provider.adapter, store: catalog, authority: catalogSelectionAuthority, clock: provider.clock });
-      const store = createMysqlDailySelectionStore(a, queue), service = createDailySelectionService({ policy: rawPolicy,
-        authority: selectionAuthority(), store, importer, cutoff });
+      const selectionDatabase = options.policy?.preMatchBatch ? { ...a, query: (operation) => a.transaction(operation),
+        transaction: (operation, transactionOptions) => a.transaction(async (tx) => {
+          try { return await operation(tx); } catch (error) { t.diagnostic(String(error)); throw error; }
+        }, transactionOptions) } : a;
+      const store = createMysqlDailySelectionStore(selectionDatabase, queue, options.slotHour ? { hourly: { localEvidence: false } } : {});
+      const service = createDailySelectionService({ policy: rawPolicy, authority: selectionAuthority(), store, importer, cutoff, now: () => at });
       at = options.selectionAt ?? CATALOG_NOW;
       provider.clock.value = at;
       let selected;
       const dayOffset = Date.parse(date) - Date.parse('2026-10-09');
-      try { selected = await service.run(SELECTION_FOR + dayOffset); } finally { at = options.afterSelectionAt ?? PUBLICATION_NOW; }
+      try { selected = options.slotHour ? await service.runHourly(SELECTION_FOR + dayOffset + options.slotHour * 3_600_000)
+        : await service.run(SELECTION_FOR + dayOffset); } finally { at = options.afterSelectionAt ?? PUBLICATION_NOW; }
       const manifest = (await store.inspect(selected.runId)).manifest, leases = new Map();
       for (let index = 0; options.claim !== false && index < selected.total; index++) {
         const lease = await queue.claim(evidenceHash(`cutoff-owner:${type}:${index}`), [{ type, handlerVersion: 1 }]);

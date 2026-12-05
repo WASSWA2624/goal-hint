@@ -1,7 +1,7 @@
 import "server-only";
 
 import { localFeaturedBookmakerBetIds, type LocalFeaturedBookmakerQuotes } from "../../domain/local-featured-decision.ts";
-import { decideOfficialBestPick, officialBestPickDecisionSchema, officialBestPickDecisionVersion,
+import { decideOfficialBestPick, isOfficialBestPickDecision, officialBestPickDecisionSchema, officialBestPickDecisionVersion,
   officialBestPickQuoteIsCurrent, type FeaturedPickDecision, type OfficialBestPickDecision, type OfficialBestPickPolicy } from "../../domain/official-best-pick.ts";
 import { evidenceFingerprint, evidenceSerialize, freezeEvidence } from "../evidence/evidence-input.ts";
 import { Prisma } from "../generated/prisma/client.ts";
@@ -16,7 +16,7 @@ type DecisionOccurrence = Readonly<{ fixtureId: string; revisionId: string; cycl
 /** Use the bound double where MySQL's JSON number parser would round away an exact pick probability. */
 export function storedFeaturedDecisionDocument(body: string | null, decision: FeaturedPickDecision | undefined, path: "$" | "$.decision") {
   const json = Prisma.sql`JSON_EXTRACT(${body}, '$')`;
-  if (decision?.version !== officialBestPickDecisionVersion || decision.status !== "priced") return json;
+  if (!isOfficialBestPickDecision(decision) || decision.status !== "priced") return json;
   const probability = `${path}.probability`, highest = `${path}.highestEligibleProbability`;
   const exactProbability = Prisma.sql`CAST(${decision.probability} AS DOUBLE)`;
   const exactHighest = Prisma.sql`CAST(${decision.highestEligibleProbability} AS DOUBLE)`;
@@ -68,7 +68,7 @@ export async function appendOfficialBestPickRevision(tx: Prisma.TransactionClien
   const { fixtureId, revisionId, cycleId, kickoffAt, decisionAt, triggerKey } = input;
   const decisionVersion = officialBestPickDecisionVersion, id = evidenceFingerprint({ revisionId, triggerKey, decisionVersion });
   const [existing] = await tx.$queryRaw<CurrentDecisionRow[]>`SELECT *, integrity = SHA2(CAST(decisionJson AS CHAR CHARACTER SET utf8mb4), 256) AS valid
-    FROM OfficialBestPickRevision WHERE id = ${id}`;
+    FROM OfficialBestPickRevision WHERE revisionId = ${revisionId} AND triggerKey = ${triggerKey}`;
   if (existing) {
     if (existing.fixtureId !== fixtureId || existing.cycleId !== cycleId) return historyFail("invalid-state");
     return parseAudit(existing).decision;

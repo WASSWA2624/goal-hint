@@ -17,8 +17,10 @@ import { publicRecommendation } from "../../domain/recommendation-view.ts";
 const revisionPayloadSchema = z.strictObject({ markets: storedDetailSnapshotSchema.shape.markets,
   unavailableMarkets: storedDetailSnapshotSchema.shape.unavailableMarkets, analysis: storedDetailSnapshotSchema.shape.analysis });
 
-export const publicDetailCycle = (cycle: StoredCycle) => ({ id: cycle.id, ordinal: cycle.ordinal, state: cycle.state,
-  currentRevisionId: cycle.currentSetId, lockedRevisionId: cycle.lockedSetId, kickoffAt: cycle.kickoffAt, cutoffAt: cycle.cutoffAt,
+export const publicDetailCycle = (cycle: StoredCycle, embargoSetIds?: ReadonlySet<string>) => ({ id: cycle.id, ordinal: cycle.ordinal, state: cycle.state,
+  currentRevisionId: cycle.currentSetId && !embargoSetIds?.has(cycle.currentSetId) ? cycle.currentSetId : null,
+  lockedRevisionId: cycle.lockedSetId && !embargoSetIds?.has(cycle.lockedSetId) ? cycle.lockedSetId : null,
+  kickoffAt: cycle.kickoffAt, cutoffAt: cycle.cutoffAt,
   openedAt: cycle.openedAt, closedAt: cycle.closedAt, lockedAt: cycle.lockedAt, voidedAt: cycle.voidedAt,
   voidReason: cycle.state === "void" ? publicVoidReason(cycle.voidReason) : null });
 export const publicDetailRevision = (revision: StoredRevision) => ({ revisionId: revision.id, cycleId: revision.cycleId, runId: revision.runId,
@@ -57,7 +59,8 @@ export function publicRevisionAnalysis(revision: StoredRevision, evidence: Evide
 
 export async function publicDetailSnapshot(tx: Prisma.TransactionClient, revision: StoredRevision, cycle: StoredCycle,
   currentRevisionId: string | null, evidence: EvidenceSnapshot, asOf: number, cache?: PublicResponseCache,
-  readSettlement: SettlementProjectionReader = (fixtureId, cycleId) => storedSettlementProjection(tx, fixtureId, cycleId)): Promise<StoredDetailSnapshot> {
+  readSettlement: SettlementProjectionReader = (fixtureId, cycleId) => storedSettlementProjection(tx, fixtureId, cycleId),
+  embargoSetIds?: ReadonlySet<string>): Promise<StoredDetailSnapshot> {
   const historical = revision.id !== currentRevisionId;
   const applicability = cycle.state === "void" ? "void" : cycle.lockedSetId === revision.id ? "locked" : historical ? "historical" : "current";
   const load = async () => {
@@ -94,6 +97,6 @@ export async function publicDetailSnapshot(tx: Prisma.TransactionClient, revisio
       settledAt: current && status !== "pending" ? recorded.at : null, correctedAt, voidedAt: status === "void" ? cycle.voidedAt : null };
   });
   const recommendation = publicRecommendation(revision.candidate.audit.recommendation);
-  return { ...publicDetailRevision(revision), historical, applicability, cycle: publicDetailCycle(cycle), markets, unavailableMarkets, analysis, outcomes,
+  return { ...publicDetailRevision(revision), historical, applicability, cycle: publicDetailCycle(cycle, embargoSetIds), markets, unavailableMarkets, analysis, outcomes,
     ...(recommendation === undefined ? {} : { recommendation }) };
 }

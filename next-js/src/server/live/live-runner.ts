@@ -5,10 +5,11 @@ import { accountNotificationsFor } from "../members/account-notifications.ts";
 import { membersPurgeFor } from "../members/purge.ts";
 import { randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { calendarRules } from "../../domain/calendar.ts";
+import { calendarRules, getReportingDate, utcInstantFromEpochMilliseconds } from "../../domain/calendar.ts";
 import type { RuntimePolicy } from "../config/runtime-policy.ts";
 import { historyImportEnvelopes, latestHistoryImportSlot } from "../football/history-import-jobs.ts";
 import { forecastHistoryEnvelope, latestForecastHistorySlot } from "../football/forecast-history-preparation.ts";
+import { PRE_MATCH_BATCH_TYPE, reconcilePreMatchBatchStages } from "../football/pre-match-batch-job.ts";
 import { currentDayContextEnvelope, footballRefreshCadence } from "../football/current-day-refresh.ts";
 import { createJobRegistry } from "../jobs/job-registry.ts";
 import { createJobWorker } from "../jobs/job-worker.ts";
@@ -45,7 +46,7 @@ function accountRetryDelay(error: unknown, failures: number) {
 }
 
 async function scheduleSlipOddsRefresh(runtime: LiveRuntime, now: number, previous: number | null, log: (event: LiveEvent) => void) {
-  const slot = runtime.odds.slipRefreshEnabled ? dueSlipOddsRefreshSlot(now) : null;
+  const slot = !runtime.preMatchBatch && runtime.odds.slipRefreshEnabled ? dueSlipOddsRefreshSlot(now) : null;
   if (slot === null || slot === previous) return previous;
   try {
     const job = await runtime.enrichment.registry.enqueue(runtime.queue, slipOddsRefreshEnvelope(slot));
@@ -67,6 +68,7 @@ async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () =
   let quotaObservation: Readonly<{ periodId: string; at: number; remaining: number; used: number }> | null = null;
   let hourlyScheduled: number | null = null, historyScheduled = 0, forecastHistoryScheduled = -1;
   let currentDayScheduled = -1, recoveredForecastSlot = -1;
+  let batchReport: string | null = null;
   let historicalOddsScheduled = -1, oddsReconciliationScheduled = -1;
   let capacity: ReturnType<typeof assessLiveCapacity> | null = null, capacityWarning: string | null = null;
   type Poller = { controller: AbortController; done: Promise<void>; policy: unknown; stopped: boolean };
@@ -129,13 +131,25 @@ async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () =
       }
       const enrichmentMultiplier = capacity?.enrichmentMultiplier ?? 1;
       const occurrence = latestSelectionOccurrence(now);
-      if (occurrence !== scheduled) {
+      const batch = runtime.preMatchBatch?.windowForDate(getReportingDate(utcInstantFromEpochMilliseconds(now)));
+      if (batch) {
+        try {
+          const { prepare, process, policyMatches } = await reconcilePreMatchBatchStages(runtime.queue, batch, now);
+          const readiness = `${batch.date}:${prepare?.state ?? "waiting"}:${process?.state ?? "waiting"}:${policyMatches}`;
+          if (batchReport !== readiness) {
+            batchReport = readiness;
+            log({ event: "pre-match-batch", date: batch.date, mode: batch.mode, prepare: prepare?.state ?? "waiting",
+              process: process?.state ?? "waiting", policyMatches });
+          }
+        } catch (error) { log({ event: "pre-match-batch-schedule-failed", reason: reason(error) }); }
+      }
+      if (!runtime.preMatchBatch && occurrence !== scheduled) {
         try {
           const job = await runtime.queue.enqueue(dailySelectionEnvelope(occurrence, selectionTriggerBounds));
           scheduled = occurrence; log({ event: "selection-scheduled", scheduledFor: new Date(occurrence).toISOString(), state: job.state });
         } catch (error) { log({ event: "selection-schedule-failed", reason: reason(error) }); }
       }
-      if (runtime.hourlySelectionEnabled) {
+      if (!runtime.preMatchBatch && runtime.hourlySelectionEnabled) {
         const slot = latestHourlySelectionOccurrence(now);
         if (slot !== null && slot !== hourlyScheduled) {
           try {
@@ -145,7 +159,7 @@ async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () =
           } catch (error) { log({ event: "hourly-selection-schedule-failed", reason: reason(error) }); }
         }
       }
-      if (runtime.currentDayContextEnabled) {
+      if (!runtime.preMatchBatch && runtime.currentDayContextEnabled) {
         const interval = footballRefreshCadence.currentDay;
         const slot = Math.floor(now / interval) * interval;
         if (slot !== currentDayScheduled && slot % (interval * enrichmentMultiplier) === 0) {
@@ -156,14 +170,14 @@ async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () =
           } catch (error) { log({ event: "current-context-schedule-failed", reason: reason(error) }); }
         }
       }
-      if (runtime.enrichment.forecastHistoryEnabled && capacity?.archiveAllowed !== false) {
+      if (!runtime.preMatchBatch && runtime.enrichment.forecastHistoryEnabled && capacity?.archiveAllowed !== false) {
         const slot = latestForecastHistorySlot(now);
         if (slot !== forecastHistoryScheduled) try {
           await runtime.enrichment.registry.enqueue(runtime.queue, forecastHistoryEnvelope(slot));
           forecastHistoryScheduled = slot;
         } catch (error) { log({ event: "forecast-history-schedule-failed", reason: reason(error) }); }
       }
-      if (runtime.forecastRecovery) {
+      if (!runtime.preMatchBatch && runtime.forecastRecovery) {
         const slot = Math.floor(now / FORECAST_RECOVERY_INTERVAL_MS);
         if (slot !== recoveredForecastSlot) try {
           const report = await runtime.forecastRecovery.run();
@@ -173,7 +187,7 @@ async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () =
       }
       // Odds: the UTC day's catalog, then one import per EAT date for each 3-hour slot (nearest date first).
       // Durable idempotency keys make restarts, plan rebuilds and a retried tick re-enqueue the same rows.
-      if (runtime.odds.enabled) {
+      if (!runtime.preMatchBatch && runtime.odds.enabled) {
         const sweepMs = runtime.odds.sweepMs;
         const slot = latestOddsSlot(now, sweepMs);
         if (slot !== oddsScheduled && now >= slot + ODDS_SWEEP_OFFSET_MS && slot % (sweepMs * enrichmentMultiplier) === 0) {
@@ -233,7 +247,7 @@ async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () =
       }
       // Write-time staleness (and, without verified display rights, hiding every fresh price) makes no provider
       // calls, so it runs even while imports are off.
-      try {
+      if (!runtime.preMatchBatch) try {
         const expired = await runtime.odds.expire(500);
         if (expired > 0) log({ event: "odds-expired", fixtures: expired });
       } catch (error) { log({ event: "odds-expire-failed", reason: reason(error) }); }
@@ -312,6 +326,7 @@ export async function runLive(policy: RuntimePolicy, signal: AbortSignal, log: (
     const pollerStates = new Map<string, string>();
     try { runtime = await createLiveRuntime(policy, { localFootball,
       onForecastHistory: (report) => log({ event: "forecast-history-preparation", ...report }),
+      onPreMatchBatchCollectionFailure: (phase) => log({ event: "pre-match-batch-collection-failed", phase }),
       onHistoryDetailBatch: (report) => log({ event: "history-detail-batch", ...report }),
       onHourlyLookupFailure: (reason, fixtureCount) => log({ event: "hourly-fixture-reconcile-failed", reason, fixtureCount }),
       onForwardFixtureSweep: (report) => log({ event: "hourly-fixture-forward-sweep", ...report }),
@@ -380,7 +395,7 @@ export async function runLive(policy: RuntimePolicy, signal: AbortSignal, log: (
     let workerRegistries = Array.from({ length: workersPerRun }, (_, index) => index === 0 ? selectionRegistry : refreshAndCutoffRegistry);
     if (runtime.coordinated) {
       const definitions = runtime.registry.types.map(({ type, handlerVersion }) => runtime.registry.find(type, handlerVersion)!);
-      const isSelection = (type: string) => type === DAILY_SELECTION_TYPE || type === HOURLY_SELECTION_TYPE;
+      const isSelection = (type: string) => type === DAILY_SELECTION_TYPE || type === HOURLY_SELECTION_TYPE || type === PRE_MATCH_BATCH_TYPE;
       const forecast = createJobRegistry(definitions.filter(({ type }) => type === LIVE_REFRESH_TYPE));
       const schedules = createJobRegistry(definitions.filter(({ type }) => isSelection(type)));
       const cutoff = createJobRegistry(definitions.filter(({ type }) => !isSelection(type) && type !== LIVE_REFRESH_TYPE));
@@ -399,7 +414,7 @@ export async function runLive(policy: RuntimePolicy, signal: AbortSignal, log: (
       pollMs: 10_000, onEvent: (event) => {
         if (event.kind !== "claimed") log({ event: `enrichment-job-${event.kind}`, jobId: event.jobId?.slice(0, 12) ?? null, reason: event.reason });
       } }).run(stop);
-    const storedOdds = runtime.odds.projectAuthorizedStored().then((result) => {
+    const storedOdds = (runtime.preMatchBatch ? Promise.resolve(null) : runtime.odds.projectAuthorizedStored()).then((result) => {
       if (result) log({ event: "odds-retained-projected", ...result });
     }, (error) => log({ event: "odds-retained-projection-failed", reason: reason(error) }));
     const tasks = [...workers, enrichmentWorker, storedOdds,

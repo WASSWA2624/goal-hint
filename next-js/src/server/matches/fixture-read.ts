@@ -19,6 +19,7 @@ import { hasRequiredFinalPhase, verifiedFinalPhaseScores } from "../results/resu
 import { fixturePricesFromRows, minimumFixturePrice, storedFixturePrices, type FixturePriceRow } from "../odds/odds-read.ts";
 import { publicRecommendation, recommendationMarket } from "../../domain/recommendation-view.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
+import { forecastRunVisible, visibleForecastDisplay } from "./forecast-embargo.ts";
 
 const families = Object.keys(marketSelections) as MarketFamily[];
 const feedTeam = { select: { id: true, name: true, code: true, logoUrl: true } } as const;
@@ -30,7 +31,7 @@ const fixtureSelect = {
   resultState: { select: { resultId: true, lastVerifiedAt: true, nextCheckAt: true, delayReason: true } }, lifecycleState: { select: { issue: true } },
 } satisfies Prisma.FootballFixtureSelect;
 type FeedFixture = Prisma.FootballFixtureGetPayload<{ select: typeof fixtureSelect }>;
-type FeedPriceOptions = Readonly<{ prices?: boolean; preferRecommendation?: boolean; asOf?: UtcInstant }>;
+type FeedPriceOptions = Readonly<{ prices?: boolean; preferRecommendation?: boolean; asOf?: UtcInstant; embargoRunIds?: readonly string[] }>;
 type FeedFixtureSource = Readonly<{ fixture: FeedFixture; display: CycleDisplay | null; result: StoredFixtureResult | null;
   settlement: Pick<Awaited<ReturnType<typeof storedSettlementProjection>>, "result" | "cycles"> | null;
   refreshOutcome: string | null; jobState: string | null; priceRows: readonly FixturePriceRow[] }>;
@@ -49,21 +50,24 @@ export function publicVoidReason(reason: string | null, locale = "en") {
 export async function storedFeedFixture(tx: Prisma.TransactionClient, id: string, partialCoverage: boolean, window: InstantWindow, locale: string,
   options: FeedPriceOptions & Readonly<{ source?: FeedFixtureSource; display?: CycleDisplay | null; readSettlement?: SettlementProjectionReader }> = {}): Promise<StoredMatchFeedRecord> {
   const fixture = options.source?.fixture ?? await tx.footballFixture.findUniqueOrThrow({ where: { id }, select: fixtureSelect });
-  const messages = createMessages(locale), display = options.source ? options.source.display
-    : options.display !== undefined ? options.display : fixture.activeCycleId ? await storedCycleDisplay(tx, fixture.activeCycleId) : null;
+  const embargoRunIds = options.embargoRunIds ?? [];
+  const messages = createMessages(locale), display = visibleForecastDisplay(options.source ? options.source.display
+    : options.display !== undefined ? options.display : fixture.activeCycleId ? await storedCycleDisplay(tx, fixture.activeCycleId) : null, embargoRunIds);
   const cycle = display?.cycle ?? null, revision = display?.revision ?? null;
   if (fixture.id !== id || (options.source || options.display !== undefined) &&
     ((cycle?.id ?? null) !== fixture.activeCycleId || cycle && cycle.fixtureId !== id)) return historyFail("invalid-state");
-  const settlement = options.source ? options.source.settlement : cycle?.lockedSetId
+  const settlement = options.source ? options.source.settlement : revision && cycle?.lockedSetId
     ? await (options.readSettlement ?? ((fixtureId, cycleId) => storedSettlementProjection(tx, fixtureId, cycleId)))(id, cycle.id) : null;
   const result = options.source ? options.source.result
     : settlement?.result ?? (fixture.resultState?.resultId ? await storedFixtureResult(tx, id, fixture.resultState.resultId) : null);
-  const latest = !options.source && cycle ? await tx.predictionRefreshResult.findFirst({ where: { fixtureId: id, cycleId: cycle.id },
+  const visibleRun = embargoRunIds.length ? { runId: { notIn: [...embargoRunIds] } } : {};
+  const latest = !options.source && cycle ? await tx.predictionRefreshResult.findFirst({ where: { fixtureId: id, cycleId: cycle.id, ...visibleRun },
     orderBy: [{ selection: { run: { eatDate: "desc" } } }, { selection: { run: { slotHour: "desc" } } }, { fixtureVersion: "desc" }],
     select: { outcome: true } }) : null;
   const refreshOutcome = options.source ? options.source.refreshOutcome : latest?.outcome ?? null;
   const work = options.source ? { job: options.source.jobState ? { state: options.source.jobState } : null }
-    : cycle ? await tx.runFixture.findFirst({ where: { fixtureId: id, cycleId: cycle.id }, orderBy: [{ run: { eatDate: "desc" } }, { run: { slotHour: "desc" } }], select: { job: { select: { state: true } } } }) : null;
+    : cycle ? await tx.runFixture.findFirst({ where: { fixtureId: id, cycleId: cycle.id, ...visibleRun },
+      orderBy: [{ run: { eatDate: "desc" } }, { run: { slotHour: "desc" } }], select: { job: { select: { state: true } } } }) : null;
   const outside = fixture.kickoff !== null && fixture.kickoff.getTime() >= window.endExclusive;
   const updating = cycle?.state === "open" && work?.job && ["pending", "running"].includes(work.job.state);
   const delayed = refreshOutcome === "retained-previous" || work?.job && ["failed", "expired"].includes(work.job.state);
@@ -147,6 +151,7 @@ export async function storedFeedFixtures(tx: Prisma.TransactionClient, ids: read
   window: InstantWindow, locale: string, options: FeedPriceOptions = {}): Promise<StoredMatchFeedRecord[]> {
   if (!ids.length) return [];
   if (ids.length > 100 || new Set(ids).size !== ids.length) return historyFail("invalid-state");
+  const embargoRunIds = options.embargoRunIds ?? [];
   const fixtures = await tx.footballFixture.findMany({ where: { id: { in: [...ids] } }, select: fixtureSelect });
   const fixtureMap = new Map(fixtures.map((fixture) => [fixture.id, fixture]));
   if (fixtureMap.size !== ids.length || ids.some((id) => !fixtureMap.has(id))) return historyFail("invalid-state");
@@ -183,14 +188,15 @@ export async function storedFeedFixtures(tx: Prisma.TransactionClient, ids: read
     const cycle = cycleFromRows(row, scheduleMap.get(`${row.id}:${row.scheduleVersion}`) ?? null);
     const revisionId = shown.get(cycle.id), revision = revisionId ? revisions.get(revisionId) ?? null : null;
     if (revisionId && !revision || revision && (revision.fixtureId !== cycle.fixtureId || revision.cycleId !== cycle.id)) return historyFail("invalid-state");
-    displays.set(cycle.id, { cycle, mode: cycle.state === "open" ? "current" : cycle.state === "void" ? "void" : "locked", revision });
+    displays.set(cycle.id, { cycle, mode: cycle.state === "open" ? "current" : cycle.state === "void" ? "void" : "locked",
+      revision: revision && !embargoRunIds.includes(revision.runId) ? revision : null });
   }
   const resultIds = [...new Set(fixtures.flatMap((fixture) => fixture.resultState?.resultId ? [fixture.resultState.resultId] : []))];
   const resultRows = resultIds.length ? await tx.$queryRaw<HistoryRow[]>(Prisma.sql`SELECT r.*,
     r.integrity=SHA2(CAST(r.body AS CHAR),256) AS validIntegrity FROM FixtureResult r WHERE r.id IN (${Prisma.join(resultIds)})`) : [];
   const results = new Map(resultRows.map((row) => [String(row.id), fixtureResultFromRow(row)]));
   if (results.size !== resultIds.length) return historyFail("invalid-state");
-  const lockedIds = cycles.filter((cycle) => cycle.lockedSetId !== null).map((cycle) => cycle.id);
+  const lockedIds = cycles.filter((cycle) => cycle.lockedSetId !== null && displays.get(cycle.id)?.revision).map((cycle) => cycle.id);
   const settledRows = lockedIds.length ? await tx.$queryRaw<HistoryRow[]>(Prisma.sql`SELECT r.*,
     r.integrity=SHA2(CAST(r.body AS CHAR),256) AS validIntegrity FROM MarketSettlement p
     JOIN MarketSettlementRevision r ON r.id=p.revisionId AND r.fixtureId=p.fixtureId AND r.cycleId=p.cycleId AND r.family=p.family
@@ -205,7 +211,8 @@ export async function storedFeedFixtures(tx: Prisma.TransactionClient, ids: read
   const refreshRows = cycleIds.length ? await tx.$queryRaw<{ fixtureId: string; cycleId: string; outcome: string }[]>(Prisma.sql`
     SELECT r.fixtureId,r.cycleId,r.outcome FROM PredictionCycle c
     JOIN PredictionRefreshResult r ON r.id=(SELECT p.id FROM PredictionRefreshResult p JOIN DailyRun d ON d.id=p.runId
-      WHERE p.fixtureId=c.fixtureId AND p.cycleId=c.id ORDER BY d.eatDate DESC,d.slotHour DESC,p.fixtureVersion DESC LIMIT 1)
+      WHERE p.fixtureId=c.fixtureId AND p.cycleId=c.id AND ${forecastRunVisible(Prisma.sql`p.runId`, embargoRunIds)}
+      ORDER BY d.eatDate DESC,d.slotHour DESC,p.fixtureVersion DESC LIMIT 1)
     WHERE c.id IN (${Prisma.join(cycleIds)})`) : [];
   const refreshes = new Map(refreshRows.map((row) => {
     if (cycleMap.get(row.cycleId)?.fixtureId !== row.fixtureId) return historyFail("invalid-state");
@@ -214,7 +221,8 @@ export async function storedFeedFixtures(tx: Prisma.TransactionClient, ids: read
   const workRows = cycleIds.length ? await tx.$queryRaw<{ cycleId: string; jobState: string | null }[]>(Prisma.sql`
     SELECT c.id AS cycleId,j.state AS jobState FROM PredictionCycle c
     LEFT JOIN RunFixture rf ON rf.fixtureId=c.fixtureId AND rf.cycleId=c.id AND rf.runId=(SELECT r.runId
-      FROM RunFixture r JOIN DailyRun d ON d.id=r.runId WHERE r.fixtureId=c.fixtureId AND r.cycleId=c.id ORDER BY d.eatDate DESC,d.slotHour DESC LIMIT 1)
+      FROM RunFixture r JOIN DailyRun d ON d.id=r.runId WHERE r.fixtureId=c.fixtureId AND r.cycleId=c.id
+      AND ${forecastRunVisible(Prisma.sql`r.runId`, embargoRunIds)} ORDER BY d.eatDate DESC,d.slotHour DESC LIMIT 1)
     LEFT JOIN DurableJob j ON j.id=rf.jobId WHERE c.id IN (${Prisma.join(cycleIds)})`) : [];
   const work = new Map(workRows.map((row) => [row.cycleId, row.jobState]));
   const priceRows = (options.prices ?? publicPolicy.features.providerOdds) ? await tx.$queryRaw<(FixturePriceRow & { fixtureId: string })[]>(Prisma.sql`
@@ -230,7 +238,7 @@ export async function storedFeedFixtures(tx: Prisma.TransactionClient, ids: read
     if (display && display.cycle.fixtureId !== id) return historyFail("invalid-state");
     const result = fixture.resultState?.resultId ? results.get(fixture.resultState.resultId)! : null;
     if (result && result.fixtureId !== id) return historyFail("invalid-state");
-    const settlement = display?.cycle.lockedSetId ? { result, cycles: [projectSettlementCycle(fixture, result,
+    const settlement = display?.revision && display.cycle.lockedSetId ? { result, cycles: [projectSettlementCycle(fixture, result,
       fixture.lifecycleState?.issue ?? null, display.cycle, display.revision, settlements.get(display.cycle.id) ?? new Map())] } : null;
     return storedFeedFixture(tx, id, partialCoverage, window, locale, { ...options, source: { fixture, display, result, settlement,
       refreshOutcome: fixture.activeCycleId ? refreshes.get(fixture.activeCycleId) ?? null : null,

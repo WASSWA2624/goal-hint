@@ -8,6 +8,7 @@ import { parseDecimalOdds } from "../../domain/odds.ts";
 import { defaultOfficialBestPickPolicy } from "../../domain/official-best-pick.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
 import { normalizePhone } from "../../domain/phone.ts";
+import { preMatchBatchProcessReserve } from "../../domain/pre-match-batch.ts";
 import { androidAppLinkFingerprints } from "../../domain/slip-app-links.ts";
 import type { FlutterwaveSetupIssue } from "../../domain/subscription-settings.ts";
 import { deepFreeze } from "../shared/deep-freeze.ts";
@@ -214,6 +215,12 @@ const environmentSchema = z.object({
   GOAL_HINT_HISTORY_IMPORT_ENABLED: enabled.describe("Use true on the production football worker to resume historical imports under its verified spare quota."),
   GOAL_HINT_FOOTBALL_RESPONSE_ARCHIVE_ENABLED: enabled.describe("Use true on a qualified private football worker to retain replayable provider response envelopes."),
   GOAL_HINT_COORDINATED_FOOTBALL_ENABLED: enabled.describe("Enable qualified coordinated football work on the dedicated worker."),
+  GOAL_HINT_PRE_MATCH_BATCH_ENABLED: enabled.describe("Opt in to the dated pre-match batch on matching production football and Best Slips worker profiles."),
+  GOAL_HINT_PRE_MATCH_BATCH_EXCEPTION_DATE: optional(z.iso.date().refine(value => !value.startsWith("0000")))
+    .describe("Optional Kampala date in YYYY-MM-DD format for the one-off 04:00 batch and 07:00 release."),
+  GOAL_HINT_PRE_MATCH_BATCH_PROCESS_RESERVE_MINUTES: boundedCount(preMatchBatchProcessReserve.minimumMinutes,
+    preMatchBatchProcessReserve.maximumMinutes, preMatchBatchProcessReserve.defaultMinutes)
+    .describe("Minutes reserved for processing within the 150-minute pre-match batch, between 15 and 120."),
   GOAL_HINT_FOOTBALL_REQUESTS_PER_SECOND: boundedCount(1, operatingRules.football.requestsPerRollingSecond, operatingRules.football.requestsPerRollingSecond)
     .describe("Lower the shared API-Football rolling-second ceiling from 10."),
   GOAL_HINT_FOOTBALL_REQUESTS_PER_MINUTE: boundedCount(1, operatingRules.football.requestsPerRollingMinute, operatingRules.football.requestsPerRollingMinute)
@@ -416,6 +423,13 @@ function assemble(settings: z.output<typeof environmentSchema>) {
       footballResponseArchive: { enabled: settings.GOAL_HINT_FOOTBALL_RESPONSE_ARCHIVE_ENABLED },
       coordinatedFootball: { enabled: settings.GOAL_HINT_COORDINATED_FOOTBALL_ENABLED,
         forecastConcurrency: settings.GOAL_HINT_FOOTBALL_FORECAST_CONCURRENCY },
+      preMatchBatch: {
+        // The stored-only slips publisher has its own database role and authorization, without a football provider scope.
+        enabled: settings.GOAL_HINT_PRE_MATCH_BATCH_ENABLED && settings.NODE_ENV === "production" &&
+          settings.GOAL_HINT_DEPLOYMENT_ENVIRONMENT === "production",
+        exceptionDate: settings.GOAL_HINT_PRE_MATCH_BATCH_EXCEPTION_DATE,
+        processReserveMinutes: settings.GOAL_HINT_PRE_MATCH_BATCH_PROCESS_RESERVE_MINUTES,
+      },
       footballScheduler: {
         secondLimit: settings.GOAL_HINT_FOOTBALL_REQUESTS_PER_SECOND, minuteLimit: settings.GOAL_HINT_FOOTBALL_REQUESTS_PER_MINUTE,
         activePollMs: settings.GOAL_HINT_FOOTBALL_ACTIVE_POLL_SECONDS * 1_000,

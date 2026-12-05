@@ -43,7 +43,7 @@ export async function readOfficialFeedPerformance(tx: Prisma.TransactionClient, 
       SELECT STRAIGHT_JOIN f.id,f.kickoff,f.status
       ${sql.countJoins} ${sql.searchJoin}
       JOIN PredictionCycleOperation officialClose ON officialClose.cycleId=c.id AND officialClose.kind='close'
-        AND officialClose.fixtureId=f.id AND officialClose.revisionId=c.lockedSetId
+        AND officialClose.fixtureId=f.id AND officialClose.revisionId=${sql.displayedSet} AND officialClose.revisionId=c.lockedSetId
       WHERE ${sql.where} AND officialClose.featuredDecisionJson IS NOT NULL
         AND JSON_UNQUOTE(JSON_EXTRACT(officialClose.featuredDecisionJson,'$.decision.status'))='priced'
         ${after ? Prisma.sql`AND (f.kickoff>${after.kickoff} OR (f.kickoff=${after.kickoff} AND f.id>${after.id}))` : Prisma.empty}

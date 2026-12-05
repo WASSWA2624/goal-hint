@@ -46,6 +46,7 @@ export function createPredictionRefreshService(options: Readonly<{
   localOnly?: boolean;
   /** Optional bounded input imports before the immutable analysis cutoff is captured. */
   prepare?(member: RefreshMember, context: JobHandlerContext): Promise<void | Readonly<{ sources: readonly import("../evidence/evidence-contract.ts").EvidenceSource[]; research?: Readonly<{ status: "completed" | "denied"; reason: string | null }> }>>;
+  inputIssue?(member: RefreshMember): Promise<string | null>;
   models: Pick<ModelRegistry, "resolve">; evidence: Pick<ReturnType<typeof createEvidenceService>, "collect">;
   predictor: Pick<ReturnType<typeof createPredictorService>, "predict">;
   fallback: Pick<ReturnType<typeof createFallbackService>, "resolve" | "resolveWithoutProvider">;
@@ -127,6 +128,8 @@ export function createPredictionRefreshService(options: Readonly<{
         // Imports keep their original retrieval clocks. Analysis begins only after them.
         member = await options.store.loadMember(lease);
       }
+      const inputIssue = await options.inputIssue?.(member);
+      if (inputIssue) return finish("unavailable", inputIssue);
       let configured: RefreshPlan;
       try { configured = await options.configure(member, planned); }
       catch (error) {

@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { predictionRunOrder } from "../../domain/prediction-run-order.ts";
 import { addReportingDays, createPredictionWindow, getPublicationDeadline, getReportingDate, isInWindow, parseReportingDate, predictionWindowDays,
   utcInstantFromEpochMilliseconds, type PredictionWindowDays } from "../../domain/calendar.ts";
+import { preMatchBatchAllowsWork, preMatchBatchWorkDeadline } from "../../domain/pre-match-batch.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import { evidenceFingerprint, freezeEvidence } from "../evidence/evidence-input.ts";
 import { catalogScopeKey, parseCatalogImportRequest } from "../football/catalog-input.ts";
@@ -15,7 +16,7 @@ import type { CreateCycleInput } from "../predictions/history-contract.ts";
 import { createMysqlPredictionHistoryStore } from "../predictions/history-mysql-store.ts";
 import { coordinatedLiveDetailDefaults } from "../live-match/live-match-contract.ts";
 import { FORECAST_JOB_COALESCE_MS, forecastJobIdentity, observedForecastLineup } from "../refresh/forecast-orchestration.ts";
-import { DailySelectionError, selectionFail, type CycleSelectionEligibility, type DegradedSelectionAction,
+import { DailySelectionError, outsidePreMatchBatchCoverage, selectionFail, type CycleSelectionEligibility, type DegradedSelectionAction, type PreMatchBatchSelectionScope,
   type SelectionAuthority, type SelectionCoverage, type SelectionEntry, type SelectionImport,
   type SelectionLease, type SelectionManifest, type SelectionPolicy } from "./selection-contract.ts";
 import { parseCycleSelectionEligibility, parseSelection, parseSelectionPolicy, SELECTION_HOUR_MS } from "./selection-input.ts";
@@ -83,30 +84,40 @@ export function createMysqlDailySelectionStore(database: DatabaseRuntime, queue:
     }, { isolationLevel: "ReadCommitted", timeout: 60_000 }); }
     catch { if (failure) throw failure; return selectionFail("unavailable"); }
   }
-  async function recentFixtureDate(tx: Transaction, date: string, slot: number, observedThrough: number) {
+  async function recentFixtureDate(tx: Transaction, date: string, slot: number, observedThrough: number, observedSince = slot - 3 * SELECTION_HOUR_MS) {
     const selection = { kind: "fixtures", query: { date } } as const;
     const receipt = await tx.footballImport.findFirst({ where: {
       scopeKey: catalogScopeKey(selection), provider: "api-football", kind: "fixtures", status: "complete",
-      rejectedCount: 0, requestsDispatched: { gte: 1 }, observedAt: { gte: new Date(slot - 3 * SELECTION_HOUR_MS), lte: new Date(observedThrough) },
+      rejectedCount: 0, requestsDispatched: { gte: 1 }, observedAt: { gte: new Date(observedSince), lte: new Date(observedThrough) },
     }, orderBy: [{ observedAt: "desc" }, { sequence: "desc" }] });
     return receipt && verifiedFixtureDatePage(receipt, date) ? receipt : null;
   }
-  async function coverage(tx: Transaction, runId: string, runDate: string, days: PredictionWindowDays, slotHour: number): Promise<SelectionCoverage[]> {
+  async function coverage(tx: Transaction, runId: string, runDate: string, days: PredictionWindowDays, slotHour: number,
+    batch?: PreMatchBatchSelectionScope): Promise<SelectionCoverage[]> {
     const hourly = slotHour > 0;
     const slot = createPredictionWindow(parseReportingDate(runDate), days).startInclusive + slotHour * SELECTION_HOUR_MS;
     const attempts = await tx.dailyRunImport.findMany({ where: { runId }, orderBy: { attempt: "desc" } });
     const result: SelectionCoverage[] = [];
+    const observedThrough = batch ? await serverNow(tx) : slot;
     for (let offset = 0; offset < days; offset++) {
       const date = addReportingDays(parseReportingDate(runDate), offset);
+      // Retain the database's seven/eight-date manifest shape while sealing only two requested dates.
+      if (batch && offset >= 2) {
+        result.push({ date, status: outsidePreMatchBatchCoverage, importId: null, fixtureIds: [],
+          reasons: [outsidePreMatchBatchCoverage], missingCoverage: [], provenance: [] });
+        continue;
+      }
       const latest = attempts.find((row) => row.eatDate.toISOString().slice(0, 10) === date);
-      const imported = latest ? await tx.footballImport.findUnique({ where: { id: latest.id } }) :
-        hourly && offset > 0 && offset < (options.hourly?.reuseFutureDates ?? 0) ? await recentFixtureDate(tx, date, slot, slot) : null;
+      const imported = latest ? await tx.footballImport.findUnique({ where: { id: latest.id } })
+        : batch ? await recentFixtureDate(tx, date, slot, observedThrough, batch.window.startAt)
+        : hourly && offset > 0 && offset < (options.hourly?.reuseFutureDates ?? 0) ? await recentFixtureDate(tx, date, slot, slot) : null;
       const expected = { kind: "fixtures", query: { date } };
       if (imported && evidenceFingerprint(imported.selection) !== evidenceFingerprint(expected)) return selectionFail("unavailable");
-      const retained = hourly ? [] : await tx.footballFixture.findMany({ where: { provider: "api-football", eatDate: new Date(`${date}T00:00:00Z`) }, select: { id: true } });
+      const retained = hourly || batch ? [] : await tx.footballFixture.findMany({ where: { provider: "api-football", eatDate: new Date(`${date}T00:00:00Z`) }, select: { id: true } });
       const missing = imported ? strings(imported.missingCoverage) : ["date-not-retrieved"];
       result.push({ date, status: imported?.status ?? "failed", importId: imported?.id ?? null,
-        fixtureIds: [...new Set([...(imported && (!hourly || imported.status === "complete") ? strings(imported.fixtureIds) : []), ...retained.map((row) => row.id)])].sort(),
+        fixtureIds: [...new Set([...(imported && (!hourly && !batch || imported.status === "complete") ? strings(imported.fixtureIds) : []),
+          ...retained.map((row) => row.id)])].sort(),
         reasons: imported ? strings(imported.reasons) : [latest?.failure ?? "missing-import"],
         missingCoverage: imported?.status !== "complete" && missing.length === 0 ? ["date-retrieval-incomplete"] : missing,
         provenance: imported?.provenance ?? [] });
@@ -131,29 +142,51 @@ export function createMysqlDailySelectionStore(database: DatabaseRuntime, queue:
       const row = await tx.dailyRun.findUnique({ where: { id: runId } });
       if (!row) return null;
       const manifest = await storedSelectionManifest(tx, row);
+      const batch = row.selectionJson === null ? undefined : parseSelectionPolicy(row.selectionJson).preMatchBatch;
       return freezeEvidence({ manifest, total: row.totalJobs, completed: row.completedJobs,
         terminal: row.terminalJobs, coverage: manifest?.coverage ?? await coverage(tx, row.id, row.eatDate.toISOString().slice(0, 10),
-          predictionWindowDays(selectionRunWindow(row)), row.slotHour) });
+          predictionWindowDays(selectionRunWindow(row)), row.slotHour, batch) });
     });
   }
   return Object.freeze({
     inspect,
+    async inspectPreMatchBatch(batch: PreMatchBatchSelectionScope) {
+      const day = new Date(`${batch.window.date}T00:00:00Z`);
+      const slotHour = batch.window.mode === "exception" ? 4 : 0;
+      const row = await database.query(tx => tx.dailyRun.findUnique({ where: { eatDate_slotHour: { eatDate: day, slotHour } },
+        select: { id: true, selectionJson: true } }));
+      if (!row) return null;
+      if (row.selectionJson === null || evidenceFingerprint(parseSelectionPolicy(row.selectionJson).preMatchBatch ?? null) !== evidenceFingerprint(batch))
+        return selectionFail("conflicting-request");
+      const progress = await inspect(row.id);
+      return progress && { runId: row.id, ...progress };
+    },
     async acquire(runDate: string, policy: SelectionPolicy, ownerId: string, slotHour = 0): Promise<SelectionLease | null> {
       parseSelection(jobHash, ownerId);
       const window = createPredictionWindow(parseReportingDate(runDate), policy.windowDays ?? 7);
+      const batch = policy.preMatchBatch?.window;
       if (slotHour !== 0 && !options.hourly) return selectionFail("unauthorized");
-      const run = await history.createRun(runDate, window.startInclusive + slotHour * SELECTION_HOUR_MS, slotHour);
+      const slot = window.startInclusive + slotHour * SELECTION_HOUR_MS;
+      if (batch && (batch.date !== runDate || batch.startAt !== slot)) return selectionFail("invalid-request");
+      if (batch) {
+        const now = await database.query(serverNow);
+        if (!preMatchBatchAllowsWork(batch, now) || now >= batch.prepareDeadlineAt) return selectionFail("lost-lease");
+      }
+      const run = await history.createRun(runDate, slot, slotHour);
       return transact(async (tx) => {
         const row = await lockRun(tx, run.id), now = await serverNow(tx), hash = evidenceFingerprint(policy);
         if (row.selectionHash !== null && evidenceFingerprint(row.selectionJson) !== row.selectionHash) return selectionFail("unavailable");
-        if (row.selectionHash !== null && row.selectionHash !== hash && row.committedAt === null) return selectionFail("conflicting-request");
+        const original = row.selectionJson === null ? null : parseSelectionPolicy(row.selectionJson);
+        if (row.selectionHash !== null && row.selectionHash !== hash && (row.committedAt === null || batch || original?.preMatchBatch))
+          return selectionFail("conflicting-request");
         if (row.selectionHash !== null) selectionRunWindow(row);
         if (row.leaseExpiresAt !== null && row.leaseExpiresAt.getTime() > now) return null;
-        if (slotHour > 0 && row.committedAt === null && now >= window.startInclusive + (slotHour + 1) * SELECTION_HOUR_MS)
+        const deadline = batch ? batch.prepareDeadlineAt : slotHour > 0 ? slot + SELECTION_HOUR_MS : Infinity;
+        if (now >= deadline && (batch || row.committedAt === null))
           return selectionFail("lost-lease");
         if (row.committedAt !== null) {
           if (!await storedSelectionManifest(tx, row)) return selectionFail("unavailable");
-          const original = parseSelectionPolicy(row.selectionJson);
+          if (!original) return selectionFail("unavailable");
           await tx.dailyRun.update({ where: { id: row.id }, data: {
             ownerId, fence: { increment: 1 }, leaseExpiresAt: new Date(now + original.leaseMs) } });
           return freezeEvidence({ runId: row.id, ownerId, fence: row.fence + 1, leaseMs: original.leaseMs });
@@ -169,6 +202,7 @@ export function createMysqlDailySelectionStore(database: DatabaseRuntime, queue:
         const { row, now } = await assertOwned(tx, lease);
         const policy = row.selectionJson as unknown as SelectionPolicy;
         if (leaseMs !== policy.leaseMs) return selectionFail("invalid-request");
+        if (policy.preMatchBatch && now >= policy.preMatchBatch.window.prepareDeadlineAt) return selectionFail("lost-lease");
         await tx.dailyRun.update({ where: { id: row.id }, data: { leaseExpiresAt: new Date(now + leaseMs) } });
       });
     },
@@ -197,11 +231,15 @@ export function createMysqlDailySelectionStore(database: DatabaseRuntime, queue:
         if (row.committedAt !== null) return selectionFail("conflicting-request");
         const eatDate = new Date(`${parseReportingDate(date)}T00:00:00Z`);
         const window = selectionRunWindow(row);
-        if (date < window.runDate || date >= window.endDateExclusive || row.selectionHash !== evidenceFingerprint(policy)) return selectionFail("invalid-request");
+        const batch = policy.preMatchBatch?.window;
+        const lastDate = batch ? addReportingDays(window.runDate, 2) : window.endDateExclusive;
+        if (date < window.runDate || date >= lastDate || row.selectionHash !== evidenceFingerprint(policy)) return selectionFail("invalid-request");
+        if (batch && now >= batch.prepareDeadlineAt) return selectionFail("lost-lease");
         const previous = await tx.dailyRunImport.findFirst({ where: { runId: row.id, eatDate }, orderBy: { attempt: "desc" } });
         const slot = window.startInclusive + row.slotHour * SELECTION_HOUR_MS;
+        if (!previous && batch && await recentFixtureDate(tx, date, slot, now, batch.startAt)) return null;
         if (!previous && row.slotHour > 0 && date > window.runDate &&
-          date < addReportingDays(window.runDate, options.hourly?.reuseFutureDates ?? 0) && await recentFixtureDate(tx, date, slot, slot)) return null;
+          !batch && date < addReportingDays(window.runDate, options.hourly?.reuseFutureDates ?? 0) && await recentFixtureDate(tx, date, slot, slot)) return null;
         if (previous) {
           const receipt = await tx.footballImport.findUnique({ where: { id: previous.id } });
           if (receipt?.status === "complete") {
@@ -215,7 +253,7 @@ export function createMysqlDailySelectionStore(database: DatabaseRuntime, queue:
         }
         const id = randomUUID(), { deadlineMs, ...bounds } = policy.importBounds;
         if (row.slotHour > 0 && (previous?.attempt ?? 0) >= 2) return null;
-        const deadlineAt = row.slotHour === 0 ? now + deadlineMs
+        const deadlineAt = batch ? Math.min(now + deadlineMs, batch.prepareDeadlineAt) : row.slotHour === 0 ? now + deadlineMs
           : Math.min(now + deadlineMs, window.startInclusive + (row.slotHour + 1) * SELECTION_HOUR_MS);
         if (deadlineAt <= now) return null;
         const request = parseCatalogImportRequest({ id, selection: { kind: "fixtures", query: { date } },
@@ -259,9 +297,11 @@ export function createMysqlDailySelectionStore(database: DatabaseRuntime, queue:
     async commit(lease: SelectionLease, policy: SelectionPolicy, degradedAction: DegradedSelectionAction | null,
       confirmed: readonly string[] = [], recover = false): Promise<SelectionManifest> {
       const lifecycle = policy.forecastLifecycle;
+      const batch = policy.preMatchBatch;
+      if (batch && (confirmed.length > 0 || recover)) return selectionFail("invalid-request");
       const leadMs = lifecycle ? FORECAST_JOB_COALESCE_MS : policy.refreshLeadMs ?? 0;
       const requiredMissing = (dates: readonly SelectionCoverage[], hourly: boolean) =>
-        (hourly && lifecycle ? dates.slice(0, 1) : dates).some(({ status }) => status !== "complete");
+        (batch ? dates.slice(0, 2) : hourly && lifecycle ? dates.slice(0, 1) : dates).some(({ status }) => status !== "complete");
       const evidenceByFixture = new Map<string, { identity: string; fingerprint: string; evidenceReady: boolean }>();
       if (options.hourly?.localEvidence) {
         const prepared = await database.query(async (tx) => {
@@ -269,7 +309,7 @@ export function createMysqlDailySelectionStore(database: DatabaseRuntime, queue:
           if (run.committedAt !== null) return null;
           const at = await serverNow(tx);
           const window = selectionRunWindow(run);
-          const dates = await coverage(tx, run.id, window.runDate, policy.windowDays ?? 7, run.slotHour);
+          const dates = await coverage(tx, run.id, window.runDate, policy.windowDays ?? 7, run.slotHour, batch);
           if (degradedAction === null && requiredMissing(dates, run.slotHour > 0)) return null;
           const { ids, retainedOnly } = await selectionCandidateIds(tx, dates, confirmed, window, policy, at,
             recover && run.slotHour > 0 && degradedAction !== null);
@@ -277,7 +317,7 @@ export function createMysqlDailySelectionStore(database: DatabaseRuntime, queue:
           // The refresh job checks evidence independently. Recovery should not rebuild
           // fingerprints for every retained fixture before the bounded queue can commit.
           const candidates = await tx.footballFixture.findMany({ where: { id: { in: ids.filter((id) => !retainedOnly.has(id)) }, status: "scheduled",
-            kickoff: { gt: new Date(at + leadMs) },
+            kickoff: { gt: new Date(at + leadMs), ...(batch ? { gte: new Date(batch.window.firstKickoffAt), lt: new Date(batch.window.endKickoffExclusive) } : {}) },
             season: { competition: { providers: { some: { provider: "api-football", externalId: { in: policy.competitionIds.map(BigInt) } } } } } },
           select: { id: true, kickoff: true, homeTeamId: true, awayTeamId: true, season: { select: { competitionId: true } } } });
           return { at, candidates };
@@ -302,9 +342,11 @@ export function createMysqlDailySelectionStore(database: DatabaseRuntime, queue:
         const { row, now } = await assertOwned(tx, lease), known = await storedSelectionManifest(tx, row);
         if (known) return known;
         if (row.selectionHash !== evidenceFingerprint(policy)) return selectionFail("conflicting-request");
+        if (batch && now >= batch.window.prepareDeadlineAt) return selectionFail("lost-lease");
         const runDate = row.eatDate.toISOString().slice(0, 10), window = selectionRunWindow(row);
         const hourly = row.slotHour > 0;
-        const dates = await coverage(tx, row.id, runDate, policy.windowDays ?? 7, row.slotHour), partial = dates.some((date) => date.status !== "complete");
+        const dates = await coverage(tx, row.id, runDate, policy.windowDays ?? 7, row.slotHour, batch);
+        const partial = (batch ? dates.slice(0, 2) : dates).some(({ status }) => status !== "complete");
         if (degradedAction === null && requiredMissing(dates, hourly)) return selectionFail("incomplete-import");
         const { ids, retainedOnly, incompleteDates } = await selectionCandidateIds(tx, dates, confirmed, window, policy, now,
           recover && hourly && degradedAction !== null);
@@ -318,6 +360,7 @@ export function createMysqlDailySelectionStore(database: DatabaseRuntime, queue:
         if (capacity !== undefined) fixtures.sort((a, b) => (a.kickoff?.getTime() ?? Number.MAX_SAFE_INTEGER) -
           (b.kickoff?.getTime() ?? Number.MAX_SAFE_INTEGER) || a.id.localeCompare(b.id));
         const { now: selectedAt } = await assertOwned(tx, lease);
+        const batchNotBefore = batch ? Math.max(selectedAt + leadMs, batch.processNotBefore) : null;
         const inputByFixture = new Map<string, MaterialInput>();
         const lineups = new Map<string, string>();
         if (lifecycle) for (let offset = 0; offset < ids.length; offset += 500) {
@@ -340,11 +383,12 @@ export function createMysqlDailySelectionStore(database: DatabaseRuntime, queue:
           }
         }
         const forecastKey = (fixtureId: string, cycleId: string) => {
-          if (!lifecycle) return null;
+          if (!lifecycle) return batch ? evidenceFingerprint(["pre-match-batch", batch.window.date, fixtureId, cycleId]) : null;
           const input = inputByFixture.get(fixtureId);
           if (!input) return selectionFail("unavailable");
-          return forecastJobIdentity({ fixtureId, cycleId, scheduleHash: input.scheduleHash, evidenceHash: input.evidenceHash,
+          const identity = forecastJobIdentity({ fixtureId, cycleId, scheduleHash: input.scheduleHash, evidenceHash: input.evidenceHash,
             lineupHash: lineups.get(fixtureId) ?? null, ...lifecycle });
+          return batch ? evidenceFingerprint(["pre-match-batch", batch.window.date, identity]) : identity;
         };
         const cycles = fixtures.flatMap((fixture) => fixture.activeCycle?.state === "open" ? [fixture.activeCycle.id] : []);
         type PreviousJob = { cycleId: string; runId: string; kickoffAt: Date; sequence: bigint; jobId: string | null;
@@ -385,6 +429,11 @@ export function createMysqlDailySelectionStore(database: DatabaseRuntime, queue:
           if (!policy.eligibleStatuses.includes(fixture.status as "scheduled")) { exclude("status-ineligible"); continue; }
           if (fixture.kickoff === null || !isInWindow(utcInstantFromEpochMilliseconds(fixture.kickoff.getTime()), window)) { exclude("outside-window"); continue; }
           const kickoffAt = utcInstantFromEpochMilliseconds(fixture.kickoff.getTime()), cutoffAt = getPublicationDeadline(kickoffAt);
+          if (batch && batchNotBefore !== null) {
+            const deadline = preMatchBatchWorkDeadline(batch.window, kickoffAt);
+            if (deadline === null) { exclude("outside-pre-match-batch"); continue; }
+            if (deadline <= batchNotBefore) { exclude("pre-match-batch-too-close"); continue; }
+          }
           if (retainedOnly.has(fixtureId) && !incompleteDates.has(getReportingDate(kickoffAt))) { exclude("retained-scope-changed"); continue; }
           if (cutoffAt <= selectedAt) { exclude("cutoff-passed"); continue; }
           if (cutoffAt <= selectedAt + leadMs) { exclude("cutoff-too-close"); continue; }
@@ -477,10 +526,14 @@ export function createMysqlDailySelectionStore(database: DatabaseRuntime, queue:
           return false;
         }).map(({ entry, identity }, rank): SelectionEntry => {
           const refresh = { runId: row.id, fixtureId: entry.fixtureId, cycleId: entry.cycleId };
+          const cutoffAt = getPublicationDeadline(utcInstantFromEpochMilliseconds(entry.kickoffAt));
+          const expiresAt = batch ? Math.min(cutoffAt, preMatchBatchWorkDeadline(batch.window, entry.kickoffAt) ?? selectionFail("unavailable")) : cutoffAt;
+          const notBefore = batchNotBefore === null ? lifecycle ? selectedAt + FORECAST_JOB_COALESCE_MS : (hourly ? selectedAt : window.startInclusive) + rank
+            : Math.min(batchNotBefore + rank, expiresAt - 1);
           const envelope = parseJobEnvelope({ ...policy.refresh, version: 1, idempotencyKey: identity ?? evidenceFingerprint(refresh), refresh,
-            payload: { input: policy.refresh.payload, ...refresh, runDate, rank, ...(lifecycle ? { forecastLifecycle: lifecycle } : {}) },
-            notBefore: lifecycle ? selectedAt + FORECAST_JOB_COALESCE_MS : (hourly ? selectedAt : window.startInclusive) + rank,
-            expiresAt: getPublicationDeadline(utcInstantFromEpochMilliseconds(entry.kickoffAt)),
+            payload: { input: policy.refresh.payload, ...refresh, runDate, rank, ...(lifecycle ? { forecastLifecycle: lifecycle } : {}),
+              ...(batch ? { preMatchBatch: batch } : {}) },
+            notBefore, expiresAt,
             priority: lifecycle ? 128 : 255 - Math.min(rank, 255) });
           return { ...entry, rank, envelope };
         });
@@ -507,10 +560,11 @@ export function createMysqlDailySelectionStore(database: DatabaseRuntime, queue:
         }
         // Check ownership again after potentially long fixture work; all effects roll back on expiry.
         const { now: committedAt } = await assertOwned(tx, lease);
-        if (hourly && committedAt >= window.startInclusive + (row.slotHour + 1) * SELECTION_HOUR_MS) return selectionFail("lost-lease");
+        if (batch ? committedAt >= batch.window.prepareDeadlineAt
+          : hourly && committedAt >= window.startInclusive + (row.slotHour + 1) * SELECTION_HOUR_MS) return selectionFail("lost-lease");
         const manifest: SelectionManifest = { version: 1, runId: row.id, runDate, sequence: String(row.sequence), selectionHash: row.selectionHash!,
           startInclusive: window.startInclusive, endExclusive: window.endExclusive, committedAt, partial,
-          degradedAction: partial ? degradedAction : null, coverage: dates, exclusions, entries: selected };
+          degradedAction: partial ? degradedAction : null, coverage: dates, exclusions, entries: selected, ...(batch ? { preMatchBatch: batch } : {}) };
         await tx.dailyRunManifest.create({ data: { runId: row.id, manifestHash: evidenceFingerprint(manifest), manifestJson: json(manifest) } });
         await tx.dailyRun.update({ where: { id: row.id }, data: { committedAt: new Date(committedAt), partial, totalJobs: selected.length } });
         return freezeEvidence(manifest);
@@ -522,7 +576,8 @@ export function createMysqlDailySelectionStore(database: DatabaseRuntime, queue:
       for (const entry of manifest.entries) {
         // One transaction per entry avoids shard lock ordering and preserves recovery prefixes.
         await queue.withTransaction(async (enqueue, tx) => {
-          const { row } = await assertOwned(tx, lease);
+          const { row, now } = await assertOwned(tx, lease);
+          if (manifest.preMatchBatch && now >= manifest.preMatchBatch.window.prepareDeadlineAt) return selectionFail("lost-lease");
           const key = { runId: lease.runId, fixtureId: entry.fixtureId, cycleId: entry.cycleId };
           const stored = await tx.runFixture.findUniqueOrThrow({ where: { runId_fixtureId_cycleId: key } });
           if (evidenceFingerprint(stored.envelopeJson) !== evidenceFingerprint(entry.envelope) || stored.rank !== entry.rank ||

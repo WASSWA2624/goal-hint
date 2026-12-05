@@ -18,8 +18,8 @@ const quote = (marketKey, selection, odd, extras = {}) => {
 };
 const book = (bookmakerId, offers) => ({ bookmakerId, bookmakerName: `Book ${bookmakerId}`, offers });
 const quotes = (...bookmakers) => ({ fixtureId, kickoffAt, checkedAt: at - 2_000, provenance: "pre-match", bookmakers });
-const decide = (outcomes, offers, policy, additional = {}) => decideOfficialBestPick({ fixtureId, kickoffAt, decisionAt: at,
-  outcomes, quotes: offers, quotesPermitted: true, ...additional }, policy);
+const decide = (outcomes, offers, policy, additional = {}, version) => decideOfficialBestPick({ fixtureId, kickoffAt, decisionAt: at,
+  outcomes, quotes: offers, quotesPermitted: true, ...additional }, policy, version);
 
 test("best pick considers only exact current prices and keeps materially higher probability ahead of higher odds", () => {
   const over = outcome(goals, "over", 0.78), yes = outcome(btts, "yes", 0.62), unpriced = outcome(homeTotals, "under", 0.9);
@@ -53,7 +53,6 @@ test("the close-probability band is anchored to the maximum before confidence an
 test("faulty odds produce an explicit abstention without changing the model inputs", () => {
   const rows = [outcome(goals, "over", 0.8)];
   assert.equal(decide(rows, undefined).code, "NO_ELIGIBLE_BEST_PICK");
-  assert.equal(decide(rows, quotes(book(1, [quote(goals, "over", "1.05")]))).reason, "below-minimum-odds");
   assert.equal(decide(rows, quotes(book(1, [quote(goals, "over", "0.01")]))).reason, "no-comparable-quote");
   assert.equal(decide(rows, quotes(book(1, [quote(goals, "over", "1.30", { receiptId: undefined })]))).reason, "no-comparable-quote");
   assert.equal(decide(rows, quotes(book(1, [quote(goals, "under", "1.30")]))).reason, "no-comparable-quote");
@@ -64,4 +63,25 @@ test("faulty odds produce an explicit abstention without changing the model inpu
   const selected = decide(rows, quotes(book(1, [quote(goals, "over", "1.30")])));
   assert.equal(officialBestPickQuoteIsCurrent(selected.quote, kickoffAt, { ...selected.policy, quoteFreshnessMs: 60_000 }), false);
   assert.equal(rows[0].settlementProbabilities.win, 0.8);
+});
+
+test("v8 prefers odds strictly above 1.10 and uses the same ranking down to 1.01 when no preferred pick qualifies", () => {
+  const rows = [outcome(goals, "over", 0.98), outcome(btts, "yes", 0.75)];
+  const offers = quotes(book(1, [quote(goals, "over", "1.10"), quote(btts, "yes", "1.1001")]));
+  const preferred = decide(rows, offers);
+  assert.deepEqual([preferred.version, preferred.marketKey, preferred.quote.decimal, preferred.highestEligibleProbability, preferred.eligibleOutcomes],
+    ["local-featured-pre-match-v8", btts, "1.1001", 0.75, 1]);
+
+  const fallback = decide(rows, quotes(book(1, [quote(goals, "over", "1.01"), quote(btts, "yes", "1.08")])));
+  assert.deepEqual([fallback.marketKey, fallback.quote.decimal, fallback.highestEligibleProbability, fallback.eligibleOutcomes], [goals, "1.01", 0.98, 2]);
+  assert.equal(decide(rows, offers, undefined, { acceptQuote: (pick) => pick.marketKey === goals }).quote.decimal, "1.1");
+  assert.equal(decide([outcome(goals, "over", 0.98, 49)], offers).reason, "below-evidence-floor");
+  assert.equal(decide([rows[0]], quotes(book(1, [quote(goals, "over", "1.01", { receiptId: undefined })]))).reason, "no-comparable-quote");
+
+  const formerPolicy = { ...defaultOfficialBestPickPolicy, minimumOdds: "1.1" };
+  const historical = decide(rows, offers, formerPolicy, {}, "local-featured-pre-match-v7");
+  assert.deepEqual([historical.version, historical.marketKey, historical.quote.decimal, historical.eligibleOutcomes],
+    ["local-featured-pre-match-v7", goals, "1.1", 2]);
+  assert.deepEqual(officialBestPickDecisionSchema.parse(JSON.parse(JSON.stringify(historical))), historical);
+  assert.equal(decide([rows[0]], quotes(book(1, [quote(goals, "over", "1.05")])), formerPolicy).reason, "below-minimum-odds");
 });

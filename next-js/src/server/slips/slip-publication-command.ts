@@ -3,6 +3,8 @@ import "server-only";
 import { isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
 import { bestSlipPublicationHour } from "../../domain/best-slip-publication-hour.ts";
+import { parseReportingDate } from "../../domain/calendar.ts";
+import { preMatchBatchWindow } from "../../domain/pre-match-batch.ts";
 import { assertOperationAllowed, getRuntimePolicy, type EvidenceVerifier, type RuntimePolicy } from "../config/runtime-policy.ts";
 import { createDatabase, type DatabaseRuntime } from "../database/client.ts";
 import { loadOwnerApprovals, ownerEvidenceVerifier } from "../live/live-approvals.ts";
@@ -10,6 +12,7 @@ import { approvedOddsDisplay } from "../odds/public-odds-policy.ts";
 import { waitForSlipOddsRefresh } from "../odds/slip-odds-refresh-slot.ts";
 import { createDailySlipPublisher, runDailySlipPublisher } from "./daily-slip-publication.ts";
 import { SlipPublicationError } from "./published-slips.ts";
+import { activateBestSlipPlan, runPreMatchSlipPublisher } from "./staged-best-slip-plan.ts";
 
 export type SlipPublicationBinding = Readonly<{
   authorizeWorker(policy: RuntimePolicy): boolean | Promise<boolean>;
@@ -55,11 +58,22 @@ export async function runSlipPublicationCommand(args: readonly string[], signal:
   const database = createDatabase(policy, binding.verifyEvidence);
   try {
     if (await database.readiness() !== "ready") throw new SlipPublicationError("unavailable");
+    const onResult = (result: unknown) => process.stdout.write(JSON.stringify(result) + "\n");
+    const batch = policy.choices.preMatchBatch;
+    if (stored && batch.enabled) {
+      const exceptionDate = batch.exceptionDate == null ? undefined : parseReportingDate(String(batch.exceptionDate));
+      return await runPreMatchSlipPublisher({ signal, once, onResult,
+        windowForDate: date => preMatchBatchWindow(date, exceptionDate, batch.processReserveMinutes),
+        async activate(window) {
+          await authorize();
+          return activateBestSlipPlan({ database, verifyPublicOdds: () => approvedOddsDisplay(policy.choices.odds.rightsRef, binding.verifyEvidence) }, window);
+        } });
+    }
     const publisher = binding.createPublisher(database);
     await runDailySlipPublisher({ publish: async (hourAt) => {
       await authorize();
-      if (!stored || !policy.choices.odds.slipRefreshEnabled) return publisher.publish(hourAt);
       const slot = bestSlipPublicationHour(hourAt ?? Date.now());
+      if (!stored || !policy.choices.odds.slipRefreshEnabled) return publisher.publish(hourAt);
       const status = await waitForSlipOddsRefresh(slot.hourAt, async (id) => {
         const job = await database.query(db => db.durableJob.findUnique({ where: { id }, select: { state: true } }));
         return job?.state ?? null;
@@ -68,6 +82,6 @@ export async function runSlipPublicationCommand(args: readonly string[], signal:
       if (status !== "succeeded") return { day: slot.day, status: "unavailable", oddsRefresh };
       await authorize();
       return { ...await publisher.publish(slot.hourAt), oddsRefresh };
-    } }, signal, (result) => process.stdout.write(JSON.stringify(result) + "\n"), once);
+    } }, signal, onResult, once);
   } finally { await database.disconnect(); }
 }

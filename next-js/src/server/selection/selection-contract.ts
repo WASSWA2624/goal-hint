@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { PredictionWindowDays, ReportingDate } from "../../domain/calendar.ts";
+import type { PreMatchBatchWindow } from "../../domain/pre-match-batch.ts";
 import type { ApiFootballBounds } from "../football/api-football-contract.ts";
 import type { CatalogImportRequest } from "../football/catalog-contract.ts";
 import type { JobEnvelope } from "../jobs/job-contract.ts";
@@ -15,7 +16,9 @@ export class DailySelectionError extends Error {
   }
 }
 export const selectionFail = (reason: DailySelectionError["reason"]): never => { throw new DailySelectionError(reason); };
+export const outsidePreMatchBatchCoverage = "outside-pre-match-batch";
 export type DegradedSelectionAction = Readonly<{ actor: string; evidenceRef: string; policyRef: string }>;
+export type PreMatchBatchSelectionScope = Readonly<{ window: PreMatchBatchWindow; processNotBefore: number }>;
 export type SelectionPolicy = Readonly<{
   version: 1; evidenceRef: string; competitionIds: readonly number[]; eligibleStatuses: readonly ["scheduled"];
   degradationPolicyRef: string | null; retentionEvidenceRef: string; leaseMs: number;
@@ -30,6 +33,7 @@ export type SelectionPolicy = Readonly<{
   refreshLeadMs?: number;
   /** Sealed material identity and recovery policy for new coordinated runs. */
   forecastLifecycle?: ForecastLifecyclePolicy;
+  preMatchBatch?: PreMatchBatchSelectionScope;
   importBounds: Omit<ApiFootballBounds, "deadlineAt"> & Readonly<{ deadlineMs: number }>;
   refresh: Omit<JobEnvelope, "version" | "idempotencyKey" | "refresh" | "notBefore" | "expiresAt" | "priority">;
 }>;
@@ -57,5 +61,6 @@ export type SelectionManifest = Readonly<{
   version: 1; runId: string; runDate: string; sequence: string; selectionHash: string; startInclusive: number; endExclusive: number;
   committedAt: number; partial: boolean; degradedAction: DegradedSelectionAction | null;
   coverage: readonly SelectionCoverage[]; exclusions: readonly Readonly<{ fixtureId: string; reason: string }>[];
+  preMatchBatch?: PreMatchBatchSelectionScope;
   entries: readonly SelectionEntry[];
 }>;

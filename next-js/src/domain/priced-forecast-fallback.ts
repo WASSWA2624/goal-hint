@@ -12,7 +12,7 @@ const preferredPrice = parseDecimalOdds("1.10")!.scaled;
 const comparePrice = (left: bigint, right: bigint) => left > right ? -1 : Number(left < right);
 const compareText = (left: string, right: string) => left < right ? -1 : Number(left > right);
 
-/** Price tier first. Evidence scores compare only candidates with equivalent Local Engine sample support. */
+/** Rank eligible Local Engine outcomes by price tier and comparable evidence support. */
 export function rankPricedForecastFallback(input: FallbackInput): Candidate | null {
   const { outcomes, quotes, decisionAt } = input;
   if (!quotes || quotes.provenance !== "pre-match" && quotes.provenance !== "historical-pre-match" ||
@@ -23,6 +23,7 @@ export function rankPricedForecastFallback(input: FallbackInput): Candidate | nu
     bookmakerCounts.set(bookmakerId, (bookmakerCounts.get(bookmakerId) ?? 0) + 1);
   const bookmakers = quotes.bookmakers.filter(({ bookmakerId }) => bookmakerCounts.get(bookmakerId) === 1);
   const candidates = outcomes.flatMap((pick): Candidate[] => {
+    if (pick.source !== "local-engine") return [];
     const binding = verifiedLocalFeaturedBinding(pick.marketKey, pick.selection);
     if (!binding || !representedSettlement(pick.settlementProbabilities, binding.terms, pick.unrepresentedProbability)) return [];
     const offers = bookmakers.flatMap((book) => {
@@ -40,9 +41,8 @@ export function rankPricedForecastFallback(input: FallbackInput): Candidate | nu
   const highest = Math.max(...tier.map(({ pick }) => pick.settlementProbabilities.win));
   const band = tier.filter(({ pick }) => highest - pick.settlementProbabilities.win <=
     defaultOfficialBestPickPolicy.probabilityTieTolerance + Number.EPSILON);
-  const knownConfidence = ({ pick }: Candidate) => pick.source === "local-engine" ? pick.confidence : undefined;
-  const strongest = Math.max(...band.map((candidate) => knownConfidence(candidate) ?? -1));
-  return band.filter((candidate) => knownConfidence(candidate) === undefined || knownConfidence(candidate) === strongest)
+  const strongest = Math.max(...band.map(({ pick }) => pick.confidence ?? -1));
+  return band.filter(({ pick }) => pick.confidence === undefined || pick.confidence === strongest)
     .sort((left, right) => comparePrice(left.scaledPrice, right.scaledPrice) ||
       right.pick.settlementProbabilities.win - left.pick.settlementProbabilities.win ||
       compareText(left.pick.marketKey, right.pick.marketKey) || compareText(left.pick.selection, right.pick.selection))[0] ?? null;

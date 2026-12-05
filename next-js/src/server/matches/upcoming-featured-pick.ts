@@ -4,13 +4,11 @@ import { getPublicationDeadline } from "../../domain/calendar.ts";
 import type { FeaturedPrediction } from "../../domain/extended-markets.ts";
 import type { StoredFixtureSnapshot } from "../../domain/fixture-snapshot.ts";
 import { binaryFeaturedSettlement, decideLocalFeaturedPick, localFeaturedQuoteScopeReason } from "../../domain/local-featured-decision.ts";
-import { rankFixtureOutcomes } from "../../domain/market-ranking.ts";
 import type { AcceptedMarket } from "../../domain/markets.ts";
 import type { OfficialBestPickDecision } from "../../domain/official-best-pick.ts";
 import { marketDisplayName, marketDisplayPick } from "../../domain/prediction-label.ts";
 import { preMatchReferenceOddsFreshMs } from "../../domain/reference-odds.ts";
 import { createMessages } from "../../i18n/messages.ts";
-import { projectBookmakerOdds } from "../odds/bookmaker-odds-read.ts";
 import type { StoredCurrentBookmakerQuotes } from "../odds/odds-mysql-store.ts";
 import type { FeaturedGoalMarkets } from "../predictions/extended-market-read.ts";
 import type { Prisma } from "../generated/prisma/client.ts";
@@ -94,10 +92,10 @@ export function collectUpcomingLocalFeaturedCandidates(forecast: Readonly<{ mark
 }
 
 /** Use the same private, occurrence-scoped inputs for Matches and Match Details. */
-export function upcomingFeaturedPick(fixture: Pick<StoredFixtureSnapshot, "fixtureId" | "kickoffAt" | "status" | "forecast" | "marketOdds">,
+export function upcomingFeaturedPick(fixture: Pick<StoredFixtureSnapshot, "fixtureId" | "kickoffAt" | "status" | "forecast">,
   goals: FeaturedGoalMarkets | null | undefined, quotes: StoredCurrentBookmakerQuotes | null | undefined,
   decisionAt: number, quotesPermitted: boolean, official?: OfficialBestPickDecision): FeaturedPrediction | null {
-  const { fixtureId, kickoffAt, forecast, marketOdds } = fixture;
+  const { fixtureId, kickoffAt, forecast } = fixture;
   if (!forecast || fixture.status !== "scheduled" || kickoffAt === null) return null;
   const deadline = getPublicationDeadline(kickoffAt);
   if (decisionAt >= deadline || forecast.publishedAt > decisionAt || forecast.publishedAt >= deadline) return null;
@@ -106,12 +104,7 @@ export function upcomingFeaturedPick(fixture: Pick<StoredFixtureSnapshot, "fixtu
   const currentQuotes = quotes && decisionAt - quotes.checkedAt <= preMatchReferenceOddsFreshMs && quotes.provenance !== "historical-pre-match"
     && !localFeaturedQuoteScopeReason({ fixtureId, kickoffAt, decisionAt, quotes, quotesPermitted }) ? quotes : null;
   const candidates = collectUpcomingLocalFeaturedCandidates(forecast, goals);
-  if (!candidates) {
-    const timelyMarketOdds = quotesPermitted && marketOdds?.kind === "pre-match" && marketOdds.checkedAt <= decisionAt
-      && decisionAt - marketOdds.checkedAt <= preMatchReferenceOddsFreshMs ? marketOdds : null;
-    return rankFixtureOutcomes(forecast.markets, goals?.published ?? [], projectBookmakerOdds(currentQuotes, "pre-match"),
-      timelyMarketOdds, forecast.recommendation);
-  }
+  if (!candidates) return null;
   const decision = decideLocalFeaturedPick({ fixtureId, kickoffAt, decisionAt, outcomes: candidates.map(({ outcome }) => outcome),
     quotes: currentQuotes, quotesPermitted });
   if (decision.status !== "priced") return null;

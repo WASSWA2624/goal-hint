@@ -4,13 +4,13 @@ import { getPublicationDeadline, utcInstantFromEpochMilliseconds } from "../../d
 import { feedAutomaticMarketGroups, feedMarketPickIdentity, feedPicksForMarketGroup } from "../../domain/feed-market-picks.ts";
 import { isAnyProbability, probabilityFraction, type FeedQuery } from "../../domain/feed-query.ts";
 import { verifiedLocalFeaturedBinding, type LocalFeaturedQuote } from "../../domain/local-featured-decision.ts";
-import { decideOfficialBestPick, officialBestPickDecisionVersion, type OfficialBestPickDecision } from "../../domain/official-best-pick.ts";
+import { decideOfficialBestPick, isOfficialBestPickDecision, type OfficialBestPickDecision } from "../../domain/official-best-pick.ts";
 import { oddsDisplayHundredths, parseDecimalOdds } from "../../domain/odds.ts";
 import { getRuntimePolicy } from "../config/runtime-policy.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 import { storedCurrentBookmakerQuotes, storedCutoffCohortBookmakerQuotes } from "../odds/odds-mysql-store.ts";
 import { readFixturePickPredictions } from "../predictions/fixture-pick-store.ts";
-import { displayedSet, type feedSql } from "./feed-read.ts";
+import type { feedSql } from "./feed-read.ts";
 import { readFrozenLocalFeaturedPicks } from "./frozen-featured-picks.ts";
 import { officialPickOutcomes, readOfficialFeaturedDecisions } from "./official-best-pick-store.ts";
 
@@ -44,7 +44,7 @@ function projectAutomaticSelection(fixtureId: string, selection: Priced): FeedAu
     confidence: selection.confidence, priceDecimal: price.text, priceHundredths: oddsDisplayHundredths(price) };
 }
 
-/** Use the explicit automatic groups to scope a read-only v7 ranking in the same snapshot as list/count pagination. */
+/** Use the explicit automatic groups to scope the decision rules in the same snapshot as list/count pagination. */
 export async function readFeedAutomaticPicks(tx: Prisma.TransactionClient, query: FeedQuery, sql: ReturnType<typeof feedSql>,
   asOf: number, providerOdds: boolean): Promise<ReadonlyMap<string, FeedAutomaticPick>> {
   const selected = new Map<string, FeedAutomaticPick>();
@@ -66,7 +66,7 @@ export async function readFeedAutomaticPicks(tx: Prisma.TransactionClient, query
   const batchSize = 100;
   for (;;) {
     const fixtures: Candidate[] = await tx.$queryRaw(Prisma.sql`SELECT STRAIGHT_JOIN
-      f.id,c.id AS cycleId,${displayedSet} AS revisionId,f.kickoff,c.state AS cycleState
+      f.id,c.id AS cycleId,${sql.displayedSet} AS revisionId,f.kickoff,c.state AS cycleState
       ${sql.cohortJoins} ${sql.searchJoin}
       WHERE ${sql.cohortWhere} AND f.kickoff IS NOT NULL AND (
         (c.state='open' AND f.status='scheduled' AND c.cutoffAt>${now} AND f.kickoff>${now}
@@ -75,7 +75,7 @@ export async function readFeedAutomaticPicks(tx: Prisma.TransactionClient, query
           AND EXISTS (SELECT 1 FROM FixtureOddsState receipt WHERE receipt.fixtureId=f.id AND receipt.withdrawnAt IS NULL))
         OR (c.state IN ('closed','void') AND c.lockedSetId IS NOT NULL AND EXISTS (SELECT 1 FROM PredictionCycleOperation closed
           WHERE closed.cycleId=c.id AND closed.kind='close' AND closed.featuredDecisionJson IS NOT NULL))
-      ) AND EXISTS (SELECT 1 FROM FixturePickPrediction pick WHERE pick.revisionId=${displayedSet}
+      ) AND EXISTS (SELECT 1 FROM FixturePickPrediction pick WHERE pick.revisionId=${sql.displayedSet}
         AND pick.status='estimated' AND pick.source='local-engine' AND pick.marketKey IN (${Prisma.join(marketKeys)}))
       ${after ? Prisma.sql`AND (f.kickoff>${after.kickoff} OR (f.kickoff=${after.kickoff} AND f.id>${after.id}))` : Prisma.empty}
       ORDER BY f.kickoff,f.id LIMIT ${batchSize}`);
@@ -90,7 +90,7 @@ export async function readFeedAutomaticPicks(tx: Prisma.TransactionClient, query
     ]);
     const pointInTime = archived.flatMap((fixture) => {
       const decision = frozen.get(fixture.id);
-      return decision?.version === officialBestPickDecisionVersion && decision.status === "priced"
+      return isOfficialBestPickDecision(decision) && decision.status === "priced"
         ? [{ ...fixtureScope(fixture), decisionAt: decision.selectedAt }] : [];
     });
     const currentPriced = current.filter(({ id }) => currentQuotes.has(id)).map(({ revisionId }) => revisionId);
@@ -104,7 +104,7 @@ export async function readFeedAutomaticPicks(tx: Prisma.TransactionClient, query
       const { id, cycleId, revisionId } = fixture;
       const scope = fixtureScope(fixture), isCurrent = fixture.cycleState === "open";
       const original = frozen.get(id);
-      const archivedDecision = original?.version === officialBestPickDecisionVersion && original.status === "priced" ? original : undefined;
+      const archivedDecision = isOfficialBestPickDecision(original) && original.status === "priced" ? original : undefined;
       if (!isCurrent && !archivedDecision) continue;
       const currentQuote = currentQuotes.get(id);
       const quotes = isCurrent ? currentQuote && { ...currentQuote, provenance: "pre-match" as const } : archiveQuotes.get(id);
@@ -117,9 +117,10 @@ export async function readFeedAutomaticPicks(tx: Prisma.TransactionClient, query
       const outcomes = officialPickOutcomes(predictions.get(revisionId) ?? [], { ...scope, cycleId }).filter((outcome) =>
         identities.has(pickIdentity(outcome.marketKey, outcome.selection)) && requestedEstimate(query, outcome.settlementProbabilities.win, outcome.confidence));
       if (!outcomes.length) continue;
-      const policy = archivedDecision?.policy ?? localPolicies.get(revisionId)?.policy ?? getRuntimePolicy().choices.officialBestPick;
+      const saved = archivedDecision ?? localPolicies.get(revisionId);
+      const policy = saved?.policy ?? getRuntimePolicy().choices.officialBestPick;
       const decision = decideOfficialBestPick({ ...scope, decisionAt: archivedDecision?.selectedAt ?? asOf, outcomes, quotes,
-        quotesPermitted: true, acceptQuote }, policy);
+        quotesPermitted: true, acceptQuote }, policy, saved?.version);
       if (decision.status === "priced") selected.set(id, projectAutomaticSelection(id, decision));
     }
     if (fixtures.length < batchSize) break;
