@@ -483,6 +483,13 @@ publication. Keep the prior worker release available for rollback. Resolve the
 active release’s `node_modules` before pruning older packages, since compatible
 releases can share one installed dependency directory.
 
+When promoting a compatible release with the pre-match batch enabled, carry the
+matching football and Best Slips launcher settings forward together. Check the
+ordinary 01:45 Kampala supervision window and any dated exception after changing
+the version selectors. Keep the prior wrappers and cron entry available for a
+coordinated rollback. The web release must support the staged forecast embargo
+and the official decision versions the worker writes. [Batch operations](../../../implementation-docs/server-management-and-worker-optimization.md#pre-match-batch).
+
 For confirmed obsolete worker packages, run
 [`prune-hosted-workers.py`](../../scripts/prune-hosted-workers.py) as the hosted
 production account. Pass `--football FULL_COMMIT` or `--publisher FULL_COMMIT`

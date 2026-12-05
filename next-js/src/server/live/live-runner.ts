@@ -5,7 +5,7 @@ import { accountNotificationsFor } from "../members/account-notifications.ts";
 import { membersPurgeFor } from "../members/purge.ts";
 import { randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { calendarRules, getReportingDate, utcInstantFromEpochMilliseconds } from "../../domain/calendar.ts";
+import { calendarRules, getReportingDate, getReportingDayBounds, utcInstantFromEpochMilliseconds } from "../../domain/calendar.ts";
 import type { RuntimePolicy } from "../config/runtime-policy.ts";
 import { historyImportEnvelopes, latestHistoryImportSlot } from "../football/history-import-jobs.ts";
 import { forecastHistoryEnvelope, latestForecastHistorySlot } from "../football/forecast-history-preparation.ts";
@@ -58,6 +58,41 @@ async function scheduleSlipOddsRefresh(runtime: LiveRuntime, now: number, previo
   }
 }
 
+/** Batch handoffs must keep their own cadence while settlement or provider maintenance is in flight. */
+export async function schedulePreMatchBatches({ preMatchBatch, queue }: Pick<LiveRuntime, "preMatchBatch" | "queue">,
+  signal: AbortSignal, log: (event: LiveEvent) => void,
+  { now = Date.now, wait = pause }: { now?: () => number; wait?: typeof pause } = {}) {
+  if (!preMatchBatch) return;
+  let batchReport: string | null = null, lastFailure: string | null = null;
+  while (!signal.aborted) {
+    const at = now(), date = getReportingDate(utcInstantFromEpochMilliseconds(at));
+    const batch = preMatchBatch.windowForDate(date);
+    if (batch) {
+      try {
+        const { prepare, process, policyMatches } = await reconcilePreMatchBatchStages(queue, batch, at);
+        if (signal.aborted) break;
+        lastFailure = null;
+        const readiness = `${date}:${prepare?.state ?? "waiting"}:${process?.state ?? "waiting"}:${policyMatches}`;
+        if (batchReport !== readiness) {
+          batchReport = readiness;
+          log({ event: "pre-match-batch", date, mode: batch.mode, prepare: prepare?.state ?? "waiting",
+            process: process?.state ?? "waiting", policyMatches });
+        }
+      } catch (error) {
+        if (signal.aborted) break;
+        const failure = reason(error), key = `${date}:${failure}`;
+        if (lastFailure !== key) {
+          lastFailure = key;
+          log({ event: "pre-match-batch-schedule-failed", reason: failure });
+        }
+      }
+    }
+    const stageBoundary = batch ? [batch.startAt, batch.prepareDeadlineAt, batch.deadlineAt].find(boundary => boundary > at) : undefined;
+    const next = Math.min(at + MAINTENANCE_INTERVAL_MS, stageBoundary ?? getReportingDayBounds(date).endExclusive);
+    await wait(Math.min(MAINTENANCE_INTERVAL_MS, Math.max(1, next - now())), signal);
+  }
+}
+
 /** Maintenance cadence: provider-day rollover, fixture selection schedules, result
  * polling ownership, settlement and cache recovery. Visitor requests trigger none of it. */
 async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () => void, log: (event: LiveEvent) => void,
@@ -68,7 +103,6 @@ async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () =
   let quotaObservation: Readonly<{ periodId: string; at: number; remaining: number; used: number }> | null = null;
   let hourlyScheduled: number | null = null, historyScheduled = 0, forecastHistoryScheduled = -1;
   let currentDayScheduled = -1, recoveredForecastSlot = -1;
-  let batchReport: string | null = null;
   let historicalOddsScheduled = -1, oddsReconciliationScheduled = -1;
   let capacity: ReturnType<typeof assessLiveCapacity> | null = null, capacityWarning: string | null = null;
   type Poller = { controller: AbortController; done: Promise<void>; policy: unknown; stopped: boolean };
@@ -131,18 +165,6 @@ async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () =
       }
       const enrichmentMultiplier = capacity?.enrichmentMultiplier ?? 1;
       const occurrence = latestSelectionOccurrence(now);
-      const batch = runtime.preMatchBatch?.windowForDate(getReportingDate(utcInstantFromEpochMilliseconds(now)));
-      if (batch) {
-        try {
-          const { prepare, process, policyMatches } = await reconcilePreMatchBatchStages(runtime.queue, batch, now);
-          const readiness = `${batch.date}:${prepare?.state ?? "waiting"}:${process?.state ?? "waiting"}:${policyMatches}`;
-          if (batchReport !== readiness) {
-            batchReport = readiness;
-            log({ event: "pre-match-batch", date: batch.date, mode: batch.mode, prepare: prepare?.state ?? "waiting",
-              process: process?.state ?? "waiting", policyMatches });
-          }
-        } catch (error) { log({ event: "pre-match-batch-schedule-failed", reason: reason(error) }); }
-      }
       if (!runtime.preMatchBatch && occurrence !== scheduled) {
         try {
           const job = await runtime.queue.enqueue(dailySelectionEnvelope(occurrence, selectionTriggerBounds));
@@ -417,7 +439,7 @@ export async function runLive(policy: RuntimePolicy, signal: AbortSignal, log: (
     const storedOdds = (runtime.preMatchBatch ? Promise.resolve(null) : runtime.odds.projectAuthorizedStored()).then((result) => {
       if (result) log({ event: "odds-retained-projected", ...result });
     }, (error) => log({ event: "odds-retained-projection-failed", reason: reason(error) }));
-    const tasks = [...workers, enrichmentWorker, storedOdds,
+    const tasks = [...workers, enrichmentWorker, storedOdds, schedulePreMatchBatches(runtime, stop, log),
       maintain(runtime, stop, () => epoch.abort(), log, localFootball, slipOddsRefreshScheduled).finally(() => epoch.abort())];
     let failed = false;
     try { await Promise.all(tasks); }

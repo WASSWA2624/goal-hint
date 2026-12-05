@@ -11,6 +11,7 @@ import {
 import { durableJobId } from "../src/server/jobs/job-input.ts";
 import { createJobRegistry } from "../src/server/jobs/job-registry.ts";
 import { createPreMatchBatchWork, inspectPreMatchForecastJobs } from "../src/server/live/pre-match-batch-runtime.ts";
+import { schedulePreMatchBatches } from "../src/server/live/live-runner.ts";
 import { evidenceFingerprint } from "../src/server/evidence/evidence-input.ts";
 import { parseSelectionPolicy } from "../src/server/selection/selection-input.ts";
 import { createMysqlDailySelectionStore } from "../src/server/selection/selection-mysql-store.ts";
@@ -100,6 +101,47 @@ test("the durable stage scheduler opens preparation once and starts process from
   assert.equal((await reconcilePreMatchBatchStages(queue, preMatchBatchWindow(day), window.startAt)).policyMatches, false);
   assert.equal((await reconcilePreMatchBatchStages(queue, window, window.deadlineAt)).process.id, ready.process.id);
   assert.deepEqual(queue.writes, ["prepare", "process"]);
+});
+
+test("the independent scheduler wakes at the exact batch start and hands off once after preparation succeeds", async () => {
+  const window = preMatchBatchWindow(day, day), queue = stageQueue(), controller = new AbortController();
+  const logs = [], wakes = [];
+  const prepareId = durableJobId(preMatchBatchStageEnvelope(window, "prepare"));
+  let now = window.startAt - 5_000;
+  await schedulePreMatchBatches({ queue, preMatchBatch: { windowForDate: date => { assert.equal(date, day); return window; } } },
+    controller.signal, event => logs.push(event), { now: () => now, async wait(ms, signal) {
+      assert.equal(signal, controller.signal);
+      wakes.push(now + ms);
+      if (wakes.length === 1) assert.deepEqual(queue.writes, []);
+      if (wakes.length === 2) {
+        assert.equal(now, window.startAt);
+        assert.deepEqual(queue.writes, ["prepare"]);
+        queue.finish(await queue.inspect(prepareId), "succeeded");
+      }
+      if (wakes.length === 4) controller.abort();
+      now += ms;
+    } });
+  assert.deepEqual(wakes, [window.startAt, window.startAt + 30_000, window.startAt + 60_000, window.startAt + 90_000]);
+  assert.deepEqual(queue.writes, ["prepare", "process"]);
+  assert.deepEqual(logs.map(({ prepare, process }) => [prepare, process]), [["waiting", "waiting"], ["pending", "waiting"], ["succeeded", "pending"]]);
+});
+
+test("the independent scheduler retries a transient database failure without repeating identical logs", async () => {
+  const window = preMatchBatchWindow(day, day), queue = stageQueue(), controller = new AbortController();
+  const logs = [];
+  let now = window.startAt, attempts = 0, waits = 0;
+  const inspect = queue.inspect;
+  queue.inspect = async id => {
+    if (++attempts <= 2) throw new Error("Synthetic storage outage");
+    return inspect(id);
+  };
+  await schedulePreMatchBatches({ queue, preMatchBatch: { windowForDate: () => window } }, controller.signal,
+    event => logs.push(event.event), { now: () => now, async wait(ms) {
+      if (++waits === 3) controller.abort();
+      now += ms;
+    } });
+  assert.deepEqual(logs, ["pre-match-batch-schedule-failed", "pre-match-batch"]);
+  assert.deepEqual(queue.writes, ["prepare"]);
 });
 
 test("expired, failed and never recorded preparation cannot enqueue processing", async () => {
