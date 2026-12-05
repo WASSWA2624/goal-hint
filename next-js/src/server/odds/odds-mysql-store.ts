@@ -305,8 +305,12 @@ export function storedCurrentBookmakerQuotes(tx: Tx, fixtures: readonly Bookmake
   return storedBookmakerQuotes(tx, fixtures, asOf, false, betIds);
 }
 
+export function storedClosingBookmakerQuoteCohort(tx: Tx, fixtures: readonly BookmakerFixture[], asOf: number, betIds?: readonly number[]) {
+  return storedBookmakerQuotes(tx, fixtures, asOf, true, betIds);
+}
+
 export async function storedClosingBookmakerQuotes(tx: Tx, fixture: BookmakerFixture, asOf: number) {
-  return (await storedBookmakerQuotes(tx, [fixture], asOf, true)).get(fixture.fixtureId) ?? null;
+  return (await storedClosingBookmakerQuoteCohort(tx, [fixture], asOf)).get(fixture.fixtureId) ?? null;
 }
 
 type HistoricalManifest = Readonly<{ receiptId: string; policyHash: string; receivedAt: number; latestObservationAt: number;

@@ -13,7 +13,7 @@ import { minimumFixturePrice } from "../odds/odds-read.ts";
 import { selectionRunWindow, storedSelectionManifest } from "../selection/selection-read.ts";
 import { MatchFeedError } from "./feed-error.ts";
 import type { FeedSearch } from "./feed-search.ts";
-import { feedSelectedPickJoin } from "./feed-selected-picks.ts";
+import { feedSelectedPickJoin, verifiedProjectedOdds } from "./feed-selected-picks.ts";
 import type { FeedAutomaticPick } from "./feed-automatic-picks.ts";
 import type { FeedManualQuote } from "./feed-manual-quotes.ts";
 import { searchesPredictionOutcomes } from "./default-featured-scope.ts";
@@ -74,7 +74,7 @@ function liveProgressOrder(): Prisma.Sql {
 export function feedSql(query: FeedQuery, range: ReportingDateRange, competitionIds: readonly number[],
   providerOdds: boolean = publicPolicy.features.providerOdds, search: FeedSearch | null = null, completedOnly = false, publishedOnly = false,
   historyBefore: UtcInstant | null = null, publishedForecasts = publishedOnly, automaticPicks: readonly FeedAutomaticPick[] = [],
-  manualQuotes: readonly FeedManualQuote[] = [], embargoRunIds: readonly string[] = []) {
+  manualQuotes: readonly FeedManualQuote[] = [], embargoRunIds: readonly string[] = [], quoteAsOf?: number) {
   const visibleSet = visibleForecastSetSql(displayedSet, embargoRunIds);
   const hasStoredForecastAttempt = Prisma.sql`(rp.id IS NOT NULL OR EXISTS (
     SELECT 1 FROM PredictionRefreshResult attempt WHERE attempt.fixtureId=f.id AND attempt.cycleId=c.id
@@ -93,9 +93,11 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
   const pickSelection = preferRecommendation ? Prisma.sql`CASE WHEN ${chosen} THEN JSON_UNQUOTE(JSON_EXTRACT(rp.feedRecommendation,
     '$.selection')) ELSE m.selection END` : Prisma.sql`m.selection`;
   const exactOutcome = filtersPublishedFeedOutcomes(query) || publishedForecasts && searchesPredictionOutcomes(query);
+  const requireExactPrice = query.pricedFixturesOnly === true && searchesPredictionOutcomes(query);
   const replayScope = publishedForecasts && (exactOutcome || !isAnyMarkets(query.markets) ||
     !isAnyProbability(query.probability) || Boolean(query.odds) || query.picks === "only" || publishedOnly || query.sort.by === "probability");
-  const projected = exactOutcome || replayScope ? feedSelectedPickJoin(query, visibleSet, replayScope, providerOdds, exactOutcome, automaticPicks, manualQuotes) : null;
+  const projected = exactOutcome || replayScope ? feedSelectedPickJoin(query, visibleSet, replayScope, providerOdds, exactOutcome, automaticPicks, manualQuotes,
+    requireExactPrice ? quoteAsOf : undefined) : null;
   const displayUsesProjection = exactOutcome ? Prisma.sql`TRUE` : projected?.replayActive ?? Prisma.sql`FALSE`;
   const projectedOr = (value: Prisma.Sql, original: Prisma.Sql) => exactOutcome ? value
     : projected ? Prisma.sql`CASE WHEN ${displayUsesProjection} THEN ${value} ELSE ${original} END` : original;
@@ -131,6 +133,8 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
     ? Prisma.sql`f.status IN (${Prisma.join(playedFinalFixtureStatuses)})` : Prisma.sql`f.status=${query.status}`);
   const cohortFilters = [...filters];
   if (exactOutcome) filters.push(displayAvailable);
+  if (requireExactPrice) filters.push(providerOdds ? Prisma.sql`${displayPrice} IS NOT NULL` : Prisma.sql`FALSE`);
+  const currentBookmakerPrice = verifiedProjectedOdds(Prisma.sql`op`, Prisma.sql`f`, requireExactPrice ? quoteAsOf : undefined);
   // Rank a date-bounded set in one pass instead of running a sorting subquery
   // for every fixture in a large historical range. LIMIT/page never enters it.
   const joinsForFixtures = (ids?: readonly string[]) => {
@@ -147,7 +151,7 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
     LEFT JOIN (${ranked}) picked ON picked.fixtureId=f.id AND picked.pickRank=1
     LEFT JOIN MarketPrediction m USE INDEX (MarketPrediction_feed_choice_idx) ON m.setId=picked.setId AND m.family=picked.family
     ${providerOdds ? Prisma.sql`LEFT JOIN FixtureOddsPrice op ON op.fixtureId=f.id AND op.marketKey=m.family
-      AND op.selection=${pickSelection} AND op.stale=FALSE AND op.priceDecimal>=${minimumFixturePrice}` : Prisma.empty}
+      AND op.selection=${pickSelection} AND op.stale=FALSE AND op.priceDecimal>=${minimumFixturePrice} ${currentBookmakerPrice}` : Prisma.empty}
     ${projected?.join(Prisma.sql`${source} ${searchJoin}`, Prisma.sql`${Prisma.join(cohortFilters, " AND ")} ${fixtures}`) ?? Prisma.empty}`;
   };
   if (query.picks === "only" && !exactOutcome) filters.push(displayAvailable);
@@ -201,12 +205,12 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
   const countFamily = preferRecommendation
     ? Prisma.sql`CASE WHEN ${useRecommendation} THEN ${recommendedFamily} ELSE ${availableFamily} END`
     : availableFamily;
-  const countJoins = exactOutcome || isAnyProbability(query.probability) && !query.odds ? Prisma.sql`${cohortJoins}
+  const countJoins = exactOutcome || isAnyProbability(query.probability) && !query.odds && !requireExactPrice ? Prisma.sql`${cohortJoins}
     LEFT JOIN PredictionSet rp ON rp.id=${visibleSet}
     LEFT JOIN MarketPrediction m USE INDEX (MarketPrediction_feed_choice_idx) ON m.setId=rp.id AND m.family=${countFamily}
     ${projected?.join(Prisma.sql`${cohortJoins} ${searchJoin}`, Prisma.join(cohortFilters, " AND ")) ?? Prisma.empty}` : joins;
   const pageJoins = query.sort.by === "probability" ? joins
-    : projected || publishedOnly || query.picks === "only" || !isAnyProbability(query.probability) || (query.odds && providerOdds) ? countJoins : cohortJoins;
+    : projected || publishedOnly || query.picks === "only" || !isAnyProbability(query.probability) || requireExactPrice || (query.odds && providerOdds) ? countJoins : cohortJoins;
   return { joins, countJoins, pageJoins, joinsForFixtures, cohortJoins, cohortWhere: Prisma.join(cohortFilters, " AND "), searchJoin, scope, where: Prisma.join(filters, " AND "), order: ranking ? Prisma.sql`${ranking}, ${order}` : order,
     exact, exactOutcome, pickProbability, pickSelection, pickAvailable, displayAvailable, projectPick: projected !== null, displayUsesProjection,
     displayedSet: visibleSet, hasStoredForecastAttempt };

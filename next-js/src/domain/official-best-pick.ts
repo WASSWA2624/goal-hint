@@ -5,27 +5,33 @@ import { featuredNetReturnSchema, inspectExactLocalFeaturedQuote, localFeaturedD
 import { parseDecimalOdds } from "./odds.ts";
 import { preMatchReferenceOddsFreshMs } from "./reference-odds.ts";
 
-export const officialBestPickDecisionVersion = "local-featured-pre-match-v8";
-export const officialBestPickDecisionVersions = ["local-featured-pre-match-v7", officialBestPickDecisionVersion] as const;
+export const officialBestPickDecisionVersion = "local-featured-pre-match-v9";
+export const officialBestPickDecisionVersions = ["local-featured-pre-match-v7", "local-featured-pre-match-v8", officialBestPickDecisionVersion] as const;
 type OfficialBestPickDecisionVersion = typeof officialBestPickDecisionVersions[number];
 const preferredOddsThreshold = parseDecimalOdds("1.10")!.scaled;
-export const officialBestPickPolicySchema = z.strictObject({
+const minimumWinProbability = 0.5;
+const sharedPolicy = {
   minimumConfidence: z.number().min(0).max(100),
-  minimumOdds: z.string().refine((value) => parseDecimalOdds(value)?.text === value),
   probabilityTieTolerance: z.number().min(0).max(0.1),
   quoteFreshnessMs: z.number().int().positive().max(preMatchReferenceOddsFreshMs),
+};
+export const officialBestPickPolicySchema = z.strictObject({ ...sharedPolicy, minimumWinProbability: z.literal(minimumWinProbability) });
+const historicalPolicySchema = z.strictObject({
+  ...sharedPolicy, minimumOdds: z.string().refine((value) => parseDecimalOdds(value)?.text === value),
 });
 export type OfficialBestPickPolicy = Readonly<z.infer<typeof officialBestPickPolicySchema>>;
+type StoredOfficialPolicy = OfficialBestPickPolicy | Readonly<z.infer<typeof historicalPolicySchema>>;
 export const defaultOfficialBestPickPolicy: OfficialBestPickPolicy = Object.freeze({ minimumConfidence: 50,
-  minimumOdds: "1.01", probabilityTieTolerance: 0.01, quoteFreshnessMs: preMatchReferenceOddsFreshMs });
+  minimumWinProbability, probabilityTieTolerance: 0.01, quoteFreshnessMs: preMatchReferenceOddsFreshMs });
 
 const instant = z.number().int().nonnegative().max(253_402_300_799_999);
-const decisionBase = { version: z.literal(officialBestPickDecisionVersions), selectedAt: instant, policy: officialBestPickPolicySchema };
+const decisionBase = { version: z.literal(officialBestPickDecisionVersions), selectedAt: instant,
+  policy: z.union([officialBestPickPolicySchema, historicalPolicySchema]) };
 const identity = z.string().min(1).max(128);
 const modelVersion = z.string().min(1).max(512);
 const probability = z.number().min(0).max(1);
 const reasons = ["no-local-forecast", "below-evidence-floor", "odds-not-permitted", "no-verified-odds", "no-comparable-quote",
-  "below-minimum-odds", "unusable-modeled-outcome", "invalid-decision-time"] as const;
+  "below-win-probability-floor", "below-minimum-odds", "unusable-modeled-outcome", "invalid-decision-time"] as const;
 type AbstentionReason = typeof reasons[number];
 export const officialBestPickDecisionSchema = z.discriminatedUnion("status", [
   z.strictObject({ ...decisionBase, status: z.literal("priced"), marketKey: identity, selection: identity, probability,
@@ -33,15 +39,20 @@ export const officialBestPickDecisionSchema = z.discriminatedUnion("status", [
     quote: localFeaturedQuoteSchema, expectedNetReturn: featuredNetReturnSchema,
     reason: z.literal("probability-band-then-evidence-then-odds"),
     highestEligibleProbability: probability, eligibleOutcomes: z.number().int().positive(), supportingBookmakers: z.number().int().positive(),
-  }).refine((decision) => {
-    const binding = verifiedLocalFeaturedBinding(decision.marketKey, decision.selection), { quote, policy } = decision;
-    return !!binding && quote.betId === binding.betId && quote.betName === binding.betName && quote.providerSelection === binding.label &&
-      decision.confidence >= policy.minimumConfidence && decision.probability <= decision.highestEligibleProbability &&
-      withinProbabilityBand(decision.probability, decision.highestEligibleProbability, policy.probabilityTieTolerance) &&
-      officialBestPickQuoteIsEligible(quote, decision.selectedAt, policy);
   }),
   z.strictObject({ ...decisionBase, status: z.literal("abstained"), code: z.literal("NO_ELIGIBLE_BEST_PICK"), reason: z.enum(reasons) }),
-]);
+]).refine((decision) => {
+  const { policy, version } = decision;
+  const current = "minimumWinProbability" in policy;
+  if (current !== (version === officialBestPickDecisionVersion)) return false;
+  if (decision.status === "abstained") return true;
+  const { quote } = decision, binding = verifiedLocalFeaturedBinding(decision.marketKey, decision.selection);
+  return !!binding && quote.betId === binding.betId && quote.betName === binding.betName && quote.providerSelection === binding.label &&
+    (!current || decision.probability >= policy.minimumWinProbability) &&
+    decision.confidence >= policy.minimumConfidence && decision.probability <= decision.highestEligibleProbability &&
+    withinProbabilityBand(decision.probability, decision.highestEligibleProbability, policy.probabilityTieTolerance) &&
+    officialBestPickQuoteIsEligible(quote, decision.selectedAt, policy);
+});
 export type OfficialBestPickDecision = Readonly<z.infer<typeof officialBestPickDecisionSchema>>;
 export const featuredPickDecisionSchema = z.union([localFeaturedDecisionSchema, officialBestPickDecisionSchema]);
 export type FeaturedPickDecision = Readonly<z.infer<typeof featuredPickDecisionSchema>>;
@@ -56,15 +67,18 @@ type OfficialInput = Omit<FeaturedDecisionInput, "outcomes"> & Readonly<{
   acceptQuote?: (pick: OfficialOutcome, quote: LocalFeaturedQuote) => boolean;
 }>;
 
-export function officialBestPickQuoteIsCurrent(quote: LocalFeaturedQuote, asOf: number, policy: OfficialBestPickPolicy): boolean {
+export function officialBestPickQuoteIsCurrent(quote: LocalFeaturedQuote, asOf: number, policy: Pick<OfficialBestPickPolicy, "quoteFreshnessMs">): boolean {
   return Boolean(quote.snapshotId && quote.receiptId) && quote.observedAt <= quote.checkedAt && quote.checkedAt <= asOf &&
     asOf - quote.observedAt <= policy.quoteFreshnessMs &&
     (quote.providerUpdatedAt === null || quote.providerUpdatedAt <= quote.checkedAt && asOf - quote.providerUpdatedAt <= policy.quoteFreshnessMs);
 }
 
-export function officialBestPickQuoteIsEligible(quote: LocalFeaturedQuote, asOf: number, policy: OfficialBestPickPolicy): boolean {
-  const price = parseDecimalOdds(quote.decimal), minimum = parseDecimalOdds(policy.minimumOdds);
-  return !!price && !!minimum && price.scaled >= minimum.scaled && officialBestPickQuoteIsCurrent(quote, asOf, policy);
+export function officialBestPickQuoteIsEligible(quote: LocalFeaturedQuote, asOf: number, policy: StoredOfficialPolicy): boolean {
+  const price = parseDecimalOdds(quote.decimal);
+  if (!price || !officialBestPickQuoteIsCurrent(quote, asOf, policy)) return false;
+  if (!("minimumOdds" in policy)) return true;
+  const minimum = parseDecimalOdds(policy.minimumOdds);
+  return !!minimum && price.scaled >= minimum.scaled;
 }
 
 function withinProbabilityBand(probability: number, highest: number, tolerance: number) {
@@ -75,7 +89,7 @@ const lexical = (left: string, right: string) => left < right ? -1 : Number(left
 const comparePrice = (left: bigint, right: bigint) => left > right ? -1 : Number(left < right);
 
 /** Use one band anchored to the highest eligible estimate so near-ties cannot chain across larger gaps. */
-export function decideOfficialBestPick(input: OfficialInput, policy: OfficialBestPickPolicy = defaultOfficialBestPickPolicy,
+export function decideOfficialBestPick(input: OfficialInput, policy: StoredOfficialPolicy = defaultOfficialBestPickPolicy,
   version: OfficialBestPickDecisionVersion = officialBestPickDecisionVersion): OfficialBestPickDecision {
   const { decisionAt, kickoffAt, quotes, outcomes, quotesPermitted } = input;
   const base = { version, selectedAt: decisionAt, policy } as const;
@@ -85,6 +99,9 @@ export function decideOfficialBestPick(input: OfficialInput, policy: OfficialBes
   if (!outcomes.length) return abstain("no-local-forecast");
   const supported = outcomes.filter(({ confidence }) => Number.isInteger(confidence) && confidence >= policy.minimumConfidence && confidence <= 100);
   if (!supported.length) return abstain("below-evidence-floor");
+  const probabilityFloor = "minimumWinProbability" in policy ? policy.minimumWinProbability : 0;
+  const estimates = supported.filter(({ settlementProbabilities }) => settlementProbabilities.win >= probabilityFloor);
+  if (!estimates.length) return abstain("below-win-probability-floor");
   if (!quotesPermitted) return abstain("odds-not-permitted");
   if (!quotes || quotes.provenance !== "pre-match" && quotes.provenance !== "historical-pre-match" || localFeaturedQuoteScopeReason(input))
     return abstain("no-verified-odds");
@@ -92,9 +109,9 @@ export function decideOfficialBestPick(input: OfficialInput, policy: OfficialBes
   const occurrenceCounts = new Map<number, number>();
   for (const { bookmakerId } of quotes.bookmakers) occurrenceCounts.set(bookmakerId, (occurrenceCounts.get(bookmakerId) ?? 0) + 1);
   const books = quotes.bookmakers.filter(({ bookmakerId }) => occurrenceCounts.get(bookmakerId) === 1);
-  const minimumOdds = parseDecimalOdds(policy.minimumOdds)!.scaled;
+  const minimumOdds = "minimumOdds" in policy ? parseDecimalOdds(policy.minimumOdds)!.scaled : null;
   let comparableQuotes = 0, quotedAboveFloor = 0;
-  const candidates = supported.flatMap((pick) => {
+  const candidates = estimates.flatMap((pick) => {
     const binding = verifiedLocalFeaturedBinding(pick.marketKey, pick.selection);
     if (!binding) return [];
     const offers = books.flatMap((book) => {
@@ -105,14 +122,15 @@ export function decideOfficialBestPick(input: OfficialInput, policy: OfficialBes
     const best = offers[0];
     if (!best) return [];
     comparableQuotes++;
-    if (best.price.scaled < minimumOdds) return [];
+    if (minimumOdds !== null && best.price.scaled < minimumOdds) return [];
     quotedAboveFloor++;
     const expectedNetReturn = modeledFeaturedReturn(pick.settlementProbabilities, best.price, binding.terms, pick.unrepresentedProbability);
     if (expectedNetReturn === null || !featuredNetReturnSchema.safeParse(expectedNetReturn).success) return [];
     return [{ pick, expectedNetReturn, ...best, supportingBookmakers: offers.length }];
   });
   if (!candidates.length) return abstain(quotedAboveFloor ? "unusable-modeled-outcome" : comparableQuotes ? "below-minimum-odds" : "no-comparable-quote");
-  const preferred = version === officialBestPickDecisionVersion ? candidates.filter(({ price }) => price.scaled > preferredOddsThreshold) : [];
+  const preferred = version === "local-featured-pre-match-v7" ? [] : candidates.filter(({ price }) =>
+    version === officialBestPickDecisionVersion ? price.scaled >= preferredOddsThreshold : price.scaled > preferredOddsThreshold);
   const eligible = preferred.length ? preferred : candidates;
   const highest = Math.max(...eligible.map(({ pick }) => pick.settlementProbabilities.win));
   const chosen = eligible.filter(({ pick }) => withinProbabilityBand(pick.settlementProbabilities.win, highest, policy.probabilityTieTolerance))

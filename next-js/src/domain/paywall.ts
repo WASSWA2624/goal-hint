@@ -20,7 +20,7 @@ export function withoutPremiumFeedOracle(query: FeedQuery): FeedQuery {
   delete safe.minimumConfidence;
   delete safe.oddsRequired;
   const sort = safe.sort.by === "probability" ? matchFeedPageDefaults.sort : safe.sort;
-  return { ...safe, odds: null, picks: "all", probability: { min: 0, max: 100 }, sort, page: 1 };
+  return { ...safe, odds: null, picks: safe.picks === "only" ? "all" : safe.picks, probability: { min: 0, max: 100 }, sort, page: 1 };
 }
 const wireAccess = ({ tier, signedIn }: ContentAccess): ContentAccess => ({ tier, signedIn });
 const families = (items: readonly { market: { family: (typeof publicPolicy.markets)[number] } }[]) =>
@@ -43,7 +43,10 @@ export function gateFixture<T extends StoredFixtureSnapshot>(fixture: T, access:
 }
 
 export function gateFeedResponse(response: StoredMatchFeedResponse, access: ContentAccess): MatchFeedResponse {
-  return { ...response, records: access.tier === "full" ? response.records : response.records.map((record) => gateFixture(record, access)), access: wireAccess(access) };
+  if (access.tier === "full") return { ...response, access: wireAccess(access) };
+  const performance = response.performance && { ...response.performance };
+  if (performance) delete performance.provisional;
+  return { ...response, performance, records: response.records.map((record) => gateFixture(record, access)), access: wireAccess(access) };
 }
 
 export function gateDetailResponse(response: StoredMatchDetailResponse, access: ContentAccess): MatchDetailResponse {

@@ -39,14 +39,9 @@ async function readUpcomingOfficialDecisions(tx: Prisma.TransactionClient, fixtu
   return { applicable, expected, official };
 }
 
-export async function countUpcomingOfficialFeaturedPicks(tx: Prisma.TransactionClient, fixtures: readonly FeaturedOccurrence[], asOf: number) {
-  const { applicable, official } = await readUpcomingOfficialDecisions(tx, fixtures, asOf);
-  return applicable.filter(({ revisionId }) => official.get(revisionId)?.status === "priced").length;
-}
-
 /** Use one observed snapshot for the saved official selection and its priced fallback. */
 export async function readUpcomingFeaturedCoverage(tx: Prisma.TransactionClient, fixtures: readonly FeaturedOccurrence[],
-  asOf: number, oddsPermitted: boolean, locale = "en") {
+  asOf: number, oddsPermitted: boolean, locale = "en", includeFallback = true) {
   const eligible = new Set<string>();
   const available = new Map<string, FeaturedPrediction>();
   if (!oddsPermitted) return { eligible, available };
@@ -57,6 +52,7 @@ export async function readUpcomingFeaturedCoverage(tx: Prisma.TransactionClient,
     const pick = decision?.status === "priced" ? toFeaturedLocalDecision(decision, locale) : null;
     if (pick) available.set(fixtureId, pick);
   }
+  if (!includeFallback) return { eligible, available };
   const remaining = applicable.filter(({ fixtureId }) => !available.has(fixtureId)).map(({ fixtureId }) => fixtureId);
   for (const [fixtureId, pick] of await readPricedForecastFallbacks(tx, remaining, asOf, oddsPermitted, locale, expected))
     available.set(fixtureId, pick);
@@ -64,8 +60,8 @@ export async function readUpcomingFeaturedCoverage(tx: Prisma.TransactionClient,
 }
 
 export async function readUpcomingFeaturedOutcomes(tx: Prisma.TransactionClient, fixtures: readonly FeaturedOccurrence[],
-  asOf: number, oddsPermitted: boolean, locale = "en"): Promise<ReadonlyMap<string, FeaturedPrediction>> {
-  return (await readUpcomingFeaturedCoverage(tx, fixtures, asOf, oddsPermitted, locale)).available;
+  asOf: number, oddsPermitted: boolean, locale = "en", includeFallback = true): Promise<ReadonlyMap<string, FeaturedPrediction>> {
+  return (await readUpcomingFeaturedCoverage(tx, fixtures, asOf, oddsPermitted, locale, includeFallback)).available;
 }
 
 /** Reuse the accepted Local Engine distributions for display and read-only decision comparisons. */

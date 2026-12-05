@@ -32,7 +32,10 @@ export async function estimateOfficialBestPick(tx: Prisma.TransactionClient, occ
   if (!rows) return undefined;
   const outcomes = officialPickOutcomes(rows, occurrence);
   const quotesPermitted = options.oddsPermitted();
-  const quotes = quotesPermitted && outcomes.some(({ confidence }) => confidence >= options.policy.minimumConfidence) ? await loadQuotes() : undefined;
+  const { minimumConfidence, minimumWinProbability } = options.policy;
+  const hasEligibleEstimate = outcomes.some(({ confidence, settlementProbabilities }) =>
+    confidence >= minimumConfidence && settlementProbabilities.win >= minimumWinProbability);
+  const quotes = quotesPermitted && hasEligibleEstimate ? await loadQuotes() : undefined;
   return decideOfficialBestPick({ ...occurrence, outcomes, quotesPermitted, quotes }, options.policy);
 }
 

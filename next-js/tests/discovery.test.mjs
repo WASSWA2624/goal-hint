@@ -19,8 +19,8 @@ const today = parseReportingDate('2026-10-09');
 const approved = { deployment: 'production', index: true };
 const populated = { data: { records: [{}], state: 'ready' }, error: null };
 const query = values => parseFeedQuery(values, { today });
-const browsingQuery = values => applyFeedPageDefaults(query(values), values, today);
-const rollingQuery = (values = {}) => browsingQuery({ when: 'last-30-days', ...values });
+const browsingQuery = values => applyFeedPageDefaults(query(values), values, today, { dated: 'date' in values });
+const rollingQuery = (values = {}) => query({ when: 'last-30-days', dir: 'asc', ...values });
 
 test('search and social attribution redirects to a clean landing URL without changing application state', () => {
   const proxy = createDiscoveryProxy(() => approved);
@@ -99,7 +99,9 @@ test('canonical origin is fixed and genuine pagination retains its dated page id
   assert.equal(feedDiscovery(query({ page: '2' }), today).path, '/en/matches?page=2&picks=all&when=last-30-days&sort=kickoff');
   assert.equal(feedDiscovery(browsingQuery({ when: 'today' }), today).path, '/en/matches');
   assert.equal(feedDiscovery(query({ when: 'today', sort: 'kickoff' }), today).eligible, false);
-  assert.equal(feedDiscovery(browsingQuery({ when: 'tomorrow', page: '3', result: 'all' }), today).path, '/en/predictions/2026-10-10?page=3');
+  const tomorrow = feedDiscovery(browsingQuery({ when: 'tomorrow', page: '3', result: 'all' }), today);
+  assert.equal(tomorrow.eligible, false);
+  assert.match(tomorrow.path, /priced=1&picks=best/u);
   assert.equal(feedDiscovery(browsingQuery({ date: '2026-10-08' }), today).path, '/en/predictions/2026-10-08');
   for (const values of [{ q: '<script>' }, { league: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }, { status: 'live' },
     { market: 'total-goals' }, { market: 'match-result', sort: 'probability' }, { dir: 'desc' }, { when: 'next-7-days' }]) {

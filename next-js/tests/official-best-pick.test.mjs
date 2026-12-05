@@ -65,23 +65,45 @@ test("faulty odds produce an explicit abstention without changing the model inpu
   assert.equal(rows[0].settlementProbabilities.win, 0.8);
 });
 
-test("v8 prefers odds strictly above 1.10 and uses the same ranking down to 1.01 when no preferred pick qualifies", () => {
+test("v9 requires at least 50% outright-win probability before preferring odds of 1.10 or higher", () => {
+  const rows = [outcome(goals, "over", 0.98), outcome(btts, "yes", 0.5), outcome(homeTotals, "under", 0.49999999)];
+  const offers = quotes(book(1, [quote(goals, "over", "1.0999"), quote(btts, "yes", "1.10"), quote(homeTotals, "under", "2.50")]));
+  const decision = decide(rows, offers);
+  assert.deepEqual([decision.version, decision.marketKey, decision.probability, decision.quote.decimal, decision.eligibleOutcomes],
+    ["local-featured-pre-match-v9", btts, 0.5, "1.1", 1]);
+  assert.deepEqual(officialBestPickDecisionSchema.parse(JSON.parse(JSON.stringify(decision))), decision);
+  assert.equal(officialBestPickDecisionSchema.safeParse({ ...decision, probability: 0.49999999 }).success, false);
+  assert.equal(officialBestPickDecisionSchema.safeParse({ ...decision, version: "local-featured-pre-match-v8" }).success, false);
+  assert.equal(decide([rows[2]], offers).reason, "below-win-probability-floor");
+
+  const fallback = decide([rows[0], rows[2]], quotes(book(1, [quote(goals, "over", "1.01"), quote(homeTotals, "under", "2.50")])));
+  assert.deepEqual([fallback.marketKey, fallback.probability, fallback.quote.decimal], [goals, 0.98, "1.01"]);
+  assert.equal(decide([rows[0]], quotes(book(1, [quote(goals, "over", "1.00")]))).reason, "no-comparable-quote");
+});
+
+test("historical v7 and v8 replay their sealed price floors, with v8 preferring prices strictly above 1.10", () => {
+  const { minimumWinProbability: _minimumWinProbability, ...common } = defaultOfficialBestPickPolicy;
+  void _minimumWinProbability;
+  const v8Policy = { ...common, minimumOdds: "1.01" };
+  const v7Policy = { ...common, minimumOdds: "1.1" };
   const rows = [outcome(goals, "over", 0.98), outcome(btts, "yes", 0.75)];
   const offers = quotes(book(1, [quote(goals, "over", "1.10"), quote(btts, "yes", "1.1001")]));
-  const preferred = decide(rows, offers);
+  const preferred = decide(rows, offers, v8Policy, {}, "local-featured-pre-match-v8");
   assert.deepEqual([preferred.version, preferred.marketKey, preferred.quote.decimal, preferred.highestEligibleProbability, preferred.eligibleOutcomes],
     ["local-featured-pre-match-v8", btts, "1.1001", 0.75, 1]);
+  assert.deepEqual(officialBestPickDecisionSchema.parse(JSON.parse(JSON.stringify(preferred))), preferred);
 
-  const fallback = decide(rows, quotes(book(1, [quote(goals, "over", "1.01"), quote(btts, "yes", "1.08")])));
+  const fallback = decide(rows, quotes(book(1, [quote(goals, "over", "1.01"), quote(btts, "yes", "1.08")])), v8Policy, {}, "local-featured-pre-match-v8");
   assert.deepEqual([fallback.marketKey, fallback.quote.decimal, fallback.highestEligibleProbability, fallback.eligibleOutcomes], [goals, "1.01", 0.98, 2]);
   assert.equal(decide(rows, offers, undefined, { acceptQuote: (pick) => pick.marketKey === goals }).quote.decimal, "1.1");
   assert.equal(decide([outcome(goals, "over", 0.98, 49)], offers).reason, "below-evidence-floor");
   assert.equal(decide([rows[0]], quotes(book(1, [quote(goals, "over", "1.01", { receiptId: undefined })]))).reason, "no-comparable-quote");
 
-  const formerPolicy = { ...defaultOfficialBestPickPolicy, minimumOdds: "1.1" };
-  const historical = decide(rows, offers, formerPolicy, {}, "local-featured-pre-match-v7");
+  const historical = decide(rows, offers, v7Policy, {}, "local-featured-pre-match-v7");
   assert.deepEqual([historical.version, historical.marketKey, historical.quote.decimal, historical.eligibleOutcomes],
     ["local-featured-pre-match-v7", goals, "1.1", 2]);
   assert.deepEqual(officialBestPickDecisionSchema.parse(JSON.parse(JSON.stringify(historical))), historical);
-  assert.equal(decide([rows[0]], quotes(book(1, [quote(goals, "over", "1.05")])), formerPolicy).reason, "below-minimum-odds");
+  assert.equal(decide([rows[0]], quotes(book(1, [quote(goals, "over", "1.05")])), v7Policy, {}, "local-featured-pre-match-v7").reason, "below-minimum-odds");
+  const underHalf = decide([outcome(goals, "over", 0.49)], offers, v8Policy, {}, "local-featured-pre-match-v8");
+  assert.equal(underHalf.probability, 0.49);
 });

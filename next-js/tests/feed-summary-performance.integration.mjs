@@ -187,7 +187,8 @@ test('compact summaries match full stored feed counts and invalidate on genuine 
       assert.equal(comparedIds.size, 2, 'accepted search has its own summary identity even when all fixtures match');
       const noPicks = await list.query({ date: dates.from }, scope), zeroQuery = parseFeedQuery({ date: dates.from }, { today: date });
       assert.equal(noPicks.total, 52);
-      assert.deepEqual(emptyFeedPerformanceReply(zeroQuery, gateFeedResponse(noPicks, full))?.performance,
+      assert.equal(emptyFeedPerformanceReply(zeroQuery, gateFeedResponse(noPicks, full)), null);
+      assert.deepEqual((await stats.query({ date: dates.from }, officialScope)).performance,
         { total: 52, won: 0, lost: 0, pending: 0, void: 0, cancelled: 0, unavailable: 52, pricedFallbacks: 0, provisional: 0 });
       const recentList = gateFeedResponse(await list.query(dates, scope), full);
       assert.throws(() => checkedFeedPerformance({ performance: all, asOf: recentList.asOf,

@@ -30,7 +30,8 @@ test('period scope survives source updates and table selections while versions i
     assert.notEqual(selected.paginationVersion, baseline.paginationVersion);
   }
   for (const change of [{ search: 'Club' }, { countries: ['France'] }, { markets: ['total-goals'] },
-    { status: 'scheduled' }, { dates: { kind: 'date', date: '2026-10-08' } }, { zone: 'America/New_York' }]) {
+    { status: 'scheduled' }, { dates: { kind: 'date', date: '2026-10-08' } }, { zone: 'America/New_York' },
+    { picks: 'best' }, { pricedFixturesOnly: true }]) {
     const selected = await version({ ...query, ...change });
     assert.notEqual(selected.performanceVersion, baseline.performanceVersion);
     assert.notEqual(selected.performanceScope, baseline.performanceScope);
@@ -70,6 +71,7 @@ function database({ summaryOnly = false, cancelled = 0n } = {}) {
   const statements = [], ancillary = [];
   const tx = {
     publicCacheTag: { findMany: async () => [] },
+    dailyRun: { findMany: async () => { ancillary.push('embargo'); return []; } },
     async $queryRaw(statement) {
       statements.push(statement);
       if (statement.sql.includes('SUM(CASE WHEN m.available=TRUE')) return [{
@@ -85,7 +87,7 @@ function database({ summaryOnly = false, cancelled = 0n } = {}) {
   if (!summaryOnly) {
     tx.footballImport = { findMany: async () => { ancillary.push('coverage'); return []; } };
     tx.dailyRunImport = { findMany: async () => { ancillary.push('attempts'); return []; } };
-    tx.dailyRun = { findUnique: async () => { ancillary.push('run'); return null; } };
+    tx.dailyRun.findUnique = async () => { ancillary.push('run'); return null; };
   }
   const options = [];
   return { runtime: { transaction: async (read, config) => { options.push(config); return read(tx); } }, statements, ancillary, options };
@@ -122,8 +124,8 @@ test('lean summaries retain exact feed counts, query filters, cohort versions an
   assert.deepEqual(leanCount.values, fullCount.values);
   assert.equal(full.statements.length, 4);
   assert.equal(lean.statements.length, 2, 'only cohort counts and the bounded settlement audit are read');
-  assert.deepEqual(full.ancillary, ['coverage', 'attempts', 'run']);
-  assert.deepEqual(lean.ancillary, []);
+  assert.deepEqual(full.ancillary, ['embargo', 'coverage', 'attempts', 'run']);
+  assert.deepEqual(lean.ancillary, ['embargo']);
   assert.deepEqual(full.options, [{ isolationLevel: 'RepeatableRead', maxWait: 5000, timeout: 30_000 }]);
   assert.deepEqual(lean.options, [{ isolationLevel: 'RepeatableRead', maxWait: 10_000, timeout: 90_000 }]);
   assert.deepEqual(Object.keys(summary).sort(), ['asOf', 'paginationVersion', 'performance', 'performanceScope', 'total']);

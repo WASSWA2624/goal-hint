@@ -4,7 +4,6 @@ import { isIP } from "node:net";
 import { z } from "zod";
 import { calendarRules } from "../../domain/calendar.ts";
 import { marketRules } from "../../domain/markets.ts";
-import { parseDecimalOdds } from "../../domain/odds.ts";
 import { defaultOfficialBestPickPolicy } from "../../domain/official-best-pick.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
 import { normalizePhone } from "../../domain/phone.ts";
@@ -205,8 +204,6 @@ const environmentSchema = z.object({
   GOAL_HINT_ODDS_BOOKMAKER_SCOPE: z.enum(["primary", "all"]).default("primary")
     .describe("Use primary (default) or all for pre-match odds imports. The primary bookmaker still supplies the reviewed projection."),
   GOAL_HINT_OFFICIAL_MIN_CONFIDENCE: boundedCount(0, 100, defaultOfficialBestPickPolicy.minimumConfidence),
-  GOAL_HINT_OFFICIAL_MIN_ODDS: optional(z.string().transform((value) => parseDecimalOdds(value)?.text)
-    .pipe(z.string())).transform((value) => value ?? defaultOfficialBestPickPolicy.minimumOdds),
   GOAL_HINT_OFFICIAL_PROBABILITY_TIE_BP: boundedCount(0, 1_000, defaultOfficialBestPickPolicy.probabilityTieTolerance * 10_000),
   GOAL_HINT_OFFICIAL_ODDS_FRESH_MINUTES: boundedCount(1, defaultOfficialBestPickPolicy.quoteFreshnessMs / 60_000,
     defaultOfficialBestPickPolicy.quoteFreshnessMs / 60_000),
@@ -414,8 +411,8 @@ function assemble(settings: z.output<typeof environmentSchema>) {
         bookmakerScope: settings.GOAL_HINT_ODDS_BOOKMAKER_SCOPE,
         rightsRef: settings.GOAL_HINT_FOOTBALL_ODDS_RIGHTS_REF,
       },
-      officialBestPick: { minimumConfidence: settings.GOAL_HINT_OFFICIAL_MIN_CONFIDENCE,
-        minimumOdds: settings.GOAL_HINT_OFFICIAL_MIN_ODDS, probabilityTieTolerance: settings.GOAL_HINT_OFFICIAL_PROBABILITY_TIE_BP / 10_000,
+      officialBestPick: { ...defaultOfficialBestPickPolicy, minimumConfidence: settings.GOAL_HINT_OFFICIAL_MIN_CONFIDENCE,
+        probabilityTieTolerance: settings.GOAL_HINT_OFFICIAL_PROBABILITY_TIE_BP / 10_000,
         quoteFreshnessMs: settings.GOAL_HINT_OFFICIAL_ODDS_FRESH_MINUTES * 60_000 },
       teamCodes: { enabled: settings.GOAL_HINT_TEAM_CODES_IMPORT_ENABLED },
       liveDetails: { enabled: settings.GOAL_HINT_LIVE_DETAILS_ENABLED },
@@ -485,8 +482,8 @@ function databaseApprovalRequired(policy: RuntimePolicy, migration = false): boo
   return policy.mode === "production" || (target !== null && !isLoopbackDatabaseHost(new URL(target.read()).hostname));
 }
 
-// Message-gateway settings retired with one-time codes (068): env files that still carry them keep starting, and nothing reads them.
-const retiredSetting = /^GOAL_HINT_(?:ADMIN_PASSWORD_HASH|(?:SMS|WHATSAPP)_[A-Z_]+|(?:MTN_MOMO|AIRTEL_MONEY)_(?:NUMBER|NAME|MENU_SHORTCUT))$/u;
+// Allow existing environment files to retain retired settings during rollout.
+const retiredSetting = /^GOAL_HINT_(?:ADMIN_PASSWORD_HASH|OFFICIAL_MIN_ODDS|(?:SMS|WHATSAPP)_[A-Z_]+|(?:MTN_MOMO|AIRTEL_MONEY)_(?:NUMBER|NAME|MENU_SHORTCUT))$/u;
 
 /** Pure parsing for isolated contracts/tests; never mutates env or performs I/O. */
 export function parseRuntimePolicy(env: Environment): RuntimePolicy {

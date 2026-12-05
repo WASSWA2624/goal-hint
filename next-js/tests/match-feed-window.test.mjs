@@ -21,7 +21,8 @@ function fixtureWindow({ knownFixtures, fixtures = 105 } = {}) {
     const snapshotOrder = order, snapshotGeneration = generation;
     const result = await read({
       publicCacheTag: { findMany: async () => [{ tag: 'date:2026-10-09', generation: snapshotGeneration }] },
-      footballImport: { findMany: async () => [] }, dailyRunImport: { findMany: async () => [] }, dailyRun: { findUnique: async () => null },
+      footballImport: { findMany: async () => [] }, dailyRunImport: { findMany: async () => [] },
+      dailyRun: { findUnique: async () => null, findMany: async () => [] },
       footballFixture: { async findMany({ where }) {
         const ids = where.id.in;
         hydration.push(ids);

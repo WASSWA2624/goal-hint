@@ -2,10 +2,25 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { adjustPerformanceAvailability, displayedFeedResult, filterFeedResult, readFeedResultOverrides, resultOverridesFor } from '../src/server/matches/feed-result-filter.ts';
 import { feedSql } from '../src/server/matches/feed-read.ts';
+import { restrictFeedPricedFixtures } from '../src/server/matches/feed-priced-fixtures.ts';
 import { parseFeedQuery, resolveFeedDates } from '../src/domain/feed-query.ts';
 import { parseReportingDate } from '../src/domain/calendar.ts';
 const today = parseReportingDate('2026-11-03'), query = parseFeedQuery({ when: 'yesterday' }, { today });
 const sql = feedSql(query, resolveFeedDates(query, today), [39]);
+
+test('priced Any retains a verified official choice even when no raw price state remains', async () => {
+  const priced = parseFeedQuery({ when: 'yesterday', picks: 'all', priced: '1' }, { today, providerOdds: true });
+  const candidates = feedSql(priced, resolveFeedDates(priced, today), [39], true);
+  const fixtureId = '10000000-0000-4000-8000-000000000001';
+  let reads = 0;
+  const tx = { $queryRaw: async () => { reads++; return []; } };
+  const restricted = await restrictFeedPricedFixtures(tx, candidates, priced, Date.parse('2026-11-03T10:00:00Z'), true, [fixtureId]);
+  assert.equal(reads, 1);
+  assert.ok(restricted.where.values.includes(JSON.stringify([fixtureId])));
+  const noRights = await restrictFeedPricedFixtures(tx, candidates, { ...priced, picks: 'best', pricedFixturesOnly: undefined }, 0, false);
+  assert.equal(reads, 1);
+  assert.match(noRights.where.sql, /AND FALSE$/u);
+});
 
 test('outcome membership is resolved across the full cohort before count and page limits', async () => {
   const rows = Array.from({ length: 65 }, (_, index) => ({ id: `match-${index}`, kickoff: new Date(index * 1000),

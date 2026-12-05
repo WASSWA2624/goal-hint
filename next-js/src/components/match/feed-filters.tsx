@@ -16,7 +16,7 @@ import type { FeedMarketPick } from "@/domain/feed-market-picks";
 import { compileFeedFilterDraft, feedFilterDraft, feedFilterDraftDays, feedFilterDraftIssues, feedFilterQueryTooLong, selectFeedFilterDraftDays, type FeedFilterDraft } from "@/domain/feed-filter-draft";
 import { defaultFeedGrouping } from "@/domain/feed-grouping-preference";
 import { countryOptions, leagueOptions } from "@/domain/feed-presentation";
-import { defaultMarkets, feedQueryRules, matchFeedPageDefaults, panelFilterCount, resolveFeedDates, serializeFeedQuery, type FeedQuery } from "@/domain/feed-query";
+import { defaultMarkets, feedQueryRules, matchFeedPageDefaults, panelFilterCount, serializeFeedQuery, type FeedQuery } from "@/domain/feed-query";
 import type { MatchFeedResponse } from "@/domain/match-feed";
 import { matchesHref } from "@/domain/navigation";
 import { formatOddsHundredths, oddsRules } from "@/domain/odds";
@@ -76,11 +76,10 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
     probability: draft.probability, confidence: draft.confidence, odds: draft.odds });
   const leagueList = useMemo(() => leagueOptions(leagues, createMessages(query.locale).text("match.competitionUnknown")), [leagues, query.locale]);
   const countryList = useMemo(() => countryOptions(leagues), [leagues]);
-  const { startDate } = resolveFeedDates(query, today);
   const defaultSort = matchFeedPageDefaults.sort;
   const grouping = draft.query.grouping ?? defaultFeedGrouping;
   const appliedGrouping = query.grouping ?? defaultFeedGrouping;
-  const count = panelFilterCount(query) + Number(query.status !== "all") + Number(!!query.result && (startDate < today || query.result !== matchFeedPageDefaults.result))
+  const count = panelFilterCount(query) + Number(query.status !== "all") + Number(!!query.result)
     + Number(query.dates.kind !== matchFeedPageDefaults.dates.kind)
     + Number(query.picks !== matchFeedPageDefaults.picks)
     + Number(query.sort.by !== defaultSort.by || query.sort.direction !== defaultSort.direction);
@@ -147,15 +146,14 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
         setLastOdds(field); setDraft(current => ({ ...current, odds: { ...current.odds, [field]: value } }));
       }} /></FloatingField>;
   }
-  const resultFilter = draft.query.result === matchFeedPageDefaults.result && draft.query.status === "all" && resolveFeedDates(draft.query, today).startDate >= today
-    ? undefined : draft.query.result;
+  const resultFilter = draft.query.result;
+  const picksLabel = messages.text("feed.filters.matchScope");
   const native = useMemo(() => {
     const parameters = serializeFeedQuery({ ...(complete ?? query), search: "", page: 1 }, today);
     for (const key of ["q", "date", "from", "to", "when", "start", "end", "timeFrom", "timeTo", "tz", "status", "result",
-      "league", "country", "market", "marketPick", "marketAuto", "marketAll", "marketOff"]) parameters.delete(key);
+      "league", "country", "market", "marketPick", "marketAuto", "marketAll", "marketOff", "picks"]) parameters.delete(key);
     if (resultFilter) parameters.set("status", draft.query.status);
     if (!parameters.has("prob")) parameters.set("prob", "0-100");
-    parameters.set("picks", draft.query.picks);
     parameters.set("sort", draft.query.sort.by); parameters.set("dir", draft.query.sort.direction);
     return [...parameters];
   }, [complete, draft.query, query, resultFilter, today]);
@@ -183,6 +181,17 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
       applyError={queryTooLong ? messages.text("feed.filters.queryTooLong") : undefined}>
       <DialogContent data-feed-dialog>
         <FilterDialogSection><StatusGroupingFields data-fields data-status-sort-fields>
+          <FloatingField label={picksLabel}>
+            <select name="picks" data-feed-picks aria-label={picksLabel} value={draft.query.picks}
+              onChange={event => {
+                const picks = event.currentTarget.value as FeedQuery["picks"];
+                setDraft(current => ({ ...current, query: { ...current.query, picks, page: 1 } }));
+              }}>
+              <option value="best">{messages.text("feed.filters.bestPicks")}</option>
+              <option value="only" disabled={locked}>{messages.text("feed.filters.availablePicks")}</option>
+              <option value="all">{messages.text("feed.filters.allMatches")}</option>
+            </select>
+          </FloatingField>
           <FeedStatusSelect name="status" locale={query.locale} value={draft.query.status} result={resultFilter}
             onResultChange={result => setDraft(current => ({ ...current, query: { ...current.query, result, page: 1 } }))}
             onChange={status => { setDraft(current => {

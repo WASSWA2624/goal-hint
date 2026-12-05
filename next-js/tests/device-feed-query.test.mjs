@@ -29,7 +29,7 @@ function emptyDatabase(at) {
       return where.scopeKey.in.slice(0, 7).map((scopeKey, index) => ({ id: `receipt-${index + 1}`, scopeKey, status: 'complete', observedAt: new Date(at) }));
     } },
     dailyRunImport: { findMany: async () => [] },
-    dailyRun: { findUnique: async ({ where: { eatDate_slotHour: { eatDate, slotHour } } }) => {
+    dailyRun: { findMany: async () => [], findUnique: async ({ where: { eatDate_slotHour: { eatDate, slotHour } } }) => {
       assert.equal(slotHour, 0);
       observed.runDates.push(eatDate.toISOString());
       return null;

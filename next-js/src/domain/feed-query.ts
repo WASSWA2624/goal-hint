@@ -41,8 +41,8 @@ export function feedSortLabelKey({ by, direction }: FeedSort) {
   return by === "live-first" ? "feed.sort.live-first-desc" : `feed.sort.${by}-${direction}` as const;
 }
 export type ProbabilityRange = Readonly<{ min: number; max: number; minExclusive?: true }>;
-/** "only" keeps fixtures whose shown pick exists; "all" includes fixtures without a prediction. */
-export type PicksFilter = "all" | "only";
+/** The page defaults to verified best picks. The wider scopes can include display fallbacks. */
+export type PicksFilter = "best" | "only" | "all";
 export type FeedQuery = Readonly<{
   summary?: "today" | "yesterday" | undefined;
   result?: PredictionResultFilter | undefined;
@@ -78,6 +78,8 @@ export type FeedQuery = Readonly<{
    * filter. Accepted when the caller permits provider odds (052). */
   odds: OddsRange | null;
   oddsRequired?: true | undefined;
+  /** Fixture membership requires a verified pre-match price without exposing the quote. */
+  pricedFixturesOnly?: true | undefined;
   picks: PicksFilter;
   sort: FeedSort;
   /** Page-only grouping and in-section sort omitted from the stored feed and API. */
@@ -102,10 +104,10 @@ export const matchFeedPageDefaults = Object.freeze({
   dates: Object.freeze({ kind: "today" }),
   sort: Object.freeze({ by: "kickoff", direction: "asc" }),
   pageSize: feedQueryRules.pageSize,
-  picks: "all",
+  picks: "best",
+  pricedFixturesOnly: true,
   probability: anyProbability,
-  result: "pending",
-} as const satisfies Pick<FeedQuery, "dates" | "sort" | "pageSize" | "picks" | "probability" | "result">);
+} as const satisfies Pick<FeedQuery, "dates" | "sort" | "pageSize" | "picks" | "pricedFixturesOnly" | "probability">);
 export const feedDefaults = Object.freeze({
   today: Object.freeze({ dayOffset: 0, status: "all" }),
   results: Object.freeze({ dayOffset: -1, status: "finished" }),
@@ -138,7 +140,7 @@ export function normalizeFeedSearch(value: string): string {
   if (value.length > feedQueryRules.maximumSearchLength || /[\u0000-\u001f\u007f]/u.test(value)) fail();
   return value.normalize("NFC").trim().replace(/\s+/gu, " ");
 }
-const keys = new Set(["result", "summary", "date", "from", "to", "when", "start", "end", "timeFrom", "timeTo", "tz", "q", "league", "country", "status", "market", "marketAuto", "marketAll", "marketOff", "marketPick", "prob", "confidence", "odds", "oddsRequired", "picks", "sort", "dir", "page", "pageSize"]);
+const keys = new Set(["result", "summary", "date", "from", "to", "when", "start", "end", "timeFrom", "timeTo", "tz", "q", "league", "country", "status", "market", "marketAuto", "marketAll", "marketOff", "marketPick", "prob", "confidence", "odds", "oddsRequired", "priced", "picks", "sort", "dir", "page", "pageSize"]);
 export const feedQueryKeys: ReadonlySet<string> = keys;
 const leaguePattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u;
 const countryPattern = /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .'()&-]{0,127}$/u;
@@ -335,13 +337,14 @@ export function parseFeedQuery(input: FeedParameters, context: { today: Reportin
     if (new Set(groups).size !== groups.length) fail();
   }
   const picks = get("picks") ?? "all";
-  if (picks !== "all" && picks !== "only") fail();
+  if (picks !== "best" && picks !== "only" && picks !== "all") fail();
   const by = get("sort") ?? "kickoff", direction = get("dir");
   if (by !== "live-first" && by !== "kickoff" && by !== "probability" ||
       direction !== undefined && direction !== "desc" && (direction !== "asc" || by === "live-first")) fail();
   const providerOdds = context.providerOdds ?? publicPolicy.features.providerOdds;
-  const confidence = get("confidence"), oddsRequired = get("oddsRequired");
+  const confidence = get("confidence"), oddsRequired = get("oddsRequired"), priced = get("priced");
   if (oddsRequired !== undefined && (oddsRequired !== "1" || !providerOdds)) fail();
+  if (priced !== undefined && priced !== "1") fail();
   return {
     locale: resolveLocale(context.locale), ...(summary ? { summary } : {}), ...(result && result !== "all" ? { result: result as PredictionResultFilter } : {}), dates, search, ...(zone === undefined ? {} : { zone }), ...(time ? { time } : {}), ...(interval ? { interval } : {}),
     leagues, countries, status: parseFeedStatus(get("status")), markets, ...(marketPicks.length ? { marketPicks } : {}),
@@ -350,6 +353,7 @@ export function parseFeedQuery(input: FeedParameters, context: { today: Reportin
     probability: probabilityRange(get("prob")), odds: oddsRange(get("odds"), providerOdds), picks,
     ...(confidence === undefined ? {} : { minimumConfidence: parseProbabilityValue(confidence) ?? fail() }),
     ...(oddsRequired === undefined ? {} : { oddsRequired: true }),
+    ...(priced === undefined ? {} : { pricedFixturesOnly: true }),
     sort: { by, direction: direction ?? defaultSortDirection[by] },
     page: integer(get("page"), 1, feedQueryRules.maximumPage),
     pageSize: integer(get("pageSize"), feedQueryRules.pageSize, feedQueryRules.maximumPageSize),
@@ -360,23 +364,21 @@ const sameList = (left: readonly string[], right: readonly string[]) =>
   left.length === right.length && left.every((item, index) => item === right[index]);
 
 /** Explicit filters and archive dates take precedence over Matches defaults. */
-export function applyFeedPageDefaults(query: FeedQuery, input: FeedParameters, today: ReportingDate,
+export function applyFeedPageDefaults(query: FeedQuery, input: FeedParameters, _today: ReportingDate,
   { dated = false }: { dated?: boolean } = {}): FeedQuery {
   const has = (key: string) => input instanceof URLSearchParams ? input.has(key) : input[key] !== undefined;
   const explicitDates = query.dates.kind === "date" || query.dates.kind === "range" || ["date", "from", "to", "when"].some(has);
   // A legacy summary-only link now sets the date for the entire view.
   const { summary, grouping: previousGrouping, ...scope } = query; void previousGrouping;
   const dates: DateSelection = dated || explicitDates ? query.dates : summary ? { kind: summary } : matchFeedPageDefaults.dates;
-  const { startDate } = resolveFeedDates({ ...scope, dates }, today);
   const grouping = parseFeedPageGrouping(input);
   return { ...scope,
     pageSize: matchFeedPageDefaults.pageSize,
-    ...(query.result === undefined && !dated && query.status === "all" && !has("result") && startDate >= today
-      ? { result: matchFeedPageDefaults.result } : {}),
     dates,
     ...(grouping ? { grouping } : {}),
     sort: has("sort") || has("dir") ? query.sort : matchFeedPageDefaults.sort,
-    picks: has("picks") ? query.picks : matchFeedPageDefaults.picks,
+    picks: has("picks") || dated ? query.picks : matchFeedPageDefaults.picks,
+    ...(!dated && { pricedFixturesOnly: matchFeedPageDefaults.pricedFixturesOnly }),
   };
 }
 
@@ -446,7 +448,8 @@ export function serializeFeedQuery(query: FeedQuery, today: ReportingDate): URLS
   const odds = isAnyOdds(requested) ? null : requested;
   if (odds !== null) result.set("odds", formatOddsRange(odds));
   if (query.oddsRequired === true) result.set("oddsRequired", "1");
-  if (query.picks === "only") result.set("picks", "only");
+  if (query.pricedFixturesOnly === true) result.set("priced", "1");
+  if (query.picks === "best" || query.picks === "only") result.set("picks", query.picks);
   else if (query.picks !== "all") fail();
   if (query.sort.by !== "kickoff") result.set("sort", query.sort.by);
   if (query.sort.direction !== defaultSortDirection[query.sort.by]) result.set("dir", query.sort.direction);
@@ -462,6 +465,7 @@ export function serializeFeedQuery(query: FeedQuery, today: ReportingDate): URLS
       checked.probability.min !== query.probability.min || checked.probability.max !== query.probability.max ||
       checked.probability.minExclusive !== query.probability.minExclusive ||
       checked.minimumConfidence !== query.minimumConfidence || checked.oddsRequired !== query.oddsRequired ||
+      checked.pricedFixturesOnly !== query.pricedFixturesOnly ||
       checked.odds?.min !== odds?.min || checked.odds?.max !== odds?.max || checked.picks !== query.picks ||
       checked.zone !== (query.zone ?? query.time?.zone)) fail();
   return result;
@@ -478,8 +482,6 @@ export function feedQueryHref(query: FeedQuery, today: ReportingDate): string {
     parameters.delete("date"); parameters.delete("from");
   } else {
     path += "/matches";
-    // The Matches route defaults to Pending; an explicit All selection must survive a reload.
-    if (query.result === undefined && query.status === "all" && dates.kind !== defaultFeedDatePreset) parameters.set("result", "all");
     // Keep the API's rolling date choice explicit on Matches.
     if (dates.kind === defaultFeedDatePreset) parameters.set("when", dates.kind);
   }

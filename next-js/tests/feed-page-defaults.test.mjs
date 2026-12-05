@@ -74,19 +74,27 @@ test("grouping survives filter and date changes, keeps compatible sorts, and cle
   assert.equal(store.getState().feed.generation, 0);
 });
 
-test("page defaults leave recommendations unrestricted across date and status filters", () => {
+test("Matches sends Best picks and the fixture odds requirement while the standalone API stays unrestricted", () => {
   assert.equal(parse().picks, "all");
+  assert.equal(parse().pricedFixturesOnly, undefined);
   assert.equal(serializeFeedQuery(parse(), today).toString(), "");
-  assert.equal(serializeFeedQuery(page(), today).has("picks"), false, "The page default must reach the real feed read");
+  assert.equal(serializeFeedQuery(page(), today).get("picks"), "best");
+  assert.equal(serializeFeedQuery(page(), today).get("priced"), "1");
+  assert.throws(() => parse("priced=0"));
+  const open = page("picks=all");
+  assert.notEqual(feedQueryKey(open, today), feedQueryKey({ ...open, pricedFixturesOnly: undefined }, today));
   for (const status of ["all", "live", "finished"]) {
-    assert.equal(page(`status=${status}&market=match-result`).picks, "all");
+    assert.equal(page(`status=${status}&market=match-result`).picks, "best");
+    const expanded = page(`status=${status}&market=match-result&picks=all`);
+    assert.equal(expanded.picks, "all");
+    assert.equal(expanded.pricedFixturesOnly, true);
   }
 });
 
 test("Matches opens with today's fixtures, earliest kickoff first, no probability or odds requirement and 50 items", () => {
   const query = page();
   assert.equal(query.status, "all");
-  assert.equal(query.result, "pending");
+  assert.equal(query.result, undefined);
   assert.deepEqual(query.dates, { kind: "today" });
   assert.deepEqual(query.sort, { by: "kickoff", direction: "asc" });
   assert.deepEqual(query.markets, defaultMarkets);
@@ -145,6 +153,7 @@ test("explicit dates and sorting survive Matches navigation, including API defau
   assert.deepEqual(result.dates, archived.dates);
   assert.deepEqual(result.sort, { by: "kickoff", direction: "asc" });
   assert.equal(result.picks, "all");
+  assert.equal(result.pricedFixturesOnly, undefined);
   const archivedInput = new URL(feedQueryHref(result, today), "https://example.test").searchParams;
   assert.equal(archivedInput.get("sort"), "kickoff");
   assert.equal(archivedInput.get("dir"), "asc");
@@ -197,7 +206,7 @@ test("Today uses the browsing time zone without adding a kickoff constraint", ()
 });
 
 test("explicit picks choices survive page defaults and navigation", () => {
-  for (const picks of ["all", "only"]) assert.equal(page(`picks=${picks}`).picks, picks);
+  for (const picks of ["best", "all", "only"]) assert.equal(page(`picks=${picks}`).picks, picks);
   const original = page("when=last-7-days&picks=all&q=Club&page=3");
   const href = feedQueryHref(original, today);
   const parameters = new URL(href, "https://example.test").searchParams;
@@ -205,15 +214,16 @@ test("explicit picks choices survive page defaults and navigation", () => {
   assert.deepEqual(applyFeedPageDefaults(parseFeedQuery(parameters, { today }), parameters, today), original);
   assert.equal(applyFeedDraft({ ...original, search: "  Other   Club " }, today).picks, "all");
   assert.equal(applyFeedPageDefaults(parse(), { picks: "all" }, today).picks, "all");
-  assert.equal(applyFeedPageDefaults(parse(), {}, today).picks, "all");
+  assert.equal(applyFeedPageDefaults(parse(), {}, today).picks, "best");
 });
 
-test("Reset restores today's forecasts without a recommendation filter", () => {
+test("Reset restores today's priced Best picks across all outcomes", () => {
   const original = page("picks=only&q=Club&page=3");
-  assert.equal(resetFeedFilters(original).picks, "all");
+  assert.equal(resetFeedFilters(original).picks, "best");
   const resetCompleted = resetFeedFilters({ ...original, status: "finished" });
   assert.equal(resetCompleted.status, "all");
-  assert.equal(resetCompleted.picks, "all", "Reset returns to All, where guests cannot request premium predictions");
+  assert.equal(resetCompleted.picks, "best");
+  assert.equal(resetCompleted.pricedFixturesOnly, true);
   assert.equal(resetFeedFilters(original).search, "");
   assert.equal(resetFeedFilters(original).page, 1);
   const changed = page("when=next-7-days&status=scheduled&picks=all&q=Club&league=one&country=England&market=total-goals&prob=50-90&sort=kickoff&dir=asc&timeFrom=12:00&timeTo=18:00&tz=Africa%2FKampala&page=3&pageSize=40");

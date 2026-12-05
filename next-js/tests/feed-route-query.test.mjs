@@ -25,5 +25,5 @@ test('an oversized canonical feed query is an invalid query (404), not an unhand
   const resolve = source.slice(source.indexOf('async function resolve('));
   const start = resolve.indexOf('try {'), call = resolve.indexOf('await load('), handler = resolve.indexOf('catch (error)');
   assert.ok(start !== -1 && call > start && handler > call, 'load() must run inside the invalid-query try block.');
-  assert.match(resolve.slice(handler), /^catch \(error\) \{ if \(error instanceof MatchFeedError && error\.code === "invalid-query"\) notFound\(\); throw error; \}/u);
+  assert.match(resolve.slice(handler), /^catch \(error\) \{ if \(error instanceof FeedQueryError \|\| error instanceof MatchFeedError && error\.code === "invalid-query"\) notFound\(\); throw error; \}/u);
 });

@@ -42,27 +42,21 @@ export function selectFeedStatus(query: FeedQuery, status: FeedStatus, today: Re
   return synchronizeFeedStatusDates({ ...scope, ...(dates !== query.dates ? { interval: undefined } : {}), summary: undefined, status, dates, page: 1 }, today);
 }
 
-/** An explicit period can leave Live and resets the default outcome when moving between past and current dates. */
-export function selectFeedDateScope(query: FeedQuery, today: ReportingDate, previous: FeedQuery): FeedQuery {
+/** An explicit period can leave Live or Upcoming when their dates do not overlap. */
+export function selectFeedDateScope(query: FeedQuery, today: ReportingDate): FeedQuery {
   const range = resolveFeedDates(query, today);
   const includesHistory = range.startDate < today;
   const conflictsWithLive = query.status === "live" && (range.startDate !== today || range.endDate !== today);
   const conflictsWithUpcoming = query.status === "scheduled" && range.endDate < today;
-  const previousStart = resolveFeedDates(previous, today).startDate;
-  const next = { ...query,
+  return { ...query,
     probability: includesHistory && query.probability.minExclusive ? anyProbability : query.probability,
-    status: conflictsWithLive || conflictsWithUpcoming ? "all" as const : query.status };
-  if (includesHistory && previousStart >= today && next.result === matchFeedPageDefaults.result) delete next.result;
-  if (previousStart < today && range.startDate === today && range.endDate === today && next.status === "all" && next.result === undefined) {
-    next.result = matchFeedPageDefaults.result;
-  }
-  return next;
+    status: conflictsWithLive || conflictsWithUpcoming ? "all" : query.status };
 }
 
 export function selectFeedDates(query: FeedQuery, dates: DateSelection, today: ReportingDate): FeedQuery {
   const chosenStart = dates.kind === "date" ? dates.date : dates.kind === "range" ? dates.from : null;
   const status = query.status === "finished" && chosenStart && chosenStart > today ? "all" : query.status;
-  return synchronizeFeedStatusDates(selectFeedDateScope({ ...query, status, summary: undefined, interval: undefined, dates, page: 1 }, today, query), today);
+  return synchronizeFeedStatusDates(selectFeedDateScope({ ...query, status, summary: undefined, interval: undefined, dates, page: 1 }, today), today);
 }
 
 /** Draft text stays editable; normalization happens once, at submission. */

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { checkedFeedPerformance, emptyFeedPerformanceReply, feedPerformanceApiHref, retainedFeedPerformance } from '../src/domain/feed-performance-summary.ts';
 import { createMatchFeedSummaryHandler } from '../src/server/matches/feed-summary-http.ts';
+import { summarizeOfficialFeedMembership } from '../src/server/matches/official-performance.ts';
 import { makeStore } from '../src/state/store.ts';
 import { consumeRefresh, refreshApi } from '../src/state/refresh-api.ts';
 import { fullAccess } from './helpers/full-access.ts';
@@ -44,13 +45,24 @@ test('provisional and priced fallback coverage stay outside the official outcome
     (error) => error.code === 'invalid-response');
 });
 
-test('a list with priced choices still loads the summary when no official pick qualifies', () => {
+test('the official audit counts each frozen settlement once and keeps open choices provisional', () => {
+  const settled = ['won', 'lost', 'pending', 'void', 'cancelled'].map(result => ({ frozen: true, result }));
+  const membership = [...settled, { frozen: true, result: 'unavailable' }, { frozen: false, result: 'pending' }];
+  assert.deepEqual(summarizeOfficialFeedMembership(8, membership),
+    { total: 8, won: 1, lost: 1, pending: 1, void: 1, cancelled: 1, unavailable: 3, provisional: 1 });
+});
+
+test('a nonempty list must audit official choices even when its selected market has no performance pick', () => {
   const feed = data();
   const coverage = { ...feed.coverage, matchingWithPerformancePick: 0 };
   assert.equal(emptyFeedPerformanceReply(query('picks=only'), { ...feed, coverage }), null);
-  const empty = { ...feed, coverage: { ...coverage, matchingWithMarket: 0 } };
-  assert.equal(emptyFeedPerformanceReply(query(), empty), null, 'Legacy market counts do not prove that a current official pick is absent');
+  const noMarket = { ...feed, coverage: { ...coverage, matchingWithMarket: 0 } };
+  assert.equal(emptyFeedPerformanceReply(query(), noMarket), null);
+  assert.equal(emptyFeedPerformanceReply(query('status=finished'), noMarket), null);
+  const empty = { ...noMarket, total: 0, records: [] };
   assert.equal(emptyFeedPerformanceReply(query('status=finished'), empty)?.performance.provisional, 0);
+  assert.equal(emptyFeedPerformanceReply(query('picks=best'), empty)?.performance.pricedFallbacks, undefined);
+  assert.equal(emptyFeedPerformanceReply(query('result=won'), empty), null, 'An empty drilldown does not prove an empty card cohort');
   const guest = { ...empty, access: { tier: 'free', signedIn: false } };
   assert.equal(emptyFeedPerformanceReply(query(), guest)?.performance.pricedFallbacks, 0);
   assert.equal(emptyFeedPerformanceReply(query(), guest)?.performance.provisional, undefined);

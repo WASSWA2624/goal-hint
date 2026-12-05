@@ -10,6 +10,7 @@ import { LOCAL_FIRST_FORECAST_CASCADE, SCORE_LOCAL_FIRST_FORECAST_CASCADE } from
 import { Prisma } from "../generated/prisma/client.ts";
 import { activeNovemberReplaySql } from "../intelligence/november-replay-store.ts";
 import { minimumFixturePrice } from "../odds/odds-read.ts";
+import { preMatchReferenceOddsFreshMs } from "../../domain/reference-odds.ts";
 import type { FeedAutomaticPick } from "./feed-automatic-picks.ts";
 import type { FeedManualQuote } from "./feed-manual-quotes.ts";
 
@@ -73,6 +74,28 @@ export type FeedSelectedPick = Readonly<{
 export const selectedFeedPickColumns = Prisma.sql`feedPick.marketKey,feedPick.selection,feedPick.probability,
   feedPick.source,feedPick.priceHundredths,feedPick.confidence,feedPick.exactPrice`;
 
+/** A stored public price still belongs to a verified observation of the current kickoff. */
+export function verifiedProjectedOdds(price: Prisma.Sql, fixture: Prisma.Sql, asOf: number | undefined) {
+  if (asOf === undefined) return Prisma.empty;
+  const at = new Date(asOf), fresh = preMatchReferenceOddsFreshMs * 1000;
+  return Prisma.sql`AND ${price}.basis='bookmaker' AND ${price}.snapshotId IS NOT NULL
+    AND ${price}.retrievedAt<${fixture}.kickoff AND ${price}.retrievedAt<=${at}
+    AND LEAST(${price}.retrievedAt,COALESCE(${price}.providerUpdatedAt,${price}.retrievedAt))>=
+      DATE_SUB(LEAST(${fixture}.kickoff,${at}),INTERVAL ${fresh} MICROSECOND)
+    AND EXISTS (SELECT 1 FROM FixtureOddsState priceState
+      JOIN OddsImportBatch priceReceipt ON priceReceipt.id=priceState.latestBatchId AND priceReceipt.policyHash=priceState.policyHash
+      JOIN ProviderOddsSnapshot priceSnapshot ON priceSnapshot.fixtureId=priceState.fixtureId
+      JOIN JSON_TABLE(priceReceipt.body,'$.fixtures[*]' COLUMNS (externalId BIGINT PATH '$.externalId',
+        kickoffEpoch BIGINT PATH '$.quoteManifest.kickoffAt', outcome VARCHAR(16) PATH '$.outcome')) observation ON TRUE
+      WHERE priceState.fixtureId=${fixture}.id AND priceState.withdrawnAt IS NULL
+        AND priceReceipt.kind='prices' AND priceReceipt.status<>'failed' AND priceReceipt.receivedAt<=${at}
+        AND priceReceipt.integrity=SHA2(CAST(priceReceipt.body AS CHAR),256)
+        AND observation.externalId=${fixture}.externalId AND observation.outcome='apply'
+        AND observation.kickoffEpoch=TIMESTAMPDIFF(MICROSECOND,'1970-01-01',${fixture}.kickoff) DIV 1000
+        AND priceSnapshot.id=${price}.snapshotId AND priceSnapshot.retainUntil>=${at}
+        AND priceSnapshot.bookmakerExternalId=${price}.bookmakerExternalId)`;
+}
+
 const canonicalOddsKey = Prisma.sql`CASE p.marketKey
   ${Prisma.join(launch.map(([family, { key }]) => Prisma.sql`WHEN ${key} THEN ${family}`), " ")}
   ELSE p.marketKey END`;
@@ -87,7 +110,7 @@ const withoutIndexedPicks = Prisma.sql`NOT EXISTS (SELECT 1 FROM FixturePickPred
 
 /** A date-scoped one-row lookup keeps filtering, ranking and the public card on one exact selection. */
 export function feedSelectedPickJoin(query: FeedQuery, displayedSet: Prisma.Sql, replayScope: boolean, providerOdds: boolean, explore = false,
-  automaticPicks: readonly FeedAutomaticPick[] = [], manualQuotes: readonly FeedManualQuote[] = []) {
+  automaticPicks: readonly FeedAutomaticPick[] = [], manualQuotes: readonly FeedManualQuote[] = [], quoteAsOf?: number) {
   const exact = filtersPublishedFeedOutcomes(query);
   const options = exactFeedPicks(query);
   const recent = replayScope ? Prisma.sql`replay.revisionId IS NOT NULL` : Prisma.sql`FALSE`;
@@ -201,9 +224,11 @@ export function feedSelectedPickJoin(query: FeedQuery, displayedSet: Prisma.Sql,
   const price = providerOdds ? Prisma.sql`COALESCE(pick.replayPrice,quote.displayHundredths${manualPrice})` : Prisma.sql`NULL`;
   const exactPrice = hasManualQuotes ? Prisma.sql`CASE WHEN pick.replayPrice IS NULL AND quote.displayHundredths IS NULL
     THEN manualQuote.priceDecimal END` : Prisma.sql`NULL`;
+  const quoteFixture = quoteAsOf === undefined ? Prisma.empty : Prisma.sql`JOIN FeedPickScope priceFixture ON priceFixture.id=pick.fixtureId`;
+  const verifiedPrice = verifiedProjectedOdds(Prisma.sql`quote`, Prisma.sql`priceFixture`, quoteAsOf);
   const quoteJoin = providerOdds ? Prisma.sql`LEFT JOIN FixtureOddsPrice quote ON quote.fixtureId=pick.fixtureId
     AND quote.marketKey=pick.oddsKey AND quote.selection=pick.oddsSelection
-    AND quote.stale=FALSE AND quote.priceDecimal>=${minimumFixturePrice}` : Prisma.empty;
+    AND quote.stale=FALSE AND quote.priceDecimal>=${minimumFixturePrice} ${verifiedPrice}` : Prisma.empty;
   const manualQuoteJoin = hasManualQuotes ? Prisma.sql`LEFT JOIN JSON_TABLE(${JSON.stringify(manualQuotes.map(
     ({ fixtureId, marketKey, selection, priceHundredths, priceDecimal }) => [fixtureId, marketKey, selection, priceHundredths, priceDecimal]))},'$[*]' COLUMNS (
     fixtureId VARCHAR(36) PATH '$[0]', marketKey VARCHAR(128) PATH '$[1]', selection VARCHAR(64) PATH '$[2]',
@@ -217,7 +242,7 @@ export function feedSelectedPickJoin(query: FeedQuery, displayedSet: Prisma.Sql,
     AND pick.probability<=${probabilityFraction(query.probability.max)}`);
   if (explore && query.minimumConfidence !== undefined)
     criteria.push(Prisma.sql`pick.confidence>=${query.minimumConfidence}`);
-  if (explore && query.oddsRequired) criteria.push(Prisma.sql`${price} IS NOT NULL`);
+  if (explore && (query.oddsRequired || query.pricedFixturesOnly)) criteria.push(Prisma.sql`${price} IS NOT NULL`);
   if (explore && query.odds && providerOdds)
     criteria.push(Prisma.sql`${price} BETWEEN ${query.odds.min} AND ${query.odds.max}`);
   const replayJoin = replayScope ? Prisma.sql`LEFT JOIN ${activeNovemberReplaySql} replay ON replay.fixtureId=f.id` : Prisma.empty;
@@ -225,14 +250,14 @@ export function feedSelectedPickJoin(query: FeedQuery, displayedSet: Prisma.Sql,
     const replayBody = replayScope ? Prisma.sql`JSON_UNQUOTE(JSON_EXTRACT(replay.body,'$.canonicalBody'))` : Prisma.sql`NULL`;
     return Prisma.sql`${explore ? Prisma.empty : replayJoin}
       LEFT JOIN (
-        WITH FeedPickScope AS (SELECT f.id,f.activeCycleId,f.externalId,${displayedSet} AS displayRevision,${replayBody} AS replayBody
+        WITH FeedPickScope AS (SELECT f.id,f.kickoff,f.activeCycleId,f.externalId,${displayedSet} AS displayRevision,${replayBody} AS replayBody
           ${cohort} ${replayJoin} WHERE ${where})
         SELECT pick.fixtureId,pick.marketKey,pick.selection,pick.probability,pick.source,${price} AS priceHundredths,pick.confidence,${exactPrice} AS exactPrice,
           ROW_NUMBER() OVER (PARTITION BY pick.fixtureId ORDER BY pick.probability DESC,
             pick.confidence DESC,
             CASE pick.source WHEN 'local-engine' THEN 2 ELSE 1 END DESC,
             ${price} DESC, CAST(pick.marketKey AS BINARY), CAST(pick.selection AS BINARY)) AS choice
-        FROM (${source}) pick ${quoteJoin} ${manualQuoteJoin} WHERE ${Prisma.join(criteria, " AND ")}
+        FROM (${source}) pick ${quoteFixture} ${quoteJoin} ${manualQuoteJoin} WHERE ${Prisma.join(criteria, " AND ")}
       ) feedPick ON feedPick.fixtureId=f.id AND feedPick.choice=1`;
   } };
 }

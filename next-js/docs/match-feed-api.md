@@ -43,8 +43,9 @@ The established `src/domain/feed-query.ts` contract is reused. Unknown or
 duplicate parameters and incompatible combinations are rejected before database
 access. All SQL values, limits and offsets are bound parameters.
 
-These are API defaults. Matches supplies Today and ascending kickoff order
-when date and order are absent. Dated archive routes retain their named dates.
+These are API defaults. Rolling Matches supplies Today, ascending kickoff
+order, Best Picks and verified odds eligibility. Dated archive routes retain
+their named dates.
 Explicit order parameters preserve the underlying page order for existing links.
 The page groups and sorts the loaded results separately.
 
@@ -65,8 +66,10 @@ The page groups and sorts the loaded results separately.
 | `confidence` | Inclusive evidence-quality floor as a plain decimal in 0–100. A pick must have a stored confidence score to pass this filter. |
 | `odds` | Inclusive `MIN-MAX` decimal-price bounds with exactly two places, 1.01 ≤ MIN ≤ MAX ≤ 1000.00. The unrestricted `1.01-1000.00` is omitted from canonical URLs. This filter requires provider odds display rights. |
 | `oddsRequired` | `1` requires a usable exact pre-match price for the pick without narrowing its price range. This filter requires provider odds display rights. Omit both odds parameters to include qualifying unpriced predictions. |
-| `picks` | `all` (default) or `only`, which keeps fixtures that have a shown pick. |
+| `picks` | `all` (API default), `only` for fixtures with a shown pick, or `best` for current and frozen official picks. |
+| `priced` | `1` requires eligible verified fixture odds. An explicit market filter requires a price for the exact displayed selection. |
 | `status` | `all` (default), `scheduled`, `live`, `finished`, `postponed`, `canceled`, `abandoned`, `awarded`, `unknown`. `finished` includes regulation, extra-time and penalty finals. |
+| `result` | `all` (default), `won`, `lost`, `pending`, `void`, `cancelled`, or `others` for either void or cancelled. The Matches drilldowns grade frozen official selections. |
 | `sort` | `kickoff` (default), `probability` or `live-first`. |
 | `dir` | `asc` or `desc`. The default is `desc` for kickoff (Latest first) and probability; a default direction is omitted from canonical URLs. |
 | `page` | Integer 1–10,000, default 1. |
@@ -275,14 +278,20 @@ belong to `unavailable` for the frozen audit. They contribute to the
 percentages and outcome drilldowns unchanged. The field is omitted for
 viewers with restricted prediction access.
 
-Default Matches summaries can include `performance.pricedFallbacks`, the
-count of distinct fixtures with an exact priced fallback in the aggregate's
-scope. It is a subset of `unavailable` for official performance. The outcome
-buckets and the official win rate use frozen official choices. A card's
-`featuredPrediction.pricedFallback` flag identifies this display choice.
-In the default featured scope, `picks=only` includes priced fallbacks before
-pagination. The summary uses the same membership. The `result` filter uses
-official choices.
+`picks=best` limits fixture membership to eligible current and frozen official
+choices. Date, status, competition, search and market filters apply before the
+summary audit. With `priced=1`, the match list and summary use the same odds
+eligibility. An explicit market selection needs a verified price for that
+exact displayed outcome. The outcome counts and every outcome drilldown use the frozen
+official choice for each fixture in that scope. A market filter can change the
+pick displayed on the match row while its official selection supplies the
+grade for the cards. Pending counts frozen choices with pending settlement.
+
+In the featured scope, `picks=only` also includes priced fallbacks before
+pagination. A card's `featuredPrediction.pricedFallback` flag identifies this
+display choice. The summary can return `performance.pricedFallbacks` for the
+broader scope as a subset of `unavailable`. The six outcome cards use the
+frozen official choices when the broader view includes fallbacks.
 
 `records` contains shared `FixtureSnapshot` values, with the feed metadata
 required by `matchFeedRecordSchema`. Maximum query size is 2,048 UTF-8 bytes;

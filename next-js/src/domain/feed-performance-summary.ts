@@ -22,18 +22,13 @@ export function feedPerformanceApiHref(query: FeedQuery, today: ReportingDate): 
   return feedPageApiHref(performanceFeedQuery(query), today, 1).replace("/api/matches?", "/api/matches/summary?");
 }
 
-/** A list with no available picks has no outcomes to audit. Use its own count and generation.
- * A settled-result drilldown narrows the list and therefore cannot establish the period total. */
+/** Empty fixture membership has no outcomes to audit. Expanded row filters can select a different market,
+ * so the list's market availability cannot establish the absence of a frozen official pick. */
 export function emptyFeedPerformanceReply(query: FeedQuery, data: MatchFeedResponse): FeedPerformanceReply | null {
-  const picks = data.coverage.matchingWithPerformancePick ?? data.coverage.matchingWithMarket;
-  const coversFallbacks = !searchesPredictionOutcomes(query);
-  const canSeeProvisional = data.access.tier === "full";
-  const needsProvisionalAudit = canSeeProvisional && data.total > 0 && data.range.endExclusive > data.asOf &&
-    (query.status === "all" || query.status === "scheduled");
-  if (query.result || data.state === "data-unavailable" || picks !== 0 || !data.performanceVersion ||
-    needsProvisionalAudit || coversFallbacks && data.coverage.matchingWithMarket > 0) return null;
-  return { performance: { total: data.total, won: 0, lost: 0, pending: 0, void: 0, cancelled: 0, unavailable: data.total,
-    ...(coversFallbacks && { pricedFallbacks: 0 }), ...(canSeeProvisional && { provisional: 0 }) },
+  if (query.result || data.state === "data-unavailable" || data.total !== 0 || !data.performanceVersion) return null;
+  return { performance: { total: 0, won: 0, lost: 0, pending: 0, void: 0, cancelled: 0, unavailable: 0,
+    ...(query.picks !== "best" && !searchesPredictionOutcomes(query) && { pricedFallbacks: 0 }),
+    ...(data.access.tier === "full" && { provisional: 0 }) },
     paginationVersion: data.performanceVersion, ...(data.performanceScope ? { performanceScope: data.performanceScope } : {}),
     asOf: data.asOf, access: data.access };
 }

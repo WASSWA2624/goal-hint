@@ -39,17 +39,18 @@ test('Matches summary links retain their cohort filters and select the actual re
     const restored = parseFeedQuery(serializeFeedQuery(next, today), { today });
     assert.equal(restored.result, result); assert.deepEqual(restored.dates, next.dates); assert.equal(restored.zone, next.zone);
     assert.deepEqual(performanceFeedQuery(next), { ...original, page: 1, sort: { by: 'kickoff', direction: 'desc' } });
-    assert.equal(resetFeedFilters(next).result, 'pending');
+    assert.equal(resetFeedFilters(next).result, undefined);
   }
 });
 
 test('Others groups only Void and Cancelled and desktop All survives a reload', () => {
   assert.deepEqual([...predictionResults, 'unavailable'].filter(result => matchesPredictionResult(result, 'others')), ['void', 'cancelled']);
   assert.equal(parseFeedQuery({ result: 'others' }, { today }).result, 'others');
-  const pending = applyFeedPageDefaults(parseFeedQuery({}, { today }), {}, today);
+  const input = { result: 'pending' };
+  const pending = applyFeedPageDefaults(parseFeedQuery(input, { today }), input, today);
   assert.equal(pending.result, 'pending');
   const url = new URL(feedQueryHref(selectFeedSummaryResult(pending, undefined), today), 'https://goalhint.com');
-  assert.equal(url.searchParams.get('result'), 'all');
+  assert.equal(url.searchParams.has('result'), false);
   assert.equal(applyFeedPageDefaults(parseFeedQuery(url.searchParams, { today }), url.searchParams, today).result, undefined);
 });
 

@@ -40,7 +40,7 @@ test('Clear filters resets status, dates and limits while retaining the browsing
     assert.equal(reset.time, undefined); assert.equal(reset.zone, query.zone);
     assert.equal(reset.search, ''); assert.deepEqual(reset.leagues, []); assert.deepEqual(reset.countries, []);
     assert.equal(reset.status, 'all', 'Live and Completed are filters on the unified Matches page');
-    assert.deepEqual(reset.markets, defaultMarkets); assert.deepEqual(reset.probability, anyProbability); assert.equal(reset.picks, 'all');
+    assert.deepEqual(reset.markets, defaultMarkets); assert.deepEqual(reset.probability, anyProbability); assert.equal(reset.picks, 'best');
     assert.deepEqual(reset.sort, { by: 'kickoff', direction: 'asc' });
     assert.equal(reset.odds, null);
     assert.equal(panelFilterCount(reset), 0);
@@ -132,7 +132,7 @@ test('Reset clears odds bounds (052); Apply never carries them while provider od
   const query = parseFeedQuery({ odds: '1.50-3.00', prob: '60-100' }, { today, providerOdds: true });
   assert.deepEqual(query.odds, { min: 150, max: 300 });
   const reset = resetFeedFilters(query);
-  assert.equal(reset.odds, null); assert.equal(feedQueryHref(reset, today), '/en/matches?result=pending&when=today&dir=asc&picks=all&sort=kickoff');
+  assert.equal(reset.odds, null); assert.equal(feedQueryHref(reset, today), '/en/matches?when=today&priced=1&picks=best&dir=asc&sort=kickoff');
   // The odds controls stay disabled while publicPolicy.features.providerOdds is false; a forged draft fails closed.
   assert.throws(() => applyFeedDraft(query, today));
   assert.equal(applyFeedDraft(reset, today).odds, null);
