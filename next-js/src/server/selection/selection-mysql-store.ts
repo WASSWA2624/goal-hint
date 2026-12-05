@@ -394,11 +394,13 @@ export function createMysqlDailySelectionStore(database: DatabaseRuntime, queue:
         type PreviousJob = { cycleId: string; runId: string; kickoffAt: Date; sequence: bigint; jobId: string | null;
           jobState: string | null; identity: string | null };
         const latest = new Map<string, PreviousJob>();
+        // The dated batch owns its own forecast attempt. Legacy or earlier scoped jobs keep their original receipts.
+        const sameBatch = batch ? Prisma.sql`AND JSON_UNQUOTE(JSON_EXTRACT(d.selectionJson, '$.preMatchBatch.window.date')) = ${batch.window.date}` : Prisma.empty;
         if (hourly || lifecycle) for (let offset = 0; offset < cycles.length; offset += 500) {
           const rows = await tx.$queryRaw<PreviousJob[]>(Prisma.sql`
             SELECT r.cycleId, r.runId, r.kickoffAt, d.sequence, j.id AS jobId, j.state AS jobState, j.idempotencyKey AS identity FROM RunFixture r
             JOIN DailyRun d ON d.id = r.runId LEFT JOIN DurableJob j ON j.id = r.jobId
-            WHERE r.cycleId IN (${Prisma.join(cycles.slice(offset, offset + 500))})
+            WHERE r.cycleId IN (${Prisma.join(cycles.slice(offset, offset + 500))}) ${sameBatch}
             ORDER BY d.eatDate DESC, d.slotHour DESC`);
           for (const entry of rows) if (!latest.has(entry.cycleId)) latest.set(entry.cycleId, entry);
         }
@@ -467,7 +469,7 @@ export function createMysqlDailySelectionStore(database: DatabaseRuntime, queue:
                 const known = previous?.cycleId === cycle.id;
                 const scheduleChanged = known ? previous.scheduleHash !== scheduleHash
                   : lastRun !== undefined && lastRun.kickoffAt.getTime() !== kickoffAt;
-                const newCandidate = !lastRun && cycle.currentSetId === null;
+                const newCandidate = !lastRun && (batch !== undefined || cycle.currentSetId === null);
                 const nowReady = evidenceReady && (known ? !previous.evidenceReady : cycle.currentSetId === null);
                 const evidenceChanged = evidenceReady && known && previous.evidenceHash !== evidenceHash;
                 const becameInsufficient = known && previous.evidenceReady && !evidenceReady && evidence !== undefined;

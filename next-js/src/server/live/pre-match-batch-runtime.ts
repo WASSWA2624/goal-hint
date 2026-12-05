@@ -2,6 +2,7 @@ import "server-only";
 
 import { setTimeout as wait } from "node:timers/promises";
 import type { PreMatchBatchWindow } from "../../domain/pre-match-batch.ts";
+import type { DatabaseRuntime } from "../database/client.ts";
 import type { JobHandlerContext, JobOutcome } from "../jobs/job-registry.ts";
 
 const minute = 60_000;
@@ -10,6 +11,20 @@ const complete = { status: "succeeded" } as const;
 
 type BatchRun = Readonly<{ runId: string; total: number; terminal: number }>;
 type ScopedWork = (window: PreMatchBatchWindow, context: JobHandlerContext) => Promise<void>;
+
+/** Durable job state also includes expiry before claim, when no handler can project the outcome. */
+export async function inspectPreMatchForecastJobs(database: Pick<DatabaseRuntime, "query">, runId: string, total: number): Promise<BatchRun> {
+  const [counts] = await database.query(tx => tx.$queryRaw<{ total: bigint; terminal: bigint }[]>`
+    SELECT COUNT(*) AS total, COALESCE(SUM(job.state IN ('succeeded','failed','expired')), 0) AS terminal
+    FROM RunFixture entry LEFT JOIN DurableJob job ON job.id = entry.jobId AND job.refreshRunId = entry.runId
+      AND job.refreshFixtureId = entry.fixtureId AND job.refreshCycleId = entry.cycleId
+    WHERE entry.runId = ${runId}`);
+  const terminal = Number(counts?.terminal);
+  if (Number(counts?.total) !== total || !Number.isSafeInteger(terminal) || terminal < 0 || terminal > total) {
+    throw new Error("Unavailable pre-match forecast progress.");
+  }
+  return { runId, total, terminal };
+}
 
 export function createPreMatchBatchWork(options: Readonly<{
   prepareFixtures(window: PreMatchBatchWindow, context: JobHandlerContext): Promise<boolean>;

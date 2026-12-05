@@ -85,7 +85,7 @@ import { createLiveFootballPreparation, fitLiveFootballSources, readLiveFootball
 import { createLiveResearchRuntime } from "./live-research.ts";
 import { liveAiEvidencePolicy } from "./live-ai-plan.ts";
 import { canRunLiveRefresh } from "./live-refresh-quota.ts";
-import { createPreMatchBatchWork } from "./pre-match-batch-runtime.ts";
+import { createPreMatchBatchWork, inspectPreMatchForecastJobs } from "./pre-match-batch-runtime.ts";
 import { readPreMatchForecastInputIssue } from "./pre-match-forecast-readiness.ts";
 import { fallbackRefreshPlan, LIVE_REFRESH_TYPE, liveCascadePlan, liveLocalFirstPlan, liveReferences, liveWorkload,
   resultSyncPolicy, selectionPolicy, cutoffPolicy, lifecyclePolicy, providerFallbackPolicy, publicationPolicy,
@@ -858,7 +858,8 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
           await forecastHistory.definition.handle({ slot: latestForecastHistorySlot(Date.now()), fixtureId: null }, context);
         },
         async inspectRun(window) {
-          return selectionStore.inspectPreMatchBatch(argumentsFor(window));
+          const run = await selectionStore.inspectPreMatchBatch(argumentsFor(window));
+          return run?.manifest ? inspectPreMatchForecastJobs(database, run.runId, run.total) : null;
         },
         processSlips: (window, context, runId) => processBestSlipBatch({ database, queue, competitionIds: policy.choices.competitionIds ?? [],
           verifyPublicOdds: officialBestPick.oddsPermitted, runId }, window, context),

@@ -105,7 +105,9 @@ test("the pre-match batch is opt-in for the production deployment, including its
   assert.deepEqual(parseRuntimePolicy(production).choices.preMatchBatch,
     { enabled: true, exceptionDate: "2026-12-05", processReserveMinutes: 60 });
   assert.equal(parseRuntimePolicy({ ...production, GOAL_HINT_DEPLOYMENT_ENVIRONMENT: "staging" }).choices.preMatchBatch.enabled, false);
-  assert.equal(parseRuntimePolicy({ ...production, GOAL_HINT_OPERATION_SCOPE: "disabled" }).choices.preMatchBatch.enabled, true);
+  const storedPublisher = { ...config, NODE_ENV: "production", GOAL_HINT_DEPLOYMENT_ENVIRONMENT: "production",
+    GOAL_HINT_OPERATION_SCOPE: "disabled" };
+  assert.equal(parseRuntimePolicy(storedPublisher).choices.preMatchBatch.enabled, true);
   assert.equal(parseRuntimePolicy({ ...config, GOAL_HINT_DEPLOYMENT_ENVIRONMENT: "production" }).choices.preMatchBatch.enabled, false);
   assert.equal(parseRuntimePolicy({ ...production, GOAL_HINT_PRE_MATCH_BATCH_ENABLED: "false" }).choices.preMatchBatch.enabled, false);
   policyError(() => parseRuntimePolicy({ ...production, GOAL_HINT_PRE_MATCH_BATCH_EXCEPTION_DATE: "2026-02-29" }),

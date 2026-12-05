@@ -35,6 +35,7 @@ function largeStoredCohort(count, { reportedBytesPerResult = 0, corruptAt = -1 }
   }
   const byFixture = new Map(resultRows.map((row) => [row.fixtureId, row]));
   const tx = {
+    dailyRun: { findMany: async () => [] },
     footballFixture: { findMany: async ({ where }) => {
       current = where.id.in.map((id) => byFixture.get(id));
       batches.push(current.length);
@@ -111,7 +112,7 @@ test("a final quote-byte overflow rejects the entire batch before any earlier JS
     predictionCycle: { findMany: async () => [cycle] },
     predictionSchedule: { findMany: async () => [{ cycleId, fixtureId, version: 1, kickoffAt: cycle.kickoffAt, cutoffAt: cycle.cutoffAt }] },
     predictionSet: { findMany: async ({ select }) => {
-      assert.deepEqual(select, { id: true, modelVersionId: true });
+      assert.deepEqual(select, { id: true, modelVersionId: true, runId: true });
       return [{ id: revisionId, modelVersionId: modelId }];
     } },
     $queryRaw: async (sql) => {
@@ -148,7 +149,7 @@ test("a quote-enabled batch scans quote sizes once before decoding any stored pa
       season: { competitionId: idFor(100), competition: { name: "League", country: "Uganda" } } }] },
     predictionCycle: { findMany: async () => [entry.cycle] },
     predictionSchedule: { findMany: async () => [entry.schedule] },
-    predictionSet: { findMany: async () => [{ id: entry.row.id, modelVersionId: entry.row.modelVersionId }] },
+    predictionSet: { findMany: async () => [{ id: entry.row.id, modelVersionId: entry.row.modelVersionId, runId: entry.row.runId }] },
     $queryRaw: async sql => {
       const text = sql.strings.join(" ");
       if (text.includes("SELECT f.id")) return [{ id: entry.fixture.id }];
@@ -166,6 +167,15 @@ test("a quote-enabled batch scans quote sizes once before decoding any stored pa
   assert.equal(reads.filter(read => read.table === "PredictionQuote" && !read.preflight).length, 1);
   const quotePreflight = reads.findIndex(read => read.table === "PredictionQuote" && read.preflight);
   assert.ok(reads.findIndex(read => !read.preflight) > quotePreflight);
+
+  reads.length = 0;
+  for await (const hidden of readPerformanceBatches(tx, query, [39], { bookmakerId: 8, maximumAgeMs: 300_000 }, [entry.row.runId])) {
+    assert.equal(hidden.records.length, 1, "The canonical fixture is still part of the cohort.");
+    assert.equal(hidden.records[0].revision, null);
+    assert.equal(hidden.records[0].cycle, null);
+    assert.equal(hidden.quotes.size, 0);
+    assert.deepEqual(reads, []);
+  }
 });
 
 test("a corrupt later batch prevents the public service from returning partial period counts", async () => {
@@ -232,7 +242,7 @@ test("a quote grant received and revoked mid-query cannot price stored picks", a
       const approvals = [false, true, true, false];
       let calls = 0;
       // The locked research fixture has no official close decision.
-      const tx = { $queryRaw: async query => {
+      const tx = { dailyRun: { findMany: async () => [] }, $queryRaw: async query => {
         assert.match(query.sql, /featuredDecisionJson/);
         return [];
       } };
@@ -278,7 +288,7 @@ test("only development demo reporting receives the bounded full-cohort transacti
           database: { transaction: async (operation, options) => {
             assert.equal(options.isolationLevel, "RepeatableRead");
             assert.equal(options.timeout, ${expectedTimeout});
-            return operation({});
+            return operation({ dailyRun: { findMany: async () => [] } });
           } },
         });
         await service.query();

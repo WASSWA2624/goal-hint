@@ -10,7 +10,7 @@ import {
 } from "../src/server/football/pre-match-batch-job.ts";
 import { durableJobId } from "../src/server/jobs/job-input.ts";
 import { createJobRegistry } from "../src/server/jobs/job-registry.ts";
-import { createPreMatchBatchWork } from "../src/server/live/pre-match-batch-runtime.ts";
+import { createPreMatchBatchWork, inspectPreMatchForecastJobs } from "../src/server/live/pre-match-batch-runtime.ts";
 import { evidenceFingerprint } from "../src/server/evidence/evidence-input.ts";
 import { parseSelectionPolicy } from "../src/server/selection/selection-input.ts";
 import { createMysqlDailySelectionStore } from "../src/server/selection/selection-mysql-store.ts";
@@ -214,12 +214,18 @@ test("the processor waits for scoped forecast jobs before planning slips", async
   const window = preMatchBatchWindow(day, day);
   let now = window.prepareDeadlineAt;
   const calls = [];
+  const scopedRun = { runId: "scoped-run", total: 3, terminal: 0 };
+  const database = { query: operation => operation({ async $queryRaw(parts, runId) {
+    const sql = parts.join("?");
+    assert.match(sql, /job\.state IN \('succeeded','failed','expired'\)/u);
+    assert.match(sql, /job\.id = entry\.jobId AND job\.refreshRunId = entry\.runId\s+AND job\.refreshFixtureId = entry\.fixtureId AND job\.refreshCycleId = entry\.cycleId/u);
+    assert.equal(runId, scopedRun.runId);
+    calls.push("inspect");
+    return [{ total: 3n, terminal: now === window.prepareDeadlineAt ? 2n : 3n }];
+  } }) };
   const context = { deadlineAt: window.deadlineAt, signal: new AbortController().signal, async checkpoint() {} };
   const work = createPreMatchBatchWork({ now: () => now, async pause(ms) { calls.push("wait"); now += ms; },
-    async inspectRun() {
-      calls.push("inspect");
-      return { runId: "scoped-run", total: 3, terminal: now === window.prepareDeadlineAt ? 2 : 3 };
-    },
+    inspectRun: () => inspectPreMatchForecastJobs(database, scopedRun.runId, scopedRun.total),
     async processSlips(scoped, input, runId) {
       assert.equal(scoped, window);
       assert.equal(input, context);
@@ -229,4 +235,5 @@ test("the processor waits for scoped forecast jobs before planning slips", async
     } });
   assert.deepEqual(await work.process(window, context), { status: "succeeded" });
   assert.deepEqual(calls, ["inspect", "wait", "inspect", "slips"]);
+  assert.equal(scopedRun.terminal, 0, "The cached run projection does not gate processing.");
 });
