@@ -116,7 +116,7 @@ export function authorizeOddsRequest(input: OddsImportRequest, authority: OddsAu
 /** Structured observations only; this never fetches or stores provider payloads. Page provenance must match the
  * exact selectors; each row's retrieval time must equal its page's, and its own provider update time may not follow it. */
 export function validateOddsObservation(input: OddsImportRequest, result: ApiFootballResult<unknown>, bounds: ApiFootballBounds,
-  authority: OddsAuthority, clock: Clock, requestedPage?: number): ValidatedOddsObservation {
+  authority: OddsAuthority, clock: Clock, requestedPage?: number, requireCatalogEntries = false): ValidatedOddsObservation {
   const request = authorizeOddsRequest(input, authority);
   if (requestedPage !== undefined && (request.kind !== "prices" || !Number.isSafeInteger(requestedPage) || requestedPage < 1)) return oddsFail("invalid-request");
   const now = clock.now();
@@ -178,6 +178,7 @@ export function validateOddsObservation(input: OddsImportRequest, result: ApiFoo
   }
   if (observation.completeness.invalidRows > 0 || rejected > 0) reasons.add("invalid-rows");
   if (!observation.completeness.complete || observation.status !== "complete" || observation.error !== null) reasons.add("retrieval-incomplete");
+  if (requireCatalogEntries && request.kind !== "prices" && catalog.length === 0) reasons.add("catalog-unavailable");
   const accepted = rows.length + catalog.length;
   const status = reasons.size === 0 ? "complete" : accepted === 0 ? "failed" : "partial";
   const receivedAt = pages.length > 0 ? utcInstantFromEpochMilliseconds(Math.max(...pages.map((page) => page.retrievedAt))) : now as UtcInstant;

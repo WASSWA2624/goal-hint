@@ -964,8 +964,10 @@ export function createApiFootballAdapter(options: ApiFootballAdapterOptions) {
           const data = normalizeFootballHistoryOddsMapping(raw, context.retrievedAt);
           return data ? { valid: true, data, missingCoverage: [] } : { valid: false, reason: "schema-error" };
         }, undefined, workflow, "reference", page),
-      bets: (bounds: ApiFootballBounds) => run("oddsBets", [{}], bounds, normalizeOddsCatalogEntry),
-      bookmakers: (bounds: ApiFootballBounds) => run("oddsBookmakers", [{}], bounds, normalizeOddsCatalogEntry),
+      bets: (bounds: ApiFootballBounds, workflow?: ApiFootballFallbackWorkflow) =>
+        run("oddsBets", [{}], bounds, normalizeOddsCatalogEntry, undefined, workflow),
+      bookmakers: (bounds: ApiFootballBounds, workflow?: ApiFootballFallbackWorkflow) =>
+        run("oddsBookmakers", [{}], bounds, normalizeOddsCatalogEntry, undefined, workflow),
       inPlay: (bounds: ApiFootballBounds) => run("inPlayOdds", [{}], bounds, normalizeInPlayOdds),
       inPlayBets: (bounds: ApiFootballBounds) => run("inPlayOddsBets", [{}], bounds, normalizeOddsCatalogEntry),
     }),

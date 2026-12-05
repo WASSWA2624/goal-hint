@@ -1043,10 +1043,13 @@ export function createMysqlOddsStore(database: DatabaseRuntime, options: Readonl
         return batch ? new Map(batch.catalog.map((entry) => [entry.id, entry.name])) : null;
       });
     },
-    async hasCompleteCatalog(kind: "bets" | "bookmakers", since: number): Promise<boolean> {
+    async hasCompleteCatalog(kind: "bets" | "bookmakers", since: number,
+      scope?: Readonly<{ accountId: string; policyHash: string; requestId: string }>): Promise<boolean> {
       return read(async (tx) => {
+        const scoped = scope ? Prisma.sql`AND accountId = ${scope.accountId} AND policyHash = ${scope.policyHash}
+          AND JSON_VALUE(body, '$.requestId') = ${scope.requestId} AND JSON_LENGTH(body, '$.catalog') > 0` : Prisma.empty;
         const [row] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM OddsImportBatch WHERE scopeKey = ${kind}
-          AND kind = ${kind} AND status = 'complete' AND receivedAt >= ${new Date(since)} LIMIT 1`;
+          AND kind = ${kind} AND status = 'complete' AND receivedAt >= ${new Date(since)} ${scoped} LIMIT 1`;
         return row !== undefined && await sealedBatch(tx, row.id) !== null;
       });
     },

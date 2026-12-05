@@ -144,6 +144,11 @@ test('odds import persistence on isolated genuine MySQL', { timeout: 300_000 }, 
         const receipt = await store.batch(first.batchId);
         assert.equal(receipt.scopeKey, 'bets'); assert.equal(receipt.accountId, accountId); assert.equal(receipt.contractVersion, policy.contractVersion);
         assert.deepEqual(receipt.catalog, launchBetCatalog().sort((left, right) => left.id - right.id));
+        const scope = { accountId, policyHash: oddsPolicyHash(policy), requestId: receipt.requestId };
+        assert.equal(await store.hasCompleteCatalog('bets', receipt.receivedAt, scope), true);
+        assert.equal(await store.hasCompleteCatalog('bets', receipt.receivedAt, { ...scope, requestId: oddsHash('other-batch') }), false);
+        assert.equal(await store.hasCompleteCatalog('bets', receipt.receivedAt, { ...scope, accountId: oddsHash('other-account') }), false);
+        assert.equal(await store.hasCompleteCatalog('bets', receipt.receivedAt + 1, scope), false);
         advance(MINUTE);
         const again = await importCatalog('bets');
         assert.notEqual(again.batchId, first.batchId);

@@ -243,9 +243,10 @@ export type OddsReconciliationReport = Omit<CandidateSelection, "candidates"> & 
 export function createOddsReconciliationJob(dependencies: Readonly<{
   enabled(): boolean; policy(): OddsPolicy; candidates(now: number, limit: number): Promise<CandidateSelection>;
   usage(): Promise<OddsQuotaUsage | null>; allowance: OddsQuotaAllowance; service: Pick<OddsImportService, "importFixture">;
-  report?(report: OddsReconciliationReport): void; now?: () => number;
+  batchRoundId?: string; report?(report: OddsReconciliationReport): void; now?: () => number;
 }>) {
   const now = dependencies.now ?? Date.now;
+  const { batchRoundId } = dependencies;
   return defineJob({ type: ODDS_RECONCILIATION_TYPE, handlerVersion: 1, payload, eligible: dependencies.enabled,
     async handle({ slot, intervalMs }, context) {
       const startingAt = now();
@@ -269,7 +270,7 @@ export function createOddsReconciliationJob(dependencies: Readonly<{
           failure = { status: "failed", reason: "rate-limited", retryable: usage === null }; break;
         }
         const { jobId, attemptId } = context.lease;
-        const id = evidenceFingerprint({ jobId, fixtureId });
+        const id = evidenceFingerprint(batchRoundId === undefined ? { jobId, fixtureId } : { jobId, fixtureId, batchRoundId });
         const startedAt = now();
         if (startedAt >= stopAt) continue;
         const recordUsage = (phase: "completed" | "uncertain", requests: number) => context.recordUsage({

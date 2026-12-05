@@ -1,4 +1,6 @@
 import "server-only";
+
+import { randomUUID } from "node:crypto";
 import { createRecommendationQuoteLoader } from "../odds/recommendation-quotes.ts";
 import { legacyLocalFeaturedDecisionVersion, probabilityFirstTieredFeaturedDecisionVersion, type LocalFeaturedDecisionVersion } from "../../domain/local-featured-decision.ts";
 import { evidenceFirstRecommendationPolicy } from "../../domain/recommendation.ts";
@@ -85,7 +87,7 @@ import { createLiveFootballPreparation, fitLiveFootballSources, readLiveFootball
 import { createLiveResearchRuntime } from "./live-research.ts";
 import { liveAiEvidencePolicy } from "./live-ai-plan.ts";
 import { canRunLiveRefresh } from "./live-refresh-quota.ts";
-import { createPreMatchBatchWork, inspectPreMatchForecastJobs } from "./pre-match-batch-runtime.ts";
+import { collectPreMatchBatchOddsCatalogs, createPreMatchBatchWork, inspectPreMatchForecastJobs } from "./pre-match-batch-runtime.ts";
 import { readPreMatchForecastInputIssue } from "./pre-match-forecast-readiness.ts";
 import { fallbackRefreshPlan, LIVE_REFRESH_TYPE, liveCascadePlan, liveLocalFirstPlan, liveReferences, liveWorkload,
   resultSyncPolicy, selectionPolicy, cutoffPolicy, lifecyclePolicy, providerFallbackPolicy, publicationPolicy,
@@ -818,17 +820,26 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
         },
         async collectOdds(window, context) {
           const collectUntil = Math.min(window.prepareDeadlineAt, context.deadlineAt);
+          const providerDay = quota.current(), roundId = randomUUID();
           const service = createOddsImportService({ adapter: adapter.odds, authority: authorities.odds,
             accountId: () => quota.current()?.accountId ?? oddsFail("unavailable"), resumePricePages: true,
             store: { ...batchStore, async resolveFixtures(ids) {
               const fixtures = await batchStore.resolveFixtures(ids);
               return new Map([...fixtures].filter(([, fixture]) => fixture.kickoff !== null && preMatchBatchIncludesKickoff(window, fixture.kickoff)));
             }, async markWithdrawn() { return 0; } },
-            bounds: (request) => request.fixtureId === undefined
-              ? oddsImportBounds(utcInstantFromEpochMilliseconds(Math.min(collectUntil, Date.now() + ODDS_PROVIDER_WINDOW_MS)), workload.odds.maxPages)
-              : oddsFixtureBounds(utcInstantFromEpochMilliseconds(Math.min(collectUntil, Date.now() + ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS)),
-                ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS),
+            bounds(request) {
+              if (request.kind !== "prices") {
+                const deadline = Math.min(collectUntil, providerDay?.endsAt ?? collectUntil, Date.now() + ODDS_PROVIDER_WINDOW_MS);
+                return oddsCatalogBounds(utcInstantFromEpochMilliseconds(deadline));
+              }
+              return request.fixtureId === undefined
+                ? oddsImportBounds(utcInstantFromEpochMilliseconds(Math.min(collectUntil, Date.now() + ODDS_PROVIDER_WINDOW_MS)), workload.odds.maxPages)
+                : oddsFixtureBounds(utcInstantFromEpochMilliseconds(Math.min(collectUntil, Date.now() + ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS)),
+                  ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS);
+            },
           });
+          if (providerDay) await collectPreMatchBatchOddsCatalogs(window, context, { providerDay, roundId, policy: odds,
+            service, store: batchStore, usage: oddsUsage, allowance: enrichmentAllowance, maxRequests: oddsMaxRequests("bets", 1) });
           for (const date of [window.date, addReportingDays(window.date, 1)]) {
             if (collectUntil - Date.now() <= ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS) return;
             const id = evidenceFingerprint({ purpose: "pre-match-batch-odds", date, slot: window.startAt });
@@ -848,7 +859,9 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
           const targets = createOddsReconciliationCandidates({ database, competitionIds: policy.choices.competitionIds ?? [], policy: odds,
             kickoffWindow: () => window });
           const reconciliation = createOddsReconciliationJob({ enabled: () => true, policy: () => odds,
-            candidates: targets, usage: oddsUsage, allowance: enrichmentAllowance, service });
+            candidates: targets, usage: oddsUsage, allowance: enrichmentAllowance, service, batchRoundId: roundId,
+            ...(overrides.onOddsReconciliation ? { report: overrides.onOddsReconciliation } : {}),
+          });
           const intervalMs = settings.oddsReconciliationMs;
           const slot = latestOddsReconciliationSlot(Date.now(), intervalMs);
           if (collectUntil - Date.now() > ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS) await reconciliation.handle({ slot, intervalMs }, context);

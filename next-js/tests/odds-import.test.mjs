@@ -3,7 +3,9 @@ import test from 'node:test';
 import { getReportingDate, getReportingDayBounds } from '../src/domain/calendar.ts';
 import { binaryFeaturedSettlement, verifiedLocalFeaturedBinding } from '../src/domain/local-featured-decision.ts';
 import { decideOfficialBestPick } from '../src/domain/official-best-pick.ts';
+import { preMatchBatchWindow } from '../src/domain/pre-match-batch.ts';
 import { evidenceFingerprint } from '../src/server/evidence/evidence-input.ts';
+import { collectPreMatchBatchOddsCatalogs } from '../src/server/live/pre-match-batch-runtime.ts';
 import { OddsError } from '../src/server/odds/odds-contract.ts';
 import { assertValidatedOdds, authorizeOddsRequest, oddsPolicyHash, oddsPricePageRestartRequestId, oddsPricePageScopeKey,
   oddsRequestParameters, oddsScopeKey, parseOddsPolicy, parseOddsRequest,
@@ -555,11 +557,100 @@ test('reconciliation uses one fenced job per staggered slot, reports provider em
   assert.deepEqual(await job.handle(envelope.payload, context), { status: 'failed', reason: 'rate-limited', retryable: true });
   assert.deepEqual(requests.map(({ fixtureId, reconciliationDeadlineAt }) => [fixtureId, reconciliationDeadlineAt]),
     [[101, envelope.expiresAt], [102, envelope.expiresAt]]);
+  assert.deepEqual(requests.map(({ id }) => id), [101, 102].map(fixtureId => evidenceFingerprint({ jobId: context.lease.jobId, fixtureId })));
   assert.deepEqual(records.map(({ requests, phase }) => [requests, phase]), [[1, 'completed'], [1, 'completed']]);
+  assert.deepEqual(records.map(({ requestReference }) => requestReference), requests.map(({ id }) => evidenceFingerprint({ id, attemptId: context.lease.attemptId })));
   assert.deepEqual(reports.map(({ selected, completed, empty, failed, requests }) => [selected, completed, empty, failed, requests]), [[3, 1, 1, 1, 2]]);
   const deferred = createOddsReconciliationJob({ ...dependencies, usage: async () => ({ remaining: 3, used: 100, oddsUsed: 5 }) });
   assert.deepEqual(await deferred.handle(envelope.payload, context), { status: 'failed', reason: 'rate-limited', retryable: false });
   assert.equal(requests.length, 2);
+});
+
+test('batch reconciliation repeats a fixture in the same and later slots with independent checkpoints and usage', async () => {
+  const h = harness(), policy = oddsPolicy(), pages = [], receipts = [], reports = [], records = new Map();
+  const fixtureId = 101;
+  h.odds.state.rows = [row(fixtureId)];
+  const store = {
+    async pricePageBatches(id) { return pages.filter(({ requestId }) => requestId === id); },
+    async resolveFixtures() { return new Map([[fixtureId, { fixtureId: String(fixtureId), kickoff: KICKOFF, status: 'scheduled' }]]); },
+    async saveAndApplyPricePage(batch) { pages.push(batch); return { batch, outcomes: ['changed'] }; },
+    async saveBatch(batch) { receipts.push(batch); return batch; },
+  };
+  const service = createOddsImportService({ adapter: h.odds.adapter.odds, store, authority: oddsAuthority(), clock: h.clock,
+    accountId: () => oddsHash('account'), bounds: () => oddsBounds(h.clock.now(), { maxRequests: 1, maxPages: 1 }), resumePricePages: true });
+  const dependencies = { enabled: () => true, now: h.clock.now, policy: () => policy, service,
+    candidates: async () => ({ candidates: [{ fixtureId, date: DATE, kickoffAt: KICKOFF }] }),
+    usage: async () => ({ remaining: 100, used: 10, oddsUsed: 2 }), allowance: { floor: 50, spare: 20, reserve: 5 },
+    report: (report) => reports.push(report) };
+  const context = { lease: { jobId: oddsHash('batch-prepare'), attemptId: oddsHash('batch-attempt') }, signal: new AbortController().signal,
+    async checkpoint() {}, async recordUsage(record) {
+      assert.equal(records.has(record.requestReference), false, 'one prepare attempt must record each targeted call separately');
+      records.set(record.requestReference, record);
+    }, remainingMs: () => 300_000 };
+  const roundTimes = [NOW + 5 * 60_000, NOW + 10 * 60_000, NOW + 35 * 60_000];
+  for (const [round, at] of roundTimes.entries()) {
+    h.set(at);
+    const { payload } = oddsReconciliationEnvelope(latestOddsReconciliationSlot(at));
+    const job = createOddsReconciliationJob({ ...dependencies, batchRoundId: `round-${round}` });
+    assert.deepEqual(await job.handle(payload, context), { status: 'succeeded' });
+  }
+  assert.deepEqual(h.odds.network.map(url => url.searchParams.get('fixture')), ['101', '101', '101']);
+  assert.deepEqual(pages.map(({ slot }) => slot), roundTimes.map(at => latestOddsReconciliationSlot(at)));
+  assert.equal(new Set(pages.map(({ scopeKey }) => scopeKey)).size, 3);
+  assert.equal(new Set(receipts.map(({ scopeKey }) => scopeKey)).size, 1, 'the fixture cooldown uses the same scope in every round');
+  assert.deepEqual([...records.values()].map(({ phase, requests }) => [phase, requests]), Array.from({ length: 3 }, () => ['completed', 1]));
+  assert.deepEqual(reports.map(({ selected, completed, requests }) => [selected, completed, requests]), [[1, 1, 1], [1, 1, 1], [1, 1, 1]]);
+});
+
+test('batch odds reuse a verified catalog after an empty result and retry only missing catalog receipts', async () => {
+  const h = harness(), policy = oddsPolicy(), receipts = [], prices = [], records = [];
+  const window = preMatchBatchWindow(getReportingDate(NOW)), kickoff = window.firstKickoffAt + HOUR, fixtureId = 101;
+  const providerDay = { accountId: oddsHash('batch-catalog-account'), periodId: oddsHash('batch-catalog-period'), endsAt: window.prepareDeadlineAt };
+  const store = {
+    async hasCompleteCatalog(kind, since, scope) {
+      assert.equal(since, window.startAt);
+      assert.equal(scope.accountId, providerDay.accountId);
+      assert.equal(scope.policyHash, oddsPolicyHash(policy));
+      return receipts.some(batch => batch.kind === kind && batch.requestId === scope.requestId && batch.status === 'complete');
+    },
+    async saveBatch(batch) { storedOddsBatchSchema.parse(batch); receipts.push(batch); return batch; },
+    async saveBetObservations() {},
+    async latestBetCatalog() {
+      const batch = receipts.findLast(({ kind, status }) => kind === 'bets' && status === 'complete');
+      return batch ? new Map(batch.catalog.map(({ id, name }) => [id, name])) : null;
+    },
+    async resolveFixtures() { return new Map([[fixtureId, { fixtureId: String(fixtureId), kickoff, status: 'scheduled' }]]); },
+    async pricePageBatches() { return []; },
+    async saveAndApplyPricePage(batch, applications) { prices.push(...applications); return { batch, outcomes: ['changed'] }; },
+    async markWithdrawn() { return 0; },
+  };
+  const service = createOddsImportService({ adapter: h.odds.adapter.odds, store, authority: oddsAuthority({ publicDisplay: true }),
+    accountId: () => providerDay.accountId, bounds: () => oddsBounds(h.clock.now()), clock: h.clock, resumePricePages: true });
+  h.odds.state.bets = launchBetCatalog();
+  h.set(window.startAt - 60_000);
+  await service.importCatalog(oddsRequest('bets', h.clock.now()));
+  h.odds.state.bets = [];
+  h.set(window.startAt + 60_000);
+  h.odds.state.rows = [rawOddsRow(fixtureId, kickoff, { update: offsetTime(h.clock.now() - 60_000) })];
+  const context = { deadlineAt: window.prepareDeadlineAt, signal: new AbortController().signal,
+    async checkpoint() {}, async recordUsage(record) { records.push(record); } };
+  const dependencies = { providerDay, policy, store, service, now: h.clock.now,
+    usage: async () => ({ remaining: 100, used: 10, oddsUsed: 2 }), allowance: { floor: 50, spare: 20, reserve: 5 }, maxRequests: 3 };
+  await collectPreMatchBatchOddsCatalogs(window, context, { ...dependencies, roundId: 'first' });
+  assert.deepEqual(receipts.slice(1).map(({ kind, status }) => [kind, status]), [['bets', 'failed'], ['bookmakers', 'complete']]);
+  assert.ok(receipts[1].reasons.includes('catalog-unavailable'));
+  const date = getReportingDate(kickoff);
+  assert.equal((await service.importDate(oddsRequest('prices', window.startAt, { date }))).status, 'complete');
+  assert.equal(prices[0].catalog.get(1), 'Match Winner');
+
+  h.odds.state.bets = launchBetCatalog();
+  h.set(h.clock.now() + 5 * 60_000);
+  await collectPreMatchBatchOddsCatalogs(window, context, { ...dependencies, roundId: 'second' });
+  assert.equal(receipts[1].requestId, receipts.at(-1).requestId, 'the retry fills the same catalog receipt scope');
+  await collectPreMatchBatchOddsCatalogs(window, context, { ...dependencies, roundId: 'third' });
+  assert.deepEqual(h.odds.network.map(url => url.pathname), ['/odds/bets', '/odds/bets', '/odds/bookmakers', '/odds', '/odds/bets']);
+  assert.equal(new Set(records.map(({ requestReference }) => requestReference)).size, 3);
+  assert.ok(records.every(({ phase, requests }) => phase === 'completed' && requests === 1));
 });
 
 test('reconciliation binds priority requests to the cutoff and reports invalid fixtures apart from provider empties', async () => {

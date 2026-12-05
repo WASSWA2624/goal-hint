@@ -17,8 +17,8 @@ import type { MysqlOddsStore, OddsFixtureTarget } from "./odds-mysql-store.ts";
 export type OddsProvider = Readonly<{
   prices(query: OddsSweepQuery, bounds: ApiFootballBounds, workflow?: ApiFootballFallbackWorkflow): Promise<ApiFootballResult<NormalizedFixtureOdds>>;
   pricesPage?(query: OddsSweepQuery, page: number, bounds: ApiFootballBounds, workflow?: ApiFootballFallbackWorkflow): Promise<ApiFootballResult<NormalizedFixtureOdds>>;
-  bets(bounds: ApiFootballBounds): Promise<ApiFootballResult<NormalizedOddsCatalogEntry>>;
-  bookmakers(bounds: ApiFootballBounds): Promise<ApiFootballResult<NormalizedOddsCatalogEntry>>;
+  bets(bounds: ApiFootballBounds, workflow?: ApiFootballFallbackWorkflow): Promise<ApiFootballResult<NormalizedOddsCatalogEntry>>;
+  bookmakers(bounds: ApiFootballBounds, workflow?: ApiFootballFallbackWorkflow): Promise<ApiFootballResult<NormalizedOddsCatalogEntry>>;
 }>;
 const MAX_RETAINED_COVERAGE = 1_000;
 const PRICE_PAGE_SIZE = 10;
@@ -281,12 +281,13 @@ export function createOddsImportService(options: Readonly<{
       return importPages(request, priceQuery(request), options.bounds(request), signal, checkpoint);
     },
     /** /odds/bets (every observed name is retained for 053/054 mapping) or /odds/bookmakers. */
-    async importCatalog(input: OddsImportRequest): Promise<OddsImportSummary> {
+    async importCatalog(input: OddsImportRequest, collection?: Readonly<{ signal: AbortSignal; requireEntries: boolean }>): Promise<OddsImportSummary> {
       const request = authorizeOddsRequest(input, options.authority);
       if (request.kind === "prices") return oddsFail("invalid-request");
       const bounds = options.bounds(request);
-      const result = request.kind === "bets" ? await options.adapter.bets(bounds) : await options.adapter.bookmakers(bounds);
-      const observation = validateOddsObservation(request, result, bounds, options.authority, clock);
+      const requestWorkflow = collection && workflow(bounds, collection.signal);
+      const result = request.kind === "bets" ? await options.adapter.bets(bounds, requestWorkflow) : await options.adapter.bookmakers(bounds, requestWorkflow);
+      const observation = validateOddsObservation(request, result, bounds, options.authority, clock, undefined, collection?.requireEntries);
       const batch = await options.store.saveBatch(receiptBody(observation, []));
       if (request.kind === "bets" && batch.catalog.length > 0) await options.store.saveBetObservations(batch.id, batch.catalog);
       return Object.freeze({ batchId: batch.id, status: batch.status, requestsDispatched: batch.requestsDispatched, outcomes: Object.freeze(emptyOutcomes()),
