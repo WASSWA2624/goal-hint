@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { contentAccessSchema } from "./content-access.ts";
 import { FeedPaginationError, feedPageApiHref } from "./feed-pagination.ts";
-import { feedQueryRules, searchesPredictionOutcomes, type FeedQuery } from "./feed-query.ts";
+import { feedQueryRules, matchesOddsScope, searchesPredictionOutcomes, type FeedQuery } from "./feed-query.ts";
 import type { ReportingDate } from "./calendar.ts";
 import { feedPerformanceSchema, type MatchFeedResponse } from "./match-feed.ts";
 
@@ -27,7 +27,7 @@ export function feedPerformanceApiHref(query: FeedQuery, today: ReportingDate): 
 export function emptyFeedPerformanceReply(query: FeedQuery, data: MatchFeedResponse): FeedPerformanceReply | null {
   if (query.result || data.state === "data-unavailable" || data.total !== 0 || !data.performanceVersion) return null;
   return { performance: { total: 0, won: 0, lost: 0, pending: 0, void: 0, cancelled: 0, unavailable: 0,
-    ...(query.picks !== "best" && !searchesPredictionOutcomes(query) && { pricedFallbacks: 0 }),
+    ...(query.picks !== "best" && query.picks !== "forecast" && !searchesPredictionOutcomes(query) && { pricedFallbacks: 0 }),
     ...(data.access.tier === "full" && { provisional: 0 }) },
     paginationVersion: data.performanceVersion, ...(data.performanceScope ? { performanceScope: data.performanceScope } : {}),
     asOf: data.asOf, access: data.access };
@@ -80,7 +80,8 @@ export function retainedFeedPerformance(seed: FeedPerformanceSeed | null | undef
 export function performanceFeedQuery(query: FeedQuery): FeedQuery {
   const scope = { ...query };
   delete scope.result;
-  return { ...scope, page: 1, pageSize: feedQueryRules.pageSize, sort: { by: "kickoff", direction: "desc" } };
+  return { ...(query.picks === "forecast" ? matchesOddsScope(scope, true) : scope),
+    page: 1, pageSize: feedQueryRules.pageSize, sort: { by: "kickoff", direction: "desc" } };
 }
 
 /** Drill into the cohort represented by the figures, retaining its other filters. */

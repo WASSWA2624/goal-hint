@@ -5,10 +5,11 @@ import { applyFeedDraft, resetFeedFilters, selectFeedDates } from "../src/domain
 import { compileFeedFilterDraft, feedFilterDraft, selectFeedFilterDraftDays } from "../src/domain/feed-filter-draft.ts";
 import { defaultFeedGrouping, selectFeedGrouping } from "../src/domain/feed-grouping-preference.ts";
 import { feedDateNavigation } from "../src/domain/feed-date-navigation.ts";
+import { feedPerformanceApiHref } from "../src/domain/feed-performance-summary.ts";
 import { feedPageApiHref, feedPageHref } from "../src/domain/feed-pagination.ts";
 import { deviceFeedEntryHref } from "../src/domain/device-feed.ts";
 import { feedDiscovery } from "../src/domain/discovery.ts";
-import { applyFeedPageDefaults, defaultMarkets, defaultMatchProbability, feedQueryHref, feedQueryKey, getFeedToday, parseFeedPageGrouping, parseFeedQuery,
+import { applyFeedPageDefaults, defaultMarkets, defaultMatchProbability, feedQueryHref, feedQueryKey, getFeedToday, matchesOddsScope, parseFeedPageGrouping, parseFeedQuery,
   resolveFeedDates, serializeFeedQuery } from "../src/domain/feed-query.ts";
 import { makeStore } from "../src/state/store.ts";
 import { draftChanged, queryApplied } from "../src/state/feed.ts";
@@ -89,6 +90,24 @@ test("Matches sends Best picks and the fixture odds requirement while the standa
     assert.equal(expanded.picks, "best");
     assert.equal(expanded.pricedFixturesOnly, true);
   }
+});
+
+test("clearing Odds required survives reload, date navigation and continuation while Reset and Performance use Best Picks", () => {
+  const defaultQuery = page();
+  const widened = compileFeedFilterDraft(feedFilterDraft(matchesOddsScope(defaultQuery, false), today, "Africa/Kampala"), today, false);
+  assert.equal(widened.picks, "forecast");
+  assert.equal(widened.pricedFixturesOnly, undefined);
+  for (const href of [feedPageApiHref(widened, today, 2), feedDateNavigation(widened, today).previous.href]) {
+    const filters = new URL(href, "https://example.test").searchParams;
+    assert.equal(filters.get("picks"), "forecast");
+    assert.equal(filters.has("priced"), false);
+  }
+  const reloaded = page(new URL(feedQueryHref(widened, today), "https://example.test").searchParams.toString());
+  assert.equal(reloaded.picks, "forecast");
+  assert.equal(feedPerformanceApiHref(reloaded, today), feedPerformanceApiHref(defaultQuery, today));
+  assert.equal(page("picks=forecast&priced=1").picks, "best");
+  assert.equal(resetFeedFilters(reloaded).picks, "best");
+  assert.equal(resetFeedFilters(reloaded).pricedFixturesOnly, true);
 });
 
 test("Matches opens with today's Kampala match window, earliest kickoff first and 50 items", () => {

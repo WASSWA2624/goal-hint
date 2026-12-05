@@ -96,7 +96,9 @@ verified result gaps for a fixture before the analysis clock is captured. The
 history job uses its own bounded quota and the standard catalog importer. The
 forecast reads only stored, eligible history and can still abstain. New
 production publications require Local Engine sources, including when the
-worker resumes a sealed attempt.
+worker resumes a sealed attempt. A scoped daily batch can store an eligible
+forecast without a price. The separate official Best Pick requires verified
+pre-match odds for the exact selection.
 
 The worker collects an original, bounded fixture status response immediately
 before publication and sends it through lifecycle handling. Stale safety evidence

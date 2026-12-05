@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { getReportingDate, parseReportingDate } from "../src/domain/calendar.ts";
-import { defaultOfficialBestPickPolicy } from "../src/domain/official-best-pick.ts";
 import {
   preMatchBatchAllowsWork, preMatchBatchForecastDeadline, preMatchBatchIncludesKickoff, preMatchBatchMayRelease, preMatchBatchWindow,
   preMatchBatchWorkDeadline,
@@ -351,7 +350,7 @@ test("preparation retries missing prices without blocking history collection", a
   assert.equal(now, window.prepareDeadlineAt - 60_000);
 });
 
-test("forecast readiness short-circuits proven play and reports independent history and odds gaps otherwise", async () => {
+test("forecast readiness short-circuits proven play and reports insufficient history", async () => {
   const window = preMatchBatchWindow(day), home = { teamId: randomUUID() }, away = { teamId: randomUUID() };
   const fixtureId = randomUUID(), cycleId = randomUUID(), kickoffAt = window.firstKickoffAt;
   const member = { cycle: { id: cycleId }, context: { fixtureId, externalFixtureId: 10, home, away, kickoffAt, cutoffAt: window.prepareDeadlineAt } };
@@ -367,18 +366,16 @@ test("forecast readiness short-circuits proven play and reports independent hist
         observationJson: JSON.stringify(observation), validIntegrity: true }] : [];
     }
     if (statement.includes("FROM FootballSeason")) calls.push("history");
-    else if (statement.includes("JOIN FixtureOddsState")) calls.push("odds");
     else assert.fail("unexpected SQL query");
     return [];
   } }) };
-  const policy = { policy: defaultOfficialBestPickPolicy, oddsPermitted: () => true };
-  assert.deepEqual(await readPreMatchForecastReadiness(database, member, policy), { eligibilityIssue: "early-play", inputIssues: [] });
+  assert.deepEqual(await readPreMatchForecastReadiness(database, member), { eligibilityIssue: "early-play", inputIssues: [] });
   assert.deepEqual(calls, ["barrier"]);
   earlyPlay = false;
   calls.length = 0;
-  assert.deepEqual(await readPreMatchForecastReadiness(database, member, policy),
-    { eligibilityIssue: null, inputIssues: ["insufficient-local-history", "no-verified-pre-match-odds"] });
-  assert.deepEqual(calls, ["barrier", "history", "odds"]);
+  assert.deepEqual(await readPreMatchForecastReadiness(database, member),
+    { eligibilityIssue: null, inputIssues: ["insufficient-local-history"] });
+  assert.deepEqual(calls, ["barrier", "history"]);
 });
 
 test("the processor waits for scoped forecast jobs before planning slips", async () => {

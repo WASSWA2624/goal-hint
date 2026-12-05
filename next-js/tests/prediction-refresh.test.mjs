@@ -69,13 +69,13 @@ test('refresh settlement repairs only missing terminal outcomes and keeps progre
   assert.deepEqual(calls, [['inspect', runId], ['missing', runId], ['progress', runId]]);
 });
 
-test('scoped forecast intake preserves independent gaps and refuses proven early play before analysis', async () => {
+test('scoped forecast intake records history gaps and refuses proven early play before analysis', async () => {
   const refresh = { runId: randomUUID(), fixtureId: randomUUID(), cycleId: randomUUID() };
   const payload = { ...refresh, input: {}, runDate: '2026-12-05', rank: 0 };
   const context = { lease: { jobId: 'synthetic-job', job: { envelope: { payload, refresh } } },
     signal: new AbortController().signal, async checkpoint() {} };
   const outcomes = [];
-  const inputIssues = ['insufficient-local-history', 'no-verified-pre-match-odds'];
+  const inputIssues = ['insufficient-local-history'];
   let readiness = { eligibilityIssue: null, inputIssues };
   const service = createPredictionRefreshService({ type: 'prediction.daily-refresh', handlerVersion: 1,
     costs: { ai: null, research: null }, clock: { now: () => Date.parse('2026-12-05T03:05:00Z') },

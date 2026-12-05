@@ -7,6 +7,7 @@ import { LIVE_FORECAST_CASCADE } from "../src/server/fallback/fallback-contract.
 import { parseForecastSourceReceipts } from "../src/server/fallback/source-receipts.ts";
 import { API_FOOTBALL_CONTRACT_VERSION } from "../src/server/football/api-football-contract.ts";
 import { createLiveLocalEngine } from "../src/server/intelligence/live-local-engine.ts";
+import { readPreMatchForecastReadiness } from "../src/server/live/pre-match-forecast-readiness.ts";
 import { evidenceHash } from "./helpers/evidence-fixtures.mjs";
 import { FALLBACK_NOW, fallbackPolicy, fallbackRawPrediction, fallbackResponse } from "./helpers/fallback-adapter-fixtures.mjs";
 import { fallbackFixture, fallbackAiDenied } from "./helpers/fallback-fixtures.mjs";
@@ -37,6 +38,19 @@ function storedLocalResults(context) {
 
 const cascade = (setup) => setup.request({ order: "ai-first", sourceCascade: LIVE_FORECAST_CASCADE,
   bounds: { ...setup.request().bounds, timeoutMs: 1000, deadlineAt: FALLBACK_NOW + 10_000 }, maxElapsedMs: 5000 });
+
+test("daily forecast intake accepts verified football history without reading bookmaker prices", async () => {
+  const { expected: { context } } = fallbackServiceSetup({ reason: "unconfigured" });
+  const rows = storedLocalResults(context);
+  const database = { transaction: async (read) => read({ async $queryRaw(query) {
+    const statement = query.join("?");
+    if (statement.includes("FROM PredictionPublicationBarrier")) return [];
+    assert.match(statement, /FROM FootballSeason/);
+    return rows;
+  } }) };
+  assert.deepEqual(await readPreMatchForecastReadiness(database, { context, cycle: { id: context.cycleId } }),
+    { eligibilityIssue: null, inputIssues: [] });
+});
 
 test("live cascade fills missing AI groups from verified local results without provider predictions", async () => {
   const setup = fallbackServiceSetup({ output: partialOutput });

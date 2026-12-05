@@ -90,11 +90,12 @@ test("atomic cohort rejects clock/range drift, duplicates, oversized cohorts and
     { selectionPrices: { "fixture-1": [] } })));
 });
 
-test("production Builder filters closed and expired fixtures before the bounded cohort probe", () => {
+test("production Builder filters closed, expired and unpriced fixtures before the bounded cohort probe", () => {
   const script = String.raw`
     import assert from 'node:assert/strict';
     import {mock} from 'node:test';
     import {addReportingDays,calendarRules} from './src/domain/calendar.ts';
+    import {preMatchOddsFreshMs} from './src/server/odds/odds-contract.ts';
     import {liveRecord,now,today} from './tests/helpers/live-refresh-fixtures.mjs';
     const feed=await import('./src/server/matches/feed-read.ts');
     let active=0,peak=0,globalVersion=1,hydrates=0,priceReads=0,transactions=0,empty=false,authoritative=true;
@@ -105,8 +106,10 @@ test("production Builder filters closed and expired fixtures before the bounded 
         assert.match(eligibility,/^AND f\.kickoff>=\?\s+AND f\.status='scheduled' AND c\.state='open' AND c\.openedAt<=\? AND c\.cutoffAt>\?/u);
         assert.match(eligibility,/NOT EXISTS \(SELECT 1 FROM PredictionPublicationBarrier barrier WHERE barrier\.cycleId=f\.activeCycleId AND barrier\.closedAt<=\?\)/u);
         assert.match(eligibility,/NOT EXISTS \(SELECT 1 FROM FixtureLifecycleState life WHERE life\.fixtureId=f\.id AND\s+\(life\.issue IS NOT NULL OR \(life\.actualStartedAt<=\? AND \(c\.ordinal=1 OR life\.actualStartedAt>=c\.openedAt\)\)\)/u);
-        assert.deepEqual(query.values.slice(-6,-1).map(value=>value.getTime()),[
+        assert.match(eligibility,/EXISTS \(\s+SELECT 1 FROM FixtureOddsState odds WHERE odds\.fixtureId=f\.id AND odds\.withdrawnAt IS NULL\s+AND odds\.lastRetrievedAt BETWEEN \? AND \?\s+AND \(odds\.lastProviderUpdatedAt IS NULL OR odds\.lastProviderUpdatedAt BETWEEN \? AND odds\.lastRetrievedAt\)\)/u);
+        assert.deepEqual(query.values.slice(-9,-1).map(value=>value.getTime()),[
           now+calendarRules.cutoffSecondsBeforeKickoff*1000+1, now, now, now, now,
+          now-preMatchOddsFreshMs, now, now-preMatchOddsFreshMs,
         ]);
       }
       assert.ok(!/COUNT\(|GROUP BY/iu.test(query.sql));

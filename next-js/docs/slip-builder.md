@@ -199,6 +199,9 @@ goals metric, team where applicable, direction and line. Settlement uses the
 corresponding verified regulation score.
 A higher-probability unpriced family cannot hide a priced qualifying pick from
 another requested family. Missing probabilities or prices are never inferred.
+The all-bookmaker cohort drops fixtures without a recent, unwithdrawn odds
+receipt before applying its 500-fixture read limit. Every eligible outcome
+still needs its exact bookmaker quote verified against the stored receipt.
 
 The ordinary feed keeps its selected-pick price contract. A dedicated
 `slip-price-page.ts` wrapper validates supplemental outcome quotes separately

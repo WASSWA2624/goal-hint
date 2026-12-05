@@ -15,7 +15,7 @@ import type { FeedMarketPick } from "@/domain/feed-market-picks";
 import { compileFeedFilterDraft, feedFilterDraft, feedFilterDraftDays, feedFilterDraftIssues, feedFilterQueryTooLong, selectFeedFilterDraftDays, type FeedFilterDraft } from "@/domain/feed-filter-draft";
 import { defaultFeedGrouping } from "@/domain/feed-grouping-preference";
 import { countryOptions, leagueOptions } from "@/domain/feed-presentation";
-import { defaultMarkets, feedQueryRules, getFeedToday, matchFeedPageDefaults, panelFilterCount, serializeFeedQuery, type FeedQuery } from "@/domain/feed-query";
+import { defaultMarkets, feedQueryRules, getFeedToday, matchFeedPageDefaults, matchesOddsScope, panelFilterCount, serializeFeedQuery, type FeedQuery } from "@/domain/feed-query";
 import type { MatchFeedResponse } from "@/domain/match-feed";
 import { matchesHref } from "@/domain/navigation";
 import { formatOddsHundredths, oddsRules } from "@/domain/odds";
@@ -78,7 +78,7 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
   const defaultSort = matchFeedPageDefaults.sort;
   const grouping = draft.query.grouping ?? defaultFeedGrouping;
   const appliedGrouping = query.grouping ?? defaultFeedGrouping;
-  const count = panelFilterCount(query) + Number(query.status !== "all") + Number(!!query.result)
+  const count = panelFilterCount(query) + Number(query.picks === "forecast") + Number(query.status !== "all") + Number(!!query.result)
     + Number(query.dates.kind !== matchFeedPageDefaults.dates.kind)
     + Number(query.sort.by !== defaultSort.by || query.sort.direction !== defaultSort.direction);
   const marketSummary = feedMarketLabels(messages, draft.query).join(", ") || messages.text("feed.filters.any");
@@ -162,7 +162,7 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
     const parameters = serializeFeedQuery({ ...nativeQuery, search: "", page: 1 }, today);
     if (!fixedNativeWindow) for (const key of ["date", "when"]) parameters.delete(key);
     for (const key of ["q", "from", "to", "start", "end", "timeFrom", "timeTo", "tz", "status", "result",
-      "league", "country", "market", "marketPick", "marketAuto", "marketAll", "marketOff", "picks"]) parameters.delete(key);
+      "league", "country", "market", "marketPick", "marketAuto", "marketAll", "marketOff"]) parameters.delete(key);
     if (resultFilter) parameters.set("status", draft.query.status);
     if (!parameters.has("prob")) parameters.set("prob", "0-100");
     parameters.set("sort", draft.query.sort.by); parameters.set("dir", draft.query.sort.direction);
@@ -246,10 +246,10 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
           <legend>{messages.text("feed.filters.oddsLabel")}</legend>
           <FilterFieldRow data-fields>{oddsInput("min")}{oddsInput("max")}</FilterFieldRow>
           <MarketFilterChoice>
-            <input type="checkbox" checked={oddsEnabled && !!draft.query.oddsRequired} disabled={!oddsEnabled}
+            <input type="checkbox" checked={draft.query.picks !== "forecast"}
               onChange={event => {
-                const oddsRequired = event.currentTarget.checked ? true : undefined;
-                setDraft(current => ({ ...current, query: { ...current.query, oddsRequired } }));
+                const required = event.currentTarget.checked;
+                setDraft(current => ({ ...current, query: matchesOddsScope(current.query, required) }));
               }} />
             {messages.text("feed.filters.oddsRequired")}
           </MarketFilterChoice>

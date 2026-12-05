@@ -4,7 +4,7 @@
 
 The production batch is opt-in. The ordinary Kampala run starts at 00:00 and finishes by 02:30 for fixtures kicking off from 03:00 through the following 02:59. An optional reporting date runs from 04:00 through 06:30 and releases from 07:00. Its first eligible kickoff is 07:30. Publication rechecks the minimum 30-minute lead against the actual commit clock.
 
-Durable preparation segments import the two calendar dates that meet the kickoff window and retry history and odds with the same run and receipt identities. Each segment stays within the job timeout. The Local Engine worker checks fixture eligibility, history and exact attributable odds before opening the analysis intent. Forecasts finish before 02:25 on ordinary days to leave time for slip selection and publication.
+Durable preparation segments import the two calendar dates that meet the kickoff window and retry history and odds with the same run and receipt identities. Each segment stays within the job timeout. The Local Engine worker checks fixture eligibility and sufficient weighted history before opening the analysis intent. The worker can store a forecast without odds. Official Best Picks require verified exact pre-match odds. Forecasts finish before 02:25 on ordinary days to leave time for slip selection and publication.
 
 ## Storage and publication
 

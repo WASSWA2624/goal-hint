@@ -19,6 +19,7 @@ import { storedFeedSearch } from "../matches/feed-search.ts";
 import { parseMatchFeedQuery } from "../matches/feed-service.ts";
 import { storedFeedFixtures } from "../matches/fixture-read.ts";
 import { forecastEmbargoRunIds, visibleForecastSetSql } from "../matches/forecast-embargo.ts";
+import { preMatchOddsFreshMs } from "../odds/odds-contract.ts";
 import { readFeaturedSlipSelections } from "./best-slip-recommendations.ts";
 import { storedSlipPricePools } from "./price-read.ts";
 import { storedSlipGoalForecasts } from "./slip-goal-forecast.ts";
@@ -102,6 +103,13 @@ export function createStoredSlipCohort(options: Readonly<{
       const where = extendedOnly ? extended : hasExtendedGoals ? Prisma.sql`((${sql.where}) OR (${extended}))` : sql.where;
       // Expired rows can still be scheduled in storage. Exclude them before counting toward the decision cohort.
       const eligibility = preMatchSlipEligibility(asOf, context.minimumKickoffLeadMs);
+      const quoteFloor = new Date(asOf - preMatchOddsFreshMs);
+      // Keep forecast-only fixtures from using the Builder read budget. Exact outcomes still require a sealed quote.
+      const currentOdds = allBookmakerPrices ? Prisma.sql`AND EXISTS (
+        SELECT 1 FROM FixtureOddsState odds WHERE odds.fixtureId=f.id AND odds.withdrawnAt IS NULL
+          AND odds.lastRetrievedAt BETWEEN ${quoteFloor} AND ${new Date(asOf)}
+          AND (odds.lastProviderUpdatedAt IS NULL OR odds.lastProviderUpdatedAt BETWEEN ${quoteFloor} AND odds.lastRetrievedAt))`
+        : Prisma.empty;
       const requiredRun = context.forecastRunId ? Prisma.sql`AND rp.runId=${context.forecastRunId}` : Prisma.empty;
       // Prefilter the strict cohort before hydration. The reader still verifies the audited decision and exact quotes.
       const officialOnly = batchRunId ? Prisma.sql`AND EXISTS (
@@ -121,7 +129,7 @@ export function createStoredSlipCohort(options: Readonly<{
           AND ${new Date(`${addReportingDays(automatic.day, 1)}T00:00:00Z`)})` : Prisma.empty;
       const order = automatic ? Prisma.sql`f.kickoff ASC, f.id ASC` : sql.order;
       const rows = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT f.id ${sql.joins} ${goals} ${sql.searchJoin}
-        WHERE (${where}) AND ${eligibility} ${requiredRun} ${officialOnly} ${cursor} ${unused}
+        WHERE (${where}) AND ${eligibility} ${currentOdds} ${requiredRun} ${officialOnly} ${cursor} ${unused}
         ORDER BY ${order} LIMIT ${slipCohortRules.maximumRecords + 1}`);
       if (rows.length > slipCohortRules.maximumRecords + 1 || new Set(rows.map((row) => row.id)).size !== rows.length) {
         throw new MatchFeedError("unavailable");

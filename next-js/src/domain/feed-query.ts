@@ -41,8 +41,8 @@ export function feedSortLabelKey({ by, direction }: FeedSort) {
   return by === "live-first" ? "feed.sort.live-first-desc" : `feed.sort.${by}-${direction}` as const;
 }
 export type ProbabilityRange = Readonly<{ min: number; max: number; minExclusive?: true }>;
-/** The Matches pages use official Best Picks. Standalone API reads can choose a wider scope. */
-export type PicksFilter = "best" | "only" | "all";
+/** Matches defaults to official Best Picks and can include stored Local Engine forecasts. */
+export type PicksFilter = "best" | "forecast" | "only" | "all";
 export type FeedQuery = Readonly<{
   summary?: "today" | "yesterday" | undefined;
   result?: PredictionResultFilter | undefined;
@@ -344,7 +344,7 @@ export function parseFeedQuery(input: FeedParameters, context: { today: Reportin
     if (new Set(groups).size !== groups.length) fail();
   }
   const picks = get("picks") ?? "all";
-  if (picks !== "best" && picks !== "only" && picks !== "all") fail();
+  if (picks !== "best" && picks !== "forecast" && picks !== "only" && picks !== "all") fail();
   const by = get("sort") ?? "kickoff", direction = get("dir");
   if (by !== "live-first" && by !== "kickoff" && by !== "probability" ||
       direction !== undefined && direction !== "desc" && (direction !== "asc" || by === "live-first")) fail();
@@ -381,15 +381,23 @@ export function applyFeedPageDefaults(query: FeedQuery, input: FeedParameters, _
   const dates: DateSelection = dated || explicitDates ? query.dates : summary ? { kind: summary } : matchFeedPageDefaults.dates;
   const grouping = parseFeedPageGrouping(input);
   const defaultWindow = !query.zone && !query.time && !query.interval && !["tz", "timeFrom", "timeTo"].some(has);
-  return { ...scope,
+  const requiresOdds = query.picks !== "forecast" || !!query.pricedFixturesOnly || !!query.oddsRequired;
+  return matchesOddsScope({ ...scope,
     pageSize: matchFeedPageDefaults.pageSize,
     dates,
     ...(defaultWindow && { matchWindow: matchFeedPageDefaults.matchWindow }),
     ...(grouping ? { grouping } : {}),
     sort: has("sort") || has("dir") ? query.sort : matchFeedPageDefaults.sort,
-    picks: matchFeedPageDefaults.picks,
-    pricedFixturesOnly: matchFeedPageDefaults.pricedFixturesOnly,
-  };
+  }, requiresOdds);
+}
+
+/** The Matches checkbox controls the priced official cohort, including for guests. */
+export function matchesOddsScope(query: FeedQuery, required: boolean): FeedQuery {
+  const scope = { ...query, picks: required ? "best" as const : "forecast" as const };
+  delete scope.oddsRequired;
+  if (required) scope.pricedFixturesOnly = true;
+  else delete scope.pricedFixturesOnly;
+  return scope;
 }
 
 export function isAnyMarkets(markets: readonly MarketFamily[]): boolean {
@@ -460,7 +468,7 @@ export function serializeFeedQuery(query: FeedQuery, today: ReportingDate): URLS
   if (odds !== null) result.set("odds", formatOddsRange(odds));
   if (query.oddsRequired === true) result.set("oddsRequired", "1");
   if (query.pricedFixturesOnly === true) result.set("priced", "1");
-  if (query.picks === "best" || query.picks === "only") result.set("picks", query.picks);
+  if (query.picks === "best" || query.picks === "forecast" || query.picks === "only") result.set("picks", query.picks);
   else if (query.picks !== "all") fail();
   if (query.sort.by !== "kickoff") result.set("sort", query.sort.by);
   if (query.sort.direction !== defaultSortDirection[query.sort.by]) result.set("dir", query.sort.direction);
@@ -525,6 +533,6 @@ export function panelFilterCount(query: Pick<FeedQuery, "leagues" | "countries" 
 }
 
 export function activeFeedFilterCount(query: FeedQuery): number {
-  return Number(query.search !== "") + panelFilterCount(query) + Number(query.picks === "only") +
+  return Number(query.search !== "") + panelFilterCount(query) + Number(query.picks === "only" || query.picks === "forecast") +
     Number(query.status !== feedDefaults.today.status) + Number(query.result !== undefined);
 }

@@ -125,12 +125,13 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
     '$.probability'))+0e0) ELSE m.selectedProbability END` : Prisma.sql`m.selectedProbability`;
   const pickSelection = preferRecommendation ? Prisma.sql`CASE WHEN ${chosen} THEN JSON_UNQUOTE(JSON_EXTRACT(rp.feedRecommendation,
     '$.selection')) ELSE m.selection END` : Prisma.sql`m.selection`;
-  const exactOutcome = filtersPublishedFeedOutcomes(query) || publishedForecasts && searchesPredictionOutcomes(query);
+  const localForecast = query.picks === "forecast";
+  const exactOutcome = localForecast || filtersPublishedFeedOutcomes(query) || publishedForecasts && searchesPredictionOutcomes(query);
   const requireExactPrice = query.pricedFixturesOnly === true && searchesPredictionOutcomes(query);
-  const replayScope = publishedForecasts && (exactOutcome || !isAnyMarkets(query.markets) ||
+  const replayScope = !localForecast && publishedForecasts && (exactOutcome || !isAnyMarkets(query.markets) ||
     !isAnyProbability(query.probability) || Boolean(query.odds) || query.picks === "only" || publishedOnly || query.sort.by === "probability");
   const projected = exactOutcome || replayScope ? feedSelectedPickJoin(query, visibleSet, replayScope, providerOdds, exactOutcome, automaticPicks, manualQuotes,
-    requireExactPrice ? quoteAsOf : undefined) : null;
+    requireExactPrice || localForecast ? quoteAsOf : undefined) : null;
   const displayUsesProjection = exactOutcome ? Prisma.sql`TRUE` : projected?.replayActive ?? Prisma.sql`FALSE`;
   const projectedOr = (value: Prisma.Sql, original: Prisma.Sql) => exactOutcome ? value
     : projected ? Prisma.sql`CASE WHEN ${displayUsesProjection} THEN ${value} ELSE ${original} END` : original;
@@ -225,7 +226,7 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
     : projected || publishedOnly || query.picks === "only" || !isAnyProbability(query.probability) || requireExactPrice || (query.odds && providerOdds) ? countJoins : cohortJoins;
   return { joins, countJoins, pageJoins, joinsForFixtures, cohortJoins, cohortWhere: Prisma.join(cohortFilters, " AND "), searchJoin, scope, where: Prisma.join(filters, " AND "), order: ranking ? Prisma.sql`${ranking}, ${order}` : order,
     exact, exactOutcome, pickProbability, pickSelection, pickAvailable, displayAvailable, projectPick: projected !== null, displayUsesProjection,
-    displayedSet: visibleSet, hasStoredForecastAttempt };
+    displayProbability, displayedSet: visibleSet, hasStoredForecastAttempt };
 }
 
 const feedSearchWords = 16;
@@ -269,8 +270,8 @@ function searchMatches(search: FeedSearch, range: ReportingDateRange, directFixt
   const stands = search.distinctive === 0 ? Prisma.sql`${covered}=${all}`
     : Prisma.sql`(${covered}=${all} OR ((${mask} >> 32) & ${search.distinctive})<>0)`;
   const exact = Prisma.sql`${direct}=${all}`;
-  return { join, stands, exact,
-    order: Prisma.sql`${exact} DESC, BIT_COUNT(${covered}) DESC, GREATEST(${home} >> 48, ${away} >> 48, ${competition} >> 48) DESC` };
+  const terms = [exact, Prisma.sql`BIT_COUNT(${covered})`, Prisma.sql`GREATEST(${home} >> 48, ${away} >> 48, ${competition} >> 48)`];
+  return { join, stands, exact, terms, order: Prisma.join(terms.map(term => Prisma.sql`${term} DESC`), ", ") };
 }
 
 export type OfficialFixtureScope = Readonly<{ query: FeedQuery; range: ReportingDateRange; competitionIds: readonly number[];
@@ -287,7 +288,8 @@ export function officialOccurrenceFilters({ query, range, competitionIds, search
       filters.push(matches.stands);
     }
   }
-  return { where: Prisma.join(filters, " AND "), exact: matches?.exact ?? null, searchOrder: matches?.order ?? null };
+  return { where: Prisma.join(filters, " AND "), exact: matches?.exact ?? null,
+    searchOrder: matches?.order ?? null, searchTerms: matches?.terms ?? null };
 }
 
 /** Three batched reads cover the whole range (latest receipt per day, latest run attempt per day, and which of those

@@ -1,6 +1,6 @@
 import "server-only";
 
-import { feedMarketPickIdentity, feedPicksForMarketGroup } from "../../domain/feed-market-picks.ts";
+import { feedAutomaticMarketGroups, feedMarketPickIdentity, feedPicksForMarketGroup } from "../../domain/feed-market-picks.ts";
 import { filtersPublishedFeedOutcomes, isAnyMarkets, isAnyProbability, probabilityFraction, type FeedQuery } from "../../domain/feed-query.ts";
 import { registeredForecastGoalMarkets } from "../../domain/goal-market-definitions.ts";
 import { legacyGoalMarketIdentities } from "../../domain/legacy-goal-market-identities.ts";
@@ -112,7 +112,12 @@ const withoutIndexedPicks = Prisma.sql`NOT EXISTS (SELECT 1 FROM FixturePickPred
 export function feedSelectedPickJoin(query: FeedQuery, displayedSet: Prisma.Sql, replayScope: boolean, providerOdds: boolean, explore = false,
   automaticPicks: readonly FeedAutomaticPick[] = [], manualQuotes: readonly FeedManualQuote[] = [], quoteAsOf?: number) {
   const exact = filtersPublishedFeedOutcomes(query);
+  const localForecast = query.picks === "forecast";
   const options = exactFeedPicks(query);
+  if (localForecast) for (const group of feedAutomaticMarketGroups(query)) for (const id of feedPicksForMarketGroup(group)) {
+    const pick = feedMarketPickIdentity(id);
+    if (pick) options.push(pick);
+  }
   const recent = replayScope ? Prisma.sql`replay.revisionId IS NOT NULL` : Prisma.sql`FALSE`;
   const rows: Prisma.Sql[] = [];
   const legacy = options.flatMap(({ legacy }) => legacy ? [{ marketKey: legacy.family, selection: legacy.selection }] : []);
@@ -237,6 +242,7 @@ export function feedSelectedPickJoin(query: FeedQuery, displayedSet: Prisma.Sql,
     AND CAST(manualQuote.marketKey AS BINARY)=CAST(pick.marketKey AS BINARY)
     AND CAST(manualQuote.selection AS BINARY)=CAST(pick.selection AS BINARY)` : Prisma.empty;
   const criteria: Prisma.Sql[] = [Prisma.sql`pick.probability IS NOT NULL`];
+  if (localForecast) criteria.push(Prisma.sql`pick.source='local-engine'`);
   if (explore && !isAnyProbability(query.probability)) criteria.push(Prisma.sql`pick.probability
     ${query.probability.minExclusive ? Prisma.sql`>` : Prisma.sql`>=`} ${probabilityFraction(query.probability.min)}
     AND pick.probability<=${probabilityFraction(query.probability.max)}`);

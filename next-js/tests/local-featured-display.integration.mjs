@@ -79,6 +79,78 @@ async function publishLocalForecast(p, target, officialBestPick, rates = { home:
   return publisher.publish({ ...target.input, candidate, generationCompletedAt: staged.at, goalExtension }, target.lease);
 }
 
+test('an unpriced daily Local Engine forecast survives later odds and the archive lock', { timeout: 480_000 }, async (t) => {
+  await withPredictionPipeline(t, async (p) => {
+    const date = parseReportingDate('2026-10-12'), window = preMatchBatchWindow(date);
+    const publicationAt = window.prepareDeadlineAt + 60_000, externalFixtureId = 3099;
+    await p.cohort(date, p.first, { selectionAt: window.startAt, afterSelectionAt: publicationAt,
+      policy: { preMatchBatch: { window, processNotBefore: window.prepareDeadlineAt } },
+      rows: [catalogFixture(externalFixtureId, { kickoff: '2026-10-12T19:00:00Z' })] });
+    const target = await p.setup(externalFixtureId, date, { publicationAt });
+    const official = { policy: defaultOfficialBestPickPolicy, oddsPermitted: () => true };
+    const published = await publishLocalForecast(p, target, official);
+    assert.equal(published.refresh.outcome, 'published');
+    await p.queue.acknowledge(target.lease);
+
+    const fixtureId = target.fixture.id, revisionId = published.revision.id, clock = { now: p.now };
+    const detail = createMatchDetailService({ database: p.a, clock, providerOdds: true });
+    const feed = createMatchFeedService({ database: p.a, clock, competitionIds: [39], providerOdds: true });
+    const summary = createMatchFeedSummaryService({ database: p.a, clock, competitionIds: [39], providerOdds: true });
+    const readAccepted = () => p.a.query(tx => readAcceptedBatchOfficialPicks(tx, [revisionId], p.now())).then((picks) => picks.get(revisionId));
+    const readBest = () => feed.query({ date, matchWindow: '1', picks: 'best', priced: '1' }, { publishedForecasts: true });
+    const wide = { date, matchWindow: '1', picks: 'forecast' };
+    const readForecasts = (filters = {}) => feed.query({ ...wide, ...filters }, { publishedForecasts: true });
+    const initial = await readAccepted();
+    assert.equal(initial.decision.reason, 'no-verified-odds');
+    assert.equal(initial.decision.status, 'abstained');
+    const current = await detail.query(fixtureId);
+    assert.equal(current.snapshot.revisionId, revisionId);
+    assert.ok(current.snapshot.markets.some(({ market }) => market.source === 'local-engine'));
+    assert.ok(current.exactPicks.some(({ status }) => status === 'estimated'));
+    assert.ok(current.exactPicks.every(({ official }) => !official));
+    assert.equal((await readBest()).total, 0);
+    const expanded = await readForecasts({ marketAuto: 'total-goals' });
+    assert.equal(expanded.total, 1);
+    assert.deepEqual([expanded.records[0].forecast.revisionId, expanded.records[0].filteredPrediction.source,
+      expanded.records[0].filteredPrediction.family, expanded.records[0].filteredPrediction.odds],
+    [revisionId, 'local-engine', 'total-goals', null]);
+    const officialSummary = await summary.query({ ...wide, marketAuto: 'total-goals' }, { publishedForecasts: true });
+    assert.equal(officialSummary.performance.total, 0);
+    assert.equal(officialSummary.performanceScope, expanded.performanceScope);
+    assert.equal(officialSummary.paginationVersion, expanded.performanceVersion);
+    assert.equal((await readForecasts({ result: 'pending' })).total, 0);
+    assert.equal((await readForecasts({ marketPick: 'total-goals:over-1.5', odds: '1.10-2.00' })).total, 0);
+
+    p.setTime(window.deadlineAt + 1000);
+    const policy = oddsPolicy({ bookmakerScope: 'all' }), accountId = oddsHash('unpriced-batch-odds');
+    await p.a.query(tx => tx.apiQuotaAccount.create({ data: { id: accountId } }));
+    const { adapter, state } = createSyntheticOddsAdapter(clock);
+    state.bets = launchBetCatalog();
+    state.rows = [rawOddsRow(externalFixtureId, target.cycle.kickoffAt, { bets: [
+      { id: 5, name: 'Goals Over/Under', values: [{ value: 'Over 1.5', odd: '1.40' }] },
+    ] })];
+    const importer = createOddsImportService({ adapter: adapter.odds, accountId: () => accountId, clock,
+      authority: oddsAuthority({ publicDisplay: true }, policy), bounds: () => oddsBounds(p.now()),
+      store: createMysqlOddsStore(p.a, { onPreMatchReceipt: (tx, receipt) => appendOfficialBestPickForOdds(tx, receipt, official) }) });
+    assert.equal((await importer.importCatalog(oddsRequest('bets', p.now(), { policy }))).status, 'complete');
+    assert.equal((await importer.importDate(oddsRequest('prices', p.now(), { date, policy }))).outcomes.apply, 1);
+    assert.deepEqual(await readAccepted(), initial);
+    assert.equal((await readBest()).total, 0);
+
+    const cutoff = createCutoffLockingService({ database: p.a, queue: p.queue, policy: cutoffPolicy(), authority: cutoffAuthority(),
+      featuredPicks: { extendedMarkets: true, officialPolicy: official.policy, oddsPermitted: official.oddsPermitted } });
+    p.setTime(window.endKickoffExclusive + 1);
+    assert.equal((await cutoff.close(p.target(target))).operation.cycle.lockedSetId, revisionId);
+    assert.deepEqual(await p.a.query(tx => readFrozenLocalFeaturedPicks(tx, [fixtureId])).then(picks => picks.get(fixtureId)),
+      initial.decision);
+    const archive = await detail.query(fixtureId, new URLSearchParams({ revision: revisionId }));
+    assert.equal(archive.snapshot.revisionId, revisionId);
+    assert.ok(archive.exactPicks.every(({ official }) => !official));
+    assert.equal((await readBest()).total, 0);
+    assert.equal((await readForecasts()).records[0].forecast.revisionId, revisionId);
+  }, { migrationTimeoutMs: 300_000 });
+});
+
 test('exception forecasts stay private until the exact successful 07:00 release, including cached reads', { timeout: 480_000 }, async (t) => {
   await withPredictionPipeline(t, async (p) => {
     const previous = await p.setup(3006);
@@ -337,6 +409,12 @@ test('exhaustive predictions, current official pick, automatic legs and cutoff s
       { total: 1, won: 0, lost: 0, pending: 1, void: 0, cancelled: 0, unavailable: 0, provisional: 1 });
     assert.equal(pendingOpen.total, bestOpenSummary.performance.pending);
     assert.deepEqual(pendingOpen.records.map(({ fixtureId }) => fixtureId), [id]);
+    const wide = { date, picks: 'forecast' };
+    const expandedLocal = await feeds.query(wide, bestScope);
+    assert.deepEqual(expandedLocal.records.map(({ fixtureId }) => fixtureId), [id], 'The provider forecast is never included.');
+    assert.deepEqual(expandedLocal.records[0].featuredPrediction, bestOpen.records[0].featuredPrediction);
+    assert.equal(expandedLocal.records[0].filteredPrediction, undefined);
+    assert.deepEqual((await summary.query(wide, bestScope)).performance, bestOpenSummary.performance);
     const currentOnly = await feeds.query({ date, picks: 'only' }, { publishedForecasts: true, predictedMatchesOnly: true });
     assert.deepEqual(currentOnly.records.map(({ fixtureId }) => fixtureId), [id]);
     assert.deepEqual([currentOnly.coverage.matchingWithMarket, currentOnly.coverage.matchingWithPerformancePick], [1, 1]);

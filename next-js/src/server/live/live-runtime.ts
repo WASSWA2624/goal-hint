@@ -606,7 +606,7 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
         localFirstLifecycle(LOCAL_FIRST_FORECAST_CASCADE, legacyLocalFeaturedDecisionVersion),
         localFirstLifecycle(LOCAL_FIRST_FORECAST_CASCADE),
         localFirstLifecycle(LEGACY_LOCAL_FIRST_FORECAST_CASCADE)] } : {}),
-      ...(batchPolicy.enabled ? { inputReadiness: (member) => readPreMatchForecastReadiness(database, member, officialBestPick) }
+      ...(batchPolicy.enabled ? { inputReadiness: (member) => readPreMatchForecastReadiness(database, member) }
         : forecastHistory ? { prepare: (member, context) => forecastHistory.prepare(member.entry.fixtureId, context) } : !localFirstForecasts ? { prepare: async (member, context) => {
         const football = await footballPreparation?.(member, context);
         let news: readonly import("../evidence/evidence-contract.ts").EvidenceSource[] = [];
