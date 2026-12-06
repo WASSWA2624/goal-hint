@@ -6,7 +6,7 @@ import { getDayBoundsInTimeZone } from "../../domain/device-calendar.ts";
 import { feedContinuationEvidence, supportsFeedContinuation, type FeedContinuationPrefix, type FeedContinuationResult } from "../../domain/feed-continuation.ts";
 import { isLocalFootballDevelopment } from "../../domain/development-demo.ts";
 import { addReportingDays, getReportingDate, utcInstantFromEpochMilliseconds, validateReportingDateRange, type Clock, type ReportingDate, type ReportingDateRange } from "../../domain/calendar.ts";
-import { activeFeedFilterCount, feedQueryKey, getFeedToday, matchesOddsScope, parseFeedQuery, resolveFeedDates, serializeFeedQuery, feedQueryRules, maximumCompetitionScope, type FeedParameters, type FeedQuery } from "../../domain/feed-query.ts";
+import { activeFeedFilterCount, feedQueryKey, getFeedToday, isRollingMatchDay, matchesOddsScope, parseFeedQuery, resolveFeedDates, serializeFeedQuery, feedQueryRules, maximumCompetitionScope, type FeedParameters, type FeedQuery } from "../../domain/feed-query.ts";
 import { matchFeedRules, storedMatchFeedResponseSchema, type StoredMatchFeedResponse } from "../../domain/match-feed.ts";
 import { maximumFeedWindowRecords } from "../../domain/match-feed-rules.ts";
 import { createMessages, type TextKey } from "../../i18n/messages.ts";
@@ -17,7 +17,7 @@ import { isSafeRemoteImageUrl } from "../../domain/remote-image.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
 import { MatchFeedError } from "./feed-error.ts";
 import { createMysqlPublicSearchLimiter } from "./search-limit.ts";
-import { feedFixtureOrder, feedFixtureRelations, feedSql, historicalFeedCutoff, officialOccurrenceFilters, readSupplementalForecastPicks,
+import { feedFixtureOrder, feedFixtureRelations, feedSql, historicalFeedCutoff, resolveMatchFeedCohort, officialOccurrenceFilters, readSupplementalForecastPicks,
   readSupplementalForecastScope, storedFeedCoverage, storedFeedRunContext, type SupplementalForecastPick } from "./feed-read.ts";
 import { forecastEmbargoRunIds, forecastVisibilityPhase } from "./forecast-embargo.ts";
 import { storedFeedSearch } from "./feed-search.ts";
@@ -61,6 +61,7 @@ export function parseMatchFeedQuery(input: FeedParameters, today: ReportingDate,
 }
 function pageLink(query: FeedQuery, today: ReportingDate, number: number | null): string | null {
   if (number === null) return null;
+  if (isRollingMatchDay(query)) return `/api/matches?${serializeFeedQuery({ ...query, page: number }, today)}`;
   const dates = resolveFeedDates(query, today);
   // Pin relative dates so next/previous links keep their range across midnight.
   return `/api/matches?${serializeFeedQuery({ ...query, page: number, dates: dates.dayCount === 1
@@ -71,10 +72,10 @@ function pageLink(query: FeedQuery, today: ReportingDate, number: number | null)
 export async function storedFeedVersions(tx: Prisma.TransactionClient, query: FeedQuery, today: ReportingDate,
   sourceRange: ReportingDateRange, competitionIds: readonly number[], completedOnly = false, publishedOnly = false,
   historyBefore: number | null = null, providerOdds = publicPolicy.features.providerOdds, publishedForecasts = publishedOnly,
-  predictedMatchesOnly = false, manualQuoteRevision?: string, visibility = "released", wonFirst = false) {
+  predictedMatchesOnly = false, manualQuoteRevision?: string, visibility = "released", wonFirst = false, overnight = false) {
   const tags = ["global:catalog", ...Array.from({ length: sourceRange.dayCount }, (_, day) => `date:${addReportingDays(sourceRange.startDate, day)}`)];
   const generations = await readPublicCacheGenerations(tx, tags);
-  const projection = { completedOnly, publishedOnly, historyBefore, providerOdds, publishedForecasts, visibility,
+  const projection = { ...(overnight && { overnight }), completedOnly, publishedOnly, historyBefore, providerOdds, publishedForecasts, visibility,
     scope: [...competitionIds].sort((a, b) => a - b) };
   const performance = { ...projection, query: feedQueryKey(performanceFeedQuery(query), today) };
   const manualQuotes = manualQuoteRevision === undefined ? {} : { manualQuoteRevision };
@@ -150,10 +151,10 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
       || !supportsFeedContinuation(continuation.firstPage, query.page, query.pageSize))) throw new MatchFeedError("invalid-query");
     const firstOffset = continuation ? (continuation.firstPage - 1) * query.pageSize : offset;
     const prefixLength = offset - firstOffset;
-    const today = getFeedToday(query, asOf), range = resolveFeedDates(query, today);
+    const today = getFeedToday(query, asOf), { nominal, range } = resolveMatchFeedCohort(query, today, asOf);
     const requestedManual = requestedFeedManualQuotes(listQuery, providerOdds && supplementalOdds, !context.completedOnly && range.window.endExclusive > asOf);
     // Snapshot-only exact prices can change without a legacy public-price generation change.
-    const cohortCache = requestedManual.length ? undefined : cache;
+    const cohortCache = requestedManual.length || range.overnight ? undefined : cache;
     const historyBefore = publishedOnly ? historicalFeedCutoff(query, range, today) : null;
     const messages = createMessages(query.locale);
     // Provider receipts and invalidations are keyed by EAT dates, which can straddle local dates.
@@ -175,7 +176,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
         // Source writes (including live clock updates) and the generations commit atomically.
         const versions = await timedRequestPhase("list-generation", () => storedFeedVersions(tx, query, today, sourceRange,
           competitionIds, context.completedOnly, publishedOnly, historyBefore, providerOdds, publishedForecasts, predictedMatchesOnly,
-          requestedManual.length ? evidenceFingerprint(manual) : undefined, forecastVisibility, context.wonFirst));
+          requestedManual.length ? evidenceFingerprint(manual) : undefined, forecastVisibility, context.wonFirst, !!range.overnight));
         const projectedSql = automatic.size || manual.length ? feedSql(query, range, competitionIds, providerOdds, search, context.completedOnly, publishedOnly,
           historyBefore, publishedForecasts, [...automatic.values()], manual, embargoRunIds, asOf) : cohort;
         const wonFirst = context.wonFirst === true && !query.result;
@@ -439,7 +440,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
             : total === 0 ? "no-filter-matches" : pageRecords.length === 0 ? "page-out-of-range" : matchingWithMarket === 0 ? "insufficient-data" : "ready";
           return { performance, ...versions, ...(wonFirst && { wonFirst: true as const }), leagues, records: pageRecords, page, nextPage, previousPage, pageSize: query.pageSize, total, totalPages,
             links: { next: pageLink(query, today, nextPage), previous: pageLink(query, today, previousPage) }, asOf: snapshotAt, today,
-            range: { from: range.startDate, to: range.endDate, ...range.window }, state, message: keys[state] ? messages.text(keys[state]!) : null,
+            range: { from: nominal.startDate, to: nominal.endDate, ...nominal.window }, state, message: keys[state] ? messages.text(keys[state]!) : null,
             coverage: { partial, knownFixtures, matchingWithMarket, matchingWithPerformancePick, dates }, run,
             search: query.search ? { exact: exactMatches ?? 0, similar: total - (exactMatches ?? 0) } : null };
         });

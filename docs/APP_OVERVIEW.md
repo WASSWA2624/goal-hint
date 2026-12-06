@@ -24,6 +24,8 @@ Matches cards, the Match Details banner and visible matches in slips have separa
 
 Slip cards and exports use compact pick labels. A saved leg can retain its original forecast confidence, and the average pick probability is the mean of the leg probabilities. New Best Slips omit the whole-slip win probability while the joint model awaits qualification. Older publications can retain an approved estimate. [Saved slip display](../implementation-docs/markets-and-display.md#slip-cards-on-desktop-and-mobile), [model limits](../implementation-docs/automatic-slips.md#verification-and-limits).
 
+Between midnight and 02:59 Kampala time, Matches and Slips add eligible items from the closing kickoff set to Today. Matches includes live and upcoming fixtures. Slips includes only slips with all legs still pre-match and due before 03:00. At 03:00, both refresh in place to remove the carryover. Overnight changes are implemented in source and await deployment.
+
 ## Accounts, access and payments
 
 - **Account and recovery.** Phone-and-password registration admits the member, starts a session and can grant an eligible trial. Phone ownership is recorded separately. Login returns to localized Matches. Members can manage up to two active sessions. Manual password recovery requires verified control of the registered number before an administrator issues a single-use, 24-hour link. A successful reset revokes existing sessions. [Authentication](../implementation-docs/authentication.md).

@@ -235,6 +235,10 @@ export function isAnyProbability(range: ProbabilityRange): boolean {
 }
 
 type FeedCalendarQuery = Partial<Pick<FeedQuery, "zone" | "time" | "interval" | "matchWindow">>;
+export function isRollingMatchDay(query: Pick<FeedQuery, "dates" | "matchWindow">): boolean {
+  return query.matchWindow === true && query.dates.kind === "today";
+}
+
 export function getFeedToday(query: FeedCalendarQuery, asOf: number): ReportingDate {
   const zone = query.zone ?? query.time?.zone ?? publicPolicy.reportingTimeZone;
   if (!validTimeZone(zone)) fail();

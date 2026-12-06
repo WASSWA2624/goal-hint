@@ -4,7 +4,7 @@ import { z } from "zod";
 import { getReportingDate, utcInstantFromEpochMilliseconds, validateReportingDateRange, type Clock } from "../../domain/calendar.ts";
 import { getDayBoundsInTimeZone } from "../../domain/device-calendar.ts";
 import { feedPerformanceReplySchema, performanceFeedQuery } from "../../domain/feed-performance-summary.ts";
-import { activeFeedFilterCount, feedQueryRules, getFeedToday, maximumCompetitionScope, resolveFeedDates, type FeedParameters } from "../../domain/feed-query.ts";
+import { activeFeedFilterCount, feedQueryRules, getFeedToday, maximumCompetitionScope, type FeedParameters } from "../../domain/feed-query.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
 import { officialFeedPickFilter, officialFixtureFeedQuery } from "../../domain/official-feed-filters.ts";
 import { publicCacheDescriptor, publicCacheRules, type CacheDescriptor, type PublicResponseCache } from "../cache/public-cache.ts";
@@ -15,7 +15,7 @@ import { evidenceFingerprint, freezeEvidence } from "../evidence/evidence-input.
 import { Prisma } from "../generated/prisma/client.ts";
 import { MatchFeedError } from "./feed-error.ts";
 import { feedPerformanceCacheKey, readFeedPerformance, restrictFeedResultSql } from "./feed-performance.ts";
-import { feedSql, historicalFeedCutoff } from "./feed-read.ts";
+import { feedSql, historicalFeedCutoff, resolveMatchFeedCohort } from "./feed-read.ts";
 import { summarizeOfficialFeedMembership } from "./official-performance.ts";
 import { storedFeedSearch } from "./feed-search.ts";
 import { parseMatchFeedQuery, storedFeedVersions, type MatchFeedReadContext } from "./feed-service.ts";
@@ -50,9 +50,9 @@ export function createMatchFeedSummaryService(options: Readonly<{ database: Data
     const coversFallbacks = publishedForecasts && !officialOnly && isDefaultFeaturedScope(query);
     const pricedOnly = coversFallbacks && query.picks === "only";
     const cohortQuery = officialOnly ? officialFixtureFeedQuery(query) : pricedOnly ? { ...query, picks: "all" as const } : query;
-    const today = getFeedToday(query, asOf), range = resolveFeedDates(query, today);
+    const today = getFeedToday(query, asOf), { range } = resolveMatchFeedCohort(query, today, asOf);
     const requestedManual = requestedFeedManualQuotes(officialOnly ? cohortQuery : query, providerOdds, !context.completedOnly && range.window.endExclusive > asOf);
-    const cohortCache = requestedManual.length ? undefined : cache;
+    const cohortCache = requestedManual.length || range.overnight ? undefined : cache;
     const historyBefore = publishedOnly ? historicalFeedCutoff(query, range, today) : null;
     const sourceRange = validateReportingDateRange(getReportingDate(range.window.startInclusive),
       getReportingDate(utcInstantFromEpochMilliseconds(range.window.endExclusive - 1)), feedQueryRules.maximumDays + 2);
@@ -71,7 +71,7 @@ export function createMatchFeedSummaryService(options: Readonly<{ database: Data
         ]);
         const { performanceVersion: paginationVersion, performanceScope } = await timedRequestPhase("summary-generation",
           () => storedFeedVersions(tx, query, today, sourceRange, competitionIds, context.completedOnly,
-            publishedOnly, historyBefore, providerOdds, publishedForecasts, false, requestedManual.length ? evidenceFingerprint(manual) : undefined, forecastVisibility));
+            publishedOnly, historyBefore, providerOdds, publishedForecasts, false, requestedManual.length ? evidenceFingerprint(manual) : undefined, forecastVisibility, false, !!range.overnight));
         const selected = automatic.size || manual.length ? feedSql(query, range, competitionIds, providerOdds, search, context.completedOnly,
           publishedOnly, historyBefore, publishedForecasts, [...automatic.values()], manual, embargoRunIds, asOf) : cohort;
         const priced = await timedRequestPhase("summary-price-membership", () => restrictFeedPricedFixtures(tx, selected, query, asOf, providerOdds));

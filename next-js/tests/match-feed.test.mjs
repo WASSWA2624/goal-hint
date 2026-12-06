@@ -1,12 +1,38 @@
 import { fullAccess } from './helpers/full-access.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseReportingDate } from '../src/domain/calendar.ts';
+import { parseReportingDate, utcInstantFromEpochMilliseconds } from '../src/domain/calendar.ts';
 import { defaultMarkets, maximumCompetitionScope } from '../src/domain/feed-query.ts';
 import { matchFeedErrorSchema, matchFeedResponseSchema, storedMatchFeedResponseSchema } from '../src/domain/match-feed.ts';
 import { MatchFeedError } from '../src/server/matches/feed-error.ts';
 import { parseMatchFeedQuery, createMatchFeedService } from '../src/server/matches/feed-service.ts';
 import { createMatchFeedHandler } from '../src/server/matches/feed-http.ts';
+
+import { resolveMatchFeedCohort } from '../src/server/matches/feed-read.ts';
+import { overnightRefreshInterval } from '../src/domain/best-slip-publication-hour.ts';
+import { feedPageApiHref } from '../src/domain/feed-pagination.ts';
+
+test('rolling Matches Today carries the closing kickoff window until 03:00 Kampala time', () => {
+  const day = parseReportingDate('2026-12-07');
+  const at = time => utcInstantFromEpochMilliseconds(Date.parse(`2026-12-07T${time}+03:00`));
+  const parse = query => parseMatchFeedQuery(new URLSearchParams(query), day);
+  const rolling = parse('when=today&matchWindow=1');
+  for (const time of ['00:00:00.000', '02:59:59.999']) {
+    const { nominal, range } = resolveMatchFeedCohort(rolling, day, at(time));
+    assert.equal(range.window.startInclusive, Date.parse('2026-12-06T03:00:00+03:00'));
+    assert.equal(range.window.endExclusive, nominal.window.endExclusive);
+    assert.equal(+range.overnight.cutoff, at('03:00:00.000'));
+    assert.equal(+range.overnight.observedAt, at(time));
+  }
+  assert.equal(resolveMatchFeedCohort(rolling, day, at('03:00:00.000')).range.overnight, undefined);
+  assert.equal(resolveMatchFeedCohort(parse('date=2026-12-07&matchWindow=1'), day, at('02:00:00.000')).range.overnight, undefined);
+  assert.equal(resolveMatchFeedCohort(parse('when=today'), day, at('02:00:00.000')).range.overnight, undefined);
+  assert.equal(new URL(feedPageApiHref(rolling, day, 2), 'http://localhost').searchParams.get('when'), 'today');
+  assert.equal(overnightRefreshInterval(at('02:59:00.000'), 60_000), 60_000);
+  assert.equal(overnightRefreshInterval(at('02:59:59.999'), 60_000), 1);
+  assert.equal(overnightRefreshInterval(at('03:00:00.000'), 60_000), 60_000);
+  assert.equal(overnightRefreshInterval(at('23:59:59.999'), 60_000), 1);
+});
 
 const today = parseReportingDate('2026-10-09');
 const request = (query = '') => new Request(`http://localhost/api/matches${query ? `?${query}` : ''}`);

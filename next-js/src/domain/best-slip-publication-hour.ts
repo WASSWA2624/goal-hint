@@ -37,6 +37,14 @@ export function bestSlipFixtureWindow(day: ReportingDate) {
   return dateTimeIntervalRange(bestSlipFixtureInterval(day), publicPolicy.reportingTimeZone, 2).window;
 }
 
+/** Wake a rolling Today view at the kickoff handoff, even during quiet polling. */
+export function overnightRefreshInterval(now: number, interval: number): number {
+  const day = getReportingDate(utcInstantFromEpochMilliseconds(now));
+  const kickoffDayStarts = bestSlipFixtureWindow(day).startInclusive;
+  const nextBoundary = now < kickoffDayStarts ? kickoffDayStarts : getReportingDayBounds(day).endExclusive;
+  return Math.min(interval, nextBoundary - now);
+}
+
 /** A new set begins at midnight. The preceding set has a final window until 03:00. */
 export function bestSlipActivePublicationDays(value: number): readonly ReportingDate[] {
   const at = utcInstantFromEpochMilliseconds(value), day = getReportingDate(at);
