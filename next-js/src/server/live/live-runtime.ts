@@ -96,7 +96,8 @@ import { fallbackRefreshPlan, LIVE_REFRESH_TYPE, liveCascadePlan, liveLocalFirst
   refreshEnvelopeFor } from "./live-plan.ts";
 import { oddsFail } from "../odds/odds-contract.ts";
 import { approvedOddsDisplay } from "../odds/public-odds-policy.ts";
-import { createOddsJobDefinitions, oddsHistoryDeadline, oddsHistoryScopeId, oddsQuotaAllows, ODDS_PROVIDER_WINDOW_MS, PRE_MATCH_PROVIDER_LOOKAHEAD_DAYS,
+import { createOddsJobDefinitions, latestOddsSlot, oddsHistoryDeadline, oddsHistoryScopeId, oddsQuotaAllows, releasedBatchOddsDates,
+  ODDS_PROVIDER_WINDOW_MS, PRE_MATCH_PROVIDER_LOOKAHEAD_DAYS,
   type OddsQuotaUsage, type OddsJobDependencies } from "../odds/odds-jobs.ts";
 import { createOddsReconciliationCandidates, createOddsReconciliationJob, latestOddsReconciliationSlot,
   ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS } from "../odds/odds-reconciliation.ts";
@@ -215,7 +216,8 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
   const apiFallbackEnabled = !productionTarget && !batchPolicy.enabled && policy.choices.forecasts.apiFallbackEnabled;
   const batchWindowForDate = (date: ReportingDate) => batchPolicy.enabled
     ? preMatchBatchWindow(date, batchPolicy.exceptionDate ?? undefined, batchPolicy.processReserveMinutes) : null;
-  const batchWindowNow = () => batchWindowForDate(getReportingDate(utcInstantFromEpochMilliseconds(Date.now())));
+  const batchWindowAt = (at: number) => batchWindowForDate(getReportingDate(utcInstantFromEpochMilliseconds(at)));
+  const batchWindowNow = () => batchWindowAt(Date.now());
   const forecastConcurrency = coordinated ? policy.choices.coordinatedFootball.forecastConcurrency : 0;
   if (localFootball) {
     if (policy.mode !== "development" || databaseTarget.hostname !== "127.0.0.1" || !/^\/goal_hint_football_\d{6}$/u.test(databaseTarget.pathname))
@@ -708,9 +710,19 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
     const slipOddsRefreshEnabled = oddsEnabled && policy.choices.odds.slipRefreshEnabled;
     const hostedOddsArchive = oddsEnabled && privateRetention && (productionTarget || syntheticArchive);
     const resumePricePages = oddsEnabled;
-    const oddsStore = createMysqlOddsStore(database, { onPreMatchReceipt: (tx, receipt) => appendOfficialBestPickForOdds(tx, receipt, officialBestPick) });
-    const oddsService = createOddsImportService({ adapter: adapter.odds, store: oddsStore, authority: authorities.odds,
-      resumePricePages, recoverFromCurrentPages: oddsRecoveryEnabled,
+    const oddsStore = createMysqlOddsStore(database, batchPolicy.enabled ? {} :
+      { onPreMatchReceipt: (tx, receipt) => appendOfficialBestPickForOdds(tx, receipt, officialBestPick) });
+    const daytimeBatchStore = batchPolicy.enabled ? { ...oddsStore, async resolveFixtures(ids: readonly number[]) {
+      const window = batchWindowNow();
+      if (!window) return new Map();
+      const fixtures = await oddsStore.resolveFixtures(ids);
+      return new Map([...fixtures].filter(([, fixture]) => fixture.kickoff !== null && preMatchBatchIncludesKickoff(window, fixture.kickoff)));
+    }, async markWithdrawn() {
+      // This sweep writes only the released kickoff set, so a non-applied row cannot prove a whole-date withdrawal.
+      return 0;
+    } } : oddsStore;
+    const oddsService = createOddsImportService({ adapter: adapter.odds, store: daytimeBatchStore, authority: authorities.odds,
+      resumePricePages, recoverFromCurrentPages: oddsRecoveryEnabled && !batchPolicy.enabled,
       accountId: () => quota.current()?.accountId ?? oddsFail("unavailable"),
       bounds: (request) => {
         if (request.fixtureId !== undefined) {
@@ -723,7 +735,9 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
         const end = request.recovery ? oddsHistoryDeadline(request.slot, quota.current()?.startsAt ?? oddsFail("unavailable")) :
           request.kind === "prices" ? request.slot + request.policy.sweepMs : request.slot + DAY_MS;
         // The provider walk ends early enough that the receipt and per-fixture writes keep their own part of the job timeout.
-        const deadline = utcInstantFromEpochMilliseconds(Math.min(Date.now() + ODDS_PROVIDER_WINDOW_MS, end));
+        const now = Date.now(), batch = batchWindowNow();
+        const batchDayEnd = batch ? getReportingDayBounds(batch.date).endExclusive : Infinity;
+        const deadline = utcInstantFromEpochMilliseconds(Math.min(now + ODDS_PROVIDER_WINDOW_MS, end, batchDayEnd));
         return request.kind === "prices" ? oddsImportBounds(deadline, workload.odds.maxPages, request.recovery) : oddsCatalogBounds(deadline);
       } });
     /** The odds, team code and history jobs share one spare. The limiter counts every enrichment dispatch,
@@ -776,10 +790,16 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
       return { requests, status: "complete", ...await oddsStore.projectRetainedPrices({ policy: odds,
         policyHash: oddsPolicyHash(odds), catalog, limit: 500, verify: verifyOddsProjection }) };
     }
+    function currentBatchOddsDates(slot?: number, sweepMs = settings.oddsSweepMs) {
+      const now = Date.now(), batch = batchWindowAt(now);
+      return batch ? releasedBatchOddsDates(batch, slot ?? latestOddsSlot(now, sweepMs), sweepMs, now) : [];
+    }
     const oddsDefinitions = createOddsJobDefinitions({ service: oddsService, policy: () => odds ?? oddsFail("unverified-policy"), resumePricePages,
-      enabled: () => oddsEnabled && !batchPolicy.enabled, usage: oddsUsage, allowance: enrichmentAllowance,
+      enabled: () => oddsEnabled && (!batchPolicy.enabled || currentBatchOddsDates().length > 0),
+      ...(batchPolicy.enabled ? { allowPriceImport: (slot, date) => currentBatchOddsDates(slot).includes(date) } : {}),
+      usage: oddsUsage, allowance: enrichmentAllowance,
       ...(overrides.onOddsImport ? { report: overrides.onOddsImport } : {}),
-      ...(oddsRecoveryCapable ? { historical: { scopeId: (date: string) => oddsHistoryScopeId(day.status.accountKey, date),
+      ...(oddsRecoveryCapable && !batchPolicy.enabled ? { historical: { scopeId: (date: string) => oddsHistoryScopeId(day.status.accountKey, date),
         ...(overrides.onHistoricalOdds ? { report: overrides.onHistoricalOdds } : {}) } } : {}),
       maxRequests: (kind) => oddsMaxRequests(kind, workload.odds.maxPages) });
     const oddsRegistry = createJobRegistry(oddsDefinitions);
@@ -790,9 +810,11 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
         : async () => [],
       usage: oddsUsage, allowance: enrichmentAllowance, service: oddsService,
     });
-    const oddsReconciliation = createOddsReconciliationJob({ enabled: () => oddsRecoveryEnabled && !batchPolicy.enabled,
+    const oddsReconciliation = createOddsReconciliationJob({ enabled: ({ slot, intervalMs }) =>
+      oddsRecoveryEnabled && (!batchPolicy.enabled || currentBatchOddsDates(slot, intervalMs).length > 0),
       policy: () => odds ?? oddsFail("unverified-policy"),
-      candidates: odds ? createOddsReconciliationCandidates({ database, competitionIds: policy.choices.competitionIds ?? [], policy: odds })
+      candidates: odds ? createOddsReconciliationCandidates({ database, competitionIds: policy.choices.competitionIds ?? [], policy: odds,
+        ...(batchPolicy.enabled ? { releasedBatchWindow: batchWindowAt } : {}) })
         : () => oddsFail("unverified-policy"),
       usage: oddsUsage, allowance: enrichmentAllowance, service: oddsService,
       ...(overrides.onOddsReconciliation ? { report: overrides.onOddsReconciliation } : {}),
@@ -802,7 +824,7 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
       throw new LiveConfigurationError(["Pre-match batches require coordinated Local Engine forecasting, fixture history and verified odds."]);
     }
     const batchDefinition = batchPolicy.enabled && forecastHistory && odds ? (() => {
-      const batchStore = createMysqlOddsStore(database);
+      const batchStore = oddsStore;
       const argumentsFor = (window: PreMatchBatchWindow) => ({ window, processNotBefore: window.prepareDeadlineAt });
       const batchRuntime = createPreMatchBatchWork({
         ...(overrides.onPreMatchBatchCollectionFailure ? { reportCollectionFailure: overrides.onPreMatchBatchCollectionFailure } : {}),

@@ -12,7 +12,7 @@ import { assertValidatedOdds, authorizeOddsRequest, oddsPolicyHash, oddsPricePag
   validateOddsObservation } from '../src/server/odds/odds-input.ts';
 import { createOddsJobDefinitions, latestOddsSlot, ODDS_CATALOG_TYPE, ODDS_HISTORY_TYPE, ODDS_IMPORT_TYPE, ODDS_JOB_TIMEOUT_MS, ODDS_PROVIDER_WINDOW_MS, ODDS_SWEEP_MS,
   oddsCatalogEnvelope, oddsHistoryScheduleEnvelopes, oddsHistoryScopeId, oddsImportEnvelope, oddsJobOutcome, oddsQuotaAllows, oddsScheduleEnvelopes, oddsSlotDates,
-  oddsSlotEnvelopes } from '../src/server/odds/odds-jobs.ts';
+  oddsSlotEnvelopes, releasedBatchOddsDates } from '../src/server/odds/odds-jobs.ts';
 import { canonicalOddsValues, oddsValuesHash, storedOddsBatchSchema } from '../src/server/odds/odds-mysql-store.ts';
 import { createOddsReconciliationCandidates, createOddsReconciliationJob, latestOddsReconciliationSlot, oddsReconciliationDue, oddsReconciliationEnvelope,
   ODDS_RECONCILIATION_FIXTURE_LIMIT, PRE_MATCH_BATCH_ODDS_FIXTURE_LIMIT, preMatchOddsCoverage } from '../src/server/odds/odds-reconciliation.ts';
@@ -553,6 +553,72 @@ test('batch targets unchecked fixtures with evidence of odds coverage ahead of r
   assert.equal(result.deferred, 1);
 });
 
+test('released-batch reconciliation targets aging or missing prices within the released kickoff scope', async () => {
+  const policy = oddsPolicy(), policyHash = oddsPolicyHash(policy), window = preMatchBatchWindow(getReportingDate(NOW));
+  const fixture = (externalId, minutes, cycleOverrides = {}) => {
+    const kickoff = new Date(NOW + minutes * 60_000);
+    return { id: `00000000-0000-4000-8000-${String(externalId).padStart(12, '0')}`,
+      externalId: BigInt(externalId), kickoff, oddsState: null, lifecycleState: null,
+      activeCycle: { id: `cycle-${externalId}`, state: 'open', kickoffAt: kickoff, scheduleVersion: 1,
+        cutoffAt: new Date(kickoff.getTime() - 15 * 60_000), publicationBarrier: null,
+        currentSet: { id: `revision-${externalId}`, publishedAt: new Date(NOW - HOUR), scheduleVersion: 1 }, ...cycleOverrides } };
+  };
+  const missing = fixture(101, 60), overnight = fixture(102, 16 * 60);
+  const fixtures = [missing, overnight, fixture(103, 50, { currentSet: null }), fixture(104, 55, { state: 'closed' }),
+    fixture(105, 70, { publicationBarrier: { closedAt: new Date(NOW) } }), fixture(106, 20, { cutoffAt: new Date(NOW) })];
+  const aging = fixture(107, 150), fresh = fixture(108, 160), checkedAt = NOW - 2 * HOUR;
+  const pricedFixtures = [aging, fresh].map((record) => ({ ...record,
+    oddsState: { policyHash, lastRetrievedAt: new Date(checkedAt), withdrawnAt: null } }));
+  const values = [{ label: 'Home', odd: '1.85' }], bookmakerId = 8, betId = 1, betName = 'Match Winner';
+  const bet = { betId, betName, valuesHash: oddsValuesHash(values) };
+  const sealed = (body) => ({ id: body.id, validIntegrity: 1, body });
+  const receipt = (kind, additions) => sealed({ id: oddsHash(`released-${kind}`), kind, scopeKey: kind, policyHash,
+    accountId: oddsHash('released-account'), requestId: oddsHash('released-request'), status: 'complete', requestsDispatched: 1,
+    receivedAt: checkedAt, slot: checkedAt, date: null, contractVersion: 'test', reasons: [], missingCoverage: [],
+    pages: [], fixtures: [], catalog: [], ...additions });
+  const catalog = receipt('bets', { catalog: [{ id: betId, name: betName }] });
+  const prices = receipt('prices', { pages: [{ provider: 'api-football', endpoint: 'odds', fromCache: false, retrievedAt: checkedAt,
+    providerUpdatedAt: null, currentPage: 1, totalPages: 1, requestParameters: {}, contractVersion: 'test' }],
+    fixtures: pricedFixtures.map(({ externalId, kickoff }) => ({ externalId: Number(externalId),
+      observationHash: oddsHash(String(externalId)), outcome: 'apply', quoteManifest: { bookmakerId, kickoffAt: kickoff.getTime(), bets: [bet] } })) });
+  const states = pricedFixtures.map(({ id: fixtureId, externalId, kickoff }, index) => ({ fixtureId, externalId, kickoff, policyHash,
+    latestBatchId: prices.id, lastRetrievedAt: new Date(checkedAt), lastProviderUpdatedAt: new Date(index === 0 ? NOW - 6 * HOUR : checkedAt) }));
+  const snapshots = states.map(({ fixtureId, externalId }) => ({ ...sealed({ id: oddsHash(`snapshot-${externalId}`), fixtureId,
+    bookmakerId, bookmakerName: 'Synthetic bookmaker', previousId: null, ...bet, retrievedAt: checkedAt, providerUpdatedAt: null,
+    retainUntil: NOW + HOUR, values }), fixtureId, bookmakerId, betId }));
+  let transactions = 0;
+  const tx = {
+    footballFixture: { async findMany({ where }) {
+      assert.equal(where.status, 'scheduled');
+      assert.equal(where.kickoff.gte.getTime(), window.firstKickoffAt);
+      assert.equal(where.kickoff.lt.getTime(), window.endKickoffExclusive);
+      return [...fixtures, ...pricedFixtures];
+    } },
+    oddsImportBatch: { findFirst: async () => ({ id: 'catalog' }) },
+    async $queryRaw(query) {
+      const sql = Array.isArray(query) ? query.join(' ') : query.text;
+      if (sql.includes('JOIN FixtureOddsState s')) return states;
+      if (sql.includes("WHERE scopeKey='bets'")) return [catalog];
+      if (sql.includes('FROM OddsImportBatch WHERE id IN')) return [prices];
+      if (sql.includes('FROM ProviderOddsSnapshot')) return snapshots;
+      assert.match(sql, /WHERE scopeKey IN|FROM FootballFixtureAudit/u, 'odds-only reconciliation does not read official picks');
+      return [];
+    },
+  };
+  const select = createOddsReconciliationCandidates({ database: { transaction: (read) => { transactions++; return read(tx); } },
+    competitionIds: [39], policy, releasedBatchWindow: (at) => at >= window.releaseAt ? window : null });
+  assert.deepEqual((await select(window.releaseAt - 1, 24)).candidates, []);
+  assert.equal(transactions, 0);
+
+  const result = await select(NOW, 24);
+  assert.equal(transactions, 1);
+  assert.equal(result.captured, 2);
+  assert.deepEqual(result.candidates, [aging, missing, overnight].map(({ externalId, kickoff, activeCycle }) => ({
+    fixtureId: Number(externalId), kickoffAt: kickoff.getTime(), date: getReportingDate(kickoff.getTime()),
+    forecastCutoffAt: activeCycle.cutoffAt.getTime(),
+  })));
+});
+
 test('reconciliation uses one fenced job per staggered slot, reports provider empties, and retries a transient failure', async () => {
   const now = NOW + 5 * 60_000;
   const slot = latestOddsReconciliationSlot(now);
@@ -797,12 +863,41 @@ function oddsJobHarness(options = {}) {
   const service = { importDate: answer, importCatalog: answer, importHistoricalDate: answer, historicalComplete: async () => state.historyCompleted ?? null, expire: async () => 0 };
   const [importJob, catalogJob, historyJob] = createOddsJobDefinitions({ service, policy: () => state.policy, enabled: () => state.enabled,
     usage: async () => state.usage, allowance: PRO, maxRequests: (kind) => kind === 'prices' ? 154 : 3,
-    resumePricePages: state.resumePricePages, historical: state.historical, now: () => state.at });
+    resumePricePages: state.resumePricePages, historical: state.historical, allowPriceImport: state.allowPriceImport, now: () => state.at });
   const context = { lease: { jobId: oddsHash('job'), attemptId: oddsHash('attempt') }, signal: new AbortController().signal,
     checkpoint: async () => {}, recordUsage: async (usage) => { usages.push(usage); } };
   return { calls, usages, state, importJob, catalogJob, historyJob, context };
 }
 const EXPIRED = { status: 'failed', reason: 'eligibility-expired', retryable: false };
+
+test('batch odds sweeps cover the released kickoff dates and reject out-of-scope queued work', async () => {
+  const date = '2026-10-11', overnight = '2026-10-12';
+  const regular = preMatchBatchWindow(date), exception = preMatchBatchWindow(date, date);
+  const during = (window, at) => releasedBatchOddsDates(window, latestOddsSlot(at), ODDS_SWEEP_MS, at);
+  assert.deepEqual(during(regular, regular.releaseAt - 1), []);
+  assert.deepEqual(during(regular, NOW), [date, overnight]);
+  assert.deepEqual(during(exception, exception.releaseAt - 1), []);
+  assert.deepEqual(during(exception, exception.releaseAt), [date, overnight]);
+
+  const crossingSlot = Date.parse('2026-10-11T20:00:00Z');
+  assert.deepEqual(releasedBatchOddsDates(regular, crossingSlot, 4 * HOUR, crossingSlot + 60_000), [],
+    'a slot must end by Kampala midnight');
+
+  const h = oddsJobHarness({ allowPriceImport: (slot, queuedDate) => releasedBatchOddsDates(
+    preMatchBatchWindow(getReportingDate(h.state.at)), slot, ODDS_SWEEP_MS, h.state.at).includes(queuedDate) });
+  const eligible = (payload) => h.importJob.eligible(payload, h.context.signal);
+  const todayJob = oddsImportEnvelope(NOW, date, 0), overnightJob = oddsImportEnvelope(NOW, overnight, 1);
+  assert.equal(await eligible(todayJob.payload), true);
+  assert.equal(await eligible(overnightJob.payload), true);
+  assert.equal(await eligible(oddsImportEnvelope(NOW, DATE, 2).payload), false, 'a distant queued date is outside the released kickoff set');
+  assert.deepEqual(await h.importJob.handle(overnightJob.payload, h.context), { status: 'succeeded' });
+  assert.deepEqual(h.calls.map(({ date }) => date), [overnight]);
+
+  h.state.at = overnightJob.expiresAt;
+  assert.equal(await eligible(overnightJob.payload), false, 'a delayed attempt cannot run after its slot');
+  assert.deepEqual(await h.importJob.handle(overnightJob.payload, h.context), EXPIRED);
+  assert.equal(h.calls.length, 1);
+});
 
 test('historical jobs defer on quota and reuse a complete date before asking for provider capacity', async () => {
   const reports = [], providerKey = oddsHash('stable-account');

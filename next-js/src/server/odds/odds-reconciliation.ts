@@ -6,14 +6,14 @@ import { total15Selections } from "../../domain/extended-markets.ts";
 import { localFeaturedBookmakerBetIds } from "../../domain/local-featured-decision.ts";
 import type { OfficialBestPickPolicy } from "../../domain/official-best-pick.ts";
 import { binaryGoalTotalOddsMapping, launchOddsMapping } from "../../domain/odds-markets.ts";
-import type { PreMatchBatchWindow } from "../../domain/pre-match-batch.ts";
+import { preMatchBatchMayRelease, type PreMatchBatchWindow } from "../../domain/pre-match-batch.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import { evidenceFingerprint } from "../evidence/evidence-input.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 import { jobInstant, parseJobEnvelope } from "../jobs/job-input.ts";
 import { defineJob, type JobOutcome } from "../jobs/job-registry.ts";
 import { readUpcomingFeaturedCoverage } from "../matches/upcoming-featured-pick.ts";
-import { OddsError, type OddsPolicy } from "./odds-contract.ts";
+import { OddsError, preMatchOddsFreshMs, type OddsPolicy } from "./odds-contract.ts";
 import { oddsPolicyHash, oddsScopeKey } from "./odds-input.ts";
 import { oddsJobOutcome, oddsQuotaAllows, PRE_MATCH_PROVIDER_LOOKAHEAD_DAYS, type OddsQuotaAllowance, type OddsQuotaUsage } from "./odds-jobs.ts";
 import { storedCurrentBookmakerQuotes, type StoredCurrentBookmakerQuotes } from "./odds-mysql-store.ts";
@@ -99,9 +99,10 @@ export function oddsReconciliationDue(now: number, { kickoffAt, observedAt, last
   return now - latest >= (near ? ODDS_RECONCILIATION_MS : providerEmpty ? PROVIDER_UPDATE_MS : HOUR);
 }
 
-export function createOddsReconciliationCandidates({ database, competitionIds, policy, batchScope }: Readonly<{
+export function createOddsReconciliationCandidates({ database, competitionIds, policy, batchScope, releasedBatchWindow }: Readonly<{
   database: DatabaseRuntime; competitionIds: readonly number[]; policy: OddsPolicy;
   batchScope?: BatchOddsScope;
+  releasedBatchWindow?: (now: number) => PreMatchBatchWindow | null;
 }>) {
   const policyHash = oddsPolicyHash(policy), externalIds = [...new Set(competitionIds)].map(BigInt);
   return async (now: number, limit: number): Promise<CandidateSelection> => {
@@ -111,13 +112,17 @@ export function createOddsReconciliationCandidates({ database, competitionIds, p
     const counts = { providerEmpty: 0, providerFailures: 0, catalogUnavailable: 0, deferred: 0, captured: 0 };
     const candidates: (Candidate & { checkedAt: number; missingPrice: boolean })[] = [], priceAges: number[] = [];
     const batchCandidates: (Candidate & { checkedAt: number; triedInBatch: boolean; oddsEvidence: number })[] = [];
+    const releasedCandidates: (Candidate & { forecastCutoffAt: number; previouslyPriced: boolean; checkedAt: number })[] = [];
     let readyAtPreparationClose = 0;
     const forecastCandidates: ForecastCandidate[] = [];
-    if (externalIds.length === 0) return { candidates, coverage, ...counts, backlog: 0,
-      selectedWithoutForecastOdds: 0, forecastPriceReadFailed: false, priceAgeP95Ms: null };
+    const releasedBatch = releasedBatchWindow?.(now);
+    if (externalIds.length === 0 || (releasedBatchWindow && (!releasedBatch || !preMatchBatchMayRelease(releasedBatch, now)))) {
+      return { candidates, coverage, ...counts, backlog: 0,
+        selectedWithoutForecastOdds: 0, forecastPriceReadFailed: false, priceAgeP95Ms: null };
+    }
     const today = getReportingDate(utcInstantFromEpochMilliseconds(now));
     const { endExclusive } = getReportingDayBounds(addReportingDays(today, PRE_MATCH_PROVIDER_LOOKAHEAD_DAYS));
-    const scoped = batchScope?.window;
+    const scoped = batchScope?.window ?? releasedBatch;
 
     await database.transaction(async (tx) => {
       const fixtures = await tx.footballFixture.findMany({
@@ -186,6 +191,21 @@ export function createOddsReconciliationCandidates({ database, competitionIds, p
             ? state.lastRetrievedAt.getTime() : null;
           const check = lastChecks.get(scopeKey);
           const lastCheck = check && check.receivedAt.getTime() >= scheduleAt ? check : undefined;
+          if (releasedBatch) {
+            if (!forecast) continue;
+            // Give half the freshness window to recover a missing or aging quote after an incomplete date sweep.
+            const needsRefresh = !quote || quote.bookmakers.some(({ offers }) => offers.some(({ checkedAt, providerUpdatedAt }) =>
+              now - Math.min(checkedAt ?? quote.checkedAt, providerUpdatedAt ?? Infinity) >= preMatchOddsFreshMs / 2));
+            if (!needsRefresh) continue;
+            if (!hasCatalog) { counts.catalogUnavailable++; continue; }
+            if (!oddsReconciliationDue(now, { kickoffAt, observedAt, ...(lastCheck && { lastCheck }) })) {
+              counts.deferred++;
+              continue;
+            }
+            releasedCandidates.push({ fixtureId, kickoffAt, date, forecastCutoffAt, previouslyPriced: observedAt !== null,
+              checkedAt: Math.max(lastCheck?.receivedAt.getTime() ?? 0, observedAt ?? 0) });
+            continue;
+          }
           if (incomplete && lastCheck && lastCheck.receivedAt.getTime() >= (observedAt ?? -Infinity)) {
             if (lastCheck.status !== "complete" || Boolean(Number(lastCheck.providerInvalid))) counts.providerFailures++;
             else if (Boolean(Number(lastCheck.providerEmpty))) counts.providerEmpty++;
@@ -234,6 +254,14 @@ export function createOddsReconciliationCandidates({ database, competitionIds, p
       return { candidates: batchCandidates.slice(0, limit), coverage, ...counts, backlog: Math.max(0, batchCandidates.length - limit),
         selectedWithoutForecastOdds: 0, forecastPriceReadFailed: false, priceAgeP95Ms, readyAtPreparationClose };
     }
+    if (releasedBatch) {
+      releasedCandidates.sort((left, right) => Number(right.previouslyPriced) - Number(left.previouslyPriced) ||
+        left.forecastCutoffAt - right.forecastCutoffAt || left.checkedAt - right.checkedAt || left.fixtureId - right.fixtureId);
+      const selected = releasedCandidates.slice(0, limit).map(({ fixtureId, kickoffAt, date, forecastCutoffAt }) =>
+        ({ fixtureId, kickoffAt, date, forecastCutoffAt }));
+      return { candidates: selected, coverage, ...counts, backlog: Math.max(0, releasedCandidates.length - limit),
+        selectedWithoutForecastOdds: 0, forecastPriceReadFailed: false, priceAgeP95Ms };
+    }
     candidates.sort((left, right) => {
       const leftNear = left.kickoffAt - now <= ODDS_RECONCILIATION_NEAR_KICKOFF_MS;
       const rightNear = right.kickoffAt - now <= ODDS_RECONCILIATION_NEAR_KICKOFF_MS;
@@ -279,7 +307,7 @@ export type OddsReconciliationReport = Omit<CandidateSelection, "candidates"> & 
 }>;
 
 export function createOddsReconciliationJob(dependencies: Readonly<{
-  enabled(): boolean; policy(): OddsPolicy; candidates(now: number, limit: number): Promise<CandidateSelection>;
+  enabled(slot: z.infer<typeof payload>): boolean; policy(): OddsPolicy; candidates(now: number, limit: number): Promise<CandidateSelection>;
   usage(): Promise<OddsQuotaUsage | null>; allowance: OddsQuotaAllowance; service: Pick<OddsImportService, "importFixture">;
   batchRoundId?: string; report?(report: OddsReconciliationReport): void; now?: () => number;
 }>) {

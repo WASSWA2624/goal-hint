@@ -2,6 +2,7 @@ import "server-only";
 
 import { z } from "zod";
 import { addReportingDays, getReportingDate, getReportingDayBounds, parseReportingDate, utcInstantFromEpochMilliseconds, type UtcInstant } from "../../domain/calendar.ts";
+import { preMatchBatchMayRelease, type PreMatchBatchWindow } from "../../domain/pre-match-batch.ts";
 import { evidenceFingerprint } from "../evidence/evidence-input.ts";
 import type { JobEnvelope } from "../jobs/job-contract.ts";
 import { jobInstant, parseJobEnvelope } from "../jobs/job-input.ts";
@@ -35,6 +36,15 @@ const envelopeBounds = Object.freeze({ maxAttempts: 8, timeoutMs: ODDS_JOB_TIMEO
 
 /** The latest slot start at or before now. */
 export function latestOddsSlot(now: number, sweepMs = ODDS_SWEEP_MS): number { return Math.floor(now / sweepMs) * sweepMs; }
+
+/** Reprice the released kickoff set, including its part of the next calendar date. */
+export function releasedBatchOddsDates(window: PreMatchBatchWindow, slot: number, sweepMs: number, now: number): readonly string[] {
+  const { startInclusive, endExclusive } = getReportingDayBounds(window.date);
+  if (!preMatchBatchMayRelease(window, now) || slot < startInclusive || now < slot ||
+      now >= slot + sweepMs || slot + sweepMs > endExclusive) return [];
+  const lastDate = getReportingDate(utcInstantFromEpochMilliseconds(window.endKickoffExclusive - 1));
+  return lastDate === window.date ? [window.date] : [window.date, lastDate];
+}
 /** EAT reporting dates swept from one slot: today first, up to the horizon. */
 export function oddsSlotDates(slot: number, horizonDays: number): string[] {
   const today = getReportingDate(utcInstantFromEpochMilliseconds(slot));
@@ -119,6 +129,8 @@ export type OddsJobDependencies = Readonly<{
   policy: () => OddsPolicy;
   /** False on plans without spare ordinary quota, or when the owner keeps imports off. */
   enabled: () => boolean;
+  /** A batch worker accepts only date sweeps inside its released kickoff window. */
+  allowPriceImport?: (slot: number, date: string) => boolean;
   /** Counters of the open provider day, or null while no provider day is open (the UTC rollover is settling). */
   usage: () => Promise<OddsQuotaUsage | null>;
   allowance: OddsQuotaAllowance;
@@ -205,7 +217,8 @@ async function run(context: JobHandlerContext, dependencies: OddsJobDependencies
 /** Registered on the dedicated enrichment worker (odds and team codes) only; never on the refresh/cutoff workers. */
 export function createOddsJobDefinitions(dependencies: OddsJobDependencies): readonly JobDefinition[] {
   const eligible = () => dependencies.enabled();
-  const importDefinition = defineJob({ type: ODDS_IMPORT_TYPE, handlerVersion: ODDS_HANDLER_VERSION, payload: oddsImportPayload, eligible,
+  const importDefinition = defineJob({ type: ODDS_IMPORT_TYPE, handlerVersion: ODDS_HANDLER_VERSION, payload: oddsImportPayload,
+    eligible: ({ slot, date }) => eligible() && (dependencies.allowPriceImport?.(slot, date) ?? true),
     handle: (payload, context) => run(context, dependencies, { kind: "prices", slot: payload.slot as UtcInstant, date: payload.date },
       (request) => dependencies.service.importDate(request, context.signal, dependencies.resumePricePages ? () => context.checkpoint() : undefined),
       payload.slot + (payload.sweepMs ?? ODDS_SWEEP_MS), payload.bookmakerScope) });
