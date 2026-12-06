@@ -195,10 +195,12 @@ The matching publication slot waits for the targeted job's durable success.
 
 ### Append-only chain
 
-For each bet, the store compares the new canonical values **and** the recorded
-bookmaker and bet names with the chain head. Unchanged content adds nothing.
-Changed content inserts one snapshot whose `previousId` is the old head. A
-fixture's changed bets are inserted together (multi-row `INSERT IGNORE`, up to
+For each bet, the store compares the canonical values, recorded bookmaker and
+bet names, and retention endpoint with the chain head. Matching observations
+reuse the head. A verified quote for a rescheduled kickoff gets a new snapshot
+when its retention endpoint changes, even at the same price. Each new
+snapshot points to the old head through `previousId`. A fixture's new
+snapshots are inserted together (multi-row `INSERT IGNORE`, up to
 100 rows per statement) and re-read once, sealed, before the apply commits. The
 snapshot id fingerprints the fixture, bookmaker, names, bet, `valuesHash` and
 `previousId`, so a replay is idempotent. Values are sorted by label, so a

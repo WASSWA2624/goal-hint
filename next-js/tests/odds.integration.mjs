@@ -933,6 +933,61 @@ test('odds import persistence on isolated genuine MySQL', { timeout: 300_000 }, 
         await collect();
         assert.equal(requests.length, 2);
       });
+
+      await t.test('unchanged odds extend the sealed chain after a verified reschedule beyond original retention', async () => {
+        const providerFixtureId = 52015, originalKickoff = Date.parse('2026-10-26T18:00:00Z'), kickoffAt = originalKickoff + 45 * DAY;
+        const schedule = async (kickoff, status) => {
+          const provider = createSyntheticCatalogAdapter({ rows: [catalogFixture(providerFixtureId,
+            { kickoff: iso(kickoff), homeId: 7020, awayId: 7021, status })] });
+          provider.clock.value = p.now();
+          const importer = createFootballCatalogImporter({ adapter: provider.adapter, store: catalog, authority: catalogSelectionAuthority,
+            clock: provider.clock });
+          const receipt = await importer.import(catalogRequest({ kind: 'fixtures', query: { fixtureId: providerFixtureId } }, p.now()));
+          assert.equal(receipt.status, 'complete');
+          return catalog.fixtureByProviderId(providerFixtureId);
+        };
+        const [market] = launchBets();
+        const collect = (kickoff) => {
+          odds.state.rows = [rawOddsRow(providerFixtureId, kickoff, { bets: [market], update: offsetTime(p.now() - MINUTE) })];
+          return service.importFixture({ ...oddsRequest('prices', slot(), { date: getReportingDate(kickoff), policy }),
+            fixtureId: providerFixtureId });
+        };
+
+        p.setTime(originalKickoff - 2 * HOUR);
+        const originalFixture = await schedule(originalKickoff, 'NS'), fixtureId = originalFixture.id;
+        assert.equal((await collect(originalKickoff)).outcomes.changed, 1);
+        const chain = () => store.snapshotChain(fixtureId, ODDS_BOOKMAKER, market.id);
+        const [originalSnapshot] = await chain();
+        assert.equal(originalSnapshot.retainUntil, originalKickoff + policy.retainAfterKickoffMs);
+        advance(HOUR);
+        assert.equal((await schedule(originalKickoff, 'PST')).status, 'postponed');
+
+        p.setTime(kickoffAt - HOUR);
+        assert.ok(p.now() > originalSnapshot.retainUntil);
+        const rescheduled = await schedule(kickoffAt, 'NS');
+        assert.deepEqual([rescheduled.id, rescheduled.status, rescheduled.kickoff], [fixtureId, 'scheduled', kickoffAt]);
+        const refreshed = await collect(kickoffAt);
+        assert.equal(refreshed.status, 'complete');
+        assert.equal(refreshed.outcomes.apply, 1);
+        assert.equal(refreshed.outcomes.changed, 1);
+        const [replacement, predecessor] = await chain();
+        assert.deepEqual(predecessor, originalSnapshot);
+        assert.equal(replacement.previousId, originalSnapshot.id);
+        assert.equal(replacement.valuesHash, originalSnapshot.valuesHash);
+        assert.equal(replacement.retainUntil, kickoffAt + policy.retainAfterKickoffMs);
+        assert.equal(replacement.retrievedAt, p.now());
+
+        const fixture = { fixtureId, kickoffAt }, decisionAt = p.now();
+        const { latestBatchId } = await a.query((tx) => tx.fixtureOddsState.findUnique({ where: { fixtureId } }));
+        const receipt = await store.batch(latestBatchId);
+        assert.equal(receipt.fixtures[0].quoteManifest.kickoffAt, kickoffAt);
+        const current = (await a.query((tx) => storedCurrentBookmakerQuotes(tx, [fixture], decisionAt))).get(fixtureId).bookmakers[0].offers[0];
+        assert.deepEqual([current.snapshotId, current.receiptId, current.values], [replacement.id, latestBatchId, replacement.values]);
+        const historic = (await a.query((tx) => storedArchivedFallbackBookmakerQuotes(tx,
+          [{ ...fixture, decisionAt }], decisionAt + 1))).get(fixtureId).bookmakers[0].offers[0];
+        assert.deepEqual(historic.values[0].observation, { snapshotId: replacement.id, receiptId: latestBatchId,
+          observedAt: decisionAt, checkedAt: decisionAt, providerUpdatedAt: decisionAt - MINUTE });
+      });
     } finally {
       globalThis.fetch = realFetch;
     }

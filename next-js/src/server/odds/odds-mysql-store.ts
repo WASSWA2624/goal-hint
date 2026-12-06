@@ -898,22 +898,25 @@ export function createMysqlOddsStore(database: DatabaseRuntime, options: Readonl
     // Out-of-order observations never move a fixture backwards.
     if (state.lastRetrievedAt.getTime() > retrievedAt) return "skipped";
     const heads = new Map((row.bookmakers.length === 0 ? [] : await tx.$queryRaw<{ id: string; betExternalId: unknown; bookmakerExternalId: unknown; valuesHash: string; bookmakerName: string | null;
-      betName: string | null; retrievedAt: Date; providerUpdatedAt: Date | null }[]>`
-      SELECT s.id, s.bookmakerExternalId, s.betExternalId, s.valuesHash, s.bookmakerName, s.betName, s.retrievedAt, s.providerUpdatedAt FROM ProviderOddsSnapshot s
+      betName: string | null; retrievedAt: Date; providerUpdatedAt: Date | null; retainUntil: Date }[]>`
+      SELECT s.id, s.bookmakerExternalId, s.betExternalId, s.valuesHash, s.bookmakerName, s.betName, s.retrievedAt, s.providerUpdatedAt, s.retainUntil
+      FROM ProviderOddsSnapshot s
       LEFT JOIN ProviderOddsSnapshot n ON n.previousId = s.id
       WHERE s.fixtureId = ${input.fixtureId} AND s.bookmakerExternalId IN (${Prisma.join(row.bookmakers.map(({ id }) => id))}) AND n.id IS NULL`)
       .map((head) => [quoteKey(asNumber(head.bookmakerExternalId), asNumber(head.betExternalId)), head]));
     const current = new Map<string, Readonly<{ id: string; retrievedAt: number; providerUpdatedAt: number | null }>>();
     const pending: StoredOddsSnapshot[] = [];
+    const retainUntil = row.kickoff + policy.retainAfterKickoffMs;
     for (const { id: bookmakerId, name: bookmakerName, bets } of row.bookmakers) for (const bet of bets) {
       const key = quoteKey(bookmakerId, bet.id);
       const values = canonicalOddsValues(bet.values), valuesHash = oddsValuesHash(values), head = heads.get(key);
-      // Unchanged content (canonical values and the recorded names) adds no row; a renamed bet or bookmaker is recorded.
-      if (head && head.valuesHash === valuesHash && head.betName === bet.name && head.bookmakerName === bookmakerName) {
+      // A rescheduled kickoff gives a newly verified offer its own retention window even when the price stays the same.
+      if (head && head.valuesHash === valuesHash && head.betName === bet.name && head.bookmakerName === bookmakerName &&
+          head.retainUntil.getTime() === retainUntil) {
         current.set(key, { id: head.id, retrievedAt: head.retrievedAt.getTime(), providerUpdatedAt: head.providerUpdatedAt?.getTime() ?? null });
         continue;
       }
-      const previousId = head?.id ?? null, retainUntil = row.kickoff + policy.retainAfterKickoffMs;
+      const previousId = head?.id ?? null;
       const id = evidenceFingerprint({ fixtureId: input.fixtureId, bookmakerId, bookmakerName, betId: bet.id,
         betName: bet.name, valuesHash, previousId });
       pending.push({ id, fixtureId: input.fixtureId, previousId, bookmakerId, bookmakerName,
@@ -1111,8 +1114,8 @@ export function createMysqlOddsStore(database: DatabaseRuntime, options: Readonl
       }
       return { scanned: candidates.length, updated };
     },
-    /** Applies one validated fixture observation in one short transaction. New chained snapshots are written only for
-     * changed values; the public projection is recomputed from this observation's complete launch groups. The receipt
+    /** Applies one validated fixture observation in one short transaction. Changed values, names or retention windows
+     * append chained snapshots. The public projection uses this observation's complete launch groups. The receipt
      * named by `batchId` must have recorded exactly this observation: its fixture entry (outcome `apply`) carries the
      * row's observation hash and one of its pages carries the row's retrieval time, so every snapshot's `batchId`
      * points at a receipt that observed those values. */
