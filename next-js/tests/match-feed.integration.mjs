@@ -964,7 +964,7 @@ test('stored public match feed on genuine isolated MySQL', { timeout: 480_000 },
       }
       assert.equal((await card(3050)).competition.countryFlagUrl, flag);
     });
-    await t.test('Live first keeps kickoffs together across the three categories and pagination', async () => {
+    await t.test('Live first keeps kickoffs together with live groups ahead of earlier delayed groups across pagination', async () => {
       const date = '2026-10-17', time = (clock) => new Date(`${date}T${clock}:00Z`);
       readAt = time('16:00').getTime();
       const scenarios = [
@@ -982,7 +982,8 @@ test('stored public match feed on genuine isolated MySQL', { timeout: 480_000 },
         ['early-live', '10:00', 'live', '1H', 20],
         ['second-half', '12:00', 'live', '2H', 80],
         ['half-time', '12:00', 'live', 'HT', 45],
-        ['delayed-only', '14:00', 'scheduled', 'NS'],
+        ['delayed-only', '07:45', 'scheduled', 'NS'],
+        ['finished-with-delay', '07:45', 'finished-regulation', 'FT', 90, '09:30'],
         ['suspended-only', '15:00', 'live', 'SUSP', 30],
         ['same-kickoff-older-finish', '08:00', 'finished-penalties', 'PEN', 120, '11:00'],
         ['cancelled-only', '07:30', 'canceled', 'CANC'],
@@ -1011,7 +1012,7 @@ test('stored public match feed on genuine isolated MySQL', { timeout: 480_000 },
       const all = await query({ ...criteria, pageSize: '100' });
       assert.deepEqual(names(all.records), [
         'early-live', 'second-half', 'half-time', 'paused', 'delayed-with-live', 'mixed-finished', 'mixed-cancelled',
-        'delayed-only', 'suspended-only', 'upcoming-nearer', 'pending', 'mixed-postponed', 'upcoming-later',
+        'suspended-only', 'delayed-only', 'finished-with-delay', 'upcoming-nearer', 'pending', 'mixed-postponed', 'upcoming-later',
         'finished-newest', 'same-kickoff-older-finish', 'finished-older', 'cancelled-only', 'walkover',
       ]);
       const observedStatus = (name) => {
@@ -1036,6 +1037,17 @@ test('stored public match feed on genuine isolated MySQL', { timeout: 480_000 },
       const kickoffs = manuallySorted.records.map(({ kickoffAt }) => kickoffAt);
       assert.equal(manuallySorted.total, all.total);
       assert.deepEqual(kickoffs, [...kickoffs].sort((left, right) => left - right));
+
+      const delayedId = all.records.find(({ fixtureId }) => namesByFixture.get(fixtureId) === 'delayed-only').fixtureId;
+      await p.a.query((tx) => tx.footballFixture.update({ where: { id: delayedId },
+        data: { status: 'live', providerStatus: '1H', elapsedMinutes: 5 } }));
+      const refreshed = await service.queryWindow({ ...criteria, pageSize: '4' }, 2);
+      assert.deepEqual(names(refreshed.flatMap(({ records }) => records)), [
+        'delayed-only', 'finished-with-delay', 'early-live', 'second-half',
+        'half-time', 'paused', 'delayed-with-live', 'mixed-finished',
+      ]);
+      await p.a.query((tx) => tx.footballFixture.update({ where: { id: delayedId },
+        data: { status: 'scheduled', providerStatus: 'NS', elapsedMinutes: null } }));
 
       const interruptedId = all.records.find(({ fixtureId }) => namesByFixture.get(fixtureId) === 'paused').fixtureId;
       await p.a.query((tx) => tx.footballFixture.update({ where: { id: interruptedId }, data: { providerStatus: '2H', elapsedMinutes: 88 } }));

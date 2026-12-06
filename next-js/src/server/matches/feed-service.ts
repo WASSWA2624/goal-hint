@@ -79,7 +79,7 @@ export async function storedFeedVersions(tx: Prisma.TransactionClient, query: Fe
   const performance = { ...projection, query: feedQueryKey(performanceFeedQuery(query), today) };
   const manualQuotes = manualQuoteRevision === undefined ? {} : { manualQuoteRevision };
   return {
-    paginationVersion: evidenceFingerprint({ contract: query.sort.by === "live-first" ? "feed-pagination-v21" : "feed-pagination-v19",
+    paginationVersion: evidenceFingerprint({ contract: query.sort.by === "live-first" ? "feed-pagination-v22" : "feed-pagination-v19",
       ...projection, query: feedQueryKey(query, today),
       ...(predictedMatchesOnly ? { predictedOnly: true } : {}), ...manualQuotes, generations }),
     performanceVersion: evidenceFingerprint({ contract: "feed-pagination-v19", ...performance,
@@ -447,7 +447,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
         const descriptor = publicCacheDescriptor({ kind: "feed", locale: query.locale, now: asOf, range: sourceRange,
           deadlineAt: getDayBoundsInTimeZone(today, query.zone ?? query.time?.zone ?? publicPolicy.reportingTimeZone).endExclusive,
           query: { ...query, ...(through === undefined ? {} : { through }),
-            projection: (widerForecasts ? 42 : 41) + (query.sort.by === "live-first" ? 4 : 0), forecastVisibility,
+            projection: (widerForecasts ? 42 : 41) + (query.sort.by === "live-first" ? 5 : 0), forecastVisibility,
             providerOdds, completedOnly: context.completedOnly === true,
             publishedOnly, publishedForecasts, predictedMatchesOnly, includePerformance: options.includePerformance !== false, today, dates: { from: range.startDate, to: range.endDate } },
           scope: [...competitionIds].sort((a, b) => a - b), parse });

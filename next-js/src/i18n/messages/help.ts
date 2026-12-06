@@ -19,7 +19,7 @@ export const helpMessages = {
   "help.filters.reset.body": "Reset Filters restores Today and all match statuses. It clears the search and resets Markets, Leagues, Countries, Probability and Odds. The date and time window covers the full day. Predictions only returns to the default for your access. Choose Apply Filters to update the list.",
   "help.browsing.title": "Sort and navigate",
   "help.browsing.sort.title": "Group and sort matches",
-  "help.browsing.sort.body": "Kickoff time keeps matches with the same kickoff together. The default order shows live or delayed groups first, then upcoming groups, then finished matches and other statuses. Live matches closest to the end lead their group. Choose League to group by competition, or use Sort by to order matches within each group by displayed chance, odds or market.",
+  "help.browsing.sort.body": "Kickoff time keeps matches with the same kickoff together. The default order shows groups with live matches first, then delayed groups, upcoming groups, finished groups and groups with other statuses. Live matches closest to the end lead their group. Choose League to group by competition, or use Sort by to order matches within each group by displayed chance, odds or market.",
   "help.browsing.tabs.title": "One Matches page",
   "help.browsing.tabs.body": "Matches includes All, Upcoming, Live and Completed status filters. Live automatically selects Today with all kickoff times. Change status to select another period, including past dates, the next 3, 7 or 30 days, or a custom range. Compatible filters stay selected when you switch status. Predicted counts matches with forecasts; desktop outcome percentages use that total.",
   "help.browsing.more.title": "Keep browsing",

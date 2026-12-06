@@ -165,9 +165,10 @@ export function feedFixtureOrder(query: FeedQuery, kickoff: Prisma.Sql, status: 
   const exact = search?.[0];
   const group = Prisma.sql`OVER (PARTITION BY ${kickoff}${exact ? Prisma.sql`,${exact}` : Prisma.empty})`;
   const groupCategory = Prisma.sql`MIN(CASE
-    WHEN ${status}='live' OR (${scheduled} AND ${overdue}) THEN 0
-    WHEN ${status}='scheduled' OR (${scheduled} AND (${awaiting})) THEN 1
-    WHEN ${playedFinal} THEN 2 ELSE 3 END) ${group}`;
+    WHEN ${status}='live' THEN 0
+    WHEN ${scheduled} AND ${overdue} THEN 1
+    WHEN ${status}='scheduled' OR (${scheduled} AND (${awaiting})) THEN 2
+    WHEN ${playedFinal} THEN 3 ELSE 4 END) ${group}`;
   const rowCategory = Prisma.sql`CASE
     WHEN ${status}='live' THEN CASE WHEN ${paused} THEN 1 ELSE 0 END
     WHEN ${scheduled} AND ${overdue} THEN 2
@@ -181,8 +182,8 @@ export function feedFixtureOrder(query: FeedQuery, kickoff: Prisma.Sql, status: 
     columns: Prisma.sql`,${groupCategory} AS feedGroupCategory, MAX(${finishedAt}) ${group} AS feedGroupFinishedAt`,
     joins: Prisma.sql`LEFT JOIN FixtureResultState feedResultState ON feedResultState.fixtureId=f.id`,
     order: Prisma.sql`${relevance} feedGroupCategory ASC,
-      CASE WHEN feedGroupCategory=2 THEN feedGroupFinishedAt END DESC,
-      CASE WHEN feedGroupCategory=2 THEN ${kickoff} END DESC, ${kickoff} IS NULL ASC, ${kickoff} ASC,
+      CASE WHEN feedGroupCategory=3 THEN feedGroupFinishedAt END DESC,
+      CASE WHEN feedGroupCategory=3 THEN ${kickoff} END DESC, ${kickoff} IS NULL ASC, ${kickoff} ASC,
       ${rowCategory}, ${liveProgressOrder(status)}, ${finishedAt} DESC, f.id ASC`,
   };
 }
