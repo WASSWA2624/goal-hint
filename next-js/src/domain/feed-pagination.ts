@@ -1,9 +1,9 @@
-import type { ReportingDate } from "./calendar.ts";
+import { getReportingDate, utcInstantFromEpochMilliseconds, type ReportingDate } from "./calendar.ts";
 import { feedDiscovery } from "./discovery.ts";
 import type { FeedContinuationPrefix, FeedContinuationResult } from "./feed-continuation.ts";
 import { withFeedGrouping } from "./feed-grouping-preference.ts";
 import { FeedPaginationError } from "./feed-pagination-error.ts";
-import { defaultFeedDatePreset, FeedQueryError, feedQueryHref, feedQueryRules, pinnedDateSelection, resolveFeedDates, serializeFeedQuery, type FeedQuery } from "./feed-query.ts";
+import { defaultFeedDatePreset, FeedQueryError, feedQueryHref, feedQueryRules, pinnedDateSelection, isRollingMatchDay, resolveFeedDates, serializeFeedQuery, type FeedQuery } from "./feed-query.ts";
 import { fixtureAdvance, mergeFixtureObservation } from "./fixture-reconciliation.ts";
 import { matchFeedResponseSchema, type MatchFeedRecord, type MatchFeedResponse } from "./match-feed.ts";
 import { maximumFeedWindowRecords } from "./match-feed-rules.ts";
@@ -12,6 +12,7 @@ export { FeedPaginationError } from "./feed-pagination-error.ts";
 
 export type LoadedFeed = Readonly<{ data: MatchFeedResponse; records: readonly MatchFeedRecord[]; firstPage: number; lastPage: number; pages: number }>;
 export function pinnedFeedQuery(query: FeedQuery, today: ReportingDate): FeedQuery {
+  if (isRollingMatchDay(query)) return query;
   const range = resolveFeedDates(query, today);
   return { ...query, dates: pinnedDateSelection(range) };
 }
@@ -19,8 +20,8 @@ export function feedPageHref(query: FeedQuery, today: ReportingDate, page: numbe
   if (!Number.isInteger(page) || page < 1 || page > feedQueryRules.maximumPage) throw new FeedQueryError();
   const discovery = feedDiscovery({ ...query, page }, today);
   if (discovery.eligible) return withFeedGrouping(discovery.path, query.grouping);
-  // Ordinary navigation re-resolves the rolling collection at the next request,
-  // including midnight. API appends keep the pinned cohort for safe reconciliation.
+  // The default collection stays relative across midnight. Other navigation
+  // resolves its selected dates, while Today retains its overnight handoff.
   const collection = query.dates.kind === defaultFeedDatePreset ? query : pinnedFeedQuery(query, today);
   return feedQueryHref({ ...collection, page }, today);
 }
@@ -40,7 +41,9 @@ export function feedWindowApiHref(query: FeedQuery, today: ReportingDate, firstP
   return `${feedPageApiHref(query, today, firstPage)}&leagues=0&through=${through}`;
 }
 export function checkedFeedPage(value: unknown, query: FeedQuery, today: ReportingDate, page: number): MatchFeedResponse {
-  const parsed = matchFeedResponseSchema.safeParse(value), range = resolveFeedDates(query, today);
+  const parsed = matchFeedResponseSchema.safeParse(value);
+  const observedDay = parsed.success && isRollingMatchDay(query) ? getReportingDate(utcInstantFromEpochMilliseconds(parsed.data.asOf)) : today;
+  const range = resolveFeedDates(query, observedDay);
   if (!parsed.success || parsed.data.page !== page || parsed.data.pageSize !== query.pageSize ||
       parsed.data.range.from !== range.startDate || parsed.data.range.to !== range.endDate ||
       parsed.data.range.startInclusive !== range.window.startInclusive || parsed.data.range.endExclusive !== range.window.endExclusive) {

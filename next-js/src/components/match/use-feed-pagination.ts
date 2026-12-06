@@ -14,6 +14,7 @@ import type { MatchFeedResponse } from "@/domain/match-feed";
 import { createMessages } from "@/i18n/messages";
 import { consumeRefresh, readRefreshFeedContinuation, readRefreshFeedPage, readRefreshFeedWindow, refreshApi } from "@/state/refresh-api";
 import { useAppDispatch } from "@/state/hooks";
+import { isRollingMatchDay } from "@/domain/feed-query";
 import { acceptRun, feedRefreshInterval, liveRefreshRules } from "@/domain/live-refresh";
 import { startRequestDeadline } from "@/domain/request-deadline";
 import { ensureFeedEntry, restoreFeedCheckpoint, saveFeedCheckpoint } from "./feed-restoration";
@@ -144,7 +145,7 @@ export function useFeedPagination({ query, today, data, enabled, onStatus }: {
       try {
         const current = viewRef.current;
         let next: LoadedFeed;
-        const refreshOrderedWindow = mode === "background" && (applied.sort.by === "live-first" || base.data.wonFirst === true);
+        const refreshOrderedWindow = mode === "background" && (applied.sort.by === "live-first" || base.data.wonFirst === true || isRollingMatchDay(applied));
         if (mode === "append") {
           const through = base.data.nextPage;
           const hash = through !== null && !rebaseAppend && globalThis.crypto?.subtle
@@ -184,8 +185,8 @@ export function useFeedPagination({ query, today, data, enabled, onStatus }: {
         acceptRun(current.data.run, next.data.run, getReportingDate(utcInstantFromEpochMilliseconds(next.data.asOf)));
         restored.current = true; retryCheckpoint.current = null;
         if (checkpoint) focusTarget.current = { fixtureId: checkpoint.focusFixtureId, checkpoint };
-        if (mode === "append" || refreshOrderedWindow) {
-          const retained = refreshOrderedWindow ? new Set(next.records.map(({ fixtureId }) => fixtureId)) : undefined;
+        if (mode === "append" || mode === "refresh" || refreshOrderedWindow) {
+          const retained = mode !== "append" ? new Set(next.records.map(({ fixtureId }) => fixtureId)) : undefined;
           anchoredView.current = { view: next, anchor: visibleFixture(root.current, retained) };
         }
         viewRef.current = next; setView(next);

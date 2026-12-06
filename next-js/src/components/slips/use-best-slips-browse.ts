@@ -1,5 +1,6 @@
 "use client";
 
+import { overnightRefreshInterval } from "@/domain/best-slip-publication-hour";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SlipsBrowseResult } from "@/domain/best-slips";
 import { bestSlipsPageSearch, bestSlipsQueryRules, parseBestSlipsQuery, serializeBestSlipsQuery, type BestSlipsQuery } from "@/domain/best-slips-query";
@@ -96,11 +97,11 @@ export function useBestSlipsBrowse(input: SlipsBrowseResult, onAccessChanged: ()
       if (!result?.browse || !Array.isArray(result.slips)
         || result.slips.length > result.browse.pageSize
         || !sameSlipBrowseQuery(result.browse.query, query)) throw new Error("changed");
-      if (result.day !== initial.day) {
+      const current = latest.current[0]!;
+      if (result.day !== current.day && (query.period !== "today" || result.day < current.day)) {
         if (rolloverAttempted.current !== initial.day) { rolloverAttempted.current = initial.day; onAccessChanged(); }
         throw new Error("changed");
       }
-      const current = latest.current[0]!;
       if (!acceptsSlipBrowseAccess(current, result)) {
         if (current.entitled && !result.entitled || current.access?.signedIn && !result.access?.signedIn) clearAccess(result.access?.signedIn ?? false);
         else if (!isUnverifiedSlipBrowseSeed(current)) onAccessChanged();
@@ -157,7 +158,15 @@ export function useBestSlipsBrowse(input: SlipsBrowseResult, onAccessChanged: ()
         const current = latest.current, first = current[0]!, through = current.at(-1)!.browse.query.page;
         const canRebase = first.browse.query.period !== "all" && current.length > 1 && current.length <= bestSlipsQueryRules.maximumWindowPages
           && !!first.browse.version;
-        next = canRebase ? await readWindow(first.browse.query, through) : observeSlipPage(current, await read(intent.query));
+        if (canRebase) next = await readWindow(first.browse.query, through);
+        else if (first.browse.query.period === "today") {
+          const page = await read(first.browse.query);
+          next = [page];
+          let query: BestSlipsQuery | null;
+          while (next.length < current.length && (query = nextSlipPageQuery(next.at(-1)!))) {
+            next = appendSlipPage(next, await read(query));
+          }
+        } else next = observeSlipPage(current, await read(intent.query));
         if ((next.at(-1)?.summary?.asOf ?? -Infinity) < (current.at(-1)?.summary?.asOf ?? -Infinity)) return;
       } else if (intent.depth > 1 && intent.depth <= bestSlipsQueryRules.maximumWindowPages && intent.query.period !== "all"
         && latest.current[0]!.browse.version && /^[a-f0-9]{64}$/u.test(latest.current[0]!.browse.version!)) {
@@ -177,7 +186,7 @@ export function useBestSlipsBrowse(input: SlipsBrowseResult, onAccessChanged: ()
       if (intent.mode === "append") savePosition(next.length);
       restoreScroll.current = intent.scrollY;
       const retained = shareUnchanged(latest.current, next);
-      if (intent.mode === "background" && retained !== latest.current && window.scrollY > 0) {
+      if ((intent.mode === "background" || intent.mode === "refresh") && retained !== latest.current && window.scrollY > 0) {
         const keys = new Set(next.flatMap(({ slips }) => slips.map(slipViewKey)));
         for (const row of document.querySelectorAll<HTMLElement>("[data-best-slips-page] [data-slip-key]")) {
           const key = row.dataset.slipKey;
@@ -240,20 +249,27 @@ export function useBestSlipsBrowse(input: SlipsBrowseResult, onAccessChanged: ()
       }
     };
     const restored = (event: PageTransitionEvent) => { if (event.persisted) resume(); };
-    const timer = setInterval(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
       const pages = latest.current, first = pages[0]!.browse.query;
       if (!failed && first.period !== "all" && !lock.current && available()) {
         const page = nextLoadedPage(backgroundPage.current, first.page, pages.at(-1)!.browse.query.page);
         backgroundPage.current = page;
         request(pages[page - first.page]!.browse.query, "background", { depth: 1, pushHistory: false });
       }
-    }, 60_000);
+      arm();
+    };
+    const arm = () => {
+      const interval = latest.current[0]!.browse.query.period === "today" ? overnightRefreshInterval(Date.now(), 60_000) : 60_000;
+      timer = setTimeout(tick, interval);
+    };
+    arm();
     document.addEventListener("visibilitychange", resume);
     window.addEventListener("online", resume);
     window.addEventListener("offline", resume);
     window.addEventListener("pageshow", restored);
     return () => {
-      clearInterval(timer);
+      clearTimeout(timer);
       document.removeEventListener("visibilitychange", resume);
       window.removeEventListener("online", resume);
       window.removeEventListener("offline", resume);

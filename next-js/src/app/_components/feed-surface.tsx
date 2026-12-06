@@ -8,6 +8,9 @@ import { FeedAppliedSummary, FeedNote } from "@/components/match/feed-controls";
 import { FeedFilters } from "@/components/match/feed-filters";
 import { FeedHeader } from "@/components/match/feed-header";
 import { plainClick } from "@/components/match/filter-parts";
+import { isRollingMatchDay } from "@/domain/feed-query";
+import { parseReportingDate } from "@/domain/calendar";
+import { overnightRefreshInterval } from "@/domain/best-slip-publication-hour";
 import { useLiveRefresh } from "@/components/match/use-live-refresh";
 import { useMobileScreenRefresh } from "@/components/navigation/mobile-refresh";
 import { feedRefreshInterval } from "@/domain/live-refresh";
@@ -117,8 +120,12 @@ const FeedResults = memo(function FeedResults({ data: initial, query, today, ena
   }, [data, initial, onObservation]);
   useLayoutEffect(() => bindPullRefresh(refreshInPlace), [bindPullRefresh, refreshInPlace]);
   // Read when each wait is armed, so the kickoff window always uses the current clock.
-  useLiveRefresh({ today, zone: query.zone ?? query.time?.zone ?? null, enabled, interval: () => feedRefreshInterval(data, records, Date.now()), refresh,
+  useLiveRefresh({ today, zone: query.zone ?? query.time?.zone ?? null, enabled, interval: () => {
+    const now = Date.now(), interval = feedRefreshInterval(data, records, now);
+    return isRollingMatchDay(query) ? overnightRefreshInterval(now, interval) : interval;
+  }, refresh,
     rollover: (day) => {
+      if (isRollingMatchDay(query) && query.page === 1) { void refresh(); return; }
       onRollover();
       if (isFeedDatePreset(query.dates.kind) && query.page !== 1) {
         router.replace(feedQueryHref({ ...query, page: 1 }, day), { scroll: false });
@@ -247,6 +254,8 @@ function FeedSurfaceContent({ query, today, result: initial, access, controls, p
   const displayedHref = displayed ? feedQueryHref(displayed.query, displayed.today) : href;
   const filterQuery = accepted?.query ?? query;
   const performanceData = observation && observation.initial === displayed?.data ? observation.data : displayed?.data;
+  const dateToday = isRollingMatchDay(displayed?.query ?? query) && performanceData
+    ? parseReportingDate(performanceData.today) : displayed?.today ?? today;
   const enabled = !pending && !result.error;
   useLayoutEffect(() => {
     // Match pages link back to this exact accepted list, filters included.
@@ -276,7 +285,7 @@ function FeedSurfaceContent({ query, today, result: initial, access, controls, p
   return <FeedStack $gap="sm" data-matches-feed data-phone-matches-cards={phoneMatchesCards || undefined}>
     <StableFeedHeader query={query} today={today} showAccount={showAccount} />
     <LoadingTheme><FeedFilters scope={`${href}:${today}`} premiumOnly={premiumOnly} providerOdds={providerOdds} query={filterQuery} today={today}
-      dateQuery={displayed?.query ?? query} dateToday={displayed?.today ?? today} leagues={leagues} onApply={apply} pending={pending} {...markets}
+      dateQuery={displayed?.query ?? query} dateToday={dateToday} leagues={leagues} onApply={apply} pending={pending} {...markets}
       searchText={text} onSearchChange={onSearchChange} onSearchSubmit={onSearchSubmit}
       performance={displayed && performanceData && <PerformanceSection data-feed-performance-section>
         <Suspense fallback={<FeedPerformancePlaceholder query={displayed.query} />}>

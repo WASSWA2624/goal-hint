@@ -3,9 +3,9 @@ import { kickoffTimeWindows } from "../../domain/kickoff-time.ts";
 import { kickoffPriority } from "../../domain/kickoff-priority.ts";
 import { completedFixtureStatuses, playedFinalFixtureStatuses } from "../../domain/market-settlement.ts";
 
-import { addReportingDays, createPredictionWindow, type PredictionWindow, type ReportingDateRange, type ReportingDate, type UtcInstant } from "../../domain/calendar.ts";
+import { addReportingDays, createPredictionWindow, kickoffReportingRange, validateReportingDateRange, type PredictionWindow, type ReportingDateRange, type ReportingDate, type UtcInstant } from "../../domain/calendar.ts";
 import { getDayBoundsInTimeZone } from "../../domain/device-calendar.ts";
-import { filtersPublishedFeedOutcomes, isAnyMarkets, isAnyProbability, probabilityFraction, type FeedQuery } from "../../domain/feed-query.ts";
+import { filtersPublishedFeedOutcomes, isAnyMarkets, isAnyProbability, probabilityFraction, isRollingMatchDay, resolveFeedDates, type FeedQuery } from "../../domain/feed-query.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
 import type { StoredMatchFeedResponse } from "../../domain/match-feed.ts";
 import { Prisma } from "../generated/prisma/client.ts";
@@ -80,13 +80,24 @@ export function publicFixtureScope(competitionIds: readonly number[], completedO
         AND ${forecastRunVisible(Prisma.sql`p.runId`, embargoRunIds)})))
       ${completedOnly ? Prisma.sql`AND f.status IN (${Prisma.join(completedFixtureStatuses)})` : Prisma.empty}`;
 }
+type MatchFeedRange = ReportingDateRange & Readonly<{ overnight?: { cutoff: Date; observedAt: Date } }>;
+
+export function resolveMatchFeedCohort(query: FeedQuery, today: ReportingDate, asOf: UtcInstant) {
+  const nominal: MatchFeedRange = resolveFeedDates(query, today);
+  if (!isRollingMatchDay(query) || asOf >= nominal.window.startInclusive) return { nominal, range: nominal };
+  const previous = kickoffReportingRange(validateReportingDateRange(addReportingDays(today, -1), addReportingDays(today, -1), 1));
+  const range: MatchFeedRange = { ...nominal, window: { ...nominal.window, startInclusive: previous.window.startInclusive },
+    overnight: { cutoff: new Date(nominal.window.startInclusive), observedAt: new Date(asOf) } };
+  return { nominal, range };
+}
+
 export function publicFixtureCohortScope(range: ReportingDateRange, competitionIds: readonly number[], completedOnly = false,
   embargoRunIds: readonly string[] = []) {
   return Prisma.sql`${publicFixtureScope(competitionIds, completedOnly, embargoRunIds)} AND f.kickoff>=${new Date(range.window.startInclusive)} AND f.kickoff<${new Date(range.window.endExclusive)}`;
 }
 
 /** Apply the same fixture filters to either the current kickoff or a stored occurrence. */
-function feedFixtureFilters(query: FeedQuery, range: ReportingDateRange, competitionIds: readonly number[], completedOnly: boolean,
+function feedFixtureFilters(query: FeedQuery, range: MatchFeedRange, competitionIds: readonly number[], completedOnly: boolean,
   embargoRunIds: readonly string[], kickoff: Prisma.Sql, status: Prisma.Sql) {
   const timeWindows = query.time ? kickoffTimeWindows(range, query.time) : null;
   const days = query.time ? kickoffTimeWindows(range, { ...query.time, from: "00:00", to: "23:59" }) : null;
@@ -95,6 +106,8 @@ function feedFixtureFilters(query: FeedQuery, range: ReportingDateRange, competi
     : Prisma.sql`FALSE`;
   const dateWindow = days ? inWindows(days) : inWindows([{ start: range.window.startInclusive, end: range.window.endExclusive }]);
   const scope = Prisma.sql`${publicFixtureScope(competitionIds, false, embargoRunIds)} AND ${dateWindow}
+    ${range.overnight ? Prisma.sql`AND (${kickoff}>=${range.overnight.cutoff} OR ${status}='live'
+      OR (${status}='scheduled' AND ${kickoff}>${range.overnight.observedAt}))` : Prisma.empty}
     ${completedOnly ? Prisma.sql`AND ${status} IN (${Prisma.join(completedFixtureStatuses)})` : Prisma.empty}`;
   const filters = [scope];
   if (timeWindows) filters.push(inWindows(timeWindows));
