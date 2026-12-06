@@ -11,8 +11,6 @@ import { parseFixtureSnapshot } from '../src/domain/fixture-snapshot.ts';
 import { cardResultStatus, selectedCardPrice } from '../src/domain/match-card.ts';
 import { bestCardFamily } from '../src/domain/feed-presentation.ts';
 import { gateDetailResponse, gateFeedResponse } from '../src/domain/paywall.ts';
-import { normalizeFixture } from '../src/server/football/api-football-normalize.ts';
-import { providerStatusMappings } from '../src/server/live/live-plan.ts';
 import { createMatchFeedService } from '../src/server/matches/feed-service.ts';
 import { createMatchFeedSummaryService } from '../src/server/matches/feed-summary-service.ts';
 import { createMatchFeedHandler } from '../src/server/matches/feed-http.ts';
@@ -488,9 +486,11 @@ test('stored public match feed on genuine isolated MySQL', { timeout: 480_000 },
       assert.deepEqual(pair.search, { exact: 0, similar: 3 });
       assert.deepEqual(new Set(pair.records.map((item) => item.fixtureId)), new Set([exact, related, unrelated[0]]));
       // Home and away cover every word; the related club remains a similar result.
-      const both = await query({ q: 'Manchester United vs Synthetic club 6121', pageSize: '100' });
-      assert.deepEqual(both.search, { exact: 1, similar: 1 });
-      assert.deepEqual(both.records.map((item) => item.fixtureId), [exact, related]);
+      for (const sort of ['kickoff', 'live-first']) {
+        const both = await query({ q: 'Manchester United vs Synthetic club 6121', pageSize: '100', sort });
+        assert.deepEqual(both.search, { exact: 1, similar: 1 });
+        assert.deepEqual(both.records.map((item) => item.fixtureId), [exact, related]);
+      }
       assert.deepEqual((await query({ q: 'Manchester United', status: 'finished' })).search, { exact: 0, similar: 0 });
       assert.equal((await query()).search, null);
     });
@@ -964,59 +964,85 @@ test('stored public match feed on genuine isolated MySQL', { timeout: 480_000 },
       }
       assert.equal((await card(3050)).competition.countryFlagUrl, flag);
     });
-    await t.test('Live first pages use stored progress, then upcoming, delayed and other fixtures by kickoff', async () => {
-      const phases = [[3020, 'ET', 107], [3021, '2H', 81], [3022, '2H', 52], [3023, 'HT', 45], [3024, '1H', 28], [3025, '1H', 3]];
-      const lifecycle = createScheduleLifecycleService({ database: p.a, cutoff: p.first,
-        policy: lifecyclePolicy({ mappings: providerStatusMappings }), authority: lifecycleAuthority() });
-      async function observe([number, short, elapsed]) {
-        const original = rows[number - 3000];
-        const sample = { ...original, fixture: { ...original.fixture, status: { short, elapsed } } };
-        p.setTime(Math.max(p.now() + 1_000, Date.parse(sample.fixture.date) + elapsed * 60_000));
-        const observation = normalizeFixture(sample, { retrievedAt: p.now(), endpoint: '/fixtures' });
-        assert.equal(observation.valid, true);
-        const receipt = await lifecycle.observe({ fixtureId: (await fixture(number)).id, fixture: observation.data,
-          actualStartedAt: null, actor: 'synthetic-feed-status', evidenceRef: 'synthetic-live-provider-proof' });
-        assert.ok(['accepted', 'unchanged'].includes(receipt.outcome), receipt.reason);
+    await t.test('Live first keeps kickoffs together across the three categories and pagination', async () => {
+      const date = '2026-10-17', time = (clock) => new Date(`${date}T${clock}:00Z`);
+      readAt = time('16:00').getTime();
+      const scenarios = [
+        ['finished-older', '09:00', 'finished-regulation', 'FT', 90, '11:45'],
+        ['walkover', '11:30', 'awarded', 'WO'],
+        ['upcoming-later', '17:00', 'scheduled', 'NS'],
+        ['paused', '12:00', 'live', 'INT', 85],
+        ['mixed-cancelled', '12:00', 'canceled', 'CANC'],
+        ['finished-newest', '08:00', 'finished-extra-time', 'AET', 120, '12:45'],
+        ['mixed-finished', '12:00', 'finished-regulation', 'FT', 90, '14:00'],
+        ['upcoming-nearer', '16:30', 'scheduled', 'NS'],
+        ['pending', '16:30', 'scheduled', 'TBD'],
+        ['mixed-postponed', '16:30', 'postponed', 'PST'],
+        ['delayed-with-live', '12:00', 'scheduled', 'NS'],
+        ['early-live', '10:00', 'live', '1H', 20],
+        ['second-half', '12:00', 'live', '2H', 80],
+        ['half-time', '12:00', 'live', 'HT', 45],
+        ['delayed-only', '14:00', 'scheduled', 'NS'],
+        ['suspended-only', '15:00', 'live', 'SUSP', 30],
+        ['same-kickoff-older-finish', '08:00', 'finished-penalties', 'PEN', 120, '11:00'],
+        ['cancelled-only', '07:30', 'canceled', 'CANC'],
+      ].map(([name, kickoff, status, providerStatus, elapsedMinutes = null, finalClock], index) => ({
+        name, kickoff, status, providerStatus, elapsedMinutes, finalClock, providerId: 3900 + index,
+      }));
+      const imported = await importRows(scenarios.map(({ providerId, kickoff }) => catalogFixture(providerId, {
+        kickoff: time(kickoff).toISOString(), homeId: providerId * 2, awayId: providerId * 2 + 1,
+      })), { kind: 'fixtures', query: { date } });
+      assert.equal(imported.status, 'complete');
+
+      const namesByFixture = new Map();
+      for (const { providerId, name, kickoff, status, providerStatus, elapsedMinutes, finalClock } of scenarios) {
+        const { id } = await fixture(providerId);
+        namesByFixture.set(id, name);
+        // Seed the persisted snapshot directly to isolate ordering from provider transitions.
+        await p.a.transaction(async (tx) => {
+          await tx.footballFixture.update({ where: { id }, data: { status, providerStatus, elapsedMinutes } });
+          if (finalClock) await tx.fixtureResultState.create({ data: { fixtureId: id,
+            firstTrackedAt: time(kickoff), firstFinalAt: time(finalClock) } });
+        });
       }
-      for (const phase of phases) await observe(phase);
-      await observe([3026, 'PST', 0]);
-      await observe([3027, 'CANC', 0]);
-      await observe([3069, 'TBD', 0]);
-      const expected = await Promise.all(phases.map(async ([number]) => (await fixture(number)).id));
-      const selected = (result) => result.records.map((record) => record.fixtureId).filter((id) => expected.includes(id));
-      readAt = Date.parse('2026-10-09T11:00:00Z');
-      const all = await query({ sort: 'live-first', pageSize: '100' });
-      assert.deepEqual(selected(all), expected);
-      const bucket = ({ status, kickoffAt, update }) => status === 'live' ? 0 : {
-        upcoming: 1, delayed: 2,
-      }[cardResultStatus(status, 'unavailable', update?.statusFreshness?.state === 'awaiting-update', kickoffAt !== null && kickoffAt <= all.asOf)] ?? 3;
-      const buckets = all.records.map(bucket);
-      assert.deepEqual(new Set(buckets), new Set([0, 1, 2, 3]));
-      assert.deepEqual(buckets, [...buckets].sort((left, right) => left - right));
-      const unconfirmedFixture = await fixture(3069);
-      const unconfirmed = all.records.find(({ fixtureId }) => fixtureId === unconfirmedFixture.id);
-      assert.ok(unconfirmed?.kickoffAt > all.asOf, 'The TBD fixture has a future scheduled kickoff');
-      assert.equal(bucket(unconfirmed), 3, 'A future TBD fixture is Pending rather than Upcoming');
-      for (const group of [1, 2, 3]) {
-        const kickoffs = all.records.filter((record) => bucket(record) === group).map(({ kickoffAt }) => kickoffAt);
-        assert.deepEqual(kickoffs, [...kickoffs].sort((left, right) => left - right));
-      }
-      const head = await query({ sort: 'live-first', pageSize: '10' });
-      const more = await service.query(new URL(head.links.next, 'http://localhost').searchParams);
-      assert.deepEqual([...head.records, ...more.records], all.records.slice(0, 20));
-      const scheduled = await query({ sort: 'live-first', status: 'scheduled', pageSize: '100' });
-      assert.deepEqual(scheduled.records, all.records.filter(({ status }) => status === 'scheduled'));
-      const live = await query({ sort: 'live-first', status: 'live', pageSize: '100' });
-      assert.deepEqual(selected(live), expected);
-      const page = await query({ sort: 'live-first', status: 'live', pageSize: '3' });
-      assert.deepEqual(page.records, live.records.slice(0, 3));
-      const next = await service.query(new URL(page.links.next, 'http://localhost').searchParams);
-      assert.equal(next.paginationVersion, page.paginationVersion);
-      assert.deepEqual(next.records, live.records.slice(3, 6));
-      await observe([3022, '2H', 87]);
-      const advanced = await query({ sort: 'live-first', status: 'live', pageSize: '100' });
-      assert.deepEqual(selected(advanced), [expected[0], expected[2], expected[1], ...expected.slice(3)]);
-      assert.notEqual(advanced.paginationVersion, live.paginationVersion);
+
+      const criteria = { date, sort: 'live-first' };
+      const names = (records) => records.map(({ fixtureId }) => namesByFixture.get(fixtureId));
+      const all = await query({ ...criteria, pageSize: '100' });
+      assert.deepEqual(names(all.records), [
+        'early-live', 'second-half', 'half-time', 'paused', 'delayed-with-live', 'mixed-finished', 'mixed-cancelled',
+        'delayed-only', 'suspended-only', 'upcoming-nearer', 'pending', 'mixed-postponed', 'upcoming-later',
+        'finished-newest', 'same-kickoff-older-finish', 'finished-older', 'cancelled-only', 'walkover',
+      ]);
+      const observedStatus = (name) => {
+        const record = all.records.find(({ fixtureId }) => namesByFixture.get(fixtureId) === name);
+        return cardResultStatus(record.status, 'unavailable', record.update.statusFreshness.state === 'awaiting-update', record.kickoffAt <= all.asOf);
+      };
+      assert.equal(observedStatus('delayed-with-live'), 'delayed');
+      assert.equal(observedStatus('pending'), 'pending');
+
+      const head = await query({ ...criteria, pageSize: '4' });
+      const continuation = { firstPage: 1, hash: await hashFeedContinuation(1, head.records.map(({ fixtureId }) => fixtureId)) };
+      const more = await service.query(new URL(head.links.next, 'http://localhost').searchParams, { continuation });
+      assert.equal(head.records.at(-1).kickoffAt, more.records[0].kickoffAt);
+      assert.deepEqual([...head.records, ...more.records], all.records.slice(0, 8));
+      assert.equal(more.paginationVersion, head.paginationVersion);
+
+      const live = await query({ ...criteria, status: 'live', pageSize: '100' });
+      assert.deepEqual(names(live.records), ['early-live', 'second-half', 'half-time', 'paused', 'suspended-only']);
+      const scheduled = await query({ ...criteria, status: 'scheduled', pageSize: '100' });
+      assert.deepEqual(new Set(names(scheduled.records)), new Set(['delayed-with-live', 'delayed-only', 'upcoming-nearer', 'pending', 'upcoming-later']));
+      const manuallySorted = await query({ date, sort: 'kickoff', dir: 'asc', pageSize: '100' });
+      const kickoffs = manuallySorted.records.map(({ kickoffAt }) => kickoffAt);
+      assert.equal(manuallySorted.total, all.total);
+      assert.deepEqual(kickoffs, [...kickoffs].sort((left, right) => left - right));
+
+      const interruptedId = all.records.find(({ fixtureId }) => namesByFixture.get(fixtureId) === 'paused').fixtureId;
+      await p.a.query((tx) => tx.footballFixture.update({ where: { id: interruptedId }, data: { providerStatus: '2H', elapsedMinutes: 88 } }));
+      const resumed = await query({ ...criteria, pageSize: '100' });
+      assert.deepEqual(names(resumed.records.slice(0, 7)), [
+        'early-live', 'paused', 'second-half', 'half-time', 'delayed-with-live', 'mixed-finished', 'mixed-cancelled',
+      ]);
     });
   }, { migrationTimeoutMs: 180_000 });
 });

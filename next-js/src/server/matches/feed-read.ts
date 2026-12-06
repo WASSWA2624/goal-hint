@@ -137,29 +137,54 @@ function liveProgressOrder(status: Prisma.Sql): Prisma.Sql {
     CASE WHEN ${running} AND ${elapsed} IS NOT NULL THEN COALESCE(${stoppage},0) END DESC`;
 }
 
-export function feedFixtureOrder(query: FeedQuery, kickoff: Prisma.Sql, status: Prisma.Sql, probability: Prisma.Sql,
-  asOf: number, kickoffInMilliseconds = false): Prisma.Sql {
-  const descending = query.sort.direction === "desc";
-  if (query.sort.by === "kickoff") return descending ? Prisma.sql`${kickoff} DESC, f.id DESC` : Prisma.sql`${kickoff} ASC, f.id ASC`;
-  if (query.sort.by === "probability")
-    return Prisma.sql`${probability} IS NULL ASC, ${probability} ${descending ? Prisma.sql`DESC` : Prisma.sql`ASC`}, ${kickoff} ASC, f.id ASC`;
+type FeedSearchTerms = readonly [exact: Prisma.Sql, coveredWords: Prisma.Sql, relevance: Prisma.Sql];
 
-  const earliest = Prisma.sql`${kickoff} IS NULL ASC, ${kickoff} ASC, f.id ASC`;
-  if (query.status === "live") return Prisma.sql`${liveProgressOrder(status)}, ${earliest}`;
-  if (query.status !== "all" && query.status !== "scheduled") return earliest;
+export function feedFixtureOrder(query: FeedQuery, kickoff: Prisma.Sql, status: Prisma.Sql, probability: Prisma.Sql,
+  asOf: number, search: FeedSearchTerms | null, kickoffInMilliseconds = false) {
+  const descending = query.sort.direction === "desc";
+  if (query.sort.by !== "live-first") {
+    const direction = descending ? Prisma.sql`DESC` : Prisma.sql`ASC`;
+    const order = query.sort.by === "probability"
+      ? Prisma.sql`${probability} IS NULL ASC, ${probability} ${direction}, ${kickoff} ASC, f.id ASC`
+      : Prisma.sql`${kickoff} ${direction}, f.id ${direction}`;
+    const relevance = search ? Prisma.sql`${Prisma.join(search.map((term) => Prisma.sql`${term} DESC`), ", ")},` : Prisma.empty;
+    return { columns: Prisma.empty, joins: Prisma.empty, order: Prisma.sql`${relevance} ${order}` };
+  }
 
   const now = new Date(asOf);
-  // Awaiting-update is Delayed after the displayed kickoff and Pending before it.
-  // An accepted occurrence can show the original kickoff after a same-cycle correction.
   const overdue = Prisma.sql`${kickoff}<=${kickoffInMilliseconds ? asOf : now}`;
-  const awaiting = Prisma.sql`COALESCE(f.kickoff<=${now},FALSE) OR ${status}='scheduled' AND f.providerStatus='TBD'
+  const awaiting = Prisma.sql`COALESCE(f.kickoff<=${now},FALSE) OR (${status}='scheduled' AND f.providerStatus='TBD')
     OR EXISTS (SELECT 1 FROM FixtureLifecycleState lifecycle WHERE lifecycle.fixtureId=f.id AND lifecycle.issue IS NOT NULL)
-    OR EXISTS (SELECT 1 FROM FixtureResultState resultState WHERE resultState.fixtureId=f.id AND resultState.delayReason<>'')`;
-  const scheduleCategory = Prisma.sql`CASE WHEN ${awaiting} THEN CASE WHEN ${overdue} THEN 2 ELSE 3 END
-    WHEN ${status}='scheduled' THEN 1 ELSE 3 END`;
-  if (query.status === "scheduled") return Prisma.sql`${scheduleCategory}, ${earliest}`;
-  return Prisma.sql`CASE WHEN ${status}='live' THEN 0 WHEN ${status} IN ('scheduled','unknown') THEN ${scheduleCategory} ELSE 3 END,
-    ${liveProgressOrder(status)}, ${earliest}`;
+    OR COALESCE(feedResultState.delayReason<>'',FALSE)`;
+  const paused = Prisma.sql`f.providerStatus IN ('INT','SUSP')`;
+  const scheduled = Prisma.sql`${status} IN ('scheduled','unknown')`;
+  const playedFinal = Prisma.sql`${status} IN (${Prisma.join(playedFinalFixtureStatuses)})`;
+  const finishedAt = Prisma.sql`CASE WHEN ${playedFinal} THEN feedResultState.firstFinalAt END`;
+  // Rank the eligible rows of a kickoff together before LIMIT/OFFSET. The two
+  // ranks at the end keep completed groups ahead of exception-only groups.
+  const exact = search?.[0];
+  const group = Prisma.sql`OVER (PARTITION BY ${kickoff}${exact ? Prisma.sql`,${exact}` : Prisma.empty})`;
+  const groupCategory = Prisma.sql`MIN(CASE
+    WHEN ${status}='live' OR (${scheduled} AND ${overdue}) THEN 0
+    WHEN ${status}='scheduled' OR (${scheduled} AND (${awaiting})) THEN 1
+    WHEN ${playedFinal} THEN 2 ELSE 3 END) ${group}`;
+  const rowCategory = Prisma.sql`CASE
+    WHEN ${status}='live' THEN CASE WHEN ${paused} THEN 1 ELSE 0 END
+    WHEN ${scheduled} AND ${overdue} THEN 2
+    WHEN ${status}='scheduled' AND NOT (${awaiting}) THEN 3
+    WHEN ${scheduled} AND (${awaiting}) THEN 4
+    WHEN ${playedFinal} THEN 5 ELSE 6 END`;
+  // Search keeps its exact/similar sections. Within either section the best
+  // coverage and relevance of a group's rows determine its search rank.
+  const relevance = search ? Prisma.sql`${search[0]} DESC, MAX((${search[1]} << 16) | ${search[2]}) ${group} DESC,` : Prisma.empty;
+  return {
+    columns: Prisma.sql`,${groupCategory} AS feedGroupCategory, MAX(${finishedAt}) ${group} AS feedGroupFinishedAt`,
+    joins: Prisma.sql`LEFT JOIN FixtureResultState feedResultState ON feedResultState.fixtureId=f.id`,
+    order: Prisma.sql`${relevance} feedGroupCategory ASC,
+      CASE WHEN feedGroupCategory=2 THEN feedGroupFinishedAt END DESC,
+      CASE WHEN feedGroupCategory=2 THEN ${kickoff} END DESC, ${kickoff} IS NULL ASC, ${kickoff} ASC,
+      ${rowCategory}, ${liveProgressOrder(status)}, ${finishedAt} DESC, f.id ASC`,
+  };
 }
 
 /** The effective display permission keeps the SQL join and filter in sync with the record prices. */
@@ -257,7 +282,7 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
   // Odds stay unread while provider odds are not public, so the feed never depends on the odds tables then
   // (parseFeedQuery already rejects `odds` in that case; this guard keeps a hand-built query from joining).
   if (query.odds && providerOdds) filters.push(Prisma.sql`${displayAvailable} AND ${displayPrice} BETWEEN ${query.odds.min} AND ${query.odds.max}`);
-  let searchJoin = Prisma.empty, exact: Prisma.Sql | null = null, ranking: Prisma.Sql | null = null;
+  let searchJoin = Prisma.empty, exact: Prisma.Sql | null = null, searchTerms: FeedSearchTerms | null = null;
   if (query.search) {
     if (!search || search.query !== query.search) throw new MatchFeedError("unavailable");
     // No matching identity is an ordinary empty result; masks need 1–16 words.
@@ -269,10 +294,9 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
       filters.push(matched.stands);
       cohortFilters.push(matched.stands);
       exact = matched.exact;
-      ranking = matched.order;
+      searchTerms = matched.terms;
     }
   }
-  const order = feedFixtureOrder(query, Prisma.sql`f.kickoff`, Prisma.sql`f.status`, displayProbability, quoteAsOf ?? Date.now());
   // `searchJoin` belongs to the filtered reads only: known counts and league options keep the whole date cohort.
   // Availability counts and kickoff/live-first pagination need only the existence of an
   // eligible pick. They do not need probability/price ranking across the cohort.
@@ -288,7 +312,7 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
     ${projected?.join(Prisma.sql`${cohortJoins} ${searchJoin}`, Prisma.join(cohortFilters, " AND ")) ?? Prisma.empty}` : joins;
   const pageJoins = query.sort.by === "probability" ? joins
     : projected || publishedOnly || query.picks === "only" || !isAnyProbability(query.probability) || requireExactPrice || (query.odds && providerOdds) ? countJoins : cohortJoins;
-  return { joins, countJoins, pageJoins, joinsForFixtures, cohortJoins, cohortWhere: Prisma.join(cohortFilters, " AND "), searchJoin, scope, where: Prisma.join(filters, " AND "), order: ranking ? Prisma.sql`${ranking}, ${order}` : order,
+  return { joins, countJoins, pageJoins, joinsForFixtures, cohortJoins, cohortWhere: Prisma.join(cohortFilters, " AND "), searchJoin, scope, where: Prisma.join(filters, " AND "), searchTerms,
     exact, exactOutcome, pickProbability, pickSelection, pickAvailable, displayAvailable, projectPick: projected !== null, displayUsesProjection,
     displayProbability, displayedSet: visibleSet, hasStoredForecastAttempt };
 }
@@ -300,7 +324,7 @@ const feedSearchWords = 16;
  * - a fixture qualifies when its names together cover every word, or cover a distinctive word through a team or
  *   competition name ("Leeds" for "Leeds United", either team of "Barcelona vs Real Madrid"); a country alone never does;
  * - it is exact when every word is matched directly, otherwise a similar result;
- * - exact fixtures come first, then fixtures covering more words, then the best single relevance, then the chosen sort. */
+ * - rank by exactness, words covered and best single relevance before applying the selected sort. */
 function searchMatches(search: FeedSearch, range: ReportingDateRange, directFixture = false) {
   const grouped = (identities: FeedSearch["teams"]) => {
     // Broad country/name matches share values. Grouped IN predicates avoid one CASE branch per club.
@@ -334,8 +358,8 @@ function searchMatches(search: FeedSearch, range: ReportingDateRange, directFixt
   const stands = search.distinctive === 0 ? Prisma.sql`${covered}=${all}`
     : Prisma.sql`(${covered}=${all} OR ((${mask} >> 32) & ${search.distinctive})<>0)`;
   const exact = Prisma.sql`${direct}=${all}`;
-  const terms = [exact, Prisma.sql`BIT_COUNT(${covered})`, Prisma.sql`GREATEST(${home} >> 48, ${away} >> 48, ${competition} >> 48)`];
-  return { join, stands, exact, terms, order: Prisma.join(terms.map(term => Prisma.sql`${term} DESC`), ", ") };
+  const terms: FeedSearchTerms = [exact, Prisma.sql`BIT_COUNT(${covered})`, Prisma.sql`GREATEST(${home} >> 48, ${away} >> 48, ${competition} >> 48)`];
+  return { join, stands, exact, terms };
 }
 
 export type OfficialFixtureScope = Readonly<{ query: FeedQuery; range: ReportingDateRange; competitionIds: readonly number[];
@@ -352,8 +376,7 @@ export function officialOccurrenceFilters({ query, range, competitionIds, search
       filters.push(matches.stands);
     }
   }
-  return { where: Prisma.join(filters, " AND "), exact: matches?.exact ?? null,
-    searchOrder: matches?.order ?? null, searchTerms: matches?.terms ?? null };
+  return { where: Prisma.join(filters, " AND "), exact: matches?.exact ?? null, searchTerms: matches?.terms ?? null };
 }
 
 /** Three batched reads cover the whole range (latest receipt per day, latest run attempt per day, and which of those

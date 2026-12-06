@@ -14,7 +14,7 @@ import { prepareDemoRange } from "../demo/read-seed.ts";
 import { freezeEvidence } from "../evidence/evidence-input.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 import { MatchFeedError } from "../matches/feed-error.ts";
-import { feedSql, storedFeedCoverage, storedFeedRunContext } from "../matches/feed-read.ts";
+import { feedFixtureOrder, feedSql, storedFeedCoverage, storedFeedRunContext } from "../matches/feed-read.ts";
 import { storedFeedSearch } from "../matches/feed-search.ts";
 import { parseMatchFeedQuery } from "../matches/feed-service.ts";
 import { storedFeedFixtures } from "../matches/fixture-read.ts";
@@ -127,10 +127,11 @@ export function createStoredSlipCohort(options: Readonly<{
         JOIN DailySlipPublication publication ON publication.id=slip.publicationId
         WHERE leg.fixtureId=f.id AND publication.eatDate BETWEEN ${new Date(`${addReportingDays(automatic.day, -1)}T00:00:00Z`)}
           AND ${new Date(`${addReportingDays(automatic.day, 1)}T00:00:00Z`)})` : Prisma.empty;
-      const order = automatic ? Prisma.sql`f.kickoff ASC, f.id ASC` : sql.order;
-      const rows = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT f.id ${sql.joins} ${goals} ${sql.searchJoin}
+      const ordering = automatic ? { columns: Prisma.empty, joins: Prisma.empty, order: Prisma.sql`f.kickoff ASC, f.id ASC` }
+        : feedFixtureOrder(query, Prisma.sql`f.kickoff`, Prisma.sql`f.status`, sql.displayProbability, asOf, sql.searchTerms);
+      const rows = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT f.id ${ordering.columns} ${sql.joins} ${goals} ${sql.searchJoin} ${ordering.joins}
         WHERE (${where}) AND ${eligibility} ${currentOdds} ${requiredRun} ${officialOnly} ${cursor} ${unused}
-        ORDER BY ${order} LIMIT ${slipCohortRules.maximumRecords + 1}`);
+        ORDER BY ${ordering.order} LIMIT ${slipCohortRules.maximumRecords + 1}`);
       if (rows.length > slipCohortRules.maximumRecords + 1 || new Set(rows.map((row) => row.id)).size !== rows.length) {
         throw new MatchFeedError("unavailable");
       }

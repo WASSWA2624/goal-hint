@@ -49,11 +49,14 @@ Filter application, dated archive routes and continuation retain the chosen
 scope. Reset restores the priced view. Named dates and relative date
 presets use the Kampala reporting window from 03:00 on the first date to just
 before 03:00 after the last date. Today resolves to the current Kampala calendar
-date. Explicit date and time intervals keep their chosen bounds. Matches
-defaults to `sort=live-first`. Live fixtures follow observed progress with the
-furthest along first. Upcoming, delayed and remaining fixtures follow in
-that order by earliest kickoff within each group. The default kickoff
-sections preserve this order across loaded pages.
+date. Explicit date and time intervals keep their chosen bounds. The Matches
+page defaults to `sort=live-first`, grouping fixtures by displayed kickoff. Groups with live or
+delayed fixtures come first, then upcoming groups, then finished groups and
+groups with other statuses. Live and upcoming groups use earliest kickoff.
+Finished groups use the latest first-observed final result, with kickoff as
+the fallback. Search keeps exact and similar results in separate sections, with
+kickoff groups ordered by their best search relevance within each section. See
+the [Matches display rules](../../implementation-docs/markets-and-display.md).
 
 | Parameter | Contract |
 | --- | --- |
@@ -77,7 +80,7 @@ sections preserve this order across loaded pages.
 | `priced` | `1` requires eligible verified fixture odds. A market filter requires a price for the exact displayed selection. Strict Best Picks already require an original verified exact pre-match price. |
 | `status` | `all` (default), `scheduled`, `live`, `finished`, `postponed`, `canceled`, `abandoned`, `awarded`, `unknown`. `finished` includes regulation, extra-time and penalty finals. |
 | `result` | `all` (default), `won`, `lost`, `pending`, `void`, `cancelled`, or `others` for either void or cancelled. The Matches drilldowns show the official selection associated with the result. |
-| `sort` | `kickoff` (standalone API default), `probability` or `live-first`. Live-first uses observed phase, minute and coherent stoppage before ordering upcoming, delayed and remaining fixtures by earliest kickoff within each category. |
+| `sort` | `kickoff` (standalone API default), `probability` or `live-first`. Live-first orders shared kickoff groups by status. It uses observed phase, minute and coherent stoppage to sort live fixtures within each group. |
 | `dir` | `asc` or `desc`. The default is `desc` for kickoff (Latest first) and probability; a default direction is omitted from canonical URLs. |
 | `page` | Integer 1–10,000, default 1. |
 | `pageSize` | Integer 1–100, default 50. |
