@@ -11,11 +11,13 @@ import { Inline, Stack } from "@/components/ui/layout";
 import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { redirect } from "next/navigation";
 import { BestSlipsQueryError, parseBestSlipsQuery, type BestSlipsQuery } from "@/domain/best-slips-query";
+import { prefersWonFirst } from "@/domain/paywall";
+import { browsableBestSlipOddsBands } from "@/domain/best-slip-odds-bands";
 import type { ReportingDate } from "@/domain/calendar";
 import { bestSlipsHref } from "@/domain/navigation";
 import { emptySlipBrowsePage } from "@/domain/slip-browse-window";
 import { createMessages } from "@/i18n/messages";
-import { resolveViewerContentAccessFresh } from "@/server/members/viewer-access";
+import { resolveViewerContentAccessFresh, type ViewerAccess } from "@/server/members/viewer-access";
 import { timedRequestPhase, withDocumentTiming } from "@/server/http/request-timing";
 import { readBestSlipsBrowseSnapshot } from "@/server/slips/best-slips-browse";
 import { gateBestSlips } from "@/server/slips/slip-preview";
@@ -36,17 +38,18 @@ function BrowsePredictions({ day, locale }: { day: ReportingDate; locale: string
 
 export function createBestSlipsRoute({ read = readBestSlipsBrowseSnapshot, access = resolveViewerContentAccessFresh,
   policy = getDiscoveryPolicy, document = isDocumentRequest } = {}) {
-  function readVerified(locale: string, query: BestSlipsQuery, today: ReportingDate) {
+  function readVerified(locale: string, query: BestSlipsQuery, today: ReportingDate, initial: ViewerAccess) {
     return withDocumentTiming("best-slips-document", async () => {
-      const published = await read(query, locale);
+      const published = await read(query, locale, prefersWonFirst(initial));
       if (published.state === "data-unavailable") return emptySlipBrowsePage(today, query, "data-unavailable");
       // Confirm access after the viewer-independent read before any selections enter the HTML.
       const viewer = await timedRequestPhase("access", access);
-      return gateBestSlips(published, viewer);
+      return prefersWonFirst(initial) === prefersWonFirst(viewer) ? gateBestSlips(published, viewer)
+        : emptySlipBrowsePage(today, query, "data-unavailable");
     }, result => result.state === "data-unavailable").catch(() => emptySlipBrowsePage(today, query, "data-unavailable"));
   }
-  async function Content({ locale, query, today }: { locale: string; query: BestSlipsQuery; today: ReportingDate }) {
-    const result = await readVerified(locale, query, today);
+  async function Content({ locale, query, today, viewer }: { locale: string; query: BestSlipsQuery; today: ReportingDate; viewer: ViewerAccess }) {
+    const result = await readVerified(locale, query, today, viewer);
     return <BestSlips result={result} locale={locale} signedIn={result.access?.signedIn ?? false}
       emptyNavigation={<BrowsePredictions day={result.day} locale={locale} />} />;
   }
@@ -57,8 +60,14 @@ export function createBestSlipsRoute({ read = readBestSlipsBrowseSnapshot, acces
     },
     async Page({ params, searchParams }: Props) {
       const [{ locale }, values, today] = await Promise.all([params, searchParams, getShellDate()]);
+      const viewer = await timedRequestPhase("access", access).catch(() => ({ tier: "free", signedIn: false, mode: "free" } as const));
       let query: BestSlipsQuery;
-      try { query = parseBestSlipsQuery(values, today); }
+      try {
+        const oddsBand = values.oddsBand;
+        const input = typeof oddsBand === "string" && (oddsBand === "1.5-5" || oddsBand === "100-200")
+          ? { ...values, oddsBand: browsableBestSlipOddsBands[0]!.id, page: undefined, cursor: undefined } : values;
+        query = parseBestSlipsQuery(input, today, prefersWonFirst(viewer) ? "all" : undefined);
+      }
       catch (error) {
         if (error instanceof BestSlipsQueryError) redirect(bestSlipsHref(locale));
         throw error;
@@ -69,7 +78,7 @@ export function createBestSlipsRoute({ read = readBestSlipsBrowseSnapshot, acces
       return <PublicShell locale={locale} today={today} current="best-slips" app compact>
         <VisuallyHidden as="h1">{createMessages(locale).text("bestSlips.title")}</VisuallyHidden>
         {direct ? <Suspense fallback={<BestSlipsLoading locale={locale} today={today} query={query} heading={false} />}>
-          <ServerThemeUntilHydrated><Content locale={locale} query={query} today={today} /></ServerThemeUntilHydrated>
+          <ServerThemeUntilHydrated><Content locale={locale} query={query} today={today} viewer={viewer} /></ServerThemeUntilHydrated>
         </Suspense> : <BestSlips result={emptySlipBrowsePage(today, query, "data-unavailable")} locale={locale} initialRead
           emptyNavigation={<BrowsePredictions day={today} locale={locale} />} />}
       </PublicShell>;

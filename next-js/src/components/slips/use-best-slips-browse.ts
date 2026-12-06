@@ -6,7 +6,7 @@ import { bestSlipsPageSearch, bestSlipsQueryRules, parseBestSlipsQuery, serializ
 import { nextLoadedPage } from "@/domain/browse-period";
 import { startRequestDeadline } from "@/domain/request-deadline";
 import { acceptsSlipBrowseAccess, appendSlipPage, canRetainSlipBrowseSeed, checkedSlipBrowseWindow, isSlipBrowseUnavailable, isUnverifiedSlipBrowseSeed,
-  nextSlipPageQuery, observeSlipPage, sameSlipBrowseQuery, slipBrowseWindow, type SlipBrowsePage } from "@/domain/slip-browse-window";
+  nextSlipPageQuery, observeSlipPage, sameSlipBrowseQuery, slipBrowseWindow, slipViewKey, type SlipBrowsePage } from "@/domain/slip-browse-window";
 import { singleSlipPage } from "@/domain/slip-pagination";
 import { shareUnchanged } from "@/domain/structural-sharing";
 import { takeBestSlipsNavigation } from "./best-slips-navigation-read";
@@ -49,6 +49,7 @@ export function useBestSlipsBrowse(input: SlipsBrowseResult, onAccessChanged: ()
   const pending = useRef<AbortController | null>(null);
   const backgroundPage = useRef<number | null>(null);
   const restoreScroll = useRef<number | undefined>(undefined);
+  const scrollAnchor = useRef<{ key: string; top: number } | null>(null);
   const retryAfter = useRef(0);
   const lastPassiveRead = useRef(0);
   const rolloverAttempted = useRef<SlipBrowsePage["day"] | null>(null);
@@ -69,6 +70,15 @@ export function useBestSlipsBrowse(input: SlipsBrowseResult, onAccessChanged: ()
     if (restoreScroll.current !== undefined) {
       window.scrollTo({ top: restoreScroll.current, behavior: "instant" });
       restoreScroll.current = undefined;
+    }
+    const anchor = scrollAnchor.current;
+    scrollAnchor.current = null;
+    if (anchor) {
+      const row = document.querySelector(`[data-best-slips-page] [data-slip-key="${CSS.escape(anchor.key)}"]`);
+      if (row) {
+        const shift = row.getBoundingClientRect().top - anchor.top;
+        if (Math.abs(shift) >= 1) window.scrollBy({ top: shift, behavior: "instant" });
+      }
     }
   }, [pages]);
   useEffect(() => {
@@ -144,7 +154,11 @@ export function useBestSlipsBrowse(input: SlipsBrowseResult, onAccessChanged: ()
           ? await readWindow(firstQuery, intent.query.page, prefix)
           : appendSlipPage(prefix, await read(intent.query));
       } else if (intent.mode === "background") {
-        next = observeSlipPage(latest.current, await read(intent.query));
+        const current = latest.current, first = current[0]!, through = current.at(-1)!.browse.query.page;
+        const canRebase = first.browse.query.period !== "all" && current.length > 1 && current.length <= bestSlipsQueryRules.maximumWindowPages
+          && !!first.browse.version;
+        next = canRebase ? await readWindow(first.browse.query, through) : observeSlipPage(current, await read(intent.query));
+        if ((next.at(-1)?.summary?.asOf ?? -Infinity) < (current.at(-1)?.summary?.asOf ?? -Infinity)) return;
       } else if (intent.depth > 1 && intent.depth <= bestSlipsQueryRules.maximumWindowPages && intent.query.period !== "all"
         && latest.current[0]!.browse.version && /^[a-f0-9]{64}$/u.test(latest.current[0]!.browse.version!)) {
         next = await readWindow(intent.query, intent.query.page + intent.depth - 1);
@@ -163,6 +177,17 @@ export function useBestSlipsBrowse(input: SlipsBrowseResult, onAccessChanged: ()
       if (intent.mode === "append") savePosition(next.length);
       restoreScroll.current = intent.scrollY;
       const retained = shareUnchanged(latest.current, next);
+      if (intent.mode === "background" && retained !== latest.current && window.scrollY > 0) {
+        const keys = new Set(next.flatMap(({ slips }) => slips.map(slipViewKey)));
+        for (const row of document.querySelectorAll<HTMLElement>("[data-best-slips-page] [data-slip-key]")) {
+          const key = row.dataset.slipKey;
+          if (!key || !keys.has(key)) continue;
+          const { top, bottom } = row.getBoundingClientRect();
+          if (bottom <= window.innerHeight / 4 || top >= window.innerHeight) continue;
+          scrollAnchor.current = { key, top };
+          break;
+        }
+      }
       setPages(intent.scrollY === undefined ? retained : [...retained]);
       setFailed(null);
     })().catch((cause: unknown) => {
@@ -191,7 +216,7 @@ export function useBestSlipsBrowse(input: SlipsBrowseResult, onAccessChanged: ()
     setIntent((current) => ({ query, mode, depth, pushHistory, scrollY, navigationRead, revision: current.revision + 1 }));
   }, []);
   const cancel = useCallback(() => {
-    pending.current?.abort(); pending.current = null; lock.current = null; restoreScroll.current = undefined;
+    pending.current?.abort(); pending.current = null; lock.current = null; restoreScroll.current = undefined; scrollAnchor.current = null;
   }, []);
   useEffect(() => {
     if (startsInitialRead || initial.state !== "data-unavailable") return;

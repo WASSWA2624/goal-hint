@@ -12,7 +12,7 @@ const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const at = z.number().int();
 const page = count.min(1).max(feedQueryRules.maximumPage);
 const pageLink = z.string().max(4096).startsWith("/api/matches?").nullable();
-const recordFields = { cycle: fixtureCycleSchema.nullable(),
+const recordFields = { wonPriority: z.literal(true).optional(), cycle: fixtureCycleSchema.nullable(),
   unavailableMarkets: z.array(unavailableMarketSchema).max(4), update: fixtureUpdateSchema,
   availabilityMessage: z.string().max(256).nullable(), scorePeriod: z.enum(["regulation", "live"]).nullable(),
   /** Prices for the published picks (052); empty while odds display rights are not recorded. */
@@ -32,6 +32,7 @@ export const dailyRunProgressSchema = z.strictObject({ id: z.uuid().nullable(), 
 const storedFeedBaseSchema = z.strictObject({
   /** Inline audit of the filtered list. The independently streamed period summary uses performanceVersion. */
   performance: feedPerformanceSchema.nullable().default(null),
+  wonFirst: z.literal(true).optional(),
   paginationVersion: z.string().regex(/^[a-f0-9]{64}$/u).nullable().default(null),
   /** Period aggregate revision, independent of selected outcome and list pagination/order. */
   performanceVersion: z.string().regex(/^[a-f0-9]{64}$/u).nullable().default(null),

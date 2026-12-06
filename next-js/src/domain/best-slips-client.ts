@@ -1,7 +1,7 @@
 import type { SlipsBrowseResult } from "./best-slips.ts";
 import { bestSlipsQueryRules, bestSlipsRangeFields, matchesBestSlipsStatus, resolveBestSlipsDates, serializeBestSlipsQuery, type BestSlipsQuery } from "./best-slips-query.ts";
 import { slipStatusCategory } from "./slip-status.ts";
-import { defaultBestSlipOddsBand } from "./best-slip-odds-bands.ts";
+import { defaultBestSlipsBrowseBand } from "./best-slip-odds-bands.ts";
 import { bestSlipActivePublicationDays } from "./best-slip-publication-hour.ts";
 
 export type BestSlipsSnapshot = Readonly<{ query: BestSlipsQuery; data: SlipsBrowseResult }>;
@@ -20,7 +20,7 @@ export function bestSlipsStatisticsMatch(left: SlipsBrowseResult, right: SlipsBr
 export function bestSlipsRangeKey(query: BestSlipsQuery, day: SlipsBrowseResult["day"], asOf?: number): string {
   const dates = resolveBestSlipsDates(query, day);
   const active = query.period === "today" && asOf !== undefined ? bestSlipActivePublicationDays(asOf) : [];
-  return [active.length === 2 && active[1] === day ? "overlap" : "", dates.from ?? "all", dates.to ?? "all", query.oddsBand ?? defaultBestSlipOddsBand,
+  return [active.length === 2 && active[1] === day ? "overlap" : "", dates.from ?? "all", dates.to ?? "all", query.oddsBand ?? defaultBestSlipsBrowseBand,
     ...bestSlipsRangeFields.map((field) => query[field] ?? "")].join(":");
 }
 

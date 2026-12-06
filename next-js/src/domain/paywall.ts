@@ -7,6 +7,9 @@ import { publicPolicy } from "./public-policy.ts";
 import { isCompletedFixtureStatus } from "./market-settlement.ts";
 
 export type ContentAccess = Readonly<{ tier: "full" | "free"; signedIn: boolean }>;
+export const prefersWonFirst = (access: ContentAccess & { subscribed?: boolean }) =>
+  !access.signedIn || access.tier === "free" || access.subscribed === false;
+
 export const usesPremiumFeedOracle = (query: FeedQuery) => query.status !== "finished" &&
   (query.picks === "only" || query.odds !== null || query.oddsRequired || query.minimumConfidence !== undefined ||
     filtersPublishedFeedOutcomes(query) || query.probability.min > 0 || query.probability.max < 100 ||

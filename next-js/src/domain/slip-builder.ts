@@ -506,7 +506,7 @@ export type EditorialSlipSearch = Readonly<{
 }>;
 
 export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRecord[], asOf: number, ranking?: SlipRanking,
-  options: Readonly<{ allowPublishedFallback?: boolean; reserveCandidateFixtures?: boolean; groupByKickoff?: boolean;
+  options: Readonly<{ allowPublishedFallback?: boolean; reserveCandidateFixtures?: boolean; groupByKickoff?: boolean; kickoffFirst?: boolean;
     editorial?: EditorialSlipSearch }> = {}): SlipBuildResult {
   serializeSlipCriteria(criteria); utcInstantFromEpochMilliseconds(asOf);
   if (hasJointProbabilityBounds(criteria) && !ranking?.probability) throw new RangeError("Whole-slip probability bounds require a qualified joint estimator.");
@@ -634,7 +634,9 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
     if (missingOdds && !qualifying.has(record.fixtureId)) excludedMissingOdds++;
   }
   const groupByKickoff = options.groupByKickoff === true && !options.editorial;
-  candidates.sort(compareCandidates);
+  const candidateOrder = options.kickoffFirst ? (left: Candidate, right: Candidate) =>
+    left.selection.kickoffAt - right.selection.kickoffAt || compareCandidates(left, right) : compareCandidates;
+  candidates.sort(candidateOrder);
   if (options.editorial?.order) {
     const bySelection = new Map(candidates.map((candidate) => [candidate.selection, candidate]));
     candidates = options.editorial.order(candidates.map(({ selection }) => selection)).map((selection) => bySelection.get(selection)!);
@@ -687,7 +689,7 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
       }
       if (searchLimited && candidates.length === slipBuilderRules.maximumCandidates) break;
     }
-    candidates.sort(compareCandidates);
+    candidates.sort(candidateOrder);
     alternativePrices.clear();
   }
   let candidateGroups = [candidates];
@@ -716,7 +718,9 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
       ? right.weakestProbability - left.weakestProbability || right.slip.averageProbability - left.slip.averageProbability : 0);
   const compareRank = compareSlips ? (left: Combination, right: Combination) => compareSlips(left.slip, right.slip)
     : (left: Combination, right: Combination) => quality(right) - quality(left) || compareCombinationPrices(left, right);
-  const compare = groupByKickoff ? (left: Combination, right: Combination) => compareQuality(left, right)
+  const compareBatchPriority = options.kickoffFirst ? (left: Combination, right: Combination) =>
+    compareKickoffWindows(slipKickoffWindow(left.slip), slipKickoffWindow(right.slip)) || compareQuality(left, right) : compareQuality;
+  const compare = groupByKickoff ? (left: Combination, right: Combination) => compareBatchPriority(left, right)
     || compareSlipKickoffs(left.slip, right.slip) || compareRank(left, right) : compareRank;
   let searchNodes = 0, searchWork = 0, exhausted = false, retainedSelections = 0;
   const availableFixtures = new Set(candidates.map((candidate) => candidate.selection.fixtureId)).size;
@@ -898,11 +902,11 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
     }
     if (groupByKickoff) {
       const requested = Math.min(criteria.slips, combinations.length), first = combinations.slice(0, requested);
-      const boundaryTie = requested > 1 && combinations.length > requested && compareQuality(first.at(-1)!, combinations[requested]!) === 0;
+      const boundaryTie = requested > 1 && combinations.length > requested && compareBatchPriority(first.at(-1)!, combinations[requested]!) === 0;
       const hasKickoffSpans = requested > 1 && combinations.some(({ slip }) => slip.selections[0]!.kickoffAt !== slip.selections.at(-1)!.kickoffAt);
       const batch = requested <= 1 || criteria.reuse && !(boundaryTie && hasKickoffSpans)
         ? { slips: first.map(({ slip }) => slip), limited: false }
-        : compatibleBatch(combinations, requested, criteria.reuse ? first : seed, hasKickoffSpans ? { compareQuality, reuse: criteria.reuse } : undefined);
+        : compatibleBatch(combinations, requested, criteria.reuse ? first : seed, hasKickoffSpans ? { compareQuality: compareBatchPriority, reuse: criteria.reuse } : undefined);
       searchLimited ||= batch.limited;
       return batch.slips.sort((left, right) => compareKickoffWindows(slipKickoffWindow(left), slipKickoffWindow(right)));
     }

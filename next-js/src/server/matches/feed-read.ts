@@ -1,5 +1,6 @@
 import "server-only";
 import { kickoffTimeWindows } from "../../domain/kickoff-time.ts";
+import { kickoffPriority } from "../../domain/kickoff-priority.ts";
 import { completedFixtureStatuses, playedFinalFixtureStatuses } from "../../domain/market-settlement.ts";
 
 import { addReportingDays, createPredictionWindow, type PredictionWindow, type ReportingDateRange, type ReportingDate, type UtcInstant } from "../../domain/calendar.ts";
@@ -140,15 +141,17 @@ function liveProgressOrder(status: Prisma.Sql): Prisma.Sql {
 type FeedSearchTerms = readonly [exact: Prisma.Sql, coveredWords: Prisma.Sql, relevance: Prisma.Sql];
 
 export function feedFixtureOrder(query: FeedQuery, kickoff: Prisma.Sql, status: Prisma.Sql, probability: Prisma.Sql,
-  asOf: number, search: FeedSearchTerms | null, kickoffInMilliseconds = false) {
+  asOf: number, search: FeedSearchTerms | null, kickoffInMilliseconds = false, won?: Prisma.Sql) {
+  const priority = won ? Prisma.sql`${won} DESC,` : Prisma.empty;
   const descending = query.sort.direction === "desc";
   if (query.sort.by !== "live-first") {
     const direction = descending ? Prisma.sql`DESC` : Prisma.sql`ASC`;
     const order = query.sort.by === "probability"
       ? Prisma.sql`${probability} IS NULL ASC, ${probability} ${direction}, ${kickoff} ASC, f.id ASC`
       : Prisma.sql`${kickoff} ${direction}, f.id ${direction}`;
-    const relevance = search ? Prisma.sql`${Prisma.join(search.map((term) => Prisma.sql`${term} DESC`), ", ")},` : Prisma.empty;
-    return { columns: Prisma.empty, joins: Prisma.empty, order: Prisma.sql`${relevance} ${order}` };
+    const exact = search ? Prisma.sql`${search[0]} DESC,` : Prisma.empty;
+    const relevance = search ? Prisma.sql`${search[1]} DESC,${search[2]} DESC,` : Prisma.empty;
+    return { columns: Prisma.empty, joins: Prisma.empty, order: Prisma.sql`${exact} ${priority} ${relevance} ${order}` };
   }
 
   const now = new Date(asOf);
@@ -163,12 +166,12 @@ export function feedFixtureOrder(query: FeedQuery, kickoff: Prisma.Sql, status: 
   // Rank the eligible rows of a kickoff together before LIMIT/OFFSET. The two
   // ranks at the end keep completed groups ahead of exception-only groups.
   const exact = search?.[0];
-  const group = Prisma.sql`OVER (PARTITION BY ${kickoff}${exact ? Prisma.sql`,${exact}` : Prisma.empty})`;
+  const group = Prisma.sql`OVER (PARTITION BY ${kickoff}${won ? Prisma.sql`,${won}` : Prisma.empty}${exact ? Prisma.sql`,${exact}` : Prisma.empty})`;
   const groupCategory = Prisma.sql`MIN(CASE
-    WHEN ${status}='live' THEN 0
-    WHEN ${scheduled} AND ${overdue} THEN 1
-    WHEN ${status}='scheduled' OR (${scheduled} AND (${awaiting})) THEN 2
-    WHEN ${playedFinal} THEN 3 ELSE 4 END) ${group}`;
+    WHEN ${status}='live' THEN ${kickoffPriority.live}
+    WHEN ${scheduled} AND ${overdue} THEN ${kickoffPriority.delayed}
+    WHEN ${status}='scheduled' OR (${scheduled} AND (${awaiting})) THEN ${kickoffPriority.upcoming}
+    WHEN ${playedFinal} THEN ${kickoffPriority.finished} ELSE ${kickoffPriority.other} END) ${group}`;
   const rowCategory = Prisma.sql`CASE
     WHEN ${status}='live' THEN CASE WHEN ${paused} THEN 1 ELSE 0 END
     WHEN ${scheduled} AND ${overdue} THEN 2
@@ -177,13 +180,14 @@ export function feedFixtureOrder(query: FeedQuery, kickoff: Prisma.Sql, status: 
     WHEN ${playedFinal} THEN 5 ELSE 6 END`;
   // Search keeps its exact/similar sections. Within either section the best
   // coverage and relevance of a group's rows determine its search rank.
-  const relevance = search ? Prisma.sql`${search[0]} DESC, MAX((${search[1]} << 16) | ${search[2]}) ${group} DESC,` : Prisma.empty;
+  const exactOrder = exact ? Prisma.sql`${exact} DESC,` : Prisma.empty;
+  const relevance = search ? Prisma.sql`MAX((${search[1]} << 16) | ${search[2]}) ${group} DESC,` : Prisma.empty;
   return {
     columns: Prisma.sql`,${groupCategory} AS feedGroupCategory, MAX(${finishedAt}) ${group} AS feedGroupFinishedAt`,
     joins: Prisma.sql`LEFT JOIN FixtureResultState feedResultState ON feedResultState.fixtureId=f.id`,
-    order: Prisma.sql`${relevance} feedGroupCategory ASC,
-      CASE WHEN feedGroupCategory=3 THEN feedGroupFinishedAt END DESC,
-      CASE WHEN feedGroupCategory=3 THEN ${kickoff} END DESC, ${kickoff} IS NULL ASC, ${kickoff} ASC,
+    order: Prisma.sql`${exactOrder} ${priority} ${relevance} feedGroupCategory ASC,
+      CASE WHEN feedGroupCategory=${kickoffPriority.finished} THEN feedGroupFinishedAt END DESC,
+      CASE WHEN feedGroupCategory=${kickoffPriority.finished} THEN ${kickoff} END DESC, ${kickoff} IS NULL ASC, ${kickoff} ASC,
       ${rowCategory}, ${liveProgressOrder(status)}, ${finishedAt} DESC, f.id ASC`,
   };
 }

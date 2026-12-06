@@ -32,7 +32,7 @@ export const slipForecastReadRules = Object.freeze({
 });
 const fixtureSelect = { id: true, status: true, activeCycleId: true, kickoff: true, homeTeamId: true, awayTeamId: true,
   regulationHome: true, regulationAway: true, regulationVerifiedAt: true, regulationEvidenceRef: true,
-  lifecycleState: { select: { issue: true, actualStartedAt: true } }, resultState: { select: { resultId: true } } } as const;
+  lifecycleState: { select: { issue: true, actualStartedAt: true } }, resultState: { select: { resultId: true, firstFinalAt: true } } } as const;
 type Fixture = Prisma.FootballFixtureGetPayload<{ select: typeof fixtureSelect }>;
 
 const matchesGoalSource = (source: MarketSource | undefined, goalSource: SlipTotal15Forecast["source"]) =>
@@ -182,7 +182,9 @@ export function projectSlipForecastResult(selection: SlipMatchWatch, input: Read
   }
   // A catalog correction can change the teams before it can assign a new cycle.
   if (editorial && !sameTeams) return base;
-  return resultProjection(base, projectedStatus, coherent ? result : null, slipCompletedStatuses.includes(status));
+  const firstFinalAt = fixture.resultState?.firstFinalAt?.getTime();
+  return resultProjection(isPlayedFinalStatus(status) && firstFinalAt !== undefined && firstFinalAt <= asOf
+    ? { ...base, firstFinalAt } : base, projectedStatus, coherent ? result : null, slipCompletedStatuses.includes(status));
 }
 
 /** An extended goals pick follows its original cycle if the fixture was rescheduled. */
@@ -222,6 +224,7 @@ function resultProjection(base: SlipResult, status: SlipResult["status"], result
   const live = status === "live" && result?.status === "live";
   const liveScore = live && result.reportedGoals.home !== null && result.reportedGoals.away !== null;
   return { ...base, status, completed, regulationVerified: verified,
+    ...(base.firstFinalAt === undefined && result && isPlayedFinalStatus(result.status) && { firstFinalAt: result.observedAt }),
     regulationHome: verified ? result!.regulation.home : null, regulationAway: verified ? result!.regulation.away : null,
     progress: { score: verified ? { home: result!.regulation.home!, away: result!.regulation.away! }
       : liveScore ? { home: result!.reportedGoals.home!, away: result!.reportedGoals.away! } : null,

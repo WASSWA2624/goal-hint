@@ -61,6 +61,7 @@ function fixture(days = 1, daily = 4, replacementCycles = false, valuesForRank =
         let rows = clockFilter ? publications.filter((row) => +row.publishedAt <= +available) : publications;
         if (historic) rows = rows.filter((row) => +row.eatDate >= +dates[0] && +row.eatDate <= +dates[1]);
         else if (sql.text.includes('eatDate>=')) rows = rows.filter((row) => +row.eatDate >= +dates[dateOffset] && +row.eatDate <= +dates[dateOffset + 1]);
+        else if (sql.text.includes('eatDate<?')) rows = rows.filter((row) => +row.eatDate < +dates[dateOffset]);
         else if (sql.text.includes('eatDate<=')) rows = rows.filter((row) => +row.eatDate <= +dates[dateOffset]);
         rows = rows.filter(row => sql.values.includes(row.oddsBand ?? 'legacy') || row.oddsBand === undefined);
         return rows.sort((a, b) => +b.eatDate - +a.eatDate).slice(0, sql.values.at(-1)).map((row) => ({ ...row, validIntegrity: corrupt ? 0 : 1 }));
@@ -96,7 +97,7 @@ function fixture(days = 1, daily = 4, replacementCycles = false, valuesForRank =
   return { store, reads, resultBatches, outcomes, publications, slips, legs, batches, transactions,
     advance(value) { asOf = value; }, advanceOnBrowse(value) { nextBrowseClock = value; }, corrupt() { corrupt = true; } };
 }
-const query = (input = {}) => parseBestSlipsQuery({ period: 'last30', status: 'all', ...input }, today);
+const query = (input = {}) => parseBestSlipsQuery({ period: 'last30', status: 'all', oddsBand: '1.5-5', ...input }, today);
 
 test('publication pages show 20 slips and preserve every original rank across page boundaries', async () => {
   for (const count of [20, 21, 50, 51, 100]) {
@@ -136,12 +137,12 @@ test('numbered Best Slips continue from one snapshot and rebase after a status c
     windowSnapshot: (selected, window) => f.store.browseWindow(selected, today, false, window),
     access: async () => { accessChecks++; return free; },
   });
-  const route = 'https://goalhint.test/api/best-slips?period=last30&status=pending';
+  const route = 'https://goalhint.test/api/best-slips?period=last30&status=pending&oddsBand=1.5-5';
   const response = await handler(new Request(route + `&through=3&knownVersion=${open.browse.version}`));
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "private, no-store");
   const rebased = await response.json();
-  assert.equal(accessChecks, 1);
+  assert.equal(accessChecks, 2);
   assert.equal(f.transactions.length, 1);
   assert.deepEqual(f.resultBatches, [53]);
   assert.equal(rebased.reusedPrefix, false);
@@ -161,7 +162,7 @@ test('numbered Best Slips continue from one snapshot and rebase after a status c
     assert.equal((await handler(new Request(route + '&' + parameters))).status, 400);
   }
   assert.equal((await handler(new Request('https://goalhint.test/api/best-slips?period=all&through=2'))).status, 400);
-  assert.equal(accessChecks, 1);
+  assert.equal(accessChecks, 2);
 });
 
 test('a larger numbered archive returns six pages within one authorized bounded response', async () => {
@@ -172,7 +173,7 @@ test('a larger numbered archive returns six pages within one authorized bounded 
     windowSnapshot: (selected, window) => f.store.browseWindow(selected, today, false, window),
     access: async () => full,
   });
-  const response = await handler(new Request("https://goalhint.test/api/best-slips?period=last30&status=pending&through=6"));
+  const response = await handler(new Request("https://goalhint.test/api/best-slips?period=last30&status=pending&oddsBand=1.5-5&through=6"));
   assert.equal(response.status, 200);
   const { pages, reusedPrefix } = await response.json();
   assert.equal(reusedPrefix, false);
@@ -323,8 +324,8 @@ test('daily pages order by card probability across different odds and keep the c
 test('historical legacy slips keep their published rank across pages and outcome filters', async () => {
   const { store } = fixture(2, 25, false, rank => ({ averageProbability: rank > 20 ? 0.9 : 0.7, totalOdds: '4.00' }));
   const yesterday = addReportingDays(today, -1);
-  const first = await store.browse(parseBestSlipsQuery({ period: 'yesterday' }, today), today);
-  const second = await store.browse(parseBestSlipsQuery({ period: 'yesterday', page: '2' }, today), today);
+  const first = await store.browse(parseBestSlipsQuery({ oddsBand: '1.5-5', period: 'yesterday' }, today), today);
+  const second = await store.browse(parseBestSlipsQuery({ oddsBand: '1.5-5', period: 'yesterday', page: '2' }, today), today);
   const published = await store.day(yesterday);
   assert.equal(first.browse.total, 25);
   assert.deepEqual([...first.slips, ...second.slips].map(view => view.id), published.slips.map(view => view.id));
@@ -351,12 +352,12 @@ test('void, cancelled and pending progress categories filter before pagination w
   assert.ok(gated.slips.every(view => view.completed ? view.slip : view.preview.every(leg => leg.pick === null)));
   let accessChecks = 0;
   const response = await createBestSlipsHandler({ now: () => now, snapshot: async selected => f.store.browse(selected, today, false),
-    access: async () => { accessChecks++; return free; } })(new Request('https://goalhint.test/api/best-slips?period=today'));
+    access: async () => { accessChecks++; return free; } })(new Request('https://goalhint.test/api/best-slips?period=today&oddsBand=1.5-5'));
   const expired = await response.json();
   assert.equal(response.status, 200); assert.equal(expired.entitled, false);
   assert.deepEqual(expired.slips.map(view => view.status), current.slips.map(view => view.status));
   assert.ok(expired.slips.every(view => view.completed ? view.slip : view.preview.every(leg => leg.pick === null)));
-  assert.equal(expired.statistics.total, 28); assert.equal(accessChecks, 1);
+  assert.equal(expired.statistics.total, 28); assert.equal(accessChecks, 2);
 });
 
 test('exact custom ranges resolve forecast results in bounded batches without truncating older publications', async () => {
@@ -665,4 +666,33 @@ test('a historical early-lost slip with another live leg is excluded in its enti
   assert.equal(publicResult.browse.total, 2); assert.equal(publicResult.statistics.total, 2);
   assert.ok(!publicResult.slips.some(view => view.id === row.id));
   assert.ok(!JSON.stringify(publicResult).includes(extra.fixtureId));
+});
+
+test('kickoff ordering and public wins apply before slicing the published window', async () => {
+  const f = fixture(1, 24, false, () => ({ averageProbability: 0.7, totalOdds: '6.00' }));
+  const read = query({ oddsBand: '5-10' });
+  const publicWindow = await f.store.browseWindow(read, today, false, { through: 2 }, true);
+  const publicSlips = publicWindow.pages.flatMap(page => page.slips);
+  assert.equal(publicSlips.length, 24);
+  assert.equal(new Set(publicSlips.map(view => view.id)).size, 24);
+  assert.ok(publicSlips.slice(0, 6).every(view => view.outcome === 'won'));
+  assert.ok(publicSlips.slice(6).every(view => view.outcome !== 'won'));
+  const subscriber = await f.store.browse(read, today, false, false);
+  assert.notEqual(subscriber.slips[0].outcome, 'won');
+});
+
+test('the public all-dates continuation finishes winners before entering the remaining archive', async () => {
+  const f = fixture(2, 24, false, () => ({ averageProbability: 0.7, totalOdds: '6.00' }));
+  const firstQuery = query({ period: 'all', oddsBand: '5-10' });
+  const first = await f.store.browse(firstQuery, today, false, true);
+  assert.equal(first.slips.length, 12);
+  assert.ok(first.slips.every(view => view.outcome === 'won'));
+  assert.match(first.browse.nextCursor, /:rest$/);
+  const next = await f.store.browse({ ...firstQuery, page: 2, cursor: first.browse.nextCursor }, today, false, true);
+  assert.equal(next.slips.length, 20);
+  assert.ok(next.slips.every(view => view.outcome !== 'won'));
+  const last = await f.store.browse({ ...firstQuery, page: 3, cursor: next.browse.nextCursor }, today, false, true);
+  assert.equal(last.slips.length, 16);
+  assert.equal(last.browse.nextCursor, null);
+  assert.equal(new Set([...first.slips, ...next.slips, ...last.slips].map(view => view.id)).size, 48);
 });

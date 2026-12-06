@@ -1,5 +1,6 @@
 import "server-only";
 
+import { prefersWonFirst } from "../../domain/paywall.ts";
 import type { BestSlipsResult } from "../../domain/best-slips.ts";
 import { bestSlipsQueryRules, parseBestSlipsQuery, resolveBestSlipsDates, serializeBestSlipsQuery,
   type BestSlipsDates, type BestSlipsQuery, type BestSlipsWindow } from "../../domain/best-slips-query.ts";
@@ -13,7 +14,7 @@ import { publicOddsEnabled } from "../odds/public-odds-policy.ts";
 import { gateBestSlips } from "./slip-preview.ts";
 import { createPublishedSlips } from "./published-slips.ts";
 
-type BestSlipsBrowseReader = (query: BestSlipsQuery, today: ReportingDate, locale: string, completedOnly: boolean) => Promise<BestSlipsResult>;
+type BestSlipsBrowseReader = (query: BestSlipsQuery, today: ReportingDate, locale: string, completedOnly: boolean, wonFirst?: boolean) => Promise<BestSlipsResult>;
 async function publishedBestSlips(query: BestSlipsQuery, today: ReportingDate) {
   const database = getDatabase();
   if (isDevelopmentDemo()) {
@@ -27,8 +28,8 @@ async function publishedBestSlips(query: BestSlipsQuery, today: ReportingDate) {
   }
   return createPublishedSlips(database);
 }
-const readPublishedBestSlips: BestSlipsBrowseReader = async (query, today, _locale, completedOnly) => {
-  return (await publishedBestSlips(query, today)).browse(query, today, completedOnly);
+const readPublishedBestSlips: BestSlipsBrowseReader = async (query, today, _locale, completedOnly, wonFirst) => {
+  return (await publishedBestSlips(query, today)).browse(query, today, completedOnly, wonFirst);
 };
 
 function withPublicationSummary(result: BestSlipsResult, dates: BestSlipsDates, day: ReportingDate, asOf: number): BestSlipsResult {
@@ -41,14 +42,14 @@ function withPublicationSummary(result: BestSlipsResult, dates: BestSlipsDates, 
 function createBestSlipsSnapshotReader({ read = readPublishedBestSlips, providerOdds, now = Date.now }: {
   read?: typeof readPublishedBestSlips; providerOdds?: boolean; now?: () => number;
 } = {}) {
-  return async (input: BestSlipsQuery, locale = "en"): Promise<BestSlipsResult> => {
+  return async (input: BestSlipsQuery, locale = "en", wonFirst?: boolean): Promise<BestSlipsResult> => {
     const asOf = now(), day = getReportingDate(utcInstantFromEpochMilliseconds(asOf));
     const query = parseBestSlipsQuery(serializeBestSlipsQuery(input), day), dates = resolveBestSlipsDates(query, day);
     if (!(providerOdds ?? publicOddsEnabled())) return emptySlipBrowsePage(day, query, "odds-unavailable");
     try {
       // The browse reader aggregates the entire selected period before outcome
       // filtering and pagination. Reuse that snapshot for both list and summary.
-      const result = await timedRequestPhase("archive", () => read(query, day, locale, false));
+      const result = await timedRequestPhase("archive", () => read(query, day, locale, false, wonFirst));
       return withPublicationSummary(result, dates, day, asOf);
     }
     catch { return emptySlipBrowsePage(day, query, "data-unavailable"); }
@@ -59,19 +60,19 @@ function createBestSlipsSnapshotReader({ read = readPublishedBestSlips, provider
 export const readBestSlipsBrowseSnapshot = createBestSlipsSnapshotReader();
 
 /** One audited snapshot for consecutively displayed pages. Gate all pages with the final viewer. */
-export async function readBestSlipsBrowseWindowSnapshot(input: BestSlipsQuery, window: BestSlipsWindow) {
+export async function readBestSlipsBrowseWindowSnapshot(input: BestSlipsQuery, window: BestSlipsWindow, wonFirst?: boolean) {
   const asOf = Date.now(), day = getReportingDate(utcInstantFromEpochMilliseconds(asOf));
   const query = parseBestSlipsQuery(serializeBestSlipsQuery(input), day), dates = resolveBestSlipsDates(query, day);
   if (!publicOddsEnabled()) return { pages: [emptySlipBrowsePage(day, query, "odds-unavailable")], reusedPrefix: false };
   const result = await timedRequestPhase("archive", async () =>
-    (await publishedBestSlips(query, day)).browseWindow(query, day, false, window));
+    (await publishedBestSlips(query, day)).browseWindow(query, day, false, window, wonFirst));
   return { ...result, pages: result.pages.map(page => withPublicationSummary(page, dates, day, asOf)) };
 }
 
 export function createBestSlipsBrowseService(options?: Parameters<typeof createBestSlipsSnapshotReader>[0]) {
   const snapshot = createBestSlipsSnapshotReader(options);
   return async (access: ViewerAccess, input: BestSlipsQuery, locale?: string): Promise<BestSlipsResult> =>
-    gateBestSlips(await snapshot(input, locale), access);
+    gateBestSlips(await snapshot(input, locale, prefersWonFirst(access)), access);
 }
 
 export const readBestSlipsBrowse = createBestSlipsBrowseService();

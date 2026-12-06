@@ -69,7 +69,7 @@ test('completion controls prediction release independently of date or an early s
   assert.equal(full.entitled, true); assert.equal(full.slips.length, input.slips.length);
 });
 
-test('API expiry during a single custom archive read returns safe previews with unchanged public totals', async () => {
+test('API expiry during a custom archive read returns safe previews with unchanged public totals', async () => {
   let viewer = user, checks = 0, reads = 0;
   const handler = createBestSlipsHandler({ now: () => at, access: async () => { checks++; return viewer; },
     snapshot: async (query) => {
@@ -78,7 +78,7 @@ test('API expiry during a single custom archive read returns safe previews with 
         browse: { query, total: 3, pageSize: 20, hasMore: false, nextCursor: null, from: yesterday, to: tomorrow } };
     } });
   const response = await handler(new Request(`https://goalhint.com/api/best-slips?period=custom&from=${yesterday}&to=${tomorrow}`));
-  assert.equal(response.status, 200); assert.equal(checks, 1); assert.equal(reads, 1);
+  assert.equal(response.status, 200); assert.equal(checks, 3); assert.equal(reads, 2);
   assert.equal(response.headers.get('cache-control'), 'private, no-store');
   const data = await response.json();
   assert.equal(data.entitled, false); assert.ok(data.slips[0].slip);
@@ -112,7 +112,7 @@ test('implicit default uses today and applies the access confirmed after the arc
         } });
       const response = await handler(new Request(`https://goalhint.com/api/best-slips${suffix}`));
       const data = await response.json(), entitled = final.tier === 'full';
-      assert.equal(response.status, 200); assert.equal(checks, 1); assert.equal(reads, 1);
+      assert.equal(response.status, 200); assert.equal(checks, 3); assert.equal(reads, 2);
       assert.equal(data.entitled, entitled); assert.equal(data.day, today);
       assert.equal(data.slips[0].publicationDay, today);
       assert.equal(!!data.slips[0].slip, entitled);
@@ -127,7 +127,7 @@ test('unavailable access and archive reads fail closed without publishing an emp
       const handler = createBestSlipsHandler({ now: () => at, access: async () => { checks++; throw new Error('private'); },
         snapshot: async () => archiveFailed ? { ...result([]), state: 'data-unavailable' } : result([publication(today)]) });
       const response = await handler(new Request(`https://goalhint.com/api/best-slips${suffix}`));
-      assert.equal(response.status, 503); assert.equal(checks, archiveFailed ? 0 : 1);
+      assert.equal(response.status, 503); assert.equal(checks, 1);
       assert.deepEqual(await response.json(), { error: 'unavailable' });
     }
   }

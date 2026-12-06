@@ -199,12 +199,12 @@ test('API confirms access after the archive read, strips expired selections, and
     archiveReady = true;
     return result;
   }, access: async () => {
-    assert.equal(archiveReady, true);
+    if (checks > 0) assert.equal(archiveReady, true);
     checks++;
     return free;
   } });
   const response = await handler(new Request('https://goalhint.com/api/best-slips'));
-  assert.equal(response.status, 200); assert.equal(checks, 1);
+  assert.equal(response.status, 200); assert.equal(checks, 2);
   assert.equal(response.headers.get('cache-control'), 'private, no-store'); assert.equal(response.headers.get('vary'), 'Cookie');
   assert.equal(response.headers.get('set-cookie'), null);
   const payload = await response.json();
@@ -225,7 +225,7 @@ test('anonymous API visitors receive aggregates and safe match previews', async 
 test('filtered API reads receive normalized dates and results, then confirm access before projecting selections', async () => {
   let checks = 0, received;
   const handler = createBestSlipsHandler({ now: () => now, access: async () => {
-    assert.ok(received);
+    if (checks > 0) assert.ok(received);
     checks++;
     return free;
   },
@@ -237,8 +237,8 @@ test('filtered API reads receive normalized dates and results, then confirm acce
         browse: { query, total: result.slips.length, pageSize: 20, hasMore: false, nextCursor: null, from: today, to: today } };
     } });
   const response = await handler(new Request('https://goalhint.com/api/best-slips?period=today&status=won&page=1'));
-  assert.equal(response.status, 200); assert.equal(checks, 1);
-  assert.deepEqual(received, { period: 'today', status: 'won', oddsBand: '1.5-5', page: 1 });
+  assert.equal(response.status, 200); assert.equal(checks, 2);
+  assert.deepEqual(received, { period: 'today', status: 'won', oddsBand: '5-10', page: 1 });
   const data = await response.json();
   assert.equal(data.browse.query.status, 'won'); assert.equal(data.slips.length, 10);
   assert.ok(data.slips.every(view => view.preview.every(leg => leg.pick === null)));

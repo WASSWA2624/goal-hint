@@ -4,7 +4,7 @@ import { useId, useRef, useState, type ReactNode } from "react";
 import { DateNavigationFilters, DateStrip } from "@/components/match/feed-dates";
 import { PerformanceSummary } from "@/components/performance/performance-summary";
 import { FilterDialogContent, FilterDialogSection, FilterFieldRow, FilterSection, FiltersDialog } from "@/components/ui/advanced-filter-dialog";
-import { SegmentedChoice, SelectInput } from "@/components/ui/controls";
+import { SelectInput } from "@/components/ui/controls";
 import { DateTimeField } from "@/components/ui/date-time-field";
 import { MutedText } from "@/components/ui/layout";
 import { BestSlipsQueryError, bestSlipsPeriods, bestSlipsQueryRules, bestSlipsRangeFields, bestSlipsStatuses,
@@ -17,8 +17,8 @@ import type { PerformanceSummaryCounts } from "@/domain/performance-summary";
 import { publicPolicy } from "@/domain/public-policy";
 import { commitSlipNumber, type SlipNumericField } from "@/domain/slip-input-guards";
 import { createMessages, type Messages } from "@/i18n/messages";
-import { bestSlipBand, bestSlipOddsBands, defaultBestSlipOddsBand, type BestSlipOddsBand } from "@/domain/best-slip-odds-bands";
-import { AppliedSelection, AppliedSummary, FiltersPanel } from "./best-slips-filter-styles";
+import { bestSlipBand, browsableBestSlipOddsBands, defaultBestSlipsBrowseBand, type BestSlipOddsBand } from "@/domain/best-slip-odds-bands";
+import { AppliedSelection, AppliedSummary, FilterButton, FiltersPanel, OddsBandButtons } from "./best-slips-filter-styles";
 import { SlipNumericInput } from "./slip-numeric-input";
 
 const periodLabels = {
@@ -32,23 +32,23 @@ const numericFields = { probMin: "totalProbMin", probMax: "totalProbMax", matche
 type Draft = { period: BestSlipsPeriod; status: BestSlipsStatus | undefined; oddsBand: BestSlipOddsBand; from: string; to: string }
   & Record<BestSlipsRangeField, string>;
 
-function filterDraft(query: BestSlipsQuery, today: ReportingDate): Draft {
+function filterDraft(query: BestSlipsQuery, today: ReportingDate, wonFirst: boolean): Draft {
   const { from, to } = resolveBestSlipsDates(query, today);
-  const status = query.status === defaultBestSlipsStatus(query, today) ? undefined : query.status;
-  return { period: query.period, status, oddsBand: query.oddsBand ?? defaultBestSlipOddsBand,
+  const status = query.status === defaultBestSlipsStatus(query, today, wonFirst) ? undefined : query.status;
+  return { period: query.period, status, oddsBand: query.oddsBand ?? defaultBestSlipsBrowseBand,
     from: from ?? today, to: to ?? today, probMin: query.probMin === undefined ? "" : formatProbabilityValue(query.probMin),
     probMax: query.probMax === undefined ? "" : formatProbabilityValue(query.probMax),
     matchesMin: String(query.matchesMin ?? ""), matchesMax: String(query.matchesMax ?? "") };
 }
 
-function compileDraft(draft: Draft, today: ReportingDate): BestSlipsQuery {
+function compileDraft(draft: Draft, today: ReportingDate, wonFirst: boolean): BestSlipsQuery {
   const fields = { ...draft };
   for (const field of bestSlipsRangeFields) {
     const parsed = commitSlipNumber(numericFields[field], fields[field]);
     if (!parsed.accepted) throw new BestSlipsQueryError("invalid-query");
     fields[field] = parsed.value;
   }
-  return parseBestSlipsQuery(fields, today);
+  return parseBestSlipsQuery(fields, today, wonFirst ? "all" : undefined);
 }
 
 function rangeLabel(minimum: number | undefined, maximum: number | undefined, format: (value: number) => string) {
@@ -59,28 +59,28 @@ function rangeLabel(minimum: number | undefined, maximum: number | undefined, fo
 }
 
 /** A single local draft and shared controls serve both layouts. */
-export function BestSlipsFilters({ query, appliedQuery = query, today, locale, busy = false, statistics, scannedDates, countSummary, onChange }: {
-  query: BestSlipsQuery; today: ReportingDate; locale: string; entitled?: boolean; busy?: boolean; onChange: (query: BestSlipsQuery) => void;
+export function BestSlipsFilters({ query, appliedQuery = query, today, locale, busy = false, wonFirst = false, statistics, scannedDates, countSummary, onChange }: {
+  query: BestSlipsQuery; today: ReportingDate; locale: string; entitled?: boolean; busy?: boolean; wonFirst?: boolean; onChange: (query: BestSlipsQuery) => void;
   appliedQuery?: BestSlipsQuery;
   statistics?: PerformanceSummaryCounts | null | undefined; countSummary?: ReactNode;
   scannedDates?: BestSlipsDates | undefined;
 }) {
   const m = createMessages(locale), prefix = useId();
-  const [open, setOpen] = useState(false), [draft, setDraft] = useState(() => filterDraft(appliedQuery, today));
+  const [open, setOpen] = useState(false), [draft, setDraft] = useState(() => filterDraft(appliedQuery, today, wonFirst));
   const [resetKey, setResetKey] = useState(0);
   const opener = useRef<HTMLButtonElement>(null);
   const dialogId = `${prefix}-filters`;
-  const draftStatus = draft.status ?? defaultBestSlipsStatus(draft, today);
+  const draftStatus = draft.status ?? defaultBestSlipsStatus(draft, today, wonFirst);
 
   function openFilters() {
-    setDraft(filterDraft(appliedQuery, today)); setOpen(true);
+    setDraft(filterDraft(appliedQuery, today, wonFirst)); setOpen(true);
   }
   function closeFilters() {
     setOpen(false);
     requestAnimationFrame(() => opener.current?.focus());
   }
   let compiled: BestSlipsQuery | undefined, applyError: string | undefined;
-  if (open) try { compiled = compileDraft(draft, today); }
+  if (open) try { compiled = compileDraft(draft, today, wonFirst); }
   catch (error) {
     const code = error instanceof BestSlipsQueryError ? error.code : "invalid-query";
     applyError = m.text(code === "invalid-date" ? "bestSlips.filters.invalidDate"
@@ -113,7 +113,13 @@ export function BestSlipsFilters({ query, appliedQuery = query, today, locale, b
   const probabilityRange = rangeLabel(appliedQuery.probMin, appliedQuery.probMax,
     (value) => m.number(value / 100, { style: "percent", maximumFractionDigits: 3 }));
   const matchCountRange = rangeLabel(appliedQuery.matchesMin, appliedQuery.matchesMax, (value) => m.number(value));
-  const selectDates = (from: ReportingDate, to: ReportingDate = from) => selectBestSlipsDates(appliedQuery, from, to, today);
+  const selectBand = (oddsBand: BestSlipOddsBand) => {
+    if ((appliedQuery.oddsBand ?? defaultBestSlipsBrowseBand) === oddsBand) return;
+    const { cursor, ...filters } = appliedQuery;
+    void cursor;
+    onChange({ ...filters, oddsBand, page: 1 });
+  };
+  const selectDates = (from: ReportingDate, to: ReportingDate = from) => selectBestSlipsDates(appliedQuery, from, to, today, wonFirst);
   return <FiltersPanel aria-label={m.text("bestSlips.filters.title")} aria-busy={busy} data-best-slips-filters>
     <PerformanceSummary locale={locale} kind="slips" counts={statistics ?? null}
       compactHeader showHeader={false} showPricedFallbacks={false} showCoverage={false} activeResult={appliedQuery.status === "all" ? undefined : appliedQuery.status}
@@ -125,6 +131,10 @@ export function BestSlipsFilters({ query, appliedQuery = query, today, locale, b
         dialogId={dialogId} open={open} onClick={() => { if (!busy) openFilters(); }} />}
       hrefForDay={date => `${bestSlipsHref(locale)}${bestSlipsPageSearch(selectDates(date))}`}
       onDatesChange={(from, to) => onChange(selectDates(from, to))} />
+    <OddsBandButtons role="group" aria-label={m.text("bestSlips.filters.oddsRange")} data-best-slips-odds-bands>
+      {browsableBestSlipOddsBands.map(({ id }) => <FilterButton key={id} type="button" disabled={busy}
+        aria-pressed={(appliedQuery.oddsBand ?? defaultBestSlipsBrowseBand) === id} onClick={() => selectBand(id)}>{id.replace("-", "–")}</FilterButton>)}
+    </OddsBandButtons>
     <AppliedSummary data-best-slips-applied aria-live="polite" aria-atomic="true">
       <AppliedSelection data-applied-selection>
         <span data-browse-scope="mobile">{performanceDates}</span>
@@ -139,13 +149,9 @@ export function BestSlipsFilters({ query, appliedQuery = query, today, locale, b
     </AppliedSummary>
     {open && <FiltersDialog id={dialogId} open={open} locale={locale}
       onApply={applyFilters} onCancel={closeFilters} applyDisabled={busy || !compiled} applyError={applyError}
-      onReset={() => { setDraft(filterDraft(defaultBestSlipsQuery(), today)); setResetKey(key => key + 1); }}
+      onReset={() => { setDraft(filterDraft(defaultBestSlipsQuery(wonFirst), today, wonFirst)); setResetKey(key => key + 1); }}
       closeLabel={m.text("filters.close")}>
       <FilterDialogContent data-best-slips-dialog-fields>
-        <FilterDialogSection><SegmentedChoice value={draft.oddsBand} label={m.text("bestSlips.filters.oddsRange")}
-          options={bestSlipOddsBands.map(band => ({ value: band.id, label: band.label }))} onValueChange={band => edit("oddsBand", band)} />
-          <MutedText>{m.text("bestSlips.filters.oddsGuide")}</MutedText>
-        </FilterDialogSection>
         <FilterDialogSection><FilterFieldRow>
           <SelectInput label={m.text("bestSlips.filters.slipDate")} name="period" value={draft.period} data-slip-period-select
             onChange={event => edit("period", event.currentTarget.value as BestSlipsPeriod)}>

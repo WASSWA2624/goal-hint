@@ -66,6 +66,7 @@ export type SlipsBrowseResult<T extends SlipPreviewView = SlipPreviewView> = Rea
   summary?: PeriodPerformance;
   browse?: Readonly<{
     query: BestSlipsQuery; firstPage?: number; version?: string | null; total: number | null; pageSize: number; hasMore: boolean; nextCursor: string | null;
+    wonFirst?: true;
     /** Audited band membership before probability, match count and result filters. Unknown across a bounded All dates scan. */
     bandTotal?: number | null;
     /** The current daily capacity when the entire selected day and band use the modern publication rules. */

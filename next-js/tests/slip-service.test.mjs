@@ -175,7 +175,7 @@ test('build uses one EAT stored cohort, all requested families, one budget charg
     assert.deepEqual(query.markets, supplied.markets); assert.equal(query.status, 'scheduled');
     assert.deepEqual(query.time, { from: '12:00', to: '16:00', zone: 'Africa/Kampala' });
     assert.deepEqual(query.probability, { min: 0, max: 100 }); assert.equal(query.odds, null);
-    assert.equal(query.picks, 'all'); assert.deepEqual(query.sort, { by: 'probability', direction: 'desc' });
+    assert.equal(query.picks, 'all'); assert.deepEqual(query.sort, { by: 'live-first', direction: 'desc' });
     assert.equal(query.pageSize, 100); assert.equal(context.locale, 'en'); assert.equal(suppliedClock.now(), now);
     return page(parameters, records);
   }, { consume: async () => { consumes++; } }).query(supplied);
@@ -224,7 +224,7 @@ test('personal builds group overnight fixtures without a hard kickoff span', asy
   const fourth = record('before-dawn', { kickoffAt: Date.parse('2026-10-10T05:45:00+03:00') });
   const build = (records) => service(undefined, { readCohort: async (parameters, context) => {
     const query = parseFeedQuery(parameters, { today, ...context });
-    assert.deepEqual(query.sort, { by: 'probability', direction: 'desc' });
+    assert.deepEqual(query.sort, { by: 'live-first', direction: 'desc' });
     const range = resolveFeedDates(query, today);
     return { records, asOf: now, today, range: { from: range.startDate, to: range.endDate, ...range.window },
       selectionPrices: Object.fromEntries(records.map((fixture) => [fixture.fixtureId, fixture.prices])),
@@ -558,4 +558,14 @@ test('custom slip pools expose partial Double Chance quotes across books without
     ['double-chance', 'home-or-draw', '1.9019', 8], ['double-chance', 'home-or-draw', '2.10', 2],
   ]);
   assert.deepEqual(slipPricesFromBookmakers(fixture, { ...current, kickoffAt: current.kickoffAt + 1000 }), []);
+});
+
+test('Build Slips selects the earlier qualified kickoff before a stronger later match', async () => {
+  const early = record('earlier', { kickoffAt: now + 1_800_000 }, 0.65);
+  const late = record('later', { kickoffAt: now + 3_600_000 }, 0.8);
+  const result = await service(async parameters => page(parameters, [late, early])).query(criteria({
+    markets: ['match-result'], totalMin: 200, totalMax: 200, teamsMin: 1, teamsMax: 1, slips: 1,
+  }));
+  assert.equal(result.state, 'generated');
+  assert.equal(result.data.slips[0].selections[0].fixtureId, 'earlier');
 });

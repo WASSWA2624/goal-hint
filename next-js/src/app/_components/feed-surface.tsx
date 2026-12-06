@@ -132,11 +132,19 @@ const FeedResults = memo(function FeedResults({ data: initial, query, today, ena
     const options = { ...grouping, locale: query.locale, markets: query.markets, gated, signedIn };
     const relevance = exactCount === records.length ? [records] : [records.slice(0, exactCount), records.slice(exactCount)];
     let position = first;
-    return relevance.flatMap((rows, index) => groupFeedMatches(rows, options).map((group, groupIndex) => {
-      const entry = { group, position, similar: index === 1, showDivider: index === 1 && groupIndex === 0 };
-      position += group.records.length;
-      return entry;
-    }));
+    return relevance.flatMap((rows, index) => {
+      const winners = rows.filter(row => row.wonPriority);
+      const remaining = winners.length ? rows.filter(row => !row.wonPriority) : rows;
+      const sections = [
+        ...groupFeedMatches(winners, options).map(group => ({ group, won: true })),
+        ...groupFeedMatches(remaining, options).map(group => ({ group, won: false })),
+      ];
+      return sections.map(({ group, won }, groupIndex) => {
+        const entry = { group, won, position, similar: index === 1, showDivider: index === 1 && groupIndex === 0 };
+        position += group.records.length;
+        return entry;
+      });
+    });
   }, [exactCount, first, gated, grouping, query.locale, query.markets, records, signedIn]);
   return <FeedStack $gap="sm" ref={root} tabIndex={-1} role="region" aria-label={messages.text("feed.matchList")}
     aria-busy={foreground} data-feed-pages data-first-page={view.firstPage} data-last-page={view.lastPage}>
@@ -144,7 +152,7 @@ const FeedResults = memo(function FeedResults({ data: initial, query, today, ena
       {data.state !== "ready" && data.state !== "insufficient-data" && <EmptyState title={messages.text(`feed.state.${data.state}`)} description={data.message} />}
       {/* Logos stay lazy: an eager image would be hoisted as a third-party preload ahead of the page's own assets. */}
       {groups.length > 0 && <MatchCardBoard locale={query.locale} rowNumberMaximum={first + records.length - 1}>
-        {groups.map(({ group, position, similar, showDivider }) => <Fragment key={similar ? `similar:${group.key}` : group.key}>
+        {groups.map(({ group, won, position, similar, showDivider }) => <Fragment key={`${similar}:${won}:${group.key}`}>
           {showDivider && <MatchListDivider as="div" title={messages.text("feed.search.similar")}
             note={data.search?.exact === 0 ? messages.text("feed.search.noExact", { query: query.search }) : null} />}
           <MatchFeedGroup group={group} locale={query.locale}>

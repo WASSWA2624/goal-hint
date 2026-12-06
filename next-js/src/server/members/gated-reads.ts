@@ -7,7 +7,7 @@ import { matchFeedResponseSchema, type MatchFeedResponse, type StoredMatchFeedRe
 import type { FeedParameters } from "../../domain/feed-query.ts";
 import { matchInsightsSchema } from "../../domain/match-insights.ts";
 import { isCompletedFixtureStatus, type SettlementStatus } from "../../domain/market-settlement.ts";
-import { gateDetailResponse, gateFeedResponse, gateInsights, usesPremiumFeedOracle } from "../../domain/paywall.ts";
+import { gateDetailResponse, gateFeedResponse, gateInsights, prefersWonFirst, usesPremiumFeedOracle } from "../../domain/paywall.ts";
 import { MatchFeedError } from "../matches/feed-error.ts";
 import { parseMatchFeedQuery, type MatchFeedReadContext } from "../matches/feed-service.ts";
 import { readPublicMatchDetail } from "../matches/public-detail.ts";
@@ -46,9 +46,10 @@ export function createGatedReads({ resolveAccess = resolveViewerAccess, readFeed
     const query = parseMatchFeedQuery(parameters, getReportingDate(at), { ...context,
       ...(initial.tier === "free" ? { providerOdds: true } : {}), asOf: at });
     if (initial.tier === "free" && usesPremiumFeedOracle(query)) throw new MatchFeedError("subscription-required");
-    const result = await read({ ...context, completedOnly: false }, clock ?? { now: () => at });
+    const result = await read({ ...context, completedOnly: false, wonFirst: prefersWonFirst(initial) }, clock ?? { now: () => at });
     const access = await contentAccess(recheckAccess);
     if (access.tier === "free" && usesPremiumFeedOracle(query)) throw new MatchFeedError("subscription-required");
+    if (prefersWonFirst(initial) !== prefersWonFirst(access)) throw new MatchFeedError("unavailable");
     return { result, access };
   }
   function projectFeed(response: StoredMatchFeedResponse, access: ViewerAccess) {

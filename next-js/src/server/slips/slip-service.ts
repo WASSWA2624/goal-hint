@@ -56,7 +56,7 @@ export function createSlipBuildService(options: Readonly<SlipReadSource & {
       const coreMarkets = criteria.markets.filter(isMarketFamily);
       const parameters = new URLSearchParams({ ...dates, status: "scheduled",
         ...(coreMarkets.length ? { market: coreMarkets.join(",") } : {}),
-        sort: "probability", dir: "desc", pageSize: String(slipReadRules.pageSize) });
+        sort: "live-first", dir: "desc", pageSize: String(slipReadRules.pageSize) });
       if (!interval && (criteria.timeFrom !== "" || criteria.timeTo !== "")) {
         parameters.set("timeFrom", criteria.timeFrom); parameters.set("timeTo", criteria.timeTo); parameters.set("tz", publicPolicy.reportingTimeZone);
       }
@@ -152,9 +152,9 @@ export function createSlipBuildService(options: Readonly<SlipReadSource & {
       const current = records.filter((record) => record.kickoffAt === null || completedAt < getPublicationDeadline(record.kickoffAt));
       if (joint && !approvedSlipJointModel(joint, completedAt)) return { ...base, state: "model-unavailable" };
       readStage = "build";
-      let data = joint ? jointSlipBuilder(joint.model, "exact-odds")(criteria, current, asOf, undefined, { groupByKickoff: true })
+      let data = joint ? jointSlipBuilder(joint.model, "exact-odds")(criteria, current, asOf, undefined, { groupByKickoff: true, kickoffFirst: true })
         : options.build ? options.build(criteria, current, asOf)
-        : buildSlips(criteria, current, asOf, undefined, { allowPublishedFallback: true, reserveCandidateFixtures: true, groupByKickoff: true });
+        : buildSlips(criteria, current, asOf, undefined, { allowPublishedFallback: true, reserveCandidateFixtures: true, groupByKickoff: true, kickoffFirst: true });
       let checkedAt = completedAt;
       if (options.recheck && data.slips.length) {
         readStage = "recheck-selected-fixtures";

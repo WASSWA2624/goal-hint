@@ -1,5 +1,6 @@
 import "server-only";
 
+import { prefersWonFirst } from "../../domain/paywall.ts";
 import { timedRequestPhase } from "../http/request-timing.ts";
 import { privateMatchHeaders } from "../matches/public-http.ts";
 import { viewerContentAccessFromRequest } from "../members/viewer-access.ts";
@@ -17,25 +18,25 @@ export function createBestSlipsHandler({ snapshot = readBestSlipsBrowseSnapshot,
       const query = parseBestSlipsQuery(parameters, getReportingDate(utcInstantFromEpochMilliseconds(now())), "all");
       const through = parameters.getAll("through"), known = parameters.getAll("knownVersion");
       if (through.length > 1 || known.length > 1 || known.length && !through.length) throw new BestSlipsQueryError("invalid-query");
-      if (through.length) {
-        const result = await windowSnapshot(query, parseBestSlipsWindow(query, through[0]!, known[0]));
-        if (result.pages.some(page => page.state === "data-unavailable")) {
-          return Response.json({ error: "unavailable" }, { status: 503, headers: privateMatchHeaders });
-        }
-        const viewer = await timedRequestPhase("access", () => access(request));
-        const json = JSON.stringify({ ...result, pages: result.pages.map(page => gateBestSlips(page, viewer)) });
-        if (Buffer.byteLength(json, "utf8") > matchFeedRules.maximumResponseBytes) {
-          return Response.json({ error: "unavailable" }, { status: 503, headers: privateMatchHeaders });
-        }
+      const window = through.length ? parseBestSlipsWindow(query, through[0]!, known[0]) : undefined;
+      const readAccess = () => timedRequestPhase("access", () => access(request));
+      let viewer = await readAccess();
+      const unavailable = () => Response.json({ error: "unavailable" }, { status: 503, headers: privateMatchHeaders });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const wonFirst = prefersWonFirst(viewer);
+        const result = window ? await windowSnapshot(query, window, wonFirst)
+          : { pages: [await snapshot(query, "en", wonFirst)], reusedPrefix: false };
+        if (result.pages.some(page => page.state === "data-unavailable")) return unavailable();
+        viewer = await readAccess();
+        // If access changed, page membership must be read with the new viewer's ordering.
+        if (wonFirst !== prefersWonFirst(viewer)) continue;
+        const pages = result.pages.map(page => gateBestSlips(page, viewer));
+        if (!window) return Response.json(pages[0], { headers: privateMatchHeaders });
+        const json = JSON.stringify({ ...result, pages });
+        if (Buffer.byteLength(json, "utf8") > matchFeedRules.maximumResponseBytes) return unavailable();
         return new Response(json, { headers: { ...privateMatchHeaders, "content-type": "application/json; charset=utf-8" } });
       }
-      // The audited snapshot has no viewer projection. Gate it once, immediately before the response.
-      const result = await snapshot(query);
-      if (result.state === "data-unavailable") return Response.json({ error: "unavailable" }, { status: 503, headers: privateMatchHeaders });
-      const viewer = await timedRequestPhase("access", () => access(request));
-      return Response.json(gateBestSlips(result, viewer), {
-        headers: privateMatchHeaders,
-      });
+      return unavailable();
     } catch (error) {
       if (error instanceof BestSlipsQueryError) return Response.json({ error: error.code }, { status: 400, headers: privateMatchHeaders });
       return Response.json({ error: "unavailable" }, { status: 503, headers: privateMatchHeaders });
