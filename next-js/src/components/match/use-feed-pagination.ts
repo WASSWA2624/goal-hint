@@ -144,7 +144,7 @@ export function useFeedPagination({ query, today, data, enabled, onStatus }: {
       try {
         const current = viewRef.current;
         let next: LoadedFeed;
-        const refreshLiveOrder = mode === "background" && applied.sort.by === "live-first";
+        const refreshOrderedWindow = mode === "background" && (applied.sort.by === "live-first" || base.data.wonFirst === true);
         if (mode === "append") {
           const through = base.data.nextPage;
           const hash = through !== null && !rebaseAppend && globalThis.crypto?.subtle
@@ -158,7 +158,7 @@ export function useFeedPagination({ query, today, data, enabled, onStatus }: {
                 verifyAccess("pages" in result ? result.pages[0]! : result.page);
                 return result;
               } : undefined });
-        } else if (mode === "background" && base.pages > 1 && !refreshLiveOrder) {
+        } else if (mode === "background" && base.pages > 1 && !refreshOrderedWindow) {
           backgroundPage.current = nextLoadedPage(backgroundPage.current, base.firstPage, base.lastPage);
           const page = await fetchPage(backgroundPage.current);
           if (controller.signal.aborted || !mounted.current || !enabledRef.current) return;
@@ -184,8 +184,8 @@ export function useFeedPagination({ query, today, data, enabled, onStatus }: {
         acceptRun(current.data.run, next.data.run, getReportingDate(utcInstantFromEpochMilliseconds(next.data.asOf)));
         restored.current = true; retryCheckpoint.current = null;
         if (checkpoint) focusTarget.current = { fixtureId: checkpoint.focusFixtureId, checkpoint };
-        if (mode === "append" || refreshLiveOrder) {
-          const retained = refreshLiveOrder ? new Set(next.records.map(({ fixtureId }) => fixtureId)) : undefined;
+        if (mode === "append" || refreshOrderedWindow) {
+          const retained = refreshOrderedWindow ? new Set(next.records.map(({ fixtureId }) => fixtureId)) : undefined;
           anchoredView.current = { view: next, anchor: visibleFixture(root.current, retained) };
         }
         viewRef.current = next; setView(next);

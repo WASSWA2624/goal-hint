@@ -53,6 +53,7 @@ export type SlipResult = Readonly<{
   completed?: boolean;
   /** Current canonical fixture completion, independent of adjudication of an older prediction cycle. */
   fixtureCompleted?: boolean;
+  firstFinalAt?: number;
   /** The current published selection cannot be recommended before the match. */
   preMatchUnavailable?: true;
   cycleEligibility?: CycleEligibility;
@@ -106,7 +107,7 @@ export function slipSnapshotStatus(slip: BuiltSlip, results: readonly SlipResult
   return slipStatus(slip, states, outcome);
 }
 
-function matchingSlipResult(item: BuiltSlip["selections"][number], results: readonly SlipResult[]) {
+export function matchingSlipResult(item: BuiltSlip["selections"][number], results: readonly SlipResult[]) {
   return results.find((candidate) => candidate.fixtureId === item.fixtureId && (item.forecast
     ? candidate.forecast?.cycleId === item.forecast.cycleId && candidate.forecast.revisionId === item.forecast.revisionId
       && candidate.forecast.publishedAt === item.forecast.publishedAt && candidate.family === item.family && candidate.selection === item.selection

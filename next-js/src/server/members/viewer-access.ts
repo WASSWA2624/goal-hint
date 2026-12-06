@@ -14,7 +14,7 @@ import { hasMemberAdmission } from "./member-admission.ts";
 import { accessMode, settingsServiceFor, type SettingsState } from "./settings.ts";
 import { developmentMemberToken } from "../demo/member.ts";
 
-export type ViewerAccess = Readonly<{ tier: "full" | "free"; signedIn: boolean; mode: PaywallMode | "free" }>;
+export type ViewerAccess = Readonly<{ tier: "full" | "free"; signedIn: boolean; mode: PaywallMode | "free"; subscribed?: boolean }>;
 export class ViewerAccessUnavailable extends Error {
   constructor() { super("Viewer access is temporarily unavailable."); }
 }
@@ -84,8 +84,9 @@ export function createViewerAccess({ services = getAnalyticsServices, settings, 
       const entitled = Boolean(Number(activeMember?.entitled));
       const paidAccessOverride = !administrator && Number(activeMember?.paidAccessOverride) === 1;
       if (failOnUnavailable && activeMember && !administrator && !state.settings) throw new ViewerAccessUnavailable();
-      return { tier: administrator || allowsContentWithoutSubscription(state, !!activeMember, paidAccessOverride) || state.settings && entitled ? "full" : "free",
-        signedIn: !!row, mode: effectivePaywallMode(mode, paidAccessOverride) };
+      const complimentary = allowsContentWithoutSubscription(state, !!activeMember, paidAccessOverride);
+      return { tier: administrator || complimentary || state.settings && entitled ? "full" : "free",
+        signedIn: !!row, ...(!administrator && complimentary && !entitled && { subscribed: false }), mode: effectivePaywallMode(mode, paidAccessOverride) };
     } catch {
       if (failOnUnavailable) throw new ViewerAccessUnavailable();
       return { tier: "free", signedIn: false, mode };

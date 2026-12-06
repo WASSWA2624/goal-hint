@@ -76,7 +76,7 @@ test('a failed or late Best Slips seed keeps confirmed counts only for the same 
   assert.equal(observeSlipPage(accepted, failed), accepted);
   assert.equal(canRetainSlipBrowseSeed(accepted, { ...failed, entitled: false }), false);
   assert.equal(canRetainSlipBrowseSeed(accepted, { ...failed, day: '2026-10-31' }), false);
-  const anotherBand = { ...failed, browse: { ...failed.browse, query: query({ oddsBand: '5-10' }) } };
+  const anotherBand = { ...failed, browse: { ...failed.browse, query: query({ oddsBand: '10-20' }) } };
   assert.equal(canRetainSlipBrowseSeed(accepted, anotherBand), false);
   assert.equal(observeSlipPage(accepted, anotherBand), accepted);
   const stale = { ...confirmed, summary: { ...confirmed.summary, asOf: 99 } };

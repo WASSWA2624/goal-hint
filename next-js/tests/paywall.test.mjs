@@ -166,7 +166,7 @@ test('admission permits confirmed Off access and verified ownership does not byp
   const read = () => resolve(name => name === 'goal-hint-member' ? 'a'.repeat(43) : undefined);
   assert.deepEqual(await read(), { ...free, signedIn: true });
   paywallMode = 'off';
-  assert.deepEqual(await read(), { ...full, signedIn: true, mode: 'off' });
+  assert.deepEqual(await read(), { ...full, signedIn: true, subscribed: false, mode: 'off' });
   paywallMode = 'on';
   account.entitled = 1;
   assert.deepEqual(await read(), { ...full, signedIn: true });
@@ -195,7 +195,7 @@ test('an account override requires paid access only for that account and updates
   });
   const read = token => resolve(name => name === 'goal-hint-member' ? token : undefined);
   assert.deepEqual(await read(selected), { tier: 'free', signedIn: true, mode: 'on' });
-  assert.deepEqual(await read(inherited), { tier: 'full', signedIn: true, mode: 'off' });
+  assert.deepEqual(await read(inherited), { tier: 'full', signedIn: true, subscribed: false, mode: 'off' });
   assert.deepEqual(await read(), { tier: 'free', signedIn: false, mode: 'off' });
 
   const account = accounts.get(memberTokenHash(selected));
@@ -203,7 +203,7 @@ test('an account override requires paid access only for that account and updates
   assert.deepEqual(await read(selected), { tier: 'full', signedIn: true, mode: 'on' });
   account.entitled = 0;
   account.paidAccessOverride = false;
-  assert.deepEqual(await read(selected), { tier: 'full', signedIn: true, mode: 'off' });
+  assert.deepEqual(await read(selected), { tier: 'full', signedIn: true, subscribed: false, mode: 'off' });
 });
 
 test('free and failing resolvers never read slips and malformed gated bodies fail closed', async () => {

@@ -8,7 +8,10 @@ export const bestSlipOddsBands = [
   { id: "100-200", label: "100.00–200.00", minimumTotal: 10000, maximumTotal: 20000 },
 ] as const;
 export type BestSlipOddsBand = typeof bestSlipOddsBands[number]["id"];
+/** Original band ordinals still identify stored publications and public rank links. */
+export const browsableBestSlipOddsBands = bestSlipOddsBands.filter(({ id }) => id !== "1.5-5" && id !== "100-200");
 export const defaultBestSlipOddsBand: BestSlipOddsBand = "1.5-5";
+export const defaultBestSlipsBrowseBand: BestSlipOddsBand = "5-10";
 /** Original band capacity and permanent stride for historical rank links. */
 export const bestSlipBandLimit = 20;
 /** Historical version-three publication and version-one append limit. */

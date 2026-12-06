@@ -43,6 +43,20 @@ export const FilterButton = styled.button`
   &:disabled { cursor: wait; }
 `;
 
+export const OddsBandButtons = styled.div`
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--gh-spacing-1);
+  > button[aria-pressed="true"] {
+    color: ${({ theme }) => theme.color.onAction};
+    background: ${({ theme }) => theme.gradient.action};
+    ${media.hover} {
+      &:hover:not(:disabled) { background: ${({ theme }) => theme.gradient.actionHover}; }
+    }
+  }
+  > button { font-variant-numeric: tabular-nums; }
+`;
+
 /** Desktop browsing details and the mobile today summary share the same outer card rails. */
 export const AppliedSummary = styled.div`
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline;

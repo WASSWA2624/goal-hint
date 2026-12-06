@@ -2,7 +2,7 @@ import { defaultBestSlipsQuery, serializeBestSlipsQuery } from "../../domain/bes
 import { bestSlipsHref } from "../../domain/navigation-paths.ts";
 
 const route = bestSlipsHref("en");
-const archive = `/api/best-slips?${serializeBestSlipsQuery(defaultBestSlipsQuery())}`;
+const archive = `/api/best-slips?${serializeBestSlipsQuery({ ...defaultBestSlipsQuery(), status: "all" })}`;
 const navigationLifetimeMs = 10_000;
 type NavigationRead = {
   controller: AbortController;

@@ -2,7 +2,7 @@ import { addReportingDays, parseReportingDate, validateReportingDateRange, type 
 import { matchesPredictionResult, predictionResultFilters, type PredictionResult } from "./performance-summary.ts";
 import { slipPageSize } from "./slip-pagination.ts";
 import { formatProbabilityValue, parseProbabilityValue } from "./feed-query.ts";
-import { bestSlipOddsBands, defaultBestSlipOddsBand, parseBestSlipPublicRank, type BestSlipOddsBand } from "./best-slip-odds-bands.ts";
+import { bestSlipOddsBands, defaultBestSlipsBrowseBand, parseBestSlipPublicRank, type BestSlipOddsBand } from "./best-slip-odds-bands.ts";
 
 export const bestSlipsPeriods = ["today", "yesterday", "tomorrow", "last3", "last7", "last30", "next3", "next7", "next30", "all", "custom"] as const;
 export const bestSlipsStatuses = ["all", ...predictionResultFilters] as const;
@@ -29,10 +29,10 @@ export class BestSlipsQueryError extends Error {
 }
 const fail = (code: BestSlipsQueryError["code"]): never => { throw new BestSlipsQueryError(code); };
 const todayDefaultStatus = "pending";
-export const defaultBestSlipsQuery = (): BestSlipsQuery => ({ period: "today", status: todayDefaultStatus, oddsBand: defaultBestSlipOddsBand, page: 1 });
+export const defaultBestSlipsQuery = (wonFirst = false): BestSlipsQuery => ({ period: "today", status: wonFirst ? "all" : todayDefaultStatus, oddsBand: defaultBestSlipsBrowseBand, page: 1 });
 
-export function defaultBestSlipsStatus({ period, from }: { period: BestSlipsPeriod; from?: string }, today: ReportingDate): BestSlipsStatus {
-  return period === "yesterday" || period === "all" || period.startsWith("last") || period === "custom" && !!from && from < today
+export function defaultBestSlipsStatus({ period, from }: { period: BestSlipsPeriod; from?: string }, today: ReportingDate, wonFirst = false): BestSlipsStatus {
+  return wonFirst || period === "yesterday" || period === "all" || period.startsWith("last") || period === "custom" && !!from && from < today
     ? "all" : todayDefaultStatus;
 }
 
@@ -74,15 +74,15 @@ export function resolveBestSlipsDates(query: BestSlipsQuery, today: ReportingDat
   return fail("invalid-query");
 }
 
-/** Public continuation identity contains only a publication date and its original rank. */
-export function parseBestSlipsCursor(value: string): Readonly<{ day: ReportingDate; rank: number }> {
-  const match = /^(\d{4}-\d{2}-\d{2}):([1-9]\d{0,10})$/u.exec(value);
+/** Archive continuation keeps the original address and the active ordering pass. */
+export function parseBestSlipsCursor(value: string): Readonly<{ day: ReportingDate; rank: number; phase?: "won" | "rest" | "ordered" }> {
+  const match = /^(\d{4}-\d{2}-\d{2}):([1-9]\d{0,10})(?::(won|rest|ordered))?$/u.exec(value);
   if (!match) return fail("invalid-query");
   let day: ReportingDate;
   try { day = parseReportingDate(match[1]); } catch { return fail("invalid-query"); }
   const rank = parseBestSlipPublicRank(match[2]!);
   if (rank === null) return fail("invalid-query");
-  return { day, rank };
+  return { day, rank, ...(match[3] && { phase: match[3] as "won" | "rest" | "ordered" }) };
 }
 
 function parseMatchCount(value: string): number | null {
@@ -112,7 +112,7 @@ export function parseBestSlipsQuery(input: URLSearchParams | Readonly<Record<str
   if (!bestSlipsPeriods.includes(period as BestSlipsPeriod) || status !== undefined && !bestSlipsStatuses.includes(status as BestSlipsStatus)
     || !/^[1-9]\d{0,3}$/u.test(pageValue)) return fail("invalid-query");
   const summary = value("summary");
-  const oddsBand = value("oddsBand") ?? defaultBestSlipOddsBand;
+  const oddsBand = value("oddsBand") ?? defaultBestSlipsBrowseBand;
   if (!bestSlipOddsBands.some(band => band.id === oddsBand)) return fail("invalid-query");
   if (summary !== undefined && summary !== "yesterday") return fail("invalid-query");
   const page = Number(pageValue), cursor = value("cursor");
@@ -139,7 +139,7 @@ export function parseBestSlipsQuery(input: URLSearchParams | Readonly<Record<str
 
 export function serializeBestSlipsQuery(query: BestSlipsQuery): URLSearchParams {
   const result = new URLSearchParams({ period: query.period, status: query.status, page: String(query.page) });
-  result.set("oddsBand", query.oddsBand ?? defaultBestSlipOddsBand);
+  result.set("oddsBand", query.oddsBand ?? defaultBestSlipsBrowseBand);
   if (query.summary) result.set("summary", query.summary);
   if (query.period === "custom") { result.set("from", query.from ?? ""); result.set("to", query.to ?? ""); }
   for (const field of bestSlipsRangeFields) {
@@ -160,17 +160,17 @@ export function bestSlipsPageSearch(query: BestSlipsQuery): string {
 export function selectSlipSummaryResult(applied: BestSlipsQuery, status: BestSlipsStatus): BestSlipsQuery {
   const scope = { ...applied };
   delete scope.cursor;
-  return { ...scope, status, oddsBand: applied.oddsBand ?? defaultBestSlipOddsBand, page: 1 };
+  return { ...scope, status, oddsBand: applied.oddsBand ?? defaultBestSlipsBrowseBand, page: 1 };
 }
 
 /** Replace the previous date's status default while retaining other filters. */
-export function selectBestSlipsDates(applied: BestSlipsQuery, from: ReportingDate, to: ReportingDate, today: ReportingDate): BestSlipsQuery {
+export function selectBestSlipsDates(applied: BestSlipsQuery, from: ReportingDate, to: ReportingDate, today: ReportingDate, wonFirst = false): BestSlipsQuery {
   const scope = { ...applied };
   delete scope.cursor;
   delete scope.from;
   delete scope.to;
   const dates = from === today && to === today ? { period: "today" as const }
     : { period: "custom" as const, from, to };
-  const status = applied.status === defaultBestSlipsStatus(applied, today) ? defaultBestSlipsStatus(dates, today) : applied.status;
+  const status = applied.status === defaultBestSlipsStatus(applied, today, wonFirst) ? defaultBestSlipsStatus(dates, today, wonFirst) : applied.status;
   return { ...scope, ...dates, status, page: 1 };
 }
