@@ -129,10 +129,9 @@ async function verifyStatusCards(page) {
       return { width: badge.getBoundingClientRect().width, fill: styles.backgroundColor, expected: swatch.style.backgroundColor };
     }, palette);
   }));
-  assert.ok(measurements[0].width > 0);
   for (const [index, { width, fill, expected }] of measurements.entries()) {
     assert.ok(expected && fill === expected, `${examples[index][0]} uses its themed status fill`);
-    assert.equal(width, measurements[0].width, `${examples[index][0]} uses the same status width`);
+    assert.equal(width, 96, `${examples[index][0]} uses the shared status width`);
   }
 }
 
@@ -352,6 +351,17 @@ async function verifyMatchCopy(page, compact) {
 }
 
 try {
+  const firstRender = await browser.newPage({ javaScriptEnabled: false, serviceWorkers: "block" });
+  try {
+    for (const width of [1024, 1440]) {
+      await firstRender.setViewportSize({ width, height: 844 });
+      await firstRender.goto(fixture.href);
+      const fallback = firstRender.locator('[data-fixture-id="layout-matches-priced"][data-mobile-match-card] [data-match-status]');
+      assert.equal((await fallback.boundingBox())?.width, 96, `Desktop status width before hydration at ${width}px`);
+    }
+  } finally {
+    await firstRender.close();
+  }
   const profiles = ["light", "dark"].flatMap(colorScheme => [true, false].map(compact => ({ colorScheme, compact })));
   for (const { colorScheme, compact } of profiles) {
     const page = await browser.newPage({ colorScheme, isMobile: compact, hasTouch: compact, serviceWorkers: "block",
