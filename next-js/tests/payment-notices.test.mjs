@@ -76,7 +76,9 @@ test("erasure removes delivery history and intents atomically while keeping fina
   const s = setup(); s.report(); await s.enqueue();
   const otherAccountId = randomUUID();
   s.state.memberPasswordResetRequest.push({ id: randomUUID(), accountId: s.account.id }, { id: randomUUID(), accountId: otherAccountId });
+  s.state.communicationDelivery.push({ id: randomUUID(), accountId: s.account.id }, { id: randomUUID(), accountId: otherAccountId });
   assert.equal((await createUsers(s.database, s.now).action(s.account.id, "erase", null, owner)).status, "saved");
+  assert.deepEqual(s.state.communicationDelivery.map(row => row.accountId), [otherAccountId]);
   assert.equal(s.state.paymentNotificationOutbox.length, 0); assert.equal(s.state.paymentSubmission.length, 1);
   assert.deepEqual(s.state.memberPasswordResetRequest.map(row => row.accountId), [otherAccountId]);
 });
