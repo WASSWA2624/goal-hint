@@ -14,7 +14,7 @@ import { paidDatabase } from './helpers/paid-database.mjs';
 import { pricedEditorialSelection } from './helpers/best-slip-publication-fixtures.mjs';
 
 const migration = name => readFile(new URL(`../prisma/migrations/${name}/migration.sql`, import.meta.url), 'utf8');
-test('MySQL preserves legacy slips and links, seals concurrent bands, and publishes all 48 staged windows before cutoff', { timeout: 180000 }, async t => {
+test('MySQL preserves legacy slips and seals independent staged bands before cutoff', { timeout: 180000 }, async t => {
   let f;
   try { f = await paidDatabase(); }
   catch (error) { if (!(error instanceof MysqlServerUnavailableError)) throw error; t.skip(error.message); return; }
@@ -58,6 +58,7 @@ test('MySQL preserves legacy slips and links, seals concurrent bands, and publis
   await root.query(await migration('20261122190000_hourly_best_slip_appends'));
   await root.query(await migration('20261124120000_half_hour_best_slip_appends'));
   await root.query(await migration('20261126120000_operational_best_slip_windows'));
+  await root.query(await migration('20261206120000_longer_automatic_slips'));
   assert.deepEqual(await root.query('SELECT bodyJson,integrity FROM DailySlipPublication'),before);
   assert.equal((await root.query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('SavedSlip','SavedSlipFixture')")).length,0);
   assert.equal(await database.query(tx=>tx.slipConfiguration.count()),1);
@@ -220,12 +221,68 @@ test('MySQL preserves legacy slips and links, seals concurrent bands, and publis
   const cutoffInput = { ...hourly, day: cutoffDay, hourAt: bestSlipPublicationHour(decisionAt).hourAt,
     slips: [{ ...additionalSlip, selections: [cutoffSelection] }], staged: true, runId, commitBefore: cutoff };
   assert.deepEqual(await cutoffStore.append(cutoffInput), { status: 'stale', appended: 0 });
+  decisionAt = cutoff - 1;
+  assert.deepEqual(await cutoffStore.append({ ...cutoffInput, independentBands: true }), { status: 'stale', appended: 0 });
   assert.equal(await cutoffStore.day(cutoffDay), null);
 
   // The same guarded path also refuses a slip when fewer than 30 minutes remain to kickoff.
   decisionAt = cutoff + 1;
   assert.deepEqual(await cutoffStore.append({ ...cutoffInput,
     hourAt: bestSlipPublicationHour(decisionAt).hourAt, commitBefore: decisionAt + 60_000 }), { status: 'no-qualifying', appended: 0 });
+
+  const independentDay = addReportingDays(cutoffDay, 1), independentStart = getReportingDayBounds(independentDay).startInclusive;
+  const independentKickoff = bestSlipFixtureWindow(independentDay).startInclusive;
+  decisionAt = independentStart + 60 * 60_000;
+  const occurrences = [];
+  for (let index = 0; index < 12; index++) occurrences.push(await scheduledFixture());
+  const lowLegs = occurrences.map((occurrence, index) => pricedEditorialSelection(index, {
+    ...occurrence, odds: '1.10', bookmakerId: 8, at: decisionAt, probability,
+    kickoffAt: independentKickoff + (index < 6 ? 0 : bestSlipPublicationIntervalMs),
+  }));
+  const highLegs = lowLegs.map(({ kickoffAt }, index) => pricedEditorialSelection(index, {
+    ...occurrences[index], odds: '1.50', bookmakerId: 11, at: decisionAt, probability, kickoffAt,
+  }));
+  const longer = { ...additionalSlip, id: 'long-upper-band', totalOdds: '129.75', selections: highLegs };
+  const lower = { ...additionalSlip, id: 'cross-band-fixtures', totalOdds: '3.14', selections: lowLegs };
+  const independent = { ...hourly, day: independentDay, hourAt: bestSlipPublicationHour(decisionAt).hourAt,
+    staged: true, independentBands: true, runId, commitBefore: independentStart + 150 * 60_000 };
+  const low = { ...independent, oddsBand: '1.5-5', slips: [lower] };
+  const highBand = { ...independent, oddsBand: '100-200', slips: [longer] };
+  await assert.rejects(() => store.append({ ...highBand, independentBands: undefined }), /invalid-input/u);
+  await assert.rejects(() => store.append({ ...highBand, slips: [{ ...longer, selections: [...highLegs.slice(0, -1), {
+    ...highLegs.at(-1), kickoffAt: independentKickoff + 2 * bestSlipPublicationIntervalMs,
+  }] }] }), /invalid-input/u);
+  const sameWindow = [highLegs.slice(0, 6), highLegs.slice(6)].map((group, index) => ({
+    ...longer, id: `same-window-${index}`, totalOdds: '11.39',
+    selections: group.map(selection => ({ ...selection, kickoffAt: independentKickoff })),
+  }));
+  await assert.rejects(() => store.append({ ...independent, oddsBand: '10-20', slips: sameWindow }), /invalid-input/u);
+  const simultaneous = await Promise.all([store.append(low), store.append(highBand)]);
+  assert.ok(simultaneous.some(({ status }) => status === 'published'));
+  for (const input of [low, highBand]) {
+    assert.ok(['already-published', 'published'].includes((await store.append(input)).status));
+    assert.equal((await store.day(independentDay, false, input.oddsBand)).slips[0].slip.selections.length, 12);
+  }
+  assert.equal((await root.query('SELECT fixtureId FROM PublishedSlipLeg WHERE fixtureId=?', [occurrences[0].fixtureId])).length, 2);
+  const reservations = await store.hourlyState(independentDay);
+  assert.deepEqual(reservations.bandFixtures.get('1.5-5'), reservations.bandFixtures.get('100-200'));
+  assert.deepEqual(reservations.bandCombinations.get('1.5-5'), reservations.bandCombinations.get('100-200'));
+
+  decisionAt += bestSlipPublicationIntervalMs;
+  assert.deepEqual(await store.append({ ...low, hourAt: bestSlipPublicationHour(decisionAt).hourAt }),
+    { status: 'no-qualifying', appended: 0 });
+  const followingDay = addReportingDays(independentDay, 1), followingStart = getReportingDayBounds(followingDay).startInclusive;
+  const followingKickoff = bestSlipFixtureWindow(followingDay).startInclusive;
+  decisionAt = followingStart + 60_000;
+  const moved = (odds) => ({ ...additionalSlip, totalOdds: odds, selections: [pricedEditorialSelection(0, {
+    ...occurrences[0], odds, at: decisionAt, kickoffAt: followingKickoff, probability,
+  })] });
+  const following = { ...independent, day: followingDay, hourAt: bestSlipPublicationHour(decisionAt).hourAt,
+    commitBefore: followingStart + 150 * 60_000 };
+  assert.deepEqual(await store.append({ ...following, oddsBand: '1.5-5', slips: [moved('4.00')] }),
+    { status: 'no-qualifying', appended: 0 });
+  assert.deepEqual(await store.append({ ...following, oddsBand: '5-10', slips: [moved('7.00')] }),
+    { status: 'published', appended: 1 });
 
   await assert.rejects(root.query('DELETE FROM DailyBestSlipAppendBatch'), /batches are immutable/u);
   await assert.rejects(root.query('DELETE FROM DailyBestSlipCombination'), /membership is immutable/u);

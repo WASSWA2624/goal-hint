@@ -10,7 +10,7 @@ import { automaticBestSlipPriority, bestSlipCombinationIdentity, buildHourlyBest
 import { utcInstantFromEpochMilliseconds, type ReportingDate, type UtcInstant } from "../../domain/calendar.ts";
 import { localDateTimeValue } from "../../domain/date-time.ts";
 import { feedQueryRules } from "../../domain/feed-query.ts";
-import { preMatchBatchAllowsWork, type PreMatchBatchWindow } from "../../domain/pre-match-batch.ts";
+import { preMatchBatchSlipPlanDeadline, type PreMatchBatchWindow } from "../../domain/pre-match-batch.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
 import type { BuiltSlip, SlipSelection } from "../../domain/slip-builder.ts";
 import { compareKickoffWindows, slipKickoffWindow, type SlipKickoffWindow } from "../../domain/slip-kickoff-flow.ts";
@@ -296,8 +296,10 @@ export function createDailySlipPublisher({ database, competitionIds, verifyPubli
 
   return Object.freeze({
     async prepareBatch(window: PreMatchBatchWindow, runId: string): Promise<readonly StagedBestSlipBatch[] | null> {
-      const asOf = utcInstantFromEpochMilliseconds(now()), hasTime = () => preMatchBatchAllowsWork(window, now());
-      if (!preMatchBatchAllowsWork(window, asOf) || !oddsEnabled()) return null;
+      const asOf = utcInstantFromEpochMilliseconds(now()), planDeadline = preMatchBatchSlipPlanDeadline(window);
+      const canPlanAt = (at: number) => at >= window.startAt && at < planDeadline;
+      const hasTime = () => canPlanAt(now());
+      if (!canPlanAt(asOf) || !oddsEnabled()) return null;
       const stored = await store.hourlyState(window.date);
       const cohort = await readPublicationCohort(storedRead, window.date, window.date, asOf, { window, runId, hasTime });
       if (!hasTime() || !oddsEnabled()) return null;
@@ -306,7 +308,7 @@ export function createDailySlipPublisher({ database, competitionIds, verifyPubli
       const oddsBands = bestSlipOddsBands.filter(({ id }) => !stored.closed.has(id) && !stored.publishedHours.get(id)?.has(slot.hourAt))
         .map(({ id }) => id);
       const result = buildStagedBestSlips({ window, asOf: evaluatedAt, selections: cohort.selections, oddsBands,
-        priorFixtures: stored.fixtures, priorCombinations: stored.combinations, hasTime });
+        priorFixtures: stored.bandFixtures, priorCombinations: stored.bandCombinations, hasTime });
       return !hasTime() || result.timedOut ? null : result.batches.map(batch => ({ ...batch, partialCoverage: cohort.partialCoverage }));
     },
     async publish(requestedHour?: number): Promise<DailySlipPublicationResult> {

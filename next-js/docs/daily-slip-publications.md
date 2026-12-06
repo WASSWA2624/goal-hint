@@ -8,8 +8,8 @@ account erasure. Personal saved slips retain their separate privacy lifecycle.
 ## Publication boundary
 
 `createDailySlipPublisher` reads the stored Matches forecasts and exact featured
-picks in kickoff order. It follows a bounded kickoff cursor and excludes
-allocated fixtures before loading each page. Forecast and quote rights,
+picks in kickoff order. It follows a bounded kickoff cursor. The selector checks
+prior membership when allocating fixtures. Forecast and quote rights,
 original-cycle settlement support, and verified bookmaker offers still apply.
 The automatic publisher accepts exact featured full-time match and team goal
 totals on the lines supported by Builder when the Local Engine forecast and
@@ -27,10 +27,11 @@ includes 200.00. The engine multiplies leg prices before rounding the displayed
 total. It ranks eligible new combinations using a conservative whole-slip
 probability bound derived from the original pick probabilities. No assumption
 of independence is needed, and the bound is used internally for ranking. Each
-fixture can appear in one new automatic slip across all six bands for the same
-operational set. The adjacent sets also retain their claims when a fixture is
-rescheduled across a boundary. Earlier published appearances count even if a
-slip later becomes unavailable or void. Historical overlap remains in the archive.
+fixture can appear once per band in the same operational set under staged plan
+version 3. Standalone and earlier staged plans reserve fixtures across all bands.
+Adjacent sets retain the applicable fixture claims when a fixture is rescheduled
+across a boundary. Earlier published appearances count even if a slip later
+becomes unavailable or void. Historical overlap remains in the archive.
 
 At midnight in Kampala the worker begins the new dated set. Its fixture
 window runs from 03:00 inclusive through the next day's 03:00 exclusive.
@@ -133,7 +134,7 @@ launcher. The change adds no migration and writes no historical records.
 
 Before enabling `GOAL_HINT_PRE_MATCH_BATCH_ENABLED` on the matching football and slips profiles, qualify the staged plan migration and worker grants. Keep one supervised stored publisher under the existing writer lock. Run `node --conditions=react-server src/workers/slips.ts --stored` to let it check every five seconds for an ordinary process receipt between 00:00 and 02:30 Kampala time. One-shot `--stored --once` checks once. A half-hour one-shot launcher can miss a plan completed after 02:00 because the next check at 02:30 is too late. [Migration](../prisma/mariadb/20261205120000_staged_best_slip_plans.sql), [Worker grants](deployment/staged-best-slip-grants.sql), [Publisher command](../src/server/slips/slip-publication-command.ts), [Staged publisher](../src/server/slips/staged-best-slip-plan.ts).
 
-The batch planner starts after the linked forecast jobs reach terminal state. It reads the official Local Engine Best Picks from the accepted publication receipts for that run and checks offers for the same selection. For each half-hour kickoff window it searches its own picks first, then can borrow from the next half hour to reach an unfilled exact odds band. Each band can receive one slip per window and up to 48 in its daily append. Reuse checks span all bands and the next window receives any unallocated picks. A timed-out planner cannot seal partial output, and the ordinary append must pass the 02:30 database clock check. At 03:00 the previous kickoff set is closed to publication. Original legs continue to settle from verified results. When promoting the change, switch the compatible publisher before the football worker starts writing staged plan version 2. The new publisher can read previously sealed plans. [Chronological selector](../src/domain/staged-best-slips.ts), [Append and archive](../src/server/slips/published-slips.ts).
+The batch planner starts after the linked forecast jobs reach terminal state. It reads the official Local Engine Best Picks from the accepted publication receipts for that run and checks offers for the same selection. For each half-hour kickoff window a band searches its own picks first, then can borrow from the next half hour with one or more picks from the current window. Each band can receive one slip per window and up to 48 in its daily append. Version 3 scopes fixture and combination reservations to each band. Exact same-book prices determine the candidate lengths, and combinations can exceed eight legs. Per-window searches have a node limit. Ordinary planning stops by 02:29 to reserve publication time, and a timed-out planner cannot seal a partial day. The ordinary append must pass the 02:30 database clock check. At 03:00 the previous kickoff set is closed to publication. Original legs continue to settle from verified results. Apply the longer-snapshot migration and switch the compatible publisher before the football worker starts writing staged plan version 3. The new publisher reads versions 1 and 2 with their recorded rules. [Chronological selector](../src/domain/staged-best-slips.ts), [Append and archive](../src/server/slips/published-slips.ts), [MariaDB migration](../prisma/mariadb/20261206120000_longer_automatic_slips.sql).
 
 A local replay planned 48 windows from 1,056 priced picks with a simulated 02:25 start. An isolated MySQL check published and browsed 48 chronological slips and rejected an append that crossed 02:30. Verify the actual job receipt and append times after promotion. [Planner regression](../tests/published-slips.test.mjs), [MySQL publication regression](../tests/published-slips.integration.mjs).
 

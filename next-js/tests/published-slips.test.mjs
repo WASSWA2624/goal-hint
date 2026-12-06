@@ -4,7 +4,7 @@ import { addReportingDays, getReportingDayBounds } from '../src/domain/calendar.
 import { bestSlipOddsBands } from '../src/domain/best-slip-odds-bands.ts';
 import { bestSlipFixtureWindow, bestSlipPublicationHour, bestSlipPublicationIntervalMs } from '../src/domain/best-slip-publication-hour.ts';
 import { bestSlipViews } from '../src/domain/best-slips.ts';
-import { preMatchBatchForecastDeadline, preMatchBatchWindow } from '../src/domain/pre-match-batch.ts';
+import { preMatchBatchForecastDeadline, preMatchBatchSlipPlanDeadline, preMatchBatchWindow } from '../src/domain/pre-match-batch.ts';
 import { gateBestSlips } from '../src/server/slips/best-slips.ts';
 import { createPublishedSlips, parsePublishedSlipHistoryQuery, slipPublicationIdentity } from '../src/server/slips/published-slips.ts';
 import { createDailySlipPublisher, runDailySlipPublisher } from '../src/server/slips/daily-slip-publication.ts';
@@ -51,12 +51,22 @@ function fixture(overrides = {}) {
       }
       if (sql.text.includes('FROM DailyBestSlipCombination')) return combinations.filter(([date, key]) =>
         +date === +sql.values[0] && key === sql.values[1]).map(([, , slipId]) => ({ slipId }));
-      if (sql.text.includes('SELECT DISTINCT l.fixtureId')) {
+      if (sql.text.includes('GROUP BY l.fixtureId')) {
         const [from, to, after, limit] = sql.values;
-        const published = new Set(parents.filter(parent => +parent.eatDate === +from || +parent.eatDate === +to).map(parent => parent.id));
-        const slipIds = new Set(rows.filter(row => published.has(row.publicationId)).map(row => row.id));
-        return [...new Set(legs.filter(leg => slipIds.has(leg.slipId) && leg.fixtureId > after).map(leg => leg.fixtureId))]
-          .sort().slice(0, limit).map(fixtureId => ({ fixtureId }));
+        const published = new Map(parents.filter(parent => +parent.eatDate === +from || +parent.eatDate === +to)
+          .map(parent => [parent.id, parent.oddsBand]));
+        const slipBands = new Map(rows.filter(row => published.has(row.publicationId)).map(row => [
+          row.id, published.get(row.publicationId) === 'legacy' ? row.snapshotJson.slip.totalOdds : published.get(row.publicationId),
+        ]));
+        const byFixture = new Map();
+        for (const { fixtureId, slipId } of legs) {
+          if (!slipBands.has(slipId) || fixtureId <= after) continue;
+          const bands = byFixture.get(fixtureId) ?? new Set();
+          bands.add(slipBands.get(slipId));
+          byFixture.set(fixtureId, bands);
+        }
+        return [...byFixture.keys()].sort().slice(0, limit)
+          .map(fixtureId => ({ fixtureId, bandKeys: [...byFixture.get(fixtureId)].join(',') }));
       }
       if (sql.text.includes('JOIN PublishedSlip s')) return rows.filter(row =>
         parents.some(parent => parent.id === row.publicationId && +parent.eatDate === +sql.values[0]))
@@ -518,7 +528,7 @@ test('hourly publisher skips frozen legacy days and checks retained odds rights 
   controller.abort(); await runDailySlipPublisher(options.store, controller.signal, () => assert.fail('aborted worker'), true);
 });
 
-for (const version of [1, 2]) test(`exception slip plan v${version} binds the scoped batch run and rechecks before release`, async () => {
+for (const version of [1, 2, 3]) test(`exception slip plan v${version} binds the scoped batch run and rechecks before release`, async () => {
   const date = '2026-12-05', window = preMatchBatchWindow(date, date);
   const preparedAt = window.deadlineAt - 60_000, runId = fixtureId(95);
   const first = pricedEditorialSelection(1, { odds: '1.07', kickoffAt: window.firstKickoffAt, at: preparedAt });
@@ -543,19 +553,22 @@ for (const version of [1, 2]) test(`exception slip plan v${version} binds the sc
         records: source.map(({ fixtureId, kickoffAt, forecast }) => ({ fixtureId, kickoffAt,
           forecast: { ...forecast, runId: fixtureId === old.fixtureId ? 'another-run' : runId } })),
         featuredSelections: source, partialCoverage: false, searchLimited: false };
-    }, store: { async hourlyState() { return { ...await prepared.store.hourlyState(date), fixtures: new Set([allocated.fixtureId]) }; },
+    }, store: { async hourlyState() { return { ...await prepared.store.hourlyState(date),
+      bandFixtures: new Map([['1.5-5', new Set([allocated.fixtureId])]]) }; },
       append: () => assert.fail('Preparation must not append a public slip') } });
   const batches = await publisher.prepareBatch(window, runId);
   assert.equal(reads, 1);
   assert.equal(prepared.rows.length, 0);
-  assert.equal(batches.length, 1);
+  assert.deepEqual(batches.map(({ oddsBand }) => oddsBand), ['1.5-5', '5-10']);
   assert.deepEqual(batches[0].slips[0].selections.map(({ fixtureId, odds }) => [fixtureId, odds]),
     [[first.fixtureId, '1.07'], [second.fixtureId, '2.40']]);
+  assert.deepEqual(batches[1].slips[0].selections.map(({ fixtureId }) => fixtureId),
+    [second.fixtureId, allocated.fixtureId]);
 
   const processJobId = durableJobId(preMatchBatchStageEnvelope(window, 'process'));
   const plan = { version, day: date, processJobId, runId, preparedAt, startAt: window.startAt,
     deadlineAt: window.deadlineAt, releaseAt: window.releaseAt, firstKickoffAt: window.firstKickoffAt,
-    endKickoffExclusive: window.endKickoffExclusive, batches };
+    endKickoffExclusive: window.endKickoffExclusive, batches: [batches[0]] };
   let jobState = 'running', valid = 1, stagedReads = 0;
   const stagedDatabase = { query: (callback) => callback({ durableJob: { findUnique: async ({ where }) => {
     assert.equal(where.id, processJobId);
@@ -567,8 +580,9 @@ for (const version of [1, 2]) test(`exception slip plan v${version} binds the sc
   } }) };
   const activate = () => activateBestSlipPlan({ database: stagedDatabase, verifyPublicOdds: () => true, now: () => at,
     store: { async append(input) {
-      assert.equal(input.staged, version === 2 ? true : undefined);
-      if (version === 2) assert.equal(input.runId, runId);
+      assert.equal(input.staged, version >= 2 ? true : undefined);
+      assert.equal(input.independentBands, version === 3 ? true : undefined);
+      if (version >= 2) assert.equal(input.runId, runId);
       return prepared.store.append(input);
     } } }, window);
   assert.equal((await activate()).status, 'unavailable');
@@ -623,31 +637,36 @@ test('the daily planner scans a busy day through the last Kampala window before 
         range: { startInclusive: window.firstKickoffAt, endExclusive: window.endKickoffExclusive },
         records: selections.map(({ fixtureId, kickoffAt, forecast }) => ({ fixtureId, kickoffAt, forecast: { ...forecast, runId } })),
         featuredSelections: selections, partialCoverage: false, searchLimited: start + selections.length < source.length };
-    }, store: { async hourlyState() { return { fixtures: new Set(), combinations: new Set(), closed: new Set(), publishedHours: new Map() }; },
+    }, store: { async hourlyState() { return { bandFixtures: new Map(), bandCombinations: new Map(),
+      closed: new Set(), publishedHours: new Map() }; },
       append: () => assert.fail('Preparation must not append a public slip') } });
   const batches = await publisher.prepareBatch(window, runId);
   assert.equal(pages, Math.ceil(source.length / 100));
   assert.ok(batches);
-  assert.deepEqual(batches.map(({ oddsBand, slips }) => [oddsBand, slips.length]), [['1.5-5', slots]]);
-  assert.deepEqual(batches[0].slips.map(({ selections }) => selections[0].kickoffAt),
+  const firstBand = batches.find(({ oddsBand }) => oddsBand === '1.5-5');
+  assert.equal(firstBand.slips.length, slots);
+  assert.deepEqual(firstBand.slips.map(({ selections }) => selections[0].kickoffAt),
     Array.from({ length: slots }, (_, index) => window.firstKickoffAt + index * bestSlipPublicationIntervalMs));
   assert.ok(now() < window.deadlineAt);
   t.diagnostic(`${source.length} priced picks across ${slots} windows planned in ${Math.round(performance.now() - started)} ms`);
 });
 
-test('the daily planner stops when reading the next cohort page would cross cutoff', async () => {
+test('the daily planner stops when another cohort page would enter the publication reserve', async () => {
   const window = preMatchBatchWindow('2026-12-06'), runId = fixtureId(95);
-  let at = window.deadlineAt - 1, reads = 0;
+  const planDeadline = preMatchBatchSlipPlanDeadline(window);
+  assert.equal(planDeadline + 60_000, window.deadlineAt);
+  let at = planDeadline - 1, reads = 0;
   const fixture = pricedEditorialSelection(1, { kickoffAt: window.firstKickoffAt, at });
   const publisher = createDailySlipPublisher({ database: {}, competitionIds: [39], verifyPublicOdds: () => true, now: () => at,
     async read(_parameters, _context, clock) {
       const asOf = clock.now();
       reads++;
-      at = window.deadlineAt;
+      at = planDeadline;
       return { asOf, today: window.date, range: { startInclusive: window.firstKickoffAt, endExclusive: window.endKickoffExclusive },
         records: [{ ...fixture, forecast: { ...fixture.forecast, runId } }], featuredSelections: [fixture],
         partialCoverage: false, searchLimited: true };
-    }, store: { async hourlyState() { return { fixtures: new Set(), combinations: new Set(), closed: new Set(), publishedHours: new Map() }; },
+    }, store: { async hourlyState() { return { bandFixtures: new Map(), bandCombinations: new Map(),
+      closed: new Set(), publishedHours: new Map() }; },
       append: () => assert.fail('Preparation must not append a public slip') } });
   assert.equal(await publisher.prepareBatch(window, runId), null);
   assert.equal(reads, 1);

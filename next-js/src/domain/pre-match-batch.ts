@@ -50,6 +50,11 @@ export function preMatchBatchForecastDeadline(window: PreMatchBatchWindow): UtcI
   return utcInstantFromEpochMilliseconds(window.deadlineAt - 5 * minute);
 }
 
+/** Leave time for the publisher to observe the plan and revalidate its selections. */
+export function preMatchBatchSlipPlanDeadline(window: PreMatchBatchWindow): UtcInstant {
+  return utcInstantFromEpochMilliseconds(window.deadlineAt - (window.mode === "daily" ? minute : 0));
+}
+
 /** Work for a scoped kickoff also preserves the publisher's minimum fixture lead. */
 export function preMatchBatchWorkDeadline(window: PreMatchBatchWindow, kickoffAt: number): UtcInstant | null {
   if (!preMatchBatchIncludesKickoff(window, kickoffAt)) return null;

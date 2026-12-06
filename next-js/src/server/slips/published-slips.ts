@@ -8,7 +8,7 @@ import { bestSlipsQueryRules, matchesBestSlipsRanges, matchesBestSlipsStatus, pa
   resolveBestSlipsDates, serializeBestSlipsQuery, type BestSlipsQuery, type BestSlipsWindow } from "../../domain/best-slips-query.ts";
 import type { ReportingDate } from "../../domain/calendar.ts";
 import { bestSlipActivePublicationDays, bestSlipAppendBatchSize, bestSlipFixtureInterval, bestSlipFixtureWindow, bestSlipKickoffBufferMs,
-  bestSlipPublicationHour, bestSlipPublicationIntervalMs, stagedBestSlipBandCapacity } from "../../domain/best-slip-publication-hour.ts";
+  bestSlipPublicationHour, bestSlipPublicationIntervalMs, stagedBestSlipBandCapacity, stagedSlipKickoffAnchor } from "../../domain/best-slip-publication-hour.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
 import { publishedSlipRules, type PublishedSlipHistory, type PublishedSlipHistoryQuery } from "../../domain/published-slips.ts";
 import { completedSlipFixtureIds, indexSlipResults, slipCompleted, slipSnapshotOutcome, slipSnapshotStatus, slipSnapshotSchema, slipResultView, type SlipResult } from "../../domain/slip-snapshot.ts";
@@ -222,7 +222,9 @@ async function readHourlyPublicationState(tx: Prisma.TransactionClient, day: Rep
   if (parents.size > bestSlipOddsBands.length || [...parents.values()].some(parent => parent.publishedAt > asOf)) fail("unavailable");
   const batches = await readAppendBatches(tx, parents, asOf);
   const counts = new Map<BestSlipOddsBand, number>(), publishedHours = new Map<BestSlipOddsBand, ReadonlySet<number>>();
-  const bandFixtures = new Map<BestSlipOddsBand, Set<string>>(), fixtures = new Set<string>(), combinations = new Set<string>();
+  const bandFixtures = new Map(bestSlipOddsBands.map(({ id }) => [id, new Set<string>()]));
+  const bandCombinations = new Map(bestSlipOddsBands.map(({ id }) => [id, new Set<string>()]));
+  const fixtures = new Set<string>(), combinations = new Set<string>();
   const closed = new Set<BestSlipOddsBand>();
   const kickoffWindows: SlipKickoffWindow[] = [];
   for (const [id, parent] of parents) {
@@ -237,13 +239,14 @@ async function readHourlyPublicationState(tx: Prisma.TransactionClient, day: Rep
   }
   for await (const snapshots of readAuditedPublicationPages(tx, parents, batches)) {
     for (const { parent, snapshot } of snapshots) {
-      combinations.add(bestSlipCombinationIdentity(snapshot.slip.selections));
-      const inBand = parent.oddsBand ? bandFixtures.get(parent.oddsBand) ?? new Set<string>() : undefined;
+      const combination = bestSlipCombinationIdentity(snapshot.slip.selections);
+      const band = parent.oddsBand ?? bestSlipOddsBandFor(snapshot.slip.totalOdds);
+      combinations.add(combination);
+      if (band) bandCombinations.get(band)!.add(combination);
       for (const { fixtureId } of snapshot.slip.selections) {
         fixtures.add(fixtureId);
-        inBand?.add(fixtureId);
+        if (band) bandFixtures.get(band)!.add(fixtureId);
       }
-      if (parent.oddsBand && inBand) bandFixtures.set(parent.oddsBand, inBand);
       if (includeKickoffWindows) {
         const kickoffs = snapshot.slip.selections.map(({ kickoffAt }) => kickoffAt);
         kickoffWindows.push({ start: Math.min(...kickoffs), end: Math.max(...kickoffs) });
@@ -255,15 +258,23 @@ async function readHourlyPublicationState(tx: Prisma.TransactionClient, day: Rep
     const pageSize = 500;
     let after = "";
     for (;;) {
-      const rows = await tx.$queryRaw<{ fixtureId: string }[]>`SELECT DISTINCT l.fixtureId FROM DailySlipPublication p
-        JOIN PublishedSlip s ON s.publicationId=p.id JOIN PublishedSlipLeg l ON l.slipId=s.id
-        WHERE p.eatDate IN (${previous},${next}) AND l.fixtureId>${after} ORDER BY l.fixtureId LIMIT ${pageSize}`;
-      for (const { fixtureId } of rows) fixtures.add(fixtureId);
+      const rows = await tx.$queryRaw<{ fixtureId: string; bandKeys: string | null }[]>`SELECT l.fixtureId,
+        GROUP_CONCAT(DISTINCT COALESCE(NULLIF(p.oddsBand,'legacy'),JSON_UNQUOTE(JSON_EXTRACT(s.snapshotJson,'$.slip.totalOdds')))) AS bandKeys
+        FROM DailySlipPublication p JOIN PublishedSlip s ON s.publicationId=p.id JOIN PublishedSlipLeg l ON l.slipId=s.id
+        WHERE p.eatDate IN (${previous},${next}) AND l.fixtureId>${after} GROUP BY l.fixtureId ORDER BY l.fixtureId LIMIT ${pageSize}`;
+      for (const { fixtureId, bandKeys } of rows) {
+        fixtures.add(fixtureId);
+        for (const key of bandKeys?.split(",") ?? []) {
+          const parsed = oddsBandSchema.safeParse(key);
+          const band = parsed.success ? parsed.data : bestSlipOddsBandFor(key);
+          if (band) bandFixtures.get(band)!.add(fixtureId);
+        }
+      }
       if (rows.length < pageSize) break;
       after = rows.at(-1)!.fixtureId;
     }
   }
-  return { parents, counts, publishedHours, bandFixtures, fixtures, combinations, closed, kickoffWindows };
+  return { parents, counts, publishedHours, bandFixtures, bandCombinations, fixtures, combinations, closed, kickoffWindows };
 }
 
 /** Append-only editorial publications, independent of member saves, erasure and visitor requests. */
@@ -276,31 +287,41 @@ export function createPublishedSlips(database: DatabaseRuntime, {
     async hourlyState(day: ReportingDate) {
       parseReportingDate(day);
       return transaction(async tx => {
-        const { counts, publishedHours, bandFixtures, fixtures, combinations, closed, kickoffWindows } =
+        const { counts, publishedHours, bandFixtures, bandCombinations, fixtures, combinations, closed, kickoffWindows } =
           await readHourlyPublicationState(tx, day, await databaseTime(tx), { includeKickoffWindows: true });
-        return { counts, publishedHours, bandFixtures, fixtures, combinations, closed, kickoffWindows };
+        return { counts, publishedHours, bandFixtures, bandCombinations, fixtures, combinations, closed, kickoffWindows };
       });
     },
     async append(input: Readonly<{ day: ReportingDate; oddsBand: BestSlipOddsBand; hourAt: number; slips: readonly BuiltSlip[];
       searchLimited: boolean; partialCoverage: boolean; verifyPublicOdds: () => boolean }> &
-      (Readonly<{ staged?: false; commitBefore?: number }> | Readonly<{ staged: true; runId: string; commitBefore: number }>)) {
+      (Readonly<{ staged?: false; independentBands?: never; commitBefore?: number }> |
+        Readonly<{ staged: true; independentBands?: true; runId: string; commitBefore: number }>)) {
       const oddsBand = oddsBandSchema.parse(input.oddsBand), slot = bestSlipPublicationHour(input.hourAt);
+      const independentBands = input.independentBands === true;
       const capacity = input.staged ? stagedBestSlipBandCapacity : bestSlipAppendBatchSize;
       if (!bestSlipActivePublicationDays(input.hourAt).includes(input.day) || slot.hourAt !== input.hourAt
+        || independentBands && !input.staged
         || input.staged && (input.commitBefore === undefined || !z.uuid().safeParse(input.runId).success)
         || input.commitBefore !== undefined && (!Number.isSafeInteger(input.commitBefore) || input.commitBefore <= input.hourAt)
         || !input.slips.length || input.slips.length > capacity)
         return fail("invalid-input");
       const range = bestSlipExactRange(oddsBand), window = bestSlipFixtureWindow(input.day), interval = bestSlipFixtureInterval(input.day);
-      const criteria = { ...bestSlipDailyCriteria(input.day, oddsBand), slips: capacity, dateTo: addReportingDays(input.day, 1),
+      const criteria = { ...bestSlipDailyCriteria(input.day, oddsBand, independentBands ? { independentBands: true } : undefined),
+        slips: capacity, dateTo: addReportingDays(input.day, 1),
         timeFrom: interval.from.slice(11), timeTo: interval.to.slice(11), interval: { ...interval, zone: publicPolicy.reportingTimeZone } };
       const publicationId = slipPublicationIdentity(input.day, oddsBand), date = publicationDate(input.day);
       const batchId = appendBatchIdentity(publicationId, input.hourAt), hourAt = new Date(input.hourAt);
       const proposed = new Map<string, BuiltSlip>(), proposedFixtures = new Set<string>();
+      const proposedAnchors = new Set<number>();
       for (const slip of input.slips) {
         const snapshot = snapshotSchema.parse({ slip }).slip;
         const key = bestSlipCombinationIdentity(snapshot.selections);
         const average = snapshot.selections.reduce((value, selection) => value + selection.probability, 0) / snapshot.selections.length;
+        if (independentBands) {
+          const anchor = stagedSlipKickoffAnchor(snapshot.selections, window.startInclusive);
+          if (anchor === null || proposedAnchors.has(anchor)) return fail("invalid-input");
+          proposedAnchors.add(anchor);
+        }
         if (proposed.has(key) || snapshot.selections.length < criteria.teamsMin
           || criteria.teamsMax !== undefined && snapshot.selections.length > criteria.teamsMax
           || !exactSlipOdds(snapshot, range) || !reviewedSlipOffers(snapshot, Number.MAX_SAFE_INTEGER)
@@ -333,8 +354,10 @@ export function createPublishedSlips(database: DatabaseRuntime, {
           const parent = state.parents.get(publicationId), count = state.counts.get(oddsBand) ?? 0;
           if (state.publishedHours.get(oddsBand)?.has(input.hourAt)) return emptyAppend("already-published");
           if (state.closed.has(oddsBand)) return emptyAppend("full");
-          const advancing = ranked.filter(([key, { selections }]) => !state.combinations.has(key)
-            && selections.every(({ fixtureId }) => locked.has(fixtureId) && !state.fixtures.has(fixtureId)));
+          const reservedFixtures = independentBands ? state.bandFixtures.get(oddsBand)! : state.fixtures;
+          const reservedCombinations = independentBands ? state.bandCombinations.get(oddsBand)! : state.combinations;
+          const advancing = ranked.filter(([key, { selections }]) => !reservedCombinations.has(key)
+            && selections.every(({ fixtureId }) => locked.has(fixtureId) && !reservedFixtures.has(fixtureId)));
           if (!advancing.length) return emptyAppend("no-qualifying");
 
           const eligible: BuiltSlip[] = [];
@@ -393,7 +416,8 @@ export function createPublishedSlips(database: DatabaseRuntime, {
             const slipId = evidenceFingerprint({ publicationId, rank, snapshot: snapshotSchema.parse(historyJson(stored.snapshot)) });
             await tx.$executeRaw`INSERT INTO PublishedSlip (id,publicationId,appendBatchId,\`rank\`,snapshotJson,integrity)
               VALUES (${slipId},${publicationId},${batchId},${rank},JSON_EXTRACT(${snapshot},'$'),SHA2(CAST(JSON_EXTRACT(${snapshot},'$') AS CHAR),256))`;
-            const expected = evidenceFingerprint(bestSlipCombinationIdentity(slip.selections));
+            const combination = bestSlipCombinationIdentity(slip.selections);
+            const expected = evidenceFingerprint(independentBands ? { kind: "band-slip-combination", oddsBand, combination } : combination);
             const linked = await tx.$executeRaw`INSERT IGNORE INTO DailyBestSlipCombination (eatDate,combination,slipId)
               VALUES (${date},${expected},${slipId})`;
             if (linked === 0) {

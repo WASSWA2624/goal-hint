@@ -8,6 +8,16 @@ export const bestSlipPreferredKickoffWindowMs = 6 * 3_600_000;
 export const bestSlipAppendBatchSize = 32;
 export const stagedBestSlipBandCapacity = 24 * 3_600_000 / bestSlipPublicationIntervalMs;
 
+/** An ordered staged slip starts in its own window and can extend only into the next one. */
+export function stagedSlipKickoffAnchor(selections: readonly Readonly<{ kickoffAt: number }>[], dayStart: number): number | null {
+  const first = selections[0];
+  if (!first || first.kickoffAt < dayStart) return null;
+  const anchor = Math.floor((first.kickoffAt - dayStart) / bestSlipPublicationIntervalMs);
+  const borrowThrough = dayStart + (anchor + 2) * bestSlipPublicationIntervalMs;
+  return selections.some(({ kickoffAt }, index) => kickoffAt >= borrowThrough
+    || index > 0 && kickoffAt < selections[index - 1]!.kickoffAt) ? null : anchor;
+}
+
 export function bestSlipKickoffSpanMs(selections: readonly Readonly<{ kickoffAt: number }>[]): number {
   if (selections.length < 2) return 0;
   let earliest = selections[0]!.kickoffAt, latest = earliest;
