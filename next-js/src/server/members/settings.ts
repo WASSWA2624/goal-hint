@@ -1,5 +1,5 @@
 import "server-only";
-import { communityLinksSchema, communityLinksWithDefaults } from "../../domain/community.ts";
+import { communityLinksSchema, communityLinksWithDefaults, communityReminderFields, defaultCommunityReminders, validCommunityReminder } from "../../domain/community.ts";
 
 import { privacyNotice } from "../../domain/privacy-notice.ts";
 import { isDevelopmentDemo } from "../../domain/development-demo.ts";
@@ -48,6 +48,12 @@ export function settingsFromRow(row: Omit<SettingsRow, "businessReceiptEmail">):
   const messages = row.messageTemplates == null ? null : parseMessageTemplates(row.messageTemplates);
   const community = communityLinksSchema.safeParse(row.communityLinks ?? []);
   if (!community.success || typeof row.communityVisible !== "boolean") throw new RangeError("Stored community settings are invalid.");
+  // A corrupt reminder value must never make unrelated access or payment settings unavailable.
+  const communityReminders = { ...defaultCommunityReminders };
+  for (const field of communityReminderFields) {
+    const value = row[field];
+    if (validCommunityReminder(field, value)) communityReminders[field] = value;
+  }
   if (contacts && !contacts.ok || messages && !messages.ok) throw new RangeError("Stored settings contain invalid contacts or message templates.");
   if (!email.ok || typeof row.contactPageEmailVisible !== "boolean") throw new RangeError("Stored contact-page settings are invalid.");
   return Object.freeze({
@@ -59,7 +65,7 @@ export function settingsFromRow(row: Omit<SettingsRow, "businessReceiptEmail">):
     contactPageEmail: email.email, contactPageEmailVisible: row.contactPageEmailVisible,
     supportContacts: contacts?.ok ? contacts.contacts : null,
     messageTemplates: messages?.ok ? messages.settings : defaultMessageTemplates,
-    communityVisible: row.communityVisible, communityLinks: communityLinksWithDefaults(community.data),
+    communityVisible: row.communityVisible, communityLinks: communityLinksWithDefaults(community.data), ...communityReminders,
     paymentAlertsEnabled: row.paymentAlertsEnabled ?? false, paymentAlertRepeats: row.paymentAlertRepeats ?? 1,
     paymentNote: row.paymentNote, reviewTime: row.reviewTime,
     trialDays: row.trialDays, screenshotRetentionDays: row.screenshotRetentionDays,

@@ -69,7 +69,8 @@ async function noOverflow(page, scope = "body") {
 
 const invitationSelector = "dialog[data-community-invitation]";
 const confirmationSelector = "dialog[data-community-confirmation]";
-const reminderInterval = 86_400_000;
+const standardInterval = 12 * 3_600_000;
+const weeklyInterval = 7 * 86_400_000;
 const fixtureTime = Date.parse("2026-11-26T09:00:00Z");
 
 async function noAutomaticDialog(page) {
@@ -133,51 +134,37 @@ async function verifyInvitations(page, origin, intercept, { screenshotDirectory 
     await noOverflow(primary, invitationSelector);
     if (screenshotDirectory) await primary.screenshot({ path: resolve(screenshotDirectory, "community-invitation-dark-320.png") });
     await invite.getByRole("button", { name: "Close", exact: true }).click();
+    await returnToApp(primary);
+    await noAutomaticDialog(primary);
+    await primary.evaluate(() => { window.__testCommunityVisit = true; });
+    await primary.locator("[data-community-fixture-navigation]").click();
+    await primary.waitForURL(/\/en\/matches$/u);
+    assert.equal(await primary.evaluate(() => window.__testCommunityVisit), true);
+    await noAutomaticDialog(primary);
+
     const secondTab = await guestDevice.newPage();
     await secondTab.clock.setFixedTime(fixtureTime);
     await secondTab.goto(origin, { waitUntil: "domcontentloaded" });
-    await noAutomaticDialog(secondTab);
+    await secondTab.locator(invitationSelector).waitFor({ state: "visible" });
     await secondTab.close();
-    await primary.clock.setFixedTime(fixtureTime + reminderInterval - 1);
-    await primary.reload({ waitUntil: "domcontentloaded" });
-    await noAutomaticDialog(primary);
-    await primary.clock.setFixedTime(fixtureTime + reminderInterval);
     await primary.reload({ waitUntil: "domcontentloaded" });
     const declined = await openFromInvitation(primary, "whatsapp-group");
     await declined.getByRole("button", { name: "No", exact: true }).click();
-    await primary.reload({ waitUntil: "domcontentloaded" });
     await noAutomaticDialog(primary);
-    await primary.clock.setFixedTime(fixtureTime + 2 * reminderInterval);
     await primary.reload({ waitUntil: "domcontentloaded" });
     const accepted = await openFromInvitation(primary, "whatsapp-channel", { reload: true });
     if (screenshotDirectory) await primary.screenshot({ path: resolve(screenshotDirectory, "community-confirmation-dark-320.png") });
     await accepted.getByRole("button", { name: "Yes", exact: true }).click();
     await accepted.waitFor({ state: "hidden" });
-    await primary.clock.setFixedTime(fixtureTime + 3 * reminderInterval);
-    await primary.reload({ waitUntil: "domcontentloaded" });
     await noAutomaticDialog(primary);
+    assert.equal(await primary.evaluate(() => localStorage.getItem("goal-hint-community-guest-v1")), null);
+    await primary.reload({ waitUntil: "domcontentloaded" });
+    await invite.getByRole("button", { name: "Close", exact: true }).click();
 
     await scenario(primary, origin, { invitationAccount: "member-201" });
-    const reconciled = primary.waitForResponse(response => new URL(response.url()).pathname === "/api/account/community"
-      && response.request().postDataJSON().action === "reconcile");
-    await returnToApp(primary);
-    assert.equal((await reconciled).ok(), true);
-    assert.equal((await accountAction(primary, origin, { action: "status" })).joined, true);
-
-    await scenario(other, origin, { invitationAccount: "member-201" });
-    await other.goto(origin, { waitUntil: "domcontentloaded" });
-    await noAutomaticDialog(other);
-    await scenario(primary, origin, guest);
-    await primary.reload({ waitUntil: "domcontentloaded" });
-    await noAutomaticDialog(primary);
-    await scenario(primary, origin, { invitationAccount: "member-203" });
     await primary.reload({ waitUntil: "domcontentloaded" });
     await invite.getByRole("button", { name: "Close", exact: true }).click();
-    assert.equal((await accountAction(primary, origin, { action: "status" })).joined, false, "the guest confirmation transfers once");
-    await scenario(primary, origin, guest);
-    await primary.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
-    await primary.reload({ waitUntil: "domcontentloaded" });
-    await invite.getByRole("button", { name: "Close", exact: true }).click();
+    assert.equal((await accountAction(primary, origin, { action: "status" })).joined, false, "guest responses do not identify members");
 
     await scenario(primary, origin, { invitationAccount: "member-202", invitationTime: fixtureTime });
     await primary.setViewportSize({ width: 1440, height: 980 });
@@ -188,7 +175,8 @@ async function verifyInvitations(page, origin, intercept, { screenshotDirectory 
     await noOverflow(primary, invitationSelector);
     if (screenshotDirectory) await primary.screenshot({ path: resolve(screenshotDirectory, "community-invitation-light-1440.png") });
     await scenario(other, origin, { invitationAccount: "member-202" });
-    await other.reload({ waitUntil: "domcontentloaded" });
+    await other.clock.setFixedTime(fixtureTime);
+    await other.goto(origin, { waitUntil: "domcontentloaded" });
     await noAutomaticDialog(other);
     const no = await openFromInvitation(primary, "whatsapp-channel");
     if (screenshotDirectory) await primary.screenshot({ path: resolve(screenshotDirectory, "community-confirmation-light-1440.png") });
@@ -196,19 +184,31 @@ async function verifyInvitations(page, origin, intercept, { screenshotDirectory 
     await no.waitFor({ state: "hidden" });
     await primary.reload({ waitUntil: "domcontentloaded" });
     await noAutomaticDialog(primary);
-    await scenario(primary, origin, { invitationTime: fixtureTime + reminderInterval });
-    await primary.clock.setFixedTime(fixtureTime + reminderInterval);
+    await scenario(primary, origin, { invitationTime: fixtureTime + standardInterval - 1 });
+    await primary.clock.setFixedTime(fixtureTime + standardInterval - 1);
     await primary.reload({ waitUntil: "domcontentloaded" });
+    await noAutomaticDialog(primary);
+    await primary.goto("about:blank");
+    await scenario(primary, origin, { invitationTime: fixtureTime + standardInterval });
+    await primary.clock.setFixedTime(fixtureTime + standardInterval);
+    await primary.goto(origin, { waitUntil: "domcontentloaded" });
     const yes = await openFromInvitation(primary, "whatsapp-group", { reload: true });
     await other.reload({ waitUntil: "domcontentloaded" });
     await noAutomaticDialog(other);
     await yes.getByRole("button", { name: "Yes", exact: true }).click();
     await yes.waitFor({ state: "hidden" });
-    await scenario(primary, origin, { invitationTime: fixtureTime + 2 * reminderInterval });
+    const weekly = fixtureTime + standardInterval + weeklyInterval;
+    await scenario(primary, origin, { invitationTime: weekly - 1 });
+    await other.clock.setFixedTime(weekly - 1);
     await other.reload({ waitUntil: "domcontentloaded" });
     await noAutomaticDialog(other);
     assert.equal((await accountAction(other, origin, { action: "status" })).joined, true);
-    return { guest: true, account: true, exactCooldown: true, returnAfterReload: true, crossDevice: true, guestReconciled: true };
+    await other.goto("about:blank");
+    await scenario(primary, origin, { invitationTime: weekly });
+    await other.clock.setFixedTime(weekly);
+    await other.goto(origin, { waitUntil: "domcontentloaded" });
+    await other.locator(invitationSelector).waitFor({ state: "visible" });
+    return { guest: true, account: true, exactCooldown: true, returnAfterReload: true, crossDevice: true, guestPrivacy: true };
   } finally {
     await Promise.all(devices.map(device => device.close()));
   }
@@ -276,17 +276,23 @@ export async function verifyCommunity(page, origin, { widths = [320, 390, 1440],
         assert.equal(await page.locator("[data-settings-save]").isDisabled(), true, "defaults are not unsaved changes");
         await noOverflow(page, "[data-community-settings]");
         if (screenshotDirectory) await page.screenshot({ path: resolve(screenshotDirectory, `community-settings-${mode}-${width}.png`) });
+        const interval = page.getByLabel("Standard interval (hours)", { exact: true });
+        assert.equal(await interval.inputValue(), "12");
+        await interval.fill("6");
         await editor.locator('[data-community-type="x"] input[type="url"]').fill("https://x.com/gh_fixture");
         await editor.locator('[data-community-type="instagram"] input[type="checkbox"]').uncheck();
         await page.getByRole("button", { name: "Undo", exact: true }).click();
+        assert.equal(await interval.inputValue(), "12");
         assert.equal(await editor.locator('[data-community-type="x"] input[type="url"]').inputValue(), "");
         assert.equal(await editor.locator('[data-community-type="instagram"] input[type="checkbox"]').isChecked(), true);
         assert.equal(await page.locator("[data-settings-save]").isDisabled(), true, "undo restores the saved configuration");
         await editor.locator('[data-community-type="x"] input[type="url"]').fill("https://x.com/gh_fixture");
         await editor.locator('[data-community-type="instagram"] input[type="checkbox"]').uncheck();
+        await interval.fill("6");
         await save(page);
         let configuration = await publicConfiguration(page, origin);
         assert.equal(configuration.visible, true);
+        assert.equal(configuration.reminderVersion, "6:7:3");
         assert.equal(configuration.links.length, 5);
         assert.equal(configuration.links.find(link => link.type === "x").url, "https://x.com/gh_fixture");
         assert.equal(configuration.links.some(link => link.type === "instagram"), false, "hidden destination is omitted from the public API");
@@ -313,10 +319,11 @@ export async function verifyCommunity(page, origin, { widths = [320, 390, 1440],
         await page.locator("#settings-tab-community").click();
         assert.equal(await editor.locator('[data-community-type="x"] input[type="url"]').inputValue(), "https://x.com/gh_fixture");
         assert.equal(await editor.locator('[data-community-type="instagram"] input[type="checkbox"]').isChecked(), false);
+        assert.equal(await interval.inputValue(), "6");
         await page.locator("#setting-communityVisible").uncheck();
         await save(page);
         configuration = await publicConfiguration(page, origin);
-        assert.deepEqual(configuration, { visible: false, links: [] }, "master visibility hides links from public responses");
+        assert.deepEqual(configuration, { visible: false, links: [], reminderVersion: "" }, "master visibility hides links from public responses");
         await scenario(page, origin, { role: "visitor" });
         const publicResponse = page.waitForResponse(response => new URL(response.url()).pathname === "/api/community");
         await page.goto(origin, { waitUntil: "domcontentloaded" });
@@ -329,7 +336,7 @@ export async function verifyCommunity(page, origin, { widths = [320, 390, 1440],
 
     await scenario(page, origin, { reset: "1", scenario: "configured", role: "active" });
     const defaultAccount = await accountAction(page, origin, { action: "status" });
-    await accountAction(page, origin, { action: "reconcile", accountKey: defaultAccount.accountKey });
+    await accountAction(page, origin, { action: "claim", accountKey: defaultAccount.accountKey, attemptId: crypto.randomUUID() });
     await page.goto(origin, { waitUntil: "domcontentloaded" });
     const configuredDialog = await openCommunity(page, widths.at(-1));
     const configuredLinks = await configuredDialog.locator("a[data-community-type]").evaluateAll(elements => elements.map(element => ({ href: element.href, text: element.textContent })));
@@ -338,7 +345,7 @@ export async function verifyCommunity(page, origin, { widths = [320, 390, 1440],
     await page.keyboard.press("Escape");
 
     await scenario(page, origin, { scenario: "all-hidden", role: "visitor" });
-    assert.deepEqual(await publicConfiguration(page, origin), { visible: true, links: [] });
+    assert.deepEqual(await publicConfiguration(page, origin), { visible: true, links: [], reminderVersion: "12:7:3" });
     await page.goto(origin, { waitUntil: "domcontentloaded" });
     const emptyDialog = await openCommunity(page, widths.at(-1));
     assert.equal(await emptyDialog.locator("[data-community-type]").count(), 0, "disabled channels never reappear as defaults");

@@ -1,6 +1,54 @@
 import { z } from "zod";
 
-export const communityReminderIntervalMs = 86_400_000;
+const hourMs = 3_600_000;
+const dayMs = 24 * hourMs;
+export const communityActivityWindowDays = 7;
+
+export const communityReminderRanges = {
+  communityStandardReminderHours: { min: 1, max: 168, default: 12 },
+  communityWeeklyReminderDays: { min: 1, max: 90, default: 7 },
+  communityFrequentVisitDays: { min: 1, max: communityActivityWindowDays, default: 3 },
+} as const;
+export type CommunityReminderField = keyof typeof communityReminderRanges;
+export type CommunityReminderSettings = Readonly<Record<CommunityReminderField, number>>;
+export const communityReminderFields = Object.keys(communityReminderRanges) as CommunityReminderField[];
+export const defaultCommunityReminders: CommunityReminderSettings = {
+  communityStandardReminderHours: communityReminderRanges.communityStandardReminderHours.default,
+  communityWeeklyReminderDays: communityReminderRanges.communityWeeklyReminderDays.default,
+  communityFrequentVisitDays: communityReminderRanges.communityFrequentVisitDays.default,
+};
+
+export function validCommunityReminder(field: CommunityReminderField, value: unknown): value is number {
+  const { min, max } = communityReminderRanges[field];
+  return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
+}
+
+export const communityActivityDay = (time: number) => Math.floor(time / dayMs);
+export function recentCommunityActivityDays(activity: unknown, today: number): readonly number[] {
+  if (!Array.isArray(activity)) return [];
+  return [...new Set(activity.filter((day): day is number =>
+    Number.isInteger(day) && day <= today && day > today - communityActivityWindowDays))];
+}
+
+type CommunityInvitationHistory = {
+  communityInvitedAt: Date | null;
+  communityPreviousInvitedAt: Date | null;
+  communityJoinedAt: Date | null;
+  communityActivityDays: unknown;
+};
+
+/** Returns the next eligible instant, accounting for historical invitation and membership records. */
+export function communityInvitationRetryAt(now: number, history: CommunityInvitationHistory, settings: CommunityReminderSettings): number | null {
+  const last = history.communityInvitedAt ?? history.communityJoinedAt;
+  if (last === null) return null;
+  const today = communityActivityDay(now);
+  const activityDays = new Set([...recentCommunityActivityDays(history.communityActivityDays, today), today]);
+  if (history.communityJoinedAt || activityDays.size >= settings.communityFrequentVisitDays) {
+    return last.getTime() + settings.communityWeeklyReminderDays * dayMs;
+  }
+  const previous = history.communityPreviousInvitedAt;
+  return Math.max(last.getTime() + settings.communityStandardReminderHours * hourMs, previous ? previous.getTime() + dayMs : 0);
+}
 
 export const communityDestinations = [
   { type: "whatsapp-group", label: "WhatsApp Group", description: "Join the conversation", action: "Join", placeholder: "https://chat.whatsapp.com/…" },

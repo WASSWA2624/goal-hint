@@ -40,7 +40,10 @@ export function PrivacyContent({ locale }: { locale: string }) {
         <BodyText>{messages.text("privacy.storage.memory")}</BodyText>
       </>}
       {id === "release" && <ul>{privacyNotice.blockers.map((blocker) => <li key={blocker}><BodyText>{messages.text(`privacy.blocker.${blocker}`)}</BodyText></li>)}</ul>}
-      {id === "tracking" && <AnalyticsChoices />}
+      {id === "tracking" && <>
+        <BodyText>{messages.text("privacy.tracking.communications")}</BodyText>
+        <AnalyticsChoices />
+      </>}
       {id === "choices" && <>
         <TextLink href={informationHref("contact", locale)} prefetch={false}>{messages.text("contact.link")}</TextLink>
         <TextLink href="https://pdpo.go.ug/" prefetch={false}>{messages.text("privacy.choices.pdpoLink")}</TextLink>

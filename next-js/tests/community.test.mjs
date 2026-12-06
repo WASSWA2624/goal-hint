@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { communityLinksSchema, communityLinksWithDefaults, defaultCommunityLinks, publicCommunityLinks, validCommunityUrl } from "../src/domain/community.ts";
+import { communityActivityDay, communityInvitationRetryAt, defaultCommunityReminders, recentCommunityActivityDays, communityLinksSchema, communityLinksWithDefaults, defaultCommunityLinks, publicCommunityLinks, validCommunityUrl } from "../src/domain/community.ts";
 import { defaultSubscriptionSettings, parseSettingsChanges } from "../src/domain/subscription-settings.ts";
 import { createCommunityHandler } from "../src/server/members/community-http.ts";
 
@@ -55,13 +55,13 @@ test("the public community endpoint serves defaults without authentication and n
   const response = await GET();
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
-  assert.deepEqual(await response.json(), { visible: true, links: defaultCommunityLinks });
+  assert.deepEqual(await response.json(), { visible: true, links: defaultCommunityLinks, reminderVersion: "12:7:3" });
   state.settings.communityLinks = communityLinksWithDefaults([{ type: "x", url: "https://x.com/test_profile", enabled: false }]);
   const visible = await (await GET()).json();
   assert.equal(visible.links.length, 5);
   assert.equal(JSON.stringify(visible).includes("test_profile"), false);
   state.settings.communityVisible = false;
-  assert.deepEqual(await (await GET()).json(), { visible: false, links: [] });
+  assert.deepEqual(await (await GET()).json(), { visible: false, links: [], reminderVersion: "" });
 });
 
 test("unavailable or stale settings return retryable failure instead of reopening default public links", async () => {
@@ -72,4 +72,29 @@ test("unavailable or stale settings return retryable failure instead of reopenin
     assert.equal(Object.hasOwn(await response.json(), "links"), false);
   }
   assert.equal((await createCommunityHandler(async () => { throw new Error("storage failure"); })()).status, 503);
+});
+
+test("Community settings validate independently and preserve the default reminder cadence", () => {
+  for (const [key, value] of Object.entries(defaultCommunityReminders)) {
+    assert.equal(defaultSubscriptionSettings[key], value);
+    assert.deepEqual(parseSettingsChanges({ [key]: value }), { ok: true, changes: { [key]: value } });
+    for (const invalid of [null, "1", 0, 1.5, 1_000]) assert.equal(parseSettingsChanges({ [key]: invalid }).ok, false);
+  }
+});
+
+test("registered reminders use rolling account claim times, with weekly precedence and legacy join support", () => {
+  const now = Date.parse("2026-12-06T16:30:00Z"), hour = 3_600_000, day = 24 * hour;
+  const history = { communityInvitedAt: new Date(now - 2 * hour), communityPreviousInvitedAt: new Date(now - 12 * hour),
+    communityJoinedAt: null, communityActivityDays: [] };
+  const next = (override = {}, settings = defaultCommunityReminders) => communityInvitationRetryAt(now, { ...history, ...override }, settings);
+  assert.equal(next(), now + 12 * hour, "the rolling two-per-day cap can outlast the interval");
+  assert.equal(next({ communityPreviousInvitedAt: null }), now + 10 * hour);
+  assert.equal(next({ communityPreviousInvitedAt: null }, { ...defaultCommunityReminders, communityStandardReminderHours: 1 }), now - hour);
+  assert.equal(next({}, { ...defaultCommunityReminders, communityStandardReminderHours: 1 }), now + 12 * hour);
+  const today = communityActivityDay(now);
+  assert.equal(next({ communityActivityDays: [today - 1, today - 6] }), now - 2 * hour + 7 * day);
+  assert.equal(next({ communityActivityDays: [today - 1, today - 1, today - 7, today + 1] }), now + 12 * hour);
+  assert.equal(next({ communityJoinedAt: new Date(now) }), now - 2 * hour + 7 * day);
+  assert.equal(next({ communityInvitedAt: null, communityJoinedAt: new Date(now - 4 * day) }), now + 3 * day);
+  assert.deepEqual(recentCommunityActivityDays([today, today, today - 1, today - 7, null, "bad"], today), [today, today - 1]);
 });

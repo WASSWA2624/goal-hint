@@ -22,6 +22,8 @@ export const ownerAuditActions = Object.freeze([
   "member_bulk_grant", "trial_override_changed", "paid_access_override_changed", "user_access_reset",
   "payment_submitted", "payment_rejected", "payment_sms_attempted", "payment_sms_resent", "payment_sms_dismissed", "trial_requested", "uploads_busy",
   "credit_spent", "credit_renewed", "credit_adjusted", "credit_forfeited", "auto_renew_changed",
+  "communication_saved", "communication_published", "communication_status_changed", "communication_duplicated", "communication_deleted",
+  "communication_preset_saved", "communication_preset_deleted", "communication_settings_changed",
 ] as const);
 export type OwnerAuditAction = (typeof ownerAuditActions)[number];
 
@@ -35,7 +37,7 @@ export type OwnerAuditEntry = Readonly<{
   action: OwnerAuditAction;
   /** A member account the action concerns (no foreign key, so the row outlives a purge); none in 058. */
   accountId?: string | null;
-  targetType: "owner-session" | "settings" | "plan" | "access-code" | "member" | "member-session" | "payment" | "password-request";
+  targetType: "owner-session" | "settings" | "plan" | "access-code" | "member" | "member-session" | "payment" | "password-request" | "communication" | "communication-preset";
   targetId: string;
   details: Readonly<Record<string, unknown>>;
 }>;

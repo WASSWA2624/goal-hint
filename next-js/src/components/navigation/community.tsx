@@ -9,16 +9,24 @@ import { communityDestinations, communityLinksSchema, type CommunityLink } from 
 import { startRequestDeadline } from "@/domain/request-deadline";
 import { createMessages } from "@/i18n/messages";
 
-type CommunitySnapshot = Readonly<{ visible: boolean; links: readonly CommunityLink[] }>;
+type CommunitySnapshot = Readonly<{
+  visible: boolean; links: readonly CommunityLink[]; invitationsAvailable: boolean; reminderVersion: string;
+}>;
 // Resolve public visibility before showing channels, including those awaiting a link.
-const initial: CommunitySnapshot = { visible: false, links: [] };
+const initial: CommunitySnapshot = { visible: false, links: [], invitationsAvailable: false, reminderVersion: "" };
 let snapshot = initial, loading = false, refreshPending = false, checkedAt = 0;
 let timer: ReturnType<typeof setInterval> | undefined;
 const listeners = new Set<() => void>();
+function publish(next: CommunitySnapshot) {
+  if (JSON.stringify(next) === JSON.stringify(snapshot)) return;
+  snapshot = next;
+  for (const listener of listeners) listener();
+}
 async function refresh(force = false) {
   if (loading) { refreshPending ||= force; return; }
   if (!force && Date.now() - checkedAt < 30_000) return;
   loading = true;
+  let confirmed = false;
   const controller = new AbortController(), clearDeadline = startRequestDeadline(controller);
   try {
     const response = await fetch("/api/community", { cache: "no-store", signal: controller.signal });
@@ -28,15 +36,14 @@ async function refresh(force = false) {
     // The API already removed hidden destinations. Never fill them back in on the client.
     const parsed = communityLinksSchema.safeParse(body.links);
     if (!parsed.success) return;
-    const next: CommunitySnapshot = { visible: body.visible, links: body.visible ? parsed.data.filter(link => link.enabled) : [] };
+    confirmed = true;
     checkedAt = Date.now();
-    if (JSON.stringify(next) !== JSON.stringify(snapshot)) {
-      snapshot = next;
-      for (const listener of listeners) listener();
-    }
+    publish({ visible: body.visible, links: body.visible ? parsed.data.filter(link => link.enabled) : [],
+      invitationsAvailable: body.visible, reminderVersion: "reminderVersion" in body && typeof body.reminderVersion === "string" ? body.reminderVersion : "" });
   } catch { /* Keep the last confirmed visibility during a temporary network failure. */ }
   finally {
     clearDeadline();
+    if (!confirmed && snapshot.invitationsAvailable) publish({ ...snapshot, invitationsAvailable: false });
     loading = false;
     if (refreshPending) { refreshPending = false; void refresh(true); }
   }

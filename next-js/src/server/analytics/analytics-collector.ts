@@ -5,7 +5,9 @@ import { classifyChannel, normalizeFreeText, normalizeLanguage, normalizeSearchT
   summarizeClient } from "../../domain/analytics-classify.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import type { AnalyticsConfig } from "./analytics-config.ts";
-import { timeZoneCountries } from "./analytics-timezones.ts";
+import { resolveLocation, type EdgeLocation } from "./analytics-location.ts";
+
+export { resolveLocation } from "./analytics-location.ts";
 
 export type CollectContext = Readonly<{
   userAgent: string;
@@ -13,7 +15,7 @@ export type CollectContext = Readonly<{
   mobileHint: boolean | null;
   /** The site's own host, so internal navigation is never recorded as a referrer. */
   host: string;
-  edge: Readonly<{ country: string | null; city: string | null }> | null;
+  edge: EdgeLocation;
 }>;
 
 export type CollectResult = Readonly<{ accepted: number; dropped: number; reason?: "unknown-session" | "visitor-mismatch" | "expired-session" }>;
@@ -27,17 +29,6 @@ const nonEmpty = (value: string | undefined, maximum: number) => {
   const text = value === undefined ? "" : normalizeFreeText(value, maximum);
   return text.length > 0 ? text : null;
 };
-
-/** Approximate location: a trusted edge header when configured, otherwise the browser's IANA time zone. */
-export function resolveLocation(timeZone: string | undefined, edge: CollectContext["edge"]) {
-  const country = edge?.country?.toUpperCase();
-  if (country && /^[A-Z]{2}$/.test(country) && !["XX", "T1"].includes(country)) {
-    return { country, city: edge?.city ? normalizeFreeText(edge.city, 96) || null : null, geoSource: "edge" };
-  }
-  const zoneCountry = timeZone ? timeZoneCountries[timeZone] : undefined;
-  if (!zoneCountry || !timeZone) return { country: null, city: null, geoSource: "unknown" };
-  return { country: zoneCountry, city: (timeZone.split("/").pop() ?? "").replace(/_/g, " ").slice(0, 96) || null, geoSource: "timezone" };
-}
 
 export function createAnalyticsCollector({ database, config, now = Date.now }: { database: DatabaseRuntime; config: AnalyticsConfig; now?: () => number }) {
   return Object.freeze({

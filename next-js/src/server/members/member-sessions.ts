@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { communityActivityDay } from "../../domain/community.ts";
 import { isCanonicalPhone } from "../../domain/phone.ts";
 import { validReferralCode } from "../../domain/referrals.ts";
 import type { AnalyticsConfig } from "../analytics/analytics-config.ts";
@@ -22,7 +23,7 @@ export const memberCookieName = (production: boolean) => `${production ? "__Host
 
 export type MemberIdentity = Readonly<{ tokenHash: string; accountId: string; phone: string; blocked: boolean;
   expiresAt: Date; administrator?: boolean; phoneVerified?: boolean; whatsappNotificationsAt?: Date | null; referralCode?: string;
-  paidAccessOverride?: boolean }>;
+  paidAccessOverride?: boolean; communityActivityRecorded?: boolean }>;
 export type SessionVerificationOptions = Readonly<{ touch?: boolean }>;
 export type MemberSignIn = Readonly<{ status: "signed-in"; token: string }> | Readonly<{ status: "busy" }>;
 
@@ -108,6 +109,8 @@ export function createMemberSessions({ database, config, now = Date.now, adminPh
       const blocked = blockedAt !== null;
       return { tokenHash: hash, accountId: row.accountId, phone: row.account.phone, blocked,
         expiresAt: row.expiresAt, phoneVerified: !!phoneVerifiedAt,
+        ...(Array.isArray(row.account.communityActivityDays) && row.account.communityActivityDays.includes(communityActivityDay(+at))
+          ? { communityActivityRecorded: true } : {}),
         whatsappNotificationsAt: row.account.whatsappNotificationsAt ?? null, ...(administrator ? { administrator: true } : {}),
         ...(!blocked && !administrator && paidAccessOverride ? { paidAccessOverride: true } : {}),
         ...(!blocked && phoneVerifiedAt && validReferralCode(referralCode) ? { referralCode } : {}) };

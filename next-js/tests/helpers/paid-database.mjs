@@ -50,6 +50,7 @@ export async function paidDatabase({ seedPlans = false, beforeCheckout, database
     await root.query(await readFile(new URL("../../prisma/migrations/20261129120000_individual_trial_override/migration.sql", import.meta.url), "utf8"));
     await root.query(await readFile(new URL("../../prisma/migrations/20261203130000_individual_paid_access_override/migration.sql", import.meta.url), "utf8"));
     await root.query(await readFile(new URL("../../prisma/migrations/20261203150000_business_receipt_email/migration.sql", import.meta.url), "utf8"));
+    await root.query(await readFile(new URL("../../prisma/migrations/20261207090000_communications/migration.sql", import.meta.url), "utf8"));
     const password = randomBytes(24).toString("hex");
     await root.query(`CREATE USER 'paid_application'@'127.0.0.1' IDENTIFIED BY '${password}'`);
     const deletable = new Set(["MemberAccount", "MemberSession", "MemberVerification", "MemberPasswordResetRequest", "SubscriptionPlan", "PaymentSubmission", "PaymentScreenshot", "AccessCode", "OwnerAuditEvent", "RateLimitBucket", "PaymentNotificationOutbox", "SlipConfiguration", "MemberNotification"]);
@@ -62,6 +63,11 @@ export async function paidDatabase({ seedPlans = false, beforeCheckout, database
     await root.query(`GRANT SELECT, INSERT ON ${instance.databaseName}.SlipNumber TO 'paid_application'@'127.0.0.1'`);
     for (const table of ["PaymentReviewEvent", "PaymentAlertEndpoint", "PaymentAlertDelivery"])
       await root.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ${instance.databaseName}.${table} TO 'paid_application'@'127.0.0.1'`);
+    for (const table of ["Communication", "CommunicationPreset", "CommunicationDelivery"])
+      await root.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ${instance.databaseName}.${table} TO 'paid_application'@'127.0.0.1'`);
+    for (const table of ["CommunicationSettings", "CommunicationGuestStats"])
+      await root.query(`GRANT SELECT, INSERT, UPDATE ON ${instance.databaseName}.${table} TO 'paid_application'@'127.0.0.1'`);
+    await root.query(`GRANT SELECT, INSERT, DELETE ON ${instance.databaseName}.CommunicationImage TO 'paid_application'@'127.0.0.1'`);
     const url = `mysql://paid_application:${password}@127.0.0.1:${instance.port}/${instance.databaseName}`;
     database = createDatabase(parseRuntimePolicy(costTestEnvironment(url, instance.url)));
     const secret = randomBytes(32);

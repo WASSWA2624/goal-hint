@@ -263,7 +263,7 @@ export function AnalyticsDashboard({ today, initial }: { today: ReportingDate; i
                 <ColumnChart label="Visitors by number of visits" format={count}
                   columns={report.breakdowns.frequency.map((row) => ({ label: String(row.label).replace(" visits", "").replace(" visit", ""), value: Number(row.visitors) }))} />
               </Panel>
-              <WidePanel $busy={busy}>
+              <WidePanel $busy={busy} id="visits-by-hour">
                 <PanelHeader><h2>When visits start</h2><p>Weekday and hour, East Africa Time</p></PanelHeader>
                 <Heatmap grid={report.heatmap} format={count} />
               </WidePanel>

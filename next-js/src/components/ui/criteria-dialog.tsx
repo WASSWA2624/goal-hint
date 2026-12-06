@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
 import styled, { css } from "styled-components";
 import { createMessages } from "@/i18n/messages";
 import { media } from "@/styles/theme";
@@ -51,6 +51,14 @@ const Dialog = styled.dialog`
 
   &[open] { display: flex; flex-direction: column; }
   &::backdrop { background: ${({ theme }) => theme.color.scrim}; }
+  &[data-embedded] {
+    position: relative; inset: auto; margin: 0;
+    inline-size: min(var(--gh-size-120), 100%); max-inline-size: 100%; max-block-size: 100%;
+  }
+  &[data-safe-viewport] {
+    max-inline-size: calc(100vw - var(--gh-size-6) - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+    max-block-size: calc(100dvh - var(--gh-size-6) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  }
 
   &[data-enhanced="true"][data-dialog-window] {
     ${media.belowDesktop} { ${maximizedWindow} }
@@ -180,6 +188,10 @@ export type CriteriaDialogProps = Readonly<{
   className?: string;
   locale?: string | undefined;
   windowControls?: boolean;
+  embedded?: boolean;
+  onOpened?: () => void;
+  mayOpen?: () => boolean;
+  onDeferred?: () => void;
   dataAttributes?: Readonly<Record<`data-${string}`, string>>;
   busy?: boolean;
   dismissOnEscape?: boolean;
@@ -191,7 +203,7 @@ export type CriteriaDialogProps = Readonly<{
 /** Native modality and focus handling, retaining inline GET-form fields without JavaScript. */
 export function CriteriaDialog({ id, group, title, open, onCancel, onApply, onReset, applyLabel, cancelLabel, closeLabel, closeButtonRef, resetLabel,
   beforeBody, children, className, locale, windowControls = false, dataAttributes, busy = false, dismissOnEscape = true, hideClose = false, hideFooter = false,
-  applyDisabled = false, footer }: CriteriaDialogProps) {
+  applyDisabled = false, footer, embedded = false, onOpened, mayOpen, onDeferred }: CriteriaDialogProps) {
   const root = useRef<HTMLDialogElement>(null);
   const enhanced = useSyncExternalStore(subscribe, supportsModalDialog, serverSnapshot);
   const [maximized, setMaximized] = useState(false);
@@ -201,12 +213,21 @@ export function CriteriaDialog({ id, group, title, open, onCancel, onApply, onRe
   const close = !hideClose && <CloseButton ref={closeButtonRef} type="button" variant="quiet" aria-label={closeLabel}
     disabled={busy} onClick={onCancel}><CloseIcon /></CloseButton>;
 
+  const beforeOpen = useEffectEvent(() => {
+    if (!mayOpen || mayOpen()) return true;
+    onDeferred?.();
+    return false;
+  });
+  const opened = useEffectEvent(() => onOpened?.());
+
   useEffect(() => {
     const element = root.current;
-    if (!element || !enhanced) return;
+    if (!element || !enhanced || embedded) return;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (open && !element.open) {
+      if (!beforeOpen()) return;
       element.showModal();
+      opened();
       element.querySelector<HTMLElement>('input:not([type="hidden"]):not(:disabled), select:not(:disabled):not([aria-hidden="true"]), textarea:not(:disabled), button[data-select-trigger]:not(:disabled)')?.focus();
     } else if (!open && element.open) element.close();
     return () => {
@@ -214,10 +235,11 @@ export function CriteriaDialog({ id, group, title, open, onCancel, onApply, onRe
       // React may already have removed a conditionally rendered dialog.
       if (open && opener?.isConnected) opener.focus({ preventScroll: true });
     };
-  }, [enhanced, open]);
+  }, [embedded, enhanced, open]);
 
-  return <Dialog {...dataAttributes} id={id} ref={root} className={className} open={enhanced ? undefined : true}
-    aria-labelledby={titleId} aria-busy={busy} data-criteria-dialog="" data-slip-criteria-group={group} data-enhanced={enhanced ? "true" : "false"}
+  return <Dialog {...dataAttributes} id={id} ref={root} className={className} open={embedded ? open : enhanced ? undefined : true}
+    data-embedded={embedded ? "" : undefined}
+    aria-labelledby={titleId} aria-busy={busy} data-criteria-dialog="" data-slip-criteria-group={group} data-enhanced={enhanced || embedded ? "true" : "false"}
     data-dialog-window={windowControls ? "" : undefined} data-dialog-maximized={windowControls ? maximized : undefined}
     onCancel={(event) => {
       if (event.target !== event.currentTarget) return;

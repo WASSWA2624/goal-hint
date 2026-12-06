@@ -1,5 +1,5 @@
 import { authCopy } from "../i18n/messages/auth.ts";
-import { communityLinksSchema, defaultCommunityLinks, type CommunityLink } from "./community.ts";
+import { communityLinksSchema, communityReminderRanges, defaultCommunityLinks, defaultCommunityReminders, validCommunityReminder, type CommunityLink, type CommunityReminderSettings } from "./community.ts";
 import { normalizePhone, outsideUgandaHint, phoneHint } from "./phone.ts";
 import { validMobilePhone, validUgandanMobilePhone } from "./phone-mobile.ts";
 import { hasPublicPhoneSupport, supportContactsOf, type SupportContact } from "./support-contacts.ts";
@@ -70,7 +70,7 @@ export type SubscriptionSettings = Readonly<{
   lastMembersPurgeAt: string | null;
   updatedAt: string | null;
   updatedBy: string | null;
-}>;
+}> & CommunityReminderSettings;
 
 export function effectiveSubscriptionSettings(settings: SubscriptionSettings, override?: boolean): SubscriptionSettings;
 export function effectiveSubscriptionSettings(settings: SubscriptionSettings | null | undefined, override?: boolean): SubscriptionSettings | null | undefined;
@@ -89,7 +89,7 @@ export const defaultSubscriptionSettings: SubscriptionSettings = Object.freeze({
   contactPhone: null, whatsappPhone: null,
   contactPageEmail: contactNotice.email, contactPageEmailVisible: true,
   supportContacts: null, messageTemplates: defaultMessageTemplates,
-  communityVisible: true, communityLinks: defaultCommunityLinks, paymentAlertsEnabled: false, paymentAlertRepeats: 1,
+  communityVisible: true, communityLinks: defaultCommunityLinks, ...defaultCommunityReminders, paymentAlertsEnabled: false, paymentAlertRepeats: 1,
   paymentNote: null, reviewTime: null,
   trialDays: settingsRules.trialDays.default,
   screenshotRetentionDays: settingsRules.screenshotRetentionDays.default,
@@ -99,7 +99,7 @@ export const defaultSubscriptionSettings: SubscriptionSettings = Object.freeze({
 /** The fields the Settings form saves; the mode has its own two-tap control. */
 const subscriptionSettingFields = Object.freeze(["mtnEnabled", "mtnNumber", "mtnName", "mtnMenuShortcut", "airtelEnabled", "airtelNumber", "airtelName",
   "airtelMenuShortcut", "copyFormat", "contactPhone", "whatsappPhone", "paymentNote", "reviewTime", "trialDays",
-  "screenshotRetentionDays", "supportContacts", "messageTemplates", "communityVisible", "communityLinks", "paymentAlertsEnabled", "paymentAlertRepeats", "contactPageEmail", "contactPageEmailVisible"] as const);
+  "screenshotRetentionDays", "supportContacts", "messageTemplates", "communityVisible", "communityLinks", "communityStandardReminderHours", "communityWeeklyReminderDays", "communityFrequentVisitDays", "paymentAlertsEnabled", "paymentAlertRepeats", "contactPageEmail", "contactPageEmailVisible"] as const);
 export const editableSettingFields = Object.freeze([...subscriptionSettingFields, "businessReceiptEmail"] as const);
 export type EditableSettingField = (typeof editableSettingFields)[number];
 type SubscriptionSettingField = (typeof subscriptionSettingFields)[number];
@@ -111,7 +111,7 @@ export type SettingsChanges = Partial<Pick<SubscriptionSettings, SubscriptionSet
  */
 export const identitySettingFields = Object.freeze(["mtnNumber", "mtnName", "mtnMenuShortcut", "airtelNumber", "airtelName",
   "airtelMenuShortcut", "contactPhone", "whatsappPhone"] as const);
-export const protectedSettingFields = Object.freeze([...identitySettingFields, "mtnEnabled", "airtelEnabled", "supportContacts", "messageTemplates", "communityVisible", "communityLinks", "paymentAlertsEnabled", "contactPageEmail", "contactPageEmailVisible", "businessReceiptEmail"] as const);
+export const protectedSettingFields = Object.freeze([...identitySettingFields, "mtnEnabled", "airtelEnabled", "supportContacts", "messageTemplates", "communityVisible", "communityLinks", "communityStandardReminderHours", "communityWeeklyReminderDays", "communityFrequentVisitDays", "paymentAlertsEnabled", "contactPageEmail", "contactPageEmailVisible", "businessReceiptEmail"] as const);
 export type ProtectedSettingField = (typeof protectedSettingFields)[number];
 export const isProtectedSettingField = <Field extends string>(field: Field): field is Field & ProtectedSettingField =>
   (protectedSettingFields as readonly string[]).includes(field);
@@ -135,6 +135,9 @@ export const settingLabels: Readonly<Record<EditableSettingField, string>> = Obj
   messageTemplates: "Message templates",
   communityVisible: "Show Community to the public",
   communityLinks: "Community links",
+  communityStandardReminderHours: "Standard interval (hours)",
+  communityWeeklyReminderDays: "Frequent or joined interval (days)",
+  communityFrequentVisitDays: "Days active to count as frequent",
   paymentAlertsEnabled: "Payment alerts",
   paymentAlertRepeats: "Foreground sound repeats",
   paymentNote: "Extra payment note",
@@ -221,6 +224,10 @@ export function parseSettingsChanges(input: unknown): ParsedChanges {
     } else if (key === "communityVisible") {
       if (typeof value === "boolean") changes[key] = value;
       else errors[key] = "Choose whether Community is visible to everyone.";
+    } else if (key === "communityStandardReminderHours" || key === "communityWeeklyReminderDays" || key === "communityFrequentVisitDays") {
+      const { min, max } = communityReminderRanges[key];
+      if (validCommunityReminder(key, value)) changes[key] = value;
+      else errors[key] = `Enter a whole number from ${min} to ${max}.`;
     } else if (key === "paymentAlertsEnabled" || key === "mtnEnabled" || key === "airtelEnabled") {
       if (typeof value === "boolean") changes[key] = value;
       else errors[key] = key === "paymentAlertsEnabled" ? "Choose whether to enable payment alerts." : "Choose whether to enable this payment method.";

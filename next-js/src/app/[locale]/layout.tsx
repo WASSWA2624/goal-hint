@@ -5,6 +5,7 @@ import { isSupportedLocale } from "@/i18n/locales";
 import { connection } from "next/server";
 import { headers } from "next/headers";
 import { getDiscoveryPolicy } from "@/server/seo/policy";
+import { PublicCommunications } from "@/components/communications/public-communications";
 import { OnlineRuntime } from "@/app/_components/online-runtime";
 import { AppDownloadsProvider } from "@/components/downloads/app-downloads-provider";
 import { getAppDownloads } from "@/server/downloads/catalog";
@@ -23,5 +24,5 @@ export default async function LocaleLayout({ children, params }: {
   if (!isSupportedLocale(locale)) notFound();
   await connection();
   const [downloads, requestHeaders] = await Promise.all([getAppDownloads(), headers()]);
-  return <AppDownloadsProvider initial={downloads} initialAgent={requestHeaders.get("user-agent") ?? ""} locale={locale}>{children}<OnlineRuntime /></AppDownloadsProvider>;
+  return <AppDownloadsProvider initial={downloads} initialAgent={requestHeaders.get("user-agent") ?? ""} locale={locale}>{children}<OnlineRuntime /><PublicCommunications /></AppDownloadsProvider>;
 }

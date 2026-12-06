@@ -175,7 +175,8 @@ export function createUsers(database: DatabaseRuntime, now = Date.now, config?: 
               await writeOwnerAudit(tx, { at, actor, action: "credit_forfeited", accountId: id, targetType: "member", targetId: id, details: { amountUgx: credit, walletEntryId: entry.id } });
             }
             await tx.memberAccount.update({ where: { id }, data: { phone: null, passwordHash: null, phoneVerifiedAt: null, memberAdmittedAt: null, passwordChangedAt: null, whatsappNotificationsAt: null,
-              communityJoinedAt: null, communityInvitedAt: null, communityInvitationId: null, communityAttemptId: null,
+              communityJoinedAt: null, communityInvitedAt: null, communityPreviousInvitedAt: null, communityActivityDays: Prisma.DbNull,
+              communityInvitationId: null, communityAttemptId: null,
               ownerNote: null, blockedReason: null, erasedAt: at, autoRenew: false, trialOverrideDays: null, paidAccessOverride: false,
               referralCode: null, legacyReferralCode: null } });
             await tx.memberVerification.deleteMany({ where: { accountId: id } });
@@ -183,6 +184,7 @@ export function createUsers(database: DatabaseRuntime, now = Date.now, config?: 
             // Outbox rows hold no number, but an erased account is never notified again and keeps no delivery history.
             await tx.paymentNotificationOutbox.deleteMany({ where: { accountId: id } });
             await tx.memberNotification.deleteMany({ where: { accountId: id } });
+            await tx.communicationDelivery.deleteMany({ where: { accountId: id } });
             await scrubReferralReviewEvidence(tx, id);
             break;
           }

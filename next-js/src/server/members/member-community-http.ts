@@ -1,7 +1,7 @@
 import "server-only";
 
 import { z } from "zod";
-import { communityInvitationLinks, publicCommunityLinks } from "../../domain/community.ts";
+import { communityInvitationLinks, defaultCommunityReminders, publicCommunityLinks } from "../../domain/community.ts";
 import { readJsonBody } from "../admin/admin-http.ts";
 import { json } from "../http/private-http.ts";
 import { getMemberServices, memberRefusal, memberRoute, type MemberServicesSource } from "./member-http.ts";
@@ -9,7 +9,6 @@ import { getMemberServices, memberRefusal, memberRoute, type MemberServicesSourc
 const accountKeySchema = z.string().regex(/^[0-9a-f]{64}$/u);
 const command = z.union([
   z.strictObject({ action: z.literal("status") }),
-  z.strictObject({ action: z.literal("reconcile"), accountKey: accountKeySchema }),
   z.strictObject({ action: z.enum(["claim", "attempt", "yes", "no"]), accountKey: accountKeySchema, attemptId: z.uuidv4().toLowerCase() }),
 ]);
 
@@ -26,9 +25,10 @@ export function createMemberCommunityHandler(services: MemberServicesSource = ge
       return json({ error: "forbidden", message: memberRefusal }, 403);
     }
     const { settings, source } = resolved.settings;
-    const canInvite = action.data.action === "claim" && source !== "last-good" && !!settings?.communityVisible
-      && communityInvitationLinks(publicCommunityLinks(settings.communityLinks)).length > 0;
-    const outcome = await resolved.community.apply(member, action.data, canInvite);
+    const reminders = source !== "last-good" && settings?.communityVisible
+      && communityInvitationLinks(publicCommunityLinks(settings.communityLinks)).length > 0
+      ? { ...defaultCommunityReminders, ...settings } : null;
+    const outcome = await resolved.community.apply(member, action.data, reminders);
     if (outcome.status === "ok") {
       const { joined, invited, retryAt } = outcome;
       return json({ accountKey, joined, invited, retryAt });

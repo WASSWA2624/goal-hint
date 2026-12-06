@@ -28,7 +28,7 @@ import { SettingsSupportEditor } from "./settings-support-editor";
 import { SettingsMessageEditor } from "./settings-message-editor";
 import { SettingsCommunityEditor } from "./settings-community-editor";
 import { PaymentAlertControls } from "./payment-alert-controls";
-import { communityLinksWithDefaults, type CommunityLink } from "@/domain/community";
+import { communityLinksWithDefaults, communityReminderFields, communityReminderRanges, type CommunityLink } from "@/domain/community";
 import { readAdminSnapshot, useAdminRefresh } from "./use-admin-refresh";
 import { CheckoutReadinessBox, CheckoutReadinessList, ConfirmBox, DialField, DialRow, ManagedBadge, ManagedFact, ModeTile, ModeTiles,
   NarrowField, NetworkGrid, NetworkTitle, SectionPanel, SettingsHint, TwoUp,
@@ -57,11 +57,12 @@ const sectionOf: Record<EditableSettingField, Section> = {
   trialDays: "access", screenshotRetentionDays: "access",
   copyFormat: "display", paymentNote: "display", reviewTime: "display",
   supportContacts: "support", messageTemplates: "messages",
-  communityLinks: "community", communityVisible: "community", paymentAlertsEnabled: "payments", paymentAlertRepeats: "payments",
+  communityLinks: "community", communityVisible: "community", communityStandardReminderHours: "community",
+  communityWeeklyReminderDays: "community", communityFrequentVisitDays: "community", paymentAlertsEnabled: "payments", paymentAlertRepeats: "payments",
 };
 const phoneFields = new Set<EditableSettingField>(["mtnNumber", "airtelNumber", "contactPhone", "whatsappPhone"]);
 const shortcutFields = new Set<EditableSettingField>(["mtnMenuShortcut", "airtelMenuShortcut"]);
-const numberFields = new Set<EditableSettingField>(["trialDays", "screenshotRetentionDays", "paymentAlertRepeats"]);
+const numberFields = new Set<EditableSettingField>(["trialDays", "screenshotRetentionDays", "paymentAlertRepeats", ...communityReminderFields]);
 const modeLabels: Record<PaywallMode, string> = { off: "Off", on: "On" };
 const modeExplanations: Record<PaywallMode, string> = {
   off: authCopy.paidAccessOffHelp,
@@ -74,7 +75,8 @@ const protectedNames: Record<ProtectedSettingField, string> = {
   businessReceiptEmail: "business receipt email",
   contactPhone: "support number", whatsappPhone: "WhatsApp number", contactPageEmail: "public email", contactPageEmailVisible: "public email visibility",
   supportContacts: "support contacts", messageTemplates: "message templates",
-  communityLinks: "community links", communityVisible: "community visibility", paymentAlertsEnabled: "payment alerts",
+  communityLinks: "community links", communityVisible: "community visibility", communityStandardReminderHours: "standard community interval",
+  communityWeeklyReminderDays: "frequent or joined community interval", communityFrequentVisitDays: "frequent visitor threshold", paymentAlertsEnabled: "payment alerts",
 };
 
 type SettingsValues = Pick<SettingsPageData, "settings" | "businessReceiptEmail">;
@@ -218,7 +220,9 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
     const notes = [message, ...(cleared.length ? [`${cleared.join(" and ")} cleared after the number changed.`] : []),
       ...(next.checkoutReadiness ? [] : ["Reload to update checkout setup."])];
     setStatus({ tone: notes.length > 1 ? "warning" : "info", text: notes.join(" ") });
-    if (resetForm && (changed.includes("communityLinks") || changed.includes("communityVisible"))) refreshCommunitySettings();
+    if (resetForm && changed.some(key => key === "communityLinks" || key === "communityVisible" || communityReminderFields.some(field => field === key))) {
+      refreshCommunitySettings();
+    }
     if (resetForm && changed.some(key => sectionOf[key] === "support")) refreshContactPageSettings();
     refreshAdmin();
   }
@@ -353,9 +357,15 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
               <option value="true">Visible</option><option value="false">Hidden</option></select></FieldBlock>
           </TwoUp><SettingsHint>Saved details update the Contact page automatically.</SettingsHint></PanelBody>
             <SettingsSupportEditor contacts={contacts} disabled={busy} error={errors.supportContacts} onChange={setContacts} /></>}
-          {section === "community" && <SettingsCommunityEditor value={community} visible={draft.communityVisible === "true"}
+          {section === "community" && <><SettingsCommunityEditor value={community} visible={draft.communityVisible === "true"}
             disabled={busy} error={errors.communityLinks} visibilityError={errors.communityVisible} onChange={setCommunity}
-            onVisibleChange={visible => update("communityVisible", String(visible))} />}
+            onVisibleChange={visible => update("communityVisible", String(visible))} />
+            <PanelBody><h3>Registered reminders</h3><TwoUp>
+              {communityReminderFields.map(key => <FieldBlock key={key} label={settingLabels[key]} description={error(key)}>
+                <input {...field(key)} type="number" inputMode="numeric" step={1}
+                  min={communityReminderRanges[key].min} max={communityReminderRanges[key].max} />
+              </FieldBlock>)}
+            </TwoUp><SettingsHint>Standard reminders are capped at twice in 24 hours. Frequent visitors are counted over seven days.</SettingsHint></PanelBody></>}
           {section === "access" && <PanelBody>
             <ModeTiles disabled={busy}><legend>Paid access</legend><div>{paywallModes.map(mode => <ModeTile key={mode} data-mode-tile>
               <input id={`setting-mode-${mode}`} type="radio" name="paid-access-mode" value={mode} checked={selectedMode === mode} disabled={busy}

@@ -11,6 +11,7 @@ import { CalendarValidationError } from "../../domain/calendar.ts";
 import { getDatabase, type DatabaseRuntime } from "../database/client.ts";
 import { getAnalyticsConfig, type AnalyticsConfig } from "./analytics-config.ts";
 import { createAdminAuth, type Admin, type AdminAuth } from "./analytics-auth.ts";
+import { edgeLocation } from "./analytics-location.ts";
 import { createAnalyticsCollector, createCollectLimiter, type AnalyticsCollector } from "./analytics-collector.ts";
 import { createAnalyticsReporter, type AnalyticsReporter } from "./analytics-report.ts";
 import { createAnalyticsRetention, isRetentionDays, type AnalyticsRetention } from "./analytics-retention.ts";
@@ -69,13 +70,6 @@ export async function verifyAdminSession(services: AnalyticsServices, memberToke
 
 export function requireAdmin(services: AnalyticsServices, request: Request): Promise<Admin | null> {
   return verifyAdminSession(services, readCookie(request, memberCookieName(services.config.production)));
-}
-
-function edgeLocation(config: AnalyticsConfig, headers: Headers) {
-  const decode = (value: string | null) => { try { return value ? decodeURIComponent(value) : null; } catch { return null; } };
-  if (config.geoSource === "cloudflare") return { country: headers.get("cf-ipcountry"), city: decode(headers.get("cf-ipcity")) };
-  if (config.geoSource === "vercel") return { country: headers.get("x-vercel-ip-country"), city: decode(headers.get("x-vercel-ip-city")) };
-  return null;
 }
 
 export function createCollectHandler(services: () => Promise<AnalyticsServices> = getAnalyticsServices) {

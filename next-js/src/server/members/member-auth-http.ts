@@ -160,13 +160,18 @@ export function createMemberSessionHandler(source: MemberServicesSource = () => 
         return offer ? { ...summary, offer } : summary;
       };
       if (!member || member.blocked || administrator) return json({ ...identity, subscription: await withOffer(subscription) });
+      const activity = services.community?.recordActivity(member).catch(() => {});
       const codes = services.codes;
-      if (!codes) return json({ ...identity, subscription: null });
+      if (!codes) {
+        await activity;
+        return json({ ...identity, subscription: null });
+      }
       // A chain that ended (or ends within the lead) renews from credit on this request when auto-renewal is on.
       if (settings?.paywallMode === "on") {
         try { await timedRequestPhase("member-session-renew", () => codes.renewDue(member.accountId)); } catch { /* The summary below still answers. */ }
       }
       const status = await timedRequestPhase("member-session-access", () => codes.subscriptionStatus(member)).catch(() => undefined);
+      await activity;
       // An unavailable summary cannot grant access or override verified sign-in state.
       if (status === undefined) return json({ ...identity, subscription: null });
       // The verified session may have been removed or blocked while its subscription was being read.

@@ -2,6 +2,7 @@ import "server-only";
 import { paymentNoticeRules } from "../../domain/payment-notification.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import { Prisma } from "../generated/prisma/client.ts";
+import { pruneCommunicationReceipts } from "../communications/retention.ts";
 import { writeOwnerAudit } from "../admin/audit.ts";
 import { lockMemberAccount } from "./access-codes.ts";
 import { memberAdminPhones } from "./member-admin.ts";
@@ -17,6 +18,8 @@ export function createMembersPurge(database: DatabaseRuntime, now = Date.now) {
       WHERE id = 1 AND (lastMembersPurgeAt IS NULL OR lastMembersPurgeAt <= ${hourAgo})`);
     const result = { claimed: claimed === 1, images: 0, sessions: 0, buckets: 0, accounts: 0, notices: 0 };
     if (!result.claimed) return result;
+    // The existing live worker and owner workspace schedule this cleanup. Campaign failures do not prevent member cleanup.
+    await pruneCommunicationReceipts(database, at).catch(() => {});
     try {
       const settings = await database.query(tx => tx.subscriptionSettings.findUniqueOrThrow({ where: { id: 1 }, select: { screenshotRetentionDays: true } }));
       const imageWhere: Prisma.PaymentSubmissionWhereInput = { workflowVersion: 1, imagePurgedAt: null, screenshot: { isNot: null },

@@ -1,17 +1,31 @@
-import { communityReminderIntervalMs } from "../../domain/community.ts";
 import { randomId } from "../ui/random-id.ts";
 
-const guestKey = "goal-hint-community-guest-v1";
 const attemptPrefix = "goal-hint-community-attempt-v1:";
 const accountAttemptPrefix = `${attemptPrefix}account:`;
+const guestAttemptKey = `${attemptPrefix}guest-return`;
+const guestHandoffLifetimeMs = 60 * 60_000;
 const memory = new Map<string, string>();
 const failedWrites = new Set<string>();
 
-type Guest = { invitedAt: number; joined: boolean; transferTo: string | null };
 export type CommunityAttempt = Readonly<{ id: string; source: string }>;
 
 let pageId: string | undefined;
 let departed = false;
+let guestInvited = false;
+let guestAttempt: CommunityAttempt | null | undefined;
+let retiredGuestStorage = false;
+
+export function retireLegacyGuestCommunityStorage() {
+  if (retiredGuestStorage) return;
+  retiredGuestStorage = true;
+  try {
+    localStorage.removeItem("goal-hint-community-guest-v1");
+    localStorage.removeItem(`${attemptPrefix}guest`);
+  } catch { /* Storage may be blocked. */ }
+}
+
+export const guestInvitationAvailable = () => !guestInvited;
+export function markGuestInvited() { guestInvited = true; }
 
 function read(key: string): unknown {
   let raw: string | null | undefined = memory.get(key);
@@ -31,54 +45,26 @@ function write(key: string, value: object | null) {
   } catch { failedWrites.add(key); }
 }
 
-function readGuest(): Guest {
-  const value = read(guestKey);
-  if (!value || typeof value !== "object" || !("invitedAt" in value) || !("joined" in value) || !("transferTo" in value)
-    || typeof value.invitedAt !== "number" || !Number.isFinite(value.invitedAt) || typeof value.joined !== "boolean"
-    || value.transferTo !== null && typeof value.transferTo !== "string") return { invitedAt: -Infinity, joined: false, transferTo: null };
-  return { invitedAt: value.invitedAt, joined: value.joined, transferTo: value.transferTo };
+const attemptKey = (accountKey: string) => accountAttemptPrefix + accountKey;
+
+function parseAttempt(value: unknown): CommunityAttempt | null {
+  return value && typeof value === "object" && "id" in value && typeof value.id === "string"
+    && "source" in value && typeof value.source === "string" ? { id: value.id, source: value.source } : null;
 }
 
-const withGuestLock = <T>(action: () => T): Promise<T> => navigator.locks
-  ? navigator.locks.request(guestKey, action).catch(() => action()) : Promise.resolve(action());
-
-export const guestHasJoined = () => readGuest().joined;
-export const guestConfirmationAvailable = () => readGuest().transferTo !== null;
-
-export function claimGuestInvitation(canShow: () => boolean) {
-  return withGuestLock(() => {
-    const guest = readGuest(), now = Date.now();
-    if (!canShow() || guest.joined || now - guest.invitedAt < communityReminderIntervalMs) return false;
-    write(guestKey, { ...guest, invitedAt: now });
-    return true;
-  });
+function readGuestAttempt() {
+  if (guestAttempt !== undefined) return guestAttempt;
+  guestAttempt = null;
+  try {
+    const value: unknown = JSON.parse(sessionStorage.getItem(guestAttemptKey) ?? "null");
+    if (value && typeof value === "object" && "expiresAt" in value && typeof value.expiresAt === "number" && value.expiresAt > Date.now()) {
+      guestAttempt = parseAttempt(value);
+    }
+    if (guestAttempt) markGuestInvited();
+    else sessionStorage.removeItem(guestAttemptKey);
+  } catch { /* In-memory handoff still works within this document. */ }
+  return guestAttempt;
 }
-
-export function confirmGuestJoined() {
-  return withGuestLock(() => {
-    const guest = readGuest();
-    if (!guest.joined) write(guestKey, { ...guest, invitedAt: Number.isFinite(guest.invitedAt) ? guest.invitedAt : Date.now(), joined: true, transferTo: "" });
-  });
-}
-
-/** Only the first account on the device may adopt this guest's confirmation. */
-export function reserveGuestConfirmation(accountKey: string, canTransfer: () => boolean) {
-  return withGuestLock(() => {
-    const guest = readGuest();
-    if (!canTransfer() || !guest.joined || guest.transferTo === null || guest.transferTo !== "" && guest.transferTo !== accountKey) return false;
-    if (guest.transferTo === "") write(guestKey, { ...guest, transferTo: accountKey });
-    return true;
-  });
-}
-
-export function completeGuestConfirmation(accountKey: string) {
-  return withGuestLock(() => {
-    const guest = readGuest();
-    if (guest.transferTo === accountKey) write(guestKey, { ...guest, transferTo: null });
-  });
-}
-
-const attemptKey = (accountKey: string | null) => accountKey === null ? `${attemptPrefix}guest` : accountAttemptPrefix + accountKey;
 
 export function hasPendingAccountAttempt() {
   for (const key of failedWrites) if (key.startsWith(accountAttemptPrefix) && memory.has(key)) return true;
@@ -92,19 +78,30 @@ export function hasPendingAccountAttempt() {
 }
 
 export function readCommunityAttempt(accountKey: string | null): CommunityAttempt | null {
-  const value = read(attemptKey(accountKey));
-  return value && typeof value === "object" && "id" in value && typeof value.id === "string"
-    && "source" in value && typeof value.source === "string" ? { id: value.id, source: value.source } : null;
+  return accountKey === null ? readGuestAttempt() : parseAttempt(read(attemptKey(accountKey)));
 }
 
 export function startCommunityAttempt(accountKey: string | null, id: string) {
   pageId ??= randomId();
   departed = false;
-  write(attemptKey(accountKey), { id, source: pageId });
+  const attempt = { id, source: pageId };
+  if (accountKey !== null) {
+    write(attemptKey(accountKey), attempt);
+    return;
+  }
+  guestAttempt = attempt;
+  try { sessionStorage.setItem(guestAttemptKey, JSON.stringify({ ...attempt, expiresAt: Date.now() + guestHandoffLifetimeMs })); }
+  catch { /* The current document retains the handoff. */ }
 }
 
 export function clearCommunityAttempt(accountKey: string | null, id: string) {
-  if (readCommunityAttempt(accountKey)?.id === id) write(attemptKey(accountKey), null);
+  if (readCommunityAttempt(accountKey)?.id !== id) return;
+  if (accountKey !== null) {
+    write(attemptKey(accountKey), null);
+    return;
+  }
+  guestAttempt = null;
+  try { sessionStorage.removeItem(guestAttemptKey); } catch { /* The guest attempt is cleared in memory. */ }
 }
 
 export function markCommunityDeparture() { departed = true; }
@@ -128,5 +125,5 @@ export function lockCommunityConfirmation(attempt: CommunityAttempt): Promise<((
 }
 
 export function communityStorageChanged(event: StorageEvent) {
-  return event.key === null || event.key === guestKey || event.key.startsWith(attemptPrefix);
+  return event.key === null || event.key.startsWith(accountAttemptPrefix);
 }

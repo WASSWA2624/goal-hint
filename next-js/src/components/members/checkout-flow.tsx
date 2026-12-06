@@ -1,5 +1,6 @@
 "use client";
 
+import { protectAutomaticDialogs } from "../ui/automatic-modal-state";
 import { AppLoading } from "@/components/navigation/navigation-progress";
 import { useMobileScreenRefresh } from "@/components/navigation/mobile-refresh";
 import { backToWorkflowStep, checkoutProviderStep, workflowPage, workflowStep, writeWorkflowStep } from "@/components/navigation/workflow-history";
@@ -407,6 +408,7 @@ export function CheckoutFlow({ locale, settings, plans: offeredPlans, account, i
 
   async function payWithRegisteredNumber(network: FlutterwaveNetwork) {
     if (submitting.current || !hostedQuote || quotePending || !draft.accepted) return;
+    const releaseDialogProtection = protectAutomaticDialogs();
     submitting.current = true; setBusy(true); setError("");
     try {
       const current = await confirmQuote();
@@ -420,7 +422,7 @@ export function CheckoutFlow({ locale, settings, plans: offeredPlans, account, i
       void refreshNotificationUnread({ afterMutation: true });
       window.location.assign(result.checkoutUrl);
     } catch (e) { setError((e as Error).message); }
-    finally { submitting.current = false; setBusy(false); }
+    finally { submitting.current = false; setBusy(false); releaseDialogProtection(); }
   }
 
   async function submit(event?: FormEvent, reuseAccepted = false) {
@@ -428,6 +430,7 @@ export function CheckoutFlow({ locale, settings, plans: offeredPlans, account, i
     if (draft.step !== 3) return;
     if (external && firstIssue) { goTo(2, "replace"); focusEvidenceIssue(firstIssue); return; }
     if (!draft.accepted || !warningsConfirmed) { setError("Review the details and confirm before submitting."); return; }
+    const releaseDialogProtection = protectAutomaticDialogs();
     submitting.current = true; setBusy(true); setError("");
     try {
       if (external) {
@@ -460,7 +463,7 @@ export function CheckoutFlow({ locale, settings, plans: offeredPlans, account, i
         void refresh().catch(() => {});
       }
     } catch (e) { setError((e as Error).message); }
-    finally { submitting.current = false; setBusy(false); }
+    finally { submitting.current = false; setBusy(false); releaseDialogProtection(); }
   }
   function updateProof(values: Partial<Pick<CheckoutDraft, "text" | "screenshotText" | "screenshot">>) {
     setDraft(current => {

@@ -7,7 +7,7 @@ import { Header, ShellFrame } from "@/components/navigation/shell-styles";
 import { contentGutter, joinedDesktopSections } from "@/components/ui/layout";
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ListIcon, UserIcon } from "@/components/ui/icons";
 import { closeDetails, useOutsideDismiss } from "@/components/ui/use-outside-dismiss";
-import { adminSections, isRecordAdminSection, type AdminSection } from "@/domain/admin-navigation";
+import { adminSectionForPath, adminSections, isRecordAdminSection, type AdminSection } from "@/domain/admin-navigation";
 import { userDirectoryReturnEvent } from "@/domain/user-directory";
 import { media } from "@/styles/theme";
 import { WorkspaceNavigationLink } from "@/components/ui/workspace-navigation";
@@ -43,7 +43,7 @@ function SectionLinks({ current, onNavigate, collapsed = false }: { current: Adm
 
 function useAdminSection(initialSection?: AdminSection) {
   const pathname = usePathname();
-  return { pathname, current: adminSections.find(section => section.href === pathname)?.key ?? initialSection ?? "overview" };
+  return { pathname, current: adminSectionForPath(pathname) ?? initialSection ?? "overview" };
 }
 
 /** Phones and tablets: the current section names the menu; the list opens below it and closes on a choice, Escape or a tap outside. */

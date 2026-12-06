@@ -1,7 +1,10 @@
 import { defaultSubscriptionSettings, protectedSettingFields, type SettingsPageData } from "@/domain/subscription-settings";
 import { defaultCommunityLinks, type CommunityLink } from "@/domain/community";
 
-type InvitationAccount = { joined: boolean; invitedAt: number | null; claimId: string | null; pending: boolean };
+type InvitationAccount = {
+  communityJoinedAt: Date | null; communityInvitedAt: Date | null; communityPreviousInvitedAt: Date | null;
+  communityActivityDays: number[]; claimId: string | null; pendingId: string | null;
+};
 type FixtureState = {
   role: string;
   settings: SettingsPageData["settings"];

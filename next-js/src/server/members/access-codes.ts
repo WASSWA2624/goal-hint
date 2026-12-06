@@ -72,6 +72,8 @@ type AccessAccount = Pick<MemberAccount, "id" | "phone" | "createdAt" | "trialEl
 type TrialPeriod = Pick<AccessCode, "startsAt" | "endsAt" | "revokedAt">;
 type TrialActivation = Extract<TrialStatus, { state: "active" }> | Readonly<{ state: "disabled" | "unavailable" | "forbidden" }>;
 const paidSources = ["payment", "credit", "renewal"];
+export const paidSubscriptionOrigins = { OR: [{ source: { in: paidSources }, priceUgx: { gt: 0 } },
+  { source: "manual", amountReceivedUgx: { gt: 0 } }] } satisfies Prisma.AccessCodeWhereInput;
 
 export async function lockMemberAccount(tx: Prisma.TransactionClient, id: string) {
   await tx.$queryRaw`SELECT id FROM MemberAccount WHERE id = ${id} FOR UPDATE`;
@@ -144,7 +146,7 @@ async function recordAccessPeriod(tx: Prisma.TransactionClient, account: AccessA
     || fields.source === "manual" && (fields.amountReceivedUgx ?? 0) > 0;
   const trial = paid && !account.trialForfeitedAt ? trialStatus(account, await readTrial(tx, account.id), at) : undefined;
   const firstAfterTrial = (trial?.state === "active" || trial?.state === "expired") && !await tx.accessCode.findFirst({
-    where: { accountId: account.id, OR: [{ source: { in: paidSources }, priceUgx: { gt: 0 } }, { source: "manual", amountReceivedUgx: { gt: 0 } }] }, select: { id: true } });
+    where: { accountId: account.id, ...paidSubscriptionOrigins }, select: { id: true } });
   // During a trial, keep earned days after paid access so the paid plan follows the trial.
   const prioritizePaid = trial?.state === "active", appendAfterCurrent = append && !prioritizePaid;
   // The code columns stay NOT NULL, so each period keeps a random code's salted hash; the plain code is never kept or shown.

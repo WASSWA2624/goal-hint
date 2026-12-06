@@ -84,6 +84,7 @@ export function PasswordRequestsEditor({ initialRequestId }: { initialRequestId?
   const { detailOpen, openDetail, closeDetail } = useRecordView({ initiallyOpen: !!initialRequestId });
   const [query, setQuery] = useState(defaultQuery);
   const queryRef = useRef(defaultQuery);
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const scope = passwordRequestListParameters(query, passwordRequestPageSize).toString();
   const [search, setSearch] = useState("");
   const [draftFilter, setDraftFilter] = useState<PasswordRequestFilter | null>(null);
@@ -121,6 +122,8 @@ export function PasswordRequestsEditor({ initialRequestId }: { initialRequestId?
   }
 
   function cancelReads() {
+    clearTimeout(searchTimer.current);
+    searchTimer.current = undefined;
     reading.current.list?.abort();
     reading.current.detail?.abort();
     reading.current = {};
@@ -146,7 +149,8 @@ export function PasswordRequestsEditor({ initialRequestId }: { initialRequestId?
   async function read(requestId: string | null, quiet = false) {
     const kind = requestId === null ? "list" : "detail";
     const activeAppend = appending.current && !appending.current.aborted;
-    if (accessEnded.current || writing.current || quiet && (reading.current[kind] || kind === "list" && activeAppend)) return;
+    if (accessEnded.current || writing.current || kind === "list" && searchTimer.current !== undefined
+      || quiet && (reading.current[kind] || kind === "list" && activeAppend)) return;
     reading.current[kind]?.abort();
     const controller = new AbortController();
     const clearDeadline = startRequestDeadline(controller, readDeadlineMs);
@@ -219,13 +223,28 @@ export function PasswordRequestsEditor({ initialRequestId }: { initialRequestId?
     });
   }
 
-  function applyQuery(criteria: PasswordRequestListQuery) {
-    if (criteria.search === query.search && criteria.status === query.status) return;
-    queryRef.current = criteria;
-    pagination.cancel();
-    updateList(null);
-    setQuery(criteria);
-    void read(null);
+  function applyQuery(criteria: PasswordRequestListQuery, debounce = false) {
+    if (writing.current || accessEnded.current) return;
+    const current = queryRef.current;
+    const changed = criteria.search !== current.search || criteria.status !== current.status;
+    if (!changed && (debounce || searchTimer.current === undefined)) return;
+    clearTimeout(searchTimer.current);
+    searchTimer.current = undefined;
+    if (changed) {
+      queryRef.current = criteria;
+      reading.current.list?.abort();
+      delete reading.current.list;
+      pagination.cancel();
+      updateList(null);
+      setQuery(criteria);
+    }
+    if (debounce) {
+      setListBusy(true);
+      searchTimer.current = setTimeout(() => {
+        searchTimer.current = undefined;
+        void read(null);
+      }, 180);
+    } else void read(null);
   }
 
   function dismissFilters() {
@@ -297,7 +316,7 @@ export function PasswordRequestsEditor({ initialRequestId }: { initialRequestId?
   async function mutate(input: PasswordRequestMutation) {
     if (writing.current || accessEnded.current) return;
     writing.current = true;
-    const restartList = !!reading.current.list;
+    const restartList = !!reading.current.list || searchTimer.current !== undefined;
     cancelReads();
     if (appending.current) pagination.cancel();
     setListBusy(false);
@@ -350,8 +369,11 @@ export function PasswordRequestsEditor({ initialRequestId }: { initialRequestId?
   return <RecordWorkspace $compact $detailOpen={detailOpen} data-password-requests data-analytics-ignore aria-busy={saving || undefined}>
     <AppLoading active={listBusy || detailBusy || saving} />
     <RecordToolbar><h1>Password Requests</h1>
-      <SearchBar label="Search password requests" value={search} maxLength={80} onChange={event => setSearch(event.target.value)}
-        submitLabel="Search" onSearch={() => applyQuery({ ...query, search: search.trim() })} disabled={saving || sessionEnded}
+      <SearchBar label="Search password requests" value={search} maxLength={80} onChange={event => {
+        const value = event.target.value;
+        setSearch(value);
+        applyQuery({ ...queryRef.current, search: value.trim() }, true);
+      }} submitLabel="Search" onSearch={() => applyQuery({ ...queryRef.current, search: search.trim() })} disabled={saving || sessionEnded}
         filterButtonRef={filterTrigger} filters={{ label: "Filters", dialogId: `${id}-filters`, open: draftFilter !== null,
           count: Number(query.status !== "all"), onOpen: () => { if (!writing.current && !accessEnded.current) setDraftFilter(query.status); } }} />
     </RecordToolbar>

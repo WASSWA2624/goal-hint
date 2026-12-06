@@ -1970,6 +1970,8 @@ model MemberAccount {
   whatsappNotificationsAt DateTime?    @db.DateTime(3)
   communityJoinedAt DateTime?          @db.DateTime(3)
   communityInvitedAt DateTime?         @db.DateTime(3)
+  communityPreviousInvitedAt DateTime? @db.DateTime(3)
+  communityActivityDays Json?
   communityInvitationId String?       @db.Char(36)
   communityAttemptId String?          @db.Char(36)
   passwordChangedAt DateTime?          @db.DateTime(3)
@@ -2006,6 +2008,7 @@ model MemberAccount {
   referrals        MemberReferral[]    @relation("ReferralInviter")
   notifications    MemberNotification[]
   referralCredits  ReferralCredit[]
+  communicationDeliveries CommunicationDelivery[]
 
   @@index([autoRenew])
   @@index([autoRenewPlanId])
@@ -2512,6 +2515,9 @@ model AccountMove {
 model SubscriptionSettings {
   communityVisible        Boolean @default(true)
   communityLinks          Json?
+  communityStandardReminderHours Int @default(12)
+  communityWeeklyReminderDays Int @default(7)
+  communityFrequentVisitDays Int @default(3)
   paymentAlertsEnabled    Boolean @default(false)
   paymentAlertRepeats      Int @default(1) @db.UnsignedTinyInt
   id                      Int       @id @db.UnsignedTinyInt
@@ -2805,4 +2811,94 @@ model SeasonStandings {
   checkedAt DateTime @db.DateTime(3)
   season FootballSeason @relation(fields: [seasonId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   @@index([checkedAt])
+}
+
+
+// Global delivery policy. Account-level Community cadence remains in SubscriptionSettings.
+model CommunicationSettings {
+  id                        Int     @id @db.UnsignedTinyInt
+  enabled                   Boolean @default(true)
+  gapSeconds                Int     @default(60) @db.UnsignedSmallInt
+  registeredAdIntervalHours Int     @default(24) @db.UnsignedSmallInt
+  guestAdLimitPerVisit       Int     @default(1) @db.UnsignedTinyInt
+}
+
+model Communication {
+  id          String   @id @db.Char(36)
+  type        String   @db.VarChar(20)
+  title       String   @db.VarChar(160)
+  searchText  String   @db.Text
+  state       String   @db.VarChar(12)
+  priority    Int      @db.UnsignedTinyInt
+  config      Json
+  version     Int      @default(1) @db.UnsignedInt
+  revision    Int      @default(1) @db.UnsignedInt
+  createdAt   DateTime @db.DateTime(3)
+  updatedAt   DateTime @db.DateTime(3)
+  publishAt   DateTime? @db.DateTime(3)
+  expiresAt   DateTime? @db.DateTime(3)
+  imageId     String?  @db.Char(36)
+  image       CommunicationImage? @relation(fields: [imageId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  deliveries  CommunicationDelivery[]
+  guestStats  CommunicationGuestStats?
+
+  @@index([state, publishAt])
+  @@index([updatedAt, id])
+  @@index([imageId])
+}
+
+// The editor references optimized first-party WebP images through an authorized route.
+model CommunicationImage {
+  id             String @id @db.Char(36)
+  image          Bytes @db.MediumBlob
+  createdAt      DateTime @db.DateTime(3)
+  communications Communication[]
+
+  @@index([createdAt])
+}
+
+model CommunicationPreset {
+  id        String   @id @db.Char(36)
+  name      String   @db.VarChar(80)
+  type      String   @db.VarChar(20)
+  config    Json
+  createdAt DateTime @db.DateTime(3)
+  updatedAt DateTime @db.DateTime(3)
+
+  @@unique([type, name])
+}
+
+// Registered receipts are account-scoped. Guest receipts contain no account or visit identity and roll up at the point
+// of each action. Stale guest receipts and unrendered leases are pruned through the existing analytics retention path.
+model CommunicationDelivery {
+  id               String   @id @db.Char(36)
+  communicationId  String   @db.Char(36)
+  accountId        String?  @db.Char(36)
+  type             String   @db.VarChar(20)
+  revision         Int      @db.UnsignedInt
+  slot             String   @db.VarChar(60)
+  claimedAt        DateTime @db.DateTime(3)
+  leaseUntil       DateTime @db.DateTime(3)
+  impressionAt     DateTime? @db.DateTime(3)
+  dismissedAt      DateTime? @db.DateTime(3)
+  acknowledgedAt   DateTime? @db.DateTime(3)
+  clickedAt        DateTime? @db.DateTime(3)
+  canAcknowledge   Boolean
+  canClick         Boolean
+  communication    Communication @relation(fields: [communicationId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  account          MemberAccount? @relation(fields: [accountId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@unique([communicationId, accountId, slot])
+  @@index([accountId, impressionAt])
+  @@index([accountId, type, impressionAt])
+  @@index([leaseUntil, impressionAt])
+}
+
+model CommunicationGuestStats {
+  communicationId String   @id @db.Char(36)
+  impressions     Int      @default(0) @db.UnsignedInt
+  dismissals      Int      @default(0) @db.UnsignedInt
+  acknowledgments Int      @default(0) @db.UnsignedInt
+  clicks          Int      @default(0) @db.UnsignedInt
+  communication   Communication @relation(fields: [communicationId], references: [id], onDelete: Cascade, onUpdate: Restrict)
 }

@@ -96,6 +96,7 @@ const targetLabels: Readonly<Record<string, string>> = Object.freeze({
   "owner-session": "Administrator session", settings: "Settings", plan: "Plan", "access-code": "Access period",
   member: "User", "member-session": "Device", device: "Device", payment: "Payment",
   "member-verification": "Verification", "saved-slip": "Saved slip", "password-request": "Password request",
+  communication: "Communication", "communication-preset": "Communication preset",
 });
 const opaqueIdentity = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32,}|[A-Za-z0-9_-]{43})$/iu;
 

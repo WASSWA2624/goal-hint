@@ -1,9 +1,9 @@
 import { startRequestDeadline } from "../../domain/request-deadline.ts";
 
-type CommunityAction = { action: "status" } | { action: "reconcile"; accountKey: string }
+type CommunityAction = { action: "status" }
   | { action: "claim" | "attempt" | "yes" | "no"; accountKey: string; attemptId: string };
 
-type CommunityResult = { status: "ok"; accountKey: string; joined: boolean; invited: boolean }
+type CommunityResult = { status: "ok"; accountKey: string; joined: boolean; invited: boolean; retryAt: number | null }
   | { status: "denied" | "stale" | "unavailable" };
 
 export async function postCommunityAction(action: CommunityAction, keepalive = false): Promise<CommunityResult> {
@@ -21,7 +21,8 @@ export async function postCommunityAction(action: CommunityAction, keepalive = f
       || !("joined" in body) || typeof body.joined !== "boolean" || "accountKey" in action && body.accountKey !== action.accountKey
       || action.action === "claim" && (!("invited" in body) || typeof body.invited !== "boolean")) return { status: "unavailable" };
     return { status: "ok", accountKey: body.accountKey, joined: body.joined,
-      invited: "invited" in body && body.invited === true };
+      invited: "invited" in body && body.invited === true,
+      retryAt: "retryAt" in body && typeof body.retryAt === "string" && Number.isFinite(Date.parse(body.retryAt)) ? Date.parse(body.retryAt) : null };
   } catch { return { status: "unavailable" }; }
   finally { clearDeadline(); }
 }

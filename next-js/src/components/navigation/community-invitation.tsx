@@ -19,7 +19,7 @@ const AnswerError = styled.p`
 export function CommunityInvitation({ locale }: { locale: string }) {
   const settings = useCommunitySettings();
   const links = useMemo(() => communityInvitationLinks(settings.links), [settings.links]);
-  const hasLinks = links.length > 0;
+  const canInvite = settings.invitationsAvailable && links.length > 0;
   const [prompt, setPrompt] = useState<CommunityPrompt | null>(null);
   const flow = useRef<ReturnType<typeof startCommunityInvitationFlow> | null>(null);
   const id = useId();
@@ -29,10 +29,12 @@ export function CommunityInvitation({ locale }: { locale: string }) {
     flow.current = current;
     return () => { flow.current = null; current.dispose(); };
   }, []);
-  useEffect(() => { flow.current?.configure(settings.visible, hasLinks); }, [settings.visible, hasLinks]);
+  useEffect(() => {
+    flow.current?.configure(settings.visible, canInvite, settings.reminderVersion);
+  }, [settings.visible, canInvite, settings.reminderVersion]);
 
   if (!prompt || !settings.visible) return null;
-  if (prompt.kind === "invitation") return hasLinks ? createPortal(<CommunityDialog open links={links} locale={locale}
+  if (prompt.kind === "invitation") return canInvite ? createPortal(<CommunityDialog open links={links} locale={locale}
     onClose={() => flow.current?.closeInvitation()} onVisit={() => flow.current?.visitDestination()} />, document.body) : null;
 
   const messages = createMessages(locale), no = () => { void flow.current?.answer(false); };

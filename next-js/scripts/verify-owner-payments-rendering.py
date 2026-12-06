@@ -297,11 +297,11 @@ def plans_api(origin):
 
 def record_workspaces_rendering(origin):
     """Shared desktop geometry is identified server-side; panes are checked after browser hydration."""
-    for path in ["/admin/payments", "/admin/codes", "/admin/users", "/admin/password-requests", "/admin/plans", "/admin/audit"]:
+    for path in ["/admin/payments", "/admin/codes", "/admin/users", "/admin/password-requests", "/admin/communications", "/admin/plans", "/admin/audit"]:
         html = visible_html(request(origin, path).text)
         assert len(re.findall(r'data-record-workspace=', html)) == 1, path
     sidebar = match(r'<(?:nav|aside)\b(?=[^>]*data-admin-sidebar)[^>]*>([\s\S]*?)</(?:nav|aside)>', visible_html(request(origin, "/admin/payments").text)).group(1)
-    expected = ["/admin", "/admin/payments", "/admin/codes", "/admin/users", "/admin/password-requests", "/admin/referrals", "/admin/plans", "/admin/audit", "/admin/settings", "/analytics"]
+    expected = ["/admin", "/admin/payments", "/admin/codes", "/admin/users", "/admin/password-requests", "/admin/communications", "/admin/referrals", "/admin/plans", "/admin/audit", "/admin/settings", "/analytics"]
     assert re.findall(r'href="([^"]+)"', sidebar) == expected
 
 
@@ -693,7 +693,7 @@ def main():
         payments_api(server.origin)
         print("PASS all eight owner routes and regular navigation; five shared record workspaces; removed admin password workflow; user actions, Plans create/edit/order/activation, Settings saves/modes, read-only audit filters, payment queue/history decisions, private attachments and confirmation guards.",flush=True)
         if args.playwright_module:
-            for check in ("receipt-settings", "user-details", "dropdowns"):
+            for check in ("receipt-settings", "user-details", "dropdowns", "communications", "password-requests"):
                 result = run_node([f"scripts/verify-admin-{check}-browser.mjs", "--origin", server.origin,
                     "--playwright-module", str(Path(args.playwright_module).resolve())], logfile=directory / f"{check}-browser.log")
                 print(result.stdout.strip(), flush=True)

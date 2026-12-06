@@ -1,3 +1,4 @@
+import { protectAutomaticDialogs } from "../ui/automatic-modal-state.ts";
 import { startRequestDeadline } from "../../domain/request-deadline.ts";
 import { authCopy } from "../../i18n/messages/auth.ts";
 
@@ -28,6 +29,7 @@ function loginFailure(response: Response): string | null {
 
 /** Bound account writes without retrying them: a timed-out request may already have reached the server. */
 export async function accountRequest<T>(path: string, body: Record<string, unknown>): Promise<T> {
+  const releaseDialogProtection = protectAutomaticDialogs();
   const controller = new AbortController(), clearDeadline = startRequestDeadline(controller);
   try {
     const response = await fetch(`/api/account/${path}`, { method: "POST", credentials: "same-origin", cache: "no-store",
@@ -53,5 +55,6 @@ export async function accountRequest<T>(path: string, body: Record<string, unkno
     throw failure;
   } finally {
     clearDeadline();
+    releaseDialogProtection();
   }
 }
