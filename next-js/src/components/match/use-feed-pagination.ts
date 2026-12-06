@@ -25,12 +25,14 @@ type FocusTarget = { fixtureId: string | null; checkpoint?: FeedCheckpoint; retr
 type VisibleFixture = { id: string; top: number };
 const continuationDeadlineMs = 40_000;
 
-function visibleFixture(root: HTMLElement | null): VisibleFixture | null {
+function visibleFixture(root: HTMLElement | null, retained?: ReadonlySet<string>): VisibleFixture | null {
   if (!root || window.scrollY === 0) return null;
   const viewportHeight = window.innerHeight;
   for (const fixture of root.querySelectorAll<HTMLElement>("[data-fixture-id]")) {
+    const id = fixture.dataset.fixtureId;
+    if (!id || (retained && !retained.has(id))) continue;
     const { top, bottom } = (fixture.closest("li") ?? fixture).getBoundingClientRect();
-    if (bottom > viewportHeight / 4 && top < viewportHeight && fixture.dataset.fixtureId) return { id: fixture.dataset.fixtureId, top };
+    if (bottom > viewportHeight / 4 && top < viewportHeight) return { id, top };
   }
   return null;
 }
@@ -67,7 +69,7 @@ export function useFeedPagination({ query, today, data, enabled, onStatus }: {
   const mounted = useRef(false), request = useRef<FeedWork | null>(null), entryId = useRef<string | null>(null);
   const restored = useRef(true), retryCheckpoint = useRef<FeedCheckpoint | null>(null);
   const focusTarget = useRef<FocusTarget | null>(null);
-  const appendedView = useRef<{ view: LoadedFeed; anchor: VisibleFixture | null } | null>(null);
+  const anchoredView = useRef<{ view: LoadedFeed; anchor: VisibleFixture | null } | null>(null);
   const backgroundPage = useRef<number | null>(null);
   const announce = useCallback((key: "loading" | "restoring" | "loaded" | "restored" | "refreshed" | "changed" | "failed" | "busy", loaded?: LoadedFeed, added = 0) => {
     const messages = createMessages(query.locale);
@@ -142,6 +144,7 @@ export function useFeedPagination({ query, today, data, enabled, onStatus }: {
       try {
         const current = viewRef.current;
         let next: LoadedFeed;
+        const refreshLiveOrder = mode === "background" && applied.sort.by === "live-first";
         if (mode === "append") {
           const through = base.data.nextPage;
           const hash = through !== null && !rebaseAppend && globalThis.crypto?.subtle
@@ -155,7 +158,7 @@ export function useFeedPagination({ query, today, data, enabled, onStatus }: {
                 verifyAccess("pages" in result ? result.pages[0]! : result.page);
                 return result;
               } : undefined });
-        } else if (mode === "background" && base.pages > 1) {
+        } else if (mode === "background" && base.pages > 1 && !refreshLiveOrder) {
           backgroundPage.current = nextLoadedPage(backgroundPage.current, base.firstPage, base.lastPage);
           const page = await fetchPage(backgroundPage.current);
           if (controller.signal.aborted || !mounted.current || !enabledRef.current) return;
@@ -181,7 +184,10 @@ export function useFeedPagination({ query, today, data, enabled, onStatus }: {
         acceptRun(current.data.run, next.data.run, getReportingDate(utcInstantFromEpochMilliseconds(next.data.asOf)));
         restored.current = true; retryCheckpoint.current = null;
         if (checkpoint) focusTarget.current = { fixtureId: checkpoint.focusFixtureId, checkpoint };
-        if (mode === "append") appendedView.current = { view: next, anchor: visibleFixture(root.current) };
+        if (mode === "append" || refreshLiveOrder) {
+          const retained = refreshLiveOrder ? new Set(next.records.map(({ fixtureId }) => fixtureId)) : undefined;
+          anchoredView.current = { view: next, anchor: visibleFixture(root.current, retained) };
+        }
         viewRef.current = next; setView(next);
         if (mode === "append") {
           const added = Math.max(0, next.records.length - base.records.length);
@@ -211,14 +217,14 @@ export function useFeedPagination({ query, today, data, enabled, onStatus }: {
   useLayoutEffect(() => { queryRef.current = query; }, [query]);
   useLayoutEffect(() => {
     request.current?.controller.abort(); request.current = null; retryCheckpoint.current = null; focusTarget.current = null;
-    backgroundPage.current = null; appendedView.current = null;
+    backgroundPage.current = null; anchoredView.current = null;
   }, [href]);
   useLayoutEffect(() => {
     viewRef.current = view; enabledRef.current = enabled;
-    const appended = appendedView.current;
-    if (appended?.view === view) {
-      appendedView.current = null;
-      const anchor = appended.anchor;
+    const anchored = anchoredView.current;
+    if (anchored?.view === view) {
+      anchoredView.current = null;
+      const anchor = anchored.anchor;
       if (anchor) {
         // A new group or a sorted insertion can move rows above the viewport.
         const fixture = root.current?.querySelector<HTMLElement>(`[data-fixture-id="${CSS.escape(anchor.id)}"]`);
