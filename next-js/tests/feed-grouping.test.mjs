@@ -21,7 +21,7 @@ test("kickoff grouping uses the exact instant, sorts groups earliest first, and 
     match("england-early", early, england), match("germany-early", early, germany),
     match("scotland-early", early, scotland), match("germany-next-millisecond", early + 1, germany),
   ]);
-  const result = group(fixtures);
+  const result = group(fixtures, { sortBy: "league" });
   assert.deepEqual(result.map(({ kickoffAt }) => kickoffAt), [early, early + 1, late, null]);
   assert.deepEqual(ids(result), [
     ["germany-early", "england-early", "scotland-early"], ["germany-next-millisecond"], ["england-late"], ["unknown"],
@@ -29,6 +29,21 @@ test("kickoff grouping uses the exact instant, sorts groups earliest first, and 
   assert.deepEqual(ids(group(fixtures, { sortBy: "country" }))[0], ["england-early", "germany-early", "scotland-early"]);
   assert.equal(result[0].records[1], fixtures[2]);
   assert.equal(fixtures[0].fixtureId, "england-late");
+});
+
+test("default kickoff sections preserve the accepted order across statuses, progress and repeated kickoffs", () => {
+  const fixtures = [
+    { ...match("live-near-finish", late, england), status: "live" },
+    { ...match("live-earlier-phase", early, germany), status: "live" },
+    { ...match("upcoming", late, england), status: "scheduled" },
+    { ...match("delayed", early, england), status: "scheduled" },
+    match("finished", early, scotland),
+    { ...match("cancelled", late, germany), status: "canceled" },
+  ];
+  const sections = group(fixtures);
+  assert.deepEqual(ids(sections), [["live-near-finish"], ["live-earlier-phase"], ["upcoming"], ["delayed", "finished"], ["cancelled"]]);
+  assert.equal(new Set(sections.map(({ key }) => key)).size, sections.length);
+  assert.deepEqual(sections.flatMap(({ records }) => records), fixtures);
 });
 
 test("league grouping keeps one section per competition ID and uses earliest kickoff by default", () => {
@@ -41,8 +56,8 @@ test("league grouping keeps one section per competition ID and uses earliest kic
     ["Germany", "Bundesliga", germany.id], ["England", "Premier League", england.id], ["Scotland", "Premier League", scotland.id],
   ]);
   assert.deepEqual(ids(leagues), [["germany-early"], ["england-early", "england-late", "england-unknown"], ["scotland-early"]]);
-  assert.deepEqual(defaultFeedSectionSort, { kickoff: "league", league: "kickoff" });
-  assert.deepEqual(feedSectionSortOptions.kickoff, ["league", "country", "probability-desc", "probability-asc", "odds-desc", "odds-asc", "market"]);
+  assert.deepEqual(defaultFeedSectionSort, { kickoff: "feed-order", league: "kickoff" });
+  assert.deepEqual(feedSectionSortOptions.kickoff, ["feed-order", "league", "country", "probability-desc", "probability-asc", "odds-desc", "odds-asc", "market"]);
   assert.deepEqual(feedSectionSortOptions.league, ["kickoff", "probability-desc", "probability-asc", "odds-desc", "odds-asc", "market"]);
 });
 

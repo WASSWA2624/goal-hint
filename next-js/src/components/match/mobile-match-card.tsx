@@ -127,8 +127,6 @@ export const mobileMatchCardStyles = css`
 
   > [data-stack-result] {
     display: flex; grid-area: status; align-self: start; justify-content: flex-end; justify-self: end; min-inline-size: 0;
-    [data-match-status] { inline-size: auto; min-block-size: var(--gh-size-5); font-size: var(--gh-font-caption); }
-    [data-flat-match-status] { font-size: var(--gh-font-secondary); }
   }
 
   ${media.phone} {

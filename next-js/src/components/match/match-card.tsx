@@ -28,9 +28,7 @@ import { isSafeRemoteImageUrl } from "@/domain/remote-image";
 import { createMessages, type Messages } from "@/i18n/messages";
 import { useMessages } from "@/i18n/use-messages";
 import { resolveLocale } from "@/i18n/locales";
-import { performanceResultColors } from "@/styles/performance-result-colors";
 import { media, type OutcomeTone } from "@/styles/theme";
-import type { GoalHintTheme } from "@/styles/theme-foundation";
 import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { ChevronIcon } from "./match-icons";
 import { CompetitionCountryFlag, CompetitionLogo } from "./competition-media";
@@ -102,24 +100,7 @@ const headerResults: Partial<Record<CardResult, PredictionResult>> = {
   correct: "won", incorrect: "lost", pending: "pending", void: "void", canceled: "cancelled",
 };
 
-function matchHeaderStatusColor(theme: GoalHintTheme, result: HeaderResult) {
-  switch (result) {
-    case "live": return theme.color.live.text;
-    case "upcoming": return performanceResultColors(theme, "all").text;
-    case "half-time":
-    case "postponed":
-    case "abandoned": return performanceResultColors(theme, "cancelled").text;
-    case "delayed": return performanceResultColors(theme, "pending").text;
-    case "won":
-    case "lost":
-    case "pending":
-    case "void":
-    case "cancelled": return performanceResultColors(theme, result).text;
-    default: return theme.color.outcome.unavailable.text;
-  }
-}
-
-const Card = styled.article<{ $headerResult?: HeaderResult | undefined }>`
+const Card = styled.article`
   position: relative;
   display: grid;
   min-inline-size: 0;
@@ -147,9 +128,6 @@ const Card = styled.article<{ $headerResult?: HeaderResult | undefined }>`
     &[data-mobile-match-card] { ${mobileMatchCardStyles} }
     &[data-phone-feed-card] {
       [data-mobile-score] :is([data-score-home], [data-score-away]) { margin-inline-end: var(--gh-spacing-3); }
-      ${({ theme, $headerResult }) => $headerResult && css`
-        > [data-stack-result] [data-match-status] { color: ${matchHeaderStatusColor(theme, $headerResult)}; }
-      `}
     }
     font-family: ${({ theme }) => theme.typography.family};
     /* Match and slip tiles share the active theme's shared, shadow-free phone frame. */
@@ -745,7 +723,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
     : originalOutcome?.status ?? prediction?.status ?? "unavailable";
   const awaitingResult = fixture.update?.statusFreshness?.state === "awaiting-update";
   const result = snapshotPick ? outcome : cardResultStatus(fixture.status, outcome, awaitingResult, kickoffPassed);
-  const headerResult = phoneFeed && !offline && !snapshotPick
+  const headerResult: HeaderResult | undefined = phoneFeed && !offline && !snapshotPick
     ? result === "live" && fixture.liveClock?.phase === "half-time" ? "half-time" : headerResults[result] ?? result
     : undefined;
   const final = hasFinalScoreStatus(fixture.status);
@@ -833,7 +811,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
     ? <MatchState fixture={fixture} display={display} description={scoreDescription} lead={lead} clock={clock}
       messages={messages} snapshot={snapshotPick !== undefined} phoneFeed={phoneFeed} mobileFixture={redesignedMobile} /> : null;
   return <Card tabIndex={-1} aria-labelledby={titleId} data-fixture-id={fixture.fixtureId} data-market={gated ? undefined : shownFamily}
-    $headerResult={headerResult} data-match-header-result={headerResult}
+    data-match-header-result={headerResult}
     data-status={fixture.status} data-mobile-locked={gated && !offline ? "" : undefined}
     data-mobile-match-card={redesignedMobile ? "" : undefined} data-mobile-design={redesignedMobile ? "fixture" : "team-stack"}
     data-numbered={position !== undefined ? "" : undefined} data-phone-feed-card={phoneFeed || undefined} data-feed-grouping={feedGrouping}>
@@ -905,7 +883,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
       data-live-minute={clock ? clock.minute ?? "" : undefined}>
       <MatchStatus status={fixture.status} outcome={outcome} messages={messages} snapshot={snapshotPick !== undefined} offline={offline}
         liveClock={fixture.liveClock ?? null} awaitingResult={awaitingResult} kickoffPassed={kickoffPassed} compactMatch={phoneFeed}
-        regulationOnly={regulationOnly} exactSettlement={exactSettlement} flatText={groupedFeed} />
+        regulationOnly={regulationOnly} exactSettlement={exactSettlement} fullExtraTimeLabel={groupedFeed} />
     </Result>
     {!offline && interactive && !feedLocked && <Open data-match-open href={targetHref} {...(gated && listOrigin ? { onClick: listOrigin.onClick } : {})} prefetch={false}
       title={gated ? undefined : absenceTitle ?? (phoneFeed ? forecastDescription ?? reason : pickDescription || null) ?? undefined}>

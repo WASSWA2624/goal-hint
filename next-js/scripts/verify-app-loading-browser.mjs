@@ -17,7 +17,7 @@ export async function verifyBrowserMatches(page, origin) {
       const testPreload = theme === 'light' && width === 390;
       const updateGeneration = theme === 'dark' && width === 1440;
       const generation = 'b'.repeat(64);
-      let releaseSummary, releaseList, summaryRequests = 0, listRequests = 0;
+      let releaseSummary, releaseList, expectedPending, summaryRequests = 0, listRequests = 0;
       const summaryGate = new Promise(resolve => { releaseSummary = resolve; });
       const listGate = new Promise(resolve => { releaseList = resolve; });
       const scripts = Promise.withResolvers();
@@ -28,6 +28,7 @@ export async function verifyBrowserMatches(page, origin) {
         const response = await route.fetch();
         const json = await response.json();
         const { performance } = json, provisional = 12;
+        expectedPending = performance.pending;
         await route.fulfill({ response, json: { ...json, ...(updateGeneration && { paginationVersion: generation }),
           performance: { ...performance, total: performance.total + provisional, unavailable: performance.unavailable + provisional, provisional } } });
       };
@@ -67,7 +68,7 @@ export async function verifyBrowserMatches(page, origin) {
         await page.waitForFunction(mode => document.querySelector('meta[name="color-scheme"]')?.content === mode, theme);
         if (width === 1440) await list.locator('[data-desktop-row]').first().waitFor();
         await page.evaluate(() => document.fonts.ready);
-        assert(await list.locator('[data-fixture-id]').count() === 37, 'The accepted Pending rows must precede the audit');
+        assert(await list.locator('[data-fixture-id]').count() === 50, 'The accepted first page must precede the audit');
         assert(await summary.getAttribute('aria-busy') === 'true', 'The cards must indicate the separate read');
         const before = await list.boundingBox();
         const height = (await summary.boundingBox()).height;
@@ -84,10 +85,9 @@ export async function verifyBrowserMatches(page, origin) {
         }
         await page.locator('[data-feed-performance-state="ready"]').waitFor();
         assert(await summary.locator('[data-summary-result="won"]').getAttribute('aria-label') === 'Won: 10', 'The cards must show the verified period counts');
-        const provisional = summary.locator('[data-summary-provisional]');
-        assert(await provisional.innerText() === 'Provisional 12', 'The current official picks have their own line');
         const pending = summary.locator('[data-summary-result="pending"]');
-        assert(await pending.getAttribute('aria-describedby') === await provisional.getAttribute('id'), 'The pending filter describes the provisional count');
+        assert(await pending.getAttribute('aria-label') === `Pending: ${expectedPending}`, 'The Pending filter keeps its official total');
+        assert(!/Provisional/u.test(await summary.locator('[data-summary-card="pending"]').innerText()), 'The Pending card has no provisional line');
         const grid = await summary.locator('[data-performance-figures]').evaluate(figures => ({
           columns: getComputedStyle(figures).gridTemplateColumns.split(' ').length,
           rows: getComputedStyle(figures).gridTemplateRows.split(' ').length,
@@ -141,7 +141,7 @@ export async function verifyBrowserMatches(page, origin) {
         await ready.waitFor();
         assert(await ready.locator('[data-summary-result="won"]').getAttribute('aria-label') === `Won: ${10 + extraWins}`,
           'The newer verified guest observation must supply the counts');
-        assert(await ready.locator('[data-summary-provisional]').count() === 0, 'Guest cards omit the provisional count');
+        assert(!/Provisional/u.test(await ready.locator('[data-summary-card="pending"]').innerText()), 'The guest Pending card has no provisional line');
         assert(summaryRequests === 1 && listRequests === 0 && await list.locator('[data-fixture-id]').count() === accepted,
           'A newer verified guest observation must complete without advancing the list generation');
         results.push({ width: 390, summaryRequests, listRequests, accepted, newerGuestSummary: true });
@@ -652,8 +652,8 @@ export async function verifyAppLoading(page, origin) {
       assert(await summary.evaluate(element => getComputedStyle(element).backgroundColor) === background, `${theme}/${width}: loading colors differ from the selected theme`);
       assert(summaryRequests === 0, 'The streamed summary must not trigger an immediate duplicate API read');
       assert(await summary.locator('[data-summary-count="all"]').textContent() === '55'
-        && await page.locator('[data-fixture-id]').count() === 37, 'The full-period count stays at 55 while Pending shows 37 fixtures');
-      assert(await summary.locator('[data-summary-result="pending"]').getAttribute('aria-pressed') === 'true', 'Matches starts on Pending');
+        && await page.locator('[data-fixture-id]').count() === 50, 'The full-period count stays at 55 while the first page shows 50 fixtures');
+      assert(await summary.locator('[data-summary-result="all"]').getAttribute('aria-pressed') === 'true', 'Matches starts with all eligible outcomes');
       assert(await summary.locator('[data-summary-predicted], [data-summary-unavailable]').count() === 0, 'Coverage has no separate summary row');
       assert(await summary.locator('[data-summary-result="won"]').getAttribute('aria-label') === 'Won: 10', 'Audited figures must replace unknown counts');
       assert(await page.evaluate(() => document.querySelectorAll('main').length === 1 && document.documentElement.scrollWidth <= innerWidth), `${theme}/${width}: landmark or viewport overflow`);
@@ -808,13 +808,28 @@ export async function verifyAppLoading(page, origin) {
       const busy = page.locator('[data-feed-results]');
       const rows = page.locator('[data-fixture-id]');
       const count = await rows.count();
-      await page.evaluate(() => document.querySelector('main').setAttribute('data-app-loading', ''));
+      await page.evaluate(() => document.querySelector('main').setAttribute('data-navigation-pending', ''));
       await progress.waitFor({ state: 'visible' });
       if (theme === 'dark') assert(await progress.evaluate(element => getComputedStyle(element).animationName) === 'none', 'Reduced motion keeps the loading segment static');
       // Finish the track deadline while leaving the moving segment alone.
       await track.evaluate(element => element.getAnimations().forEach(animation => animation.finish()));
       await progress.waitFor({ state: 'hidden' });
-      await page.evaluate(() => document.querySelector('main').removeAttribute('data-app-loading'));
+      await page.evaluate(() => {
+        const pending = document.createElement('span');
+        pending.dataset.foregroundTest = '';
+        pending.setAttribute('aria-busy', 'true');
+        document.querySelector('main').append(pending);
+      });
+      await progress.waitFor({ state: 'visible' });
+      await page.locator('[data-foreground-test]').evaluate(element => element.remove());
+      await progress.waitFor({ state: 'hidden' });
+      await page.evaluate(() => document.querySelector('main').setAttribute('data-app-loading', ''));
+      await progress.waitFor({ state: 'visible' });
+      await page.evaluate(() => {
+        document.querySelector('main').removeAttribute('data-app-loading');
+        document.querySelector('main').removeAttribute('data-navigation-pending');
+      });
+      await progress.waitFor({ state: 'hidden' });
 
       let release, intercepted;
       const held = new Promise(resolve => { release = resolve; });

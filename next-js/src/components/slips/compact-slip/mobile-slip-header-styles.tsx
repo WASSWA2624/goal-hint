@@ -1,6 +1,7 @@
 "use client";
 
 import styled from "styled-components";
+import { statusCardWidth } from "@/components/ui/status-badge";
 import { slipDisclosureIndicator } from "../slip-disclosure-styles";
 
 /** Minimal rules: stable metadata columns with compact, even text padding. */
@@ -67,7 +68,7 @@ export const MobileHeaderRow = styled.summary`
   /* Compact Rail is shared by every production mobile slip. Historical samples stay isolated. */
   &&:not([data-header-variant]) {
     --header-height: var(--gh-size-11);
-    grid-template-columns: minmax(0, 1fr) min(var(--gh-size-24), var(--gh-size-24)) var(--slip-header-action-size);
+    grid-template-columns: minmax(0, 1fr) ${statusCardWidth} var(--slip-header-action-size);
     grid-template-rows: minmax(var(--gh-size-8), auto) auto;
     background: var(--slip-edge);
     [data-header-chevron] {
@@ -115,14 +116,6 @@ export const MobileHeaderRow = styled.summary`
       grid-column: 2; grid-row: 1; align-self: center; padding: 0; border: 0;
       > [data-header-label] { display: none; }
     }
-    [data-slip-status] {
-      display: grid; grid-template-columns: var(--gh-size-2_5) minmax(0, 1fr);
-      inline-size: min(var(--gh-size-24), var(--gh-size-24)); min-block-size: var(--gh-size-6); padding: 0;
-      border: 0; background: none; justify-content: start; text-align: start;
-      font-size: var(--gh-font-secondary); white-space: normal;
-      [data-slip-progress-dot] { grid-column: 1; grid-row: 1; justify-self: start; margin-inline-end: 0; }
-      [data-status-full] { grid-column: 2; grid-row: 1; }
-    }
     @container compact-slip (max-width: ${({ theme }) => theme.viewport[18]}) {
       [data-label-full] { display: none; }
       [data-label-compact] { display: inline; }
@@ -135,17 +128,17 @@ export const MobileHeaderRow = styled.summary`
     }
   }
   &&:not([data-header-variant])[data-header-only][data-header-action] {
-    grid-template-columns: minmax(0, 1fr) var(--gh-size-24) fit-content(45%);
+    grid-template-columns: minmax(0, 1fr) ${statusCardWidth} fit-content(45%);
     [data-header-actions] { grid-column: 3; grid-row: 1; align-self: center; min-inline-size: 0; }
     @container compact-slip (max-width: ({ theme }) => theme.viewport[21]) {
-      grid-template-columns: minmax(0, 1fr) var(--gh-size-24);
+      grid-template-columns: minmax(0, 1fr) ${statusCardWidth};
       [data-header-actions] { grid-column: 1 / -1; grid-row: auto; }
     }
   }
   /* Keep the sibling Share icon and status on the same compact row. */
   &&:not([data-header-variant])[data-header-action]:not([data-header-only]) {
     /* Independent fixed slots keep Share clear of the disclosure indicator. */
-    grid-template-columns: minmax(0, 1fr) min(var(--gh-size-24), var(--gh-size-24)) calc(2 * var(--slip-header-action-size) + var(--slip-header-action-gap));
+    grid-template-columns: minmax(0, 1fr) ${statusCardWidth} calc(2 * var(--slip-header-action-size) + var(--slip-header-action-gap));
     > h3 { align-self: center; }
   }
 `;

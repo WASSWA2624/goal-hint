@@ -257,7 +257,7 @@ test('exception forecasts stay private until the exact successful 07:00 release,
       featuredDecisionIntegrity=SHA2(CAST(${json} AS CHAR CHARACTER SET utf8mb4), 256) WHERE id='${operation.id}'`);
     assert.deepEqual(await p.a.query(tx => readFrozenLocalFeaturedPicks(tx, [fixtureId])).then(picks => picks.get(fixtureId)),
       legacyDocument.decision, 'The old cutoff document remains available and unchanged.');
-    const best = { date, matchWindow: '1', picks: 'best', priced: '1', marketPick: 'total-goals:over-1.5' };
+    const best = { date, matchWindow: '1', picks: 'best', priced: '1', sort: 'live-first', marketPick: 'total-goals:over-1.5' };
     const readBest = filters => feed.query({ ...best, ...filters }, { publishedForecasts: true });
     const locked = find((await readBest()).records);
     assert.equal(locked.featuredPrediction.odds, '1.4');

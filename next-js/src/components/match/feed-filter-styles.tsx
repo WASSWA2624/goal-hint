@@ -55,6 +55,7 @@ export const DraftDateFields = styled.div`
 `;
 
 export const StatusGroupingFields = styled(FilterFieldRow)`
+  grid-template-columns: minmax(0, 1fr);
   [data-select-options] {
     background: ${({ theme }) => theme.color.section};
     border: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.controlBorder};
@@ -66,7 +67,8 @@ export const StatusGroupingFields = styled(FilterFieldRow)`
     outline-offset: calc(-1 * var(--gh-stroke-strong));
   }
   ${media.desktop} {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    > :first-child { grid-column: 1 / -1; }
   }
 `;
 

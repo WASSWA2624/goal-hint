@@ -54,6 +54,22 @@ function sortValue(record: FixtureSnapshot, sortBy: FeedSectionSort, options: Gr
 export function groupFeedMatches<T extends FixtureSnapshot>(records: readonly T[], options: GroupOptions): FeedMatchGroup<T>[] {
   const { groupBy } = options;
   const sortBy = options.sortBy && feedSectionSortOptions[groupBy].includes(options.sortBy) ? options.sortBy : defaultFeedSectionSort[groupBy];
+  if (sortBy === "feed-order") {
+    // A kickoff can recur later in the feed when live progress or fixture status differs.
+    // Group consecutive rows only so their headings cannot change the server order.
+    const consecutive: KickoffGroup<T>[] = [];
+    const opened = new Set<UtcInstant | null>();
+    for (const record of records) {
+      const { kickoffAt } = record, previous = consecutive.at(-1);
+      if (previous?.kickoffAt === kickoffAt) previous.records.push(record);
+      else {
+        const key = `kickoff:${kickoffAt ?? "unknown"}${opened.has(kickoffAt) ? `:${record.fixtureId}` : ""}`;
+        consecutive.push({ kind: "kickoff", key, kickoffAt, records: [record] });
+        opened.add(kickoffAt);
+      }
+    }
+    return consecutive;
+  }
   const locale = resolveLocale(options.locale);
   const messages = createMessages(locale);
   const { compare } = new Intl.Collator(locale, { numeric: true, sensitivity: "base" });

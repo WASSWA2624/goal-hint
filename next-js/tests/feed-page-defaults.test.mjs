@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseReportingDate } from "../src/domain/calendar.ts";
-import { applyFeedDraft, resetFeedFilters, selectFeedDates } from "../src/domain/feed-controls.ts";
+import { applyFeedDraft, resetFeedFilters, selectFeedDates, selectFeedStatus } from "../src/domain/feed-controls.ts";
 import { compileFeedFilterDraft, feedFilterDraft, selectFeedFilterDraftDays } from "../src/domain/feed-filter-draft.ts";
 import { defaultFeedGrouping, selectFeedGrouping } from "../src/domain/feed-grouping-preference.ts";
 import { feedDateNavigation } from "../src/domain/feed-date-navigation.ts";
@@ -25,7 +25,8 @@ test("grouping URLs encode only nondefault choices and leave stored feed identit
   const original = page();
   const normalHref = feedQueryHref(original, today);
   const groupingCases = [
-    ["groupBy=kickoff&groupSort=league", undefined, ""],
+    ["groupBy=kickoff&groupSort=feed-order", undefined, ""],
+    ["groupSort=league", { groupBy: "kickoff", sortBy: "league" }, "&groupSort=league"],
     ["groupBy=league", { groupBy: "league", sortBy: "kickoff" }, "&groupBy=league"],
     ["groupBy=league&groupSort=country", { groupBy: "league", sortBy: "kickoff" }, "&groupBy=league"],
     ["groupSort=probability-desc", { groupBy: "kickoff", sortBy: "probability-desc" }, "&groupSort=probability-desc"],
@@ -110,12 +111,37 @@ test("clearing Odds required survives reload, date navigation and continuation w
   assert.equal(resetFeedFilters(reloaded).pricedFixturesOnly, true);
 });
 
-test("Matches opens with today's Kampala match window, earliest kickoff first and 50 items", () => {
+test("changes to other Matches filters preserve the optional odds scope and explicit price range", () => {
+  const widened = matchesOddsScope(page(), false);
+  const status = selectFeedStatus(widened, "finished", today);
+  const grouped = { ...status, grouping: { groupBy: "league", sortBy: "odds-asc" },
+    countries: ["England"], marketPicks: ["total-goals:over-1.5"] };
+  const draft = feedFilterDraft(grouped, today, "Africa/Kampala");
+  const applied = compileFeedFilterDraft({ ...draft, odds: { min: "1.10", max: "2.00" } }, today, true);
+  assert.equal(applied.picks, "forecast");
+  assert.equal(applied.pricedFixturesOnly, undefined);
+  assert.deepEqual(applied.grouping, grouped.grouping);
+  assert.equal(applied.status, "finished");
+  assert.deepEqual(applied.countries, grouped.countries);
+  const url = new URL(feedPageApiHref(applied, today, 2), "https://example.test");
+  assert.equal(url.searchParams.get("picks"), "forecast");
+  assert.equal(url.searchParams.get("marketPick"), "total-goals:over-1.5");
+  assert.equal(url.searchParams.get("odds"), "1.10-2.00");
+  const summary = new URL(feedPerformanceApiHref(applied, today), "https://example.test");
+  assert.equal(summary.searchParams.get("picks"), "best");
+  assert.equal(summary.searchParams.get("odds"), "1.10-2.00");
+  const reset = resetFeedFilters(applied);
+  assert.equal(reset.picks, "best");
+  assert.equal(reset.pricedFixturesOnly, true);
+  assert.equal(reset.odds, null);
+});
+
+test("Matches opens with today's Kampala match window, Live first and 50 items", () => {
   const query = page();
   assert.equal(query.status, "all");
   assert.equal(query.result, undefined);
   assert.deepEqual(query.dates, { kind: "today" });
-  assert.deepEqual(query.sort, { by: "kickoff", direction: "asc" });
+  assert.deepEqual(query.sort, { by: "live-first", direction: "desc" });
   assert.deepEqual(query.markets, defaultMarkets);
   assert.equal(query.search, "");
   assert.deepEqual(query.leagues, []);
@@ -141,8 +167,8 @@ test("Matches opens with today's Kampala match window, earliest kickoff first an
   assert.deepEqual(resolveFeedDates(parse("matchWindow=1&from=2026-10-27&to=2026-10-28"), today).window,
     { startInclusive: Date.parse("2026-10-27T00:00:00Z"), endExclusive: Date.parse("2026-10-29T00:00:00Z") });
   assert.equal(parameters.has("prob"), false);
-  assert.equal(parameters.get("sort"), null);
-  assert.equal(parameters.get("dir"), "asc");
+  assert.equal(parameters.get("sort"), "live-first");
+  assert.equal(parameters.get("dir"), null);
   assert.deepEqual(parse().dates, { kind: "last-30-days" });
   assert.deepEqual(parse().sort, { by: "kickoff", direction: "desc" });
 });
@@ -175,7 +201,7 @@ test("explicit dates and sorting survive Matches navigation, including API defau
   assert.deepEqual(page("sort=kickoff").sort, { by: "kickoff", direction: "desc" });
   assert.deepEqual(page("sort=live-first").sort, { by: "live-first", direction: "desc" });
   for (const parameters of ["when=today", "when=next-7-days", "from=2026-10-27&to=2026-11-01"]) {
-    assert.deepEqual(page(parameters).sort, { by: "kickoff", direction: "asc" });
+    assert.deepEqual(page(parameters).sort, { by: "live-first", direction: "desc" });
   }
   assert.throws(() => parse("sort=live-first&dir=asc"));
   for (const parameters of ["date=2026-10-26", "from=2026-10-20&to=2026-10-26"]) {
@@ -184,18 +210,18 @@ test("explicit dates and sorting survive Matches navigation, including API defau
   const archived = parseFeedQuery({}, { today, routeDate: "2026-10-20" });
   const result = applyFeedPageDefaults(archived, {}, today, { dated: true });
   assert.deepEqual(result.dates, archived.dates);
-  assert.deepEqual(result.sort, { by: "kickoff", direction: "asc" });
+  assert.deepEqual(result.sort, { by: "live-first", direction: "desc" });
   assert.equal(result.picks, "best");
   assert.equal(result.pricedFixturesOnly, true);
   assert.equal(result.matchWindow, true);
   const archivedInput = new URL(feedQueryHref(result, today), "https://example.test").searchParams;
-  assert.equal(archivedInput.get("sort"), "kickoff");
-  assert.equal(archivedInput.get("dir"), "asc");
+  assert.equal(archivedInput.get("sort"), "live-first");
+  assert.equal(archivedInput.get("dir"), null);
   assert.deepEqual(applyFeedPageDefaults(parseFeedQuery(archivedInput, { today, routeDate: archived.dates.date }), archivedInput, today, { dated: true }), result);
 });
 
-test("historical Matches defaults to all outcomes and earliest kickoff across direct links and date controls", () => {
-  const historicalSort = { by: "kickoff", direction: "asc" };
+test("historical Matches retains the default status order across direct links and date controls", () => {
+  const historicalSort = { by: "live-first", direction: "desc" };
   for (const input of ["when=yesterday", "summary=yesterday", "when=last-30-days", "when=last-7-days",
     "date=2026-10-26", "from=2026-10-20&to=2026-10-27", "start=2026-10-26T09%3A00&end=2026-10-26T18%3A00&tz=Africa%2FKampala"]) {
     const historical = page(input);

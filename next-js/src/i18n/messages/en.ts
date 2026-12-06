@@ -710,6 +710,7 @@ export const en = {
   "feed.sort.compact.probability-asc": "Lowest chance",
   "feed.grouping.label": "Group by",
   "feed.grouping.league": "League",
+  "feed.grouping.sort.feedOrder": "Feed order",
   "feed.grouping.sort.league": "League (A–Z)",
   "feed.grouping.sort.country": "Country (A–Z)",
   "feed.grouping.sort.odds-desc": "Highest odds",

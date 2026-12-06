@@ -1,13 +1,13 @@
 export type FeedGroupBy = "kickoff" | "league";
-export type FeedSectionSort = "kickoff" | "league" | "country" | "probability-desc" | "probability-asc" | "odds-desc" | "odds-asc" | "market";
+export type FeedSectionSort = "feed-order" | "kickoff" | "league" | "country" | "probability-desc" | "probability-asc" | "odds-desc" | "odds-asc" | "market";
 export type FeedGrouping = Readonly<{ groupBy: FeedGroupBy; sortBy: FeedSectionSort }>;
 
 const predictionSorts = ["probability-desc", "probability-asc", "odds-desc", "odds-asc", "market"] as const;
 export const feedSectionSortOptions: Readonly<Record<FeedGroupBy, readonly FeedSectionSort[]>> = {
-  kickoff: ["league", "country", ...predictionSorts],
+  kickoff: ["feed-order", "league", "country", ...predictionSorts],
   league: ["kickoff", ...predictionSorts],
 };
-export const defaultFeedSectionSort = { kickoff: "league", league: "kickoff" } as const;
+export const defaultFeedSectionSort = { kickoff: "feed-order", league: "kickoff" } as const;
 export const defaultFeedGrouping: FeedGrouping = { groupBy: "kickoff", sortBy: defaultFeedSectionSort.kickoff };
 
 export function selectFeedGrouping(current: FeedGrouping, groupBy: FeedGroupBy): FeedGrouping {

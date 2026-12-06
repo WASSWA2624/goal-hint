@@ -108,6 +108,34 @@ function gapBetweenGroups(groups) {
   return next.top - first.bottom;
 }
 
+async function verifyStatusCards(page) {
+  await page.addStyleTag({ content: "[data-match-list] > li { content-visibility: visible; }" });
+  const examples = [
+    ["layout-matches-priced", "live", "live-soft"], ["layout-matches-feed-halftime", "live", "accent-orange-soft"],
+    ["layout-matches-feed-cancelled", "canceled", "accent-orange-soft"],
+    ["layout-matches-feed-upcoming", "upcoming", "accent-blue-soft"],
+    ["layout-matches-feed-overdue", "delayed", "outcome-pending-background"],
+    ["feed-frozen-pending", "pending", "outcome-pending-background"],
+    ["feed-missing-odds", "correct", "outcome-correct-background"],
+    ["feed-frozen-lost", "incorrect", "outcome-incorrect-background"],
+    ["feed-frozen-void", "void", "outcome-void-background"],
+    ["layout-matches-feed-pen", "finished-penalties", "outcome-unavailable-background"],
+  ];
+  const measurements = await Promise.all(examples.map(async ([id, status, palette]) => {
+    const card = page.locator(`[data-fixture-id="${id}"] [data-match-status="${status}"]`);
+    return card.evaluate((badge, token) => {
+      const styles = getComputedStyle(badge), swatch = new Option();
+      swatch.style.backgroundColor = styles.getPropertyValue(`--gh-theme-color-${token}`).trim();
+      return { width: badge.getBoundingClientRect().width, fill: styles.backgroundColor, expected: swatch.style.backgroundColor };
+    }, palette);
+  }));
+  assert.ok(measurements[0].width > 0);
+  for (const [index, { width, fill, expected }] of measurements.entries()) {
+    assert.ok(expected && fill === expected, `${examples[index][0]} uses its themed status fill`);
+    assert.equal(width, measurements[0].width, `${examples[index][0]} uses the same status width`);
+  }
+}
+
 async function verifyMatchesCardSpacing(page, phone) {
   // Use actual row heights when comparing offscreen divider positions.
   await page.addStyleTag({ content: "[data-layout-example] [data-match-list] > li { content-visibility: visible; }" });
@@ -335,6 +363,7 @@ try {
         await page.waitForFunction(mode => document.querySelector('meta[name="color-scheme"]')?.content === mode, colorScheme);
         await page.evaluate(() => document.fonts.ready);
         const example = id => page.locator(`[data-fixture-id="phone-${id}"]`);
+        if (width === 390 || width === 1440) await verifyStatusCards(page);
         if (compact && width === 768) {
           await verifyMatchesCardSpacing(page, false);
           continue;

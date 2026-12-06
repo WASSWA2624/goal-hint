@@ -37,9 +37,9 @@ test("Clear filters restores the fixed Today window and removes custom time boun
   const cleared = resetFeedFilters(original);
   assert.equal(cleared.zone, undefined); assert.equal(cleared.time, undefined); assert.equal(cleared.matchWindow, true);
   assert.deepEqual(cleared.dates, { kind: "today" });
-  assert.deepEqual(cleared.sort, { by: "kickoff", direction: "asc" });
+  assert.deepEqual(cleared.sort, { by: "live-first", direction: "desc" });
   assert.equal(cleared.summary, undefined);
   assert.equal(cleared.picks, "best");
   assert.equal(cleared.result, undefined);
-  assert.equal(feedQueryHref(cleared, today), "/en/matches?when=today&matchWindow=1&priced=1&picks=best&dir=asc&sort=kickoff");
+  assert.equal(feedQueryHref(cleared, today), "/en/matches?when=today&matchWindow=1&priced=1&picks=best&sort=live-first");
 });

@@ -1,6 +1,7 @@
 "use client";
 
 import { css } from "styled-components";
+import { statusCardWidth } from "@/components/ui/status-badge";
 
 /** Shared row structure for the Matches feed, published slips and the slip builder. */
 export const desktopMatchBaseStyles = css`
@@ -75,7 +76,7 @@ export const feedMatchColumns = css`
   --feed-competition-columns: minmax(var(--gh-size-12), 0.5fr) minmax(var(--gh-size-14), 0.65fr);
   --feed-context-columns: var(--feed-kickoff-columns) var(--feed-competition-columns);
   --desktop-columns: var(--feed-context-columns) minmax(var(--gh-size-52), 2fr) minmax(var(--gh-size-34), 0.7fr)
-    minmax(var(--gh-size-45), 1fr) var(--gh-size-24);
+    minmax(var(--gh-size-45), 1fr) ${statusCardWidth};
 
   &[data-feed-grouping="kickoff"] { --feed-context-columns: var(--feed-competition-columns); }
   &[data-feed-grouping="league"] {

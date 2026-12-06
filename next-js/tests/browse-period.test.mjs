@@ -17,7 +17,7 @@ test('Best Slips and Matches default to today', () => {
   const matches = applyFeedPageDefaults(parseFeedQuery({}, { today }), {}, today);
   assert.equal(matches.pageSize, 50); assert.equal(matches.summary, undefined); assert.equal(matches.result, undefined);
   assert.equal(matches.picks, "best"); assert.equal(matches.pricedFixturesOnly, true);
-  assert.deepEqual(matches.sort, { by: 'kickoff', direction: 'asc' });
+  assert.deepEqual(matches.sort, { by: 'live-first', direction: 'desc' });
   const range = resolveFeedDates(matches, today);
   assert.equal(range.startDate, today); assert.equal(range.endDate, today);
   const summary = performanceFeedQuery({ ...matches, page: 3 });

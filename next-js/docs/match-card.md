@@ -95,11 +95,10 @@ and the slip builder:
 8. Estimated probability, including only explicitly public chance on a lock.
 9. One larger, bold status showing match progress until completion and then the prediction outcome.
 
-Every status uses the same centered, 5.75rem-wide badge, with a faint semantic
-background, fine border and subtle shared radius. Match and slip status badges
-reuse the same base component. Live adds the slip header's steady dot and softly
-reversing halo; reduced motion keeps a still glow. The supplied minute and phase
-stay above the score.
+Matches rows, slip headers and slip legs use the same centered, 6rem-wide badge
+with a semantic background and subtle shared radius in both themes. Live adds
+the slip header's steady dot and softly reversing halo. Reduced motion keeps a
+still glow. The supplied minute and phase stay above the score.
 
 Matches rows place the market and pick in separate tracks. The method icon
 and parenthesized probability share the pick track, followed by the available

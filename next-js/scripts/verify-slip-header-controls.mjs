@@ -18,15 +18,26 @@ export async function verifySlipHeaderControls(page, origin, widths = [320, 390,
             const card = root.querySelector("[data-compact-slip]"), header = card.querySelector("[data-slip-summary]");
             const share = root.querySelector("[data-share-slip]");
             const arrow = header.querySelector("[data-toggle-chevron], [data-header-chevron]");
+            const status = header.querySelector("[data-slip-status]");
             const rect = element => element?.getBoundingClientRect().toJSON();
             const style = getComputedStyle(card);
-            return { header: rect(header), share: rect(share), arrow: rect(arrow),
+            const statusWidth = document.createElement("div");
+            statusWidth.style.cssText = "position:absolute; width:var(--gh-size-24); visibility:hidden";
+            card.append(statusWidth);
+            const expectedStatusWidth = statusWidth.getBoundingClientRect().width;
+            statusWidth.remove();
+            return { header: rect(header), share: rect(share), arrow: rect(arrow), status: rect(status), expectedStatusWidth,
+              statusFill: getComputedStyle(status).backgroundColor,
               disabled: share?.disabled,
               expected: Number.parseFloat(style.getPropertyValue("--form-control-height"))
                 - 2 * Number.parseFloat(style.getPropertyValue("--slip-header-action-inset")) };
           });
           const label = `${mode}/${width}/${name}`;
           if (!Number.isFinite(geometry.expected)) throw new Error(`${label}: missing shared action metrics`);
+          if (geometry.status.width !== geometry.expectedStatusWidth || geometry.statusFill === "rgba(0, 0, 0, 0)"
+            || geometry.status.left < geometry.header.left || geometry.status.right > geometry.header.right) {
+            throw new Error(`${label}: the status card needs its shared width and a visible fill ${JSON.stringify(geometry)}`);
+          }
           for (const key of ["share", "arrow"]) {
             const control = geometry[key];
             if (!control) continue;

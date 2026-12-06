@@ -50,8 +50,10 @@ scope. Reset restores the priced view. Named dates and relative date
 presets use the Kampala reporting window from 03:00 on the first date to just
 before 03:00 after the last date. Today resolves to the current Kampala calendar
 date. Explicit date and time intervals keep their chosen bounds. Matches
-defaults to ascending kickoff order and groups and sorts the loaded results
-separately.
+defaults to `sort=live-first`. Live fixtures follow observed progress with the
+furthest along first. Upcoming, delayed and remaining fixtures follow in
+that order by earliest kickoff within each group. The default kickoff
+sections preserve this order across loaded pages.
 
 | Parameter | Contract |
 | --- | --- |
@@ -75,7 +77,7 @@ separately.
 | `priced` | `1` requires eligible verified fixture odds. A market filter requires a price for the exact displayed selection. Strict Best Picks already require an original verified exact pre-match price. |
 | `status` | `all` (default), `scheduled`, `live`, `finished`, `postponed`, `canceled`, `abandoned`, `awarded`, `unknown`. `finished` includes regulation, extra-time and penalty finals. |
 | `result` | `all` (default), `won`, `lost`, `pending`, `void`, `cancelled`, or `others` for either void or cancelled. The Matches drilldowns show the official selection associated with the result. |
-| `sort` | `kickoff` (default), `probability` or `live-first`. |
+| `sort` | `kickoff` (standalone API default), `probability` or `live-first`. Live-first uses observed phase, minute and coherent stoppage before ordering upcoming, delayed and remaining fixtures by earliest kickoff within each category. |
 | `dir` | `asc` or `desc`. The default is `desc` for kickoff (Latest first) and probability; a default direction is omitted from canonical URLs. |
 | `page` | Integer 1–10,000, default 1. |
 | `pageSize` | Integer 1–100, default 50. |

@@ -105,7 +105,7 @@ export const defaultSortDirection: Readonly<Record<FeedSortField, FeedSortDirect
 export const matchFeedPageDefaults = Object.freeze({
   dates: Object.freeze({ kind: "today" }),
   matchWindow: true,
-  sort: Object.freeze({ by: "kickoff", direction: "asc" }),
+  sort: Object.freeze({ by: "live-first", direction: "desc" }),
   pageSize: feedQueryRules.pageSize,
   picks: "best",
   pricedFixturesOnly: true,

@@ -170,7 +170,7 @@ test("public forecast rows require a published market without applying the recom
   assert.equal(published.pickAvailable.sql, "m.available=TRUE");
   assert.match(published.displayAvailable.sql, /^CASE WHEN .+ THEN feedPick\.marketKey IS NOT NULL ELSE m\.available=TRUE END$/su);
   assert.doesNotMatch(published.joins.sql, /feedRecommendation/u);
-  assert.match(published.order.sql, /^CASE f.status WHEN 'live' THEN 0 WHEN 'scheduled' THEN 1 ELSE 2 END/u);
+  assert.match(published.order.sql, /^CASE WHEN f\.status='live' THEN 0 WHEN f\.status IN \('scheduled','unknown'\) THEN CASE WHEN/u);
   assert.equal(published.pageJoins, published.countJoins);
 
   const picksOnly = feedSql({ ...query, picks: "only" }, range, [39], true, null, false, true);

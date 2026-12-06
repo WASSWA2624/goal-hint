@@ -11,7 +11,6 @@ export const performanceMessages = {
   "performance.summary.matches": "Matches",
   "performance.summary.predicted": "Predicted",
   "performance.summary.pricedFallbacks": "Priced fallbacks",
-  "performance.summary.provisionalPicks": "Provisional {count}",
   "performance.summary.percentageOfPredicted": "{percentage} of predicted matches",
   "performance.summary.noPredicted": "No predicted matches",
   "performance.summary.slips": "Slips",

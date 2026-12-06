@@ -79,7 +79,8 @@ export async function storedFeedVersions(tx: Prisma.TransactionClient, query: Fe
   const performance = { ...projection, query: feedQueryKey(performanceFeedQuery(query), today) };
   const manualQuotes = manualQuoteRevision === undefined ? {} : { manualQuoteRevision };
   return {
-    paginationVersion: evidenceFingerprint({ contract: "feed-pagination-v19", ...projection, query: feedQueryKey(query, today),
+    paginationVersion: evidenceFingerprint({ contract: query.sort.by === "live-first" ? "feed-pagination-v20" : "feed-pagination-v19",
+      ...projection, query: feedQueryKey(query, today),
       ...(predictedMatchesOnly ? { predictedOnly: true } : {}), ...manualQuotes, generations }),
     performanceVersion: evidenceFingerprint({ contract: "feed-pagination-v19", ...performance,
       ...(query.picks === "forecast" ? {} : manualQuotes), generations }),
@@ -290,9 +291,9 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
         type SelectedRow = { id: string; projected?: number | bigint | boolean } &
           Partial<{ [Field in keyof FeedSelectedPick]: FeedSelectedPick[Field] | null }>;
         const order = widenedRows ? Prisma.sql`${searchExact ? Prisma.sql`widenedRow.exactName DESC,widenedRow.coveredWords DESC,widenedRow.relevance DESC,` : Prisma.empty}
-          ${feedFixtureOrder(query, Prisma.sql`widenedRow.kickoffAt`, Prisma.sql`widenedRow.status`, Prisma.sql`widenedRow.rankingProbability`)}`
+          ${feedFixtureOrder(query, Prisma.sql`widenedRow.kickoffAt`, Prisma.sql`widenedRow.status`, Prisma.sql`widenedRow.rankingProbability`, asOf, true)}`
           : onlyOfficialRows ? Prisma.sql`${originalOrder?.searchOrder ? Prisma.sql`${originalOrder.searchOrder},` : Prisma.empty}
-          ${feedFixtureOrder(query, Prisma.sql`officialRow.kickoffAt`, Prisma.sql`officialRow.status`, Prisma.sql`officialRow.probability`)}` : sql.order;
+          ${feedFixtureOrder(query, Prisma.sql`officialRow.kickoffAt`, Prisma.sql`officialRow.status`, Prisma.sql`officialRow.probability`, asOf, true)}` : sql.order;
         const selected = await timedRequestPhase(continuation ? "list-continuation-order" : "list-order",
           () => tx.$queryRaw<SelectedRow[]>(Prisma.sql`SELECT STRAIGHT_JOIN f.id
           ${widenedRows ? Prisma.sql`,widenedRow.projected,widenedRow.marketKey,widenedRow.selection,widenedRow.probability,widenedRow.source,
@@ -441,7 +442,8 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
       const readCached = <T>(load: () => Promise<T>, parse: (value: unknown) => T) => cohortCache && !continuation && !pricedOnly ? timedRequestPhase("list-cache", () => {
         const descriptor = publicCacheDescriptor({ kind: "feed", locale: query.locale, now: asOf, range: sourceRange,
           deadlineAt: getDayBoundsInTimeZone(today, query.zone ?? query.time?.zone ?? publicPolicy.reportingTimeZone).endExclusive,
-          query: { ...query, ...(through === undefined ? {} : { through }), projection: widerForecasts ? 42 : 41, forecastVisibility,
+          query: { ...query, ...(through === undefined ? {} : { through }),
+            projection: (widerForecasts ? 42 : 41) + (query.sort.by === "live-first" ? 2 : 0), forecastVisibility,
             providerOdds, completedOnly: context.completedOnly === true,
             publishedOnly, publishedForecasts, predictedMatchesOnly, includePerformance: options.includePerformance !== false, today, dates: { from: range.startDate, to: range.endDate } },
           scope: [...competitionIds].sort((a, b) => a - b), parse });

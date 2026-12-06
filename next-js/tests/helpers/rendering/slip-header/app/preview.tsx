@@ -15,7 +15,7 @@ const source = (slip: BuiltSlip) => ({ source: "best" as const, day: "2026-10-13
 export function HeaderPreview({ slip, longSlip }: { slip: BuiltSlip; longSlip: BuiltSlip }) {
   const [dark, setDark] = useState(false);
   const desktop = useDesktopLayout();
-  return <ThemeProvider theme={dark ? darkTheme : lightTheme}><GlobalStyle />
+  return <ThemeProvider theme={dark ? darkTheme : lightTheme}><GlobalStyle $windowsHost={false} />
     <main data-slip-header-fixture data-mode={dark ? "dark" : "light"}
       style={{ padding: "var(--gh-spacing-4)", display: "grid", gap: "var(--gh-spacing-4)" }}>
       <Button onClick={() => setDark(value => !value)}>Toggle theme</Button>

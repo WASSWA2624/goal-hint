@@ -119,35 +119,47 @@ export function historicalFeedCutoff(query: FeedQuery, range: ReportingDateRange
 }
 
 /** Use observed football progress before kickoff or ID tie-breaks, never the wall clock. */
-function liveProgressOrder(): Prisma.Sql {
+function liveProgressOrder(status: Prisma.Sql): Prisma.Sql {
   const elapsed = Prisma.sql`CASE WHEN f.elapsedMinutes BETWEEN 0 AND 200 THEN f.elapsedMinutes END`;
   const phase = Prisma.sql`CASE f.providerStatus
     WHEN 'P' THEN 7 WHEN 'ET' THEN 6 WHEN 'BT' THEN 5 WHEN '2H' THEN 4
     WHEN 'HT' THEN 3 WHEN '1H' THEN 2 WHEN 'INT' THEN 0 WHEN 'SUSP' THEN 0
     ELSE CASE WHEN ${elapsed}>45 THEN 4 WHEN ${elapsed}>=0 THEN 2 ELSE 1 END END`;
-  const running = Prisma.sql`f.status='live' AND COALESCE(f.providerStatus,'LIVE') NOT IN ('P','BT','HT','INT','SUSP')`;
+  const running = Prisma.sql`${status}='live' AND COALESCE(f.providerStatus,'LIVE') NOT IN ('P','BT','HT','INT','SUSP')`;
   // Stoppage is stored in the current result body. Ignore an older result if
   // the catalog has already advanced to a different minute or provider phase.
   const stoppage = Prisma.sql`(SELECT CAST(JSON_UNQUOTE(JSON_EXTRACT(r.body,'$.stoppageMinutes')) AS SIGNED)
     FROM FixtureResultState rs JOIN FixtureResult r ON r.id=rs.resultId AND r.fixtureId=rs.fixtureId
     WHERE rs.fixtureId=f.id AND r.status='live' AND JSON_EXTRACT(r.body,'$.elapsedMinutes')=f.elapsedMinutes
       AND COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(r.body,'$.providerStatus')),'null'),'LIVE')=COALESCE(f.providerStatus,'LIVE'))`;
-  return Prisma.sql`CASE WHEN f.status='live' THEN ${phase} END DESC,
+  return Prisma.sql`CASE WHEN ${status}='live' THEN ${phase} END DESC,
     CASE WHEN ${running} THEN ${elapsed} END DESC,
     CASE WHEN ${running} AND ${elapsed} IS NOT NULL THEN COALESCE(${stoppage},0) END DESC`;
 }
 
-export function feedFixtureOrder(query: FeedQuery, kickoff: Prisma.Sql, status: Prisma.Sql, probability: Prisma.Sql): Prisma.Sql {
+export function feedFixtureOrder(query: FeedQuery, kickoff: Prisma.Sql, status: Prisma.Sql, probability: Prisma.Sql,
+  asOf: number, kickoffInMilliseconds = false): Prisma.Sql {
   const descending = query.sort.direction === "desc";
-  const kickoffOrder = descending ? Prisma.sql`${kickoff} DESC, f.id DESC` : Prisma.sql`${kickoff} ASC, f.id ASC`;
-  const liveFirst = query.sort.by === "live-first";
-  return query.sort.by === "probability"
-    ? Prisma.sql`${probability} IS NULL ASC, ${probability} ${descending ? Prisma.sql`DESC` : Prisma.sql`ASC`}, ${kickoff} ASC, f.id ASC`
-    : liveFirst && query.status === "all" ? Prisma.sql`CASE ${status} WHEN 'live' THEN 0 WHEN 'scheduled' THEN 1 ELSE 2 END,
-      ${liveProgressOrder()}, CASE WHEN ${status}='scheduled' THEN ${kickoff} IS NULL END ASC,
-      CASE WHEN ${status}='scheduled' THEN ${kickoff} END ASC, ${kickoffOrder}`
-    : liveFirst && query.status === "live" ? Prisma.sql`${liveProgressOrder()}, ${kickoffOrder}`
-    : liveFirst && query.status === "scheduled" ? Prisma.sql`${kickoff} IS NULL ASC, ${kickoff} ASC, f.id ASC` : kickoffOrder;
+  if (query.sort.by === "kickoff") return descending ? Prisma.sql`${kickoff} DESC, f.id DESC` : Prisma.sql`${kickoff} ASC, f.id ASC`;
+  if (query.sort.by === "probability")
+    return Prisma.sql`${probability} IS NULL ASC, ${probability} ${descending ? Prisma.sql`DESC` : Prisma.sql`ASC`}, ${kickoff} ASC, f.id ASC`;
+
+  const earliest = Prisma.sql`${kickoff} IS NULL ASC, ${kickoff} ASC, f.id ASC`;
+  if (query.status === "live") return Prisma.sql`${liveProgressOrder(status)}, ${earliest}`;
+  if (query.status !== "all" && query.status !== "scheduled") return earliest;
+
+  const now = new Date(asOf);
+  // Awaiting-update is Delayed after the displayed kickoff and Pending before it.
+  // An accepted occurrence can show the original kickoff after a same-cycle correction.
+  const overdue = Prisma.sql`${kickoff}<=${kickoffInMilliseconds ? asOf : now}`;
+  const awaiting = Prisma.sql`COALESCE(f.kickoff<=${now},FALSE) OR ${status}='scheduled' AND f.providerStatus='TBD'
+    OR EXISTS (SELECT 1 FROM FixtureLifecycleState lifecycle WHERE lifecycle.fixtureId=f.id AND lifecycle.issue IS NOT NULL)
+    OR EXISTS (SELECT 1 FROM FixtureResultState resultState WHERE resultState.fixtureId=f.id AND resultState.delayReason<>'')`;
+  const scheduleCategory = Prisma.sql`CASE WHEN ${awaiting} THEN CASE WHEN ${overdue} THEN 2 ELSE 3 END
+    WHEN ${status}='scheduled' THEN 1 ELSE 3 END`;
+  if (query.status === "scheduled") return Prisma.sql`${scheduleCategory}, ${earliest}`;
+  return Prisma.sql`CASE WHEN ${status}='live' THEN 0 WHEN ${status} IN ('scheduled','unknown') THEN ${scheduleCategory} ELSE 3 END,
+    ${liveProgressOrder(status)}, ${earliest}`;
 }
 
 /** The effective display permission keeps the SQL join and filter in sync with the record prices. */
@@ -260,7 +272,7 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
       ranking = matched.order;
     }
   }
-  const order = feedFixtureOrder(query, Prisma.sql`f.kickoff`, Prisma.sql`f.status`, displayProbability);
+  const order = feedFixtureOrder(query, Prisma.sql`f.kickoff`, Prisma.sql`f.status`, displayProbability, quoteAsOf ?? Date.now());
   // `searchJoin` belongs to the filtered reads only: known counts and league options keep the whole date cohort.
   // Availability counts and kickoff/live-first pagination need only the existence of an
   // eligible pick. They do not need probability/price ranking across the cohort.

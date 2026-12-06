@@ -5,6 +5,8 @@ import styled, { keyframes } from "styled-components";
 const travel = keyframes`from { transform: translateX(-100%); } to { transform: translateX(350%); }`;
 const expire = keyframes`from { visibility: visible; } to { visibility: hidden; }`;
 const progressLifetime = "30s";
+const navigationMarker = "[data-navigation-pending]";
+const foregroundWork = '[data-app-loading], main[aria-busy="true"]:not([data-navigation-passive]), main [aria-busy="true"]:not([data-navigation-passive])';
 const Track = styled.div`
   position: absolute;
   inset-inline: 0;
@@ -20,13 +22,22 @@ const Track = styled.div`
     block-size: 100%;
     background: ${({ theme }) => theme.header.accent};
   }
-  body:has([data-navigation-pending], [data-app-loading], main[aria-busy="true"]:not([data-navigation-passive]), main [aria-busy="true"]:not([data-navigation-passive])) & {
-    /* An intercepted or stalled navigation can leave a marker behind until the old document unloads. */
+  body:has(${navigationMarker}) & {
+    /* The outgoing document can retain a router marker after a stalled navigation. */
     animation: ${expire} ${progressLifetime} step-end both;
-    > span { display: block; animation: ${travel} var(--gh-duration-shimmer) var(--gh-easing-linear) 30; }
     @media (prefers-reduced-motion: reduce) {
-      /* Keep the full visibility deadline for the static indicator. */
+      /* This deadline controls visibility without moving the indicator. */
       animation-duration: ${progressLifetime} !important;
+    }
+  }
+  body:has(${foregroundWork}) & {
+    /* Override the router deadline without restarting it when explicit foreground work ends. */
+    visibility: visible !important;
+    --navigation-progress-iterations: infinite;
+  }
+  body:has(${navigationMarker}, ${foregroundWork}) & {
+    > span { display: block; animation: ${travel} var(--gh-duration-shimmer) var(--gh-easing-linear) var(--navigation-progress-iterations, 30); }
+    @media (prefers-reduced-motion: reduce) {
       > span { animation: none; transform: translateX(115%); }
     }
   }

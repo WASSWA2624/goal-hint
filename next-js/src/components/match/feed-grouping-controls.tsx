@@ -6,6 +6,7 @@ import { createMessages, type TextKey } from "@/i18n/messages";
 
 const groupLabels = { kickoff: "feed.filters.sort.kickoff", league: "feed.grouping.league" } as const satisfies Record<FeedGroupBy, TextKey>;
 const sortLabels = {
+  "feed-order": "feed.grouping.sort.feedOrder",
   kickoff: "feed.sort.compact.kickoff-asc",
   league: "feed.grouping.sort.league",
   country: "feed.grouping.sort.country",

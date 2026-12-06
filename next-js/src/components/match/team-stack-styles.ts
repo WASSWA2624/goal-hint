@@ -144,7 +144,6 @@ export const teamStackStyles = css`
     grid-area: status; display: flex; align-items: center; justify-content: end;
     justify-self: end; align-self: start; inline-size: min(100%, ${mobileStatusWidth}); min-inline-size: 0;
   }
-  [data-stack-result] [data-match-status] { inline-size: 100%; min-block-size: var(--gh-size-5); font-size: var(--gh-font-caption); }
   [data-stack-result] [data-status-clock] { white-space: normal; }
   [data-pick-state="locked"] [data-ledger-field="odds"] { display: none; }
   [data-pick-state="locked"] [data-ledger-field="market"] { display: none; }

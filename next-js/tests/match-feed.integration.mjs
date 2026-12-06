@@ -8,7 +8,7 @@ import { parseFeedQuery } from '../src/domain/feed-query.ts';
 import { feedMarketPickIdentity } from '../src/domain/feed-market-picks.ts';
 import { matchFeedResponseSchema, matchFeedRules } from '../src/domain/match-feed.ts';
 import { parseFixtureSnapshot } from '../src/domain/fixture-snapshot.ts';
-import { selectedCardPrice } from '../src/domain/match-card.ts';
+import { cardResultStatus, selectedCardPrice } from '../src/domain/match-card.ts';
 import { bestCardFamily } from '../src/domain/feed-presentation.ts';
 import { gateDetailResponse, gateFeedResponse } from '../src/domain/paywall.ts';
 import { normalizeFixture } from '../src/server/football/api-football-normalize.ts';
@@ -964,7 +964,7 @@ test('stored public match feed on genuine isolated MySQL', { timeout: 480_000 },
       }
       assert.equal((await card(3050)).competition.countryFlagUrl, flag);
     });
-    await t.test('Live first uses stored match progress and earliest upcoming kickoffs before pagination', async () => {
+    await t.test('Live first pages use stored progress, then upcoming, delayed and other fixtures by kickoff', async () => {
       const phases = [[3020, 'ET', 107], [3021, '2H', 81], [3022, '2H', 52], [3023, 'HT', 45], [3024, '1H', 28], [3025, '1H', 3]];
       const lifecycle = createScheduleLifecycleService({ database: p.a, cutoff: p.first,
         policy: lifecyclePolicy({ mappings: providerStatusMappings }), authority: lifecycleAuthority() });
@@ -979,14 +979,33 @@ test('stored public match feed on genuine isolated MySQL', { timeout: 480_000 },
         assert.ok(['accepted', 'unchanged'].includes(receipt.outcome), receipt.reason);
       }
       for (const phase of phases) await observe(phase);
+      await observe([3026, 'PST', 0]);
+      await observe([3027, 'CANC', 0]);
+      await observe([3069, 'TBD', 0]);
       const expected = await Promise.all(phases.map(async ([number]) => (await fixture(number)).id));
       const selected = (result) => result.records.map((record) => record.fixtureId).filter((id) => expected.includes(id));
+      readAt = Date.parse('2026-10-09T11:00:00Z');
       const all = await query({ sort: 'live-first', pageSize: '100' });
       assert.deepEqual(selected(all), expected);
-      const buckets = all.records.map(({ status }) => status === 'live' ? 0 : status === 'scheduled' ? 1 : 2);
+      const bucket = ({ status, kickoffAt, update }) => status === 'live' ? 0 : {
+        upcoming: 1, delayed: 2,
+      }[cardResultStatus(status, 'unavailable', update?.statusFreshness?.state === 'awaiting-update', kickoffAt !== null && kickoffAt <= all.asOf)] ?? 3;
+      const buckets = all.records.map(bucket);
+      assert.deepEqual(new Set(buckets), new Set([0, 1, 2, 3]));
       assert.deepEqual(buckets, [...buckets].sort((left, right) => left - right));
-      const upcoming = all.records.filter(({ status }) => status === 'scheduled').map(({ kickoffAt }) => kickoffAt);
-      assert.deepEqual(upcoming, [...upcoming].sort((left, right) => left - right));
+      const unconfirmedFixture = await fixture(3069);
+      const unconfirmed = all.records.find(({ fixtureId }) => fixtureId === unconfirmedFixture.id);
+      assert.ok(unconfirmed?.kickoffAt > all.asOf, 'The TBD fixture has a future scheduled kickoff');
+      assert.equal(bucket(unconfirmed), 3, 'A future TBD fixture is Pending rather than Upcoming');
+      for (const group of [1, 2, 3]) {
+        const kickoffs = all.records.filter((record) => bucket(record) === group).map(({ kickoffAt }) => kickoffAt);
+        assert.deepEqual(kickoffs, [...kickoffs].sort((left, right) => left - right));
+      }
+      const head = await query({ sort: 'live-first', pageSize: '10' });
+      const more = await service.query(new URL(head.links.next, 'http://localhost').searchParams);
+      assert.deepEqual([...head.records, ...more.records], all.records.slice(0, 20));
+      const scheduled = await query({ sort: 'live-first', status: 'scheduled', pageSize: '100' });
+      assert.deepEqual(scheduled.records, all.records.filter(({ status }) => status === 'scheduled'));
       const live = await query({ sort: 'live-first', status: 'live', pageSize: '100' });
       assert.deepEqual(selected(live), expected);
       const page = await query({ sort: 'live-first', status: 'live', pageSize: '3' });
