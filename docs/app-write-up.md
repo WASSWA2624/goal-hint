@@ -42,8 +42,15 @@ Goal Hint helps football followers find upcoming and completed matches, interpre
 | **Builder** · `/en/builder` | Generates a transient batch from the applied criteria for eligible viewers. Members can save criteria. Eligible slips support branded image export and shared links. |
 | **Performance** · `/en/performance` | Reports frozen official picks, market results and published slips. |
 | **Account** · `/en/account` | Opens login, registration or recovery for guests and the account workspace for members. The owner workspace uses `/admin` and `/analytics`. |
+| **Community** | Opens **Join our community** from public navigation when the owner enables it. The action can appear under **More**, depending on the layout. |
 
 [Navigation and UI](../implementation-docs/ui-implementation.md), [Builder](../implementation-docs/slip-builder.md), [sharing](../next-js/docs/slip-sharing.md).
+
+### Join our community
+
+Guests and signed-in members can open **Community** to browse the enabled WhatsApp Group, WhatsApp Channel, Telegram, TikTok, X and Instagram destinations. Configured links open the external platform. Enabled destinations without a link show **Coming soon**. The owner manages public visibility and each destination in **Admin → Settings → Community**. [Community settings and navigation](../implementation-docs/authentication.md#community-invitations).
+
+The automatic **Join our community** invitation uses configured WhatsApp Group and WhatsApp Channel links. Eligible guests and members can see it once per 24 hours. Opening a link from that invitation starts a join attempt. On returning, **Did you join our community?** asks the visitor to confirm. **Yes** stops reminders for the guest browser or signed-in account. A guest confirmation can carry over to the first account that signs in or signs up in that browser. Closing the invitation or answering **No** leaves the visitor eligible after the 24-hour interval. The manual **Community** action remains available whenever public visibility is enabled. [Reminder and confirmation flow](../implementation-docs/authentication.md#community-invitations).
 
 ## 3 Mobile interface and styled components
 

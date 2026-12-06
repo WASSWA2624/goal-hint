@@ -169,7 +169,7 @@ The merged checkout passed 122 focused tests, scoped lint and a production-mode 
 
 ## Community invitations release checks
 
-Apply `20261126194240_community_invitations` before activating the Community invitation release. It adds nullable invitation, attempt and confirmation fields to `MemberAccount`. Verify the migration inventory and ledger and check that the staging application account can read and update these columns. Test the guest and signed-in flows with synthetic destinations and accounts. The automatic invitation requires at least one enabled, configured WhatsApp destination. Production promotion follows owner review of staging. [Community behavior](authentication.md#community-invitations), [Migration](../next-js/prisma/migrations/20261126194240_community_invitations/migration.sql).
+The `20261126194240_community_invitations` migration adds four nullable invitation, attempt and confirmation fields to `MemberAccount`. Release verification checks the migration ledger and the staging application account's access to those fields. Test the public visibility switch, per-destination visibility and **Coming soon** entries independently of the automatic flow. Use synthetic destinations and accounts to exercise the guest and signed-in WhatsApp attempts, return confirmation and cooldown. [Community behavior](authentication.md#community-invitations), [migration](../next-js/prisma/migrations/20261126194240_community_invitations/migration.sql), [browser fixture](../next-js/scripts/verify-community.mjs), [database tests](../next-js/tests/community.integration.mjs).
 
 ### Community invitations staging verification
 

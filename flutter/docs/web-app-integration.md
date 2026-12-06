@@ -46,6 +46,29 @@ page visible and shows an error. Password recovery's admin page also provides
 Copy Message. The native website has no Dart JavaScript channel or broadly
 privileged bridge.
 
+### Community links and return confirmation
+
+The **Community** menu and the automatic **Join our community** invitation
+open configured destinations through the same external HTTPS link policy. The
+shell hands the URL to the operating system, which chooses the installed app or
+browser handler. The embedded Goal Hint page stays in place. The Android and
+Apple adapters route the link through their owned-document navigation handler.
+The Windows adapter handles the new-window request through its navigation
+policy. The Linux adapter hands off external links for user gestures. [Link
+rendering](../../next-js/src/components/navigation/community.tsx), [navigation
+policy](../lib/web/navigation_policy.dart), [external
+launcher](../lib/web/web_app_shell.dart).
+
+Next.js records a pending attempt when the user opens a WhatsApp link from the
+automatic invitation. It can ask **Did you join our community?** when the user
+returns. The return check uses browser focus, visibility and page events. When a
+recognized native WebView stays visible and focused during the handoff, the next
+pointer or keyboard interaction can trigger the check. The user answers in the
+embedded Goal Hint page. The manual **Community** menu opens destinations without
+starting this confirmation flow. [Return
+handling](../../next-js/src/components/navigation/community-invitation-flow.ts),
+[invitation rules](../../implementation-docs/authentication.md#community-invitations).
+
 ### Web-controlled native appearance
 
 The existing website theme toggle, browser preference and system fallback remain

@@ -1,6 +1,6 @@
 # Goal Hint WhatsApp messages
 
-Copy a message and its URL together. Check the current invitation settings in **Admin → Settings → Community** before sharing a Community draft. [Community behavior](../implementation-docs/authentication.md#community-invitations).
+Copy a message and its URL together. The app reads its public destinations from **Admin → Settings → Community**. Before sharing either WhatsApp draft below, check its URL against the enabled destination in those settings. [Community behavior](../implementation-docs/authentication.md#community-invitations).
 
 ## WhatsApp group
 
