@@ -1,3 +1,4 @@
+import { authCopy } from "@/i18n/messages/auth";
 import { communicationSorts, communicationStatuses, communicationTypes, type CommunicationItem, type CommunicationListItem, type CommunicationPreset,
   type CommunicationSettings, type CommunicationStats, type CommunicationType } from "@/domain/communications";
 import { startRequestDeadline } from "@/domain/request-deadline";
@@ -63,7 +64,7 @@ export async function readCommunications<T>(parameters: URLSearchParams, control
     const response = await fetch(`${communicationAdminApi}?${parameters}`, { cache: "no-store", signal: controller.signal });
     const body = await response.json().catch(() => ({}));
     controller.signal.throwIfAborted();
-    if (!response.ok) throw new CommunicationReadError(response.status, response.status === 401 ? "Your administrator session ended. Sign in again."
+    if (!response.ok) throw new CommunicationReadError(response.status, response.status === 401 ? authCopy.communicationAdminSessionEnded
       : typeof body.message === "string" ? body.message : "Communications are temporarily unavailable.");
     return body as T;
   } finally {

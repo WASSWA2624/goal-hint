@@ -53,6 +53,7 @@ export const authCopy = {
   selectLoggedInDevices: "Select at least one signed-in device.",
   deviceSelectionChanged: "The device list has changed. Refresh this account and try again.",
   allDevicesLoggedOut: "All devices logged out.",
+  communicationAdminSessionEnded: "Your administrator session ended. Log in again.",
   logoutUnconfirmed: "You were logged out of this browser, but we couldn’t confirm your session ended on the server.",
   allDevicesLoggedOutEvent: "All devices logged out",
   blockedDevicesLoggedOut: "Account blocked and devices logged out.",

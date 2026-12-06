@@ -1,3 +1,4 @@
+import { authLabels } from "../i18n/messages/auth.ts";
 import { z } from "zod";
 import { validTimeZone } from "./device-calendar.ts";
 import { communicationPriorities, communicationPriorityRank, type CommunicationPriority } from "./communication-priority.ts";
@@ -24,7 +25,7 @@ export const communicationPages = ["login", "register", "password-recovery", "ma
   "slip-builder", "performance", "account", "subscribe", "help", "contact", "privacy", "terms", "downloads"] as const;
 export type CommunicationPage = typeof communicationPages[number];
 export const communicationPageLabels: Record<CommunicationPage, string> = {
-  login: "Login", register: "Registration", "password-recovery": "Password recovery", matches: "Matches", "match-details": "Match details",
+  login: authLabels.signIn, register: authLabels.signUp, "password-recovery": "Password recovery", matches: "Matches", "match-details": "Match details",
   slips: "Slips", "slip-details": "Slip details", "slip-builder": "Slip Builder", performance: "Performance", account: "Account",
   subscribe: "Get access", help: "Help", contact: "Contact", privacy: "Privacy", terms: "Terms", downloads: "Downloads",
 };

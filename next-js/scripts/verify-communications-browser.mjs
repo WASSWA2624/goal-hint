@@ -30,7 +30,8 @@ try {
       if (input.action === "list") {
         await route.fulfill({ json: { registered: false, nextCheckAt: null, ...(input.visibleToken ? { visible: enabled } : {}),
           settings: { enabled, gapSeconds: 1, registeredAdIntervalHours: 24, guestAdLimitPerVisit: 1 },
-          candidates: enabled ? list.map(({ title, action, ...data }) => data) : [] } });
+          candidates: enabled ? list.map(({ id, slot, type, priority, deadline, expiresAt, frequency }) =>
+            ({ id, slot, type, priority, deadline, expiresAt, frequency })) : [] } });
       } else if (input.action === "claim") {
         const candidate = list.find(row => row.id === input.id);
         if (!enabled || !candidate) return route.fulfill({ status: 409 });
