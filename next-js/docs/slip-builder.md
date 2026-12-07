@@ -247,12 +247,13 @@ probability filters continue to use the verified binding described below.
 
 ## Ranking and separate slips
 
-Fully Automatic builds use the Best Slips planner's half-hour kickoff groups.
-Builder visits each group in order and takes at most one qualifying slip. It
-tries the current group first. If that group has no qualifying slip, Builder
-can borrow the minimum needed from the next group with at least one current
-leg. Within those choices it prefers greater whole-slip win strength. With
-reuse Off, a slip reserves its fixtures for the rest of the build.
+Fully Automatic builds visit half-hour kickoff groups in order and can produce
+several slips per group, up to the requested count. Builder searches the current
+group first. To fill a remaining request, it can borrow from the immediately
+following group and keeps at least one leg from the current group. It favors
+fewer borrowed legs and greater whole-slip win strength. With Reuse Matches Off,
+each selected fixture is reserved for the rest of the build. With reuse On,
+distinct slips can share fixtures. Results are ordered by first and last kickoff.
 
 Manual and mixed choices search the selected range as a whole. Earliest first
 and last kickoffs lead the comparison of equal-sized batches, followed by
