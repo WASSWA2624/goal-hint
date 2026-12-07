@@ -27,3 +27,7 @@ Advertisement images use a bounded first-party PNG or JPEG upload and are stored
 The source schema changes are in `20261207090000_communications` for Prisma and MariaDB. Apply the reviewed migration before activating a compatible web release. Verify account reminder state, migration inventory, application privileges, authenticated admin operations and public dialog delivery. The web release uses the existing staged artifact workflow. [Deployment runbook](deployment-and-version-control.md#communications-release-checks).
 
 The UI refinement adds the `justify` value to the existing structured JSON body. There is no database migration. Once an owner saves justified content in a campaign or preset, use a web release that accepts that value for any rollback.
+
+The local owner browser fixture verified the toolbar, dialog controls, editor, both navigation entries, and draft and publish flows on desktop and phone in both themes. Isolated MySQL verified justified and existing alignment values on saved drafts, presets and a public claim. The public browser fixture verified justified text in the actual dialog at 390px and 1440px in both themes.
+
+In the local owner editor fixture, the baseline and refined builds each loaded 16 JavaScript resources and made one options request. Encoded script bytes increased from 408,616 to 410,584. Formatting actions made no API requests and preserved the editor DOM. The separate short-mobile Codes dropdown assertion failed in both the baseline and refined fixtures.
