@@ -27,24 +27,24 @@ type Schedule = CommunicationConfig["schedule"];
 export function CommunicationAudienceFields({ value, disabled, onChange }: {
   value: Targeting; disabled: boolean; onChange: (next: Targeting) => void;
 }) {
-  const unknownCountry = <SelectInput label="Unknown country" disabled={disabled} value={value.countries.unknown}
+  const unknownCountry = <SelectInput fitOptions label="Unknown country" disabled={disabled} value={value.countries.unknown}
     onChange={event => onChange({ ...value, countries: { ...value.countries,
       unknown: event.currentTarget.value as Targeting["countries"]["unknown"] } })}>
     <option value="default">{value.countries.mode === "include" ? "Default · Exclude" : "Default · Include"}</option>
     <option value="include">Include</option><option value="exclude">Exclude</option>
   </SelectInput>;
   return <FormStack>
-    <SearchableSelect label="Audience" values={value.audiences.filter(audience => audience !== "everyone")} options={audiences}
+    <SearchableSelect fitOptions label="Audience" values={value.audiences.filter(audience => audience !== "everyone")} options={audiences}
       onValuesChange={selected => onChange({ ...value, audiences: selected.length ? selected as Targeting["audiences"] : ["everyone"] })}
       allLabel="Everyone" searchLabel="Find audience" emptyLabel="No matching audiences" disabled={disabled} />
     <FieldRow>
-      <SelectInput label="Country targeting" disabled={disabled} value={value.countries.mode} onChange={event => {
+      <SelectInput fitOptions label="Country targeting" disabled={disabled} value={value.countries.mode} onChange={event => {
         const mode = event.currentTarget.value as Targeting["countries"]["mode"];
         onChange({ ...value, countries: { ...value.countries, mode, values: mode === "all" ? [] : value.countries.values } });
       }}>
         <option value="all">All countries</option><option value="include">Include countries</option><option value="exclude">Exclude countries</option>
       </SelectInput>
-      {value.countries.mode !== "all" && <SearchableSelect label="Countries" values={value.countries.values} options={countries}
+      {value.countries.mode !== "all" && <SearchableSelect fitOptions label="Countries" values={value.countries.values} options={countries}
         onValuesChange={values => onChange({ ...value, countries: { ...value.countries, values } })}
         allLabel="Select countries" searchLabel="Find countries" emptyLabel="No matching countries" disabled={disabled} />}
       {value.countries.mode !== "all" && unknownCountry}
@@ -54,13 +54,13 @@ export function CommunicationAudienceFields({ value, disabled, onChange }: {
       <FormStack>{unknownCountry}<Hint>Country comes from approximate analytics location and can be unknown.</Hint></FormStack>
     </Disclosure> : <Hint>Country comes from approximate analytics location and can be unknown.</Hint>}
     <FieldRow>
-      <SelectInput label="Page targeting" disabled={disabled} value={value.pages.mode} onChange={event => {
+      <SelectInput fitOptions label="Page targeting" disabled={disabled} value={value.pages.mode} onChange={event => {
         const mode = event.currentTarget.value as Targeting["pages"]["mode"];
         onChange({ ...value, pages: { mode, values: mode === "all" ? [] : value.pages.values } });
       }}>
         <option value="all">All pages</option><option value="include">Include pages</option><option value="exclude">Exclude pages</option>
       </SelectInput>
-      {value.pages.mode !== "all" && <SearchableSelect label="Pages" values={value.pages.values} options={pages}
+      {value.pages.mode !== "all" && <SearchableSelect fitOptions label="Pages" values={value.pages.values} options={pages}
         onValuesChange={values => onChange({ ...value, pages: { ...value.pages, values: values as Targeting["pages"]["values"] } })}
         allLabel="Select pages" searchLabel="Find pages" emptyLabel="No matching pages" disabled={disabled} />}
     </FieldRow>
@@ -91,7 +91,7 @@ export function CommunicationScheduleFields({ type, value, disabled, onChange }:
 
   return <FormStack>
     <FieldRow>
-      <SelectInput label="Time zone" value={timeZone} disabled={disabled} onChange={event => onChange({ ...value, timeZone: event.currentTarget.value })}>
+      <SelectInput fitOptions label="Time zone" value={timeZone} disabled={disabled} onChange={event => onChange({ ...value, timeZone: event.currentTarget.value })}>
         {zones.map(zone => <option key={zone}>{zone}</option>)}
       </SelectInput>
       <DateTimeField mode="datetime" label="Publish at" hint="Leave blank to publish now" timeZone={timeZone} disabled={disabled}
@@ -132,7 +132,7 @@ function RecurringFields({ value, disabled, onChange }: {
   value: NonNullable<Schedule["recurrence"]>; disabled: boolean; onChange: (next: NonNullable<Schedule["recurrence"]>) => void;
 }) {
   return <FieldRow>
-    <SearchableSelect label="Repeat days" values={value.weekdays.map(String)} disabled={disabled} options={weekdays}
+    <SearchableSelect fitOptions label="Repeat days" values={value.weekdays.map(String)} disabled={disabled} options={weekdays}
       allLabel="Every day" allValues={weekdays.map(day => day.value)} searchLabel="Find day" emptyLabel="No matching day" searchable={false}
       onValuesChange={days => onChange({ ...value, weekdays: days.map(Number) })} />
     <DateTimeField mode="time" label="Window starts" value={communicationClock(value.startMinute)} disabled={disabled}
@@ -151,7 +151,7 @@ function ReminderOffsets({ values, disabled, onChange }: { values: readonly numb
     && !values.includes(minutes) && values.length < 40;
   return <FormStack>
     <FieldRow>
-      <SelectInput label="Event reminder" value={direction} disabled={disabled}
+      <SelectInput fitOptions label="Event reminder" value={direction} disabled={disabled}
         onChange={event => setDirection(event.currentTarget.value as typeof direction)}>
         <option value="before">Before event starts</option><option value="at">At event start</option><option value="after">After event starts</option>
       </SelectInput>
@@ -202,7 +202,7 @@ export function CommunicationAdvancedFields({ priority, frequency, disabled, red
     <summary>Advanced</summary>
     <FormStack>
       <FieldRow>
-        <SelectInput label="Priority" value={priority} disabled={disabled}
+        <SelectInput fitOptions label="Priority" value={priority} disabled={disabled}
           onChange={event => onPriority(event.currentTarget.value as CommunicationConfig["priority"])}>
           {communicationPriorities.map(value => <option key={value} value={value}>{communicationPriorityLabels[value]}</option>)}
         </SelectInput>

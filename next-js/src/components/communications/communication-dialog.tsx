@@ -20,6 +20,7 @@ const RichText = styled.div`
   a, .communication-preview-link { color: ${({ theme }) => theme.color.link}; text-decoration: underline; }
   [data-align="center"] { text-align: center; }
   [data-align="right"] { text-align: right; }
+  [data-align="justify"] { text-align: justify; }
 `;
 
 const Body = styled.div`
@@ -54,7 +55,7 @@ function Run({ run, preview }: { run: RichTextRun; preview: boolean }) {
   return value;
 }
 
-function CommunicationBody({ blocks, preview }: { blocks: readonly RichTextBlock[]; preview: boolean }) {
+export function CommunicationBody({ blocks, preview = false }: { blocks: readonly RichTextBlock[]; preview?: boolean }) {
   return <RichText>{blocks.map((block, index) => {
     const Tag = block.kind === "bullets" ? "ul" : block.kind === "numbers" ? "ol" : block.kind === "paragraph" ? "p" : block.kind;
     const list = Tag === "ul" || Tag === "ol";

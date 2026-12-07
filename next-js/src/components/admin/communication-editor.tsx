@@ -3,9 +3,10 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import styled from "styled-components";
-import { CriteriaDialog } from "@/components/ui/criteria-dialog";
+import { inlineControlRow } from "@/components/ui/control-layout";
+import { CriteriaDialog, CriteriaDialogTitle } from "@/components/ui/criteria-dialog";
 import { ButtonLink, SelectInput, TextInput } from "@/components/ui/controls";
-import { ChevronLeftIcon, MoreIcon } from "@/components/ui/icons";
+import { AlertIcon, ChevronLeftIcon, ClipboardIcon, MoreIcon } from "@/components/ui/icons";
 import { randomId } from "@/components/ui/random-id";
 import { invalidatePublicCommunications } from "@/components/communications/communication-refresh";
 import { communicationActions, communicationDefaults, communicationTypes, communicationTypeLabels,
@@ -197,10 +198,10 @@ export function CommunicationEditor({ id, invalidId, returnQuery }: { id?: strin
   const defaultAction = config.type === "meeting" ? "Join meeting" : config.type === "training" ? "Join training" : "Learn more";
   const futurePublication = config.schedule.publishAt !== null && Date.parse(config.schedule.publishAt) > openedAt;
   const content = config.content;
-  return <EditorLayout aria-busy={loading || busy || imageBusy}>
+  return <EditorLayout data-communication-editor aria-busy={loading || busy || imageBusy}>
     <EditorHead>
-      <ButtonLink href={communicationHref(returnQuery, id)} prefetch={false} variant="quiet"><ChevronLeftIcon />Communications</ButtonLink>
       <h1>{id ? "Edit communication" : "Create communication"}</h1>{item && <CommunicationStatus status={item.status} />}
+      {id && <EditorBack href={communicationHref(returnQuery, id)} prefetch={false} variant="quiet"><ChevronLeftIcon />Communications</EditorBack>}
     </EditorHead>
     {(loadError || !editable) && <FormStack><FieldError role="alert">{loadError || "This communication is no longer editable."}</FieldError>
       {loadError && !invalidId && <ActionButton type="button" onClick={() => { setLoadError(""); setLoadRevision(current => current + 1); }}>Retry</ActionButton>}
@@ -210,16 +211,16 @@ export function CommunicationEditor({ id, invalidId, returnQuery }: { id?: strin
         <FieldError>{error}</FieldError>
         {!!Object.keys(serverErrors).length && <ErrorList>{Object.entries(serverErrors).map(([field, message]) => <li key={field}>{message}</li>)}</ErrorList>}
       </FormStack>}
-      <Panel>
-        <PanelHead><h2>Type and preset</h2></PanelHead>
-        <PanelBody>
+      <EditorSection>
+        <EditorSectionHead><h2>Type and preset</h2></EditorSectionHead>
+        <EditorSectionBody>
           <FieldRow>
-            <SelectInput label="Communication type" value={config.type} disabled={blocked}
+            <SelectInput fitOptions label="Communication type" value={config.type} disabled={blocked}
               onChange={event => chooseType(event.currentTarget.value as CommunicationConfig["type"])}>
               {communicationTypes.map(type => <option key={type} value={type}>{communicationTypeLabels[type]}</option>)}
             </SelectInput>
             <PresetField>
-              <SelectInput label="Preset" value={presetId} disabled={blocked} onChange={event => choosePreset(event.currentTarget.value)}>
+              <SelectInput fitOptions label="Preset" value={presetId} disabled={blocked} onChange={event => choosePreset(event.currentTarget.value)}>
                 <option value="system">System default</option>{compatiblePresets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
               </SelectInput>
               <UserActionMenu label="Preset options" disabled={blocked} icon={<MoreIcon />}>{() => <>
@@ -232,11 +233,11 @@ export function CommunicationEditor({ id, invalidId, returnQuery }: { id?: strin
               </>}</UserActionMenu>
             </PresetField>
           </FieldRow>
-        </PanelBody>
-      </Panel>
-      <Panel>
-        <PanelHead><h2>Content</h2></PanelHead>
-        <PanelBody>
+        </EditorSectionBody>
+      </EditorSection>
+      <EditorSection>
+        <EditorSectionHead><h2>Content</h2></EditorSectionHead>
+        <EditorSectionBody>
           <TextInput label="Title" maxLength={160} value={content.title} disabled={blocked} error={serverErrors["content.title"]}
             onChange={event => edit({ ...config, content: { ...content, title: event.currentTarget.value } })} />
           <CommunicationRichTextEditor value={content.body} onChange={body => edit({ ...config, content: { ...content, body } })} disabled={blocked} />
@@ -252,17 +253,17 @@ export function CommunicationEditor({ id, invalidId, returnQuery }: { id?: strin
           </FieldRow>}
           {config.type === "advertisement" && <CommunicationAdImage image={content.image} disabled={blocked}
             onBusy={setImageBusy} onChange={image => edit({ ...config, content: { ...content, image } })} />}
-        </PanelBody>
-      </Panel>
-      <Panel>
-        <PanelHead><h2>Audience</h2></PanelHead>
-        <PanelBody><CommunicationAudienceFields value={config.targeting} disabled={blocked} onChange={targeting => edit({ ...config, targeting })} /></PanelBody>
-      </Panel>
-      <Panel>
-        <PanelHead><h2>Schedule</h2></PanelHead>
-        <PanelBody><CommunicationScheduleFields type={config.type} value={config.schedule} disabled={blocked}
-          onChange={schedule => edit({ ...config, schedule })} /></PanelBody>
-      </Panel>
+        </EditorSectionBody>
+      </EditorSection>
+      <EditorSection>
+        <EditorSectionHead><h2>Audience</h2></EditorSectionHead>
+        <EditorSectionBody><CommunicationAudienceFields value={config.targeting} disabled={blocked} onChange={targeting => edit({ ...config, targeting })} /></EditorSectionBody>
+      </EditorSection>
+      <EditorSection>
+        <EditorSectionHead><h2>Schedule</h2></EditorSectionHead>
+        <EditorSectionBody><CommunicationScheduleFields type={config.type} value={config.schedule} disabled={blocked}
+          onChange={schedule => edit({ ...config, schedule })} /></EditorSectionBody>
+      </EditorSection>
       <CommunicationAdvancedFields priority={config.priority} frequency={config.frequency} disabled={blocked} redisplay={redisplay}
         onPriority={priority => edit({ ...config, priority })} onFrequency={frequency => edit({ ...config, frequency })}
         {...(!isDraft ? { onRedisplay: setRedisplay } : {})} />
@@ -273,11 +274,11 @@ export function CommunicationEditor({ id, invalidId, returnQuery }: { id?: strin
       </EditorActions>
     </EditorForm>}
     {preview && <CommunicationPreviewDialog config={config} onClose={() => setPreview(false)} />}
-    {replacement && <CriteriaDialog id={`${uid}-replacement`} open title="Replace current settings?" closeLabel="Close preset confirmation"
+    {replacement && <CriteriaDialog id={`${uid}-replacement`} open title={<CriteriaDialogTitle><AlertIcon />Replace current settings?</CriteriaDialogTitle>} closeLabel="Close preset confirmation"
       onCancel={() => setReplacement(null)} cancelLabel="Keep edits" onApply={() => applyReplacement(replacement.next, replacement.preset)} applyLabel="Apply">
       <p>Apply {replacement.label} to the current communication? This can replace settings you changed.</p>
     </CriteriaDialog>}
-    {presetChange && <CriteriaDialog id={`${uid}-preset`} open title={presetLabels[presetChange.action]} closeLabel="Close preset options"
+    {presetChange && <CriteriaDialog id={`${uid}-preset`} open title={<CriteriaDialogTitle><ClipboardIcon />{presetLabels[presetChange.action]}</CriteriaDialogTitle>} closeLabel="Close preset options"
       onCancel={() => setPresetChange(null)} cancelLabel="Cancel" onApply={() => { void commitPreset(); }}
       applyLabel={presetChange.action === "delete" ? "Delete" : "Save preset"} busy={busy}
       applyDisabled={presetChange.action !== "delete" && !presetName.trim()}>
@@ -295,10 +296,10 @@ export function CommunicationEditor({ id, invalidId, returnQuery }: { id?: strin
 
 const EditorLayout = styled.div`
   display: grid;
-  gap: var(--gh-spacing-3);
+  gap: var(--gh-spacing-2);
+  inline-size: 100%;
   min-inline-size: 0;
-  max-inline-size: ${({ theme }) => theme.layout.readingMaxWidth};
-  margin-inline: auto;
+  max-inline-size: var(--gh-size-216);
   ${media.desktop} { padding-block-end: var(--gh-spacing-4); }
 `;
 const EditorHead = styled.header`
@@ -306,7 +307,12 @@ const EditorHead = styled.header`
   flex-wrap: wrap;
   gap: var(--gh-spacing-2);
   align-items: center;
-  h1 { margin: 0; margin-inline-end: auto; }
+  padding: var(--gh-spacing-1_5) ${({ theme }) => theme.layout.sectionPadding};
+  h1 { margin-inline-end: auto; font-size: var(--gh-font-page); line-height: var(--gh-leading-heading); }
+`;
+const EditorBack = styled(ButtonLink)`
+  margin-inline-start: auto;
+  white-space: nowrap;
 `;
 const EditorForm = styled.form`
   display: grid;
@@ -314,11 +320,24 @@ const EditorForm = styled.form`
   gap: var(--gh-spacing-3);
   ${media.belowDesktop} { ${FieldRow} { grid-template-columns: minmax(0, 1fr); } }
 `;
+const EditorSection = styled(Panel)`
+  border-block-start: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};
+  border-radius: ${({ theme }) => theme.radius.none};
+`;
+const EditorSectionHead = styled(PanelHead)`
+  min-block-size: 0;
+  padding-block: var(--gh-spacing-1_5);
+`;
+const EditorSectionBody = styled(PanelBody)`
+  gap: var(--gh-spacing-3);
+  padding-block: var(--gh-spacing-2) var(--gh-spacing-3);
+`;
 const PresetField = styled.div`
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: var(--gh-spacing-1);
+  min-inline-size: 0;
+  gap: var(--gh-spacing-1_5);
+  ${inlineControlRow}
 `;
 const EditorActions = styled(StickyActions)`
   flex-wrap: wrap;

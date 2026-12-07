@@ -16,6 +16,8 @@ export type SelectMenuProps = Readonly<{
   value: string; options: readonly SelectMenuOption[]; label: ReactNode; onValueChange: (value: string) => void;
   onOptionSelect?: (value: string, trigger: HTMLButtonElement) => void;
   matchTriggerWidth?: boolean;
+  /** Size the popup to its options when space permits. */
+  fitOptions?: boolean;
 }> & Omit<ComponentPropsWithRef<"button">, "children" | "value" | "onChange" | "onClick" | "onKeyDown" | "onSelect" | "role">;
 const Root = styled.div.attrs<{ "data-control-field"?: string }>({ "data-control-field": "" })`
   position: relative; min-inline-size: 0; max-inline-size: 100%; margin-block-start: var(--floating-label-space);
@@ -48,12 +50,16 @@ const Trigger = styled.button`
   &[aria-invalid="true"] > [data-select-label] { color: ${({ theme }) => theme.color.outcome.incorrect.text}; }
   &:disabled > [data-select-label] { color: ${({ theme }) => theme.color.disabledText}; }
 `;
-const Options = styled.ul<{ $inline?: boolean; $matchTriggerWidth?: boolean }>`
+const Options = styled.ul<{ $inline?: boolean; $matchTriggerWidth?: boolean; $fitOptions?: boolean }>`
   ${anchoredPanel}
   z-index: var(--gh-layer-tooltip);
   display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gh-spacing-0_5);
   inline-size: ${({ $matchTriggerWidth }) => $matchTriggerWidth ? "var(--anchored-panel-trigger-width, 100%)"
     : "max(var(--anchored-panel-trigger-width, 100%), var(--gh-size-44))"};
+  ${({ $fitOptions }) => $fitOptions && css`
+    inline-size: max-content;
+    min-inline-size: min(var(--anchored-panel-trigger-width, 0px), var(--anchored-panel-width, 0px));
+  `}
   max-block-size: min(var(--gh-size-80), 50dvh, var(--anchored-panel-space, 100dvh)); overflow-y: auto; overscroll-behavior: contain;
   margin: 0; padding: var(--gh-spacing-1); list-style: none; box-sizing: border-box;
   color: ${({ theme }) => theme.color.text}; background: ${({ theme }) => theme.color.surface};
@@ -109,7 +115,7 @@ export function useSelectOptionReveal(listRef: RefObject<HTMLUListElement | null
 }
 
 /** Single-choice menu with themed options, keyboard navigation and selection committed only on activation. */
-export function SelectMenu({ value, options, label, onValueChange, onOptionSelect, className, disabled = false, matchTriggerWidth = false, ref, ...attributes }: SelectMenuProps) {
+export function SelectMenu({ value, options, label, onValueChange, onOptionSelect, className, disabled = false, matchTriggerWidth = false, fitOptions = false, ref, ...attributes }: SelectMenuProps) {
   const [open, setOpen] = useState(false), [activeValue, setActiveValue] = useState<string | null>(null);
   const root = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null), panel = useRef<HTMLUListElement>(null);
   useImperativeHandle(ref, () => trigger.current!, []);
@@ -169,6 +175,7 @@ export function SelectMenu({ value, options, label, onValueChange, onOptionSelec
   }
   return <SelectMenuRoot className={className} ref={root} onFocusLeave={close}>
     <Trigger {...attributes} ref={trigger} type="button" role="combobox" data-select-trigger data-floating-control disabled={disabled || !enabled.length}
+      title={attributes.title ?? (fitOptions ? current?.label : undefined)}
       aria-label={labelText ? `${labelText}: ${current?.label ?? value}` : undefined}
       aria-labelledby={labelledBy ? `${labelledBy} ${valueId}` : labelText ? undefined : `${labelId} ${valueId}`} aria-haspopup="listbox" aria-expanded={open}
       aria-controls={open ? id : undefined} aria-activedescendant={open && activeIndex >= 0 ? `${id}-${activeIndex}` : undefined}
@@ -180,7 +187,7 @@ export function SelectMenu({ value, options, label, onValueChange, onOptionSelec
     </Trigger>
     <FloatingOutline label={label} />
     {open && <Options ref={panel} id={id} role="listbox" aria-label={labelText} aria-labelledby={labelledBy ?? (labelText ? undefined : labelId)}
-      data-select-options $matchTriggerWidth={matchTriggerWidth}>
+      data-select-options $matchTriggerWidth={matchTriggerWidth} $fitOptions={fitOptions}>
       {options.map((option, index) => <li key={option.value} id={`${id}-${index}`} role="option" aria-selected={option.value === value}
         aria-disabled={option.disabled || undefined} data-active={!option.disabled && active?.value === option.value || undefined}
         onPointerDown={(event) => event.preventDefault()}

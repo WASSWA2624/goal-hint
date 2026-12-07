@@ -38,7 +38,7 @@ export type TextInputProps = Omit<ComponentPropsWithRef<"input">, "children"> & 
   /** A control at the field's end, such as a Paste button. */
   trailing?: ReactNode;
 };
-export type SelectInputProps = ComponentPropsWithRef<"select"> & FieldContent;
+export type SelectInputProps = ComponentPropsWithRef<"select"> & FieldContent & { fitOptions?: boolean };
 
 /** Exported, like the field parts below, for `./phone-input`: PhoneInput lives apart so its phone metadata loads only with a phone field. */
 export const focusTreatment = css`
@@ -352,12 +352,12 @@ export function TextInput({ label, hint, error, leading, trailing, type = "text"
   );
 }
 
-export function SelectInput({ label, hint, error, children, ...props }: SelectInputProps) {
+export function SelectInput({ label, hint, error, children, fitOptions = false, ...props }: SelectInputProps) {
   const field = useFieldAccessibility({ ...props, hint, error });
 
   return (
     <Field>
-      <FloatingField label={label} enhanceSelect><SelectControl
+      <FloatingField label={label} enhanceSelect fitSelectOptions={fitOptions}><SelectControl
         {...props}
         id={field.id}
         aria-describedby={field.describedBy}

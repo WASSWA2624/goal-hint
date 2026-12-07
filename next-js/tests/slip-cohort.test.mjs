@@ -176,7 +176,8 @@ test("Builder final fixture read is bounded to distinct selections and rejects c
 });
 
 test("Builder preserves qualifying slips when fixture availability changes after the cohort read", async () => {
-  const records = [record("started"), record("first"), record("second"), record("third")];
+  const records = [record("started"), record("first"), record("second"), record("third")].map((fixture, index) =>
+    index < 2 ? fixture : { ...fixture, kickoffAt: fixture.kickoffAt + 1_800_000 });
   const readCohort = async (parameters) => cohort(parameters, records);
   const jointModel = { verifyModel: () => true, model: { calibrationReference: "synthetic-check", correlationReference: "synthetic-check",
     validFrom: now - 1000, validUntil: now + 1000, estimate: () => 0.5 } };

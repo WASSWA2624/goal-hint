@@ -8,7 +8,8 @@ import { publicPolicy } from "../../domain/public-policy.ts";
 import { isDevelopmentDemo } from "../../domain/development-demo.ts";
 import { scheduledSlipMatchStates } from "../../domain/slip-match-state.ts";
 import { buildSlips, hasJointProbabilityBounds, slipCriteriaRange, type BuiltSlip, type SlipCriteria, type SlipMatchRecord } from "../../domain/slip-builder.ts";
-import { additionalSlipGoalMarkets, allowedSlipMarketOutcomes, isSlipGoalExtensionSelection, isTotal15SlipSelection } from "../../domain/slip-markets.ts";
+import { additionalSlipGoalMarkets, allowedSlipMarketOutcomes, isSlipGoalExtensionSelection, isTotal15SlipSelection,
+  slipTeamGoalSides } from "../../domain/slip-markets.ts";
 import { jointSlipBuilder } from "../../domain/joint-slip-model.ts";
 import { slipPricePageSchema, type SlipPricePage } from "../../domain/slip-price-page.ts";
 import { slipCohortRules, slipCohortSchema } from "../../domain/slip-cohort.ts";
@@ -152,9 +153,12 @@ export function createSlipBuildService(options: Readonly<SlipReadSource & {
       const current = records.filter((record) => record.kickoffAt === null || completedAt < getPublicationDeadline(record.kickoffAt));
       if (joint && !approvedSlipJointModel(joint, completedAt)) return { ...base, state: "model-unavailable" };
       readStage = "build";
-      let data = joint ? jointSlipBuilder(joint.model, "exact-odds")(criteria, current, asOf, undefined, { groupByKickoff: true, kickoffFirst: true })
+      const chronologicalKickoffs = Object.keys(criteria.outcomes ?? {}).length === 0
+        && (!criteria.automaticTeamGoals || criteria.automaticTeamGoals.length === slipTeamGoalSides.length);
+      const kickoffPolicy = { groupByKickoff: true, kickoffFirst: true, chronologicalKickoffs };
+      let data = joint ? jointSlipBuilder(joint.model, "exact-odds")(criteria, current, asOf, undefined, kickoffPolicy)
         : options.build ? options.build(criteria, current, asOf)
-        : buildSlips(criteria, current, asOf, undefined, { allowPublishedFallback: true, reserveCandidateFixtures: true, groupByKickoff: true, kickoffFirst: true });
+        : buildSlips(criteria, current, asOf, undefined, { ...kickoffPolicy, allowPublishedFallback: true, reserveCandidateFixtures: true });
       let checkedAt = completedAt;
       if (options.recheck && data.slips.length) {
         readStage = "recheck-selected-fixtures";

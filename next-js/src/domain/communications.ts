@@ -81,9 +81,12 @@ export const richTextRunSchema = z.strictObject({
 });
 export type RichTextRun = z.infer<typeof richTextRunSchema>;
 
+const richTextAlignments = ["left", "center", "right", "justify"] as const;
+export type RichTextAlignment = typeof richTextAlignments[number];
+
 export const richTextBlockSchema = z.strictObject({
   kind: z.enum(["paragraph", "h2", "h3", "bullets", "numbers"]),
-  align: z.enum(["left", "center", "right"]),
+  align: z.enum(richTextAlignments),
   lines: z.array(z.array(richTextRunSchema).max(40)).min(1).max(30),
 }).refine(block => block.kind === "bullets" || block.kind === "numbers" || block.lines.length === 1,
   "Headings and paragraphs must contain one line.");

@@ -42,7 +42,7 @@ function service(read, overrides = {}) {
 }
 
 test('qualified base picks use the requested probability range before display rounding', async () => {
-  const records = [record('below', {}, 0.74999), record('boundary')];
+  const records = [record('below', { kickoffAt: now + 5_400_000 }, 0.74999), record('boundary')];
   const reader = service(async parameters => page(parameters, records));
   const input = criteria({ probMin: 0, totalMin: 200, teamsMin: 1, teamsMax: 1, markets: ['match-result'] });
   const result = await reader.query(input);
@@ -138,11 +138,15 @@ test('a reviewed Builder estimate breaks equal probabilities by odds and then fe
   records[0].prices[0].price = '4.00';
   records[1].prices[0].price = '4.50';
   const model = { ...jointModel, estimate: () => 0.75 };
-  const result = await service(async parameters => page(parameters, records), { jointModel: { model, verifyModel: () => true } })
-    .query(criteria({ totalMin: 400, totalMax: 450, teamsMin: 1, slips: 3, reuse: true, markets: ['match-result'] }));
+  const reader = service(async parameters => page(parameters, records), { jointModel: { model, verifyModel: () => true } });
+  const input = criteria({ totalMin: 400, totalMax: 450, teamsMin: 1, slips: 3, reuse: true, markets: ['match-result'] });
+  const result = await reader.query({ ...input, outcomes: { 'match-result': ['home-win'] } });
   assert.equal(result.state, 'generated');
   assert.deepEqual(result.data.slips.map(({ selections }) => selections.map(({ fixtureId }) => fixtureId)),
     [['single-high'], ['compact'], ['pair-first', 'pair-second']]);
+  const automatic = await reader.query(input);
+  assert.deepEqual(automatic.data.slips.map(({ selections }) => selections.map(({ fixtureId }) => fixtureId)), [['single-high']]);
+  assert.equal(automatic.data.jointProbabilities[automatic.data.slips[0].id], 0.75);
 });
 
 test('a model expiring during the bounded read withholds the build', async () => {
@@ -214,9 +218,9 @@ test('a continuous Build reads the exact zoned cohort when its browsing day diff
   assert.equal(result.data.slips[0].selections[0].fixtureId, candidate.fixtureId);
 });
 
-test('personal builds group overnight fixtures without a hard kickoff span', async () => {
+test('manual builds group overnight fixtures without a hard kickoff span', async () => {
   const input = parseSlipCriteria({ start: `${today}T22:00`, end: '2026-10-10T06:00', tz: 'Africa/Kampala',
-    markets: 'match-result', probMin: '50', totalMin: '3.00', totalMax: '6.00',
+    markets: 'match-result', 'picks.match-result': 'home-win', probMin: '50', totalMin: '3.00', totalMax: '6.00',
     teamsMin: '2', teamsMax: '2', slips: '2', reuse: '0' }, today);
   const first = record('before-midnight', { kickoffAt: Date.parse(`${today}T23:15:00+03:00`) });
   const second = record('after-midnight', { kickoffAt: Date.parse('2026-10-10T01:15:00+03:00') });
@@ -412,9 +416,10 @@ test('custom slips choose the best exact in-range price for a published fallback
 });
 
 test('stored generation meets all custom limits when the recommended pick does not qualify', async () => {
-  const records = ['fixture-1', 'fixture-2', 'fixture-3', 'fixture-4'].map(id => {
+  const records = ['fixture-1', 'fixture-2', 'fixture-3', 'fixture-4'].map((id, index) => {
     const value = alternativeRecord(id);
-    return { ...value, forecast: { ...value.forecast, recommendation: { status: 'selected', selected: {
+    return { ...value, kickoffAt: value.kickoffAt + Math.floor(index / 2) * 1_800_000,
+      forecast: { ...value.forecast, recommendation: { status: 'selected', selected: {
       family: 'double-chance', selection: 'home-or-away', probability: 0.87, source: 'ai', period: marketRules.period, line: null,
     } } } };
   });
@@ -467,11 +472,11 @@ test('exact and ranged totals consider lower quoted prices without duplicating t
   assert.deepEqual({ records, selectionPrices }, original);
 });
 
-test('all requested Builder slips may share a qualifying match when reuse is enabled', async () => {
+test('all requested manual slips may share a qualifying match when reuse is enabled', async () => {
   const records = [record('anchor'), record('first'), record('second'), record('third')];
   records[0].prices[0].price = '3.00';
   const reader = service(async parameters => page(parameters, records));
-  const input = criteria({ totalMin: 600, totalMax: 600, slips: 3, markets: ['match-result'] });
+  const input = criteria({ totalMin: 600, totalMax: 600, slips: 3, markets: ['match-result'], outcomes: { 'match-result': ['home-win'] } });
   const [first, separate, second] = await Promise.all([
     reader.query({ ...input, reuse: true }), reader.query(input), reader.query({ ...input, reuse: true }),
   ]);
@@ -568,4 +573,21 @@ test('Build Slips selects the earlier qualified kickoff before a stronger later 
   }));
   assert.equal(result.state, 'generated');
   assert.equal(result.data.slips[0].selections[0].fixtureId, 'earlier');
+});
+
+test('Automatic Builder prefers its own kickoff window, borrows only from the next and respects fixture reuse', async () => {
+  const minute = 60_000, halfHour = 30 * minute, start = Math.ceil((now + halfHour) / halfHour) * halfHour;
+  const at = (id, offset, probability) => record(id, { kickoffAt: start + offset * minute }, probability);
+  const records = [
+    at('distant', 185, 0.88), at('later-partner', 75, 0.88), at('same-second', 10, 0.68),
+    at('borrowed', 65, 0.89), at('isolated', 125, 0.88), at('same-first', 5, 0.69), at('mixed-first', 35, 0.87),
+  ];
+  const reader = service(async parameters => page(parameters, records));
+  const input = criteria({ markets: ['match-result'], totalMin: 400, totalMax: 400, slips: 5 });
+  const [disjoint, reuse] = await Promise.all([reader.query(input), reader.query({ ...input, reuse: true })]);
+  const pairs = result => result.data.slips.map(({ selections }) => selections.map(({ fixtureId }) => fixtureId));
+  assert.equal(disjoint.state, 'generated');
+  assert.equal(disjoint.data.qualifyingMatches, records.length);
+  assert.deepEqual(pairs(disjoint), [['same-first', 'same-second'], ['mixed-first', 'borrowed']]);
+  assert.deepEqual(pairs(reuse), [...pairs(disjoint), ['borrowed', 'later-partner']]);
 });

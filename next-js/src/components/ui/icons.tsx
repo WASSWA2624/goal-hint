@@ -90,6 +90,10 @@ export const LayersIcon = (props: IconProps) => <Icon {...props}><path d="m12 3 
 export const LayersStackIcon = (props: IconProps) => <Icon {...props}>
   <path d="M12 3 21 8l-9 5-9-5 9-5ZM6.6 10 3 12l9 5 9-5-3.6-2M6.6 14 3 16l9 5 9-5-3.6-2" />
 </Icon>;
+export const AlignLeftIcon = (props: IconProps) => <Icon {...props}><path d="M4 5h16M4 10h10M4 15h16M4 20h10" /></Icon>;
+export const AlignCenterIcon = (props: IconProps) => <Icon {...props}><path d="M4 5h16M7 10h10M4 15h16M7 20h10" /></Icon>;
+export const AlignRightIcon = (props: IconProps) => <Icon {...props}><path d="M4 5h16M10 10h10M4 15h16M10 20h10" /></Icon>;
+export const AlignJustifyIcon = (props: IconProps) => <Icon {...props}><path d="M4 5h16M4 10h16M4 15h16M4 20h16" /></Icon>;
 export const ListIcon = (props: IconProps) => <Icon {...props}><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01" /></Icon>;
 export const ChartIcon = (props: IconProps) => <Icon {...props}><path d="M4 20V4M4 20h16M9 16v-5M14 16V8M19 16v-3" /></Icon>;
 export const BarChartIcon = (props: IconProps) => <Icon {...props}>

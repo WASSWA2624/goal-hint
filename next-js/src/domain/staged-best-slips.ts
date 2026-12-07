@@ -3,6 +3,7 @@ import { bestSlipKickoffBufferMs, bestSlipPublicationIntervalMs } from "./best-s
 import { buildHourlyBestSlips } from "./best-slips.ts";
 import type { PreMatchBatchWindow } from "./pre-match-batch.ts";
 import type { BuiltSlip, SlipSelection } from "./slip-builder.ts";
+import { groupSlipKickoffs } from "./slip-kickoff-flow.ts";
 import { isEditorialSlipOfferFresh } from "./slip-quote.ts";
 
 type StagedSearch = Readonly<{
@@ -28,20 +29,16 @@ export function buildStagedBestSlips({ window, asOf, selections, oddsBands, prio
     usedFixtures: new Set(priorFixtures?.get(oddsBand)), combinations: priorCombinations?.get(oddsBand) ?? emptyCombinations,
   }));
   const windows: { startsAt: number; eligibleFixtures: number; slips: number; searchLimited: boolean }[] = [];
-  const offersByWindow = new Map<number, SlipSelection[]>();
   let timedOut = false, searchLimited = false;
   const hasTimeRemaining = () => !(timedOut ||= hasTime?.() === false);
 
-  for (const candidate of selections) {
+  const eligible = selections.filter(candidate => {
     const { kickoffAt, source, forecast, bookmaker, offer } = candidate;
-    if (source !== "local-engine" || !forecast || !bookmaker || !offer || candidate.oddsBasis !== "bookmaker"
-      || bookmaker.id !== offer.bookmakerId || !isEditorialSlipOfferFresh(offer, asOf)
-      || kickoffAt < firstKickoffAt || kickoffAt >= endKickoffExclusive || kickoffAt - asOf < bestSlipKickoffBufferMs) continue;
-    const startsAt = firstKickoffAt + Math.floor((kickoffAt - firstKickoffAt) / interval) * interval;
-    const offers = offersByWindow.get(startsAt);
-    if (offers) offers.push(candidate);
-    else offersByWindow.set(startsAt, [candidate]);
-  }
+    return source === "local-engine" && forecast && bookmaker && offer && candidate.oddsBasis === "bookmaker"
+      && bookmaker.id === offer.bookmakerId && isEditorialSlipOfferFresh(offer, asOf)
+      && kickoffAt >= firstKickoffAt && kickoffAt < endKickoffExclusive && kickoffAt - asOf >= bestSlipKickoffBufferMs;
+  });
+  const offersByWindow = groupSlipKickoffs(eligible, ({ kickoffAt }) => kickoffAt, firstKickoffAt);
 
   for (let startsAt: number = firstKickoffAt; startsAt < endKickoffExclusive && hasTimeRemaining(); startsAt += interval) {
     const current = offersByWindow.get(startsAt) ?? [];

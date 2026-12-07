@@ -4,6 +4,8 @@
 
 **Admin → Communications** has a searchable, paginated list, a detail panel and a dedicated editor. Use an announcement, meeting, training, maintenance, urgent alert or advertisement. The editor starts with the type’s default preset, copies settings from a custom preset when selected, and previews the public dialog at phone and desktop widths in either theme. Campaign edits and preset edits are independent.
 
+The owner can reach the list from the account menu or Admin section navigation. The list groups Search, Filters, Create and Delivery settings in that order. The editor separates Type and preset, Content, Audience and Schedule. On narrow screens, Block style gets its own row. The Alignment group shows the current block alignment and accepts keyboard or pointer input. A selection with mixed alignments leaves all four controls unpressed. The editor, owner details and public preview share the structured body alignment, including Justify. Existing left, center and right values keep their meaning.
+
 Save drafts, publish now or schedule. The publish review checks overlapping windows and targeting, then identifies which campaign takes precedence. An intentional overlap can be confirmed without changing the draft. Published campaigns can be edited, suspended, resumed, cancelled or archived through the available actions. Explicit redisplay creates a new delivery revision. The owner can pause all automatic communications from the workspace settings. Manual Community visibility still uses its own Settings switch.
 
 ## Audience and schedule
@@ -23,3 +25,5 @@ Advertisement images use a bounded first-party PNG or JPEG upload and are stored
 ## Release
 
 The source schema changes are in `20261207090000_communications` for Prisma and MariaDB. Apply the reviewed migration before activating a compatible web release. Verify account reminder state, migration inventory, application privileges, authenticated admin operations and public dialog delivery. The web release uses the existing staged artifact workflow. [Deployment runbook](deployment-and-version-control.md#communications-release-checks).
+
+The UI refinement adds the `justify` value to the existing structured JSON body. There is no database migration. Once an owner saves justified content in a campaign or preset, use a web release that accepts that value for any rollback.

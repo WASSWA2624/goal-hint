@@ -48,10 +48,10 @@ const SearchableOption = memo(function SearchableOption({ option, id, selected, 
 
 /** One-click multi-selection with native form values, searchable options and local keyboard focus. */
 export function SearchableSelect({ label, values, options, onValuesChange, allLabel, searchLabel, emptyLabel, name,
-  maximum = Infinity, minimum = 0, allValues = emptyValues, searchable = true, disabled = false }: {
+  maximum = Infinity, minimum = 0, allValues = emptyValues, searchable = true, disabled = false, fitOptions = false }: {
   label: string; values: readonly string[]; options: readonly SearchableSelectOption[]; onValuesChange: (values: string[]) => void;
   allLabel: string; searchLabel: string; emptyLabel: string; name?: string; maximum?: number; minimum?: number;
-  allValues?: readonly string[]; searchable?: boolean; disabled?: boolean;
+  allValues?: readonly string[]; searchable?: boolean; disabled?: boolean; fitOptions?: boolean;
 }) {
   const id = useId(), [open, setOpen] = useState(false), [search, setSearch] = useState(""), [active, setActive] = useState<string | null>(null);
   const enhanced = useSyncExternalStore(subscribe, browserSnapshot, serverSnapshot);
@@ -112,12 +112,12 @@ export function SearchableSelect({ label, values, options, onValuesChange, allLa
   return <SelectMenuRoot ref={root} data-searchable-select onKeyDown={keyboard} onFocusLeave={close}>
     {name && values.map(value => <input key={value} type="hidden" name={name} value={value} />)}
     <SelectMenuTrigger ref={trigger} type="button" data-select-trigger disabled={disabled}
-      aria-label={`${label}: ${display}`} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined}
+      aria-label={`${label}: ${display}`} title={fitOptions ? display : undefined} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined}
       onClick={() => { setSearch(""); activate(null); setOpen(value => !value); }}>
       <span data-select-label aria-hidden="true">{label}</span><span aria-hidden="true"><span data-current>{display}</span></span><ChevronDownIcon />
     </SelectMenuTrigger>
     <FloatingOutline label={label} />
-    {open && <Popup as="div" $searchable={searchable} ref={element => { popup.current = element; }} id={id} role="dialog" aria-label={label} data-select-popup>
+    {open && <Popup as="div" $searchable={searchable} $fitOptions={fitOptions} ref={element => { popup.current = element; }} id={id} role="dialog" aria-label={label} data-select-popup>
       {searchable && <Search data-select-search><SearchBar label={searchLabel} value={search} role="combobox" aria-expanded="true"
         aria-autocomplete="list" aria-controls={`${id}-list`} aria-activedescendant={optionId(activeValue)}
         onSearch={() => { activate(activeValue); popup.current?.querySelector("input")?.focus({ preventScroll: true }); }}

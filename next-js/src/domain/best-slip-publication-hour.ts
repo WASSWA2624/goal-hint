@@ -1,8 +1,9 @@
 import { addReportingDays, getReportingDate, getReportingDayBounds, utcInstantFromEpochMilliseconds, type ReportingDate } from "./calendar.ts";
 import { dateTimeIntervalRange, type DateTimeInterval } from "./date-time.ts";
 import { publicPolicy } from "./public-policy.ts";
+import { slipKickoffIntervalMs, slipKickoffWindowStart } from "./slip-kickoff-flow.ts";
 
-export const bestSlipPublicationIntervalMs = 30 * 60_000;
+export const bestSlipPublicationIntervalMs = slipKickoffIntervalMs;
 export const bestSlipKickoffBufferMs = 30 * 60_000;
 export const bestSlipPreferredKickoffWindowMs = 6 * 3_600_000;
 export const bestSlipAppendBatchSize = 32;
@@ -12,8 +13,9 @@ export const stagedBestSlipBandCapacity = 24 * 3_600_000 / bestSlipPublicationIn
 export function stagedSlipKickoffAnchor(selections: readonly Readonly<{ kickoffAt: number }>[], dayStart: number): number | null {
   const first = selections[0];
   if (!first || first.kickoffAt < dayStart) return null;
-  const anchor = Math.floor((first.kickoffAt - dayStart) / bestSlipPublicationIntervalMs);
-  const borrowThrough = dayStart + (anchor + 2) * bestSlipPublicationIntervalMs;
+  const start = slipKickoffWindowStart(first.kickoffAt, dayStart);
+  const anchor = (start - dayStart) / bestSlipPublicationIntervalMs;
+  const borrowThrough = start + 2 * bestSlipPublicationIntervalMs;
   return selections.some(({ kickoffAt }, index) => kickoffAt >= borrowThrough
     || index > 0 && kickoffAt < selections[index - 1]!.kickoffAt) ? null : anchor;
 }

@@ -1,6 +1,22 @@
 import type { BuiltSlip } from "./slip-builder.ts";
 
 export type SlipKickoffWindow = Readonly<{ start: number; end: number }>;
+export const slipKickoffIntervalMs = 30 * 60_000;
+
+export function slipKickoffWindowStart(kickoffAt: number, origin = 0): number {
+  return origin + Math.floor((kickoffAt - origin) / slipKickoffIntervalMs) * slipKickoffIntervalMs;
+}
+
+export function groupSlipKickoffs<T>(items: readonly T[], kickoffAt: (item: T) => number, origin = 0): Map<number, T[]> {
+  const windows = new Map<number, T[]>();
+  for (const item of items) {
+    const start = slipKickoffWindowStart(kickoffAt(item), origin);
+    const group = windows.get(start);
+    if (group) group.push(item);
+    else windows.set(start, [item]);
+  }
+  return windows;
+}
 
 /** Built slip legs are already in kickoff order. */
 export function slipKickoffWindow(slip: BuiltSlip): SlipKickoffWindow {

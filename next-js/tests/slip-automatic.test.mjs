@@ -79,7 +79,10 @@ test("Builder Automatic and All admit the same team-goal choices and preserve in
   const all = criteriaFor(teamFamily, { slips: "10", reuse: "1", "picks.team-goals": slipMarketSelections[teamFamily].join(",") });
   const mixed = criteriaFor(teamFamily, { slips: "10", reuse: "1", "picks.team-goals": "home-under-2.5", "auto.team-goals": "away" });
   const chosen = result => result.data.slips.map(({ selections }) => selections[0].selection).sort();
-  assert.deepEqual(chosen(await service.query(criteria)), ["away-under-2.5", "home-under-2.5", "home-under-3.5"]);
-  assert.deepEqual(chosen(await service.query(all)), chosen(await service.query(criteria)));
+  assert.deepEqual(chosen(await service.query(criteria)), ["home-under-3.5"]);
+  assert.deepEqual(chosen(await service.query(all)), ["away-under-2.5", "home-under-2.5", "home-under-3.5"]);
+  for (const [totalMin, totalMax, outcome] of [[124, 125, "home-under-2.5"], [151, 151, "away-under-2.5"], [850, 850, "home-under-3.5"]]) {
+    assert.deepEqual(chosen(await service.query({ ...criteria, totalMin, totalMax })), [outcome]);
+  }
   assert.deepEqual(chosen(await service.query(mixed)), ["away-under-2.5", "home-under-2.5"]);
 });

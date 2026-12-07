@@ -69,7 +69,9 @@ export function useAnchoredPanel({ open, anchor, panel, overlay = false }: {
         }
       }
       // Panel-only geometry must not invalidate inherited custom properties on every option row.
-      popup.style.setProperty("max-inline-size", `${Math.max(0, right - left)}px`);
+      const availableWidth = `${Math.max(0, right - left)}px`;
+      popup.style.setProperty("max-inline-size", availableWidth);
+      if (overlay) popup.style.setProperty("--anchored-panel-width", availableWidth);
       popup.style.removeProperty("--anchored-panel-space");
       popup.removeAttribute("data-panel-above");
       const triggerBounds = trigger.getBoundingClientRect();
@@ -119,7 +121,7 @@ export function useAnchoredPanel({ open, anchor, panel, overlay = false }: {
         popup.removeAttribute("popover");
         popup.removeAttribute("data-panel-overlay");
         popup.removeAttribute("data-panel-above");
-        for (const property of ["left", "top", "max-inline-size", "--anchored-panel-space", "--anchored-panel-trigger-width"]) {
+        for (const property of ["left", "top", "max-inline-size", "--anchored-panel-space", "--anchored-panel-trigger-width", "--anchored-panel-width"]) {
           popup.style.removeProperty(property);
         }
       }

@@ -3,13 +3,14 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import styled from "styled-components";
-import { CriteriaDialog } from "@/components/ui/criteria-dialog";
+import { CriteriaDialog, CriteriaDialogTitle } from "@/components/ui/criteria-dialog";
 import { SelectInput, TextInput } from "@/components/ui/controls";
-import { BellIcon, MoreIcon, PlusIcon, SlidersIcon } from "@/components/ui/icons";
+import { AlertIcon, BellIcon, CopyIcon, FilterIcon, GearIcon, MoreIcon, PlusIcon, TrashIcon } from "@/components/ui/icons";
 import { SearchBar } from "@/components/ui/search-bar";
 import { ShowMore } from "@/components/ui/show-more";
 import { appendUniqueRecords, useAppendRequest } from "@/components/ui/use-append-request";
 import { invalidatePublicCommunications } from "@/components/communications/communication-refresh";
+import { CommunicationBody } from "@/components/communications/communication-dialog";
 import { communicationActions, communicationPriorityLabels, communicationStatuses, communicationStatusLabels,
   communicationTypes, communicationTypeLabels, type CommunicationConfig, type CommunicationConflict, type CommunicationItem,
   type CommunicationListItem, type CommunicationSettings, type CommunicationStats } from "@/domain/communications";
@@ -36,10 +37,12 @@ type RowAction = keyof typeof actionLabels;
 type ActionItem = Pick<CommunicationListItem, "id" | "status" | "version" | "title" | "type">;
 type PendingAction = { action: Exclude<RowAction, "edit">; item: ActionItem };
 type Conflict = { conflicts: CommunicationConflict[]; confirmation: string; config: CommunicationConfig };
+const confirmationIcons = { duplicate: CopyIcon, suspend: BellIcon, resume: BellIcon, cancel: AlertIcon, archive: AlertIcon, delete: TrashIcon };
 const rowTitle = (item: ActionItem) => item.title || communicationTypeLabels[item.type];
 
 export function CommunicationWorkspace({ initialQuery, initialId }: { initialQuery: CommunicationQuery; initialId?: string }) {
   const id = useId(), messages = useMessages(), router = useRouter();
+  const settingsDialogId = `${id}-settings`;
   const view = useRecordView({ initiallyOpen: !!initialId });
   const [query, setQuery] = useState(initialQuery);
   const [search, setSearch] = useState(initialQuery.q);
@@ -70,6 +73,7 @@ export function CommunicationWorkspace({ initialQuery, initialId }: { initialQue
   const paging = useAppendRequest(listScope + ":" + listRequest.revision, communicationReadDeadline);
   const rows = listing?.items ?? emptyItems;
   const selected = detail?.item.id === selectedId ? detail : null;
+  const ConfirmationIcon = pending && confirmationIcons[pending.action];
   const endAccess = useCallback((message: string) => {
     const list = listController.current, detail = detailController.current;
     listController.current = null;
@@ -251,7 +255,7 @@ export function CommunicationWorkspace({ initialQuery, initialId }: { initialQue
   return <RecordWorkspace $compact $detailOpen={view.detailOpen}>
     <RecordToolbar>
       <h1>Communications</h1>
-      <SearchBar label="Search communications" submitLabel="Search" value={search} maxLength={100}
+      <SearchBar label="Search" placeholder="Search" aria-label="Search communications" submitLabel="Search" value={search} maxLength={100}
         disabled={accessEnded} onSearch={() => reloadList({ ...query, q: search.trim() }, 0, true)}
         onChange={event => {
           const value = event.currentTarget.value;
@@ -263,7 +267,8 @@ export function CommunicationWorkspace({ initialQuery, initialId }: { initialQue
           count: Number(Boolean(query.type)) + Number(Boolean(query.status)) + Number(query.sort !== "updated") }}
         trailingAction={<RecordPrimaryAction label="Create" icon={<PlusIcon />} disabled={accessEnded}
           onClick={() => router.push(communicationHref(query, undefined, true))} />}
-        actions={[{ label: "Delivery settings", icon: <SlidersIcon />, disabled: !listing?.settings || accessEnded, onClick: () => setChangeSettings(true) }]} />
+        actions={[{ label: "Delivery settings", icon: <GearIcon />, hasPopup: "dialog", controls: settingsDialogId, expanded: changeSettings,
+          disabled: !listing?.settings || accessEnded, onClick: () => setChangeSettings(true) }]} />
     </RecordToolbar>
     {(notice || listError || actionError && !pending) && <RecordFeedback>
       {notice && <p role="status">{notice}</p>}
@@ -308,7 +313,8 @@ export function CommunicationWorkspace({ initialQuery, initialId }: { initialQue
         </RecordScroll>
       </RecordCard>
     </RecordDetails>
-    {draftFilters && <CriteriaDialog id={`${id}-filters`} open title="Communications filters" closeLabel="Close filters" onCancel={closeFilters}
+    {draftFilters && <CriteriaDialog id={`${id}-filters`} open title={<CriteriaDialogTitle><FilterIcon />Communications filters</CriteriaDialogTitle>}
+      closeLabel="Close filters" onCancel={closeFilters}
       onReset={() => setDraftFilters({ ...communicationQueryDefaults, q: draftFilters.q })} resetLabel="Reset" cancelLabel="Cancel" applyLabel="Apply filters"
       onApply={() => { reloadList({ ...draftFilters, q: search.trim() }, 0, true); closeFilters(); }}>
       <FormStack>
@@ -326,13 +332,15 @@ export function CommunicationWorkspace({ initialQuery, initialId }: { initialQue
         </SelectInput>
       </FormStack>
     </CriteriaDialog>}
-    {pending && !conflict && <CriteriaDialog id={`${id}-confirm`} open title={actionLabels[pending.action]} closeLabel="Close confirmation"
+    {pending && !conflict && ConfirmationIcon && <CriteriaDialog id={`${id}-confirm`} open
+      title={<CriteriaDialogTitle><ConfirmationIcon />{actionLabels[pending.action]}</CriteriaDialogTitle>} closeLabel="Close confirmation"
       onCancel={closePending} cancelLabel="Back" onApply={() => { void confirmAction(); }} applyLabel={actionLabels[pending.action]} busy={running}>
       <FormStack><p>{confirmationText(pending)}</p>{actionError && <FieldError role="alert">{actionError}</FieldError>}</FormStack>
     </CriteriaDialog>}
     {pending && conflict && <CommunicationConflictDialog conflicts={conflict.conflicts} config={conflict.config} busy={running}
       onAdjust={closePending} onProceed={() => { void confirmAction(conflict.confirmation); }} />}
-    {changeSettings && listing && <CommunicationSettingsDialog initialSettings={listing.settings} onClose={() => setChangeSettings(false)} onAccessEnded={endAccess}
+    {changeSettings && listing && <CommunicationSettingsDialog id={settingsDialogId} initialSettings={listing.settings}
+      onClose={() => setChangeSettings(false)} onAccessEnded={endAccess}
       onSave={settings => { setListing(current => current ? { ...current, settings } : current); setChangeSettings(false); setNotice("Delivery settings saved."); }} />}
     {preview && selected && <CommunicationPreviewDialog config={selected.item.config} onClose={() => setPreview(false)} />}
   </RecordWorkspace>;
@@ -376,7 +384,7 @@ function CommunicationFacts({ item, stats, onPreview }: { item: CommunicationIte
     </ReviewFacts>
     <Panel><PanelHead><h3>Content</h3><ActionButton onClick={onPreview}>Preview</ActionButton></PanelHead>
       <PanelBody>{content.title && <strong>{content.title}</strong>}
-        {content.body.map((block, index) => <p key={index}>{block.lines.map(line => line.map(run => run.text).join("")).join("\n")}</p>)}
+        {!!content.body.length && <CommunicationBody blocks={content.body} preview />}
         {content.action && <Hint>{content.action.label || "Action"} · {content.action.url}</Hint>}
         {content.image && <Hint>Image · {content.image.alt || "Decorative"}</Hint>}
       </PanelBody>
@@ -406,10 +414,10 @@ function CommunicationFacts({ item, stats, onPreview }: { item: CommunicationIte
   </FormStack>;
 }
 
-function CommunicationSettingsDialog({ initialSettings, onClose, onSave, onAccessEnded }: {
-  initialSettings: CommunicationSettings; onClose: () => void; onSave: (settings: CommunicationSettings) => void; onAccessEnded: (message: string) => void;
+function CommunicationSettingsDialog({ id, initialSettings, onClose, onSave, onAccessEnded }: {
+  id: string; initialSettings: CommunicationSettings; onClose: () => void; onSave: (settings: CommunicationSettings) => void;
+  onAccessEnded: (message: string) => void;
 }) {
-  const id = useId();
   const [enabled, setEnabled] = useState(initialSettings.enabled);
   const [gap, setGap] = useState(String(initialSettings.gapSeconds));
   const [adInterval, setAdInterval] = useState(String(initialSettings.registeredAdIntervalHours));
@@ -433,7 +441,7 @@ function CommunicationSettingsDialog({ initialSettings, onClose, onSave, onAcces
     }
   }
 
-  return <CriteriaDialog id={id} title="Delivery settings" open closeLabel="Close delivery settings" busy={busy}
+  return <CriteriaDialog id={id} title={<CriteriaDialogTitle><GearIcon />Delivery settings</CriteriaDialogTitle>} open closeLabel="Close delivery settings" busy={busy}
     onCancel={onClose} cancelLabel="Cancel" onApply={() => { void save(); }} applyLabel="Save settings" applyDisabled={!gap || !adInterval || !guestLimit}>
     <FormStack>
       <CheckField><input type="checkbox" role="switch" checked={enabled} onChange={event => setEnabled(event.currentTarget.checked)} />Automatic communications</CheckField>

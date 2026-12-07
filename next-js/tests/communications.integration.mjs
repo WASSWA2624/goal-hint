@@ -37,10 +37,15 @@ test("communication management, conflict review, delivery leases and analytics s
 
   assert.deepEqual((await admin.options()).settings, defaultCommunicationSettings);
   const announcementConfig = configFor("announcement", "Fixture notes");
+  const body = [{ kind: "paragraph", align: "justify", lines: [[{ text: "Justified example text." }]] },
+    { kind: "paragraph", align: "left", lines: [[{ text: "Previously supported left alignment." }]] }];
+  announcementConfig.content.body = body;
   const draft = await admin.change(actor, { action: "save", config: announcementConfig });
   assert.equal(draft.item.status, "draft");
+  assert.deepEqual((await admin.detail(draft.item.id)).item.config.content.body, body);
   assert.deepEqual((await delivery.list(guest)).candidates, []);
   const draftPreset = await admin.savePreset(actor, { name: "Match notes", config: announcementConfig });
+  assert.deepEqual((await admin.options()).presets[0].config.content.body, body);
   await admin.savePreset(actor, { id: draftPreset.preset.id, name: "Evening match notes", config: configFor("announcement", "Different default") });
   assert.equal((await admin.detail(draft.item.id)).item.config.content.title, "Fixture notes");
   assert.equal((await admin.options()).presets[0].name, "Evening match notes");
@@ -48,6 +53,7 @@ test("communication management, conflict review, delivery leases and analytics s
   assert.equal(first.item.status, "published");
 
   const urgentConfig = configFor("urgent", "Rain delay");
+  urgentConfig.content.body = body;
   const review = await admin.change(actor, { action: "publish", config: urgentConfig });
   assert.equal(review.conflicts[0].id, first.item.id);
   assert.equal(review.conflicts[0].precedence, "current");
@@ -66,6 +72,7 @@ test("communication management, conflict review, delivery leases and analytics s
   assert.equal(await delivery.event(guest, { token: abandoned.token, kind: "release" }), true);
   assert.equal(await delivery.event(guest, { token: abandoned.token, kind: "impression" }), false);
   const accepted = await delivery.claim(guest, available[0]);
+  assert.deepEqual(accepted.candidate.content.body, body);
   assert.equal(await delivery.visible(null, accepted.token), true);
   assert.equal(await delivery.event(guest, { token: accepted.token, kind: "dismiss" }), false);
   assert.deepEqual(await Promise.all([1, 2].map(() => delivery.event(guest, { token: accepted.token, kind: "impression" }))), [true, true]);

@@ -247,15 +247,18 @@ probability filters continue to use the verified binding described below.
 
 ## Ranking and separate slips
 
-The search considers the full selected kickoff window. Whole-slip win strength
-comes first among batches of the same size. Without a joint-model binding, the
-score is the Fréchet lower bound, the minimum chance of all picks winning given
-their forecast probabilities under arbitrary dependence. The engine compares
-the ordered scores of equal-sized batches. If those scores tie exactly, it
-prefers less overlap across kickoff windows, then shorter combined spans.
-If two lower bounds are zero, weakest and average leg probability distinguish
-quality before timing.
-The existing odds, selection count and canonical order distinguish remaining
+Fully Automatic builds use the Best Slips planner's half-hour kickoff groups.
+Builder visits each group in order and takes at most one qualifying slip. It
+tries the current group first. If that group has no qualifying slip, Builder
+can borrow the minimum needed from the next group with at least one current
+leg. Within those choices it prefers greater whole-slip win strength. With
+reuse Off, a slip reserves its fixtures for the rest of the build.
+
+Manual and mixed choices search the selected range as a whole. Earliest first
+and last kickoffs lead the comparison of equal-sized batches, followed by
+whole-slip win strength and kickoff overlap. The default score is the Fréchet
+lower bound. Weakest and average leg probability can distinguish two zero
+bounds. Exact odds, selection count and canonical order resolve remaining
 ties. Rows within a slip follow kickoff and canonical identifier order.
 
 `src/domain/joint-slip-model.ts` shares the same joint-model contract, validity
@@ -341,7 +344,8 @@ candidate, enumeration, retention or batch bound sets `searchLimited`. Limited
 results are ranked among the explored candidates and do not claim global
 optimality or that all possible qualifying slips were found.
 
-Daily Best Slips uses its own kickoff grouping, match count and odds bounds.
+Daily Best Slips uses the shared kickoff grouping and applies its own match
+count and odds bounds.
 
 The page distinguishes generated slips, no qualifying selections, no valid
 combinations, odds unavailable, combined model unavailable, data unavailable and rate limiting.

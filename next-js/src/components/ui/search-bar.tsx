@@ -22,7 +22,7 @@ type SearchAction = {
   hasPopup?: "dialog" | "menu";
 };
 
-export type SearchBarProps = Omit<ComponentPropsWithRef<"input">, "type" | "children" | "aria-label"> & {
+export type SearchBarProps = Omit<ComponentPropsWithRef<"input">, "type" | "children"> & {
   label: string;
   /** Omit for immediate filtering within an existing list or option picker. */
   submitLabel?: string;
@@ -130,7 +130,8 @@ const ExtraAction = styled.button`
 `;
 
 /** Search forms own submission and locally filtered lists can handle activation directly. */
-export function SearchBar({ label, submitLabel, submitDisabled, onSearch, actions, filters, filterButtonRef, trailingAction, className, onKeyDown, ...input }: SearchBarProps) {
+export function SearchBar({ label, submitLabel, submitDisabled, onSearch, actions, filters, filterButtonRef, trailingAction, className, onKeyDown,
+  "aria-label": accessibleLabel, placeholder = " ", ...input }: SearchBarProps) {
   const generated = useId(), id = input.id ?? generated;
   const actionLabel = submitLabel ?? "Search";
   const submitForm = !!submitLabel && !onSearch;
@@ -138,7 +139,7 @@ export function SearchBar({ label, submitLabel, submitDisabled, onSearch, action
   return <Row className={className} data-search-bar data-control-field>
     <Field data-feed-search data-floating-control data-text-field-frame data-search-action>
       <label htmlFor={id} title={label}>{label}</label><FloatingOutline label={label} />
-      <input {...input} id={id} type="search" placeholder=" " aria-label={label} enterKeyHint="search" onKeyDown={event => {
+      <input {...input} id={id} type="search" placeholder={placeholder || " "} aria-label={accessibleLabel ?? label} enterKeyHint="search" onKeyDown={event => {
         onKeyDown?.(event);
         if (!submitForm && event.key === "Enter" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
           event.preventDefault();

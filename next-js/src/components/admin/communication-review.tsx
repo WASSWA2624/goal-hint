@@ -4,7 +4,8 @@ import { useId, useState } from "react";
 import styled from "styled-components";
 import { CommunicationPreview } from "@/components/communications/communication-dialog";
 import { SegmentedChoice } from "@/components/ui/controls";
-import { CriteriaDialog } from "@/components/ui/criteria-dialog";
+import { CriteriaDialog, CriteriaDialogTitle } from "@/components/ui/criteria-dialog";
+import { AlertIcon, EyeIcon } from "@/components/ui/icons";
 import { communicationAudienceLabels, communicationPageLabels, communicationPriorityLabels, communicationStatusLabels,
   communicationTypeLabels, type CommunicationConflict, type CommunicationConfig, type CommunicationItem } from "@/domain/communications";
 import { media } from "@/styles/theme";
@@ -44,7 +45,7 @@ export function CommunicationConflictDialog({ conflicts, config, busy, onAdjust,
   conflicts: readonly CommunicationConflict[]; config: CommunicationConfig; busy: boolean; onAdjust: () => void; onProceed: () => void;
 }) {
   const id = useId(), zone = config.schedule.timeZone;
-  return <CriteriaDialog id={id} title="Overlapping communications" open closeLabel="Close conflict review" busy={busy}
+  return <CriteriaDialog id={id} title={<CriteriaDialogTitle><AlertIcon />Overlapping communications</CriteriaDialogTitle>} open closeLabel="Close conflict review" busy={busy}
     onCancel={onAdjust} cancelLabel="Adjust" onApply={onProceed} applyLabel="Proceed">
     <FormStack>
       <Hint>An overlapping communication may reach the same visitors. Goal Hint shows one dialog at a time.</Hint>
@@ -70,7 +71,7 @@ export function CommunicationPreviewDialog({ config, onClose }: { config: Commun
   const id = useId();
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [viewport, setViewport] = useState<"mobile" | "desktop">("mobile");
-  return <PreviewDialog id={id} title="Preview" open onCancel={onClose} closeLabel="Close preview" footer={null} hideFooter>
+  return <PreviewDialog id={id} title={<CriteriaDialogTitle><EyeIcon />Preview</CriteriaDialogTitle>} open onCancel={onClose} closeLabel="Close preview" footer={null} hideFooter>
     <FormStack>
       <FieldRow>
         <SegmentedChoice name={`${id}-viewport`} label="Viewport" value={viewport} options={viewports} onValueChange={setViewport} />

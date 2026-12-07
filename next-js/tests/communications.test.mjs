@@ -26,6 +26,15 @@ test("defaults and strictly validated content keep presets safe", () => {
   const formatted = { ...defaults(), content: { title: "", action: null, image: null, body: [{ kind: "numbers", align: "center",
     lines: [[{ text: "Read this", bold: true, italic: true, underline: true, href: "https://example.org/details" }]] }] } };
   assert.equal(communicationConfigSchema.safeParse(formatted).success, true);
+  const roundTrip = structuredClone(formatted);
+  roundTrip.content.body[0].align = "justify";
+  assert.deepEqual(communicationConfigSchema.parse(JSON.parse(JSON.stringify(roundTrip))).content.body, roundTrip.content.body);
+  for (const alignment of ["left", "center", "right"]) {
+    roundTrip.content.body[0].align = alignment;
+    assert.equal(communicationConfigSchema.parse(roundTrip).content.body[0].align, alignment);
+  }
+  roundTrip.content.body[0].align = "justify; display:none";
+  assert.equal(communicationConfigSchema.safeParse(roundTrip).success, false);
   assert.equal(communicationConfigSchema.safeParse({ ...formatted, content: { ...formatted.content, html: "<script></script>" } }).success, false);
   formatted.content.body[0].lines[0][0].href = "javascript:alert(1)";
   assert.equal(communicationConfigSchema.safeParse(formatted).success, false);

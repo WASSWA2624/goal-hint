@@ -15,6 +15,7 @@ type FloatingFieldProps = Omit<ComponentPropsWithoutRef<"div">, "children"> & {
   label: ReactNode; children: ReactElement<ControlProps>; action?: ReactNode;
   leading?: ReactNode; trailing?: ReactNode; hint?: ReactNode; error?: ReactNode; description?: ReactNode;
   enhanceSelect?: boolean;
+  fitSelectOptions?: boolean;
 };
 type NativeSelectProps = ComponentPropsWithRef<"select"> & Record<`data-${string}`, unknown>;
 type NativeSelect = ReactElement<NativeSelectProps>;
@@ -53,15 +54,15 @@ function singleSelectOptions(select: NativeSelect): readonly SelectMenuOption[] 
 }
 
 /** Enhance the shared single-select fields while retaining native form controls on the server. */
-export function FloatingField({ enhanceSelect = false, ...props }: FloatingFieldProps) {
+export function FloatingField({ enhanceSelect = false, fitSelectOptions = false, ...props }: FloatingFieldProps) {
   const select = props.children as NativeSelect;
   const options = (enhanceSelect || props.children.type === "select") && !props.leading && !props.trailing && !props.action
     ? singleSelectOptions(select) : null;
-  return options ? <FloatingSelectField key={select.key} {...props} options={options}>{select}</FloatingSelectField> : <NativeFloatingField {...props} />;
+  return options ? <FloatingSelectField key={select.key} {...props} options={options} fitOptions={fitSelectOptions}>{select}</FloatingSelectField> : <NativeFloatingField {...props} />;
 }
 
-function FloatingSelectField({ children, label, hint, error, options, ...props }: Omit<FloatingFieldProps, "children"> & {
-  children: NativeSelect; options: readonly SelectMenuOption[];
+function FloatingSelectField({ children, label, hint, error, options, fitOptions, ...props }: Omit<FloatingFieldProps, "children"> & {
+  children: NativeSelect; options: readonly SelectMenuOption[]; fitOptions: boolean;
 }) {
   const native = children.props, enhanced = useClientReady(), generated = useId(), id = native.id ?? generated;
   const selectRef = useRef<HTMLSelectElement>(null), triggerRef = useRef<HTMLButtonElement>(null);
@@ -112,7 +113,7 @@ function FloatingSelectField({ children, label, hint, error, options, ...props }
     {...(enhanced ? Object.fromEntries(Object.keys(native).filter(key => key.startsWith("data-")).map(key => [key, undefined])) : {})} />;
   const data = Object.fromEntries(Object.entries(native).filter(([key]) => key.startsWith("data-")));
   const menu = enhanced && selected && <SelectMenu {...data} id={`${id}-trigger`} ref={triggerRef}
-    label={label} value={selected.value} options={options} matchTriggerWidth title={native.title} tabIndex={native.tabIndex}
+    label={label} value={selected.value} options={options} matchTriggerWidth fitOptions={fitOptions} title={native.title} tabIndex={native.tabIndex}
     disabled={native.disabled} aria-label={native["aria-label"]} aria-labelledby={native["aria-labelledby"]}
     aria-describedby={describedBy} aria-invalid={validation ? true : native["aria-invalid"]} aria-required={native.required}
     data-select-empty={selected.value === "" ? "" : undefined}
