@@ -898,3 +898,24 @@ Production Chrome confirmed the 5–10 default and switching among all four odds
 On 7 December 2026, staging and production activated `e47c470d`, Next build `sJwxIg6INf1GnSEBLGUOS`, from ZIP SHA-256 `0fb5e47f9acc9c5a34ae154dfa3884236dac0d8189dc082e25b7bb638502751e`. Both verified the 103 existing MariaDB migrations and passed HTTPS and Chrome with zero page errors. At 00:31 Kampala time, the production Matches API returned 31 eligible fixtures from the closing set on Today. The explicit current date returned zero fixtures. All four Slips bands were awaiting publication and had no qualifying carryover at the time of the check. The production Chrome gate also loaded six published slips for Yesterday. [Matches](https://goalhint.com/en/matches), [Slips](https://goalhint.com/en/slips), [hosted Chrome gate](../next-js/scripts/verify-hosted-feed-browser.mjs).
 
 Chrome replayed the 03:00 Kampala boundary on the deployed pages with browser-only fixtures and two loaded pages per screen. In light and dark themes, the first accepted refresh after the switch removed the closing-set row and kept page two loaded. The visible anchor moved 0.40625 pixels on Matches and zero pixels on Slips in both themes. The before-03:00 API observations used unmodified production responses. The browser replay used a controlled clock and fixture responses.
+## Community and Communications staging rollout
+
+On 7 December 2026, staging activated commit `1e6acd4f`, Next build `eh4q8zrqKS7ODFPkwX7_a`, from the archive with SHA-256 `55a5a1daaf5bd8657af2104abda009de0e5e7bcf179136a85b0e19817d0ae66b`. The release receipt matched the local checksum and the deployment journal was clear. MariaDB applied `20261207090000_communications` and verified all 104 required migrations. The staging application role passed the required read and write permission checks over verified TLS for all six new tables. [MariaDB overlay](../next-js/prisma/mariadb/20261207090000_communications.sql), [hosted browser gate](../next-js/scripts/verify-hosted-feed-browser.mjs).
+
+Hosted Chrome checked Matches, Best Slips and history navigation with zero page errors. Staging had empty fixture coverage and unapproved odds. Sixteen HTTPS smoke checks passed across public pages, Community, signed-out owner routes, same-origin enforcement and invalid claim and image requests. The public Communications endpoint returned its settings and zero eligible campaigns. Local browser fixtures and isolated database tests exercised authenticated management and actual campaign delivery. [Communications implementation](communications.md).
+
+### Mobile performance
+
+Three cold Chrome runs per release used Pixel 5 emulation, 4× CPU slowdown, 150 ms round-trip latency and 1,600/750 Kibps throughput. The profile opened the Matches filter after document load and measured the click through the second animation-frame callback. Baseline samples came from staging build `e47c470d` earlier in the rollout. All six captured samples had zero page errors.
+
+| Metric | Baseline | Staging release | Change |
+| --- | ---: | ---: | ---: |
+| Median document load | 13.652 s | 12.618 s | −1.034 s |
+| Median time to first byte | 1.331 s | 1.023 s | −308 ms |
+| Median filter click to second frame callback | 1.065 s | 1.272 s | +207 ms |
+| Encoded JavaScript transferred | 556,794 B | 566,307 B | +9,513 B |
+| Sampled resource requests | 43 | 45 | +2 |
+| Communications requests per run | 0 | 1 | +1 |
+
+The empty guest campaign check adds two reads, one for settings and one for the candidate query. MariaDB used the state and publication-time index for the candidate lookup. The filter timing is a browser responsiveness proxy. The small per-release samples and separate test windows limit attribution to the release. Physical mobile measurements and busy active campaigns remain outside this comparison.
+The first candidate attempt timed out at the four-second click actionability limit. The complete candidate run used an 18-second limit. A second check alternated browser contexts on the deployed build, with three normal Communications requests and three intercepted responses. Median filter timing was 658 ms with the live request and 715 ms with an intercepted empty response. This comparison kept the shipped JavaScript constant and did not reproduce a slowdown tied to the live request.
