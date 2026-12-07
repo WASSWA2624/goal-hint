@@ -89,18 +89,18 @@ test('odds bands have unambiguous boundaries and preserve their scope through da
     assert.deepEqual(selectSlipSummaryResult(query,'won'),{period:'today',status:'won',oddsBand:band.id,page:1});
     assert.equal(bestSlipBandCriteria(today,band.id).slips,20); assert.equal(bestSlipPublicRank(band.id,20),(index+1)*20);
   }
-  assert.notEqual(bestSlipsRangeKey({...defaultBestSlipsQuery(),oddsBand:'5-10'},today),bestSlipsRangeKey(defaultBestSlipsQuery(),today));
+  assert.notEqual(bestSlipsRangeKey({...defaultBestSlipsQuery(),oddsBand:'10-20'},today),bestSlipsRangeKey(defaultBestSlipsQuery(),today));
   assert.throws(()=>parseBestSlipsQuery({oddsBand:'5-500'},today));
 });
 test('midnight checks both Kampala sets and continues to append beyond ten per band', async () => {
   const start = getReportingDayBounds(today).startInclusive, previous = addReportingDays(today, -1);
   const tomorrow = addReportingDays(today, 1), calls = [], reads = [], byDay = new Map();
   let clock = start;
-  const pick = (id, kickoffAt, odds = '4.00') => pricedEditorialSelection(id, { at: clock, kickoffAt,
+  const pick = (id, kickoffAt, odds = '6.00') => pricedEditorialSelection(id, { at: clock, kickoffAt,
     odds, bookmakerId: id, probability: 0.64 });
   let offered = [pick(1, start + 3_600_000), pick(2, start + 3 * 3_600_000)];
   const state = (day) => {
-    if (!byDay.has(day)) byDay.set(day, { counts: new Map([['1.5-5', 10]]), publishedHours: new Map(),
+    if (!byDay.has(day)) byDay.set(day, { counts: new Map([['5-10', 10]]), publishedHours: new Map(),
       fixtures: new Set(), combinations: new Set(), closed: new Set() });
     return byDay.get(day);
   };
@@ -135,17 +135,18 @@ test('midnight checks both Kampala sets and continues to append beyond ten per b
   assert.deepEqual(reads, [previous, today]);
   assert.deepEqual(calls.map(({ day, hourAt, slips }) => [day, hourAt, slips[0].selections[0].fixtureId]),
     [[previous, start, offered[0].fixtureId], [today, start, offered[1].fixtureId]]);
-  assert.equal(state(today).counts.get('1.5-5'), 11);
+  assert.equal(state(today).counts.get('5-10'), 11);
   assert.ok(calls.every(({ slips }) => !Object.hasOwn(slips[0], 'estimatedProbability')));
   const original = structuredClone(calls[1].slips);
 
   clock += 1_800_000;
-  offered = [pick(3, start + 4 * 3_600_000, '3.00'), pick(4, start + 4 * 3_600_000, '101.00')];
+  offered = [pick(3, start + 4 * 3_600_000), pick(4, start + 4 * 3_600_000, '99.00'),
+    pick(5, start + 4 * 3_600_000, '4.99'), pick(6, start + 4 * 3_600_000, '100.00')];
   const second = await publisher.publish(clock);
   assert.equal(second.status, 'published');
   assert.equal(second.newSlips, 2);
-  assert.equal(state(today).counts.get('1.5-5'), 12);
-  assert.equal(calls.at(-1).oddsBand, '100-200');
+  assert.equal(state(today).counts.get('5-10'), 12);
+  assert.equal(calls.at(-1).oddsBand, '50-100');
   assert.deepEqual(calls[1].slips, original);
   assert.equal(await publisher.publish(start).then(({ status }) => status), 'unavailable');
   assert.equal((await publisher.publish(clock)).newSlips, 0);
@@ -160,7 +161,7 @@ test('midnight checks both Kampala sets and continues to append beyond ten per b
 
 test('automatic reads advance a bounded kickoff cursor before reporting no candidates', async () => {
   const start = bestSlipFixtureWindow(today).startInclusive, at = start + 1_800_000;
-  const selection = pricedEditorialSelection(99, { at, kickoffAt: at + 3_600_000 });
+  const selection = pricedEditorialSelection(99, { at, kickoffAt: at + 3_600_000, odds: '6.00' });
   const cursorRecord = liveRecord({ fixtureId: 'first-page-tail', kickoffAt: at + 1_800_000 });
   const pages = [], calls = [];
   const publisher = createDailySlipPublisher({ database: {}, competitionIds: [], now: () => at, verifyPublicOdds: () => true,
@@ -182,17 +183,17 @@ test('automatic publishing submits the available 2, 10, or 24 qualifying slips i
   const range = bestSlipFixtureWindow(today), at = range.startInclusive;
   for (const count of [2, 10, 24]) {
     const selections = Array.from({ length: count }, (_, index) => pricedEditorialSelection(index + 1,
-      { at, kickoffAt: at + 3_600_000 + index * 60_000, bookmakerId: index + 1 }));
+      { at, kickoffAt: at + 3_600_000 + index * 60_000, bookmakerId: index + 1, odds: '6.00' }));
     const batches = [];
     const publisher = createDailySlipPublisher({ database: {}, competitionIds: [], now: () => at, verifyPublicOdds: () => true,
-      store: { hourlyState: async () => ({ counts: new Map([['1.5-5', 10]]), publishedHours: new Map(),
+      store: { hourlyState: async () => ({ counts: new Map([['5-10', 10]]), publishedHours: new Map(),
         closed: new Set(), fixtures: new Set(), combinations: new Set() }),
       async append(input) { batches.push(input); return { status: 'published', appended: input.slips.length }; } },
       read: async () => ({ today, asOf: at, range, records: [], featuredSelections: selections,
         searchLimited: false, partialCoverage: false }) });
     assert.equal((await publisher.publish()).newSlips, count);
     assert.equal(batches.length, 1);
-    assert.equal(batches[0].oddsBand, '1.5-5');
+    assert.equal(batches[0].oddsBand, '5-10');
     assert.deepEqual(batches[0].slips.map(slip => slip.selections[0].fixtureId), selections.map(selection => selection.fixtureId));
   }
 });
@@ -201,7 +202,7 @@ test('every band sees the same cohort and scarce bands cannot displace stronger 
   const range = bestSlipFixtureWindow(today), at = range.startInclusive;
   const pick = (id, odds, bookmakerId, probability) => pricedEditorialSelection(id,
     { at, kickoffAt: at + 3_600_000, odds, bookmakerId, probability });
-  const selections = [pick(1, '4.00', 8, 0.96), pick(2, '3.25', 8, 0.94), pick(3, '2.60', 9, 0.93)];
+  const selections = [pick(1, '6.00', 8, 0.96), pick(2, '6.25', 8, 0.94), pick(3, '5.60', 9, 0.93)];
   const batches = [];
   const publisher = createDailySlipPublisher({ database: {}, competitionIds: [], now: () => at, verifyPublicOdds: () => true,
     store: { hourlyState: async () => ({ counts: new Map(), publishedHours: new Map(),
@@ -213,17 +214,15 @@ test('every band sees the same cohort and scarce bands cannot displace stronger 
   const result = await publisher.publish();
   assert.equal(result.newSlips, 3);
   assert.deepEqual(batches.map(({ oddsBand, slips }) => [oddsBand, slips.map(slip => slip.totalOdds)]),
-    [['1.5-5', ['4.00', '3.25', '2.60']]]);
+    [['5-10', ['6.00', '6.25', '5.60']]]);
   assert.deepEqual(result.bandResults.map(({ band, eligibleFixtures, exactOffers, feasibleBeforeAllocation, selected, published, reason }) =>
     [band, eligibleFixtures, exactOffers, feasibleBeforeAllocation, selected, published, reason]), [
-    ['1.5-5', 3, 3, 3, 3, 3, 'published'],
-    ['5-10', 3, 3, 0, 0, 0, 'no-eligible-slip'],
-    ['10-20', 3, 3, 1, 0, 0, 'fixture-conflict'],
-    ['20-50', 3, 3, 0, 0, 0, 'no-eligible-slip'],
+    ['5-10', 3, 3, 3, 3, 3, 'published'],
+    ['10-20', 3, 3, 0, 0, 0, 'no-eligible-slip'],
+    ['20-50', 3, 3, 1, 0, 0, 'fixture-conflict'],
     ['50-100', 3, 3, 0, 0, 0, 'no-eligible-slip'],
-    ['100-200', 3, 3, 0, 0, 0, 'no-eligible-slip'],
   ]);
-  assert.equal(result.bandResults.find(({ band }) => band === '10-20').fixtureConflicts, 1);
+  assert.equal(result.bandResults.find(({ band }) => band === '20-50').fixtureConflicts, 1);
   const fixtures = batches.flatMap(({ slips }) => slips.flatMap(({ selections }) => selections.map(({ fixtureId }) => fixtureId)));
   assert.deepEqual(new Set(fixtures), new Set(selections.map(({ fixtureId }) => fixtureId)));
   assert.equal(fixtures.length, 3);
@@ -233,7 +232,7 @@ test('a stronger higher-band slip wins shared fixtures across different kickoff 
   const range = bestSlipFixtureWindow(today), at = range.startInclusive;
   const pick = (id, odds, probability, kickoffMinutes, bookmakerId = 8) => pricedEditorialSelection(id,
     { at, kickoffAt: at + kickoffMinutes * 60_000, odds, bookmakerId, probability });
-  const selections = [pick(1, '2.40', 0.99, 60), pick(2, '2.40', 0.98, 75), pick(3, '1.50', 0.80, 60), pick(4, '2.70', 0.91, 60, 9)];
+  const selections = [pick(1, '3.40', 0.99, 60), pick(2, '3.40', 0.98, 75), pick(3, '1.60', 0.80, 60), pick(4, '5.70', 0.91, 60, 9)];
   const batches = [];
   const publisher = createDailySlipPublisher({ database: {}, competitionIds: [], now: () => at, verifyPublicOdds: () => true,
     store: { hourlyState: async () => ({ counts: new Map(), publishedHours: new Map(),
@@ -245,7 +244,7 @@ test('a stronger higher-band slip wins shared fixtures across different kickoff 
   const result = await publisher.publish();
   assert.equal(result.newSlips, 2);
   assert.deepEqual(batches.map(({ oddsBand, slips }) => [oddsBand, slips.map(slip => slip.totalOdds)]),
-    [['1.5-5', ['2.70']], ['5-10', ['5.76']]]);
+    [['5-10', ['5.70']], ['10-20', ['11.56']]]);
   assert.deepEqual(batches[1].slips[0].selections.map(({ fixtureId }) => fixtureId), selections.slice(0, 2).map(({ fixtureId }) => fixtureId));
   assert.equal(result.bandResults[0].fixtureConflicts, 2);
 });
@@ -254,8 +253,8 @@ test('allocation carries stronger wider slips ahead of the shortest available pa
   const range = bestSlipFixtureWindow(today), at = range.startInclusive;
   const pick = (id, odds, probability, kickoffMinutes, bookmakerId) => pricedEditorialSelection(id,
     { at, kickoffAt: at + kickoffMinutes * 60_000, odds, bookmakerId, probability });
-  const selections = [pick(1, '2.40', 0.99, 60, 8), pick(2, '1.50', 0.80, 60, 8), pick(3, '2.40', 0.98, 105, 8),
-    pick(4, '1.80', 0.91, 120, 9), pick(5, '1.70', 0.90, 165, 9)];
+  const selections = [pick(1, '3.40', 0.99, 60, 8), pick(2, '1.60', 0.80, 60, 8), pick(3, '3.40', 0.98, 105, 8),
+    pick(4, '2.40', 0.91, 120, 9), pick(5, '2.40', 0.90, 165, 9)];
   const batches = [];
   const publisher = createDailySlipPublisher({ database: {}, competitionIds: [], now: () => at, verifyPublicOdds: () => true,
     store: { hourlyState: async () => ({ counts: new Map(), publishedHours: new Map(),
@@ -267,7 +266,7 @@ test('allocation carries stronger wider slips ahead of the shortest available pa
   const result = await publisher.publish();
   assert.equal(result.newSlips, 2);
   assert.deepEqual(batches.map(({ oddsBand, slips }) => [oddsBand, slips.map(slip => slip.totalOdds)]),
-    [['1.5-5', ['3.06']], ['5-10', ['5.76']]]);
+    [['5-10', ['5.76']], ['10-20', ['11.56']]]);
   assert.deepEqual(publishedLookaheadFixtures(batches), [selections.slice(3), [selections[0], selections[2]]]
     .map(group => group.map(({ fixtureId }) => fixtureId)));
 });
@@ -275,12 +274,12 @@ test('allocation carries stronger wider slips ahead of the shortest available pa
 const minute = 60_000;
 const lookaheadRange = bestSlipFixtureWindow(today);
 
-function lookaheadPick(id, minutes, probability, odds = '1.80', bookmakerId = 8) {
+function lookaheadPick(id, minutes, probability, odds = '2.40', bookmakerId = 8) {
   const at = lookaheadRange.startInclusive;
   return pricedEditorialSelection(id, { at, kickoffAt: at + minutes * minute, odds, probability, bookmakerId });
 }
 
-function lookaheadPublisher(selections, openBands = ['1.5-5']) {
+function lookaheadPublisher(selections, openBands = ['5-10']) {
   let at = lookaheadRange.startInclusive;
   const batches = [], kickoffWindows = [], fixtures = new Set(), combinations = new Set(), publishedHours = new Map();
   const closed = new Set(bestSlipOddsBands.map(({ id }) => id).filter(id => !openBands.includes(id)));
@@ -314,7 +313,7 @@ test('a weaker future-only pair does not defer the stronger released slip', asyn
   const { batches, publish } = lookaheadPublisher([early, first, last]);
   const result = await publish();
   assert.equal(result.status, 'published');
-  assert.equal(result.bandResults.find(({ band }) => band === '1.5-5').deferredForUpcoming, 0);
+  assert.equal(result.bandResults.find(({ band }) => band === '5-10').deferredForUpcoming, 0);
   assert.deepEqual(publishedLookaheadFixtures(batches), [[early.fixtureId, first.fixtureId]]);
 });
 
@@ -323,7 +322,7 @@ test('a distant bridge waits for a narrower future-only pair with at least the s
     const [early, first, last] = [lookaheadPick(1, 120, earlyProbability), lookaheadPick(2, 390, 0.93), lookaheadPick(3, 400, 0.93)];
     const { batches, fixtures, publish } = lookaheadPublisher([early, first, last]);
     const deferred = await publish();
-    const band = deferred.bandResults.find(({ band }) => band === '1.5-5');
+    const band = deferred.bandResults.find(({ band }) => band === '5-10');
     assert.equal(deferred.status, 'no-qualifying');
     assert.equal(band.reason, 'deferred-for-closer-upcoming-slip');
     assert.deepEqual([band.feasibleBeforeAllocation, band.deferredForUpcoming, band.selected, band.published], [2, 2, 0, 0]);
@@ -338,17 +337,17 @@ test('a distant bridge waits for a narrower future-only pair with at least the s
 });
 
 test('quotes from different books cannot prove a future-only pair', async () => {
-  const [early, first, last] = [lookaheadPick(1, 120, 0.86), lookaheadPick(2, 390, 0.94), lookaheadPick(3, 400, 0.93, '1.80', 9)];
+  const [early, first, last] = [lookaheadPick(1, 120, 0.86), lookaheadPick(2, 390, 0.94), lookaheadPick(3, 400, 0.93, '2.40', 9)];
   const { batches, publish } = lookaheadPublisher([early, first, last]);
   assert.equal((await publish()).newSlips, 1);
   assert.deepEqual(publishedLookaheadFixtures(batches), [[early.fixtureId, first.fixtureId]]);
 });
 
 test('a narrower future-only pair outside the exact odds band cannot defer a released slip', async () => {
-  const [early, first, last] = [lookaheadPick(1, 120, 0.86), lookaheadPick(2, 390, 0.94, '2.20'), lookaheadPick(3, 400, 0.93, '2.30')];
-  const { batches, publish } = lookaheadPublisher([early, first, last], ['1.5-5', '5-10']);
+  const [early, first, last] = [lookaheadPick(1, 120, 0.86), lookaheadPick(2, 390, 0.94, '3.10'), lookaheadPick(3, 400, 0.93, '3.30')];
+  const { batches, publish } = lookaheadPublisher([early, first, last], ['5-10', '10-20']);
   assert.equal((await publish()).newSlips, 1);
-  assert.deepEqual(batches.map(({ oddsBand }) => oddsBand), ['1.5-5']);
+  assert.deepEqual(batches.map(({ oddsBand }) => oddsBand), ['5-10']);
   assert.deepEqual(publishedLookaheadFixtures(batches), [[early.fixtureId, first.fixtureId]]);
 });
 
@@ -364,17 +363,17 @@ test('a future pair whose separation equals its exact span can be claimed by a r
   const early = lookaheadPick(1, 120, 0.93);
   const first = lookaheadPick(2, 365, 0.96);
   const last = lookaheadPick(3, 375, 0.98);
-  const nearer = lookaheadPick(4, 355, 0.96, '1.80', 9);
-  const otherBook = lookaheadPick(3, 375, 0.98, '1.80', 9);
+  const nearer = lookaheadPick(4, 355, 0.96, '2.40', 9);
+  const otherBook = lookaheadPick(3, 375, 0.98, '2.40', 9);
   const { batches, publish } = lookaheadPublisher([early, first, last, nearer, otherBook]);
   assert.equal((await publish()).newSlips, 2);
   assert.deepEqual(publishedLookaheadFixtures(batches), [[early.fixtureId, first.fixtureId], [nearer.fixtureId, last.fixtureId]]);
 });
 
 test('equal quality favors the slip with less interleaving in the current batch or earlier published slots', async () => {
-  const first = [lookaheadPick(1, 200, 0.98, '1.70'), lookaheadPick(2, 280, 0.98, '1.70')];
-  const second = [lookaheadPick(3, 250, 0.90, '1.70', 9), lookaheadPick(4, 300, 0.90, '1.70', 9),
-    lookaheadPick(5, 370, 0.90, '1.70', 9)];
+  const first = [lookaheadPick(1, 200, 0.98, '2.40'), lookaheadPick(2, 280, 0.98, '2.40')];
+  const second = [lookaheadPick(3, 250, 0.90, '2.40', 9), lookaheadPick(4, 300, 0.90, '2.40', 9),
+    lookaheadPick(5, 370, 0.90, '2.40', 9)];
   const expected = [first, second.slice(1)].map(group => group.map(({ fixtureId }) => fixtureId));
   const batch = lookaheadPublisher([...first, ...second]);
   assert.equal((await batch.publish()).newSlips, 2);
@@ -391,9 +390,9 @@ test('equal quality favors the slip with less interleaving in the current batch 
 });
 
 test('new slips enter their published band in first then last kickoff order', async () => {
-  const early = [lookaheadPick(1, 200, 0.90, '1.70'), lookaheadPick(2, 280, 0.90, '1.70')];
-  const middle = [lookaheadPick(3, 200, 0.94, '1.70', 9), lookaheadPick(4, 300, 0.94, '1.70', 9)];
-  const late = [lookaheadPick(5, 220, 0.98, '1.70', 10), lookaheadPick(6, 250, 0.98, '1.70', 10)];
+  const early = [lookaheadPick(1, 200, 0.90, '2.40'), lookaheadPick(2, 280, 0.90, '2.40')];
+  const middle = [lookaheadPick(3, 200, 0.94, '2.40', 9), lookaheadPick(4, 300, 0.94, '2.40', 9)];
+  const late = [lookaheadPick(5, 220, 0.98, '2.40', 10), lookaheadPick(6, 250, 0.98, '2.40', 10)];
   const { batches, publish } = lookaheadPublisher([...late, ...middle, ...early]);
   assert.equal((await publish()).newSlips, 3);
   assert.deepEqual(publishedLookaheadFixtures(batches), [early, middle, late].map(group => group.map(({ fixtureId }) => fixtureId)));
@@ -403,8 +402,8 @@ test('a deferred bridge is reconsidered when a later claim invalidates its only 
   const early = lookaheadPick(1, 350, 0.91);
   const first = lookaheadPick(2, 370, 0.96);
   const last = lookaheadPick(3, 380, 0.96);
-  const nearer = lookaheadPick(4, 360, 0.88, '1.80', 9);
-  const otherBook = lookaheadPick(3, 380, 0.96, '1.80', 9);
+  const nearer = lookaheadPick(4, 360, 0.88, '2.40', 9);
+  const otherBook = lookaheadPick(3, 380, 0.96, '2.40', 9);
   const { batches, fixtures, publish } = lookaheadPublisher([early, first, last, nearer, otherBook]);
   assert.equal((await publish()).newSlips, 2);
   assert.deepEqual(publishedLookaheadFixtures(batches), [[early.fixtureId, first.fixtureId], [nearer.fixtureId, last.fixtureId]]);

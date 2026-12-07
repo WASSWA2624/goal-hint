@@ -531,11 +531,11 @@ test('hourly publisher skips frozen legacy days and checks retained odds rights 
 for (const version of [1, 2, 3]) test(`exception slip plan v${version} binds the scoped batch run and rechecks before release`, async () => {
   const date = '2026-12-05', window = preMatchBatchWindow(date, date);
   const preparedAt = window.deadlineAt - 60_000, runId = fixtureId(95);
-  const first = pricedEditorialSelection(1, { odds: '1.07', kickoffAt: window.firstKickoffAt, at: preparedAt });
+  const first = pricedEditorialSelection(1, { odds: '2.80', kickoffAt: window.firstKickoffAt, at: preparedAt });
   const second = pricedEditorialSelection(2, { odds: '2.40', kickoffAt: window.firstKickoffAt + bestSlipPublicationIntervalMs, at: preparedAt });
   const early = pricedEditorialSelection(3, { odds: '3.50', kickoffAt: window.firstKickoffAt - 60_000, at: preparedAt });
   const old = pricedEditorialSelection(4, { odds: '3.50', kickoffAt: window.firstKickoffAt + 3_600_000, at: preparedAt });
-  const allocated = pricedEditorialSelection(5, { odds: '3.50', kickoffAt: window.firstKickoffAt + 3_600_000, at: preparedAt });
+  const allocated = pricedEditorialSelection(5, { odds: '4.50', kickoffAt: window.firstKickoffAt + 3_600_000, at: preparedAt });
   const source = [first, second, early, old, allocated];
   let at = preparedAt, reads = 0;
   const prepared = fixture({ bindForecasts: async (_tx, slip) => slip });
@@ -554,21 +554,22 @@ for (const version of [1, 2, 3]) test(`exception slip plan v${version} binds the
           forecast: { ...forecast, runId: fixtureId === old.fixtureId ? 'another-run' : runId } })),
         featuredSelections: source, partialCoverage: false, searchLimited: false };
     }, store: { async hourlyState() { return { ...await prepared.store.hourlyState(date),
-      bandFixtures: new Map([['1.5-5', new Set([allocated.fixtureId])]]) }; },
+      bandFixtures: new Map([['5-10', new Set([allocated.fixtureId])]]) }; },
       append: () => assert.fail('Preparation must not append a public slip') } });
   const batches = await publisher.prepareBatch(window, runId);
   assert.equal(reads, 1);
   assert.equal(prepared.rows.length, 0);
-  assert.deepEqual(batches.map(({ oddsBand }) => oddsBand), ['1.5-5', '5-10']);
+  assert.deepEqual(batches.map(({ oddsBand }) => oddsBand), ['5-10', '10-20']);
   assert.deepEqual(batches[0].slips[0].selections.map(({ fixtureId, odds }) => [fixtureId, odds]),
-    [[first.fixtureId, '1.07'], [second.fixtureId, '2.40']]);
+    [[first.fixtureId, '2.80'], [second.fixtureId, '2.40']]);
   assert.deepEqual(batches[1].slips[0].selections.map(({ fixtureId }) => fixtureId),
     [second.fixtureId, allocated.fixtureId]);
 
   const processJobId = durableJobId(preMatchBatchStageEnvelope(window, 'process'));
   const plan = { version, day: date, processJobId, runId, preparedAt, startAt: window.startAt,
     deadlineAt: window.deadlineAt, releaseAt: window.releaseAt, firstKickoffAt: window.firstKickoffAt,
-    endKickoffExclusive: window.endKickoffExclusive, batches: [batches[0]] };
+    endKickoffExclusive: window.endKickoffExclusive, batches: [batches[0],
+      ...(version === 3 ? [{ ...batches[0], oddsBand: '1.5-5' }] : [])] };
   let jobState = 'running', valid = 1, stagedReads = 0;
   const stagedDatabase = { query: (callback) => callback({ durableJob: { findUnique: async ({ where }) => {
     assert.equal(where.id, processJobId);
@@ -580,6 +581,7 @@ for (const version of [1, 2, 3]) test(`exception slip plan v${version} binds the
   } }) };
   const activate = () => activateBestSlipPlan({ database: stagedDatabase, verifyPublicOdds: () => true, now: () => at,
     store: { async append(input) {
+      assert.equal(input.oddsBand, '5-10');
       assert.equal(input.staged, version >= 2 ? true : undefined);
       assert.equal(input.independentBands, version === 3 ? true : undefined);
       if (version >= 2) assert.equal(input.runId, runId);
@@ -590,7 +592,7 @@ for (const version of [1, 2, 3]) test(`exception slip plan v${version} binds the
   at = window.deadlineAt;
   assert.equal(await publisher.prepareBatch(window, runId), null);
   at = window.releaseAt;
-  assert.equal((await activate()).status, 'unavailable');
+  assert.equal((await activate()).unavailableReason, 'process-incomplete');
   jobState = 'succeeded';
   valid = 0;
   await assert.rejects(activate, /Invalid|unavailable/i);
@@ -600,7 +602,12 @@ for (const version of [1, 2, 3]) test(`exception slip plan v${version} binds the
   assert.equal((await activate()).status, 'no-qualifying');
   assert.equal(prepared.rows.length, 0, 'Actual commit needs the full 30-minute lead.');
   prepared.advance(at);
-  assert.equal((await activate()).status, 'published');
+  const published = await activate();
+  assert.equal(published.status, 'published');
+  assert.deepEqual(published.stagedBandResults.map(({ band, planned, published, reason }) => [band, planned, published, reason]), [
+    ['5-10', 1, 1, 'published'], ['10-20', 0, 0, 'no-planned-slip'], ['20-50', 0, 0, 'no-planned-slip'],
+    ['50-100', 0, 0, 'no-planned-slip'],
+  ]);
   assert.deepEqual(prepared.rows[0].snapshotJson.slip.selections.map(({ forecast, offer }) => [forecast, offer]),
     batches[0].slips[0].selections.map(({ forecast, offer }) => [forecast, offer]));
   assert.equal((await activate()).status, 'already-published');
@@ -619,7 +626,7 @@ test('the daily planner scans a busy day through the last Kampala window before 
   const fixturesPerSlot = 22;
   const source = Array.from({ length: slots * fixturesPerSlot }, (_, index) => {
     const slot = Math.floor(index / fixturesPerSlot), offset = index % fixturesPerSlot;
-    return pricedEditorialSelection(index + 1, { odds: offset === 0 ? '3.40' : '1.01', probability: offset === 0 ? 0.92 : 0.62,
+    return pricedEditorialSelection(index + 1, { odds: offset === 0 ? '6.40' : '1.01', probability: offset === 0 ? 0.92 : 0.62,
       kickoffAt: window.firstKickoffAt + slot * bestSlipPublicationIntervalMs + offset * 60_000, at: startedAt });
   });
   const indexByFixture = new Map(source.map(({ fixtureId }, index) => [fixtureId, index]));
@@ -643,7 +650,7 @@ test('the daily planner scans a busy day through the last Kampala window before 
   const batches = await publisher.prepareBatch(window, runId);
   assert.equal(pages, Math.ceil(source.length / 100));
   assert.ok(batches);
-  const firstBand = batches.find(({ oddsBand }) => oddsBand === '1.5-5');
+  const firstBand = batches.find(({ oddsBand }) => oddsBand === '5-10');
   assert.equal(firstBand.slips.length, slots);
   assert.deepEqual(firstBand.slips.map(({ selections }) => selections[0].kickoffAt),
     Array.from({ length: slots }, (_, index) => window.firstKickoffAt + index * bestSlipPublicationIntervalMs));
@@ -702,6 +709,25 @@ test('supervised ordinary release checks again promptly within its window while 
   }
 });
 
+test('supervised ordinary release reports an unresolved publication once at the real deadline', async () => {
+  const date = '2026-12-07', window = preMatchBatchWindow(date);
+  const controller = new AbortController(), reports = [];
+  let at = window.deadlineAt - 1000;
+  await runPreMatchSlipPublisher({
+    windowForDate: preMatchBatchWindow, signal: controller.signal, once: false, now: () => at,
+    activate: async () => ({ day: date, status: 'unavailable', unavailableReason: 'plan-missing' }),
+    onResult: result => {
+      reports.push([at, result.status, result.unavailableReason]);
+      if (result.unavailableReason === 'deadline') controller.abort();
+    },
+    wait: async duration => { at += duration; },
+  });
+  assert.deepEqual(reports, [
+    [window.deadlineAt - 1000, 'unavailable', 'plan-missing'],
+    [window.deadlineAt, 'unavailable', 'deadline'],
+  ]);
+});
+
 test('an ignored non-duplicate insert is unavailable and a slow write crossing cutoff rolls back the batch', async () => {
   const ignored = fixture(); ignored.ignoreInsert();
   await assert.rejects(() => ignored.publish(), error => error.reason === 'unavailable');
@@ -732,7 +758,7 @@ test('published browse and direct reads retain the identical slip after its firs
 
   f.advance(selections[0].kickoffAt);
   const direct = (await f.store.day(today)).slips[0];
-  const browse = await f.store.browse({ period: 'today', status: 'pending', page: 1 }, today);
+  const browse = await f.store.browse({ period: 'today', status: 'pending', page: 1, oddsBand: '1.5-5' }, today);
   const view = browse.slips[0];
   assert.equal(direct.status, 'pending');
   assert.deepEqual(view, { ...before, status: 'pending', matchStates: direct.matchStates });

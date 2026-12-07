@@ -39,6 +39,8 @@ The slip stage scans the dated run's current official Local Engine Best Picks un
 
 Enable the mode on compatible football and publisher releases. Verify the staged plan migration and dedicated role grants before activation. A dated run has separate preparation and processing receipts, a sealed private slip plan, and a public release with the normal commit checks. Confirm the release from stored forecasts and slip append receipts. [Batch plan](../next-js/dev-plan/313-pre-match-batch.md), [Staged plan grants](../next-js/docs/deployment/staged-best-slip-grants.sql).
 
+The hosted publisher launcher requires the active football revision to match a reviewed publisher pair. The ordinary lock-protected supervisor covers midnight through 02:30 Kampala. The independent 02:36 audit reads its private log for a completed result, a deadline or an absent terminal event. Pair errors and incomplete windows surface in the publisher log. Verify the stored plan and append receipts when investigating an incomplete window. [Hosted launcher and audit](../next-js/docs/deployment/how-to-deploy.md#vps-live-football-worker).
+
 ## Read-only checks and interpretation
 
 Run these commands from the authorized VPS operator shell. Keep journal data and database profiles in their private operator paths.

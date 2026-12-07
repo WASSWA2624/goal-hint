@@ -6,7 +6,9 @@ import { getReportingDate, getReportingDayBounds, addReportingDays, utcInstantFr
 import { defaultBestSlipsQuery } from '../src/domain/best-slips-query.ts';
 import { bestSlipFixtureWindow, bestSlipPublicationHour, bestSlipPublicationIntervalMs, stagedBestSlipBandCapacity } from '../src/domain/best-slip-publication-hour.ts';
 import { bestSlipPublicRank } from '../src/domain/best-slip-odds-bands.ts';
+import { preMatchBatchWindow } from '../src/domain/pre-match-batch.ts';
 import { createPublishedSlips, slipPublicationIdentity } from '../src/server/slips/published-slips.ts';
+import { recoverBestSlips } from '../src/server/slips/recover-best-slips.ts';
 import { evidenceFingerprint } from '../src/server/evidence/evidence-input.ts';
 import { liveRecord } from './helpers/live-refresh-fixtures.mjs';
 import { MysqlServerUnavailableError } from './helpers/mysql-instance.mjs';
@@ -101,7 +103,7 @@ test('MySQL preserves legacy slips and seals independent staged bands before cut
   const upperDay = await store.day(day, false, '100-200');
   assert.equal(upperDay.slips[0].rank, 101); assert.equal(upperDay.slips[0].totalOdds, '150.00');
   assert.deepEqual((await Promise.all([store.publish(input),store.publish(input)])).sort(),['already-published','published']);
-  assert.equal((await store.browse({ ...defaultBestSlipsQuery(), status: 'all' }, day)).slips.length, 1);
+  assert.equal((await store.browse({ ...defaultBestSlipsQuery(), oddsBand: '1.5-5', status: 'all' }, day)).slips.length, 1);
   assert.equal((await store.history({from:day,to:day,page:1,pageSize:10})).records[0].outcome,'lost');
   const high={...current,totalOdds:'7.00',selections:[pricedEditorialSelection(1,{odds:'7.00',kickoffAt,at,...scheduled,probability})]};
   await assert.rejects(() => store.publish({...input,oddsBand:'5-10',slips:[high]}));
@@ -200,7 +202,7 @@ test('MySQL preserves legacy slips and seals independent staged bands before cut
   const published = (await stagedStore.day(stagedDay, false, '1.5-5')).slips;
   assert.equal(published.length, 48);
   assert.deepEqual(published.map(({ slip }) => slip.id), stagedSlips.map(({ id }) => id));
-  const query = { ...defaultBestSlipsQuery(), status: 'all' };
+  const query = { ...defaultBestSlipsQuery(), oddsBand: '1.5-5', status: 'all' };
   const pageRanks = [];
   for (let page = 1; page <= 3; page++) {
     const result = await stagedStore.browse({ ...query, page }, stagedDay);
@@ -283,6 +285,44 @@ test('MySQL preserves legacy slips and seals independent staged bands before cut
     { status: 'no-qualifying', appended: 0 });
   assert.deepEqual(await store.append({ ...following, oddsBand: '5-10', slips: [moved('7.00')] }),
     { status: 'published', appended: 1 });
+
+  const recoveryDay = addReportingDays(followingDay, 1), recoveryWindow = preMatchBatchWindow(recoveryDay);
+  decisionAt = recoveryWindow.deadlineAt + 5 * 60_000;
+  const recoverySlot = bestSlipPublicationHour(decisionAt);
+  const recoverySelections = [];
+  for (const [index, odds] of ['2.00', '3.00', '6.00', '12.00', '30.00'].entries()) {
+    const selection = pricedEditorialSelection(index, { ...await scheduledFixture(), odds, at: decisionAt, probability,
+      kickoffAt: recoveryWindow.firstKickoffAt + bestSlipPublicationIntervalMs });
+    recoverySelections.push({ ...selection, forecast: { ...selection.forecast, publishedAt: recoveryWindow.deadlineAt - 60_000 } });
+  }
+  const recoveryDatabase = { ...clockedDatabase,
+    query: run => run({ $queryRaw: async () => [{ at: new Date(decisionAt) }] }) };
+  const recoveryStore = createPublishedSlips(recoveryDatabase, { bindForecasts: async (_tx, value) => value, resolveResults: async () => [],
+    verifyOffers: async (_tx, _selections, recheckedAt, _readQuotes, _readOfficial, officialOnly, fromRun) => {
+      assert.equal(recheckedAt, decisionAt);
+      assert.equal(officialOnly, true);
+      assert.equal(fromRun, runId);
+      return true;
+    } });
+  const recovery = { database: recoveryDatabase, store: recoveryStore, competitionIds: [1], verifyPublicOdds: () => true,
+    now: () => decisionAt, readCompletedPlan: async () => ({ day: recoveryDay, runId, version: 3, batches: [] }),
+    readCohort: async () => ({ selections: recoverySelections, partialCoverage: false, searchLimited: false }) };
+  const recoverySignal = new AbortController().signal;
+  const preview = await recoverBestSlips(recovery, recoveryWindow, recoverySignal);
+  assert.deepEqual(await recoveryStore.publishedBands(recoveryDay), []);
+  const recovered = await recoverBestSlips(recovery, recoveryWindow, recoverySignal, preview.planHash);
+  const recoveryBands = ['5-10', '10-20', '20-50', '50-100'];
+  assert.deepEqual(recovered.bands.map(({ oddsBand, published }) => [oddsBand, published]),
+    recoveryBands.map(oddsBand => [oddsBand, 1]));
+  for (const band of recoveryBands) {
+    const result = await recoveryStore.day(recoveryDay, false, band);
+    assert.equal(result.slips.length, 1);
+    assert.equal(result.slips[0].publishedAt, decisionAt);
+  }
+  const recoveredState = await recoveryStore.hourlyState(recoveryDay);
+  assert.ok(recoveryBands.every(band => recoveredState.publishedHours.get(band).has(recoverySlot.hourAt)));
+  const replayed = await recoverBestSlips(recovery, recoveryWindow, recoverySignal, preview.planHash);
+  assert.ok(replayed.bands.every(({ existing, published }) => existing === 1 && published === 0));
 
   await assert.rejects(root.query('DELETE FROM DailyBestSlipAppendBatch'), /batches are immutable/u);
   await assert.rejects(root.query('DELETE FROM DailyBestSlipCombination'), /membership is immutable/u);

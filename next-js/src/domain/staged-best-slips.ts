@@ -1,4 +1,4 @@
-import { bestSlipOddsBands, type BestSlipOddsBand } from "./best-slip-odds-bands.ts";
+import { automaticBestSlipOddsBands, type BestSlipOddsBand } from "./best-slip-odds-bands.ts";
 import { bestSlipKickoffBufferMs, bestSlipPublicationIntervalMs } from "./best-slip-publication-hour.ts";
 import { buildHourlyBestSlips } from "./best-slips.ts";
 import type { PreMatchBatchWindow } from "./pre-match-batch.ts";
@@ -14,7 +14,7 @@ type StagedSearch = Readonly<{
   priorCombinations?: ReadonlyMap<BestSlipOddsBand, ReadonlySet<string>>;
   hasTime?: () => boolean;
 }>;
-const bandIds = bestSlipOddsBands.map(({ id }) => id);
+const bandIds = automaticBestSlipOddsBands.map(({ id }) => id);
 const interval = bestSlipPublicationIntervalMs;
 const maximumBandSearchNodes = 15_000;
 const emptyCombinations: ReadonlySet<string> = new Set();
@@ -73,5 +73,10 @@ export function buildStagedBestSlips({ window, asOf, selections, oddsBands, prio
     }
   }
 
-  return { batches: bands.map(({ batch }) => batch).filter(({ slips }) => slips.length), windows, timedOut, searchLimited: searchLimited || timedOut };
+  const batches = bands.map(({ batch }) => batch);
+  const bandSearchResults = batches.map(({ oddsBand, slips, searchLimited }) => ({
+    oddsBand, selected: slips.length, searchLimited: searchLimited || timedOut,
+  }));
+  return { batches: batches.filter(({ slips }) => slips.length), bandSearchResults, windows, timedOut,
+    searchLimited: searchLimited || timedOut };
 }

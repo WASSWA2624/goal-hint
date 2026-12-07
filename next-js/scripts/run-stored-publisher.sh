@@ -1,0 +1,155 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+
+football_root="$HOME/goal-hint-worker"
+root="$HOME/goal-hint-slip-publisher"
+private="$root/private"
+revision_pattern='^[0-9a-f]{40}$'
+exception=2026-12-05
+
+fail() {
+  printf 'Best Slips publisher: %s\n' "$1" >&2
+  exit 78
+}
+
+mode=${1:-slot}
+case "$mode" in
+  slot|--daily-window|--audit-window) [[ $# -le 1 ]] || exit 64 ;;
+  --check) [[ $# -eq 1 || ( $# -eq 2 && $2 =~ $revision_pattern ) ]] || exit 64 ;;
+  --recover-day)
+    if [[ ! ${2:-} =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ||
+          ( $# -ne 2 && ( $# -ne 4 || $3 != --apply-plan || ! $4 =~ ^[0-9a-f]{64}$ ) ) ]]; then
+      exit 64
+    fi
+    ;;
+  *) exit 64 ;;
+esac
+
+if [[ "$mode" != --check && "$mode" != --recover-day ]]; then
+  read -r eat_day hour minute second < <(TZ=Africa/Kampala date '+%F %H %M %S')
+  seconds_since_midnight=$((3600 * 10#$hour + 60 * 10#$minute + 10#$second))
+fi
+
+if [[ "$mode" == --audit-window ]]; then
+  [[ "$eat_day" == "$exception" ]] && exit 0
+  ((seconds_since_midnight >= 155 * 60)) || fail 'The ordinary publication audit runs after 02:35 Kampala.'
+  exec python3 - "$private/publisher.log" "$eat_day" <<'PY'
+import json
+import os
+import sys
+
+path, day = sys.argv[1:]
+outcome = "no-terminal-result"
+try:
+    with open(path, "rb") as log:
+        start = max(0, os.fstat(log.fileno()).st_size - 256 * 1024)
+        log.seek(start)
+        snapshot = log.read(256 * 1024)
+        if start:
+            snapshot = snapshot.partition(b"\n")[2]
+        for line in snapshot.splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(event, dict) or event.get("day") != day:
+                continue
+            if event.get("unavailableReason") == "deadline":
+                outcome = "deadline"
+            elif isinstance(event.get("stagedBandResults"), list) and event.get("status") in (
+                "published", "already-published", "no-qualifying"
+            ):
+                outcome = event["status"]
+except FileNotFoundError:
+    pass
+except OSError:
+    outcome = "log-unavailable"
+
+print(json.dumps({"event": "best-slips-window-audit", "day": day, "outcome": outcome}))
+sys.exit(1 if outcome in ("deadline", "log-unavailable", "no-terminal-result") else 0)
+PY
+fi
+
+if [[ "$mode" == --check && $# -eq 2 ]]; then
+  football_revision=$2
+  football_release="$football_root/releases/$football_revision-production"
+else
+  football_release=$(readlink -e -- "$football_root/current") || fail 'The football release selector is unavailable.'
+  football_revision=${football_release##*/}
+  football_revision=${football_revision%-production}
+fi
+if [[ ! $football_revision =~ $revision_pattern ||
+      "$football_release" != "$football_root/releases/$football_revision-production" ||
+      "$(readlink -e -- "$football_release")" != "$football_release" ||
+      ! -f "$football_release/src/workers/live.ts" ]]; then
+  fail 'The selected football worker package is unavailable.'
+fi
+
+pairs="$private/publisher-pairs"
+[[ ! -L "$pairs" && -f "$pairs" && -O "$pairs" && "$(stat -c '%a' -- "$pairs")" == 600 ]] ||
+  fail 'The private publisher-pairs file is unavailable or has unexpected permissions.'
+declare -A publishers=()
+while read -r football publisher extra || [[ -n $football$publisher$extra ]]; do
+  [[ -z "$football" || "$football" == \#* ]] && continue
+  if [[ ! $football =~ $revision_pattern || ! $publisher =~ $revision_pattern ||
+        -n "$extra" || -n "${publishers[$football]:-}" ]]; then
+    fail 'The private publisher-pairs file contains an invalid or duplicate pair.'
+  fi
+  publishers[$football]=$publisher
+done < "$pairs"
+
+publisher_revision=${publishers[$football_revision]:-}
+[[ -n "$publisher_revision" ]] || fail "No reviewed publisher pair for football release $football_revision."
+publisher_release="$root/releases/$publisher_revision/next-js"
+if [[ "$(readlink -e -- "$publisher_release")" != "$publisher_release" ||
+      ! -f "$publisher_release/src/workers/slips.ts" ]]; then
+  fail 'The reviewed publisher worker package is unavailable.'
+fi
+if [[ "$mode" == --check ]]; then
+  printf 'Best Slips release pair verified: football %s, publisher %s\n' "$football_revision" "$publisher_revision"
+  exit 0
+fi
+
+if [[ "$mode" != --recover-day ]]; then
+  if [[ "$eat_day" == "$exception" ]]; then
+    [[ "$mode" == --daily-window ]] && exit 0
+  elif ((seconds_since_midnight >= 150 * 60)); then
+    exit 0
+  fi
+fi
+
+node=/opt/node-v24.18.1-linux-x64/bin/node
+profile="$private/publisher.env"
+web_profile="$HOME/goal-hint/standalone/.env.production"
+[[ -x "$node" && -f "$web_profile" && -f "$profile" && ! -L "$profile" &&
+   -O "$profile" && "$(stat -c '%a' -- "$profile")" == 600 ]] ||
+  fail 'The private publisher runtime or profiles are unavailable.'
+
+cd -- "$publisher_release"
+export NODE_ENV=production GOAL_HINT_SLIP_ODDS_REFRESH_ENABLED=true GOAL_HINT_PRE_MATCH_BATCH_ENABLED=true
+export GOAL_HINT_PRE_MATCH_BATCH_EXCEPTION_DATE="$exception" GOAL_HINT_PRE_MATCH_BATCH_PROCESS_RESERVE_MINUTES=45
+worker=("$node" --conditions=react-server "--env-file=$web_profile" "--env-file=$profile"
+        src/workers/slips.ts --stored)
+
+if [[ "$mode" == --recover-day ]]; then
+  exec /usr/bin/flock -w 120 -E 75 "$private/publisher.lock" /usr/bin/timeout \
+    --signal=TERM --kill-after=15s 420s "${worker[@]}" "$@"
+fi
+if [[ "$eat_day" == "$exception" ]]; then
+  exec /usr/bin/flock -w 120 -E 75 "$private/publisher.lock" /usr/bin/timeout \
+    --signal=TERM --kill-after=15s 420s "${worker[@]}" --once
+fi
+
+# Give the worker time to record its cutoff result before this supervisor exits.
+if /usr/bin/flock -n -E 75 "$private/publisher.lock" /usr/bin/timeout \
+  --signal=TERM --kill-after=15s "$((155 * 60 - seconds_since_midnight))s" "${worker[@]}"; then
+  fail 'The ordinary publication supervisor exited before its timeout.'
+else
+  status=$?
+  if [[ $status == 75 || $status == 124 ]]; then
+    exit 0
+  fi
+  printf 'Best Slips publisher: ordinary publication supervisor exited with status %s.\n' "$status" >&2
+  exit "$status"
+fi

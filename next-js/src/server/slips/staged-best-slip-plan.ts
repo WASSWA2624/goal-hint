@@ -2,7 +2,7 @@ import "server-only";
 
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
-import { bestSlipOddsBands } from "../../domain/best-slip-odds-bands.ts";
+import { automaticBestSlipOddsBands, bestSlipOddsBands } from "../../domain/best-slip-odds-bands.ts";
 import { bestSlipAppendBatchSize, bestSlipFixtureWindow, bestSlipPublicationHour, stagedBestSlipBandCapacity,
   stagedSlipKickoffAnchor } from "../../domain/best-slip-publication-hour.ts";
 import { addReportingDays, getReportingDate, utcInstantFromEpochMilliseconds, type ReportingDate } from "../../domain/calendar.ts";
@@ -18,7 +18,8 @@ import { durableJobId, jobHash, jobInstant } from "../jobs/job-input.ts";
 import type { JobHandlerContext, JobOutcome } from "../jobs/job-registry.ts";
 import { assertHistorySeal } from "../predictions/history-read.ts";
 import { provenTrue } from "../shared/authority-proof.ts";
-import { createDailySlipPublisher, type DailySlipPublicationResult, type StagedBestSlipBatch } from "./daily-slip-publication.ts";
+import { createDailySlipPublisher, type DailySlipPublicationResult, type StagedBandPublicationResult,
+  type StagedBestSlipBatch } from "./daily-slip-publication.ts";
 import { createPublishedSlips } from "./published-slips.ts";
 
 const maximumPlanBytes = 4 * 1024 * 1024;
@@ -79,6 +80,22 @@ async function readPlan(tx: Prisma.TransactionClient, window: PreMatchBatchWindo
   return plan;
 }
 
+async function readBestSlipPlanState(database: DatabaseRuntime, window: PreMatchBatchWindow): Promise<
+  { reason: "process-incomplete" | "plan-missing"; plan: null } | { plan: Plan }> {
+  return database.query(async tx => {
+    const job = await tx.durableJob.findUnique({ where: { id: processJobId(window) }, select: { state: true, finishedAt: true } });
+    if (job?.state !== "succeeded" || !job.finishedAt || !preMatchBatchAllowsWork(window, job.finishedAt.getTime())) {
+      return { reason: "process-incomplete", plan: null };
+    }
+    const plan = await readPlan(tx, window);
+    return plan ? { plan } : { reason: "plan-missing", plan: null };
+  });
+}
+
+export async function readCompletedBestSlipPlan(database: DatabaseRuntime, window: PreMatchBatchWindow): Promise<Plan | null> {
+  return (await readBestSlipPlanState(database, window)).plan;
+}
+
 class SlipPlanDeadlinePassed extends Error {}
 
 async function savePlan(dependencies: ProcessDependencies, window: PreMatchBatchWindow,
@@ -131,29 +148,47 @@ export async function activateBestSlipPlan({ database, verifyPublicOdds, now = D
   const unavailable = { day: window.date, status: "unavailable" } as const;
   const canRelease = (checkedAt: number) => window.mode === "daily" ? preMatchBatchAllowsWork(window, checkedAt)
     : slot.hourAt >= window.releaseAt && preMatchBatchMayRelease(window, checkedAt);
-  if (requestedSlot !== undefined && requestedSlot !== slot.hourAt || !canRelease(at)) return unavailable;
+  if (requestedSlot !== undefined && requestedSlot !== slot.hourAt || !canRelease(at)) {
+    return { ...unavailable, unavailableReason: "outside-window" };
+  }
   if (!provenTrue(verifyPublicOdds)) return { day: window.date, status: "odds-unavailable" };
-  const plan = await database.query(async (tx) => {
-    const job = await tx.durableJob.findUnique({ where: { id: processJobId(window) }, select: { state: true, finishedAt: true } });
-    return job?.state === "succeeded" && job.finishedAt && preMatchBatchAllowsWork(window, job.finishedAt.getTime()) ? readPlan(tx, window) : null;
-  });
-  if (!plan) return unavailable;
-  let newBands = 0, newSlips = 0, seen = false, failed = false;
-  for (const batch of plan.batches) {
+  const state = await readBestSlipPlanState(database, window);
+  if (!state.plan) return { ...unavailable, unavailableReason: state.reason };
+  const { plan } = state;
+  const stagedBandResults: StagedBandPublicationResult[] = [];
+  for (const { id: band } of automaticBestSlipOddsBands) {
+    const batch = plan.batches.find(({ oddsBand }) => oddsBand === band);
+    if (!batch) {
+      stagedBandResults.push({ band, planned: 0, published: 0, reason: "no-planned-slip" });
+      continue;
+    }
+    const details = { band, planned: batch.slips.length, published: 0, searchLimited: batch.searchLimited };
     const checkedAt = now();
-    if (bestSlipPublicationHour(checkedAt).hourAt !== slot.hourAt || !canRelease(checkedAt)) { failed = true; break; }
+    if (bestSlipPublicationHour(checkedAt).hourAt !== slot.hourAt || !canRelease(checkedAt)) {
+      stagedBandResults.push({ ...details, reason: "unavailable" });
+      continue;
+    }
     try {
       const input = { ...batch, day: window.date, hourAt: slot.hourAt, slips: batch.slips as BuiltSlip[],
         verifyPublicOdds, commitBefore: window.mode === "daily" ? window.deadlineAt : window.endKickoffExclusive };
       const result = await store.append(plan.version === 1 ? input : { ...input, staged: true, runId: plan.runId,
         ...(plan.version === 3 && { independentBands: true }) });
-      if (result.status === "published") { newBands++; newSlips += result.appended; }
-      else if (result.status === "already-published" || result.status === "full") seen = true;
-      else if (result.status === "stale") failed = true;
-    } catch { failed = true; }
+      if (result.status === "published") {
+        stagedBandResults.push({ ...details, published: result.appended,
+          reason: result.appended === details.planned ? "published" : "partially-published" });
+      } else {
+        stagedBandResults.push({ ...details, reason: result.status === "stale" ? "unavailable"
+          : result.status === "no-qualifying" ? "eligibility-recheck" : "already-published" });
+      }
+    } catch { stagedBandResults.push({ ...details, reason: "unavailable" }); }
   }
+  const newBands = stagedBandResults.filter(({ published }) => published > 0).length;
+  const newSlips = stagedBandResults.reduce((total, { published }) => total + published, 0);
+  const failed = stagedBandResults.some(({ reason }) => reason === "unavailable");
+  const seen = stagedBandResults.some(({ reason }) => reason === "already-published");
   return { day: window.date, status: failed ? "unavailable" : newBands ? "published" : seen ? "already-published" : "no-qualifying",
-    newBands, newSlips, searchLimited: plan.batches.some(({ searchLimited }) => searchLimited) };
+    newBands, newSlips, searchLimited: stagedBandResults.some(({ searchLimited }) => searchLimited), stagedBandResults,
+    ...(failed && { unavailableReason: "append-unavailable" }) };
 }
 
 /** Ordinary batches publish promptly after their process receipt, within the 02:30 deadline. */
@@ -173,14 +208,21 @@ export async function runPreMatchSlipPublisher({ windowForDate, activate, signal
     const nextStart = next.mode === "daily" ? next.startAt : next.releaseAt;
     let due: number = at < start ? start : nextStart;
     if (at >= start && at < end && completed !== date) {
-      const result = await activate(window).catch(() => ({ day: date, status: "unavailable" as const, newSlips: 0 }));
-      if (once || result.day !== previous?.day || result.status !== previous.status || result.newSlips) onResult(result);
+      const result = await activate(window).catch((): DailySlipPublicationResult => ({
+        day: date, status: "unavailable", newSlips: 0, unavailableReason: "activation-failed",
+      }));
+      if (once || result.day !== previous?.day || result.status !== previous.status
+        || result.unavailableReason !== previous.unavailableReason || result.newSlips) onResult(result);
       if (result.status === "unavailable") {
         const retryAt = window.mode === "daily" ? at + 5_000 : bestSlipPublicationHour(at).nextAt;
-        if (retryAt < end) due = retryAt;
+        due = Math.min(retryAt, end);
       } else completed = date;
       previous = result;
-    } else if (once) onResult({ day: date, status: "no-qualifying" });
+    } else if (once) onResult({ day: date, status: "unavailable", unavailableReason: "outside-window" });
+    else if (at >= end && completed !== date && previous?.day === date && previous.status === "unavailable") {
+      onResult({ ...previous, unavailableReason: "deadline" });
+      completed = date;
+    }
     if (once || signal.aborted) return;
     try { await wait(Math.max(1, due - now()), signal); }
     catch (error) { if (signal.aborted) return; throw error; }

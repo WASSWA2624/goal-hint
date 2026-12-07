@@ -51,7 +51,7 @@ def cron_launchers(roots):
         if len(words) <= command_position:
             raise PruneError("Could not verify the hosted worker cron entries.")
         actual.append(Path(words[command_position]))
-    if len(actual) != len(expected) or set(actual) != expected:
+    if set(actual) != expected:
         raise PruneError("The hosted cron launches have changed. Review worker references first.")
     return expected
 
@@ -60,6 +60,9 @@ def protected_commits(home, roots):
     launchers = cron_launchers(roots)
     for root in roots.values():
         launchers.update(item for item in (root / "private").rglob("*.sh") if item.is_file())
+    pairs = roots["publisher"] / "private" / "publisher-pairs"
+    if pairs.exists() or pairs.is_symlink():
+        launchers.add(pairs)
     for purpose in ("featured-policy", "targeted-odds"):
         records = home / "goal-hint-private" / purpose
         launchers.update(

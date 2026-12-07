@@ -22,8 +22,10 @@ the fixture feed still says scheduled. The worker uses prices from one verified
 bookmaker per slip. It considers eligible priced picks without adding a
 minimum pick probability. Combined odds are a guide for band placement.
 
-The six bands are lower-inclusive and upper-exclusive, except the last band
-includes 200.00. The engine multiplies leg prices before rounding the displayed
+New automatic slips use the four browsing bands from 5.00 inclusive to 100.00
+exclusive. Their exact boundaries are 5.00, 10.00, 20.00, 50.00 and 100.00.
+The retired 2.50–5.00 and 100.00–200.00 bands retain their archive identities
+and ranks. The engine multiplies leg prices before rounding the displayed
 total. It ranks eligible new combinations using a conservative whole-slip
 probability bound derived from the original pick probabilities. No assumption
 of independence is needed, and the bound is used internally for ranking. Each
@@ -139,6 +141,23 @@ The batch planner starts after the linked forecast jobs reach terminal state. It
 A local replay planned 48 windows from 1,056 priced picks with a simulated 02:25 start. An isolated MySQL check published and browsed 48 chronological slips and rejected an append that crossed 02:30. Verify the actual job receipt and append times after promotion. [Planner regression](../tests/published-slips.test.mjs), [MySQL publication regression](../tests/published-slips.integration.mjs).
 
 The dated exception requires a matching successful process receipt within its 04:00–06:30 work window and the sealed plan before any append from 07:00. The publisher uses that plan's exact combinations and retries against existing archive membership. A 07:30 kickoff can have a released forecast, while its staged slip needs the final database check to occur by 07:00 to retain the full 30-minute lead. A changed forecast, quote or kickoff can also make a staged combination ineligible. Verify the process receipt and the append result independently. [Batch window](../src/domain/pre-match-batch.ts), [Forecast release](../src/server/matches/forecast-embargo.ts), [Archive commit checks](../src/server/slips/published-slips.ts).
+
+## Same-day publication recovery
+
+The private publisher launcher accepts `--recover-day YYYY-MM-DD` after the
+ordinary cutoff on the affected Kampala date. The read-only preview verifies
+the original successful process receipt and sealed plan, then reports current
+eligibility in all four bands. It uses exact stored prices and does not call
+the provider. A recovery apply takes the preview's `planHash` with
+`--apply-plan`, rechecks current selections, and appends through the existing
+publisher lock and live slot. The original process receipt and plan remain
+intact, and archive timestamps record the actual commit.
+
+The append still checks the exact bookmaker quote, current forecast, scheduled
+status and 30-minute kickoff lead. An already published band remains in the
+archive. A retry can recover a remaining band within the approved date. Compare
+the report with the database append receipts and live Slips filter for each
+supported band. [Recovery implementation](../src/server/slips/recover-best-slips.ts).
 
 ## Targeted odds refresh
 

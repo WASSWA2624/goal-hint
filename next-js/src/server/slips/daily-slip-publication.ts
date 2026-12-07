@@ -1,7 +1,7 @@
 import "server-only";
 
 import { setTimeout as sleep } from "node:timers/promises";
-import { bestSlipOddsBands, type BestSlipOddsBand } from "../../domain/best-slip-odds-bands.ts";
+import { automaticBestSlipOddsBands, type BestSlipOddsBand } from "../../domain/best-slip-odds-bands.ts";
 import { bestSlipActivePublicationDays, bestSlipAppendBatchSize, bestSlipFixtureInterval, bestSlipFixtureWindow,
   bestSlipKickoffBufferMs, bestSlipPreferredKickoffWindowMs, bestSlipPublicationHour,
   bestSlipPublicationIntervalMs } from "../../domain/best-slip-publication-hour.ts";
@@ -37,7 +37,14 @@ export type DailySlipPublicationResult = Readonly<{ day: string; status:
   "published" | "already-published" | "odds-unavailable" | "no-qualifying" | "unavailable";
   eligibleSelections?: number; newBands?: number; newSlips?: number; dayComplete?: boolean; searchLimited?: boolean;
   bandResults?: readonly BandPublicationResult[];
+  stagedBandResults?: readonly StagedBandPublicationResult[];
+  unavailableReason?: "outside-window" | "process-incomplete" | "plan-missing" | "append-unavailable" | "deadline" | "activation-failed";
   oddsRefresh?: Readonly<{ publicationSlot: string; status: SlipOddsRefreshStatus }>;
+}>;
+
+export type StagedBandPublicationResult = Readonly<{
+  band: BestSlipOddsBand; planned: number; published: number; searchLimited?: boolean;
+  reason: "published" | "partially-published" | "already-published" | "no-planned-slip" | "eligibility-recheck" | "unavailable";
 }>;
 
 const automaticCohortPagesPerSlot = 4;
@@ -66,9 +73,9 @@ function mergeKickoffWindows(windows: readonly SlipKickoffWindow[]) {
 /** Allocate the strongest offers first, using the batch's intervals to resolve equal-quality choices. */
 function allocateBandSlips(plans: readonly BandPlan[], hourAt: number, releaseCutoff: number,
   priorWindows: readonly SlipKickoffWindow[], buildUpcoming: (band: BestSlipOddsBand) => UpcomingProofs) {
-  const rotation = Math.floor(hourAt / bestSlipPublicationIntervalMs) % bestSlipOddsBands.length;
-  const bandOrder = (band: BestSlipOddsBand) => (bestSlipOddsBands.findIndex(({ id }) => id === band)
-    + bestSlipOddsBands.length - rotation) % bestSlipOddsBands.length;
+  const rotation = Math.floor(hourAt / bestSlipPublicationIntervalMs) % automaticBestSlipOddsBands.length;
+  const bandOrder = (band: BestSlipOddsBand) => (automaticBestSlipOddsBands.findIndex(({ id }) => id === band)
+    + automaticBestSlipOddsBands.length - rotation) % automaticBestSlipOddsBands.length;
   const ranked = plans.flatMap(({ band, candidates }) => {
     const order = bandOrder(band);
     return candidates.map(slip => ({ band, order, slip, priority: automaticBestSlipPriority(slip) }));
@@ -134,7 +141,7 @@ function allocateBandSlips(plans: readonly BandPlan[], hourAt: number, releaseCu
   return { selected, fixtures, deferred, futureByBand };
 }
 
-async function readPublicationCohort(read: SlipCohortReader, day: ReportingDate, calendarDay: ReportingDate, asOf: UtcInstant,
+export async function readPublicationCohort(read: SlipCohortReader, day: ReportingDate, calendarDay: ReportingDate, asOf: UtcInstant,
   batch?: BatchScope) {
   const window = batch ? { startInclusive: batch.window.firstKickoffAt, endExclusive: batch.window.endKickoffExclusive } : bestSlipFixtureWindow(day);
   const interval = batch ? { from: localDateTimeValue(window.startInclusive, publicPolicy.reportingTimeZone),
@@ -190,10 +197,10 @@ export function createDailySlipPublisher({ database, competitionIds, verifyPubli
       fixtureConflicts: 0, deferredForUpcoming: 0, searchLimited: false };
     const report = (band: BestSlipOddsBand, reason: BandPublicationResult["reason"], values: Partial<BandPublicationResult> = {}) =>
       bandResults.set(band, { ...empty, ...values, day, band, reason });
-    const summarize = () => bestSlipOddsBands.map(({ id }) => bandResults.get(id)!);
+    const summarize = () => automaticBestSlipOddsBands.map(({ id }) => bandResults.get(id)!);
     const canProcessAt = (at: number) => oddsEnabled() && bestSlipPublicationHour(at).hourAt === slot.hourAt;
     if (asOf + bestSlipKickoffBufferMs >= bestSlipFixtureWindow(day).endExclusive) {
-      for (const { id } of bestSlipOddsBands) report(id, "no-eligible-fixtures");
+      for (const { id } of automaticBestSlipOddsBands) report(id, "no-eligible-fixtures");
       return { day, status: "no-qualifying", bandResults: summarize() };
     }
     let stored = await store.hourlyState(day);
@@ -204,8 +211,8 @@ export function createDailySlipPublisher({ database, competitionIds, verifyPubli
       combinations = new Set(stored.combinations);
     };
     const canAppend = (id: BestSlipOddsBand) => !stored.closed.has(id) && !stored.publishedHours.get(id)?.has(slot.hourAt);
-    const openBands = bestSlipOddsBands.filter(({ id }) => canAppend(id));
-    for (const { id } of bestSlipOddsBands) if (!canAppend(id)) report(id, "already-published");
+    const openBands = automaticBestSlipOddsBands.filter(({ id }) => canAppend(id));
+    for (const { id } of automaticBestSlipOddsBands) if (!canAppend(id)) report(id, "already-published");
     if (!openBands.length) return { day, status: "already-published", bandResults: summarize() };
 
     const cohort = await readPublicationCohort(storedRead, day, slot.day, asOf);
@@ -305,7 +312,7 @@ export function createDailySlipPublisher({ database, competitionIds, verifyPubli
       if (!hasTime() || !oddsEnabled()) return null;
       const evaluatedAt = window.mode === "exception" ? window.releaseAt : now();
       const slot = bestSlipPublicationHour(evaluatedAt);
-      const oddsBands = bestSlipOddsBands.filter(({ id }) => !stored.closed.has(id) && !stored.publishedHours.get(id)?.has(slot.hourAt))
+      const oddsBands = automaticBestSlipOddsBands.filter(({ id }) => !stored.closed.has(id) && !stored.publishedHours.get(id)?.has(slot.hourAt))
         .map(({ id }) => id);
       const result = buildStagedBestSlips({ window, asOf: evaluatedAt, selections: cohort.selections, oddsBands,
         priorFixtures: stored.bandFixtures, priorCombinations: stored.bandCombinations, hasTime });

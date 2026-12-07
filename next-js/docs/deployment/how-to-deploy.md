@@ -485,10 +485,50 @@ releases can share one installed dependency directory.
 
 When promoting a compatible release with the pre-match batch enabled, carry the
 matching football and Best Slips launcher settings forward together. Check the
-ordinary 01:45 Kampala supervision window and any dated exception after changing
-the version selectors. Keep the prior wrappers and cron entry available for a
-coordinated rollback. The web release must support the staged forecast embargo
-and the official decision versions the worker writes. [Batch operations](../../../implementation-docs/server-management-and-worker-optimization.md#pre-match-batch).
+ordinary midnight through 02:30 Kampala supervision window and any dated
+exception after changing the version selectors. The web release must support the
+staged forecast embargo and the official decision versions the worker writes.
+[Batch operations](../../../implementation-docs/server-management-and-worker-optimization.md#pre-match-batch).
+
+Use the repository's [publisher launcher](../../scripts/run-stored-publisher.sh)
+at `~/goal-hint-slip-publisher/private/run-stored-publisher.sh`. The
+`publisher-pairs` file in the same private directory has mode `0600` and one
+reviewed pair per line, with the full football commit followed by the full
+publisher commit. The launcher resolves the football `current` selector and
+requires an explicit pair. Retain the compatible rollback pair and its
+packages. A missing pair stops the launcher and records the selected revision.
+Keeping the ordinary batch settings in the existing football `worker.env`
+allows versioned workers to inherit those settings at startup.
+
+Qualify the launcher with a separate staging fixture `HOME` and candidate
+packages at the same relative paths. Run
+`bash next-js/tests/hosted-publisher-launcher.test.sh` and then
+`run-stored-publisher.sh --check FULL_FOOTBALL_COMMIT` against the staging
+layout. Use staging-only TLS and approval settings for any application check.
+Qualify forecast preparation, stored publishing and dated recovery with a
+controlled clock and an isolated fixture database. The production-style
+`--recover-day YYYY-MM-DD` option uses the existing lock and previews the
+bounded date. Adding `--apply-plan PLAN_HASH` commits an approved recovery.
+
+After staging qualification, install both verified packages and the private
+pair file, then run the new launcher with `--check FULL_FOOTBALL_COMMIT` for the
+candidate and `--check` for the active rollback pair. Install the new launcher
+atomically outside the ordinary publishing window. Switch the football selector
+under its existing drain procedure. Check `--check` again, then verify the
+worker ready event and both pollers.
+
+Retain the existing half-hour and 01:45 publisher invocations. Add the separate
+02:36 Kampala audit to the production account's UTC crontab.
+
+```cron
+36 23 * * * /home/ghprod/goal-hint-slip-publisher/private/run-stored-publisher.sh --audit-window >>/home/ghprod/goal-hint-slip-publisher/private/publisher.log 2>&1
+```
+
+The audit reads the recent private publisher log and records a
+`best-slips-window-audit` event. A completed publication or a legitimate
+zero-candidate result succeeds. A missed window or missing terminal result
+returns a nonzero status. Correlate that audit with the processing receipt,
+sealed plan and actual append rows before closing the next overnight check.
 
 For confirmed obsolete worker packages, run
 [`prune-hosted-workers.py`](../../scripts/prune-hosted-workers.py) as the hosted
