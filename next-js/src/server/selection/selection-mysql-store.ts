@@ -1,6 +1,7 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
+import { bestSlipFixtureWindow } from "../../domain/best-slip-publication-hour.ts";
 import { predictionRunOrder } from "../../domain/prediction-run-order.ts";
 import { addReportingDays, createPredictionWindow, getPublicationDeadline, getReportingDate, isInWindow, parseReportingDate, predictionWindowDays,
   utcInstantFromEpochMilliseconds, type PredictionWindowDays } from "../../domain/calendar.ts";
@@ -65,7 +66,7 @@ async function selectionFixtures(tx: Transaction, ids: readonly string[]) {
   return rows.length === ids.length ? rows : selectionFail("unavailable");
 }
 export function createMysqlDailySelectionStore(database: DatabaseRuntime, queue: JobQueue, options: Readonly<{
-  hourly?: { localEvidence: boolean; reuseFutureDates?: number;
+  hourly?: { localEvidence: boolean; reuseFutureDates?: number; futureKickoffsOnly?: boolean;
     scheduleCutoff?(entry: { fixtureId: string; cycleId: string }, tx: Transaction): Promise<unknown> };
 }> = {}) {
   const history = createMysqlPredictionHistoryStore(database);
@@ -125,11 +126,12 @@ export function createMysqlDailySelectionStore(database: DatabaseRuntime, queue:
     return result;
   }
   async function selectionCandidateIds(tx: Transaction, dates: readonly SelectionCoverage[], confirmed: readonly string[],
-    window: ReturnType<typeof selectionRunWindow>, policy: SelectionPolicy, at: number, recover: boolean) {
+    window: ReturnType<typeof selectionRunWindow>, policy: SelectionPolicy, at: number, recover: boolean,
+    earliestKickoff = window.startInclusive) {
     const incompleteDates = new Set(recover ? dates.filter(({ status }) => status !== "complete").map(({ date }) => date) : []);
     const retained = incompleteDates.size === 0 ? [] : await tx.footballFixture.findMany({
       where: { provider: "api-football", eatDate: { in: [...incompleteDates].map((date) => new Date(`${date}T00:00:00Z`)) }, status: "scheduled",
-        kickoff: { gte: new Date(window.startInclusive), gt: new Date(at), lt: new Date(window.endExclusive) },
+        kickoff: { gte: new Date(earliestKickoff), gt: new Date(at), lt: new Date(window.endExclusive) },
         season: { competition: { providers: { some: { provider: "api-football", externalId: { in: policy.competitionIds.map(BigInt) } } } } } },
       select: { id: true }, orderBy: [{ kickoff: "asc" }, { id: "asc" }], take: policy.maxFixtures + 1,
     });
@@ -299,6 +301,8 @@ export function createMysqlDailySelectionStore(database: DatabaseRuntime, queue:
       const lifecycle = policy.forecastLifecycle;
       const batch = policy.preMatchBatch;
       if (batch && (confirmed.length > 0 || recover)) return selectionFail("invalid-request");
+      const futureKickoffStart = (window: ReturnType<typeof selectionRunWindow>, hourly: boolean) =>
+        hourly && !batch && options.hourly?.futureKickoffsOnly ? bestSlipFixtureWindow(window.runDate).endExclusive : null;
       const leadMs = lifecycle ? FORECAST_JOB_COALESCE_MS : policy.refreshLeadMs ?? 0;
       const requiredMissing = (dates: readonly SelectionCoverage[], hourly: boolean) =>
         (batch ? dates.slice(0, 2) : hourly && lifecycle ? dates.slice(0, 1) : dates).some(({ status }) => status !== "complete");
@@ -309,15 +313,18 @@ export function createMysqlDailySelectionStore(database: DatabaseRuntime, queue:
           if (run.committedAt !== null) return null;
           const at = await serverNow(tx);
           const window = selectionRunWindow(run);
+          const hourly = run.slotHour > 0;
+          const futureStart = futureKickoffStart(window, hourly);
           const dates = await coverage(tx, run.id, window.runDate, policy.windowDays ?? 7, run.slotHour, batch);
-          if (degradedAction === null && requiredMissing(dates, run.slotHour > 0)) return null;
+          if (degradedAction === null && requiredMissing(dates, hourly)) return null;
           const { ids, retainedOnly } = await selectionCandidateIds(tx, dates, confirmed, window, policy, at,
-            recover && run.slotHour > 0 && degradedAction !== null);
+            recover && hourly && degradedAction !== null, futureStart ?? window.startInclusive);
           if (ids.length > policy.maxFixtures) return null;
           // The refresh job checks evidence independently. Recovery should not rebuild
           // fingerprints for every retained fixture before the bounded queue can commit.
           const candidates = await tx.footballFixture.findMany({ where: { id: { in: ids.filter((id) => !retainedOnly.has(id)) }, status: "scheduled",
-            kickoff: { gt: new Date(at + leadMs), ...(batch ? { gte: new Date(batch.window.firstKickoffAt), lt: new Date(batch.window.endKickoffExclusive) } : {}) },
+            kickoff: { gt: new Date(at + leadMs), ...(batch ? { gte: new Date(batch.window.firstKickoffAt), lt: new Date(batch.window.endKickoffExclusive) }
+              : futureStart === null ? {} : { gte: new Date(futureStart) }) },
             season: { competition: { providers: { some: { provider: "api-football", externalId: { in: policy.competitionIds.map(BigInt) } } } } } },
           select: { id: true, kickoff: true, homeTeamId: true, awayTeamId: true, season: { select: { competitionId: true } } } });
           return { at, candidates };
@@ -345,11 +352,12 @@ export function createMysqlDailySelectionStore(database: DatabaseRuntime, queue:
         if (batch && now >= batch.window.prepareDeadlineAt) return selectionFail("lost-lease");
         const runDate = row.eatDate.toISOString().slice(0, 10), window = selectionRunWindow(row);
         const hourly = row.slotHour > 0;
+        const futureStart = futureKickoffStart(window, hourly);
         const dates = await coverage(tx, row.id, runDate, policy.windowDays ?? 7, row.slotHour, batch);
         const partial = (batch ? dates.slice(0, 2) : dates).some(({ status }) => status !== "complete");
         if (degradedAction === null && requiredMissing(dates, hourly)) return selectionFail("incomplete-import");
         const { ids, retainedOnly, incompleteDates } = await selectionCandidateIds(tx, dates, confirmed, window, policy, now,
-          recover && hourly && degradedAction !== null);
+          recover && hourly && degradedAction !== null, futureStart ?? window.startInclusive);
         if (ids.length > policy.maxFixtures) return selectionFail("capacity-exceeded");
         const entries: Omit<SelectionEntry, "rank" | "envelope">[] = [], exclusions: { fixtureId: string; reason: string }[] = [];
         const capacity = lifecycle ? undefined : hourly && policy.refreshCapacity !== undefined
@@ -431,6 +439,7 @@ export function createMysqlDailySelectionStore(database: DatabaseRuntime, queue:
           if (!policy.eligibleStatuses.includes(fixture.status as "scheduled")) { exclude("status-ineligible"); continue; }
           if (fixture.kickoff === null || !isInWindow(utcInstantFromEpochMilliseconds(fixture.kickoff.getTime()), window)) { exclude("outside-window"); continue; }
           const kickoffAt = utcInstantFromEpochMilliseconds(fixture.kickoff.getTime()), cutoffAt = getPublicationDeadline(kickoffAt);
+          if (futureStart !== null && kickoffAt < futureStart) { exclude("outside-future-kickoff-window"); continue; }
           if (batch && batchNotBefore !== null) {
             const deadline = preMatchBatchWorkDeadline(batch.window, kickoffAt);
             if (deadline === null) { exclude("outside-pre-match-batch"); continue; }

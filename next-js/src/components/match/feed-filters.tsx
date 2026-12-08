@@ -158,18 +158,20 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
   const resultFilter = draft.query.result;
   const nativeQuery = complete ?? query;
   const fixedNativeWindow = nativeQuery.matchWindow === true;
+  const oddsRequired = (complete ?? draft.query).pricedFixturesOnly === true;
   const native = useMemo(() => {
     const parameters = serializeFeedQuery({ ...nativeQuery, search: "", page: 1 }, today);
     if (!fixedNativeWindow) for (const key of ["date", "when"]) parameters.delete(key);
     for (const key of ["q", "from", "to", "start", "end", "timeFrom", "timeTo", "tz", "status", "result",
-      "league", "country", "market", "marketPick", "marketAuto", "marketAll", "marketOff", "priced", "oddsRequired"]) parameters.delete(key);
+      "league", "country", "market", "marketPick", "marketAuto", "marketAll", "marketOff", "priced", "oddsRequired", "includeScheduled"]) parameters.delete(key);
     // Native form submissions use the checkbox to choose between these two page scopes.
     parameters.set("picks", "forecast");
+    if (nativeQuery.defaultOddsScope) parameters.set("defaultOddsScope", oddsRequired ? "checked" : "unchecked");
     if (resultFilter) parameters.set("status", draft.query.status);
     if (!parameters.has("prob")) parameters.set("prob", "0-100");
     parameters.set("sort", draft.query.sort.by); parameters.set("dir", draft.query.sort.direction);
     return [...parameters];
-  }, [draft.query, fixedNativeWindow, nativeQuery, resultFilter, today]);
+  }, [draft.query, fixedNativeWindow, nativeQuery, oddsRequired, resultFilter, today]);
   return <Panel ref={form} data-feed-filters action={matchesHref(query.locale)} method="get" aria-label={messages.text("feed.filters.form")} aria-busy={pending}
     onReset={event => { event.preventDefault(); reset(); }} onSubmit={event => {
       event.preventDefault();
@@ -248,7 +250,7 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
           <legend>{messages.text("feed.filters.oddsLabel")}</legend>
           <FilterFieldRow data-fields>{oddsInput("min")}{oddsInput("max")}</FilterFieldRow>
           <MarketFilterChoice>
-            <input type="checkbox" name="priced" value="1" checked={draft.query.picks !== "forecast"}
+            <input type="checkbox" name="priced" value="1" checked={oddsRequired}
               onChange={event => {
                 const required = event.currentTarget.checked;
                 setDraft(current => ({ ...current, query: matchesOddsScope(current.query, required) }));

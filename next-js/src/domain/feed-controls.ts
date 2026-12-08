@@ -1,6 +1,6 @@
 import type { ReportingDate } from "./calendar.ts";
 import { feedGroupingPreference } from "./feed-grouping-preference.ts";
-import { anyProbability, defaultFeedDatePreset, defaultMarkets, matchFeedPageDefaults, parseFeedQuery, parseProbabilityValue, resolveFeedDates, serializeFeedQuery, validProbabilityRange,
+import { anyProbability, defaultFeedDatePreset, defaultMarkets, matchFeedPageDefaults, parseFeedQuery, parseProbabilityValue, resolveFeedDates, serializeFeedQuery, validProbabilityRange, withDefaultMatchesOdds,
   type DateSelection, type FeedDatePreset, type FeedQuery, type FeedStatus, type ProbabilityRange } from "./feed-query.ts";
 import { publicPolicy } from "./public-policy.ts";
 
@@ -71,7 +71,8 @@ export function applyFeedDraft(draft: FeedQuery, today: ReportingDate, providerO
   parameters.set("q", draft.search);
   const query = parseFeedQuery(parameters, { today, locale: draft.locale, providerOdds });
   const grouping = feedGroupingPreference(draft.grouping);
-  return synchronizeFeedStatusDates(grouping ? { ...query, grouping } : query, today);
+  const synchronized = synchronizeFeedStatusDates(grouping ? { ...query, grouping } : query, today);
+  return draft.defaultOddsScope ? withDefaultMatchesOdds(synchronized, today) : synchronized;
 }
 
 /** Blank probability endpoints mean Any; incomplete numeric drafts remain invalid. */
@@ -117,7 +118,7 @@ export function resetFeedFilters(query: FeedQuery): FeedQuery {
   delete reset.time; delete reset.result; delete reset.summary; delete reset.marketPicks; delete reset.marketAutomatic;
   delete reset.marketAll; delete reset.marketExcluded;
   delete reset.interval; delete reset.minimumConfidence; delete reset.oddsRequired;
-  delete reset.grouping; delete reset.zone;
-  return { ...reset, ...matchFeedPageDefaults, status: "all", search: "", leagues: [], countries: [], markets: [...defaultMarkets],
+  delete reset.grouping; delete reset.zone; delete reset.includeScheduled;
+  return { ...reset, ...matchFeedPageDefaults, defaultOddsScope: true, status: "all", search: "", leagues: [], countries: [], markets: [...defaultMarkets],
     odds: null, page: 1 };
 }

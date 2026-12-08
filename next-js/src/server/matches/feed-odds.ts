@@ -19,14 +19,17 @@ import { readUpcomingFeaturedOutcomes } from "./upcoming-featured-pick.ts";
 
 /** Feature a current outcome across the complete stored goal and launch forecasts. */
 export async function withUpcomingFeaturedOutcomes(database: DatabaseRuntime, response: StoredMatchFeedResponse, asOf: number, providerOdds: boolean,
-  locale: string) {
+  locale: string, showUnpricedForecast = false) {
   const fixtures = response.records.filter(({ status, forecast, cycle }) => status === "scheduled" && forecast && cycle?.state === "open");
   if (!fixtures.length) return response;
   const featured = providerOdds ? await database.transaction((tx) => readUpcomingFeaturedOutcomes(tx, fixtures, asOf, providerOdds, locale),
     { isolationLevel: "RepeatableRead", maxWait: 2000, timeout: 5000 }).catch(() => null) : null;
   const open = new Set(fixtures.map(({ fixtureId }) => fixtureId));
-  const records = response.records.map((record) => open.has(record.fixtureId)
-    ? { ...record, featuredPrediction: featured?.get(record.fixtureId) ?? null } : record);
+  const records = response.records.map((record) => {
+    if (!open.has(record.fixtureId)) return record;
+    const pick = featured?.get(record.fixtureId);
+    return showUnpricedForecast && !pick ? record : { ...record, featuredPrediction: pick ?? null };
+  });
   const latestQuoteAt = records.reduce((latest, { featuredPrediction }) => Math.max(latest,
     featuredPrediction?.featuredQuote?.checkedAt ?? 0), Number(response.asOf));
   const projected = { ...response, asOf: utcInstantFromEpochMilliseconds(latestQuoteAt), records };

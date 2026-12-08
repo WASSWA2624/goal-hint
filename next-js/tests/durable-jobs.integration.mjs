@@ -99,6 +99,22 @@ test('durable job execution on isolated genuine MySQL', { timeout: 600_000 }, as
       assert.equal((await first.acknowledge(lease)).state, 'succeeded');
       await assert.rejects(first.acknowledge(lease), denied('lost-lease')); assert.equal(await second.claim(other, types('test.competing')), null);
     });
+    await t.test('the overnight batch holds rolling forecast jobs pending until release', async () => {
+      const type = 'test.forecast-batch';
+      let collecting = true;
+      const queue = createMysqlJobQueue(a, { forecast: { type, concurrency: 1, requirePreMatchBatch: () => collecting } });
+      const rolling = await queue.enqueue(jobEnvelope({ type }));
+      assert.equal(await queue.claim(owner, types(type)), null);
+      const nightly = await queue.enqueue(jobEnvelope({ type, payload: { preMatchBatch: { window: 'synthetic' } } }));
+      const batch = await queue.claim(owner, types(type));
+      assert.equal(batch.jobId, nightly.id);
+      await queue.acknowledge(batch);
+      assert.equal((await queue.inspect(rolling.id)).attemptCount, 0);
+      collecting = false;
+      const afterRelease = await queue.claim(owner, types(type));
+      assert.equal(afterRelease.jobId, rolling.id);
+      await queue.acknowledge(afterRelease);
+    });
     await t.test('renewal extends the lease but never the hard attempt deadline', async () => {
       await first.enqueue(jobEnvelope({ type: 'test.renew' })); const lease = await first.claim(owner, types('test.renew'));
       await sleep(80); const renewed = await first.renew(lease);

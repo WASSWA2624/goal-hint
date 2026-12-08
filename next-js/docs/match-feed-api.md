@@ -43,10 +43,12 @@ The established `src/domain/feed-query.ts` contract is reused. Unknown or
 duplicate parameters and incompatible combinations are rejected before database
 access. All SQL values, limits and offsets are bound parameters.
 
-The table describes the standalone API. **Odds required** starts checked on
-Matches and sends `picks=best` and `priced=1`. Clearing it sends `picks=forecast`.
-Filter application, dated archive routes and continuation retain the chosen
-scope. Reset restores the priced view. Named dates and relative date
+The table describes the standalone API. On Today, Matches starts with **Odds
+required** checked and sends `picks=best` and `priced=1`. A wholly future date
+without pick filters sends `includeScheduled=1` for the default list. An explicit
+checked choice sends the priced scope, and an explicit cleared choice sends
+`picks=forecast`. Filter application, dated archive routes and continuation
+retain the chosen scope. Reset restores the Today priced view. Named dates and relative date
 presets use the Kampala reporting window from 03:00 on the first date to just
 before 03:00 after the last date. Today resolves to the current Kampala calendar
 date. Explicit date and time intervals keep their chosen bounds. The Matches
@@ -77,6 +79,7 @@ the [Matches display rules](../../implementation-docs/markets-and-display.md).
 | `odds` | Inclusive `MIN-MAX` decimal-price bounds with exactly two places, 1.01 ≤ MIN ≤ MAX ≤ 1000.00. The unrestricted `1.01-1000.00` is omitted from canonical URLs. This filter requires provider odds display rights. |
 | `oddsRequired` | `1` requires a usable exact pre-match price for the pick without narrowing its price range. This filter requires provider odds display rights. Generic scopes can include qualifying unpriced predictions when both odds filters are omitted and no separate price requirement applies. |
 | `picks` | `all` (standalone API default), `only` for fixtures with a shown pick, `best` for published official Local Engine picks with a valid forecast and verified exact pre-match odds, or `forecast` for official choices plus matching stored Local Engine forecasts. |
+| `includeScheduled` | `1` includes imported fixtures awaiting a forecast in a wholly future Matches list. Use with `picks=all` and without `priced` or `oddsRequired`. The mixed scope applies with `status=all` or `scheduled` and no outcome, market, probability, confidence, or price filters or probability sort. Viewer access still controls forecast and odds disclosure, and the performance summary uses the priced official scope. |
 | `priced` | `1` requires eligible verified fixture odds. A market filter requires a price for the exact displayed selection. Strict Best Picks already require an original verified exact pre-match price. |
 | `status` | `all` (default), `scheduled`, `live`, `finished`, `postponed`, `canceled`, `abandoned`, `awarded`, `unknown`. `finished` includes regulation, extra-time and penalty finals. |
 | `result` | `all` (default), `won`, `lost`, `pending`, `void`, `cancelled`, or `others` for either void or cancelled. The Matches drilldowns show the official selection associated with the result. |

@@ -41,7 +41,7 @@ async function load(transaction: JobTransaction, id: string, lock = false): Prom
 }
 
 export function createMysqlJobQueue(database: DatabaseRuntime,
-  { forecast }: Readonly<{ forecast?: Readonly<{ type: string; concurrency: number }> }> = {}): JobQueue {
+  { forecast }: Readonly<{ forecast?: Readonly<{ type: string; concurrency: number; requirePreMatchBatch?: () => boolean }> }> = {}): JobQueue {
   if (forecast) {
     parseJob(jobType, forecast.type);
     if (!Number.isInteger(forecast.concurrency) || forecast.concurrency < 1 || forecast.concurrency > 16) return jobFail("invalid-request");
@@ -200,10 +200,13 @@ export function createMysqlJobQueue(database: DatabaseRuntime,
             SELECT 1 FROM DurableJob active WHERE active.refreshFixtureId = candidate.refreshFixtureId
               AND active.id <> candidate.id AND active.state = 'running'
               AND active.leaseExpiresAt > UTC_TIMESTAMP(3) AND active.attemptDeadlineAt > UTC_TIMESTAMP(3)))` : Prisma.empty;
+        // Keep rolling work pending while the nightly batch owns the forecast lanes.
+        const scopeGuard = guardedForecast && forecast?.requirePreMatchBatch?.() ?
+          Prisma.sql`AND (candidate.type <> ${forecast.type} OR JSON_CONTAINS_PATH(candidate.envelopeJson, 'one', '$.payload.preMatchBatch'))` : Prisma.empty;
         for (let scan = 0; scan < 32; scan++) {
           const rows = await transaction.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT candidate.id FROM DurableJob candidate
             WHERE (${accepted}) AND ((candidate.state = 'pending' AND candidate.availableAt <= UTC_TIMESTAMP(3)) OR
-              (candidate.state = 'running' AND candidate.leaseExpiresAt <= UTC_TIMESTAMP(3))) ${fixtureGuard}
+              (candidate.state = 'running' AND candidate.leaseExpiresAt <= UTC_TIMESTAMP(3))) ${fixtureGuard} ${scopeGuard}
             ORDER BY ${order} LIMIT 1 FOR UPDATE SKIP LOCKED`);
           if (!rows[0]) return null;
           const job = (await load(transaction, rows[0].id))!, at = await serverNow(transaction);

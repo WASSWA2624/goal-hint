@@ -168,7 +168,7 @@ test('daily and hourly selection manifests and recovery on isolated genuine MySQ
           catch (error) { transactionError = error; throw error; }
         }, options),
       };
-      const scopedStore = createMysqlDailySelectionStore(scopedDatabase, queue, { hourly: { localEvidence: false } });
+      const scopedStore = createMysqlDailySelectionStore(scopedDatabase, queue, { hourly: { localEvidence: false, futureKickoffsOnly: true } });
       const parsed = selectionPolicy({ ...base, preMatchBatch: scope });
       const { provider, importer } = setup({ rows: fixtures, policy: parsed });
       const service = createDailySelectionService({ policy: parsed, authority: selectionAuthority(), store: scopedStore, importer,
@@ -505,6 +505,31 @@ test('daily and hourly selection manifests and recovery on isolated genuine MySQ
         assert.equal(coverage.find((entry) => entry.date === date).status, 'complete');
         assert.equal(provider.network.length, 1, 'the retained date needs no second provider call');
       } finally { await selectionStore.release(lease); }
+    });
+    await t.test('future-only hourly selection keeps receipts and starts at the next 03:00 Kampala handoff', async () => {
+      const hour = 3_600_000, runOffset = 50;
+      const handoff = occurrence(runOffset + 1) + 3 * hour;
+      const rows = [
+        catalogFixture(5001, { kickoff: kickoff(runOffset) }),
+        catalogFixture(5002, { kickoff: new Date(handoff - 1_000).toISOString() }),
+        catalogFixture(5003, { kickoff: new Date(handoff).toISOString() }),
+        catalogFixture(5004, { kickoff: new Date(handoff + 1_000).toISOString() }),
+      ];
+      const policy = policyFor(rows);
+      policy.refresh.type = 'test.selection-future-kickoffs';
+      const selectionStore = createMysqlDailySelectionStore(database, queue, { hourly: { localEvidence: false, futureKickoffsOnly: true } });
+      const { service, provider } = setup({ rows, policy, selectionStore });
+      const result = await service.runHourly(occurrence(runOffset) + 4 * hour);
+      const { manifest } = await selectionStore.inspect(result.runId);
+      const ids = await Promise.all(rows.map(async ({ fixture }) => (await catalog.fixtureByProviderId(fixture.id)).id));
+
+      assert.deepEqual(manifest.entries.map(({ fixtureId, kickoffAt }) => [fixtureId, kickoffAt]),
+        [[ids[2], handoff], [ids[3], handoff + 1_000]]);
+      assert.equal(manifest.startInclusive, occurrence(runOffset));
+      assert.equal(manifest.endExclusive, occurrence(runOffset + 7));
+      assert.deepEqual(manifest.coverage.slice(0, 2).flatMap(({ fixtureIds }) => fixtureIds).sort(), [...ids].sort());
+      assert.equal(provider.network.length, 7);
+      assert.equal(await database.query(tx => tx.predictionCycle.count({ where: { fixtureId: { in: ids.slice(0, 2) } } })), 0);
     });
     await t.test('an hourly selection retries one stale observation per unchanged unpublished fixture', async () => {
       const hour = 3_600_000, scheduledFor = occurrence(37) + hour;

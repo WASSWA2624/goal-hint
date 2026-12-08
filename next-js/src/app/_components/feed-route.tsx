@@ -33,6 +33,7 @@ function transportParameters(input: Awaited<Props["searchParams"]>) {
   const parameters = { ...input };
   delete parameters.groupBy;
   delete parameters.groupSort;
+  delete parameters.defaultOddsScope;
   return parameters;
 }
 

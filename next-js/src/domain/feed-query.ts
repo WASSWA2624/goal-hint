@@ -82,6 +82,10 @@ export type FeedQuery = Readonly<{
   oddsRequired?: true | undefined;
   /** Fixture membership requires a verified pre-match price without exposing the quote. */
   pricedFixturesOnly?: true | undefined;
+  /** The default future Matches list can include imported fixtures awaiting a forecast. */
+  includeScheduled?: true | undefined;
+  /** Page navigation recomputes the default odds scope for the destination date. */
+  defaultOddsScope?: true | undefined;
   picks: PicksFilter;
   sort: FeedSort;
   /** Page-only grouping and in-section sort omitted from the stored feed and API. */
@@ -143,7 +147,7 @@ export function normalizeFeedSearch(value: string): string {
   if (value.length > feedQueryRules.maximumSearchLength || /[\u0000-\u001f\u007f]/u.test(value)) fail();
   return value.normalize("NFC").trim().replace(/\s+/gu, " ");
 }
-const keys = new Set(["result", "summary", "date", "from", "to", "when", "start", "end", "matchWindow", "timeFrom", "timeTo", "tz", "q", "league", "country", "status", "market", "marketAuto", "marketAll", "marketOff", "marketPick", "prob", "confidence", "odds", "oddsRequired", "priced", "picks", "sort", "dir", "page", "pageSize"]);
+const keys = new Set(["result", "summary", "date", "from", "to", "when", "start", "end", "matchWindow", "timeFrom", "timeTo", "tz", "q", "league", "country", "status", "market", "marketAuto", "marketAll", "marketOff", "marketPick", "prob", "confidence", "odds", "oddsRequired", "priced", "picks", "includeScheduled", "sort", "dir", "page", "pageSize"]);
 export const feedQueryKeys: ReadonlySet<string> = keys;
 const leaguePattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u;
 const countryPattern = /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .'()&-]{0,127}$/u;
@@ -354,8 +358,10 @@ export function parseFeedQuery(input: FeedParameters, context: { today: Reportin
       direction !== undefined && direction !== "desc" && (direction !== "asc" || by === "live-first")) fail();
   const providerOdds = context.providerOdds ?? publicPolicy.features.providerOdds;
   const confidence = get("confidence"), oddsRequired = get("oddsRequired"), priced = get("priced");
+  const includeScheduled = get("includeScheduled");
   if (oddsRequired !== undefined && (oddsRequired !== "1" || !providerOdds)) fail();
   if (priced !== undefined && priced !== "1") fail();
+  if (includeScheduled !== undefined && (includeScheduled !== "1" || picks !== "all" || priced || oddsRequired)) fail();
   return {
     locale: resolveLocale(context.locale), ...(summary ? { summary } : {}), ...(result && result !== "all" ? { result: result as PredictionResultFilter } : {}), dates, search, ...(zone === undefined ? {} : { zone }), ...(time ? { time } : {}), ...(interval ? { interval } : {}),
     ...(matchWindow ? { matchWindow } : {}),
@@ -366,6 +372,7 @@ export function parseFeedQuery(input: FeedParameters, context: { today: Reportin
     ...(confidence === undefined ? {} : { minimumConfidence: parseProbabilityValue(confidence) ?? fail() }),
     ...(oddsRequired === undefined ? {} : { oddsRequired: true }),
     ...(priced === undefined ? {} : { pricedFixturesOnly: true }),
+    ...(includeScheduled === undefined ? {} : { includeScheduled: true }),
     sort: { by, direction: direction ?? defaultSortDirection[by] },
     page: integer(get("page"), 1, feedQueryRules.maximumPage),
     pageSize: integer(get("pageSize"), feedQueryRules.pageSize, feedQueryRules.maximumPageSize),
@@ -376,32 +383,53 @@ const sameList = (left: readonly string[], right: readonly string[]) =>
   left.length === right.length && left.every((item, index) => item === right[index]);
 
 /** Explicit filters and archive dates take precedence over Matches defaults. */
-export function applyFeedPageDefaults(query: FeedQuery, input: FeedParameters, _today: ReportingDate,
+export function applyFeedPageDefaults(query: FeedQuery, input: FeedParameters, today: ReportingDate,
   { dated = false }: { dated?: boolean } = {}): FeedQuery {
-  const has = (key: string) => input instanceof URLSearchParams ? input.has(key) : input[key] !== undefined;
+  const get = (key: string) => input instanceof URLSearchParams ? input.get(key) ?? undefined : input[key];
+  const has = (key: string) => get(key) !== undefined;
   const explicitDates = query.dates.kind === "date" || query.dates.kind === "range" || ["date", "from", "to", "when"].some(has);
   // A legacy summary-only link now sets the date for the entire view.
   const { summary, grouping: previousGrouping, ...scope } = query; void previousGrouping;
   const dates: DateSelection = dated || explicitDates ? query.dates : summary ? { kind: summary } : matchFeedPageDefaults.dates;
   const grouping = parseFeedPageGrouping(input);
   const defaultWindow = !query.zone && !query.time && !query.interval && !["tz", "timeFrom", "timeTo"].some(has);
-  const requiresOdds = query.picks !== "forecast" || !!query.pricedFixturesOnly || !!query.oddsRequired;
-  return matchesOddsScope({ ...scope,
+  const pageQuery = { ...scope,
     pageSize: matchFeedPageDefaults.pageSize,
     dates,
     ...(defaultWindow && { matchWindow: matchFeedPageDefaults.matchWindow }),
     ...(grouping ? { grouping } : {}),
     sort: has("sort") || has("dir") ? query.sort : matchFeedPageDefaults.sort,
-  }, requiresOdds);
+  };
+  const nativeDefault = get("defaultOddsScope");
+  const inherited = !has("oddsRequired") && (
+    query.picks === "forecast" && nativeDefault === (query.pricedFixturesOnly ? "checked" : "unchecked")
+    || !has("picks") && !has("priced"));
+  return inherited ? withDefaultMatchesOdds(pageQuery, today)
+    : matchesOddsScope(pageQuery, query.picks !== "forecast" || !!query.pricedFixturesOnly || !!query.oddsRequired);
 }
 
 /** The Matches checkbox controls the priced official cohort, including for guests. */
 export function matchesOddsScope(query: FeedQuery, required: boolean): FeedQuery {
   const scope = { ...query, picks: required ? "best" as const : "forecast" as const };
   delete scope.oddsRequired;
+  delete scope.includeScheduled;
+  delete scope.defaultOddsScope;
   if (required) scope.pricedFixturesOnly = true;
   else delete scope.pricedFixturesOnly;
   return scope;
+}
+
+export function allowsScheduledMatches(query: FeedQuery, today: ReportingDate): boolean {
+  return (query.status === "all" || query.status === "scheduled") && !query.result
+    && query.sort.by !== "probability" && !searchesPredictionOutcomes(query)
+    && resolveFeedDates(query, today).startDate > today;
+}
+
+export function withDefaultMatchesOdds(query: FeedQuery, today: ReportingDate): FeedQuery {
+  const scope = { ...matchesOddsScope(query, true), defaultOddsScope: true as const };
+  if (!allowsScheduledMatches(query, today)) return scope;
+  delete scope.pricedFixturesOnly;
+  return { ...scope, picks: "all", includeScheduled: true };
 }
 
 export function isAnyMarkets(markets: readonly MarketFamily[]): boolean {
@@ -472,6 +500,7 @@ export function serializeFeedQuery(query: FeedQuery, today: ReportingDate): URLS
   if (odds !== null) result.set("odds", formatOddsRange(odds));
   if (query.oddsRequired === true) result.set("oddsRequired", "1");
   if (query.pricedFixturesOnly === true) result.set("priced", "1");
+  if (query.includeScheduled === true) result.set("includeScheduled", "1");
   if (query.picks === "best" || query.picks === "forecast" || query.picks === "only") result.set("picks", query.picks);
   else if (query.picks !== "all") fail();
   if (query.sort.by !== "kickoff") result.set("sort", query.sort.by);
@@ -488,7 +517,7 @@ export function serializeFeedQuery(query: FeedQuery, today: ReportingDate): URLS
       checked.probability.min !== query.probability.min || checked.probability.max !== query.probability.max ||
       checked.probability.minExclusive !== query.probability.minExclusive ||
       checked.minimumConfidence !== query.minimumConfidence || checked.oddsRequired !== query.oddsRequired ||
-      checked.pricedFixturesOnly !== query.pricedFixturesOnly || checked.matchWindow !== query.matchWindow ||
+      checked.pricedFixturesOnly !== query.pricedFixturesOnly || checked.includeScheduled !== query.includeScheduled || checked.matchWindow !== query.matchWindow ||
       checked.odds?.min !== odds?.min || checked.odds?.max !== odds?.max || checked.picks !== query.picks ||
       checked.zone !== (query.zone ?? query.time?.zone)) fail();
   return result;
@@ -496,8 +525,11 @@ export function serializeFeedQuery(query: FeedQuery, today: ReportingDate): URLS
 
 export function feedQueryHref(query: FeedQuery, today: ReportingDate): string {
   const parameters = serializeFeedQuery(query, today);
-  // Keep the unrestricted recommendation choice explicit in existing page links.
-  if (query.picks === "all") parameters.set("picks", "all");
+  if (query.defaultOddsScope) {
+    parameters.delete("picks");
+    parameters.delete("priced");
+    parameters.delete("includeScheduled");
+  } else if (query.picks === "all") parameters.set("picks", "all");
   const dates = query.dates;
   let path = `/${resolveLocale(query.locale)}`;
   if (!query.interval && (dates.kind === "date" || dates.kind === "range")) {

@@ -23,7 +23,7 @@ function emptyView(): LoadedView {
 function normalizeQuery(query: FeedQuery, today: FeedState["today"]): FeedQuery {
   const parsed = parseFeedQuery(serializeFeedQuery(query, today), { today, locale: query.locale, providerOdds: true });
   const grouping = feedGroupingPreference(query.grouping);
-  return grouping ? { ...parsed, grouping } : parsed;
+  return { ...parsed, ...(grouping && { grouping }), ...(query.defaultOddsScope && { defaultOddsScope: true }) };
 }
 function normalizeDraft(query: FeedQuery, today: FeedState["today"]): FeedQuery {
   return { ...normalizeQuery({ ...query, search: "" }, today), search: query.search };

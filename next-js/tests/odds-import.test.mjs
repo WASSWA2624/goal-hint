@@ -12,7 +12,7 @@ import { assertValidatedOdds, authorizeOddsRequest, oddsPolicyHash, oddsPricePag
   validateOddsObservation } from '../src/server/odds/odds-input.ts';
 import { createOddsJobDefinitions, latestOddsSlot, ODDS_CATALOG_TYPE, ODDS_HISTORY_TYPE, ODDS_IMPORT_TYPE, ODDS_JOB_TIMEOUT_MS, ODDS_PROVIDER_WINDOW_MS, ODDS_SWEEP_MS,
   oddsCatalogEnvelope, oddsHistoryScheduleEnvelopes, oddsHistoryScopeId, oddsImportEnvelope, oddsJobOutcome, oddsQuotaAllows, oddsScheduleEnvelopes, oddsSlotDates,
-  oddsSlotEnvelopes, releasedBatchOddsDates } from '../src/server/odds/odds-jobs.ts';
+  oddsSlotEnvelopes, releasedBatchOddsSlot } from '../src/server/odds/odds-jobs.ts';
 import { canonicalOddsValues, oddsValuesHash, storedOddsBatchSchema } from '../src/server/odds/odds-mysql-store.ts';
 import { createOddsReconciliationCandidates, createOddsReconciliationJob, latestOddsReconciliationSlot, oddsReconciliationDue, oddsReconciliationEnvelope,
   ODDS_RECONCILIATION_FIXTURE_LIMIT, PRE_MATCH_BATCH_ODDS_FIXTURE_LIMIT, preMatchOddsCoverage } from '../src/server/odds/odds-reconciliation.ts';
@@ -870,32 +870,35 @@ function oddsJobHarness(options = {}) {
 }
 const EXPIRED = { status: 'failed', reason: 'eligibility-expired', retryable: false };
 
-test('batch odds sweeps cover the released kickoff dates and reject out-of-scope queued work', async () => {
-  const date = '2026-10-11', overnight = '2026-10-12';
+test('batch mode protects the overnight window and runs future odds sweeps after release', async () => {
+  const date = '2026-10-11', far = '2026-10-25';
   const regular = preMatchBatchWindow(date), exception = preMatchBatchWindow(date, date);
-  const during = (window, at) => releasedBatchOddsDates(window, latestOddsSlot(at), ODDS_SWEEP_MS, at);
-  assert.deepEqual(during(regular, regular.releaseAt - 1), []);
-  assert.deepEqual(during(regular, NOW), [date, overnight]);
-  assert.deepEqual(during(exception, exception.releaseAt - 1), []);
-  assert.deepEqual(during(exception, exception.releaseAt), [date, overnight]);
+  const during = (window, at) => releasedBatchOddsSlot(window, latestOddsSlot(at), ODDS_SWEEP_MS, at);
+  assert.equal(during(regular, regular.releaseAt - 1), false);
+  assert.equal(during(regular, NOW), true);
+  assert.equal(during(exception, exception.releaseAt - 1), false);
+  assert.equal(during(exception, exception.releaseAt), true);
 
   const crossingSlot = Date.parse('2026-10-11T20:00:00Z');
-  assert.deepEqual(releasedBatchOddsDates(regular, crossingSlot, 4 * HOUR, crossingSlot + 60_000), [],
+  assert.equal(releasedBatchOddsSlot(regular, crossingSlot, 4 * HOUR, crossingSlot + 60_000), false,
     'a slot must end by Kampala midnight');
 
-  const h = oddsJobHarness({ allowPriceImport: (slot, queuedDate) => releasedBatchOddsDates(
-    preMatchBatchWindow(getReportingDate(h.state.at)), slot, ODDS_SWEEP_MS, h.state.at).includes(queuedDate) });
+  const schedule = oddsScheduleEnvelopes(NOW, 7, undefined, { providerLookahead: true });
+  const importDates = new Set(schedule.slice(1).map(({ payload }) => payload.date));
+  const h = oddsJobHarness({ allowPriceImport: (slot, queuedDate) => releasedBatchOddsSlot(
+    preMatchBatchWindow(getReportingDate(h.state.at)), slot, ODDS_SWEEP_MS, h.state.at) && importDates.has(queuedDate) });
   const eligible = (payload) => h.importJob.eligible(payload, h.context.signal);
-  const todayJob = oddsImportEnvelope(NOW, date, 0), overnightJob = oddsImportEnvelope(NOW, overnight, 1);
-  assert.equal(await eligible(todayJob.payload), true);
-  assert.equal(await eligible(overnightJob.payload), true);
-  assert.equal(await eligible(oddsImportEnvelope(NOW, DATE, 2).payload), false, 'a distant queued date is outside the released kickoff set');
-  assert.deepEqual(await h.importJob.handle(overnightJob.payload, h.context), { status: 'succeeded' });
-  assert.deepEqual(h.calls.map(({ date }) => date), [overnight]);
+  const futureJob = schedule.find(({ payload }) => payload.date === far);
+  assert.ok(futureJob);
+  assert.equal(await eligible(oddsImportEnvelope(NOW, date, 0).payload), true);
+  assert.equal(await eligible(futureJob.payload), true);
+  assert.equal(await eligible(oddsImportEnvelope(NOW, '2026-10-26', 6).payload), false, 'a queued date beyond the horizon stays outside scope');
+  assert.deepEqual(await h.importJob.handle(futureJob.payload, h.context), { status: 'succeeded' });
+  assert.deepEqual(h.calls.map(({ date }) => date), [far]);
 
-  h.state.at = overnightJob.expiresAt;
-  assert.equal(await eligible(overnightJob.payload), false, 'a delayed attempt cannot run after its slot');
-  assert.deepEqual(await h.importJob.handle(overnightJob.payload, h.context), EXPIRED);
+  h.state.at = futureJob.expiresAt;
+  assert.equal(await eligible(futureJob.payload), false, 'a delayed attempt cannot run after its slot');
+  assert.deepEqual(await h.importJob.handle(futureJob.payload, h.context), EXPIRED);
   assert.equal(h.calls.length, 1);
 });
 

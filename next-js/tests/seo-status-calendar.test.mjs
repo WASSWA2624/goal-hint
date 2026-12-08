@@ -145,7 +145,9 @@ test('Matches page defaults reach the stored read while retaining viewer eligibi
         resolveAccess: async () => ({ tier, signedIn: false, mode: tier === 'full' ? 'off' : 'free' }),
         read: async (input) => { storedQuery = parseFeedQuery(input, { today }); throw new MatchFeedError('rate-limited'); } });
       const rendered = view(await page.Page(props({}, parameters)), 'MatchFeedPage');
-      assert.deepEqual(storedQuery, rendered.query, 'The rendered controls and stored read use the same effective query.');
+      const { defaultOddsScope, ...renderedQuery } = rendered.query;
+      assert.equal(defaultOddsScope, parameters.picks ? undefined : true);
+      assert.deepEqual(storedQuery, renderedQuery, 'The rendered controls and stored read use the same effective query.');
       assert.deepEqual(storedQuery.dates, { kind: parameters.when ?? 'today' });
       assert.deepEqual(storedQuery.sort, { by: parameters.sort ?? 'live-first', direction: 'desc' });
       assert.equal(storedQuery.picks, 'best');
@@ -162,9 +164,25 @@ test('the archive uses the default feed order and accepts an explicit latest-fir
     const page = feed({ dated: true, policy: closed,
       read: async (input) => { storedQuery = parseFeedQuery(input, { today }); throw new MatchFeedError('rate-limited'); } });
     const rendered = view(await page.Page(props({ date: '2026-10-25' }, parameters)), 'MatchFeedPage');
-    assert.deepEqual(storedQuery, rendered.query);
+    const { defaultOddsScope, ...renderedQuery } = rendered.query;
+    assert.equal(defaultOddsScope, true);
+    assert.deepEqual(storedQuery, renderedQuery);
     assert.deepEqual(storedQuery.dates, { kind: 'date', date: '2026-10-25' });
     assert.deepEqual(storedQuery.sort, { by: parameters.sort ?? 'live-first', direction: 'desc' });
+  }
+});
+
+test('a future named Matches date sends the mixed fixture scope to the stored read', async () => {
+  for (const parameters of [{}, { priced: '1' }]) {
+    let storedQuery;
+    const route = feed({ dated: true, policy: closed,
+      read: async (input) => { storedQuery = parseFeedQuery(input, { today }); throw new MatchFeedError('rate-limited'); } });
+    const rendered = view(await route.Page(props({ date: '2026-10-28' }, parameters)), 'MatchFeedPage');
+    const { defaultOddsScope, ...renderedQuery } = rendered.query;
+    assert.deepEqual(storedQuery, renderedQuery);
+    assert.equal(defaultOddsScope, parameters.priced ? undefined : true);
+    assert.equal(storedQuery.includeScheduled, parameters.priced ? undefined : true);
+    assert.equal(storedQuery.picks, parameters.priced ? 'best' : 'all');
   }
 });
 

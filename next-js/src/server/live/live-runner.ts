@@ -6,6 +6,7 @@ import { membersPurgeFor } from "../members/purge.ts";
 import { randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { calendarRules, getReportingDate, getReportingDayBounds, utcInstantFromEpochMilliseconds } from "../../domain/calendar.ts";
+import { preMatchBatchMayRelease } from "../../domain/pre-match-batch.ts";
 import type { RuntimePolicy } from "../config/runtime-policy.ts";
 import { historyImportEnvelopes, latestHistoryImportSlot } from "../football/history-import-jobs.ts";
 import { forecastHistoryEnvelope, latestForecastHistorySlot } from "../football/forecast-history-preparation.ts";
@@ -15,8 +16,7 @@ import { createJobRegistry } from "../jobs/job-registry.ts";
 import { createJobWorker } from "../jobs/job-worker.ts";
 import { resultCadence } from "../results/result-sync-policy.ts";
 import { DAILY_SELECTION_TYPE, dailySelectionEnvelope, HOURLY_SELECTION_TYPE, hourlySelectionEnvelope, latestHourlySelectionOccurrence } from "../selection/selection-trigger.ts";
-import { latestOddsSlot, oddsCatalogEnvelope, oddsHistoryScheduleEnvelopes, oddsImportEnvelope, oddsScheduleEnvelopes,
-  releasedBatchOddsDates } from "../odds/odds-jobs.ts";
+import { latestOddsSlot, oddsHistoryScheduleEnvelopes, oddsScheduleEnvelopes, releasedBatchOddsSlot } from "../odds/odds-jobs.ts";
 import { latestOddsReconciliationSlot, oddsReconciliationEnvelope } from "../odds/odds-reconciliation.ts";
 import { dueSlipOddsRefreshSlot, slipOddsRefreshEnvelope } from "../odds/slip-odds-refresh-slot.ts";
 import { latestTeamCodesSlot, teamCodesEnvelope, TEAM_CODES_SLOT_MS } from "../teams/team-code-jobs.ts";
@@ -166,15 +166,17 @@ async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () =
       }
       const enrichmentMultiplier = capacity?.enrichmentMultiplier ?? 1;
       const occurrence = latestSelectionOccurrence(now);
+      const batch = runtime.preMatchBatch?.windowForDate(getReportingDate(utcInstantFromEpochMilliseconds(now)));
+      const rollingWorkAllowed = !batch || preMatchBatchMayRelease(batch, now);
       if (!runtime.preMatchBatch && occurrence !== scheduled) {
         try {
           const job = await runtime.queue.enqueue(dailySelectionEnvelope(occurrence, selectionTriggerBounds));
           scheduled = occurrence; log({ event: "selection-scheduled", scheduledFor: new Date(occurrence).toISOString(), state: job.state });
         } catch (error) { log({ event: "selection-schedule-failed", reason: reason(error) }); }
       }
-      if (!runtime.preMatchBatch && runtime.hourlySelectionEnabled) {
+      if (rollingWorkAllowed && runtime.hourlySelectionEnabled) {
         const slot = latestHourlySelectionOccurrence(now);
-        if (slot !== null && slot !== hourlyScheduled) {
+        if (slot !== null && slot !== hourlyScheduled && (!batch || preMatchBatchMayRelease(batch, slot))) {
           try {
             const job = await runtime.queue.enqueue(hourlySelectionEnvelope(slot, selectionTriggerBounds));
             hourlyScheduled = slot;
@@ -193,14 +195,14 @@ async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () =
           } catch (error) { log({ event: "current-context-schedule-failed", reason: reason(error) }); }
         }
       }
-      if (!runtime.preMatchBatch && runtime.enrichment.forecastHistoryEnabled && capacity?.archiveAllowed !== false) {
+      if (rollingWorkAllowed && runtime.enrichment.forecastHistoryEnabled && capacity?.archiveAllowed !== false) {
         const slot = latestForecastHistorySlot(now);
         if (slot !== forecastHistoryScheduled) try {
           await runtime.enrichment.registry.enqueue(runtime.queue, forecastHistoryEnvelope(slot));
           forecastHistoryScheduled = slot;
         } catch (error) { log({ event: "forecast-history-schedule-failed", reason: reason(error) }); }
       }
-      if (!runtime.preMatchBatch && runtime.forecastRecovery) {
+      if (rollingWorkAllowed && runtime.forecastRecovery) {
         const slot = Math.floor(now / FORECAST_RECOVERY_INTERVAL_MS);
         if (slot !== recoveredForecastSlot) try {
           const report = await runtime.forecastRecovery.run();
@@ -213,15 +215,11 @@ async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () =
       if (runtime.odds.enabled) {
         const sweepMs = runtime.odds.sweepMs;
         const slot = latestOddsSlot(now, sweepMs);
-        const batch = runtime.preMatchBatch?.windowForDate(getReportingDate(utcInstantFromEpochMilliseconds(now)));
-        const batchDates = batch ? releasedBatchOddsDates(batch, slot, sweepMs, now) : [];
         if (slot !== oddsScheduled && now >= slot + ODDS_SWEEP_OFFSET_MS && slot % (sweepMs * enrichmentMultiplier) === 0 &&
-            (!runtime.preMatchBatch || batchDates.length > 0)) {
+            (!batch || releasedBatchOddsSlot(batch, slot, sweepMs, now))) {
           try {
-            const envelopes = batch ? [oddsCatalogEnvelope(now), ...batchDates.map((date, offset) =>
-              oddsImportEnvelope(slot, date, offset, runtime.odds.bookmakerScope, sweepMs))]
-              : oddsScheduleEnvelopes(now, runtime.odds.horizonDays, runtime.odds.bookmakerScope,
-                { sweepMs, ...(runtime.odds.recoveryEnabled ? { providerLookahead: true } : {}) });
+            const envelopes = oddsScheduleEnvelopes(now, runtime.odds.horizonDays, runtime.odds.bookmakerScope,
+              { sweepMs, ...(runtime.odds.recoveryEnabled ? { providerLookahead: true } : {}) });
             for (const envelope of envelopes) await runtime.queue.enqueue(envelope);
             oddsScheduled = slot; log({ event: "odds-scheduled", slot: new Date(slot).toISOString(), dates: envelopes.length - 1 });
           } catch (error) { log({ event: "odds-schedule-failed", reason: reason(error) }); }
@@ -245,7 +243,7 @@ async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () =
           const interval = runtime.odds.reconciliationMs;
           const targetSlot = latestOddsReconciliationSlot(now, interval);
           if (targetSlot !== oddsReconciliationScheduled && Math.floor(targetSlot / interval) % enrichmentMultiplier === 0 &&
-              (!runtime.preMatchBatch || batch && releasedBatchOddsDates(batch, targetSlot, interval, now).length > 0)) {
+              (!runtime.preMatchBatch || batch && releasedBatchOddsSlot(batch, targetSlot, interval, now))) {
             try {
               const job = await runtime.enrichment.registry.enqueue(runtime.queue, oddsReconciliationEnvelope(targetSlot, interval));
               oddsReconciliationScheduled = targetSlot;

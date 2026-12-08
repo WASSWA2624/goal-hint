@@ -37,13 +37,11 @@ const envelopeBounds = Object.freeze({ maxAttempts: 8, timeoutMs: ODDS_JOB_TIMEO
 /** The latest slot start at or before now. */
 export function latestOddsSlot(now: number, sweepMs = ODDS_SWEEP_MS): number { return Math.floor(now / sweepMs) * sweepMs; }
 
-/** Reprice the released kickoff set, including its part of the next calendar date. */
-export function releasedBatchOddsDates(window: PreMatchBatchWindow, slot: number, sweepMs: number, now: number): readonly string[] {
+/** Allow rolling price jobs after release and inside the same reporting day and slot. */
+export function releasedBatchOddsSlot(window: PreMatchBatchWindow, slot: number, sweepMs: number, now: number): boolean {
   const { startInclusive, endExclusive } = getReportingDayBounds(window.date);
-  if (!preMatchBatchMayRelease(window, now) || slot < startInclusive || now < slot ||
-      now >= slot + sweepMs || slot + sweepMs > endExclusive) return [];
-  const lastDate = getReportingDate(utcInstantFromEpochMilliseconds(window.endKickoffExclusive - 1));
-  return lastDate === window.date ? [window.date] : [window.date, lastDate];
+  return preMatchBatchMayRelease(window, now) && slot >= startInclusive && now >= slot &&
+    now < slot + sweepMs && slot + sweepMs <= endExclusive;
 }
 /** EAT reporting dates swept from one slot: today first, up to the horizon. */
 export function oddsSlotDates(slot: number, horizonDays: number): string[] {
@@ -129,7 +127,7 @@ export type OddsJobDependencies = Readonly<{
   policy: () => OddsPolicy;
   /** False on plans without spare ordinary quota, or when the owner keeps imports off. */
   enabled: () => boolean;
-  /** A batch worker accepts only date sweeps inside its released kickoff window. */
+  /** Optional date and slot boundaries for scheduled price imports. */
   allowPriceImport?: (slot: number, date: string) => boolean;
   /** Counters of the open provider day, or null while no provider day is open (the UTC rollover is settling). */
   usage: () => Promise<OddsQuotaUsage | null>;

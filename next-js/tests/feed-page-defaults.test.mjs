@@ -5,7 +5,7 @@ import { applyFeedDraft, resetFeedFilters, selectFeedDates, selectFeedStatus } f
 import { compileFeedFilterDraft, feedFilterDraft, selectFeedFilterDraftDays } from "../src/domain/feed-filter-draft.ts";
 import { defaultFeedGrouping, selectFeedGrouping } from "../src/domain/feed-grouping-preference.ts";
 import { feedDateNavigation } from "../src/domain/feed-date-navigation.ts";
-import { feedPerformanceApiHref } from "../src/domain/feed-performance-summary.ts";
+import { feedPerformanceApiHref, selectFeedSummaryResult } from "../src/domain/feed-performance-summary.ts";
 import { feedPageApiHref, feedPageHref } from "../src/domain/feed-pagination.ts";
 import { deviceFeedEntryHref } from "../src/domain/device-feed.ts";
 import { feedDiscovery } from "../src/domain/discovery.ts";
@@ -109,6 +109,48 @@ test("clearing Odds required survives reload, date navigation and continuation w
   assert.equal(page("picks=forecast&priced=1").picks, "best");
   assert.equal(resetFeedFilters(reloaded).picks, "best");
   assert.equal(resetFeedFilters(reloaded).pricedFixturesOnly, true);
+});
+
+test("future dates list known fixtures by default and carry the schedule scope across paging", () => {
+  const todayPage = page(), tomorrow = { kind: "tomorrow" };
+  const follow = (query) => page(new URL(feedQueryHref(selectFeedDates(query, tomorrow, today), today), "https://example.test").searchParams);
+  const upcoming = follow(todayPage);
+  assert.equal(upcoming.includeScheduled, true);
+  assert.equal(upcoming.pricedFixturesOnly, undefined);
+  assert.equal(page("date=2026-10-30").includeScheduled, true);
+  assert.equal(page("from=2026-10-28&to=2026-10-30").includeScheduled, true);
+  assert.equal(page("when=next-3-days").includeScheduled, undefined);
+  assert.equal(page("date=2026-10-27").includeScheduled, undefined);
+  const wire = new URL(feedPageApiHref(upcoming, today, 2), "https://example.test").searchParams;
+  assert.equal(wire.get("date"), "2026-10-28");
+  assert.equal(wire.get("matchWindow"), "1");
+  assert.equal(wire.get("includeScheduled"), "1");
+  assert.equal(wire.get("page"), "2");
+  assert.equal(parse(wire).includeScheduled, true);
+  assert.throws(() => parse("when=tomorrow&picks=best&includeScheduled=1"));
+
+  for (const filters of ["priced=1", "picks=best", "prob=50-100", "confidence=50", "result=pending",
+    "market=total-goals", "marketPick=match-result:home-win", "sort=probability", "status=finished"]) {
+    assert.equal(page(`when=tomorrow&${filters}`).includeScheduled, undefined, filters);
+  }
+  assert.equal(follow(matchesOddsScope(todayPage, true)).pricedFixturesOnly, true);
+  assert.equal(follow(matchesOddsScope(todayPage, false)).picks, "forecast");
+  assert.equal(follow(upcoming).includeScheduled, true);
+  for (const input of ["when=tomorrow&picks=forecast&priced=1&defaultOddsScope=checked",
+    "when=tomorrow&picks=forecast&defaultOddsScope=unchecked"]) {
+    const parameters = new URLSearchParams(input);
+    const parsed = new URLSearchParams(parameters);
+    parsed.delete("defaultOddsScope");
+    assert.equal(applyFeedPageDefaults(parse(parsed), parameters, today).includeScheduled, true);
+  }
+  const edited = compileFeedFilterDraft({ ...feedFilterDraft(upcoming, today, "Africa/Kampala"),
+    probability: { min: "65", max: "" } }, today, false);
+  assert.equal(edited.includeScheduled, undefined);
+  assert.equal(edited.picks, "best");
+  assert.equal(new URL(feedPerformanceApiHref(upcoming, today), "https://example.test").searchParams.get("picks"), "best");
+  const result = selectFeedSummaryResult(upcoming, "pending");
+  assert.equal(page(new URL(feedQueryHref(result, today), "https://example.test").searchParams).includeScheduled, undefined);
+  assert.equal(makeStore({ query: upcoming, today, data: null }).getState().feed.query.defaultOddsScope, true);
 });
 
 test("changes to other Matches filters preserve the optional odds scope and explicit price range", () => {
