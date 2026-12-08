@@ -324,6 +324,26 @@ test('MySQL preserves legacy slips and seals independent staged bands before cut
   const replayed = await recoverBestSlips(recovery, recoveryWindow, recoverySignal, preview.planHash);
   assert.ok(replayed.bands.every(({ existing, published }) => existing === 1 && published === 0));
 
+  const rollingDay = addReportingDays(recoveryDay, 1), rollingWindow = preMatchBatchWindow(rollingDay);
+  decisionAt = rollingWindow.deadlineAt - 1_000;
+  const mixedLegs = [];
+  for (const [index, odds] of ['1.50', '1.60', '2.50'].entries()) {
+    mixedLegs.push(pricedEditorialSelection(index, { ...await scheduledFixture(), odds, at: decisionAt, probability,
+      bookmakerId: [8, 11, 19][index], kickoffAt: rollingWindow.firstKickoffAt + index * bestSlipPublicationIntervalMs }));
+  }
+  const mixed = { ...additionalSlip, id: 'rolling-mixed-books', totalOdds: '6.00', selections: mixedLegs };
+  const rollingInput = { ...hourly, day: rollingDay, oddsBand: '5-10', hourAt: bestSlipPublicationHour(decisionAt).hourAt,
+    slips: [mixed], staged: true, independentBands: true, stagedVersion: 4, runId, commitBefore: rollingWindow.deadlineAt };
+  await assert.rejects(() => store.append({ ...rollingInput, stagedVersion: undefined }), /invalid-input/u);
+  assert.deepEqual(await store.append(rollingInput), { status: 'published', appended: 1 });
+  const mixedView = (await store.day(rollingDay, false, '5-10')).slips[0];
+  assert.deepEqual(mixedView.slip.selections.map(({ odds, bookmaker }) => [odds, bookmaker.id]),
+    mixedLegs.map(({ odds, bookmaker }) => [odds, bookmaker.id]));
+  const [seal] = await root.query(`SELECT JSON_UNQUOTE(JSON_EXTRACT(bodyJson,'$.stagedPlan.runId')) AS runId,
+    JSON_UNQUOTE(JSON_EXTRACT(bodyJson,'$.stagedPlan.version')) AS version FROM DailyBestSlipAppendBatch WHERE publicationId = ?`,
+    [slipPublicationIdentity(rollingDay, '5-10')]);
+  assert.deepEqual({ ...seal }, { runId, version: '4' });
+
   await assert.rejects(root.query('DELETE FROM DailyBestSlipAppendBatch'), /batches are immutable/u);
   await assert.rejects(root.query('DELETE FROM DailyBestSlipCombination'), /membership is immutable/u);
   await assert.rejects(root.query(`INSERT INTO DailySlipPublication(id,eatDate,oddsBand,publishedAt,modelId,bodyJson,integrity)

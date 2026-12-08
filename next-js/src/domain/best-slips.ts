@@ -138,16 +138,16 @@ export function compareAutomaticBestSlipTiming(left: AutomaticBestSlipPriority, 
     left.window.start - right.window.start;
 }
 
-type BookFixturePrices = Map<number, Map<string, { lowest: bigint; highest: bigint }>>;
+type SearchPoolFixturePrices = Map<number, Map<string, { lowest: bigint; highest: bigint }>>;
 
-/** Exact price bounds per book and distinct fixture give a safe range of search depths. */
-function stagedBandDepths(pricesByBook: BookFixturePrices, releasedBooks: ReadonlySet<number>,
+/** Exact price bounds per search pool and distinct fixture give a safe range of search depths. */
+function stagedBandDepths(pricesByPool: SearchPoolFixturePrices, releasedPools: ReadonlySet<number>,
   { minimum, maximum, exclusiveMaximum }: ReturnType<typeof bestSlipExactRange>) {
   const scale = 10_000n, lower = BigInt(minimum), upper = BigInt(maximum);
-  const books = new Set<number>();
+  const pools = new Set<number>();
   let teamsMin = Infinity, teamsMax = 0;
-  for (const [book, prices] of pricesByBook) {
-    if (!releasedBooks.has(book)) continue;
+  for (const [pool, prices] of pricesByPool) {
+    if (!releasedPools.has(pool)) continue;
     const highest = [...prices.values()].sort((a, b) => a.highest > b.highest ? -1 : a.highest < b.highest ? 1 : 0);
     const lowest = [...prices.values()].sort((a, b) => a.lowest < b.lowest ? -1 : a.lowest > b.lowest ? 1 : 0);
     let denominator = 1n, high = 100n, low = 100n, first = 0, last = 0;
@@ -160,18 +160,18 @@ function stagedBandDepths(pricesByBook: BookFixturePrices, releasedBooks: Readon
       last = index + 1;
     }
     if (!first) continue;
-    books.add(book);
+    pools.add(pool);
     teamsMin = Math.min(teamsMin, first);
     teamsMax = Math.max(teamsMax, last);
   }
-  return { books, teamsMin, teamsMax };
+  return { pools, teamsMin, teamsMax };
 }
 
-/** Rank same-book combinations whose first kickoff is within the slot's release horizon. */
+/** Rank combinations whose first kickoff is within the slot's release horizon. */
 export function buildHourlyBestSlips(day: ReportingDate, band: BestSlipOddsBand, capacity: number, asOf: number,
-  editorial: Omit<EditorialSlipSearch, "exclusiveMaximum" | "combinationIdentity">, priorCombinations: ReadonlySet<string>,
+  editorial: Omit<EditorialSlipSearch, "exclusiveMaximum" | "combinationIdentity" | "allowMixedBookmakers">, priorCombinations: ReadonlySet<string>,
   releaseLookaheadMs = bestSlipPreferredKickoffWindowMs,
-  options: BestSlipBandPolicy & Readonly<{ includeAlternatives?: boolean }> = {}): HourlyBestSlipResult {
+  options: BestSlipBandPolicy & Readonly<{ includeAlternatives?: boolean; allowMixedBookmakers?: boolean }> = {}): HourlyBestSlipResult {
   const { startInclusive, endExclusive } = bestSlipFixtureWindow(day);
   const latestFirstKickoffAt = asOf + releaseLookaheadMs;
   const exactRange = bestSlipExactRange(band);
@@ -179,8 +179,9 @@ export function buildHourlyBestSlips(day: ReportingDate, band: BestSlipOddsBand,
   type SelectionSupport = { minimumPrice: bigint; bookmakers: Set<number> };
   const eligible: SlipSelection[] = [], supportByOutcome = new Map<string, SelectionSupport>();
   const selectionSupport = new Map<SlipSelection, SelectionSupport>();
-  const pricesByBook: BookFixturePrices | undefined = options.independentBands ? new Map() : undefined;
-  const releasedBooks = new Set<number>();
+  const pricesByPool: SearchPoolFixturePrices | undefined = options.independentBands ? new Map() : undefined;
+  const releasedPools = new Set<number>();
+  const searchPool = (bookmakerId: number) => options.allowMixedBookmakers ? 0 : bookmakerId;
   for (const selection of editorial.selections) {
     const { fixtureId, kickoffAt, bookmaker, offer } = selection;
     if (editorial.priorFixtures?.has(fixtureId) || kickoffAt < startInclusive || kickoffAt >= endExclusive
@@ -195,18 +196,19 @@ export function buildHourlyBestSlips(day: ReportingDate, band: BestSlipOddsBand,
     supportByOutcome.set(key, support);
     selectionSupport.set(selection, support);
     eligible.push(selection);
-    if (pricesByBook && (exactRange.exclusiveMaximum ? price < upperPrice : price <= upperPrice)) {
-      if (kickoffAt <= latestFirstKickoffAt) releasedBooks.add(bookmaker.id);
-      const prices = pricesByBook.get(bookmaker.id) ?? new Map();
+    if (pricesByPool && (exactRange.exclusiveMaximum ? price < upperPrice : price <= upperPrice)) {
+      const pool = searchPool(bookmaker.id);
+      if (kickoffAt <= latestFirstKickoffAt) releasedPools.add(pool);
+      const prices = pricesByPool.get(pool) ?? new Map();
       const previous = prices.get(fixtureId);
       prices.set(fixtureId, {
         lowest: previous && previous.lowest < price ? previous.lowest : price,
         highest: previous && previous.highest > price ? previous.highest : price,
       });
-      pricesByBook.set(bookmaker.id, prices);
+      pricesByPool.set(pool, prices);
     }
   }
-  const depths = pricesByBook && stagedBandDepths(pricesByBook, releasedBooks, exactRange);
+  const depths = pricesByPool && stagedBandDepths(pricesByPool, releasedPools, exactRange);
   // The shared search creates each combination in kickoff order.
   const firstKickoff = (slip: BuiltSlip) => slip.selections[0]!.kickoffAt;
   function summarize(slip: BuiltSlip) {
@@ -241,7 +243,8 @@ export function buildHourlyBestSlips(day: ReportingDate, band: BestSlipOddsBand,
   };
   let priorCombinationConflicts = 0;
   const { editorialSearch, ...result } = buildSlips({ ...bestSlipDailyCriteria(day, band, options),
-    ...(depths?.books.size && { teamsMin: depths.teamsMin, teamsMax: depths.teamsMax }), dateTo: addReportingDays(day, 1),
+    ...(depths?.pools.size && { teamsMin: depths.teamsMin, teamsMax: depths.teamsMax }), dateTo: addReportingDays(day, 1),
+    ...(options.allowMixedBookmakers && capacity === 1 && { reuse: true }),
     markets: [...slipMarketFamilies], slips: capacity }, [], asOf, {
     accepts: (slip) => {
       if (firstKickoff(slip) > latestFirstKickoffAt) return false;
@@ -252,9 +255,10 @@ export function buildHourlyBestSlips(day: ReportingDate, band: BestSlipOddsBand,
       return true;
     },
     compare,
-  }, { editorial: { ...editorial, selections: depths ? eligible.filter(({ bookmaker }) => depths.books.has(bookmaker!.id)) : eligible,
+  }, { editorial: { ...editorial, selections: depths ? eligible.filter(({ bookmaker }) => depths.pools.has(searchPool(bookmaker!.id))) : eligible,
     prioritizeRank: true,
     latestFirstKickoffAt, searchAcrossKickoffs: true, includeAlternatives: options.includeAlternatives === true,
+    allowMixedBookmakers: options.allowMixedBookmakers === true,
     combinationIdentity: bestSlipCombinationIdentity, exclusiveMaximum: exactRange.exclusiveMaximum } });
   const slips = [...result.slips].sort(compare);
   if (!editorialSearch) return { ...result, slips };

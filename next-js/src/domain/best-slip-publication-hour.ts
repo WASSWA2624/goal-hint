@@ -20,6 +20,17 @@ export function stagedSlipKickoffAnchor(selections: readonly Readonly<{ kickoffA
     || index > 0 && kickoffAt < selections[index - 1]!.kickoffAt) ? null : anchor;
 }
 
+export const rollingStagedSlipPlanVersion = 4;
+
+/** The first half-hour owns the slip. Consecutive windows can supply legs within the same kickoff day. */
+export function rollingStagedSlipKickoffAnchor(selections: readonly Readonly<{ kickoffAt: number }>[], dayStart: number,
+  dayEnd: number): number | null {
+  const first = selections[0];
+  if (!first || selections.some(({ kickoffAt }, index) => !Number.isSafeInteger(kickoffAt)
+    || kickoffAt < dayStart || kickoffAt >= dayEnd || index > 0 && kickoffAt < selections[index - 1]!.kickoffAt)) return null;
+  return (slipKickoffWindowStart(first.kickoffAt, dayStart) - dayStart) / bestSlipPublicationIntervalMs;
+}
+
 export function bestSlipKickoffSpanMs(selections: readonly Readonly<{ kickoffAt: number }>[]): number {
   if (selections.length < 2) return 0;
   let earliest = selections[0]!.kickoffAt, latest = earliest;

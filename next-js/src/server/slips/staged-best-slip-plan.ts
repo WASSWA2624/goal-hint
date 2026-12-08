@@ -4,7 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import { automaticBestSlipOddsBands, bestSlipOddsBands } from "../../domain/best-slip-odds-bands.ts";
 import { bestSlipAppendBatchSize, bestSlipFixtureWindow, bestSlipPublicationHour, stagedBestSlipBandCapacity,
-  stagedSlipKickoffAnchor } from "../../domain/best-slip-publication-hour.ts";
+  rollingStagedSlipKickoffAnchor, rollingStagedSlipPlanVersion, stagedSlipKickoffAnchor } from "../../domain/best-slip-publication-hour.ts";
 import { addReportingDays, getReportingDate, utcInstantFromEpochMilliseconds, type ReportingDate } from "../../domain/calendar.ts";
 import { preMatchBatchAllowsWork, preMatchBatchIncludesKickoff, preMatchBatchMayRelease, type PreMatchBatchWindow } from "../../domain/pre-match-batch.ts";
 import type { BuiltSlip } from "../../domain/slip-builder.ts";
@@ -20,10 +20,10 @@ import { assertHistorySeal } from "../predictions/history-read.ts";
 import { provenTrue } from "../shared/authority-proof.ts";
 import { createDailySlipPublisher, type DailySlipPublicationResult, type StagedBandPublicationResult,
   type StagedBestSlipBatch } from "./daily-slip-publication.ts";
-import { createPublishedSlips } from "./published-slips.ts";
+import { validRollingStagedSlip, createPublishedSlips } from "./published-slips.ts";
 
 const maximumPlanBytes = 4 * 1024 * 1024;
-const planSchema = z.strictObject({ version: z.literal([1, 2, 3]), day: z.iso.date(), processJobId: jobHash, runId: z.uuid(),
+const planSchema = z.strictObject({ version: z.literal([1, 2, 3, rollingStagedSlipPlanVersion]), day: z.iso.date(), processJobId: jobHash, runId: z.uuid(),
   preparedAt: jobInstant, startAt: jobInstant, deadlineAt: jobInstant, releaseAt: jobInstant,
   firstKickoffAt: jobInstant, endKickoffExclusive: jobInstant,
   batches: z.array(z.strictObject({ oddsBand: z.enum(bestSlipOddsBands.map(({ id }) => id)),
@@ -40,20 +40,25 @@ const processJobId = (window: PreMatchBatchWindow) => durableJobId(preMatchBatch
 function parsePlan(input: unknown, window: PreMatchBatchWindow, jobId: string): Plan {
   const plan = planSchema.parse(input);
   const fixtures = new Set<string>(), bands = new Set<string>();
-  const { startInclusive } = bestSlipFixtureWindow(window.date);
+  const { startInclusive, endExclusive } = bestSlipFixtureWindow(window.date);
+  const rolling = plan.version === rollingStagedSlipPlanVersion;
   if (plan.day !== window.date || plan.processJobId !== jobId || plan.startAt !== window.startAt ||
       plan.deadlineAt !== window.deadlineAt || plan.releaseAt !== window.releaseAt ||
       plan.firstKickoffAt !== window.firstKickoffAt || plan.endKickoffExclusive !== window.endKickoffExclusive ||
-      !preMatchBatchAllowsWork(window, plan.preparedAt)) throw new Error("Invalid pre-match slip plan scope.");
+      rolling && window.mode !== "daily" || !preMatchBatchAllowsWork(window, plan.preparedAt)) throw new Error("Invalid pre-match slip plan scope.");
   for (const { oddsBand, slips } of plan.batches) {
     if (bands.has(oddsBand)) throw new Error("Duplicate pre-match slip band.");
     bands.add(oddsBand);
     if (plan.version === 1 && slips.length > bestSlipAppendBatchSize) throw new Error("Invalid legacy pre-match slip capacity.");
-    const reservedFixtures = plan.version === 3 ? new Set<string>() : fixtures;
+    const reservedFixtures = plan.version >= 3 ? new Set<string>() : fixtures;
     let previousAnchor = -1;
-    for (const { selections } of slips) {
+    for (const slip of slips) {
+      const { selections } = slip;
+      if (rolling && !validRollingStagedSlip(slip as BuiltSlip, window.date, oddsBand, plan.preparedAt))
+        throw new Error("Invalid pre-match slip offer evidence.");
       if (plan.version >= 2) {
-        const anchor = stagedSlipKickoffAnchor(selections, startInclusive);
+        const anchor = rolling ? rollingStagedSlipKickoffAnchor(selections, startInclusive, endExclusive)
+          : stagedSlipKickoffAnchor(selections, startInclusive);
         if (anchor === null || anchor <= previousAnchor)
           throw new Error("Invalid pre-match slip kickoff windows.");
         previousAnchor = anchor;
@@ -107,7 +112,8 @@ async function savePlan(dependencies: ProcessDependencies, window: PreMatchBatch
     const saved = await readPlan(tx, window);
     if (saved?.runId === dependencies.runId) return;
     if (saved) throw new Error("Conflicting pre-match slip plan run.");
-    const plan = parsePlan({ version: 3, day: window.date, processJobId: context.lease.jobId, runId: dependencies.runId, preparedAt, startAt: window.startAt,
+    const version = window.mode === "daily" ? rollingStagedSlipPlanVersion : 3;
+    const plan = parsePlan({ version, day: window.date, processJobId: context.lease.jobId, runId: dependencies.runId, preparedAt, startAt: window.startAt,
       deadlineAt: window.deadlineAt, releaseAt: window.releaseAt, firstKickoffAt: window.firstKickoffAt, endKickoffExclusive: window.endKickoffExclusive,
       batches }, window, processJobId(window));
     const text = evidenceSerialize(plan);
@@ -172,7 +178,8 @@ export async function activateBestSlipPlan({ database, verifyPublicOdds, now = D
       const input = { ...batch, day: window.date, hourAt: slot.hourAt, slips: batch.slips as BuiltSlip[],
         verifyPublicOdds, commitBefore: window.mode === "daily" ? window.deadlineAt : window.endKickoffExclusive };
       const result = await store.append(plan.version === 1 ? input : { ...input, staged: true, runId: plan.runId,
-        ...(plan.version === 3 && { independentBands: true }) });
+        ...(plan.version >= 3 && { independentBands: true }),
+        ...(plan.version === rollingStagedSlipPlanVersion && { stagedVersion: rollingStagedSlipPlanVersion }) });
       if (result.status === "published") {
         stagedBandResults.push({ ...details, published: result.appended,
           reason: result.appended === details.planned ? "published" : "partially-published" });

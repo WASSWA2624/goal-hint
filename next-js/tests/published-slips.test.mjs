@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { addReportingDays, getReportingDayBounds } from '../src/domain/calendar.ts';
 import { bestSlipOddsBands } from '../src/domain/best-slip-odds-bands.ts';
-import { bestSlipFixtureWindow, bestSlipPublicationHour, bestSlipPublicationIntervalMs } from '../src/domain/best-slip-publication-hour.ts';
+import { bestSlipFixtureWindow, bestSlipPublicationHour, bestSlipPublicationIntervalMs, rollingStagedSlipKickoffAnchor } from '../src/domain/best-slip-publication-hour.ts';
 import { bestSlipViews } from '../src/domain/best-slips.ts';
 import { preMatchBatchForecastDeadline, preMatchBatchSlipPlanDeadline, preMatchBatchWindow } from '../src/domain/pre-match-batch.ts';
 import { gateBestSlips } from '../src/server/slips/best-slips.ts';
@@ -260,6 +260,58 @@ const modelFreeSlip = (indices, { odds = '4.00', oddsPerLeg = '4.00', at = now, 
 });
 const hourlyInput = (at, slips, oddsBand = '1.5-5') => ({ ...bestSlipPublicationHour(at), slips, oddsBand,
   searchLimited: false, partialCoverage: false, verifyPublicOdds: () => true });
+
+test('rolling anchor accepts later half-hours only within the strict Kampala kickoff day', () => {
+  const { startInclusive: start, endExclusive: end } = bestSlipFixtureWindow(today);
+  const halfHour = bestSlipPublicationIntervalMs;
+  const kickoffs = (...times) => times.map(kickoffAt => ({ kickoffAt }));
+  assert.equal(rollingStagedSlipKickoffAnchor(kickoffs(start, start + 2 * halfHour, end - 1), start, end), 0);
+  assert.equal(rollingStagedSlipKickoffAnchor(kickoffs(start + halfHour, end - 1), start, end), 1);
+  for (const invalid of [kickoffs(), kickoffs(start - 1, start), kickoffs(start, end), kickoffs(start + halfHour, start)]) {
+    assert.equal(rollingStagedSlipKickoffAnchor(invalid, start, end), null);
+  }
+});
+
+test('only a sealed version-four append can store and read a mixed-book rolling slip', async () => {
+  const at = getReportingDayBounds(today).startInclusive + 60 * 60_000;
+  const { startInclusive, endExclusive } = bestSlipFixtureWindow(today);
+  const runId = fixtureId(98), prices = ['1.50', '1.60', '2.50'], books = [8, 11, 19];
+  const selections = prices.map((odds, index) => pricedEditorialSelection(index + 1, { odds, at, bookmakerId: books[index],
+    kickoffAt: startInclusive + index * bestSlipPublicationIntervalMs }));
+  const mixed = { id: 'rolling-mixed', totalOdds: '6.00', oddsBasis: 'bookmaker', averageProbability: 0.75, selections };
+  const base = { ...hourlyInput(at, [mixed], '5-10'), commitBefore: at + bestSlipPublicationIntervalMs };
+  let checked = 0;
+  const f = fixture({ bindForecasts: async (_tx, value) => value,
+    async verifyOffers(_tx, current, checkedAt, _quotes, _official, officialOnly, scopedRun) {
+      checked++;
+      assert.equal(checkedAt, at);
+      assert.equal(officialOnly, true);
+      assert.equal(scopedRun, runId);
+      assert.deepEqual(current.map(leg => [leg.bookmaker.id, leg.odds, leg.offer.decimal]),
+        books.map((book, index) => [book, prices[index], parseDecimalOdds(prices[index]).text]));
+      return true;
+    } });
+  f.advance(at);
+  const staged = { ...base, staged: true, independentBands: true, runId };
+  await assert.rejects(() => f.store.append(base), /invalid-input/u);
+  await assert.rejects(() => f.store.append(staged), /invalid-input/u);
+  const rolling = { ...staged, stagedVersion: 4 };
+  await assert.rejects(() => f.store.append({ ...rolling, slips: [{ ...mixed, totalOdds: '6.01' }] }), /invalid-input/u);
+  await assert.rejects(() => f.store.append({ ...rolling, slips: [{ ...mixed, selections: [
+    ...selections.slice(0, 2), { ...selections[2], kickoffAt: endExclusive },
+  ] }] }), /invalid-input/u);
+  assert.deepEqual(await f.store.append(rolling), { status: 'published', appended: 1 });
+  assert.equal(checked, 1);
+  const batch = f.batches[0].bodyJson;
+  assert.equal(batch.version, 2);
+  assert.deepEqual(batch.stagedPlan, { version: 4, runId });
+  const [view] = (await f.store.day(today, false, '5-10')).slips;
+  assert.deepEqual(view.slip.selections.map(leg => [leg.bookmaker.id, leg.odds]), books.map((book, index) => [book, prices[index]]));
+  assert.ok(view.slip.selections.every(leg => leg.offer === undefined));
+  assert.equal((await f.store.byRank(today, view.rank)).slips[0].slip.id, mixed.id);
+  delete batch.stagedPlan;
+  await assert.rejects(() => f.store.day(today, false, '5-10'), /unavailable/u);
+});
 
 test('incremental publication grows past ten and twenty through sealed batches while preserving the archive', async () => {
   const f = fixture(); await f.publish();
@@ -526,6 +578,39 @@ test('hourly publisher skips frozen legacy days and checks retained odds rights 
   await runDailySlipPublisher({ async publish() { return { day: today, status: 'no-qualifying' }; } }, controller.signal, value => output.push(value), true);
   assert.deepEqual(output, [{ day: today, status: 'no-qualifying' }]);
   controller.abort(); await runDailySlipPublisher(options.store, controller.signal, () => assert.fail('aborted worker'), true);
+});
+
+test('ordinary version-four plans activate under the original run and reject an out-of-day seal', async () => {
+  const date = '2026-12-05', window = preMatchBatchWindow(date);
+  const preparedAt = window.deadlineAt - 60_000, runId = fixtureId(96);
+  const prices = ['1.50', '1.60', '2.50'];
+  const selections = prices.map((odds, index) => pricedEditorialSelection(index + 1, { odds, at: preparedAt, bookmakerId: [8, 11, 19][index],
+    kickoffAt: window.firstKickoffAt + index * bestSlipPublicationIntervalMs }));
+  const processJobId = durableJobId(preMatchBatchStageEnvelope(window, 'process'));
+  const plan = { version: 4, day: date, processJobId, runId, preparedAt, startAt: window.startAt, deadlineAt: window.deadlineAt,
+    releaseAt: window.releaseAt, firstKickoffAt: window.firstKickoffAt, endKickoffExclusive: window.endKickoffExclusive,
+    batches: [{ oddsBand: '5-10', partialCoverage: false, searchLimited: false,
+      slips: [{ id: 'rolling-plan', totalOdds: '6.00', oddsBasis: 'bookmaker', averageProbability: 0.75, selections }] }] };
+  let writes = 0;
+  const database = { query: run => run({ durableJob: { findUnique: async () => ({ state: 'succeeded', finishedAt: new Date(preparedAt) }) },
+    $queryRaw: async () => [{ processJobId, preparedAt: new Date(preparedAt), deadlineAt: new Date(window.deadlineAt),
+      releaseAt: new Date(window.releaseAt), planText: JSON.stringify(plan), valid: 1 }] }) };
+  const activate = () => activateBestSlipPlan({ database, verifyPublicOdds: () => true, now: () => preparedAt,
+    store: { async append(input) {
+      writes++;
+      assert.equal(input.runId, runId);
+      assert.equal(input.stagedVersion, 4);
+      assert.equal(input.commitBefore, window.deadlineAt);
+      assert.ok(input.independentBands);
+      assert.deepEqual(input.slips[0].selections.map(({ bookmaker }) => bookmaker.id), [8, 11, 19]);
+      return { status: 'published', appended: 1 };
+    } } }, window);
+  const published = await activate();
+  assert.equal(published.status, 'published');
+  assert.equal(published.newSlips, 1);
+  selections[2].kickoffAt = window.endKickoffExclusive;
+  await assert.rejects(activate, /Invalid pre-match slip kickoff windows/u);
+  assert.equal(writes, 1);
 });
 
 for (const version of [1, 2, 3]) test(`exception slip plan v${version} binds the scoped batch run and rechecks before release`, async () => {

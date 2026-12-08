@@ -315,7 +315,8 @@ export function createDailySlipPublisher({ database, competitionIds, verifyPubli
       const oddsBands = automaticBestSlipOddsBands.filter(({ id }) => !stored.closed.has(id) && !stored.publishedHours.get(id)?.has(slot.hourAt))
         .map(({ id }) => id);
       const result = buildStagedBestSlips({ window, asOf: evaluatedAt, selections: cohort.selections, oddsBands,
-        priorFixtures: stored.bandFixtures, priorCombinations: stored.bandCombinations, hasTime });
+        priorFixtures: stored.bandFixtures, priorCombinations: stored.bandCombinations, hasTime,
+        ...(window.mode === "exception" && { legacyRules: true }) });
       return !hasTime() || result.timedOut ? null : result.batches.map(batch => ({ ...batch, partialCoverage: cohort.partialCoverage }));
     },
     async publish(requestedHour?: number): Promise<DailySlipPublicationResult> {

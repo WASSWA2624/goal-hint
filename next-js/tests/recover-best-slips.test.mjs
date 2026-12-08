@@ -15,8 +15,8 @@ const signal = new AbortController().signal;
 const plan = { day, runId: '4a67bb42-813a-4015-af2a-cf35fe6a52e5', version: 3, batches: [] };
 const bandIds = ['5-10', '10-20', '20-50', '50-100'];
 
-function harness({ databaseAt = at, selections, append } = {}) {
-  const approval = evidenceFingerprint(plan);
+function harness({ databaseAt = at, selections, append, completed = plan } = {}) {
+  const approval = evidenceFingerprint(completed);
   const counts = new Map(), writes = [];
   let cohortReads = 0;
   const pairedOffers = (prices, kickoffAt, offset) => prices.map((odds, index) => pricedEditorialSelection(offset + index,
@@ -33,7 +33,7 @@ function harness({ databaseAt = at, selections, append } = {}) {
     competitionIds: [1], verifyPublicOdds: () => true, now: () => databaseAt,
     readCompletedPlan: async (_database, requestedWindow) => {
       assert.equal(requestedWindow, window);
-      return plan;
+      return completed;
     },
     readCohort: async (_read, cohortDay, calendarDay, asOf, batch) => {
       cohortReads++;
@@ -97,4 +97,23 @@ test('same-day recovery declines invalid timing and seals and reports empty or r
   const { deps: empty } = harness({ selections: [] });
   const emptyPreview = await recoverBestSlips(empty, window, signal);
   assert.ok(emptyPreview.bands.every(({ generated, status }) => generated === 0 && status === 'no-qualifying'));
+});
+
+test('recovery uses rolling mixed-book candidates only for the version-four sealed run', async () => {
+  const selections = ['1.50', '1.60', '2.50'].map((odds, index) => pricedEditorialSelection(index + 1, {
+    odds, kickoffAt: at + (35 + index * 30) * minute, at, bookmakerId: [8, 11, 19][index],
+  }));
+  const legacy = harness({ selections });
+  const legacyPreview = await recoverBestSlips(legacy.deps, window, signal);
+  assert.ok(legacyPreview.bands.every(({ generated }) => generated === 0));
+  const current = harness({ selections, completed: { ...plan, version: 4 } });
+  const currentPreview = await recoverBestSlips(current.deps, window, signal);
+  assert.equal(currentPreview.bands[0].generated, 1);
+  assert.equal(current.writes.length, 0);
+  const applied = await recoverBestSlips(current.deps, window, signal, current.approval);
+  assert.equal(applied.bands[0].published, 1);
+  const [first] = current.writes;
+  assert.equal(first.stagedVersion, 4);
+  assert.equal(first.runId, plan.runId);
+  assert.deepEqual(first.slips[0].selections.map(({ bookmaker }) => bookmaker.id), [8, 11, 19]);
 });

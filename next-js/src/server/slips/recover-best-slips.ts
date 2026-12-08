@@ -1,7 +1,7 @@
 import "server-only";
 
 import { automaticBestSlipOddsBands } from "../../domain/best-slip-odds-bands.ts";
-import { bestSlipPublicationHour } from "../../domain/best-slip-publication-hour.ts";
+import { bestSlipPublicationHour, rollingStagedSlipPlanVersion } from "../../domain/best-slip-publication-hour.ts";
 import { utcInstantFromEpochMilliseconds } from "../../domain/calendar.ts";
 import type { PreMatchBatchWindow } from "../../domain/pre-match-batch.ts";
 import { buildStagedBestSlips } from "../../domain/staged-best-slips.ts";
@@ -39,6 +39,7 @@ window: PreMatchBatchWindow, signal: AbortSignal, approvedPlanHash?: string) {
 
   const completed = await readCompletedPlan(database, window);
   if (!completed) throw new SlipPublicationError("unavailable");
+  const rolling = completed.version === rollingStagedSlipPlanVersion;
   const planHash = evidenceFingerprint(completed);
   if (approvedPlanHash !== undefined && approvedPlanHash !== planHash) throw new SlipPublicationError("invalid-input");
 
@@ -50,7 +51,8 @@ window: PreMatchBatchWindow, signal: AbortSignal, approvedPlanHash?: string) {
     ? await readCohort(read, day, day, asOf, { window, runId: completed.runId, hasTime })
     : { selections: [], partialCoverage: false, searchLimited: false };
   const selection = buildStagedBestSlips({ window, asOf, selections: cohort.selections, oddsBands,
-    priorFixtures: stored.bandFixtures, priorCombinations: stored.bandCombinations, hasTime });
+    priorFixtures: stored.bandFixtures, priorCombinations: stored.bandCombinations, hasTime,
+    ...(!rolling && { legacyRules: true }) });
   if (!hasTime() || selection.timedOut) throw new SlipPublicationError("unavailable");
 
   const bands = [];
@@ -70,7 +72,8 @@ window: PreMatchBatchWindow, signal: AbortSignal, approvedPlanHash?: string) {
     } else {
       try {
         const result = await store.append({ ...batch, day, hourAt: slot.hourAt, partialCoverage: cohort.partialCoverage,
-          verifyPublicOdds, staged: true, independentBands: true, runId: completed.runId, commitBefore: slot.nextAt });
+          verifyPublicOdds, staged: true, independentBands: true, runId: completed.runId, commitBefore: slot.nextAt,
+          ...(rolling && { stagedVersion: rollingStagedSlipPlanVersion }) });
         const status = result.status === "published" && result.appended < generated ? "partially-published" : result.status;
         bands.push({ ...summary, published: result.appended, status });
       } catch {

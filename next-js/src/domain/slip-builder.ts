@@ -378,14 +378,15 @@ function combination(selected: readonly Candidate[], product: bigint, hasAlterna
 }
 
 type CompletionBounds = Readonly<{ minimum: (start: number, count: number) => bigint | undefined;
-  maximum: (start: number, count: number) => bigint | undefined }>;
+  maximum: (start: number, count: number) => bigint | undefined;
+  fitsTwoPrices?: (start: number, count: number, minimum: bigint, maximum: bigint) => boolean }>;
 type PriceNode = Readonly<{ count: number; product: bigint; left?: PriceNode | undefined; right?: PriceNode | undefined }>;
 /**
  * Persistent suffix price multisets give exact cheapest/dearest k-product bounds in O(log n).
  * Sharing unchanged branches avoids an O(n × maximum slip length) matrix of large BigInts.
  * Ignoring fixture conflicts only widens the bounds, so pruning remains conservative.
  */
-function completionBounds(candidates: readonly Candidate[]): CompletionBounds {
+function completionBounds(candidates: readonly Candidate[], checkTwoPrices = false): CompletionBounds {
   const prices = [...new Set(candidates.map((candidate) => candidate.scaledOdds))]
     .sort((left, right) => left < right ? -1 : left > right ? 1 : 0);
   const positions = new Map(prices.map((price, index) => [price, index]));
@@ -416,7 +417,22 @@ function completionBounds(candidates: readonly Candidate[]): CompletionBounds {
     }
     return take(root, 0, prices.length - 1, count);
   }
-  return { minimum: (start, count) => bound(start, count, false), maximum: (start, count) => bound(start, count, true) };
+  // With two prices, a gap between possible products can rule out a large range of slip lengths.
+  function fitsTwoPrices(start: number, count: number, minimum: bigint, maximum: bigint): boolean {
+    const root = suffixes[start]!;
+    let low = Math.max(0, count - (root.left?.count ?? 0));
+    let high = Math.min(count, root.right?.count ?? 0);
+    while (low <= high) {
+      const expensiveCount = Math.floor((low + high) / 2);
+      const product = prices[0]! ** BigInt(count - expensiveCount) * prices[1]! ** BigInt(expensiveCount);
+      if (product < minimum) low = expensiveCount + 1;
+      else if (product > maximum) high = expensiveCount - 1;
+      else return true;
+    }
+    return false;
+  }
+  return { minimum: (start, count) => bound(start, count, false), maximum: (start, count) => bound(start, count, true),
+    ...(checkTwoPrices && prices.length === 2 && { fitsTwoPrices }) };
 }
 
 /** Maximize the requested count, then compare ordered quality. Builder explores equal-quality schedules for a better kickoff flow. */
@@ -497,13 +513,15 @@ export type EditorialSlipSearch = Readonly<{
   combinationIdentity?: (values: readonly SlipSelection[]) => string;
   prioritizeRank?: boolean;
   latestFirstKickoffAt?: number;
-  /** Search the full eligible window, in separate pools for each bookmaker. */
+  /** Search the full eligible window, keeping bookmaker pools separate by default. */
   searchAcrossKickoffs?: boolean;
+  allowMixedBookmakers?: boolean;
   includeAlternatives?: boolean;
   preferFewerLaterLegs?: boolean;
   /** The selector ranks within each permitted later-leg count by its conservative probability lower bound. */
   rankSingleByLowerBound?: boolean;
   maximumSearchNodes?: number;
+  recordSearchWork?: (work: number) => void;
   shouldContinue?: () => boolean;
 }>;
 
@@ -646,12 +664,13 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
   }
   const latestFirstKickoffAt = options.editorial?.latestFirstKickoffAt;
   const searchAcrossKickoffs = options.editorial?.searchAcrossKickoffs === true;
+  const sameBookmaker = options.editorial !== undefined && !options.editorial.allowMixedBookmakers;
   const preferFewerLaterLegs = options.editorial?.preferFewerLaterLegs === true && latestFirstKickoffAt !== undefined;
   const singleKickoffSlip = chronologicalKickoffs && criteria.slips === 1;
   const rankSingleByLowerBound = singleKickoffSlip && !ranking?.probability ||
     options.editorial?.rankSingleByLowerBound === true && criteria.slips === 1 && !options.editorial.includeAlternatives;
   const shouldContinue = options.editorial?.shouldContinue;
-  if (latestFirstKickoffAt !== undefined && (!searchAcrossKickoffs || preferFewerLaterLegs)) {
+  if (latestFirstKickoffAt !== undefined && (!searchAcrossKickoffs || !sameBookmaker || preferFewerLaterLegs)) {
     // Put first legs inside the release horizon ahead of later legs. Preserve candidate order within both groups.
     candidates.sort((left, right) => Number(left.selection.kickoffAt > latestFirstKickoffAt)
       - Number(right.selection.kickoffAt > latestFirstKickoffAt));
@@ -662,7 +681,7 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
       for (const candidate of candidates) {
         const { fixtureId, kickoffAt, bookmaker } = candidate.selection;
         if (!firstByFixture.has(fixtureId)) firstByFixture.set(fixtureId, candidate);
-        if (searchAcrossKickoffs && latestFirstKickoffAt !== undefined && kickoffAt <= latestFirstKickoffAt
+        if (searchAcrossKickoffs && sameBookmaker && latestFirstKickoffAt !== undefined && kickoffAt <= latestFirstKickoffAt
           && bookmaker && !releasedByBookmaker.has(bookmaker.id)) releasedByBookmaker.set(bookmaker.id, candidate);
       }
       // A bounded same-book search needs a released leg before it can use distant high-probability offers.
@@ -698,7 +717,7 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
     alternativePrices.clear();
   }
   let candidateGroups = [candidates];
-  if (searchAcrossKickoffs) {
+  if (searchAcrossKickoffs && sameBookmaker) {
     // A same-book slip never needs completion bounds or branch visits from another bookmaker.
     const byBookmaker = new Map<number, Candidate[]>();
     for (const candidate of candidates) {
@@ -710,7 +729,7 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
     candidateGroups = [...byBookmaker.values()];
   }
   const pools = chronologicalKickoffs ? [] : candidateGroups.map((values) => {
-    const bounds = completionBounds(values);
+    const bounds = completionBounds(values, options.editorial?.allowMixedBookmakers);
     return { candidates: values, bounds, available: values, availableBounds: bounds, reservedFixtures: 0 };
   });
   const retained: Combination[] = [], diversified: Combination[] = [], diversifiedFixtures = new Set<string>();
@@ -839,10 +858,19 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
     if (remaining > 0 && start >= end) return false;
     const minimum = prices.minimum(start, remaining), maximum = prices.maximum(start, remaining);
     if (minimum === undefined || maximum === undefined) return false;
-    if (product * maximum * 100n < minimumProducts[target]!
-      || maximumProducts !== null && isAboveMaximum(product * minimum * 100n, maximumProducts[target]!)) {
+    const scaledProduct = product * 100n;
+    if (scaledProduct * maximum < minimumProducts[target]!
+      || maximumProducts !== null && isAboveMaximum(scaledProduct * minimum, maximumProducts[target]!)) {
       oddsPrunedBranches++;
       return false;
+    }
+    if (remaining > 0 && prices.fitsTwoPrices && maximumProducts !== null) {
+      const minimumCompletion = (minimumProducts[target]! + scaledProduct - 1n) / scaledProduct;
+      const maximumCompletion = (maximumProducts[target]! - BigInt(options.editorial?.exclusiveMaximum === true)) / scaledProduct;
+      if (!prices.fitsTwoPrices(start, remaining, minimumCompletion, maximumCompletion)) {
+        oddsPrunedBranches++;
+        return false;
+      }
     }
     if (selected.length === target) {
       // The borrowing phase only adds combinations containing a leg from each window.
@@ -877,7 +905,7 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
       const nextLaterLegs = laterLegs + Number(minimizeBorrowing && candidate.selection.kickoffAt > anchorThrough!);
       if (nextLaterLegs > fewestLaterLegs) continue;
       if (fixtures.has(candidate.selection.fixtureId) || first && candidate.selection.oddsBasis !== first.oddsBasis) continue;
-      if (first && options.editorial && candidate.selection.bookmaker?.id !== first.bookmaker?.id) {
+      if (first && sameBookmaker && candidate.selection.bookmaker?.id !== first.bookmaker?.id) {
         bookmakerPrunedBranches++;
         continue;
       }
@@ -1012,6 +1040,7 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
   }
   if (!chronologicalKickoffs) search();
   const slips = chronologicalKickoffs ? searchKickoffWindows() : select();
+  options.editorial?.recordSearchWork?.(searchWork);
   return { slips, qualifyingMatches: qualifying.size, excludedMissingOdds, excludedMissingForecast, searchLimited,
     ...(alternatives ? { editorialSearch: { alternatives, candidateOffers: candidates.length,
       bookmakerPrunedBranches, oddsPrunedBranches } } : {}),

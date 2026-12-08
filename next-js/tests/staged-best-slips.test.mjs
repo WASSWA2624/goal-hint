@@ -32,12 +32,12 @@ test('the daily sweep covers all 48 half-hour windows, keeps a single slip per b
   assert.deepEqual(plan([...outer, ...slate.flat().reverse()], options), result);
 });
 
-test('a busy full-day slate still checks every band and ranks the strongest slip in each populated window', () => {
+test('the legacy planner ranks the strongest local slip in each populated window of a busy slate', () => {
   const offers = Array.from({ length: 24 }, (_, index) => Array.from({ length: 22 }, (_, position) => priced(
     index * 22 + position + 1, index * 60 + position, position === 0 ? { odds: '6.40', probability: 0.92 }
       : { odds: '1.01', probability: 0.62 },
   )));
-  const result = plan(offers.flat());
+  const result = plan(offers.flat(), { legacyRules: true });
   assert.equal(result.searchLimited, false);
   assert.deepEqual(result.batches.map(({ oddsBand, slips }) => [oddsBand, slips.map(ids)]), [
     ['5-10', offers.map(([strongest]) => [strongest.fixtureId])],
@@ -68,10 +68,10 @@ test('each band searches its own current window before borrowing from the immedi
   assert.deepEqual(result.windows.slice(0, 2).map(({ slips }) => slips), [2, 1]);
 });
 
-test('an anchored slip borrows the minimum from the next window, which is then processed with its remaining picks', () => {
+test('legacy borrowing minimizes next-window legs and processes that window with its remaining picks', () => {
   const early = [priced(1, 0, { probability: 0.63 }), priced(2, 1, { probability: 0.64 })];
   const later = Array.from({ length: 4 }, (_, index) => priced(index + 3, 30 + index, { probability: 0.99 - index * 0.01 }));
-  const result = plan([...later, ...early], { oddsBands: ['5-10'] });
+  const result = plan([...later, ...early], { oddsBands: ['5-10'], legacyRules: true });
   assert.deepEqual(result.batches[0].slips.map(ids), [
     [...early, later[0]].map(({ fixtureId }) => fixtureId),
     later.slice(1).map(({ fixtureId }) => fixtureId),
@@ -79,12 +79,53 @@ test('an anchored slip borrows the minimum from the next window, which is then p
   assert.deepEqual(result.windows.slice(0, 3).map(({ eligibleFixtures, slips }) => [eligibleFixtures, slips]), [[2, 1], [3, 1], [0, 0]]);
 });
 
-test('a later-only combination must wait for its own window and an empty next window prevents borrowing farther', () => {
-  const tooEarly = priced(1, 0);
+test('a later-only combination must wait for its own anchor', () => {
+  const cannotCombine = priced(1, 0, { odds: '4.00' });
   const later = [priced(2, 60, { odds: '3.00' }), priced(3, 89, { odds: '3.00' })];
-  const result = plan([tooEarly, ...later], { oddsBands: ['5-10'] });
+  const result = plan([cannotCombine, ...later], { oddsBands: ['5-10'] });
   assert.deepEqual(result.batches[0].slips.map(ids), [later.map(({ fixtureId }) => fixtureId)]);
   assert.deepEqual(result.windows.slice(0, 3).map(({ slips }) => slips), [0, 0, 1]);
+});
+
+test('rolling borrowing chooses strength within the first viable prefix and keeps its original anchor', () => {
+  const anchor = priced(1, 10, { odds: '3.00' });
+  const weak = priced(2, 60, { odds: '3.00', probability: 0.7 });
+  const strong = priced(3, 80, { odds: '3.00', probability: 0.8 });
+  const strongest = priced(4, 120, { odds: '3.00', probability: 0.99 });
+  const options = { oddsBands: ['5-10'] };
+  const picks = [strongest, strong, anchor, weak];
+  const result = plan(picks, options);
+  assert.deepEqual(result.batches[0].slips.map(ids), [[anchor.fixtureId, strong.fixtureId], [weak.fixtureId, strongest.fixtureId]]);
+  assert.deepEqual(result.windows.slice(0, 5).map(({ slips }) => slips), [1, 0, 1, 0, 0]);
+  assert.deepEqual(plan(picks, { ...options, legacyRules: true }).batches[0].slips.map(ids), [[weak.fixtureId, strong.fixtureId]]);
+});
+
+test('verified mixed-book legs retain their own quotes and exact odds-band placement', () => {
+  const first = priced(1, 0, { odds: '2.50' });
+  const below = priced(2, 60, { odds: '3.9996', bookmakerId: 2 });
+  const boundary = priced(2, 60, { odds: '4.00', bookmakerId: 3 });
+  const invalid = priced(3, 30, { odds: '4.00', bookmakerId: 4, probability: 0.99 });
+  const forged = { ...invalid, offer: { ...invalid.offer, decimal: '3.99' } };
+  const result = plan([forged, boundary, below, first], { oddsBands: ['5-10', '10-20'] });
+  assert.deepEqual(result.batches.map(({ oddsBand, slips }) => [oddsBand, slips[0].totalOdds, slips[0].selections]), [
+    ['5-10', '10.00', [first, below]], ['10-20', '10.00', [first, boundary]],
+  ]);
+  assert.deepEqual(result.windows.slice(0, 3).map(({ slips }) => slips), [2, 0, 0]);
+});
+
+test('rolling combinations cannot borrow across the operational day boundary', () => {
+  const picks = [priced(1, 23 * 60 + 59, { odds: '2.00' }), priced(2, 24 * 60, { odds: '3.00' })];
+  const result = plan(picks, { oddsBands: ['5-10'] });
+  assert.deepEqual(result.batches, []);
+  assert.equal(result.windows.at(-1).eligibleFixtures, 1);
+  assert.equal(result.searchLimited, false);
+});
+
+test('short impossible products cannot starve a long qualifying rolling slip', () => {
+  const anchors = [priced(1, 0, { odds: '6.40' }), priced(2, 1, { odds: '6.40', probability: 0.6 })];
+  const later = Array.from({ length: 45 }, (_, index) => priced(index + 3, 30 + index, { odds: '1.01', bookmakerId: 2 }));
+  const result = plan([...anchors, ...later], { oddsBands: ['10-20'] });
+  assert.deepEqual(result.batches[0].slips.map(ids), [[anchors[0], ...later].map(({ fixtureId }) => fixtureId)]);
 });
 
 test('a fixture can be selected independently in more than one odds band', () => {
@@ -129,7 +170,7 @@ test('the same selection can reach adjacent bands at different exact bookmaker o
   assert.deepEqual(plan(offers, { ...options, priorCombinations: existing }).batches.map(({ oddsBand }) => oddsBand), ['10-20']);
 });
 
-test('uses Local Engine prices, a common bookmaker, unclaimed fixtures and the inclusive 30-minute lead', () => {
+test('legacy uses Local Engine prices, a common bookmaker, unclaimed fixtures and the inclusive 30-minute lead', () => {
   const pass = priced(1, 5, { odds: '3.00' });
   const tooClose = priced(2, 4, { odds: '6.00' });
   const reserved = priced(3, 5, { odds: '6.00' });
@@ -138,7 +179,7 @@ test('uses Local Engine prices, a common bookmaker, unclaimed fixtures and the i
   const next = priced(6, 30, { odds: '3.00' });
   const exactAsOf = asOf + 5 * minute;
   const result = plan([tooClose, fallback, pass, reserved, unrelatedBook, next], {
-    asOf: exactAsOf, oddsBands: ['5-10'], priorFixtures: new Map([['5-10', new Set([reserved.fixtureId])]]),
+    asOf: exactAsOf, oddsBands: ['5-10'], priorFixtures: new Map([['5-10', new Set([reserved.fixtureId])]]), legacyRules: true,
   });
   assert.deepEqual(result.batches[0].slips.map(ids), [[pass.fixtureId, next.fixtureId]]);
 });

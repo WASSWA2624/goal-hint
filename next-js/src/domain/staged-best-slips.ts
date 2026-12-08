@@ -14,6 +14,7 @@ type StagedSearch = Readonly<{
   priorFixtures?: ReadonlyMap<BestSlipOddsBand, ReadonlySet<string>>;
   priorCombinations?: ReadonlyMap<BestSlipOddsBand, ReadonlySet<string>>;
   hasTime?: () => boolean;
+  legacyRules?: boolean;
 }>;
 const bandIds = automaticBestSlipOddsBands.map(({ id }) => id);
 const interval = bestSlipPublicationIntervalMs;
@@ -22,7 +23,7 @@ const emptyCombinations: ReadonlySet<string> = new Set();
 
 /** Plan one slip per eligible band and kickoff window from the batch's verified official offers. */
 export function buildStagedBestSlips({ window, asOf, selections, oddsBands, priorFixtures, priorCombinations,
-  hasTime }: StagedSearch) {
+  hasTime, legacyRules = false }: StagedSearch) {
   const { date, firstKickoffAt, endKickoffExclusive } = window;
   const bands = bandIds.filter(id => !oddsBands || oddsBands.includes(id)).map(oddsBand => ({
     batch: { oddsBand, slips: [] as BuiltSlip[], searchLimited: false },
@@ -42,7 +43,6 @@ export function buildStagedBestSlips({ window, asOf, selections, oddsBands, prio
 
   for (let startsAt: number = firstKickoffAt; startsAt < endKickoffExclusive && hasTimeRemaining(); startsAt += interval) {
     const current = offersByWindow.get(startsAt) ?? [];
-    const following = offersByWindow.get(startsAt + interval) ?? [];
     const windowState = { startsAt, eligibleFixtures: new Set(current.filter(({ fixtureId }) => bands.some(({ usedFixtures }) =>
       !usedFixtures.has(fixtureId))).map(({ fixtureId }) => fixtureId)).size, slips: 0, searchLimited: false };
     windows.push(windowState);
@@ -51,17 +51,30 @@ export function buildStagedBestSlips({ window, asOf, selections, oddsBands, prio
     const latestFirstKickoffAt = Math.min(startsAt + interval, endKickoffExclusive) - 1;
     for (const { batch, usedFixtures, combinations } of bands) {
       if (!hasTimeRemaining()) break;
-      if (!current.some(({ fixtureId }) => !usedFixtures.has(fixtureId))) continue;
-      const find = (offers: readonly SlipSelection[], preferFewerLaterLegs: boolean) => {
-        const result = buildHourlyBestSlips(date, batch.oddsBand, 1, asOf, { selections: offers, priorFixtures: usedFixtures,
-          preferFewerLaterLegs, rankSingleByLowerBound: true, maximumSearchNodes: maximumBandSearchNodes,
-          shouldContinue: hasTimeRemaining }, combinations, latestFirstKickoffAt - asOf, { independentBands: true });
+      const available = ({ fixtureId }: SlipSelection) => !usedFixtures.has(fixtureId);
+      const offers = current.filter(available);
+      if (!offers.length) continue;
+      const through = legacyRules ? Math.min(startsAt + 2 * interval, endKickoffExclusive) : endKickoffExclusive;
+      let remainingWork = maximumBandSearchNodes, slip: BuiltSlip | undefined;
+      for (let start = startsAt; start < through && hasTimeRemaining(); start += interval) {
+        if (start > startsAt) {
+          const later = offersByWindow.get(start)?.filter(available);
+          if (!later?.length) continue;
+          for (const offer of later) offers.push(offer);
+        }
+        if (remainingWork === 0) {
+          searchLimited = windowState.searchLimited = batch.searchLimited = true;
+          break;
+        }
+        const result = buildHourlyBestSlips(date, batch.oddsBand, 1, asOf, { selections: offers,
+          preferFewerLaterLegs: legacyRules && start > startsAt, rankSingleByLowerBound: true,
+          maximumSearchNodes: remainingWork, recordSearchWork: (work) => { if (!legacyRules) remainingWork -= work; },
+          shouldContinue: hasTimeRemaining }, combinations, latestFirstKickoffAt - asOf,
+        { independentBands: true, allowMixedBookmakers: !legacyRules });
         if (result.searchLimited) searchLimited = windowState.searchLimited = batch.searchLimited = true;
-        return result.slips[0];
-      };
-      let slip = find(current, false);
-      if (!slip && following.some(({ fixtureId }) => !usedFixtures.has(fixtureId)) && hasTimeRemaining())
-        slip = find([...current, ...following], true);
+        slip = result.slips[0];
+        if (slip || result.searchLimited && !legacyRules) break;
+      }
       if (!hasTimeRemaining()) break;
       if (!slip) continue;
       batch.slips.push(slip);
