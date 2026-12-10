@@ -1,6 +1,7 @@
 import "server-only";
 
 import { feedMarketPickIdentity } from "../../domain/feed-market-picks.ts";
+import { isPlayedFinalStatus } from "../../domain/market-settlement.ts";
 import { isMarketFamily } from "../../domain/markets.ts";
 import { settleGoalSelection, type GoalSettlement } from "../../domain/score-distribution-markets.ts";
 import { Prisma } from "../generated/prisma/client.ts";
@@ -19,20 +20,27 @@ export function settleFeaturedPick(pick: FeaturedSettlementPick, fixture: Fixtur
   return settle(pick);
 }
 
-function featuredSettlementEvaluator(fixture: FixtureFacts, result: StoredFixtureResult | null) {
+function featuredSettlementEvaluator(fixture: FixtureFacts, result: StoredFixtureResult | null, matchesAsOf?: number) {
   const verified = result !== null && result.fixtureId === fixture.fixtureId && fixture.kickoff !== null &&
-    result.observedAt > fixture.kickoff.getTime() && fixtureResultMatchesCanonical(fixture, result, fixture.issue) ? result : null;
+    result.observedAt > fixture.kickoff.getTime() && (matchesAsOf === undefined || result.observedAt <= matchesAsOf) &&
+    fixtureResultMatchesCanonical(fixture, result, fixture.issue) ? result : null;
   const context = settlementContextFor(fixture, verified, fixture.issue,
     { state: fixture.cycleState ?? "closed", voidReason: fixture.voidReason });
+  const observedAt = fixture.regulationVerifiedAt?.getTime();
+  const catalogScore = matchesAsOf !== undefined && !fixture.resultId && !fixture.issue && !!fixture.kickoff &&
+    observedAt !== undefined && observedAt > fixture.kickoff.getTime() && observedAt <= matchesAsOf &&
+    isPlayedFinalStatus(context.status) && !!fixture.regulationEvidenceRef &&
+    fixture.regulationHome !== null && fixture.regulationAway !== null
+    ? { verified: true as const, period: "regulation-including-stoppage-time" as const, home: fixture.regulationHome, away: fixture.regulationAway } : null;
   const half = verified?.halfTime;
-  const scoring = { ...context, halfTimeScore: half ? { verified: half.verified, period: half.period, home: half.home, away: half.away } : null };
+  const scoring = { ...context, regulationScore: context.regulationScore ?? catalogScore, halfTimeScore: half ? { verified: half.verified, period: half.period, home: half.home, away: half.away } : null };
   return (pick: FeaturedSettlementPick) => {
     const identity = feedMarketPickIdentity(isMarketFamily(pick.key) ? `${pick.key}:${pick.selection}` : `${pick.key}~${pick.selection}`);
     return settleGoalSelection(identity?.definition, identity?.selection ?? pick.selection, scoring);
   };
 }
 
-async function readSettlementFacts(tx: Prisma.TransactionClient, fixtureIds: readonly string[], cycleId?: string) {
+async function readSettlementFacts(tx: Prisma.TransactionClient, fixtureIds: readonly string[], cycleId?: string, matchesAsOf?: number) {
   const cycle = cycleId === undefined ? Prisma.sql`f.activeCycleId` : Prisma.sql`${cycleId}`;
   const facts = await tx.$queryRaw<FixtureFacts[]>(Prisma.sql`SELECT f.id AS fixtureId,f.kickoff,f.status,
     f.regulationHome,f.regulationAway,f.regulationVerifiedAt,f.regulationEvidenceRef,
@@ -45,7 +53,7 @@ async function readSettlementFacts(tx: Prisma.TransactionClient, fixtureIds: rea
     FROM FixtureResult r WHERE r.id IN (${Prisma.join(ids)})`) : [];
   const results = new Map(rows.map((row) => [String(row.id), fixtureResultFromRow(row)]));
   return new Map(facts.map((fixture) => [fixture.fixtureId, featuredSettlementEvaluator(fixture,
-    fixture.resultId ? results.get(fixture.resultId) ?? null : null)]));
+    fixture.resultId ? results.get(fixture.resultId) ?? null : null, matchesAsOf)]));
 }
 
 /** Grade exact choices against one verified result per occurrence. */
@@ -53,6 +61,14 @@ export async function readFeaturedSettlements(tx: Prisma.TransactionClient,
   picks: ReadonlyMap<string, FeaturedSettlementPick>): Promise<ReadonlyMap<string, GoalSettlement>> {
   if (!picks.size) return new Map();
   const evaluators = await readSettlementFacts(tx, [...picks.keys()]);
+  return new Map([...evaluators].map(([fixtureId, settle]) => [fixtureId, settle(picks.get(fixtureId)!)]));
+}
+
+/** A Matches view can evaluate retained catalog results without writing the official settlement ledger. */
+export async function readMatchesForecastSettlements(tx: Prisma.TransactionClient,
+  picks: ReadonlyMap<string, FeaturedSettlementPick>, asOf: number): Promise<ReadonlyMap<string, GoalSettlement>> {
+  if (!picks.size) return new Map();
+  const evaluators = await readSettlementFacts(tx, [...picks.keys()], undefined, asOf);
   return new Map([...evaluators].map(([fixtureId, settle]) => [fixtureId, settle(picks.get(fixtureId)!)]));
 }
 

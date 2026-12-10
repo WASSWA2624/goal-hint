@@ -18,11 +18,13 @@ import { LoadingTheme } from "@/styles/loading-theme";
 
 type Presentation = { query: FeedQuery; data: MatchFeedResponse };
 const ignoreResult = () => {};
+const outcomeTitle = (query: FeedQuery) => query.picks === "best" ? "feed.summary.bestPickOutcomes" : "feed.summary.forecastOutcomes";
 
 /** Render the outcome cards in the first HTML, including unknown values while loading. */
 export function FeedPerformancePlaceholder({ query, counts }: { query: FeedQuery; counts?: FeedPerformanceReply["performance"] | undefined }) {
   return <LoadingTheme><div data-feed-performance-state={counts ? "ready" : "loading"} data-feed-performance-deferred={!counts || undefined}>
     <PerformanceSummary counts={counts ? { ...counts, cancelled: counts.cancelled ?? 0 } : null} locale={query.locale} kind="matches"
+      title={createMessages(query.locale).text(outcomeTitle(query))}
       showHeader={false} showPricedFallbacks={false} showCoverage={false} compactHeader settledRate
       activeResult={query.result} onResult={ignoreResult} disabled loading={!counts && "background"} />
   </div></LoadingTheme>;
@@ -214,7 +216,7 @@ export function FeedPerformanceSummary({ query, today, data, enabled, onApply, i
   return <Stack $gap="sm" data-feed-performance-state={loading ? "loading" : failed ? "unavailable" : stale ? "stale" : counts ? "ready" : "unknown"}
     data-feed-performance-deferred={!initial && loading ? true : undefined}
     data-feed-summary-retry={initialRetryPending ? true : undefined}>
-    <PerformanceSummary counts={summaryCounts} locale={query.locale} kind="matches"
+    <PerformanceSummary counts={summaryCounts} locale={query.locale} kind="matches" title={messages.text(outcomeTitle(query))}
       showHeader={false} showPricedFallbacks={false} showCoverage={false} compactHeader settledRate
       activeResult={query.result} disabled={!enabled} loading={loading && (retrying || "background")}
       onResult={(result) => onApply(selectFeedSummaryResult(query, result))} />

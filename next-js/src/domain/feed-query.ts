@@ -404,6 +404,14 @@ export function applyFeedPageDefaults(query: FeedQuery, input: FeedParameters, _
   return matchesOddsScope(pageQuery, Boolean(query.oddsRequired || query.pricedFixturesOnly));
 }
 
+/** Older browse links may still request scheduled rows or use the previous forecast alias. */
+export function matchesBrowseFeedQuery(query: FeedQuery): FeedQuery {
+  if (query.picks !== "forecast" && !query.includeScheduled) return query;
+  const browse = { ...query, picks: "all" as const };
+  delete browse.includeScheduled;
+  return browse;
+}
+
 /** Restrict the selected forecast to a verified exact price while preserving Best Picks mode. */
 export function matchesOddsScope(query: FeedQuery, required: boolean): FeedQuery {
   const scope = { ...query };

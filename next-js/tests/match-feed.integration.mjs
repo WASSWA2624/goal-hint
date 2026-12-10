@@ -415,8 +415,42 @@ test('Matches finds fixture scores and exact forecasts independently of odds and
     assert.equal(archived.forecast, null);
     assert.equal(archived.baselinePrediction.pick.settlementStatus, undefined);
     assert.deepEqual(archived.score, { home: 6, away: 0 });
+    assert.equal(archived.matchesForecastSettlement, 'correct');
     const free = gateFeedResponse(historical, { tier: 'free', signedIn: false });
     assert.equal(free.records.find(({ fixtureId }) => fixtureId === archiveFixture).baselinePrediction.pick.odds, null);
+    assert.equal(free.records.find(({ fixtureId }) => fixtureId === archiveFixture).matchesForecastSettlement, 'correct');
+
+    const incomplete = fixtures.get(unpriced).id, cancelled = fixtures.get(stale).id;
+    await p.a.query(async (tx) => {
+      await tx.footballFixture.update({ where: { id: incomplete }, data: { status: 'finished-regulation', providerStatus: 'FT' } });
+      await tx.footballFixture.update({ where: { id: cancelled }, data: { status: 'canceled', providerStatus: 'CANC' } });
+    });
+    const counts = await summary.query({ date, matchWindow: '1' }, context);
+    assert.deepEqual(counts.performance, { total: 5, won: 1, lost: 0, pending: 3, void: 0, cancelled: 1, unavailable: 0 });
+    const won = await query({ result: 'won', pageSize: '1' });
+    assert.deepEqual(won.records.map(record => [record.fixtureId, record.matchesForecastSettlement]), [[archiveFixture, 'correct']]);
+    assert.equal(won.performanceVersion, counts.paginationVersion);
+    const pending = await query({ result: 'pending', pageSize: '1' });
+    assert.equal(pending.total, counts.performance.pending);
+    const pendingNext = await service.query(new URL(pending.links.next, 'https://example.test').searchParams, context);
+    assert.notEqual(pendingNext.records[0].fixtureId, pending.records[0].fixtureId);
+    assert.deepEqual((await query({ result: 'others' })).records.map(record => record.fixtureId), [cancelled]);
+
+    const exactFilters = { date, matchWindow: '1', status: 'finished', marketPick: drawAway };
+    const exact = await summary.query(exactFilters, context);
+    const lost = await query({ ...exactFilters, result: 'lost' });
+    assert.deepEqual(lost.records.map(record => [record.fixtureId, record.matchesForecastSettlement, record.baselinePrediction?.pick.odds]),
+      [[archiveFixture, 'incorrect', null]]);
+    assert.equal(exact.performance.lost, lost.total);
+    assert.equal(exact.paginationVersion, lost.performanceVersion);
+    assert.equal((await summary.query({ ...exactFilters, oddsRequired: '1' }, context)).performance.lost, 0);
+    for (const alias of [{ picks: 'forecast' }, { includeScheduled: '1' }]) {
+      const aliased = await summary.query({ date, matchWindow: '1', ...alias }, context);
+      assert.equal(aliased.performance.won, counts.performance.won);
+      assert.equal(aliased.paginationVersion, counts.paginationVersion);
+      assert.deepEqual((await query({ ...alias, result: 'won' })).records.map(record => record.fixtureId), [archiveFixture]);
+    }
+    assert.equal((await summary.query({ date, matchWindow: '1', picks: 'best' }, context)).performance.won, 0);
   }, { migrationTimeoutMs: 360_000 });
 });
 

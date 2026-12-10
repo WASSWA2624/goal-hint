@@ -717,7 +717,8 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
   const unlockAction = gated && !offline ? <UnlockButton locale={locale} signedIn={signedIn} returnTo={unlockReturnTo}
     target={unlockTarget} {...(feedLocked ? { cardTitle: title } : {})} /> : null;
   const locked = !retrospective && fixture.cycle?.state === "closed";
-  const exactSettlement = featured?.settlementStatus;
+  const matchesSettlement = publishedMarket && !snapshotPick && !gated ? fixture.matchesForecastSettlement : undefined;
+  const exactSettlement = matchesSettlement ?? featured?.settlementStatus;
   const originalOutcome = !exactSettlement && filtered && filtered.key === filtered.family ? selectedCardPrediction(fixture, filtered.family, false) : null;
   const outcome = exactSettlement ? featuredSettlementTone(exactSettlement)
     : matchesBaseline || retrospective || filtered && originalOutcome?.item.market.selection !== filtered.selection ? "unavailable"

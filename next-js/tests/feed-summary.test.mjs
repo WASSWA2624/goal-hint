@@ -54,7 +54,7 @@ test('the official audit counts each frozen settlement once and includes open ch
     { total: 8, won: 1, lost: 1, pending: 2, void: 1, cancelled: 1, unavailable: 2, provisional: 1 });
 });
 
-test('a nonempty list must audit official choices even when its selected market has no performance pick', () => {
+test('a nonempty Matches list must audit forecasts even when the list reports no market coverage', () => {
   const feed = data();
   const coverage = { ...feed.coverage, matchingWithPerformancePick: 0 };
   assert.equal(emptyFeedPerformanceReply(query('picks=only'), { ...feed, coverage }), null);
@@ -66,7 +66,9 @@ test('a nonempty list must audit official choices even when its selected market 
   assert.equal(emptyFeedPerformanceReply(query('picks=best'), empty)?.performance.pricedFallbacks, undefined);
   assert.equal(emptyFeedPerformanceReply(query('result=won'), empty), null, 'An empty drilldown does not prove an empty card cohort');
   const guest = { ...empty, access: { tier: 'free', signedIn: false } };
-  assert.equal(emptyFeedPerformanceReply(query(), guest)?.performance.pricedFallbacks, 0);
+  assert.equal(emptyFeedPerformanceReply(query(), guest)?.performance.total, 0);
+  assert.equal(emptyFeedPerformanceReply(query(), guest)?.performance.pricedFallbacks, undefined);
+  assert.equal(emptyFeedPerformanceReply(query('picks=only'), guest)?.performance.pricedFallbacks, 0);
   assert.equal(emptyFeedPerformanceReply(query(), guest)?.performance.provisional, undefined);
 });
 

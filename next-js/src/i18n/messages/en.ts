@@ -748,6 +748,8 @@ export const en = {
   "feed.updating": "Updating predictions for the next 7 days",
   "feed.sevenDayAvailability": "Predictions become available within seven days of the match.",
   "feed.invalidQuery": "Check the match filters, date range and page size.",
+  "feed.summary.forecastOutcomes": "Match forecast outcomes",
+  "feed.summary.bestPickOutcomes": "Official Best Pick outcomes",
   "feed.filters.form": "Search and filter matches",
   "feed.filters.period": "Period",
   "feed.filters.status": "Match status",

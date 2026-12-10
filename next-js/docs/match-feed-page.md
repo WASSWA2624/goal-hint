@@ -24,11 +24,12 @@ logos in the heading and defaults to earliest kickoff inside each competition.
 Reset restores those choices and the Predictions only default allowed by access,
 in the detected device zone, with fifty matches per page.
 
-The default list and performance counts use the same day in the browsing zone.
-Performance counts cover every matching fixture across all pages, and the six
-outcome cards lead directly into the calendar and filters. Outcome controls keep the
-other filters and restart pagination. Legacy summary-only links use their
-requested day for both sections. Reset restores today’s matches and performance.
+The default list and outcome cards use the same day in the browsing zone.
+The counts cover the displayed forecasts across every page, including picks
+without bookmaker odds or market listings. Each outcome card opens the fixtures
+whose displayed picks supplied its count. Outcome controls keep the other
+filters and restart pagination. Legacy summary-only links use their requested
+day for both sections. Reset restores today’s matches and forecast results.
 
 Search and title spacing stay compact on mobile and desktop. **Group by** and
 **Sort by** use the same menu as **Match status** in Filters. Apply commits their

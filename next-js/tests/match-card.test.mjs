@@ -200,6 +200,7 @@ test("memoized cards notice every observation field an equal-version refresh can
   assert.equal(sameCardFixture(previous, merge((next) => { next.syncedAt = (next.syncedAt ?? 0) + 1000; })), true);
   for (const change of [(next) => { next.partialCoverage = !next.partialCoverage; }, (next) => { next.availabilityMessage = "Window closed"; },
     (next) => { next.update.prediction = "updating"; }, (next) => { next.update.result = "delayed"; },
+    (next) => { next.matchesForecastSettlement = "pending"; },
     (next) => { next.forecast.updateDelayed = !next.forecast.updateDelayed; }]) {
     assert.equal(sameCardFixture(previous, merge(change)), false);
   }

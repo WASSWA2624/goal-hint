@@ -1,12 +1,14 @@
 import { utcInstantFromEpochMilliseconds } from "@/domain/calendar";
 import { feedPageApiHref } from "@/domain/feed-pagination";
-import { getFeedToday, resolveFeedDates, type FeedQuery } from "@/domain/feed-query";
+import { defaultMarkets, getFeedToday, resolveFeedDates, type FeedQuery } from "@/domain/feed-query";
 import { feedPerformanceReplySchema } from "@/domain/feed-performance-summary";
 import { storedMatchFeedResponseSchema } from "@/domain/match-feed";
+import { featuredPickIdentity } from "@/server/matches/featured-pick-presentation";
 import scenarios from "./scenarios.json";
 
 export const guestHistoryFixture = "synthetic-match-history-guest";
 export const guestHistoryShiftFixture = "synthetic-match-history-shift";
+const homeWin = featuredPickIdentity("match-result", "home-win", "en")!;
 
 /** Stable synthetic pages let browser checks exercise real filters and the 50-row boundary. */
 function fixtureCohort(query: FeedQuery, clock = Date.now(), deep = false, shifted = false, completedOnly = false) {
@@ -18,7 +20,12 @@ function fixtureCohort(query: FeedQuery, clock = Date.now(), deep = false, shift
     const status = (["live", "scheduled", "finished-regulation"] as const)[Math.floor(index / 3) % 3]!;
     const won = index < 34;
     const kickoffAt = range.window.startInclusive + 60_000 * index;
+    const baseline = index === 15 || index === 35;
     return { ...scenarios.feed.records[0]!, fixtureId: `fixture-${index + 1}`, status,
+      matchesForecastSettlement: status !== "finished-regulation" ? "pending" : won ? "correct" : "incorrect",
+      ...(baseline && { forecast: null, unavailableMarkets: defaultMarkets.map(family => ({ family, reason: "not-published" })),
+        baselinePrediction: { basis: "historical-prior", evidenceCutoffAt: kickoffAt - 60_000,
+        pick: { ...homeWin, source: "local-engine", probability: 0.6, odds: null } } }),
       homeTeam: { id: `home-${index}`, name: `Synthetic Home ${index + 1}` }, awayTeam: { id: `away-${index}`, name: `Synthetic Away ${index + 1}` },
       competition: { id: leagues[index % 3]!.id, name: leagues[index % 3]!.name, country: leagues[index % 3]!.country },
       score: status === "scheduled" ? null : status === "live" || won ? { home: 2, away: 1 } : { home: 1, away: 2 },

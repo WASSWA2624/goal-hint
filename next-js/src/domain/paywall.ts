@@ -40,6 +40,7 @@ export function gateFixture<T extends StoredFixtureSnapshot>(fixture: T, access:
     ...(fixture.featuredDecisionFrozen === undefined ? {} : { featuredDecisionFrozen: null }),
     ...(fixture.filteredPrediction === undefined ? {} : { filteredPrediction: null }),
     ...(fixture.baselinePrediction === undefined ? {} : { baselinePrediction: { gated: true as const } }),
+    ...(fixture.matchesForecastSettlement === undefined ? {} : { matchesForecastSettlement: undefined }),
     ...(fixture.retrospective === undefined ? {} : { retrospective: null }),
     ...(fixture.retrospectiveSuppression === undefined ? {} : { retrospectiveSuppression: null }),
     forecast: forecast ? { gated: true, runId: forecast.runId, revisionId: forecast.revisionId,

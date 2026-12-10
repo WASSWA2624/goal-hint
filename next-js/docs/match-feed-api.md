@@ -74,7 +74,7 @@ fallback. Search keeps exact matches before similar ones. See the
 | `odds` | Inclusive `MIN-MAX` decimal-price bounds with exactly two places, 1.01 ≤ MIN ≤ MAX ≤ 1000.00. The unrestricted `1.01-1000.00` is omitted from canonical URLs. This filter requires provider odds display rights. |
 | `oddsRequired` | `1` requires a usable verified price for the displayed pick without narrowing its price range. Free viewers qualify only for prices visible on completed fixtures. Without provider odds display rights there are no eligible prices. Generic scopes can include qualifying unpriced predictions when both odds filters are omitted and no separate price requirement applies. |
 | `picks` | `all` (standalone API default), `only` for fixtures with a shown pick, `best` for published official Local Engine picks with a valid forecast and verified exact pre-match odds, or `forecast` for official choices plus matching stored Local Engine forecasts. |
-| `includeScheduled` | `1` includes imported fixtures awaiting a forecast in a wholly future Matches list. Use with `picks=all` and without `priced` or `oddsRequired`. The mixed scope applies with `status=all` or `scheduled` and no outcome, market, probability, confidence, or price filters or probability sort. Viewer access still controls forecast and odds disclosure, and the performance summary uses the priced official scope. |
+| `includeScheduled` | `1` includes imported fixtures awaiting a forecast in a wholly future Matches list. Use with `picks=all` and without `priced` or `oddsRequired`. The mixed scope applies with `status=all` or `scheduled` and no outcome, market, probability, confidence, or price filters or probability sort. Viewer access controls forecast and odds disclosure. The Matches summary uses the same forecast scope. |
 | `priced` | `1` requires eligible verified fixture odds. A market filter requires a price for the exact displayed selection. Strict Best Picks already require an original verified exact pre-match price. |
 | `status` | `all` (default), `scheduled`, `live`, `finished`, `postponed`, `canceled`, `abandoned`, `awarded`, `unknown`. `finished` includes regulation, extra-time and penalty finals. |
 | `result` | `all` (default), `won`, `lost`, `pending`, `void`, `cancelled`, or `others` for either void or cancelled. The Matches drilldowns show the official selection associated with the result. |
@@ -170,13 +170,13 @@ use the same membership and authorization. A free viewer can submit
 eligible published-pick constraints for `status=finished`. Unfinished scopes
 require full access for those constraints.
 
-In `picks=forecast`, a matching official choice keeps its saved identity and
-price. Additional rows use a published Local Engine outcome matching the
-selected market, probability and confidence criteria. Automatic groups can
-include an unpriced forecast. A numeric odds range still requires an eligible
-price for the displayed selection. The list, continuation and search count use
-one fixture per row. The performance summary and outcome drilldowns use the
-same filtered official choices as `picks=best`.
+Matches accepts `picks=forecast` as a compatibility alias for ordinary
+forecast browsing. The selected market, probability and confidence criteria
+apply before counting and pagination. Automatic groups can include an
+unpriced forecast. A numeric odds range requires an eligible price for the
+displayed selection. The list, continuation and search count use one fixture
+per row. The Matches summary and outcome drilldowns use the displayed forecast
+for each fixture in the same scope.
 
 The standalone generic scopes retain selection ranking. Explicit Automatic
 groups apply the official ranking criterion to the eligible local predictions
@@ -287,19 +287,21 @@ returns the original `asOf` time and current access projection. Clients can
 still parse earlier responses that omit `performanceScope` and use the exact
 generation check for those responses.
 
-`GET /api/matches/summary` includes current official Local Engine picks with
-eligible pre-match prices in **Pending**. Viewers with full prediction access
-also receive `performance.provisional` for the subset of those picks still
-open before cutoff at `asOf`. Viewers with restricted access receive the
-aggregate Pending count and the normal locked match projection.
+`GET /api/matches/summary` counts the forecasts shown in ordinary Matches,
+including picks without bookmaker odds or market listings. A read-time audit
+grades the displayed selection using verified results for its fixture
+occurrence. Pending includes forecasts still awaiting a verified result.
+Outcome drilldowns use the same membership before pagination. Existing viewer
+access still applies. `oddsRequired=1` narrows both the summary and the list
+to selections with an eligible exact price.
 
 `picks=best` limits fixture membership to eligible current and frozen official
 choices. Fixture and saved-pick filters apply before the summary audit. The
 summary counts the entire filtered official cohort before outcome filtering
 and pagination. An outcome drilldown shows the original choice that supplied
 the grade. Pending includes current official choices and frozen choices with
-pending settlement. The official Performance report uses the same eligibility
-and 03:00 Kampala reporting boundaries.
+pending settlement. The official Performance report uses this eligibility and
+the 03:00 Kampala reporting boundaries.
 
 An explicit standalone request for `picks=only` in the featured scope can
 include priced fallbacks before pagination. A card's
@@ -338,7 +340,9 @@ input hash still matches the canonical verified result, cycle and locked
 selection. A result correction displays Pending until settlement catches up
 and then includes its correction time. Public reads never write settlements.
 Live scores and verified regulation finals carry `scorePeriod`. Regulation
-settlement uses the verified regulation result.
+settlement uses the verified regulation result. Ordinary Matches grades its
+displayed forecasts from verified result evidence. The response exposes the
+derived grade as `matchesForecastSettlement` when the viewer can see it.
 
 `syncedAt` is the result-sync cursor's actual last sync, falling back to the
 catalog retrieval time. Response `asOf` is observation time, not data freshness.

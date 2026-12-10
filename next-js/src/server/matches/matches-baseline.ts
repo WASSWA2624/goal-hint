@@ -28,6 +28,7 @@ type Prediction = NonNullable<StoredFixtureSnapshot["baselinePrediction"]>;
 // Maher (1982), 12 English league division/seasons (1971ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ74), observed zero-score
 // proportions. P(X=0)=exp(-rate); these are conservative shared priors without local results.
 const leaguePrior = { home: -Math.log(0.217), away: -Math.log(0.388) };
+const priorProbabilities = goalProbabilities(leaguePrior.home, leaguePrior.away);
 
 export function matchesBaselineCutoff(kickoffAt: number | null, asOf: number, actualStartedAt?: number) {
   return Math.floor(Math.min(asOf, (kickoffAt ?? Infinity) - preMatchLeadMs,
@@ -39,6 +40,8 @@ export function matchesBaselineForecast(target: Target, evidenceCutoffAt: number
     row.kickoffAt < evidenceCutoffAt && row.kickoffAt >= evidenceCutoffAt - localGoalDefaults.lookbackMs &&
     row.availableAt > row.kickoffAt && row.availableAt <= evidenceCutoffAt &&
     row.homeTeamId !== row.awayTeamId && [row.homeGoals, row.awayGoals].every((goals) => Number.isInteger(goals) && goals >= 0 && goals <= 100));
+  if (!eligible.length) return { probabilities: priorProbabilities, evidenceCutoffAt: utcInstantFromEpochMilliseconds(evidenceCutoffAt),
+    basis: "historical-prior" as const };
   const { weighted, effectiveMatches } = weightLocalGoalHistory(eligible, evidenceCutoffAt);
   const homeMean = (priorMatches * leaguePrior.home + weighted.reduce((sum, { row, weight }) => sum + row.homeGoals * weight, 0)) /
     (priorMatches + effectiveMatches);
@@ -62,8 +65,7 @@ export function matchesBaselineForecast(target: Target, evidenceCutoffAt: number
   const homeRate = homeMean * home.attack * away.defense, awayRate = awayMean * away.attack * home.defense;
   const probabilities = goalProbabilities(supportedGoalRate(homeRate) ? homeRate : leaguePrior.home,
     supportedGoalRate(awayRate) ? awayRate : leaguePrior.away);
-  return { probabilities, evidenceCutoffAt: utcInstantFromEpochMilliseconds(evidenceCutoffAt), basis: eligible.length
-    ? "competition-history" as const : "historical-prior" as const };
+  return { probabilities, evidenceCutoffAt: utcInstantFromEpochMilliseconds(evidenceCutoffAt), basis: "competition-history" as const };
 }
 type MatchesBaselineForecast = ReturnType<typeof matchesBaselineForecast>;
 

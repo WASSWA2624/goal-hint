@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { featuredPredictionSchema, retrospectivePredictionSchema, settledExtendedStatuses } from "./extended-markets.ts";
+import { extendedSettlementStatuses, featuredPredictionSchema, retrospectivePredictionSchema, settledExtendedStatuses } from "./extended-markets.ts";
 import { utcInstantFromEpochMilliseconds } from "./calendar.ts";
 import { isMarketFamily, validateMarketSnapshot, MARKET_RULE_VERSION, type AcceptedMarket } from "./markets.ts";
 import { isPlayedFinalStatus, settlementStatuses, type SettlementOutcomeStatus } from "./market-settlement.ts";
@@ -190,6 +190,7 @@ const fixtureSnapshotBaseSchema = z.strictObject({
   featuredDecisionFrozen: z.literal(true).nullable().optional(),
   filteredPrediction: featuredPredictionSchema.nullable().optional(),
   baselinePrediction: baselinePredictionSchema.optional(),
+  matchesForecastSettlement: z.enum(extendedSettlementStatuses).optional(),
   retrospective: retrospectiveMetadataSchema.extend({ pick: retrospectivePredictionSchema }).nullable().optional(),
   retrospectiveSuppression: retrospectiveMetadataSchema.nullable().optional(),
 });
@@ -273,8 +274,9 @@ function refineFixture(value: z.infer<typeof wireFixtureBaseSchema>, context: z.
     item.outcome?.status === "correct" || item.outcome?.status === "incorrect")) {
     context.addIssue({ code: "custom", message: "Correctness requires a played final fixture." });
   }
-  if (!isPlayedFinalStatus(value.status) && [value.featuredPrediction, value.filteredPrediction, value.retrospective?.pick]
-    .some((pick) => settledExtendedStatuses.some((settled) => settled === pick?.settlementStatus))) {
+  if (!isPlayedFinalStatus(value.status) && [value.featuredPrediction?.settlementStatus, value.filteredPrediction?.settlementStatus,
+    value.retrospective?.pick.settlementStatus, value.matchesForecastSettlement]
+    .some((status) => settledExtendedStatuses.some((settled) => settled === status))) {
     context.addIssue({ code: "custom", message: "A featured pick requires a played final fixture before it can be graded." });
   }
   if (value.cycle && (value.cycleId === null || (value.cycle.state === "void") !== (value.cycle.voidReason !== null))) {

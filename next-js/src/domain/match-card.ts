@@ -128,6 +128,7 @@ export function sameCardFixture(previous: FixtureSnapshot, next: FixtureSnapshot
     sameFeatured(previous.featuredPrediction, next.featuredPrediction) &&
     sameFeatured(previous.filteredPrediction, next.filteredPrediction) &&
     sameBaseline(previous.baselinePrediction, next.baselinePrediction) &&
+    previous.matchesForecastSettlement === next.matchesForecastSettlement &&
     previous.retrospectiveSuppression?.revisionId === next.retrospectiveSuppression?.revisionId &&
     previous.retrospective?.revisionId === next.retrospective?.revisionId &&
     sameFeatured(previous.retrospective?.pick, next.retrospective?.pick);

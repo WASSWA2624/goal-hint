@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { contentAccessSchema } from "./content-access.ts";
 import { FeedPaginationError, feedPageApiHref } from "./feed-pagination.ts";
-import { feedQueryRules, searchesPredictionOutcomes, type FeedQuery } from "./feed-query.ts";
+import { feedQueryRules, matchesBrowseFeedQuery, searchesPredictionOutcomes, type FeedQuery } from "./feed-query.ts";
 import type { ReportingDate } from "./calendar.ts";
 import { feedPerformanceSchema, type MatchFeedResponse } from "./match-feed.ts";
 
@@ -19,16 +19,16 @@ export type FeedPerformanceSeed = Readonly<{ href: string; reply: FeedPerformanc
   failure?: { code: FeedPaginationError["code"]; retryAt?: number } }>;
 
 export function feedPerformanceApiHref(query: FeedQuery, today: ReportingDate): string {
-  return feedPageApiHref(performanceFeedQuery(query), today, 1).replace("/api/matches?", "/api/matches/summary?");
+  return feedPageApiHref(performanceFeedQuery(query, true), today, 1).replace("/api/matches?", "/api/matches/summary?");
 }
 
-/** Empty fixture membership has no outcomes to audit. Expanded row filters can select a different market,
- * so the list's market availability cannot establish the absence of a frozen official pick. */
+/** An empty unfiltered result cohort has no outcomes to audit. An empty result drill-down still
+ * needs the full period's displayed forecasts or official picks for its summary. */
 export function emptyFeedPerformanceReply(query: FeedQuery, data: MatchFeedResponse): FeedPerformanceReply | null {
   if (query.result || data.state === "data-unavailable" || data.total !== 0 || !data.performanceVersion) return null;
-  const scope = performanceFeedQuery(query);
+  const scope = performanceFeedQuery(query, true);
   return { performance: { total: 0, won: 0, lost: 0, pending: 0, void: 0, cancelled: 0, unavailable: 0,
-    ...(scope.picks !== "best" && !searchesPredictionOutcomes(scope) && { pricedFallbacks: 0 }),
+    ...(scope.picks === "only" && !searchesPredictionOutcomes(scope) && { pricedFallbacks: 0 }),
     ...(data.access.tier === "full" && { provisional: 0 }) },
     paginationVersion: data.performanceVersion, ...(data.performanceScope ? { performanceScope: data.performanceScope } : {}),
     asOf: data.asOf, access: data.access };
@@ -78,8 +78,8 @@ export function retainedFeedPerformance(seed: FeedPerformanceSeed | null | undef
 }
 
 /** Settled-result drilldowns and list ordering never narrow the period metrics. */
-export function performanceFeedQuery(query: FeedQuery): FeedQuery {
-  const scope = { ...query };
+export function performanceFeedQuery(query: FeedQuery, browseFixtures = false): FeedQuery {
+  const scope = { ...(browseFixtures ? matchesBrowseFeedQuery(query) : query) };
   delete scope.result;
   if (scope.picks === "forecast" || scope.includeScheduled) {
     scope.picks = "best";

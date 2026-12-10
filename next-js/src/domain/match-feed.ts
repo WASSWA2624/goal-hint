@@ -83,7 +83,7 @@ export const matchFeedResponseSchema = z.strictObject({ ...storedFeedBaseSchema.
 }).superRefine(refineFeed).refine((value) => value.access.tier === "full" || value.records.every((record) =>
   isCompletedFixtureStatus(record.status) || (!record.prices?.length && record.marketOdds == null && record.retrospective == null &&
     record.retrospectiveSuppression == null && record.featuredPrediction == null && record.featuredDecisionFrozen == null && record.filteredPrediction == null &&
-    (record.forecast === null || "gated" in record.forecast) && (!record.baselinePrediction || "gated" in record.baselinePrediction))),
+    record.matchesForecastSettlement === undefined && (record.forecast === null || "gated" in record.forecast) && (!record.baselinePrediction || "gated" in record.baselinePrediction))),
 "Unfinished public matches must not contain prices or predictions.");
 export type StoredMatchFeedResponse = z.infer<typeof storedMatchFeedResponseSchema>;
 export type StoredMatchFeedRecord = z.infer<typeof storedMatchFeedRecordSchema>;

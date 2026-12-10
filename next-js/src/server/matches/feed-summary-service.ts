@@ -26,6 +26,7 @@ import { readFeedManualExactQuotes, requestedFeedManualQuotes } from "./feed-man
 import { isDefaultFeaturedScope } from "./default-featured-scope.ts";
 import { readFeedPricedFallbackCount } from "./feed-fallback-coverage.ts";
 import { readFeedResultOverrides, readOfficialFeedMembership, readPricedDisplayMembership } from "./feed-result-filter.ts";
+import { readMatchesForecastAudit } from "./feed-forecast-results.ts";
 import { readMatchesBaselineChoices } from "./matches-baseline.ts";
 import { restrictFeedPricedFixtures } from "./feed-priced-fixtures.ts";
 
@@ -46,7 +47,8 @@ export function createMatchFeedSummaryService(options: Readonly<{ database: Data
     const publishedForecasts = context.publishedForecasts ?? publishedOnly;
     const asOf = clock.now(), reportingToday = getReportingDate(asOf);
     const forecastVisibility = forecastVisibilityPhase(asOf);
-    const query = performanceFeedQuery(parseMatchFeedQuery(input, reportingToday, { ...context, providerOdds, asOf }));
+    const query = performanceFeedQuery(parseMatchFeedQuery(input, reportingToday, { ...context, providerOdds, asOf }), context.browseFixtures);
+    const browseFixtures = context.browseFixtures === true && publishedForecasts && !publishedOnly && query.picks === "all";
     const exactForecast = context.browseFixtures === true && publishedForecasts && selectsIndependentFeedOutcome(query);
     const exactBest = exactForecast && query.picks === "best";
     const officialOnly = query.picks === "best" && !exactBest;
@@ -78,10 +80,15 @@ export function createMatchFeedSummaryService(options: Readonly<{ database: Data
         const { performanceVersion: paginationVersion, performanceScope } = await timedRequestPhase("summary-generation",
           () => storedFeedVersions(tx, query, today, sourceRange, competitionIds, context.completedOnly,
             publishedOnly, historyBefore, providerOdds, publishedForecasts, false, requestedManual.length || exactBaselines.length ? evidenceFingerprint({ manual, exactBaselines }) : undefined,
-            forecastVisibility, false, !!range.overnight, exactForecast));
+            forecastVisibility, false, !!range.overnight, exactForecast, browseFixtures));
         const selected = automatic.size || manual.length || exactBaselines.length ? feedSql(query, range, competitionIds, providerOdds, search, context.completedOnly,
           publishedOnly, historyBefore, publishedForecasts, [...automatic.values()], manual, embargoRunIds, asOf, { independent: exactForecast, baselinePicks: exactBaselines }) : cohort;
         const priced = await timedRequestPhase("summary-price-membership", () => restrictFeedPricedFixtures(tx, selected, query, asOf, providerOdds));
+        if (browseFixtures) {
+          const { performance } = await timedRequestPhase("summary-forecast-results",
+            () => readMatchesForecastAudit(tx, priced, { query, asOf, providerOdds, window: range.window, embargoRunIds }));
+          return freezeEvidence(storedSummarySchema.parse({ performance, total: performance.total, paginationVersion, performanceScope, asOf }));
+        }
         const pricedDisplay = pricedOnly ? await timedRequestPhase("summary-membership",
           () => readPricedDisplayMembership(tx, priced, asOf, providerOdds, query.locale)) : null;
         const selectedSql = pricedDisplay ? restrictFeedResultSql(priced, [...pricedDisplay.keys()], true) : priced;
@@ -117,8 +124,8 @@ export function createMatchFeedSummaryService(options: Readonly<{ database: Data
       if (!cohortCache || pricedOnly) return await read();
       const descriptor = publicCacheDescriptor({ kind: "feed", locale: query.locale, now: asOf, range: sourceRange,
         deadlineAt: getDayBoundsInTimeZone(today, query.zone ?? query.time?.zone ?? publicPolicy.reportingTimeZone).endExclusive,
-        query: { ...query, projection: "feed-summary-v26", forecastVisibility, providerOdds, completedOnly: context.completedOnly === true,
-          publishedOnly, publishedForecasts, exactForecast, today, dates: { from: range.startDate, to: range.endDate } },
+        query: { ...query, projection: "feed-summary-v27", forecastVisibility, providerOdds, completedOnly: context.completedOnly === true,
+          publishedOnly, publishedForecasts, exactForecast, browseFixtures, today, dates: { from: range.startDate, to: range.endDate } },
         scope: [...competitionIds].sort((a, b) => a - b), parse: (value) => storedSummarySchema.parse(value) });
       // The public Today audit is shared by the busiest entry point. Keep its
       // original clock, generation checks, and reporting-day cutoff.

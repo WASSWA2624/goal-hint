@@ -103,6 +103,67 @@ export async function verifyCalendarProgress(browser, origin) {
   return results;
 }
 
+/** Match each card count with its drilldown, including completed baselines without odds. */
+export async function verifyMatchesForecastOutcomes(browser, origin) {
+  const results = [];
+  for (const { theme, width, mobile } of [{ theme: 'light', width: 1440, mobile: false }, { theme: 'dark', width: 390, mobile: true }]) {
+    const page = await browser.newPage({ viewport: { width, height: 850 }, isMobile: mobile, hasTouch: mobile, serviceWorkers: 'block' });
+    try {
+      await page.addInitScript(mode => localStorage.setItem('goal-hint-theme', mode), theme);
+      await page.goto(`${origin}/en/matches`);
+      const group = page.getByRole('group', { name: 'Match forecast outcomes', exact: true });
+      const rows = page.locator('[data-feed-match-results] [data-fixture-id]');
+      const count = key => group.locator(`[data-summary-count="${key}"]`).textContent();
+      const ready = page.locator('[data-feed-performance-state="ready"]');
+      const progress = page.getByRole('progressbar', { name: /loading/i });
+      await ready.waitFor();
+      if (await count('all') !== '55' || await rows.count() !== 50) throw new Error('All forecasts must count every page of qualifying picks.');
+      for (const [key, expected, baselineId] of [['won', 10, 'fixture-16'], ['lost', 8, 'fixture-36'], ['pending', 37, null]]) {
+        if (await count(key) !== String(expected)) throw new Error(`Wrong forecast total for ${key}.`);
+        const action = group.locator(`[data-summary-result="${key}"]`);
+        await action.click();
+        await page.waitForURL(url => url.searchParams.get('result') === key);
+        await progress.waitFor({ state: 'hidden' });
+        await page.waitForFunction(expected => document.querySelectorAll('[data-feed-match-results] [data-fixture-id]').length === expected, expected);
+        await action.and(page.locator('[aria-pressed="true"]')).waitFor();
+        await ready.waitFor();
+        if (await count(key) !== String(expected)) throw new Error(`The ${key} drilldown must retain the confirmed outcome counts.`);
+        if (baselineId) {
+          const row = rows.and(page.locator(`[data-fixture-id="${baselineId}"]`));
+          await row.waitFor();
+          const shown = await row.evaluate(card => ({
+            pick: card.querySelector('[data-pick-label]')?.textContent,
+            settled: card.matches('[data-pick-state="settled"]') || !!card.querySelector('[data-pick-state="settled"]'),
+            hasOdds: !!card.querySelector('[data-match-pick-odd], [data-odds-kind]'),
+          }));
+          if (!shown.pick?.includes('Home Win') || shown.hasOdds || !shown.settled) {
+            throw new Error(`The ${key} drilldown must show the settled baseline without odds: ${JSON.stringify(shown)}.`);
+          }
+        }
+      }
+      await group.locator('[data-summary-result="all"]').click();
+      await page.waitForURL(url => !url.searchParams.has('result'));
+      await page.waitForFunction(() => document.querySelectorAll('[data-feed-match-results] [data-fixture-id]').length === 50);
+      await page.locator('[data-feed-filters] [data-search-filters]').click();
+      const filters = page.getByRole('dialog', { name: 'Filters', exact: true });
+      await filters.getByRole('checkbox', { name: 'Odds required', exact: true }).check();
+      await filters.getByRole('button', { name: 'Apply Filters', exact: true }).click();
+      await page.waitForURL(url => url.searchParams.get('oddsRequired') === '1');
+      await progress.waitFor({ state: 'hidden' });
+      await ready.waitFor();
+      if (await count('all') !== '44' || await count('won') !== '8') throw new Error('Odds required must narrow both the list and the forecast counts.');
+      await group.locator('[data-summary-result="won"]').click();
+      await page.waitForURL(url => url.searchParams.get('oddsRequired') === '1' && url.searchParams.get('result') === 'won');
+      await page.waitForFunction(() => document.querySelectorAll('[data-feed-match-results] [data-fixture-id]').length === 8);
+      if (await rows.and(page.locator('[data-fixture-id="fixture-16"]')).count()) throw new Error('The priced Won drilldown must exclude an unpriced baseline.');
+      results.push({ theme, width, outcomes: { all: 55, won: 10, lost: 8, pending: 37 }, unpricedBaselines: 2, pricedWon: 8 });
+    } finally {
+      await page.close();
+    }
+  }
+  return results;
+}
+
 /** Verify the clean browser route separately from the server-rendered crawler fixture. */
 export async function verifyBrowserMatches(page, origin) {
   const assert = (condition, message) => { if (!condition) throw new Error(message); };
