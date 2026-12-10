@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createCheckoutRefresh, revalidateCheckout } from "../src/components/members/checkout-refresh.ts";
 
-const view = wallet => ({ availableWalletUgx: wallet, availableReferralDays: 0, blockingHostedRequestId: null });
+const view = wallet => ({ availableWalletUgx: wallet, availableReferralDays: 0 });
 function fixture(t) {
   const requests = [], accepted = [];
   let unauthorized = 0;

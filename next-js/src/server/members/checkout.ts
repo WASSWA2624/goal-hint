@@ -23,7 +23,7 @@ import { lockCheckoutSettings, lockSettings, settingsServiceFor } from "./settin
 import { appendWalletEntry, lockedCredit } from "./wallet.ts";
 import { takeMemberLimit, memberRateRules } from "./rate-limit.ts";
 import { FlutterwaveStartRefused, flutterwaveReference, flutterwaveSessionMinutes, flutterwaveTransactionId, validFlutterwaveCheckoutUrl, type FlutterwaveClient } from "./flutterwave.ts";
-import { activeHostedCheckoutWhere, hostedPending } from "./hosted-checkout.ts";
+import { hostedPending } from "./hosted-checkout.ts";
 import { flutterwaveReturnUrl } from "./flutterwave-navigation.ts";
 import { flutterwaveNetwork, validFlutterwaveAuthorizationUrl, type FlutterwaveMode } from "../../domain/flutterwave-checkout.ts";
 import { maskPhone } from "../../domain/phone.ts";
@@ -149,7 +149,7 @@ export function createCheckout({ database, config, flutterwave, sms, now = Date.
     && flutterwaveCheckoutPublished(settings, config.production === true && flutterwave.mode !== "sandbox");
   const smsReady = () => !!sms && (sms.configured?.() ?? true);
   async function readCheckout<T>(member: MemberIdentity, read: (context: {
-    tx: Tx; at: Date; phone: string; hostedAvailable: boolean; funding: Omit<CheckoutPurchaseView, "blockingHostedRequestId">;
+    tx: Tx; at: Date; phone: string; hostedAvailable: boolean; funding: CheckoutPurchaseView;
   }) => Promise<T>): Promise<T | null> {
     const state = flutterwave?.checkoutReady ? await settingsServiceFor(database).currentCheckout() : null;
     return run(async (tx, at) => {
@@ -367,8 +367,6 @@ export function createCheckout({ database, config, flutterwave, sms, now = Date.
           return verificationFailed();
         }
       }
-      const active = await tx.paymentSubmission.findFirst({ where: activeHostedCheckoutWhere(account.id, at), select: { id: true } });
-      if (active) return fail("Use the existing Flutterwave checkout or check its status.", "provider-pending");
       await expire(tx, account.id, at);
       const quoted = await quote(tx, selection, settings, account, true);
       if (!quoted.ok || quoted.value.quoteKey !== input.quoteKey) {
@@ -451,14 +449,14 @@ export function createCheckout({ database, config, flutterwave, sms, now = Date.
         const account = await currentMember(tx, member, at);
         if (!account) return fail(authCopy.loginAgain);
         if (phone === validUgandanMobilePhone(account.phone)) return fail("Use the registered-number option for your account number.");
+        const existing = await tx.paymentSubmission.findUnique({ where: { requestKey }, select: { accountId: true, submittedSessionHash: true } });
+        if (existing) return existing.accountId === account.id && existing.submittedSessionHash === member.tokenHash
+          ? fail("This payment attempt has already been submitted.", "provider-pending") : fail("Request unavailable.");
         const { settings, receiptEmail } = await flutterwaveSettings(tx, at, account.paidAccessOverride);
         await expire(tx, account.id, at);
         const quoted = await quote(tx, selection, settings, account, !!receiptEmail);
         if (!quoted.ok) return quoted;
         if (quoted.value.quoteKey !== input.quoteKey) return quoteChanged();
-        const existing = await tx.paymentSubmission.findUnique({ where: { requestKey }, select: { id: true } });
-        const active = await tx.paymentSubmission.findFirst({ where: activeHostedCheckoutWhere(account.id, at), select: { id: true } });
-        if (existing || active) return fail("Use the existing Flutterwave checkout or check its status.", "provider-pending");
         const previous = await tx.checkoutPayerChallenge.findUnique({ where: { requestKey } });
         if (previous && (previous.accountId !== account.id || previous.sessionHash !== member.tokenHash)) return fail("Request unavailable.");
         if (previous && +previous.createdAt + resendDelayMs > +at)
@@ -541,13 +539,7 @@ export function createCheckout({ database, config, flutterwave, sms, now = Date.
       });
     },
     async readPurchase(member: MemberIdentity): Promise<CheckoutPurchaseView | null> {
-      return readCheckout(member, async ({ tx, at, funding }) => {
-        const active = funding.flutterwaveAvailable && await tx.paymentSubmission.findFirst({
-          where: activeHostedCheckoutWhere(member.accountId, at), select: { id: true },
-          orderBy: [{ submittedAt: "desc" }, { id: "desc" }],
-        });
-        return { ...funding, blockingHostedRequestId: active ? active.id : null };
-      });
+      return readCheckout(member, async ({ funding }) => funding);
     },
     async quote(member: MemberIdentity, input: unknown): Promise<Result<CheckoutQuote>> {
       const parsed = checkoutSelectionSchema.safeParse(input); if (!parsed.success) return fail("Check the payment choices.");

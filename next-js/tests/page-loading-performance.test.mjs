@@ -38,7 +38,7 @@ const subscription = { activeUntil: '2026-11-01T09:00:00Z', paymentPending: fals
 const plans = [{ id: 'active', active: true, priceUgx: 5_000 }, { id: 'inactive', active: false, priceUgx: 5_000 }];
 const paymentSettings = defaultSubscriptionSettings;
 const payment = { acceptedTerms: true, status: null, credit: null };
-const hosted = { availableWalletUgx: 0, availableReferralDays: 0, blockingHostedRequestId: null,
+const hosted = { availableWalletUgx: 0, availableReferralDays: 0,
   flutterwaveAvailable: true, registeredPayerAvailable: true, alternatePayerAvailable: true };
 const props = { locale: 'en', searchParams: Promise.resolve({}) };
 const nodes = element => !element || typeof element !== 'object' ? [] : [element, ...[element.props?.children].flat().flatMap(nodes)];

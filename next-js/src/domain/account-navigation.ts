@@ -43,3 +43,10 @@ export function walletTopUpHref(locale: string, returnTo?: string | null): strin
   if (safeReturn) parameters.set("return", safeReturn);
   return `/${resolveLocale(locale)}/subscribe?${parameters}#plans`;
 }
+
+export function referralRedemptionHref(locale: string, returnTo?: string | null): string {
+  const parameters = new URLSearchParams({ redeem: "days" });
+  const safeReturn = memberReturnPath(returnTo);
+  if (safeReturn) parameters.set("return", safeReturn);
+  return `/${resolveLocale(locale)}/subscribe?${parameters}`;
+}

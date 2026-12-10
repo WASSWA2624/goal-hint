@@ -1,11 +1,13 @@
 import type { CheckoutSelection } from "@/domain/checkout";
+import { checkoutProviderStep } from "../navigation/workflow-history.ts";
 import { decodeDraftProgress, readDraftProgress, writeDraftProgress } from "./draft-storage.ts";
 
 export type PayerRoute = "" | "registered" | "alternate";
-type CheckoutDraftKind = "plan" | "topup";
+type CheckoutDraftKind = "plan" | "topup" | "referral";
 export type CheckoutDraft = {
   requestKey: string;
-  step: 0 | 1;
+  attempted: boolean;
+  step: 0 | 1 | typeof checkoutProviderStep;
   purpose: CheckoutSelection["purpose"];
   planId: string;
   route: PayerRoute;
@@ -25,8 +27,10 @@ export function loadCheckoutDraft(scope: string, kind: CheckoutDraftKind, initia
     // Keep the previous key only for automatic attempts that may already have a provider request.
     requestKey: automatic || stored.method === "flw" ? stored.requestKey : initial.requestKey,
     planId: stored.planId,
-    purpose: kind === "topup" ? "topup" : stored.purpose === "referral" ? "referral" : "plan",
-    step: stored.step === 1 || stored.step === 2 || stored.step === 3 || stored.step === 4 ? 1 : 0,
+    purpose: kind === "topup" ? "topup" : kind === "referral" || stored.purpose === "referral" ? "referral" : "plan",
+    attempted: stored.attempted === true || automatic && stored.attempted === undefined && stored.step === 1,
+    step: automatic && stored.step === checkoutProviderStep ? checkoutProviderStep
+      : stored.step === 1 || stored.step === 2 || stored.step === 3 || stored.step === checkoutProviderStep ? 1 : 0,
     route: stored.route === "alternate" ? "alternate" : stored.route === "registered" ? "registered" : "",
     useWallet: stored.useWallet === true,
     referralDays: savedAmount(stored.referralDays),
@@ -35,6 +39,6 @@ export function loadCheckoutDraft(scope: string, kind: CheckoutDraftKind, initia
 }
 
 export function saveCheckoutDraft(scope: string, kind: CheckoutDraftKind, draft: CheckoutDraft) {
-  const { requestKey, step, purpose, planId, route, useWallet, referralDays, topUpUgx } = draft;
-  writeDraftProgress(scope, kind, { requestKey, step, purpose, planId, route, useWallet, referralDays, topUpUgx });
+  const { requestKey, attempted, step, purpose, planId, route, useWallet, referralDays, topUpUgx } = draft;
+  writeDraftProgress(scope, kind, { requestKey, attempted, step, purpose, planId, route, useWallet, referralDays, topUpUgx });
 }

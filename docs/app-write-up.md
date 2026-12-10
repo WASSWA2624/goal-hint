@@ -8,15 +8,15 @@ Goal Hint serves football fixtures, forecasts, results, published slips and memb
 
 ### How members pay
 
-An eligible signed-in member selects a package and sees the quoted amount in UGX. Checkout offers the methods that satisfy the member and deployment rules. [Checkout](../implementation-docs/payments.md).
+An eligible signed-in member selects a package in **Subscribe**. **Pay** shows its name and catalogue price in UGX. **Continue** opens the selected eligible method. [Checkout](../implementation-docs/payments.md).
 
 | Method | Member action and verification |
 | --- | --- |
-| **Goal Hint registered number** | Choose MTN Mobile Money or Airtel Money for the displayed registered number, accept the terms and authorize with Flutterwave. The server sends the owner-configured business receipt email and verifies the transaction, reference, payer, amount and currency before issuing access. |
-| **Another number** | Transfer the quoted amount to the receiver shown in checkout, then submit a transaction message, screenshot or both. Spendable wallet balance can reduce the amount due. An administrator verifies the incoming transaction and approves the request. |
-| **Wallet balance** | A fully funded quote debits spendable credit and issues the access period together. Members fund the wallet through a separately reviewed manual top-up. |
+| **Goal Hint registered number** | Choose MTN Mobile Money or Airtel Money, accept the terms and authorize the charge for the account's registered number in Flutterwave. Goal Hint verifies the reference, payer, amount and currency before issuing access. |
+| **Pay with another number** | Choose a network and enter the paying number. The package quote adds UGX 100 and can use eligible wallet credit. Authorize in Flutterwave after verifying the number with the single-use SMS code. |
+| **Wallet balance** | A fully funded quote debits spendable credit and issues the access period together. A verified automatic Mobile Money top-up adds wallet credit. |
 
-**Subscribe** shows active Flutterwave attempts and can recheck their status. **Account → Payments** shows recent manual requests and recorded outcomes. Support and a payment reference are available after a failed Flutterwave attempt. [Payment follow-up](../implementation-docs/payments.md#where-members-follow-a-payment), [wallet](../implementation-docs/wallet-and-referrals.md).
+An eligible member can start a new Mobile Money payment while an earlier one is pending. **Account → Payments** opens individual requests for status checks and authorization resume. **Subscribe** offers **WhatsApp admin** when configured and **Contact Us** otherwise. **Account → Referrals → Redeem days** opens earned-day redemption. [Payment follow-up](../implementation-docs/payments.md#settlement-and-status), [wallet and referrals](../implementation-docs/wallet-and-referrals.md).
 
 ### How subscriptions work
 

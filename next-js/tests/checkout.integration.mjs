@@ -122,7 +122,6 @@ test("checkout accounting and concurrent receipt reconciliation on real MySQL", 
       assert.ok(redirect.pathname.startsWith(`/api/payments/flutterwave/return/${sent.tx_ref}.`));
       assert.equal(redirect.search, "");
       assert.equal((await service.startFlutterwave(who, input)).code, "provider-pending");
-      assert.equal((await service.startFlutterwave(who, { ...input, requestKey: randomUUID() })).code, "provider-pending");
       assert.equal((await service.checkFlutterwave(other, sent.tx_ref)).ok, false);
       assert.equal(providerVerifyCount, 0);
     } finally { finishCreate(); }

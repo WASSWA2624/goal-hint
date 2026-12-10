@@ -16,6 +16,7 @@ import { matchReturnPath, memberAuthPath, memberReturnPath, sharedSlipReturnPath
 import { matchesHref } from "@/domain/navigation-paths";
 import { adminLandingPath } from "@/domain/admin-navigation";
 import type { SubscriptionPlanView } from "@/domain/subscription-plans";
+import { publicSupportContactSettings } from "@/domain/public-support-settings";
 import { offeredTrialDays, type SubscriptionStatus } from "@/domain/subscription-summary";
 import { effectiveSubscriptionSettings } from "@/domain/subscription-settings";
 import { createMessages } from "@/i18n/messages";
@@ -51,7 +52,8 @@ export function createSubscribeRoute({ services = () => getMemberServices({ fres
     const m = createMessages(locale);
     const parameters = await searchParams;
     const topUp = parameters.add === "credit";
-    const checkoutReturn = !topUp && parameters.checkout === "1" ? subscriptionReturnPath(parameters.return) ?? matchesHref(locale) : null;
+    const redeemDays = !topUp && parameters.redeem === "days";
+    const checkoutReturn = !topUp && !redeemDays && parameters.checkout === "1" ? subscriptionReturnPath(parameters.return) ?? matchesHref(locale) : null;
     const returnTo = checkoutReturn ?? memberReturnPath(parameters.return);
     const previousPayment = paymentRequestId(parameters.receipt) ?? paymentRequestId(parameters.payment) ?? paymentRequestId(parameters.cancelled);
     if (previousPayment) redirect(accountPaymentHref(locale, previousPayment, returnTo, !!checkoutReturn,
@@ -104,7 +106,8 @@ export function createSubscribeRoute({ services = () => getMemberServices({ fres
     const draftScope = member ? memberTokenHash(`purchase-progress:${member.tokenHash}`) : "signed-out";
     const referralsOpen = settings?.paywallMode === "on";
     const newCheckoutAvailable = checkoutPublished && !unavailable && (topUp ? mobileMoneyAvailable : offers.length > 0);
-    const checkoutAvailable = newCheckoutAvailable || referralsOpen && !topUp && (checkoutView?.availableReferralDays ?? 0) > 0;
+    const canRedeem = referralsOpen && !topUp && (checkoutView?.availableReferralDays ?? 0) > 0;
+    const checkoutAvailable = newCheckoutAvailable || canRedeem;
     const trialNotice = trial && !topUp
       ? <FreeTrialControl key={member?.accountId} locale={locale} trial={trial} days={offeredTrialDays(settings)} /> : null;
     return <PublicShell locale={locale} showAccount><SubscribeLayout>
@@ -119,15 +122,15 @@ export function createSubscribeRoute({ services = () => getMemberServices({ fres
       {administrator ? <><p>{m.text("account.noSubscriptionNeeded")}</p><div><ButtonLink href={adminLandingPath} prefetch={false}>{m.text("account.dashboard")}</ButtonLink></div></>
         : member?.blocked ? <p role="status">{m.text("account.refused")}</p>
           : unavailable ? <CheckoutUnavailable message={m.text("account.unavailable")} />
-            : !checkoutPublished ? <>{settings?.paywallMode === "off" ? <p role="status">{m.text("account.closed")}</p>
+            : redeemDays && canRedeem ? null : !checkoutPublished ? <>{settings?.paywallMode === "off" ? <p role="status">{m.text("account.closed")}</p>
               : <CheckoutUnavailable message={m.text("subscribe.salesPaused")} />}
               <div><ButtonLink href={accountSectionHref(locale, "overview", returnTo)} prefetch={false}>{m.text("account.title")}</ButtonLink></div></>
               : eligible && !newCheckoutAvailable && <CheckoutUnavailable
                 message={m.text(!topUp && !plansForSale.length ? "subscribe.noPlans" : "subscribe.noPaymentMethods")} />}
-      {checkoutAvailable && eligible && checkoutView && <CheckoutFlow key={`${draftScope}:${topUp ? "credit" : "plans"}`} locale={locale} plans={offers}
+      {checkoutAvailable && eligible && checkoutView && <CheckoutFlow key={`${draftScope}:${topUp ? "credit" : redeemDays ? "referral" : "plans"}`} locale={locale} plans={offers}
         account={{ id: eligible.accountId, draftScope }} initialView={checkoutView} returnTo={returnTo}
         topUp={topUp} salesOpen={newCheckoutAvailable} ordinarySalesOpen={salesOpen} referralsOpen={referralsOpen} noticeBeforeCheckout={trialNotice}
-        direct={!!checkoutReturn} />}
+        redeemDays={redeemDays} support={publicSupportContactSettings(settings)} direct={!!checkoutReturn} />}
     </SubscribeLayout></PublicShell>;
   };
 }

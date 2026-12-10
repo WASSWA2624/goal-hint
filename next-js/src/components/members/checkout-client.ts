@@ -18,7 +18,7 @@ function actionError(action: unknown, code: string, status: number, message: unk
     case "sms-unavailable": return "Couldn’t send the SMS. Try again or use your registered number.";
     case "payer-unavailable": return "This number is unavailable for checkout. Check the number or choose another payment option.";
     case "provider-unavailable": return "Mobile Money is temporarily unavailable. Try again.";
-    case "provider-pending": return "Resolve the existing Mobile Money payment in Account → Payments.";
+    case "provider-pending": return "This Mobile Money payment is still opening. Try again in a moment.";
     case "provider-closed": return "Mobile Money couldn’t start this payment. Try again.";
     case "quote-changed":
     case "balance-changed": return "The amount changed. Check the new total and try again.";

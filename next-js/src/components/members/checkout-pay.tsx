@@ -2,23 +2,23 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { Button, TextInput } from "@/components/ui/controls";
-import { CardIcon, ChevronLeftIcon, ChevronRightIcon } from "@/components/ui/icons";
+import { CardIcon, ChevronLeftIcon } from "@/components/ui/icons";
 import { PhoneInput } from "@/components/ui/phone-input";
 import type { CheckoutQuote } from "@/domain/checkout";
 import type { FlutterwaveNetwork } from "@/domain/flutterwave-checkout";
 import { informationHref } from "@/domain/navigation-paths";
 import { formatPhone, normalizePhone } from "@/domain/phone";
 import { validUgandanMobilePhone } from "@/domain/phone-mobile";
-import { formatUgx } from "@/domain/subscription-plans";
+import { formatPlanLength, formatUgx, type SubscriptionPlanView } from "@/domain/subscription-plans";
 import { parseVerificationCode } from "@/domain/verification-code";
 import { createMessages } from "@/i18n/messages";
 import type { PayerRoute } from "./checkout-draft";
-import { CheckoutActions } from "./checkout-parts";
+import { CheckoutActions, CheckoutStepActions } from "./checkout-parts";
 import { MobileMoneyLogo } from "./mobile-money-logo";
 import { Assent } from "./subscribe-styles";
 import {
   PayActionGroup, PayActionRow, PayAssent, PayChoiceList, PayCodeDetails, PayDirectForm, PayLayout, PayMethod, PayMethods,
-  PayNote, PayPrimary, PayProvider, PayProviderMark, PayProviders, PayRewards, PayTextAction, PayTotal, PayWallet,
+  PayNote, PayPrimary, PayProvider, PayProviderMark, PayProviders, PayTotal, PayWallet,
 } from "./checkout-pay-styles";
 
 const providers = [{ method: "mtn", name: "MTN Mobile Money", shortName: "MTN" },
@@ -62,8 +62,9 @@ export function CheckoutPaymentFooter({ locale, label, consentAction, busy, disa
 
 type CheckoutPayProps = {
   locale: string;
-  planPriceUgx?: number | undefined;
+  plan: SubscriptionPlanView | undefined;
   topUp: boolean;
+  selectionStep: boolean;
   quote: CheckoutQuote | null;
   quotePending: boolean;
   route: PayerRoute;
@@ -71,56 +72,62 @@ type CheckoutPayProps = {
   alternateAvailable: boolean;
   useWallet: boolean;
   availableWalletUgx: number;
-  availableEarnedDays: number;
+  walletFallback: boolean;
   disabled: boolean;
   payerLocked: boolean;
-  paymentBlocker?: React.ReactNode;
   onRouteChange: (route: PayerRoute) => void;
   onWalletChange: (enabled: boolean) => void;
-  onRedeem: () => void;
+  onBack: () => void;
+  onContinue: () => void;
   children: React.ReactNode;
 };
 
-export function CheckoutPay({ locale, planPriceUgx, topUp, quote, quotePending, route, registeredAvailable, alternateAvailable,
-  useWallet, availableWalletUgx, availableEarnedDays, disabled, payerLocked, paymentBlocker, onRouteChange, onWalletChange, onRedeem, children }: CheckoutPayProps) {
+export function CheckoutPay({ locale, plan, topUp, selectionStep, quote, quotePending, route, registeredAvailable, alternateAvailable,
+  useWallet, availableWalletUgx, walletFallback, disabled, payerLocked, onRouteChange, onWalletChange, onBack, onContinue, children }: CheckoutPayProps) {
   const id = useId(), m = createMessages(locale);
-  const walletCoversPlan = planPriceUgx !== undefined && availableWalletUgx >= planPriceUgx;
-  const walletAvailable = planPriceUgx !== undefined && availableWalletUgx > 0 &&
-    (walletCoversPlan || registeredAvailable || alternateAvailable);
-  return <PayLayout data-checkout-pay>
-    <CheckoutQuoteTotal quote={quote} pending={quotePending} topUp={topUp} />
-    {!payerLocked && <PayMethods aria-label="Payment methods" data-pay-methods>
+  const walletSelected = walletFallback && useWallet;
+  const showMethods = selectionStep || topUp && !payerLocked;
+  const showWallet = !selectionStep && route === "alternate" && !payerLocked && !!plan && availableWalletUgx > 0;
+  return <PayLayout data-checkout-pay data-payment-selection={selectionStep || undefined} aria-busy={disabled || quotePending}>
+    {selectionStep && plan ? <PayTotal data-pay-package>
+      <div><span data-pay-package-part="name">{plan.name}</span>
+        <strong data-pay-package-part="amount" data-pay-amount>{formatUgx(plan.priceUgx)}</strong></div>
+      <PayNote>{formatPlanLength(plan.durationDays)}</PayNote>
+    </PayTotal> : <CheckoutQuoteTotal quote={quote} pending={quotePending} topUp={topUp} />}
+    {showMethods && <PayMethods aria-label="Payment methods" data-pay-methods>
       <PayProviders disabled={disabled}>
         <legend data-pay-methods-heading>{m.text("checkout.payUsing")}</legend>
         <PayChoiceList>
           <PayMethod data-pay-method="registered" data-analytics-ignore>
-            <input type="radio" name={id} value="registered" checked={route === "registered"} disabled={!registeredAvailable}
+            <input type="radio" name={id} value="registered" checked={route === "registered" && !walletSelected} disabled={!registeredAvailable}
               onChange={() => onRouteChange("registered")} />
             <strong>{m.text("checkout.flutterwave.method")}</strong>
           </PayMethod>
-          <PayMethod data-pay-method="alternate">
+          {walletFallback ? <PayMethod data-pay-method="wallet">
+            <input type="radio" name={id} value="wallet" checked={walletSelected} onChange={() => onWalletChange(true)} />
+            <strong>Pay from wallet</strong>
+          </PayMethod> : <PayMethod data-pay-method="alternate">
             <input type="radio" name={id} value="alternate" checked={route === "alternate"} disabled={!alternateAvailable}
               onChange={() => onRouteChange("alternate")} />
             <strong>Pay with another number</strong>
-          </PayMethod>
+          </PayMethod>}
         </PayChoiceList>
       </PayProviders>
-      {paymentBlocker ?? (!registeredAvailable && !alternateAvailable && <PayNote role="status">Mobile Money is temporarily unavailable.</PayNote>)}
+      {!registeredAvailable && !alternateAvailable && !walletFallback && <PayNote role="status">Mobile Money is temporarily unavailable.</PayNote>}
       {!registeredAvailable && alternateAvailable && <PayNote role="status">{m.text("checkout.flutterwave.registeredUnavailable")}</PayNote>}
-      {registeredAvailable && !alternateAvailable && <PayNote role="status">Verification by SMS is currently unavailable for another number.</PayNote>}
-      {walletAvailable && <div data-pay-wallet>
+      {registeredAvailable && !alternateAvailable && !walletFallback && <PayNote role="status">Verification by SMS is currently unavailable for another number.</PayNote>}
+    </PayMethods>}
+    {showWallet && <PayMethods aria-label="Wallet funding" data-pay-wallet>
+      <div>
         <PayWallet><CardIcon /><span><strong>Use wallet balance</strong><small>{formatUgx(availableWalletUgx)} available</small></span>
           <input type="checkbox" name="checkout-wallet" checked={useWallet} disabled={disabled}
             onChange={event => onWalletChange(event.target.checked)} />
         </PayWallet>
-        <PayNote>{walletCoversPlan ? "Your balance can cover the full package." : "Apply your balance and pay the rest with Mobile Money."}</PayNote>
-      </div>}
-      {availableEarnedDays > 0 && <PayRewards data-pay-earned-days>
-        <PayNote>{availableEarnedDays} earned {availableEarnedDays === 1 ? "day" : "days"} available</PayNote>
-        <PayTextAction type="button" variant="quiet" disabled={disabled} onClick={onRedeem}>Redeem earned days<ChevronRightIcon /></PayTextAction>
-      </PayRewards>}
+        <PayNote>{availableWalletUgx >= plan.priceUgx ? "Your balance can cover the full package." : "Apply your balance and pay the rest with Mobile Money."}</PayNote>
+      </div>
     </PayMethods>}
-    {children}
+    {selectionStep ? <CheckoutStepActions label={m.text("subscribe.wizard.continue")} disabled={disabled}
+      advanceDisabled={!plan || !route && !walletSelected} onBack={onBack} onNext={onContinue} /> : children}
   </PayLayout>;
 }
 

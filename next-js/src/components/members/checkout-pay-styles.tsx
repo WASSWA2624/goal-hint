@@ -67,10 +67,6 @@ export const PayTotal = styled.div`
     font-weight: ${({ theme }) => theme.typography.weight.heavy}; overflow-wrap: anywhere;
   }
 `;
-export const PayTextAction = styled(Button)`
-  && { background: transparent; padding-inline: var(--gh-spacing-2); font-size: var(--gh-font-emphasis); }
-  ${iconSize}
-`;
 export const PayMethods = styled.section`
   display: grid; gap: var(--gh-spacing-4); min-inline-size: 0;
   max-inline-size: ${({ theme }) => theme.layout.formMaxWidth};
@@ -164,10 +160,4 @@ export const PayWallet = styled.label`
   strong { font-size: var(--gh-font-emphasis); line-height: var(--gh-leading-reading); }
   small { font-size: var(--gh-font-secondary); color: ${({ theme }) => theme.color.mutedText}; line-height: var(--gh-leading-reading); }
   + p { margin-block-start: var(--gh-spacing-2); }
-`;
-export const PayRewards = styled.div`
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--gh-spacing-1) var(--gh-spacing-2);
-  padding-block-start: var(--gh-spacing-2); border-block-start: ${({ theme }) => theme.border.thin} solid ${({ theme }) => theme.color.border};
-  > p { flex: 1; }
-  > button { padding-inline: 0; font-size: var(--gh-font-secondary); }
 `;

@@ -6,10 +6,13 @@ import { MysqlServerUnavailableError } from "./helpers/mysql-instance.mjs";
 import { createAuthenticatedTestSessions } from "./helpers/member-fixtures.mjs";
 import { silentPaymentNotifications } from "./helpers/payment-notification-fixtures.mjs";
 import { createReviewHandlers } from "../src/server/admin/codes-http.ts";
+import { createUsers } from "../src/server/admin/users.ts";
 import { createAccessCodes } from "../src/server/members/access-codes.ts";
 import { createCheckout } from "../src/server/members/checkout.ts";
+import { createCheckoutHandlers } from "../src/server/members/checkout-http.ts";
 import { createFlutterwaveClient } from "../src/server/members/flutterwave.ts";
 import { createFlutterwaveReturnHandler } from "../src/server/members/flutterwave-http.ts";
+import { memberCookieName } from "../src/server/members/member-sessions.ts";
 import { createYoolaMessaging } from "../src/server/members/yoola-messaging.ts";
 import { termsNotice } from "../src/domain/terms-notice.ts";
 
@@ -128,6 +131,90 @@ test("automatic checkout on isolated MySQL", { timeout: 600_000 }, async t => {
     providerRecord(request);
     await checkout.checkFlutterwave(who, request.id);
     assert.equal((await paymentRows(request.id)).period, 1);
+  });
+
+  await t.test("both checkout HTTP routes create independent payments while earlier requests are pending", async () => {
+    const { token } = await sessions.signIn(`256772001${++number}`, "unknown");
+    const who = await sessions.verify(token);
+    await fund(who, 2200);
+    const { GET, POST } = createCheckoutHandlers(async () => ({
+      config, sessions, checkout, settings: { settings: { paywallMode: "on" } },
+    }));
+    const url = "http://localhost/api/account/checkout";
+    const headers = { cookie: `${memberCookieName(false)}=${token}`, "sec-fetch-site": "same-origin", "content-type": "application/json" };
+    async function post(payload, status = 200) {
+      const response = await POST(new Request(url, { method: "POST", headers, body: JSON.stringify(payload) }));
+      const body = await response.json();
+      assert.equal(response.status, status, JSON.stringify(body));
+      return body;
+    }
+    async function get(query = "") {
+      const response = await GET(new Request(url + query, { headers }));
+      assert.equal(response.status, 200);
+      return response.json();
+    }
+    async function attempt(choice, network = "mtn") {
+      const quote = await post({ action: "quote", selection: choice });
+      return start(choice, quote, network);
+    }
+
+    const before = charges.length;
+    const earlier = await attempt(selection(plans[1], { walletUgx: 1100 }));
+    try {
+      transportInterrupted = true;
+      assert.equal((await post({ action: "start-flutterwave", ...earlier }, 409)).code, "provider-pending");
+    } finally { transportInterrupted = false; }
+    const earlierId = charges.at(-1).tx_ref;
+    assert.equal((await post({ action: "start-flutterwave", ...earlier }, 409)).code, "provider-pending");
+    assert.equal(charges.length, before + 1);
+    assert.deepEqual(await get("?scope=purchase"), { availableWalletUgx: 1100, availableReferralDays: 0,
+      flutterwaveAvailable: true, registeredPayerAvailable: true, alternatePayerAvailable: true });
+
+    const registered = await attempt(selection(plans[2], { walletUgx: 1100 }));
+    const registeredStarted = await post({ action: "start-flutterwave", ...registered });
+    assert.equal(registeredStarted.request.planName, "Pro");
+    assert.equal(registeredStarted.request.priceUgx, 5500);
+    assert.equal(registeredStarted.request.amountToSend, 4400);
+    assert.deepEqual(await post({ action: "start-flutterwave", ...registered }), registeredStarted);
+    await post({ action: "start-flutterwave", ...registered, network: "airtel" }, 409);
+    assert.equal((await get("?scope=purchase")).availableWalletUgx, 0);
+    await post({ action: "quote", selection: selection(plans[2], { walletUgx: 1100 }) }, 409);
+
+    const alternate = await attempt(selection(plans[2], { payerRoute: "alternate" }), "airtel");
+    const phone = "256752001330";
+    const { challengeId } = await post({ action: "flutterwave-send-code", ...alternate, phone });
+    assert.equal(messages.at(-1).phone, phone);
+    const code = messages.at(-1).code, wrong = code === "000000" ? "111111" : "000000";
+    assert.equal((await post({ action: "flutterwave-verify-code", ...alternate, challengeId, code: wrong }, 409)).code, "invalid-code");
+    assert.equal(charges.length, before + 2);
+    const approvedCode = { action: "flutterwave-verify-code", ...alternate, challengeId, code };
+    const alternateStarted = await post(approvedCode);
+    assert.equal(alternateStarted.request.priceUgx, 5500);
+    assert.equal(alternateStarted.request.amountToSend, 5600);
+    assert.deepEqual(await post(approvedCode), alternateStarted);
+    assert.equal((await post({ action: "flutterwave-send-code", ...alternate, phone }, 409)).code, "provider-pending");
+
+    const registeredId = registeredStarted.request.id, alternateId = alternateStarted.request.id;
+    assert.equal(new Set([earlierId, registeredId, alternateId]).size, 3);
+    assert.deepEqual(charges.slice(before).map(charge => [charge.tx_ref, charge.phone_number, charge.amount]), [
+      [earlierId, `+${who.phone}`, 1100], [registeredId, `+${who.phone}`, 4400], [alternateId, `+${phone}`, 5600],
+    ]);
+    assert.deepEqual(Object.fromEntries((await get()).requests.map(request => [request.id, request.status])),
+      { [earlierId]: "provider-pending", [registeredId]: "provider-pending", [alternateId]: "provider-pending" });
+    providerRecord(registeredStarted.request);
+    assert.equal((await post({ action: "check-flutterwave", id: registeredId })).status, "approved");
+    for (const id of [earlierId, alternateId]) {
+      const account = await get(`?payment=${id}`);
+      assert.equal(account.requests.find(request => request.id === id).status, "provider-pending");
+    }
+    assert.equal((await paymentRows(earlierId)).row.reservationActive, true);
+    const codes = createAccessCodes({ database, now, notifications: silentPaymentNotifications });
+    const numberChange = await codes.changeNumber(who.accountId, { newPhone: "256752001331", verifiedBy: "old-number" }, "owner");
+    assert.equal(numberChange.status, "invalid");
+    assert.match(numberChange.message, /Resolve open payment requests/u);
+    const erasure = await createUsers(database, now, config).action(who.accountId, "erase", undefined, "owner");
+    assert.equal(erasure.status, "refused");
+    assert.match(erasure.message, /Resolve the pending provider payment/u);
   });
 
   await t.test("session- and attempt-bound code starts one exact split charge and grants one period", async () => {
@@ -347,7 +434,7 @@ test("automatic checkout on isolated MySQL", { timeout: 600_000 }, async t => {
     assert.deepEqual(closed.entries, []);
     const purchase = await checkout.readPurchase(who);
     assert.equal(purchase.availableWalletUgx, 1100);
-    assert.equal(purchase.blockingHostedRequestId, null);
+    assert.equal(Object.hasOwn(purchase, "blockingHostedRequestId"), false);
     assert.equal(Object.hasOwn(purchase, "requests"), false);
     const replay = await successful(checkout.startFlutterwave(who, input));
     assert.equal(replay.request.id, id);
@@ -456,10 +543,12 @@ test("automatic checkout on isolated MySQL", { timeout: 600_000 }, async t => {
     assert.equal((await paymentRows(request.id)).row.reservationActive, true);
     const before = charges.length;
     const fresh = await inputFor(who, selection());
-    assert.equal((await checkout.startFlutterwave(who, fresh)).code, "provider-pending");
-    assert.equal(charges.length, before);
+    const { request: distinct } = await successful(checkout.startFlutterwave(who, fresh));
+    assert.notEqual(distinct.id, request.id);
+    assert.equal(charges.length, before + 1);
+    assert.equal((await paymentRows(request.id)).row.reservationActive, true);
     const purchase = await checkout.readPurchase(who);
-    assert.equal(purchase.blockingHostedRequestId, request.id);
+    assert.equal(Object.hasOwn(purchase, "blockingHostedRequestId"), false);
     assert.equal(Object.hasOwn(purchase, "requests"), false);
   });
 

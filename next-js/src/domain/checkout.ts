@@ -50,7 +50,7 @@ export type CheckoutRequest = { id: string; reference: string; status: string; p
     canWithdraw?: boolean }[] };
 type CheckoutFunding = { availableWalletUgx: number; availableReferralDays: number;
   flutterwaveAvailable?: boolean; registeredPayerAvailable?: boolean; alternatePayerAvailable?: boolean };
-export type CheckoutPurchaseView = CheckoutFunding & { blockingHostedRequestId: string | null };
+export type CheckoutPurchaseView = CheckoutFunding;
 export type CheckoutView = CheckoutFunding & { lastMethod: string | null; requests: CheckoutRequest[]; maskedRegisteredPhone?: string | null };
 
 export function canAttachCheckoutProof(request: CheckoutRequest): boolean {

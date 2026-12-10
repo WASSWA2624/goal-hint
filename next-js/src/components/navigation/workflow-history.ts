@@ -10,7 +10,8 @@ type Entry = { flow: string; page: string; step: WorkflowStep; trail: WorkflowSt
 
 export function workflowPage(href: string): string {
   const url = new URL(href);
-  return url.pathname + (url.searchParams.get("add") === "credit" ? "?add=credit" : "");
+  const journey = url.searchParams.get("add") === "credit" ? "?add=credit" : url.searchParams.get("redeem") === "days" ? "?redeem=days" : "";
+  return url.pathname + journey;
 }
 
 export function workflowStep(state: unknown, flow: string, page: string): WorkflowStep | null {

@@ -12,8 +12,8 @@ export const payerPhone = "+256 ••• ••• 101";
 export const legacyId = "404fd35c-82bf-43b5-adaa-2d19d94d9245";
 export const providerId = "60c76c13-e2c5-4082-a98b-0ccb0d67eecc";
 
-export function purchaseView(wallet = 0, earnedDays = 0, blockingHostedRequestId: string | null = null): CheckoutPurchaseView {
-  return { availableWalletUgx: wallet, availableReferralDays: earnedDays, blockingHostedRequestId,
+export function purchaseView(wallet = 0, earnedDays = 0): CheckoutPurchaseView {
+  return { availableWalletUgx: wallet, availableReferralDays: earnedDays,
     flutterwaveAvailable: true, registeredPayerAvailable: true, alternatePayerAvailable: true };
 }
 export function view(): CheckoutView {
