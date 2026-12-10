@@ -16,7 +16,7 @@ function submitted(draft, values = serializeSlipCriteria(defaults)) {
 
 test("each enabled group's explicit Automatic mode retains its inactive manual selections", () => {
   const examples = { "match-result": "home-win", "double-chance": "away-or-draw", "total-goals": "under-4.5",
-    "both-teams-to-score": "no", "team-goals": "home-under-2.5" };
+    "both-teams-to-score": "no", "team-goals": "home-under-2.5", "result-total-2.5": "home-over" };
   const reset = slipMarketFilterDraft(defaults);
   assert.deepEqual(reset.automatic, slipMarketFamilies);
   for (const [family, outcome] of Object.entries(examples)) {

@@ -4,16 +4,17 @@ import type { ReactNode } from "react";
 import styled from "styled-components";
 import { CatalogueMarketPicker, MarketPickerStatus } from "@/components/ui/catalogue-market-picker";
 import { MarketFilterCategory, MarketFilterChoice, MarketFilterChoices, MarketFilterGoalRow, MarketFilterTeam, MarketFilterTeamGroups,
-  marketAllCheck, marketFilterCategories } from "@/components/ui/market-filter-dialog";
+  marketAllCheck } from "@/components/ui/market-filter-dialog";
 import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { matchesMarketPicksForGroup } from "@/domain/feed-market-chooser";
 import { feedMarketPickId, type FeedMarketPick } from "@/domain/feed-market-picks";
 import { slipMarketFamilyLabel } from "@/domain/market-filter-search";
 import { activeSlipMarketOutcomes, type SlipMarketFilterDraft } from "@/domain/slip-market-filter-draft";
 import { marketSelections } from "@/domain/markets";
-import { marketDisplayName, marketDisplayPick, slipMarketDisplayContext } from "@/domain/prediction-label";
+import { marketDisplayName, marketDisplayPick } from "@/domain/prediction-label";
+import { slipMarketDisplayContext } from "@/domain/slip-market-display";
 import type { SlipCriteria } from "@/domain/slip-builder";
-import { additionalSlipGoalMarkets, canonicalSlipOutcome, slipMarketFamilies, slipMarketSelections, total15SlipSelections,
+import { additionalSlipGoalMarkets, canonicalSlipOutcome, slipMarketHasVerifiedBinding, slipMarketFamilies, slipMarketSelections, total15SlipSelections,
   slipTeamGoalMode, slipTeamGoalSelections, slipTeamGoalSides, type SlipMarketFamily, type SlipMarketSelection,
   type SlipTeamGoalSide } from "@/domain/slip-markets";
 import type { Messages } from "@/i18n/messages";
@@ -37,7 +38,7 @@ const teamGoalRows = slipTeamGoalSides.map((side) => ({
 const unpricedMode = { disabled: true, checked: false } as const;
 type SlipPickerChoice = { family: SlipMarketFamily; side?: SlipTeamGoalSide; selection: SlipMarketSelection };
 const slipPickerChoices = new Map<FeedMarketPick, SlipPickerChoice>(slipMarketFamilies.flatMap(family =>
-  slipMarketSelections[family].flatMap(selection => {
+  (slipMarketHasVerifiedBinding(family) ? slipMarketSelections[family] : []).flatMap(selection => {
     const identity = canonicalSlipOutcome(family, selection);
     const id = identity && feedMarketPickId(identity.marketKey, identity.pickKey);
     const side = family === "team-goals" ? slipTeamGoalSides.find(value => slipTeamGoalSelections(value).includes(selection)) : undefined;
@@ -55,7 +56,7 @@ function isAutomatic(family: SlipMarketFamily, outcomes: SelectedOutcomes, autom
 }
 
 function allSlipMarketsAutomatic(markets: readonly SlipMarketFamily[], outcomes: SelectedOutcomes, automaticTeamGoals?: readonly SlipTeamGoalSide[]) {
-  return slipMarketFamilies.every(family => markets.includes(family) && isAutomatic(family, outcomes, automaticTeamGoals));
+  return slipMarketFamilies.filter(slipMarketHasVerifiedBinding).every(family => markets.includes(family) && isAutomatic(family, outcomes, automaticTeamGoals));
 }
 
 export function slipMarketFilterSummary(messages: Messages, markets: readonly SlipMarketFamily[], outcomes: SelectedOutcomes,
@@ -110,7 +111,7 @@ function NativeSlipMarketFields({ messages, draft, invalidField, errorId, onMark
   return <MarketFields data-criteria-field="markets" aria-invalid={invalidField === "outcomes" || undefined}
     aria-describedby={invalidField === "markets" || invalidField === "outcomes" ? errorId : undefined}>
     <VisuallyHidden as="legend">{messages.text("slips.accordion.markets")}</VisuallyHidden>
-    {marketFilterCategories.map((family) => {
+    {slipMarketFamilies.filter(slipMarketHasVerifiedBinding).map((family) => {
       const enabled = markets.includes(family);
       const selected = new Set(activeOutcomes[family]);
       const renderChoice = (selection: SlipMarketSelection, side?: SlipTeamGoalSide) => {

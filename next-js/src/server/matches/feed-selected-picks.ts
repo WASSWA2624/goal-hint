@@ -1,8 +1,9 @@
 import "server-only";
 
-import { feedAutomaticMarketGroups, feedMarketPickIdentity, feedPicksForMarketGroup } from "../../domain/feed-market-picks.ts";
+import { feedAutomaticMarketGroups, feedMarketPickId, feedMarketPickIdentity, feedPicksForMarketGroup } from "../../domain/feed-market-picks.ts";
 import { filtersPublishedFeedOutcomes, isAnyMarkets, isAnyProbability, probabilityFraction, type FeedQuery } from "../../domain/feed-query.ts";
-import { registeredForecastGoalMarkets } from "../../domain/goal-market-definitions.ts";
+import { isSupportedRegulationGoalMarket, registeredForecastGoalMarkets } from "../../domain/goal-market-definitions.ts";
+import { supportedPredictionPicks } from "../../domain/prediction-pick-catalogue.ts";
 import { legacyGoalMarketIdentities } from "../../domain/legacy-goal-market-identities.ts";
 import { LOCAL_FIRST_MARKET_REGISTRY_VERSION, SCORE_LOCAL_FIRST_MARKET_REGISTRY_VERSION } from "../../domain/market-registry.ts";
 import { isMarketFamily, marketSelections, type MarketSource } from "../../domain/markets.ts";
@@ -52,10 +53,25 @@ const registry = registeredForecastGoalMarkets(true);
 // Each compact, sealed replay contains at most 256 markets. Only active replay rows expand this small ordinal relation.
 const digits = Prisma.join(Array.from({ length: 16 }, (_, number) => Prisma.sql`SELECT ${number} AS ordinal`), " UNION ALL ");
 const ordinals = Prisma.sql`(SELECT lo.ordinal+16*hi.ordinal AS ordinal FROM (${digits}) lo CROSS JOIN (${digits}) hi)`;
-export function exactFeedPicks(query: FeedQuery) {
+export function exactFeedPicks(query: FeedQuery, independent = false) {
   const all = isAnyMarkets(query.markets);
-  const manual = new Set([...(query.marketPicks ?? []), ...(query.marketAll ?? []).flatMap(feedPicksForMarketGroup)]);
-  return [...manual].flatMap((id) => {
+  const ids = new Set([...(query.marketPicks ?? []), ...(query.marketAll ?? []).flatMap(feedPicksForMarketGroup)]);
+  if (independent) {
+    if (filtersPublishedFeedOutcomes(query)) {
+      for (const group of feedAutomaticMarketGroups(query)) {
+        for (const id of feedPicksForMarketGroup(group)) {
+          const pick = feedMarketPickIdentity(id);
+          if (pick && isSupportedRegulationGoalMarket(pick.marketKey)) ids.add(id);
+        }
+      }
+    } else {
+      for (const { marketKey, pickKey } of supportedPredictionPicks) {
+        const id = feedMarketPickId(marketKey, pickKey);
+        if (id) ids.add(id);
+      }
+    }
+  }
+  return [...ids].flatMap((id) => {
     const pick = feedMarketPickIdentity(id);
     return pick && (all || query.markets.some((family) => family === pick.family)) ? [pick] : [];
   });
@@ -80,6 +96,9 @@ export function verifiedProjectedOdds(price: Prisma.Sql, fixture: Prisma.Sql, as
   const at = new Date(asOf), fresh = preMatchReferenceOddsFreshMs * 1000;
   return Prisma.sql`AND ${price}.basis='bookmaker' AND ${price}.snapshotId IS NOT NULL
     AND ${price}.retrievedAt<${fixture}.kickoff AND ${price}.retrievedAt<=${at}
+    AND (${price}.providerUpdatedAt IS NULL OR ${price}.providerUpdatedAt<=${price}.retrievedAt)
+    AND NOT EXISTS (SELECT 1 FROM FixtureLifecycleState started WHERE started.fixtureId=${fixture}.id
+      AND started.actualStartedAt<=${price}.retrievedAt)
     AND LEAST(${price}.retrievedAt,COALESCE(${price}.providerUpdatedAt,${price}.retrievedAt))>=
       DATE_SUB(LEAST(${fixture}.kickoff,${at}),INTERVAL ${fresh} MICROSECOND)
     AND EXISTS (SELECT 1 FROM FixtureOddsState priceState
@@ -111,10 +130,10 @@ const withoutIndexedPicks = Prisma.sql`NOT EXISTS (SELECT 1 FROM FixturePickPred
 /** A date-scoped one-row lookup keeps filtering, ranking and the public card on one exact selection. */
 export function feedSelectedPickJoin(query: FeedQuery, displayedSet: Prisma.Sql, replayScope: boolean, providerOdds: boolean, explore = false,
   automaticPicks: readonly FeedAutomaticPick[] = [], manualQuotes: readonly FeedManualQuote[] = [], quoteAsOf?: number,
-  supplementalSource?: "indexed" | "legacy") {
-  const exact = filtersPublishedFeedOutcomes(query);
+  supplementalSource?: "indexed" | "legacy", independent = false) {
+  const exact = filtersPublishedFeedOutcomes(query) || independent;
   const localForecast = query.picks === "forecast";
-  const options = exactFeedPicks(query);
+  const options = exactFeedPicks(query, independent);
   if (localForecast) for (const group of feedAutomaticMarketGroups(query)) for (const id of feedPicksForMarketGroup(group)) {
     const pick = feedMarketPickIdentity(id);
     if (pick) options.push(pick);
@@ -229,10 +248,9 @@ export function feedSelectedPickJoin(query: FeedQuery, displayedSet: Prisma.Sql,
       )) a JOIN FeedPickScope f ON CAST(f.id AS BINARY)=CAST(a.fixtureId AS BINARY)`);
   const source = Prisma.join(sources, " UNION ALL ");
   const hasManualQuotes = providerOdds && manualQuotes.length > 0;
-  const manualPrice = hasManualQuotes ? Prisma.sql`,manualQuote.priceHundredths` : Prisma.empty;
-  const price = providerOdds ? Prisma.sql`COALESCE(pick.replayPrice,quote.displayHundredths${manualPrice})` : Prisma.sql`NULL`;
-  const exactPrice = hasManualQuotes ? Prisma.sql`CASE WHEN pick.replayPrice IS NULL AND quote.displayHundredths IS NULL
-    THEN manualQuote.priceDecimal END` : Prisma.sql`NULL`;
+  const manualPrice = hasManualQuotes ? Prisma.sql`manualQuote.priceHundredths,` : Prisma.empty;
+  const price = providerOdds ? Prisma.sql`COALESCE(pick.replayPrice,${manualPrice}quote.displayHundredths)` : Prisma.sql`NULL`;
+  const exactPrice = hasManualQuotes ? Prisma.sql`CASE WHEN pick.replayPrice IS NULL THEN manualQuote.priceDecimal END` : Prisma.sql`NULL`;
   const quoteFixture = quoteAsOf === undefined ? Prisma.empty : Prisma.sql`JOIN FeedPickScope priceFixture ON priceFixture.id=pick.fixtureId`;
   const verifiedPrice = verifiedProjectedOdds(Prisma.sql`quote`, Prisma.sql`priceFixture`, quoteAsOf);
   const quoteJoin = providerOdds ? Prisma.sql`LEFT JOIN FixtureOddsPrice quote ON quote.fixtureId=pick.fixtureId

@@ -3,6 +3,7 @@ import { resolveLocale } from "../i18n/locales.ts";
 import type { UtcInstant } from "./calendar.ts";
 import { countryDisplayName } from "./country-code.ts";
 import { defaultFeedSectionSort, feedSectionSortOptions, type FeedGroupBy, type FeedSectionSort } from "./feed-grouping-preference.ts";
+import { feedLifecyclePhase, feedLifecyclePhases, type FeedLifecyclePhase } from "./feed-lifecycle-phase.ts";
 import type { FixtureSnapshot } from "./fixture-snapshot.ts";
 import { resolveMatchCardPrediction } from "./match-card.ts";
 import type { MarketFamily } from "./markets.ts";
@@ -97,4 +98,13 @@ export function groupFeedMatches<T extends FixtureSnapshot>(records: readonly T[
       withUnavailableLast(left.country || null, right.country || null, compare);
     return 0;
   });
+}
+
+/** Group only within a canonical phase, so a shared kickoff cannot make a final appear live. */
+export function groupFeedMatchesByPhase<T extends FixtureSnapshot>(records: readonly T[], options: GroupOptions) {
+  const buckets: Record<FeedLifecyclePhase, T[]> = { live: [], upcoming: [], results: [] };
+  for (const record of records) buckets[feedLifecyclePhase(record.status)].push(record);
+  return feedLifecyclePhases.flatMap((phase) => groupFeedMatches(buckets[phase], options).map((group, index) => ({
+    group, phase, showPhase: index === 0,
+  })));
 }

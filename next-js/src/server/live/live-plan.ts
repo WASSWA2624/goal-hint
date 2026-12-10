@@ -7,7 +7,7 @@ import { goalDefinitionsForLocalFirstProfile, liveGoalMarketDefinitions } from "
 import { operatingRules, type RuntimePolicy } from "../config/runtime-policy.ts";
 import type { EvidencePolicy } from "../evidence/evidence-contract.ts";
 import type { ProviderFallbackPolicy } from "../fallback/fallback-adapter.ts";
-import { goalProfileForLocalFirstCascade, LIVE_FORECAST_CASCADE, LOCAL_FIRST_FORECAST_CASCADE,
+import { goalProfileForLocalFirstCascade, LIVE_FORECAST_CASCADE, LOCAL_FIRST_FORECAST_CASCADE, SUPPORTED_REGULATION_FORECAST_CASCADE,
   type ForecastCascade, type LocalFirstForecastCascade } from "../fallback/fallback-contract.ts";
 import { ODDS_CONTRACT_VERSION, type ApiFootballBounds } from "../football/api-football-contract.ts";
 import { fixtureProviderStatusMap } from "../football/api-football-normalize.ts";
@@ -251,6 +251,7 @@ export function liveCascadePlan(plan: RefreshPlan, includeGoals = true, sourceCa
 /** New intents pin the numerical workflow and whether a fresh provider fallback is permitted. */
 export function liveLocalFirstPlan(baseline: RefreshPlan, providerAllowed: boolean,
   sourceCascade: LocalFirstForecastCascade = LOCAL_FIRST_FORECAST_CASCADE): RefreshPlan {
+  providerAllowed = providerAllowed && sourceCascade !== SUPPORTED_REGULATION_FORECAST_CASCADE;
   return { ...baseline, sourceCascade, goalDefinitions: goalDefinitionsForLocalFirstProfile(goalProfileForLocalFirstCascade(sourceCascade)),
     recommendationPolicy: evidenceFirstRecommendationPolicy,
     fallback: providerAllowed ? baseline.fallback : { ...baseline.fallback, bounds: null },

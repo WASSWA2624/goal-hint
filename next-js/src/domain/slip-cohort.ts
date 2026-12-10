@@ -2,8 +2,8 @@ import { z } from "zod";
 import { parseReportingDate } from "./calendar.ts";
 import { storedMatchFeedRecordSchema } from "./match-feed.ts";
 import { refineSlipPricePools, slipPricePageRules, slipSelectionPricesSchema } from "./slip-price-page.ts";
-import { additionalSlipGoalMarket, additionalSlipGoalMarkets, matchesSlipForecast,
-  type AdditionalSlipGoalMarketKey, type SlipAdditionalGoalForecast, type SlipTotal15Forecast } from "./slip-markets.ts";
+import { slipGoalExtension, slipGoalExtensions, matchesSlipForecast,
+  type SlipGoalExtensionKey, type SlipAdditionalGoalForecast, type SlipTotal15Forecast } from "./slip-markets.ts";
 import { slipForecastReferenceSchema } from "./slip-forecast-reference.ts";
 import { slipSelectionSnapshotSchema } from "./slip-snapshot.ts";
 import type { SlipSelection } from "./slip-builder.ts";
@@ -22,11 +22,15 @@ export const slipTotal15ForecastSchema = z.strictObject({
 export const slipAdditionalGoalForecastSchema = z.strictObject({
   reference: slipForecastReferenceSchema,
   markets: z.array(z.strictObject({
-    key: z.custom<AdditionalSlipGoalMarketKey>((key) => typeof key === "string" && !!additionalSlipGoalMarket(key)),
+    key: z.custom<SlipGoalExtensionKey>((key) => typeof key === "string" && !!slipGoalExtension(key)),
     source,
-    probabilities: z.strictObject({ over: probability, under: probability })
-      .refine(({ over, under }) => Math.abs(over + under - 1) <= 1e-9),
-  })).min(1).max(additionalSlipGoalMarkets.length)
+    probabilities: z.record(z.string(), probability),
+  }).refine(({ key, probabilities }) => {
+    const market = slipGoalExtension(key);
+    const values = Object.values(probabilities);
+    return market && values.length === market.picks.length && market.picks.every(pick => Object.hasOwn(probabilities, pick)) &&
+      Math.abs(values.reduce((sum, value) => sum + value, 0) - market.totalProbability) <= 1e-9;
+  })).min(1).max(slipGoalExtensions.length)
     .refine((markets) => new Set(markets.map(({ key }) => key)).size === markets.length),
 }) satisfies z.ZodType<SlipAdditionalGoalForecast>;
 

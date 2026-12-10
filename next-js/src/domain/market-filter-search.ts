@@ -2,8 +2,9 @@ import type { Messages } from "../i18n/messages.ts";
 import { bettingShortForm, marketShortCode, marketShortForms, predictionSelectionAliases, predictionShortForms } from "./betting-short-forms.ts";
 import { searchFilterOptions } from "./filter-option-search.ts";
 import { normalizeFootballSearch, prepareFootballSearch } from "./football-search.ts";
-import { marketDisplayName, marketDisplayPick, predictionLabel, predictionText, slipMarketDisplayContext } from "./prediction-label.ts";
-import { slipMarketSelections, type SlipMarketFamily, type SlipMarketSelection } from "./slip-markets.ts";
+import { marketDisplayName, marketDisplayPick, predictionLabel, predictionText } from "./prediction-label.ts";
+import { slipMarketDisplayContext } from "./slip-market-display.ts";
+import { slipCombinationMarket, slipMarketSelections, type SlipMarketFamily, type SlipMarketSelection } from "./slip-markets.ts";
 
 export type MarketFilterMatches = Readonly<{
   families: ReadonlySet<SlipMarketFamily>;
@@ -21,6 +22,8 @@ export const marketFilterCategories = ["match-result", "double-chance", "total-g
 export function marketFilterCategoryLabel(messages: LabelMessages, family: SlipMarketFamily): string {
   if (family === "match-result") return messages.text("market.family.match-result");
   if (family === "team-goals") return messages.text("market.family.team-goals");
+  const combination = slipCombinationMarket(family);
+  if (combination) return combination.definition.label;
   return marketDisplayName(messages, { market: family });
 }
 

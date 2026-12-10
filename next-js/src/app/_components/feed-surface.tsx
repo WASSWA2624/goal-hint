@@ -32,11 +32,12 @@ import { LoadingTheme } from "@/styles/loading-theme";
 import type { ReportingDate } from "@/domain/calendar";
 import { feedQueryHref, isFeedDatePreset, resolveFeedDates, type FeedQuery } from "@/domain/feed-query";
 import { synchronizeFeedStatusDates } from "@/domain/feed-controls";
-import { groupFeedMatches } from "@/domain/feed-grouping";
+import { groupFeedMatches, groupFeedMatchesByPhase, type FeedMatchGroup } from "@/domain/feed-grouping";
+import type { FeedLifecyclePhase } from "@/domain/feed-lifecycle-phase";
 import { defaultFeedGrouping } from "@/domain/feed-grouping-preference";
 import { publicPolicy } from "@/domain/public-policy";
 import { feedRowNumber } from "@/domain/feed-presentation";
-import type { FeedPageResult, MatchFeedResponse } from "@/domain/match-feed";
+import type { FeedPageResult, MatchFeedRecord, MatchFeedResponse } from "@/domain/match-feed";
 import { canonicalMatchSlug } from "@/domain/match-slug";
 import { feedReturnStorageKey } from "@/domain/navigation";
 import { createMessages } from "@/i18n/messages";
@@ -66,6 +67,10 @@ const PreviousNote = styled(FeedNote)`${media.desktop} { color: inherit; }`;
 const StableFeedHeader = memo(FeedHeader);
 const ignoreLoadingAction = () => {};
 type FeedObservation = { initial: MatchFeedResponse; data: MatchFeedResponse };
+type FeedGroupEntry = {
+  group: FeedMatchGroup<MatchFeedRecord>; position: number; phase: FeedLifecyclePhase | undefined; showPhase: boolean;
+  won: boolean | undefined; similar: boolean; showDivider: boolean;
+};
 
 /** Render the actual control layout before a streamed list delivers its first observation. */
 type LoadingSurface = { query: FeedQuery; today: ReportingDate; summary?: Promise<FeedPerformanceSeed> | undefined };
@@ -139,7 +144,14 @@ const FeedResults = memo(function FeedResults({ data: initial, query, today, ena
     const options = { ...grouping, locale: query.locale, markets: query.markets, gated, signedIn };
     const relevance = exactCount === records.length ? [records] : [records.slice(0, exactCount), records.slice(exactCount)];
     let position = first;
-    return relevance.flatMap((rows, index) => {
+    return relevance.flatMap<FeedGroupEntry>((rows, index) => {
+      if (query.sort.by === "live-first") {
+        return groupFeedMatchesByPhase(rows, options).map(({ group, phase, showPhase }, groupIndex) => {
+          const entry = { group, position, phase, showPhase, won: undefined, similar: index === 1, showDivider: index === 1 && groupIndex === 0 };
+          position += group.records.length;
+          return entry;
+        });
+      }
       const winners = rows.filter(row => row.wonPriority);
       const remaining = winners.length ? rows.filter(row => !row.wonPriority) : rows;
       const sections = [
@@ -147,22 +159,23 @@ const FeedResults = memo(function FeedResults({ data: initial, query, today, ena
         ...groupFeedMatches(remaining, options).map(group => ({ group, won: false })),
       ];
       return sections.map(({ group, won }, groupIndex) => {
-        const entry = { group, won, position, similar: index === 1, showDivider: index === 1 && groupIndex === 0 };
+        const entry = { group, position, phase: undefined, showPhase: false, similar: index === 1, showDivider: index === 1 && groupIndex === 0, won };
         position += group.records.length;
         return entry;
       });
     });
-  }, [exactCount, first, gated, grouping, query.locale, query.markets, records, signedIn]);
+  }, [exactCount, first, gated, grouping, query.locale, query.markets, query.sort.by, records, signedIn]);
   return <FeedStack $gap="sm" ref={root} tabIndex={-1} role="region" aria-label={messages.text("feed.matchList")}
     aria-busy={foreground} data-feed-pages data-first-page={view.firstPage} data-last-page={view.lastPage}>
     <MatchResults data-feed-match-results data-feed-list-state={data.state} aria-busy={searchPending || foreground}>
       {data.state !== "ready" && data.state !== "insufficient-data" && <EmptyState title={messages.text(`feed.state.${data.state}`)} description={data.message} />}
       {/* Logos stay lazy: an eager image would be hoisted as a third-party preload ahead of the page's own assets. */}
       {groups.length > 0 && <MatchCardBoard locale={query.locale} rowNumberMaximum={first + records.length - 1}>
-        {groups.map(({ group, won, position, similar, showDivider }) => <Fragment key={`${similar}:${won}:${group.key}`}>
+        {groups.map(({ group, won, position, phase, showPhase, similar, showDivider }) => <Fragment key={`${similar}:${phase ?? won}:${group.key}`}>
           {showDivider && <MatchListDivider as="div" title={messages.text("feed.search.similar")}
             note={data.search?.exact === 0 ? messages.text("feed.search.noExact", { query: query.search }) : null} />}
-          <MatchFeedGroup group={group} locale={query.locale}>
+          {phase && showPhase && <MatchListDivider as="div" title={messages.text(`feed.phase.${phase}`)} />}
+          <MatchFeedGroup group={group} locale={query.locale} phase={phase}>
             {group.records.map((fixture, index) => <li key={fixture.fixtureId}>
               <MatchCard fixture={fixture} gated={gated} signedIn={signedIn}
                 analysisSlug={canonicalMatchSlug(fixture.homeTeam.name, fixture.awayTeam.name)} analysisRevision={fixture.originalOccurrenceRevision}

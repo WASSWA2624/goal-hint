@@ -1,7 +1,7 @@
 import "server-only";
 
-import { COMPLETE_LOCAL_FIRST_MARKET_REGISTRY_VERSION } from "../../domain/market-registry.ts";
-import { predictionPickCatalogue, predictionPickDefinition, type PredictionPickDefinition } from "../../domain/prediction-pick-catalogue.ts";
+import { isIndexedForecastRegistry, SUPPORTED_REGULATION_MARKET_REGISTRY_VERSION } from "../../domain/market-registry.ts";
+import { predictionPickCatalogue, predictionPickDefinition, supportedPredictionPicks, type PredictionPickDefinition } from "../../domain/prediction-pick-catalogue.ts";
 import { GOAL_MARKET_RULE_VERSION } from "../../domain/score-distribution-markets.ts";
 import { Prisma, type FixturePickPrediction as StoredPick } from "../generated/prisma/client.ts";
 import { localGoalDefaults } from "../intelligence/local-goals-fit.ts";
@@ -28,10 +28,11 @@ export function fixturePickRowsFromDecision(refresh: Pick<RefreshPublicationResu
   const { forecastDecision: decision, cycleId, fixtureId, outcome } = refresh;
   if (!decision || outcome === "skipped") return [];
   const revisionId = outcome === "published" ? refresh.revisionId : null;
-  const complete = decision.registryVersion === COMPLETE_LOCAL_FIRST_MARKET_REGISTRY_VERSION;
+  const complete = isIndexedForecastRegistry(decision.registryVersion);
+  const catalogue = decision.registryVersion === SUPPORTED_REGULATION_MARKET_REGISTRY_VERSION ? supportedPredictionPicks : predictionPickCatalogue;
   const estimated = new Map<string, MarketEstimate>(decision.markets.map((market) => [market.marketKey, market]));
   const unavailable = new Map(unavailableForecastMarkets(decision).map(({ marketKey, reason }) => [marketKey, reason]));
-  return predictionPickCatalogue.map(({ marketKey, pickKey, family, period, line, side }, sortOrder): StoredPick => {
+  return catalogue.map(({ marketKey, pickKey, family, period, line, side }, sortOrder): StoredPick => {
     const identity = { refreshResultId: refresh.id, revisionId, cycleId, fixtureId, marketKey, pickKey, family, period, line, side, sortOrder };
     const market = estimated.get(marketKey), pick = market?.selections.find(({ key }) => key === pickKey);
     if (market && pick) {
@@ -43,7 +44,7 @@ export function fixturePickRowsFromDecision(refresh: Pick<RefreshPublicationResu
         halfWinProbability: Number(outcomes["half-win"]), halfLossProbability: Number(outcomes["half-loss"]), unavailableReason: null };
     }
     const reason = unavailable.get(marketKey);
-    if (!reason && complete) return historyFail("invalid-state");
+    if (complete && (!reason || decision.registryVersion === SUPPORTED_REGULATION_MARKET_REGISTRY_VERSION && revisionId !== null)) return historyFail("invalid-state");
     return { ...identity, status: "unavailable", probability: null, confidence: null, source: null, modelVersion: null, calibrationVersion: null,
       ruleVersion: GOAL_MARKET_RULE_VERSION, lossProbability: null, pushProbability: null, halfWinProbability: null, halfLossProbability: null,
       unavailableReason: reason ?? "not-in-forecast-registry" };
@@ -52,7 +53,7 @@ export function fixturePickRowsFromDecision(refresh: Pick<RefreshPublicationResu
 
 /** Runs with the fixture lock, after the source receipt and before commit. */
 export async function appendFixturePickPredictions(tx: Tx, refresh: RefreshPublicationResult): Promise<void> {
-  if (refresh.forecastDecision?.registryVersion !== COMPLETE_LOCAL_FIRST_MARKET_REGISTRY_VERSION) return;
+  if (!isIndexedForecastRegistry(refresh.forecastDecision?.registryVersion)) return;
   const rows = fixturePickRowsFromDecision(refresh);
   if (!rows.length) return historyFail("invalid-state");
   await tx.fixturePickPrediction.createMany({ data: [...rows] });

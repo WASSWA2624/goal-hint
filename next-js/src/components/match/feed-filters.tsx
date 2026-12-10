@@ -80,7 +80,7 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
   const defaultSort = matchFeedPageDefaults.sort;
   const grouping = draft.query.grouping ?? defaultFeedGrouping;
   const appliedGrouping = query.grouping ?? defaultFeedGrouping;
-  const count = panelFilterCount(query) + Number(query.picks === "forecast") + Number(query.status !== "all") + Number(!!query.result)
+  const count = panelFilterCount(query) + Number(query.picks !== "all") + Number(query.status !== "all") + Number(!!query.result)
     + Number(query.dates.kind !== matchFeedPageDefaults.dates.kind)
     + Number(query.sort.by !== defaultSort.by || query.sort.direction !== defaultSort.direction);
   const marketSummary = feedMarketLabels(messages, draft.query).join(", ") || messages.text("feed.filters.any");
@@ -168,20 +168,21 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
   const resultFilter = draft.query.result;
   const nativeQuery = complete ?? query;
   const fixedNativeWindow = nativeQuery.matchWindow === true;
-  const oddsRequired = (complete ?? draft.query).pricedFixturesOnly === true;
+  const oddsRequired = (complete ?? draft.query).oddsRequired === true;
   const native = useMemo(() => {
     const parameters = serializeFeedQuery({ ...nativeQuery, search: "", page: 1 }, today);
     if (!fixedNativeWindow) for (const key of ["date", "when"]) parameters.delete(key);
     for (const key of ["q", "from", "to", "start", "end", "timeFrom", "timeTo", "tz", "status", "result",
-      "league", "country", "market", "marketPick", "marketAuto", "marketAll", "marketOff", "priced", "oddsRequired", "includeScheduled"]) parameters.delete(key);
-    // Native form submissions use the checkbox to choose between these two page scopes.
-    parameters.set("picks", "forecast");
-    if (nativeQuery.defaultOddsScope) parameters.set("defaultOddsScope", oddsRequired ? "checked" : "unchecked");
+      "league", "country", "market", "marketPick", "marketAuto", "marketAll", "marketOff", "priced", "includeScheduled"]) parameters.delete(key);
+    if (open) {
+      parameters.delete("picks");
+      parameters.delete("oddsRequired");
+    }
     if (resultFilter) parameters.set("status", draft.query.status);
     if (!parameters.has("prob")) parameters.set("prob", "0-100");
     parameters.set("sort", draft.query.sort.by); parameters.set("dir", draft.query.sort.direction);
     return [...parameters];
-  }, [draft.query, fixedNativeWindow, nativeQuery, oddsRequired, resultFilter, today]);
+  }, [draft.query, fixedNativeWindow, nativeQuery, open, resultFilter, today]);
   return <Panel ref={form} data-feed-filters action={matchesHref(query.locale)} method="get" aria-label={messages.text("feed.filters.form")} aria-busy={pending}
     onReset={event => { event.preventDefault(); reset(); }} onSubmit={event => {
       event.preventDefault();
@@ -268,7 +269,7 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
           <legend>{messages.text("feed.filters.oddsLabel")}</legend>
           <FilterFieldRow data-fields>{oddsInput("min")}{oddsInput("max")}</FilterFieldRow>
           <MarketFilterChoice>
-            <input type="checkbox" name="priced" value="1" checked={oddsRequired}
+            <input type="checkbox" name="oddsRequired" value="1" checked={oddsRequired} disabled={!oddsEnabled}
               onChange={event => {
                 const required = event.currentTarget.checked;
                 setDraft(current => ({ ...current, query: matchesOddsScope(current.query, required) }));
@@ -277,6 +278,14 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
           </MarketFilterChoice>
         </FilterSection></FilterDialogSection>
         <FilterDialogSection>
+          <MarketFilterChoice>
+            <input type="checkbox" name="picks" value="best" checked={draft.query.picks === "best"}
+              onChange={event => {
+                const picks = event.currentTarget.checked ? "best" : "all";
+                setDraft(current => ({ ...current, query: { ...current.query, picks, pricedFixturesOnly: undefined } }));
+              }} />
+            {messages.text("feed.filters.bestPicks")}
+          </MarketFilterChoice>
           <MarketFilterControl dialogId={marketsId} open={marketsOpen} summary={marketSummary}
             onClick={() => {
               setMarketEditor(createFeedMarketEditor(draft.query, rememberedMarketPicks, locked));

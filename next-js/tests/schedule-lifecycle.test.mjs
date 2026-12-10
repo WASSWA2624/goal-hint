@@ -39,6 +39,18 @@ test('play evidence prevents later scheduled/postponed statuses from reopening e
   assert.equal(lifecycleDecision(observation({ status: 'LIVE' }), policy,
     { ...baseline, status: 'finished-regulation' }).reason, 'status-regressed-after-final');
 });
+test('verified postponement and cancellation end Live, while a same-occurrence correction cannot re-enter it', () => {
+  const live = observation({ status: 'LIVE' }), kickoffAt = live.kickoffAt;
+  const baseline = previous(live, { retrievedAt: at - 1, hasPlayed: true, kickoffAt });
+  const postponement = observation({ status: 'PST', actualStartedAt: at - 1000 });
+  assert.equal(lifecycleDecision(postponement, policy, baseline).outcome, 'accepted');
+  assert.equal(lifecycleDecision(postponement, policy, { ...baseline, retrievedAt: at + 1 }).reason, 'older-observation');
+  const cancellation = observation({ status: 'CANC' });
+  assert.equal(lifecycleDecision(cancellation, policy, baseline).outcome, 'accepted');
+  const canceled = previous(cancellation, { retrievedAt: at - 1, kickoffAt });
+  assert.equal(lifecycleDecision(live, policy, canceled).reason, 'terminal-status-conflict');
+  assert.equal(lifecycleDecision(observation({ status: 'LIVE', kickoffAt: kickoffAt + 86_400_000 }), policy, canceled).outcome, 'accepted');
+});
 test('input requires separate attributable start/update clocks and exact normalized identity', () => {
   for (const options of [{ actualStartedAt: at + 1 }, { providerUpdatedAt: at + 1 }])
     assert.throws(() => observation(options), (error) => error.reason === 'invalid-request');

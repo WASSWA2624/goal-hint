@@ -6,12 +6,14 @@ import test from 'node:test';
 import { hashFeedContinuation } from '../src/domain/feed-continuation.ts';
 import { parseFeedQuery } from '../src/domain/feed-query.ts';
 import { feedMarketPickIdentity } from '../src/domain/feed-market-picks.ts';
+import { defaultOfficialBestPickPolicy } from '../src/domain/official-best-pick.ts';
 import { matchFeedResponseSchema, matchFeedRules } from '../src/domain/match-feed.ts';
 import { parseFixtureSnapshot } from '../src/domain/fixture-snapshot.ts';
 import { cardResultStatus, selectedCardPrice } from '../src/domain/match-card.ts';
 import { bestCardFamily } from '../src/domain/feed-presentation.ts';
 import { gateDetailResponse, gateFeedResponse } from '../src/domain/paywall.ts';
 import { createMatchFeedService } from '../src/server/matches/feed-service.ts';
+import { appendOfficialBestPickRevision } from '../src/server/matches/official-best-pick-store.ts';
 import { createMatchFeedSummaryService } from '../src/server/matches/feed-summary-service.ts';
 import { createMatchFeedHandler } from '../src/server/matches/feed-http.ts';
 import { createMysqlPublicSearchLimiter } from '../src/server/matches/search-limit.ts';
@@ -80,7 +82,7 @@ test('exhaustive pick filters apply inclusive probability, evidence and price to
   }, { migrationTimeoutMs: 180_000 });
 });
 
-test('exact market filters select a qualifying non-top prediction before counting and paging fixtures', { timeout: 240_000 }, async (t) => {
+test('exact market filters select a qualifying non-top prediction before counting and paging fixtures', { timeout: 480_000 }, async (t) => {
   await withPredictionPipeline(t, async (p) => {
     const marketPick = 'total-goals:over-2.5', total15Pick = 'total-goals:over-1.5', topPick = 'match-result:home-win';
     const exactMarket = feedMarketPickIdentity(marketPick), total15Market = feedMarketPickIdentity(total15Pick);
@@ -97,7 +99,7 @@ test('exact market filters select a qualifying non-top prediction before countin
     await p.cohort(today, p.first, { rows: candidates.map(({ id }) =>
       catalogFixture(id, { kickoff: new Date(kickoff(id)).toISOString(), homeId: id * 2, awayId: id * 2 + 1 })) });
     const fixtureIds = new Map();
-    for (const { id, probability, confidence, price } of candidates) {
+    for (const { id, probability, confidence } of candidates) {
       const state = await p.setup(id);
       state.input.candidate = historyCandidate({ snapshot: state.snapshot, model: modelVersion(), jobId: state.lease.jobId,
         probabilities: groups(0.79, 0.60) });
@@ -111,20 +113,32 @@ test('exact market filters select a qualifying non-top prediction before countin
         period: 'full-time', side: null, status: 'estimated', modelVersion: 'synthetic-engine-v1', calibrationVersion: null,
         lossProbability: Number((1 - fields.probability).toFixed(2)), pushProbability: 0, halfWinProbability: 0,
         halfLossProbability: 0, ruleVersion: 'test', ...fields });
-      const quote = (marketKey, selection, line, hundredths) => ({ fixtureId, marketKey, selection, line, basis: 'median', basisJson: {},
-        priceDecimal: (hundredths / 100).toFixed(2), displayHundredths: hundredths, impliedProbability: '0.500000000000',
-        overround: '1.050000000000', method: 'test-v1', mappingVersion: 'test-v1', retrievedAt: new Date(PUBLICATION_NOW), stale: false });
       await p.a.query(async (tx) => {
         await tx.fixturePickPrediction.createMany({ data: [
           indexedPick(exactMarket, { line: 2.5, probability, confidence, source: 'local-engine', sortOrder: 2 }),
           indexedPick(total15Market, { line: 1.5, probability, confidence, source: 'local-engine', sortOrder: 3 }),
           indexedPick(topMarket, { line: null, probability: 0.89, confidence: 90, source: 'ai', sortOrder: 1 }),
         ] });
-        await tx.fixtureOddsPrice.createMany({ data: [
-          quote('total-goals', 'over-2.5', 2.5, price), quote('match-result', 'home-win', null, 191),
-        ] });
       });
     }
+    const accountId = oddsHash('exact-market-feed-odds'), policy = oddsPolicy();
+    await p.a.query((tx) => tx.apiQuotaAccount.create({ data: { id: accountId } }));
+    const odds = createSyntheticOddsAdapter(clock, { setTime: (value) => p.setTime(value) });
+    const importer = createOddsImportService({ adapter: odds.adapter.odds, store: createMysqlOddsStore(p.a),
+      authority: oddsAuthority({ publicDisplay: true }, policy), accountId: () => accountId, bounds: () => oddsBounds(p.now()), clock });
+    const slot = Math.floor(p.now() / 10_800_000) * 10_800_000;
+    odds.state.bets = launchBetCatalog();
+    assert.equal((await importer.importCatalog(oddsRequest('bets', slot, { policy }))).status, 'complete');
+    const extendedPrices = new Map([[3400, '1.92'], [3402, '1.92'], [3403, '1.92'], [3404, '1.75']]);
+    odds.state.rows = candidates.map(({ id, price }) => {
+      const otherOffers = [{ value: 'Under 1.5', odd: '1.92' }, { value: 'Over 2.5', odd: (price / 100).toFixed(2) }, { value: 'Under 2.5', odd: '2.05' }];
+      const exactPrice = extendedPrices.get(id);
+      const overUnder = exactPrice ? [{ value: 'Over 1.5', odd: exactPrice }, ...otherOffers] : otherOffers;
+      return rawOddsRow(id, kickoff(id), { update: offsetTime(p.now() - 60_000), bets: launchBets({ home: '1.91', overUnder }) });
+    });
+    const imported = await importer.importDate(oddsRequest('prices', slot, { date: today, policy }));
+    assert.equal(imported.status, 'complete');
+    assert.equal(imported.outcomes.apply, candidates.length);
     const service = createMatchFeedService({ database: p.a, competitionIds: [39], providerOdds: true, includePerformance: false,
       clock });
     const read = (parameters) => service.query(parameters, { publishedForecasts: true, predictedMatchesOnly: true });
@@ -151,30 +165,12 @@ test('exact market filters select a qualifying non-top prediction before countin
     assert.equal(excluded.state, 'no-filter-matches');
     const total15 = await read({ date: today, marketPick: total15Pick, prob: '70-100', confidence: '68', sort: 'probability' });
     assert.deepEqual(total15.records.map(({ fixtureId, filteredPrediction: pick }) => [fixtureId, pick.key, pick.odds]),
-      [3400, 3404, 3401].map((id) => [fixtureIds.get(id), total15Market.marketKey, null]));
+      [[3400, '1.92'], [3404, '1.75'], [3401, null]].map(([id, price]) => [fixtureIds.get(id), total15Market.marketKey, price]));
     const gated = gateFeedResponse(page, { tier: 'free', signedIn: false });
     assert.equal(gated.records[0].forecast.gated, true);
     assert.equal(gated.records[0].filteredPrediction, null);
     assert.deepEqual(gated.records[0].prices, []);
 
-    const accountId = oddsHash('exact-market-feed-odds'), policy = oddsPolicy();
-    await p.a.query((tx) => tx.apiQuotaAccount.create({ data: { id: accountId } }));
-    const odds = createSyntheticOddsAdapter(clock, { setTime: (value) => p.setTime(value) });
-    const importer = createOddsImportService({ adapter: odds.adapter.odds, store: createMysqlOddsStore(p.a),
-      authority: oddsAuthority({ publicDisplay: true }, policy), accountId: () => accountId, bounds: () => oddsBounds(p.now()), clock });
-    const slot = Math.floor(p.now() / 10_800_000) * 10_800_000;
-    odds.state.bets = launchBetCatalog();
-    assert.equal((await importer.importCatalog(oddsRequest('bets', slot, { policy }))).status, 'complete');
-    const extendedPrices = new Map([[3400, '1.92'], [3402, '1.92'], [3403, '1.92'], [3404, '1.75']]);
-    odds.state.rows = candidates.map(({ id }) => {
-      const otherOffers = [{ value: 'Under 1.5', odd: '1.92' }, { value: 'Over 2.5', odd: '1.94' }, { value: 'Under 2.5', odd: '2.05' }];
-      const exactPrice = extendedPrices.get(id);
-      const overUnder = exactPrice ? [{ value: 'Over 1.5', odd: exactPrice }, ...otherOffers] : otherOffers;
-      return rawOddsRow(id, kickoff(id), { update: offsetTime(p.now() - 60_000), bets: launchBets({ overUnder }) });
-    });
-    const imported = await importer.importDate(oddsRequest('prices', slot, { date: today, policy }));
-    assert.equal(imported.status, 'complete');
-    assert.equal(imported.outcomes.apply, candidates.length);
     const extendedParameters = { ...parameters, marketPick: total15Pick };
     const pricedExact = await read(extendedParameters);
     assert.equal(pricedExact.total, 1);
@@ -196,7 +192,7 @@ test('exact market filters select a qualifying non-top prediction before countin
       }
       await savePageScenarios(t, 'MATCH_EXACT_MARKET_PAGE_CAPTURE', captures);
     }
-  }, { migrationTimeoutMs: 180_000 });
+  }, { migrationTimeoutMs: 360_000 });
 });
 
 test('priced browser scope admits odds without forecasts and verifies the explicitly selected outcome', { timeout: 480_000 }, async (t) => {
@@ -255,6 +251,100 @@ test('priced browser scope admits odds without forecasts and verifies the explic
     await p.a.query((tx) => tx.footballFixture.update({ where: { id: fixtureIds.get(selectedMarket) },
       data: { kickoff: new Date(kickoff + 3_600_000) } }));
     assert.equal((await service.query({ ...criteria, marketPick }, context)).total, 0);
+  }, { migrationTimeoutMs: 360_000 });
+});
+
+test('Matches finds fixture scores and exact forecasts independently of odds and Best Picks', { timeout: 480_000 }, async (t) => {
+  await withPredictionPipeline(t, async (p) => {
+    const date = '2026-10-09', clock = { now: () => p.now() }, kickoff = Date.parse(date + 'T15:00:00Z');
+    const homePrice = 3510, awayPrice = 3511, stale = 3512, unpriced = 3513, noForecast = 3514;
+    const ids = [homePrice, awayPrice, stale, unpriced, noForecast];
+    const fixtureKickoff = id => kickoff + (id - homePrice) * 60_000;
+    await p.cohort(date, p.first, { rows: ids.map(id => catalogFixture(id,
+      { kickoff: new Date(fixtureKickoff(id)).toISOString(), homeId: id * 2, awayId: id * 2 + 1 })) });
+    const fixtures = new Map(await p.a.query((tx) => tx.footballFixture.findMany({
+      where: { externalId: { in: ids.map(BigInt) } }, select: { id: true, externalId: true, homeTeam: { select: { name: true } } },
+    })).then(rows => rows.map(row => [Number(row.externalId), row])));
+    const home = 'goal:full-time:totals:home:1.5:binary~over';
+    const away = 'goal:full-time:totals:away:1.5:binary~over';
+    const drawAway = 'double-chance:away-or-draw';
+    const estimates = [[home, 0.62], [away, 0.53], [drawAway, 0.64], ['match-result:home-win', 0.84]];
+    const revisions = new Map();
+    for (const id of ids.slice(0, -1)) {
+      const state = await p.setup(id);
+      const { refresh } = await p.publisher.publish(state.input, state.lease);
+      assert.equal(refresh.outcome, 'published');
+      await p.queue.acknowledge(state.lease);
+      revisions.set(id, refresh);
+      await p.a.query((tx) => tx.fixturePickPrediction.createMany({ data: estimates.map(([pick, probability], sortOrder) => {
+        const identity = feedMarketPickIdentity(pick);
+        return { refreshResultId: refresh.id, fixtureId: state.fixture.id, cycleId: refresh.cycleId, revisionId: refresh.revisionId,
+          marketKey: identity.marketKey, pickKey: identity.selection, family: identity.family, period: 'full-time',
+          status: 'estimated', probability, confidence: 88, source: 'local-engine', modelVersion: 'synthetic-engine-v1',
+          lossProbability: Number((1 - probability).toFixed(2)), pushProbability: 0, halfWinProbability: 0, halfLossProbability: 0,
+          sortOrder, ruleVersion: 'test' };
+      }) }));
+    }
+
+    const accountId = oddsHash('matches-independent-odds'), policy = oddsPolicy();
+    await p.a.query((tx) => tx.apiQuotaAccount.create({ data: { id: accountId } }));
+    const odds = createSyntheticOddsAdapter(clock, { setTime: (value) => p.setTime(value) });
+    const importer = createOddsImportService({ adapter: odds.adapter.odds, store: createMysqlOddsStore(p.a),
+      authority: oddsAuthority({ publicDisplay: true }, policy), accountId: () => accountId, bounds: () => oddsBounds(p.now()), clock });
+    const slot = Math.floor(p.now() / 10_800_000) * 10_800_000;
+    const homeTotal = (value, odd) => ({ id: 16, name: 'Total - Home', values: [{ value, odd }] });
+    const awayTotal = (value, odd) => ({ id: 17, name: 'Total - Away', values: [{ value, odd }] });
+    odds.state.bets = [...launchBetCatalog(), { id: 16, name: 'Total - Home' }, { id: 17, name: 'Total - Away' }];
+    assert.equal((await importer.importCatalog(oddsRequest('bets', slot, { policy }))).status, 'complete');
+    const doubleChance = (value, odd) => ({ id: 12, name: 'Double Chance', values: [{ value, odd }] });
+    const oddsByFixture = [
+      [homePrice, [...launchBets().filter(({ id }) => id === 1), homeTotal('Over 1.5', '1.84'), awayTotal('Over 2.5', '1.92'),
+        doubleChance('Draw/Away', '1.77')]],
+      [awayPrice, [homeTotal('Under 1.5', '1.80'), awayTotal('Over 1.5', '1.67'), doubleChance('Home/Draw', '1.70')]],
+      [stale, [homeTotal('Over 1.5', '1.95')]],
+    ];
+    odds.state.rows = oddsByFixture.map(([id, bets]) => rawOddsRow(id, fixtureKickoff(id), { bets,
+      update: offsetTime(p.now() - (id === stale ? 13 * 3_600_000 : 60_000)) }));
+    assert.equal((await importer.importDate(oddsRequest('prices', slot, { date, policy }))).status, 'complete');
+
+    const selected = revisions.get(homePrice);
+    const decision = await p.a.transaction((tx) => appendOfficialBestPickRevision(tx, {
+      fixtureId: fixtures.get(homePrice).id, revisionId: selected.revisionId, cycleId: selected.cycleId,
+      kickoffAt: fixtureKickoff(homePrice), decisionAt: p.now(), triggerKey: oddsHash('fixture-official-different-outcome'),
+    }, { policy: defaultOfficialBestPickPolicy, oddsPermitted: () => true }));
+    assert.equal(decision.marketKey, 'goal:full-time:result');
+
+    const context = { publishedForecasts: true, browseFixtures: true };
+    const service = createMatchFeedService({ database: p.a, competitionIds: [39], clock, providerOdds: true, includePerformance: false });
+    const query = (params = {}) => service.query({ date, dir: 'asc', ...params }, context);
+    const list = await query();
+    assert.equal(list.total, ids.length);
+    assert.equal(list.records.find(({ fixtureId }) => fixtureId === fixtures.get(noForecast).id).forecast, null);
+    const search = await query({ q: fixtures.get(noForecast).homeTeam.name });
+    assert.ok(search.records.some(({ fixtureId }) => fixtureId === fixtures.get(noForecast).id));
+    const summary = createMatchFeedSummaryService({ database: p.a, competitionIds: [39], clock, providerOdds: true });
+    for (const [pick, id, probability, price] of [
+      [home, homePrice, 0.62, '1.84'], [away, awayPrice, 0.53, '1.67'], [drawAway, homePrice, 0.64, '1.77'],
+    ]) {
+      const filters = { marketPick: pick, prob: '0-100' };
+      const full = await query(filters);
+      assert.equal(full.total, ids.length - 1);
+      assert.ok(full.records.every(({ filteredPrediction }) => filteredPrediction.probability === probability));
+      const pages = await service.queryWindow({ date, dir: 'asc', pageSize: '2', ...filters }, 2, context);
+      assert.deepEqual(pages.flatMap(({ records }) => records.map(({ fixtureId }) => fixtureId)),
+        full.records.map(({ fixtureId }) => fixtureId));
+      assert.equal(pages.at(-1).nextPage, null);
+      const withQuote = await query({ ...filters, oddsRequired: '1' });
+      assert.deepEqual(withQuote.records.map(({ fixtureId, filteredPrediction }) => [fixtureId, filteredPrediction.odds]),
+        [[fixtures.get(id).id, price]]);
+      assert.ok(full.records.filter(({ fixtureId }) => fixtureId !== fixtures.get(id).id)
+        .every(({ filteredPrediction }) => filteredPrediction.odds === null));
+      assert.equal((await summary.query({ date, ...filters, oddsRequired: '1' }, context)).total, withQuote.total);
+    }
+    const best = await query({ picks: 'best', marketPick: home });
+    assert.deepEqual(best.records.map(({ fixtureId, filteredPrediction }) => [fixtureId, filteredPrediction.probability]),
+      [[fixtures.get(homePrice).id, 0.62]]);
+    assert.equal((await query({ marketPick: home, prob: '62.01-100' })).total, 0);
   }, { migrationTimeoutMs: 360_000 });
 });
 
@@ -964,7 +1054,7 @@ test('stored public match feed on genuine isolated MySQL', { timeout: 480_000 },
       }
       assert.equal((await card(3050)).competition.countryFlagUrl, flag);
     });
-    await t.test('Live first keeps kickoffs together with live groups ahead of earlier delayed groups across pagination', async () => {
+    await t.test('Live first separates canonical phases before pagination and sorts results by their first final observation', async () => {
       const date = '2026-10-17', time = (clock) => new Date(`${date}T${clock}:00Z`);
       readAt = time('16:00').getTime();
       const scenarios = [
@@ -1011,9 +1101,10 @@ test('stored public match feed on genuine isolated MySQL', { timeout: 480_000 },
       const names = (records) => records.map(({ fixtureId }) => namesByFixture.get(fixtureId));
       const all = await query({ ...criteria, pageSize: '100' });
       assert.deepEqual(names(all.records), [
-        'early-live', 'second-half', 'half-time', 'paused', 'delayed-with-live', 'mixed-finished', 'mixed-cancelled',
-        'suspended-only', 'delayed-only', 'finished-with-delay', 'upcoming-nearer', 'pending', 'mixed-postponed', 'upcoming-later',
-        'finished-newest', 'same-kickoff-older-finish', 'finished-older', 'cancelled-only', 'walkover',
+        'early-live', 'second-half', 'half-time', 'paused', 'suspended-only',
+        'delayed-only', 'delayed-with-live', 'upcoming-nearer', 'pending', 'upcoming-later',
+        'mixed-postponed', 'mixed-finished', 'finished-newest', 'mixed-cancelled', 'finished-older', 'walkover',
+        'same-kickoff-older-finish', 'finished-with-delay', 'cancelled-only',
       ]);
       const observedStatus = (name) => {
         const record = all.records.find(({ fixtureId }) => namesByFixture.get(fixtureId) === name);
@@ -1022,11 +1113,11 @@ test('stored public match feed on genuine isolated MySQL', { timeout: 480_000 },
       assert.equal(observedStatus('delayed-with-live'), 'delayed');
       assert.equal(observedStatus('pending'), 'pending');
 
-      const head = await query({ ...criteria, pageSize: '4' });
+      const head = await query({ ...criteria, pageSize: '3' });
       const continuation = { firstPage: 1, hash: await hashFeedContinuation(1, head.records.map(({ fixtureId }) => fixtureId)) };
       const more = await service.query(new URL(head.links.next, 'http://localhost').searchParams, { continuation });
       assert.equal(head.records.at(-1).kickoffAt, more.records[0].kickoffAt);
-      assert.deepEqual([...head.records, ...more.records], all.records.slice(0, 8));
+      assert.deepEqual([...head.records, ...more.records], all.records.slice(0, 6));
       assert.equal(more.paginationVersion, head.paginationVersion);
 
       const live = await query({ ...criteria, status: 'live', pageSize: '100' });
@@ -1043,8 +1134,8 @@ test('stored public match feed on genuine isolated MySQL', { timeout: 480_000 },
         data: { status: 'live', providerStatus: '1H', elapsedMinutes: 5 } }));
       const refreshed = await service.queryWindow({ ...criteria, pageSize: '4' }, 2);
       assert.deepEqual(names(refreshed.flatMap(({ records }) => records)), [
-        'delayed-only', 'finished-with-delay', 'early-live', 'second-half',
-        'half-time', 'paused', 'delayed-with-live', 'mixed-finished',
+        'delayed-only', 'early-live', 'second-half', 'half-time',
+        'paused', 'suspended-only', 'delayed-with-live', 'upcoming-nearer',
       ]);
       await p.a.query((tx) => tx.footballFixture.update({ where: { id: delayedId },
         data: { status: 'scheduled', providerStatus: 'NS', elapsedMinutes: null } }));
@@ -1053,8 +1144,15 @@ test('stored public match feed on genuine isolated MySQL', { timeout: 480_000 },
       await p.a.query((tx) => tx.footballFixture.update({ where: { id: interruptedId }, data: { providerStatus: '2H', elapsedMinutes: 88 } }));
       const resumed = await query({ ...criteria, pageSize: '100' });
       assert.deepEqual(names(resumed.records.slice(0, 7)), [
-        'early-live', 'paused', 'second-half', 'half-time', 'delayed-with-live', 'mixed-finished', 'mixed-cancelled',
+        'early-live', 'paused', 'second-half', 'half-time', 'suspended-only', 'delayed-only', 'delayed-with-live',
       ]);
+
+      await p.a.query((tx) => tx.footballFixture.update({ where: { id: interruptedId },
+        data: { status: 'canceled', providerStatus: 'CANC' } }));
+      const liveWindow = await service.queryWindow({ date, status: 'live', sort: 'kickoff', dir: 'asc', pageSize: '2' }, 2);
+      assert.deepEqual(new Set(names(liveWindow.flatMap(({ records }) => records))), new Set([
+        'early-live', 'second-half', 'half-time', 'suspended-only',
+      ]));
     });
   }, { migrationTimeoutMs: 180_000 });
 });

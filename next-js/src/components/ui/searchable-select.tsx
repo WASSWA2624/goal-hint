@@ -23,8 +23,11 @@ const Search = styled.div`
   padding-block-end: var(--gh-spacing-2); background: ${({ theme }) => theme.color.surface};
 `;
 const Popup = styled(SelectMenuOptions)<{ $searchable: boolean; $confirm: boolean }>`
-  grid-template-rows: ${({ $searchable, $confirm }) => `${$searchable ? "auto " : ""}minmax(0, 1fr)${$confirm ? " auto" : ""}`};
-  block-size: min(var(--gh-size-80), 50dvh, var(--anchored-panel-space, 100dvh)); overflow: hidden;
+  grid-template-rows: ${({ $searchable, $confirm }) => `${$searchable ? "auto " : ""}minmax(var(--form-control-height), 1fr)${$confirm ? " auto" : ""}`};
+  /* Keep one complete option accessible before scrolling the whole popup at very short viewport heights. */
+  block-size: min(var(--gh-size-80), var(--anchored-panel-space, 100dvh));
+  max-block-size: none;
+  overflow-y: auto;
   ${({ $confirm }) => $confirm && css`inline-size: max(var(--anchored-panel-trigger-width, 100%), var(--gh-size-56));`}
 `;
 const List = styled(SelectMenuOptions)`

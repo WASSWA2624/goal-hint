@@ -5,7 +5,7 @@ import { goalTotalsMarket } from "../../domain/goal-market-definitions.ts";
 import type { StoredMatchFeedRecord } from "../../domain/match-feed.ts";
 import type { SlipForecastReference } from "../../domain/slip-forecast-reference.ts";
 import { slipAdditionalGoalForecastSchema, slipTotal15ForecastSchema } from "../../domain/slip-cohort.ts";
-import { additionalSlipGoalMarkets, type AdditionalSlipGoalMarketKey, type SlipAdditionalGoalForecast,
+import { additionalSlipGoalMarkets, slipCombinationMarkets, slipGoalExtension, type SlipGoalExtensionKey, type SlipAdditionalGoalForecast,
   type SlipTotal15Forecast } from "../../domain/slip-markets.ts";
 import { slipTotal15Market } from "../../domain/slip-settlement.ts";
 import { evidenceFingerprint } from "../evidence/evidence-input.ts";
@@ -18,6 +18,7 @@ import type { GoalMarketDefinition } from "../../domain/score-distribution-marke
 const goalDefinitions = new Map<string, string>([
   [slipTotal15Market.key, evidenceFingerprint(slipTotal15Market)],
   ...additionalSlipGoalMarkets.map(({ key, line, metric }) => [key, evidenceFingerprint(goalTotalsMarket(line, metric))] as const),
+  ...slipCombinationMarkets.map(({ key, definition }) => [key, evidenceFingerprint(definition)] as const),
 ]);
 
 export type SlipGoalExtension = Pick<StoredGoalMarketExtension,
@@ -99,22 +100,22 @@ function eligibleExtension(extension: SlipGoalExtension | null, fixtureId: strin
     && extension.recordedAt < getPublicationDeadline(utcInstantFromEpochMilliseconds(kickoffAt));
 }
 
-function goalProbabilities(extension: SlipGoalExtension, key: GoalMarketDefinition["key"], editorial = false) {
+function goalProbabilities(extension: SlipGoalExtension, key: GoalMarketDefinition["key"], picks: readonly string[], editorial = false) {
   const entry = extension.markets.find(({ definition }) => definition.key === key);
   if (!entry || evidenceFingerprint(entry.definition) !== goalDefinitions.get(key)) return null;
   const derivation = editorial ? entry.localDerivation ?? entry.derivation : entry.derivation;
   if (!derivation.available || (editorial && derivation.market.source !== "local-poisson")) return null;
   const { source, selections } = derivation.market;
-  const over = selections.find(({ key }) => key === "over")?.winProbability;
-  const under = selections.find(({ key }) => key === "under")?.winProbability;
-  return over === undefined || under === undefined ? null : { source, probabilities: { over, under } };
+  const probabilities = Object.fromEntries(selections.filter(({ key }) => picks.includes(key))
+    .map(({ key, winProbability }) => [key, winProbability]));
+  return Object.keys(probabilities).length === picks.length ? { source, probabilities } : null;
 }
 
 /** Same fixture, cycle, revision and event rules for Builder and original slip settlement. */
 export function projectSlipTotal15Forecast(extension: SlipGoalExtension | null, fixtureId: string, kickoffAt: number,
   reference: SlipForecastReference, asOf: number): SlipTotal15Forecast | null {
   if (!eligibleExtension(extension, fixtureId, kickoffAt, reference, asOf)) return null;
-  const forecast = goalProbabilities(extension, slipTotal15Market.key);
+  const forecast = goalProbabilities(extension, slipTotal15Market.key, ["over", "under"]);
   if (!forecast) return null;
   const parsed = slipTotal15ForecastSchema.safeParse({ reference, source: forecast.source, probabilities: {
     "over-1.5": forecast.probabilities.over, "under-1.5": forecast.probabilities.under,
@@ -123,11 +124,12 @@ export function projectSlipTotal15Forecast(extension: SlipGoalExtension | null, 
 }
 
 export function projectSlipAdditionalGoalForecast(extension: SlipGoalExtension | null, fixtureId: string, kickoffAt: number,
-  reference: SlipForecastReference, asOf: number, keys: readonly AdditionalSlipGoalMarketKey[],
+  reference: SlipForecastReference, asOf: number, keys: readonly SlipGoalExtensionKey[],
   { editorial = false }: { editorial?: boolean } = {}): SlipAdditionalGoalForecast | null {
   if (!eligibleExtension(extension, fixtureId, kickoffAt, reference, asOf)) return null;
   const markets = keys.flatMap((key) => {
-    const forecast = goalProbabilities(extension, key, editorial);
+    const market = slipGoalExtension(key);
+    const forecast = market && goalProbabilities(extension, key, market.picks, editorial);
     return forecast ? [{ key, ...forecast }] : [];
   });
   const parsed = slipAdditionalGoalForecastSchema.safeParse({ reference, markets });
@@ -136,7 +138,7 @@ export function projectSlipAdditionalGoalForecast(extension: SlipGoalExtension |
 
 /** The input cohort is already bounded and shares this repeatable-read transaction. */
 export async function storedSlipGoalForecasts(tx: Prisma.TransactionClient, records: readonly StoredMatchFeedRecord[], asOf: number,
-  total15: boolean, keys: readonly AdditionalSlipGoalMarketKey[]) {
+  total15: boolean, keys: readonly SlipGoalExtensionKey[]) {
   const fixtures = new Map(records.flatMap((record) => record.forecast && record.cycleId && record.status === "scheduled" && record.kickoffAt !== null
     ? [[record.forecast.revisionId, { fixtureId: record.fixtureId, kickoffAt: record.kickoffAt,
       reference: { cycleId: record.cycleId, revisionId: record.forecast.revisionId, publishedAt: record.forecast.publishedAt } }]] as const : []));

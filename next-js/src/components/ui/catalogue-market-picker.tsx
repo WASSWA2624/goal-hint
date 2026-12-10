@@ -33,7 +33,7 @@ const combinationNames: Readonly<Partial<Record<string, TextKey>>> = {
   "goal:full-time:combination:result:total:2.5": "feed.filters.matchResultAndTotalGoals",
 };
 type MarketPickerModes = Pick<ComponentProps<typeof MarketFilterModes>, "all" | "automatic">;
-type MarketPickerCategory = ComponentProps<typeof MarketFilterCategory>["family"];
+type MarketPickerCategory = (typeof marketFilterCategories)[number];
 type CategoryToggle = ComponentProps<typeof MarketFilterCategory>["enabled"];
 
 /** Matches and Builder share one exact catalogue, layout and browsing state. Each caller owns its criteria. */

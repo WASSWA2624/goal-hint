@@ -6,7 +6,7 @@ import { getDayBoundsInTimeZone } from "../../domain/device-calendar.ts";
 import { feedContinuationEvidence, supportsFeedContinuation, type FeedContinuationPrefix, type FeedContinuationResult } from "../../domain/feed-continuation.ts";
 import { isLocalFootballDevelopment } from "../../domain/development-demo.ts";
 import { addReportingDays, getReportingDate, utcInstantFromEpochMilliseconds, validateReportingDateRange, type Clock, type ReportingDate, type ReportingDateRange } from "../../domain/calendar.ts";
-import { activeFeedFilterCount, allowsScheduledMatches, feedQueryKey, getFeedToday, isRollingMatchDay, matchesOddsScope, parseFeedQuery, resolveFeedDates, serializeFeedQuery, feedQueryRules, maximumCompetitionScope, type FeedParameters, type FeedQuery } from "../../domain/feed-query.ts";
+import { activeFeedFilterCount, feedQueryKey, getFeedToday, isRollingMatchDay, parseFeedQuery, resolveFeedDates, selectsIndependentFeedOutcome, serializeFeedQuery, feedQueryRules, maximumCompetitionScope, type FeedParameters, type FeedQuery } from "../../domain/feed-query.ts";
 import { matchFeedRules, storedMatchFeedResponseSchema, type StoredMatchFeedResponse } from "../../domain/match-feed.ts";
 import { maximumFeedWindowRecords } from "../../domain/match-feed-rules.ts";
 import { createMessages, type TextKey } from "../../i18n/messages.ts";
@@ -42,7 +42,7 @@ import { toFeaturedLocalDecision } from "./featured-pick-presentation.ts";
 import { readFeaturedSettlements, type FeaturedSettlementPick } from "./featured-settlement.ts";
 import { eligibleFrozenFeaturedStatus, readFrozenLocalFeaturedPicks } from "./frozen-featured-picks.ts";
 import { summarizeOfficialFeedMembership } from "./official-performance.ts";
-import { readFeedAutomaticPicks } from "./feed-automatic-picks.ts";
+import { readFeedAutomaticPicks, type FeedAutomaticPick } from "./feed-automatic-picks.ts";
 import { readFeedManualExactQuotes, requestedFeedManualQuotes } from "./feed-manual-quotes.ts";
 import { restrictFeedPricedFixtures } from "./feed-priced-fixtures.ts";
 import { readPricedForecastFallbacks } from "./priced-forecast-fallback.ts";
@@ -80,7 +80,7 @@ export async function storedFeedVersions(tx: Prisma.TransactionClient, query: Fe
   const performance = { ...projection, query: feedQueryKey(performanceFeedQuery(query), today) };
   const manualQuotes = manualQuoteRevision === undefined ? {} : { manualQuoteRevision };
   return {
-    paginationVersion: evidenceFingerprint({ contract: query.sort.by === "live-first" ? "feed-pagination-v22" : "feed-pagination-v19",
+    paginationVersion: evidenceFingerprint({ contract: "feed-pagination-v23",
       ...projection, query: feedQueryKey(query, today), ...(wonFirst && { wonFirst }),
       ...(predictedMatchesOnly ? { predictedOnly: true } : {}), ...manualQuotes, generations }),
     performanceVersion: evidenceFingerprint({ contract: "feed-pagination-v19", ...performance,
@@ -90,7 +90,7 @@ export async function storedFeedVersions(tx: Prisma.TransactionClient, query: Fe
 }
 
 export type MatchFeedReadContext = Readonly<{ locale?: string; routeDate?: string; completedOnly?: boolean; wonFirst?: boolean;
-  publishedOnly?: boolean; publishedForecasts?: boolean; predictedMatchesOnly?: boolean; continuation?: FeedContinuationPrefix }>;
+  publishedOnly?: boolean; publishedForecasts?: boolean; predictedMatchesOnly?: boolean; browseFixtures?: boolean; continuation?: FeedContinuationPrefix }>;
 
 /** Merge the disjoint fixture sets without changing the official choice that supplied a priced row. */
 function withLocalForecastRows(official: Prisma.Sql, supplemental: Prisma.Sql, search: readonly Prisma.Sql[] | null) {
@@ -132,19 +132,23 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
     const asOf = clock.now(), reportingToday = getReportingDate(asOf);
     const forecastVisibility = forecastVisibilityPhase(asOf);
     const parsed = parseMatchFeedQuery(input, reportingToday, { ...context, providerOdds, asOf });
-    const today = getFeedToday(parsed, asOf);
-    const includeScheduled = parsed.includeScheduled === true && publishedForecasts && context.predictedMatchesOnly === true
-      && !publishedOnly && !context.completedOnly && allowsScheduledMatches(parsed, today);
-    const query = parsed.includeScheduled && !includeScheduled ? matchesOddsScope(parsed, true) : parsed;
+    const browseQuery = context.browseFixtures && parsed.picks === "forecast" ? { ...parsed, picks: "all" as const } : parsed;
+    const query = parsed.includeScheduled && parsed.result
+      ? { ...browseQuery, picks: "best" as const, includeScheduled: undefined, pricedFixturesOnly: true as const } : browseQuery;
+    const today = getFeedToday(query, asOf);
     const useDefaultFeatured = isDefaultFeaturedScope(query);
     const pricedAnyFixtures = query.pricedFixturesOnly && query.picks === "all" && useDefaultFeatured;
-    const predictedMatchesOnly = context.predictedMatchesOnly === true && !pricedAnyFixtures && !includeScheduled;
+    const browseFixtures = publishedForecasts && !publishedOnly && context.browseFixtures === true && query.picks === "all";
+    const predictedMatchesOnly = context.predictedMatchesOnly === true && !pricedAnyFixtures && !query.includeScheduled;
+    const exactForecast = publishedForecasts && selectsIndependentFeedOutcome(query);
+    const exactBest = exactForecast && query.picks === "best";
     const widerForecasts = query.picks === "forecast" && !query.result;
     const supplementalOdds = !widerForecasts || query.odds !== null || query.oddsRequired === true || query.pricedFixturesOnly === true;
-    const officialOnly = query.picks === "best" || query.picks === "forecast" && !!query.result;
-    const officialResult = publishedForecasts && Boolean(query.result);
+    const officialOnly = query.picks === "best" && !exactBest || query.picks === "forecast" && !!query.result;
+    const officialResult = publishedForecasts && Boolean(query.result) && !exactForecast;
     const pricedOnly = publishedForecasts && useDefaultFeatured && query.picks === "only";
-    const officialQuery = officialOnly || widerForecasts ? officialFixtureFeedQuery(matchesOddsScope(query, true)) : null;
+    const officialQuery = officialOnly || widerForecasts ? officialFixtureFeedQuery(query) : null;
+    const officialLookup = exactBest ? officialFixtureFeedQuery(query) : officialQuery;
     const listQuery = officialOnly ? officialQuery! : pricedOnly ? { ...query, picks: "all" as const } : query;
     const recordLimit = ((through ?? query.page) - query.page + 1) * query.pageSize;
     if (through !== undefined && (!Number.isSafeInteger(through) || through <= query.page || through > feedQueryRules.maximumPage ||
@@ -156,7 +160,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
     const firstOffset = continuation ? (continuation.firstPage - 1) * query.pageSize : offset;
     const prefixLength = offset - firstOffset;
     const { nominal, range } = resolveMatchFeedCohort(query, today, asOf);
-    const requestedManual = requestedFeedManualQuotes(listQuery, providerOdds && supplementalOdds, !context.completedOnly && range.window.endExclusive > asOf);
+    const requestedManual = requestedFeedManualQuotes(listQuery, providerOdds && supplementalOdds, !context.completedOnly && range.window.endExclusive > asOf, exactForecast);
     // Snapshot-only exact prices can change without a legacy public-price generation change.
     const cohortCache = requestedManual.length || range.overnight ? undefined : cache;
     const historyBefore = publishedOnly ? historicalFeedCutoff(query, range, today) : null;
@@ -168,13 +172,14 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
       await prepareDemoRange(database, sourceRange, asOf);
       if (query.search) await limiter.consume();
       const readStoredPages = () => timedRequestPhase("list-transaction", () => database.transaction(async (tx) => {
-        const [search, embargoRunIds] = await Promise.all([storedFeedSearch(tx, query.search, range, competitionIds, query.locale, context.completedOnly, !!officialQuery),
+        const [search, embargoRunIds] = await Promise.all([storedFeedSearch(tx, query.search, range, competitionIds, query.locale, context.completedOnly, !!officialLookup),
           forecastEmbargoRunIds(tx, asOf)]);
-        const officialScope = officialQuery ? { query: officialQuery, range, competitionIds, search, completedOnly: context.completedOnly, embargoRunIds } : undefined;
+        const officialScope = officialLookup ? { query: officialLookup, range, competitionIds, search, completedOnly: context.completedOnly, embargoRunIds } : undefined;
         const cohort = feedSql(listQuery, range, competitionIds, providerOdds, search, context.completedOnly, publishedOnly && !pricedOnly,
           historyBefore, publishedForecasts, [], [], embargoRunIds, asOf);
         const [automatic, manual] = await Promise.all([
-          readFeedAutomaticPicks(tx, officialOnly ? listQuery : query, cohort, asOf, providerOdds && supplementalOdds),
+          exactForecast ? new Map<string, FeedAutomaticPick>()
+            : readFeedAutomaticPicks(tx, officialOnly ? listQuery : query, cohort, asOf, providerOdds && supplementalOdds),
           readFeedManualExactQuotes(tx, requestedManual, cohort, asOf),
         ]);
         // Source writes (including live clock updates) and the generations commit atomically.
@@ -183,9 +188,10 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
           requestedManual.length ? evidenceFingerprint(manual) : undefined, forecastVisibility, context.wonFirst, !!range.overnight));
         const projectedSql = automatic.size || manual.length ? feedSql(query, range, competitionIds, providerOdds, search, context.completedOnly, publishedOnly,
           historyBefore, publishedForecasts, [...automatic.values()], manual, embargoRunIds, asOf) : cohort;
-        const wonFirst = context.wonFirst === true && !query.result && !includeScheduled;
+        const wonFirst = context.wonFirst === true && !query.result && query.sort.by !== "live-first" && !query.includeScheduled;
         const includeSettlements = Boolean(query.result || options.includePerformance !== false);
-        const needsOfficialAudit = officialOnly || widerForecasts || officialResult || !includeScheduled && publishedForecasts && options.includePerformance !== false;
+        const needsOfficialAudit = officialOnly || exactBest || widerForecasts || officialResult ||
+          !exactForecast && !query.includeScheduled && publishedForecasts && options.includePerformance !== false;
         const auditOfficial = (sql: typeof projectedSql) => timedRequestPhase("list-official-membership",
           () => readOfficialFeedMembership(tx, sql, asOf, providerOdds, query.locale, includeSettlements || wonFirst, officialScope));
         const officialBeforeOdds = providerOdds && needsOfficialAudit && query.pricedFixturesOnly && !officialOnly && !widerForecasts && useDefaultFeatured
@@ -197,24 +203,25 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
         const exactMembership = predictedMatchesOnly && baseSql.exactOutcome && !includeSettlements;
         const pricedDisplay = pricedOnly ? await timedRequestPhase("list-membership",
           () => readPricedDisplayMembership(tx, baseSql, asOf, providerOdds, query.locale)) : null;
-        const displaySql = pricedDisplay ? restrictFeedResultSql(baseSql, [...pricedDisplay.keys()], true) : baseSql;
+        const pricedSql = pricedDisplay ? restrictFeedResultSql(baseSql, [...pricedDisplay.keys()], true) : baseSql;
         const resultFilter = query.result;
-        const officialSql = widerForecasts ? feedSql(officialQuery!, range, competitionIds, providerOdds, search, context.completedOnly,
-          publishedOnly, historyBefore, publishedForecasts, [], [], embargoRunIds, asOf) : displaySql;
+        const officialSql = officialLookup && !officialOnly ? feedSql(officialLookup, range, competitionIds, providerOdds, search, context.completedOnly,
+          publishedOnly, historyBefore, publishedForecasts, [], [], embargoRunIds, asOf) : pricedSql;
         const official = officialBeforeOdds && pricedDisplay ? new Map([...officialBeforeOdds].filter(([id]) => pricedDisplay.has(id)))
           : officialBeforeOdds ?? (needsOfficialAudit ? await auditOfficial(officialSql) : null);
         const pickMatchesFilters = officialQuery ? officialFeedPickFilter(query) : null;
         const matchesOfficial = official && (pickMatchesFilters || resultFilter && officialResult)
           ? new Map([...official].filter(([, choice]) => (!pickMatchesFilters || pickMatchesFilters(choice.pick)) &&
             (!resultFilter || matchesPredictionResult(choice.result, resultFilter)))) : official;
-        const overrides = !officialOnly && !widerForecasts && !officialResult && (query.result ||
+        const displaySql = exactBest ? restrictFeedResultSql(pricedSql, [...official ?? []].filter(([, pick]) => !pick.rescheduled).map(([id]) => id), true) : pricedSql;
+        const overrides = !officialOnly && !widerForecasts && !officialResult && (query.result || exactForecast && includeSettlements ||
           predictedMatchesOnly && !defaultMembership && !exactMembership && !pricedOnly || includeSettlements && !publishedForecasts) ? await timedRequestPhase("list-membership",
-          () => readFeedResultOverrides(tx, baseSql, { publishedForecasts, useDefaultFeatured, includeSettlements },
+          () => readFeedResultOverrides(tx, displaySql, { publishedForecasts, useDefaultFeatured, includeSettlements },
             cohortCache ? { database, version: versions.performanceVersion, locale: query.locale, providerOdds } : undefined)) : new Map();
         const predictionSql = officialOnly || widerForecasts ? displaySql
           : matchesOfficial && officialResult ? restrictFeedResultSql(displaySql, [...matchesOfficial.keys()], true)
           : pricedDisplay ? displaySql
-          : !predictedMatchesOnly || exactMembership ? baseSql : defaultMembership ? { ...baseSql,
+          : !predictedMatchesOnly || exactMembership ? displaySql : defaultMembership ? { ...baseSql,
           where: Prisma.sql`${baseSql.where} AND ${baseSql.hasStoredForecastAttempt}`,
           pageJoins: baseSql.pageJoins === baseSql.cohortJoins ? baseSql.countJoins : baseSql.pageJoins,
         } : restrictFeedPredictionSql(baseSql, overrides);
@@ -222,7 +229,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
           ? new Map([...overrides].filter(([, value]) => value.hasPrediction)) : overrides;
         const sql = resultFilter && !officialOnly && !officialResult ? await timedRequestPhase("list-outcome-filter",
           () => filterFeedResult(tx, predictionSql, resultFilter, undefined, resultOverrides)) : predictionSql;
-        const originalOrder = officialScope ? officialOccurrenceFilters(officialScope, Prisma.sql`f.kickoff`, Prisma.sql`f.status`) : null;
+        const originalOrder = officialQuery && officialScope ? officialOccurrenceFilters(officialScope, Prisma.sql`f.kickoff`, Prisma.sql`f.status`) : null;
         const strictJoins = officialQuery ? Prisma.sql`FROM JSON_TABLE(${JSON.stringify([...matchesOfficial ?? []].map(
           ([id, { pick, kickoffAt, status }]) => [id, kickoffAt, status, pick.probability]))}, '$[*]' COLUMNS (
             id VARCHAR(36) PATH '$[0]', kickoffAt BIGINT PATH '$[1]', status VARCHAR(24) PATH '$[2]',
@@ -288,8 +295,9 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
         const matchingWithPerformancePick = officialOnly || officialResult ? total : widerForecasts ? matchesOfficial?.size ?? 0
           : pricedDisplay ? [...pricedDisplay.values()].filter(({ pricedFallback }) => !pricedFallback).length
           : exactMembership ? total : adjustPerformanceAvailability(legacyPerformanceAvailable, visibleOverrides);
-        const performance = includeScheduled || widerForecasts || options.includePerformance === false ? null
-          : matchesOfficial ? summarizeOfficialFeedMembership(total, matchesOfficial.values())
+        const includePerformanceCoverage = !query.includeScheduled && (!browseFixtures || options.includePerformance !== false || officialResult);
+        const performance = query.includeScheduled || widerForecasts || options.includePerformance === false ? null
+          : matchesOfficial && !exactForecast ? summarizeOfficialFeedMembership(total, matchesOfficial.values())
           : await readFeedPerformance(tx, sql, { total, available: legacyPerformanceAvailable, void: Number(matching.void ?? 0) }, cohortCache ? {
             key: feedPerformanceCacheKey(sql, query.locale, providerOdds), nowMs: asOf } : undefined, undefined, visibleOverrides);
         // Exact matches precede similar results, so a record's position on its page tells which kind it is.
@@ -320,12 +328,12 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
         }
         const won = winners.size ? feedFixtureMembership([...winners], true) : undefined;
         const ordering = widenedRows
-          ? feedFixtureOrder(query, Prisma.sql`widenedRow.kickoffAt`, Prisma.sql`widenedRow.status`, Prisma.sql`widenedRow.rankingProbability`, asOf,
+          ? feedFixtureOrder(query, Prisma.sql`widenedRow.kickoffAt`, Prisma.sql`widenedRow.status`, Prisma.sql`widenedRow.rankingProbability`,
             searchExact ? [Prisma.sql`widenedRow.exactName`, Prisma.sql`widenedRow.coveredWords`, Prisma.sql`widenedRow.relevance`] : null, true, won)
           : onlyOfficialRows
-            ? feedFixtureOrder(query, Prisma.sql`officialRow.kickoffAt`, Prisma.sql`officialRow.status`, Prisma.sql`officialRow.probability`, asOf,
+            ? feedFixtureOrder(query, Prisma.sql`officialRow.kickoffAt`, Prisma.sql`officialRow.status`, Prisma.sql`officialRow.probability`,
               originalOrder?.searchTerms ?? null, true, won)
-            : feedFixtureOrder(query, Prisma.sql`f.kickoff`, Prisma.sql`f.status`, sql.displayProbability, asOf, sql.searchTerms, false, won);
+            : feedFixtureOrder(query, Prisma.sql`f.kickoff`, Prisma.sql`f.status`, sql.displayProbability, sql.searchTerms, false, won);
         const selected = await timedRequestPhase(continuation ? "list-continuation-order" : "list-order",
           () => tx.$queryRaw<SelectedRow[]>(Prisma.sql`SELECT STRAIGHT_JOIN f.id
           ${widenedRows ? Prisma.sql`,widenedRow.projected,widenedRow.marketKey,widenedRow.selection,widenedRow.probability,widenedRow.source,
@@ -378,7 +386,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
         const fallbacks = fallbackIds.length ? await readPricedForecastFallbacks(tx, fallbackIds, asOf, providerOdds, query.locale) : null;
         const pageRows = new Map(rows.map((row) => [row.id, row]));
         for (const record of records) {
-          const officialChoice = matchesOfficial?.get(record.fixtureId);
+          const officialChoice = officialQuery || officialResult ? matchesOfficial?.get(record.fixtureId) : undefined;
           if (officialChoice?.correctedKickoff && officialChoice.original) record.kickoffAt = utcInstantFromEpochMilliseconds(officialChoice.original.kickoffAt);
           const date = record.kickoffAt === null ? null : getReportingDate(record.kickoffAt);
           record.partialCoverage = dates.find((entry) => entry.date === date)?.authoritative !== true;
@@ -408,8 +416,9 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
             else record.retrospectiveSuppression = display.metadata;
           } else if (frozenPick || fallback) {
             if (frozenPick) record.featuredDecisionFrozen = true;
-            record.featuredPrediction = providerOdds && frozenPick?.status === "priced" ? toFeaturedLocalDecision(frozenPick, query.locale) : fallback ?? null;
-          } else if (!widerForecasts && publishedForecasts && useDefaultFeatured && (record.status !== "scheduled" || record.cycle?.state !== "open")) {
+            if (!browseFixtures || frozenPick?.status === "priced" || fallback)
+              record.featuredPrediction = providerOdds && frozenPick?.status === "priced" ? toFeaturedLocalDecision(frozenPick, query.locale) : fallback ?? null;
+          } else if (!browseFixtures && !widerForecasts && publishedForecasts && useDefaultFeatured && (record.status !== "scheduled" || record.cycle?.state !== "open")) {
             record.featuredPrediction = null;
           } else if (projected) {
             const display = shown ? displayFeedSelectedPick(shown, query.locale) : null;
@@ -421,7 +430,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
         for (const record of records) {
           const pick = record.retrospective?.pick ?? record.filteredPrediction ?? record.featuredPrediction;
           if (pick && !matchesOfficial?.get(record.fixtureId)?.rescheduled && (isPlayedFinalStatus(record.status) ||
-            (record.featuredDecisionFrozen || record.featuredPrediction?.pricedFallback) && record.cycle?.state === "void"))
+            (record.filteredPrediction || record.featuredDecisionFrozen || record.featuredPrediction?.pricedFallback) && record.cycle?.state === "void"))
             finalPicks.set(record.fixtureId, pick);
         }
         const exactSettlements = await readFeaturedSettlements(tx, finalPicks);
@@ -442,11 +451,11 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
           const previousPage = page > 1 ? Math.max(1, Math.min(page - 1, totalPages)) : null;
           const state = knownFixtures === 0 ? partial ? "data-unavailable" : "no-fixtures"
             : total === 0 ? "no-filter-matches" : pageRecords.length === 0 ? "page-out-of-range"
-            : !includeScheduled && matchingWithMarket === 0 ? "insufficient-data" : "ready";
+            : !browseFixtures && !query.includeScheduled && matchingWithMarket === 0 ? "insufficient-data" : "ready";
           return { performance, ...versions, ...(wonFirst && { wonFirst: true as const }), leagues, records: pageRecords, page, nextPage, previousPage, pageSize: query.pageSize, total, totalPages,
             links: { next: pageLink(query, today, nextPage), previous: pageLink(query, today, previousPage) }, asOf: snapshotAt, today,
             range: { from: nominal.startDate, to: nominal.endDate, ...nominal.window }, state, message: keys[state] ? messages.text(keys[state]!) : null,
-            coverage: { partial, knownFixtures, matchingWithMarket, ...(!includeScheduled && { matchingWithPerformancePick }), dates }, run,
+            coverage: { partial, knownFixtures, matchingWithMarket, ...(includePerformanceCoverage && { matchingWithPerformancePick }), dates }, run,
             search: query.search ? { exact: exactMatches ?? 0, similar: total - (exactMatches ?? 0) } : null };
         });
       }, { isolationLevel: "RepeatableRead", maxWait: 5000, timeout: 30_000 }));
@@ -466,9 +475,9 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
         const current = providerOdds && !officialQuery ? await timedRequestPhase("list-odds",
           () => withFeedOdds(database, response, asOf, allowInPlayOdds, !publishedForecasts)) : response;
         return useCompleteForecast ? timedRequestPhase("list-featured",
-          () => withUpcomingFeaturedOutcomes(database, current, asOf, providerOdds, query.locale, includeScheduled)) : current;
+          () => withUpcomingFeaturedOutcomes(database, current, asOf, providerOdds, query.locale, browseFixtures || query.includeScheduled)) : current;
       };
-      const todayList = predictedMatchesOnly && publishedForecasts && !publishedOnly && !context.completedOnly
+      const todayList = (browseFixtures || predictedMatchesOnly) && publishedForecasts && !publishedOnly && !context.completedOnly
         && options.includePerformance === false && !query.zone && query.pageSize === feedQueryRules.pageSize
         && range.dayCount === 1 && range.startDate === reportingToday
         && (query.result === undefined || query.result === "pending")
@@ -477,9 +486,9 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
         const descriptor = publicCacheDescriptor({ kind: "feed", locale: query.locale, now: asOf, range: sourceRange,
           deadlineAt: getDayBoundsInTimeZone(today, query.zone ?? query.time?.zone ?? publicPolicy.reportingTimeZone).endExclusive,
           query: { ...query, ...(through === undefined ? {} : { through }),
-            projection: (widerForecasts ? 42 : 41) + (query.sort.by === "live-first" ? 5 : 0), forecastVisibility, wonFirst: context.wonFirst === true,
+            projection: "match-feed-list-v48", forecastVisibility, wonFirst: context.wonFirst === true,
             providerOdds, completedOnly: context.completedOnly === true,
-            publishedOnly, publishedForecasts, predictedMatchesOnly, includePerformance: options.includePerformance !== false, today, dates: { from: range.startDate, to: range.endDate } },
+            publishedOnly, publishedForecasts, predictedMatchesOnly, browseFixtures, includePerformance: options.includePerformance !== false, today, dates: { from: range.startDate, to: range.endDate } },
           scope: [...competitionIds].sort((a, b) => a - b), parse });
         // Keep a normal live-refresh window for busy Today pages. The same
         // date, catalog and progress generations still invalidate immediately.

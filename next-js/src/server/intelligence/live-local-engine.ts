@@ -6,21 +6,52 @@ import type { DatabaseRuntime } from "../database/client.ts";
 import { readArchivedFixtureContext } from "../evidence/fixture-context-evidence.ts";
 import { evidenceFingerprint, freezeEvidence } from "../evidence/evidence-input.ts";
 import { buildFixtureModelEvidence } from "../evidence/fixture-model-evidence.ts";
-import { LIVE_FORECAST_CASCADE, type FallbackContext, type ResolvedForecastCandidate } from "../fallback/fallback-contract.ts";
-import { localGoalFirstHalfShare, readLiveLocalGoalHistory } from "./live-local-history.ts";
-import { estimateLocalGoals, goalProbabilities, hasLocalGoalSamples, localGoalModelVersion } from "./local-goals-model.ts";
+import { LIVE_FORECAST_CASCADE, SUPPORTED_REGULATION_FORECAST_CASCADE, type FallbackContext, type ForecastCascade,
+  type LocalForecastAbstention, type ResolvedForecastCandidate } from "../fallback/fallback-contract.ts";
+import { localGoalFirstHalfShare, readLiveLocalGoalHistory, type LocalGoalTarget } from "./live-local-history.ts";
+import { estimateLocalGoals, goalProbabilities, hasLocalGoalSamples, localGoalDefaults, localGoalModelVersion } from "./local-goals-model.ts";
+
+import { estimateSparseLocalGoalPrior, SPARSE_LOCAL_GOAL_PRIOR_VERSION, verifiesSparseLocalGoalPrior } from "./sparse-local-goal-prior.ts";
 
 const archiveContextBudgetMs = 300;
+type SparsePriorAuthority = Readonly<{
+  competitionReference: string;
+  comparable: readonly Readonly<{ providerIds: readonly number[]; qualificationRef: string }>[];
+  verify(reference: string): boolean;
+}>;
+
+async function readComparableCompetitionIds(database: DatabaseRuntime, target: LocalGoalTarget, authority: SparsePriorAuthority) {
+  const reviewedCohorts = authority.comparable.filter(({ qualificationRef }) => authority.verify(qualificationRef));
+  if (!reviewedCohorts.length) return null;
+  return database.query(async (tx) => {
+    const row = await tx.footballFixture.findFirst({ where: { id: target.fixtureId, provider: "api-football",
+      externalId: BigInt(target.externalFixtureId), homeTeamId: target.homeTeamId, awayTeamId: target.awayTeamId,
+      kickoff: new Date(target.kickoffAt) }, select: { season: { select: { competition: { select: { id: true,
+        providers: { where: { provider: "api-football" }, select: { externalId: true } } } } } } } });
+    const competition = row?.season.competition;
+    const group = reviewedCohorts.find(({ providerIds }) =>
+      competition?.providers.some(({ externalId }) => providerIds.includes(Number(externalId))));
+    if (!competition || !group) return null;
+    const mappings = await tx.footballCompetitionProvider.findMany({ where: { provider: "api-football",
+      externalId: { in: group.providerIds.map((id) => BigInt(id)) } }, select: { competitionId: true } });
+    const competitionIds = [...new Set(mappings.map(({ competitionId }) => competitionId))];
+    return competitionIds.length === group.providerIds.length && competitionIds.includes(competition.id)
+      ? { primaryCompetitionId: competition.id, competitionIds, qualificationRef: group.qualificationRef } : null;
+  });
+}
 
 /** The established baseline alone can supply this version's regulation-time groups. */
-export function verifiesLocalBaselineMarket(candidate: ResolvedForecastCandidate, expected: FallbackContext, group: SourceGroup): boolean {
+export function verifiesLocalBaselineMarket(candidate: ResolvedForecastCandidate, expected: FallbackContext, group: SourceGroup,
+  verifySparsePrior?: (reference: string) => boolean): boolean {
   const item = candidate.markets[group];
-  if (!item.available || item.provenance.kind !== "local-engine" || item.provenance.modelVersion !== localGoalModelVersion() ||
+  if (!item.available || item.provenance.kind !== "local-engine" ||
     item.provenance.evidenceHash !== expected.evidenceHash || evidenceFingerprint(candidate.context) !== evidenceFingerprint(expected) ||
     item.timestamps.generatedAt !== item.timestamps.retrievedAt || item.timestamps.retrievedAt < expected.context.analysisAt ||
     item.timestamps.retrievedAt >= expected.context.kickoffAt) return false;
-  const { rates, sample } = item.provenance;
-  if (!hasLocalGoalSamples(sample.matches, sample.homeEffectiveMatches, sample.awayEffectiveMatches)) return false;
+  const { rates, sample, modelVersion, sparsePrior } = item.provenance;
+  if (sparsePrior ? modelVersion !== SPARSE_LOCAL_GOAL_PRIOR_VERSION || !verifySparsePrior?.(sparsePrior.qualificationRef) ||
+    !verifiesSparseLocalGoalPrior(sparsePrior, sample.matches) : modelVersion !== localGoalModelVersion() ||
+    !hasLocalGoalSamples(sample.matches, sample.homeEffectiveMatches, sample.awayEffectiveMatches)) return false;
   try {
     const expectedGroup = validateMarketGroup(group, { source: "local-engine", period: marketRules.period,
       probabilities: goalProbabilities(rates.home, rates.away)[group], ...(group === "total-goals" ? { line: marketRules.totalGoalsLine } : {}) });
@@ -30,20 +61,23 @@ export function verifiesLocalBaselineMarket(candidate: ResolvedForecastCandidate
 
 /** Read only point-in-time regulation results for the target's canonical league.
  * No fixture needs a prediction cycle to be useful as historical evidence. */
-export function createLiveLocalEngine(database: DatabaseRuntime, options: Readonly<{ verifyPrivateUse?: () => boolean }> = {}) {
-  const { verifyPrivateUse } = options;
+export function createLiveLocalEngine(database: DatabaseRuntime, options: Readonly<{
+  verifyPrivateUse?: () => boolean; sparsePrior?: SparsePriorAuthority;
+}> = {}) {
+  const { verifyPrivateUse, sparsePrior } = options;
   return async (expected: FallbackContext, ai: Pick<ResolvedForecastCandidate["audit"], "aiStatus" | "aiReason">, clock: () => UtcInstant,
-    check: () => void): Promise<ResolvedForecastCandidate | null> => {
+    check: () => void, cascade?: ForecastCascade): Promise<ResolvedForecastCandidate |
+      Readonly<{ unavailable: LocalForecastAbstention }> | null> => {
     const context = expected.context;
     check();
     if (context.cutoffAt > context.analysisAt || context.analysisAt >= context.kickoffAt) return null;
-    const rows = await database.query((tx) => readLiveLocalGoalHistory(tx, null, context.cutoffAt, {
-      fixtureId: context.fixtureId, externalFixtureId: context.externalFixtureId, homeTeamId: context.home.teamId,
-      awayTeamId: context.away.teamId, kickoffAt: context.kickoffAt,
-    }));
+    const supported = cascade === SUPPORTED_REGULATION_FORECAST_CASCADE;
+    const target = { fixtureId: context.fixtureId, externalFixtureId: context.externalFixtureId, homeTeamId: context.home.teamId,
+      awayTeamId: context.away.teamId, kickoffAt: context.kickoffAt };
+    const rows = await database.query((tx) => readLiveLocalGoalHistory(tx, null, context.cutoffAt, target));
     check();
-    if (rows.length === 0) return null;
-    const archivedContext = verifyPrivateUse ? await boundedArchivedContext(verifyPrivateUse) : null;
+    if (!supported && !rows.length) return null;
+    const archivedContext = !supported && verifyPrivateUse && rows.length ? await boundedArchivedContext(verifyPrivateUse) : null;
     async function boundedArchivedContext(verify: () => boolean) {
       const controller = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -53,30 +87,58 @@ export function createLiveLocalEngine(database: DatabaseRuntime, options: Readon
       } finally { clearTimeout(timer); controller.abort(); }
     }
     check();
-    const evidence = buildFixtureModelEvidence({ fixture: { fixtureId: context.fixtureId, competitionId: rows[0]!.competitionId,
-      homeTeamId: context.home.teamId, awayTeamId: context.away.teamId, forecastAt: context.cutoffAt, kickoffAt: context.kickoffAt },
-    history: rows, ...(archivedContext?.competitionId === rows[0]!.competitionId ? { archivedContext } : {}) });
-    const history = evidence.history.map(({ halfTime, ...result }) => {
-      void halfTime;
-      return result;
-    });
-    const forecast = estimateLocalGoals({ fixture: evidence.fixture, history });
+    const fixtureIdentity = { fixtureId: target.fixtureId, homeTeamId: target.homeTeamId, awayTeamId: target.awayTeamId,
+      forecastAt: context.cutoffAt, kickoffAt: target.kickoffAt };
+    const primaryCompetitionId = rows[0]?.competitionId;
+    const evidence = primaryCompetitionId ? buildFixtureModelEvidence({
+      fixture: { ...fixtureIdentity, competitionId: primaryCompetitionId }, history: rows,
+      ...(archivedContext?.competitionId === primaryCompetitionId ? { archivedContext } : {}) }) : null;
+    const forecast = evidence ? estimateLocalGoals({ fixture: evidence.fixture,
+      history: evidence.history.map(({ halfTime, ...result }) => { void halfTime; return result; }) }) : null;
+    let prior: ReturnType<typeof estimateSparseLocalGoalPrior> = null;
+    if (supported && !forecast?.expectedGoals) {
+      const competitionQualified = sparsePrior?.verify(sparsePrior.competitionReference);
+      if (sparsePrior && competitionQualified && evidence && primaryCompetitionId) {
+        prior = estimateSparseLocalGoalPrior({ fixture: evidence.fixture, history: evidence.history,
+          primaryCompetitionId, qualificationRef: sparsePrior.competitionReference });
+      }
+      if (sparsePrior && !prior) {
+        const comparable = await readComparableCompetitionIds(database, target, sparsePrior);
+        if (comparable) {
+          const { primaryCompetitionId, competitionIds, qualificationRef } = comparable;
+          const history = await database.query((tx) => readLiveLocalGoalHistory(tx, primaryCompetitionId, context.cutoffAt, target, competitionIds));
+          prior = estimateSparseLocalGoalPrior({ fixture: { ...fixtureIdentity, competitionId: primaryCompetitionId },
+            history, primaryCompetitionId, comparableCompetitionIds: competitionIds, qualificationRef });
+        }
+      }
+      if (!prior) {
+        if (!rows.length) return { unavailable: "insufficient-competition-history" } as const;
+        if (!competitionQualified) return { unavailable: "sparse-prior-unqualified" } as const;
+        const sufficientHistory = (forecast?.diagnostics.effectiveMatches ?? 0) >= localGoalDefaults.minimumMatches;
+        return { unavailable: sufficientHistory ? "invalid-local-score-model" : "insufficient-competition-history" } as const;
+      }
+    }
     check();
-    const at = clock();
-    if (!forecast.expectedGoals || !forecast.probabilities || at < context.analysisAt || at >= context.kickoffAt) return null;
+    const at = clock(), expectedGoals = prior?.rates ?? forecast?.expectedGoals;
+    const probabilities = prior ? goalProbabilities(prior.rates.home, prior.rates.away) : forecast?.probabilities;
+    if (at < context.analysisAt || at >= context.kickoffAt) return null;
+    if (!expectedGoals || !probabilities) return supported ? { unavailable: "invalid-local-score-model" } as const : null;
     const result = validateMarketSnapshot({
-      "match-result": { source: "local-engine", period: marketRules.period, probabilities: forecast.probabilities["match-result"] },
+      "match-result": { source: "local-engine", period: marketRules.period, probabilities: probabilities["match-result"] },
       "total-goals": { source: "local-engine", period: marketRules.period, line: marketRules.totalGoalsLine,
-        probabilities: forecast.probabilities["total-goals"] },
-      "both-teams-to-score": { source: "local-engine", period: marketRules.period, probabilities: forecast.probabilities["both-teams-to-score"] },
+        probabilities: probabilities["total-goals"] },
+      "both-teams-to-score": { source: "local-engine", period: marketRules.period, probabilities: probabilities["both-teams-to-score"] },
     });
-    if (!Object.values(result.markets).every((entry) => entry.available)) return null;
-    const { matches, homeEffectiveMatches, awayEffectiveMatches } = forecast.diagnostics;
-    const firstHalfShare = localGoalFirstHalfShare(evidence.history);
-    const provenance = { kind: "local-engine" as const, modelVersion: forecast.modelVersion,
-      historyHash: forecast.historyHash, evidenceHash: expected.evidenceHash,
-      rates: { ...forecast.expectedGoals, ...(firstHalfShare === undefined ? {} : { firstHalfShare }) },
-      sample: { matches, homeEffectiveMatches, awayEffectiveMatches } };
+    if (!Object.values(result.markets).every((entry) => entry.available)) {
+      return supported ? { unavailable: "invalid-local-score-model" } as const : null;
+    }
+    const firstHalfShare = !supported && evidence ? localGoalFirstHalfShare(evidence.history) : undefined;
+    const sample = prior?.sample ?? forecast!.diagnostics;
+    const provenance = { kind: "local-engine" as const, modelVersion: prior ? SPARSE_LOCAL_GOAL_PRIOR_VERSION : forecast!.modelVersion,
+      historyHash: prior?.historyHash ?? forecast!.historyHash, evidenceHash: expected.evidenceHash,
+      rates: { ...expectedGoals, ...(firstHalfShare === undefined ? {} : { firstHalfShare }) },
+      sample: { matches: sample.matches, homeEffectiveMatches: sample.homeEffectiveMatches, awayEffectiveMatches: sample.awayEffectiveMatches },
+      ...(prior ? { sparsePrior: prior.proof } : {}) };
     const markets = Object.fromEntries(Object.entries(result.markets).map(([family, market]) => [family, market.available ? {
       ...market, fallback: null, timestamps: { generatedAt: at, retrievedAt: at, providerUpdatedAt: null },
       provenance, flags: ["unknown-provider-update-time"],
@@ -85,7 +147,8 @@ export function createLiveLocalEngine(database: DatabaseRuntime, options: Readon
       ...ai,
       providerStatus: "not-requested", providerReason: null, sourceCascade: LIVE_FORECAST_CASCADE, localStatus: "candidate",
     }, reasons: [
-      { text: "The local engine estimates regulation-time scores from verified results for this league and both teams.", sourceUrls: [] },
+      { text: prior ? "Sparse team history. The estimate uses a verified scoring baseline with high uncertainty."
+        : "The local engine estimates regulation-time scores from verified results for this league and both teams.", sourceUrls: [] },
       { text: "Double chance is derived from the same home, draw and away probability group.", sourceUrls: [] },
     ], uncertainty: { text: "This local estimate is provisional. Player availability and context effects are outside the fitted score model.", sourceUrls: [] } });
   };

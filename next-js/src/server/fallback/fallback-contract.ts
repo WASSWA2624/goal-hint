@@ -8,11 +8,12 @@ import type { ModelPin } from "../predictor/predictor-contract.ts";
 import type { PredictorCalibrationStatus, PredictorCalibratedOutput } from "../predictor/predictor-calibration.ts";
 import type { PredictorResult } from "../predictor/predictor-service.ts";
 import type { RecommendationDecision } from "../../domain/recommendation.ts";
+import type { SparseLocalGoalPriorProof } from "../intelligence/sparse-local-goal-prior.ts";
 import type { LocalPoissonRates } from "../../domain/score-distribution-markets.ts";
 import { COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, LEGACY_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, LOCAL_FIRST_GOAL_EVALUATION_PROFILE,
-  LOCAL_FIRST_SCORE_GOAL_EVALUATION_PROFILE } from "../../domain/goal-market-definitions.ts";
+  LOCAL_FIRST_SCORE_GOAL_EVALUATION_PROFILE, SUPPORTED_REGULATION_GOAL_EVALUATION_PROFILE } from "../../domain/goal-market-definitions.ts";
 import { COMPLETE_LOCAL_FIRST_MARKET_REGISTRY_VERSION, LEGACY_LOCAL_FIRST_MARKET_REGISTRY_VERSION, LOCAL_FIRST_MARKET_REGISTRY_VERSION,
-  SCORE_LOCAL_FIRST_MARKET_REGISTRY_VERSION } from "../../domain/market-registry.ts";
+  SCORE_LOCAL_FIRST_MARKET_REGISTRY_VERSION, SUPPORTED_REGULATION_MARKET_REGISTRY_VERSION } from "../../domain/market-registry.ts";
 
 /** Identity for one eligible refresh; it never supplies an old published snapshot. */
 export type FallbackContext = Readonly<{ context: EvidenceContext; jobId: string; pin: ModelPin | null; evidenceHash: string }>;
@@ -49,8 +50,9 @@ export const LEGACY_LOCAL_FIRST_FORECAST_CASCADE = "qualified-local-provider-v1"
 export const LOCAL_FIRST_FORECAST_CASCADE = "qualified-local-provider-v2";
 export const SCORE_LOCAL_FIRST_FORECAST_CASCADE = "qualified-local-provider-v3";
 export const COMPLETE_LOCAL_FIRST_FORECAST_CASCADE = "qualified-local-provider-v4";
+export const SUPPORTED_REGULATION_FORECAST_CASCADE = "qualified-local-provider-v5";
 const localFirstCascades = [LEGACY_LOCAL_FIRST_FORECAST_CASCADE, LOCAL_FIRST_FORECAST_CASCADE, SCORE_LOCAL_FIRST_FORECAST_CASCADE,
-  COMPLETE_LOCAL_FIRST_FORECAST_CASCADE] as const;
+  COMPLETE_LOCAL_FIRST_FORECAST_CASCADE, SUPPORTED_REGULATION_FORECAST_CASCADE] as const;
 export type LocalFirstForecastCascade = typeof localFirstCascades[number];
 export const forecastCascades = [LIVE_FORECAST_CASCADE, QUALIFIED_FORECAST_CASCADE, ...localFirstCascades] as const;
 export type ForecastCascade = typeof forecastCascades[number];
@@ -62,6 +64,7 @@ const localFirstProfiles = {
   [LOCAL_FIRST_FORECAST_CASCADE]: [LOCAL_FIRST_GOAL_EVALUATION_PROFILE, LOCAL_FIRST_MARKET_REGISTRY_VERSION],
   [SCORE_LOCAL_FIRST_FORECAST_CASCADE]: [LOCAL_FIRST_SCORE_GOAL_EVALUATION_PROFILE, SCORE_LOCAL_FIRST_MARKET_REGISTRY_VERSION],
   [COMPLETE_LOCAL_FIRST_FORECAST_CASCADE]: [COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, COMPLETE_LOCAL_FIRST_MARKET_REGISTRY_VERSION],
+  [SUPPORTED_REGULATION_FORECAST_CASCADE]: [SUPPORTED_REGULATION_GOAL_EVALUATION_PROFILE, SUPPORTED_REGULATION_MARKET_REGISTRY_VERSION],
 } as const;
 
 export const goalProfileForLocalFirstCascade = (value: LocalFirstForecastCascade) => localFirstProfiles[value][0];
@@ -71,7 +74,8 @@ export type ForecastQualification = Readonly<{
   verifyLocalNumericalBasis?(candidate: ResolvedForecastCandidate, context: FallbackContext, family: SourceGroup): boolean;
 }>;
 export type ForecastEngineTransition = Readonly<{ selected: MarketSource | null; ai: string; local: string; provider: string }>;
-export const localForecastAbstentions = ["insufficient-local-evidence", "unqualified-local-model", "local-evaluation-unavailable"] as const;
+export const localForecastAbstentions = ["insufficient-local-evidence", "unqualified-local-model", "local-evaluation-unavailable",
+  "sparse-prior-unqualified", "insufficient-competition-history", "invalid-local-score-model"] as const;
 export type LocalForecastAbstention = typeof localForecastAbstentions[number];
 /** Versioned runtime source policy; legacy baseline remains readable for historical jobs. */
 export type ForecastSelectionPolicy = "legacy-ai-primary" | "provider-baseline" | "optional-ai-primary";
@@ -88,6 +92,7 @@ export type ForecastProvenance = Readonly<{
   kind: "local-engine"; modelVersion: string; historyHash: string; evidenceHash: string;
   rates: LocalPoissonRates;
   sample: Readonly<{ matches: number; homeEffectiveMatches: number; awayEffectiveMatches: number }>;
+  sparsePrior?: SparseLocalGoalPriorProof;
     numericalBasis?: "qualified-local-model";
 }>;
 export type ResolvedForecastMarket = Readonly<{

@@ -8,6 +8,7 @@ import type { EvidenceAuthority } from "../evidence/evidence-contract.ts";
 import { evidenceFingerprint } from "../evidence/evidence-input.ts";
 import type { ProviderFallbackAuthority, ProviderFallbackPolicy } from "../fallback/fallback-adapter.ts";
 import { goalProfileForLocalFirstCascade, isLocalFirstForecastCascade, LIVE_FORECAST_CASCADE, QUALIFIED_FORECAST_CASCADE,
+  SUPPORTED_REGULATION_FORECAST_CASCADE,
   type FallbackContext, type FallbackResolutionAuthority, type ForecastSourceOrder } from "../fallback/fallback-contract.ts";
 import { verifiesLocalBaselineMarket } from "../intelligence/live-local-engine.ts";
 import { localGoalModelVersion } from "../intelligence/local-goals-model.ts";
@@ -79,6 +80,7 @@ export function createLiveCatalogAuthority(policy: RuntimePolicy, verify: Eviden
  * re-runs the runtime gates against the owner register, binds exact policies, and
  * refuses manual-operator paths (voids, recovery, identity remapping) this runner never uses. */
 export function createLiveAuthorities(options: Readonly<{
+  verifySparsePrior?: (reference: string) => boolean;
   policy: RuntimePolicy; verify: EvidenceVerifier; refs: LiveReferences; selection: SelectionPolicy;
   resultPolicy: () => ResultSyncPolicy | null; statusEvidenceRef: string; clock?: Clock;
   liveMatchPolicy?: () => LiveMatchPolicy | null;
@@ -178,7 +180,7 @@ export function createLiveAuthorities(options: Readonly<{
           if (!verify(refs.retention, "football-private-use")) return false;
           if (isLocalFirstForecastCascade(input.candidate.audit.sourceCascade)) return options.localFirstForecasts === true &&
             market.provenance.numericalBasis === "qualified-local-model" && verifiesLocalBaselineMarket(input.candidate, input.candidate.context,
-              market.market.family === "double-chance" ? "match-result" : market.market.family);
+              market.market.family === "double-chance" ? "match-result" : market.market.family, options.verifySparsePrior);
           return cascadeEnabled && input.candidate.audit.sourceCascade === LIVE_FORECAST_CASCADE && market.provenance.modelVersion === localModelVersion &&
             market.provenance.evidenceHash === input.candidate.context.evidenceHash;
         }
@@ -239,7 +241,7 @@ export function createLiveAuthorities(options: Readonly<{
   const verifyFallbackRequest = (request: FallbackRefreshRequest) =>
     (request.expected.pin === null ? unconfiguredAi(request.ai) : options.verifyPrimary?.(request.ai, request.expected) === true) &&
     (isLocalFirstForecastCascade(request.sourceCascade) ? options.localFirstForecasts === true &&
-      (request.bounds === null || request.bounds.priority === "near-kickoff-fallback") :
+      (request.bounds === null || request.sourceCascade !== SUPPORTED_REGULATION_FORECAST_CASCADE && request.bounds.priority === "near-kickoff-fallback") :
       request.bounds?.priority === "near-kickoff-fallback" && (request.sourceCascade === undefined ||
         request.sourceCascade === LIVE_FORECAST_CASCADE && cascadeEnabled || request.sourceCascade === QUALIFIED_FORECAST_CASCADE && replayQualified));
   const refresh: RefreshAuthority = Object.freeze({

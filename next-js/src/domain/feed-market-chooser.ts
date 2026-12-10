@@ -1,24 +1,21 @@
 import { expandFeedMarketGroups, feedMarketPickIdentity, feedPicksForMarketGroup, feedTeamGoalMarketGroups,
   type FeedMarketGroupId, type FeedMarketPick } from "./feed-market-picks.ts";
-import { binaryGoalLines } from "./goal-market-lines.ts";
+import { doubleChanceTotal25MarketKey, isSupportedRegulationGoalMarket, resultTotal25MarketKey } from "./goal-market-definitions.ts";
 
 const requestedGroups: readonly FeedMarketGroupId[] = ["match-result", "double-chance", "total-goals", "both-teams-to-score", ...feedTeamGoalMarketGroups,
-  "goal:full-time:combination:double-chance:total:2.5", "goal:full-time:combination:result:total:2.5"];
-const goalLines: ReadonlySet<number> = new Set(binaryGoalLines);
+  doubleChanceTotal25MarketKey, resultTotal25MarketKey];
 const picksByGroup = new Map<FeedMarketGroupId, readonly FeedMarketPick[]>();
 for (const group of requestedGroups) {
   const picks = new Set<FeedMarketPick>();
   for (const pick of feedPicksForMarketGroup(group)) {
     const identity = feedMarketPickIdentity(pick);
-    if (!identity || identity.definition.period !== "full-time") continue;
-    const rule = identity.definition.selections.find(({ key }) => key === identity.selection)?.rule;
-    if (rule?.kind === "total" && !goalLines.has(rule.line)) continue;
+    if (!identity || !isSupportedRegulationGoalMarket(identity.definition.key)) continue;
     picks.add(identity.id);
   }
   if (picks.size) picksByGroup.set(group, [...picks]);
 }
 
-/** The Matches chooser exposes a subset of the stored engine and API catalogue. */
+/** Expose active supported markets without dropping historical pick identities. */
 export const matchesMarketChooserGroups: readonly FeedMarketGroupId[] = Object.freeze([...picksByGroup.keys()]);
 export const matchesMarketChooserPicks: readonly FeedMarketPick[] = Object.freeze([...new Set([...picksByGroup.values()].flat())]);
 const allowedPicks = new Set(matchesMarketChooserPicks);

@@ -1,4 +1,4 @@
-import { COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, registeredForecastGoalMarkets } from "./goal-market-definitions.ts";
+import { COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, isSupportedRegulationGoalMarket, registeredForecastGoalMarkets } from "./goal-market-definitions.ts";
 import { marketRegistry, type RegisteredMarketFamily } from "./market-registry.ts";
 import type { GoalMarketDefinition, GoalMarketPeriod, GoalRule } from "./score-distribution-markets.ts";
 
@@ -29,6 +29,9 @@ export const predictionPickCatalogue: readonly PredictionPickDefinition[] = Obje
       marketKey: definition.key, pickKey: key, family, period: definition.period, label, rule, definition, ...pickScope(rule),
     }))),
 );
+
+export const supportedPredictionPicks = Object.freeze(predictionPickCatalogue.filter(({ marketKey }) =>
+  isSupportedRegulationGoalMarket(marketKey)));
 
 const pickByKey = new Map(predictionPickCatalogue.map((pick) => [`${pick.marketKey}~${pick.pickKey}`, pick]));
 

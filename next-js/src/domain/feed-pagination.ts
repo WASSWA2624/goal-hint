@@ -11,6 +11,11 @@ import { maximumFeedWindowRecords } from "./match-feed-rules.ts";
 export { FeedPaginationError } from "./feed-pagination-error.ts";
 
 export type LoadedFeed = Readonly<{ data: MatchFeedResponse; records: readonly MatchFeedRecord[]; firstPage: number; lastPage: number; pages: number }>;
+/** A filtered Live row can disappear entirely when its status changes. */
+export function needsOrderedFeedRefresh(query: FeedQuery, data: Pick<MatchFeedResponse, "wonFirst">): boolean {
+  return query.status === "live" || query.sort.by === "live-first" || data.wonFirst === true || isRollingMatchDay(query);
+}
+
 export function pinnedFeedQuery(query: FeedQuery, today: ReportingDate): FeedQuery {
   if (isRollingMatchDay(query)) return query;
   const range = resolveFeedDates(query, today);

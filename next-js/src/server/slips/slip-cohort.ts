@@ -8,7 +8,7 @@ import { storedMatchFeedRecordSchema, type StoredMatchFeedRecord } from "../../d
 import { publicPolicy } from "../../domain/public-policy.ts";
 import { slipCohortRules, slipCohortSchema, type SlipCohort } from "../../domain/slip-cohort.ts";
 import type { BuiltSlip, SlipSelection } from "../../domain/slip-builder.ts";
-import type { AdditionalSlipGoalMarketKey } from "../../domain/slip-markets.ts";
+import type { SlipGoalExtensionKey } from "../../domain/slip-markets.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import { prepareDemoRange } from "../demo/read-seed.ts";
 import { freezeEvidence } from "../evidence/evidence-input.ts";
@@ -31,7 +31,7 @@ export type SlipCohortReader = (parameters: FeedParameters,
     minimumKickoffLeadMs?: number; includeAdditionalFeaturedGoals?: boolean; officialFeaturedOnly?: true;
     currentForecastsOnly?: true; forecastRunId?: string; acceptedBatchOnly?: true;
     automaticPage?: Readonly<{ day: ReportingDate; after?: FeaturedSlipCursor }>;
-    additionalGoals?: Readonly<{ keys: readonly AdditionalSlipGoalMarketKey[]; only: boolean }> }>, clock: Clock) => Promise<SlipCohort>;
+    additionalGoals?: Readonly<{ keys: readonly SlipGoalExtensionKey[]; only: boolean }> }>, clock: Clock) => Promise<SlipCohort>;
 
 function preMatchSlipEligibility(asOf: number, leadMs = 0) {
   const at = new Date(asOf);
@@ -128,7 +128,7 @@ export function createStoredSlipCohort(options: Readonly<{
         WHERE leg.fixtureId=f.id AND publication.eatDate BETWEEN ${new Date(`${addReportingDays(automatic.day, -1)}T00:00:00Z`)}
           AND ${new Date(`${addReportingDays(automatic.day, 1)}T00:00:00Z`)})` : Prisma.empty;
       const ordering = automatic ? { columns: Prisma.empty, joins: Prisma.empty, order: Prisma.sql`f.kickoff ASC, f.id ASC` }
-        : feedFixtureOrder(query, Prisma.sql`f.kickoff`, Prisma.sql`f.status`, sql.displayProbability, asOf, sql.searchTerms);
+        : feedFixtureOrder(query, Prisma.sql`f.kickoff`, Prisma.sql`f.status`, sql.displayProbability, sql.searchTerms);
       const rows = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT f.id ${ordering.columns} ${sql.joins} ${goals} ${sql.searchJoin} ${ordering.joins}
         WHERE (${where}) AND ${eligibility} ${currentOdds} ${requiredRun} ${officialOnly} ${cursor} ${unused}
         ORDER BY ${ordering.order} LIMIT ${slipCohortRules.maximumRecords + 1}`);

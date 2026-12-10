@@ -1,24 +1,25 @@
 import "server-only";
 
+import { utcInstantFromEpochMilliseconds } from "../../domain/calendar.ts";
 import type { FixturePrice } from "../../domain/fixture-snapshot.ts";
 import { displayMarketOddsPrice } from "../../domain/in-play-odds.ts";
+import { inspectExactLocalFeaturedQuote, verifiedLocalFeaturedBinding } from "../../domain/local-featured-decision.ts";
 import type { MarketFamily } from "../../domain/markets.ts";
 import type { StoredMatchFeedRecord } from "../../domain/match-feed.ts";
 import { recommendationMarket } from "../../domain/recommendation-view.ts";
-import { binaryGoalTotalOddsMapping, fullTimeTeamTotalOddsMapping, launchOddsMapping, launchOddsQuotes } from "../../domain/odds-markets.ts";
+import { binaryGoalTotalOddsMapping, launchOddsMapping, launchOddsQuotes } from "../../domain/odds-markets.ts";
 import { formatOddsHundredths, parseDecimalOdds } from "../../domain/odds.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
 import type { SlipSelectionPrice } from "../../domain/slip-builder.ts";
 import { slipBookmakerSchema, slipQuoteOddsSchema } from "../../domain/slip-quote.ts";
-import { additionalSlipGoalMarket, total15Direction, total15SlipSelections,
-  type AdditionalSlipGoalMarketKey, type SlipAdditionalGoalForecast, type SlipTotal15Forecast } from "../../domain/slip-markets.ts";
+import { canonicalSlipOutcome, slipCombinationMarket, slipGoalExtension, total15SlipSelections,
+  type SlipGoalExtensionKey, type SlipMarketSelection, type SlipAdditionalGoalForecast, type SlipTotal15Forecast } from "../../domain/slip-markets.ts";
 import type { Prisma } from "../generated/prisma/client.ts";
 import { storedCurrentBookmakerQuotes, type StoredCurrentBookmakerQuotes } from "../odds/odds-mysql-store.ts";
 import { completePriceGroups, storedUpcomingOddsRows } from "../odds/odds-read.ts";
 import { historyTime } from "../predictions/history-read.ts";
 
 const totalsBet = binaryGoalTotalOddsMapping["full-time"];
-const goalBet = (metric: "total" | "home" | "away") => metric === "total" ? totalsBet : fullTimeTeamTotalOddsMapping[metric];
 
 /** The reviewed joint and automated pipelines retain their existing primary-bookmaker pricing inputs. */
 async function storedPrimarySlipPrices(tx: Prisma.TransactionClient, records: readonly StoredMatchFeedRecord[], asOf: number):
@@ -44,7 +45,7 @@ Promise<Readonly<Record<string, readonly FixturePrice[]>>> {
 /** Read exact prices for individual published outcomes, including incomplete bookmaker groups. */
 export function slipPricesFromBookmakers(record: StoredMatchFeedRecord, current: StoredCurrentBookmakerQuotes,
   families: readonly MarketFamily[] = publicPolicy.markets, total15?: SlipTotal15Forecast,
-  additionalGoals?: SlipAdditionalGoalForecast): SlipSelectionPrice[] {
+  additionalGoals?: SlipAdditionalGoalForecast, asOf: number = current.checkedAt): SlipSelectionPrice[] {
   if (current.fixtureId !== record.fixtureId || current.kickoffAt !== record.kickoffAt || record.status !== "scheduled" || !record.forecast) return [];
   const forecastMarkets = new Set(record.forecast.markets.map(({ market }) => market.family));
   const mappings = launchOddsMapping.filter(({ family }) => forecastMarkets.has(family) && families.includes(family));
@@ -60,25 +61,34 @@ export function slipPricesFromBookmakers(record: StoredMatchFeedRecord, current:
           retrievedAt: current.checkedAt, providerUpdatedAt: bet.providerUpdatedAt, bookmaker: identity }] : [];
       });
     });
-    function appendGoalPrice(metric: "total" | "home" | "away", line: number, direction: "over" | "under",
-      selection: SlipSelectionPrice["selection"]) {
-      const mapping = goalBet(metric);
-      const bet = book.offers.find(({ betId, betName }) => betId === mapping.betId && betName === mapping.betName);
-      const exactLabel = `${direction === "over" ? "Over" : "Under"} ${line}`;
-      const matches = bet?.values.filter(({ label }) => label === exactLabel);
+    function appendGoalPrice(family: SlipSelectionPrice["family"], selection: SlipMarketSelection) {
+      const exact = canonicalSlipOutcome(family, selection);
+      const binding = exact && verifiedLocalFeaturedBinding(exact.marketKey, exact.pickKey);
+      if (!binding) return;
+      if (slipCombinationMarket(family)) {
+        const inspected = inspectExactLocalFeaturedQuote(book, binding, asOf);
+        if (inspected && "quote" in inspected && inspected.quote.checkedAt < current.kickoffAt &&
+          inspected.quote.snapshotId && inspected.quote.receiptId) {
+          prices.push({ family, selection, price: displayMarketOddsPrice(inspected.price.text), basis: "bookmaker",
+            retrievedAt: utcInstantFromEpochMilliseconds(inspected.quote.checkedAt), providerUpdatedAt: inspected.quote.providerUpdatedAt === null
+              ? null : utcInstantFromEpochMilliseconds(inspected.quote.providerUpdatedAt), bookmaker: identity });
+        }
+        return;
+      }
+      const bets = book.offers.filter(({ betId, betName }) => betId === binding.betId && betName === binding.betName);
+      const bet = bets.length === 1 ? bets[0] : undefined;
+      const matches = bet?.values.filter(({ label }) => label === binding.label);
       const odds = matches?.length === 1 ? parseDecimalOdds(matches[0]!.odd) : null;
-      if (odds && bet) prices.push({ family: metric === "total" ? "total-goals" : "team-goals", selection,
-        price: displayMarketOddsPrice(odds.text), basis: "bookmaker", retrievedAt: current.checkedAt,
-        providerUpdatedAt: bet.providerUpdatedAt, bookmaker: identity });
+      if (odds && bet) prices.push({ family, selection, price: displayMarketOddsPrice(odds.text), basis: "bookmaker",
+        retrievedAt: current.checkedAt, providerUpdatedAt: bet.providerUpdatedAt, bookmaker: identity });
     }
     for (const selection of total15 && families.includes("total-goals") ? total15SlipSelections : []) {
-      appendGoalPrice("total", 1.5, total15Direction(selection), selection);
+      appendGoalPrice("total-goals", selection);
     }
     for (const { key } of additionalGoals?.markets ?? []) {
-      const market = additionalSlipGoalMarket(key);
+      const market = slipGoalExtension(key);
       if (!market) continue;
-      appendGoalPrice(market.metric, market.line, "over", market.over);
-      appendGoalPrice(market.metric, market.line, "under", market.under);
+      for (const selection of market.selections) appendGoalPrice(market.family, selection);
     }
     return prices;
   });
@@ -86,7 +96,7 @@ export function slipPricesFromBookmakers(record: StoredMatchFeedRecord, current:
 
 type SlipPriceOptions = Readonly<{ enabled?: boolean; primaryBookmakerOnly?: boolean; families?: readonly MarketFamily[];
     total15Forecasts?: Readonly<Record<string, SlipTotal15Forecast>>;
-    additionalGoalKeys?: readonly AdditionalSlipGoalMarketKey[];
+    additionalGoalKeys?: readonly SlipGoalExtensionKey[];
     additionalGoalForecasts?: Readonly<Record<string, SlipAdditionalGoalForecast>>;
 }>;
 
@@ -101,14 +111,17 @@ export async function storedSlipPricePools(tx: Prisma.TransactionClient, records
       forecast?.markets.some(({ market }) => families.includes(market.family))));
   const betIds = new Set(launchOddsMapping.filter(({ family }) => families.includes(family)).map(({ betId }) => betId));
   for (const key of options.additionalGoalKeys ?? []) {
-    const market = additionalSlipGoalMarket(key);
-    if (market) betIds.add(goalBet(market.metric).betId);
+    const market = slipGoalExtension(key);
+    for (const pick of market?.picks ?? []) {
+      const binding = verifiedLocalFeaturedBinding(key, pick);
+      if (binding) betIds.add(binding.betId);
+    }
   }
   if (options.total15Forecasts) betIds.add(totalsBet.betId);
   const quotes = await storedCurrentBookmakerQuotes(tx, scheduled, asOf, [...betIds]);
   return Object.fromEntries(records.map((record) => {
     const current = quotes.get(record.fixtureId);
     return [record.fixtureId, current ? slipPricesFromBookmakers(record, current, families, options.total15Forecasts?.[record.fixtureId],
-      options.additionalGoalForecasts?.[record.fixtureId]) : []];
+      options.additionalGoalForecasts?.[record.fixtureId], asOf) : []];
   }));
 }

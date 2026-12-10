@@ -13,7 +13,7 @@ import { createMatchFeedSummaryService } from "./feed-summary-service.ts";
 import { publicOddsEnabled } from "../odds/public-odds-policy.ts";
 
 export const publicMatchProjection = { publishedOnly: false, publishedForecasts: true } as const;
-const publicMatchListProjection = { ...publicMatchProjection, predictedMatchesOnly: true } as const;
+const publicMatchListProjection = { ...publicMatchProjection, browseFixtures: true } as const;
 
 /** Pages and HTTP reads share the same stored projection, scope and cache. */
 export function readPublicMatchFeed(parameters: FeedParameters, context: MatchFeedReadContext = {}, clock?: Clock) {

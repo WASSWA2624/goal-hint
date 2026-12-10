@@ -2,13 +2,13 @@ import "server-only";
 import { predictionRunOrder } from "../../domain/prediction-run-order.ts";
 
 import { isInWindow, utcInstantFromEpochMilliseconds } from "../../domain/calendar.ts";
-import { COMPLETE_LOCAL_FIRST_MARKET_REGISTRY_VERSION } from "../../domain/market-registry.ts";
+import { isIndexedForecastRegistry } from "../../domain/market-registry.ts";
 import type { SettlementStatus } from "../../domain/market-settlement.ts";
 import { preMatchBatchWorkDeadline } from "../../domain/pre-match-batch.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import { evidenceFingerprint, evidenceSerialize, freezeEvidence } from "../evidence/evidence-input.ts";
 import { createMysqlEvidenceStore } from "../evidence/evidence-mysql-store.ts";
-import { isLocalFirstForecastCascade } from "../fallback/fallback-contract.ts";
+import { isLocalFirstForecastCascade, SUPPORTED_REGULATION_FORECAST_CASCADE } from "../fallback/fallback-contract.ts";
 import type { Prisma } from "../generated/prisma/client.ts";
 import { JobQueueError, type JobLease, type JobQueue } from "../jobs/job-contract.ts";
 import { durableJobId, parseJobEnvelope } from "../jobs/job-input.ts";
@@ -151,6 +151,7 @@ export function createRevisionPublicationService(options: Readonly<{
           if (reason === null && latest && predictionRunOrder(latest.runSequence) >= predictionRunOrder(run.sequence)) reason = "older-run";
           let quoteCapture = false, forecastDecision: ForecastDecision | undefined;
           const localFirstPublication = isLocalFirstForecastCascade(candidate.audit.sourceCascade);
+          const supportedRegulation = candidate.audit.sourceCascade === SUPPORTED_REGULATION_FORECAST_CASCADE;
           const recordDecision = localFirstPublication || options.recordForecastDecision && candidate.audit.sourceCascade !== undefined;
           let storedGoalExtension: StoredGoalMarketExtension | null = null;
           let revision = null, impliedSnapshot: StoredImpliedMarketExtension | null = null,
@@ -210,7 +211,8 @@ export function createRevisionPublicationService(options: Readonly<{
             const recommendationFresh = await validatePublishedRecommendation(tx, input, now);
             if (!recommendationFresh || selected.some((item) => !publicationSourceIsFresh(item.timestamps, policy.sources[item.market.source], now) ||
               item.provenance.kind === "ai" && !publicationSourceIsFresh(item.timestamps, item.provenance.outputTiming, now))) reason = "stale-source";
-            else if (selected.length === 0) {
+            else if (selected.length === 0 || supportedRegulation && (!goalExtension?.localPoisson ||
+              !Object.values(candidate.markets).every((market) => market.available && market.provenance.kind === "local-engine"))) {
               reason = "no-valid-family";
               if (previous && revisionEligibleForSchedule(previous, cycle, barrier?.closedAt ?? null)) {
                 revision = previous; outcome = "retained-previous";
@@ -263,7 +265,7 @@ export function createRevisionPublicationService(options: Readonly<{
               ${outcome}, ${reason}, ${revision?.id ?? null}, ${new Date(now)}, SHA2(CAST(JSON_EXTRACT(${payload}, '$') AS CHAR), 256), JSON_EXTRACT(${payload}, '$'))`;
           await appendFixturePickPredictions(tx, refresh);
           if (revision && outcome === "published" && options.officialBestPick &&
-            forecastDecision?.registryVersion === COMPLETE_LOCAL_FIRST_MARKET_REGISTRY_VERSION) {
+            isIndexedForecastRegistry(forecastDecision?.registryVersion)) {
             await appendOfficialBestPickRevision(tx, { fixtureId: fixture.id, cycleId: cycle.id, revisionId: revision.id,
               kickoffAt: cycle.kickoffAt, decisionAt: now, triggerKey: refresh.id }, options.officialBestPick);
           }

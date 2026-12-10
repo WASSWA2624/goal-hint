@@ -1,5 +1,5 @@
 import { parseFeedQuery, resolveFeedDates } from "../../src/domain/feed-query.ts";
-import { LOCAL_FIRST_GOAL_EVALUATION_PROFILE, localFirstGoalMarketDefinitions } from "../../src/domain/goal-market-definitions.ts";
+import { SUPPORTED_REGULATION_GOAL_EVALUATION_PROFILE, goalDefinitionsForLocalFirstProfile } from "../../src/domain/goal-market-definitions.ts";
 import { evidenceFingerprint } from "../../src/server/evidence/evidence-input.ts";
 import { goalMarketExtensionFromRow, prepareGoalMarketExtension } from "../../src/server/predictions/goal-market-store.ts";
 import { slipPricesFromBookmakers } from "../../src/server/slips/price-read.ts";
@@ -16,7 +16,8 @@ export function additionalGoalFixture() {
   const record = { ...fixture, forecast: { ...fixture.forecast, provisional: true, updateDelayed: false } };
   const reference = { cycleId: record.cycleId, revisionId: record.forecast.revisionId, publishedAt: record.forecast.publishedAt };
   const prepared = prepareGoalMarketExtension({
-    localPoisson: { home: 0.9, away: 1.1 }, definitions: localFirstGoalMarketDefinitions, evaluationProfile: LOCAL_FIRST_GOAL_EVALUATION_PROFILE,
+    localPoisson: { home: 0.9, away: 1.1 }, definitions: goalDefinitionsForLocalFirstProfile(SUPPORTED_REGULATION_GOAL_EVALUATION_PROFILE),
+    evaluationProfile: SUPPORTED_REGULATION_GOAL_EVALUATION_PROFILE,
   });
   const body = { ...prepared, cycleId: reference.cycleId, revisionId: reference.revisionId, fixtureId: record.fixtureId,
     contentHash: evidenceFingerprint(prepared), recordedAt: reference.publishedAt };
@@ -36,7 +37,7 @@ export function additionalGoalFixture() {
     ],
   };
   return {
-    record, reference, extension,
+    record, reference, extension, quotes,
     readCohort: async (parameters, context, clock) => {
       const query = parseFeedQuery(parameters, { today, asOf: now, providerOdds: true });
       const range = resolveFeedDates(query, today);

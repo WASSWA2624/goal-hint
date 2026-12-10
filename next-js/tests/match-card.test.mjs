@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fixtureSnapshotSchema, parseFixtureSnapshot } from "../src/domain/fixture-snapshot.ts";
-import { cardResultStatus, hasFinalScoreStatus, liveClockFromProvider, matchCardScore, probabilityEntry, sameCardFixture, selectedCardPrediction, selectedCardPrice, teamInitials } from "../src/domain/match-card.ts";
+import { cardResultStatus, hasFinalScoreStatus, liveClockFromProvider, matchCardScore, probabilityEntry, resolveMatchCardPrediction, sameCardFixture, selectedCardPrediction, selectedCardPrice, teamInitials } from "../src/domain/match-card.ts";
 import { mergeFixtureObservation } from "../src/domain/fixture-reconciliation.ts";
 import { compactLeagueName, compactMarketName, compactTeamName } from "../src/domain/compact-fixture-label.ts";
 import { marketRules, marketSelections, validateMarketGroup } from "../src/domain/markets.ts";
@@ -52,6 +52,20 @@ test("a supported Local Engine pick keeps its probability when no price was capt
   const prediction = selectedCardPrediction(record);
   assert.equal(prediction.item.market.source, "local-engine");
   assert.equal(prediction.probability.roundedPercent, 54);
+});
+
+test("an exact forecast only displays the quote verified for that outcome", () => {
+  const fixture = cardFixture();
+  const filteredPrediction = { key: "match-result", family: "match-result", label: "Match result", code: null,
+    selection: "home-win", selectionLabel: "Home win", probability: 0.54, source: "local-engine", odds: null };
+  const prices = [{ family: "match-result", selection: "home-win", price: "1.91", basis: "median",
+    retrievedAt: fixture.kickoffAt, providerUpdatedAt: null }];
+  const record = { ...fixture, prices, filteredPrediction };
+  const selected = resolveMatchCardPrediction(record, { publishedMarket: true });
+  assert.equal(selected.prediction.probability.roundedPercent, 54);
+  assert.equal(selected.price, null);
+  const verified = { ...record, filteredPrediction: { ...filteredPrediction, odds: "1.84" } };
+  assert.equal(resolveMatchCardPrediction(verified, { publishedMarket: true }).price.price, "1.84");
 });
 
 test("a verified phase score is displayed separately and a fallback never replaces the regulation score", () => {

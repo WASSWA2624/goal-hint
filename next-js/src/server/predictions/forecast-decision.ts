@@ -8,7 +8,7 @@ import { goalMarketDefinitionSchema } from "../../domain/score-distribution-mark
 import type { EvidenceSnapshot } from "../evidence/evidence-contract.ts";
 import { evidenceFingerprint, evidenceSerialize, freezeEvidence } from "../evidence/evidence-input.ts";
 import { goalProfileForLocalFirstCascade, isLocalFirstForecastCascade,
-  type ResolvedForecastCandidate, type ResolvedForecastMarket } from "../fallback/fallback-contract.ts";
+  SUPPORTED_REGULATION_FORECAST_CASCADE, type ResolvedForecastCandidate, type ResolvedForecastMarket } from "../fallback/fallback-contract.ts";
 import { canonicalLegacyForecastSelection, evaluateForecastMarkets, legacyForecastMarketKey, type ForecastMarketEvaluation } from "./forecast-market-evaluator.ts";
 import type { StoredGoalMarketExtension } from "./goal-market-store.ts";
 import { historyHash, historyId, historyInstant, historyVersion } from "./history-input.ts";
@@ -139,7 +139,7 @@ function marketProof(item: Extract<ResolvedForecastMarket, { available: true }>,
       confidence: { ...support, status: (engine.provisional ? "provisional" : engine.calibration.kind === "evaluated" ? "calibrated" : "evaluated") as
         "provisional" | "calibrated" | "evaluated", calibrationVersion: engine.calibration.version, evaluationVersion: engine.evaluation.version } };
     case "local-engine":
-      return { provenance: { ...base, modelVersion: engine.modelVersion, policyVersion: null, sourceEvidenceRefs: [engine.historyHash], sourceIds,
+      return { provenance: { ...base, modelVersion: engine.modelVersion, policyVersion: null, sourceEvidenceRefs: [engine.historyHash, ...(engine.sparsePrior ? [engine.sparsePrior.qualificationRef] : [])], sourceIds,
         ...(engine.numericalBasis ? { numericalBasis: engine.numericalBasis } : {}) },
         confidence: { ...support, status: "provisional" as const, sample: engine.sample } };
     case "api-football":
@@ -237,7 +237,7 @@ export async function buildLocalFirstForecastDecision(input: ForecastDecisionInp
   }).sort(compareForecastPicks);
   const best = candidates[0];
   const ties = best ? candidates.filter(({ probability, confidence }) => probability === best.probability && confidence === best.confidence) : [];
-  const odds = ties.length > 1 ? await input.loadOdds?.() ?? null : null;
+  const odds = cascade !== SUPPORTED_REGULATION_FORECAST_CASCADE && ties.length > 1 ? await input.loadOdds?.() ?? null : null;
   const selected = odds ? ties.map((pick) => {
     const { family } = pick, market = family ? candidate.markets[family] : null;
     const selection = family && market?.available ? Object.keys(market.market.probabilities)

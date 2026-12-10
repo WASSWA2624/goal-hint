@@ -1,4 +1,4 @@
-import { presentMarketProbabilities, type AcceptedMarket, type MarketFamily, type MarketSelection, type MarketSource, type ProbabilityLabelKey } from "./markets.ts";
+import { isMarketFamily, presentMarketProbabilities, type AcceptedMarket, type MarketFamily, type MarketSelection, type MarketSource, type ProbabilityLabelKey } from "./markets.ts";
 import type { FixtureSnapshot, liveClockPhases } from "./fixture-snapshot.ts";
 import { isCompletedFixtureStatus, isPlayedFinalStatus, selectionOccurred, type SettlementOutcomeStatus } from "./market-settlement.ts";
 import { recommendationMarket, type DisplayedMarketPick } from "./recommendation-view.ts";
@@ -190,7 +190,7 @@ export function resolveMatchCardPrediction(fixture: FixtureSnapshot, {
   const gated = lockedPrediction || (snapshotPick ? requiresAccess || gatedForecast !== null
     : !isCompletedFixtureStatus(fixture.status) && best !== null && (requiresAccess || gatedForecast !== null || guestFeed));
   const shownFamily = best ?? eligible[0]!;
-  const coreFamily = shownFamily === "team-goals" ? "total-goals" : shownFamily;
+  const coreFamily = isMarketFamily(shownFamily) ? shownFamily : "total-goals";
   const prediction = offline || gated || suppressPick ? null : snapshotPick ? snapshotCardPrediction(snapshotPick)
     : featured ? featuredCardPrediction(featured, retrospective ? null : fixture.forecast?.publishedAt ?? null,
       retrospective ? false : fixture.forecast?.provisional ?? true)
@@ -201,9 +201,8 @@ export function resolveMatchCardPrediction(fixture: FixtureSnapshot, {
   const livePrice = selection && observation?.kind === "in-play" ? marketOddsPrice(observation, coreFamily, selection) : null;
   const preMatchPrice = featured?.odds ?? (selection && fixture.status === "scheduled" && observation?.kind === "pre-match"
     ? marketOddsPrice(observation, coreFamily, selection) : null);
-  const candidatePrice = retrospective || snapshotPick || !selection ? null : filtered
-    ? fixture.prices?.find((quote) => quote.family === filtered.key && quote.selection === selection) ?? null
-    : featured ? null : selectedCardPrice(fixture, coreFamily, !publishedMarket);
+  const candidatePrice = retrospective || snapshotPick || featured || !selection ? null
+    : selectedCardPrice(fixture, coreFamily, !publishedMarket);
   const storedPrice = !filtered && fixture.status === "live" && (!phoneFeed || !candidatePrice?.recovery) ? null : candidatePrice;
   const replayPick = retrospective?.pick;
   const historicalReplayPrice = selection && replayPick?.historicalOdds && replayPick.odds ? displayMarketOddsPrice(replayPick.odds) : null;

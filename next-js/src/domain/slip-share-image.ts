@@ -1,5 +1,6 @@
 import { utcInstantFromEpochMilliseconds } from "./calendar.ts";
-import { marketDisplayName, marketDisplayPick, slipMarketDisplayContext } from "./prediction-label.ts";
+import { marketDisplayName, marketDisplayPick } from "./prediction-label.ts";
+import { slipMarketDisplayContext } from "./slip-market-display.ts";
 import { publicPolicy } from "./public-policy.ts";
 import { slipBuilderRules } from "./slip-builder.ts";
 import type { SharedSlip } from "./shared-slips.ts";

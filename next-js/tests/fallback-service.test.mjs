@@ -3,10 +3,11 @@ import test from "node:test";
 import { marketRules } from "../src/domain/markets.ts";
 import { evidenceFingerprint, evidenceSerialize } from "../src/server/evidence/evidence-input.ts";
 import { assertProviderFallbackCandidate } from "../src/server/fallback/fallback-adapter.ts";
-import { LIVE_FORECAST_CASCADE } from "../src/server/fallback/fallback-contract.ts";
+import { LIVE_FORECAST_CASCADE, SUPPORTED_REGULATION_FORECAST_CASCADE } from "../src/server/fallback/fallback-contract.ts";
+import { parseResolvedForecastCandidate } from "../src/server/fallback/fallback-input.ts";
 import { parseForecastSourceReceipts } from "../src/server/fallback/source-receipts.ts";
 import { API_FOOTBALL_CONTRACT_VERSION } from "../src/server/football/api-football-contract.ts";
-import { createLiveLocalEngine } from "../src/server/intelligence/live-local-engine.ts";
+import { createLiveLocalEngine, verifiesLocalBaselineMarket } from "../src/server/intelligence/live-local-engine.ts";
 import { readPreMatchForecastReadiness } from "../src/server/live/pre-match-forecast-readiness.ts";
 import { evidenceHash } from "./helpers/evidence-fixtures.mjs";
 import { FALLBACK_NOW, fallbackPolicy, fallbackRawPrediction, fallbackResponse } from "./helpers/fallback-adapter-fixtures.mjs";
@@ -515,4 +516,25 @@ test("recovery without the provider keeps the order and records a provider-unava
   assert.equal(value.sources.ai.status, "candidate"); assert.equal(setup.collected.length, 0);
   assert.equal(Object.hasOwn(setup.service.resolveWithoutProvider(setup.request()), "sources"), false);
   assert.equal(setup.service.resolveWithoutProvider(setup.request({ order: "provider-only" })).status, "denied");
+});
+
+test("the supported scheduled engine scores sparse teams only under the specific prior approval", async () => {
+  const { expected } = fallbackServiceSetup({ reason: "unconfigured" });
+  const rows = storedLocalResults(expected.context).map(row => ({ ...row, homeTeamId: 'history-home', awayTeamId: 'history-away' }));
+  const database = { query: async operation => operation({ $queryRaw: async () => rows }) };
+  const ai = { aiStatus: "denied", aiReason: "unconfigured" };
+  const run = (engine, cascade) => engine(expected, ai, () => FALLBACK_NOW, () => {}, cascade);
+  const reference = "qualification#sparse-regulation-poisson-v1";
+  const approved = (value) => value === reference;
+  const engine = createLiveLocalEngine(database, { sparsePrior: { competitionReference: reference, comparable: [], verify: approved } });
+  assert.equal(await run(engine, LIVE_FORECAST_CASCADE), null);
+  assert.deepEqual(await run(createLiveLocalEngine(database), SUPPORTED_REGULATION_FORECAST_CASCADE),
+    { unavailable: "sparse-prior-unqualified" });
+  const candidate = parseResolvedForecastCandidate(await run(engine, SUPPORTED_REGULATION_FORECAST_CASCADE));
+  const match = candidate.markets["match-result"];
+  assert.equal(match.provenance.sample.homeEffectiveMatches, 0);
+  assert.equal(match.provenance.sample.awayEffectiveMatches, 0);
+  assert.equal(match.provenance.sparsePrior.qualificationRef, reference);
+  assert.equal(verifiesLocalBaselineMarket(candidate, expected, "match-result", approved), true);
+  assert.equal(verifiesLocalBaselineMarket(candidate, expected, "match-result"), false);
 });

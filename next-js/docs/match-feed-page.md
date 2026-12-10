@@ -173,8 +173,9 @@ a current preview for an empty lock.
 
 `FeedHeader` retains the phone brand bar and one visually hidden page heading.
 Desktop uses the shell header. Both viewports render the same `FeedFilters` with a
-searchable League dropdown, calendar and Advanced Filters, followed by match
-search. The calendar trigger shows the selected date or range. The same toolbar
+searchable League dropdown, date chips with arrows on desktop, Calendar and
+Advanced Filters, followed by match search. The compact phone Calendar button
+shows the selected day inside its icon and announces the full date or range. The same toolbar
 serves exact dates and ranges at `/en/predictions/YYYY-MM-DD`. The shared row
 height and surrounding spacing follow the theme tokens.
 

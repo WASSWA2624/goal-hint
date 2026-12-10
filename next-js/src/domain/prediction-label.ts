@@ -2,7 +2,7 @@ import { createMessages, type Messages, type TextKey } from "../i18n/messages.ts
 import type { GoalRule } from "./score-distribution-markets.ts";
 import type { NonGoalRule } from "./non-goal-market-definitions.ts";
 import { bettingShortForm, periodShortForms, predictionSelectionAliases } from "./betting-short-forms.ts";
-import { additionalSlipGoalSelection, type SlipMarketFamily } from "./slip-markets.ts";
+import { binaryGoalLines } from "./goal-market-lines.ts";
 
 type LabelMessages = Pick<Messages, "text">;
 type Result = "home" | "draw" | "away";
@@ -136,9 +136,10 @@ function formatPrediction(messages: LabelMessages, selection: string, context: P
   if (extended !== null) return extended;
   const canonical = Object.hasOwn(selectionAliases, value) ? selectionAliases[value]! : value;
   if (coreSelections.has(canonical as CoreSelection)) return messages.text(`market.selection.${canonical as CoreSelection}`);
-  const teamTotal = additionalSlipGoalSelection(value);
-  if (teamTotal?.family === "team-goals") {
-    return `${messages.text(`market.selection.${teamTotal.metric}-team`)} ${lineLabel(messages, value === teamTotal.over ? "over" : "under", teamTotal.line)}`;
+  const teamTotal = /^(home|away)-(over|under)-(\d+\.5)$/u.exec(value);
+  if (teamTotal && binaryGoalLines.some(line => String(line) === teamTotal[3])) {
+    const side = teamTotal[1] === "home" ? "home" : "away";
+    return `${messages.text(`market.selection.${side}-team`)} ${lineLabel(messages, teamTotal[2] === "over" ? "over" : "under", Number(teamTotal[3]))}`;
   }
   const total = /^(over|under|o|u)[\s:_-]*(\d+(?:\.\d+)?)$/u.exec(value);
   if (total) return lineLabel(messages, total[1] === "over" || total[1] === "o" ? "over" : "under", Number(total[2]));
@@ -199,12 +200,6 @@ function displayMarket(context: MarketDisplayContext): DisplayMarketIdentity {
       ? goalDisplayMarket(sideOrTotal)
       : goalMetric && Object.hasOwn(marketDisplayAliases, identity) ? marketDisplayAliases[identity as keyof typeof marketDisplayAliases] : undefined;
   return { market, period: context.period === "first-half" ? "half-time" : context.period, payout: "binary" };
-}
-
-/** Use the saved team-goal choice to put the team in the market name and the threshold in the pick. */
-export function slipMarketDisplayContext(family: SlipMarketFamily, selection: string): MarketDisplayContext {
-  const market = additionalSlipGoalSelection(selection);
-  return market?.family === family ? { market: family, marketKey: market.key, line: market.line } : { market: family };
 }
 
 export function marketDisplayName(messages: LabelMessages, context: MarketDisplayContext, mode: MarketDisplayMode = "full"): string {

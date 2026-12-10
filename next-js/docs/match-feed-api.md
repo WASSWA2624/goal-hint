@@ -43,22 +43,17 @@ The established `src/domain/feed-query.ts` contract is reused. Unknown or
 duplicate parameters and incompatible combinations are rejected before database
 access. All SQL values, limits and offsets are bound parameters.
 
-The table describes the standalone API. On Today, Matches starts with **Odds
-required** checked and sends `picks=best` and `priced=1`. A wholly future date
-without pick filters sends `includeScheduled=1` for the default list. An explicit
-checked choice sends the priced scope, and an explicit cleared choice sends
-`picks=forecast`. Filter application, dated archive routes and continuation
-retain the chosen scope. Reset restores the Today priced view. Named dates and relative date
-presets use the Kampala reporting window from 03:00 on the first date to just
-before 03:00 after the last date. Today resolves to the current Kampala calendar
-date. Explicit date and time intervals keep their chosen bounds. The Matches
-page defaults to `sort=live-first`, grouping fixtures by displayed kickoff. Groups with live or
-delayed fixtures come first, then upcoming groups, then finished groups and
-groups with other statuses. Live and upcoming groups use earliest kickoff.
-Finished groups use the latest first-observed final result, with kickoff as
-the fallback. Search keeps exact and similar results in separate sections, with
-kickoff groups ordered by their best search relevance within each section. See
-the [Matches display rules](../../implementation-docs/markets-and-display.md).
+The table describes the standalone API. Matches opens on Today with Best Picks
+and Odds required clear. It includes fixtures in scope even before a forecast
+exists. Exact market filters use the selected outcome's probability. Odds
+required keeps only forecasts with a verified price for the same occurrence,
+market, side, line and outcome. The two switches can be applied independently.
+Named dates and presets use 03:00 Kampala through 02:59 after the last date.
+Explicit date and time intervals keep their selected bounds. The default
+`sort=live-first` separates Live, Upcoming and Results. Upcoming fixtures use
+kickoff order and results use the first final observation with kickoff as a
+fallback. Search keeps exact matches before similar ones. See the
+[Matches display rules](../../implementation-docs/markets-and-display.md).
 
 | Parameter | Contract |
 | --- | --- |

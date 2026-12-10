@@ -25,12 +25,18 @@ export function lifecycleDecision(value: LifecycleObservation, policy: Lifecycle
     return { outcome: "conflict", reason: unresolvedStatusMapping } as const;
   if (value.providerUpdatedAt === null && policy.unknownUpdate === "hold") return { outcome: "conflict", reason: "unknown-provider-update" } as const;
   if (value.status === "scheduled" && value.kickoffAt === null) return { outcome: "conflict", reason: "unknown-scheduled-kickoff" } as const;
-  if ((previous.hasPlayed || statusShowsPlay(previous.status)) && (value.status === "scheduled" || value.status === "postponed"))
+  // A verified postponement of the currently live occurrence is terminal;
+  // lifecycle ingestion voids its cycle while preserving actual-start evidence.
+  const livePostponement = previous.status === "live" && value.status === "postponed";
+  if ((previous.hasPlayed || statusShowsPlay(previous.status)) && (value.status === "scheduled" || value.status === "postponed" && !livePostponement))
     return { outcome: "conflict", reason: "status-regressed-after-play" } as const;
   if (isPlayedFinalStatus(previous.status as SettlementStatus) && value.status === "live")
     return { outcome: "conflict", reason: "status-regressed-after-final" } as const;
-  if (["canceled", "abandoned", "awarded"].includes(previous.status) && value.status !== previous.status && !statusShowsPlay(value.status))
+  const replayingTerminalOccurrence = value.status === "live"
+    && (previous.kickoffAt == null || value.kickoffAt === null || value.kickoffAt === previous.kickoffAt);
+  if (["canceled", "abandoned", "awarded"].includes(previous.status) && value.status !== previous.status
+      && (!statusShowsPlay(value.status) || replayingTerminalOccurrence))
     return { outcome: "conflict", reason: "terminal-status-conflict" } as const;
-  if (value.status === "postponed" && value.actualStartedAt !== null) return { outcome: "conflict", reason: "postponement-after-play" } as const;
+  if (value.status === "postponed" && value.actualStartedAt !== null && !livePostponement) return { outcome: "conflict", reason: "postponement-after-play" } as const;
   return { outcome: hash === previous.contentHash ? "unchanged" : "accepted", reason: "verified-observation" } as const;
 }

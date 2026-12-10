@@ -5,7 +5,7 @@ import { marketSelections } from "./markets.ts";
 import type { SlipSelectionPrice } from "./slip-builder.ts";
 import { parseDecimalOdds } from "./odds.ts";
 import { slipBookmakerSchema, slipQuoteOddsSchema } from "./slip-quote.ts";
-import { additionalSlipGoalSelection, isSlipMarketSelection, isTotal15SlipSelection, slipMarketFamilySchema,
+import { slipGoalExtensionOutcome, isSlipMarketSelection, isTotal15SlipSelection, slipMarketFamilySchema,
   slipMarketSelections, type SlipAdditionalGoalForecast, type SlipMarketFamily, type SlipTotal15Forecast } from "./slip-markets.ts";
 
 export const slipPricePageRules = Object.freeze({
@@ -53,10 +53,10 @@ export function refineSlipPricePools(records: readonly StoredMatchFeedRecord[], 
         context.addIssue({ code: "custom", path, message: "Each bookmaker may offer one price for a family and selection." });
       }
       seen.add(key);
-      const goal = additionalSlipGoalSelection(price.selection);
+      const goal = isSlipMarketSelection(price.family, price.selection) ? slipGoalExtensionOutcome(price.family, price.selection) : null;
       const hasForecast = isTotal15SlipSelection(price.selection)
         ? !!total15Forecasts?.[fixtureId] && !!price.bookmaker && !price.recovery
-        : goal ? !!price.bookmaker && !price.recovery && additionalGoalForecasts?.[fixtureId]?.markets.some(({ key }) => key === goal.key)
+        : goal ? !!price.bookmaker && !price.recovery && additionalGoalForecasts?.[fixtureId]?.markets.some(({ key }) => key === goal.marketKey)
           : !!market && Object.hasOwn(market.probabilities, price.selection);
       if (!isSlipMarketSelection(price.family, price.selection) || !hasForecast) {
         context.addIssue({ code: "custom", path, message: "A price must belong to a published market outcome." });

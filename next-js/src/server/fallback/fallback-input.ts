@@ -180,9 +180,13 @@ const resolvedProvenance = z.discriminatedUnion("kind", [
     policyVersion: text, policyEvidenceRef: text }).strict(),
   z.strictObject({ kind: z.literal("local-engine"), modelVersion: text, historyHash: identity, evidenceHash: identity,
     rates: localPoissonRatesSchema, numericalBasis: z.literal("qualified-local-model").optional(),
+    sparsePrior: z.strictObject({ method: z.enum(["competition", "comparable-competitions"]), qualificationRef: text,
+      effectiveMatches: z.number().positive().max(1500), competitions: z.number().int().positive().max(8) }).optional(),
     sample: z.strictObject({ matches: z.number().int().positive().max(1500),
-      homeEffectiveMatches: z.number().positive().max(1500), awayEffectiveMatches: z.number().positive().max(1500) })
-      .refine(({ matches, homeEffectiveMatches, awayEffectiveMatches }) => homeEffectiveMatches <= matches && awayEffectiveMatches <= matches) }),
+      homeEffectiveMatches: z.number().nonnegative().max(1500), awayEffectiveMatches: z.number().nonnegative().max(1500) })
+      .refine(({ matches, homeEffectiveMatches, awayEffectiveMatches }) => homeEffectiveMatches <= matches && awayEffectiveMatches <= matches) })
+    .refine(({ sample, sparsePrior }) => sparsePrior !== undefined ||
+      sample.homeEffectiveMatches > 0 && sample.awayEffectiveMatches > 0),
 ]);
 const resolvedMarket = z.discriminatedUnion("available", [
   z.object({ available: z.literal(true), market: z.unknown(), timestamps, flags, provenance: resolvedProvenance,

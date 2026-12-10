@@ -4,6 +4,7 @@ import { useId, type ComponentPropsWithRef, type ReactNode } from "react";
 import styled, { css } from "styled-components";
 import { toUtcIsoString } from "@/domain/calendar";
 import type { FeedMatchGroup } from "@/domain/feed-grouping";
+import type { FeedLifecyclePhase } from "@/domain/feed-lifecycle-phase";
 import type { FixtureSnapshot } from "@/domain/fixture-snapshot";
 import { createMessages } from "@/i18n/messages";
 import { useMessages } from "@/i18n/use-messages";
@@ -198,7 +199,9 @@ export function MatchCardBoard({ locale, rowNumberMaximum, children }: { locale?
   </Board></MatchCardLayoutContext.Provider>;
 }
 
-export function MatchFeedGroup({ group, locale, children }: { group: FeedMatchGroup<FixtureSnapshot>; locale: string; children: ReactNode }) {
+export function MatchFeedGroup({ group, locale, phase, children }: {
+  group: FeedMatchGroup<FixtureSnapshot>; locale: string; phase?: FeedLifecyclePhase | undefined; children: ReactNode;
+}) {
   const messages = useMessages(locale), headingId = useId();
   const heading = group.kind === "kickoff" ? group.kickoffAt === null ? messages.text("match.kickoffUnknown") : <>
     <GroupKickoff dateTime={toUtcIsoString(group.kickoffAt)} title={messages.reportingInstant(group.kickoffAt)}>
@@ -210,7 +213,7 @@ export function MatchFeedGroup({ group, locale, children }: { group: FeedMatchGr
     <GroupLeague><CompetitionLogo country={group.competition.country} url={group.competition.logoUrl} />{group.league}</GroupLeague>
     {group.country && <GroupDetail><CompetitionCountryFlag country={group.competition.country} url={group.competition.countryFlagUrl} />{group.country}</GroupDetail>}
   </>;
-  return <Group data-feed-group={group.key} data-match-group-kind={group.kind} aria-labelledby={headingId}>
+  return <Group data-feed-phase={phase} data-feed-group={group.key} data-match-group-kind={group.kind} aria-labelledby={headingId}>
     <GroupHeader data-feed-group-header>
       <h2 id={headingId}>{heading}</h2>
       <GroupCount>{messages.plural("feed.matchCount", group.records.length)}</GroupCount>

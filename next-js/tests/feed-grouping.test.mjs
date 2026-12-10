@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { defaultFeedSectionSort, feedSectionSortOptions, groupFeedMatches } from "../src/domain/feed-grouping.ts";
+import { defaultFeedSectionSort, feedSectionSortOptions, groupFeedMatches, groupFeedMatchesByPhase } from "../src/domain/feed-grouping.ts";
 import { resolveMatchCardPrediction } from "../src/domain/match-card.ts";
 import { cardFixture } from "./helpers/match-card-fixtures.mjs";
 
@@ -44,6 +44,25 @@ test("default kickoff sections preserve the accepted order across statuses, prog
   assert.deepEqual(ids(sections), [["live-near-finish"], ["live-earlier-phase"], ["upcoming"], ["delayed", "finished"], ["cancelled"]]);
   assert.equal(new Set(sections.map(({ key }) => key)).size, sections.length);
   assert.deepEqual(sections.flatMap(({ records }) => records), fixtures);
+});
+
+test("live-first groups only canonical Live fixtures, even if all fixtures share a kickoff", () => {
+  const fixtures = [
+    { ...match("second-half", early, england), status: "live" },
+    { ...match("scheduled", early, england), status: "scheduled" },
+    match("finished", early, england),
+    { ...match("cancelled", early, england), status: "canceled" },
+    { ...match("postponed", early, england), status: "postponed" },
+  ];
+  for (const groupBy of ["kickoff", "league"]) {
+    const sections = groupFeedMatchesByPhase(fixtures, { groupBy, locale: "en", markets: ["match-result"] });
+    assert.deepEqual(sections.map(({ phase, showPhase }) => [phase, showPhase]), [
+      ["live", true], ["upcoming", true], ["results", true],
+    ]);
+    assert.deepEqual(ids(sections.map(({ group }) => group)), [
+      ["second-half"], ["scheduled"], ["finished", "cancelled", "postponed"],
+    ]);
+  }
 });
 
 test("league grouping keeps one section per competition ID and uses earliest kickoff by default", () => {

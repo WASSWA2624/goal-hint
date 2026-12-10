@@ -2,17 +2,18 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getReportingDate, parseReportingDate } from '../src/domain/calendar.ts';
 import { bestSlipPublicationHour } from '../src/domain/best-slip-publication-hour.ts';
-import { COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, LOCAL_FIRST_GOAL_EVALUATION_PROFILE, goalDefinitionsForLocalFirstProfile } from '../src/domain/goal-market-definitions.ts';
+import { COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, LOCAL_FIRST_GOAL_EVALUATION_PROFILE, SUPPORTED_REGULATION_GOAL_EVALUATION_PROFILE, goalDefinitionsForLocalFirstProfile } from '../src/domain/goal-market-definitions.ts';
 import { currentFeaturedOutcome, featuredFamily } from '../src/domain/match-details.ts';
 import { matchDetailResponseSchema } from '../src/domain/match-detail.ts';
 import { matchFeedResponseSchema } from '../src/domain/match-feed.ts';
+import { SUPPORTED_REGULATION_MARKET_REGISTRY_VERSION } from "../src/domain/market-registry.ts";
 import { marketRules, validateMarketSnapshot } from '../src/domain/markets.ts';
 import { defaultOfficialBestPickPolicy } from '../src/domain/official-best-pick.ts';
 import { preMatchBatchWindow } from '../src/domain/pre-match-batch.ts';
 import { gateDetailResponse, gateFeedResponse } from '../src/domain/paywall.ts';
 import { createMysqlPublicResponseCache } from '../src/server/cache/mysql-public-cache.ts';
 import { evidenceFingerprint } from '../src/server/evidence/evidence-input.ts';
-import { COMPLETE_LOCAL_FIRST_FORECAST_CASCADE, LOCAL_FIRST_FORECAST_CASCADE } from '../src/server/fallback/fallback-contract.ts';
+import { COMPLETE_LOCAL_FIRST_FORECAST_CASCADE, LOCAL_FIRST_FORECAST_CASCADE, SUPPORTED_REGULATION_FORECAST_CASCADE } from '../src/server/fallback/fallback-contract.ts';
 import { preMatchBatchStageEnvelope } from '../src/server/football/pre-match-batch-job.ts';
 import { goalProbabilities } from '../src/server/intelligence/local-goals-model.ts';
 import { readAcceptedBatchOfficialPicks } from '../src/server/matches/batch-official-picks.ts';
@@ -44,7 +45,7 @@ import { historyCandidate } from './helpers/prediction-history-fixtures.mjs';
 import { modelVersion } from './helpers/predictor-fixtures.mjs';
 import { withPredictionPipeline } from './prediction-pipeline.mjs';
 
-async function publishLocalForecast(p, target, officialBestPick, rates = { home: 1.4, away: 1.1 }) {
+async function publishLocalForecast(p, target, officialBestPick, rates = { home: 1.4, away: 1.1 }, supportedRegulation = false) {
   const base = target.input.candidate;
   const probabilities = goalProbabilities(rates.home, rates.away);
   const resolved = validateMarketSnapshot({
@@ -64,13 +65,15 @@ async function publishLocalForecast(p, target, officialBestPick, rates = { home:
       fallback: null, timestamps: { generatedAt: at, retrievedAt: at, providerUpdatedAt: null }, flags: ['unknown-provider-update-time'],
     } : market])), issues: resolved.issues,
     audit: { aiStatus: 'denied', aiReason: 'unconfigured', providerStatus: 'not-requested', providerReason: null,
-      sourceCascade: officialBestPick ? COMPLETE_LOCAL_FIRST_FORECAST_CASCADE : LOCAL_FIRST_FORECAST_CASCADE, localStatus: 'candidate', transitions } };
+      sourceCascade: supportedRegulation ? SUPPORTED_REGULATION_FORECAST_CASCADE
+        : officialBestPick ? COMPLETE_LOCAL_FIRST_FORECAST_CASCADE : LOCAL_FIRST_FORECAST_CASCADE, localStatus: 'candidate', transitions } };
   const refresh = createMysqlRefreshStore(p.a, p.queue);
   assert.equal(await refresh.start(target.lease, 'fallback'), true);
   await refresh.complete(target.lease, 'fallback', { status: 'candidate', candidate });
   const staged = await refresh.stage(target.lease.jobId, 'fallback', 'completed');
   const policy = publicationPolicy();
-  const evaluationProfile = officialBestPick ? COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE : LOCAL_FIRST_GOAL_EVALUATION_PROFILE;
+  const evaluationProfile = supportedRegulation ? SUPPORTED_REGULATION_GOAL_EVALUATION_PROFILE
+    : officialBestPick ? COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE : LOCAL_FIRST_GOAL_EVALUATION_PROFILE;
   const goalExtension = { evaluationProfile, localPoisson: rates, definitions: goalDefinitionsForLocalFirstProfile(evaluationProfile) };
   const publisher = createRevisionPublicationService({ database: p.a, queue: p.queue,
     policy: publicationPolicy({ sources: { ...policy.sources, 'local-engine': policy.sources.ai } }),
@@ -88,11 +91,16 @@ test('an unpriced daily Local Engine forecast survives later odds and the archiv
       rows: [catalogFixture(externalFixtureId, { kickoff: '2026-10-12T19:00:00Z' })] });
     const target = await p.setup(externalFixtureId, date, { publicationAt });
     const official = { policy: defaultOfficialBestPickPolicy, oddsPermitted: () => true };
-    const published = await publishLocalForecast(p, target, official);
+    const published = await publishLocalForecast(p, target, official, undefined, true);
     assert.equal(published.refresh.outcome, 'published');
+    assert.equal(published.refresh.forecastDecision.registryVersion, SUPPORTED_REGULATION_MARKET_REGISTRY_VERSION);
     await p.queue.acknowledge(target.lease);
 
     const fixtureId = target.fixture.id, revisionId = published.revision.id, clock = { now: p.now };
+    const persisted = await p.a.query(tx => tx.fixturePickPrediction.findMany({ where: { revisionId } }));
+    assert.equal(persisted.length, 62);
+    assert.equal(new Set(persisted.map(({ marketKey }) => marketKey)).size, 26);
+    assert.ok(persisted.every(({ status, probability }) => status === 'estimated' && Number.isFinite(probability)));
     const detail = createMatchDetailService({ database: p.a, clock, providerOdds: true });
     const feed = createMatchFeedService({ database: p.a, clock, competitionIds: [39], providerOdds: true });
     const summary = createMatchFeedSummaryService({ database: p.a, clock, competitionIds: [39], providerOdds: true });

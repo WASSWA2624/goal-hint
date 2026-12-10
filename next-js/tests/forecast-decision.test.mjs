@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getPublicationDeadline } from '../src/domain/calendar.ts';
-import { COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, goalDefinitionsForLocalFirstProfile, LOCAL_FIRST_SCORE_GOAL_EVALUATION_PROFILE } from '../src/domain/goal-market-definitions.ts';
-import { COMPLETE_LOCAL_FIRST_MARKET_REGISTRY_VERSION, SCORE_LOCAL_FIRST_MARKET_REGISTRY_VERSION } from '../src/domain/market-registry.ts';
+import { COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, goalDefinitionsForLocalFirstProfile, LOCAL_FIRST_SCORE_GOAL_EVALUATION_PROFILE, SUPPORTED_REGULATION_GOAL_EVALUATION_PROFILE } from '../src/domain/goal-market-definitions.ts';
+import { COMPLETE_LOCAL_FIRST_MARKET_REGISTRY_VERSION, SCORE_LOCAL_FIRST_MARKET_REGISTRY_VERSION, SUPPORTED_REGULATION_MARKET_REGISTRY_VERSION } from '../src/domain/market-registry.ts';
 import { marketRules, validateMarketSnapshot } from '../src/domain/markets.ts';
-import { predictionPickCatalogue, regulationBinaryGoalLines } from '../src/domain/prediction-pick-catalogue.ts';
+import { predictionPickCatalogue, regulationBinaryGoalLines, supportedPredictionPicks } from '../src/domain/prediction-pick-catalogue.ts';
 import { evidenceFingerprint } from '../src/server/evidence/evidence-input.ts';
 import { buildEvidenceSnapshot } from '../src/server/evidence/evidence-snapshot.ts';
-import { COMPLETE_LOCAL_FIRST_FORECAST_CASCADE, SCORE_LOCAL_FIRST_FORECAST_CASCADE } from '../src/server/fallback/fallback-contract.ts';
+import { COMPLETE_LOCAL_FIRST_FORECAST_CASCADE, SCORE_LOCAL_FIRST_FORECAST_CASCADE, SUPPORTED_REGULATION_FORECAST_CASCADE } from '../src/server/fallback/fallback-contract.ts';
 import { goalProbabilities, localGoalModelVersion } from '../src/server/intelligence/local-goals-model.ts';
 import { buildForecastDecision, buildLocalFirstForecastDecision, forecastDecisionSchema, unavailableForecastMarkets } from '../src/server/predictions/forecast-decision.ts';
 import { fixturePickRowsFromDecision, predictionEvidenceConfidence } from '../src/server/predictions/fixture-pick-store.ts';
@@ -59,7 +59,7 @@ test('abstention keeps only reasons, and late or malformed market content cannot
   assert.equal(forecastDecisionSchema.safeParse({ ...forged, hash: evidenceFingerprint(forged) }).success, false);
 });
 
-async function localScoreDecision(rates, evaluationProfile, cascade) {
+async function localScoreDecision(rates, evaluationProfile, cascade, loadOdds) {
   const source = input();
   const probabilities = goalProbabilities(rates.home, rates.away);
   const { markets } = validateMarketSnapshot(Object.fromEntries(Object.entries(probabilities).map(([family, values]) => [family, {
@@ -76,7 +76,7 @@ async function localScoreDecision(rates, evaluationProfile, cascade) {
   const extension = prepareGoalMarketExtension({ evaluationProfile, localPoisson: rates,
     definitions: goalDefinitionsForLocalFirstProfile(evaluationProfile) });
   const goalExtension = { ...extension, contentHash: evidenceFingerprint(extension) };
-  const sealed = await buildLocalFirstForecastDecision({ ...source, candidate, goalExtension });
+  const sealed = await buildLocalFirstForecastDecision({ ...source, candidate, goalExtension, loadOdds });
   return { decision: forecastDecisionSchema.parse(JSON.parse(JSON.stringify(sealed))), goalExtension };
 }
 
@@ -149,4 +149,43 @@ test('a complete no-model run retains per-outcome reasons and age-weighted suppo
   assert.equal(support(6, 12), 50);
   assert.equal(support(12, 6), 50);
   assert.ok(support(12, 12) > support(6, 12));
+});
+
+test('supported forecast receipts store exactly 62 probabilities in 26 market keys without odds', async () => {
+  for (const rates of [{ home: 0.05, away: 0.05 }, { home: 1.7, away: 1.3 }, { home: 6, away: 6 }]) {
+    const { decision, goalExtension } = await localScoreDecision(rates, SUPPORTED_REGULATION_GOAL_EVALUATION_PROFILE,
+      SUPPORTED_REGULATION_FORECAST_CASCADE);
+    const rows = fixturePickRowsFromDecision({ id: evidenceHash('supported-picks'), cycleId: context.cycleId, fixtureId: context.fixtureId,
+      outcome: 'published', revisionId: '30000000-0000-4000-8000-000000000003', forecastDecision: decision });
+    assert.equal(decision.registryVersion, SUPPORTED_REGULATION_MARKET_REGISTRY_VERSION);
+    if (rates.home === 0.05) {
+      const withQuoteReader = await localScoreDecision(rates, SUPPORTED_REGULATION_GOAL_EVALUATION_PROFILE,
+        SUPPORTED_REGULATION_FORECAST_CASCADE, () => assert.fail('Forecast decisions cannot request bookmaker odds.'));
+      assert.deepEqual(withQuoteReader.decision, decision);
+    }
+    assert.equal(goalExtension.markets.length, 23);
+    assert.equal(decision.markets.length, 26);
+    assert.equal(unavailableForecastMarkets(decision).length, 0);
+    assert.equal(rows.length, 62);
+    assert.deepEqual(rows.map(({ marketKey, pickKey }) => [marketKey, pickKey]), supportedPredictionPicks.map(({ marketKey, pickKey }) => [marketKey, pickKey]));
+    assert.ok(rows.every(({ probability, status }) => status === 'estimated' && Number.isFinite(probability) && probability >= 0 && probability <= 1));
+    const example = rows.find(({ marketKey, pickKey }) => marketKey === 'goal:full-time:combination:double-chance:total:2.5' && pickKey === 'draw-away-over');
+    assert.ok(example);
+    const drawAway = rows.find(({ marketKey, pickKey }) => marketKey === 'goal:full-time:double-chance' && pickKey === 'draw-away');
+    const over = rows.find(({ marketKey, pickKey }) => marketKey === 'goal:full-time:totals:total:2.5:binary' && pickKey === 'over');
+    assert.ok(example.probability <= Math.min(drawAway.probability, over.probability) + 1e-12);
+  }
+});
+
+test('supported forecast receipts explicitly index unavailable picks without creating a revision', async () => {
+  const source = input();
+  const empty = emptyCandidate(source.candidate);
+  const candidate = { ...empty, audit: { ...empty.audit, sourceCascade: SUPPORTED_REGULATION_FORECAST_CASCADE } };
+  const decision = await buildLocalFirstForecastDecision({ ...source, candidate, goalExtension: null });
+  const rows = fixturePickRowsFromDecision({ id: evidenceHash('supported-unavailable'), cycleId: context.cycleId,
+    fixtureId: context.fixtureId, outcome: 'unavailable', revisionId: null, forecastDecision: decision });
+  assert.equal(decision.status, 'abstained');
+  assert.equal(rows.length, 62);
+  assert.ok(rows.every(({ status, probability, revisionId, unavailableReason }) =>
+    status === 'unavailable' && probability === null && revisionId === null && unavailableReason));
 });

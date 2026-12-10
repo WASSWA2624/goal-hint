@@ -16,12 +16,13 @@ export type FeedManualQuote = Readonly<{
 }>;
 
 /** Supplement projections with the exact reviewed offers needed by priced outcome filters. */
-export function requestedFeedManualQuotes(query: FeedQuery, providerOdds: boolean, includeUpcoming = true): RequestedManualQuote[] {
-  if (!providerOdds || !query.pricedFixturesOnly && (!includeUpcoming || query.status !== "all" && query.status !== "scheduled")) return [];
-  return exactFeedPicks(query).flatMap(({ marketKey, selection, definition, legacy }) => {
-    const binding = query.pricedFixturesOnly || !legacy && definition.period === "full-time"
+export function requestedFeedManualQuotes(query: FeedQuery, providerOdds: boolean, includeUpcoming = true, independent = false): RequestedManualQuote[] {
+  const includeClosing = independent || query.pricedFixturesOnly === true;
+  if (!providerOdds || !includeClosing && (!includeUpcoming || query.status !== "all" && query.status !== "scheduled")) return [];
+  return exactFeedPicks(query, independent).flatMap(({ marketKey, selection, definition, legacy }) => {
+    const binding = includeClosing || !legacy && definition.period === "full-time"
       ? verifiedLocalFeaturedBinding(marketKey, selection) : null;
-    return binding ? [{ marketKey, selection, binding, ...(query.pricedFixturesOnly ? { includeClosing: true as const } : {}) }] : [];
+    return binding ? [{ marketKey, selection, binding, ...(includeClosing ? { includeClosing: true as const } : {}) }] : [];
   });
 }
 
@@ -57,8 +58,8 @@ export async function readFeedManualExactQuotes(tx: Prisma.TransactionClient, re
     if (!fixtures.length) break;
     const candidates = fixtures.map(({ id, kickoff }) => ({ fixtureId: id, kickoffAt: kickoff.getTime() }));
     const [current, closing] = await Promise.all([
-      storedCurrentBookmakerQuotes(tx, candidates, asOf, betIds),
-      includeClosing ? storedClosingBookmakerQuoteCohort(tx, candidates, asOf, betIds) : null,
+      storedCurrentBookmakerQuotes(tx, candidates.filter(({ kickoffAt }) => kickoffAt > asOf), asOf, betIds),
+      includeClosing ? storedClosingBookmakerQuoteCohort(tx, candidates.filter(({ kickoffAt }) => kickoffAt <= asOf), asOf, betIds) : null,
     ]);
     for (const { id: fixtureId, kickoff, actualStartedAt } of fixtures) {
       const upcoming = kickoff.getTime() > asOf;

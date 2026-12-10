@@ -85,19 +85,22 @@ export function DatePresets({ query, today, onApply, kinds = ["today", "next-3-d
 }
 
 /** A swipeable strip with scroll arrows and a calendar for exact dates or ranges. */
-const Strip = styled.nav`
+const DateNavigation = styled.nav`
   display: flex;
   ${controlRow}
   gap: var(--gh-spacing-1);
   min-inline-size: 0;
   &[data-date-navigation-row] { container: date-navigation / inline-size; }
-`;
-const FeedToolbarRow = styled(Strip)`
-  flex-wrap: wrap;
-  > [data-searchable-select] {
-    flex: 1 1 var(--gh-size-20);
-    max-inline-size: var(--gh-size-80);
-    margin-inline-end: auto;
+  &[data-feed-toolbar] {
+    > [data-searchable-select] {
+      flex: 1 1 var(--gh-size-20);
+      max-inline-size: var(--gh-size-80);
+    }
+    > [data-date-strip-days] { margin-block-start: var(--control-row-offset); }
+    ${media.belowDesktop} {
+      > [data-searchable-select] { margin-inline-end: auto; }
+      > [data-date-strip-days], > [data-date-strip-arrow] { display: none; }
+    }
   }
 `;
 /** Whole cells fill the strip so arrows always reveal a complete set of dates. */
@@ -230,40 +233,19 @@ function stripMetrics(strip: HTMLUListElement) {
 export function FeedToolbar({ query, today, onApply, leaguePicker, filters }: {
   query: FeedQuery; today: ReportingDate; onApply: (next: FeedQuery) => void; leaguePicker: ReactNode; filters: ReactNode;
 }) {
-  const messages = createMessages(query.locale), calendarId = useId(), trigger = useRef<HTMLButtonElement>(null);
-  const [calendarOpen, setCalendarOpen] = useState(false);
   const { startDate, endDate } = resolveFeedDates(query, today), [tomorrow] = adjacentDays(today, 1);
-  const year = today.slice(0, 4);
-  const dateLabel = startDate.startsWith(year) && endDate.startsWith(year) ? messages.reportingDateSpan(startDate, endDate)
-    : messages.reportingDateRangeCompact(startDate, endDate);
-  const calendarLabel = startDate === endDate ? messages.text("feed.date.current", { date: messages.reportingDate(startDate) })
-    : messages.text("feed.date.rangeCurrent", { range: dateLabel });
-  function closeCalendar() {
-    setCalendarOpen(false); trigger.current?.focus({ preventScroll: true });
-  }
-  return <>
-    <FeedToolbarRow as="div" data-feed-toolbar data-date-navigation-row>
-      {leaguePicker}
-      <FilterDialogTrigger ref={trigger} dialogId={calendarId} open={calendarOpen} icon={<CalendarIcon />} data-feed-calendar
-        aria-label={calendarLabel} title={calendarLabel}
-        onClick={event => { event.currentTarget.focus({ preventScroll: true }); setCalendarOpen(true); }}>{dateLabel}</FilterDialogTrigger>
-      {filters}
-    </FeedToolbarRow>
-    {calendarOpen && <DateCalendar id={calendarId} presentation="responsive" locale={query.locale} today={today} from={startDate} to={endDate}
-      onClose={closeCalendar} onApply={(from, to) => {
-        closeCalendar();
-        const dates: DateSelection = from !== to ? { kind: "range", from, to } : from === today ? { kind: "today" }
-          : query.status !== "finished" && from === tomorrow ? { kind: "tomorrow" } : { kind: "date", date: from };
-        onApply(selectFeedDates(query, dates, today));
-      }} />}
-  </>;
+  const select = (from: ReportingDate, to: ReportingDate = from) => selectFeedDates(query,
+    from !== to ? { kind: "range", from, to } : from === today ? { kind: "today" }
+      : query.status !== "finished" && from === tomorrow ? { kind: "tomorrow" } : { kind: "date", date: from }, today);
+  return <DateStrip locale={query.locale} today={today} from={startDate} to={endDate} leaguePicker={leaguePicker} filters={filters}
+    hrefForDay={date => feedQueryHref(select(date), today)} onDatesChange={(from, to) => onApply(select(from, to))} />;
 }
 
 /** Without link targets, dates edit an enclosing Filters draft and the child calendar uses its native dialog layer. */
-export function DateStrip({ locale, today, from, to, hrefForDay, onDatesChange, label, filters }: {
+export function DateStrip({ locale, today, from, to, hrefForDay, onDatesChange, label, filters, leaguePicker }: {
   locale: string; today: ReportingDate; from: ReportingDate | null; to: ReportingDate | null;
   hrefForDay?: (date: ReportingDate) => string; onDatesChange: (from: ReportingDate, to: ReportingDate) => void;
-  label?: string; filters?: ReactNode;
+  label?: string; filters?: ReactNode; leaguePicker?: ReactNode;
 }) {
   const messages = createMessages(locale), draft = hrefForDay === undefined;
   const startDate = from ?? today, endDate = to ?? startDate;
@@ -349,7 +331,7 @@ export function DateStrip({ locale, today, from, to, hrefForDay, onDatesChange, 
         arrowTarget.current = null;
         center(anchor, "auto");
         updateVisible();
-      } else setCalendarOpen(false);
+      }
     });
     observer.observe(strip);
     return () => observer.disconnect();
@@ -368,8 +350,16 @@ export function DateStrip({ locale, today, from, to, hrefForDay, onDatesChange, 
     if (!extend()) reveal(next);
   };
   const closeCalendar = () => { setCalendarOpen(false); calendarButton.current?.focus({ preventScroll: true }); };
-  return <><Strip data-date-navigation-row={filters ? "" : undefined} aria-label={label ?? messages.text("feed.date.days")}>
-    <Scroll type="button" aria-controls={listId} aria-label={messages.text("feed.date.earlier")} onClick={() => move(-1)}>
+  const toolbar = leaguePicker != null, showDay = toolbar || filters != null;
+  const calendarLabel = toolbar ? startDate === endDate
+    ? messages.text("feed.date.openSelected", { date: messages.reportingDate(startDate) })
+    : messages.text("feed.date.openSelectedRange", { from: messages.reportingDate(startDate), to: messages.reportingDate(endDate) })
+    : startDate !== endDate ? messages.text("feed.date.rangeCurrent", { range: messages.reportingDateSpan(startDate, endDate) })
+      : messages.text("feed.date.rangeOpen");
+  return <><DateNavigation data-feed-toolbar={toolbar ? "" : undefined} data-date-navigation-row={showDay ? "" : undefined}
+    aria-label={label ?? messages.text("feed.date.days")}>
+    {leaguePicker}
+    <Scroll type="button" data-date-strip-arrow aria-controls={listId} aria-label={messages.text("feed.date.earlier")} onClick={() => move(-1)}>
       <ChevronLeftIcon />
     </Scroll>
     <Days id={listId} ref={list} data-date-strip-days onScroll={() => { updateVisible(); if (activated.current && !arrowTarget.current) extend(); }}
@@ -386,15 +376,15 @@ export function DateStrip({ locale, today, from, to, hrefForDay, onDatesChange, 
         </li>;
       })}
     </Days>
-    <Scroll type="button" aria-controls={listId} aria-label={messages.text("feed.date.later")} onClick={() => move(1)}>
+    <Scroll type="button" data-date-strip-arrow aria-controls={listId} aria-label={messages.text("feed.date.later")} onClick={() => move(1)}>
       <ChevronRightIcon />
     </Scroll>
-    <CalendarButton ref={calendarButton} type="button" data-date-strip-calendar
+    <CalendarButton ref={calendarButton} type="button" data-date-strip-calendar data-feed-calendar={toolbar ? "" : undefined}
       aria-haspopup="dialog" aria-expanded={calendarOpen} aria-controls={calendarOpen ? calendarId : undefined}
       onClick={event => { event.currentTarget.focus({ preventScroll: true }); setCalendarOpen(true); }}
-      aria-description={filters && selected ? messages.reportingDate(selected) : undefined}
-      aria-label={startDate !== endDate ? messages.text("feed.date.rangeCurrent", { range: messages.reportingDateSpan(startDate, endDate) }) : messages.text("feed.date.rangeOpen")}>
-      {filters ? <Icon strokeWidth={1.5}>
+      aria-description={!toolbar && filters && selected ? messages.reportingDate(selected) : undefined}
+      aria-label={calendarLabel} title={toolbar ? calendarLabel : undefined}>
+      {showDay ? <Icon strokeWidth={1.5}>
         <rect x="3" y="5" width="18" height="17" />
         <path d="M7 2v5M17 2v5" />
         <line x1="3" x2="21" y1="9" y2="9" />
@@ -404,7 +394,7 @@ export function DateStrip({ locale, today, from, to, hrefForDay, onDatesChange, 
       </Icon> : <CalendarIcon strokeWidth={1.5} />}
     </CalendarButton>
     {filters}
-  </Strip>
+  </DateNavigation>
     {calendarOpen && <DateCalendar id={calendarId} presentation={draft ? "dialog" : "responsive"} locale={locale}
       today={today} from={startDate} to={endDate} onClose={closeCalendar}
       onApply={(from, to) => {

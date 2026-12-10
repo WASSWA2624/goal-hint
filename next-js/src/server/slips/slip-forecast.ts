@@ -8,7 +8,7 @@ import { isMarketFamily, type MarketFamily, type MarketSource } from "../../doma
 import type { SlipMatchWatch } from "../../domain/slip-match-refresh.ts";
 import { slipCompletedStatuses, type SlipResult } from "../../domain/slip-snapshot.ts";
 import { slipBuilderRules, type BuiltSlip, type SlipSelection } from "../../domain/slip-builder.ts";
-import { additionalSlipGoalSelection, isSlipGoalExtensionSelection, isTotal15SlipSelection, type SlipTotal15Forecast } from "../../domain/slip-markets.ts";
+import { additionalSlipGoalSelection, slipGoalExtensionOutcome, isSlipGoalExtensionSelection, isTotal15SlipSelection, type SlipTotal15Forecast } from "../../domain/slip-markets.ts";
 import { evidenceFingerprint } from "../evidence/evidence-input.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 import { timedRequestPhase } from "../http/request-timing.ts";
@@ -50,13 +50,13 @@ export function slipRevisionMatches(selection: SlipMatchWatch & { source?: Marke
     return !!total && matchesGoalSource(selection.source, total.source) &&
       total.probabilities[selection.selection] === selection.probability;
   }
-  const additional = additionalSlipGoalSelection(selection.selection);
+  const additional = slipGoalExtensionOutcome(selection.family, selection.selection);
   if (additional) {
-    if (selection.family !== additional.family || !reference) return false;
+    if (!reference) return false;
     const market = projectSlipAdditionalGoalForecast(extension, selection.fixtureId, selection.kickoffAt,
-      reference, asOf, [additional.key], { editorial })?.markets[0];
+      reference, asOf, [additional.marketKey], { editorial })?.markets[0];
     return !!market && matchesGoalSource(selection.source, market.source) &&
-      market.probabilities[selection.selection === additional.over ? "over" : "under"] === selection.probability;
+      market.probabilities[additional.pickKey] === selection.probability;
   }
   if (!isMarketFamily(selection.family)) return false;
   const market = revision.candidate.markets[selection.family];
@@ -386,7 +386,7 @@ export async function readSlipForecastResults(tx: Tx, selections: readonly SlipM
     if (cycle?.state === "closed" && !schedules.has(cycle.id)) {
       schedules.set(cycle.id, (await tx.predictionSchedule.findMany({ where: { cycleId: cycle.id }, orderBy: { version: "asc" } })).map(scheduleProjection));
     }
-    const goalKey = isTotal15SlipSelection(selection.selection) ? total15MarketKey : additionalSlipGoalSelection(selection.selection)?.key;
+    const goalKey = isTotal15SlipSelection(selection.selection) ? total15MarketKey : slipGoalExtensionOutcome(selection.family, selection.selection)?.marketKey;
     const key = `${reference.cycleId}:${goalKey ?? selection.family}`;
     if (cycle?.state === "closed" && fixture.activeCycleId !== null && fixture.activeCycleId !== cycle.id && !history.has(key)) {
       history.set(key, goalKey ? await historicalGoalResult(tx, selection, cycle, asOf, goalKey)

@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { settledExtendedStatuses as settledStatuses } from "../../domain/extended-markets.ts";
 import { COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, goalDefinitionsForLocalFirstProfile, legacyLiveGoalMarketDefinitions, liveGoalMarketDefinitions,
-  localFirstGoalEvaluationProfiles, type LocalFirstGoalEvaluationProfile } from "../../domain/goal-market-definitions.ts";
+  localFirstGoalEvaluationProfiles, SUPPORTED_REGULATION_GOAL_EVALUATION_PROFILE, type LocalFirstGoalEvaluationProfile } from "../../domain/goal-market-definitions.ts";
 import { scoreDistributionSchema, type ScoreDistribution } from "../../domain/score-distribution.ts";
 import { deriveCompleteLocalRegulationMarket, deriveGoalMarket, deriveLocalGoalMarket, goalMarketDefinitionSchema, GOAL_MARKET_RULE_VERSION,
   localPoissonRatesSchema, settleGoalSelection,
@@ -76,7 +76,8 @@ function prepareCanonicalGoalMarketExtension(input: unknown) {
   const prepared: PreparedGoalMarketExtension = freezeEvidence({ version: 1 as const, ruleVersion: GOAL_MARKET_RULE_VERSION, ...model,
     markets: definitions.map((definition) => {
       const primary = model.scoreDistribution && deriveGoalMarket(model.scoreDistribution, definition);
-      const local = model.localPoisson && (model.evaluationProfile === COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE
+      const local = model.localPoisson && ((model.evaluationProfile === COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE ||
+        model.evaluationProfile === SUPPORTED_REGULATION_GOAL_EVALUATION_PROFILE)
         ? deriveCompleteLocalRegulationMarket(model.localPoisson, definition)
         : deriveLocalGoalMarket(model.localPoisson, definition, model.evaluationProfile === undefined ? "any-win" : "outright-win"));
       const derivation = primary?.available ? primary : local ?? primary!;

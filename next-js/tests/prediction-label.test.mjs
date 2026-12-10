@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { marketDisplayName, marketDisplayPick, predictionDescription, predictionLabel, predictionOutcome, predictionText,
-  slipMarketDisplayContext } from "../src/domain/prediction-label.ts";
+import { marketDisplayName, marketDisplayPick, predictionDescription, predictionLabel, predictionOutcome, predictionText } from "../src/domain/prediction-label.ts";
+import { slipMarketDisplayContext } from "../src/domain/slip-market-display.ts";
 import { marketSelections } from "../src/domain/markets.ts";
 import { createMessages } from "../src/i18n/messages.ts";
 

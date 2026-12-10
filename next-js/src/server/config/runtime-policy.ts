@@ -212,6 +212,11 @@ const environmentSchema = z.object({
   GOAL_HINT_HISTORY_IMPORT_ENABLED: enabled.describe("Use true on the production football worker to resume historical imports under its verified spare quota."),
   GOAL_HINT_FOOTBALL_RESPONSE_ARCHIVE_ENABLED: enabled.describe("Use true on a qualified private football worker to retain replayable provider response envelopes."),
   GOAL_HINT_COORDINATED_FOOTBALL_ENABLED: enabled.describe("Enable qualified coordinated football work on the dedicated worker."),
+  GOAL_HINT_SPARSE_GOAL_PRIOR_COHORTS: optional(z.string().regex(/^\d+(,\d+)+(;\d+(,\d+)+)*$/u)
+    .transform(value => value.split(";").map(group => group.split(",").map(Number)))
+    .pipe(z.array(z.array(z.int().positive().max(4_294_967_295)).min(3).max(8)).max(20))
+    .refine(groups => new Set(groups.flat()).size === groups.flat().length))
+    .describe("Optional reviewed API-Football competition IDs grouped by comparable scoring context."),
   GOAL_HINT_PRE_MATCH_BATCH_ENABLED: enabled.describe("Opt in to the dated pre-match batch on matching production football and Best Slips worker profiles."),
   GOAL_HINT_PRE_MATCH_BATCH_EXCEPTION_DATE: optional(z.iso.date().refine(value => !value.startsWith("0000")))
     .describe("Optional Kampala date in YYYY-MM-DD format for the one-off 04:00 batch and 07:00 release."),
@@ -447,7 +452,7 @@ function assemble(settings: z.output<typeof environmentSchema>) {
       },
       ai: { provider: settings.GOAL_HINT_AI_PROVIDER, model: settings.GOAL_HINT_AI_MODEL, calibrationRef: settings.GOAL_HINT_CALIBRATION_REF },
       forecasts: { sourceOrder: settings.GOAL_HINT_FORECAST_SOURCE_ORDER, apiFallbackEnabled: settings.GOAL_HINT_API_PREDICTION_FALLBACK_ENABLED,
-        aiPromotionRef: settings.GOAL_HINT_AI_PROMOTION_REF },
+        aiPromotionRef: settings.GOAL_HINT_AI_PROMOTION_REF, sparsePriorCohorts: settings.GOAL_HINT_SPARSE_GOAL_PRIOR_COHORTS ?? [] },
       research: { provider: settings.GOAL_HINT_RESEARCH_PROVIDER, licenseRef: settings.GOAL_HINT_RESEARCH_LICENSE_REF, hosts: settings.GOAL_HINT_RESEARCH_HOSTS },
       evidencePolicyRef: settings.GOAL_HINT_EVIDENCE_POLICY_REF,
       freshnessPolicyRef: settings.GOAL_HINT_FRESHNESS_POLICY_REF,

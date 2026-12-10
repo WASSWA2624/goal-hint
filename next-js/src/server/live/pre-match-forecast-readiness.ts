@@ -8,7 +8,7 @@ import { refreshFail, type RefreshInputReadiness, type RefreshMember } from "../
 
 /** Check football evidence before analysis. Exact odds qualify the official pick at publication. */
 export function readPreMatchForecastReadiness(database: Pick<DatabaseRuntime, "transaction">,
-  member: RefreshMember): Promise<RefreshInputReadiness> {
+  member: RefreshMember, assessLegacyHistory = true): Promise<RefreshInputReadiness> {
   const { fixtureId, externalFixtureId, home, away, kickoffAt, cutoffAt } = member.context;
   return database.transaction(async (tx) => {
     const barrier = await storedPublicationBarrier(tx, member.cycle.id);
@@ -16,6 +16,7 @@ export function readPreMatchForecastReadiness(database: Pick<DatabaseRuntime, "t
       if (barrier.fixtureId !== fixtureId) return refreshFail("unavailable");
       return { eligibilityIssue: "early-play", inputIssues: [] };
     }
+    if (!assessLegacyHistory) return { eligibilityIssue: null, inputIssues: [] };
     const history = await readLiveLocalGoalHistory(tx, null, cutoffAt, {
       fixtureId, externalFixtureId, homeTeamId: home.teamId, awayTeamId: away.teamId, kickoffAt,
     });

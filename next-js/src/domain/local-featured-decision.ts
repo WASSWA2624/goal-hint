@@ -4,7 +4,7 @@ import { legacyLocalFirstGoalMarketDefinitions, localFirstGoalMarketDefinitions,
 import { canonicalLegacyForecastSelection, legacyForecastMarketKey, legacyForecastOutcome } from "./legacy-goal-market-identities.ts";
 import { isMarketFamily } from "./markets.ts";
 import { parseDecimalOdds, type DecimalOdds } from "./odds.ts";
-import { binaryGoalTotalOddsMapping, fullTimeTeamTotalOddsMapping, launchOddsMapping } from "./odds-markets.ts";
+import { binaryGoalTotalOddsMapping, combinationOddsBinding, fullTimeTeamTotalOddsMapping, launchOddsMapping } from "./odds-markets.ts";
 import { preMatchReferenceOddsFreshMs } from "./reference-odds.ts";
 import type { GoalGrade } from "./score-distribution-markets.ts";
 
@@ -148,6 +148,8 @@ export function positiveFeaturedReturn(settlement: Settlement, price: DecimalOdd
 }
 
 export function verifiedLocalFeaturedBinding(marketKey: string, selection: string) {
+  const combination = combinationOddsBinding(marketKey, selection);
+  if (combination) return combination;
   const legacy = legacyForecastOutcome(marketKey, selection);
   const launch = launchOddsMapping.find(({ family }) => family === (legacy?.family ?? marketKey));
   const label = launch && Object.entries(launch.selections).find(([key]) => key === (legacy?.selection ?? selection))?.[1];

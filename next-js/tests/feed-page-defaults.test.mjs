@@ -76,105 +76,60 @@ test("grouping survives filter and date changes, keeps compatible sorts, and cle
   assert.equal(store.getState().feed.generation, 0);
 });
 
-test("Matches sends Best picks and the fixture odds requirement while the standalone API stays unrestricted", () => {
+test("Matches browsing, exact odds and Best Picks remain independent through navigation", () => {
   assert.equal(parse().picks, "all");
-  assert.equal(parse().pricedFixturesOnly, undefined);
+  const plain = page();
+  assert.equal(plain.picks, "all");
+  assert.equal(plain.oddsRequired, undefined);
   assert.equal(serializeFeedQuery(parse(), today).toString(), "");
-  assert.equal(serializeFeedQuery(page(), today).get("picks"), "best");
-  assert.equal(serializeFeedQuery(page(), today).get("priced"), "1");
   assert.throws(() => parse("priced=0"));
-  const open = page("picks=all");
-  assert.notEqual(feedQueryKey(open, today), feedQueryKey({ ...open, pricedFixturesOnly: undefined }, today));
-  for (const status of ["all", "live", "finished"]) {
-    assert.equal(page(`status=${status}&market=match-result`).picks, "best");
-    const expanded = page(`status=${status}&market=match-result&picks=all`);
-    assert.equal(expanded.picks, "best");
-    assert.equal(expanded.pricedFixturesOnly, true);
+
+  const exact = page("marketPick=double-chance:away-or-draw&prob=0-100");
+  for (const picks of ["all", "best"]) {
+    for (const required of [false, true]) {
+      const query = matchesOddsScope({ ...exact, picks }, required);
+      for (const href of [feedQueryHref(query, today), feedPageApiHref(query, today, 2),
+        feedDateNavigation(query, today).previous.href, feedPerformanceApiHref(query, today)]) {
+        const wire = new URL(href, "https://example.test").searchParams;
+        assert.equal(parseFeedQuery(wire, { today, providerOdds: true }).picks, picks);
+        assert.equal(wire.has("oddsRequired"), required);
+        assert.equal(wire.get("marketPick"), "double-chance:away-or-draw");
+      }
+    }
   }
+  assert.equal(page("picks=best&priced=1").picks, "best");
+  assert.equal(page("picks=best&priced=1").oddsRequired, undefined);
+  assert.equal(page("picks=best&priced=1").pricedFixturesOnly, true);
+  assert.equal(page("priced=1").picks, "all");
+  assert.equal(page("priced=1").oddsRequired, true);
+  assert.equal(page("picks=forecast").picks, "all");
+
+  const tomorrow = selectFeedDates(plain, { kind: "tomorrow" }, today);
+  const nextPage = new URL(feedPageApiHref(tomorrow, today, 2), "https://example.test").searchParams;
+  assert.equal(nextPage.get("date"), "2026-10-28");
+  assert.equal(nextPage.get("matchWindow"), "1");
+  assert.equal(nextPage.get("page"), "2");
+  assert.equal(nextPage.has("includeScheduled"), false);
+  assert.equal(selectFeedSummaryResult(tomorrow, "pending").picks, "all");
 });
 
-test("clearing Odds required survives reload, date navigation and continuation while Reset and Performance use Best Picks", () => {
-  const defaultQuery = page();
-  const widened = compileFeedFilterDraft(feedFilterDraft(matchesOddsScope(defaultQuery, false), today, "Africa/Kampala"), today, false);
-  assert.equal(widened.picks, "forecast");
-  assert.equal(widened.pricedFixturesOnly, undefined);
-  for (const href of [feedPageApiHref(widened, today, 2), feedDateNavigation(widened, today).previous.href]) {
-    const filters = new URL(href, "https://example.test").searchParams;
-    assert.equal(filters.get("picks"), "forecast");
-    assert.equal(filters.has("priced"), false);
-  }
-  const reloaded = page(new URL(feedQueryHref(widened, today), "https://example.test").searchParams.toString());
-  assert.equal(reloaded.picks, "forecast");
-  assert.equal(feedPerformanceApiHref(reloaded, today), feedPerformanceApiHref(defaultQuery, today));
-  assert.equal(page("picks=forecast&priced=1").picks, "best");
-  assert.equal(resetFeedFilters(reloaded).picks, "best");
-  assert.equal(resetFeedFilters(reloaded).pricedFixturesOnly, true);
-});
-
-test("future dates list known fixtures by default and carry the schedule scope across paging", () => {
-  const todayPage = page(), tomorrow = { kind: "tomorrow" };
-  const follow = (query) => page(new URL(feedQueryHref(selectFeedDates(query, tomorrow, today), today), "https://example.test").searchParams);
-  const upcoming = follow(todayPage);
-  assert.equal(upcoming.includeScheduled, true);
-  assert.equal(upcoming.pricedFixturesOnly, undefined);
-  assert.equal(page("date=2026-10-30").includeScheduled, true);
-  assert.equal(page("from=2026-10-28&to=2026-10-30").includeScheduled, true);
-  assert.equal(page("when=next-3-days").includeScheduled, undefined);
-  assert.equal(page("date=2026-10-27").includeScheduled, undefined);
-  const wire = new URL(feedPageApiHref(upcoming, today, 2), "https://example.test").searchParams;
-  assert.equal(wire.get("date"), "2026-10-28");
-  assert.equal(wire.get("matchWindow"), "1");
-  assert.equal(wire.get("includeScheduled"), "1");
-  assert.equal(wire.get("page"), "2");
-  assert.equal(parse(wire).includeScheduled, true);
-  assert.throws(() => parse("when=tomorrow&picks=best&includeScheduled=1"));
-
-  for (const filters of ["priced=1", "picks=best", "prob=50-100", "confidence=50", "result=pending",
-    "market=total-goals", "marketPick=match-result:home-win", "sort=probability", "status=finished"]) {
-    assert.equal(page(`when=tomorrow&${filters}`).includeScheduled, undefined, filters);
-  }
-  assert.equal(follow(matchesOddsScope(todayPage, true)).pricedFixturesOnly, true);
-  assert.equal(follow(matchesOddsScope(todayPage, false)).picks, "forecast");
-  assert.equal(follow(upcoming).includeScheduled, true);
-  for (const input of ["when=tomorrow&picks=forecast&priced=1&defaultOddsScope=checked",
-    "when=tomorrow&picks=forecast&defaultOddsScope=unchecked"]) {
-    const parameters = new URLSearchParams(input);
-    const parsed = new URLSearchParams(parameters);
-    parsed.delete("defaultOddsScope");
-    assert.equal(applyFeedPageDefaults(parse(parsed), parameters, today).includeScheduled, true);
-  }
-  const edited = compileFeedFilterDraft({ ...feedFilterDraft(upcoming, today, "Africa/Kampala"),
-    probability: { min: "65", max: "" } }, today, false);
-  assert.equal(edited.includeScheduled, undefined);
-  assert.equal(edited.picks, "best");
-  assert.equal(new URL(feedPerformanceApiHref(upcoming, today), "https://example.test").searchParams.get("picks"), "best");
-  const result = selectFeedSummaryResult(upcoming, "pending");
-  assert.equal(page(new URL(feedQueryHref(result, today), "https://example.test").searchParams).includeScheduled, undefined);
-  assert.equal(makeStore({ query: upcoming, today, data: null }).getState().feed.query.defaultOddsScope, true);
-});
-
-test("changes to other Matches filters preserve the optional odds scope and explicit price range", () => {
-  const widened = matchesOddsScope(page(), false);
-  const status = selectFeedStatus(widened, "finished", today);
-  const grouped = { ...status, grouping: { groupBy: "league", sortBy: "odds-asc" },
+test("changing other filters preserves independent Best Picks, exact odds and the price range", () => {
+  const base = matchesOddsScope({ ...page(), picks: "best" }, true);
+  const grouped = { ...selectFeedStatus(base, "finished", today), grouping: { groupBy: "league", sortBy: "odds-asc" },
     countries: ["England"], marketPicks: ["total-goals:over-1.5"] };
   const draft = feedFilterDraft(grouped, today, "Africa/Kampala");
   const applied = compileFeedFilterDraft({ ...draft, odds: { min: "1.10", max: "2.00" } }, today, true);
-  assert.equal(applied.picks, "forecast");
-  assert.equal(applied.pricedFixturesOnly, undefined);
+  assert.equal(applied.picks, "best");
+  assert.equal(applied.oddsRequired, true);
   assert.deepEqual(applied.grouping, grouped.grouping);
   assert.equal(applied.status, "finished");
   assert.deepEqual(applied.countries, grouped.countries);
-  const url = new URL(feedPageApiHref(applied, today, 2), "https://example.test");
-  assert.equal(url.searchParams.get("picks"), "forecast");
-  assert.equal(url.searchParams.get("marketPick"), "total-goals:over-1.5");
-  assert.equal(url.searchParams.get("odds"), "1.10-2.00");
-  const summary = new URL(feedPerformanceApiHref(applied, today), "https://example.test");
-  assert.equal(summary.searchParams.get("picks"), "best");
-  assert.equal(summary.searchParams.get("odds"), "1.10-2.00");
+  const wire = new URL(feedPageApiHref(applied, today, 2), "https://example.test").searchParams;
+  assert.equal(wire.get("marketPick"), "total-goals:over-1.5");
+  assert.equal(wire.get("odds"), "1.10-2.00");
   const reset = resetFeedFilters(applied);
-  assert.equal(reset.picks, "best");
-  assert.equal(reset.pricedFixturesOnly, true);
+  assert.equal(reset.picks, "all");
+  assert.equal(reset.oddsRequired, undefined);
   assert.equal(reset.odds, null);
 });
 
@@ -253,8 +208,8 @@ test("explicit dates and sorting survive Matches navigation, including API defau
   const result = applyFeedPageDefaults(archived, {}, today, { dated: true });
   assert.deepEqual(result.dates, archived.dates);
   assert.deepEqual(result.sort, { by: "live-first", direction: "desc" });
-  assert.equal(result.picks, "best");
-  assert.equal(result.pricedFixturesOnly, true);
+  assert.equal(result.picks, "all");
+  assert.equal(result.oddsRequired, undefined);
   assert.equal(result.matchWindow, true);
   const archivedInput = new URL(feedQueryHref(result, today), "https://example.test").searchParams;
   assert.equal(archivedInput.get("sort"), "live-first");
@@ -308,28 +263,28 @@ test("Today uses the browsing time zone without adding a kickoff constraint", ()
   assert.equal(query.matchWindow, undefined);
 });
 
-test("legacy picks URLs preserve the page's official scope while standalone API parsing retains explicit choices", () => {
+test("explicit picks URLs preserve the requested scope on Matches and the API", () => {
   for (const picks of ["best", "all", "only"]) {
     assert.equal(parse(`picks=${picks}`).picks, picks);
-    assert.equal(page(`picks=${picks}`).picks, "best");
+    assert.equal(page(`picks=${picks}`).picks, picks);
   }
   const original = page("when=last-7-days&picks=all&q=Club&page=3");
   const href = feedQueryHref(original, today);
   const parameters = new URL(href, "https://example.test").searchParams;
-  assert.equal(parameters.get("picks"), "best");
+  assert.equal(parameters.get("picks"), "all");
   assert.deepEqual(applyFeedPageDefaults(parseFeedQuery(parameters, { today }), parameters, today), original);
-  assert.equal(applyFeedDraft({ ...original, search: "  Other   Club " }, today).picks, "best");
-  assert.equal(applyFeedPageDefaults(parse(), { picks: "all" }, today).picks, "best");
-  assert.equal(applyFeedPageDefaults(parse(), {}, today).picks, "best");
+  assert.equal(applyFeedDraft({ ...original, search: "  Other   Club " }, today).picks, "all");
+  assert.equal(applyFeedPageDefaults(parse(), { picks: "all" }, today).picks, "all");
+  assert.equal(applyFeedPageDefaults(parse(), {}, today).picks, "all");
 });
 
-test("Reset restores today's priced Best picks across all outcomes", () => {
+test("Reset restores today's full fixture browsing across all outcomes", () => {
   const original = page("picks=only&q=Club&page=3");
-  assert.equal(resetFeedFilters(original).picks, "best");
+  assert.equal(resetFeedFilters(original).picks, "all");
   const resetCompleted = resetFeedFilters({ ...original, status: "finished" });
   assert.equal(resetCompleted.status, "all");
-  assert.equal(resetCompleted.picks, "best");
-  assert.equal(resetCompleted.pricedFixturesOnly, true);
+  assert.equal(resetCompleted.picks, "all");
+  assert.equal(resetCompleted.oddsRequired, undefined);
   assert.equal(resetFeedFilters(original).search, "");
   assert.equal(resetFeedFilters(original).page, 1);
   const changed = page("when=next-7-days&status=scheduled&picks=all&q=Club&league=one&country=England&market=total-goals&prob=50-90&sort=kickoff&dir=asc&timeFrom=12:00&timeTo=18:00&tz=Africa%2FKampala&page=3&pageSize=40");

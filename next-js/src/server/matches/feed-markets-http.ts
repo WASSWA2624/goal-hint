@@ -1,7 +1,8 @@
 import "server-only";
 
 import { parseFeedStatus } from "../../domain/feed-query.ts";
-import { predictionCatalogueFeedPicks, type FeedMarketPick } from "../../domain/feed-market-picks.ts";
+import { feedMarketPickId, type FeedMarketPick } from "../../domain/feed-market-picks.ts";
+import { supportedPredictionPicks } from "../../domain/prediction-pick-catalogue.ts";
 import { contentAccess } from "../members/gated-reads.ts";
 import { viewerAccessFromRequest } from "../members/viewer-access.ts";
 import { MatchFeedError } from "./feed-error.ts";
@@ -9,8 +10,12 @@ import { matchFeedRequestParameters } from "./feed-http.ts";
 import { privateMatchHeaders, publicMatchFailure } from "./public-http.ts";
 
 type FeedMarketsSource = (finishedOnly: boolean) => Promise<readonly FeedMarketPick[]>;
+const availablePicks = supportedPredictionPicks.flatMap(({ marketKey, pickKey }) => {
+  const id = feedMarketPickId(marketKey, pickKey);
+  return id ? [id] : [];
+});
 
-export function createMatchFeedMarketsHandler(source: FeedMarketsSource = async () => predictionCatalogueFeedPicks,
+export function createMatchFeedMarketsHandler(source: FeedMarketsSource = async () => availablePicks,
   resolveAccess = viewerAccessFromRequest) {
   return async (request: Request): Promise<Response> => {
     try {

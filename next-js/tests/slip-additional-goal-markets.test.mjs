@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { doubleChanceTotal25MarketKey, resultTotal25MarketKey } from "../src/domain/goal-market-definitions.ts";
+import { verifiedLocalFeaturedBinding } from "../src/domain/local-featured-decision.ts";
+import { parseFeedQuery, resolveFeedDates } from "../src/domain/feed-query.ts";
 import { snapshotCardPrediction } from "../src/domain/match-card.ts";
 import { buildSlips, parseSlipCriteria, serializeSlipCriteria } from "../src/domain/slip-builder.ts";
 import { slipSelectionCard } from "../src/domain/slip-card.ts";
@@ -8,6 +11,8 @@ import { additionalSlipGoalMarket, additionalSlipGoalMarkets, allowedSlipMarketO
 import { slipMatchWatch, slipMatchWatchSchema } from "../src/domain/slip-match-refresh.ts";
 import { slipResultView, slipSnapshotSchema } from "../src/domain/slip-snapshot.ts";
 import { slipRevisionMatches } from "../src/server/slips/slip-forecast.ts";
+import { slipPricesFromBookmakers } from "../src/server/slips/price-read.ts";
+import { projectSlipAdditionalGoalForecast } from "../src/server/slips/slip-goal-forecast.ts";
 import { createSlipBuildService } from "../src/server/slips/slip-service.ts";
 import { pricedEditorialSelection } from "./helpers/best-slip-publication-fixtures.mjs";
 import { additionalGoalFixture, now, today } from "./helpers/slip-additional-goal-fixture.mjs";
@@ -152,4 +157,56 @@ test("editorial combination search excludes manual goal records and keeps all le
   assert.equal(pick.selection, "home-under-2.5");
   assert.equal(pick.odds, "1.2451");
   assert.equal(pick.offer, undefined);
+});
+
+test("Builder uses only a fresh, sealed exact offer for Result and Total Goals while retaining both combination forecasts", async () => {
+  const { record, reference, extension } = additionalGoalFixture();
+  const family = "result-total-2.5", selection = "home-over";
+  const forecast = projectSlipAdditionalGoalForecast(extension, record.fixtureId, record.kickoffAt, reference, now,
+    [resultTotal25MarketKey, doubleChanceTotal25MarketKey]);
+  assert.equal(forecast.markets.length, 2);
+  assert.equal(verifiedLocalFeaturedBinding(doubleChanceTotal25MarketKey, "home-draw-over"), null);
+  assert.deepEqual(verifiedLocalFeaturedBinding(resultTotal25MarketKey, selection), {
+    betId: 25, betName: "Result/Total Goals", label: "Home/Over 2.5", terms: "binary",
+  });
+
+  const valid = { betId: 25, betName: "Result/Total Goals", observedAt: now - 1000, checkedAt: now - 900,
+    providerUpdatedAt: now - 1000, snapshotId: "a".repeat(64), receiptId: "b".repeat(64),
+    values: [{ label: "Home/Over 2.5", odd: "2.15" }] };
+  const current = { fixtureId: record.fixtureId, kickoffAt: record.kickoffAt, checkedAt: now - 900, primaryBookmakerId: 8 };
+  const prices = offers => slipPricesFromBookmakers(record, { ...current,
+    bookmakers: [{ bookmakerId: 8, bookmakerName: "Bookmaker 8", offers }],
+  }, [], undefined, forecast, now);
+  const wrongLine = { ...valid, values: [{ label: "Home/Over 3.5", odd: "9.00" }] };
+  const wrongBet = { ...valid, betName: "Double Chance/Total" };
+  const stale = { ...valid, observedAt: now - 43_200_001, providerUpdatedAt: null };
+  for (const bad of [wrongLine, wrongBet, stale, { ...valid, receiptId: undefined }]) assert.deepEqual(prices([bad]), []);
+  assert.deepEqual(prices([valid, valid]), []);
+  const criteria = parseSlipCriteria({ markets: family, "picks.result-total-2.5": selection, probMin: "0", totalMin: "1.01", teamsMax: "1" }, today);
+  const records = selectionPrices => [{ ...record, selectionPrices, additionalGoalForecast: forecast }];
+  const options = { allowPublishedFallback: true };
+  assert.equal(buildSlips(criteria, records([]), now, undefined, options).slips.length, 0);
+  const service = createSlipBuildService({ consume: async () => {}, providerOdds: true, clock: { now: () => now },
+    readCohort: async (input, context) => {
+      assert.deepEqual(context.additionalGoals, { keys: [resultTotal25MarketKey], only: true });
+      const range = resolveFeedDates(parseFeedQuery(input, { today, asOf: now, providerOdds: true }), today);
+      return { records: [record], selectionPrices: { [record.fixtureId]: prices([valid]) },
+        additionalGoalForecasts: { [record.fixtureId]: { ...forecast, markets: [forecast.markets[0]] } },
+        asOf: now, today, range: { from: range.startDate, to: range.endDate, ...range.window }, partialCoverage: false, searchLimited: false };
+    },
+  });
+  const generated = await service.query(criteria);
+  assert.equal(generated.state, "generated");
+  const [slip] = generated.data.slips;
+  const [pick] = slipSnapshotSchema.parse(slip).selections;
+  assert.equal(pick.selection, selection);
+  assert.equal(pick.odds, "2.15");
+  assert.equal(pick.probability, forecast.markets[0].probabilities[selection]);
+  assert.equal(slipRevisionMatches(slipMatchWatch(pick), { ...reference, id: reference.revisionId, fixtureId: record.fixtureId }, extension, now), true);
+
+  const final = { fixtureId: pick.fixtureId, family, selection, forecast: reference, completed: true,
+    status: "finished-extra-time", regulationVerified: true, regulationHome: 2, regulationAway: 1 };
+  assert.equal(slipResultView("saved", "", slip, [final]).outcome, "won");
+  assert.equal(slipResultView("saved", "", slip, [{ ...final, regulationHome: 1, regulationAway: 0 }]).outcome, "lost");
+  assert.equal(slipResultView("saved", "", slip, [{ ...final, regulationVerified: false }]).outcome, "pending");
 });

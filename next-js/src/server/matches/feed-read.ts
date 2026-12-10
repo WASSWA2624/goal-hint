@@ -1,11 +1,11 @@
 import "server-only";
 import { kickoffTimeWindows } from "../../domain/kickoff-time.ts";
-import { kickoffPriority } from "../../domain/kickoff-priority.ts";
+import { feedUpcomingStatuses } from "../../domain/feed-lifecycle-phase.ts";
 import { completedFixtureStatuses, playedFinalFixtureStatuses } from "../../domain/market-settlement.ts";
 
 import { addReportingDays, createPredictionWindow, kickoffReportingRange, validateReportingDateRange, type PredictionWindow, type ReportingDateRange, type ReportingDate, type UtcInstant } from "../../domain/calendar.ts";
 import { getDayBoundsInTimeZone } from "../../domain/device-calendar.ts";
-import { filtersPublishedFeedOutcomes, isAnyMarkets, isAnyProbability, probabilityFraction, isRollingMatchDay, resolveFeedDates, type FeedQuery } from "../../domain/feed-query.ts";
+import { filtersPublishedFeedOutcomes, isAnyMarkets, isAnyProbability, probabilityFraction, isRollingMatchDay, resolveFeedDates, selectsIndependentFeedOutcome, type FeedQuery } from "../../domain/feed-query.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
 import type { StoredMatchFeedResponse } from "../../domain/match-feed.ts";
 import { Prisma } from "../generated/prisma/client.ts";
@@ -154,7 +154,7 @@ function liveProgressOrder(status: Prisma.Sql): Prisma.Sql {
 type FeedSearchTerms = readonly [exact: Prisma.Sql, coveredWords: Prisma.Sql, relevance: Prisma.Sql];
 
 export function feedFixtureOrder(query: FeedQuery, kickoff: Prisma.Sql, status: Prisma.Sql, probability: Prisma.Sql,
-  asOf: number, search: FeedSearchTerms | null, kickoffInMilliseconds = false, won?: Prisma.Sql) {
+  search: FeedSearchTerms | null, kickoffInMilliseconds = false, won?: Prisma.Sql) {
   const priority = won ? Prisma.sql`${won} DESC,` : Prisma.empty;
   const descending = query.sort.direction === "desc";
   if (query.sort.by !== "live-first") {
@@ -167,41 +167,27 @@ export function feedFixtureOrder(query: FeedQuery, kickoff: Prisma.Sql, status: 
     return { columns: Prisma.empty, joins: Prisma.empty, order: Prisma.sql`${exact} ${priority} ${relevance} ${order}` };
   }
 
-  const now = new Date(asOf);
-  const overdue = Prisma.sql`${kickoff}<=${kickoffInMilliseconds ? asOf : now}`;
-  const awaiting = Prisma.sql`COALESCE(f.kickoff<=${now},FALSE) OR (${status}='scheduled' AND f.providerStatus='TBD')
-    OR EXISTS (SELECT 1 FROM FixtureLifecycleState lifecycle WHERE lifecycle.fixtureId=f.id AND lifecycle.issue IS NOT NULL)
-    OR COALESCE(feedResultState.delayReason<>'',FALSE)`;
-  const paused = Prisma.sql`f.providerStatus IN ('INT','SUSP')`;
-  const scheduled = Prisma.sql`${status} IN ('scheduled','unknown')`;
-  const playedFinal = Prisma.sql`${status} IN (${Prisma.join(playedFinalFixtureStatuses)})`;
-  const finishedAt = Prisma.sql`CASE WHEN ${playedFinal} THEN feedResultState.firstFinalAt END`;
-  // Rank the eligible rows of a kickoff together before LIMIT/OFFSET. The two
-  // ranks at the end keep completed groups ahead of exception-only groups.
+  const phase = Prisma.sql`CASE
+    WHEN ${status}='live' THEN 0
+    WHEN ${status} IN (${Prisma.join(feedUpcomingStatuses)}) THEN 1
+    ELSE 2 END`;
+  const kickoffMs = kickoffInMilliseconds ? kickoff : Prisma.sql`TIMESTAMPDIFF(MICROSECOND,'1970-01-01',${kickoff})/1000`;
+  const finalAt = Prisma.sql`CASE WHEN ${status} IN (${Prisma.join(completedFixtureStatuses)})
+    THEN TIMESTAMPDIFF(MICROSECOND,'1970-01-01',feedResultState.firstFinalAt)/1000 END`;
+  // Search keeps exact and similar results apart. Neither relevance nor a
+  // shared kickoff can move a terminal fixture ahead of the active phase.
   const exact = search?.[0];
-  const group = Prisma.sql`OVER (PARTITION BY ${kickoff}${won ? Prisma.sql`,${won}` : Prisma.empty}${exact ? Prisma.sql`,${exact}` : Prisma.empty})`;
-  const groupCategory = Prisma.sql`MIN(CASE
-    WHEN ${status}='live' THEN ${kickoffPriority.live}
-    WHEN ${scheduled} AND ${overdue} THEN ${kickoffPriority.delayed}
-    WHEN ${status}='scheduled' OR (${scheduled} AND (${awaiting})) THEN ${kickoffPriority.upcoming}
-    WHEN ${playedFinal} THEN ${kickoffPriority.finished} ELSE ${kickoffPriority.other} END) ${group}`;
-  const rowCategory = Prisma.sql`CASE
-    WHEN ${status}='live' THEN CASE WHEN ${paused} THEN 1 ELSE 0 END
-    WHEN ${scheduled} AND ${overdue} THEN 2
-    WHEN ${status}='scheduled' AND NOT (${awaiting}) THEN 3
-    WHEN ${scheduled} AND (${awaiting}) THEN 4
-    WHEN ${playedFinal} THEN 5 ELSE 6 END`;
-  // Search keeps its exact/similar sections. Within either section the best
-  // coverage and relevance of a group's rows determine its search rank.
   const exactOrder = exact ? Prisma.sql`${exact} DESC,` : Prisma.empty;
-  const relevance = search ? Prisma.sql`MAX((${search[1]} << 16) | ${search[2]}) ${group} DESC,` : Prisma.empty;
+  const relevance = search ? Prisma.sql`${search[1]} DESC,${search[2]} DESC,` : Prisma.empty;
   return {
-    columns: Prisma.sql`,${groupCategory} AS feedGroupCategory, MAX(${finishedAt}) ${group} AS feedGroupFinishedAt`,
+    columns: Prisma.sql`,${phase} AS feedGroupCategory`,
     joins: Prisma.sql`LEFT JOIN FixtureResultState feedResultState ON feedResultState.fixtureId=f.id`,
-    order: Prisma.sql`${exactOrder} ${priority} ${relevance} feedGroupCategory ASC,
-      CASE WHEN feedGroupCategory=${kickoffPriority.finished} THEN feedGroupFinishedAt END DESC,
-      CASE WHEN feedGroupCategory=${kickoffPriority.finished} THEN ${kickoff} END DESC, ${kickoff} IS NULL ASC, ${kickoff} ASC,
-      ${rowCategory}, ${liveProgressOrder(status)}, ${finishedAt} DESC, f.id ASC`,
+    order: Prisma.sql`${exactOrder} feedGroupCategory ASC,
+      CASE WHEN feedGroupCategory=2 THEN COALESCE(${finalAt},${kickoffMs}) END DESC,
+      ${kickoff} IS NULL ASC, ${kickoff} ASC, ${relevance}
+      CASE WHEN (${status}='live' AND f.providerStatus IN ('INT','SUSP'))
+        OR (${status}='scheduled' AND f.providerStatus='TBD') THEN 1 ELSE 0 END,
+      ${liveProgressOrder(status)}, f.id ASC`,
   };
 }
 
@@ -229,14 +215,14 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
   const pickSelection = preferRecommendation ? Prisma.sql`CASE WHEN ${chosen} THEN JSON_UNQUOTE(JSON_EXTRACT(rp.feedRecommendation,
     '$.selection')) ELSE m.selection END` : Prisma.sql`m.selection`;
   const localForecast = query.picks === "forecast";
+  const independent = publishedForecasts && selectsIndependentFeedOutcome(query);
   const exactOutcome = localForecast || filtersPublishedFeedOutcomes(query) || publishedForecasts && searchesPredictionOutcomes(query);
-  const requireExactPrice = query.pricedFixturesOnly === true && searchesPredictionOutcomes(query);
-  // Official rows already carry their verified quote. Supplemental forecasts use odds verification only for a price filter.
-  const readSelectedPrice = providerOdds && (!localForecast || query.odds !== null || query.oddsRequired === true || query.pricedFixturesOnly === true);
+  const requireExactPrice = query.oddsRequired === true || query.pricedFixturesOnly === true && searchesPredictionOutcomes(query);
+  const readSelectedPrice = providerOdds && (!localForecast || query.odds !== null || requireExactPrice);
   const replayScope = !localForecast && publishedForecasts && (exactOutcome || !isAnyMarkets(query.markets) ||
     !isAnyProbability(query.probability) || Boolean(query.odds) || query.picks === "only" || publishedOnly || query.sort.by === "probability");
   const projected = exactOutcome || replayScope ? feedSelectedPickJoin(query, visibleSet, replayScope, readSelectedPrice, exactOutcome, automaticPicks, manualQuotes,
-    readSelectedPrice && (requireExactPrice || localForecast) ? quoteAsOf : undefined) : null;
+    readSelectedPrice && (independent || requireExactPrice || localForecast) ? quoteAsOf : undefined, undefined, independent) : null;
   const displayUsesProjection = exactOutcome ? Prisma.sql`TRUE` : projected?.replayActive ?? Prisma.sql`FALSE`;
   const projectedOr = (value: Prisma.Sql, original: Prisma.Sql) => exactOutcome ? value
     : projected ? Prisma.sql`CASE WHEN ${displayUsesProjection} THEN ${value} ELSE ${original} END` : original;

@@ -8,8 +8,8 @@ import { publicPolicy } from "../../domain/public-policy.ts";
 import { isDevelopmentDemo } from "../../domain/development-demo.ts";
 import { scheduledSlipMatchStates } from "../../domain/slip-match-state.ts";
 import { buildSlips, hasJointProbabilityBounds, slipCriteriaRange, type BuiltSlip, type SlipCriteria, type SlipMatchRecord } from "../../domain/slip-builder.ts";
-import { additionalSlipGoalMarkets, allowedSlipMarketOutcomes, isSlipGoalExtensionSelection, isTotal15SlipSelection,
-  slipTeamGoalSides } from "../../domain/slip-markets.ts";
+import { slipGoalExtensions, allowedSlipMarketOutcomes, isSlipGoalExtensionSelection, isTotal15SlipSelection,
+  slipMarketHasVerifiedBinding, slipTeamGoalSides } from "../../domain/slip-markets.ts";
 import { jointSlipBuilder } from "../../domain/joint-slip-model.ts";
 import { slipPricePageSchema, type SlipPricePage } from "../../domain/slip-price-page.ts";
 import { slipCohortRules, slipCohortSchema } from "../../domain/slip-cohort.ts";
@@ -66,11 +66,10 @@ export function createSlipBuildService(options: Readonly<SlipReadSource & {
       if (options.readCohort) {
         readStage = "read-cohort";
         const goals = allowedSlipMarketOutcomes("total-goals", criteria), primaryBookmakerOnly = !!(joint || options.build);
-        const teamGoals = allowedSlipMarketOutcomes("team-goals", criteria);
-        const additionalGoalKeys = primaryBookmakerOnly ? [] : additionalSlipGoalMarkets.flatMap((market) => {
-          if (!criteria.markets.includes(market.family)) return [];
-          const choices = market.family === "team-goals" ? teamGoals : goals;
-          return choices.includes(market.over) || choices.includes(market.under) ? [market.key] : [];
+        const additionalGoalKeys = primaryBookmakerOnly ? [] : slipGoalExtensions.flatMap((market) => {
+          if (!criteria.markets.includes(market.family) || !slipMarketHasVerifiedBinding(market.family)) return [];
+          const choices = allowedSlipMarketOutcomes(market.family, criteria);
+          return market.selections.some(selection => choices.includes(selection)) ? [market.key] : [];
         });
         const extendedOnly = !coreMarkets.length || coreMarkets.length === 1 && coreMarkets[0] === "total-goals"
           && goals.every(isSlipGoalExtensionSelection);

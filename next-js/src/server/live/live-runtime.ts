@@ -5,12 +5,12 @@ import { createRecommendationQuoteLoader } from "../odds/recommendation-quotes.t
 import { legacyLocalFeaturedDecisionVersion, probabilityFirstTieredFeaturedDecisionVersion, type LocalFeaturedDecisionVersion } from "../../domain/local-featured-decision.ts";
 import { evidenceFirstRecommendationPolicy } from "../../domain/recommendation.ts";
 import { COMPLETE_LOCAL_FIRST_FORECAST_CASCADE, goalProfileForLocalFirstCascade, LEGACY_LOCAL_FIRST_FORECAST_CASCADE, LOCAL_FIRST_FORECAST_CASCADE,
-  QUALIFIED_FORECAST_CASCADE, registryVersionForLocalFirstCascade, SCORE_LOCAL_FIRST_FORECAST_CASCADE,
+  QUALIFIED_FORECAST_CASCADE, registryVersionForLocalFirstCascade, SCORE_LOCAL_FIRST_FORECAST_CASCADE, SUPPORTED_REGULATION_FORECAST_CASCADE,
   type LocalFirstForecastCascade } from "../fallback/fallback-contract.ts";
 
 import { addReportingDays, getPublicationDeadline, getReportingDate, getReportingDayBounds, utcInstantFromEpochMilliseconds, type ReportingDate } from "../../domain/calendar.ts";
 import { preMatchBatchIncludesKickoff, preMatchBatchMayRelease, preMatchBatchWindow, type PreMatchBatchWindow } from "../../domain/pre-match-batch.ts";
-import { LEGACY_LOCAL_FIRST_MARKET_REGISTRY_VERSION, LOCAL_FIRST_MARKET_REGISTRY_VERSION, MARKET_REGISTRY_VERSION,
+import { COMPLETE_LOCAL_FIRST_MARKET_REGISTRY_VERSION, LEGACY_LOCAL_FIRST_MARKET_REGISTRY_VERSION, LOCAL_FIRST_MARKET_REGISTRY_VERSION, MARKET_REGISTRY_VERSION,
   SCORE_LOCAL_FIRST_MARKET_REGISTRY_VERSION } from "../../domain/market-registry.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
 import { maximumCompetitionScope } from "../../domain/feed-query.ts";
@@ -51,6 +51,7 @@ import { createPolicyQuotaGateway } from "../football/quota-gateway.ts";
 import { createMysqlQuotaStore } from "../football/quota-mysql-store.ts";
 import { createLiveLocalEngine, verifiesLocalBaselineMarket } from "../intelligence/live-local-engine.ts";
 import { LOCAL_GOALS_VERSION } from "../intelligence/local-goals-model.ts";
+import { sparseLocalGoalQualificationRef, SPARSE_LOCAL_GOAL_PRIOR_VERSION } from "../intelligence/sparse-local-goal-prior.ts";
 import { JobQueueError } from "../jobs/job-contract.ts";
 import { durableJobId } from "../jobs/job-input.ts";
 import { createMysqlJobQueue } from "../jobs/job-mysql-store.ts";
@@ -284,15 +285,24 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
     if (coordinated && !localFirstForecasts && aiModel?.evaluation.status !== "evaluated") aiModel = null;
     const sourceOrder = coordinated || localFootball ? "ai-first" : liveSourceOrder(policy);
     const localEvidence = localFirstForecasts || sourceOrder === "ai-first";
+    const qualificationBase = policy.choices.qualityQualificationRef;
+    const competitionPriorRef = qualificationBase ? sparseLocalGoalQualificationRef(qualificationBase) : null;
+    const comparablePriors = qualificationBase ? policy.choices.forecasts.sparsePriorCohorts.map((providerIds) => ({
+      providerIds, qualificationRef: sparseLocalGoalQualificationRef(qualificationBase, providerIds),
+    })) : [];
+    const priorReferences = new Set([competitionPriorRef, ...comparablePriors.map(({ qualificationRef }) => qualificationRef)]);
+    const verifySparsePrior = (reference: string) => priorReferences.has(reference) && verify(reference, "quality-qualification");
     const localFirstLifecycle = (cascade: LocalFirstForecastCascade, featuredPolicy?: LocalFeaturedDecisionVersion) => ({
       engineVersion: evidenceFingerprint([cascade, goalProfileForLocalFirstCascade(cascade),
         evidenceFirstRecommendationPolicy.version, apiFallbackEnabled, LOCAL_GOALS_VERSION, API_FOOTBALL_CONTRACT_VERSION,
-        ...(featuredPolicy ? [featuredPolicy] : [])]),
+        ...(featuredPolicy ? [featuredPolicy] : []),
+        ...(cascade === SUPPORTED_REGULATION_FORECAST_CASCADE ? [SPARSE_LOCAL_GOAL_PRIOR_VERSION,
+          [...priorReferences].filter((ref): ref is string => ref !== null && verifySparsePrior(ref)).sort()] : [])]),
       marketRegistryVersion: registryVersionForLocalFirstCascade(cascade),
     });
     const selection = Object.freeze({ ...selectionPolicy(policy, refs, workload), ...(coordinated || localFirstForecasts ? { forecastLifecycle: {
       // The featured policy changes selection at read and cutoff without changing the accepted forecast.
-      ...(localFirstForecasts ? localFirstLifecycle(COMPLETE_LOCAL_FIRST_FORECAST_CASCADE) : {
+      ...(localFirstForecasts ? localFirstLifecycle(SUPPORTED_REGULATION_FORECAST_CASCADE) : {
         engineVersion: evidenceFingerprint([QUALIFIED_FORECAST_CASCADE, evidenceFirstRecommendationPolicy.version, aiModel,
           LOCAL_GOALS_VERSION, API_FOOTBALL_CONTRACT_VERSION]),
         marketRegistryVersion: MARKET_REGISTRY_VERSION,
@@ -300,7 +310,7 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
     } } : {}) });
     let ai: LiveAiRuntime | null = null;
     const authorities = createLiveAuthorities({ policy, verify, refs, selection, statusEvidenceRef, resultPolicy: () => results, localFootball,
-      refreshPacing: workload.pacing, oddsPolicy: odds, liveMatchPolicy: () => liveDetailsPolicy, sourceOrder, coordinatedForecasts: coordinated, localFirstForecasts,
+      refreshPacing: workload.pacing, oddsPolicy: odds, liveMatchPolicy: () => liveDetailsPolicy, sourceOrder, coordinatedForecasts: coordinated, localFirstForecasts, verifySparsePrior,
       ...(aiModel === null ? {} : { aiModel, verifyPrimary: (...args) => ai?.verifyAi(...args) === true,
         verifyPrimaryCandidate: (candidate) => ai?.verifyPublishedCandidate(candidate) === true,
         verifyPrimaryGoals: (candidate, distribution) => ai?.verifyPublishedGoalDistribution(candidate, distribution) === true }) });
@@ -588,10 +598,12 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
       authority: authorities.providerFallback, maxJobs: 1000 });
     const fallback = createFallbackService({ fallback: productionTarget || localFirstForecasts && !apiFallbackEnabled ? null : providerFallback,
       authority: authorities.fallback, maxInflight: 100,
-      localEngine: createLiveLocalEngine(database, coordinated && providerArchive
-        ? { verifyPrivateUse: () => verify(refs.retention, "football-private-use") } : undefined),
+      localEngine: createLiveLocalEngine(database, {
+        ...(coordinated && providerArchive ? { verifyPrivateUse: () => verify(refs.retention, "football-private-use") } : {}),
+        ...(competitionPriorRef ? { sparsePrior: { competitionReference: competitionPriorRef, comparable: comparablePriors, verify: verifySparsePrior } } : {}),
+      }),
       ...(localFirstForecasts ? { localFirstQualification: { verifyLocalNumericalBasis: (candidate, context, group) =>
-        verify(refs.retention, "football-private-use") && verifiesLocalBaselineMarket(candidate, context, group) } } : {}),
+        verify(refs.retention, "football-private-use") && verifiesLocalBaselineMarket(candidate, context, group, verifySparsePrior) } } : {}),
       selectionPolicy: sourceOrder === "provider-first" ? "provider-baseline" : "optional-ai-primary", verifyRequest: authorities.verifyFallbackRequest });
     const refreshStore = createMysqlRefreshStore(database, queue);
     if (aiModel !== null) try { ai = await createLiveAiRuntime({ policy, verify, refs, model: aiModel, database, store: refreshStore,
@@ -611,10 +623,12 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
       ...(selection.forecastLifecycle ? { forecastLifecycle: selection.forecastLifecycle } : {}),
       ...(localFirstForecasts ? { compatibleForecastLifecycles: [
         localFirstLifecycle(SCORE_LOCAL_FIRST_FORECAST_CASCADE, probabilityFirstTieredFeaturedDecisionVersion),
+        localFirstLifecycle(COMPLETE_LOCAL_FIRST_FORECAST_CASCADE),
         localFirstLifecycle(LOCAL_FIRST_FORECAST_CASCADE, legacyLocalFeaturedDecisionVersion),
         localFirstLifecycle(LOCAL_FIRST_FORECAST_CASCADE),
         localFirstLifecycle(LEGACY_LOCAL_FIRST_FORECAST_CASCADE)] } : {}),
-      ...(batchPolicy.enabled ? { inputReadiness: (member) => readPreMatchForecastReadiness(database, member) }
+      ...(batchPolicy.enabled ? { inputReadiness: (member, planned) => readPreMatchForecastReadiness(database, member,
+        !localFirstForecasts || planned !== undefined && planned.marketRegistryVersion !== registryVersionForLocalFirstCascade(SUPPORTED_REGULATION_FORECAST_CASCADE)) }
         : forecastHistory ? { prepare: (member, context) => forecastHistory.prepare(member.entry.fixtureId, context) } : !localFirstForecasts ? { prepare: async (member, context) => {
         const football = await footballPreparation?.(member, context);
         let news: readonly import("../evidence/evidence-contract.ts").EvidenceSource[] = [];
@@ -634,7 +648,8 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
           const cascade = planned?.marketRegistryVersion === LEGACY_LOCAL_FIRST_MARKET_REGISTRY_VERSION
             ? LEGACY_LOCAL_FIRST_FORECAST_CASCADE : planned?.marketRegistryVersion === LOCAL_FIRST_MARKET_REGISTRY_VERSION
               ? LOCAL_FIRST_FORECAST_CASCADE : planned?.marketRegistryVersion === SCORE_LOCAL_FIRST_MARKET_REGISTRY_VERSION
-                ? SCORE_LOCAL_FIRST_FORECAST_CASCADE : COMPLETE_LOCAL_FIRST_FORECAST_CASCADE;
+                ? SCORE_LOCAL_FIRST_FORECAST_CASCADE : planned?.marketRegistryVersion === COMPLETE_LOCAL_FIRST_MARKET_REGISTRY_VERSION
+                  ? COMPLETE_LOCAL_FIRST_FORECAST_CASCADE : SUPPORTED_REGULATION_FORECAST_CASCADE;
           return liveLocalFirstPlan(storedEvidence, apiFallbackEnabled, cascade);
         }
         const reviewed = ai?.configure(member, sources) ?? storedEvidence;

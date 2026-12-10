@@ -10,7 +10,7 @@ import type { SlipForecastReference } from "./slip-forecast-reference.ts";
 import { compareKickoffWindows, groupSlipKickoffs, kickoffOverlap, slipKickoffIntervalMs, slipKickoffWindow } from "./slip-kickoff-flow.ts";
 import { slipProbabilityLowerBound } from "./slip-probability.ts";
 import type { EditorialSlipOffer, SlipBookmaker } from "./slip-quote.ts";
-import { additionalSlipGoalMarket, allowedSlipMarketOutcomes, isSlipGoalExtensionSelection, isSlipMarketFamily, isSlipMarketSelection, matchesSlipForecast,
+import { slipGoalExtension, slipMarketHasVerifiedBinding, allowedSlipMarketOutcomes, isSlipGoalExtensionSelection, isSlipMarketFamily, isSlipMarketSelection, matchesSlipForecast,
   slipMarketFamilies, slipMarketOutcomeMaximumLength, slipMarketSelections, type SlipAdditionalGoalForecast, type SlipMarketFamily, type SlipMarketSelection,
   slipTeamGoalSides, type SlipTeamGoalSide, type SlipTotal15Forecast } from "./slip-markets.ts";
 export type { SlipForecastReference } from "./slip-forecast-reference.ts";
@@ -106,7 +106,7 @@ function fail(field: keyof SlipCriteria | "query", code: SlipCriteriaErrorCode):
 
 export function defaultSlipCriteria(today: string): SlipCriteria {
   const from = parseReportingDate(today);
-  return { dateFrom: from, dateTo: from, timeFrom: "", timeTo: "", markets: [...slipMarketFamilies],
+  return { dateFrom: from, dateTo: from, timeFrom: "", timeTo: "", markets: slipMarketFamilies.filter(slipMarketHasVerifiedBinding),
     totalMin: 500, totalMax: 1000, oddsMin: slipBuilderRules.minimumOddsHundredths,
     probMin: slipBuilderRules.minimumPickPercent, probMax: 100, teamsMin: 1, slips: 5, reuse: false };
 }
@@ -211,7 +211,6 @@ export function parseSlipCriteria(input: FeedParameters, today: string): SlipCri
   if (get("build") === "1" && get("markets") === undefined) fail("markets", "invalid-market");
   const requested = get("markets")?.split(",") ?? defaults.markets;
   if (requested.length === 0 || requested.length > slipMarketFamilies.length ||
-    requested.length > publicPolicy.markets.length && !requested.includes("team-goals") ||
     requested.some((family) => !isSlipMarketFamily(family))) fail("markets", "invalid-market");
   const markets = slipMarketFamilies.filter((family) => requested.includes(family));
   const outcomes: Partial<Record<SlipMarketFamily, readonly SlipMarketSelection[]>> = {};
@@ -604,9 +603,12 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
     const additional = record.additionalGoalForecast;
     if (options.allowPublishedFallback && ranking === undefined && additional && matchesSlipForecast(additional.reference, reference)) {
       for (const { key, source, probabilities } of additional.markets) {
-        const market = additionalSlipGoalMarket(key);
+        const market = slipGoalExtension(key);
         if (!market || !criteria.markets.includes(market.family) || forecast.provisional && source !== "local-poisson") continue;
-        available.push({ family: market.family, probabilities: { [market.over]: probabilities.over, [market.under]: probabilities.under },
+        available.push({ family: market.family, probabilities: Object.fromEntries(market.selections.flatMap((selection, index) => {
+            const probability = probabilities[market.picks[index]!];
+            return probability === undefined ? [] : [[selection, probability]];
+          })),
           minimum: source === "local-poisson" ? minimumProbability : provisionalMinimum });
       }
     }

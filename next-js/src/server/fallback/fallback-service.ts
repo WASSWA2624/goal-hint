@@ -4,7 +4,7 @@ import { getPublicationDeadline, utcInstantFromEpochMilliseconds, type Clock } f
 import type { ApiFootballBounds, ApiFootballFallbackWorkflow } from "../football/api-football-contract.ts";
 import { evidenceFingerprint, freezeEvidence } from "../evidence/evidence-input.ts";
 import type { PredictorResult } from "../predictor/predictor-service.ts";
-import { forecastCascades, isLocalFirstForecastCascade, QUALIFIED_FORECAST_CASCADE, type FallbackContext, type FallbackResolutionAuthority,
+import { forecastCascades, isLocalFirstForecastCascade, QUALIFIED_FORECAST_CASCADE, SUPPORTED_REGULATION_FORECAST_CASCADE, type FallbackContext, type FallbackResolutionAuthority,
   type FallbackResolutionResult, type ForecastCascade, type ForecastQualification, type ForecastSelectionPolicy, type ForecastSourceOrder, type LocalForecastAbstention,
   type ProviderFallbackResult, type ResolvedForecastCandidate } from "./fallback-contract.ts";
 import { FallbackInputError, parseFallbackAiResult, parseFallbackContext, parseProviderFallbackResult, parseResolvedForecastCandidate } from "./fallback-input.ts";
@@ -171,18 +171,20 @@ export function createFallbackService(options: Readonly<{
         if (engine) {
           localAbstention = "local-evaluation-unavailable";
           let localTimer: ReturnType<typeof setTimeout> | undefined;
-          const localLimit = Math.min(3000, allowanceMs - (performance.now() - startedAt) - (request.bounds?.timeoutMs ?? 0));
+          const localCeilingMs = request.sourceCascade === SUPPORTED_REGULATION_FORECAST_CASCADE ? 6500 : 3000;
+          const localLimit = Math.min(localCeilingMs, allowanceMs - (performance.now() - startedAt) - (request.bounds?.timeoutMs ?? 0));
           const timedOut = Symbol();
           if (localLimit > 0) {
             try {
               const output = await Promise.race([
                 wait(() => engine(request.expected, { aiStatus: request.ai.status,
                   aiReason: request.ai.status === "candidate" && !isPredictorForecastCurrent(request.ai.output, now())
-                    ? "invalid-timing" : aiReason }, now, check)),
+                    ? "invalid-timing" : aiReason }, now, check, request.sourceCascade)),
                 new Promise<typeof timedOut>((resolve) => { localTimer = setTimeout(() => resolve(timedOut), localLimit); }),
               ]);
               if (output === null) localAbstention = "insufficient-local-evidence";
-              if (output && output !== timedOut) {
+              if (output && output !== timedOut && "unavailable" in output) localAbstention = output.unavailable;
+              else if (output && output !== timedOut) {
                 const parsed = parseResolvedForecastCandidate({ ...output, audit: { ...output.audit,
                   ...(request.order === undefined ? {} : { sourceOrder: request.order }) } });
                 if (parsed.audit.localStatus === "candidate" && evidenceFingerprint(parsed.context) === evidenceFingerprint(request.expected)) {

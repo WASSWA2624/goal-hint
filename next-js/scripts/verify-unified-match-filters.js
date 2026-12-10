@@ -107,16 +107,26 @@ async function verifyUnifiedMatchFilters(page) {
       const row = element.querySelector('[data-feed-toolbar]'), league = row.querySelector('[data-searchable-select] [data-select-trigger]');
       const calendar = row.querySelector('[data-feed-calendar]'), filter = row.querySelector('[data-search-filters]');
       const summary = element.querySelector('[data-performance-summary="matches"]'), search = element.querySelector('[data-feed-search]');
+      const strip = row.querySelector('[data-date-strip-days]'), arrows = [...row.querySelectorAll('[data-date-strip-arrow]')];
       const [picker, date, button, performance, field] = [league, calendar, filter, summary, search].map(node => node.getBoundingClientRect());
+      const stripBounds = strip.getBoundingClientRect();
+      const [earlier, later] = arrows.map(node => node.getBoundingClientRect());
       const controlHeight = parseFloat(getComputedStyle(row).getPropertyValue('--form-control-height'));
       return { sameRow: [picker, date, button].every(box => Math.abs(box.top - picker.top) < 1 && box.height === controlHeight),
         ordered: performance.bottom <= picker.top && picker.right < date.left && date.right < button.left && button.bottom <= field.top,
-        labeled: league.getAttribute('aria-label') === 'League: All leagues' && !!calendar.textContent.trim(),
+        labeled: league.getAttribute('aria-label') === 'League: All leagues'
+          && /^Open calendar\. Selected date: .*\d{4}$/u.test(calendar.getAttribute('aria-label'))
+          && /^\d{1,2}$/u.test(calendar.textContent.trim()) && !!calendar.querySelector('svg text'),
         fullWidthSearch: Math.abs(field.width - row.clientWidth) < 1,
-        replacesStrip: !row.querySelector('[data-date-strip-days], [aria-label="Earlier days"], [aria-label="Later days"]'),
+        stripVisible: stripBounds.width > 0,
+        stripOrdered: picker.right < earlier.left && earlier.right < stripBounds.left
+          && stripBounds.right < later.left && later.right < date.left
+          && [earlier, stripBounds, later].every(box => Math.abs(box.top - date.top) < 1 && box.height === controlHeight),
+        stripHidden: stripBounds.width === 0 && arrows.every(node => getComputedStyle(node).display === 'none'),
         columns: getComputedStyle(summary.querySelector('[data-performance-figures]')).gridTemplateColumns.split(' ').length };
     });
-    assert(toolbar.sameRow && toolbar.ordered && toolbar.labeled && toolbar.fullWidthSearch && toolbar.replacesStrip
+    assert(toolbar.sameRow && toolbar.ordered && toolbar.labeled && toolbar.fullWidthSearch
+      && (width >= 1024 ? toolbar.stripVisible && toolbar.stripOrdered : toolbar.stripHidden)
       && toolbar.columns === (width >= 1024 ? 6 : 3),
     `${mode}/${width}: League, calendar, Advanced Filters, performance and search ${JSON.stringify(toolbar)}`);
     assert(await page.locator('[data-fixture-id]').count() === 50, 'First page shows fifty available matches');
@@ -126,6 +136,20 @@ async function verifyUnifiedMatchFilters(page) {
     assert(/^[A-Z]{3} \d{2}-[A-Z][a-z]{2}-\d{4}$/u.test(await page.locator('[data-feed-performance-section] [data-performance-period]').innerText()),
       'Matches performance starts with the weekday and uses a date without the zone suffix');
     if (width === 390 || width === 1440) {
+      const calendar = form.locator('[data-feed-calendar]');
+      if (width === 1440) {
+        const strip = form.locator('[data-feed-toolbar] [data-date-strip-days]');
+        const beforeScroll = await strip.evaluate(list => list.scrollLeft);
+        await form.locator('[data-feed-toolbar] [data-date-strip-arrow]').last().click();
+        await page.waitForFunction(before => document.querySelector('[data-feed-toolbar] [data-date-strip-days]').scrollLeft > before, beforeScroll);
+      }
+      await calendar.press('Enter');
+      await page.waitForFunction(() => {
+        const id = document.querySelector('[data-feed-calendar]')?.getAttribute('aria-controls');
+        return id && document.getElementById(id)?.contains(document.activeElement);
+      });
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => document.activeElement?.matches('[data-feed-calendar]'));
       const card = page.locator('[data-fixture-id]').first();
       const background = await card.evaluate(node => getComputedStyle(node).backgroundColor);
       const header = await page.locator('[data-feed-group-header]').first().evaluate(node => getComputedStyle(node).backgroundColor);
@@ -367,7 +391,24 @@ async function verifyUnifiedMatchFilters(page) {
       const france = list.locator('[role="option"][data-select-option="france"]');
       const england = list.locator('[role="option"][data-select-option="england"]');
       await trigger.click();
-      await search.fill('Ligue 1'); await france.click();
+      await search.fill('Ligue 1');
+      if (width === 390) {
+        const controlHeight = (await trigger.boundingBox()).height;
+        await page.setViewportSize({ width, height: 240 });
+        await search.fill('France');
+        await page.waitForFunction(() => {
+          const popup = document.querySelector('[data-feed-toolbar] [data-select-popup]');
+          const options = popup?.querySelector('[role="listbox"]');
+          if (!popup || !options) return false;
+          const option = options.querySelector('[data-select-option="france"]');
+          const input = popup.querySelector('input[type="search"]');
+          return option && input === document.activeElement && options.clientHeight >= option.getBoundingClientRect().height;
+        });
+        assert((await trigger.boundingBox()).height === controlHeight, 'The focused League trigger keeps the shared control height');
+        await page.setViewportSize({ width, height: 900 });
+        await search.fill('Ligue 1');
+      }
+      await france.click();
       await search.press('Escape'); await picker.waitFor({ state: 'hidden' });
       assert(page.url() === beforeLeague && await trigger.evaluate(node => node === document.activeElement),
         'Escaping the League draft preserves the active page and restores trigger focus');

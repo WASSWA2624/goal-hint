@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { hashFeedContinuation, supportsFeedContinuation } from '../src/domain/feed-continuation.ts';
-import { appendFeedPage, applyServerFeedPage, checkedFeedPage, checkedFeedWindow, continueFeedPages, FeedPaginationError, feedPageApiHref, feedPageHref, feedWindowApiHref, initialLoadedFeed, observeFeedPage, replaceFeedPages, supportsFeedWindow } from '../src/domain/feed-pagination.ts';
+import { appendFeedPage, applyServerFeedPage, checkedFeedPage, checkedFeedWindow, continueFeedPages, FeedPaginationError, feedPageApiHref, feedPageHref, feedWindowApiHref, initialLoadedFeed, needsOrderedFeedRefresh, observeFeedPage, replaceFeedPages, supportsFeedWindow } from '../src/domain/feed-pagination.ts';
 import { checkedFeedPerformance, feedPerformanceApiHref } from '../src/domain/feed-performance-summary.ts';
 import { readJson } from '../src/state/refresh-base.ts';
 import { readRefreshFeedContinuation, readRefreshFeedWindow } from '../src/state/refresh-api.ts';
@@ -307,6 +307,19 @@ test('passive browsing rotates one loaded page and accepts observations only for
   assert.equal(observed.data.paginationVersion, version);
   assert.equal(observed.data.nextPage, original.data.nextPage);
   assert.equal(observeFeedPage(observed, original.data), observed);
+});
+
+test('fixed-date Live, with a different sort, replaces membership across all loaded pages', () => {
+  const applied = query('date=' + today + '&status=live&sort=kickoff&dir=asc');
+  const original = appendFeedPage(initialLoadedFeed(page(1, ['a', 'b'])), page(2, ['c', 'd']));
+  assert.equal(needsOrderedFeedRefresh(applied, original.data), true);
+  assert.equal(needsOrderedFeedRefresh({ ...applied, status: 'all' }, original.data), false);
+  const next = replaceFeedPages(original, [
+    page(1, ['a', 'c'], otherVersion, { asOf: now + 10 }),
+    page(2, ['d', 'e'], otherVersion, { asOf: now + 10 }),
+  ]);
+  assert.deepEqual(next.records.map(({ fixtureId }) => fixtureId), ['a', 'c', 'd', 'e']);
+  assert.equal(next.pages, 2);
 });
 
 test('a rotated member page confirms newer premium outcome counts without changing loaded membership', () => {

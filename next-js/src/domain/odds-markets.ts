@@ -1,3 +1,4 @@
+import { resultTotal25MarketKey } from "./goal-market-definitions.ts";
 import { marketRules, type MarketFamily, type MarketSelection } from "./markets.ts";
 import { deMargin, DE_MARGIN_METHOD, oddsDisplayHundredths, parseDecimalOdds, type DecimalOdds } from "./odds.ts";
 
@@ -52,6 +53,19 @@ export const fullTimeTeamTotalOddsMapping = Object.freeze({
   home: Object.freeze({ betId: 16, betName: "Total - Home" }),
   away: Object.freeze({ betId: 17, betName: "Total - Away" }),
 });
+
+// Sealed pre-match catalog and offers confirm these six exact labels.
+export const resultTotal25OddsMapping = Object.freeze({ betId: 25, betName: "Result/Total Goals", labels: Object.freeze({
+  "home-over": "Home/Over 2.5", "home-under": "Home/Under 2.5",
+  "draw-over": "Draw/Over 2.5", "draw-under": "Draw/Under 2.5",
+  "away-over": "Away/Over 2.5", "away-under": "Away/Under 2.5",
+}) });
+
+export function combinationOddsBinding(marketKey: string, pickKey: string) {
+  if (marketKey !== resultTotal25MarketKey || !Object.hasOwn(resultTotal25OddsMapping.labels, pickKey)) return null;
+  const { betId, betName, labels } = resultTotal25OddsMapping;
+  return { betId, betName, label: labels[pickKey as keyof typeof labels], terms: "binary" as const };
+}
 
 export type OddsBetObservation = Readonly<{
   betId: number;

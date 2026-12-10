@@ -142,16 +142,19 @@ export const LEGACY_LOCAL_FIRST_GOAL_EVALUATION_PROFILE = "local-regulation-coun
 export const LOCAL_FIRST_GOAL_EVALUATION_PROFILE = "local-regulation-count-v2";
 export const LOCAL_FIRST_SCORE_GOAL_EVALUATION_PROFILE = "local-regulation-score-v1";
 export const COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE = "local-regulation-score-v2";
+export const SUPPORTED_REGULATION_GOAL_EVALUATION_PROFILE = "local-regulation-score-v3";
 export const localFirstGoalEvaluationProfiles = [LEGACY_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, LOCAL_FIRST_GOAL_EVALUATION_PROFILE,
-  LOCAL_FIRST_SCORE_GOAL_EVALUATION_PROFILE, COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE] as const;
+  LOCAL_FIRST_SCORE_GOAL_EVALUATION_PROFILE, COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE,
+  SUPPORTED_REGULATION_GOAL_EVALUATION_PROFILE] as const;
 export type LocalFirstGoalEvaluationProfile = typeof localFirstGoalEvaluationProfiles[number];
 const additionalFullTimeTotals = [5, 5.25].map((line) => registered("total-goals", goalTotalsMarket(line, "total", "full-time", "asian")));
 const additionalFullTimeTeamTotals = sides.flatMap((team) =>
   [5, 5.25].map((line) => registered("team-goals", goalTotalsMarket(line, team, "full-time", "asian"))));
 
 /** The totals range changes forecast admission only, scoped to the sealed profile. */
-export function isEligibleLocalFirstGoalDefinition({ period, selections }: GoalMarketDefinition,
+export function isEligibleLocalFirstGoalDefinition({ key, period, selections }: GoalMarketDefinition,
   profile: LocalFirstGoalEvaluationProfile = LOCAL_FIRST_GOAL_EVALUATION_PROFILE) {
+  if (profile === SUPPORTED_REGULATION_GOAL_EVALUATION_PROFILE) return isSupportedRegulationGoalMarket(key);
   return profile === COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE || period !== "full-time" || selections.every(({ rule }) =>
     (rule.kind !== "total" && rule.kind !== "asian-total") ||
     (profile === LEGACY_LOCAL_FIRST_GOAL_EVALUATION_PROFILE && rule.metric !== "total") ||
@@ -227,9 +230,29 @@ const regulationOnlyFamilies = new Set<RegisteredMarketFamily>(["half-time-full-
 const baseRegulationKeys = new Set(["goal:full-time:result", "goal:full-time:double-chance", "goal:full-time:btts"]);
 const completeRegulationScoreDefinitions = Object.freeze(localFirstForecastGoalMarkets.flatMap(({ family, definition }) =>
   definition.period === "full-time" && !regulationOnlyFamilies.has(family) && !baseRegulationKeys.has(definition.key) ? [definition] : []));
+export const resultTotal25MarketKey = "goal:full-time:combination:result:total:2.5";
+export const doubleChanceTotal25MarketKey = "goal:full-time:combination:double-chance:total:2.5";
+const supportedRegulationGoalMarketKeys = new Set([
+  ...baseRegulationKeys,
+  ...metrics.flatMap((metric) => binaryTotalLines.map((line) => goalTotalsMarket(line, metric).key)),
+  doubleChanceTotal25MarketKey,
+  resultTotal25MarketKey,
+]);
+
+export function isSupportedRegulationGoalMarket(marketKey: string): boolean {
+  return supportedRegulationGoalMarketKeys.has(marketKey);
+}
+
+/** Active forecast catalogue. The broader registry continues to hydrate sealed history. */
+export const supportedRegulationGoalMarkets = Object.freeze(localFirstForecastGoalMarkets.filter(({ definition }) =>
+  isSupportedRegulationGoalMarket(definition.key)));
+const supportedRegulationScoreDefinitions = Object.freeze(supportedRegulationGoalMarkets.flatMap(({ definition }) =>
+  baseRegulationKeys.has(definition.key) ? [] : [definition]));
+
 const previouslyPublishedKeys = new Set(localFirstGoalMarketDefinitions.map(({ key }) => key));
 export const localFirstRegulationScoreMarketDefinitions = Object.freeze(regulationScoreDefinitions.filter(({ key }) => !previouslyPublishedKeys.has(key)));
 export function goalDefinitionsForLocalFirstProfile(profile: LocalFirstGoalEvaluationProfile) {
+  if (profile === SUPPORTED_REGULATION_GOAL_EVALUATION_PROFILE) return supportedRegulationScoreDefinitions;
   if (profile === COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE) return completeRegulationScoreDefinitions;
   if (profile === LOCAL_FIRST_SCORE_GOAL_EVALUATION_PROFILE) return regulationScoreDefinitions;
   return profile === LEGACY_LOCAL_FIRST_GOAL_EVALUATION_PROFILE ? legacyLocalFirstGoalMarketDefinitions : localFirstGoalMarketDefinitions;
@@ -238,6 +261,7 @@ export function goalDefinitionsForLocalFirstProfile(profile: LocalFirstGoalEvalu
 /** Reviewed modeled instances of the shared registry. Model qualification and
  * observed offers still determine the available output for each fixture. */
 export function registeredForecastGoalMarkets(localFirst: boolean | LocalFirstGoalEvaluationProfile = false): readonly RegisteredGoalMarketDefinition[] {
+  if (localFirst === SUPPORTED_REGULATION_GOAL_EVALUATION_PROFILE) return supportedRegulationGoalMarkets;
   if (localFirst === LEGACY_LOCAL_FIRST_GOAL_EVALUATION_PROFILE) return legacyLocalFirstForecastGoalMarkets;
   return localFirst ? localFirstForecastGoalMarkets : forecastGoalMarkets;
 }

@@ -1,6 +1,7 @@
 import type { Messages } from "@/i18n/messages";
 import { getReportingDayBounds, type ReportingDate } from "../../domain/calendar.ts";
-import { marketDisplayName, marketDisplayPick, slipMarketDisplayContext } from "../../domain/prediction-label.ts";
+import { marketDisplayName, marketDisplayPick } from "../../domain/prediction-label.ts";
+import { slipMarketDisplayContext } from "../../domain/slip-market-display.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
 import type { SlipSelection } from "../../domain/slip-builder.ts";
 import { resolveLocale } from "../../i18n/locales.ts";

@@ -7,14 +7,13 @@ import { nextLoadedPage } from "@/domain/browse-period";
 import { hashFeedContinuation, supportsFeedContinuation } from "@/domain/feed-continuation";
 import { restoredLiveFeedSearch } from "@/domain/feed-live-search";
 import type { FeedCheckpoint } from "@/domain/feed-navigation";
-import { applyServerFeedPage, continueFeedPages, FeedPaginationError, initialLoadedFeed, observeFeedPage, replaceFeedPages, supportsFeedWindow, type LoadedFeed } from "@/domain/feed-pagination";
+import { applyServerFeedPage, continueFeedPages, FeedPaginationError, initialLoadedFeed, needsOrderedFeedRefresh, observeFeedPage, replaceFeedPages, supportsFeedWindow, type LoadedFeed } from "@/domain/feed-pagination";
 import { feedQueryHref, feedQueryKey, type FeedQuery } from "@/domain/feed-query";
 import { feedRowNumber } from "@/domain/feed-presentation";
 import type { MatchFeedResponse } from "@/domain/match-feed";
 import { createMessages } from "@/i18n/messages";
 import { consumeRefresh, readRefreshFeedContinuation, readRefreshFeedPage, readRefreshFeedWindow, refreshApi } from "@/state/refresh-api";
 import { useAppDispatch } from "@/state/hooks";
-import { isRollingMatchDay } from "@/domain/feed-query";
 import { acceptRun, feedRefreshInterval, liveRefreshRules } from "@/domain/live-refresh";
 import { startRequestDeadline } from "@/domain/request-deadline";
 import { ensureFeedEntry, restoreFeedCheckpoint, saveFeedCheckpoint } from "./feed-restoration";
@@ -91,6 +90,8 @@ export function useFeedPagination({ query, today, data, enabled, onStatus }: {
       paginationVersion: current.data.paginationVersion, createdAt: Date.now() });
   }, [href, queryKey]);
   const focusAndSave = useCallback((target: FocusTarget) => {
+    // A restored checkpoint must not pull focus out of a dialog the visitor just opened.
+    if (document.activeElement?.closest('[aria-modal="true"], dialog[open]')) { save(); return; }
     const article = target.fixtureId ? root.current?.querySelector<HTMLElement>(`[data-fixture-id="${CSS.escape(target.fixtureId)}"]`) : null;
     const focus = target.retry ? root.current?.querySelector<HTMLElement>("[data-pagination-retry]")
       : target.checkpoint ? article?.querySelector<HTMLElement>("[data-match-analysis-link]") ?? article?.querySelector<HTMLElement>("a") ?? root.current
@@ -145,7 +146,7 @@ export function useFeedPagination({ query, today, data, enabled, onStatus }: {
       try {
         const current = viewRef.current;
         let next: LoadedFeed;
-        const refreshOrderedWindow = mode === "background" && (applied.sort.by === "live-first" || base.data.wonFirst === true || isRollingMatchDay(applied));
+        const refreshOrderedWindow = mode === "background" && needsOrderedFeedRefresh(applied, base.data);
         if (mode === "append") {
           const through = base.data.nextPage;
           const hash = through !== null && !rebaseAppend && globalThis.crypto?.subtle

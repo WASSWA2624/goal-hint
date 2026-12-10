@@ -142,7 +142,11 @@ def verify_filter_form(visible, name):
     league_button = match(r'<button\b[^>]*aria-label="League: (?:All leagues|\d+ selected)"[^>]*>', toolbar)
     calendar_button = match(r'<button\b[^>]*data-feed-calendar[^>]*>', toolbar)
     assert league_button.start() < calendar_button.start() < toolbar.index("data-search-filters")
-    no_match(r'data-date-strip-days|aria-label="(?:Earlier|Later) days"', toolbar)
+    earlier = match(r'aria-label="Earlier days"', toolbar)
+    days = match(r'data-date-strip-days', toolbar)
+    later = match(r'aria-label="Later days"', toolbar)
+    assert league_button.start() < earlier.start() < days.start() < later.start() < calendar_button.start()
+    match(r'aria-label="Open calendar\. Selected date(?:s)?: [^"]+\d{4}"', calendar_button.group())
     if "data-feed-performance-section" in filter_form:
         assert filter_form.index("data-feed-performance-section") < filter_form.index("data-feed-toolbar")
     market_trigger = match(r'<button\b[^>]*data-market-trigger="[^"]*"[^>]*>[\s\S]*?<span>Markets</span></button>', filter_form).group()

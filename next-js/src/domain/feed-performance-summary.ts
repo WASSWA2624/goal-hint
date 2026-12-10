@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { contentAccessSchema } from "./content-access.ts";
 import { FeedPaginationError, feedPageApiHref } from "./feed-pagination.ts";
-import { feedQueryRules, matchesOddsScope, searchesPredictionOutcomes, type FeedQuery } from "./feed-query.ts";
+import { feedQueryRules, searchesPredictionOutcomes, type FeedQuery } from "./feed-query.ts";
 import type { ReportingDate } from "./calendar.ts";
 import { feedPerformanceSchema, type MatchFeedResponse } from "./match-feed.ts";
 
@@ -81,8 +81,13 @@ export function retainedFeedPerformance(seed: FeedPerformanceSeed | null | undef
 export function performanceFeedQuery(query: FeedQuery): FeedQuery {
   const scope = { ...query };
   delete scope.result;
-  return { ...(query.picks === "forecast" || query.includeScheduled ? matchesOddsScope(scope, true) : scope),
-    page: 1, pageSize: feedQueryRules.pageSize, sort: { by: "kickoff", direction: "desc" } };
+  if (scope.picks === "forecast" || scope.includeScheduled) {
+    scope.picks = "best";
+    scope.pricedFixturesOnly = true;
+    delete scope.oddsRequired;
+    delete scope.includeScheduled;
+  }
+  return { ...scope, page: 1, pageSize: feedQueryRules.pageSize, sort: { by: "kickoff", direction: "desc" } };
 }
 
 /** Drill into the cohort represented by the figures, retaining its other filters. */
