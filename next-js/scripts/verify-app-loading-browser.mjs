@@ -63,6 +63,46 @@ export async function verifyLogoutProgress(browser, origin) {
   return results;
 }
 
+/** A held calendar chunk must not reveal the enclosing Matches loading fallback. */
+export async function verifyCalendarProgress(browser, origin) {
+  const results = [];
+  const appScript = url => url.origin === origin && url.pathname.startsWith('/_next/static/') && url.pathname.endsWith('.js');
+  for (const { theme, width, mobile } of [{ theme: 'light', width: 1440, mobile: false }, { theme: 'dark', width: 390, mobile: true }]) {
+    const page = await browser.newPage({ viewport: { width, height: 850 }, isMobile: mobile, hasTouch: mobile, serviceWorkers: 'block' });
+    const chunk = Promise.withResolvers();
+    try {
+      await page.addInitScript(mode => localStorage.setItem('goal-hint-theme', mode), theme);
+      await page.goto(`${origin}/browser-matches`);
+      const fixture = page.locator('[data-fixture-id]:visible').first();
+      const trigger = page.locator('[data-feed-calendar]:visible');
+      const progress = page.getByRole('progressbar', { name: /loading/i });
+      await page.locator('[data-feed-filters] [data-criteria-dialog][data-enhanced="true"]').first().waitFor({ state: 'attached' });
+      await fixture.waitFor();
+      await progress.waitFor({ state: 'hidden' });
+      await page.route(appScript, async route => { await chunk.promise; await route.continue(); });
+      const requested = page.waitForRequest(request => appScript(new URL(request.url())), { timeout: 10_000 });
+      await trigger.click();
+      await requested;
+      // Hold the first-use module long enough for an enclosing Suspense fallback to paint.
+      await page.waitForTimeout(600);
+      if (await progress.count() || !await fixture.isVisible() || await page.locator('[data-matches-loading]:visible').count()) {
+        throw new Error('A pending calendar chunk revealed Matches loading or hid the accepted fixture list.');
+      }
+      chunk.resolve();
+      const dates = page.getByRole('dialog', { name: 'Choose dates', exact: true });
+      await dates.getByRole('button', { name: 'Previous month', exact: true }).click();
+      if (await progress.count()) throw new Error('Browsing calendar months started app progress.');
+      await page.keyboard.press('Escape');
+      await dates.waitFor({ state: 'hidden' });
+      results.push({ theme, width, isolatedCalendar: true });
+    } finally {
+      chunk.resolve();
+      await page.close();
+    }
+  }
+  return results;
+}
+
 /** Verify the clean browser route separately from the server-rendered crawler fixture. */
 export async function verifyBrowserMatches(page, origin) {
   const assert = (condition, message) => { if (!condition) throw new Error(message); };

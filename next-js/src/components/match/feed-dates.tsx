@@ -3,7 +3,7 @@
 import { DateTimeField } from "@/components/ui/date-time-field";
 import Link from "@/components/navigation/navigation-link";
 import dynamic from "next/dynamic";
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { Suspense, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import styled, { css } from "styled-components";
 import { CalendarIcon, ChevronLeftIcon, ChevronRightIcon, Icon } from "@/components/ui/icons";
 import { controlRow } from "@/components/ui/control-layout";
@@ -402,11 +402,13 @@ export function DateStrip({ locale, today, from, to, hrefForDay, onDatesChange, 
     </CalendarButton>
     {filters}
   </DateNavigation>
-    {calendarOpen && <DateCalendar id={calendarId} presentation={draft ? "dialog" : "responsive"} locale={locale}
-      today={today} from={startDate} to={endDate} onClose={closeCalendar}
-      onApply={(from, to) => {
-        closeCalendar();
-        onDatesChange(from, to);
-      }} />}
+    {calendarOpen && <Suspense fallback={null}>
+      <DateCalendar id={calendarId} presentation={draft ? "dialog" : "responsive"} locale={locale}
+        today={today} from={startDate} to={endDate} onClose={closeCalendar}
+        onApply={(from, to) => {
+          closeCalendar();
+          onDatesChange(from, to);
+        }} />
+    </Suspense>}
   </>;
 }
