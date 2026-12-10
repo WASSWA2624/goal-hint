@@ -22,7 +22,8 @@ import { flutterwaveCheckoutPublished, subscriptionCheckoutPublished } from "./s
 import { lockCheckoutSettings, lockSettings, settingsServiceFor } from "./settings.ts";
 import { appendWalletEntry, lockedCredit } from "./wallet.ts";
 import { takeMemberLimit, memberRateRules } from "./rate-limit.ts";
-import { flutterwaveReference, flutterwaveSessionMinutes, flutterwaveTransactionId, validFlutterwaveCheckoutUrl, type FlutterwaveClient } from "./flutterwave.ts";
+import { FlutterwaveStartRefused, flutterwaveReference, flutterwaveSessionMinutes, flutterwaveTransactionId, validFlutterwaveCheckoutUrl, type FlutterwaveClient } from "./flutterwave.ts";
+import { activeHostedCheckoutWhere, hostedPending } from "./hosted-checkout.ts";
 import { flutterwaveReturnUrl } from "./flutterwave-navigation.ts";
 import { flutterwaveNetwork, validFlutterwaveAuthorizationUrl, type FlutterwaveMode } from "../../domain/flutterwave-checkout.ts";
 import { maskPhone } from "../../domain/phone.ts";
@@ -35,8 +36,8 @@ const fail = (message: string, code?: string): Result<never> => ({ ok: false, me
 const open = (status: string) => (checkoutOpenStatuses as readonly string[]).includes(status);
 const claimsSelect = { id: true, amountUgx: true, paidAt: true, receipt: true, withdrawn: true } as const;
 const hostedSessionMs = flutterwaveSessionMinutes * 60_000;
-const hostedPending = "provider-pending";
 const providerActor = "flutterwave";
+const clearHandoff = { checkoutUrl: null, checkoutUrlExpiresAt: null, checkoutLease: null, checkoutLeaseUntil: null };
 const codeLifetimeMs = 5 * 60_000;
 const resendDelayMs = 60_000;
 const verificationFailed = () => fail("The SMS code is invalid or expired. Check the code or request a new one.", "invalid-code");
@@ -54,12 +55,8 @@ function hostedLink(row: PaymentSubmission, at: Date, mode?: FlutterwaveMode): s
 }
 
 function hostedExpired(row: PaymentSubmission, at: Date): boolean {
-  return row.method === "flw" && row.status === hostedPending && !row.reservationActive && !row.amountReceivedUgx && !hostedLink(row, at) && !(row.checkoutLeaseUntil && row.checkoutLeaseUntil > at);
-}
-
-export function activeHostedCheckoutWhere(accountId: string, at: Date): Prisma.PaymentSubmissionWhereInput {
-  return { accountId, method: "flw", status: { in: [hostedPending, "cancelled", "rejected"] },
-    OR: [{ checkoutUrlExpiresAt: { gt: at } }, { checkoutLeaseUntil: { gt: at } }, { reservationActive: true }, { amountReceivedUgx: { gt: 0 } }] };
+  return row.method === "flw" && row.payerRoute === null && row.status === hostedPending && !row.reservationActive
+    && !row.amountReceivedUgx && !hostedLink(row, at) && !(row.checkoutLeaseUntil && row.checkoutLeaseUntil > at);
 }
 
 export async function paymentEvent(tx: Tx, submissionId: string, action: string, actor: string, at: Date,
@@ -104,7 +101,7 @@ async function requestView(tx: Tx, row: PaymentSubmission, at = new Date(), host
   }) : null;
   const expired = hostedExpired(row, at);
   const totalUgx = row.method === "flw" ? row.claimedAmountUgx + row.walletUgx : row.priceUgx;
-  const decisionActor = row.method === "flw" ? "provider" : row.decidedBy === "member" ? "member"
+  const decisionActor = row.method === "flw" && row.decidedBy !== "system" ? "provider" : row.decidedBy === "member" ? "member"
     : row.decidedBy === "system" || row.decidedBy?.startsWith("system:") ? "system" : row.decidedBy ? "admin" : null;
   return { id: row.id, reference: formatPaymentReference(row.reference), status: expired ? "cancelled" : row.status, purpose: row.purpose, method: row.method ?? row.claimedNetwork,
     planId: row.planId, planName: row.planName, priceUgx: row.priceUgx, durationDays: row.durationDays ?? 0, walletUgx: row.walletUgx, referralDays: row.referralDays,
@@ -183,22 +180,58 @@ export function createCheckout({ database, config, flutterwave, sms, now = Date.
     return { ok: true, value: { ...value, quoteKey: config.key("checkout-quote", JSON.stringify([accountId, termsNotice.reviewedOn, value])) } };
   }
 
+  async function closeUnstartedFlutterwave(row: PaymentSubmission, lease: string, evidence: "refused" | "missing", checkedAt?: Date) {
+    const status = evidence === "refused" ? "rejected" : "cancelled";
+    const actor = evidence === "refused" ? providerActor : "system";
+    return run(async (tx, at) => {
+      await lockMemberAccount(tx, row.accountId);
+      const closed = await tx.paymentSubmission.updateMany({ where: {
+        id: row.id, accountId: row.accountId, method: "flw", status: hostedPending, checkoutLease: lease,
+        checkoutUrl: null, transactionRef: null, amountReceivedUgx: null,
+        ...(checkedAt ? { checkoutLeaseUntil: { lte: checkedAt } } : {}),
+      }, data: { ...clearHandoff, status, decidedAt: at, decidedBy: actor, reservationActive: false, reservationUntil: null,
+        rejectReason: evidence === "refused" ? "other" : null,
+        rejectText: evidence === "refused" ? "Flutterwave refused to start this payment." : "Flutterwave reported no transaction for this payment before authorization.",
+        revision: { increment: 1 } } });
+      if (closed.count) await paymentEvent(tx, row.id, "provider_payment_closed", actor, at, status, undefined, { startOutcome: evidence });
+      const current = await tx.paymentSubmission.findUniqueOrThrow({ where: { id: row.id }, select: { status: true } });
+      return { requestId: row.id, status: current.status };
+    });
+  }
+
   async function reconcileFlutterwave(reference: string, transactionId?: string): Promise<{ requestId: string; status: string } | null> {
     if (!flutterwave || !flutterwaveReference.safeParse(reference).success) return null;
     const candidate = await database.query(tx => tx.paymentSubmission.findUnique({ where: { id: reference } }));
     if (!candidate || candidate.method !== "flw" || candidate.workflowVersion !== 2) return null;
-    const current = { requestId: candidate.id, status: hostedExpired(candidate, new Date(now())) ? "cancelled" : candidate.status };
+    const checkedAt = new Date(now());
+    const current = { requestId: candidate.id, status: hostedExpired(candidate, checkedAt) ? "cancelled" : candidate.status };
     const settled = (status: string) => ["approved", "reversed", "provider-credit"].includes(status);
     if (settled(candidate.status)) return current;
-    const verified = await flutterwave.client.verify(reference, transactionId);
-    if (!verified || !flutterwaveTransactionId.safeParse(verified.id).success || verified.reference !== candidate.id
-      || transactionId && verified.id !== transactionId || verified.currency !== "UGX" || verified.amountUgx !== candidate.claimedAmountUgx)
+    const lookup = await flutterwave.client.lookup(reference, transactionId);
+    if (lookup.kind !== "found") {
+      // With no link ever issued, a provider reference miss after our full handoff window can end the local hold.
+      // The request remains eligible for exact late settlement under its original reference.
+      if (lookup.kind === "missing" && !transactionId && candidate.payerRoute && candidate.checkoutLease
+        && candidate.checkoutLeaseUntil && candidate.checkoutLeaseUntil <= checkedAt && !candidate.transactionRef)
+        return closeUnstartedFlutterwave(candidate, candidate.checkoutLease, "missing", checkedAt);
+      return current;
+    }
+    const verified = lookup.transaction;
+    if (!flutterwaveTransactionId.safeParse(verified.id).success || verified.reference !== candidate.id || transactionId && verified.id !== transactionId)
       return current;
     const verifiedStatus = verified.status.toLowerCase();
     const failureStatus = verifiedStatus === "failed" ? "rejected" : ["cancelled", "canceled"].includes(verifiedStatus) ? "cancelled" : null;
-    if (verifiedStatus !== "successful" && !failureStatus) return current;
-    if (!failureStatus && (candidate.payerRoute !== null || verified.chargedAmountUgx !== undefined)
-      && verified.chargedAmountUgx !== candidate.claimedAmountUgx) return current;
+    const cashMatches = failureStatus !== null || verified.chargedAmountUgx === candidate.claimedAmountUgx
+      || candidate.payerRoute === null && verified.chargedAmountUgx === undefined;
+    const exact = verified.currency === "UGX" && verified.amountUgx === candidate.claimedAmountUgx && cashMatches;
+    if (!exact || verifiedStatus !== "successful" && !failureStatus) {
+      if (candidate.payerRoute && candidate.checkoutLease && !candidate.transactionRef) await run(async (tx) => {
+        await lockMemberAccount(tx, candidate.accountId);
+        await tx.paymentSubmission.updateMany({ where: { id: candidate.id, checkoutLease: candidate.checkoutLease,
+          status: hostedPending, transactionRef: null }, data: { transactionRef: verified.id } });
+      });
+      return current;
+    }
     return run(async (tx, at) => {
       const account = await lockMemberAccount(tx, candidate.accountId);
       await lockSettings(tx, providerActor, at);
@@ -230,7 +263,6 @@ export function createCheckout({ database, config, flutterwave, sms, now = Date.
         await tx.paymentReceiptClaim.create({ data: { id: randomUUID(), submissionId: row.id, receiptId,
           amountUgx: verified.amountUgx, paidAt, createdAt: at } });
       }
-      const clearHandoff = { checkoutUrl: null, checkoutUrlExpiresAt: null, checkoutLease: null, checkoutLeaseUntil: null };
       if (row.reservationActive) await tx.paymentSubmission.update({ where: { id: row.id }, data: { reservationActive: false, reservationUntil: null } });
       const available = await checkoutBalances(tx, row.accountId);
       const creditOnly = row.purpose === "plan" && (available.availableWalletUgx < row.walletUgx || available.availableReferralDays < row.referralDays);
@@ -341,11 +373,17 @@ export function createCheckout({ database, config, flutterwave, sms, now = Date.
     const { row, lease } = ready.value;
     let checkoutUrl = hostedLink(row, new Date(now()), flutterwave.mode);
     if (ready.value.lease) {
+      if (row.checkoutLeaseUntil && +row.checkoutLeaseUntil <= now())
+        return fail("Flutterwave could not open checkout. Check payment status before retrying.", "provider-pending");
       try {
         checkoutUrl = await flutterwave.client.create({ reference: row.id, amountUgx: row.claimedAmountUgx,
           email: ready.value.receiptEmail, phone: ready.value.phone, network,
           redirectUrl: flutterwaveReturnUrl(origin, row.id, input.returnTo, config.key, row.purpose === "topup") });
-      } catch {
+      } catch (error) {
+        if (error instanceof FlutterwaveStartRefused) {
+          const closed = await closeUnstartedFlutterwave(row, ready.value.lease, "refused");
+          if (closed.status === "rejected") return fail(error.message, "provider-closed");
+        }
         // A timed-out POST may already have opened a charge. Keep its reference for verification and never POST it again.
         return fail("Flutterwave could not open checkout. Check payment status before retrying.", "provider-pending");
       }
@@ -355,7 +393,7 @@ export function createCheckout({ database, config, flutterwave, sms, now = Date.
     return run(async (tx, at) => {
       const account = await currentMember(tx, member, at);
       if (!account) return fail(authCopy.loginAgain);
-      if (lease && link) await tx.paymentSubmission.updateMany({ where: { id: row.id, checkoutLease: lease, status: hostedPending }, data: {
+      if (lease && link) await tx.paymentSubmission.updateMany({ where: { id: row.id, checkoutLease: lease, checkoutLeaseUntil: { gt: at }, status: hostedPending }, data: {
         checkoutUrl: link, checkoutUrlExpiresAt: new Date(+at + hostedSessionMs), checkoutLease: null, checkoutLeaseUntil: null,
       } });
       const saved = await tx.paymentSubmission.findUniqueOrThrow({ where: { id: row.id } });

@@ -43,7 +43,8 @@ test("automatic checkout on isolated MySQL", { timeout: 600_000 }, async t => {
     selection, requestKey, quoteKey: quote.quoteKey, confirmed: true, network, origin: "http://localhost:3000",
   });
   const verified = new Map(), charges = [], messages = [];
-  let deliveryFails = false, transportInterrupted = false;
+  const referenceMissing = { status: "error", message: "No transaction was found for this id", data: null };
+  let deliveryFails = false, transportInterrupted = false, chargeRejected = false, verificationFailure = null;
   const sms = createYoolaMessaging({ env: { YOOLA_SMS_API_KEY: "fixture" }, fetch: async (url, init) => {
     assert.equal(url, "https://yoolasms.com/api/v1/send");
     const message = JSON.parse(init.body);
@@ -55,11 +56,14 @@ test("automatic checkout on isolated MySQL", { timeout: 600_000 }, async t => {
     if (init.method === "POST") {
       charges.push(JSON.parse(init.body));
       if (transportInterrupted) throw new Error("Interrupted fixture transport");
+      if (chargeRejected) return Response.json({ status: "error", message: "Authorization required", data: null }, { status: 401 });
       return Response.json({ status: "success", meta: { authorization: { mode: "redirect", redirect: authorization } } });
     }
     const result = verified.get(url.searchParams.get("tx_ref"))
       ?? [...verified.values()].find(record => url.pathname === `/v3/transactions/${record.id}/verify`);
-    return result ? Response.json({ status: "success", data: result }) : new Response(null, { status: 404 });
+    if (result) return Response.json({ status: "success", data: result });
+    if (verificationFailure) return Response.json(verificationFailure.body, { status: verificationFailure.status });
+    return new Response(null, { status: 404 });
   });
   const checkout = createCheckout({ database, config, sms, now, flutterwave: { client, checkoutReady: true, mode: "sandbox" } });
   const plans = [["Starter", 1100], ["Basic", 2200], ["Pro", 5500]].map(([name, priceUgx], index) =>
@@ -165,6 +169,11 @@ test("automatic checkout on isolated MySQL", { timeout: 600_000 }, async t => {
     assert.equal(settled.row.payerRoute, "alternate");
     assert.equal(settled.row.claimedAmountUgx, 1550);
     assert.equal((await checkout.read(who)).maskedRegisteredPhone, `ending ${who.phone.slice(-3)}`);
+    verified.delete(request.id);
+    assert.equal((await successful(checkout.checkFlutterwave(who, request.id))).status, "approved");
+    assert.equal((await successful(verifyCode(who, input, challenge.challengeId))).request.status, "approved");
+    assert.equal(charges.length, before + 1);
+    assert.deepEqual(await paymentRows(request.id), settled);
   });
 
   await t.test("delivery failure, resend, number change, expiry and a stale quote do not start a charge", async () => {
@@ -222,6 +231,140 @@ test("automatic checkout on isolated MySQL", { timeout: 600_000 }, async t => {
     assert.equal(quote.amountToSend, 0);
     assert.equal((await successful(checkout.confirm(who, wallet, randomUUID(), quote.quoteKey, true))).status, "approved");
     assert.equal((await checkout.read(who)).availableWalletUgx, 900);
+  });
+
+  await t.test("a definitive charge authorization refusal immediately releases split funds", async () => {
+    const who = await member();
+    await fund(who, 1100);
+    const input = await inputFor(who, selection(plans[1], { walletUgx: 1100 }));
+    const before = charges.length;
+    try {
+      chargeRejected = true;
+      const refused = await checkout.startFlutterwave(who, input);
+      assert.equal(refused.ok, false);
+      assert.equal(refused.code, "provider-closed");
+    } finally {
+      chargeRejected = false;
+    }
+    assert.equal(charges.length, before + 1);
+    const id = charges.at(-1).tx_ref;
+    const closed = await paymentRows(id);
+    assert.equal(closed.row.status, "rejected");
+    assert.equal(closed.row.checkoutLeaseUntil, null);
+    assert.equal(closed.row.reservationActive, false);
+    assert.equal(closed.receipt.length, 0);
+    assert.equal(closed.period, 0);
+    assert.deepEqual(closed.entries, []);
+    assert.equal((await checkout.read(who)).availableWalletUgx, 1100);
+    const replay = await successful(checkout.startFlutterwave(who, input));
+    assert.equal(replay.request.id, id);
+    assert.equal(replay.request.status, "rejected");
+    assert.equal(replay.checkoutUrl, null);
+    assert.equal(charges.length, before + 1);
+  });
+
+  await t.test("only a documented reference miss after the start lease releases an unresolved split", async () => {
+    const who = await member();
+    await fund(who, 1100);
+    const input = await inputFor(who, selection(plans[1], { walletUgx: 1100 }));
+    const before = charges.length;
+    try {
+      transportInterrupted = true;
+      assert.equal((await checkout.startFlutterwave(who, input)).code, "provider-pending");
+    } finally {
+      transportInterrupted = false;
+    }
+    const id = charges.at(-1).tx_ref;
+    try {
+      verificationFailure = { status: 400, body: referenceMissing };
+      pass(29);
+      assert.equal((await successful(checkout.checkFlutterwave(who, id))).status, "provider-pending");
+      assert.equal((await checkout.read(who)).availableWalletUgx, 0);
+      pass(2);
+
+      verificationFailure = null;
+      assert.equal((await successful(checkout.checkFlutterwave(who, id))).status, "provider-pending");
+      verificationFailure = { status: 503, body: referenceMissing };
+      assert.equal((await checkout.checkFlutterwave(who, id)).code, "provider-unavailable");
+
+      verificationFailure = { status: 404, body: referenceMissing };
+      assert.equal((await checkout.reconcileFlutterwave(id, "999999")).status, "provider-pending");
+      assert.equal((await checkout.read(who)).availableWalletUgx, 0);
+
+      assert.equal((await successful(checkout.checkFlutterwave(who, id))).status, "cancelled");
+    } finally {
+      verificationFailure = null;
+    }
+    const closed = await paymentRows(id);
+    assert.equal(closed.row.checkoutLeaseUntil, null);
+    assert.equal(closed.row.reservationActive, false);
+    assert.equal(closed.receipt.length, 0);
+    assert.equal(closed.period, 0);
+    assert.deepEqual(closed.entries, []);
+    assert.equal((await checkout.read(who)).availableWalletUgx, 1100);
+    assert.equal((await successful(checkout.startFlutterwave(who, input))).request.status, "cancelled");
+    assert.equal(charges.length, before + 1);
+
+    const exact = providerRecord({ id, amountToSend: closed.row.claimedAmountUgx });
+    assert.equal((await checkout.reconcileFlutterwave(id, String(exact.id))).status, "approved");
+    assert.equal((await checkout.reconcileFlutterwave(id)).status, "approved");
+    const approved = await paymentRows(id);
+    assert.equal(approved.receipt.length, 1);
+    assert.equal(approved.receipt[0].amountUgx, 1100);
+    assert.equal(approved.period, 1);
+    assert.deepEqual(approved.entries, [{ kind: "purchase", amountUgx: -1100 }]);
+    assert.equal((await checkout.read(who)).availableWalletUgx, 0);
+  });
+
+  await t.test("a missing reference preserves a split after a pending provider transaction was observed", async () => {
+    const who = await member();
+    await fund(who, 1100);
+    const input = await inputFor(who, selection(plans[1], { walletUgx: 1100 }));
+    try {
+      transportInterrupted = true;
+      assert.equal((await checkout.startFlutterwave(who, input)).code, "provider-pending");
+    } finally {
+      transportInterrupted = false;
+    }
+    const charge = charges.at(-1), request = { id: charge.tx_ref, amountToSend: charge.amount };
+    const observed = providerRecord(request, { status: "pending", charged_amount: 0 });
+    assert.equal((await successful(checkout.checkFlutterwave(who, request.id))).status, "provider-pending");
+    verified.delete(request.id);
+    pass(31);
+    try {
+      verificationFailure = { status: 400, body: referenceMissing };
+      assert.equal((await successful(checkout.checkFlutterwave(who, request.id))).status, "provider-pending");
+    } finally {
+      verificationFailure = null;
+    }
+    assert.equal((await checkout.read(who)).availableWalletUgx, 0);
+    const pending = await paymentRows(request.id);
+    assert.equal(pending.row.reservationActive, true);
+    assert.equal(pending.receipt.length, 0);
+    assert.equal(pending.period, 0);
+    providerRecord(request, { id: observed.id });
+    assert.equal((await checkout.reconcileFlutterwave(request.id)).status, "approved");
+  });
+
+  await t.test("an expired authorization link is evidence of a started split", async () => {
+    const who = await member();
+    await fund(who, 1100);
+    const input = await inputFor(who, selection(plans[1], { walletUgx: 1100 }));
+    const { checkoutUrl, request } = await successful(checkout.startFlutterwave(who, input));
+    assert.equal(checkoutUrl, authorization);
+    pass(31);
+    try {
+      verificationFailure = { status: 400, body: referenceMissing };
+      assert.equal((await successful(checkout.checkFlutterwave(who, request.id))).status, "provider-pending");
+    } finally {
+      verificationFailure = null;
+    }
+    assert.equal((await checkout.read(who)).availableWalletUgx, 0);
+    assert.equal((await paymentRows(request.id)).row.reservationActive, true);
+    const before = charges.length;
+    const fresh = await inputFor(who, selection());
+    assert.equal((await checkout.startFlutterwave(who, fresh)).code, "provider-pending");
+    assert.equal(charges.length, before);
   });
 
   await t.test("uncertain starts keep a split hold, verified failure releases it, and late exact cash is preserved", async () => {

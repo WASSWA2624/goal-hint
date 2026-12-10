@@ -17,6 +17,7 @@ import { auditTextErrors, writeOwnerAudit, type OwnerAuditAction } from "../admi
 import type { AnalyticsConfig } from "../analytics/analytics-config.ts";
 import { DatabaseOperationError, type DatabaseRuntime } from "../database/client.ts";
 import type { AccessCode, MemberAccount, Prisma } from "../generated/prisma/client.ts";
+import { activeHostedCheckoutWhere } from "./hosted-checkout.ts";
 import { activeMemberSessionsWhere, type MemberIdentity } from "./member-sessions.ts";
 import { subscriptionCheckoutPublished } from "./sales-readiness.ts";
 import { decide, lockSettings } from "./settings.ts";
@@ -455,7 +456,8 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
           destination = await tx.memberAccount.create({ data: { id: randomUUID(), phone, createdAt: at, lastSignInAt: at } });
         }
         if (destination.id === accountId) return rollback(invalid());
-        for (const id of [accountId, destination.id].sort()) await lockMemberAccount(tx, id);
+        const accountIds = [accountId, destination.id].sort();
+        for (const id of accountIds) await lockMemberAccount(tx, id);
         const old = await tx.memberAccount.findUnique({ where: { id: accountId } });
         destination = await tx.memberAccount.findUniqueOrThrow({ where: { id: destination.id } });
         if (!old || old.blockedAt || old.erasedAt || destination.blockedAt || destination.erasedAt) return rollback(refused());
@@ -468,8 +470,9 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
           ] }, select: { id: true } });
           if (prior) return { status: "saved", destinationAccountId: destination.id };
         }
-        if (await tx.paymentSubmission.count({ where: { accountId: { in: [accountId, destination.id] }, workflowVersion: 2, OR: [
+        if (await tx.paymentSubmission.count({ where: { accountId: { in: accountIds }, workflowVersion: 2, OR: [
           { status: { in: [...checkoutOpenStatuses] } }, { receiptClaims: { some: { receipt: { verifiedAt: { not: null }, allocatedSubmissionId: null } } } },
+          ...accountIds.map(id => activeHostedCheckoutWhere(id, at)),
         ] } })) return rollback(invalid("Resolve open payment requests and unapplied receipts before changing the account number."));
         const codes = await tx.accessCode.findMany({ where: { accountId, revokedAt: null, endsAt: { gt: at } } });
         const rewards = codes.filter(code => code.source === "referral");

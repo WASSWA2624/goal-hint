@@ -15,14 +15,24 @@ export const flutterwaveTransactionId = z.union([z.string(), z.number().int().po
 export type FlutterwaveTransaction = Readonly<{
   id: string; reference: string; status: string; amountUgx: number; chargedAmountUgx?: number; currency: string; paidAt: Date | null;
 }>;
+type FlutterwaveLookup = { kind: "found"; transaction: FlutterwaveTransaction } | { kind: "missing" | "unconfirmed" };
 export type FlutterwaveClient = Readonly<{
   create(input: { reference: string; amountUgx: number; email: string; phone: string; network: FlutterwaveNetwork; redirectUrl: string }): Promise<string>;
+  lookup(reference: string, transactionId?: string): Promise<FlutterwaveLookup>;
   verify(reference: string, transactionId?: string): Promise<FlutterwaveTransaction | null>;
 }>;
+
+export class FlutterwaveStartRefused extends Error {
+  constructor() {
+    super("Flutterwave refused to start this payment.");
+    this.name = "FlutterwaveStartRefused";
+  }
+}
 
 const chargeResponse = z.object({ status: z.literal("success"), meta: z.object({
   authorization: z.object({ mode: z.literal("redirect"), redirect: z.string() }),
 }) });
+const errorResponse = z.object({ status: z.literal("error"), message: z.string(), data: z.null() });
 const verificationResponse = z.object({ status: z.literal("success"), data: z.object({
   id: flutterwaveTransactionId, tx_ref: z.string(), status: z.string(), amount: z.number().int().nonnegative(),
   charged_amount: z.number().int().nonnegative().optional(),
@@ -31,45 +41,58 @@ const verificationResponse = z.object({ status: z.literal("success"), data: z.ob
 
 /** v3 Uganda Mobile Money charges the server-supplied number and returns a provider authorization step. */
 export function createFlutterwaveClient(secretKey: string, mode: FlutterwaveMode, transport: typeof fetch = fetch): FlutterwaveClient {
+  const unavailable = () => new Error("Flutterwave is temporarily unavailable.");
   async function call(path: string, init?: RequestInit) {
     try {
       const response = await transport(new URL(path, api), {
         ...init, redirect: "error", cache: "no-store", signal: AbortSignal.timeout(9_000),
         headers: { Authorization: `Bearer ${secretKey}`, Accept: "application/json", ...init?.headers },
       });
-      if (response.status === 404 && !init) return null;
-      if (!response.ok) throw new Error();
+      if (!response.ok && ![400, 401, 404].includes(response.status)) throw unavailable();
       const body = await readLimitedBody(response, 64 * 1024, { deadlineMs: 9_000 });
-      if (!body) throw new Error();
-      return JSON.parse(new TextDecoder().decode(body)) as unknown;
-    } catch { throw new Error("Flutterwave is temporarily unavailable."); }
+      if (!body) throw unavailable();
+      return { status: response.status, ok: response.ok,
+        body: body.length ? JSON.parse(new TextDecoder().decode(body)) as unknown : null };
+    } catch { throw unavailable(); }
+  }
+
+  async function lookup(reference: string, transactionId?: string): Promise<FlutterwaveLookup> {
+    if (!flutterwaveReference.safeParse(reference).success || transactionId && !flutterwaveTransactionId.safeParse(transactionId).success)
+      return { kind: "unconfirmed" };
+    const path = transactionId ? `transactions/${transactionId}/verify`
+      : `transactions/verify_by_reference?${new URLSearchParams({ tx_ref: reference })}`;
+    const { status, ok, body } = await call(path);
+    const error = errorResponse.safeParse(body);
+    if (!transactionId && (status === 400 || status === 404) && error.success && error.data.message === "No transaction was found for this id")
+      return { kind: "missing" };
+    if (status === 404) return { kind: "unconfirmed" };
+    const response = verificationResponse.safeParse(body);
+    if (!ok || !response.success) throw unavailable();
+    const data = response.data.data;
+    return { kind: "found", transaction: { id: data.id, reference: data.tx_ref, status: data.status, amountUgx: data.amount, currency: data.currency,
+      ...(data.charged_amount === undefined ? {} : { chargedAmountUgx: data.charged_amount }),
+      paidAt: data.created_at ? new Date(data.created_at) : null } };
   }
 
   return Object.freeze({
     async create({ reference, amountUgx, email, phone, network, redirectUrl }) {
-      const response = chargeResponse.safeParse(await call("charges?type=mobile_money_uganda", {
+      const { status, ok, body } = await call("charges?type=mobile_money_uganda", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
           tx_ref: reference, amount: amountUgx, currency: "UGX", redirect_url: redirectUrl,
           email, phone_number: `+${phone}`, network: network.toUpperCase(),
         }),
-      }));
+      });
+      const error = errorResponse.safeParse(body);
+      if (status === 401 && error.success && error.data.message === "Authorization required") throw new FlutterwaveStartRefused();
+      const response = chargeResponse.safeParse(body);
       const authorization = response.success ? response.data.meta.authorization.redirect : null;
-      if (!authorization || !validFlutterwaveAuthorizationUrl(authorization, mode))
-        throw new Error("Flutterwave checkout is temporarily unavailable.");
+      if (!ok || !authorization || !validFlutterwaveAuthorizationUrl(authorization, mode)) throw new Error("Flutterwave checkout is temporarily unavailable.");
       return authorization;
     },
+    lookup,
     async verify(reference, transactionId) {
-      if (!flutterwaveReference.safeParse(reference).success || transactionId && !flutterwaveTransactionId.safeParse(transactionId).success) return null;
-      const path = transactionId ? `transactions/${transactionId}/verify`
-        : `transactions/verify_by_reference?${new URLSearchParams({ tx_ref: reference })}`;
-      const body = await call(path);
-      if (body === null) return null;
-      const response = verificationResponse.safeParse(body);
-      if (!response.success) throw new Error("Flutterwave verification is temporarily unavailable.");
-      const data = response.data.data;
-      return { id: data.id, reference: data.tx_ref, status: data.status, amountUgx: data.amount, currency: data.currency,
-        ...(data.charged_amount === undefined ? {} : { chargedAmountUgx: data.charged_amount }),
-        paidAt: data.created_at ? new Date(data.created_at) : null };
+      const result = await lookup(reference, transactionId);
+      return result.kind === "found" ? result.transaction : null;
     },
   });
 }
