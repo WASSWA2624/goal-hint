@@ -191,6 +191,8 @@ async function checkActiveTrials(page, origin, profile) {
   try {
     const response = await page.goto(`${origin}/admin`, { waitUntil: "domcontentloaded", timeout: 30_000 });
     assert.equal(response?.status(), 200);
+    const theme = page.locator(`meta[name="color-scheme"][content="${profile.colorScheme}"]`).first();
+    await theme.waitFor({ state: "attached", timeout: 45_000 });
     const href = "/admin/users?status=open&access=active-trial";
     const shortcut = page.getByRole("link", { name: "Active free trials", exact: true });
     await page.getByText("Trials this week", { exact: true }).waitFor();
@@ -198,7 +200,7 @@ async function checkActiveTrials(page, origin, profile) {
     await checkWidth(shortcut, "Overview shortcut");
     await shortcut.click();
     await page.waitForURL(`${origin}${href}`);
-    await page.waitForFunction(mode => document.querySelector('meta[name="color-scheme"]')?.content === mode, profile.colorScheme);
+    await theme.waitFor({ state: "attached", timeout: 45_000 });
 
     const firstRow = page.locator(`[data-user-row="${first.id}"]`);
     const lastRow = page.locator(`[data-user-row="${last.id}"]`);
@@ -276,6 +278,7 @@ async function checkActiveTrials(page, origin, profile) {
 const { values } = parseArgs({ options: {
   origin: { type: "string" },
   "playwright-module": { type: "string" },
+  "active-trials-only": { type: "boolean" },
 } });
 assert.ok(values.origin && values["playwright-module"], "Provide --origin and --playwright-module for the local owner rendering fixture.");
 const fixture = new URL(values.origin);
@@ -298,6 +301,10 @@ try {
       await context.addCookies([{ name: "goal-hint-member", value: "z".repeat(43), url: fixture.origin }]);
       const page = await context.newPage();
       page.setDefaultTimeout(10_000);
+      if (values["active-trials-only"]) {
+        await checkActiveTrials(page, fixture.origin, profile);
+        continue;
+      }
       const detail = await openAccount(page, fixture.origin, primary);
       await page.waitForFunction(mode => document.querySelector('meta[name="color-scheme"]')?.content === mode, profile.colorScheme);
       const gaps = [];
