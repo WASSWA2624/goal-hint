@@ -62,7 +62,7 @@ The exercise accepts every case in the table. It verifies the designated session
 
 ## Verify exact accounting and record disposition
 
-Run the verification with a SELECT-only staging connection (database `ghprod_test` on the staging host or its approved local tunnel) in `CHECKOUT_STAGING_READ_URL`. Set `GOAL_HINT_DATABASE_TLS_CA_FILE` to the approved staging certificate authority file and use the existing staging-only sandbox key in `GOAL_HINT_FLUTTERWAVE_SECRET_KEY`. Leave credentials in the private runtime environment. The command reads the existing Flutterwave transaction and opens a read-only database transaction. It never starts a charge or dispatches SMS.
+Run the verification with a SELECT-only staging connection (database `ghprod_test` on the staging host or its approved local tunnel) in `CHECKOUT_STAGING_READ_URL`. Use the existing staging trust store or set `GOAL_HINT_DATABASE_TLS_CA_FILE` when staging uses a private certificate authority. Use the existing staging-only sandbox key in `GOAL_HINT_FLUTTERWAVE_SECRET_KEY`. Leave credentials in the private runtime environment. The command reads the existing Flutterwave transaction and opens a read-only database transaction. It never starts a charge or dispatches SMS.
 
 ```sh
 node scripts/qualify-staging-checkout.mjs --validate-evidence checkout-evidence.json

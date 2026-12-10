@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
+import { isIP } from "node:net";
 import { createInterface } from "node:readline/promises";
 import { subscriptionDayMs } from "../src/domain/subscription-period.ts";
 
@@ -83,14 +84,16 @@ async function openStagingDatabase() {
   check(target.protocol === "mysql:" && target.pathname === "/ghprod_test" && target.username && !target.search && !target.hash,
     "Use the staging ghprod_test database and a read-only account.");
   const caFile = process.env.GOAL_HINT_DATABASE_TLS_CA_FILE;
-  check(caFile, "Set GOAL_HINT_DATABASE_TLS_CA_FILE to the approved staging certificate authority file.");
   const { default: mariadb } = await import("mariadb");
   let db;
   try {
-    const ca = await readFile(caFile);
-    db = await mariadb.createConnection({ host: target.hostname, port: Number(target.port || 3306), database: "ghprod_test",
-      user: decodeURIComponent(target.username), password: decodeURIComponent(target.password),
-      ssl: { ca, minVersion: "TLSv1.2", rejectUnauthorized: true } });
+    const host = target.hostname.replace(/^\[|\]$/g, "");
+    const ca = caFile ? await readFile(caFile) : undefined;
+    db = await mariadb.createConnection({ host, port: Number(target.port || 3306), database: "ghprod_test",
+      user: decodeURIComponent(target.username), password: decodeURIComponent(target.password), permitRedirect: false,
+      timezone: "+00:00", sessionVariables: { time_zone: "+00:00" },
+      ssl: { host, ...(isIP(host) === 0 ? { servername: host } : {}), rejectUnauthorized: true,
+        ...(ca === undefined ? {} : { ca }) } });
     const [transport] = await db.query("SHOW SESSION STATUS LIKE 'Ssl_cipher'");
     check(transport?.Value, "Staging verification requires a TLS database connection.");
     await db.query("START TRANSACTION READ ONLY");
