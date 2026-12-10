@@ -42,6 +42,7 @@ export function OverviewReport({ report }: { report: Report }) {
     { label: "Pending payments", value: value.pending, icon: CardIcon, href: "/admin/payments", attention: !!value.pending },
     { label: "Upload alerts this week", value: value.busy, icon: ImageIcon, href: report.uploadAlertsHref, attention: !!value.busy },
     { label: "Users with active paid access", value: value.active, icon: UserIcon },
+    { label: "Revenue today", value: formatUgx(value.todayRevenue), icon: ChartIcon },
     { label: "Revenue this week", value: formatUgx(value.weekRevenue), icon: ChartIcon },
     { label: "Revenue this month", value: formatUgx(value.monthRevenue), icon: CalendarIcon },
     { label: "Trials this week", value: value.trials, icon: UserPlusIcon },

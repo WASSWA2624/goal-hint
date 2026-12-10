@@ -84,6 +84,10 @@ Submitting or updating a report that needs review can create an owner review eve
 
 The separate `payments:notifications` command retires historical outbound-message entries. It cancels queued entries and marks interrupted dispatches as uncertain without contacting a provider. [Retired message cleanup](../next-js/src/server/members/payment-notification-outbox.ts), [worker entry point](../next-js/src/workers/payment-notifications.ts).
 
+## Owner revenue reporting
+
+Admin Overview reports cash revenue from 00:00 Africa/Kampala, inclusive, through the overview request timestamp. The daily, weekly and monthly totals use that same cutoff and share an aggregate when their starts coincide. The report counts approved, unreversed payments, including cash top-ups, at approval time. It counts cash recorded with manual access at creation time. Pending and reversed payments, trials, reissues and wallet spending are excluded. [Overview queries](../next-js/src/server/admin/users.ts), [shared cash rules](../next-js/src/server/admin/revenue.ts), [membership integration tests](../next-js/tests/members-admin.integration.mjs).
+
 ## Implementation limits
 
 - Photo and programmatic text paste depend on browser and device permissions. The checkout offers native text paste and photo upload when programmatic access fails. Local verification uses synthetic proof and server fixtures. On 4 December, staging's registered-number checkout verified one sandbox request, receipt and access period. The staged manual option was disabled. [Member payment refinement rollout](deployment-and-version-control.md#member-payment-refinement-rollout), [checkout browser verification](../next-js/scripts/verify-checkout-pay.mjs), [evidence contract regressions](../next-js/tests/checkout-provenance.test.mjs).
