@@ -7,7 +7,7 @@ import { parseReportingDate } from "../src/domain/calendar.ts";
 import { fullDayKickoffTime } from "../src/domain/kickoff-time.ts";
 import { feedAutomaticMarketFamilies, feedAutomaticMarketFamily, feedMarketPickId, feedMarketPickIdentity } from "../src/domain/feed-market-picks.ts";
 import { resetFeedFilters, resetFeedFilterSection } from "../src/domain/feed-controls.ts";
-import { usesPremiumFeedOracle, withoutPremiumFeedOracle } from "../src/domain/paywall.ts";
+import { restrictToPublicFeedPrices, usesPremiumFeedOracle, withoutPremiumFeedOracle } from "../src/domain/paywall.ts";
 import { query, today } from "./helpers/client-state-fixtures.mjs";
 
 test("URL queries round trip with one canonical order and explicit EAT context", () => {
@@ -54,11 +54,20 @@ test("confidence and required odds round trip separately with the existing acces
   assert.deepEqual(query(serializeFeedQuery(filters, today).toString(), { providerOdds: true }), filters);
   assert.equal(usesPremiumFeedOracle(filters), true);
   assert.equal(usesPremiumFeedOracle({ ...filters, status: "finished" }), false);
-  for (const cleared of [withoutPremiumFeedOracle(filters), resetFeedFilterSection(filters, "limits"), resetFeedFilters(filters)]) {
+  const free = { tier: "free", signedIn: true };
+  const publicFilters = withoutPremiumFeedOracle(filters);
+  assert.equal(publicFilters.minimumConfidence, undefined);
+  assert.equal(publicFilters.oddsRequired, true);
+  assert.equal(usesPremiumFeedOracle(publicFilters), false);
+  assert.equal(restrictToPublicFeedPrices(publicFilters, free), true);
+  assert.equal(restrictToPublicFeedPrices({ ...publicFilters, status: "finished" }, free), false);
+  assert.equal(restrictToPublicFeedPrices(publicFilters, { ...free, tier: "full" }), false);
+  for (const cleared of [resetFeedFilterSection(filters, "limits"), resetFeedFilters(filters)]) {
     assert.equal(cleared.minimumConfidence, undefined);
     assert.equal(cleared.oddsRequired, undefined);
   }
-  assert.throws(() => query("oddsRequired=1", { providerOdds: false }), FeedQueryError);
+  assert.deepEqual(query("oddsRequired=1", { providerOdds: false }), query("oddsRequired=1", { providerOdds: true }));
+  assert.throws(() => query("odds=1.10-2.00", { providerOdds: false }), FeedQueryError);
   for (const value of ["confidence=", "confidence=101", "oddsRequired=0", "oddsRequired=1&oddsRequired=1"]) {
     assert.throws(() => query(value, { providerOdds: true }), FeedQueryError);
   }

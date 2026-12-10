@@ -356,7 +356,7 @@ export function parseFeedQuery(input: FeedParameters, context: { today: Reportin
   const providerOdds = context.providerOdds ?? publicPolicy.features.providerOdds;
   const confidence = get("confidence"), oddsRequired = get("oddsRequired"), priced = get("priced");
   const includeScheduled = get("includeScheduled");
-  if (oddsRequired !== undefined && (oddsRequired !== "1" || !providerOdds)) fail();
+  if (oddsRequired !== undefined && oddsRequired !== "1") fail();
   if (priced !== undefined && priced !== "1") fail();
   if (includeScheduled !== undefined && (includeScheduled !== "1" || picks !== "all" || priced || oddsRequired)) fail();
   return {
@@ -497,7 +497,7 @@ export function serializeFeedQuery(query: FeedQuery, today: ReportingDate): URLS
   if (query.pageSize !== feedQueryRules.pageSize) result.set("pageSize", String(query.pageSize));
   // Validate callers as well as URL inputs; never silently normalize an invalid query.
   // An odds range can only exist in a query that parsed it, so the re-check accepts the key it serialized.
-  const checked = parseFeedQuery(result, { today, locale: query.locale, ...(odds === null && !query.oddsRequired ? {} : { providerOdds: true }) });
+  const checked = parseFeedQuery(result, { today, locale: query.locale, ...(odds === null ? {} : { providerOdds: true }) });
   if (checked.result !== query.result || checked.summary !== query.summary || checked.search !== query.search || checked.page !== query.page || checked.pageSize !== query.pageSize ||
       checked.locale !== query.locale || !sameList(checked.leagues, leagues) || !sameList(checked.countries, countries) ||
       checked.status !== query.status || !sameList(checked.markets, markets) || !sameList(checked.marketPicks ?? [], marketPicks) ||

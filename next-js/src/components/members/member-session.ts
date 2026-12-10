@@ -55,7 +55,7 @@ function readOffer(value: unknown): SubscriptionOffer | null {
 
 function publish() { for (const listener of listeners) listener(); }
 
-/** Retire this document's private state while the browser submits the logout form. */
+/** Retire this document's private state before leaving it after logout. */
 export function beginMemberSignOut(): void {
   if (signingOut) return;
   signingOut = true;

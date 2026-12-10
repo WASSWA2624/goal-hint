@@ -4,7 +4,6 @@ import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore }
 import { usePathname } from "next/navigation";
 import styled from "styled-components";
 import Link from "@/components/navigation/navigation-link";
-import { AppLoading } from "@/components/navigation/navigation-progress";
 import { CardIcon, ChevronRightIcon, SignInIcon, SignOutIcon, UserIcon, UserPlusIcon } from "@/components/ui/icons";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
 import { NotificationUnread } from "./notification-unread";
@@ -170,7 +169,7 @@ function AccountMenu({ locale, phone, administrator }: { locale: string; phone: 
           </Destination>;
         })}
       </nav>
-      <SignOut logoutAction={administrator ? "/api/admin/logout" : "/api/account/sign-out"} onLogoutStart={dismiss}>
+      <SignOut logoutAction={administrator ? "/api/admin/logout" : "/api/account/sign-out"}>
         <SignOutIcon />{messages.text("auth.signOut")}
       </SignOut>
     </Popup>
@@ -194,7 +193,6 @@ export function AccountLinks({ locale = "en", administratorName }: { locale?: st
   const isAdministrator = !signingOut && !!(administratorName || administrator);
   const signedIn = !!(phone || isAdministrator);
   return <Actions data-account-actions>
-    <AppLoading active={signingOut} />
     {isAdministrator && <AdminPaymentsLink />}
     <DownloadHeaderLink locale={locale} />
     {!signedIn && <>

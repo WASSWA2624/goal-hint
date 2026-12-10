@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { AppLoading, NavigationProgress } from "@/components/navigation/navigation-progress";
+import { AppLoading } from "@/components/navigation/navigation-progress";
 import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, CopyIcon, DownloadIcon, ShareIcon } from "@/components/ui/icons";
 import { BodyText, MutedText, Stack } from "@/components/ui/layout";
 import { type NativeShareImage } from "@/components/members/invitation-share";
@@ -149,7 +149,6 @@ export function SlipShareDrawer({ id, source, initialShared, localSlip, createdA
     <AppLoading active={preparing || sharing} />
     <DrawerHeader><h2 id={`${id}-title`}><ShareIcon aria-hidden="true" />{m.text("slipShare.title")}</h2>
       <DrawerButton type="button" variant="quiet" aria-label={m.text("slipShare.close")} onClick={onClose}><CloseIcon /></DrawerButton>
-      {preparing && <NavigationProgress label={m.text("slipShare.preparing")} />}
     </DrawerHeader>
     <DrawerBody>
       {preparing && <Stack $gap="sm" data-share-preparing role="status" aria-live="polite" aria-atomic="true">

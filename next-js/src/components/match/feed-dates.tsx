@@ -15,7 +15,7 @@ import { selectFeedDates } from "@/domain/feed-controls";
 import { feedQueryHref, feedQueryRules, resolveFeedDates, type DateSelection, type FeedDatePreset, type FeedQuery } from "@/domain/feed-query";
 import { createMessages } from "@/i18n/messages";
 import { media } from "@/styles/theme";
-import { filterButtonColors, focusRing, plainClick } from "./filter-parts";
+import { focusRing, plainClick } from "./filter-parts";
 
 const DateCalendar = dynamic(() => import("./date-calendar").then((module) => module.DateCalendar));
 
@@ -182,9 +182,12 @@ const CalendarButton = styled.button`
   inline-size: var(--form-control-height);
   margin-inline-start: var(--gh-spacing-2);
   padding: 0;
-  ${filterButtonColors}
+  color: ${({ theme }) => theme.color.link};
+  background: ${({ theme }) => theme.color.field};
+  border: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.controlBorder};
   font: inherit;
   > svg { font-size: var(--gh-font-title); }
+  &[aria-expanded="true"] { color: ${({ theme }) => theme.color.brand}; background: ${({ theme }) => theme.color.brandSoft}; }
   [data-date-navigation-row] & {
     margin-inline-start: 0;
     > svg { font-size: var(--gh-size-8); }
@@ -194,7 +197,7 @@ const CalendarButton = styled.button`
       font-variant-numeric: tabular-nums;
     }
   }
-  ${media.hover} { &:hover { background: ${({ theme }) => theme.color.fieldHover}; } }
+  ${media.hover} { &:hover:not([aria-expanded="true"]) { background: ${({ theme }) => theme.color.fieldHover}; } }
   ${focusRing}
 `;
 
@@ -237,8 +240,12 @@ export function FeedToolbar({ query, today, onApply, leaguePicker, filters }: {
   const select = (from: ReportingDate, to: ReportingDate = from) => selectFeedDates(query,
     from !== to ? { kind: "range", from, to } : from === today ? { kind: "today" }
       : query.status !== "finished" && from === tomorrow ? { kind: "tomorrow" } : { kind: "date", date: from }, today);
+  const currentHref = feedQueryHref(query, today);
   return <DateStrip locale={query.locale} today={today} from={startDate} to={endDate} leaguePicker={leaguePicker} filters={filters}
-    hrefForDay={date => feedQueryHref(select(date), today)} onDatesChange={(from, to) => onApply(select(from, to))} />;
+    hrefForDay={date => feedQueryHref(select(date), today)} onDatesChange={(from, to) => {
+      const next = select(from, to);
+      if (feedQueryHref(next, today) !== currentHref) onApply(next);
+    }} />;
 }
 
 /** Without link targets, dates edit an enclosing Filters draft and the child calendar uses its native dialog layer. */

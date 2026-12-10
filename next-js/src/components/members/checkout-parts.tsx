@@ -1,14 +1,10 @@
 "use client";
 import styled from "styled-components";
 import { textFieldSurface } from "@/components/ui/filled-surfaces";
-import type { SupportContactSettings } from "@/domain/support-contacts";
-import { paymentSupportLinks, type PaymentSupportContext } from "@/domain/payment-support";
-import { ChatIcon, ChevronLeftIcon, ChevronRightIcon, PhoneIcon } from "@/components/ui/icons";
-import { media } from "@/styles/theme";
+import { ChevronLeftIcon, ChevronRightIcon } from "@/components/ui/icons";
 import { WizardActions } from "./payment-wizard";
 import { Button, TextInput, focusTreatment } from "@/components/ui/controls";
 import { CriteriaDialog, type CriteriaDialogProps } from "@/components/ui/criteria-dialog";
-import { ActionLink, HelpTitle } from "./subscribe-styles";
 
 export function CheckoutDialog(props: CriteriaDialogProps) {
   return <CriteriaDialog {...props} />;
@@ -54,26 +50,3 @@ export const CheckoutMessage = styled.textarea`
   color: ${({ theme }) => theme.color.text}; ${textFieldSurface}
   ${focusTreatment}
 `;
-const PaymentSupport = styled.section`
-  display: grid; gap: var(--gh-spacing-2); min-inline-size: 0;
-  margin-block-start: var(--gh-spacing-4); padding-block-start: var(--gh-spacing-3);
-  border-block-start: ${({ theme }) => theme.border.thin} solid ${({ theme }) => theme.color.border};
-  h3 { margin: 0; }
-  > div { display: grid; gap: var(--gh-spacing-2); }
-  ${media.desktop} { > div { display: flex; flex-wrap: wrap; } }
-`;
-
-export function CheckoutSupport({ settings, context }: {
-  settings: SupportContactSettings; context: PaymentSupportContext;
-}) {
-  const links = paymentSupportLinks(settings, context);
-  if (!links.whatsapp && !links.call && !links.text) return null;
-  return <PaymentSupport aria-label="Payment support" data-checkout-support>
-    <HelpTitle as="h3">Need help with your payment?</HelpTitle>
-    <div>
-      {links.whatsapp && <ActionLink href={links.whatsapp} variant="secondary" data-analytics-ignore><ChatIcon />WhatsApp admin</ActionLink>}
-      {links.call && <ActionLink href={links.call} variant="secondary" data-analytics-ignore><PhoneIcon />Call admin</ActionLink>}
-      {links.text && <ActionLink href={links.text} variant="secondary" data-analytics-ignore><ChatIcon />Text admin</ActionLink>}
-    </div>
-  </PaymentSupport>;
-}

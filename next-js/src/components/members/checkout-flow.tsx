@@ -4,58 +4,52 @@ import { protectAutomaticDialogs } from "@/components/ui/automatic-modal-state";
 import { AppLoading } from "@/components/navigation/navigation-progress";
 import { useMobileScreenRefresh } from "@/components/navigation/mobile-refresh";
 import { backToWorkflowStep, workflowPage, workflowStep, writeWorkflowStep } from "@/components/navigation/workflow-history";
-import { writeContextHistory } from "@/components/navigation/context-history";
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { Button } from "@/components/ui/controls";
+import { Button, ButtonLink } from "@/components/ui/controls";
 import { AmountInput } from "@/components/ui/amount-input";
 import { randomId } from "@/components/ui/random-id";
-import { accountPaymentHref } from "@/domain/account-navigation";
-import type { CheckoutQuote, CheckoutRequest, CheckoutSelection, CheckoutView } from "@/domain/checkout";
+import { accountPaymentHref, accountSectionHref } from "@/domain/account-navigation";
+import { checkoutRequestLabel, type CheckoutPurchaseView, type CheckoutQuote, type CheckoutRequest, type CheckoutSelection } from "@/domain/checkout";
 import { validFlutterwaveCheckoutUrl, type FlutterwaveNetwork } from "@/domain/flutterwave-checkout";
 import { shareUnchanged } from "@/domain/structural-sharing";
 import type { SubscriptionPlanView } from "@/domain/subscription-plans";
-import type { PublicSubscriptionSettings } from "@/domain/public-subscription-settings";
 import { validTopUp, walletRules } from "@/domain/wallet";
 import { createMessages } from "@/i18n/messages";
-import { memberNextPath, subscriptionReturnPath } from "@/domain/member-navigation";
+import { subscriptionReturnPath } from "@/domain/member-navigation";
 import { matchesHref } from "@/domain/navigation-paths";
 import { refreshMemberSession } from "./member-session";
 import { refreshNotificationUnread } from "./notification-state";
 import { PaymentWizard, WizardActions } from "./payment-wizard";
 import { PackageSelection } from "./package-selection";
 import { CheckoutMobileMoneyPayment, CheckoutPay, CheckoutPaymentFooter, CheckoutTerms, type CheckoutChallenge } from "./checkout-pay";
-import { FlutterwavePaymentStatus } from "./flutterwave-payment-status";
 import { EarnedDaysRedemption, PayDirectForm } from "./checkout-pay-styles";
-import { CheckoutActions, CheckoutFundingInput, CheckoutPanel, CheckoutStepActions, CheckoutSupport } from "./checkout-parts";
-import { CheckoutRequestNotice } from "./checkout-request-notice";
+import { CheckoutActions, CheckoutFundingInput, CheckoutPanel, CheckoutStepActions } from "./checkout-parts";
 import { CheckoutActionError, sendCheckout as send } from "./checkout-client";
-import { createCheckoutRefresh, hasNewCheckoutApproval, revalidateCheckout } from "./checkout-refresh";
+import { createCheckoutRefresh, revalidateCheckout } from "./checkout-refresh";
 import { loadCheckoutDraft, saveCheckoutDraft, type CheckoutDraft, type PayerRoute } from "./checkout-draft";
 import { clearProtectedDrafts } from "./draft-storage";
 
 type DisplayedQuote = { selectionKey: string; quote: CheckoutQuote };
 type ProviderStart = { checkoutUrl: string | null; request: CheckoutRequest };
 
-export function CheckoutFlow({ locale, settings, plans, account, initialView, topUp = false, salesOpen = true, ordinarySalesOpen = true,
-  referralsOpen = true, noticeBeforeCheckout, direct = false, returnTo = null, paymentId = null, paymentCancelled = false,
-  cancelledId = null }: {
-  locale: string; settings: PublicSubscriptionSettings; plans: readonly SubscriptionPlanView[];
-  account: { id: string; draftScope?: string }; initialView: CheckoutView; topUp?: boolean;
+export function CheckoutFlow({ locale, plans, account, initialView, topUp = false, salesOpen = true, ordinarySalesOpen = true,
+  referralsOpen = true, noticeBeforeCheckout, direct = false, returnTo = null }: {
+  locale: string; plans: readonly SubscriptionPlanView[];
+  account: { id: string; draftScope?: string }; initialView: CheckoutPurchaseView; topUp?: boolean;
   salesOpen?: boolean; ordinarySalesOpen?: boolean; referralsOpen?: boolean; noticeBeforeCheckout?: ReactNode; direct?: boolean;
-  returnTo?: string | null; paymentId?: string | null; paymentCancelled?: boolean; cancelledId?: string | null;
+  returnTo?: string | null;
 }) {
   const router = useRouter(), m = createMessages(locale);
   const [view, setView] = useState(initialView);
-  const lastRead = useRef(initialView);
-  const journeyRequests = view.requests.filter(request => (request.purpose === "topup") === topUp);
-  const pending = view.requests.find(request => request.method === "flw" && request.status === "provider-pending");
-  const providerAvailable = salesOpen && view.flutterwaveAvailable === true && !pending;
+  const [startBlocked, setStartBlocked] = useState(false);
+  const providerBlocked = startBlocked || !!view.blockingHostedRequestId;
+  const providerAvailable = salesOpen && view.flutterwaveAvailable === true && !providerBlocked;
   const registeredAvailable = providerAvailable && view.registeredPayerAvailable === true;
   const alternateAvailable = providerAvailable && view.alternatePayerAvailable === true;
   const canRedeem = referralsOpen && !topUp && view.availableReferralDays > 0;
   const topUpLimits = { min: m.number(walletRules.topUpMinUgx), max: m.number(walletRules.topUpMaxUgx) };
-  const initial = (): CheckoutDraft => ({ requestKey: "", step: 0, purpose: topUp ? "topup" : "plan", planId: plans[0]?.id ?? "",
+  const initial = (): CheckoutDraft => ({ requestKey: "", step: 0, purpose: topUp ? "topup" : "plan", planId: direct ? "" : plans[0]?.id ?? "",
     route: "", useWallet: false, referralDays: "", topUpUgx: "" });
   const [draft, setDraft] = useState(initial), [loaded, setLoaded] = useState(false);
   const [challenge, setChallenge] = useState<(CheckoutChallenge & { selection: CheckoutSelection }) | null>(null);
@@ -64,21 +58,21 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
   const [finishedQuote, setFinishedQuote] = useState<string>();
   const [quoteEpoch, setQuoteEpoch] = useState(0), lastQuote = useRef<DisplayedQuote | null>(null);
   const [error, setError] = useState(""), [busy, setBusy] = useState(false);
-  const [showNew, setShowNew] = useState(false), [submittedId, setSubmittedId] = useState<string | null>(null);
+  const [confirmation, setConfirmation] = useState("");
   const submitting = useRef(false), heading = useRef<HTMLHeadingElement>(null);
   const backgroundRefresh = useRef<ReturnType<typeof createCheckoutRefresh> | null>(null);
   const foregroundRefreshes = useRef(0);
   const page = useRef("");
   const scope = account.draftScope ?? account.id, kind = topUp ? "topup" : "plan";
-  const readId = cancelledId ?? paymentId;
   const plan = draft.purpose === "plan" ? plans.find(plan => plan.id === draft.planId) : undefined;
   const canStartDraft = salesOpen || canRedeem && draft.purpose === "referral";
   const currentRoute = draft.route === "registered" && registeredAvailable || draft.route === "alternate" && alternateAvailable
     ? draft.route : registeredAvailable ? "registered" : alternateAvailable ? "alternate" : "";
-  const selectedRoute = challenge?.selection.payerRoute ?? currentRoute;
+  const availableChallenge = providerBlocked ? null : challenge;
+  const selectedRoute = availableChallenge?.selection.payerRoute ?? currentRoute;
   const currentWalletUgx = draft.useWallet && draft.purpose === "plan" && ordinarySalesOpen && view.availableWalletUgx > 0
     ? Math.min(view.availableWalletUgx, plan?.priceUgx ?? 0) : 0;
-  const walletUgx = challenge?.selection.walletUgx ?? currentWalletUgx;
+  const walletUgx = availableChallenge?.selection.walletUgx ?? currentWalletUgx;
   const walletOnly = draft.purpose === "plan" && !!plan && walletUgx > 0 && walletUgx === plan.priceUgx;
   const method = draft.purpose === "referral" ? "referral" : walletOnly ? "wallet" : selectedRoute ? "flw" : "";
   const referralMaximum = Math.min(365, view.availableReferralDays);
@@ -102,7 +96,7 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
   const restore = useEffectEvent(() => {
     page.current = workflowPage(window.location.href);
     const start = { ...initial(), requestKey: randomId() };
-    const restored = cancelledId || paymentId ? start : loadCheckoutDraft(scope, kind, start);
+    const restored = loadCheckoutDraft(scope, kind, start);
     const previous = workflowStep(window.history.state, restored.requestKey, page.current);
     const target = previous ?? (direct && !new URL(window.location.href).searchParams.has("checkoutStep") ? 0 : restored.step);
     const step = target !== 0 && payStepAllowed(restored) ? 1 : 0;
@@ -113,7 +107,7 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
   useEffect(() => {
     const frame = requestAnimationFrame(() => restore());
     return () => { cancelAnimationFrame(frame); page.current = ""; };
-  }, [scope, kind, cancelledId, paymentId]);
+  }, [scope, kind]);
   useEffect(() => {
     if (loaded && canStartDraft) saveCheckoutDraft(scope, kind, draft);
   }, [scope, kind, loaded, draft, canStartDraft]);
@@ -133,32 +127,23 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
-  const acceptView = useCallback((next: CheckoutView, background: boolean, navigateOnApproval = true) => {
-    const approved = hasNewCheckoutApproval(lastRead.current, next, topUp);
-    lastRead.current = next;
+  const acceptView = useCallback((next: CheckoutPurchaseView) => {
     setView(current => shareUnchanged(current, next));
-    if (background || approved) void refreshMemberSession();
-    if (approved && navigateOnApproval) {
-      const currentApproved = next.requests.some(request => request.id === paymentId && request.status === "approved");
-      if (direct && returnTo && paymentId && !currentApproved) router.replace(memberNextPath("subscribe", returnTo, undefined, true));
-      else router.refresh();
-    }
-  }, [direct, paymentId, returnTo, router, topUp]);
-  async function refresh(navigateOnApproval = true) {
+    setStartBlocked(false);
+  }, []);
+  async function refresh() {
     return revalidateCheckout({
-      paymentId: readId,
       pause() {
         foregroundRefreshes.current++;
         const resume = backgroundRefresh.current?.pause();
         return () => { foregroundRefreshes.current--; resume?.(); };
       },
-      accept(next) { acceptView(next, false, navigateOnApproval); },
+      accept: acceptView,
     });
   }
   useEffect(() => {
     const polling = createCheckoutRefresh({
-      paymentId: readId,
-      accept(next) { acceptView(next, true); },
+      accept: acceptView,
       unauthorized() { clearProtectedDrafts(); void refreshMemberSession(); router.refresh(); },
     });
     backgroundRefresh.current = polling;
@@ -171,7 +156,7 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
       clearInterval(timer); window.removeEventListener("focus", update); window.removeEventListener("online", update);
       document.removeEventListener("visibilitychange", update);
     };
-  }, [acceptView, readId, router]);
+  }, [acceptView, router]);
 
   function update(values: Partial<CheckoutDraft>) {
     setDraft(current => ({ ...current, ...values }));
@@ -182,17 +167,12 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
     writeWorkflowStep(draft.requestKey, step, mode);
     update({ ...values, step });
   }
-  function leaveStatus() {
-    const url = new URL(window.location.href), previous = url.search;
-    for (const parameter of ["cancelled", "payment", "paymentStatus"]) url.searchParams.delete(parameter);
-    if (previous !== url.search) writeContextHistory({}, url.pathname + url.search + url.hash, "replace");
-  }
   function beginPay(planId = draft.planId) {
     if (!payStepAllowed({ ...draft, planId })) {
       setError(topUp ? m.text("credit.amountInvalid", topUpLimits) : "Choose an available package to continue.");
       return;
     }
-    leaveStatus();
+    setConfirmation("");
     goTo(1, "push", { planId });
   }
   function resetCheckout() {
@@ -217,7 +197,16 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
     } catch (e) {
       if (e instanceof CheckoutActionError && ["balance-changed", "quote-changed"].includes(e.code)) {
         setChallenge(null); setAcceptedReferralQuote(""); setQuoteEpoch(epoch => epoch + 1);
-        void refresh(false).catch(() => undefined);
+        void refresh().catch(() => undefined);
+      } else if (e instanceof CheckoutActionError && e.code === "provider-pending") {
+        setStartBlocked(true);
+        void refresh().catch(() => undefined);
+        return;
+      } else if (e instanceof CheckoutActionError && e.code === "provider-closed") {
+        const requestKey = randomId();
+        writeWorkflowStep(requestKey, 1, "replace");
+        setDraft(current => ({ ...current, requestKey }));
+        setChallenge(null);
       }
       setError((e as Error).message);
     } finally { resume?.(); releaseDialogs(); submitting.current = false; setBusy(false); }
@@ -237,7 +226,7 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
     });
   }
 
-  useMobileScreenRefresh({ refresh: () => refresh(false), blocked: () => !loaded || busy || quotePending || foregroundRefreshes.current > 0 });
+  useMobileScreenRefresh({ refresh, blocked: () => !loaded || busy || quotePending || foregroundRefreshes.current > 0 });
   useEffect(() => {
     const retry = () => setQuoteEpoch(epoch => epoch + 1);
     window.addEventListener("online", retry);
@@ -262,19 +251,19 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
   }, [activeQuote, finishedQuote, selectionKey]);
   useEffect(() => { if (loaded) heading.current?.focus({ preventScroll: true }); }, [loaded, draft.step, draft.purpose]);
 
-  function remember(request: CheckoutRequest) {
-    setView(previous => ({ ...previous, requests: [request, ...previous.requests.filter(item => item.id !== request.id)] }));
-    setSubmittedId(request.id); setShowNew(false); resetCheckout();
+  function refreshPaymentEffects() {
     void refreshMemberSession();
     void refreshNotificationUnread({ afterMutation: true });
   }
   function handoff({ checkoutUrl, request }: ProviderStart) {
-    remember(request);
-    if (typeof checkoutUrl !== "string" || !validFlutterwaveCheckoutUrl(checkoutUrl)) return;
-    window.location.assign(checkoutUrl);
+    resetCheckout();
+    if (request.status === "provider-pending") setStartBlocked(true);
+    refreshPaymentEffects();
+    if (checkoutUrl && validFlutterwaveCheckoutUrl(checkoutUrl)) window.location.assign(checkoutUrl);
+    else router.replace(accountPaymentHref(locale, request.id, returnTo, direct));
   }
   const attempt = quote && selection && { selection, requestKey: draft.requestKey, quoteKey: quote.quoteKey };
-  const checkoutReturn = subscriptionReturnPath(returnTo) ?? matchesHref(locale);
+  const checkoutReturn = topUp ? null : subscriptionReturnPath(returnTo) ?? matchesHref(locale);
 
   function payOrSendCode(network: FlutterwaveNetwork, phone: string) {
     if (!attempt || quotePending || (selectedRoute === "alternate" && !phone)) return;
@@ -304,36 +293,22 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
     if (!attempt || quotePending || (draft.purpose === "referral" && !referralAccepted)) return;
     void mutate(async () => {
       const saved = await send<CheckoutRequest>({ action: "confirm", ...attempt, confirmed: true });
-      remember(saved);
+      resetCheckout();
+      setConfirmation(checkoutRequestLabel(saved));
+      refreshPaymentEffects();
       if (saved.status === "approved") router.refresh();
       void refresh().catch(() => undefined);
     });
   }
 
-  const submitted = submittedId ? journeyRequests.find(request => request.id === submittedId) : undefined;
-  const focused = paymentId ? journeyRequests.find(request => request.id === paymentId) : undefined;
-  const current = showNew ? undefined : submitted ?? focused;
-  const showForm = loaded && !current && canStartDraft;
-  const recent = journeyRequests[0];
-  const existing = !showNew && !current && (!showForm || draft.step === 0 || pending) ? (
-    journeyRequests.find(request => request.id === cancelledId) ??
-    pending ??
-    (recent && ["cancelled", "rejected", "superseded"].includes(recent.status) ? recent : undefined)
-  ) : undefined;
-  const requestHref = (request: CheckoutRequest) => accountPaymentHref(locale, request.id, returnTo, direct, true);
-  const chooseAnother = () => { leaveStatus(); setShowNew(true); setSubmittedId(null); resetCheckout(); };
-  const canStartAnother = salesOpen && (!topUp || !pending);
-  const helpRequest = current ?? existing;
-  const supportPlan = helpRequest?.planName ?? plan?.name;
-  const supportAmount = helpRequest?.amountToSend ?? quote?.amountToSend;
-  const support = <CheckoutSupport settings={settings} context={{
-    stage: helpRequest ? "status" : draft.step === 0 ? "package" : "pay",
-    purpose: helpRequest?.purpose ?? draft.purpose,
-    ...(supportPlan !== undefined && { planName: supportPlan }),
-    ...(supportAmount !== undefined && { amountUgx: supportAmount }),
-    ...(helpRequest && { reference: helpRequest.reference, status: helpRequest.status }),
-  }} />;
-  const existingNotice = existing && <CheckoutRequestNotice request={existing} href={requestHref(existing)} busy={busy} />;
+  const showForm = loaded && canStartDraft;
+  const paymentBlocker = providerBlocked ? <p role="status" data-purchase-blocker>
+    Resolve the existing Mobile Money payment in{" "}
+    <ButtonLink variant="quiet" prefetch={false} href={view.blockingHostedRequestId
+      ? accountPaymentHref(locale, view.blockingHostedRequestId, returnTo, direct)
+      : accountSectionHref(locale, "payments", returnTo)}>Account → Payments</ButtonLink>{" "}
+    before starting another Mobile Money payment.
+  </p> : undefined;
   const inlineError = error && <p role="alert">{error}</p>;
   const immediate = <PayDirectForm aria-busy={busy || quotePending} onSubmit={event => { event.preventDefault(); confirmImmediate(); }}>
     {draft.purpose === "referral" ? <>
@@ -347,19 +322,11 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
 
   return <>
     <AppLoading active={!loaded || busy || quotePending} />
-    {loaded && current && (current.method === "flw" ?
-      <FlutterwavePaymentStatus locale={locale} request={current} settings={settings} first busy={busy}
-        checkoutClosed={paymentCancelled && current.id === paymentId}
-        manageHref={requestHref(current)} onChoose={canStartAnother ? chooseAnother : undefined}
-        onCheck={() => void mutate(async () => { await send({ action: "check-flutterwave", id: current.id }); await refresh(); })} error={error} /> :
-      <CheckoutPanel id="report">
-        <CheckoutRequestNotice request={current} current href={requestHref(current)} busy={busy} onNew={canStartAnother ? chooseAnother : undefined} />
-        {inlineError}{support}
-      </CheckoutPanel>)}
-    {loaded && !showForm && !current && <CheckoutPanel>
-      {noticeBeforeCheckout}{existingNotice}
+    {confirmation && <CheckoutPanel><p role="status">{confirmation}</p></CheckoutPanel>}
+    {loaded && !showForm && <CheckoutPanel>
+      {noticeBeforeCheckout}
       {!salesOpen && canRedeem && <CheckoutActions><Button variant="secondary" onClick={chooseRedemption}>Redeem earned days</Button></CheckoutActions>}
-      {inlineError}{support}
+      {inlineError}
     </CheckoutPanel>}
     {showForm && <PaymentWizard locale={locale} step={draft.step} totalSteps={2} inlineLabels labels={[topUp ? m.text("wallet.topUpStep") : "Package", "Pay"]}
       variant={draft.step === 0 && !topUp ? "package" : draft.step === 1 ? "pay" : "default"}
@@ -381,15 +348,16 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
       </EarnedDaysRedemption> : <CheckoutPay locale={locale} planPriceUgx={quote?.purpose === "plan" ? quote.priceUgx : plan?.priceUgx}
         topUp={topUp} quote={quote} quotePending={quotePending} route={walletOnly ? "" : selectedRoute} registeredAvailable={registeredAvailable}
         alternateAvailable={alternateAvailable} useWallet={draft.useWallet} availableWalletUgx={ordinarySalesOpen ? view.availableWalletUgx : 0}
-        availableEarnedDays={canRedeem ? view.availableReferralDays : 0} disabled={busy} payerLocked={!!challenge}
+        availableEarnedDays={canRedeem ? view.availableReferralDays : 0} disabled={busy} payerLocked={!!availableChallenge}
+        paymentBlocker={paymentBlocker}
         onRouteChange={(route: PayerRoute) => update({ route, ...(walletOnly && { useWallet: false }) })}
         onWalletChange={useWallet => update({ useWallet })} onRedeem={() => void mutate(async () => { await leaveChallenge(); chooseRedemption(); })}>
         {walletOnly ? immediate : selectedRoute ? <CheckoutMobileMoneyPayment key={selectedRoute} locale={locale} route={selectedRoute}
-          busy={busy} quote={quote} quotePending={quotePending} challenge={challenge} onRetry={() => setQuoteEpoch(epoch => epoch + 1)}
+          busy={busy} quote={quote} quotePending={quotePending} challenge={availableChallenge} onRetry={() => setQuoteEpoch(epoch => epoch + 1)}
           onSend={payOrSendCode} onVerify={verifyCode} onChangeNumber={() => void mutate(leaveChallenge)} onBack={goBack} />
           : <CheckoutActions><Button variant="secondary" disabled={busy} onClick={goBack}>Back</Button></CheckoutActions>}
       </CheckoutPay>)}
-      {existingNotice}{inlineError}{support}
+      {inlineError}
     </PaymentWizard>}
   </>;
 }

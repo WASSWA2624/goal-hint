@@ -7,9 +7,9 @@ import { AccountDeviceList, AccountFacts, AccountPanel, AccountSectionActions, A
 import { AccountFine } from "./account-overview";
 import { FreeTrialControl } from "./free-trial-control";
 
-export function AccountSubscriptionPanel({ locale, subscription, dashboard, lastEnd, trialDays = 0, showTitle = true, action, salesAvailable }: {
+export function AccountSubscriptionPanel({ locale, subscription, dashboard, lastEnd, trialDays = 0, showTitle = true, action, paymentHref, salesAvailable }: {
   locale: string; subscription: SubscriptionStatus | null; dashboard: AccountDashboard | null; lastEnd?: Date; trialDays?: number;
-  showTitle?: boolean; action: { href: string; label: string } | null; salesAvailable: boolean;
+  showTitle?: boolean; action: { href: string; label: string } | null; paymentHref?: string | null; salesAvailable: boolean;
 }) {
   const m = createMessages(locale), active = !!subscription?.activeUntil;
   const trial = subscription?.trial, trialActive = trial?.state === "active";
@@ -30,8 +30,11 @@ export function AccountSubscriptionPanel({ locale, subscription, dashboard, last
       {subscription.renewsFromCredit && <AccountFine>{m.text("account.renewsFromCredit")}</AccountFine>}
       {subscription.paymentPending && <AccountFine role="status">{m.text("account.paymentPending")}</AccountFine>}
     </> : <AccountFine role="status">{m.text("account.subscriptionUnavailable")}</AccountFine>}
-    {action ? <AccountSectionActions><ButtonLink href={action.href} prefetch={false}>{action.label}</ButtonLink></AccountSectionActions>
-      : subscription && !salesAvailable && <AccountFine role="status">{m.text("subscribe.salesPaused")}</AccountFine>}
+    {(action || paymentHref) && <AccountSectionActions>
+      {action && <ButtonLink href={action.href} prefetch={false}>{action.label}</ButtonLink>}
+      {paymentHref && <ButtonLink href={paymentHref} variant="secondary" prefetch={false}>{m.text("account.viewPayment")}</ButtonLink>}
+    </AccountSectionActions>}
+    {!action && subscription && !salesAvailable && <AccountFine role="status">{m.text("subscribe.salesPaused")}</AccountFine>}
   </AccountPanel>;
 }
 

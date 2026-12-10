@@ -14,6 +14,8 @@ const verificationAssent = "Pay to confirm total & accept Terms.";
 const smsHelp = "Verify phone number by SMS";
 const paymentCodeLifetimeMs = 24 * 60 * 60 * 1000;
 const noManualControls = /Payment Details|Review payment|Copy receiving number|Add or correct payment|Withdraw proof/iu;
+const historyAndSupport = 'a[href^="https://wa.me/"], a[href^="tel:"], a[href^="sms:"], a[href^="mailto:"], [data-account-payment-support], [data-checkout-status]';
+const blockedPayment = "60c76c13-e2c5-4082-a98b-0ccb0d67eecc";
 const plans = [["Starter", "1,100", "1,200"], ["Basic", "2,200", "2,300"], ["Pro", "5,500", "5,600"]];
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -93,6 +95,10 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
     await page.goto(origin + "/en/subscribe?" + new URLSearchParams({ ...options, scenario }), { waitUntil: "domcontentloaded" });
     await page.waitForFunction(theme => getComputedStyle(document.documentElement).colorScheme === theme, mode);
   };
+  const checkFreshCheckout = async () => {
+    assert(await page.locator(historyAndSupport).count() === 0, "Checkout has no history or payment support controls.");
+    assert(await page.getByText("Manage", { exact: true }).count() === 0, "Checkout has no Manage action.");
+  };
   const payStep = async plan => {
     if (plan) await page.getByRole("radio", { name: new RegExp(plan, "iu") }).check();
     await page.getByRole("button", { name: "Continue to Pay" }).click();
@@ -111,7 +117,8 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
     if (route.request().method() === "GET") {
       const saved = await route.fetch();
       const body = await saved.json();
-      return route.fulfill({ json: { ...body, availableWalletUgx: Number(current.wallet ?? 0), availableReferralDays: Number(current.earnedDays ?? 0) } });
+      return route.fulfill({ json: { ...body, availableWalletUgx: Number(current.wallet ?? 0), availableReferralDays: Number(current.earnedDays ?? 0),
+        blockingHostedRequestId: current.blocked === "yes" ? blockedPayment : null } });
     }
     const body = route.request().postDataJSON();
     posts.push(body);
@@ -149,6 +156,44 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
   try {
     for (const mode of ["light", "dark"]) {
       for (const width of widths) {
+        await open(mode, width, { blocked: "yes", wallet: "3000" });
+        const packages = page.getByRole("group", { name: "Packages", exact: true });
+        const starter = packages.getByRole("radio", { name: /Starter.*24 hours.*UGX.*1,100/iu });
+        const basic = packages.getByRole("radio", { name: /Basic.*7 days.*UGX.*2,200/iu });
+        await starter.waitFor();
+        await checkFreshCheckout();
+        assert(await page.locator("[data-purchase-blocker]").count() === 0, "Old authorization does not take over packages.");
+        await page.getByRole("heading", { name: "Choose your package" }).focus();
+        await page.keyboard.press("Tab");
+        assert(await starter.evaluate(element => document.activeElement === element && getComputedStyle(element.parentElement).outlineStyle === "solid"),
+          "Package keyboard focus uses the visible themed outline.");
+        await page.keyboard.press("ArrowDown");
+        assert(await basic.isChecked() && await basic.locator("..").getAttribute("data-selected") === "true", "Package keyboard selection is visible.");
+        assert(await packages.locator("label").evaluateAll(rows => rows.every(row =>
+          row.getBoundingClientRect().height >= parseFloat(getComputedStyle(row).getPropertyValue("--form-control-height"))
+          && row.scrollWidth <= row.clientWidth + 1)), "Package targets use the shared minimum control height without clipping.");
+        if (outputDirectory) {
+          await mkdir(outputDirectory, { recursive: true });
+          await page.locator("[data-package-selection]").screenshot({ path: join(outputDirectory, `packages-${mode}-${width}.png`) });
+        }
+        await payStep("Basic");
+        await checkFreshCheckout();
+        const blocker = page.locator("[data-purchase-blocker]");
+        assert((await blocker.getByRole("link", { name: "Account → Payments" }).getAttribute("href")).includes("payment=" + blockedPayment),
+          "An unresolved authorization links to the exact Account payment.");
+        assert(await scope.getByRole("radio", registered).isDisabled(), "Only the unresolved Mobile Money method is blocked.");
+        await scope.getByRole("checkbox", { name: /Use wallet balance/iu }).check();
+        await quoteAmount("2,200");
+        checks.push(`${mode}, ${width}px: package focus, selection, size, fresh checkout, exact blocker and wallet fallback`);
+
+        await open(mode, width, { direct: "yes" });
+        const directPlan = page.getByRole("button", { name: /Basic.*7 days.*UGX.*2,200/iu });
+        await directPlan.click();
+        await quoteAmount("2,200");
+        await scope.getByRole("button", { name: "Back", exact: true }).click();
+        await directPlan.waitFor();
+        assert(await directPlan.getAttribute("aria-current") === "true", "Returning from Pay shows the selected direct package.");
+
         for (const [plan, price, total] of plans) {
           await open(mode, width);
           await payStep(plan);
@@ -270,7 +315,7 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
     await scope.getByRole("link", { name: "Terms", exact: true }).waitFor();
     assert(await scope.getByRole("checkbox", { name: /I confirm/iu }).count() === 0, "Wallet payment follows action-based assent.");
     await scope.getByRole("button", { name: "Pay from wallet" }).click();
-    await page.getByRole("heading", { name: "Payment successful" }).waitFor();
+    await page.getByRole("status").filter({ hasText: "Payment successful" }).waitFor();
     assert(posts.at(-1)?.selection.method === "wallet", "Wallet-only purchases settle immediately.");
 
     await open("light", 390, { earnedDays: "2" });
@@ -279,7 +324,7 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
     await page.getByRole("textbox", { name: "Earned days to redeem" }).or(page.getByRole("spinbutton", { name: "Earned days to redeem" })).waitFor();
     await page.getByRole("checkbox", { name: /I confirm/iu }).check();
     await page.getByRole("button", { name: "Redeem earned days" }).click();
-    await page.getByRole("heading", { name: "Payment successful" }).waitFor();
+    await page.getByRole("status").filter({ hasText: "Payment successful" }).waitFor();
     assert(posts.at(-1)?.selection.method === "referral", "Redeem directly.");
 
     await open("dark", 390, { add: "credit" });

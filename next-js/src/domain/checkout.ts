@@ -48,8 +48,10 @@ export type CheckoutRequest = { id: string; reference: string; status: string; p
   canReconfirmWithClosedSales?: boolean;
   receipts: { id: string; transactionId: string; amountUgx: number; paidAt: string; verified: boolean; disputed: boolean; withdrawn: boolean;
     canWithdraw?: boolean }[] };
-export type CheckoutView = { availableWalletUgx: number; availableReferralDays: number; lastMethod: string | null; requests: CheckoutRequest[];
-  flutterwaveAvailable?: boolean; registeredPayerAvailable?: boolean; alternatePayerAvailable?: boolean; maskedRegisteredPhone?: string | null };
+type CheckoutFunding = { availableWalletUgx: number; availableReferralDays: number;
+  flutterwaveAvailable?: boolean; registeredPayerAvailable?: boolean; alternatePayerAvailable?: boolean };
+export type CheckoutPurchaseView = CheckoutFunding & { blockingHostedRequestId: string | null };
+export type CheckoutView = CheckoutFunding & { lastMethod: string | null; requests: CheckoutRequest[]; maskedRegisteredPhone?: string | null };
 
 export function canAttachCheckoutProof(request: CheckoutRequest): boolean {
   return (request.method === "mtn" || request.method === "airtel") && !!request.reservationUntil

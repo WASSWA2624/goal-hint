@@ -127,9 +127,15 @@ export function sameCardFixture(previous: FixtureSnapshot, next: FixtureSnapshot
     sameMarketOdds(previous.marketOdds, next.marketOdds) && previous.featuredDecisionFrozen === next.featuredDecisionFrozen &&
     sameFeatured(previous.featuredPrediction, next.featuredPrediction) &&
     sameFeatured(previous.filteredPrediction, next.filteredPrediction) &&
+    sameBaseline(previous.baselinePrediction, next.baselinePrediction) &&
     previous.retrospectiveSuppression?.revisionId === next.retrospectiveSuppression?.revisionId &&
     previous.retrospective?.revisionId === next.retrospective?.revisionId &&
     sameFeatured(previous.retrospective?.pick, next.retrospective?.pick);
+}
+function sameBaseline(left: FixtureSnapshot["baselinePrediction"], right: FixtureSnapshot["baselinePrediction"]) {
+  return left === right || !!left && !!right &&
+    ("gated" in left ? "gated" in right : !("gated" in right) && left.basis === right.basis &&
+      left.evidenceCutoffAt === right.evidenceCutoffAt && sameFeatured(left.pick, right.pick));
 }
 function sameFeatured(left: FixtureSnapshot["featuredPrediction"], right: FixtureSnapshot["featuredPrediction"]): boolean {
   return left === right || !!left && !!right && left.key === right.key && left.selection === right.selection &&
@@ -178,22 +184,25 @@ export function resolveMatchCardPrediction(fixture: FixtureSnapshot, {
   const gatedForecast = fixture.forecast !== null && "gated" in fixture.forecast ? fixture.forecast : null;
   const filtered = publishedMarket && !snapshotPick ? fixture.filteredPrediction : undefined;
   const retrospective = publishedMarket && !snapshotPick && filtered === undefined && fixture.featuredPrediction === undefined ? fixture.retrospective : null;
-  const missingFilteredPick = filtered === null && gatedForecast === null;
+  const baseline = publishedMarket && !snapshotPick ? fixture.baselinePrediction : undefined;
+  const gatedBaseline = !!baseline && "gated" in baseline;
+  const matchesBaseline = baseline && "pick" in baseline ? baseline.pick : null;
+  const missingFilteredPick = !baseline && filtered === null && gatedForecast === null;
   const featuredSuppressed = fixture.featuredPrediction === undefined ? isFeaturedPickSuppressed(fixture) : fixture.featuredPrediction === null;
-  const missingFeaturedPick = publishedMarket && !snapshotPick && filtered === undefined && gatedForecast === null && featuredSuppressed;
+  const missingFeaturedPick = !baseline && publishedMarket && !snapshotPick && filtered === undefined && gatedForecast === null && featuredSuppressed;
   const suppressPick = missingFilteredPick || missingFeaturedPick;
-  const featured = retrospective?.pick ?? filtered ?? (publishedMarket && !snapshotPick && !suppressPick
+  const featured = matchesBaseline ?? retrospective?.pick ?? filtered ?? (publishedMarket && !snapshotPick && !suppressPick
     && (fixture.status === "scheduled" || fixture.featuredDecisionFrozen || isPricedFallbackPick(fixture.featuredPrediction)) ? fixture.featuredPrediction : null);
   // Only a published eligible family is locked. A filter outside the gated families shows the no-pick reason.
   const best = snapshotPick?.family ?? featured?.family ?? (suppressPick ? null : bestCardFamily(fixture, eligible, !publishedMarket));
   const guestFeed = phoneFeed && !offline && !signedIn;
   const gated = lockedPrediction || (snapshotPick ? requiresAccess || gatedForecast !== null
-    : !isCompletedFixtureStatus(fixture.status) && best !== null && (requiresAccess || gatedForecast !== null || guestFeed));
+    : !isCompletedFixtureStatus(fixture.status) && (gatedBaseline || best !== null && (requiresAccess || gatedForecast !== null || guestFeed)));
   const shownFamily = best ?? eligible[0]!;
   const coreFamily = isMarketFamily(shownFamily) ? shownFamily : "total-goals";
   const prediction = offline || gated || suppressPick ? null : snapshotPick ? snapshotCardPrediction(snapshotPick)
-    : featured ? featuredCardPrediction(featured, retrospective ? null : fixture.forecast?.publishedAt ?? null,
-      retrospective ? false : fixture.forecast?.provisional ?? true)
+    : featured ? featuredCardPrediction(featured, retrospective || matchesBaseline ? null : fixture.forecast?.publishedAt ?? null,
+      matchesBaseline ? true : retrospective ? false : fixture.forecast?.provisional ?? true)
       : selectedCardPrediction(fixture, coreFamily, !publishedMarket);
   const observation = !prediction || snapshotPick || featured || fixture.marketOdds?.kind !== (fixture.status === "live" ? "in-play" : "pre-match")
     ? null : fixture.marketOdds;
@@ -212,7 +221,7 @@ export function resolveMatchCardPrediction(fixture: FixtureSnapshot, {
     : confirmedPrice ? { price: confirmedPrice } : storedPrice;
   const oddsKind = historicalReplayPrice ? "historical-pre-match"
     : (price === storedPrice ? storedPrice?.recovery?.kind : undefined) ?? observation?.kind ?? ((featured?.odds || filtered) && price?.price ? "pre-match" : undefined);
-  return { gated, gatedForecast, filtered, retrospective, missingFilteredPick, missingFeaturedPick, featured,
+  return { gated, gatedForecast, filtered, retrospective, matchesBaseline, missingFilteredPick, missingFeaturedPick, featured,
     shownFamily, coreFamily, prediction, selection, price, historicalReplayPrice, oddsKind };
 }
 

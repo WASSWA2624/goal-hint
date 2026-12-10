@@ -29,11 +29,11 @@ import { WizardReview } from "./payment-wizard";
 import { SubscriptionReturn } from "./subscription-return";
 
 export function AccountPayments({ locale, reports, dashboard, contact, returnTo, checkout, paymentId = null, selectedStatus,
-  direct = false, accessActive = false }: {
+  direct = false, accessActive = false, providerClosed = false }: {
   locale: string; reports: readonly (PaymentStatus | null | undefined)[]; dashboard: AccountDashboard | null;
-  contact: StatusSettings & { supportEmail: string | null }; returnTo: string | null;
+  contact: StatusSettings; returnTo: string | null;
   checkout?: CheckoutView | null; paymentId?: string | null; selectedStatus?: (PaymentStatus & { id: string }) | null | undefined;
-  direct?: boolean; accessActive?: boolean;
+  direct?: boolean; accessActive?: boolean; providerClosed?: boolean;
 }) {
   const m = createMessages(locale), id = useId(), router = useRouter();
   const [searchText, setSearchText] = useState(""), [query, setQuery] = useState(""), [status, setStatus] = useState("all");
@@ -70,6 +70,14 @@ export function AccountPayments({ locale, reports, dashboard, contact, returnTo,
   const items = records.filter(record => (status === "all" || status === record.status)
     && `${record.reference} ${record.label} ${record.plan}`.toLocaleLowerCase(locale).includes(query));
   const filtered = status !== "all" || query !== "";
+  const paymentSupport = (entry?: typeof records[number]) => <Stack $gap="sm" data-account-payment-support>
+    <h3>Payment support</h3>
+    <PaymentStatusSupport locale={locale} settings={contact} context={{
+      ...(entry && { planName: entry.plan, reference: entry.reference, status: entry.status }),
+      ...(entry?.request && { amountUgx: entry.request.amountToSend || entry.request.priceUgx, purpose: entry.request.purpose }),
+      ...(entry?.report && { amountUgx: entry.report.priceUgx, purpose: entry.report.purpose ?? "plan" }),
+    }} />
+  </Stack>;
 
   async function check(request: CheckoutRequest) {
     if (writing.current) return;
@@ -102,6 +110,7 @@ export function AccountPayments({ locale, reports, dashboard, contact, returnTo,
   if (paymentId && !managed && !selectedStatus) return <Stack $gap="sm" data-account-payments>
     <p role="status">This payment is unavailable.</p>
     <div><ButtonLink variant="secondary" href={accountSectionHref(locale, "payments", returnTo)} prefetch={false}>Back to Payments</ButtonLink></div>
+    {paymentSupport()}
   </Stack>;
 
   return <div data-account-payments>
@@ -126,6 +135,7 @@ export function AccountPayments({ locale, reports, dashboard, contact, returnTo,
     </> : null}
     empty={<>
       <AccountFine role="status">{m.text(filtered ? "account.noMatchingPayments" : dashboard || checkout ? "account.noPayments" : "account.paymentsUnavailable")}</AccountFine>
+      {!filtered && paymentSupport()}
       {filtered && <TextAction type="button" onClick={() => { setSearchText(""); setQuery(""); setStatus("all"); }}>
         {m.text("feed.filters.resetFilters")}
       </TextAction>}
@@ -142,6 +152,7 @@ export function AccountPayments({ locale, reports, dashboard, contact, returnTo,
         <WizardReview>
           <div><dt>{entry.request.purpose === "topup" ? "Top-up" : "Package price"}</dt><dd>{formatUgx(entry.request.priceUgx)}</dd></div>
           {entry.request.walletUgx > 0 && <div><dt>Wallet contribution</dt><dd>{formatUgx(entry.request.walletUgx)}</dd></div>}
+          {entry.request.walletUgx > 0 && entry.request.amountToSend > 0 && <div><dt>Cash due</dt><dd>{formatUgx(entry.request.amountToSend)}</dd></div>}
           {entry.request.referralDays > 0 && <div><dt>Earned days</dt><dd>{entry.request.referralDays}</dd></div>}
           {entry.request.reportedUgx > 0 && entry.request.reportedUgx !== entry.request.verifiedUgx
             && <div><dt>Reported payment</dt><dd>{formatUgx(entry.request.reportedUgx)}</dd></div>}
@@ -152,32 +163,25 @@ export function AccountPayments({ locale, reports, dashboard, contact, returnTo,
             && <div><dt>Access ends</dt><dd>{formatSubscriptionExpiry(new Date(entry.request.endsAt))}</dd></div>}
         </WizardReview>
         {entry.request.reason && <p>{entry.request.reason}</p>}
-        {entry.request.method === "flw" ? <FlutterwavePaymentStatus locale={locale} request={entry.request} settings={contact}
-          first={false} busy={busy} checkoutClosed={false} embedded onCheck={() => void check(entry.request!)} />
-          : <HistoricalRequest request={entry.request} locale={locale} contact={contact} />}
+        {entry.request.method === "flw" ? <FlutterwavePaymentStatus locale={locale} request={entry.request}
+          busy={busy} checkoutClosed={providerClosed && managed?.id === entry.id} onCheck={() => void check(entry.request!)} />
+          : <HistoricalReceipts request={entry.request} />}
       </>}
       {!entry.request && <>
         {entry.report && <p>{formatUgx(entry.report.priceUgx)}</p>}
         {entry.report?.rejectText && <p>{entry.report.rejectText}</p>}
-        <PaymentStatusSupport locale={locale} settings={contact} context={{ stage: "status", planName: entry.plan,
-          reference: entry.reference, status: entry.status, ...(entry.report ? { amountUgx: entry.report.priceUgx, purpose: entry.report.purpose ?? "plan" } : {}) }} />
       </>}
+      {paymentSupport(entry)}
     </>} />
   </div>;
 }
 
-function HistoricalRequest({ request, locale, contact }: {
-  request: CheckoutRequest; locale: string; contact: StatusSettings;
-}) {
-  return <>
-    {request.receipts.length > 0 && <Stack $gap="sm" data-payment-receipts>
+function HistoricalReceipts({ request }: { request: CheckoutRequest }) {
+  return request.receipts.length > 0 ? <Stack $gap="sm" data-payment-receipts>
       <h3>Payment receipts</h3>
       {request.receipts.map(receipt => <p key={receipt.id}>
         {receipt.transactionId} · {formatUgx(receipt.amountUgx)} · {receipt.withdrawn ? "Withdrawn"
           : receipt.disputed ? "Disputed" : receipt.verified ? "Verified" : "Unverified"}
       </p>)}
-    </Stack>}
-    <PaymentStatusSupport locale={locale} settings={contact} context={{ stage: "status", purpose: request.purpose,
-      planName: request.planName, amountUgx: request.reportedUgx || request.priceUgx, reference: request.reference }} />
-  </>;
+    </Stack> : null;
 }

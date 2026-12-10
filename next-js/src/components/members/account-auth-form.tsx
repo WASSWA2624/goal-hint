@@ -30,8 +30,9 @@ function RecoveryWithContact({ contact, ...props }: Omit<ComponentProps<typeof P
 }
 
 /** New members can start using the account as soon as registration succeeds. */
-export function AccountAuthForm({ locale, view = "login", returnTo, checkout = false, contact }: {
+export function AccountAuthForm({ locale, view = "login", returnTo, checkout = false, contact, paymentHref }: {
   locale: string; view?: AccountAuthView; returnTo: string | null; checkout?: boolean; contact: AdminContact | Promise<AdminContact>;
+  paymentHref?: string | undefined;
 }) {
   const m = createMessages(locale), [phone, setPhone] = useState("256");
   const [password, setPassword] = useState("");
@@ -52,10 +53,11 @@ export function AccountAuthForm({ locale, view = "login", returnTo, checkout = f
     inFlight.current = true;
     setBusy(true); setError("");
     try {
-      const result = await accountRequest<{ next: string }>(action, {
+      const result = await accountRequest<{ next: string; requiresPasswordChange?: boolean; requiresVerification?: boolean }>(action, {
         ...credentials, ...(action === "login" ? { locale } : {}),
       });
-      location.replace(result.next);
+      const resumePayment = action === "login" && !result.requiresPasswordChange && !result.requiresVerification && paymentHref;
+      location.replace(resumePayment || result.next);
     } catch (failure) {
       setConfirmation(null);
       setError(failure instanceof Error ? failure.message : m.text("account.unavailable"));

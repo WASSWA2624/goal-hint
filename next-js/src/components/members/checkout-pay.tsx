@@ -74,6 +74,7 @@ type CheckoutPayProps = {
   availableEarnedDays: number;
   disabled: boolean;
   payerLocked: boolean;
+  paymentBlocker?: React.ReactNode;
   onRouteChange: (route: PayerRoute) => void;
   onWalletChange: (enabled: boolean) => void;
   onRedeem: () => void;
@@ -81,7 +82,7 @@ type CheckoutPayProps = {
 };
 
 export function CheckoutPay({ locale, planPriceUgx, topUp, quote, quotePending, route, registeredAvailable, alternateAvailable,
-  useWallet, availableWalletUgx, availableEarnedDays, disabled, payerLocked, onRouteChange, onWalletChange, onRedeem, children }: CheckoutPayProps) {
+  useWallet, availableWalletUgx, availableEarnedDays, disabled, payerLocked, paymentBlocker, onRouteChange, onWalletChange, onRedeem, children }: CheckoutPayProps) {
   const id = useId(), m = createMessages(locale);
   const walletCoversPlan = planPriceUgx !== undefined && availableWalletUgx >= planPriceUgx;
   const walletAvailable = planPriceUgx !== undefined && availableWalletUgx > 0 &&
@@ -104,7 +105,7 @@ export function CheckoutPay({ locale, planPriceUgx, topUp, quote, quotePending, 
           </PayMethod>
         </PayChoiceList>
       </PayProviders>
-      {!registeredAvailable && !alternateAvailable && <PayNote role="status">Mobile Money is unavailable for a new payment. Check any pending payment or try again.</PayNote>}
+      {paymentBlocker ?? (!registeredAvailable && !alternateAvailable && <PayNote role="status">Mobile Money is temporarily unavailable.</PayNote>)}
       {!registeredAvailable && alternateAvailable && <PayNote role="status">{m.text("checkout.flutterwave.registeredUnavailable")}</PayNote>}
       {registeredAvailable && !alternateAvailable && <PayNote role="status">Verification by SMS is currently unavailable for another number.</PayNote>}
       {walletAvailable && <div data-pay-wallet>

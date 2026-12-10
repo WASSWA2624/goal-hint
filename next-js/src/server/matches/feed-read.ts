@@ -1,4 +1,6 @@
 import "server-only";
+
+import type { FeedBaselinePick } from "./matches-baseline.ts";
 import { kickoffTimeWindows } from "../../domain/kickoff-time.ts";
 import { feedUpcomingStatuses } from "../../domain/feed-lifecycle-phase.ts";
 import { completedFixtureStatuses, playedFinalFixtureStatuses } from "../../domain/market-settlement.ts";
@@ -196,7 +198,8 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
   providerOdds: boolean = publicPolicy.features.providerOdds, search: FeedSearch | null = null, completedOnly = false, publishedOnly = false,
   historyBefore: UtcInstant | null = null, publishedForecasts = publishedOnly, automaticPicks: readonly FeedAutomaticPick[] = [],
   manualQuotes: readonly FeedManualQuote[] = [], embargoRunIds: readonly string[] = [], quoteAsOf?: number,
-  { supplementalScope, independent = false }: Readonly<{ supplementalScope?: SupplementalForecastScope; independent?: boolean }> = {}) {
+  { supplementalScope, independent = false, baselinePicks = [] }: Readonly<{ supplementalScope?: SupplementalForecastScope;
+    independent?: boolean; baselinePicks?: readonly FeedBaselinePick[] }> = {}) {
   const visibleSet = visibleForecastSetSql(displayedSet, embargoRunIds);
   const hasStoredForecastAttempt = Prisma.sql`(rp.id IS NOT NULL OR EXISTS (
     SELECT 1 FROM PredictionRefreshResult attempt WHERE attempt.fixtureId=f.id AND attempt.cycleId=c.id
@@ -221,7 +224,7 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
   const replayScope = !localForecast && publishedForecasts && (exactOutcome || !isAnyMarkets(query.markets) ||
     !isAnyProbability(query.probability) || Boolean(query.odds) || query.picks === "only" || publishedOnly || query.sort.by === "probability");
   const projected = exactOutcome || replayScope ? feedSelectedPickJoin(query, visibleSet, replayScope, readSelectedPrice, exactOutcome, automaticPicks, manualQuotes,
-    readSelectedPrice && (independent || requireExactPrice || localForecast) ? quoteAsOf : undefined, undefined, independent) : null;
+    readSelectedPrice && (independent || requireExactPrice || localForecast) ? quoteAsOf : undefined, undefined, independent, baselinePicks) : null;
   const displayUsesProjection = exactOutcome ? Prisma.sql`TRUE` : projected?.replayActive ?? Prisma.sql`FALSE`;
   const projectedOr = (value: Prisma.Sql, original: Prisma.Sql) => exactOutcome ? value
     : projected ? Prisma.sql`CASE WHEN ${displayUsesProjection} THEN ${value} ELSE ${original} END` : original;
@@ -288,7 +291,7 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
   let searchJoin = Prisma.empty, exact: Prisma.Sql | null = null, searchTerms: FeedSearchTerms | null = null;
   if (query.search) {
     if (!search || search.query !== query.search) throw new MatchFeedError("unavailable");
-    // No matching identity is an ordinary empty result; masks need 1–16 words.
+    // No matching identity is an ordinary empty result; masks need 1ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“16 words.
     if (search.teams.length + search.competitions.length === 0) { filters.push(Prisma.sql`FALSE`); cohortFilters.push(Prisma.sql`FALSE`); }
     else if (!Number.isInteger(search.words) || search.words < 1 || search.words > feedSearchWords) throw new MatchFeedError("unavailable");
     else {
@@ -321,8 +324,8 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
 }
 
 const feedSearchWords = 16;
-/** Per-fixture search coverage. Each identity packs its relevance and word masks into one integer (bits 0–15 words its
- * names cover, 16–31 words they match directly, 32–47 words covered by a name rather than a country, 48+ relevance), so
+/** Per-fixture search coverage. Each identity packs its relevance and word masks into one integer (bits 0ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“15 words its
+ * names cover, 16ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“31 words they match directly, 32ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“47 words covered by a name rather than a country, 48+ relevance), so
  * one derived row per candidate fixture carries its home, away and competition values and the outer query ORs them:
  * - a fixture qualifies when its names together cover every word, or cover a distinctive word through a team or
  *   competition name ("Leeds" for "Leeds United", either team of "Barcelona vs Real Madrid"); a country alone never does;

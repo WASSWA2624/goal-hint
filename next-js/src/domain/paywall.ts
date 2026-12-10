@@ -11,9 +11,13 @@ export const prefersWonFirst = (access: ContentAccess & { subscribed?: boolean }
   !access.signedIn || access.tier === "free" || access.subscribed === false;
 
 export const usesPremiumFeedOracle = (query: FeedQuery) => query.status !== "finished" &&
-  (query.picks === "only" || query.odds !== null || query.oddsRequired || query.minimumConfidence !== undefined ||
+  (query.picks === "only" || query.odds !== null || query.minimumConfidence !== undefined ||
     filtersPublishedFeedOutcomes(query) || query.probability.min > 0 || query.probability.max < 100 ||
     query.sort.by === "probability");
+/** Price membership must never expose an unfinished outcome the viewer cannot see. */
+export const restrictToPublicFeedPrices = (query: FeedQuery, access: ContentAccess) =>
+  query.oddsRequired === true && query.status !== "finished" && access.tier === "free";
+
 export function withoutPremiumFeedOracle(query: FeedQuery): FeedQuery {
   const safe = { ...query };
   delete safe.marketPicks;
@@ -21,7 +25,6 @@ export function withoutPremiumFeedOracle(query: FeedQuery): FeedQuery {
   delete safe.marketAll;
   delete safe.marketExcluded;
   delete safe.minimumConfidence;
-  delete safe.oddsRequired;
   const sort = safe.sort.by === "probability" ? matchFeedPageDefaults.sort : safe.sort;
   return { ...safe, odds: null, picks: safe.picks === "only" ? "all" : safe.picks, probability: { min: 0, max: 100 }, sort, page: 1 };
 }
@@ -29,13 +32,14 @@ const wireAccess = ({ tier, signedIn }: ContentAccess): ContentAccess => ({ tier
 const families = (items: readonly { market: { family: (typeof publicPolicy.markets)[number] } }[]) =>
   publicPolicy.markets.filter((family) => items.some((item) => item.market.family === family));
 
-export function gateFixture<T extends StoredFixtureSnapshot>(fixture: T, access: ContentAccess): Omit<T, "forecast"> & Pick<FixtureSnapshot, "forecast"> {
+export function gateFixture<T extends StoredFixtureSnapshot>(fixture: T, access: ContentAccess): Omit<T, "forecast" | "baselinePrediction"> & Pick<FixtureSnapshot, "forecast" | "baselinePrediction"> {
   if (access.tier === "full" || isCompletedFixtureStatus(fixture.status)) return fixture;
   const forecast = fixture.forecast;
   return { ...fixture, prices: [], ...(fixture.marketOdds === undefined ? {} : { marketOdds: null }),
     ...(fixture.featuredPrediction === undefined ? {} : { featuredPrediction: null }),
     ...(fixture.featuredDecisionFrozen === undefined ? {} : { featuredDecisionFrozen: null }),
     ...(fixture.filteredPrediction === undefined ? {} : { filteredPrediction: null }),
+    ...(fixture.baselinePrediction === undefined ? {} : { baselinePrediction: { gated: true as const } }),
     ...(fixture.retrospective === undefined ? {} : { retrospective: null }),
     ...(fixture.retrospectiveSuppression === undefined ? {} : { retrospectiveSuppression: null }),
     forecast: forecast ? { gated: true, runId: forecast.runId, revisionId: forecast.revisionId,

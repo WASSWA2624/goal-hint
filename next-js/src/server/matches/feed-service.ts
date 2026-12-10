@@ -46,6 +46,7 @@ import { readFeedAutomaticPicks, type FeedAutomaticPick } from "./feed-automatic
 import { readFeedManualExactQuotes, requestedFeedManualQuotes } from "./feed-manual-quotes.ts";
 import { restrictFeedPricedFixtures } from "./feed-priced-fixtures.ts";
 import { readPricedForecastFallbacks } from "./priced-forecast-fallback.ts";
+import { matchesBaselinePick, readMatchesBaselineChoices, readMatchesBaselineForecasts, withMatchesBaselinePrices } from "./matches-baseline.ts";
 
 const storedFeedWindowSchema = z.array(storedMatchFeedResponseSchema).min(1).max(maximumFeedWindowRecords);
 
@@ -178,17 +179,18 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
         const officialScope = officialLookup ? { query: officialLookup, range, competitionIds, search, completedOnly: context.completedOnly, embargoRunIds } : undefined;
         const cohort = feedSql(listQuery, range, competitionIds, providerOdds, search, context.completedOnly, publishedOnly && !pricedOnly,
           historyBefore, publishedForecasts, [], [], embargoRunIds, asOf, { independent: exactForecast });
-        const [automatic, manual] = await Promise.all([
+        const [automatic, manual, exactBaselines] = await Promise.all([
           exactForecast ? new Map<string, FeedAutomaticPick>()
             : readFeedAutomaticPicks(tx, officialOnly ? listQuery : query, cohort, asOf, providerOdds && supplementalOdds),
           readFeedManualExactQuotes(tx, requestedManual, cohort, asOf),
+          browseFixtures && exactForecast ? readMatchesBaselineChoices(tx, query, cohort, providerOdds, asOf) : [],
         ]);
         // Source writes (including live clock updates) and the generations commit atomically.
         const versions = await timedRequestPhase("list-generation", () => storedFeedVersions(tx, query, today, sourceRange,
           competitionIds, context.completedOnly, publishedOnly, historyBefore, providerOdds, publishedForecasts, predictedMatchesOnly,
-          requestedManual.length ? evidenceFingerprint(manual) : undefined, forecastVisibility, context.wonFirst, !!range.overnight, exactForecast));
-        const projectedSql = automatic.size || manual.length ? feedSql(query, range, competitionIds, providerOdds, search, context.completedOnly, publishedOnly,
-          historyBefore, publishedForecasts, [...automatic.values()], manual, embargoRunIds, asOf, { independent: exactForecast }) : cohort;
+          requestedManual.length || exactBaselines.length ? evidenceFingerprint({ manual, exactBaselines }) : undefined, forecastVisibility, context.wonFirst, !!range.overnight, exactForecast));
+        const projectedSql = automatic.size || manual.length || exactBaselines.length ? feedSql(query, range, competitionIds, providerOdds, search, context.completedOnly, publishedOnly,
+          historyBefore, publishedForecasts, [...automatic.values()], manual, embargoRunIds, asOf, { independent: exactForecast, baselinePicks: exactBaselines }) : cohort;
         const wonFirst = context.wonFirst === true && !query.result && query.sort.by !== "live-first" && !query.includeScheduled;
         const includeSettlements = Boolean(query.result || options.includePerformance !== false);
         const needsOfficialAudit = officialOnly || exactBest || widerForecasts || officialResult ||
@@ -290,7 +292,9 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
           ${widenedRows ?? strictJoins ?? sql.countJoins} ${searchJoins} WHERE ${selectionWhere}`));
         if (!matching) throw new MatchFeedError("unavailable");
         const total = Number(matching.total);
-        const matchingWithMarket = predictedMatchesOnly || pricedOnly || officialQuery || officialResult || pricedAnyFixtures ? total : Number(matching.available ?? 0);
+        const fillsDefaultForecast = browseFixtures && useDefaultFeatured && !query.result;
+        const matchingWithMarket = fillsDefaultForecast || predictedMatchesOnly || pricedOnly || officialQuery || officialResult || pricedAnyFixtures
+          ? total : Number(matching.available ?? 0);
         const legacyPerformanceAvailable = Number(matching.performanceAvailable ?? 0);
         const visibleOverrides = resultOverridesFor(resultOverrides, query.result);
         const matchingWithPerformancePick = officialOnly || officialResult ? total : widerForecasts ? matchesOfficial?.size ?? 0
@@ -303,8 +307,8 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
             key: feedPerformanceCacheKey(sql, query.locale, providerOdds), nowMs: asOf } : undefined, undefined, visibleOverrides);
         // Exact matches precede similar results, so a record's position on its page tells which kind it is.
         const exactMatches = searchExact ? Number(matching.exact ?? 0) : null;
-        type SelectedRow = { id: string; projected?: number | bigint | boolean } &
-          Partial<{ [Field in keyof FeedSelectedPick]: FeedSelectedPick[Field] | null }>;
+        type SelectedRow = { id: string; projected?: number | bigint | boolean; source?: FeedSelectedPick["source"] | "local-baseline" | null } &
+          Partial<{ [Field in Exclude<keyof FeedSelectedPick, "source">]: FeedSelectedPick[Field] | null }>;
         const winners = new Set<string>();
         if (wonFirst) {
           for (const [id, choice] of matchesOfficial ?? []) if (choice.result === "won") winners.add(id);
@@ -386,12 +390,17 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
           forecast && eligibleFrozenFeaturedStatus(status, cycle?.state) && frozen.get(fixtureId)?.status !== "priced").map(({ fixtureId }) => fixtureId) : [];
         const fallbacks = fallbackIds.length ? await readPricedForecastFallbacks(tx, fallbackIds, asOf, providerOdds, query.locale) : null;
         const pageRows = new Map(rows.map((row) => [row.id, row]));
+        const exactBaselineByFixture = new Map(exactBaselines.map(({ fixtureId, projection }) => [fixtureId, projection]));
         for (const record of records) {
           const officialChoice = officialQuery || officialResult ? matchesOfficial?.get(record.fixtureId) : undefined;
           if (officialChoice?.correctedKickoff && officialChoice.original) record.kickoffAt = utcInstantFromEpochMilliseconds(officialChoice.original.kickoffAt);
           const date = record.kickoffAt === null ? null : getReportingDate(record.kickoffAt);
           record.partialCoverage = dates.find((entry) => entry.date === date)?.authoritative !== true;
           const { projected, marketKey, selection, probability, source, priceHundredths, confidence, exactPrice } = pageRows.get(record.fixtureId)!;
+          if (source === "local-baseline") {
+            record.baselinePrediction = exactBaselineByFixture.get(record.fixtureId)!;
+            continue;
+          }
           const ranked = automatic.get(record.fixtureId);
           const automaticPick = ranked && ranked.marketKey === marketKey && ranked.selection === selection ? ranked : undefined;
           const shown = marketKey != null && selection != null && probability != null && source != null
@@ -416,7 +425,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
             if (display.card) record.retrospective = display.card;
             else record.retrospectiveSuppression = display.metadata;
           } else if (frozenPick || fallback) {
-            if (!browseFixtures || frozenPick?.status === "priced" || fallback) {
+            if (!browseFixtures || providerOdds && frozenPick?.status === "priced" || fallback) {
               if (frozenPick) record.featuredDecisionFrozen = true;
               record.featuredPrediction = providerOdds && frozenPick?.status === "priced" ? toFeaturedLocalDecision(frozenPick, query.locale) : fallback ?? null;
             }
@@ -427,6 +436,16 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
             if (shown && !display) throw new MatchFeedError("unavailable");
             record.filteredPrediction = display;
           }
+        }
+        if (fillsDefaultForecast) {
+          const missing = records.filter((record) => !record.filteredPrediction && !record.featuredPrediction &&
+            !record.retrospective && !record.forecast?.markets.length);
+          const targets = missing.map(({ fixtureId, competition, kickoffAt, homeTeam, awayTeam }) =>
+            ({ fixtureId, competitionId: competition.id, kickoffAt, homeTeamId: homeTeam.id, awayTeamId: awayTeam.id }));
+          const baselines = await timedRequestPhase("list-baseline", () => readMatchesBaselineForecasts(tx, targets, asOf));
+          const predictions = new Map([...baselines].map(([id, forecast]) => [id, matchesBaselinePick(forecast, query.locale, query.markets)]));
+          const priced = providerOdds ? await timedRequestPhase("list-baseline-prices", () => withMatchesBaselinePrices(tx, predictions, asOf)) : predictions;
+          for (const record of missing) record.baselinePrediction = priced.get(record.fixtureId)!;
         }
         const finalPicks = new Map<string, FeaturedSettlementPick>();
         for (const record of records) {
@@ -488,7 +507,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
         const descriptor = publicCacheDescriptor({ kind: "feed", locale: query.locale, now: asOf, range: sourceRange,
           deadlineAt: getDayBoundsInTimeZone(today, query.zone ?? query.time?.zone ?? publicPolicy.reportingTimeZone).endExclusive,
           query: { ...query, ...(through === undefined ? {} : { through }),
-            projection: "match-feed-list-v48", forecastVisibility, wonFirst: context.wonFirst === true,
+            projection: "match-feed-list-v49", forecastVisibility, wonFirst: context.wonFirst === true,
             providerOdds, completedOnly: context.completedOnly === true,
             publishedOnly, publishedForecasts, predictedMatchesOnly, browseFixtures, exactForecast, includePerformance: options.includePerformance !== false, today, dates: { from: range.startDate, to: range.endDate } },
           scope: [...competitionIds].sort((a, b) => a - b), parse });

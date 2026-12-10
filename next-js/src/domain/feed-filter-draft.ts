@@ -115,8 +115,7 @@ export function compileFeedFilterDraft(draft: FeedFilterDraft, today: ReportingD
     const original = feedFilterDraft(draft.query, editorToday, draft.zone);
     const probability = !draft.probabilityEdited && draft.probability.min === original.probability.min &&
       draft.probability.max === original.probability.max ? draft.query.probability : parsed;
-    const query = { ...draft.query, probability, minimumConfidence, odds,
-      oddsRequired: oddsEnabled ? draft.query.oddsRequired : undefined, page: 1 };
+    const query = { ...draft.query, probability, minimumConfidence, odds, page: 1 };
     if (sameDateTimes(original.dateTimes, draft.dateTimes)) {
       return applyFeedDraft(query, editorToday, oddsEnabled);
     }

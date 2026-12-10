@@ -52,6 +52,8 @@ On 6 December 2026, the 15:02 Kampala import on `6b0567ef` persisted fresh odds 
 
 ## Delivery to Matches, Match Details and slips
 
+The Matches Odds required filter uses the verified price for the displayed fixture occurrence, market and outcome. A baseline estimate qualifies only with its own exact current or closing offer. Stored odds from a different outcome or kickoff cannot qualify a fixture. [Exact quote reader](../next-js/src/server/matches/feed-manual-quotes.ts), [Baseline forecast policy](prediction-engine.md#matches-baseline-forecasts).
+
 Recognized bookmaker rows use the shared market and pick wording where an exact market mapping supplies the period, side and line. Other rows retain the applicable provider terminology. The original market name, outcome label and provider identifiers still govern quote verification. [Market display](markets-and-display.md).
 
 Slips at `/en/slips` displays original published prices and initially selects the 2.50–5.00 total-odds band. Builder at `/en/builder` reads eligible exact prices when a user requests a build. Complete slip cards show the original leg price in a separate desktop cell or at the right edge of the compact prediction row. The parenthesized percentage beside the pick is the saved forecast probability. [Automatic slips](automatic-slips.md#browsing-access-and-outcomes), [Builder flow](slip-builder.md#build-flow-and-result-handling), [Slip card display](markets-and-display.md#slip-cards-on-desktop-and-mobile).

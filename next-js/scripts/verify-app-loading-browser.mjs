@@ -1,3 +1,68 @@
+/** Simulate transport responses without creating or signing out a real account. */
+export async function verifyLogoutProgress(browser, origin) {
+  const results = [];
+  for (const { theme, width, native } of [{ theme: 'light', width: 1440, native: false }, { theme: 'dark', width: 390, native: true }]) {
+    const page = await browser.newPage({ viewport: { width, height: 850 }, serviceWorkers: 'block' });
+    const failedResponse = Promise.withResolvers();
+    let posts = 0;
+    try {
+      await page.addInitScript(mode => localStorage.setItem('goal-hint-theme', mode), theme);
+      await page.route('**/api/account/session', route => route.fulfill({ json: { phone: posts < 2 ? '256700555010' : null,
+        administrator: false, subscription: null } }));
+      await page.route('**/api/account/sign-out', async route => {
+        if (++posts === 1) {
+          await failedResponse.promise;
+          await route.fulfill({ status: 204 });
+        } else {
+          if (route.request().headers().accept !== 'application/json') throw new Error('Expected the existing JSON logout response.');
+          await route.fulfill({ json: { phone: null, next: '/en/matches' } });
+        }
+      });
+      await page.goto(`${origin}/en/matches`);
+      const menu = page.locator('[data-account-menu] summary:visible');
+      const login = page.locator('[data-header-auth="login"]:visible');
+      const progress = page.getByRole('progressbar', { name: /loading/i });
+      const logout = page.getByRole('button', { name: 'Log out', exact: true });
+      await page.waitForFunction(mode => document.querySelector('meta[name="color-scheme"]')?.content === mode, theme);
+      await progress.waitFor({ state: 'hidden' });
+      if (native) {
+        await page.evaluate(() => {
+          window.fixtureNativeClears = 0;
+          window.goalHintPaymentAlerts = { clear: async () => { window.fixtureNativeClears++; } };
+        });
+      }
+      await menu.click();
+      await logout.click();
+      await progress.waitFor({ state: 'visible' });
+      await page.evaluate(() => {
+        document.querySelector('main').setAttribute('data-app-loading', '');
+        document.querySelector('main').setAttribute('data-overlapping-work', '');
+      });
+      failedResponse.resolve();
+      await page.getByRole('alert').filter({ hasText: 'We couldn’t log you out.' }).waitFor();
+      if (await login.count() || !await progress.isVisible()) throw new Error('A failed logout must keep the account and preserve overlapping progress.');
+      await page.locator('[data-overlapping-work]').evaluate(element => element.removeAttribute('data-app-loading'));
+      await progress.waitFor({ state: 'hidden' });
+
+      // Leave the current document in place to inspect the header after a successful response.
+      await page.route('**/en/matches', route => route.request().isNavigationRequest() ? route.fulfill({ status: 204 }) : route.continue());
+      const replacement = page.waitForResponse(response => response.request().isNavigationRequest() &&
+        response.url() === `${origin}/en/matches`, { timeout: 12_000 });
+      await logout.click();
+      await replacement;
+      await login.waitFor();
+      await progress.waitFor({ state: 'hidden' });
+      const nativeClears = await page.evaluate(() => window.fixtureNativeClears ?? 0);
+      if (nativeClears !== (native ? 2 : 0)) throw new Error('The native alert bridge must clear before each logout attempt.');
+      results.push({ theme, width, nativeClears, logoutPosts: posts });
+    } finally {
+      failedResponse.resolve();
+      await page.close();
+    }
+  }
+  return results;
+}
+
 /** Verify the clean browser route separately from the server-rendered crawler fixture. */
 export async function verifyBrowserMatches(page, origin) {
   const assert = (condition, message) => { if (!condition) throw new Error(message); };

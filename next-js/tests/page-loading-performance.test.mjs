@@ -38,7 +38,7 @@ const subscription = { activeUntil: '2026-11-01T09:00:00Z', paymentPending: fals
 const plans = [{ id: 'active', active: true, priceUgx: 5_000 }, { id: 'inactive', active: false, priceUgx: 5_000 }];
 const paymentSettings = defaultSubscriptionSettings;
 const payment = { acceptedTerms: true, status: null, credit: null };
-const hosted = { availableWalletUgx: 0, availableReferralDays: 0, lastMethod: null, requests: [],
+const hosted = { availableWalletUgx: 0, availableReferralDays: 0, blockingHostedRequestId: null,
   flutterwaveAvailable: true, registeredPayerAvailable: true, alternatePayerAvailable: true };
 const props = { locale: 'en', searchParams: Promise.resolve({}) };
 const nodes = element => !element || typeof element !== 'object' ? [] : [element, ...[element.props?.children].flat().flatMap(nodes)];
@@ -46,18 +46,18 @@ function route({ identity = member, mode = 'on', status = async () => subscripti
   return createSubscribeRoute({ plans: offers, services: async () => ({ config: { production: false },
     settings: { settings: { ...paymentSettings, paywallMode: mode } }, sessions: { verify: async () => identity },
     codes: { subscriptionStatus: status }, payments: { view },
-    ...(checkout ? { checkout: { read: checkout, flutterwaveReady: true, flutterwaveMode: 'sandbox' } } : {}),
+    ...(checkout ? { checkout: { readPurchase: checkout, flutterwaveReady: true, flutterwaveMode: 'sandbox' } } : {}),
   }) });
 }
 
-test('subscription, plans and payment reads start together after verified identity', async () => {
+test('subscription, plans and purchase funding start together without reading history', async () => {
   let release;
   const pending = new Promise(resolve => { release = resolve; });
   const started = [];
   const read = (name, value) => async () => { started.push(name); await pending; return value; };
   const rendering = route({ status: read('subscription', subscription), offers: read('plans', plans), view: read('payments', payment), checkout: read('checkout', hosted) })(props);
   await new Promise(setImmediate);
-  assert.deepEqual(started, ['subscription', 'plans', 'payments', 'checkout'], 'No independent stored read should wait for another.');
+  assert.deepEqual(started, ['subscription', 'plans', 'checkout'], 'No independent purchase read should wait for another.');
   release();
   const flow = nodes(await rendering).find(node => node.type?.name === 'CheckoutFlow');
   assert.deepEqual(flow.props.plans, [plans[0]]);
@@ -81,7 +81,7 @@ test('wallet top-ups open checkout independently of subscription packages and li
 
 test('subscription reads retain signed-out, blocked, closed and administrator guards', async () => {
   for (const [identity, mode, expected] of [[null, 'on', []], [{ ...member, blocked: true }, 'on', []],
-    [member, 'off', ['subscription', 'payments']], [{ ...member, administrator: true }, 'on', []]]) {
+    [member, 'off', ['subscription']], [{ ...member, administrator: true }, 'on', []]]) {
     const started = [];
     const read = (name, value) => async () => { started.push(name); return value; };
     const rendering = route({ identity, mode, status: read('subscription', subscription), offers: read('plans', plans), view: read('payments', payment) })(props);
@@ -95,7 +95,7 @@ test('a failed optional read settles all work and preserves the unavailable stat
   let finishPayment, finished = false;
   const pending = new Promise(resolve => { finishPayment = resolve; });
   const rendering = route({ offers: async () => { throw new Error('private pricing failure'); },
-    view: async () => { await pending; return payment; } })(props).then(element => { finished = true; return element; });
+    checkout: async () => { await pending; return hosted; } })(props).then(element => { finished = true; return element; });
   await new Promise(setImmediate);
   assert.equal(finished, false, 'All reads settle before rendering so late work cannot mutate the projection.');
   finishPayment();

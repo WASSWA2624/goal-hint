@@ -1,24 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createCheckoutRefresh, hasNewCheckoutApproval, revalidateCheckout } from "../src/components/members/checkout-refresh.ts";
+import { createCheckoutRefresh, revalidateCheckout } from "../src/components/members/checkout-refresh.ts";
 
-const view = wallet => ({ availableWalletUgx: wallet, availableReferralDays: 0, lastMethod: null, requests: [] });
-
-test("only a newly approved request in this checkout journey revalidates access", () => {
-  const old = { id: "old", purpose: "plan", status: "approved" };
-  const plan = { id: "plan", purpose: "plan", status: "pending" };
-  const topUp = { id: "topup", purpose: "topup", status: "approved" };
-  const previous = { ...view(0), requests: [plan, old] };
-  const pending = { ...view(0), requests: [topUp, plan, old] };
-  assert.equal(hasNewCheckoutApproval(previous, pending, false), false);
-  assert.equal(hasNewCheckoutApproval(previous, pending, true), true);
-  const approved = { ...pending, requests: [topUp, { ...plan, status: "approved" }, old] };
-  assert.equal(hasNewCheckoutApproval(pending, approved, false), true);
-  assert.equal(hasNewCheckoutApproval(approved, approved, false), false);
-  assert.equal(hasNewCheckoutApproval(pending, { ...pending, requests: [{ ...plan, status: "cancelled" }, old] }, false), false);
-  const redemption = { id: "redemption", purpose: "referral", status: "approved" };
-  assert.equal(hasNewCheckoutApproval(approved, { ...approved, requests: [redemption, ...approved.requests] }, false), true);
-});
+const view = wallet => ({ availableWalletUgx: wallet, availableReferralDays: 0, blockingHostedRequestId: null });
 function fixture(t) {
   const requests = [], accepted = [];
   let unauthorized = 0;
@@ -34,7 +18,7 @@ test("focus, visibility, reconnect and timer bursts share one private read and o
   for (let event = 0; event < 100; event++) assert.equal(polling.refresh(), first);
   await Promise.resolve();
   assert.equal(requests.length, 1);
-  assert.equal(requests[0].url, "/api/account/checkout");
+  assert.equal(requests[0].url, "/api/account/checkout?scope=purchase");
   assert.equal(requests[0].options.cache, "no-store");
   assert.equal(requests[0].options.credentials, "same-origin");
   assert.ok(requests[0].options.signal instanceof AbortSignal);

@@ -312,7 +312,8 @@ test("automatic checkout on isolated MySQL", { timeout: 600_000 }, async t => {
     const returnHandler = createFlutterwaveReturnHandler(async () => ({ checkout, config }));
     const response = await returnHandler(new Request(callback), callback.pathname.split("/").at(-1));
     const destination = new URL(response.headers.get("location"), callback.origin);
-    assert.equal(destination.searchParams.get("add"), "credit");
+    assert.equal(destination.pathname, "/en/account");
+    assert.equal(destination.searchParams.get("section"), "payments");
     assert.equal(destination.searchParams.get("payment"), request.id);
     const wallet = selection(plans[0], { method: "wallet", walletUgx: 1100 });
     const quote = await successful(checkout.quote(who, wallet));
@@ -344,7 +345,10 @@ test("automatic checkout on isolated MySQL", { timeout: 600_000 }, async t => {
     assert.equal(closed.receipt.length, 0);
     assert.equal(closed.period, 0);
     assert.deepEqual(closed.entries, []);
-    assert.equal((await checkout.read(who)).availableWalletUgx, 1100);
+    const purchase = await checkout.readPurchase(who);
+    assert.equal(purchase.availableWalletUgx, 1100);
+    assert.equal(purchase.blockingHostedRequestId, null);
+    assert.equal(Object.hasOwn(purchase, "requests"), false);
     const replay = await successful(checkout.startFlutterwave(who, input));
     assert.equal(replay.request.id, id);
     assert.equal(replay.request.status, "rejected");
@@ -454,6 +458,9 @@ test("automatic checkout on isolated MySQL", { timeout: 600_000 }, async t => {
     const fresh = await inputFor(who, selection());
     assert.equal((await checkout.startFlutterwave(who, fresh)).code, "provider-pending");
     assert.equal(charges.length, before);
+    const purchase = await checkout.readPurchase(who);
+    assert.equal(purchase.blockingHostedRequestId, request.id);
+    assert.equal(Object.hasOwn(purchase, "requests"), false);
   });
 
   await t.test("uncertain starts keep a split hold, verified failure releases it, and late exact cash is preserved", async () => {

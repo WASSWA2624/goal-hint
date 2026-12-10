@@ -30,6 +30,7 @@ export function useAnchoredPanel({ open, anchor, panel, overlay = false, keepCon
   anchor: RefObject<HTMLElement | null>;
   panel: RefObject<HTMLElement | null>;
   overlay?: boolean;
+  /** Keep searchable menus usable when their trigger sits close to the keyboard or viewport edge. */
   keepControlsVisible?: boolean;
 }) {
   useLayoutEffect(() => {
@@ -44,7 +45,9 @@ export function useAnchoredPanel({ open, anchor, panel, overlay = false, keepCon
       }
     }
     const viewport = window.visualViewport;
-    let frame = 0;
+    const search = keepControlsVisible ? popup.querySelector('input[type="search"]') : null;
+    const options = keepControlsVisible ? popup.querySelector<HTMLElement>('[role="listbox"]') : null;
+    let frame = 0, previousWidth = 0, largestHeight = 0;
     let above: boolean | null = null;
     const position = () => {
       frame = 0;
@@ -55,6 +58,8 @@ export function useAnchoredPanel({ open, anchor, panel, overlay = false, keepCon
       // A protruding panel can enlarge a mobile visual viewport; never use that overflow as available room.
       const width = Math.min(documentRoot.clientWidth, viewport?.width ?? documentRoot.clientWidth);
       const height = Math.min(documentRoot.clientHeight, viewport?.height ?? documentRoot.clientHeight);
+      largestHeight = width === previousWidth ? Math.max(height, largestHeight) : height;
+      previousWidth = width;
       let left = Math.max(0, Math.min(viewport?.offsetLeft ?? 0, documentRoot.clientWidth - width)) + edge;
       let top = Math.max(0, Math.min(viewport?.offsetTop ?? 0, documentRoot.clientHeight - height)) + edge;
       let right = left + width - edge * 2, bottom = top + height - edge * 2;
@@ -85,8 +90,13 @@ export function useAnchoredPanel({ open, anchor, panel, overlay = false, keepCon
       if (above === null || (above ? upperSpace : below) === 0) above = popup.getBoundingClientRect().height > below && upperSpace > below;
       popup.toggleAttribute("data-panel-above", above);
       popup.style.setProperty("--anchored-panel-space", `${above ? upperSpace : below}px`);
-      // Use the full visible viewport when the search, option row and actions cannot fit beside the anchor.
-      const useViewport = overlay && keepControlsVisible && popup.scrollHeight > popup.clientHeight;
+      // A focused search needs room to browse as well as room for the controls.
+      const keyboardReduced = search !== null && popup.contains(document.activeElement)
+        && height < Math.max(largestHeight, documentRoot.clientHeight);
+      const first = options?.firstElementChild, third = options?.children[Math.min(2, options.children.length - 1)];
+      const optionsTooShort = options && first && third && options.clientHeight + 1 <
+        third.getBoundingClientRect().bottom - first.getBoundingClientRect().top;
+      const useViewport = overlay && keepControlsVisible && (keyboardReduced || optionsTooShort || popup.scrollHeight > popup.clientHeight);
       if (useViewport) popup.style.setProperty("--anchored-panel-space", `${Math.max(0, bottom - top)}px`);
       const bounds = popup.getBoundingClientRect();
       const desired = getComputedStyle(trigger).direction === "rtl" ? triggerBounds.right - bounds.width : triggerBounds.left;
@@ -94,7 +104,8 @@ export function useAnchoredPanel({ open, anchor, panel, overlay = false, keepCon
       if (overlay) {
         popup.style.setProperty("left", `${x}px`);
         const anchoredTop = above ? upperEdge - bounds.height : lowerEdge;
-        const y = useViewport ? Math.max(top, Math.min(anchoredTop, bottom - bounds.height)) : anchoredTop;
+        const y = keyboardReduced ? Math.max(top, bottom - bounds.height)
+          : useViewport ? Math.max(top, Math.min(anchoredTop, bottom - bounds.height)) : anchoredTop;
         popup.style.setProperty("top", `${y}px`);
         return;
       }
@@ -111,6 +122,8 @@ export function useAnchoredPanel({ open, anchor, panel, overlay = false, keepCon
     const observer = new ResizeObserver(() => schedule());
     observer.observe(trigger);
     observer.observe(popup);
+    if (options) observer.observe(options);
+    popup.addEventListener("focusin", schedule);
     window.addEventListener("resize", schedule);
     window.addEventListener("scroll", schedule, true);
     viewport?.addEventListener("resize", schedule);
@@ -118,6 +131,7 @@ export function useAnchoredPanel({ open, anchor, panel, overlay = false, keepCon
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
+      popup.removeEventListener("focusin", schedule);
       window.removeEventListener("resize", schedule);
       window.removeEventListener("scroll", schedule, true);
       viewport?.removeEventListener("resize", schedule);

@@ -6,20 +6,17 @@ import { MemberNavigationRecovery } from "@/components/members/member-controls";
 import { SubscribeIntro, SubscribeLayout } from "@/components/members/subscribe-controls";
 import { CheckoutFlow } from "@/components/members/checkout-flow";
 import { ApprovalRefresh } from "@/components/members/payment-status";
-import { CheckoutPanel, CheckoutSupport } from "@/components/members/checkout-parts";
 import { SubscriptionSummaryCard } from "@/components/members/subscription-summary-card";
 import { FreeTrialControl } from "@/components/members/free-trial-control";
 import { SubscriptionReturn } from "@/components/members/subscription-return";
 import { ButtonLink } from "@/components/ui/controls";
 import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { accountPaymentHref, accountSectionHref, paymentRequestId } from "@/domain/account-navigation";
-import { matchReturnPath, memberAuthPath, memberNextPath, memberReturnPath, sharedSlipReturnPath, subscriptionBrowseReturn, subscriptionReturnPath } from "@/domain/member-navigation";
-import { informationHref, matchesHref } from "@/domain/navigation-paths";
+import { matchReturnPath, memberAuthPath, memberReturnPath, sharedSlipReturnPath, subscriptionBrowseReturn, subscriptionReturnPath } from "@/domain/member-navigation";
+import { matchesHref } from "@/domain/navigation-paths";
 import { adminLandingPath } from "@/domain/admin-navigation";
-import { checkoutOpenStatuses } from "@/domain/checkout";
 import type { SubscriptionPlanView } from "@/domain/subscription-plans";
 import { offeredTrialDays, type SubscriptionStatus } from "@/domain/subscription-summary";
-import { publicSubscriptionSettings, publicSupportContactSettings } from "@/domain/public-subscription-settings";
 import { effectiveSubscriptionSettings } from "@/domain/subscription-settings";
 import { createMessages } from "@/i18n/messages";
 import { getAnalyticsServices } from "@/server/analytics/analytics-http";
@@ -27,7 +24,6 @@ import { getMemberServices, type MemberServicesSource } from "@/server/members/m
 import { memberCookieName, memberTokenHash } from "@/server/members/member-sessions";
 import { createPlansService } from "@/server/members/plans";
 import { readMemberPageSession } from "@/server/members/member-page-session";
-import { flutterwaveReference } from "@/server/members/flutterwave";
 import { flutterwaveCheckoutPublished, payableCheckoutPlans, subscriptionCheckoutPublished } from "@/server/members/sales-readiness";
 import { allowsContentWithoutSubscription } from "@/server/members/viewer-access";
 import { PublicShell } from "./public-shell";
@@ -37,12 +33,8 @@ async function readPlans() {
   return database ? (await createPlansService(database).list()).filter((plan) => plan.active) : [];
 }
 
-function CheckoutUnavailable({ locale, message }: { locale: string; message: string }) {
-  return <div><p role="status">{message}</p>
-    <ButtonLink href={informationHref("contact", locale)} variant="quiet" prefetch={false}>
-      {createMessages(locale).text("account.contactSupport")}
-    </ButtonLink>
-  </div>;
+function CheckoutUnavailable({ message }: { message: string }) {
+  return <p role="status">{message}</p>;
 }
 
 function restoreCheckoutOrigin(locale: string, destination: string) {
@@ -57,22 +49,21 @@ export function createSubscribeRoute({ services = () => getMemberServices({ fres
     locale: string; searchParams: Promise<Record<string, string | string[] | undefined>>;
   }) {
     const m = createMessages(locale);
-    const [resolved, parameters] = await Promise.all([services().catch(() => null), searchParams]);
+    const parameters = await searchParams;
     const topUp = parameters.add === "credit";
-    const requestedPayment = flutterwaveReference.safeParse(parameters.payment);
-    const paymentId = requestedPayment.success ? requestedPayment.data : undefined;
-    const receiptId = paymentRequestId(parameters.receipt);
-    const cancelledId = paymentRequestId(parameters.cancelled);
-    const fromCheckout = parameters.from === "checkout";
     const checkoutReturn = !topUp && parameters.checkout === "1" ? subscriptionReturnPath(parameters.return) ?? matchesHref(locale) : null;
     const returnTo = checkoutReturn ?? memberReturnPath(parameters.return);
+    const previousPayment = paymentRequestId(parameters.receipt) ?? paymentRequestId(parameters.payment) ?? paymentRequestId(parameters.cancelled);
+    if (previousPayment) redirect(accountPaymentHref(locale, previousPayment, returnTo, !!checkoutReturn,
+      parameters.paymentStatus === "cancelled"));
+    const resolved = await services().catch(() => null);
     const returnMatch = matchReturnPath(returnTo);
     const back = !checkoutReturn && returnTo && (returnMatch || sharedSlipReturnPath(returnTo)) &&
       <div><ButtonLink href={returnTo} variant="quiet" prefetch={false} contextBack>
         {m.text(returnMatch ? "subscribe.returnToMatch" : "slipShare.return")}
       </ButtonLink></div>;
     if (!resolved) return <PublicShell locale={locale} showAccount><SubscribeLayout>
-      <SubscribeIntro locale={locale} />{back}<MemberNavigationRecovery /><CheckoutUnavailable locale={locale} message={m.text("account.unavailable")} />
+      <SubscribeIntro locale={locale} />{back}<MemberNavigationRecovery /><CheckoutUnavailable message={m.text("account.unavailable")} />
     </SubscribeLayout></PublicShell>;
     const session = await readMemberPageSession(resolved, (await cookies()).get(memberCookieName(resolved.config.production))?.value);
     // Authentication always has its own URL, before pricing or checkout reads can fail.
@@ -88,81 +79,55 @@ export function createSubscribeRoute({ services = () => getMemberServices({ fres
       && flutterwaveCheckoutPublished(settings, resolved.config.production && resolved.checkout.flutterwaveMode !== "sandbox");
     const checkoutPublished = salesOpen || hostedSalesOpen;
     const alreadyAllowed = administrator || allowsContentWithoutSubscription(resolved.settings, !!eligible, eligible?.paidAccessOverride);
-    if (checkoutReturn && !paymentId && !receiptId && !cancelledId && alreadyAllowed) return restoreCheckoutOrigin(locale, checkoutReturn);
+    if (checkoutReturn && alreadyAllowed) return restoreCheckoutOrigin(locale, checkoutReturn);
     const status = eligible ? resolved.codes?.subscriptionStatus(eligible).catch(() => null) ?? null : null;
-    if (checkoutReturn && !paymentId && !receiptId && !cancelledId && settings) {
+    if (checkoutReturn && settings) {
       const activeUntil = (await status)?.activeUntil;
       if (activeUntil && Date.parse(activeUntil) > Date.now()) return restoreCheckoutOrigin(locale, checkoutReturn);
     }
-    // Payment history and the current access period remain available when new sales are paused.
-    const [subscription, availablePlans, payment, checkout] = await Promise.allSettled([
+    const [subscription, availablePlans, checkout] = await Promise.allSettled([
       status,
       eligible && checkoutPublished && !topUp ? plans() : [],
-      eligible ? resolved.payments?.view(eligible) ?? null : null,
-      eligible ? resolved.checkout?.read(eligible, receiptId ?? cancelledId ?? paymentId) ?? null : null,
+      eligible && (checkoutPublished || !topUp && settings?.paywallMode === "on") ? resolved.checkout?.readPurchase(eligible) ?? null : null,
     ]);
     const subscriptionStatus: SubscriptionStatus | null = subscription.status === "fulfilled" ? subscription.value : null;
     const plansForSale = availablePlans.status === "fulfilled" ? availablePlans.value.filter(plan => plan.active) : [];
     const checkoutView = checkout.status === "fulfilled" ? checkout.value : null;
-    const currentPayment = paymentId ? checkoutView?.requests.find(request => request.id === paymentId && request.method === "flw" && (request.purpose === "topup") === topUp) : null;
-    if (eligible && receiptId) {
-      redirect(accountPaymentHref(locale, receiptId, returnTo, !!checkoutReturn, fromCheckout));
-    }
     const mobileMoneyAvailable = hostedSalesOpen && checkoutView?.flutterwaveAvailable === true
       && (checkoutView.registeredPayerAvailable === true || checkoutView.alternatePayerAvailable === true);
     const offers = payableCheckoutPlans(plansForSale, salesOpen ? checkoutView?.availableWalletUgx ?? 0 : 0,
       mobileMoneyAvailable);
-    const paymentView = payment.status === "fulfilled" ? payment.value : null;
     const unavailable = !settings || session.kind === "unavailable" || !!eligible && checkoutPublished &&
-      (!subscriptionStatus || availablePlans.status === "rejected" || payment.status === "rejected" || !!resolved.checkout && !checkoutView);
+      (!subscriptionStatus || availablePlans.status === "rejected" || !!resolved.checkout && !checkoutView);
     const activeUntil = subscriptionStatus?.activeUntil ?? null;
-    const confirmedAccess = alreadyAllowed || !!settings && !!activeUntil && Date.parse(activeUntil) > Date.now();
-    if (checkoutReturn && paymentId && !receiptId && confirmedAccess && (!currentPayment || currentPayment.status === "approved")) return restoreCheckoutOrigin(locale, checkoutReturn);
     const trial = subscriptionStatus?.trial;
     const draftScope = member ? memberTokenHash(`purchase-progress:${member.tokenHash}`) : "signed-out";
     const referralsOpen = settings?.paywallMode === "on";
     const newCheckoutAvailable = checkoutPublished && !unavailable && (topUp ? mobileMoneyAvailable : offers.length > 0);
-    const checkoutAvailable = !!eligible && !!settings && !!checkoutView && (newCheckoutAvailable ||
-      checkoutView.requests.some(request => (request.purpose === "topup") === topUp) || referralsOpen && !topUp && checkoutView.availableReferralDays > 0);
-    const showFlow = checkoutAvailable;
-    const reports = [paymentView?.status, paymentView?.otherStatus].filter(report => report != null);
-    const report = !showFlow ? reports.find(item => (item.purpose === "topup") === topUp
-      && [...checkoutOpenStatuses, "superseded", "cancelled", "rejected"].some(state => state === item.status)) : null;
-    const waiting = !showFlow && (subscriptionStatus?.paymentPending || report?.status === "pending" || report?.status === "superseded");
-    const contact = { ...publicSupportContactSettings(settings), reviewTime: settings?.reviewTime ?? null };
+    const checkoutAvailable = newCheckoutAvailable || referralsOpen && !topUp && (checkoutView?.availableReferralDays ?? 0) > 0;
     const trialNotice = trial && !topUp
-      ? <FreeTrialControl key={member?.accountId} locale={locale} trial={trial} days={offeredTrialDays(settings)}
-        activatedHref={currentPayment && checkoutReturn ? memberNextPath("subscribe", checkoutReturn, undefined, true) : undefined} /> : null;
+      ? <FreeTrialControl key={member?.accountId} locale={locale} trial={trial} days={offeredTrialDays(settings)} /> : null;
     return <PublicShell locale={locale} showAccount><SubscribeLayout>
       {topUp ? <VisuallyHidden as="h1">{m.text("account.section.wallet")}</VisuallyHidden> : <SubscribeIntro locale={locale} />}
       <MemberNavigationRecovery {...(member ? { expectedPhone: member.blocked ? null : member.phone, expectedAdministrator: !!administrator } : {})} />
-      {topUp && !receiptId && member && !member.blocked && !administrator
+      {topUp && eligible
         ? <div><ButtonLink href={accountSectionHref(locale, "wallet", returnTo)} variant="quiet" prefetch={false}>{m.text("wallet.back")}</ButtonLink></div>
         : back}
-      <ApprovalRefresh waiting={waiting} refreshAt={trial?.state === "active" ? trial.endsAt : activeUntil} />
+      <ApprovalRefresh waiting={false} refreshAt={trial?.state === "active" ? trial.endsAt : activeUntil} />
       {!checkoutAvailable && trialNotice}
-      {eligible && report && <CheckoutPanel id="report" data-payment-status={report.status}>
-        <p role="status">{report.status === "rejected" ? "Your payment was rejected."
-          : report.status === "cancelled" ? "Your request was cancelled." : "Your payment needs attention."}</p>
-        <div><ButtonLink variant="secondary" prefetch={false} href={report.id ? accountPaymentHref(locale, report.id, returnTo, !!checkoutReturn)
-          : accountSectionHref(locale, "payments", returnTo)}>Manage</ButtonLink></div>
-        <CheckoutSupport settings={contact} context={{ stage: "status", ...(report.purpose && { purpose: report.purpose }), planName: report.planName,
-          amountUgx: report.priceUgx, reference: report.reference, status: report.status }} />
-      </CheckoutPanel>}
-      {eligible && !checkoutPublished && activeUntil && <SubscriptionSummaryCard locale={locale} subscription={subscriptionStatus} canSubscribe={false} returnTo={returnTo} />}
+      {eligible && !checkoutPublished && activeUntil && <SubscriptionSummaryCard locale={locale} subscription={subscriptionStatus} />}
       {administrator ? <><p>{m.text("account.noSubscriptionNeeded")}</p><div><ButtonLink href={adminLandingPath} prefetch={false}>{m.text("account.dashboard")}</ButtonLink></div></>
         : member?.blocked ? <p role="status">{m.text("account.refused")}</p>
-          : unavailable ? <CheckoutUnavailable locale={locale} message={m.text("account.unavailable")} />
+          : unavailable ? <CheckoutUnavailable message={m.text("account.unavailable")} />
             : !checkoutPublished ? <>{settings?.paywallMode === "off" ? <p role="status">{m.text("account.closed")}</p>
-              : <CheckoutUnavailable locale={locale} message={m.text("subscribe.salesPaused")} />}
+              : <CheckoutUnavailable message={m.text("subscribe.salesPaused")} />}
               <div><ButtonLink href={accountSectionHref(locale, "overview", returnTo)} prefetch={false}>{m.text("account.title")}</ButtonLink></div></>
-              : eligible && !newCheckoutAvailable && <CheckoutUnavailable locale={locale}
+              : eligible && !newCheckoutAvailable && <CheckoutUnavailable
                 message={m.text(!topUp && !plansForSale.length ? "subscribe.noPlans" : "subscribe.noPaymentMethods")} />}
-      {showFlow && settings && eligible && checkoutView && <CheckoutFlow key={`${draftScope}:${topUp ? "credit" : "plans"}`} locale={locale} settings={publicSubscriptionSettings(settings)} plans={offers}
+      {checkoutAvailable && eligible && checkoutView && <CheckoutFlow key={`${draftScope}:${topUp ? "credit" : "plans"}`} locale={locale} plans={offers}
         account={{ id: eligible.accountId, draftScope }} initialView={checkoutView} returnTo={returnTo}
         topUp={topUp} salesOpen={newCheckoutAvailable} ordinarySalesOpen={salesOpen} referralsOpen={referralsOpen} noticeBeforeCheckout={trialNotice}
-        direct={!!checkoutReturn} paymentId={currentPayment?.id ?? null} cancelledId={cancelledId}
-        paymentCancelled={currentPayment?.status === "provider-pending" && parameters.paymentStatus === "cancelled"} />}
+        direct={!!checkoutReturn} />}
     </SubscribeLayout></PublicShell>;
   };
 }

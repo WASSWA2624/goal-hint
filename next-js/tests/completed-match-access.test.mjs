@@ -70,6 +70,38 @@ test('every viewer browses every fixture, with unfinished predictions projected 
   }
 });
 
+test('required odds use the same visible price scope on lists, summaries and continuations', async () => {
+  const parameters = new URLSearchParams({ date: today, oddsRequired: '1' });
+  for (const access of [free, { ...free, signedIn: true }, full]) {
+    const expected = access.tier === 'free';
+    const scopes = [], feed = stored([liveRecord({ status: 'finished-regulation' })]);
+    const reads = createGatedReads({ resolveAccess: async () => access,
+      readFeed: async (_query, context) => { scopes.push(context.completedOnly); return feed; },
+      readWindow: async (_query, _through, context) => { scopes.push(context.completedOnly); return [feed]; },
+      readContinuation: async (_query, _prefix, context) => { scopes.push(context.completedOnly); return { page: feed }; },
+    });
+    await reads.feed(parameters, {}, clock);
+    await reads.feedWindow(parameters, 2, {}, clock);
+    await reads.feedContinuation(parameters, { firstPage: 1, hash: 'a'.repeat(64) }, {}, clock);
+    const summary = await createMatchFeedSummaryHandler(async (_parameters, context) => {
+      scopes.push(context.completedOnly);
+      return { performance: { total: 0, won: 0, lost: 0, pending: 0, void: 0, unavailable: 0 }, paginationVersion: 'a'.repeat(64), asOf: now };
+    }, clock, async () => access)(new Request(`https://example.test/api/matches/summary?${parameters}`));
+    assert.equal(summary.status, 200);
+    assert.deepEqual(scopes, [expected, expected, expected, expected]);
+  }
+
+  let checks = 0;
+  const resolveAccess = async () => checks++ === 0 ? full : free;
+  const read = createGatedReads({ resolveAccess, readFeed: async () => stored([liveRecord({ status: 'live' })]) });
+  await assert.rejects(read.feed(parameters, {}, clock), error => error.code === 'unavailable');
+  checks = 0;
+  const summary = await createMatchFeedSummaryHandler(async () =>
+    ({ performance: { total: 1, won: 0, lost: 0, pending: 1, void: 0, unavailable: 0 }, paginationVersion: 'a'.repeat(64), asOf: now }),
+  clock, resolveAccess)(new Request(`https://example.test/api/matches/summary?${parameters}`));
+  assert.equal(summary.status, 503);
+});
+
 test('expiry redacts accepted active rows and preserves the public list and pagination', async () => {
   let checks = 0; const contexts = [], records = [liveRecord({ status: 'live' })];
   const response = await createGatedReads({ resolveAccess: async () => checks++ === 0 ? full : free,

@@ -16,9 +16,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   const access = { tier: guest ? "free" : "full", signedIn: false } as const;
   const route = createFeedRoute({ instant: async () => at, policy: () => ({ deployment: "staging", index: false }),
     document: async () => true, resolveAccess: async () => ({ ...access, mode: "off" }),
-    read: async parameters => {
+    read: async (parameters, context) => {
       if (feedUnavailable) throw new Error("Synthetic match feed outage");
-      return feedFixture(parseFeedQuery(parameters, { today }), guest ? at - 25_000 : at, guest);
+      return feedFixture(parseFeedQuery(parameters, { today }), guest ? at - 25_000 : at, guest, false, context?.completedOnly);
     },
     readSummary: async parameters => {
       await new Promise(resolve => setTimeout(resolve, browser === "1" ? 4_000 : 1_800));

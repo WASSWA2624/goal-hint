@@ -76,7 +76,8 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
     probability: draft.probability, confidence: draft.confidence, odds: draft.odds });
   const leagueList = useMemo(() => leagueOptions(leagues, createMessages(query.locale).text("match.competitionUnknown"))
     .map(option => ({ ...option, icon: <OptionLogo url={option.logoUrl} /> })), [leagues, query.locale]);
-  const countryList = useMemo(() => countryOptions(leagues), [leagues]);
+  const countryList = useMemo(() => countryOptions(leagues)
+    .map(option => ({ ...option, icon: <OptionLogo url={option.logoUrl} /> })), [leagues]);
   const defaultSort = matchFeedPageDefaults.sort;
   const grouping = draft.query.grouping ?? defaultFeedGrouping;
   const appliedGrouping = query.grouping ?? defaultFeedGrouping;
@@ -119,13 +120,21 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
     const sameFeed = groupingChanged && serializeFeedQuery({ ...query, page: 1 }, today).toString() === serializeFeedQuery(complete, today).toString();
     snapshot.current = null; setOpen(false); onApply(sameFeed ? { ...complete, page: query.page } : complete);
   }
-  function validateLeagues(leagues: string[]) {
-    try {
-      if (feedFilterQueryTooLong({ ...query, leagues }, today)) return messages.text("feed.filters.queryTooLong");
-    } catch (error) {
-      if (!(error instanceof FeedQueryError)) throw error;
-      return messages.text("feed.filters.invalidLeagues");
-    }
+  function locationConfirmation(kind: "countries" | "leagues", base: FeedQuery, pickerScope: string) {
+    return {
+      scope: pickerScope,
+      applyLabel: messages.text("filters.apply"),
+      cancelLabel: messages.text("feed.filters.cancel"),
+      selectionLabel: (count: number) => messages.text("feed.filters.selectedCount", { count: messages.number(count) }),
+      validate: (values: string[]) => {
+        try {
+          if (feedFilterQueryTooLong({ ...base, [kind]: values }, today)) return messages.text("feed.filters.queryTooLong");
+        } catch (error) {
+          if (!(error instanceof FeedQueryError)) throw error;
+          return messages.text(kind === "leagues" ? "feed.filters.invalidLeagues" : "feed.filters.invalidCountries");
+        }
+      },
+    };
   }
   function reset() {
     const reset = resetFeedFilters(draft.query);
@@ -168,16 +177,16 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
   const resultFilter = draft.query.result;
   const nativeQuery = complete ?? query;
   const fixedNativeWindow = nativeQuery.matchWindow === true;
-  const oddsRequired = (complete ?? draft.query).oddsRequired === true;
+  const oddsRequired = draft.query.oddsRequired === true;
+  const oddsScopeHint = !providerOdds ? messages.text("feed.filters.oddsRequiredUnavailable")
+    : locked ? messages.text("feed.filters.oddsRequiredPublic") : undefined;
+  const oddsScopeId = `${prefix}-odds-scope`;
   const native = useMemo(() => {
     const parameters = serializeFeedQuery({ ...nativeQuery, search: "", page: 1 }, today);
     if (!fixedNativeWindow) for (const key of ["date", "when"]) parameters.delete(key);
     for (const key of ["q", "from", "to", "start", "end", "timeFrom", "timeTo", "tz", "status", "result",
-      "league", "country", "market", "marketPick", "marketAuto", "marketAll", "marketOff", "priced", "includeScheduled"]) parameters.delete(key);
-    if (open) {
-      parameters.delete("picks");
-      parameters.delete("oddsRequired");
-    }
+      "league", "country", "market", "marketPick", "marketAuto", "marketAll", "marketOff", "priced", "includeScheduled", "oddsRequired"]) parameters.delete(key);
+    if (open) parameters.delete("picks");
     if (resultFilter) parameters.set("status", draft.query.status);
     if (!parameters.has("prob")) parameters.set("prob", "0-100");
     parameters.set("sort", draft.query.sort.by); parameters.set("dir", draft.query.sort.direction);
@@ -196,10 +205,7 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
       <SearchableSelect label={messages.text("feed.filters.league")} values={query.leagues} options={leagueList}
         maximum={feedQueryRules.maximumLeagues} allLabel={messages.text("feed.filters.allLeagues")} searchLabel={messages.text("feed.filters.searchLeagues")}
         emptyLabel={messages.text("feed.filters.noOptionMatches")} noOptionsLabel={messages.text("feed.filters.noLeaguesForDates")}
-        disabled={pending} onValuesChange={onApplyLeagues} confirmation={{
-          scope, applyLabel: messages.text("filters.apply"), cancelLabel: messages.text("feed.filters.cancel"),
-          selectionLabel: count => messages.text("feed.filters.selectedCount", { count: messages.number(count) }), validate: validateLeagues,
-        }} />
+        disabled={pending} onValuesChange={onApplyLeagues} confirmation={locationConfirmation("leagues", query, scope)} />
     } filters={
       <DateNavigationFilters locale={query.locale} dialogId={`${prefix}-filters`} open={open}
         aria-description={count ? messages.plural("feed.filters.activeCount", count) : undefined}
@@ -246,11 +252,12 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
           {live && <Muted data-help>{messages.text("feed.filters.liveToday")}</Muted>}
         </FilterSection></FilterDialogSection>
         <FilterDialogSection><LocationFields data-location-fields>{(["countries", "leagues"] as const).map(kind => <SearchableSelect key={kind} label={messages.text(`feed.filters.${kind}`)} name={kind === "leagues" ? "league" : "country"}
-          values={draft.query[kind]} options={kind === "leagues" ? leagueList : countryList.map(option => ({ ...option, icon: <OptionLogo url={option.logoUrl} /> }))}
+          values={draft.query[kind]} options={kind === "leagues" ? leagueList : countryList}
           maximum={kind === "leagues" ? feedQueryRules.maximumLeagues : feedQueryRules.maximumCountries}
           allLabel={messages.text(kind === "leagues" ? "feed.filters.allLeagues" : "feed.filters.allCountries")}
           searchLabel={messages.text("feed.filters.findOption", { label: messages.text(`feed.filters.${kind}`) })}
           emptyLabel={messages.text("feed.filters.noOptionMatches")}
+          confirmation={locationConfirmation(kind, complete ?? draft.query, `${scope}:${open}:${draft.query[kind].join(",")}`)}
           onValuesChange={values => setDraft(current => ({ ...current, query: { ...current.query, [kind]: values } }))} />)}</LocationFields></FilterDialogSection>
         <FilterDialogSection><FilterSection disabled={locked} data-probability-fields>
           <legend>{messages.text("feed.filters.probabilityLabel")}</legend>
@@ -269,13 +276,15 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
           <legend>{messages.text("feed.filters.oddsLabel")}</legend>
           <FilterFieldRow data-fields>{oddsInput("min")}{oddsInput("max")}</FilterFieldRow>
           <MarketFilterChoice>
-            <input type="checkbox" name="oddsRequired" value="1" checked={oddsRequired} disabled={!oddsEnabled}
+            <input type="checkbox" name="oddsRequired" value="1" checked={oddsRequired}
+              aria-describedby={oddsScopeHint ? oddsScopeId : undefined}
               onChange={event => {
                 const required = event.currentTarget.checked;
                 setDraft(current => ({ ...current, query: matchesOddsScope(current.query, required) }));
               }} />
             {messages.text("feed.filters.oddsRequired")}
           </MarketFilterChoice>
+          {oddsScopeHint && <Muted id={oddsScopeId} data-help>{oddsScopeHint}</Muted>}
         </FilterSection></FilterDialogSection>
         <FilterDialogSection>
           <MarketFilterChoice>

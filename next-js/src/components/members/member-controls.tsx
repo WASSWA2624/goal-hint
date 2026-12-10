@@ -7,7 +7,11 @@ import { Button } from "@/components/ui/controls";
 import { Surface } from "@/components/ui/layout";
 import { resetReviewAlerts } from "@/components/admin/payment-alert-sound";
 import { AppLoading } from "@/components/navigation/navigation-progress";
+import { logoutUnconfirmedStatus, memberLoginPath, signedOutPath } from "@/domain/member-navigation";
 import { nativePaymentAlerts, type NativePaymentAlertBridge } from "@/domain/native-payment-alerts";
+import { startRequestDeadline } from "@/domain/request-deadline";
+import { authCopy } from "@/i18n/messages/auth";
+import { AccountError } from "./account-styles";
 import { beginMemberSignOut, ensureMemberSession, getAdminSessionSnapshot, getMemberSessionSnapshot, getSubscriptionSnapshot, hasConfirmedMemberSession,
   refreshMemberSession, subscribeMemberSession } from "./member-session";
 import { clearProtectedDrafts } from "./draft-storage";
@@ -67,25 +71,20 @@ async function clearNativeSignOutAlerts(alerts: NativePaymentAlertBridge) {
   finally { clearTimeout(timeout); }
 }
 
-export function MemberSignOut({ children, disabled, logoutAction = "/api/account/sign-out", onLogoutStart, ...props }: ComponentProps<typeof Button> & {
+export function MemberSignOut({ children, disabled, logoutAction = "/api/account/sign-out", ...props }: ComponentProps<typeof Button> & {
   logoutAction?: "/api/account/sign-out" | `/api/account/sign-out?${string}` | "/api/admin/logout";
-  onLogoutStart?: () => void;
 }) {
   const submitting = useRef(false);
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    const restore = (event: PageTransitionEvent) => {
-      if (event.persisted) { submitting.current = false; setBusy(false); }
-    };
-    window.addEventListener("pageshow", restore);
-    return () => window.removeEventListener("pageshow", restore);
-  }, []);
+  const [failed, setFailed] = useState(false);
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    if (disabled || submitting.current) { event.preventDefault(); return; }
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (disabled || submitting.current) return;
+    const body = new FormData(event.currentTarget);
     submitting.current = true;
     setBusy(true);
-    onLogoutStart?.();
+    setFailed(false);
     clearProtectedDrafts();
     try {
       resetReviewAlerts();
@@ -93,29 +92,41 @@ export function MemberSignOut({ children, disabled, logoutAction = "/api/account
     } catch { /* Alert cleanup must not stop the form submission. */ }
 
     const alerts = nativePaymentAlerts();
-    if (!alerts) {
-      // Let the browser capture the form before changing the header that owns it.
-      setTimeout(beginMemberSignOut, 0);
-      return;
-    }
-    event.preventDefault();
-    const form = event.currentTarget;
-    beginMemberSignOut();
-    void clearNativeSignOutAlerts(alerts).finally(() => {
-      // Updating the header can remove its form during native cleanup.
-      const target = form.isConnected ? form : form.cloneNode(false) as HTMLFormElement;
-      if (target !== form) {
-        target.hidden = true;
-        for (const field of form.querySelectorAll('input[type="hidden"]')) target.append(field.cloneNode(true));
-        form.ownerDocument.body.append(target);
+    if (alerts) await clearNativeSignOutAlerts(alerts);
+    const controller = new AbortController();
+    const dispose = startRequestDeadline(controller);
+    let destination: string | undefined;
+    try {
+      const response = await fetch(logoutAction, { method: "POST", body, signal: controller.signal,
+        cache: "no-store", headers: { Accept: "application/json" } });
+      const result = await response.json();
+      const next = result?.next;
+      // An unconfirmed revocation still clears both browser cookies and has an explicit login destination.
+      if (result?.phone === null && (response.ok || response.status === 503 && result.error === logoutUnconfirmedStatus)
+        && typeof next === "string" && (next === signedOutPath || next === memberLoginPath || next.startsWith(`${memberLoginPath}&`))) {
+        destination = next;
+      } else {
+        throw new Error("Invalid logout response.");
       }
-      HTMLFormElement.prototype.submit.call(target);
-    });
+    } catch {
+      setFailed(true);
+      void refreshMemberSession();
+    } finally {
+      dispose();
+      submitting.current = false;
+      setBusy(false);
+    }
+    if (destination) {
+      beginMemberSignOut();
+      // A fresh document discards private router entries after the session cookies clear.
+      location.replace(destination);
+    }
   }
 
   return <form method="post" action={logoutAction} onSubmit={submit} aria-busy={busy || undefined} data-analytics-ignore>
     <input type="hidden" name="action" value="logout" />
     <Button variant="secondary" {...props} disabled={disabled || busy} type="submit">{children}</Button>
+    {failed && <AccountError role="alert">{authCopy.logoutFailed}</AccountError>}
     <AppLoading active={busy} />
   </form>;
 }

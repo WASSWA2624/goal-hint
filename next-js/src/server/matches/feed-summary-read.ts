@@ -3,7 +3,7 @@ import "server-only";
 import { getReportingDate, utcInstantFromEpochMilliseconds, type Clock } from "../../domain/calendar.ts";
 import type { FeedParameters } from "../../domain/feed-query.ts";
 import { feedPerformanceReplySchema } from "../../domain/feed-performance-summary.ts";
-import { usesPremiumFeedOracle } from "../../domain/paywall.ts";
+import { restrictToPublicFeedPrices, usesPremiumFeedOracle } from "../../domain/paywall.ts";
 import { contentAccess, type AccessResolver } from "../members/gated-reads.ts";
 import { resolveViewerContentAccessFresh } from "../members/viewer-access.ts";
 import { timedRequestPhase } from "../http/request-timing.ts";
@@ -21,15 +21,18 @@ export function createGatedFeedSummary(source: FeedSummarySource = readPublicMat
     const at = clock.now(), today = getReportingDate(at);
     const query = parseMatchFeedQuery(parameters, today, { asOf: at, providerOdds: true });
     const protectedScope = usesPremiumFeedOracle(query);
+    const initialAccess = protectedScope || query.oddsRequired && query.status !== "finished"
+      ? await timedRequestPhase("summary-initial-access", () => contentAccess(resolveAccess)) : null;
     if (protectedScope) {
-      const initialAccess = await timedRequestPhase("summary-initial-access", () => contentAccess(resolveAccess));
-      if (initialAccess.tier === "free") throw new MatchFeedError("subscription-required");
+      if (initialAccess?.tier === "free") throw new MatchFeedError("subscription-required");
       parseMatchFeedQuery(parameters, today, { asOf: at });
     }
-    const data = await source(parameters, { completedOnly: false }, { now: () => at });
+    const completedOnly = initialAccess !== null && restrictToPublicFeedPrices(query, initialAccess);
+    const data = await source(parameters, { completedOnly }, { now: () => at });
     if (!data.performance) throw new MatchFeedError("unavailable");
     const access = await timedRequestPhase("summary-access", () => contentAccess(resolveAccess));
     if (access.tier === "free" && protectedScope) throw new MatchFeedError("subscription-required");
+    if (completedOnly !== restrictToPublicFeedPrices(query, access)) throw new MatchFeedError("unavailable");
     const { provisional, ...official } = data.performance;
     const performance = access.tier === "full" && provisional !== undefined ? { ...official, provisional } : official;
     return feedPerformanceReplySchema.parse({ performance, paginationVersion: data.paginationVersion,

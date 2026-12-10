@@ -55,6 +55,7 @@ export const authCopy = {
   allDevicesLoggedOut: "All devices logged out.",
   communicationAdminSessionEnded: "Your administrator session ended. Log in again.",
   logoutUnconfirmed: "You were logged out of this browser, but we couldn’t confirm your session ended on the server.",
+  logoutFailed: "We couldn’t log you out. Try again.",
   allDevicesLoggedOutEvent: "All devices logged out",
   blockedDevicesLoggedOut: "Account blocked and devices logged out.",
   unblockHelp: `Allow this member to ${authVerbs.signIn} again.`,

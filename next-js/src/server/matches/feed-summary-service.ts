@@ -26,6 +26,7 @@ import { readFeedManualExactQuotes, requestedFeedManualQuotes } from "./feed-man
 import { isDefaultFeaturedScope } from "./default-featured-scope.ts";
 import { readFeedPricedFallbackCount } from "./feed-fallback-coverage.ts";
 import { readFeedResultOverrides, readOfficialFeedMembership, readPricedDisplayMembership } from "./feed-result-filter.ts";
+import { readMatchesBaselineChoices } from "./matches-baseline.ts";
 import { restrictFeedPricedFixtures } from "./feed-priced-fixtures.ts";
 
 const storedSummarySchema = feedPerformanceReplySchema.omit({ access: true }).extend({
@@ -69,16 +70,17 @@ export function createMatchFeedSummaryService(options: Readonly<{ database: Data
         const officialScope = officialQuery ? { query: officialQuery, range, competitionIds, search, completedOnly: context.completedOnly, embargoRunIds } : undefined;
         const cohort = feedSql(cohortQuery, range, competitionIds, providerOdds, search, context.completedOnly,
           publishedOnly && !pricedOnly, historyBefore, publishedForecasts, [], [], embargoRunIds, asOf, { independent: exactForecast });
-        const [automatic, manual] = await Promise.all([
+        const [automatic, manual, exactBaselines] = await Promise.all([
           exactForecast ? new Map<string, FeedAutomaticPick>() : readFeedAutomaticPicks(tx, officialOnly ? cohortQuery : query, cohort, asOf, providerOdds),
           readFeedManualExactQuotes(tx, requestedManual, cohort, asOf),
+          exactForecast && query.picks === "all" && !publishedOnly ? readMatchesBaselineChoices(tx, query, cohort, providerOdds, asOf) : [],
         ]);
         const { performanceVersion: paginationVersion, performanceScope } = await timedRequestPhase("summary-generation",
           () => storedFeedVersions(tx, query, today, sourceRange, competitionIds, context.completedOnly,
-            publishedOnly, historyBefore, providerOdds, publishedForecasts, false, requestedManual.length ? evidenceFingerprint(manual) : undefined,
+            publishedOnly, historyBefore, providerOdds, publishedForecasts, false, requestedManual.length || exactBaselines.length ? evidenceFingerprint({ manual, exactBaselines }) : undefined,
             forecastVisibility, false, !!range.overnight, exactForecast));
-        const selected = automatic.size || manual.length ? feedSql(query, range, competitionIds, providerOdds, search, context.completedOnly,
-          publishedOnly, historyBefore, publishedForecasts, [...automatic.values()], manual, embargoRunIds, asOf, { independent: exactForecast }) : cohort;
+        const selected = automatic.size || manual.length || exactBaselines.length ? feedSql(query, range, competitionIds, providerOdds, search, context.completedOnly,
+          publishedOnly, historyBefore, publishedForecasts, [...automatic.values()], manual, embargoRunIds, asOf, { independent: exactForecast, baselinePicks: exactBaselines }) : cohort;
         const priced = await timedRequestPhase("summary-price-membership", () => restrictFeedPricedFixtures(tx, selected, query, asOf, providerOdds));
         const pricedDisplay = pricedOnly ? await timedRequestPhase("summary-membership",
           () => readPricedDisplayMembership(tx, priced, asOf, providerOdds, query.locale)) : null;
@@ -115,7 +117,7 @@ export function createMatchFeedSummaryService(options: Readonly<{ database: Data
       if (!cohortCache || pricedOnly) return await read();
       const descriptor = publicCacheDescriptor({ kind: "feed", locale: query.locale, now: asOf, range: sourceRange,
         deadlineAt: getDayBoundsInTimeZone(today, query.zone ?? query.time?.zone ?? publicPolicy.reportingTimeZone).endExclusive,
-        query: { ...query, projection: "feed-summary-v25", forecastVisibility, providerOdds, completedOnly: context.completedOnly === true,
+        query: { ...query, projection: "feed-summary-v26", forecastVisibility, providerOdds, completedOnly: context.completedOnly === true,
           publishedOnly, publishedForecasts, exactForecast, today, dates: { from: range.startDate, to: range.endDate } },
         scope: [...competitionIds].sort((a, b) => a - b), parse: (value) => storedSummarySchema.parse(value) });
       // The public Today audit is shared by the busiest entry point. Keep its

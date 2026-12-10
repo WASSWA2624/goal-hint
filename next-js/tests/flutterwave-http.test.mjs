@@ -162,8 +162,8 @@ test("the signed browser return preserves the current attempt and destination wi
   const response = await handle(new Request(callback), reference);
   assert.equal(response.status, 303);
   const next = new URL(response.headers.get("location"), staging);
-  assert.equal(next.pathname, "/en/subscribe");
-  assert.deepEqual(Object.fromEntries(next.searchParams), { return: "/en/slips", checkout: "1", payment: reference, paymentStatus: "cancelled" });
+  assert.equal(next.pathname, "/en/account");
+  assert.deepEqual(Object.fromEntries(next.searchParams), { section: "payments", return: "/en/slips", checkout: "1", payment: reference, paymentStatus: "cancelled" });
   approved = true;
   const settled = await handle(new Request(callback), reference);
   assert.equal(new URL(settled.headers.get("location"), staging).searchParams.has("paymentStatus"), false);
@@ -185,15 +185,15 @@ test("a failed Standard return with only a reference guides recovery and honors 
   const abandoned = await handle(new Request(callback), reference);
   assert.equal(abandoned.status, 303);
   const next = new URL(abandoned.headers.get("location"), staging);
-  assert.equal(next.pathname, "/en/subscribe");
-  assert.deepEqual(Object.fromEntries(next.searchParams), { return: match, checkout: "1", payment: reference, paymentStatus: "cancelled" });
+  assert.equal(next.pathname, "/en/account");
+  assert.deepEqual(Object.fromEntries(next.searchParams), { section: "payments", return: match, checkout: "1", payment: reference, paymentStatus: "cancelled" });
   assert.equal(calls, 1);
 
   verifiedStatus = "approved";
   const approved = await handle(new Request(callback), reference);
   assert.equal(approved.status, 303);
   assert.deepEqual(Object.fromEntries(new URL(approved.headers.get("location"), staging).searchParams),
-    { return: match, checkout: "1", payment: reference });
+    { section: "payments", return: match, checkout: "1", payment: reference });
   assert.equal(calls, 2);
 });
 
@@ -214,11 +214,11 @@ test("direct return retains its signed path when Flutterwave replaces the entire
   const response = await handle(new Request(callback), segment);
   const next = new URL(response.headers.get("location"), staging);
   assert.equal(response.status, 303);
-  assert.deepEqual(Object.fromEntries(next.searchParams), { return: "/en/slips", checkout: "1", payment: reference });
+  assert.deepEqual(Object.fromEntries(next.searchParams), { section: "payments", return: "/en/slips", checkout: "1", payment: reference });
   assert.equal(calls, 1);
 });
 
-test("a top-up return restores the wallet flow and rejects an injected purpose", async () => {
+test("a top-up return opens the exact Account payment and rejects an injected purpose", async () => {
   let calls = 0;
   const handle = createFlutterwaveReturnHandler(async () => ({ config: { key }, checkout: { async reconcileFlutterwave(ref) {
     calls++;
@@ -231,7 +231,7 @@ test("a top-up return restores the wallet flow and rejects an injected purpose",
   const response = await handle(new Request(callback), callback.pathname.split("/").at(-1));
   assert.equal(response.status, 303);
   assert.deepEqual(Object.fromEntries(new URL(response.headers.get("location"), staging).searchParams),
-    { add: "credit", payment: reference, paymentStatus: "cancelled" });
+    { section: "payments", payment: reference, paymentStatus: "cancelled" });
   assert.equal(calls, 1);
 });
 

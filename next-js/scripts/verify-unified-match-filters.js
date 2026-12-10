@@ -37,9 +37,9 @@ async function verifyUnifiedMatchFilters(page) {
       'Grouping controls are inside Filters');
     await activate(opener);
     await dialog.waitFor();
-    assert(originalRows.length > 0 && await current(mode) === 'Kickoff time' && await current(sort) === 'League (A–Z)',
-      'Matches starts in kickoff sections with league order');
-    const kickoffSorts = await open(sort, 'Sort by', ['League (A–Z)', 'Country (A–Z)', ...sharedSorts]);
+    assert(originalRows.length > 0 && await current(mode) === 'Kickoff time' && await current(sort) === 'Feed order',
+      'Matches starts in kickoff sections in feed order');
+    const kickoffSorts = await open(sort, 'Sort by', ['Feed order', 'League (A–Z)', 'Country (A–Z)', ...sharedSorts]);
     await activate(sort);
     await kickoffSorts.waitFor({ state: 'hidden' });
     await choose(await open(mode, 'Group by', groupOptions), 'League');
@@ -53,10 +53,10 @@ async function verifyUnifiedMatchFilters(page) {
     await target.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
     await activate(opener);
-    assert(await current(mode) === 'Kickoff time' && await current(sort) === 'League (A–Z)', 'Cancel discards the grouping draft');
+    assert(await current(mode) === 'Kickoff time' && await current(sort) === 'Feed order', 'Cancel discards the grouping draft');
     await choose(await open(mode, 'Group by', groupOptions), 'League');
     await activate(dialog.getByRole('button', { name: 'Reset Filters', exact: true }));
-    assert(await current(mode) === 'Kickoff time' && await current(sort) === 'League (A–Z)' && target.url() === before,
+    assert(await current(mode) === 'Kickoff time' && await current(sort) === 'Feed order' && target.url() === before,
       'Reset restores default grouping within the draft');
     await target.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
@@ -73,7 +73,7 @@ async function verifyUnifiedMatchFilters(page) {
     await activate(opener);
     assert(await current(mode) === 'League' && await current(sort) === 'Market (A–Z)', 'Reopening restores applied group and sort');
     await activate(dialog.getByRole('button', { name: 'Reset Filters', exact: true }));
-    assert(await current(mode) === 'Kickoff time' && await current(sort) === 'League (A–Z)' && target.url() === applied,
+    assert(await current(mode) === 'Kickoff time' && await current(sort) === 'Feed order' && target.url() === applied,
       'Reset does not replace the applied URL without Apply');
     await target.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
@@ -86,6 +86,39 @@ async function verifyUnifiedMatchFilters(page) {
     await target.goBack();
     await target.waitForURL(before);
     await target.locator('[data-feed-group^="kickoff:"]').first().waitFor();
+  }
+  async function checkKeyboardViewport(picker) {
+    const expected = { top: 88, height: 300 };
+    await picker.evaluate((_popup, { height, top }) => {
+      Object.defineProperties(window.visualViewport, {
+        height: { value: height, configurable: true }, offsetTop: { value: top, configurable: true },
+      });
+      window.visualViewport.dispatchEvent(new Event("resize"));
+    }, expected);
+    try {
+      await page.waitForFunction(({ height, top }) => {
+        const popup = document.activeElement?.closest('[data-select-popup]');
+        const options = popup?.querySelector('[role="listbox"]');
+        if (!popup || !options || options.children.length < 3) return false;
+        const bounds = popup.getBoundingClientRect(), search = document.activeElement.getBoundingClientRect();
+        const actions = [...popup.querySelectorAll('button')].slice(-2);
+        const list = options.getBoundingClientRect();
+        return search.top >= bounds.top && search.bottom <= list.top && list.height >=
+            options.children[2].getBoundingClientRect().bottom - options.children[0].getBoundingClientRect().top - 1
+          && actions.every(action => {
+            const button = action.getBoundingClientRect();
+            return button.top >= list.bottom && button.bottom <= bounds.bottom
+              && button.left >= bounds.left && button.right <= bounds.right;
+          })
+          && bounds.top >= top && bounds.bottom <= top + height && bounds.bottom >= top + height - 12;
+      }, expected);
+    } finally {
+      await page.evaluate(() => {
+        delete window.visualViewport.height;
+        delete window.visualViewport.offsetTop;
+        window.visualViewport.dispatchEvent(new Event("resize"));
+      });
+    }
   }
   const results = [], errors = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -143,13 +176,22 @@ async function verifyUnifiedMatchFilters(page) {
         await form.locator('[data-feed-toolbar] [data-date-strip-arrow]').last().click();
         await page.waitForFunction(before => document.querySelector('[data-feed-toolbar] [data-date-strip-days]').scrollLeft > before, beforeScroll);
       }
+      const beforeDate = page.url(), progress = page.locator('[data-navigation-progress]:visible');
+      await progress.waitFor({ state: 'hidden' });
       await calendar.press('Enter');
       await page.waitForFunction(() => {
         const id = document.querySelector('[data-feed-calendar]')?.getAttribute('aria-controls');
         return id && document.getElementById(id)?.contains(document.activeElement);
       });
-      await page.keyboard.press('Escape');
+      const dates = page.getByRole('dialog', { name: 'Choose dates', exact: true });
+      assert(!await progress.isVisible(), 'Opening the calendar leaves the progress bar quiet');
+      await dates.getByRole('button', { name: 'Previous month', exact: true }).click();
+      await dates.getByRole('button', { name: 'Next month', exact: true }).click();
+      assert(!await progress.isVisible() && page.url() === beforeDate, 'Browsing calendar months leaves the progress bar quiet');
+      await dates.getByRole('button', { name: 'Apply dates', exact: true }).click();
+      await dates.waitFor({ state: 'hidden' });
       await page.waitForFunction(() => document.activeElement?.matches('[data-feed-calendar]'));
+      assert(!await progress.isVisible() && page.url() === beforeDate, 'Applying the same date does not start fixture loading');
       const card = page.locator('[data-fixture-id]').first();
       const background = await card.evaluate(node => getComputedStyle(node).backgroundColor);
       const header = await page.locator('[data-feed-group-header]').first().evaluate(node => getComputedStyle(node).backgroundColor);
@@ -319,14 +361,27 @@ async function verifyUnifiedMatchFilters(page) {
     assert(await dialog.isVisible() && await dateText(from) === original, 'Picker cancellation preserves field and outer dialog');
     const countries = dialog.locator('[data-searchable-select]').filter({ has: page.getByRole('button', { name: /^Countries:/u }) });
     await countries.locator('[data-select-trigger]').click();
-    const search = countries.getByRole('combobox'); await search.fill('E');
+    const search = countries.getByRole('combobox');
+    if (width === 390) await checkKeyboardViewport(countries.getByRole('dialog', { name: 'Countries', exact: true }));
+    await search.fill('E');
     assert(await countries.getByRole('option', { name: 'Egypt', exact: true }).isVisible(), 'E immediately finds Egypt');
     await search.fill('eG');
     const egypt = countries.getByRole('option', { name: 'Egypt', exact: true });
     await egypt.click(); assert(await egypt.getAttribute('aria-selected') === 'true', 'A single click selects Egypt');
     await search.fill('France'); await search.fill('eg');
     assert(await egypt.getAttribute('aria-selected') === 'true', 'Selection persists across live searches');
-    await search.press('Escape'); assert(await dialog.isVisible(), 'Search Escape closes only its own popup');
+    await search.press('Escape');
+    assert(await dialog.isVisible() && await countries.locator('[data-select-trigger]').getAttribute('aria-label') === 'Countries: All countries',
+      'Search Escape abandons its draft and closes only its own popup');
+    await countries.locator('[data-select-trigger]').click();
+    await search.fill('eg');
+    assert(await egypt.getAttribute('aria-selected') === 'false', 'Country reopens with the unmodified parent draft');
+    await egypt.click();
+    const countryPopup = countries.getByRole('dialog', { name: 'Countries', exact: true });
+    assert(await countryPopup.getByRole('status').innerText() === '1 selected', 'Country announces tentative selections');
+    await countryPopup.getByRole('button', { name: 'Apply', exact: true }).press('Enter');
+    assert(await dialog.isVisible() && page.url() === before && await countries.locator('[data-select-trigger]').getAttribute('aria-label') === 'Countries: 1 selected',
+      'Applying a country updates only the parent draft');
     const marketSection = dialog.locator('[data-market-section]');
     const marketTrigger = marketSection.locator('[data-market-trigger]');
     const markets = page.getByRole('dialog', { name: 'Markets', exact: true });
@@ -367,7 +422,10 @@ async function verifyUnifiedMatchFilters(page) {
       && url.searchParams.get('marketPick') === 'match-result:home-win' && !url.searchParams.get('marketAuto'));
     await ready(); await opener.click();
     assert(await dateText(from) === '04-JAN-2026 09:00' && await dateText(to) === '06-JAN-2026 17:00', 'Reopening prefills applied dates');
-    assert((await countries.locator('[data-select-trigger]').innerText()).includes('Egypt'), 'Reopening prefills applied country');
+    await countries.locator('[data-select-trigger]').click();
+    assert(await countries.getByRole('option', { name: 'Egypt', exact: true }).getAttribute('aria-selected') === 'true',
+      'Reopening prefills the applied country');
+    await countries.getByRole('button', { name: 'Cancel', exact: true }).click();
     await marketTrigger.click();
     await homeWin.waitFor();
     assert(await homeWin.isChecked(), 'Reopening Markets prefills the applied outcome');
@@ -391,6 +449,7 @@ async function verifyUnifiedMatchFilters(page) {
       const france = list.locator('[role="option"][data-select-option="france"]');
       const england = list.locator('[role="option"][data-select-option="england"]');
       await trigger.click();
+      if (width <= 390) await checkKeyboardViewport(picker);
       await search.fill('Ligue 1');
       if (width <= 390) {
         const controlHeight = (await trigger.boundingBox()).height;
@@ -435,9 +494,19 @@ async function verifyUnifiedMatchFilters(page) {
       await opener.click();
       const advancedLeagues = dialog.getByRole('button', { name: /^Leagues:/u });
       await advancedLeagues.click();
-      const advancedOptions = dialog.getByRole('listbox', { name: 'Leagues', exact: true });
+      const advancedPicker = dialog.getByRole('dialog', { name: 'Leagues', exact: true });
+      const advancedOptions = advancedPicker.getByRole('listbox', { name: 'Leagues', exact: true });
+      if (width === 390) await checkKeyboardViewport(advancedPicker);
       assert(await advancedOptions.getByRole('option', { selected: true }).count() === 2, 'Advanced Filters opens with the same applied league IDs');
       await advancedOptions.getByRole('option', { name: 'All leagues', exact: true }).click();
+      await advancedPicker.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await advancedLeagues.click();
+      assert(await advancedOptions.getByRole('option', { selected: true }).count() === 2, 'Cancelling the league edit keeps both applied leagues');
+      const beforeLocalApply = page.url();
+      await advancedOptions.getByRole('option', { name: 'All leagues', exact: true }).click();
+      await advancedPicker.getByRole('button', { name: 'Apply', exact: true }).click();
+      assert(page.url() === beforeLocalApply && (await advancedLeagues.getAttribute('aria-label')).endsWith('All leagues'),
+        'Applying a league draft only updates the parent dialog');
       await dialog.getByRole('button', { name: 'Apply Filters', exact: true }).click();
       await page.waitForURL(url => !url.searchParams.has('league'));
       await ready();
@@ -487,6 +556,70 @@ async function verifyUnifiedMatchFilters(page) {
     await dialog.waitFor({ state: 'hidden' });
     assert(catalogueRequests.length === 0 && !new URL(phone.url()).searchParams.has('marketPick'),
       'The locked picker uses the public catalogue without requesting or applying exact outcomes');
+
+    await phone.goto(`${origin}/en/matches?when=today&result=all&picks=all`);
+    const odds = dialog.getByRole('checkbox', { name: 'Odds required', exact: true });
+    const enabledOdds = url => url.searchParams.get('oddsRequired') === '1';
+    const rows = phone.locator('[data-fixture-id]');
+    const publicPricedRows = () => rows.evaluateAll(cards => cards.every(card => {
+      const index = Number(card.getAttribute('data-fixture-id').split('-').at(-1)) - 1;
+      return index % 5 !== 0 && Math.floor(index / 3) % 3 === 2;
+    }));
+    await rows.first().waitFor();
+    assert(!await publicPricedRows(), 'The default feed includes rows without public prices');
+    await opener.tap();
+    assert(await odds.isEnabled() && !await odds.isChecked(), 'Odds required defaults to off and is usable on a guest phone');
+    await odds.check();
+    await dialog.getByRole('button', { name: 'Apply Filters', exact: true }).tap();
+    await phone.waitForURL(enabledOdds);
+    await rows.first().waitFor();
+    assert(await publicPricedRows(), 'The priced feed shows only completed rows with prices for this viewer');
+    const continuation = phone.waitForRequest(request => {
+      const url = new URL(request.url());
+      return url.pathname === '/api/matches' && url.searchParams.get('page') === '2';
+    });
+    await phone.locator('[data-feed-pagination] [data-show-more]').tap();
+    assert(enabledOdds(new URL((await continuation).url())), 'Load More keeps the required price scope');
+    await phone.waitForFunction(() => document.querySelectorAll('[data-fixture-id]').length > 50);
+    assert(await publicPricedRows(), 'Appended rows stay within the priced cohort');
+
+    const progress = phone.locator('[data-navigation-progress]:visible');
+    await progress.waitFor({ state: 'hidden' });
+    const dateButton = phone.locator('[data-feed-calendar]');
+    const dates = phone.getByRole('dialog', { name: 'Choose dates', exact: true });
+    await dateButton.tap();
+    const currentDay = dates.locator('button[aria-current="date"]');
+    const nextDay = currentDay.locator('xpath=following-sibling::button[1]');
+    if (await nextDay.count()) await nextDay.tap();
+    else {
+      await dates.getByRole('button', { name: 'Next month', exact: true }).tap();
+      await dates.locator('button[aria-pressed]').first().tap();
+    }
+    assert(!await progress.isVisible(), 'Selecting a date in the draft keeps the progress bar quiet');
+    await phone.route(url => url.pathname === '/en/matches' && url.searchParams.get('when') === 'tomorrow', async route => {
+      await new Promise(resolve => setTimeout(resolve, 500));
+      await route.continue();
+    });
+    await dates.getByRole('button', { name: 'Apply dates', exact: true }).tap();
+    await progress.waitFor();
+    await phone.waitForURL(url => url.searchParams.get('when') === 'tomorrow' && enabledOdds(url));
+    await progress.waitFor({ state: 'hidden' });
+    assert(await publicPricedRows(), 'The selected date preserves required odds and its public cohort');
+
+    const teamSearch = phone.locator('[data-feed-filters] input[name="q"]');
+    await teamSearch.fill('Synthetic Home 9');
+    await teamSearch.press('Enter');
+    await phone.waitForURL(url => url.searchParams.get('q') === 'Synthetic Home 9' && enabledOdds(url));
+    await rows.first().waitFor();
+    assert(await publicPricedRows(), 'Search stays in the priced cohort');
+    await opener.tap();
+    assert(await odds.isChecked(), 'Reopening restores the required odds choice');
+    await dialog.getByRole('button', { name: 'Reset Filters', exact: true }).tap();
+    assert(!await odds.isChecked() && enabledOdds(new URL(phone.url())), 'Reset clears odds only in the draft');
+    await dialog.getByRole('button', { name: 'Apply Filters', exact: true }).tap();
+    await phone.waitForURL(url => !enabledOdds(url) && !url.searchParams.has('q'));
+    await rows.first().waitFor();
+    assert(!await publicPricedRows(), 'Applying Reset restores unpriced forecasts');
   } finally { await touch.close(); }
   // Date-only and standalone-time reuse, including successful form values and real leap-day clamping.
   await page.goto(origin); await page.locator('[data-date-gallery] [data-date-time-input]').first().waitFor();

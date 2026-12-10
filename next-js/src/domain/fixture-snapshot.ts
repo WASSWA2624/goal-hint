@@ -156,6 +156,12 @@ export const publicForecastSchema = z.strictObject({
 /** Visitor-facing projection only. Every field is replaced together at a new version. */
 const retrospectiveMetadataSchema = z.strictObject({ revisionId: identity, sourceRevisionId: identity.nullable(),
   evidenceCutoffAt: instant, generatedAt: instant, activatedAt: instant, featuredDecisionSealed: z.literal(true).optional() });
+const baselinePredictionSchema = z.strictObject({
+  basis: z.enum(["competition-history", "historical-prior"]), evidenceCutoffAt: instant,
+  pick: featuredPredictionSchema.refine((pick) => pick.source === "local-engine" && !pick.featuredQuote &&
+    !pick.pricedFallback && !pick.tier && !pick.settlementStatus && pick.confidence === undefined),
+});
+const gatedBaselineSchema = z.strictObject({ gated: z.literal(true) });
 const fixtureSnapshotBaseSchema = z.strictObject({
   fixtureId: identity,
   dataVersion: version,
@@ -183,6 +189,7 @@ const fixtureSnapshotBaseSchema = z.strictObject({
   featuredPrediction: featuredPredictionSchema.nullable().optional(),
   featuredDecisionFrozen: z.literal(true).nullable().optional(),
   filteredPrediction: featuredPredictionSchema.nullable().optional(),
+  baselinePrediction: baselinePredictionSchema.optional(),
   retrospective: retrospectiveMetadataSchema.extend({ pick: retrospectivePredictionSchema }).nullable().optional(),
   retrospectiveSuppression: retrospectiveMetadataSchema.nullable().optional(),
 });
@@ -193,9 +200,17 @@ export const gatedForecastSchema = z.strictObject({ gated: z.literal(true), runI
   runSequence: publicForecastSchema.shape.runSequence, provisional: publicForecastSchema.shape.provisional,
   updateDelayed: publicForecastSchema.shape.updateDelayed, families: publishedFamiliesSchema, probabilities: publicChanceSchema.max(0),
 });
-const wireFixtureBaseSchema = fixtureSnapshotBaseSchema.extend({ forecast: z.union([publicForecastSchema, gatedForecastSchema]).nullable() });
+const wireFixtureBaseSchema = fixtureSnapshotBaseSchema.extend({
+  forecast: z.union([publicForecastSchema, gatedForecastSchema]).nullable(),
+  baselinePrediction: z.union([baselinePredictionSchema, gatedBaselineSchema]).optional(),
+});
 function refineFixture(value: z.infer<typeof wireFixtureBaseSchema>, context: z.RefinementCtx) {
   const forecast = value.forecast && !("gated" in value.forecast) ? value.forecast : null;
+  const baseline = value.baselinePrediction;
+  if (baseline && !("gated" in baseline) && (value.kickoffAt !== null && baseline.evidenceCutoffAt >= value.kickoffAt ||
+    value.featuredPrediction || value.filteredPrediction || value.retrospective)) {
+    context.addIssue({ code: "custom", message: "A baseline must belong to the fixture's pre-match evidence and own the displayed selection." });
+  }
   const frozen = value.featuredDecisionFrozen === true;
   const startedOrPlayed = value.status === "live" || isPlayedFinalStatus(value.status);
   const sameOccurrenceVoid = value.cycle?.state === "void" && value.cycle.voidReason?.code === `fixture-${value.status}` &&

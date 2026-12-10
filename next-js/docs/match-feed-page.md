@@ -175,7 +175,9 @@ a current preview for an empty lock.
 Desktop uses the shell header. Both viewports render the same `FeedFilters` with a
 searchable League dropdown, date chips with arrows on desktop, Calendar and
 Advanced Filters, followed by match search. The compact phone Calendar button
-shows the selected day inside its icon and announces the full date or range. The same toolbar
+shows the selected day inside its icon and announces the full date or range.
+Opening the calendar and browsing draft days keep the progress bar quiet.
+Applying a changed date starts foreground fixture loading. The same toolbar
 serves exact dates and ranges at `/en/predictions/YYYY-MM-DD`. The shared row
 height and surrounding spacing follow the theme tokens.
 
@@ -186,11 +188,15 @@ and the Advanced Filters dialog reads and writes that same selection. [Shared
 search and filter controls](search-filter-controls.md#match-search-and-filters).
 
 One **Advanced Filters** dialog owns status/result, combined From/To
-date-times in the device zone, Predictions only, markets, leagues,
-countries, probability bounds and inactive odds fields with an on-demand
-availability explanation.
-Each field renders once; desktop and mobile share the same draft and validation.
-Leagues and countries reuse one searchable multi-select with bundled country flags.
+date-times in the device zone, Best Picks, markets, leagues, countries,
+probability bounds and odds. The **Odds required** switch starts clear and
+uses verified prices visible to the viewer. Numeric odds fields explain their
+availability. Desktop and mobile share one draft and validation.
+Leagues and countries share searchable multi-selection with bundled flags
+and a selected count. Each local **Apply** stages selections in the parent
+draft. Local **Cancel** and Escape discard tentative selections. Only
+**Apply Filters** updates the list. The picker keeps its search and actions
+reachable and the options scrollable above the on-screen keyboard.
 Markets opens a separate searchable catalogue. Guests browsing unfinished
 matches can select the four broad base families and see the fixed exact-outcome
 labels, including More markets, with their checkboxes disabled. Completed scopes

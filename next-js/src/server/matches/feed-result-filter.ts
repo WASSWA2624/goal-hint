@@ -78,7 +78,7 @@ async function readFeedMembership(tx: Prisma.TransactionClient, sql: ReturnType<
   const overrides = new Map<string, { baseline: Result; result: Result; hasPrediction: boolean }>();
   const defaults = options.publishedForecasts && options.useDefaultFeatured;
   if (!defaults && (!sql.projectPick || options.useDefaultFeatured)) return overrides;
-  const eligible = defaults ? sql.hasStoredForecastAttempt : sql.displayUsesProjection;
+  const eligible = defaults ? sql.hasStoredForecastAttempt : Prisma.sql`${sql.displayUsesProjection} AND feedPick.source<>'local-baseline'`;
   let after: Pick<OutcomeRow, "id" | "kickoff"> | null = null;
   for (;;) {
     const rows: OutcomeRow[] = await tx.$queryRaw(Prisma.sql`SELECT STRAIGHT_JOIN f.id,f.kickoff,c.state AS cycleState,f.status AS fixtureStatus,

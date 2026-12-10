@@ -4,7 +4,7 @@ import { reconcileReviewEvent } from "./payment-review-events.ts";
 
 import { randomUUID } from "node:crypto";
 import { alternatePayerPackageFeeUgx, checkoutOpenStatuses, checkoutRules, checkoutSelectionSchema, duplicateReceiptMessage, fundingAmounts,
-  type CheckoutQuote, type CheckoutRequest, type CheckoutSelection, type CheckoutView } from "../../domain/checkout.ts";
+  type CheckoutPurchaseView, type CheckoutQuote, type CheckoutRequest, type CheckoutSelection, type CheckoutView } from "../../domain/checkout.ts";
 import { formatPaymentReference } from "../../domain/payment.ts";
 import { paymentRequestId } from "../../domain/account-navigation.ts";
 import { validUgandanMobilePhone } from "../../domain/phone-mobile.ts";
@@ -148,6 +148,22 @@ export function createCheckout({ database, config, flutterwave, sms, now = Date.
   const hostedOpen = (settings: Parameters<typeof flutterwaveCheckoutPublished>[0]) => !!flutterwave?.checkoutReady
     && flutterwaveCheckoutPublished(settings, config.production === true && flutterwave.mode !== "sandbox");
   const smsReady = () => !!sms && (sms.configured?.() ?? true);
+  async function readCheckout<T>(member: MemberIdentity, read: (context: {
+    tx: Tx; at: Date; phone: string; hostedAvailable: boolean; funding: Omit<CheckoutPurchaseView, "blockingHostedRequestId">;
+  }) => Promise<T>): Promise<T | null> {
+    const state = flutterwave?.checkoutReady ? await settingsServiceFor(database).currentCheckout() : null;
+    return run(async (tx, at) => {
+      const account = await currentMember(tx, member, at);
+      if (!account?.phone) return null;
+      const hostedAvailable = !!state && hostedOpen(effectiveSubscriptionSettings(state.settings, account.paidAccessOverride));
+      const flutterwaveAvailable = hostedAvailable && state.businessReceiptEmailConfigured;
+      await expire(tx, account.id, at);
+      const funding = { ...await checkoutBalances(tx, account.id), flutterwaveAvailable,
+        registeredPayerAvailable: flutterwaveAvailable && !!validUgandanMobilePhone(account.phone),
+        alternatePayerAvailable: flutterwaveAvailable && smsReady() };
+      return read({ tx, at, phone: account.phone, hostedAvailable, funding });
+    });
+  }
   const challengeDigest = (binding: { id: string; accountId: string; sessionHash: string; requestKey: string; phone: string;
     quoteKey: string; network: string }, code: string) => config.key("checkout-payer-code",
     JSON.stringify([binding.id, binding.accountId, binding.sessionHash, binding.requestKey, binding.phone, binding.quoteKey, binding.network, code]));
@@ -508,14 +524,7 @@ export function createCheckout({ database, config, flutterwave, sms, now = Date.
       });
     },
     async read(member: MemberIdentity, paymentId?: string): Promise<CheckoutView | null> {
-      const state = flutterwave?.checkoutReady ? await settingsServiceFor(database).currentCheckout() : null;
-      return run(async (tx, at) => {
-        const account = await currentMember(tx, member, at);
-        if (!account) return null;
-        const hostedAvailable = !!state
-          && hostedOpen(effectiveSubscriptionSettings(state.settings, account.paidAccessOverride));
-        const flutterwaveAvailable = hostedAvailable && state.businessReceiptEmailConfigured;
-        await expire(tx, member.accountId, at);
+      return readCheckout(member, async ({ tx, at, phone, hostedAvailable, funding }) => {
         const rows = await tx.paymentSubmission.findMany({ where: { accountId: member.accountId, workflowVersion: 2 }, orderBy: [{ submittedAt: "desc" }, { id: "desc" }], take: 20 });
         const exactId = paymentRequestId(paymentId);
         if (exactId && !rows.some(row => row.id === exactId)) {
@@ -527,10 +536,17 @@ export function createCheckout({ database, config, flutterwave, sms, now = Date.
             OR: [{ method: { in: ["mtn", "airtel"] } }, { method: null, network: { in: ["mtn", "airtel"] } }] },
           orderBy: [{ decidedAt: "desc" }, { submittedAt: "desc" }, { id: "desc" }], select: { method: true, network: true },
         });
-        return { ...await checkoutBalances(tx, member.accountId), lastMethod: last?.method ?? last?.network ?? null,
-          flutterwaveAvailable, registeredPayerAvailable: flutterwaveAvailable && !!validUgandanMobilePhone(account.phone),
-          alternatePayerAvailable: flutterwaveAvailable && smsReady(), maskedRegisteredPhone: account.phone ? maskPhone(account.phone) : null,
+        return { ...funding, lastMethod: last?.method ?? last?.network ?? null, maskedRegisteredPhone: maskPhone(phone),
           requests: await Promise.all(rows.map(row => requestView(tx, row, at, hostedAvailable ? flutterwave?.mode : undefined))) };
+      });
+    },
+    async readPurchase(member: MemberIdentity): Promise<CheckoutPurchaseView | null> {
+      return readCheckout(member, async ({ tx, at, funding }) => {
+        const active = funding.flutterwaveAvailable && await tx.paymentSubmission.findFirst({
+          where: activeHostedCheckoutWhere(member.accountId, at), select: { id: true },
+          orderBy: [{ submittedAt: "desc" }, { id: "desc" }],
+        });
+        return { ...funding, blockingHostedRequestId: active ? active.id : null };
       });
     },
     async quote(member: MemberIdentity, input: unknown): Promise<Result<CheckoutQuote>> {

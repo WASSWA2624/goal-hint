@@ -124,6 +124,9 @@ test("changing other filters preserves independent Best Picks, exact odds and th
   assert.deepEqual(applied.grouping, grouped.grouping);
   assert.equal(applied.status, "finished");
   assert.deepEqual(applied.countries, grouped.countries);
+  const publicDraft = compileFeedFilterDraft(draft, today, false);
+  assert.equal(publicDraft.oddsRequired, true);
+  assert.equal(publicDraft.odds, null);
   const wire = new URL(feedPageApiHref(applied, today, 2), "https://example.test").searchParams;
   assert.equal(wire.get("marketPick"), "total-goals:over-1.5");
   assert.equal(wire.get("odds"), "1.10-2.00");

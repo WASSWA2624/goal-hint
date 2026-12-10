@@ -2,20 +2,28 @@
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { ButtonLink } from "@/components/ui/controls";
+import { ChatIcon, MailIcon, PhoneIcon } from "@/components/ui/icons";
 import { informationHref } from "@/domain/navigation-paths";
 import { paymentSupportLinks, type PaymentSupportContext } from "@/domain/payment-support";
-import type { SubscriptionSettings } from "@/domain/subscription-settings";
 import type { SupportContactSettings } from "@/domain/support-contacts";
 import { createMessages } from "@/i18n/messages";
-import { AccountActionLink } from "./account-overview";
-import { CheckoutSupport } from "./checkout-parts";
+import { AccountSectionActions } from "./account-workspace";
 import { refreshMemberSession } from "./member-session";
 
-export type StatusSettings = SupportContactSettings & Pick<SubscriptionSettings, "reviewTime">;
-export function PaymentStatusSupport({ locale, settings, context }: { locale: string; settings: SupportContactSettings; context: PaymentSupportContext }) {
+export type StatusSettings = SupportContactSettings & { supportEmail: string | null };
+
+export function PaymentStatusSupport({ locale, settings, context }: { locale: string; settings: StatusSettings; context: PaymentSupportContext }) {
+  const m = createMessages(locale);
   const links = paymentSupportLinks(settings, context);
-  return links.call || links.whatsapp || links.text ? <CheckoutSupport settings={settings} context={context} />
-    : <AccountActionLink href={informationHref("contact", locale)} prefetch={false}>{createMessages(locale).text("account.contactSupport")}</AccountActionLink>;
+  return <AccountSectionActions>
+    {links.call && <ButtonLink href={links.call} variant="secondary" data-analytics-ignore><PhoneIcon />Call admin</ButtonLink>}
+    {links.whatsapp && <ButtonLink href={links.whatsapp} variant="secondary" data-analytics-ignore><ChatIcon />WhatsApp admin</ButtonLink>}
+    {links.text && <ButtonLink href={links.text} variant="secondary" data-analytics-ignore><ChatIcon />Text admin</ButtonLink>}
+    {links.email && <ButtonLink href={links.email} variant="secondary" data-analytics-ignore><MailIcon />{m.text("subscribe.emailAdmin")}</ButtonLink>}
+    {!links.call && !links.whatsapp && !links.text && !links.email &&
+      <ButtonLink href={informationHref("contact", locale)} variant="secondary" prefetch={false}>{m.text("account.contactSupport")}</ButtonLink>}
+  </AccountSectionActions>;
 }
 
 /** While a report waits, re-read the page every 20 s and whenever the tab comes back. router.refresh also drops the

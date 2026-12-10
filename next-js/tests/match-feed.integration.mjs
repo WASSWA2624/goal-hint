@@ -10,8 +10,8 @@ import { predictionPickDefinition } from '../src/domain/prediction-pick-catalogu
 import { defaultOfficialBestPickPolicy } from '../src/domain/official-best-pick.ts';
 import { matchFeedResponseSchema, matchFeedRules } from '../src/domain/match-feed.ts';
 import { parseFixtureSnapshot } from '../src/domain/fixture-snapshot.ts';
-import { cardResultStatus, selectedCardPrice } from '../src/domain/match-card.ts';
-import { bestCardFamily, noPickReason } from '../src/domain/feed-presentation.ts';
+import { cardResultStatus, resolveMatchCardPrediction, selectedCardPrice } from '../src/domain/match-card.ts';
+import { bestCardFamily } from '../src/domain/feed-presentation.ts';
 import { gateDetailResponse, gateFeedResponse } from '../src/domain/paywall.ts';
 import { createMatchFeedService } from '../src/server/matches/feed-service.ts';
 import { appendOfficialBestPickRevision } from '../src/server/matches/official-best-pick-store.ts';
@@ -237,6 +237,22 @@ test('priced browser scope admits odds without forecasts and verifies the explic
     assert.equal(any.total, 3);
     assert.deepEqual(any.records.map(({ fixtureId }) => fixtureId), [fixtureIds.get(offered)]);
     assert.equal(any.records[0].forecast, null);
+    const publicMatches = { publishedForecasts: true, browseFixtures: true };
+    const all = await service.query({ date, dir: 'asc', pageSize: '1' }, publicMatches);
+    assert.equal(all.total, providerIds.length);
+    assert.equal(all.records[0].baselinePrediction.pick.odds, null);
+    const guest = gateFeedResponse(all, { tier: 'free', signedIn: false });
+    assert.deepEqual(guest.records[0].baselinePrediction, { gated: true });
+    assert.equal(resolveMatchCardPrediction(guest.records[0], { publishedMarket: true }).gated, true);
+    assert.doesNotThrow(() => matchFeedResponseSchema.parse(guest));
+    const exactBaselineCriteria = { date, marketPick: 'match-result:home-win', oddsRequired: '1', pageSize: '1', dir: 'asc' };
+    const pricedBaseline = await service.query(exactBaselineCriteria, publicMatches);
+    assert.equal(pricedBaseline.records[0].fixtureId, fixtureIds.get(offered));
+    assert.ok(pricedBaseline.records[0].baselinePrediction.pick.odds);
+    assert.equal(pricedBaseline.records[0].forecast, null);
+    const baselineWithoutPrice = await service.query({ ...exactBaselineCriteria, oddsRequired: undefined, page: '2' }, publicMatches);
+    assert.equal(baselineWithoutPrice.records[0].fixtureId, fixtureIds.get(noOdds));
+    assert.equal(baselineWithoutPrice.records[0].baselinePrediction.pick.odds, null);
     const next = await service.query(new URL(any.links.next, 'https://example.test').searchParams, context);
     assert.deepEqual(next.records.map(({ fixtureId }) => fixtureId), [fixtureIds.get(differentMarket)]);
     const marketPick = 'total-goals:over-2.5';
@@ -245,6 +261,10 @@ test('priced browser scope admits odds without forecasts and verifies the explic
     assert.ok(selected.records[0].filteredPrediction?.odds);
     const summary = createMatchFeedSummaryService({ database: p.a, competitionIds: [39], clock, providerOdds: true });
     assert.equal((await summary.query(criteria, context)).total, any.total);
+    const pricedBaselineSummary = await summary.query(exactBaselineCriteria, publicMatches);
+    assert.equal(pricedBaselineSummary.total, pricedBaseline.total);
+    assert.equal(pricedBaselineSummary.performance.won, 0);
+    assert.equal(pricedBaseline.performanceVersion, pricedBaselineSummary.paginationVersion);
     assert.equal((await summary.query({ ...criteria, marketPick }, context)).total, selected.total);
     const noRights = createMatchFeedService({ database: p.a, competitionIds: [39], clock, providerOdds: false, includePerformance: false });
     assert.equal((await noRights.query(criteria, context)).total, 0);
@@ -337,6 +357,7 @@ test('Matches finds fixture scores and exact forecasts independently of odds and
         const result = await service.query(next, context);
         assert.equal(result.total, expected.length);
         assert.equal(result.coverage.knownFixtures, expected.length);
+        assert.equal(result.coverage.matchingWithMarket, expected.length);
         assert.equal(result.state, 'ready');
         assert.equal(result.page, page);
         actual.push(...result.records);
@@ -352,19 +373,21 @@ test('Matches finds fixture scores and exact forecasts independently of odds and
     const pendingRows = await verifyBaseline(tomorrow, [atBoundary, upcoming], '1');
     const unavailable = todayRows.find(({ fixtureId }) => fixtureId === fixtures.get(noForecast).id);
     assert.equal(unavailable.forecast, null);
-    assert.ok(noPickReason(unavailable));
-    assert.ok(pendingRows.every(row => row.forecast === null && noPickReason(row)));
+    assert.equal(unavailable.baselinePrediction.basis, 'historical-prior');
+    assert.ok(unavailable.baselinePrediction.evidenceCutoffAt < unavailable.kickoffAt);
+    assert.ok(resolveMatchCardPrediction(unavailable, { publishedMarket: true }).prediction);
+    assert.ok(pendingRows.every(row => row.forecast === null && row.baselinePrediction?.pick));
     const search = await query({ q: fixtures.get(noForecast).homeTeam.name });
-    assert.ok(search.records.some(({ fixtureId }) => fixtureId === fixtures.get(noForecast).id));
+    assert.ok(search.records.some(({ fixtureId, baselinePrediction }) => fixtureId === fixtures.get(noForecast).id && baselinePrediction?.pick));
     const summary = createMatchFeedSummaryService({ database: p.a, competitionIds: [39], clock, providerOdds: true });
     for (const [pick, id, probability, price] of [
       [home, homePrice, 0.62, '1.84'], [away, awayPrice, 0.53, '1.67'], [drawAway, homePrice, 0.64, '1.77'],
     ]) {
       const filters = { marketPick: pick, prob: '0-100' };
       const full = await query(filters);
-      assert.equal(full.total, ids.length - 1);
-      assert.ok(full.records.every(({ filteredPrediction }) => filteredPrediction.probability === probability));
-      const pages = await service.queryWindow({ date, matchWindow: '1', dir: 'asc', pageSize: '2', ...filters }, 2, context);
+      assert.equal(full.total, pick === drawAway ? ids.length : ids.length - 1);
+      assert.ok(full.records.filter(({ filteredPrediction }) => filteredPrediction).every(({ filteredPrediction }) => filteredPrediction.probability === probability));
+      const pages = await service.queryWindow({ date, matchWindow: '1', dir: 'asc', pageSize: '2', ...filters }, Math.ceil(full.total / 2), context);
       assert.deepEqual(pages.flatMap(({ records }) => records.map(({ fixtureId }) => fixtureId)),
         full.records.map(({ fixtureId }) => fixtureId));
       assert.equal(pages.at(-1).nextPage, null);
@@ -372,13 +395,28 @@ test('Matches finds fixture scores and exact forecasts independently of odds and
       assert.deepEqual(withQuote.records.map(({ fixtureId, filteredPrediction }) => [fixtureId, filteredPrediction.odds]),
         [[fixtures.get(id).id, price]]);
       assert.ok(full.records.filter(({ fixtureId }) => fixtureId !== fixtures.get(id).id)
-        .every(({ filteredPrediction }) => filteredPrediction.odds === null));
+        .every(({ filteredPrediction, baselinePrediction }) => (filteredPrediction ?? baselinePrediction.pick).odds === null));
       assert.equal((await summary.query({ date, matchWindow: '1', ...filters, oddsRequired: '1' }, context)).total, withQuote.total);
     }
     const best = await query({ picks: 'best', marketPick: home });
     assert.deepEqual(best.records.map(({ fixtureId, filteredPrediction }) => [fixtureId, filteredPrediction.probability]),
       [[fixtures.get(homePrice).id, 0.62]]);
     assert.equal((await query({ marketPick: home, prob: '62.01-100' })).total, 0);
+    const archiveFixture = unavailable.fixtureId;
+    const playedAt = new Date(fixtureKickoff(noForecast) + 105 * 60_000);
+    p.setTime(playedAt.getTime() + 60_000);
+    await p.a.query((tx) => tx.footballFixture.update({ where: { id: archiveFixture }, data: {
+      status: 'finished-regulation', providerStatus: 'FT', regulationHome: 6, regulationAway: 0,
+      regulationEvidenceRef: 'synthetic-preverified-regulation', regulationVerifiedAt: playedAt,
+    } }));
+    const historical = await query({ status: 'finished' });
+    const archived = historical.records.find(({ fixtureId }) => fixtureId === archiveFixture);
+    assert.deepEqual(archived.baselinePrediction, unavailable.baselinePrediction);
+    assert.equal(archived.forecast, null);
+    assert.equal(archived.baselinePrediction.pick.settlementStatus, undefined);
+    assert.deepEqual(archived.score, { home: 6, away: 0 });
+    const free = gateFeedResponse(historical, { tier: 'free', signedIn: false });
+    assert.equal(free.records.find(({ fixtureId }) => fixtureId === archiveFixture).baselinePrediction.pick.odds, null);
   }, { migrationTimeoutMs: 360_000 });
 });
 

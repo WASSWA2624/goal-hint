@@ -26,28 +26,15 @@ function carryPurchaseOrigin(parameters: URLSearchParams, returnTo: string | nul
   }
 }
 
-export function accountPaymentHref(locale: string, id: string, returnTo?: string | null, direct = false, fromCheckout = false): string {
+export function accountPaymentHref(locale: string, id: string, returnTo?: string | null, direct = false, providerClosed = false): string {
   const parameters = new URLSearchParams({ section: "payments" });
   const payment = paymentRequestId(id);
   if (payment) {
     parameters.set("payment", payment);
     carryPurchaseOrigin(parameters, returnTo, direct);
-    if (fromCheckout) parameters.set("from", "checkout");
+    if (providerClosed) parameters.set("paymentStatus", "cancelled");
   }
   return `/${resolveLocale(locale)}/account?${parameters}`;
-}
-
-export function checkoutReceiptHref(locale: string, request: { id: string; purpose: string }, returnTo?: string | null,
-  direct = false, fromCheckout = false): string {
-  const parameters = new URLSearchParams();
-  const receipt = paymentRequestId(request.id);
-  if (request.purpose === "topup") parameters.set("add", "credit");
-  if (receipt) {
-    parameters.set("receipt", receipt);
-    carryPurchaseOrigin(parameters, returnTo, direct);
-    if (fromCheckout) parameters.set("from", "checkout");
-  }
-  return `/${resolveLocale(locale)}/subscribe${parameters.size ? `?${parameters}` : ""}`;
 }
 
 export function walletTopUpHref(locale: string, returnTo?: string | null): string {

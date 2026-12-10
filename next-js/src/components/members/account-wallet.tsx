@@ -5,8 +5,6 @@ import { ButtonLink } from "@/components/ui/controls";
 import { PlusIcon } from "@/components/ui/icons";
 import { Stack } from "@/components/ui/layout";
 import { accountPaymentHref, walletTopUpHref } from "@/domain/account-navigation";
-import { checkoutRequestLabel, type CheckoutRequest } from "@/domain/checkout";
-import type { PaymentStatus } from "@/domain/payment";
 import type { SubscriptionPlanView } from "@/domain/subscription-plans";
 import { formatCredit, type CreditView } from "@/domain/wallet";
 import { createMessages } from "@/i18n/messages";
@@ -20,8 +18,8 @@ const Balance = styled.p`
   font-variant-numeric: tabular-nums;
 `;
 
-export function AccountWallet({ locale, credit, topUpStatus, providerTopUp, returnTo, topUpOpen, salesOpen, plans, acceptedTerms, active }: {
-  locale: string; credit: CreditView | null; topUpStatus: PaymentStatus | null; providerTopUp: CheckoutRequest | null;
+export function AccountWallet({ locale, credit, topUpPaymentId, returnTo, topUpOpen, salesOpen, plans, acceptedTerms, active }: {
+  locale: string; credit: CreditView | null; topUpPaymentId: string | null;
   returnTo: string | null; topUpOpen: boolean; salesOpen: boolean; plans: readonly SubscriptionPlanView[];
   acceptedTerms: boolean; active: boolean;
 }) {
@@ -42,14 +40,9 @@ export function AccountWallet({ locale, credit, topUpStatus, providerTopUp, retu
         {!topUpOpen && <AccountFine>{m.text("wallet.topUpUnavailable")}</AccountFine>}
       </Stack>
     </AccountPanel>
-    {(providerTopUp || topUpStatus?.id) && <AccountPanel title="Top-up status">
-      <Stack $gap="sm">
-        <p>{providerTopUp ? checkoutRequestLabel(providerTopUp) : topUpStatus?.reference}</p>
-        <div><ButtonLink href={accountPaymentHref(locale, providerTopUp?.id ?? topUpStatus!.id!, returnTo)} variant="secondary" prefetch={false}>
-          View payment
-        </ButtonLink></div>
-      </Stack>
-    </AccountPanel>}
+    {topUpPaymentId && <div>
+      <ButtonLink href={accountPaymentHref(locale, topUpPaymentId, returnTo)} variant="secondary" prefetch={false}>View top-up payment</ButtonLink>
+    </div>}
     {credit && <>
       <AccountPanel title={m.text("wallet.autoRenewal")} data-wallet-auto-renewal>
         <WalletAutoRenewal locale={locale} credit={credit} plans={plans} salesOpen={salesOpen} acceptedTerms={acceptedTerms} active={active} />

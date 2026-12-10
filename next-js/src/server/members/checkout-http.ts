@@ -6,7 +6,9 @@ import { flutterwaveCheckoutOrigin } from "./flutterwave-navigation.ts";
 export function createCheckoutHandlers(services: MemberServicesSource = getMemberServices) {
   return {
     GET: memberRoute(async ({ request, services, member }) => {
-      const value = await services.checkout?.read(member!, new URL(request.url).searchParams.get("payment") ?? undefined);
+      const query = new URL(request.url).searchParams;
+      const value = query.get("scope") === "purchase" ? await services.checkout?.readPurchase(member!)
+        : await services.checkout?.read(member!, query.get("payment") ?? undefined);
       return value ? json(value) : json({ message: "Checkout is unavailable." }, 503);
     }, { services, access: "account" }),
     POST: memberRoute(async ({ request, services, member }) => {

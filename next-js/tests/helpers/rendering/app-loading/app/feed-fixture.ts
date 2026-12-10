@@ -9,7 +9,7 @@ export const guestHistoryFixture = "synthetic-match-history-guest";
 export const guestHistoryShiftFixture = "synthetic-match-history-shift";
 
 /** Stable synthetic pages let browser checks exercise real filters and the 50-row boundary. */
-function fixtureCohort(query: FeedQuery, clock = Date.now(), deep = false, shifted = false) {
+function fixtureCohort(query: FeedQuery, clock = Date.now(), deep = false, shifted = false, completedOnly = false) {
   const at = utcInstantFromEpochMilliseconds(clock), today = getFeedToday(query, at), range = resolveFeedDates(query, today);
   const leagues = [{ id: "england", name: "Premier League", country: "England", logoUrl: null, fixtures: 20 },
     { id: "egypt", name: "Egyptian Premier League", country: "Egypt", logoUrl: null, fixtures: 20 },
@@ -17,16 +17,21 @@ function fixtureCohort(query: FeedQuery, clock = Date.now(), deep = false, shift
   const records = Array.from({ length: deep ? 293 : 55 }, (_, index) => {
     const status = (["live", "scheduled", "finished-regulation"] as const)[Math.floor(index / 3) % 3]!;
     const won = index < 34;
+    const kickoffAt = range.window.startInclusive + 60_000 * index;
     return { ...scenarios.feed.records[0]!, fixtureId: `fixture-${index + 1}`, status,
       homeTeam: { id: `home-${index}`, name: `Synthetic Home ${index + 1}` }, awayTeam: { id: `away-${index}`, name: `Synthetic Away ${index + 1}` },
       competition: { id: leagues[index % 3]!.id, name: leagues[index % 3]!.name, country: leagues[index % 3]!.country },
       score: status === "scheduled" ? null : status === "live" || won ? { home: 2, away: 1 } : { home: 1, away: 2 },
       scorePeriod: status === "scheduled" ? null : status === "live" ? "live" : "regulation",
-      kickoffAt: range.window.startInclusive + 60_000 * index };
+      kickoffAt, prices: index % 5 === 0 ? [] : [{ family: "match-result", selection: "home-win", price: "1.90",
+        basis: "bookmaker", retrievedAt: kickoffAt - 60_000, providerUpdatedAt: null }] };
   });
   const selected = records.filter(record => record.kickoffAt < range.window.endExclusive
     && (!query.leagues.length || query.leagues.includes(record.competition.id))
     && (!query.countries.length || query.countries.includes(record.competition.country))
+    && (!query.search || `${record.homeTeam.name} ${record.awayTeam.name}`.toLowerCase().includes(query.search.toLowerCase()))
+    && (!completedOnly || record.status === "finished-regulation")
+    && (!query.oddsRequired || record.prices.length)
     && (query.status === "all" || query.status === record.status || (query.status === "finished" && record.status === "finished-regulation"))
     && (!query.result || query.result === fixtureResult(record)));
   return { at, today, range, leagues, selected: shifted && selected.length > 1 ? [selected.at(-1)!, ...selected.slice(0, -1)] : selected,
@@ -38,7 +43,7 @@ function fixtureResult(record: { status: string; score: { home: number; away: nu
 }
 
 export function summaryFixture(query: FeedQuery, deep = false) {
-  const { at, selected } = fixtureCohort(query, Date.now(), deep);
+  const { at, selected } = fixtureCohort(query, Date.now(), deep, false, deep && !!query.oddsRequired);
   const performance = { total: selected.length + 1, won: 0, lost: 0, pending: 0, void: 0, cancelled: 0, unavailable: 1,
     pricedFallbacks: Math.min(1, selected.length) };
   for (const record of selected) performance[fixtureResult(record)]++;
@@ -46,12 +51,13 @@ export function summaryFixture(query: FeedQuery, deep = false) {
 }
 
 export function fixturePrefixIds(query: FeedQuery, clock: number, firstPage: number, deep: boolean, shifted = false) {
-  const { selected } = fixtureCohort(query, clock, deep, shifted);
+  const { selected } = fixtureCohort(query, clock, deep, shifted, deep && !!query.oddsRequired);
   return selected.slice((firstPage - 1) * query.pageSize, (query.page - 1) * query.pageSize).map(({ fixtureId }) => fixtureId);
 }
 
-export function feedFixture(query: FeedQuery, clock = Date.now(), deep = false, shifted = false) {
-  const { at, today, range, leagues, selected, knownFixtures } = fixtureCohort(query, clock, deep, shifted);
+export function feedFixture(query: FeedQuery, clock = Date.now(), deep = false, shifted = false,
+  completedOnly = deep && !!query.oddsRequired) {
+  const { at, today, range, leagues, selected, knownFixtures } = fixtureCohort(query, clock, deep, shifted, completedOnly);
   const { access, ...stored } = scenarios.feed; void access;
   const total = selected.length, totalPages = Math.ceil(total / query.pageSize), nextPage = query.page < totalPages ? query.page + 1 : null;
   const previousPage = query.page > 1 ? query.page - 1 : null;

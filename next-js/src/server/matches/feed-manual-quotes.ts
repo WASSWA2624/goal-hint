@@ -10,7 +10,7 @@ import type { feedSql } from "./feed-read.ts";
 import { exactFeedPicks } from "./feed-selected-picks.ts";
 
 type Binding = NonNullable<ReturnType<typeof verifiedLocalFeaturedBinding>>;
-type RequestedManualQuote = Readonly<{ marketKey: string; selection: string; binding: Binding; includeClosing?: true }>;
+export type RequestedManualQuote = Readonly<{ marketKey: string; selection: string; binding: Binding; includeClosing?: true }>;
 export type FeedManualQuote = Readonly<{
   fixtureId: string; marketKey: string; selection: string; bookmakerId: number; priceHundredths: number; priceDecimal: string;
 }>;
@@ -40,7 +40,6 @@ function displayQuote(stored: StoredCurrentBookmakerQuotes, binding: Binding, as
 export async function readFeedManualExactQuotes(tx: Prisma.TransactionClient, requested: readonly RequestedManualQuote[],
   sql: ReturnType<typeof feedSql>, asOf: number): Promise<FeedManualQuote[]> {
   if (!requested.length) return [];
-  const betIds = [...new Set(requested.map(({ binding }) => binding.betId))];
   const includeClosing = requested.some(({ includeClosing }) => includeClosing);
   const available: FeedManualQuote[] = [];
   const now = new Date(asOf);
@@ -56,25 +55,36 @@ export async function readFeedManualExactQuotes(tx: Prisma.TransactionClient, re
       ${after ? Prisma.sql`AND f.kickoff>=${after.kickoff} AND (f.kickoff>${after.kickoff} OR f.id>${after.id})` : Prisma.empty}
       ORDER BY f.kickoff,f.id LIMIT ${batchSize}`);
     if (!fixtures.length) break;
-    const candidates = fixtures.map(({ id, kickoff }) => ({ fixtureId: id, kickoffAt: kickoff.getTime() }));
-    const [current, closing] = await Promise.all([
-      storedCurrentBookmakerQuotes(tx, candidates.filter(({ kickoffAt }) => kickoffAt > asOf), asOf, betIds),
-      includeClosing ? storedClosingBookmakerQuoteCohort(tx, candidates.filter(({ kickoffAt }) => kickoffAt <= asOf), asOf, betIds) : null,
-    ]);
-    for (const { id: fixtureId, kickoff, actualStartedAt } of fixtures) {
-      const upcoming = kickoff.getTime() > asOf;
-      const quotes = upcoming ? current.get(fixtureId) : closing?.get(fixtureId);
-      if (!quotes) continue;
-      const decisionAt = upcoming ? asOf : Math.min(kickoff.getTime(), actualStartedAt?.getTime() ?? Infinity) - 1;
-      for (const { marketKey, selection, binding, includeClosing } of requested) {
-        if (!upcoming && !includeClosing) continue;
-        const approved = displayQuote(quotes, binding, decisionAt);
-        if (approved) available.push({ fixtureId, marketKey, selection, bookmakerId: approved.quote.bookmakerId,
-          priceHundredths: oddsDisplayHundredths(approved.price), priceDecimal: approved.price.text });
-      }
-    }
+    available.push(...await readFeedFixtureExactQuotes(tx, fixtures, requested, asOf));
     if (fixtures.length < batchSize) break;
     after = fixtures.at(-1);
   }
   return available;
+}
+
+type ExactQuoteFixture = Readonly<{ id: string; kickoff: Date; actualStartedAt: Date | null }>;
+
+/** One verified receipt and exact fixture occurrence, market and selection for each displayed price. */
+export async function readFeedFixtureExactQuotes(tx: Prisma.TransactionClient, fixtures: readonly ExactQuoteFixture[],
+  requested: readonly RequestedManualQuote[], asOf: number): Promise<FeedManualQuote[]> {
+  if (!fixtures.length || !requested.length) return [];
+  const betIds = [...new Set(requested.map(({ binding }) => binding.betId))];
+  const candidates = fixtures.map(({ id, kickoff }) => ({ fixtureId: id, kickoffAt: kickoff.getTime() }));
+  const [current, closing] = await Promise.all([
+    storedCurrentBookmakerQuotes(tx, candidates.filter(({ kickoffAt }) => kickoffAt > asOf), asOf, betIds),
+    requested.some(({ includeClosing }) => includeClosing)
+      ? storedClosingBookmakerQuoteCohort(tx, candidates.filter(({ kickoffAt }) => kickoffAt <= asOf), asOf, betIds) : null,
+  ]);
+  return fixtures.flatMap(({ id: fixtureId, kickoff, actualStartedAt }) => {
+    const upcoming = kickoff.getTime() > asOf;
+    const quotes = upcoming ? current.get(fixtureId) : closing?.get(fixtureId);
+    if (!quotes) return [];
+    const cutoffAt = upcoming ? asOf : Math.min(kickoff.getTime(), actualStartedAt?.getTime() ?? Infinity) - 1;
+    return requested.flatMap(({ marketKey, selection, binding, includeClosing }) => {
+      if (!upcoming && !includeClosing) return [];
+      const approved = displayQuote(quotes, binding, cutoffAt);
+      return approved ? [{ fixtureId, marketKey, selection, bookmakerId: approved.quote.bookmakerId,
+        priceHundredths: oddsDisplayHundredths(approved.price), priceDecimal: approved.price.text }] : [];
+    });
+  });
 }

@@ -24,7 +24,7 @@ const Search = styled.div`
 `;
 const Popup = styled(SelectMenuOptions)<{ $searchable: boolean; $confirm: boolean }>`
   grid-template-rows: ${({ $searchable, $confirm }) => `${$searchable ? "auto " : ""}minmax(var(--form-control-height), 1fr)${$confirm ? " auto" : ""}`};
-  /* Preserve one full option row even when the viewport needs the outer scrollbar. */
+  /* Keep an option row reachable when a very small viewport needs the outer scrollbar. */
   block-size: min(var(--gh-size-80), var(--anchored-panel-space, 100dvh));
   max-block-size: none;
   overflow-y: auto;
@@ -146,7 +146,7 @@ export function SearchableSelect({ label, values: appliedValues, options, onValu
         : Math.max(0, Math.min(enabled.length - 1, index + (event.key === "ArrowDown" ? 1 : -1)))]!);
     } else if (event.key === "Enter" || !searchable && event.key === " ") { event.preventDefault(); choose(activeValue); }
   }
-  if (!enhanced && !confirmation) return <FloatingField label={label}><select name={name} multiple required={minimum > 0} disabled={disabled}
+  if (!enhanced && (!confirmation || name)) return <FloatingField label={label}><select name={name} multiple required={minimum > 0} disabled={disabled}
     value={[...appliedValues]} onChange={event => onValuesChange(Array.from(event.target.selectedOptions, option => option.value))}>
     {available.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
   </select></FloatingField>;

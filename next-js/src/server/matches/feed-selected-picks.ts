@@ -13,6 +13,7 @@ import { activeNovemberReplaySql } from "../intelligence/november-replay-store.t
 import { minimumFixturePrice } from "../odds/odds-read.ts";
 import { preMatchReferenceOddsFreshMs } from "../../domain/reference-odds.ts";
 import type { FeedAutomaticPick } from "./feed-automatic-picks.ts";
+import type { FeedBaselinePick } from "./matches-baseline.ts";
 import type { FeedManualQuote } from "./feed-manual-quotes.ts";
 
 const launch = Object.entries(legacyGoalMarketIdentities);
@@ -126,11 +127,14 @@ const priorCoreOutcomes = Prisma.join(launch.flatMap(([family, { key, choices }]
   ? Object.entries(choices).map(([pick, stored]) => Prisma.sql`SELECT ${family} AS family,${key} AS marketKey,${pick} AS pickKey,
     ${stored} AS selection,${(marketSelections[family] as readonly string[]).indexOf(stored) + 1} AS slot`) : []), " UNION ALL ");
 const withoutIndexedPicks = Prisma.sql`NOT EXISTS (SELECT 1 FROM FixturePickPrediction existing WHERE existing.revisionId=f.displayRevision)`;
+const withoutIndexedOutcome = (marketKey: Prisma.Sql, selection: Prisma.Sql) => Prisma.sql`NOT EXISTS (
+  SELECT 1 FROM FixturePickPrediction existing WHERE existing.revisionId=f.displayRevision
+    AND existing.marketKey=${marketKey} AND existing.pickKey=${selection})`;
 
 /** A date-scoped one-row lookup keeps filtering, ranking and the public card on one exact selection. */
 export function feedSelectedPickJoin(query: FeedQuery, displayedSet: Prisma.Sql, replayScope: boolean, providerOdds: boolean, explore = false,
   automaticPicks: readonly FeedAutomaticPick[] = [], manualQuotes: readonly FeedManualQuote[] = [], quoteAsOf?: number,
-  supplementalSource?: "indexed" | "legacy", independent = false) {
+  supplementalSource?: "indexed" | "legacy", independent = false, baselinePicks: readonly FeedBaselinePick[] = []) {
   const exact = filtersPublishedFeedOutcomes(query) || independent;
   const localForecast = query.picks === "forecast";
   const options = exactFeedPicks(query, independent);
@@ -147,7 +151,8 @@ export function feedSelectedPickJoin(query: FeedQuery, displayedSet: Prisma.Sql,
     mp.source,mp.family AS oddsKey,exact.selection AS oddsSelection,NULL AS replayPrice
     FROM FeedPickScope f JOIN MarketPrediction mp ON mp.setId=f.displayRevision
     JOIN (${priorCoreOutcomes}) exact ON exact.family=mp.family
-    WHERE f.replayBody IS NULL AND ${supplementalSource === "legacy" ? Prisma.sql`TRUE` : withoutIndexedPicks}
+    WHERE f.replayBody IS NULL AND ${supplementalSource === "legacy" ? Prisma.sql`TRUE`
+      : independent ? withoutIndexedOutcome(Prisma.sql`exact.marketKey`, Prisma.sql`exact.pickKey`) : withoutIndexedPicks}
       AND ${localForecast ? Prisma.sql`mp.available=TRUE AND mp.source='local-engine'` : exactLegacyFeedPickSource}
       AND ${exact ? requestedOutcomes(Prisma.sql`mp.family`, Prisma.sql`exact.selection`, legacy)
         : Prisma.sql`mp.family IN (${Prisma.join(query.markets)})`}`);
@@ -230,7 +235,8 @@ export function feedSelectedPickJoin(query: FeedQuery, displayedSet: Prisma.Sql,
     : isAnyMarkets(query.markets) ? Prisma.sql`TRUE` : Prisma.sql`p.family IN (${Prisma.join(query.markets)})`;
   const sources: Prisma.Sql[] = [];
   if (supplementalSource !== "indexed") sources.push(Prisma.sql`SELECT archived.*,NULL AS confidence FROM (${legacySource}) archived
-    ${explore && supplementalSource === undefined ? Prisma.sql`JOIN FeedPickScope f ON f.id=archived.fixtureId WHERE ${withoutIndexedPicks}` : Prisma.empty}`);
+    ${explore && supplementalSource === undefined ? Prisma.sql`JOIN FeedPickScope f ON f.id=archived.fixtureId
+      WHERE ${independent ? Prisma.sql`(f.replayBody IS NULL OR ${withoutIndexedPicks})` : withoutIndexedPicks}` : Prisma.empty}`);
   if (explore && supplementalSource !== "legacy") sources.push(Prisma.sql`
     SELECT ${localForecast ? Prisma.sql`STRAIGHT_JOIN` : Prisma.empty} f.id AS fixtureId,p.marketKey,p.pickKey AS selection,p.probability,
       CASE p.source WHEN 'api-football' THEN 'api-football' WHEN 'ai-score-distribution' THEN 'ai'
@@ -246,6 +252,15 @@ export function feedSelectedPickJoin(query: FeedQuery, displayedSet: Prisma.Sql,
         selection VARCHAR(64) PATH '$.selection', probability DOUBLE PATH '$.probability',
         priceHundredths INTEGER PATH '$.priceHundredths', confidence INTEGER PATH '$.confidence'
       )) a JOIN FeedPickScope f ON CAST(f.id AS BINARY)=CAST(a.fixtureId AS BINARY)`);
+
+  if (explore && baselinePicks.length) sources.push(Prisma.sql`
+    SELECT f.id,b.marketKey,b.selection,b.probability,'local-baseline',NULL,NULL,b.priceHundredths,NULL
+    FROM JSON_TABLE(${JSON.stringify(baselinePicks.map(({ fixtureId, marketKey, selection, priceHundredths, projection }) =>
+    [fixtureId, marketKey, selection, projection.pick.probability, priceHundredths]))},'$[*]' COLUMNS (
+      fixtureId VARCHAR(36) PATH '$[0]',marketKey VARCHAR(128) PATH '$[1]',selection VARCHAR(64) PATH '$[2]',
+      probability DOUBLE PATH '$[3]',priceHundredths INTEGER PATH '$[4]'
+    )) b JOIN FeedPickScope f ON CAST(f.id AS BINARY)=CAST(b.fixtureId AS BINARY)
+    WHERE f.displayRevision IS NULL AND f.replayBody IS NULL`);
   const source = Prisma.join(sources, " UNION ALL ");
   const hasManualQuotes = providerOdds && manualQuotes.length > 0;
   const manualPrice = hasManualQuotes ? Prisma.sql`manualQuote.priceHundredths,` : Prisma.empty;

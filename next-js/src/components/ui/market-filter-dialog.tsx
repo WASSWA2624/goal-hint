@@ -191,7 +191,7 @@ export function MarketFilterDialog({ id, locale, open, selection, onApply, onCan
       <CriteriaDialogButton type="button" variant="quiet" onClick={onCancel}>{messages.text("feed.filters.cancel")}</CriteriaDialogButton>
       <CriteriaDialogButton type="button" onClick={onApply} disabled={applyDisabled}><CheckIcon />{messages.text("filters.apply")}</CriteriaDialogButton>
     </>}>
-    <div id={resultsId} tabIndex={-1} aria-busy={open ? selection.resultsBusy : undefined} aria-invalid={selection.invalid} aria-describedby={selection.describedBy}>
+    <div id={resultsId} tabIndex={-1} data-navigation-passive aria-busy={open ? selection.resultsBusy : undefined} aria-invalid={selection.invalid} aria-describedby={selection.describedBy}>
       {open ? selection.results(query) : selection.fallback}
     </div>
   </CriteriaDialog>;

@@ -650,7 +650,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
   const titleId = `gh-match-${useId()}`;
   const desktop = useContext(MatchCardLayoutContext);
   const groupedFeed = phoneFeed && feedGrouping !== undefined;
-  const { gated, gatedForecast, filtered, retrospective, missingFilteredPick, missingFeaturedPick, featured,
+  const { gated, gatedForecast, filtered, retrospective, matchesBaseline, missingFilteredPick, missingFeaturedPick, featured,
     shownFamily, coreFamily, prediction, selection, price, historicalReplayPrice, oddsKind } = resolveMatchCardPrediction(fixture, {
     markets, selectedFamily, publishedMarket, gated: requiresAccess, phoneFeed, signedIn, offline, snapshotPick, lockedPrediction,
   });
@@ -684,7 +684,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
   const valueDescription = featuredPriceValueText(featured, price?.price, messages);
   const mobileSource = prediction?.item.market.source;
   const source = snapshotPick ? null : mobileSource;
-  const sourceName = !phoneFeed && retrospective ? messages.text("touchline.retrospective") : source ? messages.text(`market.source.${source}`) : null;
+  const sourceName = matchesBaseline ? messages.text("match.baselineForecast") : !phoneFeed && retrospective ? messages.text("touchline.retrospective") : source ? messages.text(`market.source.${source}`) : null;
   const tierDescription = featuredPickStatusText(featured, messages);
   const fallback = isPricedFallbackPick(featured);
   const sourceMarker = source ? <ForecastSourceLabel source={source} messages={messages} label={sourceName ?? undefined}
@@ -720,7 +720,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
   const exactSettlement = featured?.settlementStatus;
   const originalOutcome = !exactSettlement && filtered && filtered.key === filtered.family ? selectedCardPrediction(fixture, filtered.family, false) : null;
   const outcome = exactSettlement ? featuredSettlementTone(exactSettlement)
-    : retrospective || filtered && originalOutcome?.item.market.selection !== filtered.selection ? "unavailable"
+    : matchesBaseline || retrospective || filtered && originalOutcome?.item.market.selection !== filtered.selection ? "unavailable"
     : originalOutcome?.status ?? prediction?.status ?? "unavailable";
   const awaitingResult = fixture.update?.statusFreshness?.state === "awaiting-update";
   const result = snapshotPick ? outcome : cardResultStatus(fixture.status, outcome, awaitingResult, kickoffPassed);
@@ -742,7 +742,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
   const scoreDescription = final || fixture.status === "live" || snapshotPick && score
     ? matchScoreDescription(display, { home, away }, messages, final, snapshotPick !== undefined) : undefined;
   const missing = gated || prediction || missingFeaturedPick ? null : noPickReason(fixture);
-  const noForecast = publishedMarket && !fixture.forecast && !snapshotPick && !prediction;
+  const noForecast = publishedMarket && !fixture.forecast && !fixture.baselinePrediction && !snapshotPick && !prediction;
   const feedAbstained = phoneFeed && !noForecast && (missingFeaturedPick || missingFilteredPick);
   const noPickLabel = messages.text(noForecast ? "match.noForecast" : feedAbstained ? "match.feedNoPick"
     : missingFeaturedPick ? "match.noQualifyingPick" : "match.noPick");
@@ -758,7 +758,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
     const marketDescription = offline ? "Predictions are unavailable in the saved view."
       : gated ? messages.text("paywall.card")
       : forecastDescription ?? absenceTitle ?? reason ?? undefined;
-    const publication = !phoneFeed && prediction && [retrospective ? messages.text("touchline.retrospective") : source ? messages.text(`market.source.${source}`) : null,
+    const publication = !phoneFeed && prediction && [sourceName,
       prediction.provisional ? messages.text("match.provisional") : null,
       prediction.publishedAt !== null ? `${messages.text("match.published")}: ${messages.reportingInstant(prediction.publishedAt)}` : null].filter(Boolean).join(" · ");
     return <DesktopCard fixtureId={fixture.fixtureId} locale={locale} kickoffAt={fixture.kickoffAt} hideMetrics={phoneFeed} feedGrouping={feedGrouping}

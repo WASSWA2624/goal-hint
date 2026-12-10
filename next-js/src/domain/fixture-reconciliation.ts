@@ -36,6 +36,7 @@ export function mergeFixtureObservation<T extends FixtureSnapshot>(previous: T, 
     ...("featuredPrediction" in previous || "featuredPrediction" in next ? { featuredPrediction: next.featuredPrediction } : {}),
     ...("featuredDecisionFrozen" in previous || "featuredDecisionFrozen" in next ? { featuredDecisionFrozen: next.featuredDecisionFrozen ?? null } : {}),
     ...("filteredPrediction" in previous || "filteredPrediction" in next ? { filteredPrediction: next.filteredPrediction } : {}),
+    ...("baselinePrediction" in previous || "baselinePrediction" in next ? { baselinePrediction: next.baselinePrediction } : {}),
     ...("retrospective" in previous || "retrospective" in next ? { retrospective: next.retrospective ?? null } : {}),
     ...("retrospectiveSuppression" in previous || "retrospectiveSuppression" in next ? { retrospectiveSuppression: next.retrospectiveSuppression ?? null } : {}),
     forecast: previous.forecast && { ...previous.forecast, updateDelayed: next.forecast?.updateDelayed } };

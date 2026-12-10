@@ -176,22 +176,21 @@ export function createAccountRoute({ services = getMemberServices, plans = readP
         const providerTopUp = checkoutView?.requests.find(request => request.purpose === "topup" && request.method === "flw" &&
           ["provider-pending", "cancelled", "rejected", "provider-credit"].includes(request.status));
         const credit = paymentView?.credit ?? null;
-        // Existing plan reports remain accessible through closed sales. Top-ups keep their own notice in Wallet.
-        const pendingProviderPlan = checkoutView?.requests.find(request => request.purpose === "plan" && request.status === "provider-pending");
-        const viewPayment = !!pendingProviderPlan || (paymentView
-          ? [status, paymentView.otherStatus].some(report => report && report.purpose !== "topup" &&
-            [...checkoutOpenStatuses, "provider-pending", "superseded", "rejected", "reversed"].some(state => state === report.status))
-          : !!subscription?.paymentPending);
-        const flutterwavePublished = summarySection && !!subscription && !viewPayment && providerAvailable;
-        const canReadOffers = !!member && !member.blocked && (summarySection && !!subscription && (checkoutPublished || flutterwavePublished) && !viewPayment
+        const planFollowUp = checkoutView?.requests.find(request => request.purpose === "plan" && request.status === "provider-pending")
+          ?? [status, paymentView?.otherStatus].find(report => report && report.purpose !== "topup" &&
+            [...checkoutOpenStatuses, "provider-pending", "superseded", "rejected", "reversed"].some(state => state === report.status));
+        const paymentAction = planFollowUp || subscription?.paymentPending
+          ? planFollowUp?.id ? accountPaymentHref(locale, planFollowUp.id, returnTo) : accountSectionHref(locale, "payments", returnTo)
+          : null;
+        const flutterwavePublished = summarySection && !!subscription && providerAvailable;
+        const canReadOffers = !!member && !member.blocked && (summarySection && !!subscription && (checkoutPublished || flutterwavePublished)
           || walletSection && salesOpen && !!credit && (credit.availableBalanceUgx > 0 || credit.autoRenew));
         const offers = canReadOffers ? await plans().catch(() => []) : [];
         const canPurchase = summarySection && (checkoutPublished || flutterwavePublished)
           && payableCheckoutPlans(offers, checkoutPublished ? credit?.availableBalanceUgx ?? 0 : 0, flutterwavePublished).length > 0;
-        const subscriptionAction = viewPayment || canPurchase ? {
-          href: pendingProviderPlan ? accountPaymentHref(locale, pendingProviderPlan.id, returnTo)
-            : `${memberNextPath("subscribe", returnTo)}#${viewPayment ? "report" : "plans"}`,
-          label: messages.text(viewPayment ? "account.viewPayment" : activeUntil ? "account.extend"
+        const subscriptionAction = canPurchase ? {
+          href: `${memberNextPath("subscribe", returnTo)}#plans`,
+          label: messages.text(activeUntil ? "account.extend"
             : subscription?.expired || last ? "account.renewLabel" : "account.subscribe"),
         } : null;
         return <>
@@ -201,7 +200,7 @@ export function createAccountRoute({ services = getMemberServices, plans = readP
             {parameters.status === "password-changed" && <AccountFlash role="status">{messages.text("account.passwordChanged")}</AccountFlash>}
             {parameters.status === "devices-signed-out" && <AccountFlash role="status">{messages.text("account.devicesSignedOut")}</AccountFlash>}
             {summarySection && <AccountSubscriptionPanel key={member.accountId} locale={locale} subscription={subscription} dashboard={dashboard}
-              trialDays={offeredTrialDays(settings)} showTitle={section === "overview"} action={subscriptionAction}
+              trialDays={offeredTrialDays(settings)} showTitle={section === "overview"} action={subscriptionAction} paymentHref={paymentAction}
               salesAvailable={canPurchase} {...(last ? { lastEnd: last.endsAt } : {})} />}
             {section === "overview" && canReadReferrals && <AccountReferralSummary locale={locale} summary={referrals} returnTo={returnTo} />}
             {section === "referrals" && (canReadReferrals
@@ -229,12 +228,13 @@ export function createAccountRoute({ services = getMemberServices, plans = readP
                 <div><dt>{messages.text("account.expiryLabel")}</dt><dd>{formatSubscriptionExpiry(code.endsAt)}</dd></div>
               </AccountFacts>)}
             </AccountPanel>}
-            {walletSection && <AccountWallet locale={locale} credit={credit} topUpStatus={topUpStatus} providerTopUp={providerTopUp ?? null} returnTo={returnTo} topUpOpen={topUpOpen} salesOpen={salesOpen} plans={offers}
+            {walletSection && <AccountWallet locale={locale} credit={credit} topUpPaymentId={providerTopUp?.id ?? topUpStatus?.id ?? null} returnTo={returnTo} topUpOpen={topUpOpen} salesOpen={salesOpen} plans={offers}
               acceptedTerms={paymentView?.acceptedTerms === true} active={!!activeUntil} />}
             {section === "payments" && <AccountPayments key={exactPaymentId} locale={locale} dashboard={dashboard} reports={[status, paymentView?.otherStatus]}
               contact={{ ...contact, supportEmail: publicContactPageEmail(settings) }} returnTo={returnTo}
               checkout={checkoutView} paymentId={exactPaymentId} selectedStatus={paymentView?.selectedStatus}
-              direct={checkout} accessActive={!!activeUntil && Date.parse(activeUntil) > +now} />}
+              direct={checkout} accessActive={!!activeUntil && Date.parse(activeUntil) > +now}
+              providerClosed={parameters.paymentStatus === "cancelled"} />}
             {(section === "phone" || section === "password") && <AccountFormPanel>
               {section === "phone" && <AccountFacts>
                 <div><dt>{messages.text("account.phoneLabel")}</dt><dd>+{formatPhone(member.phone)}</dd></div>
@@ -260,7 +260,8 @@ export function createAccountRoute({ services = getMemberServices, plans = readP
         {logoutWarning}
         {parameters.status === "signed-out" && <p role="status">{messages.text("account.signedOut")}</p>}
         {parameters.status === passwordResetSuccessStatus && <AccountFlash role="status">{messages.text("account.recoveryCompleted")}</AccountFlash>}
-        <AccountAuthForm key={authView} locale={locale} view={authView} returnTo={returnTo} checkout={checkout} contact={readContact()} />
+        <AccountAuthForm key={authView} locale={locale} view={authView} returnTo={returnTo} checkout={checkout} contact={readContact()}
+          paymentHref={exactPaymentId ? accountPaymentHref(locale, exactPaymentId, returnTo, checkout, parameters.paymentStatus === "cancelled") : undefined} />
       </> : <MemberPanel><p role="status">{messages.text("account.refused")}</p><MemberSignOut><SignOutIcon />{messages.text("auth.signOut")}</MemberSignOut></MemberPanel>}
     </Stack></PublicShell>;
   };

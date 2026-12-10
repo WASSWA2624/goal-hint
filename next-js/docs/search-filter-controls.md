@@ -57,8 +57,10 @@ muted inset rule while keyboard focus keeps its stronger outline.
 `FeedFilters` owns one validated draft shared by mobile and desktop. Status or
 result, From/To date-times, grouping, within-group sorting, Predictions only,
 league and country, probability and eligible odds live in Filters. Match status,
-Group by and Sort by use the same in-app dropdown. Leagues and Countries each
-have a full row. Markets opens a child dialog with the allowed full-time
+Group by and Sort by use the same in-app dropdown. Leagues and Countries
+each have a searchable multi-select with a selected count, **Apply** and
+**Cancel**. Applying either picker updates only the parent draft. Markets
+opens a child dialog with the allowed full-time
 families, exact outcomes and a shared search. Search keeps checked values in
 the draft. Reset restores no Markets selections and uses the engine defaults.
 Period and editable time-zone controls are removed. From/To use the detected
@@ -73,13 +75,14 @@ choices remain selectable, and countries use bundled flags.
 Matches and Slips place the performance cards directly below the header. The
 Matches toolbar pairs the calendar and its selected date or range with the
 searchable League dropdown and Advanced Filters. The League dropdown and the
-Leagues field in Advanced Filters share the applied query and the options for
-the selected date cohort. Each opens from the applied selection. Search preserves
-checked choices while the options change. In the toolbar, **Apply** commits the
-draft and resets pagination, **All leagues** clears the draft, and dismissing the
-dropdown discards edits. Applied choices outside the date cohort remain removable.
-Dates without available leagues still show the dropdown and an empty state. Slips
-keeps the date strip, calendar and Filters row.
+Leagues field in Advanced Filters share the options for the selected date
+cohort. The toolbar opens from the applied list and the nested pickers open
+from the parent draft. Search preserves checked choices while the options
+change. Toolbar **Apply** commits the filter and resets pagination. Dismissing
+a picker discards its local edits. Applied choices outside the date cohort
+remain removable. A reduced visual viewport keeps a scrollable options list
+between the search and actions above the phone keyboard. The calendar shows
+shared loading feedback only when a changed date starts a fixture read.
 
 Matches search spans the full width below the toolbar. Typing schedules a
 short-debounced request through the same feed endpoint as pagination. Enter and
