@@ -20,6 +20,7 @@ import { PaymentAccountSummary, PaymentFacts } from "./payment-account-summary";
 import { DrawerNote, TextAction, ZoneLabel } from "./desk-styles";
 import { NetworkChip } from "./network-chip";
 import { PaymentReviewScroll } from "./payment-balanced-styles";
+import { PaymentPayerFacts } from "./payment-payer-tracking";
 import { CheckList, CopyRow, PaymentReviewFooter, DecisionPanel, DecisionZone, ExpectedZone, PaymentWarnings,
   ProofZone, ReviewCard, ReviewHead, ReviewZones, ShieldMark,
   ZoneDrawer } from "./payment-styles";
@@ -63,8 +64,9 @@ export function PaymentReview({ payment: p, plans, action, recovery, onStart, on
       <DecisionZone data-payment-zone="decision">
         <DecisionPanel>
           <ZoneLabel as="h3">Transaction details</ZoneLabel>
-          <NetworkChip network={shownNetwork} labelled />
+          <NetworkChip network={shownNetwork} labelled={shownNetwork !== p.payerNetwork} />
           <PaymentFacts>
+            <PaymentPayerFacts payment={p} />
             <div><dt>{typeof receivedAmount === "number" ? "Amount deposited" : "Amount reported"}</dt><dd>{formatUgx(receivedAmount ?? p.amount)}</dd></div>
             <div><dt>{p.final ? "Confirmed transaction ID" : "Reported transaction ID"}</dt><CopyRow><span data-payment-transaction>{reportedId || "Not provided"}</span>
               <CopyTextButton value={reportedId} compact /></CopyRow></div>

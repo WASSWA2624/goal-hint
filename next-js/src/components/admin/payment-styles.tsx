@@ -113,9 +113,12 @@ export const TicketItem = styled(RecordItem)`
   [data-record-row-primary] { grid-template-columns: minmax(0, max-content) minmax(0, 1fr) minmax(0, max-content); }
   [data-ticket-meta] {
     grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+  }
+  [data-ticket-meta], [data-ticket-payer-tracking] {
     font-size: var(--gh-font-caption);
     line-height: var(--gh-leading-caption);
   }
+  [data-ticket-payer-tracking] { display: block; }
   [data-record-row-primary] > *, [data-ticket-meta] > * {
     min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }

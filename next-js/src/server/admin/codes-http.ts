@@ -96,13 +96,13 @@ export function createReviewHandlers() {
           const submittedAt = new Date(at);
           if (submittedAt.toISOString() !== at) return invalidAction();
           return json(await createPaymentReview(services.database).list(undefined, undefined, {
-            filters: readPaymentFilters(params.get("status"), params.get("provider")),
+            filters: readPaymentFilters(params.get("status"), params.get("provider"), undefined, params.get("payerRoute")),
             page: Number(params.get("page") ?? 1), search: params.get("search") ?? "",
             after: { id: id.toLowerCase(), submittedAt }, appendable: true,
           }));
         }
         return json(await createPaymentReview(services.database).list(undefined, undefined,
-          { filters: readPaymentFilters(params.get("status"), params.get("provider"), params.get("tab")),
+          { filters: readPaymentFilters(params.get("status"), params.get("provider"), params.get("tab"), params.get("payerRoute")),
             page: Number(params.get("page") ?? 1), search: params.get("search") ?? "" })); } catch { return storageUnavailable(); }
     },
     async screenshot({ services, request }: AdminContext) {

@@ -1,9 +1,14 @@
+import type { CheckoutPayerRoute } from "./checkout.ts";
 import type { PaymentCheck } from "./payment-checks.ts";
+import type { MobileNetwork } from "./phone.ts";
 import type { WalletEntryView } from "./wallet.ts";
 import type { UserAccessSummary } from "./user-access.ts";
 /** purpose `topup` is a credit top-up: no plan or days, and price is the amount the member chose to add. */
 export type OwnerPayment = Readonly<{ id: string; reference: string; accountId: string; accountPhone: string | null; payerPhone: string | null;
   workflowVersion?: number;
+  method?: string | null;
+  payerRoute?: CheckoutPayerRoute | null;
+  payerNetwork?: MobileNetwork | null;
   network: string; transactionId: string; amount: number; purpose: "plan" | "topup"; planId: string | null; planName: string; durationDays: number | null; price: number;
   submittedAt: string; status: string; hasImage: boolean; accountCreditUgx: number;
   decidedAt?: string | null;

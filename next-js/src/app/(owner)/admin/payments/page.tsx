@@ -14,7 +14,7 @@ export default async function AdminPaymentsPage({ searchParams }: { searchParams
   const page = await adminPageGate(searchParams);
   if (!page.owner) redirectToAccountLogin();
   const params = await searchParams;
-  const filters = readPaymentFilters(params.status, params.provider, params.tab);
+  const filters = readPaymentFilters(params.status, params.provider, params.tab, params.payerRoute);
   const paymentId = uuid(params.paymentId) ? params.paymentId : undefined;
   const invalidTarget = params.paymentId !== undefined && !paymentId;
   const db = page.services.database;

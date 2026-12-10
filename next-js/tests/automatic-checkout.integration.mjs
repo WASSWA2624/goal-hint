@@ -5,6 +5,7 @@ import { paidDatabase } from "./helpers/paid-database.mjs";
 import { MysqlServerUnavailableError } from "./helpers/mysql-instance.mjs";
 import { createAuthenticatedTestSessions } from "./helpers/member-fixtures.mjs";
 import { silentPaymentNotifications } from "./helpers/payment-notification-fixtures.mjs";
+import { createReviewHandlers } from "../src/server/admin/codes-http.ts";
 import { createAccessCodes } from "../src/server/members/access-codes.ts";
 import { createCheckout } from "../src/server/members/checkout.ts";
 import { createFlutterwaveClient } from "../src/server/members/flutterwave.ts";
@@ -174,6 +175,20 @@ test("automatic checkout on isolated MySQL", { timeout: 600_000 }, async t => {
     assert.equal((await successful(verifyCode(who, input, challenge.challengeId))).request.status, "approved");
     assert.equal(charges.length, before + 1);
     assert.deepEqual(await paymentRows(request.id), settled);
+
+    const handlers = createReviewHandlers();
+    async function queuedPayments(payerRoute, provider) {
+      const params = new URLSearchParams({ status: "approved", payerRoute, provider, search: request.reference });
+      const response = await handlers.GET({ services: { database }, request: new Request(`http://localhost/api/admin/payments?${params}`) });
+      assert.equal(response.status, 200);
+      return response.json();
+    }
+    const matching = await queuedPayments("alternate", "airtel");
+    assert.equal(matching.total, 1);
+    assert.deepEqual(matching.payments.map(payment => [payment.id, payment.payerRoute, payment.payerNetwork]),
+      [[request.id, "alternate", "airtel"]]);
+    assert.equal((await queuedPayments("registered", "airtel")).total, 0);
+    assert.equal((await queuedPayments("alternate", "mtn")).total, 0);
   });
 
   await t.test("delivery failure, resend, number change, expiry and a stale quote do not start a charge", async () => {
