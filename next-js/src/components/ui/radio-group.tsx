@@ -20,6 +20,7 @@ const Group = styled.fieldset`
   > legend { padding: 0; margin-block-end: var(--gh-spacing-0_5); color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-micro); }
   > label { display: flex; align-items: center; gap: var(--gh-spacing-1_25); min-inline-size: 0; min-block-size: var(--form-control-height);
     font-size: var(--gh-font-secondary); line-height: var(--gh-leading-label); cursor: pointer; }
+  &:disabled > label { cursor: default; }
   input { flex: none; inline-size: var(--gh-size-3_5); block-size: var(--gh-size-3_5); margin: 0; accent-color: ${({ theme }) => theme.color.accent.blue.solid}; cursor: inherit; }
   input:focus-visible { outline: ${({ theme }) => theme.border.focusWidth} solid ${({ theme }) => theme.color.focus}; outline-offset: var(--gh-size-0_5); }
   span { min-inline-size: 0; overflow-wrap: anywhere; }
@@ -27,11 +28,11 @@ const Group = styled.fieldset`
 `;
 
 /** Compact native radio choices: one labelled group with standard arrow-key behavior. */
-export function RadioGroup<Value extends string | number>({ label, value, options, onChange }: {
-  label: string; value: Value; options: readonly { value: Value; label: string }[]; onChange: (value: Value) => void;
+export function RadioGroup<Value extends string | number>({ label, value, options, onChange, disabled }: {
+  label: string; value: Value; options: readonly { value: Value; label: string }[]; onChange: (value: Value) => void; disabled?: boolean;
 }) {
   const name = useId();
-  return <Group><legend>{label}</legend>
+  return <Group disabled={disabled}><legend>{label}</legend>
     {options.map(option => <label key={option.value}>
       <input type="radio" name={name} value={option.value} checked={value === option.value} onChange={() => onChange(option.value)} />
       <span>{option.label}</span>
