@@ -72,10 +72,11 @@ function pageLink(query: FeedQuery, today: ReportingDate, number: number | null)
 export async function storedFeedVersions(tx: Prisma.TransactionClient, query: FeedQuery, today: ReportingDate,
   sourceRange: ReportingDateRange, competitionIds: readonly number[], completedOnly = false, publishedOnly = false,
   historyBefore: number | null = null, providerOdds = publicPolicy.features.providerOdds, publishedForecasts = publishedOnly,
-  predictedMatchesOnly = false, manualQuoteRevision?: string, visibility = "released", wonFirst = false, overnight = false) {
+  predictedMatchesOnly = false, manualQuoteRevision?: string, visibility = "released", wonFirst = false, overnight = false, independentOutcomes = false) {
   const tags = ["global:catalog", ...Array.from({ length: sourceRange.dayCount }, (_, day) => `date:${addReportingDays(sourceRange.startDate, day)}`)];
   const generations = await readPublicCacheGenerations(tx, tags);
-  const projection = { ...(overnight && { overnight }), completedOnly, publishedOnly, historyBefore, providerOdds, publishedForecasts, visibility,
+  const projection = { ...(overnight && { overnight }), ...(independentOutcomes && { independentOutcomes }),
+    completedOnly, publishedOnly, historyBefore, providerOdds, publishedForecasts, visibility,
     scope: [...competitionIds].sort((a, b) => a - b) };
   const performance = { ...projection, query: feedQueryKey(performanceFeedQuery(query), today) };
   const manualQuotes = manualQuoteRevision === undefined ? {} : { manualQuoteRevision };
@@ -140,7 +141,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
     const pricedAnyFixtures = query.pricedFixturesOnly && query.picks === "all" && useDefaultFeatured;
     const browseFixtures = publishedForecasts && !publishedOnly && context.browseFixtures === true && query.picks === "all";
     const predictedMatchesOnly = context.predictedMatchesOnly === true && !pricedAnyFixtures && !query.includeScheduled;
-    const exactForecast = publishedForecasts && selectsIndependentFeedOutcome(query);
+    const exactForecast = context.browseFixtures === true && publishedForecasts && selectsIndependentFeedOutcome(query);
     const exactBest = exactForecast && query.picks === "best";
     const widerForecasts = query.picks === "forecast" && !query.result;
     const supplementalOdds = !widerForecasts || query.odds !== null || query.oddsRequired === true || query.pricedFixturesOnly === true;
@@ -176,7 +177,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
           forecastEmbargoRunIds(tx, asOf)]);
         const officialScope = officialLookup ? { query: officialLookup, range, competitionIds, search, completedOnly: context.completedOnly, embargoRunIds } : undefined;
         const cohort = feedSql(listQuery, range, competitionIds, providerOdds, search, context.completedOnly, publishedOnly && !pricedOnly,
-          historyBefore, publishedForecasts, [], [], embargoRunIds, asOf);
+          historyBefore, publishedForecasts, [], [], embargoRunIds, asOf, { independent: exactForecast });
         const [automatic, manual] = await Promise.all([
           exactForecast ? new Map<string, FeedAutomaticPick>()
             : readFeedAutomaticPicks(tx, officialOnly ? listQuery : query, cohort, asOf, providerOdds && supplementalOdds),
@@ -185,9 +186,9 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
         // Source writes (including live clock updates) and the generations commit atomically.
         const versions = await timedRequestPhase("list-generation", () => storedFeedVersions(tx, query, today, sourceRange,
           competitionIds, context.completedOnly, publishedOnly, historyBefore, providerOdds, publishedForecasts, predictedMatchesOnly,
-          requestedManual.length ? evidenceFingerprint(manual) : undefined, forecastVisibility, context.wonFirst, !!range.overnight));
+          requestedManual.length ? evidenceFingerprint(manual) : undefined, forecastVisibility, context.wonFirst, !!range.overnight, exactForecast));
         const projectedSql = automatic.size || manual.length ? feedSql(query, range, competitionIds, providerOdds, search, context.completedOnly, publishedOnly,
-          historyBefore, publishedForecasts, [...automatic.values()], manual, embargoRunIds, asOf) : cohort;
+          historyBefore, publishedForecasts, [...automatic.values()], manual, embargoRunIds, asOf, { independent: exactForecast }) : cohort;
         const wonFirst = context.wonFirst === true && !query.result && query.sort.by !== "live-first" && !query.includeScheduled;
         const includeSettlements = Boolean(query.result || options.includePerformance !== false);
         const needsOfficialAudit = officialOnly || exactBest || widerForecasts || officialResult ||
@@ -247,7 +248,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
           else {
             const unpriced = restrictFeedResultSql(sql, supplementalScope.officialIds, false);
             const { pageJoins } = feedSql(query, range, competitionIds, providerOdds, search, context.completedOnly,
-              publishedOnly, historyBefore, publishedForecasts, [...automatic.values()], manual, embargoRunIds, asOf, supplementalScope);
+              publishedOnly, historyBefore, publishedForecasts, [...automatic.values()], manual, embargoRunIds, asOf, { supplementalScope });
             rows = Prisma.sql`${pageJoins} ${unpriced.searchJoin} WHERE ${unpriced.where}`;
           }
           widenedRows = withLocalForecastRows(strictJoins, rows, originalOrder?.searchTerms ?? null);
@@ -488,7 +489,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
           query: { ...query, ...(through === undefined ? {} : { through }),
             projection: "match-feed-list-v48", forecastVisibility, wonFirst: context.wonFirst === true,
             providerOdds, completedOnly: context.completedOnly === true,
-            publishedOnly, publishedForecasts, predictedMatchesOnly, browseFixtures, includePerformance: options.includePerformance !== false, today, dates: { from: range.startDate, to: range.endDate } },
+            publishedOnly, publishedForecasts, predictedMatchesOnly, browseFixtures, exactForecast, includePerformance: options.includePerformance !== false, today, dates: { from: range.startDate, to: range.endDate } },
           scope: [...competitionIds].sort((a, b) => a - b), parse });
         // Keep a normal live-refresh window for busy Today pages. The same
         // date, catalog and progress generations still invalidate immediately.

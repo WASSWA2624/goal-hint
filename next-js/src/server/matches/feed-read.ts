@@ -5,7 +5,7 @@ import { completedFixtureStatuses, playedFinalFixtureStatuses } from "../../doma
 
 import { addReportingDays, createPredictionWindow, kickoffReportingRange, validateReportingDateRange, type PredictionWindow, type ReportingDateRange, type ReportingDate, type UtcInstant } from "../../domain/calendar.ts";
 import { getDayBoundsInTimeZone } from "../../domain/device-calendar.ts";
-import { filtersPublishedFeedOutcomes, isAnyMarkets, isAnyProbability, probabilityFraction, isRollingMatchDay, resolveFeedDates, selectsIndependentFeedOutcome, type FeedQuery } from "../../domain/feed-query.ts";
+import { filtersPublishedFeedOutcomes, isAnyMarkets, isAnyProbability, probabilityFraction, isRollingMatchDay, resolveFeedDates, type FeedQuery } from "../../domain/feed-query.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
 import type { StoredMatchFeedResponse } from "../../domain/match-feed.ts";
 import { Prisma } from "../generated/prisma/client.ts";
@@ -196,7 +196,7 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
   providerOdds: boolean = publicPolicy.features.providerOdds, search: FeedSearch | null = null, completedOnly = false, publishedOnly = false,
   historyBefore: UtcInstant | null = null, publishedForecasts = publishedOnly, automaticPicks: readonly FeedAutomaticPick[] = [],
   manualQuotes: readonly FeedManualQuote[] = [], embargoRunIds: readonly string[] = [], quoteAsOf?: number,
-  supplementalScope?: SupplementalForecastScope) {
+  { supplementalScope, independent = false }: Readonly<{ supplementalScope?: SupplementalForecastScope; independent?: boolean }> = {}) {
   const visibleSet = visibleForecastSetSql(displayedSet, embargoRunIds);
   const hasStoredForecastAttempt = Prisma.sql`(rp.id IS NOT NULL OR EXISTS (
     SELECT 1 FROM PredictionRefreshResult attempt WHERE attempt.fixtureId=f.id AND attempt.cycleId=c.id
@@ -215,7 +215,6 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
   const pickSelection = preferRecommendation ? Prisma.sql`CASE WHEN ${chosen} THEN JSON_UNQUOTE(JSON_EXTRACT(rp.feedRecommendation,
     '$.selection')) ELSE m.selection END` : Prisma.sql`m.selection`;
   const localForecast = query.picks === "forecast";
-  const independent = publishedForecasts && selectsIndependentFeedOutcome(query);
   const exactOutcome = localForecast || filtersPublishedFeedOutcomes(query) || publishedForecasts && searchesPredictionOutcomes(query);
   const requireExactPrice = query.oddsRequired === true || query.pricedFixturesOnly === true && searchesPredictionOutcomes(query);
   const readSelectedPrice = providerOdds && (!localForecast || query.odds !== null || requireExactPrice);

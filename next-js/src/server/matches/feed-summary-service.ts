@@ -46,7 +46,7 @@ export function createMatchFeedSummaryService(options: Readonly<{ database: Data
     const asOf = clock.now(), reportingToday = getReportingDate(asOf);
     const forecastVisibility = forecastVisibilityPhase(asOf);
     const query = performanceFeedQuery(parseMatchFeedQuery(input, reportingToday, { ...context, providerOdds, asOf }));
-    const exactForecast = publishedForecasts && selectsIndependentFeedOutcome(query);
+    const exactForecast = context.browseFixtures === true && publishedForecasts && selectsIndependentFeedOutcome(query);
     const exactBest = exactForecast && query.picks === "best";
     const officialOnly = query.picks === "best" && !exactBest;
     const coversFallbacks = publishedForecasts && !officialOnly && isDefaultFeaturedScope(query);
@@ -68,16 +68,17 @@ export function createMatchFeedSummaryService(options: Readonly<{ database: Data
         const officialQuery = exactBest ? officialFixtureFeedQuery(query) : officialOnly ? cohortQuery : null;
         const officialScope = officialQuery ? { query: officialQuery, range, competitionIds, search, completedOnly: context.completedOnly, embargoRunIds } : undefined;
         const cohort = feedSql(cohortQuery, range, competitionIds, providerOdds, search, context.completedOnly,
-          publishedOnly && !pricedOnly, historyBefore, publishedForecasts, [], [], embargoRunIds, asOf);
+          publishedOnly && !pricedOnly, historyBefore, publishedForecasts, [], [], embargoRunIds, asOf, { independent: exactForecast });
         const [automatic, manual] = await Promise.all([
           exactForecast ? new Map<string, FeedAutomaticPick>() : readFeedAutomaticPicks(tx, officialOnly ? cohortQuery : query, cohort, asOf, providerOdds),
           readFeedManualExactQuotes(tx, requestedManual, cohort, asOf),
         ]);
         const { performanceVersion: paginationVersion, performanceScope } = await timedRequestPhase("summary-generation",
           () => storedFeedVersions(tx, query, today, sourceRange, competitionIds, context.completedOnly,
-            publishedOnly, historyBefore, providerOdds, publishedForecasts, false, requestedManual.length ? evidenceFingerprint(manual) : undefined, forecastVisibility, false, !!range.overnight));
+            publishedOnly, historyBefore, providerOdds, publishedForecasts, false, requestedManual.length ? evidenceFingerprint(manual) : undefined,
+            forecastVisibility, false, !!range.overnight, exactForecast));
         const selected = automatic.size || manual.length ? feedSql(query, range, competitionIds, providerOdds, search, context.completedOnly,
-          publishedOnly, historyBefore, publishedForecasts, [...automatic.values()], manual, embargoRunIds, asOf) : cohort;
+          publishedOnly, historyBefore, publishedForecasts, [...automatic.values()], manual, embargoRunIds, asOf, { independent: exactForecast }) : cohort;
         const priced = await timedRequestPhase("summary-price-membership", () => restrictFeedPricedFixtures(tx, selected, query, asOf, providerOdds));
         const pricedDisplay = pricedOnly ? await timedRequestPhase("summary-membership",
           () => readPricedDisplayMembership(tx, priced, asOf, providerOdds, query.locale)) : null;
@@ -115,7 +116,7 @@ export function createMatchFeedSummaryService(options: Readonly<{ database: Data
       const descriptor = publicCacheDescriptor({ kind: "feed", locale: query.locale, now: asOf, range: sourceRange,
         deadlineAt: getDayBoundsInTimeZone(today, query.zone ?? query.time?.zone ?? publicPolicy.reportingTimeZone).endExclusive,
         query: { ...query, projection: "feed-summary-v25", forecastVisibility, providerOdds, completedOnly: context.completedOnly === true,
-          publishedOnly, publishedForecasts, today, dates: { from: range.startDate, to: range.endDate } },
+          publishedOnly, publishedForecasts, exactForecast, today, dates: { from: range.startDate, to: range.endDate } },
         scope: [...competitionIds].sort((a, b) => a - b), parse: (value) => storedSummarySchema.parse(value) });
       // The public Today audit is shared by the busiest entry point. Keep its
       // original clock, generation checks, and reporting-day cutoff.

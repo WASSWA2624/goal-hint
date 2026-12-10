@@ -47,7 +47,7 @@ export function readPublicMatchFeedSummary(parameters: FeedParameters, context: 
   const database = getDatabase();
   return createMatchFeedSummaryService({ database, cache: createMysqlPublicResponseCache(database), ...(clock ? { clock } : {}),
     ...(scheduleCacheFill ? { scheduleCacheFill } : {}),
-    providerOdds: publicOddsEnabled(), competitionIds: getRuntimePolicy().choices.competitionIds ?? [] }).query(parameters, { ...context, ...publicMatchProjection });
+    providerOdds: publicOddsEnabled(), competitionIds: getRuntimePolicy().choices.competitionIds ?? [] }).query(parameters, { ...context, ...publicMatchListProjection });
 }
 
 function readStoredFeed(parameters: FeedParameters, context: MatchFeedReadContext, clock: Clock | undefined, includePerformance: boolean,

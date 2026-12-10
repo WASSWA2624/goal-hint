@@ -493,6 +493,13 @@ test('exhaustive predictions, current official pick, automatic legs and cutoff s
     const autoBtts = (await search({ marketAuto: 'both-teams-to-score' })).records.find(({ fixtureId }) => fixtureId === id)?.filteredPrediction;
     assert.deepEqual([autoBtts.selection, autoBtts.odds, autoBtts.confidence], ['no', '1.4643', 77]);
     assert.equal((await search({ marketAuto: 'match-result' })).total, 0, 'Unpriced outcomes cannot win Automatic.');
+    const browse = { publishedForecasts: true, browseFixtures: true };
+    const browseParams = { date, marketAuto: 'match-result' };
+    const browseResult = await feeds.query(browseParams, browse);
+    const browsePick = browseResult.records.find(({ fixtureId }) => fixtureId === id)?.filteredPrediction;
+    assert.ok(browsePick, 'Matches can browse the same unpriced Automatic forecast.');
+    assert.equal(browsePick.odds, null);
+    assert.equal((await summary.query(browseParams, browse)).performanceScope, browseResult.performanceScope);
     assert.equal((await search({ marketAuto: 'both-teams-to-score', prob: '60-100' })).total, 0,
       'The quoted No is below the requested probability floor.');
     const ranged = (await search({ marketAuto: 'total-goals,both-teams-to-score', odds: '1.40-1.50' })).records
