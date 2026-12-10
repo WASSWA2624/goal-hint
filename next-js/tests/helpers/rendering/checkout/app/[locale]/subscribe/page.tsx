@@ -1,6 +1,6 @@
 import { CheckoutFlow } from "@/components/members/checkout-flow";
 import { SubscribeLayout } from "@/components/members/subscribe-styles";
-import { plans, quote, settings, view } from "../../fixture";
+import { plans, quote, reportedPlans, settings, view } from "../../fixture";
 import type { CheckoutRequest } from "@/domain/checkout";
 export const dynamic = "force-dynamic";
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
@@ -28,20 +28,20 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   const scenarioSettings = { ...settings,
     mtnEnabled: settings.mtnEnabled && parameters.disabledProvider !== "mtn" && parameters.disabledProvider !== "both",
     airtelEnabled: settings.airtelEnabled && parameters.disabledProvider !== "airtel" && parameters.disabledProvider !== "both",
-    contactPhone: parameters.support ? null : settings.contactPhone,
-    whatsappPhone: parameters.support === "none" ? null : settings.whatsappPhone,
+    contactPhone: !parameters.support || parameters.support === "call-only" ? settings.contactPhone : null,
+    whatsappPhone: parameters.support === "none" || parameters.support === "call-only" ? null : settings.whatsappPhone,
     supportEmail: parameters.support === "email-fallback" ? "support@example.test" : null };
   const offers = parameters.packages === "empty" ? [] : parameters.packages === "long"
     ? plans.slice(0, 3).map(plan => ({ ...plan, name: "Full season international football access", priceUgx: 10000000 }))
-    : parameters.packages === "standard" ? plans.slice(0, 3) : plans;
+    : parameters.packages === "reported" ? reportedPlans : parameters.packages === "standard" ? plans.slice(0, 3) : plans;
   return <main><h1>Goal Hint · payment acceptance</h1><p>Synthetic fixture. Never send money.</p><SubscribeLayout>
-    <CheckoutFlow locale="en" settings={scenarioSettings} plans={offers} account={{ id: "11111111-1111-4111-8111-111111111111", phone: "256700000101",
+    <CheckoutFlow locale="en" settings={scenarioSettings} plans={offers} account={{ id: "11111111-1111-4111-8111-111111111111",
       ...(scenario ? { draftScope: `checkout-preview-${scenario}` } : {}) }} initialView={initialView}
       topUp={parameters.add === "credit"} salesOpen={parameters.sales !== "paused"}
       ordinarySalesOpen={parameters.ordinarySales !== "paused"} returnTo="/en/builder"
-      direct={parameters.direct === "1"}
+      direct={parameters.direct === "1"} redeemDays={parameters.redeem === "days"}
       receiptId={receipt?.id ?? null} cancelledId={cancelled?.id ?? null} fromCheckout={parameters.from === "checkout"}
-      paymentId={providerPayment?.id ?? null} paymentCancelled={parameters.closed === "1"}
+      paymentId={parameters.newPurchase === "1" ? null : providerPayment?.id ?? null} paymentCancelled={parameters.closed === "1"}
       noticeBeforeCheckout={<p data-checkout-notice>Existing trial notice outside Package and Pay.</p>} />
   </SubscribeLayout><details><summary>Sample screenshots for testing</summary>
     <p>Download an example, then choose it or copy and paste it into the screenshot box.</p>

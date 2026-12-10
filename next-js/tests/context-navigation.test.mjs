@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { contextReturnDistance } from "../src/domain/context-navigation.ts";
 import { rememberContextArrival, rememberContextOrigin, returnToContext } from "../src/components/navigation/context-history.ts";
-import { backToWorkflowStep, checkoutProviderStep, workflowPage, workflowStep, writeWorkflowStep } from "../src/components/navigation/workflow-history.ts";
+import { backToWorkflowStep, checkoutProviderStep, checkoutRegisteredStep, workflowPage, workflowStep, writeWorkflowStep } from "../src/components/navigation/workflow-history.ts";
 import { loadCheckoutDraft, restoredCheckoutStep, saveCheckoutDraft } from "../src/components/members/checkout-draft.ts";
 import { clearProtectedDrafts, decodeDraftProgress, readDraftProgress } from "../src/components/members/draft-storage.ts";
 import { prepareSubscriptionReturn, rememberSubscriptionOrigin, restoreSubscriptionPosition, subscriptionBrowseHistory } from "../src/components/members/subscription-origin.ts";
@@ -73,6 +73,9 @@ test("older WebViews use marked entry history for checkout steps and referral re
     assert.equal(history.state.router, "account");
     assert.equal(returnToContext(), true);
     assert.equal(workflowStep(history.state, "purchase", page), 1);
+    writeWorkflowStep("purchase", checkoutRegisteredStep, "push");
+    assert.equal(new URL(location.href).searchParams.get("checkoutStep"), "registered");
+    assert.equal(backToWorkflowStep("purchase", 1), true);
     writeWorkflowStep("purchase", checkoutProviderStep, "push");
     assert.equal(new URL(location.href).searchParams.get("checkoutStep"), "provider");
     writeWorkflowStep("purchase", 2, "push");
@@ -101,7 +104,7 @@ test("stored checkout progress excludes proof, expires and clears across verifie
   const start = { step: 0, purpose: "plan", planId: "daily", method: "", requestKey: "", usePackage: true, useWallet: false,
     useReferral: false, walletUgx: "0", referralDays: "0", topUpUgx: "", transactionId: "", amountUgx: "", payerPhone: "",
     paidAt: "", text: "", originalText: "", extracted: {}, accepted: false, attachingId: null };
-  const draft = { ...start, method: "mtn", step: 3, requestKey: "39074821-6b32-4fee-8c26-729204c1983b", transactionId: "TX-private",
+  const draft = { ...start, method: "mtn", step: 3, attempted: true, requestKey: "39074821-6b32-4fee-8c26-729204c1983b", transactionId: "TX-private",
     payerPhone: "private-phone", text: "private-message", accepted: true, screenshot: { private: true } };
   try {
     saveCheckoutDraft("first-session", "plan", { draft, image: new Blob(["private-image"]) });
@@ -110,6 +113,7 @@ test("stored checkout progress excludes proof, expires and clears across verifie
     assert.equal(store["goal-hint-payment-draft:v2:old-user"], undefined);
     assert.equal(stored.includes("private"), false);
     assert.equal(decodeDraftProgress(stored).planId, "daily");
+    assert.equal(decodeDraftProgress(stored).attempted, true);
     assert.equal(decodeDraftProgress(stored, Date.now() + 31 * 60_000), null);
     assert.equal(loadCheckoutDraft("first-session", "plan", start).draft.text, "private-message");
     assert.equal(loadCheckoutDraft("second-session", "plan", start), null);

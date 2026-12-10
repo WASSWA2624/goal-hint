@@ -38,6 +38,7 @@ type FlutterwaveCheckout = { client: FlutterwaveClient; checkoutReady: boolean; 
 type FlutterwaveStart = { selection: unknown; requestKey: unknown; quoteKey: unknown; confirmed: boolean; network: unknown; returnTo: unknown; origin: string | null };
 type FlutterwavePreparation = { row: PaymentSubmission; lease: null } | { row: PaymentSubmission; lease: string; phone: string; receiptEmail: string };
 const flutterwaveUnavailable = () => fail("Flutterwave is unavailable for this purchase.", "provider-unavailable");
+const requestKeyConflict = () => fail("Start a new purchase for these payment choices.", "request-key-conflict");
 
 function hostedLink(row: PaymentSubmission, at: Date, mode?: FlutterwaveMode): string | null {
   return row.method === "flw" && row.status !== "approved" && row.status !== "reversed" && row.checkoutUrl && row.checkoutUrlExpiresAt && row.checkoutUrlExpiresAt > at
@@ -324,15 +325,18 @@ export function createCheckout({ database, config, flutterwave, now = Date.now }
         if (!hostedOpen(settings, account.phone)) return flutterwaveUnavailable();
         const previous = await tx.paymentSubmission.findUnique({ where: { requestKey: requestKey.data } });
         if (previous) {
-          if (previous.accountId !== account.id || previous.method !== "flw" || previous.planId !== selection.planId) return fail("Request unavailable.");
+          if (previous.accountId !== account.id) return fail("Request unavailable.");
+          if (previous.method !== selection.method || previous.purpose !== selection.purpose || previous.planId !== selection.planId
+            || selection.walletUgx !== 0 || selection.referralDays !== 0 || selection.topUpUgx !== 0) return requestKeyConflict();
+          const started = await tx.paymentEvent.findFirst({ where: { submissionId: previous.id, action: "provider_checkout_started" }, select: { details: true } });
+          const details = started?.details;
+          if (details && typeof details === "object" && "network" in details && details.network !== network.data) return requestKeyConflict();
           if (hostedLink(previous, at, flutterwave.mode)) return { ok: true, value: { row: previous, lease: null } };
           return previous.checkoutLeaseUntil && previous.checkoutLeaseUntil > at
             ? fail("Flutterwave is preparing this checkout. Check its status before trying again.", "provider-pending")
             : fail("This checkout is closed. Check payment status or start a new purchase.", "provider-closed");
         }
         if (!receiptEmail) return flutterwaveUnavailable();
-        const active = await tx.paymentSubmission.findFirst({ where: activeHostedCheckoutWhere(account.id, at), select: { id: true } });
-        if (active) return fail("Use the existing Flutterwave checkout or check its status.", "provider-pending");
         await expire(tx, account.id, at);
         const quoted = await quote(tx, selection, settings, account, true);
         if (!quoted.ok) return quoted;
@@ -344,7 +348,7 @@ export function createCheckout({ database, config, flutterwave, now = Date.now }
           planName: q.planName, priceUgx: q.priceUgx, durationDays: q.durationDays, method: "flw", claimedNetwork: "flw", claimedAmountUgx: q.priceUgx,
           status: hostedPending, submittedAt: at, submittedSessionHash: member.tokenHash, termsVersion: termsNotice.reviewedOn, acceptedAt: at,
           checkoutLease: lease, checkoutLeaseUntil: new Date(+at + hostedSessionMs) } });
-        await paymentEvent(tx, row.id, "provider_checkout_started", "member", at);
+        await paymentEvent(tx, row.id, "provider_checkout_started", "member", at, undefined, undefined, { network: network.data });
         return { ok: true, value: { row, phone: account.phone, receiptEmail, lease } };
       });
       if (!ready.ok) return ready;
@@ -397,17 +401,18 @@ export function createCheckout({ database, config, flutterwave, now = Date.now }
         if (!await currentMember(tx, member, at)) return fail(authCopy.paymentLoginAgain);
         if (!await takeMemberLimit(tx, config, { purpose: "checkout-evidence", value: member.accountId, maximum: 30, windowMs: 60_000 }, at))
           return fail("Too many payment checks. Wait a minute and try again.");
-        const { provider, transactionId, submissionId, imageSha256 } = parsed.data;
+        const { provider, transactionId, submissionId, requestKey, imageSha256 } = parsed.data;
         const receipt = await tx.paymentReceipt.findUnique({ where: { provider_transactionKey: { provider, transactionKey: transactionKey(transactionId) } },
           select: { id: true, allocatedSubmissionId: true } });
         const own = receipt ? await tx.paymentReceiptClaim.findFirst({ where: { receiptId: receipt.id, submission: { accountId: member.accountId } },
-          select: { submissionId: true, submission: { select: { reference: true } } } }) : null;
+          select: { submissionId: true, submission: { select: { reference: true, requestKey: true } } } }) : null;
         const allocation = !own && receipt?.allocatedSubmissionId ? await tx.paymentSubmission.findFirst({
           where: { id: receipt.allocatedSubmissionId, accountId: member.accountId }, select: { id: true, reference: true } }) : null;
         const ownId = own?.submissionId ?? allocation?.id, reference = own?.submission.reference ?? allocation?.reference;
-        const current = !!ownId && ownId === submissionId;
+        const currentId = submissionId ?? (requestKey && own?.submission.requestKey === requestKey ? ownId : null);
+        const current = !!ownId && ownId === currentId;
         // Only this member's image history is checked; never disclose another member's evidence or identity.
-        const repeated = imageSha256 ? await tx.paymentSubmission.findFirst({ where: { accountId: member.accountId, id: { not: submissionId ?? "" }, OR: [
+        const repeated = imageSha256 ? await tx.paymentSubmission.findFirst({ where: { accountId: member.accountId, id: { not: currentId ?? "" }, OR: [
           { imageSha256 }, { receiptClaims: { some: { OR: [{ imageSha256 }, { evidence: { some: { imageSha256 } } }] } } },
         ] }, select: { id: true } }) : null;
         const reuse = current ? "current" as const : ownId ? "own" as const : receipt ? "reported" as const : "available" as const;
@@ -463,23 +468,29 @@ export function createCheckout({ database, config, flutterwave, now = Date.now }
     async confirm(member: MemberIdentity, input: unknown, requestKey: string, quoteKey: string, confirmed: boolean, proof?: unknown, image: Buffer | null = null): Promise<Result<CheckoutRequest>> {
       const parsed = checkoutSelectionSchema.safeParse(input), receipt = proof === undefined ? null : receiptInputSchema.safeParse(proof);
       if (!parsed.success || parsed.data.method === "flw" || !confirmed || !/^[a-f0-9-]{36}$/iu.test(requestKey) || receipt && !receipt.success) return fail("Confirm the payment details and terms.");
+      const selection = parsed.data;
+      const receiptKey = receipt?.success ? transactionKey(receipt.data.transactionId) : null;
       return accessCodeTransaction(database, async (tx, rollback) => {
         const at = new Date(now()), account = await currentMember(tx, member, at);
         if (!account) return rollback(fail(authCopy.loginAgain));
         const previous = await tx.paymentSubmission.findUnique({ where: { requestKey } });
-        if (previous) return previous.accountId === account.id ? { ok: true, value: await requestView(tx, previous) } : fail("Request unavailable.");
+        if (previous) {
+          if (previous.accountId !== account.id) return fail("Request unavailable.");
+          if (previous.purpose !== selection.purpose || previous.method !== selection.method || previous.planId !== selection.planId
+            || previous.claimedTxnKey !== receiptKey || selection.purpose === "topup" && previous.priceUgx !== selection.topUpUgx) return requestKeyConflict();
+          return { ok: true, value: await requestView(tx, previous) };
+        }
         await expire(tx, account.id, at);
-        const quoted = await quote(tx, parsed.data, await checkoutSettings(tx, at, account.paidAccessOverride), account);
+        const quoted = await quote(tx, selection, await checkoutSettings(tx, at, account.paidAccessOverride), account);
         if (!quoted.ok) return quoted;
         const q = quoted.value;
         if (q.quoteKey !== quoteKey) return fail("The payable amount or balances changed. Review the updated breakdown and confirm again.", "quote-changed");
         if (q.amountToSend > 0 && !receipt?.success) return fail("Add transaction details for review.");
-        // An identical receipt from this customer restores its original request before making any new reservation.
-        if (receipt?.success) {
-          const key = transactionKey(receipt.data.transactionId);
-          const prior = await tx.paymentReceiptClaim.findFirst({ where: { receipt: { provider: q.method, transactionKey: key }, submission: { accountId: account.id } },
-            orderBy: { submission: { submittedAt: "desc" } }, select: { submission: true } });
-          if (prior) return { ok: true, value: await requestView(tx, prior.submission) };
+        // A new submission cannot use a transaction already linked to another request from this member.
+        if (receiptKey) {
+          const prior = await tx.paymentReceiptClaim.findFirst({ where: { receipt: { provider: q.method, transactionKey: receiptKey }, submission: { accountId: account.id } },
+            select: { id: true } });
+          if (prior) return fail(duplicateReceiptMessage, "duplicate-receipt");
         }
         const row = await tx.paymentSubmission.create({ data: { id: randomUUID(), requestKey, reference: newReference().slice(2), source: "checkout", workflowVersion: 2,
           accountId: account.id, purpose: q.purpose, planId: q.purpose === "plan" ? q.planId : null, planName: q.planName,
@@ -487,7 +498,7 @@ export function createCheckout({ database, config, flutterwave, now = Date.now }
           walletUgx: q.walletUgx, referralDays: q.referralDays, claimedNetwork: q.method, claimedAmountUgx: q.priceUgx,
           payerPhone: receipt?.success ? validMobilePhone(receipt.data.payerPhone) : null,
           claimedTxnRef: receipt?.success ? parseTransactionId(receipt.data.transactionId) : null,
-          claimedTxnKey: receipt?.success ? transactionKey(receipt.data.transactionId) : null,
+          claimedTxnKey: receiptKey,
           status: "pending", submittedAt: at, submittedSessionHash: member.tokenHash, termsVersion: termsNotice.reviewedOn, acceptedAt: at,
           reservationActive: true, reservationUntil: new Date(+at + checkoutRules.reservationMs) } });
         await paymentEvent(tx, row.id, "submitted", "member", at, undefined, undefined, { walletUgx: q.walletUgx, referralDays: q.referralDays });

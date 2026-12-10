@@ -30,7 +30,8 @@ export const receiptInputSchema = z.object({
 }).strict();
 export type ReceiptInput = z.infer<typeof receiptInputSchema>;
 export const checkoutEvidenceSchema = z.object({ provider: z.enum(["mtn", "airtel"]), transactionId: z.string().trim().min(4).max(40),
-  submissionId: z.uuid().nullable().default(null), imageSha256: z.string().regex(/^[a-f0-9]{64}$/u).nullable().default(null) }).strict();
+  submissionId: z.uuid().nullable().default(null), requestKey: z.uuid().nullable().default(null),
+  imageSha256: z.string().regex(/^[a-f0-9]{64}$/u).nullable().default(null) }).strict();
 export type CheckoutEvidenceCheck = { reuse: "available" | "current" | "own" | "reported"; imageRepeated: boolean; reference?: string };
 export type CheckoutQuote = CheckoutSelection & { quoteKey: string; planName: string; priceUgx: number; durationDays: number;
   amountToSend: number; availableWalletUgx: number; availableReferralDays: number; recipient: string | null; recipientName: string | null };

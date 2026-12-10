@@ -63,6 +63,7 @@ export function createSubscribeRoute({ services = () => getMemberServices({ fres
     const paymentId = !topUp && requestedPayment.success ? requestedPayment.data : undefined;
     const receiptId = paymentRequestId(parameters.receipt);
     const cancelledId = paymentRequestId(parameters.cancelled);
+    const redeemDays = !topUp && !paymentId && !receiptId && !cancelledId && parameters.redeem === "days";
     const fromCheckout = parameters.from === "checkout";
     const checkoutReturn = !topUp && parameters.checkout === "1" ? subscriptionReturnPath(parameters.return) ?? matchesHref(locale) : null;
     const returnTo = checkoutReturn ?? memberReturnPath(parameters.return);
@@ -123,9 +124,10 @@ export function createSubscribeRoute({ services = () => getMemberServices({ fres
     const trial = subscriptionStatus?.trial;
     const draftScope = member ? memberTokenHash(`purchase-progress:${member.tokenHash}`) : "signed-out";
     const referralsOpen = settings?.paywallMode === "on";
+    const canRedeem = referralsOpen && !topUp && (checkoutView?.availableReferralDays ?? 0) > 0;
     const newCheckoutAvailable = checkoutPublished && !unavailable && (topUp ? hasManualPaymentProvider(settings) : offers.length > 0);
     const checkoutAvailable = !!eligible && !!settings && !!checkoutView && (newCheckoutAvailable ||
-      checkoutView.requests.some(request => (request.purpose === "topup") === topUp) || referralsOpen && !topUp && checkoutView.availableReferralDays > 0);
+      checkoutView.requests.some(request => (request.purpose === "topup") === topUp) || canRedeem);
     const showFlow = checkoutAvailable || !!eligible && !resolved.checkout && newCheckoutAvailable;
     const reports = [paymentView?.status, paymentView?.otherStatus].filter(report => report != null);
     const report = !showFlow ? reports.find(item => (item.purpose === "topup") === topUp
@@ -156,14 +158,14 @@ export function createSubscribeRoute({ services = () => getMemberServices({ fres
       {administrator ? <><p>{m.text("account.noSubscriptionNeeded")}</p><div><ButtonLink href={adminLandingPath} prefetch={false}>{m.text("account.dashboard")}</ButtonLink></div></>
         : member?.blocked ? <p role="status">{m.text("account.refused")}</p>
           : unavailable ? <CheckoutUnavailable locale={locale} message={m.text("account.unavailable")} />
-            : !checkoutPublished ? <>{settings?.paywallMode === "off" ? <p role="status">{m.text("account.closed")}</p>
+            : redeemDays && canRedeem ? null : !checkoutPublished ? <>{settings?.paywallMode === "off" ? <p role="status">{m.text("account.closed")}</p>
               : <CheckoutUnavailable locale={locale} message={m.text("subscribe.salesPaused")} />}
               <div><ButtonLink href={accountSectionHref(locale, "overview", returnTo)} prefetch={false}>{m.text("account.title")}</ButtonLink></div></>
               : eligible && !newCheckoutAvailable && <CheckoutUnavailable locale={locale}
                 message={m.text(!topUp && !plansForSale.length ? "subscribe.noPlans" : "subscribe.noPaymentMethods")} />}
-      {showFlow && settings && eligible && <SubscribeFlow key={`${draftScope}:${receipt?.id ?? (topUp ? "credit" : "plans")}`} locale={locale} settings={publicSubscriptionSettings(settings)} plans={offers}
+      {showFlow && settings && eligible && <SubscribeFlow key={`${draftScope}:${receipt?.id ?? (topUp ? "credit" : redeemDays ? "referral" : "plans")}`} locale={locale} settings={publicSubscriptionSettings(settings)} plans={offers}
         account={{ id: eligible.accountId, phone: eligible.phone, draftScope }} view={view} returnTo={returnTo} userAgent={userAgent}
-        startWithTopUp={topUp} salesOpen={newCheckoutAvailable} ordinarySalesOpen={salesOpen} referralsOpen={referralsOpen} noticeBeforeCheckout={trialNotice}
+        startWithTopUp={topUp} salesOpen={newCheckoutAvailable} ordinarySalesOpen={salesOpen} referralsOpen={referralsOpen} redeemDays={redeemDays} noticeBeforeCheckout={trialNotice}
         direct={!!checkoutReturn} paymentId={currentPayment?.id ?? null} receiptId={receipt?.id ?? null} cancelledId={cancelledId} fromCheckout={fromCheckout}
         paymentCancelled={currentPayment?.status === "provider-pending" && parameters.paymentStatus === "cancelled"} />}
     </SubscribeLayout></PublicShell>;

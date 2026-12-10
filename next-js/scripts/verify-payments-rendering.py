@@ -166,7 +166,8 @@ def account_reports(origin):
         overview = visible_html(request(origin, f"/en/account?state={state}").text)
         summary = re.search(r'<section\b[^>]*data-subscription-summary="(active|inactive)"[^>]*>([\s\S]*?)</section>', overview)
         assert summary and summary.group(1) == ("active" if state.endswith("-active") else "inactive"), state
-        assert re.search(r'href="/en/subscribe#report"[^>]*>\s*View payment\s*<', overview), "A report sends the member back to it, not to a second payment."
+        assert re.search(r'href="/en/account\?section=payments"[^>]*>\s*View payment\s*<', overview), "A report opens Account Payments."
+        assert re.search(r'href="/en/subscribe#plans"[^>]*>\s*(?:Subscribe|Extend)\s*<', overview), "Eligible members can also start a new purchase."
         assert 'data-account-section="payments"' in html and 'data-payment-status' not in overview, "Payment details belong in their focused Account section."
 
 

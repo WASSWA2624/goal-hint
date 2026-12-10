@@ -248,8 +248,10 @@ def subscription_discovery(origin):
         else:
             match("Expired" if scenario == "expired" else "Inactive", summary.group(1))
         if status["canSubscribe"]:
-            match(r'href="/en/subscribe[^\"]*"', html)
-            match("View payment" if status["paymentPending"] else "Extend" if scenario in active else "Renew" if scenario == "expired" else "Subscribe", html)
+            action = "Extend" if scenario in active else "Renew" if scenario == "expired" else "Subscribe"
+            match(rf'href="/en/subscribe#plans"[^>]*>{action}</a>', summary.group(1))
+            if status["paymentPending"]:
+                match(r'href="/en/account\?section=payments&amp;payment=00000000-0000-4000-8000-000000000301"[^>]*>View payment</a>', summary.group(1))
         else:
             no_match(r'href="/en/subscribe', html)
     for token, scenario, can_subscribe in [(None, "free", True), (None, "off", False), ("d", "active", False), ("b", "free", False)]:
@@ -409,10 +411,15 @@ def user_dashboard(origin):
         match(r'data-account-section="overview"', html)
     payments = visible_html(request(origin, "/en/account?state=pending&section=payments").text)
     match(r'data-payment-status="pending"', payments)
-    for state, action, anchor in [("free", "Subscribe", "plans"), ("expired", "Renew", "plans"),
-            ("active", "Extend", "plans"), ("pending", "View payment", "report"), ("wallet-only", "Subscribe", "plans")]:
+    exact_payment = visible_html(request(origin, "/en/account?state=pending&section=payments&payment=00000000-0000-4000-8000-000000000301").text)
+    match(r'<h3>PFAKE</h3>', account_workspace(exact_payment))
+    for state, action in [("free", "Subscribe"), ("expired", "Renew"), ("active", "Extend"),
+            ("pending", "Subscribe"), ("pending-renewal", "Extend"), ("wallet-only", "Subscribe")]:
         html = visible_html(request(origin, f"/en/account?state={state}&section=subscription&return=%2Fen%2Fmatches").text)
-        match(rf'href="/en/subscribe\?return=%2Fen%2Fmatches#{anchor}"[^>]*>{action}</a>', account_workspace(html))
+        workspace = account_workspace(html)
+        match(rf'href="/en/subscribe\?return=%2Fen%2Fmatches#plans"[^>]*>{action}</a>', workspace)
+        if state.startswith("pending"):
+            match(r'href="/en/account\?section=payments&amp;payment=00000000-0000-4000-8000-000000000301&amp;return=%2Fen%2Fmatches"[^>]*>View payment</a>', workspace)
     closed = account_workspace(visible_html(request(origin, "/en/account?state=off-inactive&section=subscription").text))
     no_match(r'/en/subscribe', closed)
     match(r"Subscription purchases are temporarily unavailable\.", closed)

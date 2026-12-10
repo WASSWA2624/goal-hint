@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/controls";
 import { MailIcon } from "@/components/ui/icons";
 import type { CheckoutRequest } from "@/domain/checkout";
 import { validFlutterwaveCheckoutUrl } from "@/domain/flutterwave-checkout";
+import { informationHref } from "@/domain/navigation-paths";
 import type { SupportContactSettings } from "@/domain/support-contacts";
 import { formatUgx } from "@/domain/subscription-plans";
 import { formatPeriodEnd } from "@/domain/subscription-period";
@@ -20,9 +21,10 @@ const copy = {
   reversed: ["checkout.flutterwave.statusReversed", "checkout.flutterwave.reversed"],
 } as const;
 
-export function FlutterwavePaymentStatus({ locale, request, settings, first, busy, checkoutClosed, onCheck, onChoose, embedded = false, manageHref, error }: {
+export function FlutterwavePaymentStatus({ locale, request, settings, first, busy, checkoutClosed, onCheck, onChoose, embedded = false, manageHref, error, whatsappOnly = false }: {
   locale: string; request: CheckoutRequest; settings: SupportContactSettings & { supportEmail: string | null }; first: boolean; busy: boolean;
   checkoutClosed: boolean; onCheck: () => void; onChoose?: (() => void) | undefined; embedded?: boolean; manageHref?: string; error?: string;
+  whatsappOnly?: boolean;
 }) {
   const m = createMessages(locale);
   const [title, description] = copy[request.status as keyof typeof copy] ?? copy["provider-pending"];
@@ -50,7 +52,8 @@ export function FlutterwavePaymentStatus({ locale, request, settings, first, bus
       {choose && <Button type="button" variant="secondary" disabled={busy} onClick={choose}>New purchase</Button>}
     </CheckoutActions>}
     {error && <p role="alert">{error}</p>}
-    <CheckoutSupport settings={settings} context={{ stage: "status", purpose: request.purpose, planName: request.planName,
+    <CheckoutSupport settings={settings} whatsappOnly={whatsappOnly} contactHref={whatsappOnly ? informationHref("contact", locale) : undefined}
+      context={{ stage: "status", purpose: request.purpose, planName: request.planName,
       amountUgx: request.priceUgx, reference: request.reference, status: request.status }} />
     {help?.email && <div><ActionLink href={help.email} variant="quiet" data-analytics-ignore><MailIcon />{m.text("subscribe.emailAdmin")}</ActionLink></div>}
   </CheckoutPanel>;

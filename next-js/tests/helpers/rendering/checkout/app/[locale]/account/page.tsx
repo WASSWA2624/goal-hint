@@ -40,7 +40,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   if (parameters.section !== "referrals") return <main><h1>Account preview</h1>
     <ButtonLink href="/en/subscribe" prefetch={false}>Payment preview</ButtonLink>
   </main>;
+  const availableDays = parameters.preview === "redemption" ? 3 : 0;
   return <main><h1>Referral sharing preview</h1><p>Synthetic invitation. Share controls use the existing referral flow.</p>
-    <AccountReferrals locale="en" summary={{ code: "a".repeat(32), verified: 0, earnedDays: 0, remainingMs: 0, availableDays: 0, history: [] }} />
+    <AccountReferrals locale="en" redemptionOpen={availableDays > 0}
+      summary={{ code: "a".repeat(32), verified: availableDays, earnedDays: availableDays, remainingMs: 0, availableDays, history: [] }} />
   </main>;
 }

@@ -84,10 +84,6 @@ export const PayDirectForm = styled.form`
   display: grid; gap: var(--gh-spacing-4); min-inline-size: 0;
   max-inline-size: ${({ theme }) => theme.layout.formMaxWidth};
 `;
-export const PayPrimary = styled(Button)`
-  && { border: ${({ theme }) => theme.border.thin} solid ${({ theme }) => theme.color.link}; }
-  &&:disabled { border-color: ${({ theme }) => theme.color.border}; }
-`;
 export const PayProviders = styled.fieldset`
   min-inline-size: 0; border: 0; margin: 0; padding: 0;
   legend { ${groupHeading} margin-block-end: var(--gh-spacing-2_5); }
@@ -103,8 +99,6 @@ export const PayMethod = styled.label`
   display: flex; align-items: center; gap: var(--gh-spacing-2);
   padding-block: var(--gh-spacing-1);
   font-size: var(--gh-font-emphasis); line-height: var(--gh-leading-reading);
-  > span { display: grid; min-inline-size: 0; }
-  small { color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-secondary); font-variant-numeric: tabular-nums; }
 `;
 export const PayProvider = styled.label`
   ${choiceSurface}
@@ -134,12 +128,6 @@ export const PayWallet = styled.label`
   strong { font-size: var(--gh-font-emphasis); line-height: var(--gh-leading-reading); }
   small { font-size: var(--gh-font-secondary); color: ${({ theme }) => theme.color.mutedText}; line-height: var(--gh-leading-reading); }
   + p { margin-block-start: var(--gh-spacing-2); }
-`;
-export const PayRewards = styled.div`
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--gh-spacing-1) var(--gh-spacing-2);
-  padding-block-start: var(--gh-spacing-2); border-block-start: ${({ theme }) => theme.border.thin} solid ${({ theme }) => theme.color.border};
-  > p { flex: 1; }
-  > button { padding-inline: 0; font-size: var(--gh-font-secondary); }
 `;
 export const PayTransfer = styled.section`
   display: grid; gap: var(--gh-spacing-2); min-inline-size: 0;

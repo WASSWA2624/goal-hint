@@ -24,9 +24,9 @@ type Picked = { file: File; url: string };
 type Dialog = { title: string; message: string; kind: "duplicate" | "replace" | "pick" | "reuse";
   candidate?: Candidate; text?: string; metadata?: ScreenshotMetadata; files?: Picked[] };
 
-export function PaymentScreenshot({ image, metadata, provider, submissionId, disabled, onAccept, onRemove, onBusyChange }: {
+export function PaymentScreenshot({ image, metadata, provider, submissionId, requestKey, disabled, onAccept, onRemove, onBusyChange }: {
   image: Blob | null; metadata?: ScreenshotMetadata | null; provider: "mtn" | "airtel";
-  submissionId: string | null; disabled: boolean; onAccept: (image: Blob, metadata: ScreenshotMetadata, text: string) => void;
+  submissionId: string | null; requestKey?: string | null; disabled: boolean; onAccept: (image: Blob, metadata: ScreenshotMetadata, text: string) => void;
   onRemove: () => void; onBusyChange: (busy: boolean) => void;
 }) {
   const id = useId(), input = useRef<HTMLInputElement>(null), camera = useRef<HTMLInputElement>(null), abort = useRef<AbortController | null>(null), running = useRef(false);
@@ -65,7 +65,7 @@ export function PaymentScreenshot({ image, metadata, provider, submissionId, dis
       if (!transactionId || screenshotOcrUncertainFields(text, ocr).includes("transactionId")) { accept(candidate, recognized, text); return; }
       checking = true;
       const result = await sendCheckout<CheckoutEvidenceCheck>({ action: "check-evidence", evidence: { provider, transactionId,
-        submissionId, imageSha256: candidate.imageSha256 } }, null, controller.signal);
+        submissionId, requestKey, imageSha256: candidate.imageSha256 } }, null, controller.signal);
       if (controller.signal.aborted || !mounted.current) return;
       if (result.reuse === "own") {
         setDialog({ kind: "duplicate", title: "Payment already reported", message: `This transaction is already linked to your request ${result.reference ?? ""}. Use that existing request; it cannot be paid into your account twice.` }); return;

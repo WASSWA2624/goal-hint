@@ -144,17 +144,19 @@ const PaymentSupport = styled.section`
   ${media.desktop} { > div { display: flex; flex-wrap: wrap; } }
 `;
 
-export function CheckoutSupport({ settings, context }: {
-  settings: SupportContactSettings; context: PaymentSupportContext;
+export function CheckoutSupport({ settings, context, contactHref, whatsappOnly = false }: {
+  settings: SupportContactSettings; context: PaymentSupportContext; contactHref?: string | undefined; whatsappOnly?: boolean;
 }) {
-  const links = paymentSupportLinks(settings, context);
-  if (!links.whatsapp && !links.call && !links.text) return null;
+  const { whatsapp, call, text } = paymentSupportLinks(settings, context);
+  const hasContactActions = whatsapp || !whatsappOnly && (call || text);
+  if (!hasContactActions && !contactHref) return null;
   return <PaymentSupport aria-label="Payment support" data-checkout-support>
     <HelpTitle as="h3">Need help with your payment?</HelpTitle>
     <div>
-      {links.whatsapp && <ActionLink href={links.whatsapp} variant="secondary" data-analytics-ignore><ChatIcon />WhatsApp admin</ActionLink>}
-      {links.call && <ActionLink href={links.call} variant="secondary" data-analytics-ignore><PhoneIcon />Call admin</ActionLink>}
-      {links.text && <ActionLink href={links.text} variant="secondary" data-analytics-ignore><ChatIcon />Text admin</ActionLink>}
+      {whatsapp && <ActionLink href={whatsapp} variant="secondary" data-analytics-ignore><ChatIcon />WhatsApp admin</ActionLink>}
+      {!whatsappOnly && call && <ActionLink href={call} variant="secondary" data-analytics-ignore><PhoneIcon />Call admin</ActionLink>}
+      {!whatsappOnly && text && <ActionLink href={text} variant="secondary" data-analytics-ignore><ChatIcon />Text admin</ActionLink>}
+      {!hasContactActions && contactHref && <ActionLink href={contactHref} variant="secondary" prefetch={false}><ChatIcon />Contact Us</ActionLink>}
     </div>
   </PaymentSupport>;
 }

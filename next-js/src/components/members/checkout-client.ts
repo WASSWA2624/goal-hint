@@ -3,7 +3,6 @@ const checkoutUnavailable = "Couldn’t complete this action. Try again.";
 function providerActionError(action: string, code: unknown, status: number) {
   if (status === 429) return "Too many attempts. Try again in a minute.";
   if (action === "check-flutterwave") return "Couldn’t check payment status. Try again.";
-  if (code === "provider-pending") return "Check your pending payment before trying again.";
   if (code === "provider-closed") return "This payment is closed. Check its status or start a new purchase.";
   if (code === "quote-changed" || code === "balance-changed") return "The amount changed. Check the new total and try again.";
   return "Couldn’t open payment. Try again.";
@@ -16,6 +15,7 @@ export async function sendCheckout<T>(body: Record<string, unknown>, image: Blob
     .catch(error => { throw signal?.aborted ? error : new Error(checkoutUnavailable); });
   const result = await response.json().catch(() => { throw new Error(checkoutUnavailable); });
   if (!response.ok) {
+    if (result?.code === "request-key-conflict") throw new Error("These choices differ from your earlier submission. Go back to choose a package and start a new payment.");
     const action = body.action;
     const selection = body.selection;
     const registeredQuote = action === "quote" && typeof selection === "object" && selection !== null

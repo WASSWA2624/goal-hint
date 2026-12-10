@@ -48,11 +48,17 @@ export function fixtureServices(state: string) {
         history: empty ? [] : Array.from({ length: 4 }, (_, index) => ({ id: `synthetic-referral-${index}`, registeredAt: new Date(at - (index + 1) * 86_400_000).toISOString(),
           rewardedAt: index === 0 ? null : new Date(at - index * 86_400_000).toISOString(), status: index === 0 ? "pending" : "rewarded" })) };
     } },
-    payments: { async view() { return { acceptedTerms: unlocked,
-      ...(state === "wallet-history" ? { credit: populatedWallet } : state === "wallet-empty" ? { credit: emptyWallet }
-        : scenario === "wallet-only" ? { credit: { ...emptyWallet, balanceUgx: 1000, availableBalanceUgx: 1000 } } : {}),
-      status: fixtureSubscriptionStatus(scenario).paymentPending ? { reference: "PFAKE", status: "pending", planName: "Weekly", priceUgx: 5000,
-        submittedAt: new Date(at).toISOString(), endsAt: null, rejectText: null, rejectReason: null } : null }; } },
+    payments: { async view(_member: unknown, selectedId?: string) {
+      const status = fixtureSubscriptionStatus(scenario).paymentPending ? {
+        id: "00000000-0000-4000-8000-000000000301", reference: "PFAKE", status: "pending", planName: "Weekly", priceUgx: 5000,
+        submittedAt: new Date(at).toISOString(), endsAt: null, rejectText: null, rejectReason: null,
+      } : null;
+      return { acceptedTerms: unlocked, status,
+        ...(state === "wallet-history" ? { credit: populatedWallet } : state === "wallet-empty" ? { credit: emptyWallet }
+          : scenario === "wallet-only" ? { credit: { ...emptyWallet, balanceUgx: 1000, availableBalanceUgx: 1000 } } : {}),
+        ...(status && selectedId === status.id ? { selectedStatus: status } : {}),
+      };
+    } },
   } as unknown as MemberServices;
   };
 }

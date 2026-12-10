@@ -2,11 +2,11 @@ import type { CheckoutSelection, CheckoutView } from "@/domain/checkout";
 import type { SubscriptionPlanView } from "@/domain/subscription-plans";
 import type { ScreenshotMetadata } from "@/domain/payment-screenshot";
 import { manualPaymentProvider, type ManualPaymentSettings } from "../../domain/subscription-settings.ts";
-import { checkoutProviderStep, type WorkflowStep } from "../navigation/workflow-history.ts";
+import { checkoutProviderStep, checkoutRegisteredStep, type WorkflowStep } from "../navigation/workflow-history.ts";
 import { decodeDraftProgress, readDraftMemory, readDraftProgress, writeDraftProgress } from "./draft-storage.ts";
 import type { CheckoutEvidenceFields } from "./checkout-evidence-entry.ts";
 
-export type CheckoutDraft = { requestKey: string; step: WorkflowStep; purpose: CheckoutSelection["purpose"]; planId: string;
+export type CheckoutDraft = { requestKey: string; attempted?: boolean; step: WorkflowStep; purpose: CheckoutSelection["purpose"]; planId: string;
   usePackage?: boolean; mobileMethod?: "mtn" | "airtel" | undefined;
   method: CheckoutSelection["method"] | ""; useWallet: boolean; useReferral: boolean; walletUgx: string; referralDays: string; topUpUgx: string;
   payerPhone: string; text: string; screenshotText: string;
@@ -75,7 +75,7 @@ export function chooseCheckoutMethod(draft: CheckoutDraft, method: CheckoutSelec
     useWallet: Number(draft.walletUgx) >= price ? false : draft.useWallet, accepted: false }, balances, plans);
 }
 type Stored = { draft: CheckoutDraft; image: Blob | null };
-type CheckoutDraftKind = "plan" | "topup";
+type CheckoutDraftKind = "plan" | "topup" | "referral";
 const savedMethod = (value: unknown): value is CheckoutDraft["method"] =>
   value === "" || value === "mtn" || value === "airtel" || value === "wallet" || value === "referral" || value === "flw";
 const savedAmount = (value: unknown) => typeof value === "string" && /^\d{0,9}$/u.test(value) ? value : "";
@@ -87,17 +87,20 @@ export function loadCheckoutDraft(scope: string, kind: CheckoutDraftKind, initia
   const stored = decodeDraftProgress(readDraftProgress(scope, kind));
   if (!stored || !isRequestKey(stored.requestKey) || typeof stored.planId !== "string" || stored.planId.length > 64 || !savedMethod(stored.method)) return null;
   const external = stored.method === "mtn" || stored.method === "airtel";
-  return { image: null, draft: { ...initial, requestKey: stored.requestKey, planId: stored.planId,
-    purpose: kind === "topup" ? "topup" : stored.purpose === "referral" ? "referral" : "plan",
-    step: stored.step === 3 ? external ? 2 : 3 : stored.step === checkoutProviderStep || stored.step === 2 || stored.step === 1 ? stored.step : 0,
+  const step = stored.step === checkoutProviderStep || stored.step === checkoutRegisteredStep || stored.step === 2 || stored.step === 1 ? stored.step : 0;
+  // Older drafts could already have submitted from Pay or Review without recording the attempt.
+  const attempted = stored.attempted === true || stored.attempted === undefined && (stored.method === "flw" && stored.step === 1 || stored.step === 3);
+  return { image: null, draft: { ...initial, requestKey: stored.requestKey, attempted, planId: stored.planId,
+    purpose: kind === "topup" ? "topup" : kind === "referral" || stored.purpose === "referral" ? "referral" : "plan",
+    step: stored.step === 3 ? external ? 2 : 3 : step,
     method: stored.method, mobileMethod: stored.mobileMethod === "mtn" || stored.mobileMethod === "airtel" ? stored.mobileMethod : undefined,
     usePackage: stored.usePackage === true, useWallet: stored.useWallet === true, useReferral: stored.useReferral === true,
     walletUgx: savedAmount(stored.walletUgx), referralDays: savedAmount(stored.referralDays), topUpUgx: savedAmount(stored.topUpUgx) } };
 }
 
 export function saveCheckoutDraft(scope: string, kind: CheckoutDraftKind, value: Stored) {
-  const { requestKey, step, purpose, planId, usePackage, method, mobileMethod, useWallet, useReferral, walletUgx, referralDays, topUpUgx, attachingId } = value.draft;
+  const { requestKey, attempted = false, step, purpose, planId, usePackage, method, mobileMethod, useWallet, useReferral, walletUgx, referralDays, topUpUgx, attachingId } = value.draft;
   // A receipt attachment can resume in memory. Never restore its record ID or evidence from browser storage.
-  writeDraftProgress(scope, kind, attachingId ? null : { requestKey, step, purpose, planId, usePackage,
+  writeDraftProgress(scope, kind, attachingId ? null : { requestKey, attempted, step, purpose, planId, usePackage,
     method, mobileMethod, useWallet, useReferral, walletUgx, referralDays, topUpUgx }, value);
 }

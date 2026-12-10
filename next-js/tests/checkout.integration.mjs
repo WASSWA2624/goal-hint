@@ -5,8 +5,10 @@ import { paidDatabase } from "./helpers/paid-database.mjs";
 import { MysqlServerUnavailableError } from "./helpers/mysql-instance.mjs";
 import { createAuthenticatedTestSessions } from "./helpers/member-fixtures.mjs";
 import { createCheckout } from "../src/server/members/checkout.ts";
+import { createCheckoutHandlers } from "../src/server/members/checkout-http.ts";
 import { createFlutterwaveWebhookHandler } from "../src/server/members/flutterwave-http.ts";
 import { createFlutterwaveClient } from "../src/server/members/flutterwave.ts";
+import { memberCookieName } from "../src/server/members/member-sessions.ts";
 import { createSettingsService } from "../src/server/members/settings.ts";
 import { createCheckoutReview } from "../src/server/admin/checkout-review.ts";
 import { createMembersPurge } from "../src/server/members/purge.ts";
@@ -121,7 +123,6 @@ test("checkout accounting and concurrent receipt reconciliation on real MySQL", 
       assert.ok(redirect.pathname.startsWith(`/api/payments/flutterwave/return/${sent.tx_ref}.`));
       assert.equal(redirect.search, "");
       assert.equal((await service.startFlutterwave(who, input)).code, "provider-pending");
-      assert.equal((await service.startFlutterwave(who, { ...input, requestKey: randomUUID() })).code, "provider-pending");
       assert.equal((await service.checkFlutterwave(other, sent.tx_ref)).ok, false);
       assert.equal(providerVerifyCount, 0);
     } finally { finishCreate(); }
@@ -185,6 +186,73 @@ test("checkout accounting and concurrent receipt reconciliation on real MySQL", 
     assert.equal(approved.status, "approved");
     assert.equal(approved.checkoutUrl, null);
     assert.equal((await createAccessCodes({ database, now }).subscriptionStatus(who)).activeUntil, new Date(now() + 7 * 86_400_000).toISOString());
+  });
+  await t.test("the checkout HTTP paths start independent Mobile Money payments while older payments are pending", async () => {
+    const { token } = await sessions.signIn(`25670000${String(++phone).padStart(4, "0")}`, "unknown");
+    const who = await sessions.verify(token);
+    const settings = await database.query(tx => tx.subscriptionSettings.findUniqueOrThrow({ where: { id: 1 } }));
+    await database.query(tx => tx.subscriptionSettings.update({ where: { id: 1 }, data: { businessReceiptEmail: "checkout-receipts@example.test" } }));
+    try {
+      const charges = [];
+      const provider = createFlutterwaveClient("synthetic-key", "sandbox", async (_address, init) => {
+        const charge = JSON.parse(init.body);
+        charges.push(charge);
+        return Response.json({ status: "success", meta: { authorization: { mode: "redirect",
+          redirect: `https://checkout-v2.dev-flutterwave.com/captcha/verify/${charge.tx_ref}/transaction` } } });
+      });
+      const service = createCheckout({ database, config, now, flutterwave: { client: provider, checkoutReady: true, mode: "sandbox" } });
+      const { GET, POST } = createCheckoutHandlers(async () => ({ config, sessions, checkout: service, payments: {}, settings: { settings } }));
+      const url = "http://localhost/api/account/checkout";
+      const headers = { "sec-fetch-site": "same-origin", "content-type": "application/json", cookie: `${memberCookieName(false)}=${token}` };
+      async function post(payload, status = 200) {
+        const response = await POST(new Request(url, { method: "POST", headers, body: JSON.stringify(payload) }));
+        const body = await response.json();
+        assert.equal(response.status, status, body.message);
+        return body;
+      }
+      const existing = await submit(who);
+      const registeredSelection = select({ method: "flw" });
+      const { quoteKey: registeredQuote } = await post({ action: "quote", selection: registeredSelection });
+      const registeredInput = { action: "start-flutterwave", selection: registeredSelection, requestKey: randomUUID(), quoteKey: registeredQuote,
+        confirmed: true, network: "mtn", return: "/en/slips" };
+      const firstRegistered = await post(registeredInput);
+      const nextRegisteredInput = { ...registeredInput, requestKey: randomUUID(), network: "airtel" };
+      const nextRegistered = await post(nextRegisteredInput);
+      assert.notEqual(nextRegistered.checkoutUrl, firstRegistered.checkoutUrl);
+      assert.deepEqual(await post(nextRegisteredInput), nextRegistered);
+      assert.equal((await post({ ...nextRegisteredInput, network: "mtn" }, 409)).code, "request-key-conflict");
+      assert.equal((await post({ ...nextRegisteredInput, selection: { ...registeredSelection, planId: randomUUID() } }, 409)).code, "request-key-conflict");
+      assert.deepEqual(charges.map(charge => [charge.tx_ref, charge.network, charge.phone_number]), [
+        [firstRegistered.request.id, "MTN", `+${who.phone}`], [nextRegistered.request.id, "AIRTEL", `+${who.phone}`],
+      ]);
+
+      const manualSelection = select({ method: "airtel" });
+      const { quoteKey: manualQuote } = await post({ action: "quote", selection: manualSelection });
+      const manualInput = { action: "confirm", selection: manualSelection, requestKey: randomUUID(), quoteKey: manualQuote, confirmed: true, proof: proof() };
+      const evidence = { provider: "airtel", transactionId: manualInput.proof.transactionId, requestKey: manualInput.requestKey };
+      assert.equal((await post({ action: "check-evidence", evidence })).reuse, "available");
+      const manual = await post(manualInput);
+      assert.equal((await post({ action: "check-evidence", evidence })).reuse, "current");
+      assert.deepEqual(await post({ ...manualInput, quoteKey: "replay-needs-no-new-quote" }), manual);
+      assert.equal((await post({ ...manualInput, proof: proof() }, 409)).code, "request-key-conflict");
+      assert.equal((await post({ ...manualInput, selection: select() }, 409)).code, "request-key-conflict");
+      const duplicateKey = randomUUID();
+      assert.equal((await post({ action: "check-evidence", evidence: { ...evidence, requestKey: duplicateKey } })).reuse, "own");
+      assert.equal((await post({ ...manualInput, requestKey: duplicateKey }, 409)).code, "duplicate-receipt");
+
+      const expected = { [existing.id]: "pending", [manual.id]: "pending", [firstRegistered.request.id]: "provider-pending", [nextRegistered.request.id]: "provider-pending" };
+      const list = async () => {
+        const response = await GET(new Request(url, { headers }));
+        assert.equal(response.status, 200);
+        return Object.fromEntries((await response.json()).requests.map(request => [request.id, request.status]));
+      };
+      assert.equal(Object.keys(expected).length, 4);
+      assert.deepEqual(await list(), expected);
+      assert.equal((await post({ action: "cancel", id: manual.id })).status, "cancelled");
+      assert.deepEqual(await list(), { ...expected, [manual.id]: "cancelled" });
+    } finally {
+      await database.query(tx => tx.subscriptionSettings.update({ where: { id: 1 }, data: { businessReceiptEmail: settings.businessReceiptEmail } }));
+    }
   });
   await t.test("remembered provider follows the latest approved subscription, including legacy payments", async () => {
     const who = await member(), other = await member();
@@ -545,10 +613,10 @@ test("checkout accounting and concurrent receipt reconciliation on real MySQL", 
     assert.equal(await database.query(tx => tx.walletEntry.count({ where: { paymentSubmissionId: topUp.id, kind: "topup" } })), 1);
     assert.equal(await database.query(tx => tx.accessCode.count({ where: { accountId: who.accountId } })), 0);
   });
-  await t.test("duplicate same-customer receipts restore request; competing ownership blocks allocation and preserves approved access", async () => {
+  await t.test("duplicate same-customer receipts cannot start a new request; competing ownership blocks allocation and preserves approved access", async () => {
     const a = await member(), b = await member(), receipt = proof();
-    const original = await submit(a, select(), receipt), duplicate = await submit(a, select(), receipt);
-    assert.equal(duplicate.id, original.id);
+    const original = await submit(a, select(), receipt), quote = await checkout.quote(a, select());
+    assert.equal((await checkout.confirm(a, select(), randomUUID(), quote.value.quoteKey, true, receipt)).code, "duplicate-receipt");
     const competing = await submit(b, select(), receipt); assert.equal(competing.status, "disputed");
     assert.equal((await act(original.id, { action: "approve-checkout" })).ok, false);
     assert.equal((await verify(original.id, 5000)).ok, true);

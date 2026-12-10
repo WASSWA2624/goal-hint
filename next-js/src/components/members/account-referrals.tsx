@@ -4,8 +4,7 @@ import styled from "styled-components";
 import { RecordRowContent } from "@/components/admin/record-workspace";
 import { ButtonLink } from "@/components/ui/controls";
 import { ChevronLeftIcon, GiftIcon } from "@/components/ui/icons";
-import { accountSectionHref } from "@/domain/account-navigation";
-import { memberNextPath } from "@/domain/member-navigation";
+import { accountSectionHref, referralRedemptionHref } from "@/domain/account-navigation";
 import type { ReferralSummary } from "@/domain/referrals";
 import { referralInvitation } from "@/domain/referral-invitation";
 import { formatShortDay, formatSubscriptionExpiry } from "@/domain/subscription-expiry";
@@ -57,7 +56,7 @@ export function AccountReferrals({ locale, summary, returnTo = null, redemptionO
       </InvitationActions>
     </AccountPanel>
     <AccountPanel title={m.text("referrals.rewards")} data-referral-rewards
-      actions={canRedeem && <AccountActionLink href={memberNextPath("subscribe", returnTo)} prefetch={false}>Redeem days</AccountActionLink>}>
+      actions={canRedeem && <AccountActionLink href={referralRedemptionHref(locale, returnTo)} prefetch={false}>Redeem days</AccountActionLink>}>
       <AccountFacts $columns={summary.availableDays === undefined ? 2 : 3}>
         {summary.availableDays !== undefined && <div><dt>Days available to redeem</dt><dd>{m.number(summary.availableDays)}</dd></div>}
         <div><dt>{m.text("referrals.earned")}</dt><dd>{m.number(summary.earnedDays)}</dd></div>

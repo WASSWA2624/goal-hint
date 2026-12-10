@@ -6,7 +6,7 @@ import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, useSyncExt
 import Link from "next/link";
 import { trackEvent } from "@/components/analytics/tracker";
 import { useRouter } from "next/navigation";
-import { backToWorkflowStep, checkoutProviderStep, workflowPage, workflowStep, writeWorkflowStep } from "@/components/navigation/workflow-history";
+import { backToWorkflowStep, checkoutProviderStep, checkoutRegisteredStep, workflowPage, workflowStep, writeWorkflowStep } from "@/components/navigation/workflow-history";
 import { randomId } from "@/components/ui/random-id";
 import { Button, TextInput } from "@/components/ui/controls";
 import { PhoneInput } from "@/components/ui/phone-input";
@@ -80,12 +80,12 @@ function SubscribeSignIn({ locale, returnTo, settings }: { locale: string; retur
 }
 /** startWithTopUp opens the form on Add credit (the account page's link); a signed-out visitor always sees plans. */
 export function SubscribeFlow(props: Parameters<typeof LegacySubscribeFlow>[0] & { salesOpen?: boolean; ordinarySalesOpen?: boolean; referralsOpen?: boolean;
-  noticeBeforeCheckout?: ReactNode; direct?: boolean; paymentId?: string | null; paymentCancelled?: boolean;
+  redeemDays?: boolean; noticeBeforeCheckout?: ReactNode; direct?: boolean; paymentId?: string | null; paymentCancelled?: boolean;
   receiptId?: string | null; cancelledId?: string | null; fromCheckout?: boolean }) {
   return props.account && props.view?.checkout ? <CheckoutFlow locale={props.locale} settings={props.settings} plans={props.plans}
     account={props.account} initialView={props.view.checkout} topUp={props.startWithTopUp ?? false}
     salesOpen={props.salesOpen ?? true} ordinarySalesOpen={props.ordinarySalesOpen ?? true} referralsOpen={props.referralsOpen ?? true}
-    noticeBeforeCheckout={props.noticeBeforeCheckout} direct={props.direct ?? false} returnTo={props.returnTo}
+    redeemDays={props.redeemDays ?? false} noticeBeforeCheckout={props.noticeBeforeCheckout} direct={props.direct ?? false} returnTo={props.returnTo}
     paymentId={props.paymentId ?? null} paymentCancelled={props.paymentCancelled ?? false} receiptId={props.receiptId ?? null}
     cancelledId={props.cancelledId ?? null} fromCheckout={props.fromCheckout ?? false} /> : <LegacySubscribeFlow {...props} />;
 }
@@ -206,7 +206,7 @@ function LegacySubscribeFlow({ locale, settings, plans, account, view, returnTo,
     const entry = workflow.current;
     if (!entry || !showForm || entry.page !== workflowPage(window.location.href)) return;
     const target = workflowStep(event.state, entry.id, entry.page) ?? 0;
-    if (target === checkoutProviderStep) return;
+    if (target === checkoutProviderStep || target === checkoutRegisteredStep) return;
     setConfirming(false); showStep(target);
   });
   useEffect(() => {

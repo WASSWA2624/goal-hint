@@ -1,8 +1,9 @@
 import { goHistoryBack, writeContextHistory } from "./context-history.ts";
 
 export const checkoutProviderStep = 4;
-export type WorkflowStep = 0 | 1 | 2 | 3 | typeof checkoutProviderStep;
-const stepNames = ["package", "pay", "details", "review", "provider"] as const;
+export const checkoutRegisteredStep = 5;
+export type WorkflowStep = 0 | 1 | 2 | 3 | typeof checkoutProviderStep | typeof checkoutRegisteredStep;
+const stepNames = ["package", "pay", "details", "review", "provider", "registered"] as const;
 const markerKey = "goalHintWorkflow";
 const parameter = "checkoutStep";
 
@@ -10,7 +11,8 @@ type Entry = { flow: string; page: string; step: WorkflowStep; trail: WorkflowSt
 
 export function workflowPage(href: string): string {
   const url = new URL(href);
-  return url.pathname + (url.searchParams.get("add") === "credit" ? "?add=credit" : "");
+  const journey = url.searchParams.get("add") === "credit" ? "?add=credit" : url.searchParams.get("redeem") === "days" ? "?redeem=days" : "";
+  return url.pathname + journey;
 }
 
 export function workflowStep(state: unknown, flow: string, page: string): WorkflowStep | null {

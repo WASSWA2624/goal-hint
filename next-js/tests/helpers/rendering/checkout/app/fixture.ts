@@ -7,19 +7,22 @@ export const settings = { ...defaultSubscriptionSettings, paywallMode: "on" as c
   airtelEnabled: true, airtelNumber: "256700000902", airtelName: "SYNTHETIC AIRTEL PAYEE", contactPhone: "256700000903", whatsappPhone: "256700000904" };
 const packageFixtures = [["Daily", 1, 1000], ["Weekly", 7, 5000], ["Monthly", 30, 20000],
   ["Quarterly", 90, 50000], ["6 Months", 180, 90000], ["Annual", 365, 150000]] as const;
-export const plans = packageFixtures.map(([name, durationDays, priceUgx], i) => ({ id: `00000000-0000-4000-8000-00000000000${i}`,
+const reportedPackages = [["Starter", 2, 1100], ["Basic", 7, 2200], ["Pro", 30, 5500]] as const;
+const fixturePlans = [...packageFixtures, ...reportedPackages].map(([name, durationDays, priceUgx], i) => ({ id: `00000000-0000-4000-8000-00000000000${i}`,
   name, priceUgx, durationDays, active: true, sortOrder: i, createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-01T00:00:00Z" }));
+export const plans = fixturePlans.slice(0, packageFixtures.length);
+export const reportedPlans = fixturePlans.slice(packageFixtures.length);
 const state = globalThis as typeof globalThis & { checkoutFixture?: CheckoutView; checkoutFixtureImages?: Map<string, string> };
-export function checkEvidence(input: { provider: string; transactionId: string; submissionId?: string | null; imageSha256?: string | null }): CheckoutEvidenceCheck {
+export function checkEvidence(input: { provider: string; transactionId: string; submissionId?: string | null; requestKey?: string | null; imageSha256?: string | null }): CheckoutEvidenceCheck {
   const own = view().requests.find(row => row.method === input.provider && row.receipts.some(receipt => transactionKey(receipt.transactionId) === transactionKey(input.transactionId)));
-  return { reuse: own ? own.id === input.submissionId ? "current" : "own" : ["999988887777", "DEMOREUSED001"].includes(transactionKey(input.transactionId)) ? "reported" : "available",
+  return { reuse: own ? own.id === (input.submissionId ?? input.requestKey) ? "current" : "own" : ["999988887777", "DEMOREUSED001"].includes(transactionKey(input.transactionId)) ? "reported" : "available",
     imageRepeated: !!input.imageSha256 && [...state.checkoutFixtureImages ?? []].some(([id, hash]) => id !== input.submissionId && hash === input.imageSha256),
     ...(own ? { reference: own.reference } : {}) };
 }
 export function rememberImage(id: string, hash: string) { (state.checkoutFixtureImages ??= new Map()).set(id, hash); }
 export function view(): CheckoutView { return state.checkoutFixture ??= { availableWalletUgx: 3000, availableReferralDays: 7, lastMethod: null, requests: [] }; }
 export function quote(selection: CheckoutSelection): CheckoutQuote {
-  const plan = plans.find(p => p.id === selection.planId) ?? plans[0]!;
+  const plan = fixturePlans.find(p => p.id === selection.planId) ?? plans[0]!;
   const priceUgx = selection.purpose === "referral" ? 0 : selection.purpose === "topup" ? selection.topUpUgx : plan.priceUgx;
   return { ...selection, planName: selection.purpose === "referral" ? "Referral days" : plan.name, priceUgx,
     durationDays: selection.purpose === "plan" ? plan.durationDays : 0, ...fundingAmounts(priceUgx, selection.walletUgx),

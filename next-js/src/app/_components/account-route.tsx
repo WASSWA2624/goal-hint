@@ -28,7 +28,7 @@ import { publicContactPageEmail } from "@/domain/contact-page";
 import { effectiveSubscriptionSettings, hasManualPaymentProvider } from "@/domain/subscription-settings";
 import { checkoutOpenStatuses } from "@/domain/checkout";
 import { formatSubscriptionExpiry } from "@/domain/subscription-expiry";
-import { accountSection, accountSectionHref, paymentRequestId } from "@/domain/account-navigation";
+import { accountPaymentHref, accountSection, accountSectionHref, paymentRequestId } from "@/domain/account-navigation";
 import { notificationCursor } from "@/domain/account-notifications";
 import { referralReviewCursor } from "@/domain/referral-reviews";
 import { formatPhone } from "@/domain/phone";
@@ -174,21 +174,21 @@ export function createAccountRoute({ services = getMemberServices, plans = readP
         const topUpOpen = checkoutPublished && hasManualPaymentProvider(settings);
         const credit = paymentView?.credit ?? null;
         // Existing plan reports remain accessible through closed sales. Top-ups keep their own notice in Wallet.
-        const viewPayment = paymentView
-          ? [status, paymentView.otherStatus].some(report => report && report.purpose !== "topup" &&
-            [...checkoutOpenStatuses, "provider-pending", "superseded", "rejected", "reversed"].some(state => state === report.status))
-          : !!subscription?.paymentPending;
-        const flutterwavePublished = summarySection && !!subscription && !viewPayment
+        const planPayment = [status, paymentView?.otherStatus].find(report => report && report.purpose !== "topup" &&
+          [...checkoutOpenStatuses, "provider-pending", "superseded", "rejected", "reversed"].some(state => state === report.status));
+        const planPaymentId = paymentRequestId(planPayment?.id);
+        const paymentHref = planPaymentId ? accountPaymentHref(locale, planPaymentId, returnTo, checkout)
+          : planPayment || !paymentView && subscription?.paymentPending ? accountSectionHref(locale, "payments", returnTo) : null;
+        const flutterwavePublished = summarySection && !!subscription
           && !!await resolved.checkout?.canStartFlutterwave?.(settings, member.phone);
-        const canReadOffers = !!member && !member.blocked && (summarySection && !!subscription && (checkoutPublished || flutterwavePublished) && !viewPayment
+        const canReadOffers = !!member && !member.blocked && (summarySection && !!subscription && (checkoutPublished || flutterwavePublished)
           || walletSection && salesOpen && !!credit && (credit.availableBalanceUgx > 0 || credit.autoRenew));
         const offers = canReadOffers ? await plans().catch(() => []) : [];
         const canPurchase = summarySection && (checkoutPublished || flutterwavePublished)
           && payableCheckoutPlans(offers, checkoutPublished ? settings : null, checkoutPublished ? credit?.availableBalanceUgx ?? 0 : 0, flutterwavePublished).length > 0;
-        const subscriptionAction = viewPayment || canPurchase ? {
-          href: `${memberNextPath("subscribe", returnTo)}#${viewPayment ? "report" : "plans"}`,
-          label: messages.text(viewPayment ? "account.viewPayment" : activeUntil ? "account.extend"
-            : subscription?.expired || last ? "account.renewLabel" : "account.subscribe"),
+        const purchaseAction = canPurchase ? {
+          href: `${memberNextPath("subscribe", returnTo)}#plans`,
+          label: messages.text(activeUntil ? "account.extend" : subscription?.expired || last ? "account.renewLabel" : "account.subscribe"),
         } : null;
         return <>
           <ApprovalRefresh waiting={waiting || !!dashboard?.activity.some(entry => entry.kind === "payment" && entry.status === "pending")} refreshAt={refreshAt} />
@@ -197,8 +197,8 @@ export function createAccountRoute({ services = getMemberServices, plans = readP
             {parameters.status === "password-changed" && <AccountFlash role="status">{messages.text("account.passwordChanged")}</AccountFlash>}
             {parameters.status === "devices-signed-out" && <AccountFlash role="status">{messages.text("account.devicesSignedOut")}</AccountFlash>}
             {summarySection && <AccountSubscriptionPanel key={member.accountId} locale={locale} subscription={subscription} dashboard={dashboard}
-              trialDays={offeredTrialDays(settings)} showTitle={section === "overview"} action={subscriptionAction}
-              salesAvailable={canPurchase} {...(last ? { lastEnd: last.endsAt } : {})} />}
+              trialDays={offeredTrialDays(settings)} showTitle={section === "overview"} purchaseAction={purchaseAction}
+              paymentHref={paymentHref} {...(last ? { lastEnd: last.endsAt } : {})} />}
             {section === "overview" && canReadReferrals && <AccountReferralSummary locale={locale} summary={referrals} returnTo={returnTo} />}
             {section === "referrals" && (canReadReferrals
               ? <><AccountReferrals locale={locale} summary={referrals} returnTo={returnTo} redemptionOpen={salesOpen} /><AccountReferralReviews initial={referralReviews} locale={locale} returnTo={returnTo}
