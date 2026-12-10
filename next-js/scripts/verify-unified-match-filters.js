@@ -135,7 +135,7 @@ async function verifyUnifiedMatchFilters(page) {
     await checkGrouping(page, control => control.click(), width === 1440);
     assert(/^[A-Z]{3} \d{2}-[A-Z][a-z]{2}-\d{4}$/u.test(await page.locator('[data-feed-performance-section] [data-performance-period]').innerText()),
       'Matches performance starts with the weekday and uses a date without the zone suffix');
-    if (width === 390 || width === 1440) {
+    if (width <= 390 || width === 1440) {
       const calendar = form.locator('[data-feed-calendar]');
       if (width === 1440) {
         const strip = form.locator('[data-feed-toolbar] [data-date-strip-days]');
@@ -392,7 +392,7 @@ async function verifyUnifiedMatchFilters(page) {
       const england = list.locator('[role="option"][data-select-option="england"]');
       await trigger.click();
       await search.fill('Ligue 1');
-      if (width === 390) {
+      if (width <= 390) {
         const controlHeight = (await trigger.boundingBox()).height;
         await page.setViewportSize({ width, height: 240 });
         await search.fill('France');
@@ -402,7 +402,14 @@ async function verifyUnifiedMatchFilters(page) {
           if (!popup || !options) return false;
           const option = options.querySelector('[data-select-option="france"]');
           const input = popup.querySelector('input[type="search"]');
-          return option && input === document.activeElement && options.clientHeight >= option.getBoundingClientRect().height;
+          if (!option || input !== document.activeElement) return false;
+          const viewport = window.visualViewport;
+          const viewportTop = viewport?.offsetTop ?? 0;
+          const viewportBottom = viewportTop + (viewport?.height ?? innerHeight);
+          const panelBounds = popup.getBoundingClientRect();
+          const optionBounds = option.getBoundingClientRect();
+          return options.clientHeight >= optionBounds.height && panelBounds.top >= viewportTop
+            && panelBounds.bottom <= viewportBottom && optionBounds.bottom <= panelBounds.bottom;
         });
         assert((await trigger.boundingBox()).height === controlHeight, 'The focused League trigger keeps the shared control height');
         await page.setViewportSize({ width, height: 900 });

@@ -24,7 +24,7 @@ const Search = styled.div`
 `;
 const Popup = styled(SelectMenuOptions)<{ $searchable: boolean; $confirm: boolean }>`
   grid-template-rows: ${({ $searchable, $confirm }) => `${$searchable ? "auto " : ""}minmax(var(--form-control-height), 1fr)${$confirm ? " auto" : ""}`};
-  /* Keep one complete option accessible before scrolling the whole popup at very short viewport heights. */
+  /* Preserve one full option row even when the viewport needs the outer scrollbar. */
   block-size: min(var(--gh-size-80), var(--anchored-panel-space, 100dvh));
   max-block-size: none;
   overflow-y: auto;
@@ -89,7 +89,7 @@ export function SearchableSelect({ label, values: appliedValues, options, onValu
   const list = useRef<HTMLUListElement>(null);
   const close = useCallback(() => { setOpen(false); setDraft(null); }, []);
   useOutsideDismiss({ enabled: open, root, onDismiss: close });
-  useAnchoredPanel({ open, anchor: trigger, panel: popup, overlay: true });
+  useAnchoredPanel({ open, anchor: trigger, panel: popup, overlay: true, keepControlsVisible: true });
   const optionsByValue = useMemo(() => indexSelectOptions(options), [options]);
   const available = useMemo<readonly SearchableSelectOption[]>(() => {
     const missing = appliedValues.filter(value => !optionsByValue.has(value)).map(value => ({ value, label: value }));

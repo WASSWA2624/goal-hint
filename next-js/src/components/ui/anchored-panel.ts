@@ -25,11 +25,12 @@ export const anchoredPanel = css`
 `;
 
 /** Promote menus without moving them out of their dialog, form or focus scope. */
-export function useAnchoredPanel({ open, anchor, panel, overlay = false }: {
+export function useAnchoredPanel({ open, anchor, panel, overlay = false, keepControlsVisible = false }: {
   open: boolean;
   anchor: RefObject<HTMLElement | null>;
   panel: RefObject<HTMLElement | null>;
   overlay?: boolean;
+  keepControlsVisible?: boolean;
 }) {
   useLayoutEffect(() => {
     const trigger = anchor.current, popup = panel.current;
@@ -84,12 +85,17 @@ export function useAnchoredPanel({ open, anchor, panel, overlay = false }: {
       if (above === null || (above ? upperSpace : below) === 0) above = popup.getBoundingClientRect().height > below && upperSpace > below;
       popup.toggleAttribute("data-panel-above", above);
       popup.style.setProperty("--anchored-panel-space", `${above ? upperSpace : below}px`);
+      // Use the full visible viewport when the search, option row and actions cannot fit beside the anchor.
+      const useViewport = overlay && keepControlsVisible && popup.scrollHeight > popup.clientHeight;
+      if (useViewport) popup.style.setProperty("--anchored-panel-space", `${Math.max(0, bottom - top)}px`);
       const bounds = popup.getBoundingClientRect();
       const desired = getComputedStyle(trigger).direction === "rtl" ? triggerBounds.right - bounds.width : triggerBounds.left;
       const x = Math.max(left, Math.min(desired, right - bounds.width));
       if (overlay) {
         popup.style.setProperty("left", `${x}px`);
-        popup.style.setProperty("top", `${above ? upperEdge - bounds.height : lowerEdge}px`);
+        const anchoredTop = above ? upperEdge - bounds.height : lowerEdge;
+        const y = useViewport ? Math.max(top, Math.min(anchoredTop, bottom - bounds.height)) : anchoredTop;
+        popup.style.setProperty("top", `${y}px`);
         return;
       }
       const parent = popup.offsetParent;
@@ -126,5 +132,5 @@ export function useAnchoredPanel({ open, anchor, panel, overlay = false }: {
         }
       }
     };
-  }, [open, anchor, panel, overlay]);
+  }, [open, anchor, panel, overlay, keepControlsVisible]);
 }
