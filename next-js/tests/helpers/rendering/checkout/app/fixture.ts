@@ -2,7 +2,7 @@ import { alternatePayerPackageFeeUgx, fundingAmounts, type CheckoutQuote, type C
 import { defaultSubscriptionSettings } from "@/domain/subscription-settings";
 
 export const settings = { ...defaultSubscriptionSettings, paywallMode: "on" as const,
-  contactPhone: "256700000903", whatsappPhone: "256700000904" };
+  contactPhone: "256700000903", whatsappPhone: "256700000904", supportEmail: null };
 const packageFixtures = [["Starter", 1, 1100], ["Basic", 7, 2200], ["Pro", 30, 5500]] as const;
 export const plans = packageFixtures.map(([name, durationDays, priceUgx], i) => ({
   id: `00000000-0000-4000-8000-00000000000${i}`,

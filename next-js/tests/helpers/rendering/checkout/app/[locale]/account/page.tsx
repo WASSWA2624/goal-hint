@@ -17,5 +17,5 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   ];
   const selected = paymentRequestId(parameters.payment);
   return <main><h1>Account payments preview</h1><AccountPayments key={selected} locale="en" reports={[]} dashboard={null}
-    contact={{ ...settings, supportEmail: null }} returnTo={null} checkout={checkout} paymentId={selected} /></main>;
+    contact={settings} returnTo={null} checkout={checkout} paymentId={selected} /></main>;
 }
