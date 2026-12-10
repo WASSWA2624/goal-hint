@@ -206,7 +206,8 @@ test("checkout code delivery omits confirmation and verification receives only e
   const member = { accountId: randomUUID(), tokenHash: "a".repeat(64), phone: "256700000123", blocked: false };
   const selection = { purpose: "plan", planId: randomUUID(), method: "flw", payerRoute: "alternate", walletUgx: 0, referralDays: 0 };
   const payer = "256772001201";
-  const challenge = { challengeId: randomUUID(), maskedPhone: "ending 201", expiresAt: "2026-12-10T09:05:00Z", resendAt: "2026-12-10T09:01:00Z" };
+  const challenge = { challengeId: randomUUID(), maskedPhone: "ending 201", issuedAt: "2026-12-10T09:00:00Z",
+    expiresAt: "2026-12-11T09:00:00Z", resendAt: "2026-12-10T09:01:00Z" };
   const attempt = { selection, requestKey: randomUUID(), quoteKey: "signed-quote", network: "mtn" };
   const forwarded = [];
   const { POST } = createCheckoutHandlers(async () => ({

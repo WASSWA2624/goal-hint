@@ -12,6 +12,7 @@ const registered = { name: "Goal Hint registered number" };
 const registeredAssent = "Continue to confirm total & accept Terms.";
 const verificationAssent = "Pay to confirm total & accept Terms.";
 const smsHelp = "Verify phone number by SMS";
+const paymentCodeLifetimeMs = 24 * 60 * 60 * 1000;
 const noManualControls = /Payment Details|Review payment|Copy receiving number|Add or correct payment|Withdraw proof/iu;
 const plans = [["Starter", "1,100", "1,200"], ["Basic", "2,200", "2,300"], ["Pro", "5,500", "5,600"]];
 function assert(condition, message) {
@@ -68,7 +69,7 @@ async function inspect(page, mode, width, outputDirectory, state) {
   await scope.screenshot({ path: join(outputDirectory, `${state}-${mode}-${width}.png`) });
 }
 
-export async function verifyCheckoutPay(page, { origin, outputDirectory } = {}) {
+export async function verifyCheckoutPay(page, { origin, outputDirectory, widths = [320, 390, 1440] } = {}) {
   origin = localOrigin(origin);
   const checks = [], posts = [];
   let sequence = 0, challengeSequence = 0, current = {}, liveChallenge;
@@ -88,7 +89,7 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory } = {}) 
     await page.setViewportSize({ width, height: 1080 });
     await page.emulateMedia({ colorScheme: mode, reducedMotion: "reduce" });
     const scenario = "payment-" + ++sequence;
-    current = options;
+    current = { ...options, serverClockBehind: mode === "light" && width === 320 };
     await page.goto(origin + "/en/subscribe?" + new URLSearchParams({ ...options, scenario }), { waitUntil: "domcontentloaded" });
     await page.waitForFunction(theme => getComputedStyle(document.documentElement).colorScheme === theme, mode);
   };
@@ -123,8 +124,10 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory } = {}) 
       assert(!Object.hasOwn(body, "confirmed"), "Sending a code does not confirm the payment.");
       const challengeId = "fixture-challenge-" + ++challengeSequence;
       liveChallenge = { challengeId, requestKey: body.requestKey };
+      const issuedAt = Date.now() - (current.serverClockBehind ? paymentCodeLifetimeMs + 60_000 : 0);
       return route.fulfill({ json: { challengeId, maskedPhone: "+256 ••• ••• " + body.phone.slice(-3),
-        expiresAt: new Date(Date.now() + 120_000).toISOString(), resendAt: new Date().toISOString() } });
+        issuedAt: new Date(issuedAt).toISOString(), expiresAt: new Date(issuedAt + paymentCodeLifetimeMs).toISOString(),
+        resendAt: new Date(issuedAt).toISOString() } });
     }
     if (body.action === "flutterwave-verify-code") {
       assert(body.confirmed === true, "Verify and pay confirms the payment.");
@@ -145,7 +148,7 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory } = {}) 
   });
   try {
     for (const mode of ["light", "dark"]) {
-      for (const width of [320, 390, 1440]) {
+      for (const width of widths) {
         for (const [plan, price, total] of plans) {
           await open(mode, width);
           await payStep(plan);
@@ -205,6 +208,12 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory } = {}) 
         await sendCode.click();
         await code.waitFor();
         await scope.getByRole("heading", { name: "Enter SMS code" }).waitFor();
+        await scope.getByText("Use this code once within 24 hours.", { exact: true }).waitFor();
+        if (current.serverClockBehind) {
+          const renderedAt = await page.evaluate(() => performance.now());
+          await page.waitForFunction(rendered => performance.now() >= rendered + 1100, renderedAt);
+          assert(await code.isEnabled(), "The browser clock being one day ahead does not expire a freshly issued code.");
+        }
         await totalAbove(code);
         assert(await verifyCode.isDisabled(), "Verify and pay starts disabled.");
         await assertActions(scope, verifyCode);

@@ -280,11 +280,11 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
     if (!attempt || quotePending || (selectedRoute === "alternate" && !phone)) return;
     void mutate(async () => {
       if (selectedRoute === "alternate") {
-        const { challengeId, expiresAt, resendAt } = await send<Omit<CheckoutChallenge, "payerPhone">>({
+        const { challengeId, issuedAt, expiresAt, resendAt } = await send<Omit<CheckoutChallenge, "payerPhone" | "receivedAt">>({
           action: "flutterwave-send-code", ...attempt, network, phone, return: checkoutReturn,
         });
         if (workflowStep(window.history.state, draft.requestKey, page.current) === 1) {
-          setChallenge({ challengeId, expiresAt, resendAt, payerPhone: phone, selection: attempt.selection });
+          setChallenge({ challengeId, issuedAt, expiresAt, resendAt, receivedAt: performance.now(), payerPhone: phone, selection: attempt.selection });
         }
         else await send({ action: "flutterwave-change-number", requestKey: draft.requestKey });
       } else {
