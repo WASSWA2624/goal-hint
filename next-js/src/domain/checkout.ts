@@ -6,6 +6,7 @@ import { parseScreenshotOcr } from "./payment-screenshot.ts";
 export const checkoutRules = Object.freeze({ reservationMs: 48 * 3_600_000, pageSize: 30, maximumUgx: 2_000_000_000 });
 export const alternatePayerPackageFeeUgx = 100;
 export const checkoutPayerRoute = z.enum(["registered", "alternate"]);
+export type CheckoutPayerRoute = z.infer<typeof checkoutPayerRoute>;
 export const checkoutOpenStatuses = ["pending", "remaining", "disputed", "correction", "reconfirm"] as const;
 export const duplicateReceiptMessage = "This transaction is already linked to a payment request. Contact support with your request ID.";
 export const checkoutLabels: Record<string, string> = {

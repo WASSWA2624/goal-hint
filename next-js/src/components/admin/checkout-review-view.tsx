@@ -16,6 +16,7 @@ import { CopyTextButton } from "./copy-text-button";
 import { NetworkChip } from "./network-chip";
 import { PaymentAccountSummary, PaymentFacts } from "./payment-account-summary";
 import { PaymentReviewScroll } from "./payment-balanced-styles";
+import { PaymentPayerFacts } from "./payment-payer-tracking";
 import { ReviewHead } from "./payment-styles";
 import { RecordBody, RecordCard } from "./record-workspace";
 
@@ -112,7 +113,8 @@ export function CheckoutReviewView({ payment, detail, loading, error, accountId,
         {isProviderManaged && <Muted>Flutterwave verifies and settles this payment.</Muted>}
         {detail &&
         <Transactions aria-label="Transaction details"><h3>Transaction details</h3>
-        <PaymentFacts aria-label="Funding and days">
+        <PaymentFacts aria-label="Payment method, funding and days">
+          <PaymentPayerFacts payment={payment} />
           {accountId && typeof payment.final?.amount === "number" && <div><dt>Confirmed amount</dt><dd>{formatUgx(payment.final.amount)}</dd></div>}
           {accountId && !payment.final && claims.length > 0 && <div><dt>Verified amount</dt><dd>{formatUgx(detail.verifiedUgx)}</dd></div>}
           {!topUp && payment.planId && <div><dt>Package price</dt><dd>{formatUgx(payment.price)}</dd></div>}

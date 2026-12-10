@@ -11,13 +11,15 @@ import { useRouter } from "next/navigation";
 import { CheckIcon, ChevronLeftIcon } from "@/components/ui/icons";
 import { goHistoryBack } from "@/components/navigation/context-history";
 import { formatPhone } from "@/domain/phone";
-import { defaultPaymentFilters, maximumPaymentQueuePage, paymentProviderLabels, paymentQueueStatusLabels, paymentStatusLabels, type PaymentFilters } from "@/domain/payment-queue-filters";
+import { defaultPaymentFilters, maximumPaymentQueuePage, paymentPayerRouteLabels, paymentProviderLabels, paymentQueueStatusLabels,
+  paymentStatusLabels, type PaymentFilters } from "@/domain/payment-queue-filters";
 import { formatUgx, type SubscriptionPlanView } from "@/domain/subscription-plans";
 import type { OwnerPayment, PaymentQueue, PaymentQueueCursor } from "@/domain/owner-members";
 import { createMessages } from "@/i18n/messages";
 import { CheckField } from "./admin-form";
 import { ActionNotices, useCodeAction } from "./code-tools";
 import { NetworkChip } from "./network-chip";
+import { paymentPayerTracking, paymentPayerTrackingLabel } from "./payment-payer-tracking";
 import { PaymentReview, type PaymentRecovery } from "./payment-review";
 import { paymentSortOptions, readPaymentSort, sortPayments, type PaymentSort } from "./payment-order";
 import { CheckoutReview } from "./checkout-review";
@@ -39,6 +41,7 @@ function paymentParams(filters: PaymentFilters, sort: PaymentSort, search = "", 
   const params = new URLSearchParams();
   if (filters.statuses.join(",") !== "all") params.set("status", filters.statuses.join(","));
   if (filters.providers.join(",") !== "all") params.set("provider", filters.providers.join(","));
+  if (filters.payerRoutes.join(",") !== "all") params.set("payerRoute", filters.payerRoutes.join(","));
   if (sort !== "queue") params.set("sort", sort);
   if (search.trim()) params.set("search", search.trim());
   if (page > 1) params.set("page", String(page));
@@ -117,6 +120,8 @@ export function PaymentsEditor({ queue, plans, filters, sort, initialPaymentId }
   const reviewing = detailOpen && !!selected;
   const singleStatus = filters.statuses.length === 1 ? filters.statuses[0] : undefined;
   const filteredStatus = singleStatus !== "all", filteredProvider = !filters.providers.includes("all");
+  const filteredPayerRoute = !filters.payerRoutes.includes("all");
+  const cannotApplyFilters = action.busy || !filterDraft.statuses.length || !filterDraft.providers.length || !filterDraft.payerRoutes.length;
   const searchParams = paymentParams(filters, sort);
 
   useEffect(() => {
@@ -269,15 +274,15 @@ export function PaymentsEditor({ queue, plans, filters, sort, initialPaymentId }
           <SearchBar key={queue.search} id="payment-search" name="search" label="Find a payment" submitLabel="Search"
             defaultValue={queue.search} maxLength={100} disabled={action.busy} autoComplete="off"
             filters={{ label: "Advanced filters", dialogId: filtersId, open: filtersOpen,
-              count: Number(filteredStatus) + Number(filteredProvider),
+              count: Number(filteredStatus) + Number(filteredProvider) + Number(filteredPayerRoute),
               onOpen: () => { setFilterDraft(filters); setFiltersOpen(true); } }} />
           <SelectMenu label="Sort by" value={sort} options={paymentSortOptions} disabled={action.busy}
             onValueChange={value => navigate(filters, readPaymentSort(value), queue.search, queue.page)} />
         </form>
         {filtersOpen && <AdvancedFilterDialog id={filtersId} open onCancel={() => setFiltersOpen(false)} closeLabel="Close payment filters"
-          applyDisabled={action.busy || !filterDraft.statuses.length || !filterDraft.providers.length}
+          applyDisabled={cannotApplyFilters}
           onApply={() => {
-            if (action.busy || !filterDraft.statuses.length || !filterDraft.providers.length) return;
+            if (cannotApplyFilters) return;
             setFiltersOpen(false); navigate(filterDraft, sort);
           }}
           onReset={() => setFilterDraft(defaultPaymentFilters)}>
@@ -286,6 +291,8 @@ export function PaymentsEditor({ queue, plans, filters, sort, initialPaymentId }
               selected={filterDraft.statuses} onChange={statuses => setFilterDraft(current => ({ ...current, statuses }))} />
             <FilterChoices label="Payment providers" options={paymentProviderLabels}
               selected={filterDraft.providers} onChange={providers => setFilterDraft(current => ({ ...current, providers }))} />
+            <FilterChoices label="Paying number" options={paymentPayerRouteLabels}
+              selected={filterDraft.payerRoutes} onChange={payerRoutes => setFilterDraft(current => ({ ...current, payerRoutes }))} />
           </QueueFilters>
         </AdvancedFilterDialog>}
       </QueueBar>
@@ -295,6 +302,7 @@ export function PaymentsEditor({ queue, plans, filters, sort, initialPaymentId }
       <h2 id="payment-queue-title" tabIndex={-1}>{singleStatus && singleStatus !== "all" ? `${paymentQueueStatusLabels[singleStatus]} payments` : "Payment history"}</h2>
       {payments.length ? <TicketTray ref={queueScroll} $opened={opened} data-payment-queue-scroll tabIndex={0} aria-label="Payment list">{payments.map(payment => {
         const network = payment.final?.network || payment.network;
+        const tracking = paymentPayerTracking(payment);
         const payer = payment.receiptSummary?.payerPhone ?? payment.payerPhone;
         const phone = payer?.startsWith("ending ") ? payer : payer ? `+${formatPhone(payer)}` : "Payer not provided";
         const amount = payment.receiptSummary ? payment.receiptSummary.amount : payment.final?.amount ?? payment.amount;
@@ -304,17 +312,18 @@ export function PaymentsEditor({ queue, plans, filters, sort, initialPaymentId }
         const date = `${paidAt ? "" : "Submitted "}${ticketTime(paidAt ?? payment.submittedAt)} EAT`;
         return <li key={payment.id}><TicketItem type="button" aria-current={selected?.id === payment.id ? "true" : undefined} aria-controls="payment-review"
           disabled={action.busy} onClick={() => select(payment)} data-payment-row={payment.id}>
-          <RecordRowContent icon={<NetworkChip network={network} labelled />}
+          <RecordRowContent icon={<NetworkChip network={network} labelled={network !== payment.payerNetwork} />}
             primary={<><RecordItemTitle title={payment.reference} data-ticket-ref>{payment.reference}</RecordItemTitle>
               <span title={phone} data-ticket-phone>{phone}</span>
               <strong data-ticket-amount title={amount === null ? "No receipt amount" : amountText}>{amountText}</strong></>}
-            secondary={<span data-ticket-meta><span title={packageName} data-ticket-plan>{packageName}</span>
-              <time dateTime={paidAt ?? payment.submittedAt} title={date} data-ticket-time>{date}</time></span>} />
+            secondary={<><span data-ticket-meta><span title={packageName} data-ticket-plan>{packageName}</span>
+              <time dateTime={paidAt ?? payment.submittedAt} title={date} data-ticket-time>{date}</time></span>
+              {tracking && <span data-ticket-payer-tracking>{paymentPayerTrackingLabel(tracking)}</span>}</>} />
         </TicketItem></li>;
       })}
         {continuation && lastPage < maximumPaymentQueuePage && <li><ShowMore hasMore disabled={action.busy} scope={scope}
           messages={messages} loading={append.loading} failed={append.failed} retryable={append.retryable} onShowMore={appendQueue} /></li>}
-      </TicketTray> : <QueueEmpty data-payment-empty><CheckIcon /><strong>{queue.search || filteredProvider ? "No matching payments" : singleStatus === "pending" ? "No payments waiting" : "No payments here yet"}</strong>
+      </TicketTray> : <QueueEmpty data-payment-empty><CheckIcon /><strong>{queue.search || filteredProvider || filteredPayerRoute ? "No matching payments" : singleStatus === "pending" ? "No payments waiting" : "No payments here yet"}</strong>
       </QueueEmpty>}
     </QueuePanel>
     <ReviewSection id="payment-review" aria-label="Payment details" tabIndex={-1} $reviewing={reviewing}>

@@ -22,7 +22,7 @@ const paymentSelect = {
   id: true, reference: true, accountId: true, payerPhone: true, claimedNetwork: true, claimedTxnRef: true, claimedTxnKey: true,
   claimedAmountUgx: true, screenshotAmountUgx: true, purpose: true, planId: true, planName: true, durationDays: true, priceUgx: true, submittedAt: true, status: true, imageSha256: true,
   transactionRef: true, network: true, amountReceivedUgx: true, account: { select: { phone: true, creditUgx: true } }, screenshot: { select: { submissionId: true } },
-  workflowVersion: true, method: true, payerNetwork: true, decidedAt: true, code: { select: { startsAt: true, endsAt: true } },
+  workflowVersion: true, method: true, payerRoute: true, payerNetwork: true, decidedAt: true, code: { select: { startsAt: true, endsAt: true } },
   receiptClaims: {
     where: { withdrawn: false }, orderBy: [{ createdAt: "desc" }, { id: "asc" }],
     select: { amountUgx: true, payerPhone: true, paidAt: true, original: true,
@@ -42,6 +42,7 @@ function queueFilter(filters: PaymentFilters): Prisma.PaymentSubmissionWhereInpu
   const providers = filters.providers.filter(provider => provider !== "all");
   return {
     ...(statuses.length === 1 ? statuses[0] : statuses.length ? { OR: statuses } : {}),
+    ...(filters.payerRoutes.includes("all") ? {} : { payerRoute: { in: [...filters.payerRoutes] } }),
     ...(providers.length && !filters.providers.includes("all") ? { AND: [{ OR: [
       { method: "flw", payerNetwork: { in: providers } },
       { transactionRef: { not: null }, network: { in: providers } },
@@ -73,7 +74,12 @@ type RelatedPayment = Pick<PaymentRow, "id" | "accountId" | "reference" | "statu
 };
 
 function ownerPayment(r: PaymentRow, related: readonly RelatedPayment[], payerAccount: boolean, includeDecision: boolean): OwnerPayment {
+  const { payerRoute } = r;
+  const payerNetwork = [r.payerNetwork, r.transactionRef ? r.network : null, r.claimedNetwork]
+    .find(network => network === "mtn" || network === "airtel") ?? null;
   return { id: r.id, workflowVersion: r.workflowVersion, reference: formatPaymentReference(r.reference), accountId: r.accountId, accountPhone: r.account.phone,
+    method: r.method, payerRoute: payerRoute === "registered" || payerRoute === "alternate" ? payerRoute : null,
+    payerNetwork,
     payerPhone: r.method === "flw" && r.payerPhone ? maskPhone(r.payerPhone) : r.payerPhone,
     network: r.payerNetwork ?? r.claimedNetwork, transactionId: normalizeTransactionId(r.claimedTxnRef ?? ""), amount: r.claimedAmountUgx,
     purpose: r.purpose === "topup" ? "topup" : "plan", accountCreditUgx: r.account.creditUgx, planId: r.planId,
