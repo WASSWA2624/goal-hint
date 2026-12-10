@@ -3,7 +3,7 @@ import { createHmac } from "node:crypto";
 import test from "node:test";
 import { createFlutterwaveReturnHandler, createFlutterwaveWebhookHandler } from "../src/server/members/flutterwave-http.ts";
 import { flutterwaveCheckoutOrigin, flutterwaveReturnUrl } from "../src/server/members/flutterwave-navigation.ts";
-import { createFlutterwaveClient } from "../src/server/members/flutterwave.ts";
+import { createFlutterwaveClient, FlutterwaveStartRefused } from "../src/server/members/flutterwave.ts";
 import { validFlutterwaveCheckoutUrl } from "../src/domain/flutterwave-checkout.ts";
 
 const reference = "b0e33c9a-8032-4770-9cdc-53b7d0b82fa2";
@@ -59,6 +59,30 @@ test("new charges reject a Standard URL, off-site redirect, or unsupported autho
   const error = createFlutterwaveClient(testKey, "sandbox", async () => { throw new Error(`Error containing ${testKey}`); });
   await assert.rejects(error.verify(reference), { message: "Flutterwave is temporarily unavailable." });
   assert.equal(await createFlutterwaveClient(testKey, "sandbox", async () => new Response(null, { status: 404 })).verify(reference), null);
+});
+
+test("only a documented provider authentication refusal proves the start was refused", async () => {
+  const start = { reference, amountUgx: 5000, email: "sandbox@example.com", phone: "256700000101",
+    network: "mtn", redirectUrl: staging };
+  const envelope = { status: "error", message: "Authorization required", data: null };
+  const client = (body, status) => createFlutterwaveClient(testKey, "sandbox", async () => Response.json(body, { status }));
+  await assert.rejects(client(envelope, 401).create(start), FlutterwaveStartRefused);
+  for (const [body, status] of [[envelope, 503], [envelope, 400], [{ ...envelope, message: "Gateway refused" }, 401]]) {
+    await assert.rejects(client(body, status).create(start), error => !(error instanceof FlutterwaveStartRefused));
+  }
+});
+
+test("only a structured reference lookup miss is evidence for closing an unstarted checkout", async () => {
+  const envelope = { status: "error", message: "No transaction was found for this id", data: null };
+  const client = response => createFlutterwaveClient(testKey, "sandbox", async () => response());
+  for (const status of [400, 404]) {
+    const provider = client(() => Response.json(envelope, { status }));
+    assert.deepEqual(await provider.lookup(reference), { kind: "missing" });
+  }
+  assert.deepEqual(await client(() => new Response(null, { status: 404 })).lookup(reference), { kind: "unconfirmed" });
+  assert.deepEqual(await client(() => Response.json(envelope, { status: 404 })).lookup(reference, "12345"), { kind: "unconfirmed" });
+  await assert.rejects(client(() => Response.json(envelope, { status: 400 })).lookup(reference, "12345"));
+  await assert.rejects(client(() => Response.json(envelope, { status: 503 })).lookup(reference));
 });
 
 test("sandbox authorization and pre-existing hosted links are only accepted on pinned URLs", async () => {

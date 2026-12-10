@@ -313,6 +313,44 @@ test("account credit on restricted real MySQL", { timeout: 240000 }, async (t) =
     assert.equal(await balance((await byPhone(target)).id), 3000); assert.equal(await balance(who.accountId), 0);
   });
 
+  await t.test("unresolved automatic top-ups and split payments block a number change on either account", async () => {
+    for (const destinationPays of [false, true]) {
+      for (const purpose of ["topup", "plan"]) {
+        const source = await member(), destination = await member();
+        const payer = destinationPays ? destination : source;
+        const description = `${purpose} on the ${destinationPays ? "destination" : "source"} account`;
+        assert.equal((await codes.adjustCredit(source.accountId, 1500, "Synthetic source credit", "owner")).status, "saved");
+        assert.equal((await codes.adjustCredit(destination.accountId, 1700, "Synthetic destination credit", "owner")).status, "saved");
+        const topup = purpose === "topup", id = randomUUID();
+        await db.query(tx => tx.paymentSubmission.create({ data: {
+          id, reference: `F${String(++txn).padStart(3, "0")}`, source: "checkout", accountId: payer.accountId,
+          planId: topup ? null : weekly, planName: topup ? "Account credit" : "Weekly", durationDays: topup ? null : 7,
+          purpose, priceUgx: topup ? 1000 : 5000, claimedAmountUgx: topup ? 1000 : 4000, walletUgx: topup ? 0 : 1000,
+          status: "provider-pending", workflowVersion: 2, requestKey: randomUUID(), method: "flw", claimedNetwork: "flw",
+          payerRoute: "registered", payerNetwork: "mtn", payerPhone: payer.phone, submittedSessionHash: payer.tokenHash,
+          submittedAt: new Date(clock - hour), reservationActive: !topup, reservationUntil: topup ? null : new Date(clock + hour),
+        } }));
+        const move = () => codes.changeNumber(source.accountId, { newPhone: destination.phone, verifiedBy: "old-number" }, "owner");
+        const refused = await move();
+        assert.equal(refused.status, "invalid", description);
+        assert.match(refused.message, /open payment requests/u);
+        if (!topup) {
+          // The temporary funding hold can end before the provider confirms the payment outcome.
+          await db.query(tx => tx.paymentSubmission.update({ where: { id }, data: { reservationActive: false, reservationUntil: null } }));
+          assert.equal((await move()).status, "invalid", `released split hold on the ${destinationPays ? "destination" : "source"} account`);
+        }
+        assert.deepEqual(await Promise.all([balance(source.accountId), balance(destination.accountId)]), [1500, 1700]);
+        assert.equal(await db.query(tx => tx.accountMove.count({ where: { fromAccountId: source.accountId } })), 0);
+
+        // A provider-confirmed failure has a terminal stored outcome and no funds to carry.
+        await db.query(tx => tx.paymentSubmission.update({ where: { id }, data: { status: "rejected", decidedAt: new Date(clock), decidedBy: "flutterwave" } }));
+        assert.equal((await move()).status, "saved", description);
+        assert.deepEqual(await Promise.all([balance(source.accountId), balance(destination.accountId)]), [0, 3200]);
+        assert.equal((await db.query(tx => tx.paymentSubmission.findUniqueOrThrow({ where: { id } }))).accountId, payer.accountId);
+      }
+    }
+  });
+
   await t.test("auto-renewal needs the current terms, records them, survives a revoked renewal and can always be turned off", async () => {
     const { createCreditHandler } = await import("../src/server/members/credit-http.ts");
     const who = await member();

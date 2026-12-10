@@ -9,7 +9,7 @@ import { authCopy } from "../../i18n/messages/auth.ts";
 import { getAnalyticsConfig, type AnalyticsConfig } from "../analytics/analytics-config.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import { lockMemberAccount, type CodeOutcome } from "../members/access-codes.ts";
-import { activeHostedCheckoutWhere } from "../members/checkout.ts";
+import { activeHostedCheckoutWhere } from "../members/hosted-checkout.ts";
 import { isMemberAdminPhone } from "../members/member-admin.ts";
 import { activeMemberSessionsWhere, memberSessionRules } from "../members/member-sessions.ts";
 import { invalidatePasswordResetRequests } from "../members/password-reset-state.ts";
