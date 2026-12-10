@@ -2,11 +2,11 @@ import type { OwnerAccount } from "./owner-members.ts";
 import { normalizePhone } from "./phone.ts";
 
 export type UserAccess = "active" | "queued" | "none";
-export type UserDirectoryAccount = OwnerAccount & Readonly<{ access: UserAccess }>;
+export type UserDirectoryAccount = OwnerAccount & Readonly<{ access: UserAccess; trialEndsAt?: string }>;
 export type UserDirectoryQuery = Readonly<{
   search: string;
   status: "all" | "open" | "blocked" | "erased";
-  access: "all" | UserAccess;
+  access: "all" | UserAccess | "active-trial";
   plan: string;
   recent: "all" | "1" | "7" | "30";
 }>;
@@ -48,7 +48,7 @@ export function parseUserDirectoryQuery(value: unknown): UserDirectoryQuery | nu
   if (Object.keys(input).some(key => !fields.has(key)) || typeof input.search !== "string" || input.search.length > 120) return null;
   const query = { ...emptyUserDirectoryQuery, ...input };
   if (typeof query.status !== "string" || !["all", "open", "blocked", "erased"].includes(query.status)
-    || typeof query.access !== "string" || !["all", "active", "queued", "none"].includes(query.access)
+    || typeof query.access !== "string" || !["all", "active", "active-trial", "queued", "none"].includes(query.access)
     || typeof query.recent !== "string" || !["all", "1", "7", "30"].includes(query.recent)
     || typeof query.plan !== "string" || !query.plan.trim() || query.plan.length > 40 || /[\u0000-\u001f\u007f]/u.test(query.plan)
     || /[\u0000-\u001f\u007f]/u.test(input.search)) return null;

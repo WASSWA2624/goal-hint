@@ -9,17 +9,20 @@ import { timedRequestPhase } from "../http/request-timing.ts";
 import { isMemberAdminPhone } from "../members/member-admin.ts";
 
 const currentAccess = (at: Date) => ({ revokedAt: null, endsAt: { gt: at } }) satisfies Prisma.AccessCodeWhereInput;
+const activeAccess = (at: Date) => ({ ...currentAccess(at), startsAt: { lte: at } }) satisfies Prisma.AccessCodeWhereInput;
+const activeTrialAccess = (at: Date) => ({ ...activeAccess(at), source: "trial" }) satisfies Prisma.AccessCodeWhereInput;
 
 /** SQL predicates compose before counting and paging. */
 export function userDirectoryWhere(query: UserDirectoryQuery, at: Date): Prisma.MemberAccountWhereInput {
   const current = currentAccess(at);
-  const active: Prisma.AccessCodeWhereInput = { ...current, startsAt: { lte: at } };
+  const active = activeAccess(at);
   const queued: Prisma.AccessCodeWhereInput = { ...current, startsAt: { gt: at } };
   const conditions: Prisma.MemberAccountWhereInput[] = [];
   if (query.status === "open") conditions.push({ erasedAt: null, blockedAt: null });
   else if (query.status === "blocked") conditions.push({ erasedAt: null, blockedAt: { not: null } });
   else if (query.status === "erased") conditions.push({ erasedAt: { not: null } });
   if (query.access === "active") conditions.push({ codes: { some: active } });
+  else if (query.access === "active-trial") conditions.push({ codes: { some: activeTrialAccess(at) } });
   else if (query.access === "queued") conditions.push({ codes: { none: active, some: queued } });
   else if (query.access === "none") conditions.push({ codes: { none: current } });
   if (query.plan === "none") conditions.push({ codes: { none: { ...current, planId: { not: null } } } });
@@ -53,6 +56,7 @@ export async function readUserDirectory(database: DatabaseRuntime, query: UserDi
   requestedPage = 1, now: (() => number) | number = Date.now, after?: UserDirectoryCursor):
   Promise<UserDirectoryPage & Readonly<{ adminPhone?: string }>> {
   const at = new Date(typeof now === "function" ? now() : now), where = userDirectoryWhere(query, at);
+  const trialsOnly = query.access === "active-trial";
   return timedRequestPhase("users-directory-transaction", () => database.transaction(async client => {
     const total = await timedRequestPhase("users-directory-count", () => client.memberAccount.count({ where }));
     const pages = Math.max(1, Math.ceil(total / userDirectoryPageSize));
@@ -68,13 +72,20 @@ export async function readUserDirectory(database: DatabaseRuntime, query: UserDi
     const hasMore = rows.length > userDirectoryPageSize;
     if (hasMore) rows.pop();
     // The earliest current period distinguishes active from queued with one result per account.
-    const periods = rows.length ? await timedRequestPhase("users-directory-access", () => client.accessCode.groupBy({ by: ["accountId"],
-      where: { ...currentAccess(at), accountId: { in: rows.map(row => row.id) } }, _min: { startsAt: true } })) : [];
+    const accountId = { in: rows.map(row => row.id) };
+    const periods = rows.length && !trialsOnly ? await timedRequestPhase("users-directory-access", () => client.accessCode.groupBy({ by: ["accountId"],
+      where: { ...currentAccess(at), accountId }, _min: { startsAt: true } })) : [];
+    const trials = rows.length && trialsOnly
+      ? await timedRequestPhase("users-directory-trials", () => client.accessCode.groupBy({ by: ["accountId"],
+        where: { ...activeTrialAccess(at), accountId }, _max: { endsAt: true } })) : [];
     const firstStart = new Map(periods.map(period => [period.accountId, period._min.startsAt]));
+    const trialEnd = new Map(trials.map(trial => [trial.accountId, trial._max.endsAt]));
     const accounts = rows.map<UserDirectoryAccount>(row => {
       const startsAt = firstStart.get(row.id);
+      const trialEndsAt = trialEnd.get(row.id)?.toISOString();
       return { id: row.id, phone: row.phone, status: row.erasedAt ? "erased" : row.blockedAt ? "blocked" : "open",
-        lastSignInAt: row.lastSignInAt.toISOString(), access: startsAt ? startsAt <= at ? "active" : "queued" : "none" };
+        lastSignInAt: row.lastSignInAt.toISOString(), access: trialsOnly || (startsAt && startsAt <= at) ? "active" : startsAt ? "queued" : "none",
+        ...(trialEndsAt ? { trialEndsAt } : {}) };
     });
     const phone = !accounts.length && query.search ? normalizePhone(query.search) : null;
     return { accounts, page, pages, total, asOf: at.toISOString(), ...(after ? { hasMore } : {}),

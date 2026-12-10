@@ -4,7 +4,7 @@ import { emptyUserDirectoryQuery, parseUserDirectoryPage, parseUserDirectoryQuer
 import { readUserDirectory } from "../src/server/admin/user-directory.ts";
 import { createUserBulkHandler, createUserHandlers } from "../src/server/admin/users-http.ts";
 import { readUserWorkspace } from "../src/server/admin/user-workspace.ts";
-import { fixtureUserDirectory, fixtureUserDirectoryCount } from "./helpers/rendering/owner-payments/app/user-directory-query.ts";
+import { fixtureUserAccessGroups, fixtureUserDirectory, fixtureUserDirectoryCount } from "./helpers/rendering/owner-payments/app/user-directory-query.ts";
 
 const now = Date.parse("2026-10-29T09:00:00.000Z"), hour = 3_600_000;
 const query = values => ({ ...emptyUserDirectoryQuery, ...values });
@@ -15,7 +15,7 @@ function fixture() {
     id: id(index + 1), phone: `256700000${101 + index}`, lastSignInAt: new Date(now - index * hour),
     blockedAt: index === 104 ? new Date(now - hour) : null, erasedAt: index === 106 ? new Date(now - hour) : null,
     ownerNote: index === 104 ? "Priority review" : null,
-    codes: [{ id: id(1000 + index), reference: `S${index}`, planName: index === 104 ? "Monthly" : "Weekly",
+    codes: [{ id: id(1000 + index), reference: `S${index}`, source: "payment", planName: index === 104 ? "Monthly" : "Weekly",
       planId: index === 104 ? id(1201) : id(1200),
       startsAt: new Date(now - hour), endsAt: new Date(now + hour), revokedAt: null }],
     submissions: [{ reference: `P${index}` }],
@@ -31,18 +31,11 @@ function fixture() {
       } },
       accessCode: { groupBy: async args => {
         accessCalls.push(args);
-        const { accountId, revokedAt, endsAt } = args.where;
-        const included = new Set(accountId.in), starts = new Map();
-        for (const code of data().codes) {
-          if (!included.has(code.accountId) || code.revokedAt !== revokedAt || code.endsAt <= endsAt.gt) continue;
-          const initial = starts.get(code.accountId);
-          if (!initial || initial > code.startsAt) starts.set(code.accountId, code.startsAt);
-        }
-        return [...starts].map(([accountId, startsAt]) => ({ accountId, _min: { startsAt } }));
+        return fixtureUserAccessGroups(data().codes, args);
       } },
     });
   } };
-  const page = (values, number = 1) => readUserDirectory(database, query(values), number, now);
+  const page = (values, number = 1, at = now, after) => readUserDirectory(database, query(values), number, at, after);
   return { rows, calls, accessCalls, database, page, read: async values => (await page(values)).accounts };
 }
 
@@ -50,6 +43,9 @@ test("directory requests validate known filters and bounded search without requi
   assert.deepEqual(parseUserDirectoryQuery({ search: "  Weekly  " }), query({ search: "Weekly" }));
   assert.deepEqual(parseUserDirectoryQuery({ search: "07", status: "blocked", access: "queued", plan: "Monthly", recent: "7" }),
     query({ search: "07", status: "blocked", access: "queued", plan: "Monthly", recent: "7" }));
+  const activeTrial = query({ status: "open", access: "active-trial" });
+  assert.deepEqual(parseUserDirectoryQuery(activeTrial), activeTrial);
+  assert.equal(userDirectoryFiltered(query({ access: "active-trial" })), true);
   for (const value of [null, [], {}, { search: 7 }, { search: "x".repeat(121) }, { search: "a\0b" }, { search: "", action: "delete" },
     { search: "", status: "unknown" }, { search: "", access: "online" }, { search: "", recent: "5" }, { search: "", plan: "" }]) {
     assert.equal(parseUserDirectoryQuery(value), null, JSON.stringify(value));
@@ -132,6 +128,53 @@ test("active access outranks queued periods and revoked/expired periods never co
   assert.equal((await store.read({ search: account.phone, access: "queued" }))[0].access, "queued");
   account.codes[1].endsAt = new Date(now);
   assert.equal((await store.read({ search: account.phone, access: "none", plan: "none" }))[0].access, "none");
+});
+
+test("active free trial selects issued trial windows and composes with account status and search", async () => {
+  const store = fixture(), [expired, queued, revoked, offered, manual, referral] = store.rows;
+  const open = store.rows[103], blocked = store.rows[104], erased = store.rows[106];
+  const period = (row, changes) => Object.assign(row.codes[0], { source: "trial" }, changes);
+  period(expired, { endsAt: new Date(now) });
+  period(queued, { startsAt: new Date(now + 1) });
+  period(revoked, { revokedAt: new Date(now) });
+  offered.trialEligibleAt = new Date(now - hour);
+  manual.codes[0].source = "manual";
+  referral.codes[0].source = "referral";
+  const firstTrial = period(open, { startsAt: new Date(now) });
+  const lastTrial = { ...firstTrial, id: id(2000), endsAt: new Date(now + 2 * hour) };
+  open.codes.push(lastTrial, { ...firstTrial, id: id(2001), source: "payment", startsAt: new Date(now + hour), endsAt: new Date(now + 3 * hour) });
+  period(blocked);
+  period(erased);
+
+  const filter = { status: "open", access: "active-trial" };
+  const page = await store.page(filter);
+  assert.deepEqual([page.total, page.accounts.length], [1, 1]);
+  assert.deepEqual(page.accounts[0], { id: open.id, phone: open.phone, status: "open", access: "active",
+    lastSignInAt: open.lastSignInAt.toISOString(), trialEndsAt: lastTrial.endsAt.toISOString() });
+  assert.equal(store.accessCalls.length, 1);
+  assert.deepEqual(store.accessCalls[0].where, { accountId: { in: [open.id] }, source: "trial", revokedAt: null,
+    startsAt: { lte: new Date(now) }, endsAt: { gt: new Date(now) } });
+  assert.deepEqual(store.accessCalls[0]._max, { endsAt: true });
+  assert.deepEqual((await store.read({ ...filter, search: open.phone })).map(account => account.id), [open.id]);
+  assert.deepEqual(await store.read({ ...filter, search: blocked.phone }), []);
+  for (const [status, ids] of [["blocked", [blocked.id]], ["erased", [erased.id]], ["all", [open.id, blocked.id, erased.id]]]) {
+    assert.deepEqual((await store.read({ ...filter, status })).map(account => account.id), ids);
+  }
+  assert.equal((await store.read({ search: open.phone }))[0].trialEndsAt, undefined);
+  lastTrial.endsAt = new Date(now + 3 * hour);
+  assert.equal((await store.read(filter))[0].trialEndsAt, lastTrial.endsAt.toISOString());
+  assert.equal((await store.page({ ...filter, search: open.phone }, 1, +lastTrial.endsAt)).total, 0);
+});
+
+test("active free trial pagination returns each account once and reads expiries only for that page", async () => {
+  const store = fixture(), filter = { status: "open", access: "active-trial" };
+  for (const account of store.rows.slice(1)) account.codes[0].source = "trial";
+  const first = await store.page(filter);
+  const next = await store.page(filter, 2, now, first.accounts.at(-1));
+  assert.deepEqual([first.total, first.pages, first.accounts.length, next.total, next.accounts.length, next.hasMore], [107, 2, 100, 107, 7, false]);
+  assert.deepEqual([...first.accounts, ...next.accounts].map(account => account.id), store.rows.slice(1)
+    .filter(account => !account.blockedAt && !account.erasedAt).map(account => account.id));
+  assert.deepEqual(store.accessCalls.map(call => call.where.accountId.in.length), [100, 7]);
 });
 
 test("recent sign-in filters use explicit windows and exclude future timestamps", async () => {

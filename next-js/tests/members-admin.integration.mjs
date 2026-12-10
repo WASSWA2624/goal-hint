@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID,createHash } from "node:crypto";
 import test from "node:test";
+import { strFromU8, unzipSync } from "fflate";
+import { emptyUserDirectoryQuery, userDirectoryPageSize } from "../src/domain/user-directory.ts";
 import {createUsers,revenueBounds,userDeviceId} from "../src/server/admin/users.ts";
 import { createUserHandlers } from "../src/server/admin/users-http.ts";
+import { readUserDirectory } from "../src/server/admin/user-directory.ts";
+import { exportUsers } from "../src/server/admin/user-export.ts";
 import { createSettingsHandlers } from "../src/server/admin/settings-http.ts";
 import {createMembersPurge} from "../src/server/members/purge.ts";
 import {createAccessCodes,newReference,newSalt,hashCode,generateCode} from "../src/server/members/access-codes.ts";
@@ -77,6 +81,62 @@ test("only the authenticated owner settings response shows the saved business re
 });
 
 const DAY=86400000,HOUR=3600000;
+
+test("active free trial scope survives SQL pagination and filtered Excel export with Paid Access off", { timeout: 180_000 }, async t => {
+  const fixture = await paidDatabase();
+  t.after(() => fixture.close());
+  const { database, config } = fixture;
+  const now = Date.now(), at = new Date(now), expires = new Date(now + HOUR);
+  const accounts = Array.from({ length: userDirectoryPageSize + 4 }, (_, index) => ({
+    id: randomUUID(), phone: `256715000${100 + index}`, createdAt: at, lastSignInAt: new Date(now - index),
+  }));
+  const excluded = accounts.splice(-3);
+  const [blocked, erased, expired] = excluded;
+  blocked.blockedAt = at;
+  erased.erasedAt = at;
+  erased.phone = null;
+
+  const period = (account, index, dates = {}, source = "trial") => {
+    const reference = index.toString(36).padStart(4, "0");
+    return { id: randomUUID(), accountId: account.id, reference, source, planName: source === "trial" ? "Free trial" : "Weekly",
+      codeSalt: new Uint8Array(16), codeHash: createHash("sha256").update(reference).digest("hex"), durationDays: 2,
+      priceUgx: 0, amountReceivedUgx: 0, createdAt: at, createdBy: "system:fixture", activatedAt: at, startsAt: at, endsAt: expires, ...dates };
+  };
+  const allAccounts = [...accounts, ...excluded];
+  await database.transaction(async client => {
+    await client.subscriptionSettings.create({ data: { id: 1, paywallMode: "off", updatedAt: at, updatedBy: "owner" } });
+    await client.memberAccount.createMany({ data: allAccounts });
+    await client.accessCode.createMany({ data: [
+      ...allAccounts.map((account, index) => period(account, index, account === expired ? { startsAt: new Date(now - HOUR), endsAt: at } : {})),
+      period(accounts[0], allAccounts.length, { startsAt: expires, endsAt: new Date(now + DAY) }, "payment"),
+    ] });
+  });
+
+  const filter = { ...emptyUserDirectoryQuery, status: "open", access: "active-trial", search: "0715000" };
+  const first = await readUserDirectory(database, filter, 1, now);
+  assert.deepEqual([first.total, first.pages, first.accounts.length], [accounts.length, 2, userDirectoryPageSize]);
+  assert.equal(first.accounts[0].trialEndsAt, expires.toISOString(), "queued paid access leaves the active trial expiry in scope");
+  const context = (path, body) => ({ services: { database, config }, owner: { username: "owner" },
+    request: new Request(`http://synthetic.local${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) });
+  const { id, lastSignInAt } = first.accounts.at(-1);
+  const nextResponse = await createUserHandlers().POST(context("/api/admin/users", { ...filter, page: 2, after: { id, lastSignInAt } }));
+  assert.equal(nextResponse.status, 200);
+  const next = await nextResponse.json();
+  assert.deepEqual(next.accounts.map(account => account.id), [accounts.at(-1).id]);
+  assert.equal(next.hasMore, false);
+
+  const exported = await exportUsers(context("/api/admin/users/export", { scope: "filtered", query: filter }));
+  assert.equal(exported.status, 200);
+  assert.equal(exported.headers.get("cache-control"), "no-store");
+  const files = unzipSync(new Uint8Array(await exported.arrayBuffer()));
+  const sheet = strFromU8(files["xl/worksheets/sheet1.xml"]);
+  assert.equal([...sheet.matchAll(/<row r=/gu)].length, accounts.length + 1);
+  const exportedPhones = new Set([...sheet.matchAll(/>\+(\d+)<\/t>/gu)].map(([, phone]) => phone));
+  assert.deepEqual(exportedPhones, new Set(accounts.map(account => account.phone)));
+  assert.ok(exportedPhones.has(accounts.at(-1).phone), "the export includes the trial beyond the initially loaded rows");
+  assert.match(sheet, /Paid Access is off/u);
+});
+
 test("user management, accounting and retention on restricted MySQL",{timeout:180000},async t=>{
  const f=await paidDatabase();t.after(()=>f.close());const{database:db,config}=f;
  const base=Date.parse("2026-11-11T21:30:00Z");let clock=base,n=1000;const now=()=>clock;

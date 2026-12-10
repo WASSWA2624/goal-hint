@@ -2,6 +2,7 @@ import type { Prisma } from "@/server/generated/prisma/client";
 import type { FixtureState } from "./fixture";
 
 export type UserDirectoryFixtureQuery = Prisma.MemberAccountFindManyArgs;
+export type UserAccessFixtureGroup = Pick<Prisma.AccessCodeGroupByArgs, "where" | "_min" | "_max">;
 type Row = Readonly<Record<string, unknown>>;
 const object = (value: unknown): value is Row => value !== null && typeof value === "object" && !(value instanceof Date);
 const conditions = (value: unknown): readonly unknown[] => Array.isArray(value) ? value : [value];
@@ -81,6 +82,18 @@ export function fixtureUserDirectory(state: FixtureState, query: UserDirectoryFi
   const rows = matchingAccounts(state, query.where), offset = query.skip ?? 0;
   return ordered(rows, query.orderBy).slice(offset, offset + (query.take ?? rows.length))
     .map(({ id, phone, blockedAt, erasedAt, lastSignInAt }) => ({ id, phone, blockedAt, erasedAt, lastSignInAt }));
+}
+
+export function fixtureUserAccessGroups(codes: readonly FixtureState["codes"][number][], query: UserAccessFixtureGroup) {
+  const latest = query._max?.endsAt, groups = new Map<string, Date>();
+  for (const code of codes) {
+    if (!matches(code, query.where)) continue;
+    const current = groups.get(code.accountId), candidate = latest ? code.endsAt : code.startsAt;
+    if (!current || (latest ? candidate > current : candidate < current)) groups.set(code.accountId, candidate);
+  }
+  return Array.from(groups, ([accountId, date]) => latest
+    ? { accountId, _max: { endsAt: date } }
+    : { accountId, _min: { startsAt: date } });
 }
 
 export function fixtureUserExport(state: FixtureState, query: UserDirectoryFixtureQuery) {
