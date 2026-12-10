@@ -90,8 +90,8 @@ export function useFeedPagination({ query, today, data, enabled, onStatus }: {
       paginationVersion: current.data.paginationVersion, createdAt: Date.now() });
   }, [href, queryKey]);
   const focusAndSave = useCallback((target: FocusTarget) => {
-    // A restored checkpoint must not pull focus out of a dialog the visitor just opened.
-    if (document.activeElement?.closest('[aria-modal="true"], dialog[open]')) { save(); return; }
+    // A restored checkpoint must not pull focus out of a calendar or filter the visitor just opened.
+    if (document.activeElement?.closest('[role="dialog"], dialog[open]')) { save(); return; }
     const article = target.fixtureId ? root.current?.querySelector<HTMLElement>(`[data-fixture-id="${CSS.escape(target.fixtureId)}"]`) : null;
     const focus = target.retry ? root.current?.querySelector<HTMLElement>("[data-pagination-retry]")
       : target.checkpoint ? article?.querySelector<HTMLElement>("[data-match-analysis-link]") ?? article?.querySelector<HTMLElement>("a") ?? root.current

@@ -34,7 +34,8 @@ export function lifecycleDecision(value: LifecycleObservation, policy: Lifecycle
     return { outcome: "conflict", reason: "status-regressed-after-final" } as const;
   const replayingTerminalOccurrence = value.status === "live"
     && (previous.kickoffAt == null || value.kickoffAt === null || value.kickoffAt === previous.kickoffAt);
-  if (["canceled", "abandoned", "awarded"].includes(previous.status) && value.status !== previous.status
+  if (replayingTerminalOccurrence && previous.status === "postponed" ||
+      ["canceled", "abandoned", "awarded"].includes(previous.status) && value.status !== previous.status
       && (!statusShowsPlay(value.status) || replayingTerminalOccurrence))
     return { outcome: "conflict", reason: "terminal-status-conflict" } as const;
   if (value.status === "postponed" && value.actualStartedAt !== null && !livePostponement) return { outcome: "conflict", reason: "postponement-after-play" } as const;
