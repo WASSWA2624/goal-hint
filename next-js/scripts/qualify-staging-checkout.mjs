@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline/promises";
+import { subscriptionDayMs } from "../src/domain/subscription-period.ts";
 
 const stagingOrigin = "https://test.goalhint.com";
 const scenarios = {
@@ -26,11 +27,15 @@ const providerId = /^[1-9]\d{0,19}$/u;
 const hasEvidence = value => typeof value === "string" && value.trim().length > 0;
 const sandboxKey = /^FLWSECK_TEST-\S+$/u;
 
-const fromLabels = (labels, value) => Object.fromEntries(labels.map(label => [label, value()]));
+const fromLabels = (labels, value) => Object.fromEntries(labels.map(label => [label, value(label)]));
+const expectsGrant = ({ purpose = "plan", outcome = "approved" }) => purpose === "plan" && outcome === "approved";
 const template = () => ({
   origin: stagingOrigin,
   commit: "",
-  cases: fromLabels(Object.keys(scenarios), () => ({ requestId: "", requestKey: "", providerId: "", evidence: "" })),
+  cases: fromLabels(Object.keys(scenarios), label => ({
+    requestId: "", requestKey: "", providerId: "", evidence: "",
+    ...(expectsGrant(scenarios[label]) ? { expectedGrant: { accountId: "", planId: "", durationDays: null, previousEndsAt: null } } : {}),
+  })),
   blockedAttempts: fromLabels(blockedAttempts, () => ""),
   operatorChecks: fromLabels(operatorChecks, () => ""),
 });
@@ -42,10 +47,18 @@ function check(condition, message) {
 function validateEvidence(evidence) {
   check(evidence?.origin === stagingOrigin && /^[a-f\d]{40}$/u.test(evidence.commit), "Expected the staging origin and full release commit.");
   const requestIds = new Set(), requestKeys = new Set(), providerIds = new Set();
-  for (const label of Object.keys(scenarios)) {
+  for (const [label, spec] of Object.entries(scenarios)) {
     const item = evidence.cases?.[label];
     check(uuid.test(item?.requestId) && uuid.test(item?.requestKey) && providerId.test(item?.providerId)
       && hasEvidence(item?.evidence), `${label} is missing request IDs, provider ID or evidence.`);
+    if (expectsGrant(spec)) {
+      const grant = item.expectedGrant;
+      check(uuid.test(grant?.accountId) && uuid.test(grant?.planId) && Number.isSafeInteger(grant?.durationDays)
+        && grant.durationDays > 0, `${label} requires the expected member, plan and configured duration.`);
+      const previousEnd = Date.parse(grant.previousEndsAt);
+      check(grant.previousEndsAt === null || Number.isFinite(previousEnd)
+        && new Date(previousEnd).toISOString() === grant.previousEndsAt, `${label} requires a UTC previous expiry or null.`);
+    }
     check(!requestIds.has(item.requestId) && !requestKeys.has(item.requestKey) && !providerIds.has(item.providerId),
       `${label} reuses another case's identity.`);
     requestIds.add(item.requestId);
@@ -69,11 +82,17 @@ async function openStagingDatabase() {
   }
   check(target.protocol === "mysql:" && target.pathname === "/ghprod_test" && target.username && !target.search && !target.hash,
     "Use the staging ghprod_test database and a read-only account.");
+  const caFile = process.env.GOAL_HINT_DATABASE_TLS_CA_FILE;
+  check(caFile, "Set GOAL_HINT_DATABASE_TLS_CA_FILE to the approved staging certificate authority file.");
   const { default: mariadb } = await import("mariadb");
   let db;
   try {
+    const ca = await readFile(caFile);
     db = await mariadb.createConnection({ host: target.hostname, port: Number(target.port || 3306), database: "ghprod_test",
-      user: decodeURIComponent(target.username), password: decodeURIComponent(target.password) });
+      user: decodeURIComponent(target.username), password: decodeURIComponent(target.password),
+      ssl: { ca, minVersion: "TLSv1.2", rejectUnauthorized: true } });
+    const [transport] = await db.query("SHOW SESSION STATUS LIKE 'Ssl_cipher'");
+    check(transport?.Value, "Staging verification requires a TLS database connection.");
     await db.query("START TRANSACTION READ ONLY");
     return db;
   } catch {
@@ -83,12 +102,29 @@ async function openStagingDatabase() {
 }
 
 async function needSingleRequest(db, requestId, requestKey, label) {
-  const rows = await db.query(`SELECT id, requestKey, purpose, status, method, payerRoute, payerNetwork, priceUgx, walletUgx, claimedAmountUgx,
-    transactionRef, amountReceivedUgx, reservationActive, termsVersion, acceptedAt
+  const rows = await db.query(`SELECT id, requestKey, accountId, purpose, status, method, payerRoute, payerNetwork,
+    planId, durationDays, priceUgx, walletUgx, claimedAmountUgx, transactionRef, amountReceivedUgx, reservationActive, termsVersion, acceptedAt,
+    DATE_FORMAT(decidedAt, '%Y-%m-%dT%H:%i:%s.%fZ') AS decidedAt
     FROM PaymentSubmission WHERE id = ? OR requestKey = ?`, [requestId, requestKey]);
   const row = rows[0];
   check(rows.length === 1 && row.id === requestId && row.requestKey === requestKey, `${label} does not identify exactly one request.`);
   return row;
+}
+
+function checkGrant(label, row, receipt, period, expected) {
+  check(row.accountId === expected.accountId && period.accountId === expected.accountId
+    && row.planId === expected.planId && period.planId === expected.planId
+    && row.durationDays === expected.durationDays && period.durationDays === expected.durationDays
+    && period.extensionDays === 0 && period.source === "payment" && period.revokedAt === null,
+  `${label} granted access with an unexpected member, plan or duration.`);
+  const decidedAt = Date.parse(row.decidedAt);
+  const previousEndsAt = expected.previousEndsAt === null ? decidedAt : Date.parse(expected.previousEndsAt);
+  const startsAt = Math.max(decidedAt, previousEndsAt);
+  check(Number.isFinite(decidedAt) && Date.parse(receipt.allocatedAt) === decidedAt
+    && Date.parse(period.activatedAt) === decidedAt && Date.parse(period.startsAt) === startsAt
+    && Date.parse(period.endsAt) === startsAt + expected.durationDays * subscriptionDayMs,
+  `${label} granted access outside the expected entitlement window.`);
+  return previousEndsAt > decidedAt;
 }
 
 async function checkCase(db, provider, label, spec, item) {
@@ -107,19 +143,25 @@ async function checkCase(db, provider, label, spec, item) {
     && verified.amountUgx === quotedCash && chargedCashMatches
     && statuses.includes(verified.status.toLowerCase()), `${label} mismatched independent provider verification.`);
 
-  const receipts = await db.query(`SELECT transactionId, amountUgx, verifiedAt, allocatedSubmissionId
+  const receipts = await db.query(`SELECT transactionId, amountUgx, verifiedAt, allocatedSubmissionId,
+    DATE_FORMAT(allocatedAt, '%Y-%m-%dT%H:%i:%s.%fZ') AS allocatedAt
     FROM PaymentReceipt WHERE provider = 'flw'
       AND (intendedSubmissionId = ? OR allocatedSubmissionId = ? OR transactionId = ?)`, [requestId, requestId, transactionId]);
-  const periods = await db.query("SELECT id FROM AccessCode WHERE paymentSubmissionId = ?", [requestId]);
+  const periods = await db.query(`SELECT accountId, planId, durationDays, extensionDays, source, revokedAt,
+    DATE_FORMAT(activatedAt, '%Y-%m-%dT%H:%i:%s.%fZ') AS activatedAt,
+    DATE_FORMAT(startsAt, '%Y-%m-%dT%H:%i:%s.%fZ') AS startsAt, DATE_FORMAT(endsAt, '%Y-%m-%dT%H:%i:%s.%fZ') AS endsAt
+    FROM AccessCode WHERE paymentSubmissionId = ?`, [requestId]);
   const entries = await db.query(`SELECT w.kind, w.amountUgx FROM WalletEntry w
     LEFT JOIN AccessCode a ON a.id = w.accessCodeId AND a.accountId = w.accountId
     WHERE w.paymentSubmissionId = ? OR a.paymentSubmissionId = ?`, [requestId, requestId]);
+  let appendedGrant = false;
   if (outcome === "approved") {
     const receipt = receipts[0];
     check(receipts.length === 1 && receipt.transactionId === transactionId && receipt.amountUgx === quotedCash
       && receipt.verifiedAt && receipt.allocatedSubmissionId === requestId && row.transactionRef === transactionId
       && row.amountReceivedUgx === quotedCash, `${label} has an invalid accounting receipt.`);
     check(periods.length === (purpose === "plan" ? 1 : 0), `${label} has an unexpected access period count.`);
+    if (purpose === "plan") appendedGrant = checkGrant(label, row, receipt, periods[0], item.expectedGrant);
     const walletAmount = purpose === "topup" ? quotedCash : -walletUgx;
     check(walletAmount === 0 ? entries.length === 0 : entries.length === 1 && entries[0].amountUgx === walletAmount
       && entries[0].kind === (purpose === "topup" ? "topup" : "purchase"), `${label} has an invalid wallet ledger result.`);
@@ -127,6 +169,7 @@ async function checkCase(db, provider, label, spec, item) {
     check(receipts.length === 0 && periods.length === 0 && entries.length === 0, `${label} allocated funds or access after a final failure.`);
   }
   console.log(`${label} passed (${outcome}, UGX ${quotedCash}, ${receipts.length} receipt, ${periods.length} period, ${entries.length} wallet entry).`);
+  return appendedGrant;
 }
 
 async function exerciseCase(label, spec) {
@@ -251,7 +294,12 @@ async function main(args) {
   const provider = createFlutterwaveClient(secret, "sandbox");
   const db = await openStagingDatabase();
   try {
-    for (const [label, spec] of Object.entries(scenarios)) await checkCase(db, provider, label, spec, evidence.cases[label]);
+    let appendedGrant = false;
+    for (const [label, spec] of Object.entries(scenarios)) {
+      const appended = await checkCase(db, provider, label, spec, evidence.cases[label]);
+      appendedGrant ||= appended;
+    }
+    check(appendedGrant, "At least one plan must extend a fixture's existing entitlement.");
     for (const label of blockedAttempts) {
       const [result] = await db.query("SELECT COUNT(*) AS total FROM PaymentSubmission WHERE requestKey = ?", [evidence.blockedAttempts[label]]);
       check(Number(result.total) === 0, `${label} unexpectedly created a payment request.`);

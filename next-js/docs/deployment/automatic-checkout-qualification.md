@@ -12,13 +12,15 @@ Use the candidate from the release coordinator on `https://test.goalhint.com`. R
 
 ## Run the checkout cases
 
-From `next-js`, generate a private evidence file with the exact case names and required fields. The file must contain only private evidence references, checkout request UUIDs and sandbox transaction IDs.
+From `next-js`, generate a private evidence file with the exact case names and required fields. The file holds private evidence references, checkout request UUIDs, sandbox transaction IDs and expected access details for designated fixtures.
 
 ```sh
 node scripts/qualify-staging-checkout.mjs --template > checkout-evidence.json
 ```
 
 For each case, record the account checkout request ID and browser-generated `requestKey` from the request, the sandbox transaction ID from the verified provider record, and a sanitized evidence reference. The registered flow begins provider authorization without a Goal Hint SMS. For the alternate cases, check that the quote and required confirmations precede the SMS. Enter the code in the same Pay step and confirm that a match starts the charge immediately. Use the provider's authorization surface for any PIN or network challenge.
+
+Before starting each successful package case, record its expected member UUID, plan UUID and configured plan duration in `expectedGrant`. Record the expiry of the entitlement the purchase should follow in `previousEndsAt`, using UTC ISO format with milliseconds. Use `null` when the grant should start at settlement. Use an isolated fixture with valid existing access for at least one case and settle before it expires to prove the appended start. Keep fixture access and catalogue settings fixed until the case settles. Use zero earned-day extension for these cases.
 
 Confirm the merchant's fee configuration leaves the member's Flutterwave charge equal to the quoted cash. A new successful payment needs both the provider's `amount` and `charged_amount` to equal the stored quote.
 
@@ -60,11 +62,11 @@ The exercise accepts every case in the table. It verifies the designated session
 
 ## Verify exact accounting and record disposition
 
-Run the verification with a SELECT-only staging connection (database `ghprod_test` on the staging host or its approved local tunnel) in `CHECKOUT_STAGING_READ_URL` and the existing staging-only sandbox key in `GOAL_HINT_FLUTTERWAVE_SECRET_KEY`. Leave credentials in the private runtime environment. The command reads the existing Flutterwave transaction and opens a read-only database transaction. It never starts a charge or dispatches SMS.
+Run the verification with a SELECT-only staging connection (database `ghprod_test` on the staging host or its approved local tunnel) in `CHECKOUT_STAGING_READ_URL`. Set `GOAL_HINT_DATABASE_TLS_CA_FILE` to the approved staging certificate authority file and use the existing staging-only sandbox key in `GOAL_HINT_FLUTTERWAVE_SECRET_KEY`. Leave credentials in the private runtime environment. The command reads the existing Flutterwave transaction and opens a read-only database transaction. It never starts a charge or dispatches SMS.
 
 ```sh
 node scripts/qualify-staging-checkout.mjs --validate-evidence checkout-evidence.json
 node --conditions=react-server scripts/qualify-staging-checkout.mjs --verify checkout-evidence.json
 ```
 
-The verifier checks the exact UGX cash quote, successful or final failure outcome, request reference, distinct transaction ID, the matching receipt and grant or ledger entry, release of final holds, and absence of requests for blocked attempts. A successful new payment must report both `amount` and `charged_amount` equal to the stored cash due. A provider-confirmed failure or cancellation can report zero charged. Keep a private results record with the release commit, migration and archive identity, sanitized evidence and any failed cases. Record actual owner-authorized production delivery and collection separately through the normal promotion workflow.
+The verifier checks the exact UGX cash quote, successful or final failure outcome, request reference, distinct transaction ID, the matching receipt and grant or ledger entry, release of final holds, and absence of requests for blocked attempts. A package grant must match the expected member, plan and configured duration. It starts at the later of settlement and the recorded entitlement expiry and ends one configured duration later. A successful new payment must report both `amount` and `charged_amount` equal to the stored cash due. A provider-confirmed failure or cancellation can report zero charged. Keep a private results record with the release commit, migration and archive identity, sanitized evidence and any failed cases. Record actual owner-authorized production delivery and collection separately through the normal promotion workflow.
