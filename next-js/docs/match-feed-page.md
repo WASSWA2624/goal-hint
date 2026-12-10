@@ -26,7 +26,7 @@ in the detected device zone, with fifty matches per page.
 
 The default list and performance counts use the same day in the browsing zone.
 Performance counts cover every matching fixture across all pages, and the six
-outcome cards lead directly into the date controls. Outcome controls keep the
+outcome cards lead directly into the calendar and filters. Outcome controls keep the
 other filters and restart pagination. Legacy summary-only links use their
 requested day for both sections. Reset restores today’s matches and performance.
 
@@ -172,9 +172,17 @@ a current preview for an empty lock.
 ### Compact header and filters
 
 `FeedHeader` retains the phone brand bar and one visually hidden page heading.
-Desktop uses the shell header. Both viewports render the same `FeedFilters`:
-one search row and its Advanced filters button, with transparent surroundings
-and shared spacing above and below. There is no separate gray filter panel.
+Desktop uses the shell header. Both viewports render the same `FeedFilters` with a
+searchable League dropdown, calendar and Advanced Filters, followed by match
+search. The calendar trigger shows the selected date or range. The same toolbar
+serves exact dates and ranges at `/en/predictions/YYYY-MM-DD`. The shared row
+height and surrounding spacing follow the theme tokens.
+
+The League dropdown displays the selected count and lets visitors search and
+check more than one league. **Apply** writes the draft to the existing `league`
+query and starts the list at page one. Date changes keep the applied selection,
+and the Advanced Filters dialog reads and writes that same selection. [Shared
+search and filter controls](search-filter-controls.md#match-search-and-filters).
 
 One **Advanced Filters** dialog owns status/result, combined From/To
 date-times in the device zone, Predictions only, markets, leagues,

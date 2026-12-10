@@ -15,7 +15,7 @@ import type { FeedMarketPick } from "@/domain/feed-market-picks";
 import { compileFeedFilterDraft, feedFilterDraft, feedFilterDraftDays, feedFilterDraftIssues, feedFilterQueryTooLong, selectFeedFilterDraftDays, type FeedFilterDraft } from "@/domain/feed-filter-draft";
 import { defaultFeedGrouping } from "@/domain/feed-grouping-preference";
 import { countryOptions, leagueOptions } from "@/domain/feed-presentation";
-import { defaultMarkets, feedQueryRules, getFeedToday, matchFeedPageDefaults, matchesOddsScope, panelFilterCount, serializeFeedQuery, type FeedQuery } from "@/domain/feed-query";
+import { defaultMarkets, FeedQueryError, feedQueryRules, getFeedToday, matchFeedPageDefaults, matchesOddsScope, panelFilterCount, serializeFeedQuery, type FeedQuery } from "@/domain/feed-query";
 import type { MatchFeedResponse } from "@/domain/match-feed";
 import { matchesHref } from "@/domain/navigation";
 import { formatOddsHundredths, oddsRules } from "@/domain/odds";
@@ -25,7 +25,7 @@ import { createMessages } from "@/i18n/messages";
 import { useDeviceTimeZone } from "@/i18n/use-messages";
 import { draftChanged, queryApplied } from "@/state/feed";
 import { useAppDispatch } from "@/state/hooks";
-import { DateNavigationFilters, DateStrip, DayStrip } from "./feed-dates";
+import { DateNavigationFilters, DateStrip, FeedToolbar } from "./feed-dates";
 import { FeedGroupingFields } from "./feed-grouping-controls";
 import { FeedMarketPickerDialog, feedMarketLabels } from "./feed-market-filters";
 import { FeedStatusSelect } from "./feed-query-selects";
@@ -33,10 +33,11 @@ import { OptionLogo } from "./filter-parts";
 import { DialogContent, DraftDateFields, LocationFields, Muted, Panel, StatusGroupingFields } from "./feed-filter-styles";
 
 /** One applied draft and shared field tree serve every viewport. */
-export function FeedFilters({ query, today, dateQuery, dateToday, scope, performance, leagues, onApply, searchText, onSearchChange, onSearchSubmit, publishedMarkets, marketsUnavailable,
+export function FeedFilters({ query, today, dateQuery, dateToday, scope, performance, leagues, onApply, onApplyLeagues, searchText, onSearchChange, onSearchSubmit, publishedMarkets, marketsUnavailable,
   onMarketsOpen, onMarketsClose, premiumOnly = false, pending = false,
   providerOdds = publicPolicy.features.providerOdds }: {
   query: FeedQuery; today: ReportingDate; leagues: MatchFeedResponse["leagues"]; onApply: (next: FeedQuery) => void;
+  onApplyLeagues: (leagues: string[]) => void;
   dateQuery: FeedQuery; dateToday: ReportingDate; scope: string; performance: ReactNode;
   searchText: string; onSearchChange: (text: string, composing: boolean) => void; onSearchSubmit: (text: string) => void;
   premiumOnly?: boolean; pending?: boolean; providerOdds?: boolean;
@@ -73,7 +74,8 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
   useEffect(() => { if (complete) dispatch(draftChanged(complete)); }, [complete, dispatch]);
   if (draftScope === scope && !draft.query.matchWindow && draft.zone !== deviceZone) setDraft({ ...feedFilterDraft(complete ?? draft.query, today, deviceZone),
     probability: draft.probability, confidence: draft.confidence, odds: draft.odds });
-  const leagueList = useMemo(() => leagueOptions(leagues, createMessages(query.locale).text("match.competitionUnknown")), [leagues, query.locale]);
+  const leagueList = useMemo(() => leagueOptions(leagues, createMessages(query.locale).text("match.competitionUnknown"))
+    .map(option => ({ ...option, icon: <OptionLogo url={option.logoUrl} /> })), [leagues, query.locale]);
   const countryList = useMemo(() => countryOptions(leagues), [leagues]);
   const defaultSort = matchFeedPageDefaults.sort;
   const grouping = draft.query.grouping ?? defaultFeedGrouping;
@@ -116,6 +118,14 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
     const groupingChanged = grouping.groupBy !== appliedGrouping.groupBy || grouping.sortBy !== appliedGrouping.sortBy;
     const sameFeed = groupingChanged && serializeFeedQuery({ ...query, page: 1 }, today).toString() === serializeFeedQuery(complete, today).toString();
     snapshot.current = null; setOpen(false); onApply(sameFeed ? { ...complete, page: query.page } : complete);
+  }
+  function validateLeagues(leagues: string[]) {
+    try {
+      if (feedFilterQueryTooLong({ ...query, leagues }, today)) return messages.text("feed.filters.queryTooLong");
+    } catch (error) {
+      if (!(error instanceof FeedQueryError)) throw error;
+      return messages.text("feed.filters.invalidLeagues");
+    }
   }
   function reset() {
     const reset = resetFeedFilters(draft.query);
@@ -181,7 +191,15 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
     {native.map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
     {!fixedNativeWindow && <input type="hidden" name="tz" value={draft.zone} />}
     {performance}
-    <DayStrip query={dateQuery} today={dateToday} onApply={onApply} filters={
+    <FeedToolbar query={dateQuery} today={dateToday} onApply={onApply} leaguePicker={
+      <SearchableSelect label={messages.text("feed.filters.league")} values={query.leagues} options={leagueList}
+        maximum={feedQueryRules.maximumLeagues} allLabel={messages.text("feed.filters.allLeagues")} searchLabel={messages.text("feed.filters.searchLeagues")}
+        emptyLabel={messages.text("feed.filters.noOptionMatches")} noOptionsLabel={messages.text("feed.filters.noLeaguesForDates")}
+        disabled={pending} onValuesChange={onApplyLeagues} confirmation={{
+          scope, applyLabel: messages.text("filters.apply"), cancelLabel: messages.text("feed.filters.cancel"),
+          selectionLabel: count => messages.text("feed.filters.selectedCount", { count: messages.number(count) }), validate: validateLeagues,
+        }} />
+    } filters={
       <DateNavigationFilters locale={query.locale} dialogId={`${prefix}-filters`} open={open}
         aria-description={count ? messages.plural("feed.filters.activeCount", count) : undefined}
         count={count} onClick={openFilters} data-search-filters />
@@ -227,7 +245,7 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
           {live && <Muted data-help>{messages.text("feed.filters.liveToday")}</Muted>}
         </FilterSection></FilterDialogSection>
         <FilterDialogSection><LocationFields data-location-fields>{(["countries", "leagues"] as const).map(kind => <SearchableSelect key={kind} label={messages.text(`feed.filters.${kind}`)} name={kind === "leagues" ? "league" : "country"}
-          values={draft.query[kind]} options={(kind === "leagues" ? leagueList : countryList).map(option => ({ ...option, icon: <OptionLogo url={option.logoUrl} /> }))}
+          values={draft.query[kind]} options={kind === "leagues" ? leagueList : countryList.map(option => ({ ...option, icon: <OptionLogo url={option.logoUrl} /> }))}
           maximum={kind === "leagues" ? feedQueryRules.maximumLeagues : feedQueryRules.maximumCountries}
           allLabel={messages.text(kind === "leagues" ? "feed.filters.allLeagues" : "feed.filters.allCountries")}
           searchLabel={messages.text("feed.filters.findOption", { label: messages.text(`feed.filters.${kind}`) })}

@@ -83,7 +83,7 @@ export function FeedSurfaceLoading({ query, today, summary }: LoadingSurface) {
       <StableFeedHeader query={query} today={today} showAccount />
       <div inert>
         <FeedFilters scope={feedQueryHref(query, today)} query={query} today={today} dateQuery={query} dateToday={today}
-          leagues={noLeagues} onApply={ignoreLoadingAction} searchText={query.search}
+          leagues={noLeagues} onApply={ignoreLoadingAction} onApplyLeagues={ignoreLoadingAction} searchText={query.search}
           onSearchChange={ignoreLoadingAction} onSearchSubmit={ignoreLoadingAction} pending
           performance={<PerformanceSection>{summary ? <Suspense fallback={placeholder}>
             <ServerThemeUntilHydrated><EarlyPerformance query={query} summary={summary} /></ServerThemeUntilHydrated>
@@ -235,16 +235,16 @@ function FeedSurfaceContent({ query, today, result: initial, access, controls, p
   const messages = createMessages(query.locale);
   const href = feedQueryHref(query, today), leagues = result.data?.leagues ?? previous?.data.leagues ?? noLeagues;
   const failed = result.error !== null;
-  const navigate = useCallback((next: FeedQuery) => {
+  const navigateHref = useCallback((nextHref: string) => {
     cancelRecovery();
-    const nextHref = feedQueryHref(synchronizeFeedStatusDates(next, today), today);
     setNavigation({ href: nextHref });
     startTransition(() => {
       // Explicit Clear must supersede Apply even before React exposes pending=true.
       if (nextHref === href && failed && !pending) router.refresh();
       else router.push(nextHref, { scroll: false });
     });
-  }, [cancelRecovery, failed, href, pending, router, today]);
+  }, [cancelRecovery, failed, href, pending, router]);
+  const navigate = useCallback((next: FeedQuery) => navigateHref(feedQueryHref(synchronizeFeedStatusDates(next, today), today)), [navigateHref, today]);
   const { accepted, cancel, edit, error: searchError, pending: searchPending, search, text, reset } = useLiveFeedSearch({
     query, today, data: result.data, access, suspended: pending, navigate, refresh,
   });
@@ -261,11 +261,13 @@ function FeedSurfaceContent({ query, today, result: initial, access, controls, p
     // Match pages link back to this exact accepted list, filters included.
     try { window.sessionStorage.setItem(feedReturnStorageKey, displayedHref); } catch { /* Storage can be blocked. */ }
   }, [displayedHref]);
-  const apply = useCallback((next: FeedQuery) => {
-    if (feedQueryHref(synchronizeFeedStatusDates(next, today), today) === href) reset();
+  const applyHref = useCallback((nextHref: string) => {
+    if (nextHref === href) reset();
     else cancel();
-    navigate(next);
-  }, [cancel, href, navigate, reset, today]);
+    navigateHref(nextHref);
+  }, [cancel, href, navigateHref, reset]);
+  const apply = useCallback((next: FeedQuery) => applyHref(feedQueryHref(synchronizeFeedStatusDates(next, today), today)), [applyHref, today]);
+  const applyLeagues = useCallback((leagues: string[]) => applyHref(feedQueryHref({ ...filterQuery, leagues, page: 1 }, today)), [applyHref, filterQuery, today]);
   const applyPerformance = useCallback((next: FeedQuery) => apply({ ...next, search: accepted?.query.search ?? next.search }), [accepted, apply]);
   const onSearchChange = useCallback((value: string, composing: boolean) => {
     setPaginationStatus(null);
@@ -285,7 +287,7 @@ function FeedSurfaceContent({ query, today, result: initial, access, controls, p
   return <FeedStack $gap="sm" data-matches-feed data-phone-matches-cards={phoneMatchesCards || undefined}>
     <StableFeedHeader query={query} today={today} showAccount={showAccount} />
     <LoadingTheme><FeedFilters scope={`${href}:${today}`} premiumOnly={premiumOnly} providerOdds={providerOdds} query={filterQuery} today={today}
-      dateQuery={displayed?.query ?? query} dateToday={dateToday} leagues={leagues} onApply={apply} pending={pending} {...markets}
+      dateQuery={displayed?.query ?? query} dateToday={dateToday} leagues={leagues} onApply={apply} onApplyLeagues={applyLeagues} pending={pending} {...markets}
       searchText={text} onSearchChange={onSearchChange} onSearchSubmit={onSearchSubmit}
       performance={displayed && performanceData && <PerformanceSection data-feed-performance-section>
         <Suspense fallback={<FeedPerformancePlaceholder query={displayed.query} />}>

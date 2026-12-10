@@ -70,10 +70,19 @@ direct partial matches precede football aliases and spelling suggestions.
 Selection takes one activation and persists when searching. Missing applied
 choices remain selectable, and countries use bundled flags.
 
-Matches and Slips place the performance cards directly below the header, followed
-by the shared date, calendar and Filters row. Matches search spans the full width
-below these controls. Typing schedules a short-debounced request through the same
-feed endpoint as pagination. Enter and
+Matches and Slips place the performance cards directly below the header. The
+Matches toolbar pairs the calendar and its selected date or range with the
+searchable League dropdown and Advanced Filters. The League dropdown and the
+Leagues field in Advanced Filters share the applied query and the options for
+the selected date cohort. Each opens from the applied selection. Search preserves
+checked choices while the options change. In the toolbar, **Apply** commits the
+draft and resets pagination, **All leagues** clears the draft, and dismissing the
+dropdown discards edits. Applied choices outside the date cohort remain removable.
+Dates without available leagues still show the dropdown and an empty state. Slips
+keeps the date strip, calendar and Filters row.
+
+Matches search spans the full width below the toolbar. Typing schedules a
+short-debounced request through the same feed endpoint as pagination. Enter and
 the inset Search button run the current text immediately. The current list stays
 visible during the request. The latest response updates the list, count and
 pagination. Clearing the search restores results for the applied filters. The
@@ -118,9 +127,10 @@ Build `python scripts/verify-app-loading-rendering.py --serve`, open its local
 scripts/verify-unified-match-filters.js`. The shared check covers light/dark
 at 320, 390, 1024 and 1440px: formatted entry, inline validation, compact wheel
 layout, day/month wrapping, draft reset/cancel, live country search, single-click
-selection, Markets disclosure, applied criteria, fifty-record pages and mobile
-typography. The fixture also verifies date-only/time-only and uncontrolled form
-values. Run `scripts/verify-match-filter-touch.js` through the same CLI for touch
+selection, League Apply and Advanced Filters synchronization, Markets disclosure,
+applied criteria, fifty-record pages and mobile typography. The fixture also
+verifies date-only/time-only and uncontrolled form values. Run
+`scripts/verify-match-filter-touch.js` through the same CLI for touch
 swipes, one-tap selection and cross-zone prefill. Screenshots go to ignored
 `output/playwright/`. Use
 `scripts/verify-search-performance.mjs` for the shared search/performance checks.
