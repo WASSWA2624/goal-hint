@@ -4,6 +4,7 @@ import styled, { css } from "styled-components";
 import { Button } from "@/components/ui/controls";
 import { controlHeight } from "@/components/ui/control-layout";
 import { media } from "@/styles/theme";
+import { WizardActions } from "./payment-wizard";
 
 const iconSize = css`
   svg { inline-size: var(--gh-size-4_5); block-size: var(--gh-size-4_5); flex: none; }
@@ -18,7 +19,7 @@ const choiceSurface = css`
   min-inline-size: 0;
   padding: var(--gh-spacing-2) var(--gh-spacing-3);
   background: ${({ theme }) => theme.color.surface};
-  border: ${({ theme }) => theme.border.thin} solid ${({ theme }) => theme.color.border};
+  border: ${({ theme }) => theme.border.thin} solid ${({ theme }) => theme.color.controlBorder};
   border-radius: ${({ theme }) => theme.radius.control};
   cursor: pointer;
   input {
@@ -51,21 +52,19 @@ export const PayNote = styled.p`
   font-size: var(--gh-font-secondary); line-height: var(--gh-leading-reading);
   overflow-wrap: anywhere;
 `;
-export const PayPackage = styled.div`
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
-  gap: 0 var(--gh-spacing-2); min-inline-size: 0; padding: var(--gh-spacing-2) var(--gh-spacing-3);
-  border-inline-start: var(--gh-size-0_75) solid ${({ theme }) => theme.color.link};
-  border-radius: ${({ theme }) => theme.radius.control};
-  background: ${({ theme }) => theme.color.section};
-  > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--gh-spacing-2); min-inline-size: 0; }
-  [data-pay-package-part="name"] { overflow-wrap: anywhere; }
-  [data-pay-package-part="duration"] { color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-secondary); }
-  [data-pay-package-part="amount"] { grid-column: 1; font-variant-numeric: tabular-nums; }
-  [data-pay-package-part="amount"] > span { font-size: var(--gh-font-secondary); }
-  ${media.desktop} { [data-pay-package-part="amount"] > span { font-size: inherit; } }
-  && > button {
-    grid-column: 2; grid-row: 1 / span 2; padding-inline: 0;
-    font-size: var(--gh-font-secondary); text-decoration: underline; text-underline-offset: var(--gh-size-0_5);
+export const PayTotal = styled.div`
+  display: grid; gap: var(--gh-spacing-1); min-inline-size: 0;
+  max-inline-size: ${({ theme }) => theme.layout.formMaxWidth};
+  padding-block-end: var(--gh-spacing-2);
+  border-block-end: ${({ theme }) => theme.border.thin} solid ${({ theme }) => theme.color.border};
+  > div {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline;
+    gap: 0 var(--gh-spacing-2);
+    ${groupHeading}
+  }
+  strong {
+    font-size: var(--gh-font-page); font-variant-numeric: tabular-nums;
+    font-weight: ${({ theme }) => theme.typography.weight.heavy}; overflow-wrap: anywhere;
   }
 `;
 export const PayTextAction = styled(Button)`
@@ -83,7 +82,42 @@ export const PayDirectForm = styled.form`
 `;
 export const PayPrimary = styled(Button)`
   && { border: ${({ theme }) => theme.border.thin} solid ${({ theme }) => theme.color.link}; }
-  &&:disabled { border-color: ${({ theme }) => theme.color.border}; }
+  &&:disabled {
+    color: ${({ theme }) => theme.color.disabledText};
+    background: ${({ theme }) => theme.color.field};
+    border-color: ${({ theme }) => theme.color.controlBorder};
+  }
+`;
+export const PayActionGroup = styled.div`
+  display: grid; gap: var(--gh-spacing-2); min-inline-size: 0;
+`;
+export const PayActionRow = styled(WizardActions)`
+  margin: 0; padding-block-start: var(--gh-spacing-3);
+  border-block-start: ${({ theme }) => theme.border.thin} solid ${({ theme }) => theme.color.border};
+  && > button {
+    padding: var(--gh-spacing-1) var(--gh-spacing-2);
+    font-size: var(--gh-font-emphasis);
+    line-height: var(--gh-leading-heading);
+  }
+  && > button:first-child:not(:disabled) {
+    background: ${({ theme }) => theme.color.surface};
+    border: ${({ theme }) => theme.border.thin} solid ${({ theme }) => theme.color.controlBorder};
+  }
+  ${media.hover} {
+    && > button:first-child:not(:disabled):hover { background: ${({ theme }) => theme.color.brandSoft}; }
+  }
+`;
+export const PayAssent = styled(PayNote)`
+  font-size: var(--gh-font-body);
+  a {
+    color: ${({ theme }) => theme.color.link};
+    font-weight: ${({ theme }) => theme.typography.weight.bold};
+    text-decoration: underline; text-underline-offset: var(--gh-size-0_5);
+  }
+`;
+export const PayCodeDetails = styled.div`
+  display: grid; gap: var(--gh-spacing-1); min-inline-size: 0;
+  h3 { ${groupHeading} }
 `;
 export const PayProviders = styled.fieldset`
   min-inline-size: 0; border: 0; margin: 0; padding: 0;
@@ -97,11 +131,10 @@ export const PayChoiceList = styled.div<{ $twoColumns?: boolean }>`
 `;
 export const PayMethod = styled.label`
   ${choiceSurface}
-  display: flex; align-items: center; gap: var(--gh-spacing-2);
+  display: flex; align-items: center; gap: var(--gh-spacing-3);
   padding-block: var(--gh-spacing-1);
   font-size: var(--gh-font-emphasis); line-height: var(--gh-leading-reading);
-  > span { display: grid; min-inline-size: 0; }
-  small { color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-secondary); font-variant-numeric: tabular-nums; }
+  strong { overflow-wrap: anywhere; }
 `;
 export const PayProvider = styled.label`
   ${choiceSurface}
@@ -137,11 +170,4 @@ export const PayRewards = styled.div`
   padding-block-start: var(--gh-spacing-2); border-block-start: ${({ theme }) => theme.border.thin} solid ${({ theme }) => theme.color.border};
   > p { flex: 1; }
   > button { padding-inline: 0; font-size: var(--gh-font-secondary); }
-`;
-export const PayAmount = styled.p`
-  && { margin-block-start: var(--gh-spacing-1); }
-  font-size: var(--gh-font-displaySmall); line-height: var(--gh-leading-heading);
-  font-weight: ${({ theme }) => theme.typography.weight.heavy}; font-variant-numeric: tabular-nums;
-  letter-spacing: var(--gh-tracking-tight); overflow-wrap: anywhere;
-  + p { margin-block-start: var(--gh-spacing-2); }
 `;

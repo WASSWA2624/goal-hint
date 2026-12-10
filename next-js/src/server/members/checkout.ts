@@ -43,7 +43,8 @@ const resendDelayMs = 60_000;
 const verificationFailed = () => fail("The SMS code is invalid or expired. Check the code or request a new one.", "invalid-code");
 const quoteChanged = () => fail("The payable amount or balances changed. Review the updated breakdown and confirm again.", "quote-changed");
 type FlutterwaveCheckout = { client: FlutterwaveClient; checkoutReady: boolean; mode: "sandbox" | "live"; hostedOrigin?: string | null };
-type FlutterwaveStart = { selection: unknown; requestKey: unknown; quoteKey: unknown; confirmed: boolean; network: unknown; returnTo: unknown; origin: string | null };
+type FlutterwaveAttempt = { selection: unknown; requestKey: unknown; quoteKey: unknown; network: unknown; origin: string | null };
+type FlutterwaveStart = FlutterwaveAttempt & { confirmed: boolean; returnTo: unknown };
 type PayerProof = { challengeId: unknown; code: unknown };
 type CheckoutChallenge = { challengeId: string; maskedPhone: string; expiresAt: string; resendAt: string };
 type FlutterwavePreparation = { row: PaymentSubmission; lease: null } | { row: PaymentSubmission; lease: string; phone: string; receiptEmail: string };
@@ -298,13 +299,13 @@ export function createCheckout({ database, config, flutterwave, sms, now = Date.
     });
   }
 
-  function parseFlutterwaveInput(input: FlutterwaveStart) {
+  function parseFlutterwaveInput(input: FlutterwaveAttempt) {
     const selection = checkoutSelectionSchema.safeParse(input.selection);
     const requestKey = flutterwaveReference.safeParse(input.requestKey);
     const network = flutterwaveNetwork.safeParse(input.network);
     if (!network.success) return fail("Choose the Mobile Money network for the payer number.");
-    if (!selection.success || selection.data.method !== "flw" || !requestKey.success || !input.confirmed)
-      return fail("Confirm the payment choices and terms.");
+    if (!selection.success || selection.data.method !== "flw" || !requestKey.success)
+      return fail("Check your payment choices.");
     return { ok: true as const, value: { selection: selection.data, requestKey: requestKey.data, network: network.data } };
   }
 
@@ -313,6 +314,7 @@ export function createCheckout({ database, config, flutterwave, sms, now = Date.
     if (!flutterwave?.checkoutReady || !input.origin) return flutterwaveUnavailable();
     const parsed = parseFlutterwaveInput(input);
     if (!parsed.ok) return parsed;
+    if (input.confirmed !== true) return fail("Confirm the payment choices and terms.");
     const { selection, requestKey, network } = parsed.value, origin = input.origin;
     const route = selection.payerRoute ?? "registered";
     if ((route === "alternate") !== !!proof) return verificationFailed();
@@ -416,7 +418,7 @@ export function createCheckout({ database, config, flutterwave, sms, now = Date.
     },
     startFlutterwave: (member: MemberIdentity, input: FlutterwaveStart) => startFlutterwave(member, input),
     verifyFlutterwaveCode: (member: MemberIdentity, input: FlutterwaveStart, proof: PayerProof) => startFlutterwave(member, input, proof),
-    async sendFlutterwaveCode(member: MemberIdentity, input: FlutterwaveStart, payerPhone: unknown): Promise<Result<CheckoutChallenge>> {
+    async sendFlutterwaveCode(member: MemberIdentity, input: FlutterwaveAttempt, payerPhone: unknown): Promise<Result<CheckoutChallenge>> {
       if (!sms || !smsReady() || !flutterwave?.checkoutReady || !input.origin) return flutterwaveUnavailable();
       const parsed = parseFlutterwaveInput(input);
       if (!parsed.ok) return parsed;

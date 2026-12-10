@@ -26,13 +26,13 @@ export function createCheckoutHandlers(services: MemberServicesSource = getMembe
       }
       let result;
       const id = typeof body.id === "string" && /^[a-f0-9-]{36}$/iu.test(body.id) ? body.id : "";
-      const start = () => ({ selection: body.selection, requestKey: body.requestKey, quoteKey: body.quoteKey,
-        confirmed: body.confirmed === true, network: body.network, returnTo: body.return,
+      const attempt = () => ({ selection: body.selection, requestKey: body.requestKey, quoteKey: body.quoteKey, network: body.network,
         origin: flutterwaveCheckoutOrigin(request, services.checkout!.flutterwaveMode, services.checkout!.flutterwaveHostedOrigin) });
+      const start = () => ({ ...attempt(), confirmed: body.confirmed === true, returnTo: body.return });
       switch (body.action) {
         case "quote": result = await services.checkout.quote(member!, body.selection); break;
         case "start-flutterwave": result = await services.checkout.startFlutterwave(member!, start()); break;
-        case "flutterwave-send-code": result = await services.checkout.sendFlutterwaveCode(member!, start(), body.phone); break;
+        case "flutterwave-send-code": result = await services.checkout.sendFlutterwaveCode(member!, attempt(), body.phone); break;
         case "flutterwave-verify-code": result = await services.checkout.verifyFlutterwaveCode(member!, start(), { challengeId: body.challengeId, code: body.code }); break;
         case "flutterwave-change-number": result = await services.checkout.changeFlutterwaveNumber(member!, body.requestKey); break;
         case "check-flutterwave": result = await services.checkout.checkFlutterwave(member!, id); break;

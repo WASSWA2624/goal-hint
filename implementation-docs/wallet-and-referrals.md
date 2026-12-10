@@ -14,7 +14,7 @@
 
 **Top up** requires open sales and an available Flutterwave payer route. The Wallet shows recorded and spendable credit, any debt and top-up status. Up to 20 recent entries show the time, change, resulting balance and related payment or access reference. Wallet credit is non-refundable and available for eligible Goal Hint purchases. [Wallet UI](../next-js/src/components/members/account-wallet.tsx), [wallet ledger](../next-js/src/server/members/wallet.ts), [payment methods](payments.md), [checkout](../next-js/src/server/members/checkout.ts).
 
-**Pay** shows the package total, selected wallet contribution and remaining cash before requesting an alternate-number SMS or starting a registered-number charge. **Manage** opens the exact record in **Account → Payments** for provider status and authorization resume. [Checkout quote](../next-js/src/server/members/checkout.ts), [payment records](../next-js/src/components/members/account-payments.tsx).
+The payment screen shows the quoted package total, selected wallet contribution and remaining cash at the top, including during alternate-number code entry. **Pay from wallet** confirms the amount and accepts the terms for a wallet-only purchase. **Manage** opens the exact record in **Account → Payments** for provider status and authorization resume. [Checkout quote](../next-js/src/server/members/checkout.ts), [payment records](../next-js/src/components/members/account-payments.tsx).
 
 ### Reservations and ledger
 

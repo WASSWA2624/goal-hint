@@ -9,7 +9,9 @@ const hostedUrl = "https://checkout-v2.dev-flutterwave.com/captcha/verify/synthe
 const checkout = "[data-checkout-pay]";
 const alternate = { name: "Pay with another number" };
 const registered = { name: "Goal Hint registered number" };
-const terms = { name: /I confirm this amount/iu };
+const registeredAssent = "Continue to confirm total & accept Terms.";
+const verificationAssent = "Pay to confirm total & accept Terms.";
+const smsHelp = "Verify phone number by SMS";
 const noManualControls = /Payment Details|Review payment|Copy receiving number|Add or correct payment|Withdraw proof/iu;
 const plans = [["Starter", "1,100", "1,200"], ["Basic", "2,200", "2,300"], ["Pro", "5,500", "5,600"]];
 function assert(condition, message) {
@@ -21,6 +23,31 @@ function localOrigin(value) {
   assert(["127.0.0.1", "localhost", "[::1]"].includes(hostname), "Use a local checkout fixture.");
   return origin;
 }
+async function assertActions(scope, primary) {
+  const back = await scope.getByRole("button", { name: "Back", exact: true }).boundingBox();
+  const action = await primary.boundingBox();
+  assert(back && action && Math.abs(back.y - action.y) <= 1 && back.x + back.width < action.x
+    && Math.abs(back.height - action.height) <= 1, "Back and the primary action share a row.");
+}
+async function assertAssent(scope, action, text) {
+  const assent = scope.getByText(text, { exact: true });
+  const box = await assent.boundingBox();
+  const button = await action.boundingBox();
+  assert(box && button && box.y >= button.y + button.height, "Consent appears below its payment action.");
+  assert(await assent.getByRole("link", { name: "Terms", exact: true }).getAttribute("href"), "Consent links to Terms.");
+  const lines = await assent.evaluate(async element => {
+    await document.fonts.ready;
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const starts = [];
+    for (const rect of range.getClientRects()) {
+      if (rect.width && !starts.some(value => Math.abs(value - rect.y) < 4)) starts.push(rect.y);
+    }
+    return starts.length;
+  });
+  assert(lines === 1, "Consent fits on one line at the normal text size.");
+}
+
 async function inspect(page, mode, width, outputDirectory, state) {
   const scope = page.locator(checkout);
   await page.evaluate(() => document.fonts.ready);
@@ -44,9 +71,18 @@ async function inspect(page, mode, width, outputDirectory, state) {
 export async function verifyCheckoutPay(page, { origin, outputDirectory } = {}) {
   origin = localOrigin(origin);
   const checks = [], posts = [];
-  let sequence = 0, current = {};
+  let sequence = 0, challengeSequence = 0, current = {}, liveChallenge;
+  const scope = page.locator(checkout);
+  const sendCode = scope.getByRole("button", { name: "Send SMS code", exact: true });
+  const continuePayment = scope.getByRole("button", { name: "Continue", exact: true });
+  const verifyCode = scope.getByRole("button", { name: "Verify and pay", exact: true });
   const quoteAmount = async amount => {
     await page.locator("[data-pay-amount]").filter({ hasText: "UGX " + amount }).waitFor();
+  };
+  const totalAbove = async locator => {
+    const total = await scope.locator("[data-checkout-total]").boundingBox();
+    const content = await locator.boundingBox();
+    assert(total && content && total.y + total.height <= content.y, "The live total stays above the payment fields.");
   };
   const open = async (mode, width, options = {}) => {
     await page.setViewportSize({ width, height: 1080 });
@@ -59,7 +95,13 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory } = {}) 
   const payStep = async plan => {
     if (plan) await page.getByRole("radio", { name: new RegExp(plan, "iu") }).check();
     await page.getByRole("button", { name: "Continue to Pay" }).click();
-    await page.locator(checkout).waitFor();
+    await scope.waitFor();
+  };
+  const backToPackages = async () => {
+    await scope.getByRole("button", { name: "Back", exact: true }).click();
+    await page.getByRole("heading", { name: "Choose your package" }).waitFor();
+    assert(await page.locator("[data-payment-progress] li").count() === 2, "Package selection retains its existing progress.");
+    for (const [plan] of plans) await page.getByRole("radio", { name: new RegExp(plan, "iu") }).waitFor();
   };
   const payer = page.locator("input[data-phone-input]");
   const code = page.getByRole("textbox", { name: "SMS code" });
@@ -73,14 +115,25 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory } = {}) 
     const body = route.request().postDataJSON();
     posts.push(body);
     if (body.action === "quote") return route.continue();
-    if (body.action === "flutterwave-change-number") return route.fulfill({ json: { ok: true } });
-    if (body.action === "flutterwave-send-code") return route.fulfill({
-      json: { challengeId: "fixture-challenge", maskedPhone: "+256 ••• ••• 001",
-        expiresAt: new Date(Date.now() + 120_000).toISOString(), resendAt: new Date().toISOString() },
-    });
-    if (body.action === "flutterwave-verify-code" && body.code !== "123456")
-      return route.fulfill({ status: 409, json: { code: "invalid-code" } });
+    if (body.action === "flutterwave-change-number") {
+      if (liveChallenge?.requestKey === body.requestKey) liveChallenge = undefined;
+      return route.fulfill({ json: { ok: true } });
+    }
+    if (body.action === "flutterwave-send-code") {
+      assert(!Object.hasOwn(body, "confirmed"), "Sending a code does not confirm the payment.");
+      const challengeId = "fixture-challenge-" + ++challengeSequence;
+      liveChallenge = { challengeId, requestKey: body.requestKey };
+      return route.fulfill({ json: { challengeId, maskedPhone: "+256 ••• ••• " + body.phone.slice(-3),
+        expiresAt: new Date(Date.now() + 120_000).toISOString(), resendAt: new Date().toISOString() } });
+    }
+    if (body.action === "flutterwave-verify-code") {
+      assert(body.confirmed === true, "Verify and pay confirms the payment.");
+      if (!liveChallenge || body.code !== "123456" || liveChallenge.challengeId !== body.challengeId || liveChallenge.requestKey !== body.requestKey)
+        return route.fulfill({ status: 409, json: { code: "invalid-code" } });
+      liveChallenge = undefined;
+    }
     if (["flutterwave-verify-code", "start-flutterwave"].includes(body.action)) {
+      assert(body.confirmed === true, "Starting authorization confirms the payment.");
       return route.fulfill({ json: { checkoutUrl: hostedUrl, request: { id: body.requestKey, status: "provider-pending",
         method: "flw", reference: "PUI", purpose: body.selection.purpose } } });
     }
@@ -92,23 +145,54 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory } = {}) 
   });
   try {
     for (const mode of ["light", "dark"]) {
-      for (const width of [390, 1440]) {
+      for (const width of [320, 390, 1440]) {
         for (const [plan, price, total] of plans) {
           await open(mode, width);
           await payStep(plan);
           await quoteAmount(price);
-          await page.getByRole("radio", alternate).check();
+          await totalAbove(scope.locator("[data-pay-methods]"));
+          assert(await page.locator("[data-payment-progress]").count() === 0, "Pay omits the numbered steps.");
+          assert(await scope.locator("[data-pay-package]").count() === 0, "Pay omits the package banner.");
+          const registeredRow = scope.locator('[data-pay-method="registered"]');
+          const otherRow = scope.locator('[data-pay-method="alternate"]');
+          assert(await registeredRow.innerText() === registered.name, "The registered choice displays only its label.");
+          if (plan === "Starter") {
+            assert(await continuePayment.isDisabled(), "Registered checkout waits for a network.");
+            await scope.getByRole("radio", { name: "MTN Mobile Money" }).check();
+            assert(await continuePayment.isEnabled(), "The registered action becomes payable without a checkbox.");
+            await assertActions(scope, continuePayment);
+            await assertAssent(scope, continuePayment, registeredAssent);
+            await inspect(page, mode, width, outputDirectory, "registered");
+          }
+          await otherRow.getByText(alternate.name, { exact: true }).click();
           await quoteAmount(total);
-          assert(await page.getByRole("button", { name: "Send SMS code" }).isDisabled(), "SMS waits for payer, network and agreement.");
-          assert((await page.locator("[data-payment-progress] li").count()) === 2, "Checkout shows Package and Pay.");
+          await totalAbove(scope.locator("[data-pay-methods]"));
+          assert(await scope.getByRole("radio", alternate).isChecked(), "The alternate row selects its radio.");
+          assert(await sendCode.isDisabled(), "SMS waits for the payer number and network.");
+          await scope.getByText(smsHelp, { exact: true }).waitFor();
+          assert(await scope.getByRole("link", { name: "Terms", exact: true }).count() === 0, "SMS delivery has no payment assent.");
           assert(await page.getByText(noManualControls).count() === 0, "Retired transfer actions are absent.");
-          assert(!await page.locator("[data-pay-registered-phone]").textContent().then(value => value.includes("700000101")),
-            "The registered payer is masked.");
-          if (plan === "Starter") await inspect(page, mode, width, outputDirectory, "alternate");
-          await page.getByRole("radio", registered).check();
+          if (plan === "Starter") {
+            await assertActions(scope, sendCode);
+            await inspect(page, mode, width, outputDirectory, "sms-disabled");
+            const disabledFill = await sendCode.evaluate(button => getComputedStyle(button).backgroundColor);
+            await payer.fill("772000001");
+            assert(await sendCode.isDisabled(), "A number alone cannot send a code.");
+            await scope.getByRole("radio", { name: "MTN Mobile Money" }).check();
+            assert(await sendCode.isEnabled(), "A valid number and network enable code delivery.");
+            const activeFill = await sendCode.evaluate(button => getComputedStyle(button).backgroundColor);
+            assert(activeFill !== disabledFill && ![activeFill, disabledFill].includes("rgba(0, 0, 0, 0)"),
+              "Send SMS code has distinct visible backgrounds.");
+            const payerFills = await scope.locator("[data-pay-method]").evaluateAll(rows => rows.map(row => getComputedStyle(row).backgroundColor));
+            assert(payerFills[0] !== payerFills[1], "The chosen payer row has a distinct background.");
+            await inspect(page, mode, width, outputDirectory, "sms-ready");
+            await backToPackages();
+            await payStep(plan);
+          }
+          await scope.getByRole("radio", registered).check();
           await quoteAmount(price);
         }
-        checks.push(`${mode}, ${width}px: three catalogue prices and alternate totals, registered reset, two steps, no proof controls`);
+        checks.push(`${mode}, ${width}px: three catalogue prices, visible payer choices and SMS states, one-line registered assent, Back to packages`);
         await open(mode, width, { wallet: "400" });
         await payStep("Starter");
         await page.getByRole("checkbox", { name: /Use wallet balance/iu }).check();
@@ -116,41 +200,67 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory } = {}) 
         await page.getByRole("radio", alternate).check();
         await page.getByText(/Cash due UGX 800/u).waitFor();
         await payer.fill("772000001");
-        const mobileNetwork = width === 390 ? "MTN Mobile Money" : "Airtel Money";
+        const mobileNetwork = width === 1440 ? "Airtel Money" : "MTN Mobile Money";
         await page.getByRole("radio", { name: mobileNetwork }).check();
-        await page.getByRole("checkbox", terms).check();
-        await page.getByRole("button", { name: "Send SMS code" }).click();
+        await sendCode.click();
         await code.waitFor();
+        await scope.getByRole("heading", { name: "Enter SMS code" }).waitFor();
+        await totalAbove(code);
+        assert(await verifyCode.isDisabled(), "Verify and pay starts disabled.");
+        await assertActions(scope, verifyCode);
+        await assertAssent(scope, verifyCode, verificationAssent);
         assert(await code.getAttribute("autocomplete") === "one-time-code", "Use the platform one-time-code autofill.");
-        assert(!await payer.count(), "The challenge displays only the masked number.");
+        assert(!await payer.count() && !await scope.locator("[data-pay-methods]").count(),
+          "The SMS entry presents the challenge recipient without editable payer fields.");
+        const challengePhone = scope.locator("[data-pay-challenge-phone]");
+        assert((await challengePhone.innerText()).replace(/\D/gu, "") === "256772000001",
+          "The SMS challenge shows the full submitted number.");
         await inspect(page, mode, width, outputDirectory, "code");
+        await code.fill("00000");
+        assert(await verifyCode.isDisabled(), "A five-digit code does not enable verification.");
         await code.fill("000000");
-        await page.getByRole("button", { name: "Verify and pay" }).click();
+        await verifyCode.click();
         await page.getByRole("alert").filter({ hasText: "incorrect or expired" }).waitFor();
         assert(page.url().startsWith(origin), "A wrong code leaves authorization unstarted.");
-        await page.getByRole("button", { name: "Resend code" }).click();
-        await page.getByRole("button", { name: "Resend code" }).waitFor();
+        const [resent] = await Promise.all([page.waitForResponse(response => endpoint.test(response.url())
+          && response.request().method() === "POST" && response.request().postDataJSON().action === "flutterwave-send-code"),
+        page.getByRole("button", { name: "Resend code" }).click()]);
+        assert(resent.ok() && resent.request().postDataJSON().phone === "256772000001",
+          "Resend targets the same phone without starting authorization.");
+        const changes = posts.filter(post => post.action === "flutterwave-change-number").length;
         await page.getByRole("button", { name: "Change number" }).click();
         await payer.waitFor();
-        assert(posts.some(post => post.action === "flutterwave-change-number"), "Changing number invalidates the prior challenge.");
+        assert(posts.filter(post => post.action === "flutterwave-change-number").length === changes + 1,
+          "Changing number invalidates the prior challenge.");
         await payer.fill("752000001");
-        await page.getByRole("checkbox", terms).check();
-        await page.getByRole("button", { name: "Send SMS code" }).click();
+        await sendCode.click();
+        await code.waitFor();
+        assert((await challengePhone.innerText()).replace(/\D/gu, "") === "256752000001",
+          "Changing the number updates the full challenge recipient.");
+        await backToPackages();
+        assert(posts.filter(post => post.action === "flutterwave-change-number").length === changes + 2,
+          "Back also invalidates the active challenge.");
+        await payStep("Starter");
+        await scope.getByRole("radio", alternate).check();
+        await scope.getByRole("radio", { name: mobileNetwork }).check();
+        await payer.fill("752000001");
+        await sendCode.click();
         await code.waitFor();
         await code.fill(" 123456 ");
-        await Promise.all([page.waitForURL(hostedUrl), page.getByRole("button", { name: "Verify and pay" }).click()]);
+        await Promise.all([page.waitForURL(hostedUrl), verifyCode.click()]);
         const verified = posts.at(-1);
         assert(verified.action === "flutterwave-verify-code" && verified.code === "123456"
           && verified.selection.walletUgx === 400 && verified.selection.payerRoute === "alternate", "Confirm quote and send verified attempt immediately.");
-        checks.push(`${mode}, ${width}px: split totals, masked SMS code, reject mismatch, resend/change, immediate ${mobileNetwork} authorization`);
+        checks.push(`${mode}, ${width}px: split totals, full challenge recipient, one-line payment assent, reject mismatch, resend/change, immediate ${mobileNetwork} authorization`);
       }
     }
     await open("light", 390, { wallet: "3000" });
     await payStep("Starter");
     await page.getByRole("checkbox", { name: /Use wallet balance/iu }).check();
     await quoteAmount("1,100");
-    await page.getByRole("checkbox", { name: /I confirm/iu }).check();
-    await page.getByRole("button", { name: "Pay from wallet" }).click();
+    await scope.getByRole("link", { name: "Terms", exact: true }).waitFor();
+    assert(await scope.getByRole("checkbox", { name: /I confirm/iu }).count() === 0, "Wallet payment follows action-based assent.");
+    await scope.getByRole("button", { name: "Pay from wallet" }).click();
     await page.getByRole("heading", { name: "Payment successful" }).waitFor();
     assert(posts.at(-1)?.selection.method === "wallet", "Wallet-only purchases settle immediately.");
 
@@ -173,7 +283,6 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory } = {}) 
     await quoteAmount("3,000");
     const sendCount = posts.filter(post => post.action === "flutterwave-send-code").length;
     await page.getByRole("radio", { name: "MTN Mobile Money" }).check();
-    await page.getByRole("checkbox", terms).check();
     await Promise.all([page.waitForURL(hostedUrl), page.getByRole("button", { name: "Continue", exact: true }).click()]);
     const topUp = posts.at(-1);
     assert(topUp.action === "start-flutterwave" && topUp.selection.topUpUgx === 3000 && topUp.selection.purpose === "topup"
