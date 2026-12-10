@@ -36,7 +36,7 @@ export const en = {
   "phone.countryCodeHint": "Choose a country and enter your phone number.",
   "phone.international": "International number",
   "bestSlips.title": "Best Slips",
-  "bestSlips.metadataTitle": "Best Slips — Daily football prediction slips | Goal Hint",
+  "bestSlips.metadataTitle": "Slips — Daily football prediction slips | Goal Hint",
   "bestSlips.metadataDescription": "Daily football prediction slips from Goal Hint for users with access, published when current odds and verified estimates are available. Browse matches and results by day.",
   "bestSlips.browseTitle": "Browse predictions",
   "bestSlips.description": "Daily prediction slips grouped by combined odds and ranked by estimated chance of winning.",

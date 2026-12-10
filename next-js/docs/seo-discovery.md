@@ -48,11 +48,11 @@ outside the page proxy and retains its strict input contract.
 
 Shared `pageMetadata` supplies complete page-specific Open Graph and Twitter
 fields because Next metadata objects merge shallowly; `og:locale` is `en_US` and
-the Twitter image carries the same alt text. `/en/slips` is titled
-`Best Slips — Daily football prediction slips | Goal Hint`; while no
-slips are available it also server-renders plain links to yesterday's, today's
-and tomorrow's dated archives, Help and Results & performance. `/en/matches` is
-the default match feed, titled
+the Twitter image carries the same alt text. `/en/slips` uses
+`Slips — Daily football prediction slips | Goal Hint` as its browser, Open Graph
+and Twitter title. While no slips are available it also server-renders plain
+links to yesterday's, today's and tomorrow's dated archives, Help and Results &
+performance. `/en/matches` is the default match feed, titled
 `Goal Hint | Daily Football Predictions`. Archive titles include the EAT day and
 pagination number; match titles include the teams, known kickoff's EAT date and
 Goal Hint suffix, and say "prediction" only when the page is indexable (a

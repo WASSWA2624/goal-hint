@@ -115,7 +115,10 @@ def verify(origin, cases, *, staging):
         assert urljoin(origin, shared.headers.get("location")) == origin + path + "#gh_attr=utm_source%3Dsearch%26click%3Dgoogle"
         assert shared.headers.get("x-robots-tag") == ("noindex, follow" if staging else None)
         checks += 1
-    match(r"<title>Best Slips.*?</title>", home)
+    slips_title = "Slips — Daily football prediction slips | Goal Hint"
+    assert match(r"<title>([^<]*)</title>", home).group(1) == slips_title
+    assert metadata(home, "og:title", property=True) == slips_title
+    assert metadata(home, "twitter:title") == slips_title
     match(r'<h1\b[^>]*>Best Slips</h1>', visible_html(home, comments=False))
     match(r'href="/en/matches"', home)
     browse = re.search(r'<nav\b[^>]*aria-labelledby="browse-predictions"[^>]*>([\s\S]*?)</nav>', home)
