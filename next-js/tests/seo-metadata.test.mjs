@@ -50,11 +50,11 @@ test('missing pages have their own noindex title and social tags and no canonica
   assert.match(source('app/not-found.tsx'), /^export const metadata = notFoundMetadata\(\);\r?$/mu);
 });
 
-test('the Best Slips title carries the site brand and its own canonical collection URL', () => {
+test('the Slips metadata titles carry the site brand and canonical collection URL', () => {
   const site = homeStructuredData()['@graph'].find(node => node['@type'] === 'WebSite').name;
   const home = bestSlipsMetadata('en', {}, () => approved);
-  assert.equal(home.title, 'Best Slips — Daily football prediction slips | Goal Hint');
-  assert.ok(home.title.startsWith('Best Slips') && home.title.endsWith(` | ${site}`));
+  assert.equal(home.title, 'Slips — Daily football prediction slips | Goal Hint');
+  assert.ok(home.title.endsWith(` | ${site}`));
   assert.equal(home.openGraph.title, home.title); assert.equal(home.twitter.title, home.title);
   assert.equal(home.description, messages.text('bestSlips.metadataDescription'));
   assert.notEqual(home.description, messages.text('bestSlips.description'), 'The visible lede stays separate.');
