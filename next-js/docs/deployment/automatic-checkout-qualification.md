@@ -1,6 +1,6 @@
 # Automatic checkout staging qualification
 
-Use the candidate from the release coordinator on `https://test.goalhint.com`. Record the release commit, archive digest, Next build, verified migration list and timestamp in the private release evidence. The automatic checkout source change has no hosted qualification record yet.
+Use the candidate from the release coordinator on `https://test.goalhint.com`. Record the release commit, archive digest, Next build, verified migration list and timestamp in the private release evidence. Record sandbox accounting evidence separately from the hosted release checks. [Subscribe checkout rollout](../../../implementation-docs/deployment-and-version-control.md#subscribe-checkout-follow-up-rollout).
 
 ## Prepare the candidate
 

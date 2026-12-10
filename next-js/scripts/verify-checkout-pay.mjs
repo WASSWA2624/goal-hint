@@ -259,9 +259,9 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
           if (plan === "Starter") {
             await assertActions(scope, sendCode);
             await inspect(page, mode, width, outputDirectory, "sms-disabled");
-            const fill = () => sendCode.evaluate(button => {
-              const style = getComputedStyle(button);
-              return [style.backgroundColor, style.backgroundImage];
+            const fill = () => sendCode.evaluate(async button => {
+              await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+              return getComputedStyle(button).backgroundColor;
             });
             const disabledFill = await fill();
             await payer.fill("772000001");
@@ -269,8 +269,7 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
             await scope.getByRole("radio", { name: "MTN Mobile Money" }).check();
             assert(await sendCode.isEnabled(), "A valid number and network enable code delivery.");
             const activeFill = await fill();
-            assert(activeFill.join() !== disabledFill.join() && [activeFill, disabledFill].every(([color, image]) =>
-              color !== "rgba(0, 0, 0, 0)" || image !== "none"),
+            assert(activeFill !== disabledFill && ![activeFill, disabledFill].includes("rgba(0, 0, 0, 0)"),
               "Send SMS code has distinct visible backgrounds.");
             await inspect(page, mode, width, outputDirectory, "sms-ready");
             await backToPackages();
