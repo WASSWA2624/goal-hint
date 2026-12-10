@@ -42,15 +42,15 @@ Between midnight and 02:59 Kampala time, Matches and Slips add eligible items fr
 
 ### How members pay
 
-An eligible member selects an active package in **Subscribe**. Checkout shows its duration and quoted UGX amount. All packages unlock the same features for their own term. [Payment eligibility and flow](../implementation-docs/payments.md).
+An eligible member selects an active package in **Subscribe**. The picker shows package duration and price. After selection, the payment screen puts the live **Total** above the payer choices and keeps it visible during SMS code entry. All packages unlock the same features for their own term. [Payment eligibility and flow](../implementation-docs/payments.md).
 
 | Method | Confirmation |
 | --- | --- |
-| **Goal Hint registered number** | The member authorizes an MTN Mobile Money or Airtel Money charge in Flutterwave at the catalogue price. Goal Hint verifies the exact payment before granting access. |
-| **Pay with another number** | Checkout shows the catalogue price plus UGX 100 and confirms the quote and terms before texting the selected number. Entering the correct Goal Hint code starts Flutterwave immediately. |
-| **Wallet balance** | Sufficient spendable credit funds the full quote. Checkout debits the wallet and issues access together. A Flutterwave top-up adds one wallet credit after exact verification at the selected amount. |
+| **Goal Hint registered number** | **Continue** confirms the amount and accepts the terms. The member authorizes the MTN Mobile Money or Airtel Money charge in Flutterwave at the catalogue price less any wallet contribution. Goal Hint verifies the exact payment before granting access. |
+| **Pay with another number** | The package total includes UGX 100. **Send SMS code** starts verification for the entered number, which is shown in full during code entry. **Verify and pay** confirms the amount and accepts the terms. A correct code starts Flutterwave for that number. |
+| **Wallet balance** | **Pay from wallet** confirms the quoted amount and accepts the terms. Checkout debits sufficient spendable credit and issues access together. A Flutterwave top-up adds one wallet credit after exact verification at the selected amount. |
 
-Checkout shows **Package**, **Pay** and the payment status. Wallet credit can cover part of a package, with the remainder charged through either Flutterwave payer option. **Manage** opens the exact record in **Account → Payments** for status, authorization resume and support. A definitive start refusal releases split funds. After the start window, **Check payment status** can also release them if Flutterwave reports the original reference is missing and Goal Hint has never handed off authorization or seen a provider transaction. Unresolved automatic payments block owner number transfers on either account. Historical payments and eligible reversals remain available. Flutterwave uses the verified owner's private **Business receipt email**. [Payment follow-up and configuration](../implementation-docs/payments.md), [wallet funding](../implementation-docs/wallet-and-referrals.md).
+**Back** returns to the package picker. When wallet credit covers part of the package, checkout shows the wallet contribution and cash due alongside the total. **Manage** opens the exact record in **Account → Payments** for status, authorization resume and support. A definitive start refusal releases split funds. After the start window, **Check payment status** can also release them if Flutterwave reports the original reference is missing and Goal Hint has never handed off authorization or seen a provider transaction. Unresolved automatic payments block owner number transfers on either account. Historical payments and eligible reversals remain available. Flutterwave uses the verified owner's private **Business receipt email**. [Payment follow-up and configuration](../implementation-docs/payments.md), [wallet funding](../implementation-docs/wallet-and-referrals.md).
 
 ### When subscription access starts and ends
 
@@ -72,7 +72,7 @@ The verified web archive is promoted through staging and production with the sam
 
 ## Current boundaries
 
-- **Payments.** Automatic alternate-number checkout, split payments and top-ups are implemented in source. Hosted staging verification and the legacy cutover are pending. Earlier staging verified registered-number sandbox payment. Production handset delivery, live collection and provider receipt delivery still need evidence. [Payment limits](../implementation-docs/payments.md#implementation-limits), [member payment refinement rollout](../implementation-docs/deployment-and-version-control.md#member-payment-refinement-rollout).
+- **Payments.** The revised payment screen and consent flow are implemented in source and await hosted verification and deployment. Earlier staging verified registered-number sandbox payment. Production handset delivery, live collection and provider receipt delivery still need separate evidence. [Payment limits](../implementation-docs/payments.md#implementation-limits), [member payment refinement rollout](../implementation-docs/deployment-and-version-control.md#member-payment-refinement-rollout).
 - **Coverage and model evidence.** Fixture coverage, rights and verified evidence govern what appears. Broader period, player and statistic forecasts and new accuracy claims require model qualification. [Prediction gaps](../implementation-docs/prediction-engine.md#gaps-and-limits).
 - **Distribution and device alerts.** The signed Android release has emulator evidence. Physical-device release acceptance, public Windows signing and Apple and Linux release qualification remain open. Historical device alert requirements are documented in the native release notes. [Native release evidence](../flutter/docs/releases.md), [payment alerts](../next-js/docs/payment-review-alerts.md).
 

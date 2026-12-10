@@ -11,6 +11,7 @@ import { createCheckout } from "../src/server/members/checkout.ts";
 import { createFlutterwaveClient } from "../src/server/members/flutterwave.ts";
 import { createFlutterwaveReturnHandler } from "../src/server/members/flutterwave-http.ts";
 import { createYoolaMessaging } from "../src/server/members/yoola-messaging.ts";
+import { termsNotice } from "../src/domain/terms-notice.ts";
 
 test("automatic checkout on isolated MySQL", { timeout: 600_000 }, async t => {
   let fixture;
@@ -79,7 +80,8 @@ test("automatic checkout on isolated MySQL", { timeout: 600_000 }, async t => {
   const inputFor = async (who, choice, network) => start(choice, await successful(checkout.quote(who, choice)), network);
   const verifyCode = (who, input, challengeId, code = messages.at(-1)?.code) =>
     checkout.verifyFlutterwaveCode(who, input, { challengeId, code });
-  const deliver = async (who, input, phone) => successful(checkout.sendFlutterwaveCode(who, input, phone));
+  const deliver = async (who, { selection, requestKey, quoteKey, network, origin }, phone) =>
+    successful(checkout.sendFlutterwaveCode(who, { selection, requestKey, quoteKey, network, origin }, phone));
   function providerRecord(request, patch = {}) {
     const verifiedRecord = { id: ++nextTransaction, tx_ref: request.id, status: "successful", amount: request.amountToSend,
       charged_amount: request.amountToSend, currency: "UGX", ...patch };
@@ -112,6 +114,8 @@ test("automatic checkout on isolated MySQL", { timeout: 600_000 }, async t => {
       assert.notEqual(alternate.quoteKey, base.quoteKey);
     }
     const input = await inputFor(who, selection());
+    assert.equal((await checkout.startFlutterwave(who, { ...input, confirmed: false })).ok, false);
+    assert.equal(charges.length, 0);
     const { request } = await successful(checkout.startFlutterwave(who, input));
     assert.equal(charges.at(-1).phone_number, `+${who.phone}`);
     assert.equal(charges.at(-1).amount, 1100);
@@ -133,6 +137,17 @@ test("automatic checkout on isolated MySQL", { timeout: 600_000 }, async t => {
     const phone = "256752001201", challenge = await deliver(who, input, phone);
     assert.equal(messages.at(-1).phone, phone);
     assert.equal(challenge.maskedPhone, "ending 201");
+    assert.equal(JSON.stringify(challenge).includes(phone), false);
+    for (const confirmed of [undefined, false, "true"]) {
+      const notAccepted = await verifyCode(who, { ...input, confirmed }, challenge.challengeId);
+      assert.equal(notAccepted.ok, false);
+      assert.match(notAccepted.message, /terms/i);
+    }
+    assert.equal(charges.length, before);
+    const pendingChallenge = await database.query(tx => tx.checkoutPayerChallenge.findUniqueOrThrow({ where: { id: challenge.challengeId } }));
+    assert.equal(pendingChallenge.attempts, 0);
+    const noPayment = await database.query(tx => tx.paymentSubmission.count({ where: { requestKey: input.requestKey } }));
+    assert.equal(noPayment, 0);
     assert.equal((await checkout.startFlutterwave(who, input)).code, "invalid-code");
     assert.equal((await verifyCode(other, input, challenge.challengeId)).ok, false);
     assert.equal((await verifyCode({ ...who, tokenHash: other.tokenHash }, input, challenge.challengeId)).ok, false);
@@ -140,7 +155,12 @@ test("automatic checkout on isolated MySQL", { timeout: 600_000 }, async t => {
     const wrong = messages.at(-1).code === "000000" ? "111111" : "000000";
     assert.equal((await verifyCode(who, input, challenge.challengeId, wrong)).code, "invalid-code");
     assert.equal(charges.length, before);
+    pass(1);
     const { request } = await successful(verifyCode(who, input, challenge.challengeId));
+    const acceptedPayment = (await paymentRows(request.id)).row;
+    assert.equal(+acceptedPayment.acceptedAt, now());
+    assert.equal(acceptedPayment.termsVersion, termsNotice.reviewedOn);
+    assert.equal(await database.query(tx => tx.checkoutPayerChallenge.count({ where: { id: challenge.challengeId } })), 0);
     assert.equal(charges.length, before + 1);
     assert.equal(charges.at(-1).amount, 1550);
     assert.equal(charges.at(-1).network, "AIRTEL");

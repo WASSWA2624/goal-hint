@@ -202,6 +202,49 @@ test("stale owner clients cannot approve, change evidence or edit retired receiv
   assert.equal(response.status, 410);
 });
 
+test("checkout code delivery omits confirmation and verification receives only explicit assent", async () => {
+  const member = { accountId: randomUUID(), tokenHash: "a".repeat(64), phone: "256700000123", blocked: false };
+  const selection = { purpose: "plan", planId: randomUUID(), method: "flw", payerRoute: "alternate", walletUgx: 0, referralDays: 0 };
+  const payer = "256772001201";
+  const challenge = { challengeId: randomUUID(), maskedPhone: "ending 201", expiresAt: "2026-12-10T09:05:00Z", resendAt: "2026-12-10T09:01:00Z" };
+  const attempt = { selection, requestKey: randomUUID(), quoteKey: "signed-quote", network: "mtn" };
+  const forwarded = [];
+  const { POST } = createCheckoutHandlers(async () => ({
+    config: { production: false }, settings: { settings: { paywallMode: "on" } },
+    sessions: { async verify() { return member; } },
+    checkout: {
+      flutterwaveMode: "sandbox", async allow() { return true; },
+      async sendFlutterwaveCode(identity, input, phone) {
+        assert.equal(identity, member);
+        assert.equal(phone, payer);
+        assert.deepEqual(input, { ...attempt, origin: "http://localhost" });
+        return { ok: true, value: challenge };
+      },
+      async verifyFlutterwaveCode(identity, input, proof) {
+        assert.equal(identity, member);
+        assert.deepEqual(proof, { challengeId: challenge.challengeId, code: "123456" });
+        forwarded.push(input.confirmed);
+        return { ok: input.confirmed, value: {}, message: "Confirm the payment choices and terms." };
+      },
+    },
+  }));
+  const post = (action, details) => POST(new Request("http://localhost/api/account/checkout", {
+    method: "POST", headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
+    body: JSON.stringify({ action, ...attempt, ...details }),
+  }));
+  for (const confirmed of [undefined, true]) {
+    const response = await post("flutterwave-send-code", { phone: payer, confirmed });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), challenge);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+  }
+  for (const confirmed of [undefined, false, "true", true]) {
+    const response = await post("flutterwave-verify-code", { challengeId: challenge.challengeId, code: "123456", confirmed });
+    assert.equal(response.status, confirmed === true ? 200 : 409);
+  }
+  assert.deepEqual(forwarded, [false, false, false, true]);
+});
+
 test("the Flutterwave start action ignores any email supplied by an authenticated browser", async () => {
   const member = { accountId: randomUUID(), tokenHash: "a".repeat(64), phone: "256700000123", blocked: false };
   const checkoutUrl = "https://checkout-v2.dev-flutterwave.com/captcha/verify/2363:synthetic/transaction";

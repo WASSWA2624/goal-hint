@@ -24,7 +24,7 @@ import { refreshMemberSession } from "./member-session";
 import { refreshNotificationUnread } from "./notification-state";
 import { PaymentWizard, WizardActions } from "./payment-wizard";
 import { PackageSelection } from "./package-selection";
-import { CheckoutMobileMoneyPayment, CheckoutPay, CheckoutQuoteTotal, CheckoutTerms, type CheckoutChallenge } from "./checkout-pay";
+import { CheckoutMobileMoneyPayment, CheckoutPay, CheckoutPaymentFooter, CheckoutTerms, type CheckoutChallenge } from "./checkout-pay";
 import { FlutterwavePaymentStatus } from "./flutterwave-payment-status";
 import { EarnedDaysRedemption, PayDirectForm } from "./checkout-pay-styles";
 import { CheckoutActions, CheckoutFundingInput, CheckoutPanel, CheckoutStepActions, CheckoutSupport } from "./checkout-parts";
@@ -59,7 +59,7 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
     route: "", useWallet: false, referralDays: "", topUpUgx: "" });
   const [draft, setDraft] = useState(initial), [loaded, setLoaded] = useState(false);
   const [challenge, setChallenge] = useState<(CheckoutChallenge & { selection: CheckoutSelection }) | null>(null);
-  const [acceptedQuote, setAcceptedQuote] = useState("");
+  const [acceptedReferralQuote, setAcceptedReferralQuote] = useState("");
   const [pricedSelection, setPricedSelection] = useState<DisplayedQuote | null>(null);
   const [finishedQuote, setFinishedQuote] = useState<string>();
   const [quoteEpoch, setQuoteEpoch] = useState(0), lastQuote = useRef<DisplayedQuote | null>(null);
@@ -90,9 +90,7 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
   } : null;
   const selectionKey = JSON.stringify(selection);
   const quote = pricedSelection?.selectionKey === selectionKey ? pricedSelection.quote : null;
-  const planSummary = quote?.purpose === "plan"
-    ? { name: quote.planName, durationDays: quote.durationDays, priceUgx: quote.priceUgx } : plan;
-  const accepted = !!quote && acceptedQuote === quote.quoteKey;
+  const referralAccepted = !!quote && acceptedReferralQuote === quote.quoteKey;
   const activeQuote = loaded && draft.step === 1 && canStartDraft && selection ? JSON.stringify([quoteEpoch, selectionKey, plan?.priceUgx]) : null;
   const quotePending = !!activeQuote && finishedQuote !== activeQuote;
 
@@ -126,7 +124,7 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
     const step = target !== null && target !== 0 && payStepAllowed(draft) ? 1 : 0;
     if (target !== step) writeWorkflowStep(draft.requestKey, step, "replace");
     if (challenge) void send({ action: "flutterwave-change-number", requestKey: draft.requestKey }).catch(() => undefined);
-    setChallenge(null); setAcceptedQuote(""); setError("");
+    setChallenge(null); setAcceptedReferralQuote(""); setError("");
     setDraft(current => ({ ...current, step }));
   });
   useEffect(() => {
@@ -177,7 +175,7 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
 
   function update(values: Partial<CheckoutDraft>) {
     setDraft(current => ({ ...current, ...values }));
-    setAcceptedQuote(""); setError("");
+    setAcceptedReferralQuote(""); setError("");
   }
   function goTo(step: CheckoutDraft["step"], mode: "push" | "replace" = "push", values?: Partial<CheckoutDraft>) {
     if (page.current !== workflowPage(window.location.href)) return;
@@ -202,7 +200,7 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
     if (page.current === workflowPage(window.location.href)) writeWorkflowStep(start.requestKey, 0, "replace");
     lastQuote.current = null;
     setDraft(start); setPricedSelection(null); setFinishedQuote(undefined);
-    setChallenge(null); setAcceptedQuote("");
+    setChallenge(null); setAcceptedReferralQuote("");
   }
   function chooseRedemption() {
     goTo(1, "push", { purpose: "referral", useWallet: false, referralDays: String(referralMaximum) });
@@ -218,7 +216,7 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
       await run();
     } catch (e) {
       if (e instanceof CheckoutActionError && ["balance-changed", "quote-changed"].includes(e.code)) {
-        setChallenge(null); setAcceptedQuote(""); setQuoteEpoch(epoch => epoch + 1);
+        setChallenge(null); setAcceptedReferralQuote(""); setQuoteEpoch(epoch => epoch + 1);
         void refresh(false).catch(() => undefined);
       }
       setError((e as Error).message);
@@ -228,7 +226,7 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
   async function leaveChallenge() {
     if (!challenge) return;
     await send({ action: "flutterwave-change-number", requestKey: draft.requestKey });
-    setChallenge(null); setAcceptedQuote("");
+    setChallenge(null);
   }
   function goBack() {
     if (draft.purpose === "referral" && salesOpen) { update({ purpose: "plan", referralDays: "" }); return; }
@@ -252,7 +250,7 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
       .then(value => {
         if (request.signal.aborted) return;
         if (lastQuote.current?.selectionKey === selectionKey && lastQuote.current.quote.quoteKey !== value.quoteKey) {
-          setAcceptedQuote(""); setChallenge(null);
+          setAcceptedReferralQuote(""); setChallenge(null);
           setError("The amount changed. Check the new total and try again.");
         }
         lastQuote.current = { selectionKey, quote: value };
@@ -275,31 +273,37 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
     if (typeof checkoutUrl !== "string" || !validFlutterwaveCheckoutUrl(checkoutUrl)) return;
     window.location.assign(checkoutUrl);
   }
-  const attempt = quote && selection && { selection, requestKey: draft.requestKey, quoteKey: quote.quoteKey, confirmed: true };
+  const attempt = quote && selection && { selection, requestKey: draft.requestKey, quoteKey: quote.quoteKey };
   const checkoutReturn = subscriptionReturnPath(returnTo) ?? matchesHref(locale);
 
   function payOrSendCode(network: FlutterwaveNetwork, phone: string) {
-    if (!attempt || !accepted || quotePending) return;
+    if (!attempt || quotePending || (selectedRoute === "alternate" && !phone)) return;
     void mutate(async () => {
       if (selectedRoute === "alternate") {
-        const next = await send<CheckoutChallenge>({ action: "flutterwave-send-code", ...attempt, network, phone, return: checkoutReturn });
-        if (workflowStep(window.history.state, draft.requestKey, page.current) === 1) setChallenge({ ...next, selection: attempt.selection });
+        const { challengeId, expiresAt, resendAt } = await send<Omit<CheckoutChallenge, "payerPhone">>({
+          action: "flutterwave-send-code", ...attempt, network, phone, return: checkoutReturn,
+        });
+        if (workflowStep(window.history.state, draft.requestKey, page.current) === 1) {
+          setChallenge({ challengeId, expiresAt, resendAt, payerPhone: phone, selection: attempt.selection });
+        }
         else await send({ action: "flutterwave-change-number", requestKey: draft.requestKey });
       } else {
-        handoff(await send<ProviderStart>({ action: "start-flutterwave", ...attempt, network, return: checkoutReturn }));
+        handoff(await send<ProviderStart>({ action: "start-flutterwave", ...attempt, confirmed: true, network, return: checkoutReturn }));
       }
     });
   }
   function verifyCode(network: FlutterwaveNetwork, code: string) {
-    if (!attempt || !accepted || !challenge || quotePending) return;
+    if (!attempt || !challenge || quotePending) return;
     void mutate(async () => {
-      handoff(await send<ProviderStart>({ action: "flutterwave-verify-code", ...attempt, network, challengeId: challenge.challengeId, code, return: checkoutReturn }));
+      handoff(await send<ProviderStart>({
+        action: "flutterwave-verify-code", ...attempt, confirmed: true, network, challengeId: challenge.challengeId, code, return: checkoutReturn,
+      }));
     });
   }
   function confirmImmediate() {
-    if (!attempt || !accepted || quotePending) return;
+    if (!attempt || quotePending || (draft.purpose === "referral" && !referralAccepted)) return;
     void mutate(async () => {
-      const saved = await send<CheckoutRequest>({ action: "confirm", ...attempt });
+      const saved = await send<CheckoutRequest>({ action: "confirm", ...attempt, confirmed: true });
       remember(saved);
       if (saved.status === "approved") router.refresh();
       void refresh().catch(() => undefined);
@@ -332,11 +336,12 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
   const existingNotice = existing && <CheckoutRequestNotice request={existing} href={requestHref(existing)} busy={busy} />;
   const inlineError = error && <p role="alert">{error}</p>;
   const immediate = <PayDirectForm aria-busy={busy || quotePending} onSubmit={event => { event.preventDefault(); confirmImmediate(); }}>
-    {draft.purpose !== "referral" && <CheckoutQuoteTotal quote={quote} pending={quotePending} />}
-    <CheckoutTerms locale={locale} checked={accepted} disabled={busy || quotePending || !quote}
-      confirmation="I confirm this payment and accept the" onChange={checked => setAcceptedQuote(checked ? quote?.quoteKey ?? "" : "")} />
-    <CheckoutStepActions label={draft.purpose === "referral" ? "Redeem earned days" : "Pay from wallet"} disabled={busy}
-      advanceDisabled={quotePending || !accepted || !quote} onBack={goBack} />
+    {draft.purpose === "referral" ? <>
+      <CheckoutTerms locale={locale} checked={referralAccepted} disabled={busy || quotePending || !quote}
+        confirmation="I confirm this payment and accept the" onChange={checked => setAcceptedReferralQuote(checked ? quote?.quoteKey ?? "" : "")} />
+      <CheckoutStepActions label="Redeem earned days" disabled={busy} advanceDisabled={quotePending || !referralAccepted || !quote} onBack={goBack} />
+    </> : <CheckoutPaymentFooter locale={locale} label="Pay from wallet" consentAction="Pay" busy={busy}
+      disabled={busy || quotePending || !quote} onBack={goBack} />}
     {!quotePending && !quote && selection && <Button variant="secondary" disabled={busy} onClick={() => setQuoteEpoch(epoch => epoch + 1)}>Try again</Button>}
   </PayDirectForm>;
 
@@ -359,6 +364,7 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
     {showForm && <PaymentWizard locale={locale} step={draft.step} totalSteps={2} inlineLabels labels={[topUp ? m.text("wallet.topUpStep") : "Package", "Pay"]}
       variant={draft.step === 0 && !topUp ? "package" : draft.step === 1 ? "pay" : "default"}
       hideTitle={draft.step === 1 && draft.purpose !== "referral"}
+      hideProgress={draft.step === 1 && draft.purpose !== "referral"}
       title={topUp ? m.text("credit.topUp") : draft.step === 0 ? "Choose your package" : draft.purpose === "referral" ? "Redeem earned days" : "Pay for your package"}
       headingRef={heading}>
       {draft.step === 0 && (topUp ? <>
@@ -372,16 +378,16 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
         <CheckoutFundingInput label="Earned days to redeem" maxLabel="Use max earned days" disabled={busy || referralMaximum === 0}
           maximum={referralMaximum} value={draft.referralDays} onValueChange={referralDays => update({ referralDays })} />
         {immediate}
-      </EarnedDaysRedemption> : <CheckoutPay locale={locale} plan={planSummary} topUpAmount={topUp ? Number(draft.topUpUgx) : undefined}
-        route={walletOnly ? "" : selectedRoute} maskedRegisteredPhone={view.maskedRegisteredPhone} registeredAvailable={registeredAvailable}
+      </EarnedDaysRedemption> : <CheckoutPay locale={locale} planPriceUgx={quote?.purpose === "plan" ? quote.priceUgx : plan?.priceUgx}
+        topUp={topUp} quote={quote} quotePending={quotePending} route={walletOnly ? "" : selectedRoute} registeredAvailable={registeredAvailable}
         alternateAvailable={alternateAvailable} useWallet={draft.useWallet} availableWalletUgx={ordinarySalesOpen ? view.availableWalletUgx : 0}
         availableEarnedDays={canRedeem ? view.availableReferralDays : 0} disabled={busy} payerLocked={!!challenge}
-        onChangePackage={goBack} onRouteChange={(route: PayerRoute) => update({ route, ...(walletOnly && { useWallet: false }) })}
+        onRouteChange={(route: PayerRoute) => update({ route, ...(walletOnly && { useWallet: false }) })}
         onWalletChange={useWallet => update({ useWallet })} onRedeem={() => void mutate(async () => { await leaveChallenge(); chooseRedemption(); })}>
-        {walletOnly ? immediate : selectedRoute && <CheckoutMobileMoneyPayment key={selectedRoute} locale={locale} route={selectedRoute}
-          accepted={accepted} onAccept={checked => { setAcceptedQuote(checked ? quote?.quoteKey ?? "" : ""); setError(""); }}
+        {walletOnly ? immediate : selectedRoute ? <CheckoutMobileMoneyPayment key={selectedRoute} locale={locale} route={selectedRoute}
           busy={busy} quote={quote} quotePending={quotePending} challenge={challenge} onRetry={() => setQuoteEpoch(epoch => epoch + 1)}
-          onSend={payOrSendCode} onVerify={verifyCode} onChangeNumber={() => void mutate(leaveChallenge)} />}
+          onSend={payOrSendCode} onVerify={verifyCode} onChangeNumber={() => void mutate(leaveChallenge)} onBack={goBack} />
+          : <CheckoutActions><Button variant="secondary" disabled={busy} onClick={goBack}>Back</Button></CheckoutActions>}
       </CheckoutPay>)}
       {existingNotice}{inlineError}{support}
     </PaymentWizard>}

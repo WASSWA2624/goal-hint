@@ -159,7 +159,8 @@ const Progress = styled.nav`
 `;
 
 /** Present one stage at a time; the caller owns navigation, validation and data. */
-export function PaymentWizard({ locale, step, title, children, headingRef, totalSteps = 4, hideTitle = false, inlineLabels = totalSteps < 4, labels: stepLabels, variant = "default" }: {
+export function PaymentWizard({ locale, step, title, children, headingRef, totalSteps = 4, hideTitle = false, hideProgress = false,
+  inlineLabels = totalSteps < 4, labels: stepLabels, variant = "default" }: {
   locale: string;
   step: PaymentStep;
   title: string;
@@ -167,6 +168,7 @@ export function PaymentWizard({ locale, step, title, children, headingRef, total
   headingRef?: Ref<HTMLHeadingElement>;
   totalSteps?: 2 | 3 | 4;
   hideTitle?: boolean;
+  hideProgress?: boolean;
   inlineLabels?: boolean;
   labels?: readonly string[];
   variant?: "default" | "package" | "pay" | "details";
@@ -175,12 +177,12 @@ export function PaymentWizard({ locale, step, title, children, headingRef, total
   const connectedProgress = totalSteps === 4;
   const labels = ["subscribe.wizard.package", "subscribe.wizard.pay", "subscribe.wizard.proof", "subscribe.wizard.review"] as const;
   return <Card data-subscribe-layout="stepwise" data-payment-step={step + 1} data-package-screen={variant === "package"} data-pay-screen={variant === "pay"} data-details-screen={variant === "details"} aria-labelledby={titleId} style={{ "--payment-steps": totalSteps } as CSSProperties}>
-    <Progress aria-label={m.text("subscribe.wizard.progress")} data-payment-progress data-inline-labels={connectedProgress ? false : inlineLabels} data-connected-progress={connectedProgress}>
+    {!hideProgress && <Progress aria-label={m.text("subscribe.wizard.progress")} data-payment-progress data-inline-labels={connectedProgress ? false : inlineLabels} data-connected-progress={connectedProgress}>
       <ol>{labels.slice(0, totalSteps).map((label, index) => <li key={label} aria-current={index === step ? "step" : undefined} data-complete={index < step}>
         <span aria-hidden="true">{index < step ? <CheckIcon /> : index + 1}</span>
         <span>{stepLabels?.[index] ?? (totalSteps === 3 && index === 2 ? "Confirm" : m.text(label))}</span>
       </li>)}</ol>
-    </Progress>
+    </Progress>}
     {hideTitle ? <VisuallyHidden as="h2" id={titleId} ref={headingRef} tabIndex={-1}>{title}</VisuallyHidden>
       : <h2 id={titleId} ref={headingRef} tabIndex={-1}>{title}</h2>}
     {children}
