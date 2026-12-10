@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getReportingDate, parseReportingDate } from '../src/domain/calendar.ts';
 import { bestSlipPublicationHour } from '../src/domain/best-slip-publication-hour.ts';
+import { total15MarketKey } from '../src/domain/extended-markets.ts';
 import { COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, LOCAL_FIRST_GOAL_EVALUATION_PROFILE, SUPPORTED_REGULATION_GOAL_EVALUATION_PROFILE, goalDefinitionsForLocalFirstProfile } from '../src/domain/goal-market-definitions.ts';
 import { currentFeaturedOutcome, featuredFamily } from '../src/domain/match-details.ts';
 import { matchDetailResponseSchema } from '../src/domain/match-detail.ts';
@@ -156,6 +157,26 @@ test('an unpriced daily Local Engine forecast survives later odds and the archiv
     assert.ok(archive.exactPicks.every(({ official }) => !official));
     assert.equal((await readBest()).total, 0);
     assert.equal((await readForecasts()).records[0].forecast.revisionId, revisionId);
+
+    const fallbacks = await p.a.query(tx => readPricedForecastFallbacks(tx, [fixtureId], p.now(), true));
+    assert.equal(fallbacks.has(fixtureId), false, 'The frozen abstention has no verified replacement price.');
+    const browse = { publishedForecasts: true, browseFixtures: true };
+    const list = createMatchFeedService({ database: p.a, clock, competitionIds: [39], providerOdds: true, includePerformance: false });
+    const matches = await list.query({ date, matchWindow: '1', sort: 'live-first' }, browse);
+    assert.equal(matchFeedResponseSchema.parse(gateFeedResponse(matches, { tier: 'free', signedIn: false })).total, 1);
+    assert.equal(matches.total, 1);
+    const [row] = matches.records;
+    assert.equal(row.fixtureId, fixtureId);
+    assert.equal(row.forecast.revisionId, revisionId);
+    assert.equal(row.cycle.state, 'closed');
+    assert.equal(row.featuredPrediction, undefined);
+    assert.equal(row.featuredDecisionFrozen, undefined);
+    const exact = await list.query({ date, matchWindow: '1', marketPick: 'total-goals:under-1.5', prob: '0-100' }, browse);
+    const saved = persisted.find(({ marketKey, pickKey }) => marketKey === total15MarketKey && pickKey === 'under');
+    assert.ok(saved);
+    assert.deepEqual(exact.records.map(({ fixtureId, filteredPrediction: { selection, probability, odds } }) => [fixtureId, selection, probability, odds]),
+      [[fixtureId, 'under', Number(saved.probability), null]]);
+    assert.equal((await list.query({ date, matchWindow: '1', picks: 'best' }, browse)).total, 0);
   }, { migrationTimeoutMs: 300_000 });
 });
 

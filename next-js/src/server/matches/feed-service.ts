@@ -416,9 +416,10 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
             if (display.card) record.retrospective = display.card;
             else record.retrospectiveSuppression = display.metadata;
           } else if (frozenPick || fallback) {
-            if (frozenPick) record.featuredDecisionFrozen = true;
-            if (!browseFixtures || frozenPick?.status === "priced" || fallback)
+            if (!browseFixtures || frozenPick?.status === "priced" || fallback) {
+              if (frozenPick) record.featuredDecisionFrozen = true;
               record.featuredPrediction = providerOdds && frozenPick?.status === "priced" ? toFeaturedLocalDecision(frozenPick, query.locale) : fallback ?? null;
+            }
           } else if (!browseFixtures && !widerForecasts && publishedForecasts && useDefaultFeatured && (record.status !== "scheduled" || record.cycle?.state !== "open")) {
             record.featuredPrediction = null;
           } else if (projected) {
