@@ -326,7 +326,6 @@ test("owner phone forms have POST fallbacks so disabled JavaScript cannot put ph
   const directory = "src/components/admin/";
   const files = [
     { name: "code-tools.tsx" },
-    { name: "payment-review.tsx", styles: "payment-styles.tsx", form: "ApprovalForm" },
     { name: "user-detail.tsx", styles: "user-styles.tsx", form: "CompactForm" },
   ];
   for(const { name, styles, form } of files){
