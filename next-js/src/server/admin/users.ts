@@ -29,7 +29,11 @@ export function revenueBounds(now: number) {
   const today = getReportingDate(utcInstantFromEpochMilliseconds(now));
   const weekday = new Date(`${today}T12:00:00Z`).getUTCDay();
   const week = addReportingDays(today, -(weekday + 6) % 7), month = parseReportingDate(today.slice(0, 7) + "-01");
-  return { week: new Date(getReportingDayBounds(week).startInclusive), month: new Date(getReportingDayBounds(month).startInclusive) };
+  return {
+    today: new Date(getReportingDayBounds(today).startInclusive),
+    week: new Date(getReportingDayBounds(week).startInclusive),
+    month: new Date(getReportingDayBounds(month).startInclusive),
+  };
 }
 export function createUsers(database: DatabaseRuntime, now = Date.now, config?: Pick<AnalyticsConfig, "key">) {
   return {
@@ -43,12 +47,21 @@ export function createUsers(database: DatabaseRuntime, now = Date.now, config?: 
     async overview(): Promise<OwnerOverview> {
       const at = new Date(now()), bounds = revenueBounds(+at);
       return database.query(async tx => {
-        async function revenue(since: Date) { const [payments, manual] = await Promise.all([
-          tx.paymentSubmission.aggregate({ where: countedPaymentWhere({ gte: since, lte: at }), _sum: { amountReceivedUgx: true } }),
-          tx.accessCode.aggregate({ where: countedManualWhere({ gte: since, lte: at }), _sum: { amountReceivedUgx: true } }),
-        ]); return (payments._sum.amountReceivedUgx ?? 0) + (manual._sum.amountReceivedUgx ?? 0); }
-        const weeklyRevenue = revenue(bounds.week);
-        const [pending, active, weekRevenue, monthRevenue, trials, busy, credit] = await Promise.all([
+        const revenueByStart = new Map<number, Promise<number>>();
+        function revenue(since: Date) {
+          const start = since.getTime();
+          const existing = revenueByStart.get(start);
+          if (existing) return existing;
+
+          const range = { gte: since, lte: at };
+          const total = Promise.all([
+            tx.paymentSubmission.aggregate({ where: countedPaymentWhere(range), _sum: { amountReceivedUgx: true } }),
+            tx.accessCode.aggregate({ where: countedManualWhere(range), _sum: { amountReceivedUgx: true } }),
+          ]).then(([payments, manual]) => (payments._sum.amountReceivedUgx ?? 0) + (manual._sum.amountReceivedUgx ?? 0));
+          revenueByStart.set(start, total);
+          return total;
+        }
+        const [pending, active, todayRevenue, weekRevenue, monthRevenue, trials, busy, credit] = await Promise.all([
           tx.paymentSubmission.count({ where: { status: { in: [...checkoutOpenStatuses] } } }),
           // Trace payment ancestry only for currently active periods, using the replacement index for each preceding period.
           tx.$queryRaw<{ total: bigint }[]>`WITH RECURSIVE ActiveLineage AS (
@@ -62,7 +75,7 @@ export function createUsers(database: DatabaseRuntime, now = Date.now, config?: 
             WHERE (c.source = 'payment' AND p.status = 'approved' AND p.reversedAt IS NULL)
               OR (c.source = 'manual' AND c.amountReceivedUgx > 0)
               OR (c.source IN ('credit', 'renewal') AND c.priceUgx > 0)`,
-          weeklyRevenue, +bounds.week === +bounds.month ? weeklyRevenue : revenue(bounds.month),
+          revenue(bounds.today), revenue(bounds.week), revenue(bounds.month),
           tx.accessCode.count({ where: { source: "trial", createdAt: { gte: bounds.week, lte: at } } }),
           tx.ownerAuditEvent.count({ where: { action: "uploads_busy", at: { gte: bounds.week, lte: at } } }),
           tx.$queryRaw<{ held: Prisma.Decimal | null; owed: Prisma.Decimal | null }[]>`
@@ -70,7 +83,7 @@ export function createUsers(database: DatabaseRuntime, now = Date.now, config?: 
               SUM(CASE WHEN creditUgx < 0 THEN -creditUgx ELSE 0 END) AS owed
             FROM MemberAccount WHERE erasedAt IS NULL AND creditUgx <> 0`,
         ]);
-        return { pending, active: Number(active[0]?.total ?? 0), weekRevenue, monthRevenue, trials, busy,
+        return { pending, active: Number(active[0]?.total ?? 0), todayRevenue, weekRevenue, monthRevenue, trials, busy,
           creditHeld: Number(credit[0]?.held ?? 0), creditOwed: Number(credit[0]?.owed ?? 0) };
       });
     },
