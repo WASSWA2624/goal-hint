@@ -1997,6 +1997,7 @@ model MemberAccount {
   submissions      PaymentSubmission[]
   codes            AccessCode[]
   verifications    MemberVerification[]
+  checkoutPayerChallenges CheckoutPayerChallenge[]
   passwordResetRequests MemberPasswordResetRequest[]
   walletEntries    WalletEntry[]
   movesFrom        AccountMove[]       @relation("MovesFrom")
@@ -2205,6 +2206,25 @@ model MemberVerification {
   @@index([expiresAt])
 }
 
+model CheckoutPayerChallenge {
+  id          String        @id @db.Char(36)
+  requestKey  String        @unique @db.Char(36)
+  accountId   String        @db.Char(36)
+  sessionHash String        @db.Char(64)
+  phone       String        @db.VarChar(15)
+  quoteKey    String        @db.Char(64)
+  network     String        @db.VarChar(8)
+  codeHash    String        @db.Char(64)
+  attempts    Int           @default(0) @db.UnsignedTinyInt
+  createdAt   DateTime      @db.DateTime(3)
+  expiresAt   DateTime      @db.DateTime(3)
+  sentAt      DateTime?     @db.DateTime(3)
+  account     MemberAccount @relation(fields: [accountId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@index([accountId])
+  @@index([expiresAt])
+}
+
 // Administrator-assisted password recovery. Redeem with the keyed digest and reveal only the current encrypted link.
 model MemberPasswordResetRequest {
   id                  String        @id @db.Char(36)
@@ -2267,6 +2287,8 @@ model PaymentSubmission {
   durationDays         Int?               @db.UnsignedSmallInt
   priceUgx             Int                @db.UnsignedInt
   payerPhone           String?            @db.VarChar(15)
+  payerRoute           String?            @db.VarChar(10)
+  payerNetwork         String?            @db.VarChar(8)
   claimedNetwork       String             @db.VarChar(8)
   claimedTxnRef        String?            @db.VarChar(40)
   claimedTxnKey        String?            @db.VarChar(40)

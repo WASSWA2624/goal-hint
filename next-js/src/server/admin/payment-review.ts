@@ -2,7 +2,7 @@ import "server-only";
 import type { OwnerPayment, PaymentQueue, OwnerCode } from "../../domain/owner-members.ts";
 import { paymentChecks } from "../../domain/payment-checks.ts";
 import { formatPaymentReference, normalizeTransactionId } from "../../domain/payment.ts";
-import { normalizePhone } from "../../domain/phone.ts";
+import { maskPhone, normalizePhone } from "../../domain/phone.ts";
 import { codeStatus } from "../../domain/subscription-period.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import { lockMemberAccount, type CodeOutcome } from "../members/access-codes.ts";
@@ -22,7 +22,7 @@ const paymentSelect = {
   id: true, reference: true, accountId: true, payerPhone: true, claimedNetwork: true, claimedTxnRef: true, claimedTxnKey: true,
   claimedAmountUgx: true, screenshotAmountUgx: true, purpose: true, planId: true, planName: true, durationDays: true, priceUgx: true, submittedAt: true, status: true, imageSha256: true,
   transactionRef: true, network: true, amountReceivedUgx: true, account: { select: { phone: true, creditUgx: true } }, screenshot: { select: { submissionId: true } },
-  workflowVersion: true, decidedAt: true, code: { select: { startsAt: true, endsAt: true } },
+  workflowVersion: true, method: true, payerNetwork: true, decidedAt: true, code: { select: { startsAt: true, endsAt: true } },
   receiptClaims: {
     where: { withdrawn: false }, orderBy: [{ createdAt: "desc" }, { id: "asc" }],
     select: { amountUgx: true, payerPhone: true, paidAt: true, original: true,
@@ -43,6 +43,7 @@ function queueFilter(filters: PaymentFilters): Prisma.PaymentSubmissionWhereInpu
   return {
     ...(statuses.length === 1 ? statuses[0] : statuses.length ? { OR: statuses } : {}),
     ...(providers.length && !filters.providers.includes("all") ? { AND: [{ OR: [
+      { method: "flw", payerNetwork: { in: providers } },
       { transactionRef: { not: null }, network: { in: providers } },
       { OR: [{ transactionRef: null }, { network: null }, { network: "" }], claimedNetwork: { in: providers } },
     ] }] } : {}),
@@ -59,9 +60,10 @@ function relativeTo(row: { id: string; submittedAt: Date }, oldest: boolean, aft
 function receiptSummary(row: PaymentRow) {
   const latest = row.receiptClaims[0];
   const paidAt = latest?.receipt.receivedAt ?? (latest && !paymentDateNotExtracted(latest.original) ? latest.paidAt : null);
+  const payerPhone = latest?.receipt.senderPhone ?? latest?.payerPhone ?? row.payerPhone;
   return {
     amount: latest ? row.receiptClaims.reduce((sum, claim) => sum + (claim.receipt.amountUgx ?? claim.amountUgx), 0) : null,
-    payerPhone: latest?.receipt.senderPhone ?? latest?.payerPhone ?? row.payerPhone,
+    payerPhone: row.method === "flw" && payerPhone ? maskPhone(payerPhone) : payerPhone,
     paidAt: paidAt?.toISOString() ?? null,
   };
 }
@@ -72,13 +74,14 @@ type RelatedPayment = Pick<PaymentRow, "id" | "accountId" | "reference" | "statu
 
 function ownerPayment(r: PaymentRow, related: readonly RelatedPayment[], payerAccount: boolean, includeDecision: boolean): OwnerPayment {
   return { id: r.id, workflowVersion: r.workflowVersion, reference: formatPaymentReference(r.reference), accountId: r.accountId, accountPhone: r.account.phone,
-    payerPhone: r.payerPhone, network: r.claimedNetwork, transactionId: normalizeTransactionId(r.claimedTxnRef ?? ""), amount: r.claimedAmountUgx,
+    payerPhone: r.method === "flw" && r.payerPhone ? maskPhone(r.payerPhone) : r.payerPhone,
+    network: r.payerNetwork ?? r.claimedNetwork, transactionId: normalizeTransactionId(r.claimedTxnRef ?? ""), amount: r.claimedAmountUgx,
     purpose: r.purpose === "topup" ? "topup" : "plan", accountCreditUgx: r.account.creditUgx, planId: r.planId,
     planName: r.planName, durationDays: r.durationDays, price: r.priceUgx, submittedAt: r.submittedAt.toISOString(), status: r.status, hasImage: !!r.screenshot,
     ...(includeDecision ? { decidedAt: r.decidedAt?.toISOString() ?? null,
       ...(r.code ? { accessPeriod: { startsAt: r.code.startsAt.toISOString(), endsAt: r.code.endsAt.toISOString() } } : {}) } : {}),
     ...(r.workflowVersion === 2 ? { receiptSummary: receiptSummary(r) } : {}),
-    final: r.transactionRef ? { network: r.network, transactionId: normalizeTransactionId(r.transactionRef), amount: r.amountReceivedUgx } : null,
+    final: r.transactionRef ? { network: r.payerNetwork ?? r.network, transactionId: normalizeTransactionId(r.transactionRef), amount: r.amountReceivedUgx } : null,
     checks: paymentChecks({ received: r.amountReceivedUgx, price: r.priceUgx, transactionId: !!r.claimedTxnKey,
       approved: r.claimedTxnKey ? reference(related.find(s => s.id !== r.id && s.approvedTxnKey?.split(":")[1] === r.claimedTxnKey)) : null,
       pending: r.claimedTxnKey ? reference(related.find(s => s.accountId !== r.accountId && s.status === "pending" && s.claimedTxnKey === r.claimedTxnKey)) : null,

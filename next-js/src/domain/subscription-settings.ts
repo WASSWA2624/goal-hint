@@ -24,6 +24,10 @@ export function effectivePaywallMode<Mode extends string | null | undefined>(mod
 }
 /** What the Copy number button copies; numbers are always shown as `256 772 123 456`. */
 export const copyFormats = Object.freeze(["international", "local"] as const);
+export const retiredManualPaymentSettings = Object.freeze([
+  "mtnEnabled", "mtnNumber", "mtnName", "mtnMenuShortcut", "airtelEnabled", "airtelNumber", "airtelName", "airtelMenuShortcut",
+  "copyFormat", "paymentNote", "reviewTime", "paymentAlertsEnabled", "paymentAlertRepeats",
+] as const);
 export type CopyFormat = (typeof copyFormats)[number];
 
 export const settingsRules = Object.freeze({
@@ -335,8 +339,6 @@ export function paymentReadiness(settings: SubscriptionSettings, flutterwave: {
   if (!businessReceiptEmailConfigured) flutterwaveIssues.push("A business receipt email is required.");
   if (flutterwave.mode === "live" && !hasPublicPhoneSupport(settings)) flutterwaveIssues.push("A public Call or WhatsApp support contact is required.");
   return [
-    { key: "mtn", label: "MTN MoMo", detail: manualPaymentProvider(settings, "mtn").reason ?? "Ready for manual transfers." },
-    { key: "airtel", label: "Airtel Money", detail: manualPaymentProvider(settings, "airtel").reason ?? "Ready for manual transfers." },
     { key: "flutterwave", label: "Flutterwave", detail: flutterwaveIssues.join(" ") ||
       `${flutterwave.mode === "live" ? "Live" : "Sandbox"} settings are ready. Verify collection, webhook delivery and settlement in Flutterwave.` },
   ];
@@ -346,8 +348,8 @@ export function paymentReadiness(settings: SubscriptionSettings, flutterwave: {
 export function checkoutReadiness(settings: SubscriptionSettings, facts: CheckoutReadinessFacts): readonly CheckoutReadinessIssue[] {
   const missing: CheckoutReadinessIssue[] = [];
   if (facts.activePlans < 1) missing.push({ key: "plan", message: "Activate a subscription plan" });
-  if (!hasManualPaymentProvider(settings) && !facts.flutterwaveAvailable) {
-    missing.push({ key: "payment-number", message: "Set up a Mobile Money receiving account" });
+  if (!facts.flutterwaveAvailable) {
+    missing.push({ key: "payment-number", message: "Set up Flutterwave checkout" });
   }
   if (supportContactsOf(settings).length === 0) missing.push({ key: "contact", message: "Add a support contact" });
   if (!facts.privacyReleaseReady) missing.push({ key: "privacy", message: "Publish the privacy notice" });

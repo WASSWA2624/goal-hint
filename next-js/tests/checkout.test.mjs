@@ -4,12 +4,13 @@ import { randomUUID } from "node:crypto";
 import { checkoutMethodAvailable, checkoutSelectionSchema, receiptInputSchema, fundingAmounts } from "../src/domain/checkout.ts";
 import { defaultSubscriptionSettings, manualPaymentProvider } from "../src/domain/subscription-settings.ts";
 import { createCheckoutHandlers } from "../src/server/members/checkout-http.ts";
+import { createReviewHandlers } from "../src/server/admin/codes-http.ts";
+import { createSettingsHandlers } from "../src/server/admin/settings-http.ts";
 import { jpeg } from "./helpers/payment-fixtures.mjs";
 import { paymentDateNotExtracted, paymentEvidenceDate } from "../src/domain/payment-evidence-date.ts";
 import { checkoutDetailsIssue, checkoutEvidenceWarnings, inspectPaymentMessage, paymentDestinationMismatch, receiptEvidenceValidation } from "../src/domain/checkout-evidence.ts";
 import { deleteGroupedDigit, digitCaret, groupInteger } from "../src/domain/input-format.ts";
 import { formatNationalPhone, splitPhoneValue } from "../src/domain/phone-countries.ts";
-import { capCheckoutFunding, chooseCheckoutMethod, chooseCheckoutPackage } from "../src/components/members/checkout-draft.ts";
 import { inspectPaymentScreenshot, unreadableScreenshotMessage } from "../src/domain/payment-screenshot.ts";
 
 test("screenshots need a readable transaction ID and amount, without treating OCR as verification", () => {
@@ -116,22 +117,6 @@ test("manual evidence remains valid after failed extraction and original text is
     assert.equal(receiptInputSchema.safeParse({ ...input, ...patch }).success, false);
 });
 
-test("funding inputs cap edits and restored choices at spendable balances and package cost", () => {
-  const planId = randomUUID(), plans = [{ id: planId, priceUgx: 5000 }];
-  const draft = { purpose: "plan", planId, method: "mtn", useWallet: true, useReferral: true, walletUgx: "99999999999999999999", referralDays: "99", accepted: true };
-  const available = { availableWalletUgx: 3000, availableReferralDays: 3 };
-  assert.deepEqual(capCheckoutFunding(draft, available, plans), { ...draft, walletUgx: "3000", referralDays: "3", accepted: false });
-  assert.equal(capCheckoutFunding(draft, { ...available, availableWalletUgx: 10000 }, plans).walletUgx, "5000");
-  assert.equal(capCheckoutFunding(draft, { ...available, availableWalletUgx: 10000 }, plans).method, "wallet", "Fully funded purchases omit external payment proof.");
-  assert.equal(capCheckoutFunding({ ...draft, referralDays: "999" }, { ...available, availableReferralDays: 500 }, plans).referralDays, "365");
-  const lowered = capCheckoutFunding({ ...draft, walletUgx: "3000", referralDays: "3" }, { availableWalletUgx: 0, availableReferralDays: 0 }, plans);
-  assert.equal(lowered.walletUgx, "0"); assert.equal(lowered.referralDays, "0"); assert.equal(lowered.accepted, false);
-  const blank = { ...draft, walletUgx: "", referralDays: "" };
-  assert.equal(capCheckoutFunding(blank, available, plans), blank, "Clearing an input remains possible.");
-  const valid = { ...draft, walletUgx: "500", referralDays: "1" };
-  assert.equal(capCheckoutFunding(valid, available, plans), valid, "Available choices stay unchanged.");
-});
-
 test("wallet contributions stay selectable even when the balance cannot cover the package", () => {
   const balances = { availableWalletUgx: 1000, availableReferralDays: 1 };
   const providers = { ...defaultSubscriptionSettings, mtnEnabled: true, mtnNumber: "256700000123", mtnName: "TEST MTN" };
@@ -152,68 +137,6 @@ test("manual providers require an enabled flag, a valid number and a registered 
   assert.match(manualPaymentProvider({ ...providers, airtelNumber: "254712345678" }, "airtel").reason, /Ugandan receiving number/u);
 });
 
-test("partial wallet funding remains editable and survives provider changes without spending", () => {
-  const planId = randomUUID(), plans = [{ id: planId, priceUgx: 5000 }];
-  const balances = { availableWalletUgx: 3000, availableReferralDays: 3 };
-  const draft = { purpose: "plan", planId, method: "", useWallet: false, useReferral: true, walletUgx: "0", referralDays: "1", accepted: true };
-  const wallet = chooseCheckoutMethod(draft, "wallet", true, balances, plans);
-  assert.equal(wallet.useWallet, true); assert.equal(wallet.walletUgx, "3000"); assert.equal(wallet.method, "");
-  const partial = capCheckoutFunding({ ...wallet, walletUgx: "1000" }, balances, plans);
-  const mtn = chooseCheckoutMethod(partial, "mtn", true, balances, plans);
-  const airtel = chooseCheckoutMethod(mtn, "airtel", true, balances, plans);
-  assert.equal(airtel.walletUgx, "1000"); assert.equal(airtel.method, "airtel"); assert.equal(airtel.referralDays, "1");
-  assert.equal(airtel.accepted, false);
-  const removed = chooseCheckoutMethod(airtel, "wallet", false, balances, plans);
-  assert.equal(removed.walletUgx, "0"); assert.equal(removed.useWallet, false); assert.equal(removed.method, "airtel");
-  const full = chooseCheckoutMethod(draft, "wallet", true, { ...balances, availableWalletUgx: 6000 }, plans);
-  assert.equal(full.method, "wallet"); assert.equal(full.walletUgx, "5000");
-  assert.equal(capCheckoutFunding({ ...full, walletUgx: "500" }, balances, plans).method, "");
-  const legacy = { ...airtel }; delete legacy.useWallet;
-  assert.equal(capCheckoutFunding(legacy, balances, plans).useWallet, true);
-  assert.equal(balances.availableWalletUgx, 3000, "Choosing funding never debits the wallet.");
-});
-
-test("referral days add to a paid package and also remain redeemable alone", () => {
-  const planId = randomUUID(), plans = [{ id: planId, priceUgx: 5000 }];
-  const balances = { availableWalletUgx: 3000, availableReferralDays: 7 };
-  const draft = { purpose: "plan", planId, method: "mtn", useWallet: false, useReferral: false, walletUgx: "0", referralDays: "0", accepted: true };
-  const combined = chooseCheckoutMethod(draft, "referral", true, balances, plans);
-  assert.equal(combined.method, "mtn"); assert.equal(combined.purpose, "plan"); assert.equal(combined.referralDays, "7");
-  assert.equal(combined.useReferral, true); assert.equal(combined.accepted, false);
-  const wallet = chooseCheckoutMethod(combined, "wallet", true, balances, plans);
-  assert.equal(wallet.method, "mtn"); assert.equal(wallet.walletUgx, "3000"); assert.equal(wallet.referralDays, "7");
-  const removed = chooseCheckoutMethod(wallet, "referral", false, balances, plans);
-  assert.equal(removed.referralDays, "0"); assert.equal(removed.walletUgx, "3000"); assert.equal(removed.method, "mtn");
-  const alone = chooseCheckoutMethod(chooseCheckoutPackage(draft, false, balances, plans), "referral", true, balances, plans);
-  assert.equal(alone.purpose, "referral"); assert.equal(alone.method, "referral");
-  const thenPaid = chooseCheckoutMethod(alone, "airtel", true, balances, plans);
-  assert.equal(thenPaid.purpose, "plan"); assert.equal(thenPaid.method, "airtel"); assert.equal(thenPaid.referralDays, "7");
-});
-
-test("package selection is independent of provider, wallet and referral choices across edits and restoration", () => {
-  const plans = [{ id: randomUUID(), priceUgx: 5000 }, { id: randomUUID(), priceUgx: 1000 }];
-  const balances = { availableWalletUgx: 3000, availableReferralDays: 7 };
-  const draft = { purpose: "plan", usePackage: true, planId: plans[0].id, method: "", useWallet: false, useReferral: false,
-    walletUgx: "0", referralDays: "0", accepted: false };
-  const both = chooseCheckoutMethod(draft, "referral", true, balances, plans);
-  assert.equal(both.purpose, "plan", "Selecting referral days before a provider does not silently remove the package.");
-  assert.equal(both.method, ""); assert.equal(both.referralDays, "7");
-  const partial = chooseCheckoutMethod(both, "wallet", true, balances, plans);
-  const alone = chooseCheckoutPackage(partial, false, balances, plans);
-  assert.equal(alone.purpose, "referral"); assert.equal(alone.method, "referral");
-  assert.equal(alone.walletUgx, "0"); assert.equal(alone.useWallet, false); assert.equal(alone.referralDays, "7");
-  assert.equal(capCheckoutFunding(alone, balances, plans), alone, "Saved referral-only intent survives restoration.");
-  const reselected = chooseCheckoutPackage(alone, true, balances, plans);
-  assert.equal(reselected.purpose, "plan"); assert.equal(reselected.method, "");
-  assert.equal(reselected.planId, plans[0].id); assert.equal(reselected.referralDays, "7");
-  const packageOnly = chooseCheckoutMethod(reselected, "referral", false, balances, plans);
-  assert.equal(packageOnly.purpose, "plan"); assert.equal(packageOnly.referralDays, "0");
-  assert.equal(capCheckoutFunding({ ...both, referralDays: "99" }, { ...balances, availableReferralDays: 0 }, plans).referralDays, "0");
-  const legacy = { ...alone }; delete legacy.usePackage;
-  assert.equal(capCheckoutFunding(legacy, balances, plans).purpose, "referral");
-  assert.deepEqual(balances, { availableWalletUgx: 3000, availableReferralDays: 7 }, "Choice changes never debit balances.");
-});
-
 test("evidence dates accept provider formats, EAT and explicit zones without normalizing invalid calendar dates", () => {
   assert.equal(paymentEvidenceDate("Paid on 2026-11-01 16:20:30"), "2026-11-01T13:20:30.000Z");
   assert.equal(paymentEvidenceDate("Date: 01/11/2026 at 4:20 PM"), "2026-11-01T13:20:00.000Z");
@@ -223,32 +146,60 @@ test("evidence dates accept provider formats, EAT and explicit zones without nor
     assert.equal(paymentEvidenceDate(value), null);
 });
 
-test("checkout HTTP enforces identity, origin, upload content and rate limits with private responses", async () => {
+test("both member checkout write URLs reject retired evidence and keep responses private", async () => {
   const member = { accountId: randomUUID(), tokenHash: "a".repeat(64), phone: "256700000123", blocked: false };
-  let identity = member, allowed = true, called = 0, checked = 0;
-  const services = async () => ({ config: { production: false }, settings: { settings: { paywallMode: "on" } }, sessions: { async verify() { return identity; } }, payments: {},
-    checkout: { async allow() { return allowed; }, async checkEvidence(_member, input) { checked++; assert.equal(input.provider, "mtn"); return { ok: true, value: { reuse: "available", imageRepeated: false } }; }, async confirm(_member, selection, requestKey, quoteKey, confirmed, proof, image) {
-      called++; assert.equal(selection.purpose, "plan"); assert.equal(confirmed, true); assert.equal(proof.original.text, "original evidence"); assert.deepEqual(image, jpeg());
-      return { ok: true, value: { requestKey, quoteKey } };
-    } } });
-  const handler = createCheckoutHandlers(services).POST;
-  const request = (site = "same-origin", image = jpeg()) => {
-    const form = new FormData(); form.set("payload", JSON.stringify({ action: "confirm", selection: { purpose: "plan" }, requestKey: randomUUID(), quoteKey: "signed-quote", confirmed: true, proof: { original: { text: "original evidence" } } }));
-    form.set("image", new File([image], "screenshot.jpg", { type: "image/jpeg" }));
-    return new Request("http://localhost/api/account/checkout", { method: "POST", headers: { "sec-fetch-site": site }, body: form });
-  };
-  assert.equal((await handler(request("cross-site"))).status, 403);
-  identity = null; assert.equal((await handler(request())).status, 403); identity = member;
-  allowed = false; assert.equal((await handler(request())).status, 429); allowed = true;
-  assert.equal((await handler(request("same-origin", Buffer.from("spoofed image")))).status, 400);
-  const duplicatePhotos = await request().formData(); duplicatePhotos.append("image", new File([jpeg()], "second.jpg", { type: "image/jpeg" }));
-  const refused = await handler(new Request("http://localhost/api/account/checkout", { method: "POST", headers: { "sec-fetch-site": "same-origin" }, body: duplicatePhotos }));
-  assert.equal(refused.status, 400); assert.match((await refused.json()).message, /one screenshot per transaction/);
-  const check = new FormData(); check.set("payload", JSON.stringify({ action: "check-evidence", evidence: { provider: "mtn", transactionId: "TEST1234" } }));
-  const checkResponse = await handler(new Request("http://localhost/api/account/checkout", { method: "POST", headers: { "sec-fetch-site": "same-origin" }, body: check }));
-  assert.equal(checkResponse.status, 200); assert.equal(checked, 1); assert.equal(checkResponse.headers.get("cache-control"), "no-store");
-  const response = await handler(request()); assert.equal(response.status, 200); assert.equal(called, 1);
-  assert.equal(response.headers.get("cache-control"), "no-store"); assert.match(response.headers.get("x-robots-tag"), /noindex/);
+  let identity = member, allowed = true, forwarded = 0;
+  const { POST } = createCheckoutHandlers(async () => ({
+    config: { production: false }, settings: { settings: { paywallMode: "on" } },
+    sessions: { async verify() { return identity; } },
+    checkout: {
+      async allow() { return allowed; },
+      async confirm() { forwarded++; return { ok: false, code: "payment-retired" }; },
+    },
+  }));
+  const request = (url, body, site = "same-origin") => new Request(`http://localhost/api/account/${url}`, { method: "POST",
+    headers: { "sec-fetch-site": site, ...(body instanceof FormData ? {} : { "content-type": "application/json" }) },
+    body: body instanceof FormData ? body : JSON.stringify(body) });
+  const form = new FormData();
+  form.set("payload", JSON.stringify({ action: "confirm", proof: { original: { text: "old evidence" } } }));
+  form.set("image", new File([jpeg()], "screenshot.jpg", { type: "image/jpeg" }));
+  for (const url of ["checkout", "payments"]) {
+    const before = forwarded;
+    assert.equal((await POST(request(url, form, "cross-site"))).status, 403);
+    identity = null;
+    assert.equal((await POST(request(url, form))).status, 403);
+    identity = member;
+    allowed = false;
+    assert.equal((await POST(request(url, { action: "attach" }))).status, 429);
+    allowed = true;
+    for (const input of [
+      form, { action: "check-evidence" }, { action: "attach" }, { action: "withdraw" }, { action: "reconfirm" },
+      { action: "cancel" }, { action: "confirm", proof: {} }, { action: "confirm", selection: { method: "mtn" } },
+    ]) {
+      const response = await POST(request(url, input));
+      assert.equal(response.status, 410);
+      assert.equal((await response.json()).code, "payment-retired");
+      assert.equal(response.headers.get("cache-control"), "no-store");
+      assert.match(response.headers.get("x-robots-tag"), /noindex/);
+    }
+    assert.equal(forwarded - before, 1, "Only the old no-proof selection reached automatic checkout validation.");
+  }
+});
+
+test("stale owner clients cannot approve, change evidence or edit retired receiving settings", async () => {
+  const context = { owner: { username: "owner" }, services: { database: {} } };
+  const request = (pathname, body) => new Request(`http://localhost${pathname}`, { method: "POST",
+    headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" }, body: JSON.stringify(body) });
+  for (const action of ["approve", "reject", "verify-receipt", "approve-checkout", "review-evidence", "reject-checkout",
+    "request-correction", "mark-disputed", "resolve-dispute"]) {
+    const response = await createReviewHandlers().POST({ ...context, request: request(`/api/admin/payments/${randomUUID()}`, { action }) });
+    assert.equal(response.status, 410);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+  }
+  const response = await createSettingsHandlers({ service: () => ({}) }).POST({
+    ...context, request: request("/api/admin/settings", { action: "save", changes: { mtnNumber: "256700000123" } }),
+  });
+  assert.equal(response.status, 410);
 });
 
 test("the Flutterwave start action ignores any email supplied by an authenticated browser", async () => {

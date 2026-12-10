@@ -3,7 +3,7 @@ import test from "node:test";
 import { contextReturnDistance } from "../src/domain/context-navigation.ts";
 import { rememberContextArrival, rememberContextOrigin, returnToContext } from "../src/components/navigation/context-history.ts";
 import { backToWorkflowStep, checkoutProviderStep, workflowPage, workflowStep, writeWorkflowStep } from "../src/components/navigation/workflow-history.ts";
-import { loadCheckoutDraft, restoredCheckoutStep, saveCheckoutDraft } from "../src/components/members/checkout-draft.ts";
+import { loadCheckoutDraft, saveCheckoutDraft } from "../src/components/members/checkout-draft.ts";
 import { clearProtectedDrafts, decodeDraftProgress, readDraftProgress } from "../src/components/members/draft-storage.ts";
 import { prepareSubscriptionReturn, rememberSubscriptionOrigin, restoreSubscriptionPosition, subscriptionBrowseHistory } from "../src/components/members/subscription-origin.ts";
 import { feedNavigationStorageKey, readFeedCheckpoints, writeFeedCheckpoint } from "../src/domain/feed-navigation.ts";
@@ -87,7 +87,7 @@ test("older WebViews use marked entry history for checkout steps and referral re
   } finally { delete globalThis.window; }
 });
 
-test("stored checkout progress excludes proof, expires and clears across verified sessions", () => {
+test("stored checkout progress keeps selections and retires legacy manual steps", () => {
   const store = {};
   Object.defineProperties(store, {
     getItem: { value: key => store[key] ?? null },
@@ -98,39 +98,33 @@ test("stored checkout progress excludes proof, expires and clears across verifie
   globalThis.sessionStorage = store;
   globalThis.indexedDB = { deleteDatabase(name) { deleted = name; return {}; } };
   store["goal-hint-payment-draft:v2:old-user"] = "old receipt evidence";
-  const start = { step: 0, purpose: "plan", planId: "daily", method: "", requestKey: "", usePackage: true, useWallet: false,
-    useReferral: false, walletUgx: "0", referralDays: "0", topUpUgx: "", transactionId: "", amountUgx: "", payerPhone: "",
-    paidAt: "", text: "", originalText: "", extracted: {}, accepted: false, attachingId: null };
-  const draft = { ...start, method: "mtn", step: 3, requestKey: "39074821-6b32-4fee-8c26-729204c1983b", transactionId: "TX-private",
-    payerPhone: "private-phone", text: "private-message", accepted: true, screenshot: { private: true } };
+  const start = { step: 0, purpose: "plan", planId: "starter", route: "", requestKey: "81074821-6b32-4fee-8c26-729204c1983b",
+    useWallet: false, referralDays: "", topUpUgx: "" };
+  const legacy = { ...start, route: undefined, step: 3, method: "mtn", requestKey: "39074821-6b32-4fee-8c26-729204c1983b",
+    transactionId: "TX-private", payerPhone: "private-phone", code: "123456", accepted: true, useWallet: true };
+  const storedKey = "goal-hint.purchase-progress:first-session:plan";
   try {
-    saveCheckoutDraft("first-session", "plan", { draft, image: new Blob(["private-image"]) });
+    store[storedKey] = JSON.stringify({ expiresAt: Date.now() + 60_000, selection: legacy });
+    const migrated = loadCheckoutDraft("first-session", "plan", start);
+    assert.deepEqual(migrated, { ...start, step: 1, useWallet: true });
+    const draft = { ...legacy, ...migrated, route: "alternate" };
+    saveCheckoutDraft("first-session", "plan", draft);
     const stored = readDraftProgress("first-session", "plan");
     assert.equal(deleted, "goal-hint-checkout");
     assert.equal(store["goal-hint-payment-draft:v2:old-user"], undefined);
-    assert.equal(stored.includes("private"), false);
-    assert.equal(decodeDraftProgress(stored).planId, "daily");
+    assert.deepEqual(decodeDraftProgress(stored), { ...migrated, route: "alternate" });
     assert.equal(decodeDraftProgress(stored, Date.now() + 31 * 60_000), null);
-    assert.equal(loadCheckoutDraft("first-session", "plan", start).draft.text, "private-message");
-    assert.equal(loadCheckoutDraft("second-session", "plan", start), null);
-    assert.equal(loadCheckoutDraft("first-session", "plan", start), null);
+    assert.deepEqual(loadCheckoutDraft("second-session", "plan", start), start);
+    saveCheckoutDraft("second-session", "plan", draft);
+    assert.deepEqual(loadCheckoutDraft("first-session", "plan", start), start);
     clearProtectedDrafts();
-    saveCheckoutDraft("second-session", "plan", { draft, image: null });
     assert.deepEqual(Object.keys(store), []);
+    assert.deepEqual(loadCheckoutDraft("second-session", "plan", start), start);
   } finally {
     clearProtectedDrafts();
     delete globalThis.sessionStorage;
     delete globalThis.indexedDB;
   }
-});
-
-test("restored payment steps recover safely when choices or evidence are gone", () => {
-  const state = { validPackage: true, methodAvailable: true, external: true, evidencePresent: true };
-  assert.equal(restoredCheckoutStep(3, state), 3);
-  assert.equal(restoredCheckoutStep(3, { ...state, evidencePresent: false }), 2);
-  assert.equal(restoredCheckoutStep(3, { ...state, methodAvailable: false }), 1);
-  assert.equal(restoredCheckoutStep(3, { ...state, validPackage: false }), 0);
-  assert.equal(restoredCheckoutStep(checkoutProviderStep, { ...state, methodAvailable: false }), checkoutProviderStep);
 });
 
 test("purchase list restoration consumes the matching position only after confirmed return", t => {

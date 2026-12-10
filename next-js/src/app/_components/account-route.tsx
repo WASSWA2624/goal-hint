@@ -25,10 +25,10 @@ import { logoutUnconfirmedStatus, memberLandingPath, memberNextPath, memberRetur
 import { matchesHref } from "@/domain/navigation-paths";
 import { publicSupportContactSettings } from "@/domain/public-subscription-settings";
 import { publicContactPageEmail } from "@/domain/contact-page";
-import { effectiveSubscriptionSettings, hasManualPaymentProvider } from "@/domain/subscription-settings";
+import { effectiveSubscriptionSettings } from "@/domain/subscription-settings";
 import { checkoutOpenStatuses } from "@/domain/checkout";
 import { formatSubscriptionExpiry } from "@/domain/subscription-expiry";
-import { accountSection, accountSectionHref, paymentRequestId } from "@/domain/account-navigation";
+import { accountPaymentHref, accountSection, accountSectionHref, paymentRequestId } from "@/domain/account-navigation";
 import { notificationCursor } from "@/domain/account-notifications";
 import { referralReviewCursor } from "@/domain/referral-reviews";
 import { formatPhone } from "@/domain/phone";
@@ -41,7 +41,7 @@ import type { SubscriptionPlanView } from "@/domain/subscription-plans";
 import { getAnalyticsServices } from "@/server/analytics/analytics-http";
 import { getMemberAuthServices, getMemberServices, type MemberAuthServicesSource, type MemberServices, type MemberServicesSource } from "@/server/members/member-http";
 import { createPlansService } from "@/server/members/plans";
-import { memberCookieName, memberTokenHash } from "@/server/members/member-sessions";
+import { memberCookieName } from "@/server/members/member-sessions";
 import { readMemberPageSession } from "@/server/members/member-page-session";
 import { payableCheckoutPlans, subscriptionCheckoutPublished } from "@/server/members/sales-readiness";
 import { ServerThemeUntilHydrated } from "@/styles/provider";
@@ -157,7 +157,7 @@ export function createAccountRoute({ services = getMemberServices, plans = readP
           canReadReferrals && (section === "overview" || section === "referrals") ? resolved.referrals?.read(member).catch(() => null) ?? null : null,
           section === "notifications" ? resolved.notifications?.read(member, notificationBefore).catch(() => null) ?? null : null,
           canReadReferrals && section === "referrals" ? resolved.referralReviews?.member(member, referralReviewCursor(parameters.reviewBefore) ? parameters.reviewBefore as string : undefined).catch(() => null) ?? null : null,
-          section === "payments" ? resolved.checkout?.read(member, exactPaymentId ?? undefined).catch(() => null) ?? null : null,
+          (summarySection || walletSection || section === "payments") ? resolved.checkout?.read(member, exactPaymentId ?? undefined).catch(() => null) ?? null : null,
         ]);
         const queued = view?.codes.filter((code) => codeStatus(code, now) === "queued") ?? [];
         const last = view?.codes.filter((code) => codeStatus(code, now) === "expired").at(-1);
@@ -171,22 +171,26 @@ export function createAccountRoute({ services = getMemberServices, plans = readP
           || !!checkoutView?.requests.some(request => [...checkoutOpenStatuses, "provider-pending"].some(state => state === request.status));
         const salesOpen = mode === "on";
         const checkoutPublished = subscriptionCheckoutPublished(settings, resolved.config.production);
-        const topUpOpen = checkoutPublished && hasManualPaymentProvider(settings);
+        const providerAvailable = (summarySection || walletSection) && !!await resolved.checkout?.canStartFlutterwave?.(settings, member.phone);
+        const topUpOpen = providerAvailable;
+        const providerTopUp = checkoutView?.requests.find(request => request.purpose === "topup" && request.method === "flw" &&
+          ["provider-pending", "cancelled", "rejected", "provider-credit"].includes(request.status));
         const credit = paymentView?.credit ?? null;
         // Existing plan reports remain accessible through closed sales. Top-ups keep their own notice in Wallet.
-        const viewPayment = paymentView
+        const pendingProviderPlan = checkoutView?.requests.find(request => request.purpose === "plan" && request.status === "provider-pending");
+        const viewPayment = !!pendingProviderPlan || (paymentView
           ? [status, paymentView.otherStatus].some(report => report && report.purpose !== "topup" &&
             [...checkoutOpenStatuses, "provider-pending", "superseded", "rejected", "reversed"].some(state => state === report.status))
-          : !!subscription?.paymentPending;
-        const flutterwavePublished = summarySection && !!subscription && !viewPayment
-          && !!await resolved.checkout?.canStartFlutterwave?.(settings, member.phone);
+          : !!subscription?.paymentPending);
+        const flutterwavePublished = summarySection && !!subscription && !viewPayment && providerAvailable;
         const canReadOffers = !!member && !member.blocked && (summarySection && !!subscription && (checkoutPublished || flutterwavePublished) && !viewPayment
           || walletSection && salesOpen && !!credit && (credit.availableBalanceUgx > 0 || credit.autoRenew));
         const offers = canReadOffers ? await plans().catch(() => []) : [];
         const canPurchase = summarySection && (checkoutPublished || flutterwavePublished)
-          && payableCheckoutPlans(offers, checkoutPublished ? settings : null, checkoutPublished ? credit?.availableBalanceUgx ?? 0 : 0, flutterwavePublished).length > 0;
+          && payableCheckoutPlans(offers, checkoutPublished ? credit?.availableBalanceUgx ?? 0 : 0, flutterwavePublished).length > 0;
         const subscriptionAction = viewPayment || canPurchase ? {
-          href: `${memberNextPath("subscribe", returnTo)}#${viewPayment ? "report" : "plans"}`,
+          href: pendingProviderPlan ? accountPaymentHref(locale, pendingProviderPlan.id, returnTo)
+            : `${memberNextPath("subscribe", returnTo)}#${viewPayment ? "report" : "plans"}`,
           label: messages.text(viewPayment ? "account.viewPayment" : activeUntil ? "account.extend"
             : subscription?.expired || last ? "account.renewLabel" : "account.subscribe"),
         } : null;
@@ -225,14 +229,12 @@ export function createAccountRoute({ services = getMemberServices, plans = readP
                 <div><dt>{messages.text("account.expiryLabel")}</dt><dd>{formatSubscriptionExpiry(code.endsAt)}</dd></div>
               </AccountFacts>)}
             </AccountPanel>}
-            {walletSection && <AccountWallet locale={locale} credit={credit} topUpStatus={topUpStatus} contact={contact}
-              phone={member.phone} returnTo={returnTo} topUpOpen={topUpOpen} salesOpen={salesOpen} plans={offers}
+            {walletSection && <AccountWallet locale={locale} credit={credit} topUpStatus={topUpStatus} providerTopUp={providerTopUp ?? null} returnTo={returnTo} topUpOpen={topUpOpen} salesOpen={salesOpen} plans={offers}
               acceptedTerms={paymentView?.acceptedTerms === true} active={!!activeUntil} />}
             {section === "payments" && <AccountPayments key={exactPaymentId} locale={locale} dashboard={dashboard} reports={[status, paymentView?.otherStatus]}
-              contact={{ ...contact, supportEmail: publicContactPageEmail(settings) }} phone={member.phone} returnTo={returnTo}
+              contact={{ ...contact, supportEmail: publicContactPageEmail(settings) }} returnTo={returnTo}
               checkout={checkoutView} paymentId={exactPaymentId} selectedStatus={paymentView?.selectedStatus}
-              direct={checkout} fromCheckout={parameters.from === "checkout"} salesOpen={checkoutPublished} referralsOpen={salesOpen}
-              accessActive={!!activeUntil && Date.parse(activeUntil) > +now} draftScope={memberTokenHash(`purchase-progress:${member.tokenHash}`)} />}
+              direct={checkout} accessActive={!!activeUntil && Date.parse(activeUntil) > +now} />}
             {(section === "phone" || section === "password") && <AccountFormPanel>
               {section === "phone" && <AccountFacts>
                 <div><dt>{messages.text("account.phoneLabel")}</dt><dd>+{formatPhone(member.phone)}</dd></div>

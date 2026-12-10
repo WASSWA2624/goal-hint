@@ -51,7 +51,6 @@ type UserDetailProps = {
   presentation?: "compact-dialog" | "workspace"; network?: MobileNetwork | null;
   initialAction?: UserIndividualAction; onInitialActionDismissed?: () => void; canManagePasswords?: boolean;
   onRefreshDetails?: () => void;
-  onPaymentChanged?: (affectsAccess: boolean) => void;
   onSessionEnded?: () => void;
 };
 
@@ -275,7 +274,7 @@ function workspaceAction(action: UserIndividualAction | undefined): { tab: Tab; 
 }
 
 function WorkspaceUserDetail({ account, plans, action, onDeleted, initialAction, onInitialActionDismissed,
-  canManagePasswords = false, onRefreshDetails, onPaymentChanged, onSessionEnded }: UserDetailProps) {
+  canManagePasswords = false, onRefreshDetails, onSessionEnded }: UserDetailProps) {
   const initial = workspaceAction(initialAction);
   const [tab, setTab] = useState<Tab>(initial.tab);
   const [visited, setVisited] = useState<ReadonlySet<Tab>>(() => new Set([initial.tab]));
@@ -386,11 +385,6 @@ function WorkspaceUserDetail({ account, plans, action, onDeleted, initialAction,
           {...(onSessionEnded ? { onSessionEnded } : {})} /> : <MutedText>Access settings are temporarily unavailable.
           {onRefreshDetails && <TextAction type="button" onClick={onRefreshDetails}>Retry</TextAction>}</MutedText>)}
         {panel("payments", <UserPaymentsTab accountId={account.id} plans={plans} action={action} active={tab === "payments"}
-          onPaymentChanged={affectsAccess => {
-            setCreditRevision(revision => revision + 1);
-            if (onPaymentChanged) onPaymentChanged(affectsAccess);
-            else onRefreshDetails?.();
-          }}
           {...(onSessionEnded ? { onSessionEnded } : {})} />)}
         {panel("credit", <UserCreditTab account={account} active={tab === "credit"} revision={creditRevision}
           {...(onSessionEnded ? { onSessionEnded } : {})} />)}

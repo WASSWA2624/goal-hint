@@ -2,7 +2,7 @@ import "server-only";
 
 import { privacyNotice } from "../../domain/privacy-notice.ts";
 import { hasPublicPhoneSupport, supportContactsOf } from "../../domain/support-contacts.ts";
-import { hasManualPaymentProvider, type ManualPaymentSettings, type SubscriptionSettings } from "../../domain/subscription-settings.ts";
+import type { SubscriptionSettings } from "../../domain/subscription-settings.ts";
 import type { SubscriptionPlanView } from "../../domain/subscription-plans.ts";
 import { termsNotice } from "../../domain/terms-notice.ts";
 
@@ -18,8 +18,7 @@ export function flutterwaveCheckoutPublished(settings: SubscriptionSettings | nu
 }
 
 /** Every visible package must have a usable payment method. */
-export function payableCheckoutPlans(plans: readonly SubscriptionPlanView[], settings: ManualPaymentSettings | null | undefined,
-  availableWalletUgx: number, flutterwaveAvailable = false): readonly SubscriptionPlanView[] {
-  const external = flutterwaveAvailable || hasManualPaymentProvider(settings);
-  return plans.filter(plan => plan.active && (external || plan.priceUgx <= availableWalletUgx));
+export function payableCheckoutPlans(plans: readonly SubscriptionPlanView[], availableWalletUgx: number,
+  flutterwaveAvailable = false): readonly SubscriptionPlanView[] {
+  return plans.filter(plan => plan.active && (flutterwaveAvailable || plan.priceUgx <= availableWalletUgx));
 }

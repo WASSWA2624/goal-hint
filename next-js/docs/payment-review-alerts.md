@@ -1,5 +1,7 @@
 # Community and payment-review alerts
 
+The automatic checkout cutover retires new manual payment review and its alerts. Use the [cutover runbook](deployment/payment-cutover.md) to drain old work. The following notes retain the earlier alert implementation and its device evidence.
+
 Source handover, 3 November 2026. Nothing in this change deploys the application, changes receiving wallets, approves a real receipt, enables outbound delivery or publishes an installer.
 
 ## Behaviour and safeguards

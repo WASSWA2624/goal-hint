@@ -1,6 +1,6 @@
 import "server-only";
 
-import { timingSafeEqual } from "node:crypto";
+import { randomInt, timingSafeEqual } from "node:crypto";
 import { verificationRequestLimit } from "../../domain/member-verification.ts";
 import type { AnalyticsConfig } from "../analytics/analytics-config.ts";
 import type { MemberAccount, Prisma } from "../generated/prisma/client.ts";
@@ -8,6 +8,12 @@ import { takeMemberLimit } from "./rate-limit.ts";
 
 type Purpose = "account" | "reset";
 export const verificationAttemptLimit = 5;
+export const newVerificationCode = () => String(randomInt(1_000_000)).padStart(6, "0");
+
+export function verificationCodeMatches(stored: string, input: unknown, digest: (code: string) => string): boolean {
+  return typeof input === "string" && /^\d{6}$/u.test(input)
+    && timingSafeEqual(Buffer.from(stored, "hex"), Buffer.from(digest(input), "hex"));
+}
 
 /** Previously delivered account or reset codes can be consumed under the account lock until they expire. */
 export function createVerificationCodes(config: Pick<AnalyticsConfig, "key">) {
@@ -21,8 +27,7 @@ export function createVerificationCodes(config: Pick<AnalyticsConfig, "key">) {
       // Survives code replacement, session rotation and network changes; still keep five guesses per code.
       if (!await takeMemberLimit(tx, config, { purpose: `verification-${purpose}-attempts`, value: account.id,
         maximum: verificationAttemptLimit * verificationRequestLimit, windowMs: 15 * 60_000 }, at)) return false;
-      const matched = typeof code === "string" && /^\d{6}$/u.test(code)
-        && timingSafeEqual(Buffer.from(current.codeHash, "hex"), Buffer.from(digest(account, purpose, code), "hex"));
+      const matched = verificationCodeMatches(current.codeHash, code, value => digest(account, purpose, value));
       const attempts = current.attempts + 1;
       await tx.memberVerification.update({ where: { id: current.id }, data: { attempts,
         ...(matched ? { confirmedAt: at, consumedAt: at } : attempts >= verificationAttemptLimit ? { consumedAt: at } : {}) } });

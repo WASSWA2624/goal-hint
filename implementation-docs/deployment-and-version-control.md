@@ -46,7 +46,7 @@ After a release, check `/en/matches`, `/en/slips`, `/en/builder` and any changed
 
 Hosted staging and production load distinct private web env files through the Passenger launcher. Local development and worker settings have separate files. `npm run env:check` validates local layouts, and `npm run env:sync` previews eligible hosted web settings. The latter requires an explicit apply option for writes. Database credential and grant changes, approval records, and football-worker configuration have their own operator procedures. [Environment template](../next-js/.env.example), [runtime policy](../next-js/src/server/config/runtime-policy.ts), [private settings synchronization](../next-js/scripts/sync-hosted-env.mjs), [hosted environment runbook](../next-js/docs/deployment/how-to-deploy.md#update-hosted-web-settings), [payment configuration](payments.md#records-access-and-controls).
 
-Billing feature availability also depends on the target's stored sales and payment settings. An artifact promotion verifies the app build and migrations. Payment collection evidence, payment approval operations, notification-worker setup and wallet or referral activity use their own checks and records. [Hosted Flutterwave settings](../next-js/docs/deployment/how-to-deploy.md#update-hosted-web-settings), [Payments](payments.md), [Wallet and referrals](wallet-and-referrals.md).
+Billing feature availability also depends on the target's stored sales and payment settings. An artifact promotion verifies the app build and migrations. Payment collection evidence, payment approval operations, legacy payment cutover and wallet or referral activity use their own checks and records. [Hosted Flutterwave settings](../next-js/docs/deployment/how-to-deploy.md#update-hosted-web-settings), [Payments](payments.md), [Wallet and referrals](wallet-and-referrals.md).
 
 ## Database and release sequence
 
@@ -659,6 +659,10 @@ Production promoted the same ZIP with SHA-256 `1cff63390efed7663b28a2a4a8d4c6a38
 Migration `20261203150000_business_receipt_email` adds a nullable private field to `SubscriptionSettings`, covered by the existing table grants. Checkout reads the approved **Business receipt email** and sends it as the email in the provider charge payload. [MariaDB migration](../next-js/prisma/mariadb/20261203150000_business_receipt_email.sql), [charge construction](../next-js/src/server/members/checkout.ts), [payment settings](payments.md).
 
 On 3 December, both hosts activated `7f906750`, Next build `q_63tWJC-YUZGjndS5iym`, from ZIP SHA-256 `81a8a927a20b488f015b16fd9a702e6245fe5af4e6e50b5ef118cec76b9ed2a3`. They verified the new field's read and write grants, all 101 migrations and Chrome. Staging verified the registered-number form and completed one UGX 1,000 sandbox authorization with one receipt and access period. Both unsigned webhook probes returned HTTP 401. Production verification covered browser and schema behavior. [Payment verification limits](payments.md#implementation-limits).
+
+### Automatic checkout qualification
+
+The automatic checkout source change adds the `20261210120000_automatic_checkout` schema to both deployment paths. Apply the migration and verify the application role's challenge-table grants before updating readers and writers. Run the legacy inventory and disposition workflow before promotion. Hosted staging must qualify both networks and exact automatic settlement with the opt-in sandbox exercise and private accounting verifier. Yoola transport-fixture evidence and real handset acceptance have separate release records. [Staging qualification](../next-js/docs/deployment/automatic-checkout-qualification.md), [legacy cutover](../next-js/docs/deployment/payment-cutover.md).
 
 ### Classic checkout staging qualification
 

@@ -551,10 +551,6 @@ export function UsersWorkspace({ accounts, detail: initialDetail, plans: seedPla
           <UserDetail key={detail.id} account={detail} plans={plans} action={action} presentation="workspace"
             canManagePasswords={canManagePasswords}
             onRefreshDetails={() => { if (detailTarget.current === detail.id) void loadDetail(detail.id); }} onSessionEnded={endSession}
-            onPaymentChanged={affectsAccess => {
-              if (detailTarget.current === detail.id) void loadDetail(detail.id);
-              if (affectsAccess) void loadDirectory("passive");
-            }}
             {...(requestedDetail && record.action ? { initialAction: record.action, onInitialActionDismissed: dismissAction } : {})}
             onDeleted={() => removeAccount(detail.id)} />
         </DetailRecord> : <RecordCard><RecordScroll><RecordEmpty><UserIcon />

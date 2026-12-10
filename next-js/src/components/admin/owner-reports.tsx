@@ -39,7 +39,6 @@ const archiveStatus = {
 export function OverviewReport({ report }: { report: Report }) {
   const { value } = report;
   const metrics: Metric[] = [
-    { label: "Pending payments", value: value.pending, icon: CardIcon, href: "/admin/payments", attention: !!value.pending },
     { label: "Upload alerts this week", value: value.busy, icon: ImageIcon, href: report.uploadAlertsHref, attention: !!value.busy },
     { label: "Users with active paid access", value: value.active, icon: UserIcon },
     { label: "Revenue today", value: formatUgx(value.todayRevenue), icon: ChartIcon },

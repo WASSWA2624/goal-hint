@@ -2,31 +2,41 @@ import { withProtectedAutomaticDialogs } from "../ui/automatic-modal-state.ts";
 
 const checkoutUnavailable = "Couldn’t complete this action. Try again.";
 
-function providerActionError(action: string, code: unknown, status: number) {
-  if (status === 429) return "Too many attempts. Try again in a minute.";
-  if (action === "check-flutterwave") return "Couldn’t check payment status. Try again.";
-  if (code === "provider-pending") return "Check your pending payment before trying again.";
-  if (code === "provider-closed") return "This payment is closed. Check its status or start a new purchase.";
-  if (code === "quote-changed" || code === "balance-changed") return "The amount changed. Check the new total and try again.";
-  return "Couldn’t open payment. Try again.";
+export class CheckoutActionError extends Error {
+  readonly code: string;
+
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
 }
 
-export async function sendCheckout<T>(body: Record<string, unknown>, image: Blob | null = null, signal?: AbortSignal): Promise<T> {
+function actionError(action: unknown, code: string, status: number, message: unknown) {
+  switch (code) {
+    case "invalid-code": return "This code is incorrect or expired. Check the code or request another one.";
+    case "sms-rate-limit": return "Too many SMS attempts. Try again later or use your registered number.";
+    case "sms-unavailable": return "Couldn’t send the SMS. Try again or use your registered number.";
+    case "payer-unavailable": return "This number is unavailable for checkout. Check the number or choose another payment option.";
+    case "provider-unavailable": return "Mobile Money is temporarily unavailable. Try again.";
+    case "provider-pending": return "Check your pending payment before trying again.";
+    case "provider-closed": return "This payment is closed. Check its status or start a new purchase.";
+    case "quote-changed":
+    case "balance-changed": return "The amount changed. Check the new total and try again.";
+  }
+  if (status === 429) return "Too many attempts. Try again in a minute.";
+  if (action === "check-flutterwave") return "Couldn’t check payment status. Try again.";
+  return typeof message === "string" ? message : checkoutUnavailable;
+}
+
+export async function sendCheckout<T>(body: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
   return withProtectedAutomaticDialogs(async () => {
-    const data = new FormData(); data.set("payload", JSON.stringify(body));
-    if (image) data.set("image", image, "payment.jpg");
-    const response = await fetch("/api/account/checkout", { method: "POST", body: data, credentials: "same-origin", signal: signal ?? null })
+    const response = await fetch("/api/account/checkout", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify(body), credentials: "same-origin", signal: signal ?? null })
       .catch(error => { throw signal?.aborted ? error : new Error(checkoutUnavailable); });
     const result = await response.json().catch(() => { throw new Error(checkoutUnavailable); });
     if (!response.ok) {
-      const action = body.action;
-      const selection = body.selection;
-      const registeredQuote = action === "quote" && typeof selection === "object" && selection !== null
-        && "method" in selection && selection.method === "flw";
-      if (action === "start-flutterwave" || action === "check-flutterwave" || registeredQuote) {
-        throw new Error(providerActionError(action, result?.code, response.status));
-      }
-      throw new Error(typeof result?.message === "string" ? result.message : checkoutUnavailable);
+      const code = typeof result?.code === "string" ? result.code : "";
+      throw new CheckoutActionError(code, actionError(body.action, code, response.status, result?.message));
     }
     return result;
   });

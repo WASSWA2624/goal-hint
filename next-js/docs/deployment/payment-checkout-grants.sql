@@ -4,3 +4,4 @@ GRANT SELECT, INSERT, UPDATE ON `goal_hint_db`.`PaymentReceiptClaim` TO 'goal_hi
 GRANT SELECT, INSERT, UPDATE ON `goal_hint_db`.`PaymentReceiptEvidence` TO 'goal_hint_app'@'application-host';
 GRANT SELECT, INSERT ON `goal_hint_db`.`ReferralCredit` TO 'goal_hint_app'@'application-host';
 GRANT SELECT, INSERT ON `goal_hint_db`.`PaymentEvent` TO 'goal_hint_app'@'application-host';
+GRANT SELECT, INSERT, UPDATE, DELETE ON `goal_hint_db`.`CheckoutPayerChallenge` TO 'goal_hint_app'@'application-host';

@@ -1,4 +1,4 @@
-import { fundingAmounts, type CheckoutQuote, type CheckoutSelection, type CheckoutView } from "@/domain/checkout";
+import { alternatePayerPackageFeeUgx, fundingAmounts, type CheckoutQuote, type CheckoutSelection, type CheckoutView } from "@/domain/checkout";
 import type { ManualPaymentSettings } from "@/domain/subscription-settings";
 
 export const fixtureManualMethods = {
@@ -13,7 +13,9 @@ export const fixtureCheckoutPlans = [
   createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-01T00:00:00Z" }));
 
 export function fixtureCheckoutView(scenario?: string): CheckoutView {
-  return { availableWalletUgx: scenario === "wallet-only" ? 1000 : 0, availableReferralDays: 0, lastMethod: null, requests: [] };
+  const ready = scenario !== "no-payment-method" && scenario !== "wallet-only";
+  return { availableWalletUgx: scenario === "wallet-only" ? 1000 : 0, availableReferralDays: 0, lastMethod: null, requests: [],
+    flutterwaveAvailable: ready, registeredPayerAvailable: ready, alternatePayerAvailable: ready, maskedRegisteredPhone: "+256 ••• ••• 101" };
 }
 
 export function fixtureCheckoutQuote(selection: CheckoutSelection, scenario?: string): CheckoutQuote | null {
@@ -21,12 +23,12 @@ export function fixtureCheckoutQuote(selection: CheckoutSelection, scenario?: st
   if (selection.purpose === "plan" && !plan) return null;
   const { availableWalletUgx, availableReferralDays } = fixtureCheckoutView(scenario);
   const walletUgx = Math.min(selection.walletUgx, availableWalletUgx);
-  const provider = selection.method === "mtn" || selection.method === "airtel" ? selection.method : null;
   const priceUgx = selection.purpose === "topup" ? selection.topUpUgx : plan?.priceUgx ?? 0;
-  return { ...selection, walletUgx, priceUgx, ...fundingAmounts(priceUgx, walletUgx),
+  const totalUgx = priceUgx + (selection.purpose === "plan" && selection.method === "flw" && selection.payerRoute === "alternate"
+    ? alternatePayerPackageFeeUgx : 0);
+  return { ...selection, walletUgx, priceUgx, totalUgx, ...fundingAmounts(totalUgx, walletUgx),
     planName: plan?.name ?? "Account credit", durationDays: plan?.durationDays ?? 0,
     availableWalletUgx, availableReferralDays,
-    recipient: provider ? fixtureManualMethods[`${provider}Number`] : null,
-    recipientName: provider ? fixtureManualMethods[`${provider}Name`] : null,
+    recipient: null, recipientName: null,
     quoteKey: `synthetic:${JSON.stringify(selection)}` };
 }

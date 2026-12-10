@@ -72,9 +72,6 @@ export const PayTextAction = styled(Button)`
   && { background: transparent; padding-inline: var(--gh-spacing-2); font-size: var(--gh-font-emphasis); }
   ${iconSize}
 `;
-export const PayTransferSlot = styled.div`
-  min-inline-size: 0;
-`;
 export const PayMethods = styled.section`
   display: grid; gap: var(--gh-spacing-4); min-inline-size: 0;
   max-inline-size: ${({ theme }) => theme.layout.formMaxWidth};
@@ -141,32 +138,10 @@ export const PayRewards = styled.div`
   > p { flex: 1; }
   > button { padding-inline: 0; font-size: var(--gh-font-secondary); }
 `;
-export const PayTransfer = styled.section`
-  display: grid; gap: var(--gh-spacing-2); min-inline-size: 0;
-  ${iconSize}
-`;
-export const PayTransferCard = styled.div`
-  display: grid; gap: var(--gh-spacing-1); min-inline-size: 0; padding: var(--gh-spacing-3) var(--gh-spacing-4);
-  background: ${({ theme }) => theme.color.section};
-  border-block-start: var(--gh-size-0_75) solid ${({ theme }) => theme.color.link};
-`;
-export const PayTransferHeading = styled(PayNote)`
-  display: flex; align-items: center; gap: var(--gh-spacing-2);
-`;
 export const PayAmount = styled.p`
   && { margin-block-start: var(--gh-spacing-1); }
   font-size: var(--gh-font-displaySmall); line-height: var(--gh-leading-heading);
   font-weight: ${({ theme }) => theme.typography.weight.heavy}; font-variant-numeric: tabular-nums;
   letter-spacing: var(--gh-tracking-tight); overflow-wrap: anywhere;
   + p { margin-block-start: var(--gh-spacing-2); }
-`;
-export const PayRecipient = styled.div`
-  display: grid; gap: var(--gh-spacing-2); min-inline-size: 0; padding: var(--gh-spacing-3) var(--gh-spacing-4);
-  background: ${({ theme }) => theme.color.section};
-`;
-export const PayRecipientDetails = styled.dl`
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gh-spacing-3); margin: 0;
-  dt { color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-secondary); }
-  dd { margin: 0; overflow-wrap: anywhere; font-weight: ${({ theme }) => theme.typography.weight.bold}; }
-  [data-pay-recipient] { font-variant-numeric: tabular-nums; }
 `;

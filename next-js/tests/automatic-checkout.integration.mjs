@@ -1,0 +1,253 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import { paidDatabase } from "./helpers/paid-database.mjs";
+import { MysqlServerUnavailableError } from "./helpers/mysql-instance.mjs";
+import { createAuthenticatedTestSessions } from "./helpers/member-fixtures.mjs";
+import { silentPaymentNotifications } from "./helpers/payment-notification-fixtures.mjs";
+import { createAccessCodes } from "../src/server/members/access-codes.ts";
+import { createCheckout } from "../src/server/members/checkout.ts";
+import { createFlutterwaveClient } from "../src/server/members/flutterwave.ts";
+import { createFlutterwaveReturnHandler } from "../src/server/members/flutterwave-http.ts";
+import { createYoolaMessaging } from "../src/server/members/yoola-messaging.ts";
+
+test("automatic checkout on isolated MySQL", { timeout: 600_000 }, async t => {
+  let fixture;
+  try { fixture = await paidDatabase(); }
+  catch (error) {
+    if (!(error instanceof MysqlServerUnavailableError)) throw error;
+    t.skip(error.message);
+    return;
+  }
+  t.after(() => fixture.close());
+  t.diagnostic("isolated MySQL migrations and application grants are ready");
+  const { database, config, root } = fixture;
+  let time = Date.parse("2026-12-10T09:00:00Z"), number = 100, nextTransaction = 2000;
+  const now = () => time, at = new Date(time);
+  const pass = minutes => { time += minutes * 60_000; };
+  const authorization = "https://checkout-v2.dev-flutterwave.com/captcha/verify/2363:synthetic/transaction";
+  const sessions = createAuthenticatedTestSessions({ database, config, now });
+  async function member(phone = `256772001${++number}`) {
+    return sessions.verify((await sessions.signIn(phone, "unknown")).token);
+  }
+  async function fund(account, amountUgx) {
+    const service = createAccessCodes({ database, now, notifications: silentPaymentNotifications });
+    assert.equal((await service.adjustCredit(account.accountId, amountUgx, "Checkout fixture", "test")).status, "saved");
+  }
+  async function successful(result) {
+    const outcome = await result;
+    assert.equal(outcome.ok, true, outcome.message);
+    return outcome.value;
+  }
+  const start = (selection, quote, network = "mtn", requestKey = randomUUID()) => ({
+    selection, requestKey, quoteKey: quote.quoteKey, confirmed: true, network, origin: "http://localhost:3000",
+  });
+  const verified = new Map(), charges = [], messages = [];
+  let deliveryFails = false, transportInterrupted = false;
+  const sms = createYoolaMessaging({ env: { YOOLA_SMS_API_KEY: "fixture" }, fetch: async (url, init) => {
+    assert.equal(url, "https://yoolasms.com/api/v1/send");
+    const message = JSON.parse(init.body);
+    if (deliveryFails) return Response.json({ status: "failed" }, { status: 503 });
+    messages.push({ phone: message.phone, code: message.message.match(/\b\d{6}\b/u)?.[0] });
+    return Response.json({ status: "queued" });
+  } });
+  const client = createFlutterwaveClient("fixture", "sandbox", async (url, init) => {
+    if (init.method === "POST") {
+      charges.push(JSON.parse(init.body));
+      if (transportInterrupted) throw new Error("Interrupted fixture transport");
+      return Response.json({ status: "success", meta: { authorization: { mode: "redirect", redirect: authorization } } });
+    }
+    const result = verified.get(url.searchParams.get("tx_ref"))
+      ?? [...verified.values()].find(record => url.pathname === `/v3/transactions/${record.id}/verify`);
+    return result ? Response.json({ status: "success", data: result }) : new Response(null, { status: 404 });
+  });
+  const checkout = createCheckout({ database, config, sms, now, flutterwave: { client, checkoutReady: true, mode: "sandbox" } });
+  const plans = [["Starter", 1100], ["Basic", 2200], ["Pro", 5500]].map(([name, priceUgx], index) =>
+    ({ id: randomUUID(), name, priceUgx, sortOrder: index + 1, durationDays: 7, active: true, createdAt: at, updatedAt: at }));
+  await database.query(tx => tx.subscriptionSettings.create({ data: { id: 1, paywallMode: "on", updatedAt: at, updatedBy: "test" } }));
+  await database.query(tx => tx.subscriptionPlan.createMany({ data: plans }));
+  await root.query("UPDATE SubscriptionSettings SET businessReceiptEmail = 'receipts@example.test' WHERE id = 1");
+
+  const selection = (plan = plans[0], patch = {}) => ({
+    purpose: "plan", planId: plan.id, method: "flw", payerRoute: "registered", topUpUgx: 0, walletUgx: 0, referralDays: 0, ...patch,
+  });
+  const inputFor = async (who, choice, network) => start(choice, await successful(checkout.quote(who, choice)), network);
+  const verifyCode = (who, input, challengeId, code = messages.at(-1)?.code) =>
+    checkout.verifyFlutterwaveCode(who, input, { challengeId, code });
+  const deliver = async (who, input, phone) => successful(checkout.sendFlutterwaveCode(who, input, phone));
+  function providerRecord(request, patch = {}) {
+    const verifiedRecord = { id: ++nextTransaction, tx_ref: request.id, status: "successful", amount: request.amountToSend,
+      charged_amount: request.amountToSend, currency: "UGX", ...patch };
+    verified.set(request.id, verifiedRecord);
+    return verifiedRecord;
+  }
+  const paymentRows = id => database.query(async tx => ({
+    receipt: await tx.paymentReceipt.findMany({ where: { intendedSubmissionId: id } }),
+    period: await tx.accessCode.count({ where: { paymentSubmissionId: id } }),
+    entries: await tx.walletEntry.findMany({ where: { OR: [{ paymentSubmissionId: id }, { accessCode: { paymentSubmissionId: id } }] },
+      select: { kind: true, amountUgx: true } }),
+    row: await tx.paymentSubmission.findUniqueOrThrow({ where: { id } }),
+  }));
+
+  await t.test("all catalogue totals, route switching, and registered-number base checkout", async () => {
+    const who = await member();
+    const otherCountry = await member("254712000123");
+    const availability = await checkout.read(otherCountry);
+    assert.equal(availability.flutterwaveAvailable, true);
+    assert.equal(availability.registeredPayerAvailable, false);
+    assert.equal(availability.alternatePayerAvailable, true);
+    assert.equal((await checkout.quote(otherCountry, selection())).code, "payer-unavailable");
+    for (const plan of plans) {
+      const base = await successful(checkout.quote(who, selection(plan)));
+      const alternate = await successful(checkout.quote(who, selection(plan, { payerRoute: "alternate" })));
+      assert.equal(base.totalUgx, plan.priceUgx);
+      assert.equal(alternate.priceUgx, plan.priceUgx);
+      assert.equal(alternate.totalUgx, plan.priceUgx + 100);
+      assert.equal((await successful(checkout.quote(who, selection(plan)))).quoteKey, base.quoteKey);
+      assert.notEqual(alternate.quoteKey, base.quoteKey);
+    }
+    const input = await inputFor(who, selection());
+    const { request } = await successful(checkout.startFlutterwave(who, input));
+    assert.equal(charges.at(-1).phone_number, `+${who.phone}`);
+    assert.equal(charges.at(-1).amount, 1100);
+    assert.equal(messages.length, 0);
+    assert.equal(request.maskedPayerPhone, `ending ${who.phone.slice(-3)}`);
+    assert.equal(JSON.stringify(request).includes(who.phone), false);
+    providerRecord(request);
+    await checkout.checkFlutterwave(who, request.id);
+    assert.equal((await paymentRows(request.id)).period, 1);
+  });
+
+  await t.test("session- and attempt-bound code starts one exact split charge and grants one period", async () => {
+    const who = await member(), other = await member();
+    await fund(who, 750);
+    const before = charges.length;
+    const registered = await successful(checkout.quote(who, selection(plans[1], { walletUgx: 750 })));
+    assert.equal(registered.amountToSend, 1450);
+    const input = await inputFor(who, selection(plans[1], { payerRoute: "alternate", walletUgx: 750 }), "airtel");
+    const phone = "256752001201", challenge = await deliver(who, input, phone);
+    assert.equal(messages.at(-1).phone, phone);
+    assert.equal(challenge.maskedPhone, "ending 201");
+    assert.equal((await checkout.startFlutterwave(who, input)).code, "invalid-code");
+    assert.equal((await verifyCode(other, input, challenge.challengeId)).ok, false);
+    assert.equal((await verifyCode({ ...who, tokenHash: other.tokenHash }, input, challenge.challengeId)).ok, false);
+    assert.equal((await verifyCode(who, { ...input, requestKey: randomUUID() }, challenge.challengeId)).code, "invalid-code");
+    const wrong = messages.at(-1).code === "000000" ? "111111" : "000000";
+    assert.equal((await verifyCode(who, input, challenge.challengeId, wrong)).code, "invalid-code");
+    assert.equal(charges.length, before);
+    const { request } = await successful(verifyCode(who, input, challenge.challengeId));
+    assert.equal(charges.length, before + 1);
+    assert.equal(charges.at(-1).amount, 1550);
+    assert.equal(charges.at(-1).network, "AIRTEL");
+    assert.equal(charges.at(-1).phone_number, `+${phone}`);
+    assert.equal(charges.at(-1).tx_ref, request.id);
+    assert.equal(request.totalUgx, 2300);
+    assert.equal(request.priceUgx, 2200);
+    assert.equal((await checkout.read(who)).availableWalletUgx, 0);
+    assert.equal((await successful(verifyCode(who, input, challenge.challengeId))).request.id, request.id);
+    assert.equal(charges.length, before + 1);
+    providerRecord(request, { charged_amount: 1551 });
+    assert.equal((await checkout.reconcileFlutterwave(request.id)).status, "provider-pending");
+    providerRecord(request, { currency: "KES" });
+    assert.equal((await checkout.reconcileFlutterwave(request.id)).status, "provider-pending");
+    providerRecord(request, { tx_ref: randomUUID() });
+    assert.equal((await checkout.reconcileFlutterwave(request.id)).status, "provider-pending");
+    assert.equal((await paymentRows(request.id)).period, 0);
+    const approved = providerRecord(request);
+    await Promise.all([checkout.reconcileFlutterwave(request.id), checkout.reconcileFlutterwave(request.id, String(approved.id)),
+      checkout.checkFlutterwave(who, request.id)]);
+    const settled = await paymentRows(request.id);
+    assert.equal(settled.receipt.length, 1);
+    assert.equal(settled.receipt[0].amountUgx, 1550);
+    assert.equal(settled.period, 1);
+    assert.deepEqual(settled.entries, [{ kind: "purchase", amountUgx: -750 }]);
+    assert.equal(settled.row.reservationActive, false);
+    assert.equal(settled.row.payerRoute, "alternate");
+    assert.equal(settled.row.claimedAmountUgx, 1550);
+    assert.equal((await checkout.read(who)).maskedRegisteredPhone, `ending ${who.phone.slice(-3)}`);
+  });
+
+  await t.test("delivery failure, resend, number change, expiry and a stale quote do not start a charge", async () => {
+    const who = await member(), before = charges.length;
+    const choice = selection(plans[2], { payerRoute: "alternate" }), input = await inputFor(who, choice);
+    deliveryFails = true;
+    assert.equal((await checkout.sendFlutterwaveCode(who, input, "256772001203")).code, "sms-unavailable");
+    const failed = await database.query(tx => tx.checkoutPayerChallenge.findUniqueOrThrow({ where: { requestKey: input.requestKey } }));
+    assert.equal(failed.sentAt, null);
+    assert.equal((await verifyCode(who, input, failed.id, "123456")).code, "invalid-code");
+    deliveryFails = false;
+    pass(2);
+    let challenge = await deliver(who, input, "256772001203");
+    const initial = challenge;
+    pass(2);
+    challenge = await deliver(who, input, "256772001203");
+    assert.notEqual(challenge.challengeId, initial.challengeId);
+    assert.equal((await verifyCode(who, input, initial.challengeId)).code, "invalid-code");
+    await successful(checkout.changeFlutterwaveNumber(who, input.requestKey));
+    assert.equal((await verifyCode(who, input, challenge.challengeId)).code, "invalid-code");
+    pass(2);
+    challenge = await deliver(who, input, "256772001204");
+    pass(6);
+    assert.equal((await verifyCode(who, input, challenge.challengeId)).code, "invalid-code");
+    challenge = await deliver(who, input, "256772001204");
+    await database.query(tx => tx.subscriptionPlan.update({ where: { id: plans[2].id }, data: { priceUgx: 5700 } }));
+    assert.equal((await verifyCode(who, input, challenge.challengeId)).code, "quote-changed");
+    assert.equal(charges.length, before);
+    assert.equal((await successful(checkout.quote(who, choice))).totalUgx, 5800);
+  });
+
+  await t.test("exact alternate top-up credits once and immediate wallet checkout keeps the base price", async () => {
+    const who = await member();
+    const choice = selection(plans[0], { purpose: "topup", planId: null, topUpUgx: 2000, payerRoute: "alternate" });
+    const input = await inputFor(who, choice);
+    const challenge = await deliver(who, input, "256772001205");
+    const { request } = await successful(verifyCode(who, input, challenge.challengeId));
+    assert.equal(request.amountToSend, 2000);
+    assert.match(charges.at(-1).redirect_url, /\.topup$/u);
+    providerRecord(request);
+    await Promise.all([checkout.reconcileFlutterwave(request.id), checkout.reconcileFlutterwave(request.id)]);
+    const rows = await paymentRows(request.id);
+    assert.equal(rows.receipt.length, 1);
+    assert.equal(rows.period, 0);
+    assert.deepEqual(rows.entries, [{ kind: "topup", amountUgx: 2000 }]);
+    const callback = new URL(charges.at(-1).redirect_url);
+    const returnHandler = createFlutterwaveReturnHandler(async () => ({ checkout, config }));
+    const response = await returnHandler(new Request(callback), callback.pathname.split("/").at(-1));
+    const destination = new URL(response.headers.get("location"), callback.origin);
+    assert.equal(destination.searchParams.get("add"), "credit");
+    assert.equal(destination.searchParams.get("payment"), request.id);
+    const wallet = selection(plans[0], { method: "wallet", walletUgx: 1100 });
+    const quote = await successful(checkout.quote(who, wallet));
+    assert.equal(quote.totalUgx, 1100);
+    assert.equal(quote.amountToSend, 0);
+    assert.equal((await successful(checkout.confirm(who, wallet, randomUUID(), quote.quoteKey, true))).status, "approved");
+    assert.equal((await checkout.read(who)).availableWalletUgx, 900);
+  });
+
+  await t.test("uncertain starts keep a split hold, verified failure releases it, and late exact cash is preserved", async () => {
+    const who = await member();
+    await fund(who, 1100);
+    const choice = selection(plans[1], { walletUgx: 1100 }), input = await inputFor(who, choice);
+    const before = charges.length;
+    transportInterrupted = true;
+    assert.equal((await checkout.startFlutterwave(who, input)).code, "provider-pending");
+    transportInterrupted = false;
+    pass(31);
+    const { request } = await successful(checkout.startFlutterwave(who, input));
+    assert.equal(charges.length, before + 1);
+    assert.equal(request.status, "provider-pending");
+    assert.equal((await checkout.read(who)).availableWalletUgx, 0);
+    providerRecord(request, { status: "cancelled", charged_amount: 0 });
+    assert.equal((await checkout.reconcileFlutterwave(request.id)).status, "cancelled");
+    assert.equal((await paymentRows(request.id)).period, 0);
+    const wallet = selection(plans[0], { method: "wallet", walletUgx: 1100 });
+    const quote = await successful(checkout.quote(who, wallet));
+    await successful(checkout.confirm(who, wallet, randomUUID(), quote.quoteKey, true));
+    providerRecord(request);
+    assert.equal((await checkout.reconcileFlutterwave(request.id)).status, "provider-credit");
+    const rows = await paymentRows(request.id);
+    assert.equal(rows.receipt.length, 1);
+    assert.equal(rows.period, 0);
+    assert.deepEqual(rows.entries, [{ kind: "overpayment", amountUgx: 1100 }]);
+  });
+});

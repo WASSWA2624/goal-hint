@@ -2,6 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { checkoutOpenStatuses, checkoutRules, fundingAmounts } from "../../domain/checkout.ts";
 import { validMobilePhone } from "../../domain/phone-mobile.ts";
+import { maskPhone } from "../../domain/phone.ts";
 import { receiptEvidenceValidation } from "../../domain/checkout-evidence.ts";
 import { auditTextErrors } from "./audit.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
@@ -70,7 +71,7 @@ export function createCheckoutReview(database: DatabaseRuntime, now = Date.now) 
     async detail(id: string, includeEvents = true, accountId?: string) {
       return database.query(async tx => {
         const row = await tx.paymentSubmission.findUnique({ where: accountId ? { id_accountId: { id, accountId } } : { id },
-          select: { workflowVersion: true, revision: true, walletUgx: true,
+          select: { workflowVersion: true, method: true, claimedAmountUgx: true, revision: true, walletUgx: true,
           referralDays: true, receivingNumber: true, reservationActive: true, reservationUntil: true, priceUgx: true, status: true } });
         if (!row || row.workflowVersion !== 2) return null;
         const claims = await tx.paymentReceiptClaim.findMany({ where: { submissionId: id }, orderBy: [{ createdAt: "asc" }, { id: "asc" }],
@@ -79,9 +80,17 @@ export function createCheckoutReview(database: DatabaseRuntime, now = Date.now) 
             submission: { select: { imageSha256: true, screenshot: { select: { submissionId: true } } } },
             evidence: { select: { id: true, createdAt: true } } } });
         const verifiedUgx = claims.reduce((sum, c) => sum + (!c.withdrawn && c.receipt.verifiedAt && !c.receipt.disputed && c.receipt.intendedSubmissionId === id ? c.receipt.amountUgx ?? 0 : 0), 0);
-        return { ...row, verifiedUgx, ...fundingAmounts(row.priceUgx, row.walletUgx, verifiedUgx),
-          claims: claims.map(({ submission, ...claim }) => ({ ...claim, validation: receiptEvidenceValidation(claim.original, claim.corrections), legacyImage: !!submission.screenshot,
-            imageIsLegacy: !!submission.screenshot && claim.imageSha256 === submission.imageSha256 })),
+        const checkoutTotal = row.method === "flw" ? row.claimedAmountUgx + row.walletUgx : row.priceUgx;
+        return { ...row, verifiedUgx, ...fundingAmounts(checkoutTotal, row.walletUgx, verifiedUgx),
+          claims: claims.map(({ submission, ...claim }) => ({
+            ...claim,
+            ...(row.method === "flw" ? {
+              payerPhone: claim.payerPhone ? maskPhone(claim.payerPhone) : null,
+              receipt: { ...claim.receipt, senderPhone: claim.receipt.senderPhone ? maskPhone(claim.receipt.senderPhone) : null },
+            } : {}),
+            validation: receiptEvidenceValidation(claim.original, claim.corrections), legacyImage: !!submission.screenshot,
+            imageIsLegacy: !!submission.screenshot && claim.imageSha256 === submission.imageSha256,
+          })),
           events: includeEvents ? await tx.paymentEvent.findMany({ where: { submissionId: id }, orderBy: { createdAt: "desc" }, take: 100 }) : [] };
       });
     },

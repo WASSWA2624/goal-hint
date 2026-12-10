@@ -17,6 +17,7 @@ const routes = Object.fromEntries(fixtureStates.map(state => [state, createSubsc
     const noPaymentMethod = sales === "production-no-payment-method";
     return { ...services, settings: noPaymentMethod && settings.settings
       ? { ...settings, settings: { ...settings.settings, contactPhone: "256700000903", mtnEnabled: false, airtelEnabled: false } } : settings,
+      ...(noPaymentMethod && { checkout: services.checkout && { ...services.checkout, flutterwaveReady: false } }),
       config: { ...services.config, production: sales === "production" || noPaymentMethod } };
   },
   plans: async () => fixtureCheckoutPlans,

@@ -20,7 +20,6 @@ import { adminSectionIcons } from "@/components/admin/admin-section-icons";
 import { accountSectionIcons } from "./account-navigation";
 import { media } from "@/styles/theme";
 import { MemberSignOut } from "./member-controls";
-import { getPendingPaymentsSnapshot, getServerPendingPaymentsSnapshot, subscribePendingPayments } from "@/components/admin/pending-payments";
 import { ensureMemberSession, getAdminSessionSnapshot, getMemberSessionSnapshot, getMemberSignOutSnapshot, getServerAdminSessionSnapshot,
   getServerMemberSessionSnapshot, getServerMemberSignOutSnapshot, subscribeMemberSession } from "./member-session";
 
@@ -179,10 +178,8 @@ function AccountMenu({ locale, phone, administrator }: { locale: string; phone: 
 }
 
 function AdminPaymentsLink() {
-  const count = useSyncExternalStore(subscribePendingPayments, getPendingPaymentsSnapshot, getServerPendingPaymentsSnapshot);
-  const label = count === null ? "Payments" : count === 0 ? "Payments, none awaiting review" : `${count} payment${count === 1 ? "" : "s"} awaiting review`;
-  return <AuthLink href="/admin/payments?tab=pending" prefetch={false} aria-label={label} title={label} data-admin-payments-link>
-    <CardIcon /><span>Payments</span>{count !== null && count > 0 && <strong aria-live="polite" aria-atomic="true">{count > 99 ? "99+" : count}</strong>}
+  return <AuthLink href="/admin/payments" prefetch={false} aria-label="Payments" title="Payments" data-admin-payments-link>
+    <CardIcon /><span>Payments</span>
   </AuthLink>;
 }
 

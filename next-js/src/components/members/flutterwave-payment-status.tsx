@@ -25,21 +25,29 @@ export function FlutterwavePaymentStatus({ locale, request, settings, first, bus
   checkoutClosed: boolean; onCheck: () => void; onChoose?: (() => void) | undefined; embedded?: boolean; manageHref?: string; error?: string;
 }) {
   const m = createMessages(locale);
+  const credited = request.status === "provider-credit";
   const [title, description] = copy[request.status as keyof typeof copy] ?? copy["provider-pending"];
   const pending = request.status === "provider-pending";
+  const resolving = pending && request.verifiedUgx > 0;
   const failed = request.status === "rejected";
   const checkable = pending || request.status === "cancelled";
-  const resume = checkable && request.checkoutUrl && validFlutterwaveCheckoutUrl(request.checkoutUrl) ? request.checkoutUrl : null;
+  const resume = checkable && !resolving && request.checkoutUrl && validFlutterwaveCheckoutUrl(request.checkoutUrl) ? request.checkoutUrl : null;
   const choose = onChoose;
   const help = failed ? flutterwavePaymentHelp(settings, request) : null;
   return <CheckoutPanel as={embedded ? "div" : undefined} id={first ? "report" : undefined} data-checkout-status={request.status} aria-busy={busy}>
     {!embedded && <><header role="status">
-      <h2>{m.text(title)}</h2>
+      <h2>{credited ? "Payment credited to wallet" : m.text(title)}</h2>
       <p>{m.text("subscribe.referenceLabel")} <strong>{request.reference}</strong></p>
     </header>
-    <p>{request.planName} · {formatUgx(request.priceUgx)}</p></>}
+    <p>{request.planName} · {formatUgx(request.totalUgx ?? request.priceUgx)}</p></>}
+    {request.maskedPayerPhone && <p data-payment-payer>{request.payerNetwork === "mtn" ? "MTN Mobile Money"
+      : request.payerNetwork === "airtel" ? "Airtel Money" : "Mobile Money"} · {request.maskedPayerPhone}</p>}
+    {request.walletUgx > 0 && !embedded && <p>Wallet contribution {formatUgx(request.walletUgx)} · Cash due {formatUgx(request.amountToSend)}</p>}
+    {(credited || request.status === "approved" && request.purpose === "topup") &&
+      <p>{formatUgx(request.verifiedUgx)} was added to your wallet.</p>}
     {checkoutClosed && pending && <p>{m.text("checkout.flutterwave.checkoutClosed")}</p>}
-    {description && <p>{m.text(description)}</p>}
+    {resolving ? <p>We verified your payment and are resolving the settlement. Contact support if you need help.</p>
+      : !credited && description && <p>{m.text(description)}</p>}
     {request.status === "approved" && request.endsAt && <p>{m.text("checkout.flutterwave.approved", { time: formatPeriodEnd(new Date(request.endsAt)) })}</p>}
     {(checkable || choose || manageHref) && <CheckoutActions>
       {checkable && <Button type="button" variant="secondary" disabled={busy} onClick={onCheck}>{m.text("checkout.flutterwave.checkStatus")}</Button>}
@@ -51,7 +59,7 @@ export function FlutterwavePaymentStatus({ locale, request, settings, first, bus
     </CheckoutActions>}
     {error && <p role="alert">{error}</p>}
     <CheckoutSupport settings={settings} context={{ stage: "status", purpose: request.purpose, planName: request.planName,
-      amountUgx: request.priceUgx, reference: request.reference, status: request.status }} />
+      amountUgx: request.amountToSend, reference: request.reference, status: request.status }} />
     {help?.email && <div><ActionLink href={help.email} variant="quiet" data-analytics-ignore><MailIcon />{m.text("subscribe.emailAdmin")}</ActionLink></div>}
   </CheckoutPanel>;
 }

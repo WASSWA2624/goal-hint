@@ -29,7 +29,6 @@ import { FactList } from "./desk-styles";
 import { RecordBack, RecordBody, RecordCard, RecordDetailHead, RecordDetails, RecordEmpty, RecordFeedback, RecordFooter, RecordItem,
   RecordItemTitle, RecordList, RecordListFooter, RecordListScroll, RecordRowContent, RecordScroll, RecordWorkspace, useRecordView } from "./record-workspace";
 import { RecordFormDialog, RecordPrimaryAction, RecordToolbar } from "./record-toolbar";
-import { refreshPendingPayments } from "./pending-payments";
 import { useAdminRefresh } from "./use-admin-refresh";
 import { NetworkChoice } from "./network-choice";
 import { balancedCodePresentation, codePresentation } from "./code-presentation-styles";
@@ -68,7 +67,6 @@ export function useCodeAction(onChanged?: (saved: SavedAction) => Promise<void>,
             try { await onChanged({ path, body }); }
             catch { setMessage("The change was saved, but the latest data could not be loaded. Refresh to update this screen."); }
           }
-          if (!options?.localOnly && path.startsWith("/api/admin/payments/")) void refreshPendingPayments(true);
           // Invalidate server-seeded history entries while retaining the current view if revalidation fails.
           if (!options?.localOnly && options?.refreshRoute !== false) refreshAdmin();
         }

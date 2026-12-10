@@ -7,8 +7,11 @@ const source = new URL('../src/', import.meta.url).href;
 const modules = {
   'next/headers': 'export const cookies = async () => ({ get() {} }); export const headers = async () => new Headers();',
   '@/components/members/member-controls': exportsFor(['MemberNavigationRecovery']),
-  '@/components/members/subscribe-controls': exportsFor(['SubscribeFlow', 'SubscribeIntro', 'SubscribeLayout']),
-  '@/components/members/payment-status': exportsFor(['ApprovalRefresh', 'PaymentStatusCard']),
+  '@/components/members/subscribe-controls': exportsFor(['SubscribeIntro', 'SubscribeLayout']),
+  '@/components/members/checkout-flow': exportsFor(['CheckoutFlow']),
+  '@/components/members/checkout-parts': exportsFor(['CheckoutPanel', 'CheckoutSupport']),
+  '@/components/members/subscription-return': exportsFor(['SubscriptionReturn']),
+  '@/components/members/payment-status': exportsFor(['ApprovalRefresh']),
   '@/components/members/subscription-summary-card': exportsFor(['SubscriptionSummaryCard']),
   '@/components/members/free-trial-control': exportsFor(['FreeTrialControl']),
   '@/components/ui/controls': exportsFor(['ButtonLink']),
@@ -33,15 +36,17 @@ const { createSubscribeRoute } = await import('../src/app/_components/subscribe-
 const member = { accountId: 'member', tokenHash: 'session', phone: '256700000000', blocked: false, administrator: false };
 const subscription = { activeUntil: '2026-11-01T09:00:00Z', paymentPending: false, creditUgx: 0, autoRenew: false, renewsFromCredit: false };
 const plans = [{ id: 'active', active: true, priceUgx: 5_000 }, { id: 'inactive', active: false, priceUgx: 5_000 }];
-const paymentSettings = { ...defaultSubscriptionSettings, mtnEnabled: true, mtnNumber: '256770000001', mtnName: 'Test payee' };
+const paymentSettings = defaultSubscriptionSettings;
 const payment = { acceptedTerms: true, status: null, credit: null };
+const hosted = { availableWalletUgx: 0, availableReferralDays: 0, lastMethod: null, requests: [],
+  flutterwaveAvailable: true, registeredPayerAvailable: true, alternatePayerAvailable: true };
 const props = { locale: 'en', searchParams: Promise.resolve({}) };
 const nodes = element => !element || typeof element !== 'object' ? [] : [element, ...[element.props?.children].flat().flatMap(nodes)];
 function route({ identity = member, mode = 'on', status = async () => subscription, offers = async () => plans, view = async () => payment, checkout } = {}) {
   return createSubscribeRoute({ plans: offers, services: async () => ({ config: { production: false },
     settings: { settings: { ...paymentSettings, paywallMode: mode } }, sessions: { verify: async () => identity },
     codes: { subscriptionStatus: status }, payments: { view },
-    ...(checkout ? { checkout: { read: checkout } } : {}),
+    ...(checkout ? { checkout: { read: checkout, flutterwaveReady: true, flutterwaveMode: 'sandbox' } } : {}),
   }) });
 }
 
@@ -50,28 +55,28 @@ test('subscription, plans and payment reads start together after verified identi
   const pending = new Promise(resolve => { release = resolve; });
   const started = [];
   const read = (name, value) => async () => { started.push(name); await pending; return value; };
-  const rendering = route({ status: read('subscription', subscription), offers: read('plans', plans), view: read('payments', payment) })(props);
+  const rendering = route({ status: read('subscription', subscription), offers: read('plans', plans), view: read('payments', payment), checkout: read('checkout', hosted) })(props);
   await new Promise(setImmediate);
-  assert.deepEqual(started, ['subscription', 'plans', 'payments'], 'No independent stored read should wait for another.');
+  assert.deepEqual(started, ['subscription', 'plans', 'payments', 'checkout'], 'No independent stored read should wait for another.');
   release();
-  const flow = nodes(await rendering).find(node => node.type?.name === 'SubscribeFlow');
+  const flow = nodes(await rendering).find(node => node.type?.name === 'CheckoutFlow');
   assert.deepEqual(flow.props.plans, [plans[0]]);
-  assert.deepEqual(flow.props.view, payment);
+  assert.deepEqual(flow.props.initialView, hosted);
   assert.equal(flow.props.account.id, member.accountId);
 });
 
 test('wallet top-ups open checkout independently of subscription packages and link back to Wallet', async () => {
-  const checkout = { availableWalletUgx: 0, availableReferralDays: 0, lastMethod: null, requests: [] };
+  const checkout = hosted;
   const topUpProps = { locale: 'en', searchParams: Promise.resolve({ add: 'credit', return: '/en/matches' }) };
   const tree = nodes(await route({ checkout: async () => checkout, offers: async () => assert.fail('Top-ups do not need packages') })(topUpProps));
-  const flow = tree.find(node => node.type?.name === 'SubscribeFlow');
-  assert.equal(flow.props.startWithTopUp, true);
+  const flow = tree.find(node => node.type?.name === 'CheckoutFlow');
+  assert.equal(flow.props.topUp, true);
   assert.deepEqual(flow.props.plans, []);
-  assert.deepEqual(flow.props.view, { ...payment, checkout });
+  assert.deepEqual(flow.props.initialView, checkout);
   assert.ok(tree.some(node => node.type?.name === 'ButtonLink' && node.props.href === '/en/account?section=wallet&return=%2Fen%2Fmatches'));
 
-  const legacy = nodes(await route()(topUpProps)).find(node => node.type?.name === 'SubscribeFlow');
-  assert.deepEqual(legacy.props.plans, [plans[0]]);
+  const legacy = nodes(await route()(topUpProps)).find(node => node.type?.name === 'CheckoutFlow');
+  assert.equal(legacy, undefined);
 });
 
 test('subscription reads retain signed-out, blocked, closed and administrator guards', async () => {
@@ -95,8 +100,8 @@ test('a failed optional read settles all work and preserves the unavailable stat
   assert.equal(finished, false, 'All reads settle before rendering so late work cannot mutate the projection.');
   finishPayment();
   const tree = nodes(await rendering);
-  assert.equal(tree.some(node => node.type?.name === 'SubscribeFlow'), false);
-  assert.ok(tree.some(node => node.props?.role === 'status'));
+  assert.equal(tree.some(node => node.type?.name === 'CheckoutFlow'), false);
+  assert.ok(tree.some(node => node.type?.name === 'CheckoutUnavailable'));
   assert.equal(tree.find(node => node.type?.name === 'ApprovalRefresh').props.refreshAt, subscription.activeUntil);
   assert.doesNotMatch(JSON.stringify(tree), /private pricing failure/);
 });

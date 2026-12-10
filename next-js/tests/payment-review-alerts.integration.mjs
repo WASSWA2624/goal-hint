@@ -6,6 +6,8 @@ import { MysqlServerUnavailableError } from "./helpers/mysql-instance.mjs";
 import { createAuthenticatedTestSessions } from "./helpers/member-fixtures.mjs";
 import { createCheckout } from "../src/server/members/checkout.ts";
 import { createCheckoutReview } from "../src/server/admin/checkout-review.ts";
+import { reconcileReviewEvent } from "../src/server/members/payment-review-events.ts";
+import { seedLegacyCheckout } from "./helpers/legacy-checkout-fixture.mjs";
 import { createReviewAlertRegistry, reviewAlertFeed } from "../src/server/admin/payment-alerts.ts";
 import { createReviewAlertWorker } from "../src/server/admin/payment-alert-worker.ts";
 import { memberTokenHash } from "../src/server/members/member-sessions.ts";
@@ -44,12 +46,8 @@ test("atomic reviewer events, endpoint security and retries on real MySQL", { ti
   assert.equal(await database.query(tx => tx.paymentAlertEndpoint.count()), 1);
   const checkout = createCheckout({ database, config, now }), review = createCheckoutReview(database, now);
   const selection = { purpose: "plan", planId, method: "mtn", walletUgx: 0, referralDays: 0, topUpUgx: 0 };
-  const proof = { transactionId: "TEST-REVIEW-12345", amountUgx: 5000, payerPhone: "256700000123", paidAt: at().toISOString(), warningsAccepted: true,
-    original: { text: "Synthetic receipt for test only", extracted: {} } };
-  const quote = await checkout.quote(customer.identity, selection), key = randomUUID();
-  assert.equal(quote.ok, true);
   await t.test("failed/internal submissions create no external review events", async () => {
-    assert.equal((await checkout.confirm(customer.identity, selection, key, quote.value.quoteKey, false, proof)).ok, false);
+    assert.equal((await checkout.quote(customer.identity, selection)).code, "payment-retired");
     assert.equal(await database.query(tx => tx.paymentReviewEvent.count()), 0);
     const wallet = await member();
     const codes = createAccessCodes({ database, now, notifications: silentPaymentNotifications });
@@ -58,16 +56,11 @@ test("atomic reviewer events, endpoint security and retries on real MySQL", { ti
     assert.equal((await checkout.confirm(wallet.identity, funded, randomUUID(), q.value.quoteKey, true)).ok, true);
     assert.equal(await database.query(tx => tx.paymentReviewEvent.count()), 0);
   });
-  const saved = await checkout.confirm(customer.identity, selection, key, quote.value.quoteKey, true, proof);
-  assert.equal(saved.ok, true, saved.message);
-  const id = saved.value.id;
-  await t.test("report and retry commit one logical event; identical attachment is a no-op", async () => {
-    assert.equal(await database.query(tx => tx.paymentReviewEvent.count({ where: { paymentId: id } })), 1);
-    assert.equal((await checkout.confirm(customer.identity, selection, key, quote.value.quoteKey, true, proof)).value.id, id);
-    const previous = await review.detail(id);
-    await checkout.attach(customer.identity, id, proof);
-    await checkout.attach(customer.identity, id, proof);
-    assert.equal((await review.detail(id)).revision, previous.revision);
+  const { id } = await seedLegacyCheckout(database, { who: customer.identity, planId, at: at() });
+  const historicEvent = action => database.transaction(tx => reconcileReviewEvent(tx, id, action, at()));
+  await historicEvent("receipt_attached");
+  await t.test("a retried historical review event remains unique", async () => {
+    await historicEvent("receipt_attached");
     assert.equal(await database.query(tx => tx.paymentReviewEvent.count({ where: { paymentId: id } })), 1);
     assert.equal(await database.query(tx => tx.accessCode.count({ where: { paymentSubmissionId: id } })), 0);
   });
@@ -94,17 +87,20 @@ test("atomic reviewer events, endpoint security and retries on real MySQL", { ti
     assert.equal((await database.query(tx => tx.paymentAlertDelivery.findFirst())).status, "accepted");
     await worker.run(); assert.equal(calls.length, 2);
   });
-  await t.test("correction closes obsolete alerts; explicit resubmission creates one new event", async () => {
+  await t.test("historical correction and resubmission keep alert audit identity", async () => {
     const detail = await review.detail(id);
     const correction = await review.act(id, { action: "request-correction", revision: detail.revision, reason: "Synthetic correction request" }, "test");
     assert.equal(correction.ok, true, correction.message);
+    await historicEvent("correction_requested");
     assert.equal((await reviewAlertFeed(database, admin.hash, config, at())).events.length, 0);
-    assert.equal((await checkout.attach(customer.identity, id, proof)).ok, true);
-    assert.equal((await checkout.attach(customer.identity, id, proof)).ok, true);
+    await database.query(tx => tx.paymentSubmission.update({ where: { id }, data: { status: "pending", revision: { increment: 1 } } }));
+    await historicEvent("receipt_attached");
+    await historicEvent("receipt_attached");
     assert.equal(await database.query(tx => tx.paymentReviewEvent.count({ where: { paymentId: id } })), 2);
     assert.equal((await reviewAlertFeed(database, admin.hash, config, at())).events.length, 1);
     const current = await review.detail(id);
     assert.equal((await review.act(id, { action: "reject-checkout", revision: current.revision, reason: "Synthetic rejected receipt" }, "test")).ok, true);
+    await historicEvent("rejected");
     await worker.run(); assert.equal(calls.filter(call => !call.payload.resolved).length, 2, "resolved events never dispatch as new reports");
     assert.equal(calls.at(-1).payload.resolved, true, "the same canonical event clears its obsolete OS alert");
   });

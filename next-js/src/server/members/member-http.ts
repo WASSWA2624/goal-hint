@@ -23,6 +23,7 @@ import { createAccountNotifications, type AccountNotificationsService } from "./
 import { createReferralReviews, type ReferralReviews } from "./referral-reviews.ts";
 import { createCheckout, type Checkout } from "./checkout.ts";
 import { createFlutterwaveClient } from "./flutterwave.ts";
+import { createYoolaMessaging } from "./yoola-messaging.ts";
 import { getRuntimePolicy } from "../config/runtime-policy.ts";
 import { createPasswordRecovery, type PasswordRecovery } from "./password-recovery.ts";
 import { createMemberCommunity, type MemberCommunity } from "./member-community.ts";
@@ -78,7 +79,7 @@ export async function getMemberServices({ freshSettings = false }: { freshSettin
     referralReviews: database && keyed ? createReferralReviews({ database, config }) : null,
     passwordRecovery: database && keyed ? createPasswordRecovery({ database, config }) : null,
     community: database && keyed ? createMemberCommunity({ database }) : null,
-    checkout: database && keyed ? createCheckout({ database, config, ...(flutterwave ? { flutterwave } : {}) }) : null,
+    checkout: database && keyed ? createCheckout({ database, config, ...(flutterwave ? { flutterwave } : {}), sms: createYoolaMessaging() }) : null,
     offer: database ? () => readOffer(database) : null };
 }
 
