@@ -62,7 +62,7 @@ export function memberStore({ instant, settings = {} }) {
   const plan = { id: randomUUID(), name: "Weekly", durationDays: 7, priceUgx: 5000, active: true };
   let state = { memberAccount: [account], subscriptionPlan: [plan], paymentSubmission: [], accessCode: [], ownerAuditEvent: [], memberSession: [],
     paymentScreenshot: [], walletEntry: [], accountMove: [], paymentNotificationOutbox: [], memberVerification: [], memberPasswordResetRequest: [],
-    paymentReceipt: [], paymentReceiptClaim: [], paymentReceiptEvidence: [], referralCredit: [], paymentEvent: [],
+    paymentReceipt: [], paymentReceiptClaim: [], paymentReceiptEvidence: [], checkoutPayerChallenge: [], referralCredit: [], paymentEvent: [],
     memberReferral: [], memberNotification: [], communicationDelivery: [], slipConfiguration: [],
     referralReviewCase: [], referralReviewEvidence: [], referralReviewEvent: [], referralGrantReversal: [],
     subscriptionSettings: [{ ...defaultSubscriptionSettings, id: 1, updatedAt: new Date(instant), ...settings }] };

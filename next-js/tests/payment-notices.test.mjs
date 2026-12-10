@@ -72,13 +72,19 @@ test("terminal retention removes closed rows after 7/30 days and retains every o
   assert.deepEqual(s.state.paymentNotificationOutbox.map(row => row.id).sort(), rows.slice(3).map(row => row.id).sort());
 });
 
-test("erasure removes delivery history and intents atomically while keeping financial decisions", async () => {
+test("erasure removes delivery history, intents and payer challenges atomically while keeping financial decisions", async () => {
   const s = setup(); s.report(); await s.enqueue();
-  const otherAccountId = randomUUID();
+  const otherAccountId = randomUUID(), otherChallengeId = randomUUID();
+  s.state.checkoutPayerChallenge.push(
+    { id: randomUUID(), accountId: s.account.id, phone: "256700000222" },
+    { id: randomUUID(), accountId: otherAccountId, phone: s.account.phone },
+    { id: otherChallengeId, accountId: otherAccountId, phone: "256700000333" },
+  );
   s.state.memberPasswordResetRequest.push({ id: randomUUID(), accountId: s.account.id }, { id: randomUUID(), accountId: otherAccountId });
   s.state.communicationDelivery.push({ id: randomUUID(), accountId: s.account.id }, { id: randomUUID(), accountId: otherAccountId });
   assert.equal((await createUsers(s.database, s.now).action(s.account.id, "erase", null, owner)).status, "saved");
   assert.deepEqual(s.state.communicationDelivery.map(row => row.accountId), [otherAccountId]);
+  assert.deepEqual(s.state.checkoutPayerChallenge.map(row => row.id), [otherChallengeId]);
   assert.equal(s.state.paymentNotificationOutbox.length, 0); assert.equal(s.state.paymentSubmission.length, 1);
   assert.deepEqual(s.state.memberPasswordResetRequest.map(row => row.accountId), [otherAccountId]);
 });
