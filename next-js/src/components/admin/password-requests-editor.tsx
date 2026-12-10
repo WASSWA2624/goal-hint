@@ -5,6 +5,7 @@ import styled from "styled-components";
 import { ButtonLink, SelectInput } from "@/components/ui/controls";
 import { CriteriaDialog, CriteriaDialogButton } from "@/components/ui/criteria-dialog";
 import { KeyIcon } from "@/components/ui/icons";
+import { RadioGroup } from "@/components/ui/radio-group";
 import { SearchBar } from "@/components/ui/search-bar";
 import { ShowMore } from "@/components/ui/show-more";
 import { appendUniqueRecords, useAppendRequest } from "@/components/ui/use-append-request";
@@ -35,6 +36,9 @@ const unavailable = "Password requests are temporarily unavailable. Try again.";
 const detailUnavailable = "This password request is temporarily unavailable. Try again.";
 const readDeadlineMs = 30_000;
 const defaultQuery: PasswordRequestListQuery = { search: "", status: "all" };
+const defaultOwnershipMethod = "whatsapp";
+const ownershipMethodOptions = Object.entries(passwordRequestOwnershipMethods)
+  .map(([value, label]) => ({ value: value as PasswordRequestOwnershipMethod, label }));
 type ReadKind = "list" | "detail";
 
 function RequestTime({ value }: { value: string }) {
@@ -105,7 +109,7 @@ export function PasswordRequestsEditor({ initialRequestId }: { initialRequestId?
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
-  const [method, setMethod] = useState<PasswordRequestOwnershipMethod>("call");
+  const [method, setMethod] = useState<PasswordRequestOwnershipMethod>(defaultOwnershipMethod);
   const [channel, setChannel] = useState<PasswordRequestSentChannel>("sms");
   const [confirmed, setConfirmed] = useState(false);
   const reading = useRef<Partial<Record<ReadKind, AbortController>>>({});
@@ -300,6 +304,7 @@ export function PasswordRequestsEditor({ initialRequestId }: { initialRequestId?
 
   function openConfirmation(event: MouseEvent<HTMLButtonElement>, action: ConfirmationAction, generation: number) {
     confirmationTrigger.current = event.currentTarget;
+    if (action === "ownership") setMethod(defaultOwnershipMethod);
     setConfirmed(false);
     setError("");
     setNotice("");
@@ -469,9 +474,7 @@ export function PasswordRequestsEditor({ initialRequestId }: { initialRequestId?
             </SelectInput>
             <CheckField><input type="checkbox" checked={confirmed} disabled={saving} onChange={event => setConfirmed(event.target.checked)} />I manually sent the password reset message using this channel.</CheckField>
           </> : <>
-            <SelectInput label="How you verified ownership" value={method} onChange={event => setMethod(event.target.value as PasswordRequestOwnershipMethod)} disabled={saving}>
-              {Object.entries(passwordRequestOwnershipMethods).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </SelectInput>
+            <RadioGroup label="How you verified ownership" value={method} options={ownershipMethodOptions} onChange={setMethod} disabled={saving} />
             <CheckField><input type="checkbox" checked={confirmed} disabled={saving} onChange={event => setConfirmed(event.target.checked)} />I independently contacted the registered phone and confirmed that its owner requested this reset.</CheckField>
           </>}
         {error && <FieldError role="alert">{error}</FieldError>}
