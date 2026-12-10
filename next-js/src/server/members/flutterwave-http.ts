@@ -87,25 +87,27 @@ export function createFlutterwaveReturnHandler(services: MemberServicesSource = 
     const attempt = flutterwaveReference.safeParse(target?.reference);
     if (!target || !attempt.success) return empty(400);
     const reference = attempt.data;
-    const { returnTo, state } = target;
+    const { returnTo, state, topUp } = target;
     const txRef = query.get("tx_ref"), transaction = query.get("transaction_id");
     if (txRef !== null && txRef !== reference || transaction !== null && !flutterwaveTransactionId.safeParse(transaction).success)
       return empty(400);
     let result: { requestId: string; status: string } | null = null;
     try {
       const { checkout, config } = await services();
-      if (!validFlutterwaveReturn(reference, returnTo, state, config.key)) return empty(403);
+      if (!validFlutterwaveReturn(reference, returnTo, state, config.key, topUp)) return empty(403);
       if (checkout) {
         try { result = await checkout.reconcileFlutterwave(reference, transaction ?? undefined); }
         catch { /* The status page can reconcile a transient provider failure. */ }
       }
     } catch { return empty(503); }
     const next = new URL(memberNextPath("subscribe", returnTo, undefined, !!returnTo), request.url);
+    if (topUp) next.searchParams.set("add", "credit");
     next.searchParams.set("payment", result?.requestId ?? reference);
     // Standard can report an abandoned checkout as failed with only the reference.
     // Browser status supplies UI guidance. Reconciliation uses provider verification.
     const status = query.get("status");
-    if ((status === "cancelled" || status === "failed") && result?.status !== "approved") next.searchParams.set("paymentStatus", "cancelled");
+    if ((status === "cancelled" || status === "failed") && result?.status !== "approved" && result?.status !== "provider-credit")
+      next.searchParams.set("paymentStatus", "cancelled");
     return redirect(`${next.pathname}${next.search}`);
   };
 }

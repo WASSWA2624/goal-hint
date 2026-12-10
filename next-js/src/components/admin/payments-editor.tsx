@@ -6,12 +6,10 @@ import { ShowMore } from "@/components/ui/show-more";
 import { SelectMenu } from "@/components/ui/select-menu";
 import { AppendResponseError, appendUniqueRecords, useAppendRequest } from "@/components/ui/use-append-request";
 import { useDesktopLayout } from "@/components/ui/use-desktop-layout";
-import { stopReviewSound } from "./payment-alert-sound";
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { CheckIcon, ChevronLeftIcon } from "@/components/ui/icons";
 import { goHistoryBack } from "@/components/navigation/context-history";
-import { checkoutOpenStatuses } from "@/domain/checkout";
 import { formatPhone } from "@/domain/phone";
 import { defaultPaymentFilters, maximumPaymentQueuePage, paymentProviderLabels, paymentQueueStatusLabels, paymentStatusLabels, type PaymentFilters } from "@/domain/payment-queue-filters";
 import { formatUgx, type SubscriptionPlanView } from "@/domain/subscription-plans";
@@ -21,18 +19,15 @@ import { CheckField } from "./admin-form";
 import { ActionNotices, useCodeAction } from "./code-tools";
 import { NetworkChip } from "./network-chip";
 import { PaymentReview, type PaymentRecovery } from "./payment-review";
-import { getPendingPaymentsSnapshot, getServerPendingPaymentsSnapshot, refreshPendingPayments, subscribePendingPayments } from "./pending-payments";
-import { useAdminRefresh } from "./use-admin-refresh";
 import { paymentSortOptions, readPaymentSort, sortPayments, type PaymentSort } from "./payment-order";
 import { CheckoutReview } from "./checkout-review";
-import { PaymentFeedback, PaymentHead, PaymentLayout, QueueBar, QueueEmpty, QueueFilters, QueueFooter, QueuePanel, ReviewBack, ReviewSection,
+import { PaymentFeedback, PaymentHead, PaymentLayout, QueueBar, QueueEmpty, QueueFilters, QueuePanel, ReviewBack, ReviewSection,
   TicketItem, TicketTray } from "./payment-styles";
 import { RecordItemTitle, RecordRowContent } from "./record-workspace";
 
-const openStatuses: readonly string[] = checkoutOpenStatuses;
 const messages = createMessages("en");
 type PaymentAppend = Readonly<{ scope: string; page: number; payments: PaymentQueue["payments"];
-  continuation: PaymentQueueCursor | null; nextPendingId: string | undefined }>;
+  continuation: PaymentQueueCursor | null }>;
 const ticketDate = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Kampala", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 /** Day and time only: the review header carries the full EAT timestamp. */
 function ticketTime(instant: string) {
@@ -42,7 +37,7 @@ function ticketTime(instant: string) {
 
 function paymentParams(filters: PaymentFilters, sort: PaymentSort, search = "", page = 1) {
   const params = new URLSearchParams();
-  if (filters.statuses.join(",") !== "pending") params.set("status", filters.statuses.join(","));
+  if (filters.statuses.join(",") !== "all") params.set("status", filters.statuses.join(","));
   if (filters.providers.join(",") !== "all") params.set("provider", filters.providers.join(","));
   if (sort !== "queue") params.set("sort", sort);
   if (search.trim()) params.set("search", search.trim());
@@ -57,10 +52,9 @@ function paymentQueueHref(filters: PaymentFilters, sort: PaymentSort, search?: s
 
 function isPaymentBatch(value: unknown): value is PaymentQueue & { continuation: PaymentQueueCursor | null } {
   if (!value || typeof value !== "object") return false;
-  const { payments, continuation, nextPendingId } = value as Partial<PaymentQueue>;
+  const { payments, continuation } = value as Partial<PaymentQueue>;
   return (continuation === null || typeof continuation?.id === "string" && typeof continuation.submittedAt === "string"
     && Number.isFinite(Date.parse(continuation.submittedAt)))
-    && (nextPendingId === undefined || typeof nextPendingId === "string")
     && Array.isArray(payments) && payments.every(payment => typeof payment?.id === "string" && typeof payment.status === "string"
       && typeof payment.reference === "string" && Number.isFinite(Date.parse(payment.submittedAt)) && Array.isArray(payment.checks));
 }
@@ -81,32 +75,22 @@ function restoreQueueFocus(id?: string) {
   (document.querySelector<HTMLElement>(`[data-payment-row="${CSS.escape(id ?? "")}"]`) ?? document.getElementById("payment-queue-title"))?.focus({ preventScroll: true });
 }
 
-/** Payment decisions share one queue; only the selected report mounts a review form. */
+/** Keep the selected payment visible while loading details or updating filters. */
 export function PaymentsEditor({ queue, plans, filters, sort, initialPaymentId }: {
   queue: PaymentQueue; plans: readonly SubscriptionPlanView[]; filters: PaymentFilters; sort: PaymentSort; initialPaymentId?: string;
 }) {
   const router = useRouter(), [navigating, startNavigation] = useTransition();
-  const mutation = useCodeAction(), [refreshMessage, setRefreshMessage] = useState("");
-  const { refreshing, refresh: refreshAdmin } = useAdminRefresh(setRefreshMessage);
-  const [checkoutBusy, setCheckoutBusy] = useState(false);
-  const action = { ...mutation, busy: mutation.busy || checkoutBusy || refreshing || navigating };
-  const liveCount = useSyncExternalStore(subscribePendingPayments, getPendingPaymentsSnapshot, getServerPendingPaymentsSnapshot);
+  const mutation = useCodeAction();
+  const action = { ...mutation, busy: mutation.busy || navigating };
   const desktop = useDesktopLayout();
   const [selectedId, setSelectedId] = useState<string | null>(initialPaymentId ?? queue.payments[0]?.id ?? "");
   const filtersId = useId(), [filtersOpen, setFiltersOpen] = useState(false);
   const [filterDraft, setFilterDraft] = useState(filters);
   const [detailOpen, setDetailOpen] = useState(!!initialPaymentId);
-  const [completed, setCompleted] = useState<Record<string, { status: string; version: number }>>({});
-  const [queueSnapshot, setQueueSnapshot] = useState({ queue, version: 0 });
-  const version = queueSnapshot.version + Number(queueSnapshot.queue !== queue);
-  if (queueSnapshot.queue !== queue) setQueueSnapshot({ queue, version });
   const [added, setAdded] = useState<PaymentAppend | null>(null);
   const [recoveries, setRecoveries] = useState<Record<string, PaymentRecovery>>({});
   const [actionReference, setActionReference] = useState(""), [opened, setOpened] = useState(!!initialPaymentId);
   const focusNext = useRef(false), backButton = useRef<HTMLButtonElement>(null);
-  const [dirtyId, setDirtyId] = useState<string>();
-  const [reviewFocused, setReviewFocused] = useState(false);
-  const refreshedCount = useRef<number | null>(null);
   const lastHash = useRef<string | null>(null);
   const queueOrigin = useRef<{ url: string; id: string; scrollTop: number }>(null);
   const queueScroll = useRef<HTMLOListElement>(null);
@@ -126,25 +110,13 @@ export function PaymentsEditor({ queue, plans, filters, sort, initialPaymentId }
   const tail = added?.scope === scope ? added : null;
   const continuation = tail ? tail.continuation : queue.continuation;
   const lastPage = tail?.page ?? page;
-  const loaded = useMemo(() => appendUniqueRecords(sortPayments(queue.payments, sort), tail?.payments ?? [], payment => payment.id),
+  const payments = useMemo(() => appendUniqueRecords(sortPayments(queue.payments, sort), tail?.payments ?? [], payment => payment.id),
     [queue.payments, sort, tail]);
-  const payments = useMemo(() => loaded.filter(payment => completed[payment.id]?.status !== payment.status), [loaded, completed]);
   const selected = selectedId === null ? undefined : payments.find(payment => payment.id === selectedId) ?? payments[0];
-  const selectedKey = selected?.id, index = selected ? payments.indexOf(selected) : -1;
+  const selectedKey = selected?.id;
   const reviewing = detailOpen && !!selected;
-  const nextPending = payments.slice(index + 1).find(payment => payment.status === "pending")
-    ?? payments.slice(0, Math.max(0, index)).find(payment => payment.status === "pending");
-  const following = tail ? tail.nextPendingId : queue.nextPendingId;
-  const nextPagePending = !nextPending && following && following !== selectedKey && completed[following]?.status !== "pending" ? following : undefined;
-  const pendingCount = useMemo(() => Math.max(0,
-    queue.pendingCount - loaded.filter(payment => completed[payment.id]?.version === version
-      && completed[payment.id]?.status === payment.status && openStatuses.includes(payment.status)).length),
-  [queue.pendingCount, loaded, completed, version]);
-  const queueChanged = liveCount !== null && liveCount !== pendingCount;
   const singleStatus = filters.statuses.length === 1 ? filters.statuses[0] : undefined;
-  const showsPending = filters.statuses.includes("pending") || filters.statuses.includes("all");
-  const filteredStatus = singleStatus !== "pending", filteredProvider = !filters.providers.includes("all");
-  const showActivity = showsPending && queueChanged;
+  const filteredStatus = singleStatus !== "all", filteredProvider = !filters.providers.includes("all");
   const searchParams = paymentParams(filters, sort);
 
   useEffect(() => {
@@ -181,22 +153,14 @@ export function PaymentsEditor({ queue, plans, filters, sort, initialPaymentId }
   }, [desktop, reviewing]);
 
   useEffect(() => {
-    if (!queueChanged) { refreshedCount.current = null; return; }
-    if (!showsPending || action.busy || !desktop && reviewing || reviewFocused || filtersOpen || dirtyId && dirtyId === selectedKey
-      || refreshedCount.current === liveCount) return;
-    refreshedCount.current = liveCount;
-    refreshAdmin();
-  }, [action.busy, desktop, dirtyId, filtersOpen, liveCount, queueChanged, refreshAdmin, reviewFocused, reviewing, selectedKey, showsPending]);
-
-  useEffect(() => {
     const readHash = () => {
       const id = window.location.hash.slice(1);
       if (lastHash.current === id) return;
       const previous = lastHash.current;
       lastHash.current = id;
-      if (loaded.some(payment => payment.id === id)) { setSelectedId(id); setDetailOpen(true); setOpened(true); }
+      if (payments.some(payment => payment.id === id)) { setSelectedId(id); setDetailOpen(true); setOpened(true); }
       else if (!id && previous) {
-        setDetailOpen(false); setDirtyId(undefined);
+        setDetailOpen(false);
         if (!queueOrigin.current) requestAnimationFrame(() => restoreQueueFocus(previous));
       }
     };
@@ -206,7 +170,7 @@ export function PaymentsEditor({ queue, plans, filters, sort, initialPaymentId }
       window.removeEventListener("hashchange", readHash);
       window.removeEventListener("popstate", readHash);
     };
-  }, [loaded]);
+  }, [payments]);
 
   useEffect(() => {
     if (!focusNext.current || !desktop && action.busy) return;
@@ -244,36 +208,13 @@ export function PaymentsEditor({ queue, plans, filters, sort, initialPaymentId }
     if (push) {
       queueOrigin.current = { url: window.location.href, id: payment.id, scrollTop: queueScroll.current?.scrollTop ?? 0 };
     }
-    stopReviewSound();
-    focusNext.current = !desktop; setSelectedId(payment.id); setDetailOpen(true); setOpened(true);
+      focusNext.current = !desktop; setSelectedId(payment.id); setDetailOpen(true); setOpened(true);
     locationFor(payment.id, push);
   }
   function back() {
     if (queueOrigin.current) { goHistoryBack(); return; }
-    setDetailOpen(false); setDirtyId(undefined); locationFor("");
+    setDetailOpen(false); locationFor("");
     requestAnimationFrame(() => restoreQueueFocus(selectedKey));
-  }
-  function resolved(id: string, approved = false) {
-    stopReviewSound();
-    setDirtyId(undefined);
-    if (selected) setCompleted(shown => ({ ...shown, [id]: { status: selected.status, version } }));
-    const next = approved ? nextPending : payments.find(payment => payment.id !== id);
-    if (approved && nextPagePending) {
-      const params = paymentParams(filters, sort, queue.search, page);
-      params.set("focus", nextPagePending);
-      void refreshPendingPayments(true);
-      if (desktop) startNavigation(() => router.push(`/admin/payments?${params}`, { scroll: false }));
-      else {
-        focusNext.current = true;
-        // Replace the review entry so Back still returns to the queue the reviewer opened.
-        startNavigation(() => router.replace(`/admin/payments?${params}#${nextPagePending}`, { scroll: false }));
-      }
-      return true;
-    }
-    if (!next && !desktop && queueOrigin.current) { back(); return; }
-    focusNext.current = true;
-    setSelectedId(next?.id ?? (approved ? null : "")); setDetailOpen(!!next);
-    locationFor(next?.id ?? "");
   }
   function navigate(nextFilters: PaymentFilters, nextSort: PaymentSort, search = queue.search, page?: number) {
     const href = paymentQueueHref(nextFilters, nextSort, search, page);
@@ -283,7 +224,7 @@ export function PaymentsEditor({ queue, plans, filters, sort, initialPaymentId }
     queueOrigin.current = null;
     if (queueScroll.current) queueScroll.current.scrollTop = 0;
     setSelectedId(current => current ?? "");
-    setDetailOpen(false); setDirtyId(undefined); setRefreshMessage("");
+    setDetailOpen(false);
     startNavigation(() => router.push(href, { scroll: false }));
   }
   function appendQueue() {
@@ -303,16 +244,16 @@ export function PaymentsEditor({ queue, plans, filters, sort, initialPaymentId }
       if (signal.aborted) return;
       if (!isPaymentBatch(batch) || (batch.continuation?.id === continuation.id && batch.continuation.submittedAt === continuation.submittedAt)) throw new Error();
       setAdded(current => ({
-        scope, page: next, continuation: batch.continuation, nextPendingId: batch.nextPendingId,
+        scope, page: next, continuation: batch.continuation,
         payments: appendUniqueRecords(current?.scope === scope ? current.payments : [], sortPayments(batch.payments, sort), payment => payment.id),
       }));
     });
   }
   const feedback = { ...action, notice: action.notice && `${actionReference ? `${actionReference} · ` : ""}${action.notice}`,
-    message: refreshMessage || (action.message && `${actionReference ? `${actionReference} · ` : ""}${action.message}`) };
+    message: action.message && `${actionReference ? `${actionReference} · ` : ""}${action.message}` };
 
   return <PaymentLayout aria-busy={action.busy || undefined} data-payments-editor data-payment-mobile-queue={!reviewing || undefined}
-    data-mobile-refresh-blocked={action.busy || refreshing || append.loading || Boolean(dirtyId && dirtyId === selectedKey) || undefined}
+    data-mobile-refresh-blocked={action.busy || append.loading || undefined}
     data-layout="balanced" data-analytics-ignore>
     <PaymentHead $reviewing={reviewing}>
       <h1>Payments</h1>
@@ -351,11 +292,11 @@ export function PaymentsEditor({ queue, plans, filters, sort, initialPaymentId }
     </PaymentHead>
     {(feedback.notice || feedback.message) && <PaymentFeedback id="payment-feedback" tabIndex={-1} aria-label="Payment result"><ActionNotices action={feedback} /></PaymentFeedback>}
     <QueuePanel aria-labelledby="payment-queue-title" $reviewing={reviewing}>
-      <h2 id="payment-queue-title" tabIndex={-1}>{singleStatus && singleStatus !== "all" ? `${paymentQueueStatusLabels[singleStatus]} queue` : "Payment queue"}</h2>
+      <h2 id="payment-queue-title" tabIndex={-1}>{singleStatus && singleStatus !== "all" ? `${paymentQueueStatusLabels[singleStatus]} payments` : "Payment history"}</h2>
       {payments.length ? <TicketTray ref={queueScroll} $opened={opened} data-payment-queue-scroll tabIndex={0} aria-label="Payment list">{payments.map(payment => {
         const network = payment.final?.network || payment.network;
         const payer = payment.receiptSummary?.payerPhone ?? payment.payerPhone;
-        const phone = payer ? `+${formatPhone(payer)}` : "Payer not provided";
+        const phone = payer?.startsWith("ending ") ? payer : payer ? `+${formatPhone(payer)}` : "Payer not provided";
         const amount = payment.receiptSummary ? payment.receiptSummary.amount : payment.final?.amount ?? payment.amount;
         const amountText = amount === null ? "—" : formatUgx(amount);
         const packageName = payment.purpose === "topup" ? "Credit top-up" : payment.planName;
@@ -375,19 +316,13 @@ export function PaymentsEditor({ queue, plans, filters, sort, initialPaymentId }
           messages={messages} loading={append.loading} failed={append.failed} retryable={append.retryable} onShowMore={appendQueue} /></li>}
       </TicketTray> : <QueueEmpty data-payment-empty><CheckIcon /><strong>{queue.search || filteredProvider ? "No matching payments" : singleStatus === "pending" ? "No payments waiting" : "No payments here yet"}</strong>
       </QueueEmpty>}
-      {showActivity && <QueueFooter data-payment-queue-footer>
-        <span role="status" data-payment-queue-updated>New queue activity</span>
-      </QueueFooter>}
     </QueuePanel>
-    <ReviewSection id="payment-review" aria-label="Review payment" tabIndex={-1} $reviewing={reviewing}
-      onFocusCapture={event => setReviewFocused(event.target !== event.currentTarget)}
-      onBlurCapture={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setReviewFocused(false); }}
-      onChangeCapture={() => setDirtyId(selectedKey)}>
-      {selected?.workflowVersion === 2 ? <CheckoutReview key={desktop ? "checkout" : selected.id} payment={selected} hasNext={!!(nextPending || nextPagePending)} busy={action.busy} onBusyChange={setCheckoutBusy}
-        onResolved={approved => { if (!resolved(selected.id, approved)) refreshAdmin(); }} /> : selected ? <PaymentReview key={desktop ? "legacy" : selected.id} payment={selected} plans={plans} action={action} recovery={recoveries[selected.id]}
-        hasNext={!!(nextPending || nextPagePending)} nextAcrossPages={!!nextPagePending}
-        onStart={() => { setRefreshMessage(""); setActionReference(selected.reference); }} onResolved={approved => resolved(selected.id, approved)}
-        onRecovery={value => setRecoveries(shown => ({ ...shown, [selected.id]: value }))} /> : <QueueEmpty data-payment-review-empty><CheckIcon /><strong>No payment selected</strong><span>Choose another status or clear the filters.</span></QueueEmpty>}
+    <ReviewSection id="payment-review" aria-label="Payment details" tabIndex={-1} $reviewing={reviewing}>
+      {selected?.workflowVersion === 2 ? <CheckoutReview key={desktop ? "checkout" : selected.id} payment={selected} />
+        : selected ? <PaymentReview key={desktop ? "legacy" : selected.id} payment={selected} plans={plans} action={action} recovery={recoveries[selected.id]}
+          onStart={() => setActionReference(selected.reference)}
+          onRecovery={value => setRecoveries(shown => ({ ...shown, [selected.id]: value }))} />
+        : <QueueEmpty data-payment-review-empty><CheckIcon /><strong>No payment selected</strong><span>Choose another status or clear the filters.</span></QueueEmpty>}
     </ReviewSection>
   </PaymentLayout>;
 }

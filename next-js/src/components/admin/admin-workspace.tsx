@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import styled, { css } from "styled-components";
 import { usePathname } from "next/navigation";
 import { Header, ShellFrame } from "@/components/navigation/shell-styles";
@@ -13,8 +13,6 @@ import { media } from "@/styles/theme";
 import { WorkspaceNavigationLink } from "@/components/ui/workspace-navigation";
 import { adminSectionIcons } from "./admin-section-icons";
 import { getPendingPasswordRequestsSnapshot, getServerPendingPasswordRequestsSnapshot, subscribePendingPasswordRequests } from "./pending-password-requests";
-import { getPendingPaymentsSnapshot, seedPendingPayments, subscribePendingPayments } from "./pending-payments";
-import { watchPendingPaymentTitle } from "./pending-title";
 import { adminSidebarSize, getServerSidebarSnapshot, getSidebarSnapshot, saveSidebarPreference, setSidebarPreference, subscribeSidebarPreference } from "./admin-sidebar-state";
 import { useHorizontalResize, workspaceResizeRail } from "./workspace-resize";
 
@@ -43,12 +41,12 @@ function SectionLinks({ current, onNavigate, collapsed = false }: { current: Adm
 
 function useAdminSection(initialSection?: AdminSection) {
   const pathname = usePathname();
-  return { pathname, current: adminSectionForPath(pathname) ?? initialSection ?? "overview" };
+  return adminSectionForPath(pathname) ?? initialSection ?? "overview";
 }
 
 /** Phones and tablets: the current section names the menu; the list opens below it and closes on a choice, Escape or a tap outside. */
 export function AdminSectionMenu({ initialSection }: { initialSection?: AdminSection }) {
-  const { current } = useAdminSection(initialSection);
+  const current = useAdminSection(initialSection);
   const root = useRef<HTMLDetailsElement>(null);
   const [open, setOpen] = useState(false);
   const dismiss = useCallback(() => closeDetails(root.current, () => setOpen(false)), []);
@@ -70,15 +68,13 @@ export function AdminSectionMenu({ initialSection }: { initialSection?: AdminSec
 }
 
 /**
- * The owner workspace: a section sidebar from desktop up, one section menu on phones, and the page column. Every page
- * keeps the live pending-payments count in its tab title.
+ * The owner workspace provides a desktop section sidebar and a section menu on phones.
  */
-export function AdminWorkspace({ current: initialSection, children, pendingCount }: {
-  current?: AdminSection; children: ReactNode; pendingCount?: number;
+export function AdminWorkspace({ current: initialSection, children }: {
+  current?: AdminSection; children: ReactNode;
 }) {
-  const { pathname, current } = useAdminSection(initialSection);
+  const current = useAdminSection(initialSection);
   const recordWorkspace = isRecordAdminSection(current);
-  const count = useSyncExternalStore(subscribePendingPayments, getPendingPaymentsSnapshot, () => pendingCount ?? null);
   const sidebarSnapshot = useSyncExternalStore(subscribeSidebarPreference, getSidebarSnapshot, getServerSidebarSnapshot);
   const [collapsedValue, widthValue, maximumValue] = sidebarSnapshot.split(":").map(Number);
   const collapsed = collapsedValue === 1, sidebarWidth = widthValue!, sidebarMaximum = maximumValue!;
@@ -86,12 +82,6 @@ export function AdminWorkspace({ current: initialSection, children, pendingCount
     defaultWidth: adminSidebarSize.default, onChange: (width, persist) => setSidebarPreference({ width }, persist),
     onDragEnd: saveSidebarPreference });
   const sidebarStyle = { "--admin-sidebar-width": `${collapsed ? adminSidebarSize.collapsed : sidebarWidth}px`, "--admin-sidebar-handle-width": `${adminSidebarSize.handle}px` } as CSSProperties;
-  useEffect(() => {
-    if (pendingCount !== undefined) seedPendingPayments(pendingCount);
-  }, [pendingCount]);
-  useEffect(() => {
-    return watchPendingPaymentTitle(document, count ?? 0, current === "payments", () => window.location.pathname === pathname);
-  }, [current, count, pathname]);
   return (
     <Frame data-analytics-ignore data-sidebar-resizing={resizing || undefined} $fixed={recordWorkspace} style={sidebarStyle}>
       <Sidebar id="admin-sidebar" data-admin-sidebar data-collapsed={collapsed} aria-label="Admin sections" $fixed={recordWorkspace}>

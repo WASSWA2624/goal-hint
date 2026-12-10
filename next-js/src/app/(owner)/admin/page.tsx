@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { AdminFrame } from "@/app/_components/admin-frame";
 import { getShellInstant } from "@/app/_components/shell-time";
 import { redirectToAccountLogin } from "@/server/members/account-login-redirect";
 import { FootballCoverageReport, OverviewLoading, OverviewReport } from "@/components/admin/owner-reports";
@@ -43,12 +42,12 @@ async function OverviewMetrics({ database }: { database: DatabaseRuntime }) {
   const auditQuery = new URLSearchParams({ action: "uploads_busy", period: "custom",
     startDate: getReportingDate(utcInstantFromEpochMilliseconds(+dates.week)),
     endDate: getReportingDate(now) });
-  return <AdminFrame pendingCount={value.pending}>
+  return <>
     <OverviewReport report={{ value, noticeCount, uploadAlertsHref: `/admin/audit?${auditQuery}` }} />
     <Suspense fallback={<OverviewLoading />}>
       <FootballCoverageMetrics database={database} />
     </Suspense>
-  </AdminFrame>;
+  </>;
 }
 
 async function FootballCoverageMetrics({ database }: { database: DatabaseRuntime }) {

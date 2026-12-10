@@ -11,7 +11,6 @@ def main():
     parser.add_argument("--output", type=Path, help="Save browser screenshots to this directory.")
     args = parser.parse_args()
     directory = create_fixture("checkout")
-    run_node([str(ROOT / "scripts/create-checkout-samples.mjs"), str(directory / "public/checkout-samples")])
     build_fixture(directory, environment(), timeout=300)
     with Server(directory, ready="/en/subscribe") as server:
         if args.playwright_module:

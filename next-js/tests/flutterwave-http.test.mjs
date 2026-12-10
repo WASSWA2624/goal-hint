@@ -194,6 +194,23 @@ test("direct return retains its signed path when Flutterwave replaces the entire
   assert.equal(calls, 1);
 });
 
+test("a top-up return restores the wallet flow and rejects an injected purpose", async () => {
+  let calls = 0;
+  const handle = createFlutterwaveReturnHandler(async () => ({ config: { key }, checkout: { async reconcileFlutterwave(ref) {
+    calls++;
+    return { requestId: ref, status: "cancelled" };
+  } } }));
+  const changedPurpose = new URL(flutterwaveReturnUrl(staging, reference, null, key) + "..topup");
+  assert.equal((await handle(new Request(changedPurpose), changedPurpose.pathname.split("/").at(-1))).status, 403);
+  const callback = new URL(flutterwaveReturnUrl(staging, reference, null, key, true));
+  callback.searchParams.set("status", "cancelled");
+  const response = await handle(new Request(callback), callback.pathname.split("/").at(-1));
+  assert.equal(response.status, 303);
+  assert.deepEqual(Object.fromEntries(new URL(response.headers.get("location"), staging).searchParams),
+    { add: "credit", payment: reference, paymentStatus: "cancelled" });
+  assert.equal(calls, 1);
+});
+
 test("live, hosted sandbox and local sandbox checkout use only their own app origin", () => {
   const request = (host, origin) => new Request("http://localhost:3012/api/account/checkout", { headers: { Host: host, Origin: origin } });
   assert.equal(flutterwaveCheckoutOrigin(request("goalhint.com", production), "live", production), production);

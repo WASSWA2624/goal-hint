@@ -2,7 +2,7 @@
 
 import styled from "styled-components";
 import { Button, ButtonLink } from "@/components/ui/controls";
-import { awaitingCheckoutProof, checkoutRequestLabel, type CheckoutRequest } from "@/domain/checkout";
+import { checkoutRequestLabel, type CheckoutRequest } from "@/domain/checkout";
 import { media } from "@/styles/theme";
 import { CheckoutActions } from "./checkout-parts";
 
@@ -16,8 +16,7 @@ const Actions = styled(CheckoutActions)`
 `;
 
 function existingNotice(request: CheckoutRequest) {
-  if (awaitingCheckoutProof(request)) return "Your request needs payment proof.";
-  if (request.status === "pending" || request.status === "provider-pending") return "You have a pending request.";
+  if (request.status === "provider-pending") return "You have a pending request.";
   if (request.status === "cancelled") return request.decisionActor === "member"
     ? "You have a cancelled request." : "Your request was cancelled.";
   if (request.status === "rejected") return request.method === "flw" ? "Your payment failed." : "Your payment was rejected.";

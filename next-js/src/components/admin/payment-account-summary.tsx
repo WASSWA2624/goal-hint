@@ -29,13 +29,10 @@ const SummaryCopyButton = styled(CopyTextButton)`
   }
 `;
 const SummaryStatus = styled(PaymentBadge)`
-  > [data-mobile-status] { display: none; }
   ${media.belowDesktop} {
     min-block-size: var(--gh-size-4);
     padding-inline: var(--gh-spacing-1);
     font-weight: var(--gh-weight-medium);
-    > [data-desktop-status] { display: none; }
-    > [data-mobile-status] { display: inline; }
   }
 `;
 export const PaymentFacts = styled.dl`
@@ -76,7 +73,8 @@ export function PaymentAccountSummary({ payment, status, busy = false }: {
       <CopyValue><h2>{payment.reference}</h2><SummaryCopyButton value={payment.reference} subject="payment reference" compact disabled={busy} /></CopyValue>
       <CopyValue><strong>{user || "Erased account"}</strong>
         {user && <SummaryCopyButton value={user} subject="user number" compact disabled={busy} />}</CopyValue>
-      <SummaryStatus $status={status}>{status === "pending" ? <><span data-desktop-status>Awaiting admin approval</span><span data-mobile-status>Waiting approval</span></> : status === "remaining" ? "Part-paid"
+      <SummaryStatus $status={status}>{status === "pending" ? "Legacy payment pending"
+        : status === "provider-pending" ? "Payment pending" : status === "remaining" ? "Part-paid"
         : checkoutLabels[status] ?? status.charAt(0).toUpperCase() + status.slice(1)}</SummaryStatus>
     </Identity>
     <AccountFacts aria-label="Account and purchase">

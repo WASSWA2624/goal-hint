@@ -1,4 +1,5 @@
 export const paymentStatusLabels = {
+  "provider-pending": "Payment pending",
   pending: "Pending",
   remaining: "Part-paid",
   disputed: "Disputed",
@@ -20,7 +21,7 @@ export type PaymentFilters = Readonly<{
   providers: readonly ("all" | PaymentProvider)[];
 }>;
 
-export const defaultPaymentFilters: PaymentFilters = { statuses: ["pending"], providers: ["all"] };
+export const defaultPaymentFilters: PaymentFilters = { statuses: ["all"], providers: ["all"] };
 
 function readChoices<T extends string>(value: unknown, labels: Record<T, string>, fallback: readonly (T | "all")[]): readonly (T | "all")[] {
   if (typeof value !== "string") return fallback;

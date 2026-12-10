@@ -1,8 +1,8 @@
 import { subscriptionDayMs } from "./subscription-period.ts";
 
 /**
- * Account credit: plan-only, non-refundable credit an account holds. It comes only from payments the owner approves (a top-up,
- * or what a plan payment received above the plan's price) and is spent on plans at once, by the member or by auto-renewal.
+ * Account credit is spent on plans by the member or by auto-renewal. Verified top-ups, paid amounts allocated
+ * as credit, and owner corrections can increase it.
  * A balance goes below zero only when the owner reverses a payment whose credit was already spent (or moves that debt with a
  * number change); a negative balance blocks spending until it is topped up.
  */

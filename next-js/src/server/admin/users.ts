@@ -149,6 +149,7 @@ export function createUsers(database: DatabaseRuntime, now = Date.now, config?: 
             if (pendingCheckout) return rollback({ status: "refused", message: "Resolve the pending provider payment before erasing this account." });
             await tx.paymentSubmission.updateMany({ where: { accountId: id, reservationActive: true }, data: { reservationActive: false, status: "cancelled" } });
             await tx.paymentReceiptEvidence.updateMany({ where: { claim: { submission: { accountId: id } } }, data: { image: null } });
+            await tx.checkoutPayerChallenge.deleteMany({ where: { OR: [{ accountId: id }, ...(account.phone ? [{ phone: account.phone }] : [])] } });
             await tx.paymentReceiptClaim.updateMany({ where: { submission: { accountId: id } }, data: { payerPhone: null, image: null, imageSha256: null, original: Prisma.DbNull, corrections: Prisma.DbNull, purgedAt: at } });
             if (account.phone) await rememberRegistrationPhone(tx, config ?? await getAnalyticsConfig(), account.phone, at);
             await tx.memberReferral.updateMany({ where: { accountId: id, status: "pending" }, data: { status: "ineligible" } });

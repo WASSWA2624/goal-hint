@@ -1,6 +1,6 @@
 import { adminRoute } from "../../../../server/admin/admin-http.ts";
-import { createPaymentAlertHandlers } from "../../../../server/admin/payment-alerts-http.ts";
+import { json } from "../../../../server/http/private-http.ts";
 
-const handlers = createPaymentAlertHandlers();
-export const GET = adminRoute(handlers.GET);
-export const POST = adminRoute(handlers.POST);
+const retired = adminRoute(async () => json({ message: "Manual payment review alerts have retired." }, 410));
+export const GET = retired;
+export const POST = retired;

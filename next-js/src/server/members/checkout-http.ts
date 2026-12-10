@@ -1,7 +1,5 @@
 import "server-only";
-import { paymentRules } from "../../domain/payment.ts";
-import { json, readLimitedBody, clientAddress } from "../http/private-http.ts";
-import { imageInputFormat } from "../images/image-format.ts";
+import { BodyDeadlineError, json, readLimitedBody, clientAddress } from "../http/private-http.ts";
 import { memberRoute, getMemberServices, type MemberServicesSource } from "./member-http.ts";
 import { flutterwaveCheckoutOrigin } from "./flutterwave-navigation.ts";
 
@@ -12,46 +10,39 @@ export function createCheckoutHandlers(services: MemberServicesSource = getMembe
       return value ? json(value) : json({ message: "Checkout is unavailable." }, 503);
     }, { services, access: "account" }),
     POST: memberRoute(async ({ request, services, member }) => {
-      if (member!.blocked || !services.checkout || !services.payments) return json({ message: "Checkout is unavailable." }, 403);
-      if (!await services.checkout.allow(member!, clientAddress(request.headers))) return json({ message: "Too many checkout attempts. Your draft is kept; try later." }, 429);
-      const declared = Number(request.headers.get("content-length"));
-      if (declared > paymentRules.bodyBytes) return json({ message: "Choose a smaller screenshot." }, 413);
-      const raw = await readLimitedBody(request, paymentRules.bodyBytes, { deadlineMs: paymentRules.deadlineMs });
-      if (!raw) return json({ message: "Payment evidence is too large." }, 413);
-      let body: Record<string, unknown>, image: Buffer | null = null;
+      if (member!.blocked || !services.checkout) return json({ message: "Checkout is unavailable." }, 403);
+      const retired = () => json({ message: "Manual payments have ended. Choose an automatic payment method.", code: "payment-retired" }, 410);
+      if (request.headers.get("content-type")?.startsWith("multipart/form-data")) return retired();
+      if (!await services.checkout.allow(member!, clientAddress(request.headers))) return json({ message: "Too many checkout attempts. Try later." }, 429);
+      let body: Record<string, unknown>;
       try {
-        if (request.headers.get("content-type")?.startsWith("multipart/form-data")) {
-          const data = await new Response(raw, { headers: { "content-type": request.headers.get("content-type")! } }).formData();
-          if (data.getAll("image").length > 1) return json({ message: "Use one screenshot per transaction. Choose one image and try again." }, 400);
-          if ([...data.keys()].some(k => !["payload", "image"].includes(k)) || data.getAll("payload").length !== 1) throw new Error();
-          body = JSON.parse(String(data.get("payload")));
-          const file = data.get("image");
-          if (file !== null) {
-            if (!(file instanceof File) || file.size > paymentRules.imageBytes) throw new Error();
-            image = Buffer.from(await file.arrayBuffer());
-            if (!imageInputFormat(image, { formats: ["jpeg"], maxBytes: paymentRules.imageBytes, minSide: 200, maxSide: 4096, maxPixels: 12_000_000 })) throw new Error();
-          }
-        } else body = JSON.parse(new TextDecoder().decode(raw));
+        const raw = await readLimitedBody(request, 8 * 1024, { deadlineMs: 5_000 });
+        if (!raw) return json({ message: "Checkout request is too large." }, 413);
+        body = JSON.parse(new TextDecoder().decode(raw));
         if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error();
-      } catch { return json({ message: "Check the payment details and screenshot." }, 400); }
+      } catch (error) {
+        if (error instanceof BodyDeadlineError) return json({ message: "The checkout request timed out." }, 408);
+        return json({ message: "Check your payment choices." }, 400);
+      }
       let result;
       const id = typeof body.id === "string" && /^[a-f0-9-]{36}$/iu.test(body.id) ? body.id : "";
+      const start = () => ({ selection: body.selection, requestKey: body.requestKey, quoteKey: body.quoteKey,
+        confirmed: body.confirmed === true, network: body.network, returnTo: body.return,
+        origin: flutterwaveCheckoutOrigin(request, services.checkout!.flutterwaveMode, services.checkout!.flutterwaveHostedOrigin) });
       switch (body.action) {
-        case "check-evidence": result = await services.checkout.checkEvidence(member!, body.evidence); break;
         case "quote": result = await services.checkout.quote(member!, body.selection); break;
-        case "start-flutterwave": result = await services.checkout.startFlutterwave(member!, { selection: body.selection,
-          requestKey: body.requestKey, quoteKey: body.quoteKey, confirmed: body.confirmed === true, network: body.network, returnTo: body.return,
-          origin: flutterwaveCheckoutOrigin(request, services.checkout.flutterwaveMode, services.checkout.flutterwaveHostedOrigin),
-        }); break;
+        case "start-flutterwave": result = await services.checkout.startFlutterwave(member!, start()); break;
+        case "flutterwave-send-code": result = await services.checkout.sendFlutterwaveCode(member!, start(), body.phone); break;
+        case "flutterwave-verify-code": result = await services.checkout.verifyFlutterwaveCode(member!, start(), { challengeId: body.challengeId, code: body.code }); break;
+        case "flutterwave-change-number": result = await services.checkout.changeFlutterwaveNumber(member!, body.requestKey); break;
         case "check-flutterwave": result = await services.checkout.checkFlutterwave(member!, id); break;
-        case "confirm": result = await services.checkout.confirm(member!, body.selection, String(body.requestKey ?? ""), String(body.quoteKey ?? ""), body.confirmed === true, body.proof, image); break;
-        case "attach": result = await services.checkout.attach(member!, id, body.proof, image); break;
-        case "cancel": result = await services.checkout.cancel(member!, id); break;
-        case "withdraw": result = await services.checkout.withdraw(member!, id, String(body.claimId ?? "")); break;
-        case "reconfirm": result = await services.checkout.reconfirm(member!, id, Number(body.walletUgx), Number(body.referralDays), Number(body.amountToSend), body.confirmed === true); break;
+        case "confirm":
+          if (Object.hasOwn(body, "proof")) return retired();
+          result = await services.checkout.confirm(member!, body.selection, String(body.requestKey ?? ""), String(body.quoteKey ?? ""), body.confirmed === true); break;
+        case "check-evidence": case "attach": case "cancel": case "withdraw": case "reconfirm": return retired();
         default: return json({ message: "Unknown checkout action." }, 400);
       }
-      return result.ok ? json(result.value) : json({ message: result.message, code: result.code }, 409);
+      return result.ok ? json(result.value) : result.code === "payment-retired" ? retired() : json({ message: result.message, code: result.code }, 409);
     }, { services, access: "account" }),
   };
 }

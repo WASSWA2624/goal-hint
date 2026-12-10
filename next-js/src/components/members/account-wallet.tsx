@@ -4,7 +4,8 @@ import styled from "styled-components";
 import { ButtonLink } from "@/components/ui/controls";
 import { PlusIcon } from "@/components/ui/icons";
 import { Stack } from "@/components/ui/layout";
-import { walletTopUpHref } from "@/domain/account-navigation";
+import { accountPaymentHref, walletTopUpHref } from "@/domain/account-navigation";
+import { checkoutRequestLabel, type CheckoutRequest } from "@/domain/checkout";
 import type { PaymentStatus } from "@/domain/payment";
 import type { SubscriptionPlanView } from "@/domain/subscription-plans";
 import { formatCredit, type CreditView } from "@/domain/wallet";
@@ -12,7 +13,6 @@ import { createMessages } from "@/i18n/messages";
 import { AccountFine } from "./account-overview";
 import { AccountPanel } from "./account-workspace";
 import { WalletAutoRenewal, WalletHistory } from "./credit-controls";
-import { PaymentNotice, type StatusSettings } from "./payment-status";
 
 const Balance = styled.p`
   font-size: ${({ theme }) => theme.typography.scale.section};
@@ -20,8 +20,8 @@ const Balance = styled.p`
   font-variant-numeric: tabular-nums;
 `;
 
-export function AccountWallet({ locale, credit, topUpStatus, contact, phone, returnTo, topUpOpen, salesOpen, plans, acceptedTerms, active }: {
-  locale: string; credit: CreditView | null; topUpStatus: PaymentStatus | null; contact: StatusSettings; phone: string;
+export function AccountWallet({ locale, credit, topUpStatus, providerTopUp, returnTo, topUpOpen, salesOpen, plans, acceptedTerms, active }: {
+  locale: string; credit: CreditView | null; topUpStatus: PaymentStatus | null; providerTopUp: CheckoutRequest | null;
   returnTo: string | null; topUpOpen: boolean; salesOpen: boolean; plans: readonly SubscriptionPlanView[];
   acceptedTerms: boolean; active: boolean;
 }) {
@@ -42,7 +42,14 @@ export function AccountWallet({ locale, credit, topUpStatus, contact, phone, ret
         {!topUpOpen && <AccountFine>{m.text("wallet.topUpUnavailable")}</AccountFine>}
       </Stack>
     </AccountPanel>
-    <PaymentNotice locale={locale} status={topUpStatus} settings={contact} phone={phone} returnTo={returnTo} />
+    {(providerTopUp || topUpStatus?.id) && <AccountPanel title="Top-up status">
+      <Stack $gap="sm">
+        <p>{providerTopUp ? checkoutRequestLabel(providerTopUp) : topUpStatus?.reference}</p>
+        <div><ButtonLink href={accountPaymentHref(locale, providerTopUp?.id ?? topUpStatus!.id!, returnTo)} variant="secondary" prefetch={false}>
+          View payment
+        </ButtonLink></div>
+      </Stack>
+    </AccountPanel>}
     {credit && <>
       <AccountPanel title={m.text("wallet.autoRenewal")} data-wallet-auto-renewal>
         <WalletAutoRenewal locale={locale} credit={credit} plans={plans} salesOpen={salesOpen} acceptedTerms={acceptedTerms} active={active} />

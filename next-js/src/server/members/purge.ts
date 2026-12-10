@@ -57,6 +57,7 @@ export function createMembersPurge(database: DatabaseRuntime, now = Date.now) {
       }, { isolationLevel: "ReadCommitted" }));
       result.sessions = await drain(() => database.query(tx => tx.$executeRaw`DELETE FROM MemberSession WHERE expiresAt <= ${at} LIMIT ${BATCH}`));
       await drain(() => database.query(tx => tx.$executeRaw`DELETE FROM MemberVerification WHERE expiresAt <= ${at} LIMIT ${BATCH}`));
+      await drain(() => database.query(tx => tx.$executeRaw`DELETE FROM CheckoutPayerChallenge WHERE expiresAt <= ${at} LIMIT ${BATCH}`));
       // New buckets carry their window end in lockedUntil. Legacy null markers retain a full day-sized window.
       result.buckets = await drain(() => database.query(tx => tx.$executeRaw`DELETE FROM RateLimitBucket
         WHERE windowStartedAt <= ${new Date(+at - DAY)} AND ((lockedUntil IS NOT NULL AND lockedUntil <= ${new Date(+at - DAY)})

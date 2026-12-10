@@ -1,5 +1,11 @@
 # Payment checkout and reconciliation
 
+Current package payments and wallet top-ups use the [automatic checkout](../../implementation-docs/payments.md). The [staging qualification](deployment/automatic-checkout-qualification.md) covers the rollout, and the [legacy cutover](deployment/payment-cutover.md) covers open historical payments.
+
+## Historical manual checkout and initial Flutterwave rollout
+
+The following material records the earlier implementation and its release evidence.
+
 `20261101120000_payment_checkout` adds the subscription and wallet top-up checkout. The manual package flow uses Package, Pay, Payment Details and Review. The registered-number flow uses Package and Pay. Existing access, referral periods, wallet history and payment references remain intact. Existing referral rewards remain redeemable under the original rules.
 
 A locked match or slip card carries its validated list origin into direct Subscribe. A detail entry keeps its detail destination. After verified activation, checkout can return to the originating URL and restore the same-tab list window and scroll when its bookmark is available. Choosing a package shows eligible methods immediately. Available external methods or enough spendable wallet credit make an active package payable. Wallet top-ups require a usable manual receiving account. Production purchases require effective Paid Access On, published Terms and Privacy, and enabled support.

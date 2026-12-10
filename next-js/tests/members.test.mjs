@@ -215,18 +215,17 @@ test("business receipt email accepts only a single address and stays outside sha
   }
 });
 
-test("checkout setup reports missing plans, enabled receiving accounts, support and released notices independently of paid access", () => {
+test("checkout setup reports missing plans, Flutterwave, support and released notices independently of paid access", () => {
   const keys = (settings, facts) => checkoutReadiness(settings, facts).map(({ key }) => key);
   assert.deepEqual(keys(defaultSubscriptionSettings, { activePlans: 0, privacyReleaseReady: false, termsReleaseReady: false }),
     ["plan", "payment-number", "contact", "privacy", "terms"]);
   const complete = settingsWith({ mtnEnabled: true, mtnNumber: OWNER_MTN, mtnName: "TEST PAYEE", whatsappPhone: OWNER_CONTACT });
-  assert.deepEqual(keys({ ...complete, mtnEnabled: false }, ready), ["payment-number"], "A disabled provider cannot take payments.");
-  assert.deepEqual(keys(settingsWith({ mtnEnabled: true, mtnNumber: OWNER_MTN, airtelName: "TEST PAYEE", contactPhone: OWNER_CONTACT }), ready), ["payment-number"],
-    "A name must sit beside its own number.");
-  assert.deepEqual(keys(complete, { ...ready, privacyReleaseReady: false }), ["privacy"]);
-  assert.deepEqual(keys(complete, { ...ready, termsReleaseReady: false }), ["terms"]);
-  assert.deepEqual(keys(complete, ready), []);
-  assert.deepEqual(keys({ ...complete, paywallMode: "on" }, ready), []);
+  assert.deepEqual(keys(complete, ready), ["payment-number"], "Old receiving settings do not make automatic checkout available.");
+  const automatic = { ...ready, flutterwaveAvailable: true };
+  assert.deepEqual(keys(complete, { ...automatic, privacyReleaseReady: false }), ["privacy"]);
+  assert.deepEqual(keys(complete, { ...automatic, termsReleaseReady: false }), ["terms"]);
+  assert.deepEqual(keys(complete, automatic), []);
+  assert.deepEqual(keys({ ...complete, paywallMode: "on" }, automatic), []);
   const sandbox = { mode: "sandbox", checkoutIssues: [] };
   assert.equal(paymentReadiness(complete, sandbox, false).find(item => item.key === "flutterwave").detail,
     "A business receipt email is required.");
@@ -425,9 +424,9 @@ test("a committed save or mode switch answers saved even when the page data cann
   const owner = { username: "owner", expiresAt: new Date() };
   const stored = settingsWith({ paywallMode: "on", updatedAt: "2026-10-19T07:00:00.000Z", updatedBy: "owner" });
   const readiness = [{ key: "privacy", message: "Publish the privacy notice" }];
-  const saved = { status: "saved", settings: stored, businessReceiptEmailConfigured: true, changed: ["mtnMenuShortcut"], cleared: ["mtnMenuShortcut"] };
+  const saved = { status: "saved", settings: stored, businessReceiptEmailConfigured: true, changed: ["trialDays"], cleared: [] };
   for (const readable of [true, false]) {
-    for (const body of [{ action: "mode", mode: "on" }, { action: "save", changes: { mtnMenuShortcut: null } }]) {
+    for (const body of [{ action: "mode", mode: "on" }, { action: "save", changes: { trialDays: 3 } }]) {
       const service = () => ({ async save() { return saved; }, async setMode() { return saved; },
         async overview() { if (!readable) throw new Error("Too many connections");
           return { settings: stored, businessReceiptEmailConfigured: true, source: "stored", checkoutReadiness: readiness }; } });
@@ -439,7 +438,7 @@ test("a committed save or mode switch answers saved even when the page data cann
       assert.equal(reply.businessReceiptEmailConfigured, true);
       assert.equal(Object.hasOwn(reply, "businessReceiptEmail"), false);
       assert.deepEqual([reply.settings, reply.changed, reply.cleared, reply.protectedFields, reply.diagnostics.address],
-        [stored, ["mtnMenuShortcut"], ["mtnMenuShortcut"], [...protectedSettingFields], "unknown"]);
+        [stored, ["trialDays"], [], [...protectedSettingFields], "unknown"]);
       assert.equal(reply.diagnostics.headers.find(header => header.name === "x-real-ip").value, "203.0.113.8",
         "The raw header remains a diagnostic, never authenticated transport provenance.");
       assert.deepEqual([reply.source, reply.checkoutReadiness], readable ? ["stored", readiness] : [undefined, undefined],

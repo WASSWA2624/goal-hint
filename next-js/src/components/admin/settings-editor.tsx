@@ -6,20 +6,18 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Reac
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Notice } from "@/components/analytics/dashboard/dashboard-styles";
-import { MobileMoneyLogo } from "@/components/members/mobile-money-logo";
 import { TextInput } from "@/components/ui/controls";
 import { refreshCommunitySettings } from "@/components/navigation/community";
 import { useMobileScreenRefresh } from "@/components/navigation/mobile-refresh";
 import { refreshContactPageSettings } from "@/components/members/contact-page";
-import { PhoneInput } from "@/components/ui/phone-input";
 import { authCopy } from "@/i18n/messages/auth";
-import { CardIcon, ChatIcon, CheckIcon, ChevronDownIcon, DocumentIcon, Icon, LockIcon, ShieldIcon, type IconProps } from "@/components/ui/icons";
+import { CardIcon, ChatIcon, CheckIcon, ChevronDownIcon, Icon, ShieldIcon, type IconProps } from "@/components/ui/icons";
 import { formatPhone, normalizePhone } from "@/domain/phone";
 import { publicPolicy } from "@/domain/public-policy";
 import { contactPageRules } from "@/domain/contact-page";
 import { supportContactsOf, type SupportContact } from "@/domain/support-contacts";
 import { defaultMessageTemplates, type MessageTemplateSettings } from "@/domain/message-templates";
-import { editableSettingFields, isProtectedSettingField, paywallModes, settingLabels, settingsRules, type EditableSettingField,
+import { editableSettingFields, isProtectedSettingField, paywallModes, retiredManualPaymentSettings, settingLabels, settingsRules, type EditableSettingField,
   type PaywallMode, type ProtectedSettingField, type SettingsPageData, type SubscriptionSettings } from "@/domain/subscription-settings";
 import { ActionButton, FieldBlock, FieldError, Hint, postAdmin, replyErrors, replyMessage, type AdminReply } from "./admin-form";
 import { Drawer, PanelBody } from "./desk-styles";
@@ -27,56 +25,55 @@ import { RecordBack, RecordCard, RecordDetailHead, RecordDetails, RecordFeedback
 import { SettingsSupportEditor } from "./settings-support-editor";
 import { SettingsMessageEditor } from "./settings-message-editor";
 import { SettingsCommunityEditor } from "./settings-community-editor";
-import { PaymentAlertControls } from "./payment-alert-controls";
 import { communityLinksWithDefaults, communityReminderFields, communityReminderRanges, type CommunityLink } from "@/domain/community";
 import { readAdminSnapshot, useAdminRefresh } from "./use-admin-refresh";
-import { CheckoutReadinessBox, CheckoutReadinessList, ConfirmBox, DialField, DialRow, ManagedBadge, ManagedFact, ModeTile, ModeTiles,
-  NarrowField, NetworkGrid, NetworkTitle, SectionPanel, SettingsHint, TwoUp,
+import { CheckoutReadinessBox, CheckoutReadinessList, ConfirmBox, ModeTile, ModeTiles,
+  NarrowField, SectionPanel, SettingsHint, TwoUp,
   DesktopOnly, DesktopSettingItem, SettingsFooter, SettingsForm, SettingsWorkspace } from "./settings-styles";
 
-type ScalarSettingField = Exclude<EditableSettingField, "supportContacts" | "messageTemplates" | "communityLinks">;
+type RetiredSettingField = typeof retiredManualPaymentSettings[number];
+type CurrentSettingField = Exclude<EditableSettingField, RetiredSettingField>;
+type ScalarSettingField = Exclude<CurrentSettingField, "supportContacts" | "messageTemplates" | "communityLinks">;
+type CurrentProtectedSettingField = Extract<CurrentSettingField, ProtectedSettingField>;
 type ReadableScalarSettingField = Exclude<ScalarSettingField, "businessReceiptEmail">;
 type Draft = Record<ScalarSettingField, string>;
-const scalarFields = editableSettingFields.filter((field): field is ScalarSettingField => field !== "supportContacts" && field !== "messageTemplates" && field !== "communityLinks");
-type Section = "payments" | "support" | "community" | "access" | "display" | "messages";
+const retiredSettings = new Set<EditableSettingField>(retiredManualPaymentSettings);
+const currentFields = editableSettingFields.filter((field): field is CurrentSettingField => !retiredSettings.has(field));
+const scalarFields = currentFields.filter((field): field is ScalarSettingField => field !== "supportContacts" && field !== "messageTemplates" && field !== "communityLinks");
+type Section = "payments" | "support" | "community" | "access" | "messages";
 type Status = Readonly<{ tone: "info" | "error" | "warning"; text: string }> | null;
 /** A successful save may omit refreshed availability when that subsequent read fails. */
 type SettingsReadiness = Pick<SettingsPageData, "source" | "checkoutReadiness" | "paymentReadiness">;
-type SavedReply = Omit<SettingsPageData, keyof SettingsReadiness> & Partial<SettingsReadiness> & { cleared?: string[] };
+type SavedReply = Omit<SettingsPageData, keyof SettingsReadiness> & Partial<SettingsReadiness>;
 const UndoIcon = (props: IconProps) => <Icon {...props}><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></Icon>;
 const sections = [
   { key: "payments", label: "Payments", Icon: CardIcon }, { key: "support", label: "Support", Icon: ChatIcon },
   { key: "community", label: "Community", Icon: ChatIcon },
-  { key: "access", label: "Access", Icon: ShieldIcon }, { key: "display", label: "Display", Icon: DocumentIcon },
+  { key: "access", label: "Access", Icon: ShieldIcon },
   { key: "messages", label: "Messages", Icon: ChatIcon },
 ] as const;
-const sectionOf: Record<EditableSettingField, Section> = {
-  mtnEnabled: "payments", mtnNumber: "payments", mtnName: "payments", mtnMenuShortcut: "payments",
-  airtelEnabled: "payments", airtelNumber: "payments", airtelName: "payments", airtelMenuShortcut: "payments", businessReceiptEmail: "payments",
+const sectionOf: Record<CurrentSettingField, Section> = {
+  businessReceiptEmail: "payments",
   contactPhone: "support", whatsappPhone: "support", contactPageEmail: "support", contactPageEmailVisible: "support",
   trialDays: "access", screenshotRetentionDays: "access",
-  copyFormat: "display", paymentNote: "display", reviewTime: "display",
   supportContacts: "support", messageTemplates: "messages",
   communityLinks: "community", communityVisible: "community", communityStandardReminderHours: "community",
-  communityWeeklyReminderDays: "community", communityFrequentVisitDays: "community", paymentAlertsEnabled: "payments", paymentAlertRepeats: "payments",
+  communityWeeklyReminderDays: "community", communityFrequentVisitDays: "community",
 };
-const phoneFields = new Set<EditableSettingField>(["mtnNumber", "airtelNumber", "contactPhone", "whatsappPhone"]);
-const shortcutFields = new Set<EditableSettingField>(["mtnMenuShortcut", "airtelMenuShortcut"]);
-const numberFields = new Set<EditableSettingField>(["trialDays", "screenshotRetentionDays", "paymentAlertRepeats", ...communityReminderFields]);
+const phoneFields = new Set<EditableSettingField>(["contactPhone", "whatsappPhone"]);
+const numberFields = new Set<EditableSettingField>(["trialDays", "screenshotRetentionDays", ...communityReminderFields]);
 const modeLabels: Record<PaywallMode, string> = { off: "Off", on: "On" };
 const modeExplanations: Record<PaywallMode, string> = {
   off: authCopy.paidAccessOffHelp,
   on: authCopy.paidAccessOnHelp,
 };
 /** Short names for the password reason line under the field. */
-const protectedNames: Record<ProtectedSettingField, string> = {
-  mtnEnabled: "MTN payment availability", mtnNumber: "MTN number", mtnName: "MTN registered name", mtnMenuShortcut: "MTN dial code",
-  airtelEnabled: "Airtel payment availability", airtelNumber: "Airtel number", airtelName: "Airtel registered name", airtelMenuShortcut: "Airtel dial code",
+const protectedNames: Record<CurrentProtectedSettingField, string> = {
   businessReceiptEmail: "business receipt email",
   contactPhone: "support number", whatsappPhone: "WhatsApp number", contactPageEmail: "public email", contactPageEmailVisible: "public email visibility",
   supportContacts: "support contacts", messageTemplates: "message templates",
   communityLinks: "community links", communityVisible: "community visibility", communityStandardReminderHours: "standard community interval",
-  communityWeeklyReminderDays: "frequent or joined community interval", communityFrequentVisitDays: "frequent visitor threshold", paymentAlertsEnabled: "payment alerts",
+  communityWeeklyReminderDays: "frequent or joined community interval", communityFrequentVisitDays: "frequent visitor threshold",
 };
 
 type SettingsValues = Pick<SettingsPageData, "settings" | "businessReceiptEmail">;
@@ -90,12 +87,9 @@ function draftOf({ settings, businessReceiptEmail = null }: SettingsValues): Dra
 
 /** Normalize before comparison; invalid values still reach the server's field validation. */
 function valueOf(field: ScalarSettingField, text: string): SubscriptionSettings[ReadableScalarSettingField] {
-  if (field === "communityVisible" || field === "contactPageEmailVisible" || field === "paymentAlertsEnabled" || field === "mtnEnabled"
-    || field === "airtelEnabled") return text === "true";
+  if (field === "communityVisible" || field === "contactPageEmailVisible") return text === "true";
   if (phoneFields.has(field)) return text.trim() === "" ? null : normalizePhone(text) ?? text;
-  if (shortcutFields.has(field)) return text.replace(/\s+/gu, "") || null;
   if (numberFields.has(field)) return /^\d+$/u.test(text.trim()) ? Number(text.trim()) : text;
-  if (field === "copyFormat") return text;
   return text.replace(/\r\n?/gu, "\n").trim() || null;
 }
 
@@ -107,7 +101,7 @@ function changesOf(draft: Draft, { settings, businessReceiptEmail = null }: Sett
   }));
 }
 
-function passwordReason(fields: readonly ProtectedSettingField[]) {
+function passwordReason(fields: readonly CurrentProtectedSettingField[]) {
   if (fields.length === 0) return "Needed to confirm this save.";
   if (fields.length > 2) return `Needed because ${fields.length} protected settings changed.`;
   return `Needed because the ${fields.map(field => protectedNames[field]).join(" and ")} changed.`;
@@ -145,7 +139,7 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
     ...(JSON.stringify(messages) === JSON.stringify(settings.messageTemplates ?? defaultMessageTemplates) ? {} : { messageTemplates: messages }),
     ...(JSON.stringify(community) === JSON.stringify(communityLinksWithDefaults(settings.communityLinks ?? [])) ? {} : { communityLinks: community }),
   };
-  const changed = Object.keys(changes) as EditableSettingField[];
+  const changed = Object.keys(changes) as CurrentSettingField[];
   const needsPassword = !sessionAuthorized && (askPassword || changed.some(isProtectedSettingField));
   const showPassword = needsPassword && changed.length > 0;
   const summary = changed.length ? `${changed.length} unsaved ${changed.length === 1 ? "change" : "changes"}`
@@ -168,7 +162,7 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
   });
 
   useEffect(() => {
-    const key = editableSettingFields.find(field => errors[field]);
+    const key = currentFields.find(field => errors[field]);
     const target = key ? `setting-${key}` : errors.password ? "setting-password" : null;
     if (!target) return;
     const frame = requestAnimationFrame(() => document.getElementById(target)?.focus());
@@ -216,10 +210,8 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
       ...(next.checkoutReadiness ? { source: next.source ?? shown.source, checkoutReadiness: next.checkoutReadiness } : {}),
       ...(next.paymentReadiness ? { paymentReadiness: next.paymentReadiness } : {}) }));
     if (resetForm) resetFields({ settings: next.settings, businessReceiptEmail: businessReceiptEmail ?? null });
-    const cleared = (next.cleared ?? []).map(field => settingLabels[field as EditableSettingField] ?? field);
-    const notes = [message, ...(cleared.length ? [`${cleared.join(" and ")} cleared after the number changed.`] : []),
-      ...(next.checkoutReadiness ? [] : ["Reload to update checkout setup."])];
-    setStatus({ tone: notes.length > 1 ? "warning" : "info", text: notes.join(" ") });
+    setStatus(next.checkoutReadiness ? { tone: "info", text: message }
+      : { tone: "warning", text: `${message} Reload to update checkout setup.` });
     if (resetForm && changed.some(key => key === "communityLinks" || key === "communityVisible" || communityReminderFields.some(field => field === key))) {
       refreshCommunitySettings();
     }
@@ -233,12 +225,10 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
     if (body.error === "password-required") setAskPassword(true);
     if (body.error === "password-invalid") setPassword("");
     const nextErrors = body.error === "password-invalid" ? { password: String(body.message) } : replyErrors(reply);
-    const first = editableSettingFields.find(key => nextErrors[key]);
+    const first = currentFields.find(key => nextErrors[key]);
     if (first) {
       navigate(sectionOf[first]);
-      if (shortcutFields.has(first) || first === "screenshotRetentionDays") {
-        setAdvanced(shown => ({ ...shown, [shortcutFields.has(first) ? first : "access"]: true }));
-      }
+      if (first === "screenshotRetentionDays") setAdvanced(shown => ({ ...shown, access: true }));
     }
     setErrors(nextErrors);
     setStatus({ tone: "error", text: replyMessage(reply, "Changes were not saved.") });
@@ -279,38 +269,10 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
       "aria-describedby": described || undefined, onChange: (event: { target: { value: string } }) => update(key, event.target.value) };
   };
   const error = (key: EditableSettingField) => errors[key] && <FieldError id={`setting-${key}-error`}>{errors[key]}</FieldError>;
-  const shown = (key: ReadableScalarSettingField, value?: ReactNode) => value
-    ?? (settings[key] ? phoneFields.has(key) ? `+${formatPhone(String(settings[key]))}` : String(settings[key]) : "Not set");
-  const badge = <ManagedBadge title="Managed outside this page"><LockIcon />Managed</ManagedBadge>;
-  const fact = (key: ReadableScalarSettingField, label: string, value?: ReactNode) => <ManagedFact data-settings-managed="true"><div>
-    <dt>{label}{badge}</dt><dd>{shown(key, value)}</dd>
-  </div></ManagedFact>;
-  const phone = (key: ReadableScalarSettingField, label: string) => managed.includes(key) ? fact(key, label)
-    : <PhoneInput id={`setting-${key}`} label={label} value={draft[key]} disabled={busy} error={errors[key]} onValueChange={value => update(key, value)} />;
-  const text = (key: ReadableScalarSettingField, label: string, maximum: number, placeholder?: string) => managed.includes(key) ? fact(key, label)
-    : <FieldBlock label={label} description={<>{error(key)}</>}><input {...field(key)} maxLength={maximum} autoComplete="off" placeholder={placeholder} /></FieldBlock>;
   const drawer = (key: string, label: string, children: ReactNode) =>
     <Drawer $plain open={!!advanced[key]} onToggle={event => { const open = event.currentTarget.open; setAdvanced(shown => shown[key] === open ? shown : { ...shown, [key]: open }); }}>
       <summary>{label}<ChevronDownIcon /></summary><div>{children}</div>
     </Drawer>;
-  const shortcut = (key: "mtnMenuShortcut" | "airtelMenuShortcut", number: "mtnNumber" | "airtelNumber") =>
-    drawer(key, "Dial code · optional", <DialField>
-      <DialRow><FieldBlock label="Dial code"><input {...field(key, true)} inputMode="tel" autoComplete="off" spellCheck={false} maxLength={settingsRules.shortcutMaxLength} /></FieldBlock>
-        <ActionButton type="button" disabled={busy} onClick={() => update(key, `${draft[key]}{amount}`)}>Add amount</ActionButton></DialRow>
-      {error(key)}
-      <Hint id={`setting-${key}-hint`}>{changed.includes(number) && !changed.includes(key) && settings[key] ? "This code will clear when the number changes." : "Use a code tested on your phone. Android only."}</Hint>
-    </DialField>);
-  const network = (id: "mtn" | "airtel", title: string) => {
-    const enabled = `${id}Enabled` as const, number = `${id}Number` as const;
-    const name = `${id}Name` as const, code = `${id}MenuShortcut` as const;
-    return <section aria-labelledby={`settings-network-${id}`}><NetworkTitle id={`settings-network-${id}`}><MobileMoneyLogo network={id} />{title}</NetworkTitle>
-      <FieldBlock label={`Accept ${title} payments`} description={error(enabled)}><select {...field(enabled)}>
-        <option value="false">Disabled</option><option value="true">Enabled</option>
-      </select></FieldBlock>
-      {phone(number, "Receiving number")}{text(name, "Registered account name", settingsRules.nameMaxLength)}
-      <SettingsHint>Customers send payments to this number and verify the recipient name in {title}.</SettingsHint>{shortcut(code, number)}
-    </section>;
-  };
   return <SettingsForm onSubmit={save} noValidate aria-busy={busy} data-analytics-ignore data-record-form data-settings-editor>
     <h1>Settings</h1>
     <SettingsWorkspace $compact $detailOpen={detailOpen}>
@@ -329,27 +291,19 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
         <RecordCard><RecordScroll key={section} tabIndex={0}>
         <RecordDetailHead><h2 id="settings-section-heading">{sectionTitle}</h2></RecordDetailHead>
         <SectionPanel id="settings-section" tabIndex={-1} aria-labelledby="settings-section-heading" data-settings-section={section}>
-          {section === "payments" && <><NetworkGrid>
-            {network("mtn", "MTN MoMo")}
-            {network("airtel", "Airtel Money")}
-          </NetworkGrid><PanelBody>
+          {section === "payments" && <PanelBody>
             <TextInput {...field("businessReceiptEmail")} label={settingLabels.businessReceiptEmail} type="email" autoComplete="off"
               maxLength={contactPageRules.emailMaxLength} error={errors.businessReceiptEmail}
               onBlur={event => { if (!event.currentTarget.value.trim() && view.businessReceiptEmail) update("businessReceiptEmail", view.businessReceiptEmail); }}
               hint={view.businessReceiptEmailConfigured ? "Goal Hint sends this address to Flutterwave for receipts and notifications. Enter a new address to replace it."
-                : "Not configured. Add a business email to enable registered-number payments when Flutterwave is ready."} />
+                : "Add a business email to enable checkout when Flutterwave is ready."} />
             {view.paymentReadiness?.length > 0 && <CheckoutReadinessBox aria-labelledby="settings-payment-readiness">
               <strong id="settings-payment-readiness">Payment availability</strong>
               <CheckoutReadinessList>{view.paymentReadiness.map(({ key, label, detail }) => <li key={key}>
                 <span><strong>{label}</strong> · {detail}</span>
               </li>)}</CheckoutReadinessList>
             </CheckoutReadinessBox>}
-            <h2>Payment alerts</h2><TwoUp>
-            <FieldBlock label="Outbound payment alerts" description={error("paymentAlertsEnabled")}><select {...field("paymentAlertsEnabled")}>
-              <option value="false">Disabled</option><option value="true">Enabled</option></select></FieldBlock>
-            <FieldBlock label="Foreground sound repeats" description={error("paymentAlertRepeats")}><select {...field("paymentAlertRepeats")}>
-              {[1, 2, 3].map(value => <option key={value} value={value}>{value}</option>)}</select></FieldBlock>
-          </TwoUp><PaymentAlertControls /></PanelBody></>}
+          </PanelBody>}
           {section === "support" && <><PanelBody><h2>Contact page</h2><TwoUp>
             <FieldBlock label="Public email" description={error("contactPageEmail")}><input {...field("contactPageEmail")} type="email" inputMode="email"
               autoComplete="off" spellCheck={false} maxLength={contactPageRules.emailMaxLength} /></FieldBlock>
@@ -393,20 +347,11 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
               <SettingsHint>You can switch paid access now. Complete this setup before offering new purchases in production.</SettingsHint>
               <CheckoutReadinessList>{view.checkoutReadiness.map(({ key, message }) => <li key={key}>
                 {key === "plan" ? <Link href="/admin/plans">{message}</Link>
-                  : key === "payment-number" ? <button type="button" onClick={() => navigate("payments", "setting-mtnEnabled")}>{message}</button>
+                  : key === "payment-number" ? <button type="button" onClick={() => navigate("payments", "setting-businessReceiptEmail")}>{message}</button>
                   : key === "contact" ? <button type="button" onClick={() => navigate("support", "setting-supportContacts")}>{message}</button>
                   : <span>{message}</span>}
               </li>)}</CheckoutReadinessList>
             </CheckoutReadinessBox>}
-          </PanelBody>}
-          {section === "display" && <PanelBody>
-            <TwoUp><FieldBlock label={"Copied number format"} description={<>{error("copyFormat")}</>}><select {...field("copyFormat")}>
-              <option value="international">International · 256 772 123 456</option><option value="local">Local · 0772 123 456</option>
-            </select></FieldBlock>
-              {text("reviewTime", "Payment review time", settingsRules.reviewTimeMaxLength, "Usually within 30 minutes")}
-            </TwoUp>
-            <SettingsHint>Review time is the estimate shown to customers.</SettingsHint>
-            <FieldBlock label={"Payment note · optional"} description={<>{error("paymentNote")}<Hint id="setting-paymentNote-hint">{draft.paymentNote.length}/{settingsRules.paymentNoteMaxLength}</Hint></>}><textarea {...field("paymentNote", true)} maxLength={settingsRules.paymentNoteMaxLength} /></FieldBlock>
           </PanelBody>}
           {section === "messages" && <DesktopOnly><SettingsMessageEditor value={messages} disabled={busy} error={errors.messageTemplates} onChange={setMessages} /></DesktopOnly>}
         </SectionPanel>
@@ -416,7 +361,8 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
         {showPassword && <>
           <input type="text" name="username" autoComplete="username" value={username} readOnly hidden />
           <div data-setting-password><TextInput label="Confirm your password" id="setting-password" name="password" type="password" autoComplete="current-password" value={password} disabled={busy} required
-            hint={passwordReason(changed.filter(isProtectedSettingField))} error={errors.password} onChange={event => setPassword(event.target.value)} /></div>
+            hint={passwordReason(changed.filter((key): key is CurrentProtectedSettingField => isProtectedSettingField(key)))} error={errors.password}
+            onChange={event => setPassword(event.target.value)} /></div>
         </>}
         <span aria-live="polite">{summary}</span>
         <div data-record-actions>

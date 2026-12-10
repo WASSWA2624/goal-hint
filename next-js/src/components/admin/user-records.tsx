@@ -21,7 +21,6 @@ import { CheckoutReview, type CheckoutReviewDetail } from "./checkout-review";
 import { ActionNotices, type CodeAction } from "./code-tools";
 import { FactList, RowList, RowMeta, RowTitle, TextAction } from "./desk-styles";
 import { PaymentReview } from "./payment-review";
-import { refreshPendingPayments } from "./pending-payments";
 import { RecordItem } from "./record-workspace";
 import { UserReviewDialog } from "./user-review-dialog";
 import { CompactForm, DirectoryCheckbox, MutedText, TabBody } from "./user-styles";
@@ -109,14 +108,13 @@ function toggleId(ids: readonly string[], id: string, checked: boolean) {
   return checked ? [...ids, id] : ids.filter(value => value !== id);
 }
 
-export function UserPaymentsTab({ accountId, plans, action, active, onSessionEnded, onPaymentChanged }: SessionEnded & {
-  accountId: string; plans: readonly SubscriptionPlanView[]; action: CodeAction; active: boolean; onPaymentChanged: (affectsAccess: boolean) => void;
+export function UserPaymentsTab({ accountId, plans, action, active, onSessionEnded }: SessionEnded & {
+  accountId: string; plans: readonly SubscriptionPlanView[]; action: CodeAction; active: boolean;
 }) {
   const desktop = useDesktopLayout(), detailRegion = useId();
   const [added, setAdded] = useState<UserPaymentPage>();
   const [selected, setSelected] = useState<readonly string[]>([]);
   const [opened, setOpened] = useState<string | null>(null);
-  const [checkoutBusy, setCheckoutBusy] = useState(false);
   const [changes, setChanges] = useState<Readonly<Record<string, Pick<UserPaymentRow, "status"> & Partial<Pick<UserPaymentRow, "amountUgx">>>>>({});
   const page = useRecordRead<UserPaymentPage>(endpoint(accountId, { section: "payments" }), active, { onSessionEnded });
   const append = useAppendRequest(active ? accountId : null, deadlineMs);
@@ -133,17 +131,7 @@ export function UserPaymentsTab({ accountId, plans, action, active, onSessionEnd
     },
   });
   const current = review.data?.payment.accountId === accountId && review.data.payment.id === opened ? review.data : null;
-  const busy = action.busy || checkoutBusy;
-  const scopedAction: CodeAction = { ...action, async send(path, body, done, _refresh, onSaved) {
-    const reply = await action.send(path, body, done, false, onSaved);
-    if (reply.status === 401) onSessionEnded?.();
-    if (reply.ok) { review.retry(); paymentChanged(typeof reply.body.endsAt === "string"); }
-    return reply;
-  } };
-  function paymentChanged(affectsAccess: boolean) {
-    onPaymentChanged(affectsAccess);
-    void refreshPendingPayments(true);
-  }
+  const busy = action.busy;
   function open(id: string | null) {
     if (busy) return;
     action.clearFeedback();
@@ -161,13 +149,10 @@ export function UserPaymentsTab({ accountId, plans, action, active, onSessionEnd
     <ActionNotices action={action} />
     {!current && review.loading && <MutedText role="status">Loading payment details…</MutedText>}
     {current?.payment.workflowVersion === 2 ? current.checkout ? <CheckoutReview key={current.payment.id} payment={current.payment}
-      accountId={accountId} method={shown.method} initialDetail={current.checkout} hasNext={false} busy={busy}
-      onBusyChange={setCheckoutBusy} onResolved={() => {}} onUnauthorized={onSessionEnded} onConfirmed={status => {
-        setChanges(values => ({ ...values, [current.payment.id]: { ...values[current.payment.id], status } }));
-        paymentChanged(status === "approved" && shown.purpose !== "topup");
-      }} /> : <FieldError role="alert">Payment review is unavailable.</FieldError> : current && <>
-      <PaymentReview key={current.payment.id} payment={current.payment} accountId={accountId} plans={plans} action={scopedAction}
-        recovery={undefined} hasNext={false} nextAcrossPages={false} onStart={() => {}} onResolved={() => {}} onRecovery={() => {}} />
+      accountId={accountId} initialDetail={current.checkout} onUnauthorized={onSessionEnded} />
+      : <FieldError role="alert">Payment details are unavailable.</FieldError> : current && <>
+      <PaymentReview key={current.payment.id} payment={current.payment} accountId={accountId} plans={plans} action={action}
+        recovery={undefined} onStart={() => {}} onRecovery={() => {}} />
       {current.decision && (current.payment.decidedAt || current.decision.reversedAt) && <FactList aria-label="Payment decisions">
         {current.payment.decidedAt && <Fact label="Decided"><EatTime at={current.payment.decidedAt} /></Fact>}
         {current.decision.decidedBy && <Fact label="Reviewer">{current.decision.decidedBy}</Fact>}
@@ -175,7 +160,7 @@ export function UserPaymentsTab({ accountId, plans, action, active, onSessionEnd
         {current.decision.reversedAt && <Fact label="Reversed"><EatTime at={current.decision.reversedAt} /></Fact>}
         {current.decision.reverseReason && <Fact label="Reversal reason">{current.decision.reverseReason}</Fact>}
       </FactList>}
-      {current.payment.status === "approved" && <Link href={`/admin/payments?paymentId=${encodeURIComponent(current.payment.id)}`} prefetch={false}>Open payment review</Link>}
+      {current.payment.status === "approved" && <Link href={`/admin/payments?paymentId=${encodeURIComponent(current.payment.id)}`} prefetch={false}>Open payment details</Link>}
     </>}
   </ReviewArea>;
   return <TabBody data-user-payments aria-busy={page.loading || append.loading || undefined}>

@@ -9,6 +9,8 @@ const accountTables = {
   MemberAccount: Prisma.MemberAccountScalarFieldEnum,
   MemberSession: Prisma.MemberSessionScalarFieldEnum,
   MemberVerification: Prisma.MemberVerificationScalarFieldEnum,
+  CheckoutPayerChallenge: Prisma.CheckoutPayerChallengeScalarFieldEnum,
+  PaymentSubmission: Prisma.PaymentSubmissionScalarFieldEnum,
   MemberPasswordResetRequest: Prisma.MemberPasswordResetRequestScalarFieldEnum,
   MemberReferral: Prisma.MemberReferralScalarFieldEnum,
   MemberNotification: Prisma.MemberNotificationScalarFieldEnum,

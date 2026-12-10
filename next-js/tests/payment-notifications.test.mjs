@@ -177,20 +177,19 @@ test("notification failures cannot roll back a completed approval or rejection",
   assert.deepEqual(f.committed.paymentSubmission.map(row => row.status), ["approved", "rejected"]);
 });
 
-test("payment decision HTTP responses report notification status without changing successful decisions", async () => {
-  const f = fixture(), a = f.report(), b = f.report({ reference: "EFGH" });
-  const handlers = createReviewHandlers({ notifications: { async approved() { return "failed"; }, async rejected() { return "sent"; } } });
-  const context = (id, body) => ({ services: { database: f.database }, owner: { username: owner }, request: new Request(`http://localhost/api/admin/payments/${id}`, {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
-  }) });
-  const approval = await handlers.POST(context(a.id, { action: "approve", verified: true, planId: f.plan.id, network: "mtn", transactionId: "SYNTHETIC-HTTP", amount: 5000 }));
-  assert.equal(approval.status, 201); const approved = await approval.json();
-  assert.equal(approved.status, "approved"); assert.equal(approved.notification, "failed");
-  assert.equal(approved.reference, `P${a.reference}`);
-  assert.equal(f.committed.paymentSubmission[0].transactionRef, "SYNTHETICHTTP");
-  assert.equal(approved.endsAt, f.committed.accessCode[0].endsAt.toISOString());
-  const rejection = await handlers.POST(context(b.id, { action: "reject", reason: "not-received", text: "Private text" }));
-  assert.equal(rejection.status, 200); assert.deepEqual(await rejection.json(), { status: "saved", notification: "sent" });
+test("retired payment decision HTTP requests cannot change a report or queue notifications", async () => {
+  const f = fixture(), row = f.report();
+  const handlers = createReviewHandlers(), payment = `http://localhost/api/admin/payments/${row.id}`;
+  for (const action of ["approve", "reject"]) {
+    const response = await handlers.POST({
+      services: { database: f.database }, owner: { username: owner },
+      request: new Request(payment, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action }) }),
+    });
+    assert.equal(response.status, 410);
+  }
+  assert.equal(f.committed.paymentSubmission[0].status, "pending");
+  assert.equal(f.committed.accessCode.length, 0);
+  assert.equal(f.committed.paymentNotificationOutbox.length, 0);
 });
 
 test("production approval and rejection commit without queuing member messages", async () => {

@@ -168,7 +168,7 @@ export function PaymentWizard({ locale, step, title, children, headingRef, total
   totalSteps?: 2 | 3 | 4;
   hideTitle?: boolean;
   inlineLabels?: boolean;
-  labels?: readonly [string, string, string, string];
+  labels?: readonly string[];
   variant?: "default" | "package" | "pay" | "details";
 }) {
   const m = createMessages(locale), titleId = useId();

@@ -1,5 +1,13 @@
 # YoolaSMS member messages
 
+## Checkout verification
+
+The automatic checkout sends a Goal Hint payment code to an eligible alternate Uganda payer number through the Yoola SMS send adapter. Checkout uses its own attempt-bound, single-use six-digit challenge with a five-minute expiry. Resend has a one-minute cooldown and replaces the challenge. The server applies account, destination and guess limits and stores a keyed digest. A successful check starts the quoted Flutterwave request. Account phone ownership and password recovery use their separate rules. [Checkout service](../src/server/members/checkout.ts), [Yoola adapter](../src/server/members/yoola-messaging.ts).
+
+Set `YOOLA_SMS_API_KEY` privately and use an approved `YOOLA_SMS_SENDER` when configured. Ensure Uganda transactional SMS is enabled for the account. Missing SMS configuration makes the alternate route unavailable. Staging may verify the delivery request through the authorized test transport. Confirm actual handset delivery separately. [Staging qualification](deployment/automatic-checkout-qualification.md), [private settings workflow](deployment/how-to-deploy.md#update-hosted-web-settings).
+
+## Historical member messaging
+
 This reference documents the earlier Yoola integration. The current application uses [admin-managed reset links](member-authentication.md#password-recovery) and keeps payment updates in the private inbox. Previously issued verification codes can still be used within their original validity window.
 
 Goal Hint generates and checks six-digit codes. Both account verification and password recovery use a rolling 24-hour lifetime, a maximum of three message requests per account and purpose within 24 hours across both channels, and only the newest issued code. Changing numbers does not reset the account allowance; a reused number also retains its recent requests. A code stops working after successful use or expiry. Password changes share a rolling 24-hour restriction; the administrator can assist a member who needs further help.

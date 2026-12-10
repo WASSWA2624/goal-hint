@@ -13,7 +13,7 @@ export const flutterwaveTransactionId = z.union([z.string(), z.number().int().po
   .transform(String).pipe(z.string().regex(/^[1-9]\d{0,19}$/u));
 
 export type FlutterwaveTransaction = Readonly<{
-  id: string; reference: string; status: string; amountUgx: number; currency: string; paidAt: Date | null;
+  id: string; reference: string; status: string; amountUgx: number; chargedAmountUgx?: number; currency: string; paidAt: Date | null;
 }>;
 export type FlutterwaveClient = Readonly<{
   create(input: { reference: string; amountUgx: number; email: string; phone: string; network: FlutterwaveNetwork; redirectUrl: string }): Promise<string>;
@@ -25,6 +25,7 @@ const chargeResponse = z.object({ status: z.literal("success"), meta: z.object({
 }) });
 const verificationResponse = z.object({ status: z.literal("success"), data: z.object({
   id: flutterwaveTransactionId, tx_ref: z.string(), status: z.string(), amount: z.number().int().nonnegative(),
+  charged_amount: z.number().int().nonnegative().optional(),
   currency: z.string(), created_at: z.iso.datetime({ offset: true }).optional(),
 }) });
 
@@ -67,6 +68,7 @@ export function createFlutterwaveClient(secretKey: string, mode: FlutterwaveMode
       if (!response.success) throw new Error("Flutterwave verification is temporarily unavailable.");
       const data = response.data.data;
       return { id: data.id, reference: data.tx_ref, status: data.status, amountUgx: data.amount, currency: data.currency,
+        ...(data.charged_amount === undefined ? {} : { chargedAmountUgx: data.charged_amount }),
         paidAt: data.created_at ? new Date(data.created_at) : null };
     },
   });

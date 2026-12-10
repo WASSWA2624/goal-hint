@@ -8,7 +8,6 @@ import { createPaymentReview } from "../src/server/admin/payment-review.ts";
 import { paidDatabase } from "./helpers/paid-database.mjs";
 import { jpeg } from "./helpers/payment-fixtures.mjs";
 import { MysqlServerUnavailableError } from "./helpers/mysql-instance.mjs";
-import { silentPaymentNotifications } from "./helpers/payment-notification-fixtures.mjs";
 
 test("owner review transactions on restricted real MySQL",{timeout:180000},async t=>{
   let f; try { f=await paidDatabase(); } catch (error) { if (!(error instanceof MysqlServerUnavailableError)) throw error; t.skip(error.message); return; }
@@ -69,14 +68,21 @@ test("owner review transactions on restricted real MySQL",{timeout:180000},async
     const result=await review.reject(a.id,"unreadable","Synthetic text",true,"owner");assert.equal(result.status,"saved");assert.equal(result.notification,"sent");assert.equal(notifications.rejections.at(-1).phone,stranger.phone);assert.notEqual(notifications.rejections.at(-1).phone,payer.phone);assert.equal(await review.screenshot(a.id),null);assert.ok(await review.screenshot(b.id));const sends=notifications.rejections.length;assert.equal((await review.reject(a.id,"other","",false,"owner")).status,"refused");assert.equal(notifications.rejections.length,sends);
     const rows=await db.query(tx=>tx.ownerAuditEvent.findMany({where:{action:"payment_rejected"}}));assert.equal(rows.length,1);assert.ok(!JSON.stringify(rows[0].details).includes("Synthetic text"));
   });
-  await t.test("HTTP approval grants access once without delivery credentials; management preserves audit",async()=>{
+  await t.test("retired HTTP approval leaves a historical report readable; code management preserves audit",async()=>{
     const {createCodesHandlers,createReviewHandlers}=await import("../src/server/admin/codes-http.ts");
     const who=await member(),row=await report(who,"HTTPONLYONCE");
     const services={database:db,config:{...config,production:true}};
     const context=body=>({services,owner:{username:"owner"},request:new Request(`http://localhost/api/admin/payments/${row.id}`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)})});
     const fields={action:"approve",verified:true,planId,network:"mtn",transactionId:"HTTPONLYONCE",amount:5000};
-    const handlers=createReviewHandlers({notifications:silentPaymentNotifications});const r=await handlers.POST(context(fields));assert.equal(r.status,201);const reply=await r.json();assert.equal(reply.status,"approved");assert.equal(reply.devicesUnlocked,1);assert.equal(reply.notification,"unavailable");assert.ok(!("delivery" in reply));assert.ok(!("code" in reply));
-    const second=await handlers.POST(context(fields));assert.equal(second.status,409);
+    const handlers = createReviewHandlers();
+    assert.equal((await handlers.POST(context(fields))).status, 410);
+    assert.equal(await db.query(tx => tx.accessCode.count({ where: { paymentSubmissionId: row.id } })), 0);
+    const historical = await codes.approvePayment(row.id, { planId, network: "mtn", transactionRef: "HTTPONLYONCE", amountReceivedUgx: 5000 }, "owner");
+    assert.equal(historical.status, "created");
+    assert.equal((await handlers.POST(context(fields))).status, 410);
+    const queue = await handlers.GET({ ...context({}), request: new Request(`http://localhost/api/admin/payments?search=${row.reference}`) });
+    assert.equal(queue.status, 200);
+    assert.equal((await queue.json()).payments.find(payment => payment.id === row.id).status, "approved");
     const code=await db.query(tx=>tx.accessCode.findUniqueOrThrow({where:{paymentSubmissionId:row.id}}));
     await db.query(tx=>tx.subscriptionPlan.update({where:{id:planId},data:{name:"Changed plan",priceUgx:7000}}));
     assert.equal((await codes.extend(code.id,2,"owner")).status,"saved");assert.equal((await codes.revoke(code.id,"owner-revoked","owner")).status,"saved");

@@ -43,7 +43,7 @@ export function fixtureServices(scenario = "default"): MemberServices {
     revokedAt: null, startsAt: new Date(+now - 86_400_000), endsAt: new Date(+activeEnd + (credit?.bought ?? 0)) }] : [];
   const paymentStatus = (): PaymentStatus | null => {
     const report = state.syntheticPayments?.[scenario] ?? (hasReport ? {
-      reference: "PFAKE", status: statusName, rejectText: statusName === "rejected" && scenario !== "rejected-fallback" ? "Synthetic rejection reason" : null,
+      id: "00000000-0000-4000-8000-000000000404", reference: "PFAKE", status: statusName, rejectText: statusName === "rejected" && scenario !== "rejected-fallback" ? "Synthetic rejection reason" : null,
       rejectReason: statusName === "rejected" ? scenario === "rejected-fallback" ? "not-received" : "other" : null,
       submittedAt: now.toISOString(), planName: "Weekly", priceUgx: 5000, endsAt: scenario === "approved" ? periods[0]!.endsAt.toISOString() : null,
     } : null);
@@ -79,6 +79,14 @@ export function fixtureServices(scenario = "default"): MemberServices {
         renewsFromCredit: !!credit?.autoRenew && credit.balanceUgx >= (plans.find((plan) => plan.id === credit.autoRenewPlanId)?.priceUgx ?? Infinity) }; },
       async renewDue() { return "skipped"; },
     },
+    checkout: {
+      flutterwaveReady: true,
+      flutterwaveMode: "sandbox",
+      async canStartFlutterwave() { return scenario !== "off"; },
+      async read() { return { availableWalletUgx: Math.max(0, credit?.balanceUgx ?? 0), availableReferralDays: 0,
+        requests: [], lastMethod: null, flutterwaveAvailable: true, registeredPayerAvailable: true, alternatePayerAvailable: true,
+        maskedRegisteredPhone: "+256 ••• ••• 101" }; },
+    },
     payments: { async begin() { return true; }, async submit(_member: MemberIdentity, fields: PaymentFields) {
       if (fields.transactionId === "TESTFAIL") return { status: "duplicate" };
       if (!fields.accepted && !acceptedTerms()) return { status: "invalid" };
@@ -88,7 +96,10 @@ export function fixtureServices(scenario = "default"): MemberServices {
       if (fields.accepted) (state.syntheticTerms ??= {})[scenario] = true;
       return { status: "saved", reference: "PTEST" };
     },
-    async view() { return { acceptedTerms: acceptedTerms(), status: paymentStatus(),
+    async view(_member: MemberIdentity, selectedId?: string) {
+      const status = paymentStatus();
+      return { acceptedTerms: acceptedTerms(), status,
+        selectedStatus: selectedId && status?.id === selectedId ? status : null,
       credit: credit ? { balanceUgx: credit.balanceUgx, availableBalanceUgx: Math.max(0, credit.balanceUgx), autoRenew: credit.autoRenew, autoRenewPlanId: credit.autoRenewPlanId, history: [
         ...credit.bought ? [{ id: "synthetic-purchase", kind: "purchase" as const, amountUgx: -5000, balanceAfter: credit.balanceUgx, createdAt: now.toISOString(), actor: "member" as const, note: null, payment: null, period: "C-SYNTH" }] : [],
         { id: "synthetic-topup", kind: "topup" as const, amountUgx: 12_000, balanceAfter: 12_000, createdAt: new Date(+now - 3_600_000).toISOString(), actor: "admin" as const, note: null, payment: "PCRED", period: null }] }

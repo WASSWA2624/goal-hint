@@ -2,7 +2,7 @@ import "server-only";
 
 import { authCopy } from "../../i18n/messages/auth.ts";
 
-import { protectedSettingFields, type SettingsPageData } from "../../domain/subscription-settings.ts";
+import { protectedSettingFields, retiredManualPaymentSettings, type SettingsPageData } from "../../domain/subscription-settings.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import { clientAddress, clientAddressDiagnostics, json } from "../http/private-http.ts";
 import { settingsServiceFor, type SettingsOutcome, type SettingsService } from "../members/settings.ts";
@@ -71,9 +71,12 @@ export function createSettingsHandlers({ service = settingsServiceFor }: { servi
       try {
         if (action === "mode") return await answer(await settings.setMode(owner.username, read.body.mode), settings, owner, request);
         if (action !== "save") return json({ error: "invalid-request", message: "Unknown settings action." }, 400);
+        const changes = read.body.changes;
+        if (changes && typeof changes === "object" && retiredManualPaymentSettings.some(field => Object.hasOwn(changes, field)))
+          return json({ error: "retired-setting", message: "Manual payment settings have been retired." }, 410);
         const password = typeof read.body.password === "string" && read.body.password !== "" ? read.body.password.slice(0, 1024) : null;
         const auth = services.auth;
-        return await answer(await settings.save(owner.username, read.body.changes, { password,
+        return await answer(await settings.save(owner.username, changes, { password,
           ...(owner.memberAccountId ? { sessionAuthorized: true } : {}),
           confirm: (typed) => auth ? auth.confirmPassword(owner.username, typed, clientAddress(request.headers)) : Promise.resolve({ status: "unavailable" }) }),
         settings, owner, request);

@@ -7,8 +7,7 @@ export function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const form = await request.formData();
-  const body: unknown = JSON.parse(String(form.get("payload") ?? "null"));
+  const body: unknown = await request.json();
   if (!body || typeof body !== "object" || !("action" in body) || body.action !== "quote" || !("selection" in body))
     return Response.json({ message: "This acceptance fixture can only preview a quote." }, { status: 400 });
   const selection = checkoutSelectionSchema.safeParse(body.selection);

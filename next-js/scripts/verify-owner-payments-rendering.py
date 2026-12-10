@@ -1,4 +1,4 @@
-"""Manual owner payments and access in the production chrome with synthetic services only."""
+"""Owner payment history and access in the production chrome with synthetic services only."""
 import json
 import re
 from datetime import datetime, timedelta
@@ -128,24 +128,24 @@ def settings_api(origin):
         reset(scenario)
     try:
         status, baseline = api("writable")
-        assert status == 200 and baseline["environmentFields"] == [] and baseline["checkoutReadiness"] == []
+        assert status == 200 and baseline["environmentFields"] == [] and baseline["checkoutReadiness"][0]["key"] == "payment-number"
         assert baseline["businessReceiptEmailConfigured"] is False and baseline["businessReceiptEmail"] is None
-        status, saved = api("writable", {"action": "save", "changes": {"paymentNote": "Synthetic saved note", "reviewTime": "Within 20 minutes", "trialDays": 3, "screenshotRetentionDays": 30}})
-        assert status == 200 and saved["settings"]["trialDays"] == 3 and saved["settings"]["paymentNote"] == "Synthetic saved note"
+        status, saved = api("writable", {"action": "save", "changes": {"trialDays": 3, "screenshotRetentionDays": 30}})
+        assert status == 200 and saved["settings"]["trialDays"] == 3 and saved["settings"]["screenshotRetentionDays"] == 30
         assert snapshot("writable")["auditCount"] == 1
         status, invalid = api("writable", {"action": "save", "changes": {"screenshotRetentionDays": 6}})
         assert status == 400 and "screenshotRetentionDays" in invalid["errors"]
         assert snapshot("writable")["settings"]["screenshotRetentionDays"] == 30
         status, normalized = api("writable", {"action": "save", "changes": {"mtnNumber": "+256 700 000 905"}})
-        assert status == 200 and normalized["settings"]["mtnNumber"] == "256700000905"
-        assert normalized["cleared"] == ["mtnMenuShortcut"] and normalized["settings"]["mtnMenuShortcut"] is None
+        assert status == 410 and normalized["error"] == "retired-setting"
+        assert snapshot("writable")["settings"]["mtnNumber"] == baseline["settings"]["mtnNumber"]
         for mode in ["on", "off"]:
             status, changed = api("writable", {"action": "mode", "mode": mode})
             assert status == 200 and changed["settings"]["paywallMode"] == mode
         before = snapshot("writable")
         status, obsolete = api("writable", {"action": "mode", "mode": "test"})
         assert status == 400 and "mode" in obsolete["errors"] and snapshot("writable") == before
-        status, changed = api("writable", {"action": "save", "changes": {"mtnNumber": None, "airtelNumber": None, "contactPhone": None, "whatsappPhone": None}})
+        status, changed = api("writable", {"action": "save", "changes": {"contactPhone": None, "whatsappPhone": None}})
         assert status == 200 and {row["key"] for row in changed["checkoutReadiness"]} == {"payment-number", "contact"}
         status, managed = api("managed")
         assert status == 200 and managed["environmentFields"] == ["contactPhone", "whatsappPhone"]
@@ -153,7 +153,7 @@ def settings_api(origin):
         status, refused = api("managed", {"action": "save", "changes": {"contactPhone": "256700000905"}})
         assert status == 400 and "contactPhone" in refused["errors"] and snapshot("managed") == before
         status, saved = api("managed", {"action": "save", "changes": {"mtnEnabled": False}})
-        assert status == 200 and saved["settings"]["mtnEnabled"] is False and saved["settings"]["airtelEnabled"] is True
+        assert status == 410 and snapshot("managed") == before
         status, missing = api("missing")
         assert status == 200 and {item["key"] for item in missing["checkoutReadiness"]} == {"plan", "payment-number", "contact", "privacy", "terms"}
         status, changed = api("missing", {"action": "mode", "mode": "on"})
@@ -170,7 +170,7 @@ def settings_api(origin):
         assert "source" not in committed and "checkoutReadiness" not in committed
         assert snapshot("saved-without-checkout-readiness")["settings"]["trialDays"] == 4
         _, reloaded = api("saved-without-checkout-readiness")
-        assert reloaded["checkoutReadiness"] == [] and reloaded["businessReceiptEmailConfigured"] is True
+        assert reloaded["checkoutReadiness"][0]["key"] == "payment-number" and reloaded["businessReceiptEmailConfigured"] is True
         assert reloaded["businessReceiptEmail"] == receipt and receipt not in json.dumps(snapshot("saved-without-checkout-readiness"))
         status, invalid = api("saved-without-checkout-readiness", {"action": "save", "changes": {"businessReceiptEmail": "invalid"}})
         assert status == 400 and "businessReceiptEmail" in invalid["errors"]
@@ -192,7 +192,7 @@ def settings_rendering(origin):
         match(r'<form\b(?=[^>]*data-record-form)[^>]*data-settings-editor', html)
         match(r'<h2 id="settings-section-heading">Payments</h2>', html)
         navigation = match(r'<ol\b[^>]*data-settings-nav[^>]*>([\s\S]*?)</ol>', html).group(1)
-        assert re.findall(r'id="settings-tab-([^"]+)"', navigation) == ["payments", "support", "community", "access", "display", "messages"]
+        assert re.findall(r'id="settings-tab-([^"]+)"', navigation) == ["payments", "support", "community", "access", "messages"]
         assert len(re.findall(r'aria-current="true"', navigation)) == 1
         assert re.findall(r'data-settings-section="([^"]+)"', html) == ["payments"]
         assert len(re.findall(r'<button\b(?=[^>]*data-settings-save)', html)) == 1
@@ -201,10 +201,11 @@ def settings_rendering(origin):
         no_match(r'type="password"', html)
         text = unescape(re.sub(r'<[^>]+>', " ", html))
         no_match(r'GOAL_HINT_|X-Forwarded-For|X-Real-IP|settingsRules|screenshotRetentionDays|paymentNumbersChangedAt|synthetic-administrator', text)
-        for name in ["mtnEnabled", "mtnName", "airtelEnabled", "airtelName", "businessReceiptEmail"]:
-            control = match(r'<(?:input|select)\b(?=[^>]*id="setting-' + name + r'")[^>]*>', html).group(0)
-            no_match(r'\b(?:disabled|readonly)(?:=""|\s|>)', control)
-        assert "Business receipt email" in text and "Not configured" in text
+        control = match(r'<input\b(?=[^>]*id="setting-businessReceiptEmail")[^>]*>', html).group(0)
+        no_match(r'\b(?:disabled|readonly)(?:=""|\s|>)', control)
+        assert "Business receipt email" in text and "Flutterwave" in text
+        no_match(r'Receiving number|Registered account name|Copy receiving number|Dial code|Payment alerts', text)
+
 
 
 def audit_rendering(origin):
@@ -369,12 +370,12 @@ def payments_api(origin):
             assert result["pendingCount"] == 3
             assert set(result) == {"pendingCount", "payments", "page", "pageSize", "search", "total"}, "The queue contains payment results and pagination only."
             assert (result["page"], result["total"]) == (1, len(ids))
-        assert [row["id"] for row in queue("invalid")["payments"]] == expected["pending"]
+        assert {row["id"] for row in queue("invalid")["payments"]} == {item for ids in expected.values() for item in ids}
         pending = queue()["payments"]
         assert [(row["amount"], row["durationDays"]) for row in pending] == [(4500, 7), (15000, 30), (1000, 1)]
         assert [row["hasImage"] for row in pending] == [False, True, False]
         status, summary = fixture_json(origin, "/api/admin/payments?count")
-        assert status == 200 and summary["pendingCount"] == 3 and summary["reviewAlerts"]["events"] == []
+        assert status == 200 and summary == {"pendingCount": 0}
         screenshot = "/api/admin/payments/" + payment("01") + "/screenshot"
         with urlopen(Request(origin + screenshot), timeout=20) as response:
             image = response.read()
@@ -384,55 +385,13 @@ def payments_api(origin):
             assert "frame-ancestors 'none'" in response.headers.get("Content-Security-Policy", "")
             assert response.headers.get("Cross-Origin-Resource-Policy") == "same-origin"
         assert fixture_json(origin, screenshot, headers={"Cookie": ""})[0] == 401
-        decision = {"action": "approve", "network": "airtel", "transactionId": "AIR2026102301", "amount": 15000,
-            "planId": "00000000-0000-4000-8000-000000000003"}
-        assert decide("01", {**decision, "transactionId": ""}, 400)["status"] == "invalid"
-        assert queue()["pendingCount"] == 3
-        reply = decide("01", decision, 201)
-        assert reply["status"] == "approved" and reply["reference"] == "PDEMO01" and reply["endsAt"]
-        assert not {"code", "password", "sms", "whatsapp", "delivery"}.intersection(reply)
-        assert queue()["pendingCount"] == 2 and payment("01") not in [row["id"] for row in queue()["payments"]]
-        assert any(row["id"] == payment("01") and row["final"]["amount"] == 15000 for row in queue("approved")["payments"])
-        duplicate = decide("00", decision, 409)
-        assert duplicate["status"] == "duplicate" and duplicate["submissionId"] == payment("01")
-        decide("01", {"action": "reverse", "reason": "network-reversal"}, 200)
-        assert any(row["id"] == payment("01") and row["status"] == "reversed" for row in queue("approved")["payments"])
-        granted = [row for row in fixture_json(origin, endpoint)[1]["codes"]
-            if row["accountId"] == "00000000-0000-4000-8000-000000000102" and row["source"] == "payment"]
-        assert len(granted) == 1 and granted[0]["status"] == "revoked"
-        decide("02", {"action": "reject", "reason": "not-received", "text": "No matching synthetic receipt.", "deleteImage": False}, 200)
-        assert queue()["pendingCount"] == 1 and payment("02") in [row["id"] for row in queue("rejected")["payments"]]
-        decide("02", decision, 409)
-        fixture_json(origin, endpoint, {"scenario": "review"})
-        decide("01", {"action": "reject", "reason": "unreadable", "text": "", "deleteImage": True}, 200)
-        assert fixture_json(origin, screenshot)[0] == 404
-        assert fixture_json(origin, "/api/admin/payments/" + payment("00"), decision, headers={"Sec-Fetch-Site": "cross-site"})[0] == 403
-        decide("00", {"action": "reject", "reason": "not-received", "text": "", "deleteImage": False}, 200)
-        missing_id = visible_html(request(origin, "/admin/payments").text)
-        payment_transaction_rendering(missing_id, editable=True, empty=True)
-        decide("02", {"action": "reject", "reason": "not-received", "text": "", "deleteImage": False}, 200)
-        empty = visible_html(request(origin, "/admin/payments").text)
-        match(r'data-payment-empty', empty)
-        no_match(r'data-payment-row=|data-payment-approval|aria-label="Copy transaction ID"', empty)
+        before = fixture_json(origin, endpoint)[1]
+        for action in ["approve", "approve-checkout", "reject", "request-correction", "verify-receipt", "review-evidence"]:
+            decide("01", {"action": action}, 410)
+        assert fixture_json(origin, endpoint)[1] == before
+        assert fixture_json(origin, "/api/admin/payments/" + payment("00"), {"action": "approve"}, headers={"Sec-Fetch-Site": "cross-site"})[0] == 403
     finally:
         fixture_json(origin, endpoint, {"scenario": "baseline"})
-
-
-def payment_transaction_rendering(html, *, editable, empty=False):
-    """One explicit copy action accompanies the selected transaction without submitting its form."""
-    buttons = re.findall(r'<button\b(?=[^>]*aria-label="Copy transaction ID")[^>]*>', html)
-    assert len(buttons) == 1, "The selected payment has one transaction-copy button."
-    match(r'\btype="button"', buttons[0], "Copying a transaction must not submit a payment decision.")
-    if empty:
-        match(r'\bdisabled(?:=""|\s|>)', buttons[0], "A missing transaction ID cannot be copied.")
-    else:
-        no_match(r'\bdisabled(?:=""|\s|>)', buttons[0], "A reported or confirmed transaction can be copied.")
-    inputs = re.findall(r'<input\b(?=[^>]*name="transactionId")[^>]*>', html)
-    assert len(inputs) <= 1, "The selected transaction has no duplicate inputs."
-    if editable:
-        assert len(inputs) == 1, "A reviewable report has one editable transaction ID."
-        if empty:
-            match(r'\bvalue=""', inputs[0], "A legacy missing ID remains empty until entered.")
 
 
 def payments_rendering(origin):
@@ -441,13 +400,11 @@ def payments_rendering(origin):
         session_status, session = fixture_json(origin, "/api/account/session")
         assert session_status == 200 and session["administrator"] is True
         assert session["subscription"]["canSubscribe"] is False
-        for tab, suffixes in [("pending", ["00", "01", "02"]), ("approved", ["06", "03"]), ("rejected", ["04"]), ("superseded", ["05"]), ("invalid", ["00", "01", "02"])]:
+        for tab, suffixes in [("pending", ["00", "01", "02"]), ("approved", ["06", "03"]), ("rejected", ["04"]), ("superseded", ["05"])]:
             response = request(origin, "/admin/payments?tab=" + tab)
             html = visible_html(response.text)
             assert response.status == 200 and "no-store" in response.headers.get("Cache-Control", "")
             match(r'data-payments-editor', html)
-            badge = match(r'<a\b(?=[^>]*data-admin-payments-link)[^>]*>', html).group(0)
-            match(r'href="/admin/payments\?tab=pending"', badge)
             match(r'id="payment-search"', html)
             no_match("Refresh queue", html)
             no_match(r'aria-label="Payment status"', html)
@@ -475,30 +432,12 @@ def payments_rendering(origin):
                 no_match(r'data-ticket-chevron', row)
                 no_match(r'Expected|No screenshot', row)
             assert re.findall(r'data-payment-review="([^"]+)"', html) == expected[:1], "Only one review should mount."
-            assert len(re.findall(r'<form\b[^>]*data-payment-approval', html)) == (1 if tab in ["pending", "superseded", "invalid"] else 0)
-            payment_transaction_rendering(html, editable=tab in ["pending", "superseded", "invalid"])
-            if tab == "superseded":
-                match("AIR2026102301", html, "The replaced report's review prefills its reported transaction ID.")
-            if tab in ["pending", "invalid"]:
-                for value in ["Purchased days", "TEST1234", "Amount deposited", "Package price", "UGX 5,000"]:
+            no_match(r'data-payment-approval|Paste wallet SMS|Edit provider or package|Reject with reason|Approve and next', html)
+            assert len(re.findall(r'<button\b(?=[^>]*aria-label="Copy transaction ID")[^>]*>', html)) == 1
+            no_match(r'<input\b(?=[^>]*name="transactionId")[^>]*>', html)
+            if tab == "pending":
+                for value in ["Purchased days", "TEST1234", "Amount reported", "Package price", "UGX 5,000"]:
                     match(value, html)
-                no_match(r'Expected payment|Reported amount:', html, "The receipt form shows the deposit only once.")
-                first_row = unescape(re.sub(r'<[^>]+>', " ", rows[0]))
-                assert "256 700 000 118" in first_row and "4,500" in first_row
-                assert "256 700 000 101" not in first_row, "Queue identifies the payer, not the user account."
-                approve = match(r'<button\b(?=[^>]*data-payment-approve)[^>]*>', html).group(0)
-                match(r'\bdisabled(?:=""|\s|>)', approve, "Approval requires checking the incoming transfer and covering the package price.")
-                for field, value in [("payment-confirmed-id", "TEST1234"), ("payment-confirmed-amount", "4500")]:
-                    control = match(rf'<input\b(?=[^>]*id="{field}")[^>]*>', html).group(0)
-                    match(rf'value="{value}"', control, "Reported values prefill the editable approval fields.")
-                    match(r'\brequired(?:=""|\s|>)', control)
-                no_match(r'payment-wallet-confirmed|Verify in your wallet|Received in my wallet', html)
-                for label in ["Paste wallet SMS", "Edit provider or package"]:
-                    disclosure = match(rf'<details\b([^>]*)>\s*<summary[^>]*>(?:(?!</summary>)[\s\S])*{label}', html)
-                    no_match(r'\bopen(?:=""|\s|$)', disclosure.group(1))
-                assert html.count('aria-label="Payment warnings"') == 1, "Warnings have one visible region."
-                match(r'<button\b(?=[^>]*aria-haspopup="dialog")[^>]*>(?:(?!</button>)[\s\S])*Reject with reason', html)
-                no_match(r'No screenshot available', html)
             no_match(r'data-payment-trials|Free trial requests|Grant free trial', html)
             no_match(r'<img\b[^>]*src="/api/admin/payments/', html, "The first report in these tab fixtures has no image.")
     finally:
@@ -509,7 +448,7 @@ def payments_queue_rendering(origin):
     """The opt-in long queue mounts actual reports in the shared desktop scroll regions."""
     fixture_json(origin, "/api/fixture/payments", {"scenario": "queue"})
     try:
-        response = request(origin, "/admin/payments?fixture=queue")
+        response = request(origin, "/admin/payments?fixture=queue&status=pending")
         html = visible_html(response.text)
         assert response.status == 200 and "no-store" in response.headers.get("Cache-Control", "")
         editor = match(r'<div\b(?=[^>]*data-payments-editor)[^>]*>', html).group(0)
@@ -526,7 +465,6 @@ def payments_queue_rendering(origin):
         assert [row["id"] for row in queue["payments"]] == rows
         assert len([row for row in queue["payments"] if row["reference"].startswith("PQUEUE")]) == 27
         assert {row["planName"] for row in queue["payments"]} == {"Weekly", "Monthly", "Daily"}
-        match(r'href="/admin/payments\?tab=pending"', html)
         assert request(origin, "/admin/payments?fixture=queue", headers={"Cookie": ""}).status == 307
     finally:
         fixture_json(origin, "/api/fixture/payments", {"scenario": "baseline"})
@@ -538,8 +476,8 @@ def payment_filters_rendering(origin):
         def queue(query=""):
             html = visible_html(request(origin, "/admin/payments" + query).text)
             return html, re.findall(r'data-payment-row="([^"]+)"', html)
-        first, first_ids = queue()
-        second, second_ids = queue("?page=2")
+        first, first_ids = queue("?status=pending")
+        second, second_ids = queue("?status=pending&page=2")
         assert len(first_ids) == 30 and len(second_ids) == 2 and not set(first_ids) & set(second_ids)
         no_match(r'data-payment-count|30 of 32 requests', first)
         match(r'<button\b[^>]*data-show-more[^>]*>[\s\S]*?Load More', first)
@@ -547,14 +485,14 @@ def payment_filters_rendering(origin):
         assert first.index("data-payment-queue-scroll") < first.index('data-show-more') < first.index('id="payment-review"')
         legacy = [payment for page in (1, 2) for payment in fixture_json(origin, f"/api/admin/payments?tab=pending&page={page}")[1]["payments"]]
         anchor = next(payment for payment in legacy if payment["id"] == first_ids[-1])
-        append = "/api/admin/payments?" + urlencode({"afterId": anchor["id"], "afterAt": anchor["submittedAt"]})
+        append = "/api/admin/payments?" + urlencode({"status": "pending", "afterId": anchor["id"], "afterAt": anchor["submittedAt"]})
         status, batch = fixture_json(origin, append)
         assert status == 200 and batch["continuation"] is None
         assert [payment["id"] for payment in batch["payments"]] == second_ids
         assert fixture_json(origin, append, headers={"Cookie": ""})[0] == 401
         assert fixture_json(origin, "/api/admin/payments?afterId=invalid&afterAt=invalid")[0] == 400
-        assert queue("?page=99")[1] == second_ids, "Out-of-range pages show the last available results."
-        focused, focused_ids = queue("?focus=" + second_ids[1])
+        assert queue("?status=pending&page=99")[1] == second_ids, "Out-of-range pages show the last available results."
+        focused, focused_ids = queue("?status=pending&focus=" + second_ids[1])
         assert focused_ids == second_ids
         no_match(r'data-show-more', focused)
         match(r'data-payment-review="' + re.escape(second_ids[1]) + r'"', focused)
@@ -588,7 +526,7 @@ def overview_notices(origin):
         assert response.status == 200
         html = visible_html(response.text)
         match(r'Message notices to check</dt><dd>' + str(count) + r'</dd>', html)
-        match(r'<a\b[^>]*href="/admin/payments"[^>]*>Pending payments<', html)
+        no_match(r"Pending payments", html)
         match(r'<a\b[^>]*href="/admin/audit\?action=uploads_busy&amp;period=custom'
               r'&amp;startDate=\d{4}-\d{2}-\d{2}&amp;endDate=\d{4}-\d{2}-\d{2}"[^>]*>Upload alerts this week<', html)
         for removed in ["Payment queue", "data-payment-notices", "View user", "Send again", "Payment numbers updated",
@@ -653,7 +591,7 @@ def main():
         password_requests_api(server.origin)
         overview_notices(server.origin)
         user_directory(server.origin)
-        for path,labels in [("/admin/payments",["Payments"]),("/admin/codes",["Grant access manually","Extend","Revoke","Phone or reference"]),("/admin",["Users with active paid access","Revenue this week","Revenue this month","Pending payments","Trials this week",
+        for path,labels in [("/admin/payments",["Payments"]),("/admin/codes",["Grant access manually","Extend","Revoke","Phone or reference"]),("/admin",["Users with active paid access","Revenue this week","Revenue this month","Trials this week",
             "Upload alerts this week","Credit held by members","Message notices to check"]),("/admin/users?accountId=00000000-0000-4000-8000-000000000100",["Search users","Add User","Edit Login","Delete or Erase"]),("/admin/audit",["Audit"])]:
             response=request(server.origin,path);html=visible_html(response.text)
             assert response.status==200,(path,response.status)
@@ -662,23 +600,15 @@ def main():
             assert "data-analytics-ignore" in html
             for removed in ["#code=", 'href="sms:', 'href="https://wa.me/', "Reissue"]:
                 assert removed not in html, (path, removed)
-            if path=="/admin/payments":assert "(1) Payments" in response.text
+            if path=="/admin/payments":assert "(1) Payments" not in response.text
         note = request(server.origin, "/admin/users?accountId=00000000-0000-4000-8000-000000000100&action=note")
         assert note.status == 200 and "Save note" not in visible_html(note.text)
-        for action in ["approve", "manual"]:
-            endpoint = "/api/admin/payments/00000000-0000-4000-8000-000000000200" if action == "approve" else "/api/admin/codes"
-            body = {"action": action, "id": "00000000-0000-4000-8000-000000000100", "phone": "256700000101", "planId": "00000000-0000-4000-8000-000000000001", "amount": 0, "note": "Synthetic acceptance grant"}
-            if action == "approve":
-                body.update(network="mtn", transactionId="TEST1234", amount=5000)
-            outgoing = Request(server.origin + endpoint, data=json.dumps(body).encode(),
-                headers={"Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"}, method="POST")
-            with urlopen(outgoing, timeout=20) as reply:
-                payload = json.loads(reply.read())
-                assert reply.status == 201
-                assert reply.headers.get("Cache-Control") == "no-store"
-                assert payload["status"] == ("approved" if action == "approve" else "granted")
-                assert payload["devicesUnlocked"] >= 0 and payload["endsAt"]
-                assert not {"delivery", "code", "sms", "whatsapp"}.intersection(payload)
+        status, reply = fixture_json(server.origin, "/api/admin/payments/00000000-0000-4000-8000-000000000200", {"action": "approve"})
+        assert status == 410
+        status, reply = fixture_json(server.origin, "/api/admin/codes", {"action": "manual", "phone": "256700000101",
+            "planId": "00000000-0000-4000-8000-000000000001", "amount": 0, "note": "Synthetic acceptance grant"})
+        assert status == 201 and reply["status"] == "granted" and reply["devicesUnlocked"] >= 0 and reply["endsAt"]
+        assert not {"delivery", "code", "sms", "whatsapp"}.intersection(reply)
         for action in ["trial", "dismiss-trial"]:
             status, _ = fixture_json(server.origin, "/api/admin/codes", {"action": action, "id": "00000000-0000-4000-8000-000000000100"})
             assert status == 400, "Former manual trial actions must not grant or dismiss access."
@@ -691,7 +621,7 @@ def main():
         payments_queue_rendering(server.origin)
         payment_filters_rendering(server.origin)
         payments_api(server.origin)
-        print("PASS all eight owner routes and regular navigation; five shared record workspaces; removed admin password workflow; user actions, Plans create/edit/order/activation, Settings saves/modes, read-only audit filters, payment queue/history decisions, private attachments and confirmation guards.",flush=True)
+        print("PASS all eight owner routes and regular navigation; five shared record workspaces; removed admin password workflow; user actions, Plans create/edit/order/activation, Settings saves/modes, read-only audit filters, read-only payment history, private attachments and confirmation guards.",flush=True)
         if args.playwright_module:
             for check in ("receipt-settings", "user-details", "dropdowns", "communications", "password-requests"):
                 result = run_node([f"scripts/verify-admin-{check}-browser.mjs", "--origin", server.origin,

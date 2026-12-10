@@ -1,46 +1,21 @@
-import { AccountReferrals } from "@/components/members/account-referrals";
 import { AccountPayments } from "@/components/members/account-payments";
-import { ButtonLink } from "@/components/ui/controls";
 import { paymentRequestId } from "@/domain/account-navigation";
-import { fundingAmounts } from "@/domain/checkout";
-import { subscriptionReturnPath } from "@/domain/member-navigation";
-import { plans, quote, settings, view } from "../../fixture";
-
-const firstId = "fc0b6c86-9128-48ce-98c9-cea85c7c9420";
-const managedId = "404fd35c-82bf-43b5-adaa-2d19d94d9245";
-const providerId = "60c76c13-e2c5-4082-a98b-0ccb0d67eecc";
-const now = "2026-12-01T08:00:00.000Z";
-
-function seedPaymentManagement() {
-  const checkout = view();
-  if (checkout.requests.some(request => request.id === managedId)) return;
-  const planned = quote({ purpose: "plan", planId: plans[1]!.id, method: "mtn", walletUgx: 500, referralDays: 0, topUpUgx: 0 });
-  const baseline = { ...planned, ...fundingAmounts(planned.priceUgx, planned.walletUgx), submittedAt: now,
-    receivingNumber: planned.recipient, endsAt: null, reason: null, revision: 0 };
-  checkout.requests.push(
-    { ...baseline, id: firstId, reference: "PMAN1", status: "cancelled", decisionActor: "member", reservationUntil: null,
-      reportedUgx: 0, verifiedUgx: 0, receipts: [] },
-    { ...baseline, id: managedId, reference: "PMAN2", status: "pending", reservationUntil: "2030-12-03T08:00:00.000Z", reportedUgx: 2500, verifiedUgx: 0,
-      receipts: [{ id: "02b62828-0281-45b3-bef9-2275622d5128", transactionId: "SYNTHETICRECEIPT", amountUgx: 2500, paidAt: now,
-        verified: false, disputed: false, withdrawn: false, canWithdraw: true }] },
-    { ...baseline, id: providerId, reference: "PMAN3", method: "flw", status: "provider-pending", reservationUntil: null,
-      reportedUgx: 0, verifiedUgx: 0, receipts: [], checkoutUrl: "https://checkout.flutterwave.com/v3/hosted/pay/synthetic" });
-}
+import { legacyId, payerPhone, plans, providerId, quote, settings, view } from "../../fixture";
 
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const parameters = await searchParams;
-  if (parameters.section === "payments") {
-    if (parameters.preview === "management") seedPaymentManagement();
-    const selected = paymentRequestId(parameters.payment);
-    return <main><h1>Account payments preview</h1><AccountPayments key={selected} locale="en" reports={[]} dashboard={null}
-      contact={{ ...settings, supportEmail: null }} phone="256700000101" returnTo={subscriptionReturnPath(parameters.return)}
-      checkout={view()} paymentId={selected} direct={parameters.checkout === "1"} fromCheckout={parameters.from === "checkout"}
-      draftScope="checkout-preview-management" salesOpen referralsOpen /></main>;
-  }
-  if (parameters.section !== "referrals") return <main><h1>Account preview</h1>
-    <ButtonLink href="/en/subscribe" prefetch={false}>Payment preview</ButtonLink>
-  </main>;
-  return <main><h1>Referral sharing preview</h1><p>Synthetic invitation. Share controls use the existing referral flow.</p>
-    <AccountReferrals locale="en" summary={{ code: "a".repeat(32), verified: 0, earnedDays: 0, remainingMs: 0, availableDays: 0, history: [] }} />
-  </main>;
+  const checkout = view();
+  const baseline = { ...quote({ purpose: "plan", planId: plans[1]!.id, method: "flw", walletUgx: 0, referralDays: 0, topUpUgx: 0 }),
+    submittedAt: "2026-12-01T08:00:00.000Z", endsAt: null, reason: null, revision: 0, reservationUntil: null, reportedUgx: 0,
+    verifiedUgx: 0, remainingUgx: 0, excessUgx: 0 };
+  checkout.requests = [
+    { ...baseline, id: legacyId, reference: "PMAN2", method: "mtn", status: "cancelled", reportedUgx: 2500,
+      receipts: [{ id: "02b62828-0281-45b3-bef9-2275622d5128", transactionId: "SYNTHETICRECEIPT", amountUgx: 2500,
+        paidAt: baseline.submittedAt, verified: false, disputed: false, withdrawn: false }] },
+    { ...baseline, id: providerId, reference: "PMAN3", status: "provider-pending", receipts: [], maskedPayerPhone: payerPhone,
+      checkoutUrl: "https://checkout-v2.dev-flutterwave.com/captcha/verify/synthetic" },
+  ];
+  const selected = paymentRequestId(parameters.payment);
+  return <main><h1>Account payments preview</h1><AccountPayments key={selected} locale="en" reports={[]} dashboard={null}
+    contact={{ ...settings, supportEmail: null }} returnTo={null} checkout={checkout} paymentId={selected} /></main>;
 }

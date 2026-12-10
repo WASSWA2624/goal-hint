@@ -4,17 +4,21 @@ import { paymentMessageSource } from "./checkout-evidence.ts";
 import { parseScreenshotOcr } from "./payment-screenshot.ts";
 
 export const checkoutRules = Object.freeze({ reservationMs: 48 * 3_600_000, pageSize: 30, maximumUgx: 2_000_000_000 });
+export const alternatePayerPackageFeeUgx = 100;
+export const checkoutPayerRoute = z.enum(["registered", "alternate"]);
 export const checkoutOpenStatuses = ["pending", "remaining", "disputed", "correction", "reconfirm"] as const;
 export const duplicateReceiptMessage = "This transaction is already linked to a payment request. Contact support with your request ID.";
 export const checkoutLabels: Record<string, string> = {
   pending: "Submitted — awaiting admin approval", remaining: "Awaiting remaining payment", disputed: "Disputed — under review",
   approved: "Approved", rejected: "Rejected", cancelled: "Cancelled", correction: "Correction requested", reconfirm: "Confirmation required",
+  "provider-credit": "Payment credited to wallet",
   superseded: "Replaced report",
 };
 const money = z.number().int().min(0).max(checkoutRules.maximumUgx);
 export const checkoutSelectionSchema = z.object({
   purpose: z.enum(["plan", "referral", "topup"]), planId: z.uuid().nullable(), topUpUgx: money.default(0),
   method: z.enum(["mtn", "airtel", "wallet", "referral", "flw"]), walletUgx: money, referralDays: z.number().int().min(0).max(365),
+  payerRoute: checkoutPayerRoute.optional(),
 }).strict();
 export type CheckoutSelection = z.infer<typeof checkoutSelectionSchema>;
 export const receiptInputSchema = z.object({
@@ -32,17 +36,19 @@ export type ReceiptInput = z.infer<typeof receiptInputSchema>;
 export const checkoutEvidenceSchema = z.object({ provider: z.enum(["mtn", "airtel"]), transactionId: z.string().trim().min(4).max(40),
   submissionId: z.uuid().nullable().default(null), imageSha256: z.string().regex(/^[a-f0-9]{64}$/u).nullable().default(null) }).strict();
 export type CheckoutEvidenceCheck = { reuse: "available" | "current" | "own" | "reported"; imageRepeated: boolean; reference?: string };
-export type CheckoutQuote = CheckoutSelection & { quoteKey: string; planName: string; priceUgx: number; durationDays: number;
+export type CheckoutQuote = CheckoutSelection & { quoteKey: string; planName: string; priceUgx: number; totalUgx: number; durationDays: number;
   amountToSend: number; availableWalletUgx: number; availableReferralDays: number; recipient: string | null; recipientName: string | null };
 export type CheckoutRequest = { id: string; reference: string; status: string; purpose: string; method: string; planId: string | null;
   planName: string; priceUgx: number; durationDays: number; walletUgx: number; referralDays: number; amountToSend: number;
   reportedUgx: number; verifiedUgx: number; remainingUgx: number; excessUgx: number; endsAt: string | null;
   reservationUntil: string | null; reason: string | null; revision: number; checkoutUrl?: string | null;
   submittedAt?: string; receivingNumber?: string | null; decisionActor?: "member" | "admin" | "provider" | "system" | null;
+  totalUgx?: number; maskedPayerPhone?: string | null; payerNetwork?: string | null;
   canReconfirmWithClosedSales?: boolean;
   receipts: { id: string; transactionId: string; amountUgx: number; paidAt: string; verified: boolean; disputed: boolean; withdrawn: boolean;
     canWithdraw?: boolean }[] };
-export type CheckoutView = { availableWalletUgx: number; availableReferralDays: number; lastMethod: string | null; requests: CheckoutRequest[]; flutterwaveAvailable?: boolean };
+export type CheckoutView = { availableWalletUgx: number; availableReferralDays: number; lastMethod: string | null; requests: CheckoutRequest[];
+  flutterwaveAvailable?: boolean; registeredPayerAvailable?: boolean; alternatePayerAvailable?: boolean; maskedRegisteredPhone?: string | null };
 
 export function canAttachCheckoutProof(request: CheckoutRequest): boolean {
   return (request.method === "mtn" || request.method === "airtel") && !!request.reservationUntil
@@ -57,6 +63,7 @@ export function awaitingCheckoutProof(request: CheckoutRequest): boolean {
 export function checkoutRequestLabel(request: CheckoutRequest): string {
   if (request.method === "flw") {
     if (request.status === "provider-pending") return "Payment pending";
+    if (request.status === "provider-credit") return "Payment credited to wallet";
     if (request.status === "rejected") return "Payment failed";
     if (request.status === "cancelled") return "Payment cancelled";
   }

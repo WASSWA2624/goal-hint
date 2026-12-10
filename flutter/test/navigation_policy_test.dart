@@ -53,6 +53,33 @@ void main() {
   });
 
   test(
+    'Flutterwave approval opens externally and the signed top-up return stays on the app origin',
+    () {
+      const request = '11111111-1111-4111-8111-111111111111';
+      const state =
+          '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+      for (final authorization in [
+        'https://checkout.flutterwave.com/captcha/verify/123:fixture',
+        'https://checkout-v2.dev-flutterwave.com/captcha/verify/123:fixture',
+      ]) {
+        expect(production.evaluate(authorization), NavigationAction.external);
+      }
+      expect(
+        production.evaluate(
+          'https://goalhint.com/api/payments/flutterwave/return/$request.$state..topup',
+        ),
+        NavigationAction.allow,
+      );
+      expect(
+        production.evaluate(
+          'https://goalhint.com/en/subscribe?add=credit&payment=$request',
+        ),
+        NavigationAction.allow,
+      );
+    },
+  );
+
+  test(
     'outside destinations use native handlers instead of gaining app trust',
     () {
       for (final address in [

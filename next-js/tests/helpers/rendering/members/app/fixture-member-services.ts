@@ -40,7 +40,9 @@ export function fixtureServices(state: string) {
         return { codes, devices }; } },
     dashboard: { async read() { if (state === "dashboard-unavailable") throw new Error("Synthetic unavailable history"); return fixtureDashboard(scenario); } },
     notifications: fixtureNotifications(state),
-    checkout: { async read() { return fixtureCheckoutView(scenario); } },
+    checkout: { flutterwaveReady: fixtureCheckoutView(scenario).flutterwaveAvailable, flutterwaveMode: "sandbox",
+      async canStartFlutterwave() { return !scenario.startsWith("off") && fixtureCheckoutView(scenario).flutterwaveAvailable === true; },
+      async read() { return fixtureCheckoutView(scenario); } },
     referrals: { async read() {
       if (state === "referral-unavailable") throw new Error("Synthetic unavailable referrals");
       const empty = state === "referral-empty";
