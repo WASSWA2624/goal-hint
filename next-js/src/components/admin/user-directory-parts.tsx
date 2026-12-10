@@ -26,9 +26,9 @@ export type UserReviewAccount = UserDirectoryAccount & {
   access: UserAccess; planNames: readonly string[]; network: MobileNetwork | null;
 };
 
-export function UserDirectoryFilters({ query, plans, onQueryChange, onSearch, trailingAction, actions }: {
+export function UserDirectoryFilters({ query, plans, onQueryChange, onSearch, trailingAction, actions, showTrialFilter = false }: {
   query: UserDirectoryQuery; plans: readonly SubscriptionPlanView[]; onQueryChange: (query: UserDirectoryQuery) => void;
-  onSearch?: () => void; trailingAction?: ReactNode; actions?: SearchBarProps["actions"];
+  onSearch?: () => void; trailingAction?: ReactNode; actions?: SearchBarProps["actions"]; showTrialFilter?: boolean;
 }) {
   const dialogId = useId(), [open, setOpen] = useState(false), [draft, setDraft] = useState(query);
   const filterCount = Number(query.status !== "all") + Number(query.access !== "all") + Number(query.plan !== "all") + Number(query.recent !== "all");
@@ -50,7 +50,8 @@ export function UserDirectoryFilters({ query, plans, onQueryChange, onSearch, tr
         <FilterDialogSection><DirectoryChoices label="Account status" value={draft.status} onChange={status => setDraft({ ...draft, status })}
           choices={[["all", "All"], ["open", "Open"], ["blocked", "Blocked"], ["erased", "Erased"]]} /></FilterDialogSection>
         <FilterDialogSection><DirectoryChoices label="Access periods" value={draft.access} onChange={access => setDraft({ ...draft, access })}
-          choices={[["all", "All"], ["active", "Active"], ["queued", "Queued"], ["none", "No current access"]]} /></FilterDialogSection>
+          choices={[["all", "All"], ["active", "Active"], ...(showTrialFilter ? [["active-trial", "Active free trial"]] as const : []),
+            ["queued", "Queued"], ["none", "No current access"]]} /></FilterDialogSection>
         <FilterDialogSection><FloatingField label="Package"><select value={draft.plan} onChange={event => setDraft({ ...draft, plan: event.currentTarget.value })}>
           <option value="all">All packages</option><option value="none">No package</option>
           {planOptions.map(plan => <option key={plan.value} value={plan.value}>{plan.label}</option>)}
@@ -99,6 +100,9 @@ export function UserAccountRow({ account, asOf, selected, href, checked, disable
           <VisuallyHidden>{formatSubscriptionExpiry(signedIn)}</VisuallyHidden>
         </time></> : authCopy.noLoginRecorded}</span>
       </RowMetadata>
+      {account.trialEndsAt && <RowMetadata>Free trial until{" "}
+        <time dateTime={account.trialEndsAt}>{formatSubscriptionExpiry(new Date(account.trialEndsAt))}</time>
+      </RowMetadata>}
     </Identity>
     <CopyContact phone={account.phone} />
   </ManageableRow>;

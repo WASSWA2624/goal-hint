@@ -8,7 +8,8 @@ import type { AnalyticsServices } from "@/server/analytics/analytics-http";
 import type { MemberPasswordResetRequest } from "@/server/generated/prisma/client";
 import { memberTokenHash } from "@/server/members/member-sessions";
 import { fixturePaymentProof } from "./payment-proof";
-import { fixtureUserDirectory, fixtureUserDirectoryCount, fixtureUserExport, type UserDirectoryFixtureQuery } from "./user-directory-query";
+import { fixtureUserAccessGroups, fixtureUserDirectory, fixtureUserDirectoryCount, fixtureUserExport,
+  type UserAccessFixtureGroup, type UserDirectoryFixtureQuery } from "./user-directory-query";
 
 export const fixtureAdminToken = "z".repeat(43), fixtureAdminPassword = "Synthetic owner fixture password", fixtureAdminPhone = "256700000991";
 const fixtureKey = (purpose: string, value: string) => createHmac("sha256", "synthetic-owner-fixture-key").update(`${purpose}\0${value}`).digest("hex");
@@ -444,15 +445,7 @@ function createClient(emptyUsers: boolean) {
     accessCode: { findMany: async (query?: PeriodQuery) => periodRows(state.codes, query).map(row => ({
       createdBy: "owner", note: null, amountReceivedUgx: 0, ...row, account: { phone: phoneFor(row.accountId) } })),
       findFirst: async (query?: PeriodQuery) => periodRows(state.codes, { ...query, take: 1 })[0] ?? null,
-      groupBy: async ({ where }: { where: { accountId: { in: string[] }; endsAt: { gt: Date } } }) => {
-        const accountIds = new Set(where.accountId.in), grouped = new Map<string, Date>();
-        for (const code of state.codes) {
-          if (!accountIds.has(code.accountId) || code.revokedAt || code.endsAt <= where.endsAt.gt) continue;
-          const earliest = grouped.get(code.accountId);
-          if (!earliest || code.startsAt < earliest) grouped.set(code.accountId, code.startsAt);
-        }
-        return Array.from(grouped, ([accountId, startsAt]) => ({ accountId, _min: { startsAt } }));
-      },
+      groupBy: async (query: UserAccessFixtureGroup) => fixtureUserAccessGroups(state.codes, query),
       aggregate: async () => ({ _sum: { amountReceivedUgx: 3000 } }),
       count: async (query?: OwnedQuery) => ownedRows(state.codes, query).filter(row => !query?.where?.planId || row.planId === query.where.planId).length },
     subscriptionSettings: { findUnique: async () => settings, findUniqueOrThrow: async () => settings },

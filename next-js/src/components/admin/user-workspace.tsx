@@ -61,7 +61,8 @@ function sameRows(current: readonly UserDirectoryAccount[], next: readonly UserD
   return current.length === next.length && current.every((account, index) => {
     const updated = next[index]!;
     return account.id === updated.id && account.phone === updated.phone && account.status === updated.status
-      && account.access === updated.access && account.lastSignInAt === updated.lastSignInAt;
+      && account.access === updated.access && account.lastSignInAt === updated.lastSignInAt
+      && account.trialEndsAt === updated.trialEndsAt;
   });
 }
 
@@ -110,6 +111,7 @@ function isDirectoryPage(value: unknown): value is UserDirectoryPage {
   return Array.isArray(accounts) && accounts.every(account => account && typeof account.id === "string"
       && (typeof account.phone === "string" || account.phone === null) && typeof account.status === "string"
       && typeof account.lastSignInAt === "string" && Number.isFinite(Date.parse(account.lastSignInAt))
+      && (account.trialEndsAt === undefined || typeof account.trialEndsAt === "string" && Number.isFinite(Date.parse(account.trialEndsAt)))
       && ["active", "queued", "none"].includes(account.access))
     && typeof asOf === "string" && Number.isFinite(Date.parse(asOf))
     && typeof page === "number" && Number.isSafeInteger(page) && page >= 1
@@ -530,7 +532,7 @@ export function UsersWorkspace({ accounts, detail: initialDetail, plans: seedPla
     <UserDirectory accounts={listed} asOf={directory.asOf} selectedId={record.accountId ?? detail?.id ?? null} query={query}
       loading={listRead.busy} passive={listRead.passive} error={sessionEnded ? authCopy.administratorSessionEnded : listRead.error}
       toolbar={manage => <WorkspaceTitle>{!record.accountId && <h1>Users</h1>}
-        <UserDirectoryFilters query={query} plans={plans} onSearch={() => { void loadDirectory(); }} onQueryChange={next => {
+        <UserDirectoryFilters query={query} plans={plans} showTrialFilter onSearch={() => { void loadDirectory(); }} onQueryChange={next => {
           const current = currentLocation.current;
           updateLocation({ query: next, page: queryKey(next) === queryKey(current.query) ? current.page : 1 }, { debounce: next.search !== current.query.search });
         }} trailingAction={manage} actions={[{ label: "Add User", icon: <UserPlusIcon />, hasPopup: "dialog",

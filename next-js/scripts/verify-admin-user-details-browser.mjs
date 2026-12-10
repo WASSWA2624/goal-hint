@@ -1,4 +1,4 @@
-/** Verify the individual Users layout against the isolated owner-payments fixture. */
+/** Verify the Users workspace against the isolated owner-payments fixture. */
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -173,6 +173,106 @@ async function checkPaidAccessOverride(page, origin, detail, profile) {
   await setting.getByText("Follows global setting (Off)", { exact: true }).waitFor();
 }
 
+async function checkActiveTrials(page, origin, profile) {
+  async function updateFixture(data) {
+    const result = await page.request.post(`${origin}/api/fixture/users`, { headers: { "Sec-Fetch-Site": "same-origin" }, data });
+    assert.equal(result.status(), 200, "The isolated trial fixture must accept updates.");
+    return result.json();
+  }
+  async function checkWidth(locator, name) {
+    const fits = await locator.evaluate(element => {
+      const { left, right, width } = element.getBoundingClientRect();
+      return width > 0 && left >= -2 && right <= document.documentElement.clientWidth + 2;
+    });
+    assert.ok(fits, `${profile.label} ${name} must fit the viewport.`);
+  }
+
+  const { first, last } = await updateFixture({ activeTrials: true });
+  try {
+    const response = await page.goto(`${origin}/admin`, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    assert.equal(response?.status(), 200);
+    const href = "/admin/users?status=open&access=active-trial";
+    const shortcut = page.getByRole("link", { name: "Active free trials", exact: true });
+    await page.getByText("Trials this week", { exact: true }).waitFor();
+    assert.equal(await shortcut.getAttribute("href"), href, `${profile.label} shortcut scope`);
+    await checkWidth(shortcut, "Overview shortcut");
+    await shortcut.click();
+    await page.waitForURL(`${origin}${href}`);
+    await page.waitForFunction(mode => document.querySelector('meta[name="color-scheme"]')?.content === mode, profile.colorScheme);
+
+    const firstRow = page.locator(`[data-user-row="${first.id}"]`);
+    const lastRow = page.locator(`[data-user-row="${last.id}"]`);
+    const count = page.locator("[data-user-count]");
+    const expiryLabel = firstRow.getByText(/^Free trial until /);
+    const expiry = expiryLabel.locator("time");
+    await count.filter({ hasText: /^101 users$/ }).waitFor();
+    assert.equal(await firstRow.count(), 1, `${profile.label} must list each trial account once.`);
+    assert.equal(await lastRow.count(), 0, `${profile.label} final result belongs to the second batch.`);
+    const end = new Date(await expiry.getAttribute("datetime"));
+    assert.ok(+end > Date.now(), `${profile.label} the trial must still be active.`);
+    const kampala = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Kampala", day: "numeric", month: "short", year: "numeric",
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    assert.equal(await expiry.textContent(), `${kampala.format(end)} EAT`, `${profile.label} Kampala expiry`);
+    await checkWidth(expiryLabel, "Trial expiry");
+
+    const filters = page.getByRole("button", { name: "Filter users" });
+    await filters.click();
+    const trial = page.getByRole("radio", { name: "Active free trial", exact: true });
+    assert.ok(await trial.isChecked(), `${profile.label} trial filter reflects the shortcut.`);
+    assert.ok(await page.getByRole("radio", { name: "Open", exact: true }).isChecked());
+    await checkWidth(trial.locator(".."), "Trial filter option");
+    await page.getByRole("button", { name: "Close user filters", exact: true }).click();
+
+    if (profile.label === "Desktop dark") {
+      await page.getByRole("button", { name: "Load More", exact: false }).click();
+      await lastRow.getByText(/^Free trial until /).waitFor();
+      assert.equal(await page.locator("[data-user-row]").count(), 101);
+      await firstRow.locator("[data-user-open]").click();
+      await page.waitForURL(url => url.searchParams.get("accountId") === first.id);
+      assert.equal(new URL(page.url()).searchParams.get("access"), "active-trial");
+      await page.locator('[data-user-presentation="workspace"]').waitFor();
+      await page.goBack();
+      await page.waitForURL(`${origin}${href}`);
+      await expiry.waitFor();
+
+      await filters.click();
+      await page.getByRole("radio", { name: "Blocked", exact: true }).check();
+      await page.getByRole("button", { name: "Apply filters", exact: false }).click();
+      await page.waitForURL(url => url.searchParams.get("status") === "blocked" && url.searchParams.get("access") === "active-trial");
+      await count.filter({ hasText: /^1 user$/ }).waitFor();
+      await page.locator(`[data-user-row="${blocked}"]`).getByText(/^Free trial until /).waitFor();
+      await filters.click();
+      await page.getByRole("radio", { name: "Open", exact: true }).check();
+      await page.getByRole("button", { name: "Apply filters", exact: false }).click();
+      await count.filter({ hasText: /^101 users$/ }).waitFor();
+
+      await page.getByRole("searchbox", { name: "Search users", exact: true }).fill(first.id);
+      await page.waitForURL(url => url.searchParams.get("search") === first.id && url.searchParams.get("access") === "active-trial");
+      await count.filter({ hasText: /^1 user$/ }).waitFor();
+      await expiry.waitFor();
+      await firstRow.evaluate(element => { element.dataset.fixtureExistingRow = "true"; });
+      const trialEndsAt = new Date(Date.now() + 5 * 86_400_000).toISOString();
+      await updateFixture({ trialAccountId: first.id, trialEndsAt });
+      await expiryLabel.locator(`time[datetime="${trialEndsAt}"]`).waitFor({ timeout: 20_000 });
+      assert.equal(await firstRow.getAttribute("data-fixture-existing-row"), "true", "Background refresh preserves the existing row.");
+      await updateFixture({ trialAccountId: first.id, trialEndsAt: new Date(Date.now() - 1000).toISOString() });
+      await page.getByText("No matching users.", { exact: true }).waitFor({ timeout: 20_000 });
+      await count.filter({ hasText: /^0 users$/ }).waitFor();
+
+      await filters.click();
+      await page.locator("[data-dialog-reset]").click();
+      await page.getByRole("button", { name: "Apply filters", exact: false }).click();
+      await page.waitForURL(url => !url.searchParams.has("access") && !url.searchParams.has("status") && url.searchParams.get("search") === first.id);
+      await firstRow.waitFor();
+      assert.equal(await expiryLabel.count(), 0, "Reset clears the trial scope and preserves the search.");
+      console.log("PASS Active trials workflow: status, search, empty state, reset, Load More, detail return, and expiry refresh in place");
+    }
+    console.log(`PASS ${profile.label}: Active free trials shortcut, filter selection, count, and Kampala expiry`);
+  } finally {
+    await updateFixture({});
+  }
+}
+
 const { values } = parseArgs({ options: {
   origin: { type: "string" },
   "playwright-module": { type: "string" },
@@ -207,6 +307,7 @@ try {
       gaps.push(await checkTab(empty, profile, { name: "Payments", label: "No payment records.", actions: 0 }));
       if (profile.mobile) await checkScrollingFooter(page, fixture.origin, profile);
       console.log(`PASS ${profile.label}: Overview fields and Copy, all five tabs, per-user Paid Access, empty payments, and action footer placement (visible gaps ${Math.min(...gaps).toFixed(1)}–${Math.max(...gaps).toFixed(1)}px)`);
+      await checkActiveTrials(page, fixture.origin, profile);
     } finally {
       await context.close();
     }

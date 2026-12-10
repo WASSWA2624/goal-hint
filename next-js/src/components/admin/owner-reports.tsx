@@ -46,6 +46,7 @@ export function OverviewReport({ report }: { report: Report }) {
     { label: "Revenue this week", value: formatUgx(value.weekRevenue), icon: ChartIcon },
     { label: "Revenue this month", value: formatUgx(value.monthRevenue), icon: CalendarIcon },
     { label: "Trials this week", value: value.trials, icon: UserPlusIcon },
+    { label: "Active free trials", value: "Open accounts", icon: UserIcon, href: "/admin/users?status=open&access=active-trial" },
     { label: "Credit held by members", value: formatUgx(value.creditHeld), icon: CardIcon },
     { label: "Message notices to check", value: report.noticeCount ?? "Unavailable", icon: BellIcon, attention: !!report.noticeCount },
   ];
