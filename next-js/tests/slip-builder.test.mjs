@@ -105,7 +105,8 @@ test('generated slip identity retains the exact source cycle/revision/probabilit
 test('builder defaults and canonical native GET criteria round trip with two-place total odds', () => {
   const defaults = defaultSlipCriteria(today);
   assert.deepEqual(defaults, { dateFrom: today, dateTo: today, timeFrom: '', timeTo: '',
-    markets: ['match-result', 'double-chance', 'total-goals', 'both-teams-to-score', 'team-goals'], totalMin: 500, totalMax: 1000, oddsMin: 101,
+    markets: ['match-result', 'double-chance', 'total-goals', 'both-teams-to-score', 'team-goals', 'result-total-2.5'],
+    totalMin: 500, totalMax: 1000, oddsMin: 101,
     probMin: 75, probMax: 100, teamsMin: 1, slips: 5, reuse: false });
   assert.deepEqual(parseSlipCriteria({}, today), defaults);
   const serialized = serializeSlipCriteria(defaults);
@@ -261,8 +262,10 @@ test('automatic outcomes canonicalize to omitted criteria and manual choices use
   assert.equal(serializeSlipCriteria(reversedMap).toString(), serializeSlipCriteria(manual).toString());
 });
 
-test('all 50 manual outcome checkboxes fit the bounded full native GET contract', () => {
-  const outcomes = { ...slipMarketSelections }, expected = { ...defaultSlipCriteria(today), outcomes, reuse: true };
+test('all 56 verified manual outcome checkboxes fit the bounded full native GET contract', () => {
+  const defaults = defaultSlipCriteria(today);
+  const outcomes = Object.fromEntries(defaults.markets.map(family => [family, slipMarketSelections[family]]));
+  const expected = { ...defaults, outcomes, reuse: true };
   const form = serializeSlipCriteria(expected); form.delete('markets'); form.delete('reuse');
   for (const [family, choices] of Object.entries(outcomes)) {
     form.delete(`picks.${family}`);
@@ -270,7 +273,7 @@ test('all 50 manual outcome checkboxes fit the bounded full native GET contract'
     form.append('markets', family);
   }
   form.append('reuse', '0'); form.append('reuse', '1'); form.append('build', '1');
-  assert.equal([...form].length, 71); assert.deepEqual(parseSlipCriteria(form, today), expected);
+  assert.equal([...form].length, 78); assert.deepEqual(parseSlipCriteria(form, today), expected);
 });
 
 for (const input of [
@@ -308,11 +311,13 @@ test('bounded parsing preserves the complete native GET form with four repeated 
   assert.deepEqual(parseSlipCriteria(new URLSearchParams('markets=total-goals,match-result&markets=double-chance&markets=both-teams-to-score'), today).markets, allMarkets);
 });
 
-test('repeated market aggregation stops at four total CSV and checkbox tokens', () => {
-  const five = new URLSearchParams();
-  for (let index = 0; index < 5; index++) five.append('markets', 'match-result');
-  assert.throws(() => parseSlipCriteria(five, today), (error) => error instanceof SlipCriteriaError && error.code === 'invalid-market');
-  assert.throws(() => parseSlipCriteria({ markets: ['match-result,double-chance,total-goals,both-teams-to-score', 'match-result'] }, today),
+test('market aggregation bounds the total number of CSV and repeated checkbox tokens', () => {
+  const tooMany = new URLSearchParams();
+  for (let index = 0; index < 8; index++) tooMany.append('markets', 'match-result');
+  assert.throws(() => parseSlipCriteria(tooMany, today), (error) => error instanceof SlipCriteriaError && error.code === 'invalid-market');
+  assert.throws(() => parseSlipCriteria({ markets: [
+    'match-result,double-chance,total-goals,both-teams-to-score', 'team-goals,result-total-2.5,double-chance-total-2.5,match-result',
+  ] }, today),
     (error) => error instanceof SlipCriteriaError && error.code === 'invalid-market');
   const oversized = Array(100_000).fill('match-result');
   // An oversized array is rejected from its length without inspecting or copying its entries.
@@ -320,10 +325,11 @@ test('repeated market aggregation stops at four total CSV and checkbox tokens', 
   assert.throws(() => parseSlipCriteria({ markets: oversized }, today), (error) => error instanceof SlipCriteriaError && error.code === 'invalid-query');
 });
 
-test('a fifth market token supports team goals and the native form remains bounded', () => {
-  const five = ['match-result', 'double-chance', 'total-goals', 'both-teams-to-score', 'team-goals'];
-  assert.deepEqual(parseSlipCriteria({ markets: five }, today).markets, five);
-  assert.throws(() => parseSlipCriteria(new URLSearchParams({ markets: [...five, 'match-result'].join(',') }), today),
+test('the market parser accepts the full catalogue and still bounds native form values', () => {
+  const markets = ['match-result', 'double-chance', 'total-goals', 'both-teams-to-score', 'team-goals',
+    'result-total-2.5', 'double-chance-total-2.5'];
+  assert.deepEqual(parseSlipCriteria({ markets }, today).markets, markets);
+  assert.throws(() => parseSlipCriteria(new URLSearchParams({ markets: [...markets, 'match-result'].join(',') }), today),
     (error) => error instanceof SlipCriteriaError && error.code === 'invalid-market');
   assert.throws(() => parseSlipCriteria({ markets: 'team-goals', 'picks.team-goals': 'home-over-2.25' }, today),
     (error) => error instanceof SlipCriteriaError && error.code === 'invalid-pick');

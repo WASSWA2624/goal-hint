@@ -102,12 +102,16 @@ test("production Builder filters closed, expired and unpriced fixtures before th
     const tx={version:1,dailyRun:{findMany:async()=>[]},async $queryRaw(query){
       if(!/LIMIT 1\s*$/u.test(query.sql)) {
         assert.equal(query.values.at(-1),501);
-        const eligibility = query.sql.slice(query.sql.lastIndexOf('AND f.kickoff>=?'), query.sql.lastIndexOf('LIMIT'));
+        assert.match(query.sql,/MarketPrediction market WHERE market\.setId=rp\.id AND market\.available=TRUE/u);
+        assert.doesNotMatch(query.sql,/feedPick|OfficialBestPickRevision/u);
+        const eligibilityStart = query.sql.lastIndexOf('AND f.kickoff>=?');
+        const eligibility = query.sql.slice(eligibilityStart, query.sql.lastIndexOf('LIMIT'));
+        const eligibilityParameters = (query.sql.slice(0, eligibilityStart).match(/\?/gu) ?? []).length;
         assert.match(eligibility,/^AND f\.kickoff>=\?\s+AND f\.status='scheduled' AND c\.state='open' AND c\.openedAt<=\? AND c\.cutoffAt>\?/u);
         assert.match(eligibility,/NOT EXISTS \(SELECT 1 FROM PredictionPublicationBarrier barrier WHERE barrier\.cycleId=f\.activeCycleId AND barrier\.closedAt<=\?\)/u);
         assert.match(eligibility,/NOT EXISTS \(SELECT 1 FROM FixtureLifecycleState life WHERE life\.fixtureId=f\.id AND\s+\(life\.issue IS NOT NULL OR \(life\.actualStartedAt<=\? AND \(c\.ordinal=1 OR life\.actualStartedAt>=c\.openedAt\)\)\)/u);
         assert.match(eligibility,/EXISTS \(\s+SELECT 1 FROM FixtureOddsState odds WHERE odds\.fixtureId=f\.id AND odds\.withdrawnAt IS NULL\s+AND odds\.lastRetrievedAt BETWEEN \? AND \?\s+AND \(odds\.lastProviderUpdatedAt IS NULL OR odds\.lastProviderUpdatedAt BETWEEN \? AND odds\.lastRetrievedAt\)\)/u);
-        assert.deepEqual(query.values.slice(-9,-1).map(value=>value.getTime()),[
+        assert.deepEqual(query.values.slice(eligibilityParameters,eligibilityParameters+8).map(value=>value.getTime()),[
           now+calendarRules.cutoffSecondsBeforeKickoff*1000+1, now, now, now, now,
           now-preMatchOddsFreshMs, now, now-preMatchOddsFreshMs,
         ]);
@@ -138,7 +142,7 @@ test("production Builder filters closed, expired and unpriced fixtures before th
     mock.module('./src/server/slips/price-read.ts',{namedExports:{storedSlipPricePools}});
     const {createStoredSlipCohort}=await import('./src/server/slips/slip-cohort.ts');
     const read=createStoredSlipCohort({database:()=>database,competitionIds:()=>[39],providerOdds:true});
-    const result=await read(new URLSearchParams({date:today,status:'scheduled',sort:'probability',dir:'desc',pageSize:'100'}),{locale:'en'},{now:()=>now});
+    const result=await read(new URLSearchParams({date:today,status:'scheduled',sort:'live-first',dir:'desc',pageSize:'100'}),{locale:'en'},{now:()=>now});
     assert.equal(transactions,1);assert.equal(hydrates,500);assert.equal(priceReads,1);assert.equal(peak,100);
     assert.equal(globalVersion,2);assert.equal(result.searchLimited,true);assert.equal(result.records.length,500);
     assert.equal(result.records[0].fixtureId,'fixture-0000');assert.equal(result.records.at(-1).fixtureId,'fixture-0499');

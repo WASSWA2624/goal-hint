@@ -62,6 +62,22 @@ test("Builder Automatic finds a non-featured outcome and its lower exact offer w
   assert.equal(manual.data.qualifyingMatches, 2);
 });
 
+test("Builder exact one-match filters use a qualifying non-featured selection at a lower quote", async () => {
+  const record = matchResult({ "home-win": 0.65, draw: 0.25, "away-win": 0.1 });
+  const service = storedBuild([[record, [
+    bookmaker(1, [["Home", "1.06"], ["Draw", "2.50"]]), bookmaker(2, [["Draw", "2.00"]]),
+  ]]]);
+  const criteria = criteriaFor(resultFamily, { probMin: "20", probMax: "30", oddsMin: "1.90", oddsMax: "2.50",
+    totalMin: "2.00", totalMax: "2.00", teamsMin: "1", teamsMax: "1" });
+  const result = await service.query(criteria);
+  assert.equal(result.state, "generated");
+  assert.equal(result.data.slips[0].totalOdds, "2.00");
+  assert.deepEqual(result.data.slips[0].selections.map(({ selection, odds, bookmaker, probability }) =>
+    [selection, odds, bookmaker.id, probability]), [["draw", "2.00", 2, 0.25]]);
+  assert.equal((await service.query({ ...criteria, outcomes: { [resultFamily]: ["home-win"] } })).state, "no-qualifying");
+  assert.equal((await service.query({ ...criteria, probMin: 26 })).state, "no-qualifying");
+});
+
 test("Builder Automatic accepts an exact bookmaker offer below the official pick minimum when Builder permits it", async () => {
   const record = matchResult({ "home-win": 0.8, draw: 0.1, "away-win": 0.1 });
   const service = storedBuild([[record, [bookmaker(1, [["Home", "1.06"]])]]]);
@@ -79,8 +95,9 @@ test("Builder Automatic and All admit the same team-goal choices and preserve in
   const all = criteriaFor(teamFamily, { slips: "10", reuse: "1", "picks.team-goals": slipMarketSelections[teamFamily].join(",") });
   const mixed = criteriaFor(teamFamily, { slips: "10", reuse: "1", "picks.team-goals": "home-under-2.5", "auto.team-goals": "away" });
   const chosen = result => result.data.slips.map(({ selections }) => selections[0].selection).sort();
-  assert.deepEqual(chosen(await service.query(criteria)), ["home-under-3.5"]);
-  assert.deepEqual(chosen(await service.query(all)), ["away-under-2.5", "home-under-2.5", "home-under-3.5"]);
+  const allEligible = ["away-under-2.5", "home-under-2.5", "home-under-3.5"];
+  assert.deepEqual(chosen(await service.query(criteria)), allEligible);
+  assert.deepEqual(chosen(await service.query(all)), allEligible);
   for (const [totalMin, totalMax, outcome] of [[124, 125, "home-under-2.5"], [151, 151, "away-under-2.5"], [850, 850, "home-under-3.5"]]) {
     assert.deepEqual(chosen(await service.query({ ...criteria, totalMin, totalMax })), [outcome]);
   }

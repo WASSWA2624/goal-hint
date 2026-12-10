@@ -37,6 +37,25 @@ def verify(origin):
         result = request(origin, f"/en/builder?{query}", headers=headers)
         assert result.status == 200 and 'data-slip-state="generated"' in result.text, f"{family} {outcome} must generate a slip"
         assert f'title="{label} · Published:' in visible_html(result.text), f"The generated leg must show {label}"
+    automatic = {"build": "1", "markets": "team-goals", "totalMin": "1.01", "totalMax": "",
+        "teamsMin": 1, "teamsMax": 1, "probMin": 75, "reuse": 1, "slips": 3}
+    generated = request(origin, f"/en/builder?{urlencode(automatic)}", headers=headers)
+    assert generated.status == 200 and 'data-slip-state="generated"' in generated.text
+    for choice in ["Home team goals: Under 2.5", "Home team goals: Under 3.5", "Away team goals: Under 2.5"]:
+        assert f'title="{choice} · Published:' in visible_html(generated.text), choice
+    exact = {**automatic, "totalMin": "1.51", "totalMax": "1.51", "oddsMax": "1.51"}
+    result = request(origin, f"/en/builder?{urlencode(exact)}", headers=headers)
+    assert result.status == 200 and 'data-slip-state="generated"' in result.text
+    html = visible_html(result.text)
+    assert 'title="Away team goals: Under 2.5 · Published:' in html
+    assert 'title="Home team goals:' not in html
+    for filters, state in [
+        ({"picks.team-goals": "home-under-2.5"}, "no-combinations"),
+        ({"picks.team-goals": "away-under-2.5", "oddsMin": "1.52", "oddsMax": ""}, "no-qualifying"),
+    ]:
+        query = urlencode({**exact, **filters})
+        result = request(origin, f"/en/builder?{query}", headers=headers)
+        assert result.status == 200 and f'data-slip-state="{state}"' in result.text, (filters, state)
     print("Builder and account rendering, private presets and goal-market generation checks passed.", flush=True)
 
 

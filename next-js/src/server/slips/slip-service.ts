@@ -54,7 +54,9 @@ export function createSlipBuildService(options: Readonly<SlipReadSource & {
       const today = interval ? getFeedToday({ zone: interval.zone }, asOf) : reportingToday;
       const dates: Record<string, string> = interval ? { start: interval.from, end: interval.to, tz: interval.zone }
         : { from: criteria.dateFrom, to: criteria.dateTo };
-      const coreMarkets = criteria.markets.filter(isMarketFamily);
+      const primaryBookmakerOnly = !!(joint || options.build);
+      const coreMarkets = criteria.markets.filter(isMarketFamily).filter((family) =>
+        primaryBookmakerOnly || !options.readCohort || allowedSlipMarketOutcomes(family, criteria).some(selection => !isSlipGoalExtensionSelection(selection)));
       const parameters = new URLSearchParams({ ...dates, status: "scheduled",
         ...(coreMarkets.length ? { market: coreMarkets.join(",") } : {}),
         sort: "live-first", dir: "desc", pageSize: String(slipReadRules.pageSize) });
@@ -65,14 +67,13 @@ export function createSlipBuildService(options: Readonly<SlipReadSource & {
       let first: StoredMatchFeedResponse | null = null, partialCoverage = false, searchLimited = false;
       if (options.readCohort) {
         readStage = "read-cohort";
-        const goals = allowedSlipMarketOutcomes("total-goals", criteria), primaryBookmakerOnly = !!(joint || options.build);
+        const goals = allowedSlipMarketOutcomes("total-goals", criteria);
         const additionalGoalKeys = primaryBookmakerOnly ? [] : slipGoalExtensions.flatMap((market) => {
           if (!criteria.markets.includes(market.family) || !slipMarketHasVerifiedBinding(market.family)) return [];
           const choices = allowedSlipMarketOutcomes(market.family, criteria);
           return market.selections.some(selection => choices.includes(selection)) ? [market.key] : [];
         });
-        const extendedOnly = !coreMarkets.length || coreMarkets.length === 1 && coreMarkets[0] === "total-goals"
-          && goals.every(isSlipGoalExtensionSelection);
+        const extendedOnly = coreMarkets.length === 0;
         const total15 = !primaryBookmakerOnly && criteria.markets.includes("total-goals") && goals.some(isTotal15SlipSelection)
           ? extendedOnly ? "only" : "include" : undefined;
         const cohort = slipCohortSchema.parse(await options.readCohort(parameters, {

@@ -3,6 +3,7 @@ import "server-only";
 import { z } from "zod";
 import { addReportingDays, calendarRules, getReportingDate, utcInstantFromEpochMilliseconds, validateReportingDateRange, type Clock, type ReportingDate } from "../../domain/calendar.ts";
 import { isDevelopmentDemo } from "../../domain/development-demo.ts";
+import { total15MarketKey } from "../../domain/extended-markets.ts";
 import { feedQueryRules, getFeedToday, maximumCompetitionScope, resolveFeedDates, type FeedParameters } from "../../domain/feed-query.ts";
 import { storedMatchFeedRecordSchema, type StoredMatchFeedRecord } from "../../domain/match-feed.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
@@ -65,9 +66,8 @@ export async function currentSlipFixtures(database: Pick<DatabaseRuntime, "query
   }).map(({ id }) => id));
 }
 
-/** Reuses the production feed's exact filtering, order, record projection and approved price rules.
- * One repeatable-read snapshot covers ordered IDs, forecasts and all prices. No page re-probes or
- * full-period totals/league/performance scans are needed for a decision limited to 500 matches. */
+/** One repeatable-read snapshot covers the selected fixture scope, forecasts and verified prices.
+ * Custom builds test forecast availability across the requested markets before hydrating a bounded cohort. */
 export function createStoredSlipCohort(options: Readonly<{
   database(): DatabaseRuntime; competitionIds(): readonly number[]; providerOdds?: boolean;
 }>): SlipCohortReader {
@@ -96,11 +96,25 @@ export function createStoredSlipCohort(options: Readonly<{
         null, !primaryOnly && !context.currentForecastsOnly, [], [], embargoRunIds);
       const total15 = allBookmakerPrices ? context.total15 : undefined;
       const additionalGoals = allBookmakerPrices ? context.additionalGoals : undefined;
-      const hasExtendedGoals = !!(total15 || additionalGoals?.keys.length);
-      const extendedOnly = total15 === "only" || additionalGoals?.only;
-      const goals = hasExtendedGoals ? Prisma.sql`LEFT JOIN GoalMarketExtension goal ON goal.revisionId=rp.id` : Prisma.empty;
-      const extended = Prisma.sql`goal.revisionId IS NOT NULL AND ${sql.cohortWhere}`;
-      const where = extendedOnly ? extended : hasExtendedGoals ? Prisma.sql`((${sql.where}) OR (${extended}))` : sql.where;
+      const extensionKeys = [...(total15 ? [total15MarketKey] : []), ...(additionalGoals?.keys ?? [])];
+      const families = total15 === "only" || additionalGoals?.only ? [] : query.markets;
+      // The displayed feed pick is not an eligibility rule for custom slips. Admit the visible
+      // pre-match revision when at least one requested core family or exact goal line has a forecast.
+      const coreForecast = families.length ? Prisma.sql`EXISTS (
+        SELECT 1 FROM MarketPrediction market WHERE market.setId=rp.id AND market.available=TRUE
+          AND market.family IN (${Prisma.join(families)}))` : Prisma.sql`FALSE`;
+      const goalForecast = extensionKeys.length ? Prisma.sql`EXISTS (
+        SELECT 1 FROM GoalMarketExtension goal
+        JOIN JSON_TABLE(goal.body,'$.markets[*]' COLUMNS (
+          marketKey VARCHAR(128) PATH '$.definition.key', available INT PATH '$.derivation.available'
+        )) goalMarket ON goalMarket.marketKey IN (${Prisma.join(extensionKeys)}) AND goalMarket.available=1
+        WHERE goal.revisionId=rp.id AND goal.fixtureId=f.id AND goal.cycleId=c.id
+          AND goal.recordedAt BETWEEN rp.publishedAt AND ${new Date(asOf)} AND goal.recordedAt<c.cutoffAt)` : Prisma.sql`FALSE`;
+      const where = allBookmakerPrices ? Prisma.sql`${sql.cohortWhere}
+        AND rp.fixtureId=f.id AND rp.cycleId=c.id AND rp.publishedAt<=${new Date(asOf)} AND rp.publishedAt<c.cutoffAt
+        AND (${coreForecast} OR ${goalForecast})` : sql.where;
+      const joins = allBookmakerPrices && query.sort.by !== "probability"
+        ? Prisma.sql`${sql.cohortJoins} JOIN PredictionSet rp ON rp.id=${sql.displayedSet}` : sql.joins;
       // Expired rows can still be scheduled in storage. Exclude them before counting toward the decision cohort.
       const eligibility = preMatchSlipEligibility(asOf, context.minimumKickoffLeadMs);
       const quoteFloor = new Date(asOf - preMatchOddsFreshMs);
@@ -129,7 +143,7 @@ export function createStoredSlipCohort(options: Readonly<{
           AND ${new Date(`${addReportingDays(automatic.day, 1)}T00:00:00Z`)})` : Prisma.empty;
       const ordering = automatic ? { columns: Prisma.empty, joins: Prisma.empty, order: Prisma.sql`f.kickoff ASC, f.id ASC` }
         : feedFixtureOrder(query, Prisma.sql`f.kickoff`, Prisma.sql`f.status`, sql.displayProbability, sql.searchTerms);
-      const rows = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT f.id ${ordering.columns} ${sql.joins} ${goals} ${sql.searchJoin} ${ordering.joins}
+      const rows = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT f.id ${ordering.columns} ${joins} ${sql.searchJoin} ${ordering.joins}
         WHERE (${where}) AND ${eligibility} ${currentOdds} ${requiredRun} ${officialOnly} ${cursor} ${unused}
         ORDER BY ${ordering.order} LIMIT ${slipCohortRules.maximumRecords + 1}`);
       if (rows.length > slipCohortRules.maximumRecords + 1 || new Set(rows.map((row) => row.id)).size !== rows.length) {
@@ -163,8 +177,7 @@ export function createStoredSlipCohort(options: Readonly<{
           for (const { fixtureId } of batch) selectionPrices[fixtureId] = [];
         } else if (primaryOnly) Object.assign(selectionPrices, await storedSlipPricePools(tx, batch, asOf, { enabled, primaryBookmakerOnly: true }));
       }
-      const goalForecasts = hasExtendedGoals ? await storedSlipGoalForecasts(tx, records, asOf, !!total15, additionalGoals?.keys ?? []) : {};
-      const families = extendedOnly ? total15 ? ["total-goals" as const] : [] : query.markets;
+      const goalForecasts = extensionKeys.length ? await storedSlipGoalForecasts(tx, records, asOf, !!total15, additionalGoals?.keys ?? []) : {};
       if (allBookmakerPrices) Object.assign(selectionPrices, await storedSlipPricePools(tx, records, asOf,
         { enabled, families, ...goalForecasts, ...(additionalGoals ? { additionalGoalKeys: additionalGoals.keys } : {}) }));
       return freezeEvidence(slipCohortSchema.parse({ records, selectionPrices, asOf, today, ...goalForecasts,

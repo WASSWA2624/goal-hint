@@ -28,6 +28,6 @@ const marketRoute = createSlipsRoute({
 export const dynamic = "force-dynamic";
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const query = await searchParams;
-  const selectedRoute = query.build === "1" && (query["picks.team-goals"] || query["picks.total-goals"] === "under-3.5") ? marketRoute : route;
+  const selectedRoute = query.markets === "team-goals" || query["picks.total-goals"] === "under-3.5" ? marketRoute : route;
   return selectedRoute.Page({ params: Promise.resolve({ locale: "en" }), searchParams });
 }

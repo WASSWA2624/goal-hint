@@ -191,6 +191,23 @@ test('build uses one EAT stored cohort, all requested families, one budget charg
     revisionId: records[0].forecast.revisionId, publishedAt: records[0].forecast.publishedAt });
 });
 
+test('mixed goal-line filters send the exact extension and only the requested core families to the cohort', async () => {
+  const fixtures = [record('core-first'), record('core-second')];
+  const input = criteria({ markets: ['match-result', 'total-goals'],
+    outcomes: { 'total-goals': ['under-3.5'] }, totalMin: 400, totalMax: 400 });
+  const result = await service(undefined, { readCohort: async (parameters, context) => {
+    assert.equal(parameters.get('market'), 'match-result');
+    assert.deepEqual(context.additionalGoals, { keys: ['goal:full-time:totals:total:3.5:binary'], only: false });
+    assert.equal(context.total15, undefined);
+    const query = parseFeedQuery(parameters, { today, ...context });
+    const range = resolveFeedDates(query, today);
+    return { records: fixtures, selectionPrices: Object.fromEntries(fixtures.map(fixture => [fixture.fixtureId, fixture.prices])),
+      asOf: now, today, range: { from: range.startDate, to: range.endDate, ...range.window }, partialCoverage: false, searchLimited: false };
+  } }).query(input);
+  assert.equal(result.state, 'generated');
+  assert.equal(result.data.slips[0].totalOdds, '4.00');
+});
+
 test('a continuous Build reads the exact zoned cohort when its browsing day differs from EAT', async () => {
   const asOf = Date.parse('2026-11-10T22:30:00Z'), reportingDay = '2026-11-11';
   const input = parseSlipCriteria({ start: '2026-11-10T20:00', end: '2026-11-11T00:30', tz: 'America/New_York',

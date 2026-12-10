@@ -82,7 +82,7 @@ export function slipPricesFromBookmakers(record: StoredMatchFeedRecord, current:
       if (odds && bet) prices.push({ family, selection, price: displayMarketOddsPrice(odds.text), basis: "bookmaker",
         retrievedAt: current.checkedAt, providerUpdatedAt: bet.providerUpdatedAt, bookmaker: identity });
     }
-    for (const selection of total15 && families.includes("total-goals") ? total15SlipSelections : []) {
+    for (const selection of total15 ? total15SlipSelections : []) {
       appendGoalPrice("total-goals", selection);
     }
     for (const { key } of additionalGoals?.markets ?? []) {

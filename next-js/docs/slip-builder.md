@@ -199,9 +199,11 @@ goals metric, team where applicable, direction and line. Settlement uses the
 corresponding verified regulation score.
 A higher-probability unpriced family cannot hide a priced qualifying pick from
 another requested family. Missing probabilities or prices are never inferred.
-The all-bookmaker cohort drops fixtures without a recent, unwithdrawn odds
-receipt before applying its 500-fixture read limit. Every eligible outcome
-still needs its exact bookmaker quote verified against the stored receipt.
+The all-bookmaker cohort admits fixtures with a visible forecast in a requested
+base market or a requested stored goal side and line. It drops fixtures without
+a recent, unwithdrawn odds receipt before the 500-fixture limit. Each eligible
+outcome still needs its exact bookmaker quote verified against the stored
+receipt.
 
 The ordinary feed keeps its selected-pick price contract. A dedicated
 `slip-price-page.ts` wrapper validates supplemental outcome quotes separately
@@ -311,9 +313,11 @@ behavior. If fewer slips can be produced, only qualifying slips are returned.
 ## Stored reads, bounded work and result states
 
 `src/server/slips/slip-service.ts` reads the public stored cohort with one
-pinned request clock, selected market families, scheduled status and descending
-probability order. The repeatable-read transaction selects at most 500 fixtures
-and hydrates their forecasts and prices. The selection query excludes fixtures
+pinned request clock, selected market families, scheduled status and kickoff
+order. The repeatable-read transaction selects at most 500 fixtures and
+hydrates their forecasts and prices. Personal Builder selects fixtures by the
+requested forecast availability before the limit, including requested goal
+sides and lines. This works whether or not the fixture has a displayed Best Pick. The selection query excludes fixtures
 at or past the kickoff cutoff, closed prediction cycles, and current occurrences
 with a publication barrier, observed start or unresolved lifecycle issue before
 applying the limit. Per-selection probability and odds bounds remain in the

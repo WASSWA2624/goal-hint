@@ -11,6 +11,7 @@ import { SUPPORTED_REGULATION_MARKET_REGISTRY_VERSION } from "../src/domain/mark
 import { marketRules, validateMarketSnapshot } from '../src/domain/markets.ts';
 import { defaultOfficialBestPickPolicy } from '../src/domain/official-best-pick.ts';
 import { preMatchBatchWindow } from '../src/domain/pre-match-batch.ts';
+import { parseSlipCriteria } from '../src/domain/slip-builder.ts';
 import { gateDetailResponse, gateFeedResponse } from '../src/domain/paywall.ts';
 import { createMysqlPublicResponseCache } from '../src/server/cache/mysql-public-cache.ts';
 import { evidenceFingerprint } from '../src/server/evidence/evidence-input.ts';
@@ -36,6 +37,7 @@ import { createRevisionPublicationService } from '../src/server/predictions/publ
 import { createMysqlRefreshStore } from '../src/server/refresh/refresh-mysql-store.ts';
 import { createMysqlResultSyncStore } from '../src/server/results/result-sync-mysql-store.ts';
 import { readFeaturedSlipSelections, verifyFeaturedSlipOffers } from '../src/server/slips/best-slip-recommendations.ts';
+import { createStoredSlipBuild } from '../src/server/slips/public-slips.ts';
 import { createStoredSlipCohort } from '../src/server/slips/slip-cohort.ts';
 import { catalogFixture } from './helpers/catalog-fixtures.mjs';
 import { cutoffAuthority, cutoffPolicy } from './helpers/cutoff-fixtures.mjs';
@@ -144,6 +146,25 @@ test('an unpriced daily Local Engine forecast survives later odds and the archiv
     assert.equal((await importer.importCatalog(oddsRequest('bets', p.now(), { policy }))).status, 'complete');
     assert.equal((await importer.importDate(oddsRequest('prices', p.now(), { date, policy }))).outcomes.apply, 1);
     assert.deepEqual(await readAccepted(), initial);
+    assert.equal((await readBest()).total, 0);
+
+    const build = createStoredSlipBuild({ database: () => p.a, competitionIds: () => [39],
+      consume: async () => {}, oddsEnabled: () => true });
+    const custom = { dateFrom: date, dateTo: date, build: '1', markets: 'total-goals,both-teams-to-score',
+      'picks.total-goals': 'over-1.5', 'picks.both-teams-to-score': 'yes', totalMin: '1.40', totalMax: '1.40',
+      teamsMax: '1', probMin: '0' };
+    const built = await build(parseSlipCriteria(custom, date), clock);
+    assert.equal(built.state, 'generated');
+    const [leg] = built.data.slips[0].selections;
+    assert.deepEqual([leg.fixtureId, leg.family, leg.selection, Number(leg.odds), leg.forecast.revisionId],
+      [fixtureId, 'total-goals', 'over-1.5', 1.4, revisionId]);
+    for (const criteria of [{ ...custom, 'picks.total-goals': 'under-1.5' }, { ...custom, oddsMin: '1.41' }]) {
+      assert.equal((await build(parseSlipCriteria(criteria, date), clock)).data?.slips.length, 0);
+    }
+    const totalOnly = await build(parseSlipCriteria({ ...custom, markets: 'total-goals',
+      'picks.both-teams-to-score': undefined }, date), clock);
+    assert.equal(totalOnly.state, 'generated');
+    assert.equal(totalOnly.data.slips[0].selections[0].selection, 'over-1.5');
     assert.equal((await readBest()).total, 0);
 
     const cutoff = createCutoffLockingService({ database: p.a, queue: p.queue, policy: cutoffPolicy(), authority: cutoffAuthority(),
@@ -405,6 +426,9 @@ test('exhaustive predictions, current official pick, automatic legs and cutoff s
     const excluded = await readCurrent();
     assert.deepEqual([excluded.status, excluded.reason], ['abstained', 'no-comparable-quote']);
     assert.deepEqual((await readStagedCohort()).records, [], 'the latest official abstention and the provider forecast are excluded before hydration');
+    const personal = await cohort({ date, status: 'scheduled', market: 'both-teams-to-score', sort: 'live-first' }, {}, clock);
+    assert.equal(personal.records.find(({ fixtureId }) => fixtureId === id)?.forecast.revisionId, revisionId);
+    assert.deepEqual(personal.selectionPrices[id].map(({ selection, price }) => [selection, Number(price)]), [['yes', 10]]);
 
     await importPrices(p.now() + 1_000, '1.01', '1.10');
     const boundary = await readCurrent();
