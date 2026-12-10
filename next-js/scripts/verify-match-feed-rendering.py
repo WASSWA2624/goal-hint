@@ -138,10 +138,13 @@ def verify_filter_form(visible, name):
     filter_button = match(r'<button\b[^>]*data-search-filters="[^"]*"[^>]*>[\s\S]*?</button>', filter_form).group()
     match(r'<span\b[^>]*data-mobile-label="[^"]*"[^>]*>Filters</span>', filter_button)
     match(r'<span\b[^>]*data-desktop-label="[^"]*"[^>]*>Advanced Filters</span>', filter_button)
-    assert filter_form.index("data-date-strip-days") < filter_form.index("data-date-strip-calendar") < filter_form.index("data-search-filters")
+    toolbar = filter_form[filter_form.index("data-feed-toolbar"):filter_form.index("data-feed-search")]
+    league_button = match(r'<button\b[^>]*aria-label="League: (?:All leagues|\d+ selected)"[^>]*>', toolbar)
+    calendar_button = match(r'<button\b[^>]*data-feed-calendar[^>]*>', toolbar)
+    assert league_button.start() < calendar_button.start() < toolbar.index("data-search-filters")
+    no_match(r'data-date-strip-days|aria-label="(?:Earlier|Later) days"', toolbar)
     if "data-feed-performance-section" in filter_form:
-        assert filter_form.index("data-feed-performance-section") < filter_form.index("data-date-strip-days")
-    assert filter_form.index("data-search-filters") < filter_form.index("data-feed-search")
+        assert filter_form.index("data-feed-performance-section") < filter_form.index("data-feed-toolbar")
     market_trigger = match(r'<button\b[^>]*data-market-trigger="[^"]*"[^>]*>[\s\S]*?<span>Markets</span></button>', filter_form).group()
     dialog_id = re.escape(match(r'\baria-controls="([^"]+)"', market_trigger).group(1))
     market_dialog = match(r'<dialog\b[^>]*\bid="' + dialog_id + r'"[^>]*>[\s\S]*?</dialog>', filter_form).group()

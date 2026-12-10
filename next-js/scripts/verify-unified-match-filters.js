@@ -104,23 +104,21 @@ async function verifyUnifiedMatchFilters(page) {
     const dialog = page.getByRole('dialog', { name: 'Filters', exact: true });
     assert((await opener.innerText()).trim() === (width >= 1024 ? 'Advanced Filters' : 'Filters'), 'The filter label follows the viewport');
     const toolbar = await form.evaluate(element => {
-      const row = element.querySelector('[data-date-navigation-row]'), days = row.querySelector('[data-date-strip-days]');
-      const calendar = row.querySelector('[data-date-strip-calendar]'), filter = row.querySelector('[data-search-filters]');
+      const row = element.querySelector('[data-feed-toolbar]'), league = row.querySelector('[data-searchable-select] [data-select-trigger]');
+      const calendar = row.querySelector('[data-feed-calendar]'), filter = row.querySelector('[data-search-filters]');
       const summary = element.querySelector('[data-performance-summary="matches"]'), search = element.querySelector('[data-feed-search]');
-      const [list, date, button, performance, field] = [days, calendar, filter, summary, search].map(node => node.getBoundingClientRect());
-      const selectedDay = days.querySelector('[aria-current="date"] > b').textContent;
-      const visibleTiles = [...days.children].filter(node => {
-        const tile = node.getBoundingClientRect();
-        return tile.left >= list.left - 1 && tile.right <= list.right + 1;
-      }).length;
-      return { sameRow: Math.abs(list.top - date.top) < 1 && Math.abs(date.top - button.top) < 1,
-        ordered: performance.bottom <= list.top && list.right < date.left && date.right < button.left && button.bottom <= field.top,
-        sameDay: calendar.textContent.trim() === selectedDay, fullWidthSearch: Math.abs(field.width - row.clientWidth) < 1,
-        visibleTiles, columns: getComputedStyle(summary.querySelector('[data-performance-figures]')).gridTemplateColumns.split(' ').length };
+      const [picker, date, button, performance, field] = [league, calendar, filter, summary, search].map(node => node.getBoundingClientRect());
+      const controlHeight = parseFloat(getComputedStyle(row).getPropertyValue('--form-control-height'));
+      return { sameRow: [picker, date, button].every(box => Math.abs(box.top - picker.top) < 1 && box.height === controlHeight),
+        ordered: performance.bottom <= picker.top && picker.right < date.left && date.right < button.left && button.bottom <= field.top,
+        labeled: league.getAttribute('aria-label') === 'League: All leagues' && !!calendar.textContent.trim(),
+        fullWidthSearch: Math.abs(field.width - row.clientWidth) < 1,
+        replacesStrip: !row.querySelector('[data-date-strip-days], [aria-label="Earlier days"], [aria-label="Later days"]'),
+        columns: getComputedStyle(summary.querySelector('[data-performance-figures]')).gridTemplateColumns.split(' ').length };
     });
-    assert(toolbar.sameRow && toolbar.ordered && toolbar.sameDay && toolbar.fullWidthSearch && toolbar.visibleTiles >= 3
-      && (width !== 320 || toolbar.visibleTiles === 3) && toolbar.columns === (width >= 1024 ? 6 : 3),
-    `${mode}/${width}: Date controls, performance and search ${JSON.stringify(toolbar)}`);
+    assert(toolbar.sameRow && toolbar.ordered && toolbar.labeled && toolbar.fullWidthSearch && toolbar.replacesStrip
+      && toolbar.columns === (width >= 1024 ? 6 : 3),
+    `${mode}/${width}: League, calendar, Advanced Filters, performance and search ${JSON.stringify(toolbar)}`);
     assert(await page.locator('[data-fixture-id]').count() === 50, 'First page shows fifty available matches');
     assert(await page.locator('[data-results-header]:visible,[data-results-period]:visible,[data-match-count]:visible').count() === 0,
       'Matches omits the visible results summary strip');
@@ -175,6 +173,7 @@ async function verifyUnifiedMatchFilters(page) {
     assert(await dialog.locator('[data-date-time-input="datetime"]').count() === 2, 'Exactly two combined date-time editors');
     assert(await dialog.locator('[data-feed-period],select[name="tz"]').count() === 0, 'Period and editable zone removed');
     const dateWindow = dialog.getByRole('group', { name: 'Date and time window', exact: true });
+    assert(await dateWindow.locator('[data-date-strip-days]').isVisible(), 'Advanced Filters keeps its date strip');
     const from = dateWindow.getByRole('group', { name: 'From', exact: true });
     const to = dateWindow.getByRole('group', { name: 'To', exact: true });
     assert(/^\d{2}-[A-Z]{3}-\d{4} \d{2}:\d{2}$/u.test(await dateText(from)), 'Day-first abbreviated date and 24-hour time');
@@ -359,6 +358,43 @@ async function verifyUnifiedMatchFilters(page) {
     await page.goto(`${origin}/en/matches?when=today&result=all&picks=all&page=2`); await ready();
     assert(await page.locator('[data-fixture-id]').count() === 5 && /51–55 of 55/u.test(await page.locator('[data-feed-pagination]').innerText()),
       'Pagination still reports the remaining five fixtures');
+    if (width === 390 || width === 1440) {
+      const beforeLeague = page.url();
+      const trigger = form.locator('[data-feed-toolbar] [data-select-trigger]');
+      const picker = page.getByRole('dialog', { name: 'League', exact: true });
+      const list = picker.getByRole('listbox', { name: 'League', exact: true });
+      const search = picker.getByRole('combobox');
+      const france = list.locator('[role="option"][data-select-option="france"]');
+      const england = list.locator('[role="option"][data-select-option="england"]');
+      await trigger.click();
+      await search.fill('Ligue 1'); await france.click();
+      await search.press('Escape'); await picker.waitFor({ state: 'hidden' });
+      assert(page.url() === beforeLeague && await trigger.evaluate(node => node === document.activeElement),
+        'Escaping the League draft preserves the active page and restores trigger focus');
+      await trigger.click();
+      await search.fill('Ligue 1');
+      assert(await france.getAttribute('aria-selected') === 'false', 'Reopening League discards the cancelled selection');
+      await france.click();
+      await search.fill('England'); await england.click();
+      await search.fill('Ligue 1');
+      assert(await france.getAttribute('aria-selected') === 'true' && page.url() === beforeLeague,
+        'League drafts survive a search edit without applying to the feed');
+      await picker.getByRole('button', { name: 'Apply', exact: true }).press('Enter');
+      await page.waitForURL(url => url.searchParams.get('league') === 'england,france' && !url.searchParams.has('page'));
+      await ready();
+      assert(await trigger.getAttribute('aria-label') === 'League: 2 selected' && await page.locator('[data-fixture-id]').count() === 37,
+        'League Apply sets the selected count and updates results from the first page');
+      await opener.click();
+      const advancedLeagues = dialog.getByRole('button', { name: /^Leagues:/u });
+      await advancedLeagues.click();
+      const advancedOptions = dialog.getByRole('listbox', { name: 'Leagues', exact: true });
+      assert(await advancedOptions.getByRole('option', { selected: true }).count() === 2, 'Advanced Filters opens with the same applied league IDs');
+      await advancedOptions.getByRole('option', { name: 'All leagues', exact: true }).click();
+      await dialog.getByRole('button', { name: 'Apply Filters', exact: true }).click();
+      await page.waitForURL(url => !url.searchParams.has('league'));
+      await ready();
+      assert(await trigger.getAttribute('aria-label') === 'League: All leagues', 'Clearing the Advanced Filters league choices clears the toolbar count');
+    }
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Page has no horizontal overflow');
     results.push({ mode, width, ...geometry });
   }

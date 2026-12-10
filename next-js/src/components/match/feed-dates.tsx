@@ -92,6 +92,14 @@ const Strip = styled.nav`
   min-inline-size: 0;
   &[data-date-navigation-row] { container: date-navigation / inline-size; }
 `;
+const FeedToolbarRow = styled(Strip)`
+  flex-wrap: wrap;
+  > [data-searchable-select] {
+    flex: 1 1 var(--gh-size-20);
+    max-inline-size: var(--gh-size-80);
+    margin-inline-end: auto;
+  }
+`;
 /** Whole cells fill the strip so arrows always reveal a complete set of dates. */
 const Days = styled.ul`
   position: relative;
@@ -219,15 +227,36 @@ function stripMetrics(strip: HTMLUListElement) {
   return { step, visible: Math.max(1, Math.round((strip.clientWidth + gap) / step)) };
 }
 
-export function DayStrip({ query, today, onApply, filters }: {
-  query: FeedQuery; today: ReportingDate; onApply: (next: FeedQuery) => void; filters: ReactNode;
+export function FeedToolbar({ query, today, onApply, leaguePicker, filters }: {
+  query: FeedQuery; today: ReportingDate; onApply: (next: FeedQuery) => void; leaguePicker: ReactNode; filters: ReactNode;
 }) {
+  const messages = createMessages(query.locale), calendarId = useId(), trigger = useRef<HTMLButtonElement>(null);
+  const [calendarOpen, setCalendarOpen] = useState(false);
   const { startDate, endDate } = resolveFeedDates(query, today), [tomorrow] = adjacentDays(today, 1);
-  const select = (from: ReportingDate, to: ReportingDate = from) => selectFeedDates(query,
-    from !== to ? { kind: "range", from, to } : from === today ? { kind: "today" }
-      : query.status !== "finished" && from === tomorrow ? { kind: "tomorrow" } : { kind: "date", date: from }, today);
-  return <DateStrip locale={query.locale} today={today} from={startDate} to={endDate} filters={filters}
-    hrefForDay={date => feedQueryHref(select(date), today)} onDatesChange={(from, to) => onApply(select(from, to))} />;
+  const year = today.slice(0, 4);
+  const dateLabel = startDate.startsWith(year) && endDate.startsWith(year) ? messages.reportingDateSpan(startDate, endDate)
+    : messages.reportingDateRangeCompact(startDate, endDate);
+  const calendarLabel = startDate === endDate ? messages.text("feed.date.current", { date: messages.reportingDate(startDate) })
+    : messages.text("feed.date.rangeCurrent", { range: dateLabel });
+  function closeCalendar() {
+    setCalendarOpen(false); trigger.current?.focus({ preventScroll: true });
+  }
+  return <>
+    <FeedToolbarRow as="div" data-feed-toolbar data-date-navigation-row>
+      {leaguePicker}
+      <FilterDialogTrigger ref={trigger} dialogId={calendarId} open={calendarOpen} icon={<CalendarIcon />} data-feed-calendar
+        aria-label={calendarLabel} title={calendarLabel}
+        onClick={event => { event.currentTarget.focus({ preventScroll: true }); setCalendarOpen(true); }}>{dateLabel}</FilterDialogTrigger>
+      {filters}
+    </FeedToolbarRow>
+    {calendarOpen && <DateCalendar id={calendarId} presentation="responsive" locale={query.locale} today={today} from={startDate} to={endDate}
+      onClose={closeCalendar} onApply={(from, to) => {
+        closeCalendar();
+        const dates: DateSelection = from !== to ? { kind: "range", from, to } : from === today ? { kind: "today" }
+          : query.status !== "finished" && from === tomorrow ? { kind: "tomorrow" } : { kind: "date", date: from };
+        onApply(selectFeedDates(query, dates, today));
+      }} />}
+  </>;
 }
 
 /** Without link targets, dates edit an enclosing Filters draft and the child calendar uses its native dialog layer. */
