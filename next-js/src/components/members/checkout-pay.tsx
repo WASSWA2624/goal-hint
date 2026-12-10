@@ -24,7 +24,9 @@ import {
 const providers = [{ method: "mtn", name: "MTN Mobile Money", shortName: "MTN" },
   { method: "airtel", name: "Airtel Money", shortName: "Airtel" }] as const;
 
-export type CheckoutChallenge = { challengeId: string; payerPhone: string; expiresAt: string; resendAt: string };
+export type CheckoutChallenge = {
+  challengeId: string; payerPhone: string; issuedAt: string; expiresAt: string; resendAt: string; receivedAt: number;
+};
 
 export function CheckoutTerms({ locale, checked, disabled, confirmation, onChange }: {
   locale: string; checked: boolean; disabled: boolean; confirmation: string; onChange: (checked: boolean) => void;
@@ -134,7 +136,7 @@ export function CheckoutMobileMoneyPayment({ locale, route, busy, quote, quotePe
   const [network, setNetwork] = useState<FlutterwaveNetwork | "">("");
   const [phone, setPhone] = useState("256");
   const [code, setCode] = useState("");
-  const [now, setNow] = useState(0);
+  const [clock, setClock] = useState(0);
   const challengeWasShown = useRef(false);
   const codeInput = useRef<HTMLInputElement>(null);
   const phoneInput = useRef<HTMLInputElement>(null);
@@ -142,8 +144,9 @@ export function CheckoutMobileMoneyPayment({ locale, route, busy, quote, quotePe
   const parsedCode = parseVerificationCode(code);
   const validPhone = validUgandanMobilePhone(phone);
   const canContinue = !busy && !quotePending && !!quote && !!network && (!alternate || !!challenge || !!validPhone);
-  const expired = !!challenge && now >= Date.parse(challenge.expiresAt);
-  const canResend = !!challenge && now >= Date.parse(challenge.resendAt);
+  const serverTime = challenge ? Date.parse(challenge.issuedAt) + Math.max(0, clock - challenge.receivedAt) : 0;
+  const expired = !!challenge && serverTime >= Date.parse(challenge.expiresAt);
+  const canResend = !!challenge && serverTime >= Date.parse(challenge.resendAt);
   useEffect(() => {
     if (!challenge) {
       if (challengeWasShown.current) phoneInput.current?.focus({ preventScroll: true });
@@ -152,8 +155,17 @@ export function CheckoutMobileMoneyPayment({ locale, route, busy, quote, quotePe
     }
     challengeWasShown.current = true;
     codeInput.current?.focus({ preventScroll: true });
-    const timer = setInterval(() => setNow(Date.now()), 1_000);
-    return () => clearInterval(timer);
+    const updateClock = () => setClock(performance.now());
+    const serverTimeAtReceipt = Date.parse(challenge.issuedAt);
+    const timers = [challenge.resendAt, challenge.expiresAt].map(deadline => {
+      const remaining = Date.parse(deadline) - serverTimeAtReceipt - (performance.now() - challenge.receivedAt);
+      return setTimeout(updateClock, Math.max(0, Math.ceil(remaining)));
+    });
+    document.addEventListener("visibilitychange", updateClock);
+    return () => {
+      timers.forEach(clearTimeout);
+      document.removeEventListener("visibilitychange", updateClock);
+    };
   }, [challenge]);
   return <PayDirectForm aria-label={alternate ? "Pay with another number" : m.text("checkout.flutterwave.method")}
     noValidate aria-busy={busy || quotePending} onSubmit={event => {
@@ -167,7 +179,8 @@ export function CheckoutMobileMoneyPayment({ locale, route, busy, quote, quotePe
       <PayCodeDetails>
         <h3>Enter SMS code</h3>
         <PayNote data-pay-challenge-phone data-analytics-ignore>Code sent to +{formatPhone(challenge.payerPhone)}</PayNote>
-        {expired && <PayNote role="status">This code has expired. Request another code.</PayNote>}
+        {expired ? <PayNote role="status">This code has expired. Request another code.</PayNote>
+          : <PayNote>Use this code once within 24 hours.</PayNote>}
       </PayCodeDetails>
       <TextInput ref={codeInput} label="SMS code" name="checkout-code" value={code} onChange={event => setCode(event.currentTarget.value)}
         autoComplete="one-time-code" inputMode="numeric" required disabled={busy || expired} data-analytics-ignore />

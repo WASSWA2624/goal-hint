@@ -38,7 +38,9 @@ const claimsSelect = { id: true, amountUgx: true, paidAt: true, receipt: true, w
 const hostedSessionMs = flutterwaveSessionMinutes * 60_000;
 const providerActor = "flutterwave";
 const clearHandoff = { checkoutUrl: null, checkoutUrlExpiresAt: null, checkoutLease: null, checkoutLeaseUntil: null };
-const codeLifetimeMs = 5 * 60_000;
+const pendingCodeLifetimeMs = 5 * 60_000;
+const codeLifetimeHours = 24;
+const codeLifetimeMs = codeLifetimeHours * 3_600_000;
 const resendDelayMs = 60_000;
 const verificationFailed = () => fail("The SMS code is invalid or expired. Check the code or request a new one.", "invalid-code");
 const quoteChanged = () => fail("The payable amount or balances changed. Review the updated breakdown and confirm again.", "quote-changed");
@@ -46,7 +48,7 @@ type FlutterwaveCheckout = { client: FlutterwaveClient; checkoutReady: boolean; 
 type FlutterwaveAttempt = { selection: unknown; requestKey: unknown; quoteKey: unknown; network: unknown; origin: string | null };
 type FlutterwaveStart = FlutterwaveAttempt & { confirmed: boolean; returnTo: unknown };
 type PayerProof = { challengeId: unknown; code: unknown };
-type CheckoutChallenge = { challengeId: string; maskedPhone: string; expiresAt: string; resendAt: string };
+type CheckoutChallenge = { challengeId: string; maskedPhone: string; issuedAt: string; expiresAt: string; resendAt: string };
 type FlutterwavePreparation = { row: PaymentSubmission; lease: null } | { row: PaymentSubmission; lease: string; phone: string; receiptEmail: string };
 const flutterwaveUnavailable = () => fail("Flutterwave is unavailable for this purchase.", "provider-unavailable");
 
@@ -354,12 +356,16 @@ export function createCheckout({ database, config, flutterwave, sms, now = Date.
       await expire(tx, account.id, at);
       const quoted = await quote(tx, selection, settings, account, true);
       if (!quoted.ok || quoted.value.quoteKey !== input.quoteKey) {
-        if (challenge) await tx.checkoutPayerChallenge.delete({ where: { id: challenge.id } });
+        if (challenge) await tx.checkoutPayerChallenge.deleteMany({ where: { id: challenge.id } });
         return quoted.ok || challenge && !quoted.code ? quoteChanged() : quoted;
       }
       const q = quoted.value, lease = randomUUID(), reservationActive = q.walletUgx > 0 || q.referralDays > 0;
-      // Consuming this proof and inserting its sole payment request commit together before contacting the provider.
-      await tx.checkoutPayerChallenge.deleteMany({ where: attempt });
+      // Check expiry again after locking and pricing. Consuming the proof and creating its payment request commit together.
+      const claimAt = challenge ? new Date(now()) : at;
+      const claimed = await tx.checkoutPayerChallenge.deleteMany({
+        where: challenge ? { ...attempt, id: challenge.id, sentAt: { not: null }, expiresAt: { gt: claimAt } } : attempt,
+      });
+      if (challenge && claimed.count !== 1) return verificationFailed();
       const row = await tx.paymentSubmission.create({ data: { id: randomUUID(), requestKey, reference: newReference().slice(2),
         source: "checkout", workflowVersion: 2, accountId: account.id, purpose: q.purpose, planId: q.planId,
         planName: q.planName, priceUgx: q.priceUgx, durationDays: q.purpose === "plan" ? q.durationDays : null, method: "flw",
@@ -449,20 +455,24 @@ export function createCheckout({ database, config, flutterwave, sms, now = Date.
         const binding = { id: randomUUID(), requestKey, accountId: account.id, sessionHash: member.tokenHash, phone, quoteKey: quoted.value.quoteKey, network };
         if (previous) await tx.checkoutPayerChallenge.delete({ where: { id: previous.id } });
         const challenge = await tx.checkoutPayerChallenge.create({ data: { ...binding, codeHash: challengeDigest(binding, code),
-          createdAt: at, expiresAt: new Date(+at + codeLifetimeMs) } });
+          createdAt: at, expiresAt: new Date(+at + pendingCodeLifetimeMs) } });
         return { ok: true as const, value: { challenge, code } };
       });
       if (!prepared.ok) return prepared;
       const { challenge, code } = prepared.value;
       try {
-        await sms.sendSms({ phone, message: `Your Goal Hint payment code is ${code}. It expires in 5 minutes. Never share this code.` });
+        await sms.sendSms({ phone, message: `Your Goal Hint payment code is ${code}. It expires in ${codeLifetimeHours} hours. Never share this code.` });
       } catch { return fail("The SMS could not be sent. Request another code shortly or use a different payment option.", "sms-unavailable"); }
       return run(async (tx, at) => {
         if (!await currentMember(tx, member, at)) return fail(authCopy.loginAgain);
-        const updated = await tx.checkoutPayerChallenge.updateMany({ where: { id: challenge.id, expiresAt: { gt: at } }, data: { sentAt: at } });
+        const issuedAt = new Date(now()), expiresAt = new Date(+issuedAt + codeLifetimeMs);
+        const updated = await tx.checkoutPayerChallenge.updateMany({
+          where: { id: challenge.id, sentAt: null, expiresAt: { gt: issuedAt } },
+          data: { sentAt: issuedAt, expiresAt },
+        });
         if (updated.count !== 1) return verificationFailed();
-        return { ok: true, value: { challengeId: challenge.id, maskedPhone: maskPhone(phone), expiresAt: challenge.expiresAt.toISOString(),
-          resendAt: new Date(+challenge.createdAt + resendDelayMs).toISOString() } };
+        return { ok: true, value: { challengeId: challenge.id, maskedPhone: maskPhone(phone), issuedAt: issuedAt.toISOString(),
+          expiresAt: expiresAt.toISOString(), resendAt: new Date(+challenge.createdAt + resendDelayMs).toISOString() } };
       });
     },
     async changeFlutterwaveNumber(member: MemberIdentity, requestKey: unknown): Promise<Result<{ changed: true }>> {

@@ -13,6 +13,8 @@ import { createFlutterwaveReturnHandler } from "../src/server/members/flutterwav
 import { createYoolaMessaging } from "../src/server/members/yoola-messaging.ts";
 import { termsNotice } from "../src/domain/terms-notice.ts";
 
+const paymentCodeLifetimeMs = 24 * 60 * 60 * 1000;
+
 test("automatic checkout on isolated MySQL", { timeout: 600_000 }, async t => {
   let fixture;
   try { fixture = await paidDatabase(); }
@@ -46,12 +48,13 @@ test("automatic checkout on isolated MySQL", { timeout: 600_000 }, async t => {
   });
   const verified = new Map(), charges = [], messages = [];
   const referenceMissing = { status: "error", message: "No transaction was found for this id", data: null };
-  let deliveryFails = false, transportInterrupted = false, chargeRejected = false, verificationFailure = null;
+  let deliveryFails = false, smsDelayMs = 0, transportInterrupted = false, chargeRejected = false, verificationFailure = null;
   const sms = createYoolaMessaging({ env: { YOOLA_SMS_API_KEY: "fixture" }, fetch: async (url, init) => {
     assert.equal(url, "https://yoolasms.com/api/v1/send");
     const message = JSON.parse(init.body);
     if (deliveryFails) return Response.json({ status: "failed" }, { status: 503 });
-    messages.push({ phone: message.phone, code: message.message.match(/\b\d{6}\b/u)?.[0] });
+    time += smsDelayMs;
+    messages.push({ phone: message.phone, code: message.message.match(/\b\d{6}\b/u)?.[0], text: message.message });
     return Response.json({ status: "queued" });
   } });
   const client = createFlutterwaveClient("fixture", "sandbox", async (url, init) => {
@@ -211,7 +214,57 @@ test("automatic checkout on isolated MySQL", { timeout: 600_000 }, async t => {
     assert.equal((await queuedPayments("alternate", "mtn")).total, 0);
   });
 
-  await t.test("delivery failure, resend, number change, expiry and a stale quote do not start a charge", async () => {
+  await t.test("a 24-hour code survives an unchanged quote, expires at the boundary, and starts at most one charge", async () => {
+    const who = await member(), expiredMember = await member(), before = charges.length;
+    const choice = selection(plans[0], { payerRoute: "alternate" });
+    const input = await inputFor(who, choice), expiredInput = await inputFor(expiredMember, choice);
+    const queuedAt = now(), delay = 250;
+    smsDelayMs = delay;
+    let challenge;
+    try { challenge = await deliver(who, input, "256772001211"); }
+    finally { smsDelayMs = 0; }
+    const code = messages.at(-1).code;
+    assert.match(messages.at(-1).text, /expires in 24 hours/iu);
+    const expiredChallenge = await deliver(expiredMember, expiredInput, "256772001212");
+    const expiredCode = messages.at(-1).code;
+    assert.equal(Date.parse(challenge.issuedAt), queuedAt + delay);
+    assert.equal(expiredChallenge.issuedAt, challenge.issuedAt);
+    assert.equal(Date.parse(challenge.expiresAt), Date.parse(challenge.issuedAt) + paymentCodeLifetimeMs);
+    assert.equal(expiredChallenge.expiresAt, challenge.expiresAt);
+    const persisted = await database.query(tx => tx.checkoutPayerChallenge.findUniqueOrThrow({ where: { id: challenge.challengeId } }));
+    assert.equal(persisted.sentAt.toISOString(), challenge.issuedAt);
+    assert.equal(persisted.expiresAt.toISOString(), challenge.expiresAt);
+    assert.equal(charges.length, before);
+
+    time = Date.parse(challenge.expiresAt) - 1;
+    assert.equal((await successful(checkout.quote(who, choice))).quoteKey, input.quoteKey);
+    const concurrent = await Promise.all([verifyCode(who, input, challenge.challengeId, code),
+      verifyCode(who, input, challenge.challengeId, code)]);
+    const started = concurrent.find(outcome => outcome.ok);
+    assert.ok(started, JSON.stringify(concurrent));
+    const request = started.value.request;
+    for (const outcome of concurrent) {
+      if (outcome.ok) assert.equal(outcome.value.request.id, request.id);
+      else assert.equal(outcome.code, "provider-pending");
+    }
+    assert.equal(charges.length, before + 1);
+    assert.equal(charges.at(-1).tx_ref, request.id);
+    assert.equal(await database.query(tx => tx.checkoutPayerChallenge.count({ where: { id: challenge.challengeId } })), 0);
+    assert.equal(await database.query(tx => tx.paymentSubmission.count({ where: { requestKey: input.requestKey } })), 1);
+    const replay = await successful(verifyCode(who, input, challenge.challengeId, code));
+    assert.equal(replay.request.id, request.id);
+    assert.equal(replay.checkoutUrl, authorization);
+    assert.equal((await verifyCode(who, { ...input, requestKey: randomUUID() }, challenge.challengeId, code)).code, "invalid-code");
+
+    time = Date.parse(expiredChallenge.expiresAt);
+    assert.equal((await verifyCode(expiredMember, expiredInput, expiredChallenge.challengeId, expiredCode)).code, "invalid-code");
+    pass(1);
+    assert.equal((await verifyCode(expiredMember, expiredInput, expiredChallenge.challengeId, expiredCode)).code, "invalid-code");
+    assert.equal(await database.query(tx => tx.paymentSubmission.count({ where: { requestKey: expiredInput.requestKey } })), 0);
+    assert.equal(charges.length, before + 1);
+  });
+
+  await t.test("delivery failure, resend, number change and a stale quote do not start a charge", async () => {
     const who = await member(), before = charges.length;
     const choice = selection(plans[2], { payerRoute: "alternate" }), input = await inputFor(who, choice);
     deliveryFails = true;
@@ -222,18 +275,19 @@ test("automatic checkout on isolated MySQL", { timeout: 600_000 }, async t => {
     deliveryFails = false;
     pass(2);
     let challenge = await deliver(who, input, "256772001203");
-    const initial = challenge;
+    const initial = challenge, initialCode = messages.at(-1).code;
+    assert.equal((await checkout.sendFlutterwaveCode(who, input, "256772001203")).code, "sms-rate-limit");
     pass(2);
     challenge = await deliver(who, input, "256772001203");
     assert.notEqual(challenge.challengeId, initial.challengeId);
-    assert.equal((await verifyCode(who, input, initial.challengeId)).code, "invalid-code");
+    assert.ok(Date.parse(challenge.expiresAt) > Date.parse(initial.expiresAt));
+    assert.equal(Date.parse(challenge.expiresAt) - Date.parse(challenge.issuedAt), paymentCodeLifetimeMs);
+    assert.equal((await verifyCode(who, input, initial.challengeId, initialCode)).code, "invalid-code");
     await successful(checkout.changeFlutterwaveNumber(who, input.requestKey));
     assert.equal((await verifyCode(who, input, challenge.challengeId)).code, "invalid-code");
     pass(2);
     challenge = await deliver(who, input, "256772001204");
-    pass(6);
-    assert.equal((await verifyCode(who, input, challenge.challengeId)).code, "invalid-code");
-    challenge = await deliver(who, input, "256772001204");
+    pass(61);
     await database.query(tx => tx.subscriptionPlan.update({ where: { id: plans[2].id }, data: { priceUgx: 5700 } }));
     assert.equal((await verifyCode(who, input, challenge.challengeId)).code, "quote-changed");
     assert.equal(charges.length, before);
