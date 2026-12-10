@@ -85,7 +85,7 @@ test('audited schedule lifecycle on isolated genuine MySQL', { timeout: 300_000 
       assert.equal((await cycle(state)).lockedSetId, published.revision.id);
     });
     await t.test('a verified live postponement changes canonical status and voids the same cycle', async () => {
-      setTime(PUBLICATION_NOW); const state = await setup(3099), published = await publisher.publish(state.input, state.lease);
+      setTime(PUBLICATION_NOW); const state = await setup(3002), published = await publisher.publish(state.input, state.lease);
       const started = PUBLICATION_NOW + 1000;
       await lifecycle.observe(observed(state, { status: 'LIVE', actualStartedAt: started }, started));
       const inPlay = await cycle(state);
@@ -100,8 +100,11 @@ test('audited schedule lifecycle on isolated genuine MySQL', { timeout: 300_000 
       assert.equal(voided.id, inPlay.id);
       assert.equal(voided.state, 'void');
       assert.equal(voided.lockedSetId, inPlay.lockedSetId);
-      const replay = await lifecycle.observe(observed(state, { status: 'LIVE' }, at - 1000));
-      assert.equal(replay.outcome, 'stale');
+      const older = await lifecycle.observe(observed(state, { status: 'LIVE' }, at - 1000));
+      assert.equal(older.outcome, 'stale');
+      const replay = await lifecycle.observe(observed(state, { status: 'LIVE' }, at + 1000));
+      assert.equal(replay.reason, 'terminal-status-conflict');
+      assert.equal((await catalog.fixtureByProviderId(3002)).status, 'postponed');
     });
     await t.test('start correction after lock voids a breached forecast and retains its exact reference', async () => {
       setTime(PUBLICATION_NOW); const state = await setup(3009), published = await publisher.publish(state.input, state.lease);

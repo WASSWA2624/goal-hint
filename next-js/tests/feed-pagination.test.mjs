@@ -39,7 +39,7 @@ test('rolling default navigation stays on the feed while API appends pin its cur
 });
 test('default Today pages keep stable Matches links and include the rolling overnight cohort in API pagination', () => {
   const q = applyFeedPageDefaults(query(), {}, today);
-  assert.equal(feedPageApiHref(q, today, 2), '/api/matches?when=today&matchWindow=1&priced=1&picks=best&sort=live-first&page=2');
+  assert.equal(feedPageApiHref(q, today, 2), '/api/matches?when=today&matchWindow=1&sort=live-first&page=2');
   assert.equal(feedPageHref(q, today, 2), '/en/matches?page=2');
   assert.throws(() => feedPageHref(q, today, 0));
   const dated = { ...q, dates: { kind: 'date', date: today } };

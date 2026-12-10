@@ -6,11 +6,12 @@ import test from 'node:test';
 import { hashFeedContinuation } from '../src/domain/feed-continuation.ts';
 import { parseFeedQuery } from '../src/domain/feed-query.ts';
 import { feedMarketPickIdentity } from '../src/domain/feed-market-picks.ts';
+import { predictionPickDefinition } from '../src/domain/prediction-pick-catalogue.ts';
 import { defaultOfficialBestPickPolicy } from '../src/domain/official-best-pick.ts';
 import { matchFeedResponseSchema, matchFeedRules } from '../src/domain/match-feed.ts';
 import { parseFixtureSnapshot } from '../src/domain/fixture-snapshot.ts';
 import { cardResultStatus, selectedCardPrice } from '../src/domain/match-card.ts';
-import { bestCardFamily } from '../src/domain/feed-presentation.ts';
+import { bestCardFamily, noPickReason } from '../src/domain/feed-presentation.ts';
 import { gateDetailResponse, gateFeedResponse } from '../src/domain/paywall.ts';
 import { createMatchFeedService } from '../src/server/matches/feed-service.ts';
 import { appendOfficialBestPickRevision } from '../src/server/matches/official-best-pick-store.ts';
@@ -156,9 +157,9 @@ test('exact market filters select a qualifying non-top prediction before countin
     assert.equal(next.total, 2);
     assert.equal(next.nextPage, null);
     assert.deepEqual([...page.records, ...next.records].map(({ fixtureId, filteredPrediction: pick }) =>
-      [fixtureId, pick.key, pick.selection, pick.probability, pick.confidence, pick.odds, pick.source]), [
-      [fixtureIds.get(3400), 'total-goals', 'over-2.5', 0.76, 75, '1.86', 'local-engine'],
-      [fixtureIds.get(3401), 'total-goals', 'over-2.5', 0.70, 68, '1.80', 'local-engine'],
+      [fixtureId, pick.key, pick.selection, pick.probability, pick.confidence, Number(pick.odds), pick.source]), [
+      [fixtureIds.get(3400), 'total-goals', 'over-2.5', 0.76, 75, 1.86, 'local-engine'],
+      [fixtureIds.get(3401), 'total-goals', 'over-2.5', 0.70, 68, 1.8, 'local-engine'],
     ]);
     const excluded = await read({ ...parameters, prob: '77-100' });
     assert.equal(excluded.total, 0);
@@ -259,12 +260,22 @@ test('Matches finds fixture scores and exact forecasts independently of odds and
     const date = '2026-10-09', clock = { now: () => p.now() }, kickoff = Date.parse(date + 'T15:00:00Z');
     const homePrice = 3510, awayPrice = 3511, stale = 3512, unpriced = 3513, noForecast = 3514;
     const ids = [homePrice, awayPrice, stale, unpriced, noForecast];
+    const tomorrow = '2026-10-10', atBoundary = 3515, upcoming = 3516, closingWindow = 3517, outOfScope = 3518;
     const fixtureKickoff = id => kickoff + (id - homePrice) * 60_000;
-    await p.cohort(date, p.first, { rows: ids.map(id => catalogFixture(id,
-      { kickoff: new Date(fixtureKickoff(id)).toISOString(), homeId: id * 2, awayId: id * 2 + 1 })) });
+    const row = (id, at, competitionId = 39) => catalogFixture(id,
+      { kickoff: at, competitionId, homeId: id * 2, awayId: id * 2 + 1 });
+    await p.cohort(date, p.first, { rows: [
+      ...ids.map(id => row(id, new Date(fixtureKickoff(id)).toISOString())),
+      row(atBoundary, tomorrow + 'T00:00:00Z'),
+      row(upcoming, tomorrow + 'T15:00:00Z'),
+      row(closingWindow, '2026-10-08T23:59:00Z'),
+      row(outOfScope, date + 'T16:00:00Z', 40),
+    ] });
+    const seededIds = [...ids, atBoundary, upcoming, closingWindow, outOfScope];
     const fixtures = new Map(await p.a.query((tx) => tx.footballFixture.findMany({
-      where: { externalId: { in: ids.map(BigInt) } }, select: { id: true, externalId: true, homeTeam: { select: { name: true } } },
+      where: { externalId: { in: seededIds.map(BigInt) } }, select: { id: true, externalId: true, homeTeam: { select: { name: true } } },
     })).then(rows => rows.map(row => [Number(row.externalId), row])));
+    assert.equal(fixtures.size, seededIds.length);
     const home = 'goal:full-time:totals:home:1.5:binary~over';
     const away = 'goal:full-time:totals:away:1.5:binary~over';
     const drawAway = 'double-chance:away-or-draw';
@@ -278,9 +289,9 @@ test('Matches finds fixture scores and exact forecasts independently of odds and
       revisions.set(id, refresh);
       await p.a.query((tx) => tx.fixturePickPrediction.createMany({ data: estimates.map(([pick, probability], sortOrder) => {
         const identity = feedMarketPickIdentity(pick);
+        const { marketKey, pickKey, family, period, line, side } = predictionPickDefinition(identity.marketKey, identity.selection);
         return { refreshResultId: refresh.id, fixtureId: state.fixture.id, cycleId: refresh.cycleId, revisionId: refresh.revisionId,
-          marketKey: identity.marketKey, pickKey: identity.selection, family: identity.family, period: 'full-time',
-          status: 'estimated', probability, confidence: 88, source: 'local-engine', modelVersion: 'synthetic-engine-v1',
+          marketKey, pickKey, family, period, line, side, status: 'estimated', probability, confidence: 88, source: 'local-engine', modelVersion: 'synthetic-engine-v1',
           lossProbability: Number((1 - probability).toFixed(2)), pushProbability: 0, halfWinProbability: 0, halfLossProbability: 0,
           sortOrder, ruleVersion: 'test' };
       }) }));
@@ -316,10 +327,33 @@ test('Matches finds fixture scores and exact forecasts independently of odds and
 
     const context = { publishedForecasts: true, browseFixtures: true };
     const service = createMatchFeedService({ database: p.a, competitionIds: [39], clock, providerOdds: true, includePerformance: false });
-    const query = (params = {}) => service.query({ date, dir: 'asc', ...params }, context);
-    const list = await query();
-    assert.equal(list.total, ids.length);
-    assert.equal(list.records.find(({ fixtureId }) => fixtureId === fixtures.get(noForecast).id).forecast, null);
+    const query = (params = {}) => service.query({ date, matchWindow: '1', dir: 'asc', ...params }, context);
+    async function verifyBaseline(browseDate, expectedIds, pageSize) {
+      const actual = [];
+      let next = { date: browseDate, matchWindow: '1', sort: 'live-first', pageSize };
+      const expected = expectedIds.map(id => fixtures.get(id).id);
+      for (let page = 1; page <= Math.ceil(expected.length / Number(pageSize)); page++) {
+        assert.ok(next, 'All in-scope fixture IDs are reachable from the default listing');
+        const result = await service.query(next, context);
+        assert.equal(result.total, expected.length);
+        assert.equal(result.coverage.knownFixtures, expected.length);
+        assert.equal(result.state, 'ready');
+        assert.equal(result.page, page);
+        actual.push(...result.records);
+        next = result.links.next ? new URL(result.links.next, 'https://example.test').searchParams : null;
+      }
+      assert.equal(next, null);
+      const actualIds = actual.map(({ fixtureId }) => fixtureId);
+      assert.equal(new Set(actualIds).size, actualIds.length);
+      assert.deepEqual([...actualIds].sort(), [...expected].sort());
+      return actual;
+    }
+    const todayRows = await verifyBaseline(date, ids, '2');
+    const pendingRows = await verifyBaseline(tomorrow, [atBoundary, upcoming], '1');
+    const unavailable = todayRows.find(({ fixtureId }) => fixtureId === fixtures.get(noForecast).id);
+    assert.equal(unavailable.forecast, null);
+    assert.ok(noPickReason(unavailable));
+    assert.ok(pendingRows.every(row => row.forecast === null && noPickReason(row)));
     const search = await query({ q: fixtures.get(noForecast).homeTeam.name });
     assert.ok(search.records.some(({ fixtureId }) => fixtureId === fixtures.get(noForecast).id));
     const summary = createMatchFeedSummaryService({ database: p.a, competitionIds: [39], clock, providerOdds: true });
@@ -330,7 +364,7 @@ test('Matches finds fixture scores and exact forecasts independently of odds and
       const full = await query(filters);
       assert.equal(full.total, ids.length - 1);
       assert.ok(full.records.every(({ filteredPrediction }) => filteredPrediction.probability === probability));
-      const pages = await service.queryWindow({ date, dir: 'asc', pageSize: '2', ...filters }, 2, context);
+      const pages = await service.queryWindow({ date, matchWindow: '1', dir: 'asc', pageSize: '2', ...filters }, 2, context);
       assert.deepEqual(pages.flatMap(({ records }) => records.map(({ fixtureId }) => fixtureId)),
         full.records.map(({ fixtureId }) => fixtureId));
       assert.equal(pages.at(-1).nextPage, null);
@@ -339,7 +373,7 @@ test('Matches finds fixture scores and exact forecasts independently of odds and
         [[fixtures.get(id).id, price]]);
       assert.ok(full.records.filter(({ fixtureId }) => fixtureId !== fixtures.get(id).id)
         .every(({ filteredPrediction }) => filteredPrediction.odds === null));
-      assert.equal((await summary.query({ date, ...filters, oddsRequired: '1' }, context)).total, withQuote.total);
+      assert.equal((await summary.query({ date, matchWindow: '1', ...filters, oddsRequired: '1' }, context)).total, withQuote.total);
     }
     const best = await query({ picks: 'best', marketPick: home });
     assert.deepEqual(best.records.map(({ fixtureId, filteredPrediction }) => [fixtureId, filteredPrediction.probability]),
