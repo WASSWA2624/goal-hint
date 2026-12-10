@@ -86,7 +86,7 @@ test("active free trial scope survives SQL pagination and filtered Excel export 
   const fixture = await paidDatabase();
   t.after(() => fixture.close());
   const { database, config } = fixture;
-  const now = Date.now(), at = new Date(now), expires = new Date(now + HOUR);
+  const now = Date.now(), at = new Date(now), expires = new Date(now + HOUR), planId = randomUUID();
   const accounts = Array.from({ length: userDirectoryPageSize + 4 }, (_, index) => ({
     id: randomUUID(), phone: `256715000${100 + index}`, createdAt: at, lastSignInAt: new Date(now - index),
   }));
@@ -96,19 +96,22 @@ test("active free trial scope survives SQL pagination and filtered Excel export 
   erased.erasedAt = at;
   erased.phone = null;
 
-  const period = (account, index, dates = {}, source = "trial") => {
+  const period = (account, index, overrides = {}) => {
     const reference = index.toString(36).padStart(4, "0");
-    return { id: randomUUID(), accountId: account.id, reference, source, planName: source === "trial" ? "Free trial" : "Weekly",
+    return { id: randomUUID(), accountId: account.id, reference, source: "trial", planName: "Free trial",
       codeSalt: new Uint8Array(16), codeHash: createHash("sha256").update(reference).digest("hex"), durationDays: 2,
-      priceUgx: 0, amountReceivedUgx: 0, createdAt: at, createdBy: "system:fixture", activatedAt: at, startsAt: at, endsAt: expires, ...dates };
+      priceUgx: 0, amountReceivedUgx: 0, createdAt: at, createdBy: "system:fixture", activatedAt: at, startsAt: at, endsAt: expires, ...overrides };
   };
   const allAccounts = [...accounts, ...excluded];
-  await database.transaction(async client => {
+  await database.query(async client => {
     await client.subscriptionSettings.create({ data: { id: 1, paywallMode: "off", updatedAt: at, updatedBy: "owner" } });
+    await client.subscriptionPlan.create({ data: { id: planId, name: "Weekly", durationDays: 7, priceUgx: 5000, active: true,
+      sortOrder: 0, createdAt: at, updatedAt: at } });
     await client.memberAccount.createMany({ data: allAccounts });
     await client.accessCode.createMany({ data: [
       ...allAccounts.map((account, index) => period(account, index, account === expired ? { startsAt: new Date(now - HOUR), endsAt: at } : {})),
-      period(accounts[0], allAccounts.length, { startsAt: expires, endsAt: new Date(now + DAY) }, "payment"),
+      period(accounts[0], allAccounts.length, { source: "manual", planId, planName: "Weekly", durationDays: 7,
+        priceUgx: 5000, amountReceivedUgx: 5000, startsAt: expires, endsAt: new Date(+expires + 7 * DAY) }),
     ] });
   });
 
