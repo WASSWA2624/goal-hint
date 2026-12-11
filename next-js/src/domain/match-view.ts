@@ -7,9 +7,9 @@ import { isMarketFamily, type MarketFamily } from "./markets.ts";
  */
 export const matchSections = ["stats", "h2h", "form", "lineups", "players", "news", "injuries", "context", "referee", "history"] as const;
 export type MatchSection = (typeof matchSections)[number];
-export const matchDetailTabs = ["stats", "markets", "lineups", "form", "analysis", "events", "standings", "players", "news", "venue", "referee", "history"] as const;
+export const matchDetailTabs = ["markets", "stats", "lineups", "form", "analysis", "events", "standings", "players", "news", "venue", "referee", "history"] as const;
 export type MatchInformationTab = (typeof matchDetailTabs)[number];
-export const desktopMatchDetailTabs = ["details", "stats", "events", "lineups", "form", "standings", "players", "markets", "analysis", "news", "venue", "referee", "history"] as const satisfies readonly ("details" | MatchInformationTab)[];
+export const desktopMatchDetailTabs = ["details", "markets", "stats", "events", "lineups", "form", "standings", "players", "analysis", "news", "venue", "referee", "history"] as const satisfies readonly ("details" | MatchInformationTab)[];
 export type MatchDetailTab = MatchInformationTab | "details";
 export const marketCategories = ["popular", "results", "goals", "btts", "double-chance", "draw-no-bet", "handicaps", "corners",
   "cards", "halves", "correct-score", "clean-sheets", "specials"] as const;

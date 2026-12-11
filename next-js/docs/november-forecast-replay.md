@@ -190,7 +190,7 @@ read that projection. Explicit revision history and original prices,
 settlements and performance remain tied to their original publication IDs.
 Public odds access controls display of the precise sealed quote. A forecast-only
 pick keeps its selection and probability with no odds. The featured slot
-stays empty for abstentions, and All Markets retains supported forecasts.
+stays empty for abstentions. Markets & Odds can show eligible replay forecasts.
 Previously activated records remain readable and rollback can restore them.
 The audit workspace contains private source and replay data and belongs outside
 the web root. Use distinct workspaces for each new audit or environment.

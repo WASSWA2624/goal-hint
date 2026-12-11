@@ -67,8 +67,12 @@ export function MatchTabNavigation({ selected, allowed, onSelect }: { selected: 
     const center = () => {
       const box = list.getBoundingClientRect(), tab = target.getBoundingClientRect();
       const last = list.scrollWidth - list.clientWidth;
-      const left = selected === matchDetailTabs[0] ? 0 : selected === matchDetailTabs.at(-1) ? last
-        : Math.max(0, Math.min(last, list.scrollLeft + tab.left + tab.width / 2 - box.left - box.width / 2));
+      const start = list.scrollLeft + tab.left - box.left;
+      // Keep the first two tabs in view together when they fit.
+      const offset = selected === matchDetailTabs[0] ? 0
+        : selected === matchDetailTabs[1] ? start + tab.width - box.width
+        : selected === matchDetailTabs.at(-1) ? last : start + (tab.width - box.width) / 2;
+      const left = Math.max(0, Math.min(last, offset));
       list.scrollTo({ left, behavior: "instant" });
     };
     center();

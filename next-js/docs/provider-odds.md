@@ -31,8 +31,8 @@ the actual retrieval clock and the provider update clock when supplied. A known
 update preceding a rescheduled kickoff cannot establish an offer for the new
 occurrence. Past in-play odds depend on prior capture. [API-Football odds documentation](https://www.api-football.com/documentation-v3)
 
-The Markets & Odds tab displays current prices for verified live market IDs
-under its existing access rules. A suspended primary price withholds its
+The in-play quote projection checks verified live market IDs and existing
+display rights. A suspended primary price withholds its
 market. A complete listing withdraws absent offers within its configured
 competition scope. A partial listing retains its valid observations and does
 not establish absence. An incomplete market preserves any current confirmed
@@ -43,12 +43,12 @@ provider clocks. In-play quotes stay separate from pre-match recommendations
 and sealed closing quotes.
 
 Matches reads current offers for the visible published forecasts in batches.
-The match detail Markets tab lists verified bookmaker groups and selections,
-including markets that have only a price. It labels pre-match, closing and
-in-play offers separately. Custom Builder selects exact current quotes across
-verified bookmakers for supported published outcomes within the applied pick
-probability range. Provisional and extended goal forecasts retain their source
-eligibility floors.
+The Match Details **Markets & Odds** tab puts eligible decimal odds alongside the
+exact matching forecast outcome in its eight supported groups. Custom Builder
+selects exact current quotes across verified bookmakers for supported published
+outcomes within the applied pick probability range. Provisional and extended goal
+forecasts retain their source eligibility floors.
+[Match Details odds delivery](../../implementation-docs/odds-and-market-updates.md#delivery-to-matches-match-details-and-slips).
 
 Each date sweep records the bookmaker scope in its job and stores
 the observed books and bet hashes in the sealed fixture receipt. The shared
@@ -79,8 +79,8 @@ snapshots without repeating a fixture sweep.
   available bookmaker in the same date sweep. The default setting is `primary`.
   Both scopes require the verified
   primary ID for Matches and Best Slips. With approved display rights, Match
-  Details lists the stored verified offers and Custom Builder can compare their
-  exact prices. All-bookmaker sweeps use the same dispatch, page, response-size
+  Details can show stored prices for matching forecast outcomes and Custom Builder
+  can compare exact offers. All-bookmaker sweeps use the same dispatch, page, response-size
   and deadline limits as primary sweeps. Partial sweeps preserve unseen fixtures.
 - For approved hosted display, set `GOAL_HINT_FOOTBALL_ODDS_RIGHTS_REF` on the
   web and worker runtimes and record the exact `football-odds-rights` approval

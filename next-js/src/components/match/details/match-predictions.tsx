@@ -10,15 +10,14 @@ import { fullDetailSnapshot } from "@/domain/detail-snapshot";
 import { isFeaturedPickSuppressed } from "@/domain/fixture-snapshot";
 import { legacyFamilyByGoalKey } from "@/domain/legacy-goal-market-identities";
 import { openDetailTab } from "@/domain/match-detail-tabs";
-import { matchPredictionSummary, matchSummaryStanding, type MatchSummaryPick, type PredictionPriceKind } from "@/domain/match-predictions";
+import { matchPredictionSummary, matchSummaryStanding, type MatchSummaryPick } from "@/domain/match-predictions";
 import { isMarketFamily } from "@/domain/markets";
 import { marketDisplayName, marketDisplayPick } from "@/domain/prediction-label";
-import type { TextKey } from "@/i18n/messages";
 import { media } from "@/styles/theme";
 import { FeaturedPickStatus, FeaturedPriceValue, FeaturedProbability, featuredPickStatusText, featuredPriceValueText } from "../forecast-labels";
 import { OutcomeBadge } from "../prediction-presentation";
 import { focusRing, Note, useStableDetails } from "./details-ui";
-import { marketSearchName, percent } from "./labels";
+import { detailPriceLabels, marketSearchName, percent } from "./labels";
 import { DetailOutcome } from "./match-banner";
 import { TouchlineLinkButton, TouchlineSurface } from "./touchline-ui";
 
@@ -95,11 +94,6 @@ const Table = styled.table`
   tbody td { white-space: nowrap; }
 `;
 
-const oddsLabels: Readonly<Record<PredictionPriceKind, TextKey>> = {
-  "pre-match": "touchline.preMatchOdds", "in-play": "prediction.summary.inPlayOdds",
-  closing: "touchline.closingOdds", "historical-pre-match": "touchline.recoveredOdds",
-};
-
 function PickLabel({ pick, featured = false }: { pick: MatchSummaryPick; featured?: boolean }) {
   const { data, messages, update } = useStableDetails();
   const context = { market: pick.family, marketKey: pick.key, ...(pick.label ? { marketLabel: pick.label } : {}),
@@ -162,7 +156,7 @@ export const MatchPredictions = memo(function MatchPredictions() {
               <div><dt>{messages.text("details.probability")}</dt><dd><FeaturedProbability value={percent(messages, featured.probability)}
                 confidence={featured.forecast?.confidence} messages={messages} /></dd></div>
               {featured.odds && <div>
-                <dt>{messages.text(featured.priceKind ? oddsLabels[featured.priceKind] : "feed.filters.oddsLabel")}</dt>
+                <dt>{messages.text(featured.priceKind ? detailPriceLabels[featured.priceKind] : "feed.filters.oddsLabel")}</dt>
                 <dd title={quote ? bookmakerOddsSource(quote, messages) : undefined}>
                   {featured.odds}<FeaturedPriceValue description={featuredPriceValueText(featured.forecast, featured.odds, messages)} messages={messages} />
                 </dd>
@@ -185,7 +179,7 @@ export const MatchPredictions = memo(function MatchPredictions() {
           <th scope="row"><PickLabel pick={pick} /></th>
           <td>{percent(messages, pick.probability)}</td>
           <td title={pick.historicalOdds ? bookmakerOddsSource(pick.historicalOdds, messages)
-            : pick.priceKind ? messages.text(oddsLabels[pick.priceKind]) : undefined}>{pick.odds ?? "—"}</td>
+            : pick.priceKind ? messages.text(detailPriceLabels[pick.priceKind]) : undefined}>{pick.odds ?? "—"}</td>
           <td><SummaryStatus pick={pick} /></td>
         </tr>)}</tbody>
       </Table>}

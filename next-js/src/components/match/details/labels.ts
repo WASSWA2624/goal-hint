@@ -1,11 +1,17 @@
 import { feedMarketPickIdentity } from "@/domain/feed-market-picks";
 import { isMarketFamily, type MarketFamily, type MarketSelection } from "@/domain/markets";
+import type { PredictionPriceKind } from "@/domain/match-predictions";
 import { marketDisplayName, marketDisplayPick } from "@/domain/prediction-label";
-import type { createMessages } from "@/i18n/messages";
+import type { createMessages, TextKey } from "@/i18n/messages";
 
 type Messages = ReturnType<typeof createMessages>;
 const playerRoles = { G: "goalkeeper", GK: "goalkeeper", D: "defender", DF: "defender",
   M: "midfielder", MF: "midfielder", F: "forward", FW: "forward" } as const;
+
+export const detailPriceLabels: Readonly<Record<PredictionPriceKind, TextKey>> = {
+  "pre-match": "touchline.preMatchOdds", "in-play": "prediction.summary.inPlayOdds",
+  closing: "touchline.closingOdds", "historical-pre-match": "touchline.recoveredOdds",
+};
 
 /** Full outcome wording for match details and ordinary tables. */
 export function pickLabel(messages: Messages, selection: MarketSelection): string {

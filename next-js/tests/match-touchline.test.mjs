@@ -49,7 +49,7 @@ test("archive URL opens Pick History without replacing explicit tabs or the ordi
 });
 
 test("desktop Details is the default and can be opened over an archived revision without changing the phone default", () => {
-  assert.deepEqual(desktopMatchDetailTabs, ["details", "stats", "events", "lineups", "form", "standings", "players", "markets",
+  assert.deepEqual(desktopMatchDetailTabs, ["details", "markets", "stats", "events", "lineups", "form", "standings", "players",
     "analysis", "news", "venue", "referee", "history"]);
   assert.equal(detailTabForView(parseMatchDetailsView({}), true), "details");
   assert.equal(detailTabForView(parseMatchDetailsView({})), "stats");
@@ -65,7 +65,7 @@ test("desktop Details is the default and can be opened over an archived revision
 });
 
 test("the shared tab list has one combined results tab and old H2H links retain their controls", () => {
-  assert.deepEqual(matchDetailTabs.slice(0, 5), ["stats", "markets", "lineups", "form", "analysis"]);
+  assert.deepEqual(matchDetailTabs.slice(0, 5), ["markets", "stats", "lineups", "form", "analysis"]);
   const view = parseMatchView({ panel: "h2h", venue: "away", tab: "h2h-all", page: "2" });
   assert.equal(view.panel, "form"); assert.equal(view.section, "h2h"); assert.equal(view.venue, "away");
   assert.equal(view.tab, "h2h-all"); assert.equal(view.page, 2);

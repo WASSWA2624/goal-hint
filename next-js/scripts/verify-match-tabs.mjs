@@ -1,6 +1,8 @@
 /** Browser acceptance for the native match page using explicitly synthetic stored fixtures. */
 const matchPath = "/en/matches/10000000-0000-4000-8000-000000000005/finished-regulation";
-const desktopTabs = ["details", "stats", "events", "lineups", "form", "standings", "players", "markets", "analysis", "news", "venue", "referee", "history"];
+const desktopTabs = ["details", "markets", "stats", "events", "lineups", "form", "standings", "players", "analysis", "news", "venue", "referee", "history"];
+const forecastGroups = ["match-result", "double-chance", "total-goals", "both-teams-to-score", "home-team-goals", "away-team-goals",
+  "goal:full-time:combination:double-chance:total:2.5", "goal:full-time:combination:result:total:2.5"];
 
 export async function verifyDesktopMatchWorkspace(page, { origin = "http://127.0.0.1:3118", captureDirectory } = {}) {
   const failures = [], checks = [];
@@ -45,6 +47,13 @@ export async function verifyDesktopMatchWorkspace(page, { origin = "http://127.0
       check(overview, `${mode}: production theme control leaves the active pane in place`);
       colors.push(await sidebar.evaluate(element => getComputedStyle(element.parentElement).backgroundColor));
       if (captureDirectory) await page.screenshot({ path: `${captureDirectory}/match-workspace-${mode}.png` });
+      await select("markets");
+      const forecastGrid = content.locator("[data-forecast-market-grid]");
+      check(await forecastGrid.evaluate(element => getComputedStyle(element).gridTemplateColumns.split(" ").length === 2), `${mode}: desktop has two forecast columns`);
+      check(await content.getByRole("combobox", { name: "Jump to a market" }).evaluate(element =>
+        element.getBoundingClientRect().height === Number.parseFloat(getComputedStyle(element).getPropertyValue("--form-control-height"))),
+      `${mode}: the jump menu uses the shared control height`);
+      if (captureDirectory) await page.screenshot({ path: `${captureDirectory}/match-markets-${mode}.png` });
       await select("lineups");
       await content.locator("[data-touchline-pitch]").waitFor();
       check(await sidebar.locator('a[aria-current="page"]').count() === 1
@@ -128,7 +137,7 @@ export async function verifyMatchTabs(page, { origin = "http://127.0.0.1:3118", 
   await page.setExtraHTTPHeaders({ "x-test-viewer": "anonymous" });
   await page.route("**/api/account/session", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ phone: null, administrator: false, subscription: null }) }));
   const path = matchPath;
-  const tabs = ["stats", "markets", "lineups", "form", "analysis", "events", "standings", "players", "news", "venue", "referee", "history"];
+  const tabs = ["markets", "stats", "lineups", "form", "analysis", "events", "standings", "players", "news", "venue", "referee", "history"];
   const nav = page.getByRole("tablist", { name: "Match information", exact: true });
   const panel = page.locator("#match-information-panel:visible, [data-match-content]:visible");
   async function select(id) {
@@ -157,6 +166,7 @@ export async function verifyMatchTabs(page, { origin = "http://127.0.0.1:3118", 
     check(await nav.locator("[data-match-tab]").evaluateAll(elements => elements.map(element => element.dataset.matchTab).join(",")) === tabs.join(","), "prioritized shared tab order");
     check(await nav.evaluate(element => element.scrollWidth > element.clientWidth), "mobile navigation scrolls horizontally");
     check(await page.locator('[data-active-match-tab="stats"]').count() === 1, "Team Stats is the initial tab");
+    check(await nav.evaluate(element => element.scrollLeft <= 1), "Markets & Odds starts visibly before the selected Team Stats tab");
     const hero = await page.locator("[data-verdict]:visible").elementHandle();
     const navigationCount = navigations.length;
     const right = page.getByRole("button", { name: "Scroll tabs right", exact: true });
@@ -248,31 +258,30 @@ export async function verifyMatchTabs(page, { origin = "http://127.0.0.1:3118", 
     await capture("shared-tabs-statistics-mobile");
     for (const width of [320, 390, 768, 1440]) {
       await page.setViewportSize({ width, height: 900 }); await select("markets");
-      const rows = panel.locator("[data-detail-market]");
-      check(await rows.count() > 0, `${width}: market rows available`);
-      check(await rows.locator("[data-selected-odds]").count() > 0, `${width}: available odds retained beside selections`);
+      const rows = panel.locator("[data-forecast-outcome]");
+      const groups = await panel.locator("[data-forecast-market]").evaluateAll(nodes => nodes.map(node => node.dataset.forecastMarket));
+      check(groups.join(",") === forecastGroups.join(","), `${width}: exactly the eight forecast market families`);
+      check(await rows.count() > 0 && await panel.getByRole("columnheader", { name: "Confidence" }).count() > 0, `${width}: forecast tables have labeled metrics`);
       check(await rows.evaluateAll(elements => elements.every(element => {
-        const boxes = ["[data-name]", "[data-pick]", "[data-bar]"].map(selector => element.querySelector(selector).getBoundingClientRect());
-        return boxes.every(box => Math.abs(box.top + box.height / 2 - (boxes[0].top + boxes[0].height / 2)) < 2)
-          && boxes.every((box, index) => index === 0 || boxes[index - 1].right <= box.left);
-      })), `${width}: market, selection and probability share one row`);
+        const cells = [...element.cells];
+        return cells.length === 4 && cells.every(cell => cell.scrollWidth <= cell.clientWidth + 1);
+      })), `${width}: all four data columns stay inside their cells`);
+      check(await panel.getByRole("columnheader").evaluateAll(cells => cells.every(cell => {
+        const label = cell.ownerDocument.createRange();
+        label.selectNodeContents(cell);
+        return label.getClientRects().length === 1;
+      })), `${width}: table headers stay on one line`);
       check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${width}: market containment`);
     }
     await page.setViewportSize({ width: 390, height: 844 });
     await page.locator('[data-match-design="phone"]').waitFor();
-    const marketRows = panel.locator("[data-detail-market]");
-    const marketCount = await marketRows.count(), firstMarket = marketRows.first();
-    const inlineMarket = panel.locator("[data-inline-market]");
-    const beforeY = await page.evaluate(() => scrollY);
-    await firstMarket.click();
-    await inlineMarket.waitFor();
-    check(await firstMarket.getAttribute("aria-expanded") === "true" && await inlineMarket.count() === 1, "market details expand beneath their row");
-    check(await marketRows.count() === marketCount && await panel.locator('[data-inline-market] nav').count() === 0, "expanding a market keeps all rows and adds no page breadcrumbs");
-    check(Math.abs(await page.evaluate(() => scrollY) - beforeY) < 2, "market expansion does not move the page");
     await capture("shared-tabs-markets-mobile");
-    await firstMarket.click();
-    await inlineMarket.waitFor({ state: "detached" });
-    check(await firstMarket.getAttribute("aria-expanded") === "false", "market row collapses in place");
+    const jump = panel.getByRole("combobox", { name: "Jump to a market" });
+    await jump.selectOption("away-team-goals");
+    const targetMarket = panel.locator('[data-forecast-market="away-team-goals"] h3');
+    check(await targetMarket.evaluate(element => document.activeElement === element && element.getBoundingClientRect().top >=
+      document.querySelector("[data-match-tab-navigation]").getBoundingClientRect().bottom - 1), "market jump focuses the family below the mobile tab strip");
+    check(await panel.locator("[data-forecast-market]").count() === forecastGroups.length, "market jump keeps all families available");
     const verdict = page.locator("[data-verdict]:visible");
     const featuredMarket = await verdict.getAttribute("data-verdict");
     const featuredAction = verdict.locator("button");
@@ -288,10 +297,11 @@ export async function verifyMatchTabs(page, { origin = "http://127.0.0.1:3118", 
         return parameters.get("market") === family || parameters.get("mcat") === "goals";
       }, featuredMarket);
       if (new URL(page.url()).searchParams.get("market") === featuredMarket) {
-        await panel.locator(`[data-market-panel="${featuredMarket}"]`).waitFor();
-        check(await panel.getByRole("heading", { name: "Source and timing", exact: true }).count() === 1, "featured pick opens its full market details");
+        const heading = panel.locator(`[data-forecast-market="${featuredMarket}"] h3`);
+        await page.waitForFunction(element => document.activeElement === element, await heading.elementHandle());
+        check(await heading.isVisible(), "featured pick focuses its market table");
       } else {
-        check(await panel.locator("[data-retrospective-market], [data-detail-market]").count() > 0, "exact featured pick opens its filtered market group");
+        check(await panel.locator("[data-forecast-market]").count() === forecastGroups.length, "exact featured pick opens the eight-family market view");
       }
     }
     await select("form");
@@ -397,6 +407,10 @@ export async function verifyMatchTabs(page, { origin = "http://127.0.0.1:3118", 
     await nav.getByRole("tab", { selected: true }).press("End");
     await page.locator('[data-active-match-tab="history"]').waitFor();
     check(await nav.locator('[data-match-tab="history"]').evaluate(element => { const box = element.getBoundingClientRect(); return box.left >= 0 && box.right <= innerWidth + 1; }), "keyboard selection scrolls the active tab into view");
+    await nav.getByRole("tab", { selected: true }).press("Home");
+    await page.locator('[data-active-match-tab="markets"]').waitFor();
+    check(await nav.locator('[data-match-tab="markets"]').evaluate(element => element === document.activeElement && element.parentElement.scrollLeft <= 1),
+      "Home selects and focuses the first mobile tab, Markets & Odds");
     await page.goto(origin + path + "?panel=h2h&venue=away", { waitUntil: "networkidle" });
     check(await page.locator('[data-active-match-tab="form"]').count() === 1 && await results.getByRole("radio", { name: "Head-to-Head", exact: true }).isChecked(), "legacy H2H link opens the combined results tab");
     await page.setViewportSize({ width: 1024, height: 1000 });
@@ -427,11 +441,11 @@ export async function verifyMatchTabs(page, { origin = "http://127.0.0.1:3118", 
     await page.getByRole("button", { name: "Switch to dark theme", exact: true }).click();
     await capture("shared-tabs-dark-mobile");
     await page.getByRole("button", { name: "Switch to light theme", exact: true }).click();
-    await page.goto(origin + "/en/matches/10000000-0000-4000-8000-000000000001/scheduled", { waitUntil: "networkidle" });
-    const access = page.getByRole("link", { name: "Log in or register to unlock this prediction", exact: true }).first();
+    await page.goto(origin + "/en/matches/10000000-0000-4000-8000-000000000001/scheduled?panel=markets", { waitUntil: "networkidle" });
+    const access = page.getByRole("link", { name: "Login or register to unlock all Predictions", exact: true }).first();
     await access.waitFor();
     check(await access.isVisible()
-      && await page.locator("[data-detail-market]:visible").count() === 0, "unfinished guest access stays restricted");
+      && await page.locator("[data-forecast-market]:visible").count() === 0, "unfinished guest access stays restricted");
     check(errors.length === 0, "no browser errors");
     return { checks: checks.length + desktopChecks, failures, errors };
   } catch (error) {

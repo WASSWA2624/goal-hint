@@ -124,7 +124,7 @@ export const Verdict = memo(function Verdict() {
     <Eyebrow><h2 id="verdict-title">{messages.text("details.verdict")}</h2>
       {standing ? <Standing standing={standing} /> : settled && settled !== "pending" && settled !== "unavailable" ? <DetailOutcome status={settled} /> : null}</Eyebrow>
     <Pick type="button" $family={featured} onClick={() => update((current) => ({ ...openDetailTab(current, "markets"),
-      ...(selected?.code ? { marketCategory: "goals" } : { market: featured }) }))}
+      ...(selected?.code ? { marketCategory: "goals", marketSearch: selected.key } : { market: featured, marketSearch: "" }) }))}
       aria-label={[messages.text("details.featuredOpen", { market, pick, probability: chance }),
         selected?.confidence === undefined ? null : confidenceScoreLabel(selected.confidence, messages),
         price ? `${oddsLabel}: ${price}` : null, attribution, tierDescription, valueDescription].filter(Boolean).join(". ")}>
