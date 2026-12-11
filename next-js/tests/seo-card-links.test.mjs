@@ -68,7 +68,7 @@ const program = String.raw`
   process.stdout.write(JSON.stringify({
     cards: cards.map((props) => html(h(MatchCard, { locale: "en", ...props }))),
     details: details.map((data) => Object.fromEntries([["verdict", Verdict], ["markets", MarketsCard], ["analysis", AnalysisDrawer]]
-      .map(([name, Section]) => [name, html(h(DetailsProvider, { value: context(data) }, h(Section)))]))),
+      .map(([name, Section]) => [name, html(h(DetailsProvider, { value: context(data) }, h(Section, name === "markets" ? { market: null, marketSearch: "" } : null)))]))),
   }));
 `;
 function render({ cards = [], details = [] }) {
@@ -91,7 +91,7 @@ test("locked cards retain the canonical match as their return destination for gu
   assert.deepEqual(anchors(signedIn), [memberHref, memberHref]);
   assert.deepEqual(anchors(user), [path]);
   // Locked cards keep the public chance placeholder without private selections, prices or meters.
-  for (const [html, label] of [[guest, "Log in or register to unlock this prediction"], [signedIn, "Subscribe to unlock this prediction"]]) {
+  for (const [html, label] of [[guest, "Login or register to unlock all Predictions"], [signedIn, "Subscribe to unlock this prediction"]]) {
     assert.equal(pickState(html), "locked");
     assert.doesNotMatch(html, prediction);
     assert.deepEqual(cardPick(html), []);
@@ -99,7 +99,7 @@ test("locked cards retain the canonical match as their return destination for gu
     assert.match(html, /data-unlock-button="true"/u);
     assert.match(html, /data-public-probability/u);
   }
-  assert.match(guest, /<span>Log in or register to unlock this prediction<\/span>/u);
+  assert.match(guest, /<span>Login or register to unlock all Predictions<\/span>/u);
   assert.match(signedIn, /<span>Subscribe to unlock this prediction<\/span>/u);
   assert.match(user, /data-pick-selection=/u);
 });
@@ -143,7 +143,7 @@ test("a delivered forecast stays locked for free viewers, and completed matches 
     { fixture: gateFixture(scenarios.canceled.feed.records[0], anonymous), gated: true, analysisSlug: slug }] });
   assert.equal(pickState(whole), "locked");
   assert.doesNotMatch(whole, prediction);
-  assert.match(whole, /data-premium-notice="true"[^>]*>Log in or register to unlock this prediction/u);
+  assert.match(whole, /data-premium-notice="true"[^>]*>Login or register to unlock all Predictions/u);
   assert.equal(pickState(finished), "settled");
   assert.match(finished, /data-pick-selection=""[^>]*title="Home Or Draw"[^>]*>Home Or Draw</u);
   assert.notEqual(pickState(canceled), "locked");
@@ -168,9 +168,9 @@ test("published probabilities are visible without promoting them to a recommende
   assert.doesNotMatch(guest, /No recommended pick/u);
   assert.doesNotMatch(rendered.verdict, /No recommended pick/u);
   assert.match(rendered.verdict, /data-featured-pick="none"/u);
-  assert.match(rendered.markets, /2 of 4 published/u);
-  assert.match(rendered.markets, /data-detail-market="match-result"[^>]*aria-label="[^"]*estimated probability 62%/u);
-  assert.match(rendered.markets, /data-detail-market="double-chance"[^>]*aria-label="[^"]*estimated probability 82%/u);
+  assert.equal([...rendered.markets.matchAll(/data-forecast-market=/gu)].length, 8);
+  assert.match(rendered.markets, /data-forecast-outcome="match-result:home-win"[^>]*><th[^>]*>Home Win<\/th>[\s\S]*?>62%<\/span>/u);
+  assert.match(rendered.markets, /data-forecast-outcome="double-chance:home-or-draw"[^>]*><th[^>]*>Home Or Draw<\/th>[\s\S]*?>82%<\/span>/u);
 });
 
 test("an unpublished fixture card omits bookmaker odds and predictions", () => {
@@ -191,7 +191,7 @@ test("an unpublished fixture card omits bookmaker odds and predictions", () => {
   assert.doesNotMatch(guest, /data-standalone-market|2\.15/u);
 });
 
-test("the existing market list renders Over 1.5 with its source and positive exact-price value", () => {
+test("the forecast table renders the stored Over 1.5 outcome with its exact decimal odds", () => {
   const detail = liveDetail();
   const { fixtureId } = detail.fixture, { revisionId, cycleId, publishedAt } = detail.snapshot;
   const prepared = prepareGoalMarketExtension({ localPoisson: { home: 1.6, away: 1 }, definitions: liveGoalMarketDefinitions });
@@ -200,10 +200,10 @@ test("the existing market list renders Over 1.5 with its source and positive exa
   const extendedOdds = exactTotal15Odds([{ label: "Over 1.5", odd: "1.5" }, { label: "Under 1.5", odd: "3" }], detail.asOf);
   const validated = matchDetailResponseSchema.parse({ ...detail, extendedMarkets, extendedOdds });
   const html = render({ details: [validated] }).details[0].markets;
-  assert.match(html, /data-extended-market="goal:full-time:totals:total:1\.5:binary"/u);
-  assert.match(html, /Over 1\.5/u);
-  assert.match(html, /data-forecast-source="local-engine"[^>]*aria-label="Local Engine prediction"[^>]*><svg\b/u);
-  assert.equal([...html.matchAll(/data-positive-value=/gu)].length, 1);
+  const over = html.match(/data-forecast-outcome="total-goals:over-1\.5"[^>]*>(.*?)<\/tr>/u)?.[1];
+  assert.ok(over);
+  assert.match(over, /<th[^>]*>Over 1\.5<\/th>/u);
+  assert.match(over, />1\.50</u);
 });
 
 test("the match page locks the verdict, markets and analysis only over a published forecast", () => {
@@ -217,7 +217,7 @@ test("the match page locks the verdict, markets and analysis only over a publish
   assert.match(locked.verdict, /data-match-access-required="true"/u);
   for (const html of Object.values(locked)) {
     assert.match(html, /data-unlock-link="true"/u);
-    assert.match(html, />Log in or register to unlock this prediction</u);
+    assert.match(html, />Login or register to unlock all Predictions</u);
     assert.deepEqual(anchors(html), [`/en/account?view=login&return=${encodeURIComponent(published.route.path)}&checkout=1`]);
     assert.doesNotMatch(html, /SENTINEL-|61\.7|62%|data-public-probability/u);
   }
@@ -225,7 +225,7 @@ test("the match page locks the verdict, markets and analysis only over a publish
   assert.match(guest.verdict, /No prediction published/u);
   assert.doesNotMatch(guest.verdict, /Awaiting prediction|Prediction failed/u);
   assert.match(guest.markets, /data-section="markets"/u);
-  assert.match(guest.markets, /0 of 4 published/u);
+  assert.match(guest.markets, /Forecasts are unavailable for these markets/u);
   assert.match(guest.analysis, /No prediction analysis is available for this cycle\./u);
   for (const html of Object.values(guest)) {
     assert.doesNotMatch(html, /Subscribe|locked\.|for users with access|data-public-probability|return=/u);

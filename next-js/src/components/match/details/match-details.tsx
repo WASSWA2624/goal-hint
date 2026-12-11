@@ -132,7 +132,7 @@ function DesktopDetail({ view, query, footer, mobileFallback }: { view: MatchVie
     {selected === "details" ? <TouchlineBody>
       <MatchBanner workspace />
       <MatchPredictions />
-    </TouchlineBody> : <MatchSectionContent selected={selected} view={view} desktop />}
+    </TouchlineBody> : <MatchSectionContent selected={selected} view={view} />}
   </DesktopMatchWorkspace>;
 }
 

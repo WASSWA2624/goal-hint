@@ -1,6 +1,9 @@
+import type { Messages } from "../i18n/messages.ts";
 import { expandFeedMarketGroups, feedMarketPickIdentity, feedPicksForMarketGroup, feedTeamGoalMarketGroups,
   type FeedMarketGroupId, type FeedMarketPick } from "./feed-market-picks.ts";
 import { doubleChanceTotal25MarketKey, isSupportedRegulationGoalMarket, resultTotal25MarketKey } from "./goal-market-definitions.ts";
+import { marketFilterCategoryLabel } from "./market-filter-search.ts";
+import { marketDisplayName } from "./prediction-label.ts";
 
 const requestedGroups: readonly FeedMarketGroupId[] = ["match-result", "double-chance", "total-goals", "both-teams-to-score", ...feedTeamGoalMarketGroups,
   doubleChanceTotal25MarketKey, resultTotal25MarketKey];
@@ -24,6 +27,18 @@ const teamGoalPicks = Object.freeze(feedTeamGoalMarketGroups.flatMap(group => pi
 
 export function matchesMarketPicksForGroup(group: FeedMarketGroupId): readonly FeedMarketPick[] {
   return group === "team-goals" ? teamGoalPicks : picksByGroup.get(group) ?? emptyPicks;
+}
+
+export function matchesMarketChooserGroupLabel(messages: Pick<Messages, "text">, group: FeedMarketGroupId): string {
+  switch (group) {
+    case "home-team-goals": return marketDisplayName(messages, { market: "team-goals", scope: "home" });
+    case "away-team-goals": return marketDisplayName(messages, { market: "team-goals", scope: "away" });
+    case doubleChanceTotal25MarketKey: return messages.text("feed.filters.doubleChanceAndTotalGoals");
+    case resultTotal25MarketKey: return messages.text("feed.filters.matchResultAndTotalGoals");
+    case "match-result": case "double-chance": case "total-goals": case "both-teams-to-score": case "team-goals":
+      return marketFilterCategoryLabel(messages, group);
+    default: return group;
+  }
 }
 
 export function isMatchesMarketChooserPick(pick: FeedMarketPick): boolean {

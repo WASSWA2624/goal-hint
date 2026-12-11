@@ -16,6 +16,16 @@ PREDICTION_LABELS = {
     "home-or-draw": "Home Or Draw", "away-or-draw": "Draw Or Away", "home-or-away": "Home Or Away",
     "over-2.5": "Over 2.5", "under-2.5": "Under 2.5", "yes": "Yes", "no": "No",
 }
+FORECAST_GROUPS = [
+    "match-result", "double-chance", "total-goals", "both-teams-to-score", "home-team-goals", "away-team-goals",
+    "goal:full-time:combination:double-chance:total:2.5", "goal:full-time:combination:result:total:2.5",
+]
+LEGACY_MARKETS = {
+    "match-result": ("result", {"home-win": "home", "draw": "draw", "away-win": "away"}),
+    "double-chance": ("double-chance", {"home-or-draw": "home-draw", "away-or-draw": "draw-away", "home-or-away": "home-away"}),
+    "total-goals": ("totals:total:2.5:binary", {"over-2.5": "over", "under-2.5": "under"}),
+    "both-teams-to-score": ("btts", {"yes": "yes", "no": "no"}),
+}
 
 
 def iso(value):
@@ -324,6 +334,44 @@ def verify_status_routes(origin):
     print(f"PASS {len(redirects) + len(archives)} status/date redirects and {len(invalid)} invalid-query guards: Live Today, native periods, compatible filters and historical custom dates.")
 
 
+def verify_forecast_tables(visible, data, name):
+    match('data-active-match-tab="markets"', visible)
+    match('data-section="markets"', visible)
+    match('Markets &amp; Odds', visible)
+    groups = re.findall(r'\bdata-forecast-market="([^"]+)"', visible)
+    rows = dict(re.findall(r'<tr\b[^>]*\bdata-forecast-outcome="([^"]+)"[^>]*>([\s\S]*?)</tr>', visible))
+    exact = {(pick["marketKey"], pick["pickKey"]): pick for pick in data.get("exactPicks", [])}
+    for item in (data.get("snapshot") or {}).get("markets", []):
+        market = item["market"]
+        family = market["family"]
+        assert market["period"] == "regulation-including-stoppage-time"
+        key, picks = LEGACY_MARKETS[family]
+        choices = {selection: exact.get(("goal:full-time:" + key, pick)) for selection, pick in picks.items()}
+        exact_line = any(pick and pick["status"] == "estimated" for pick in choices.values())
+        for selection, fallback in market["probabilities"].items():
+            row_id = f"{family}:{selection}"
+            pick = choices[selection]
+            if (pick and pick["status"] == "unavailable") or (not pick and exact_line):
+                assert row_id not in rows, f"{name}: unavailable {row_id}"
+                continue
+            row = rows[row_id]
+            match(r'<th\b[^>]*scope="row"[^>]*>' + re.escape(PREDICTION_LABELS[selection]) + '</th>', row)
+            probability, confidence, odds = re.findall(r'<td\b[^>]*>([\s\S]*?)</td>', row)
+            chance = pick["probability"] if pick else fallback
+            match(rf'>{int(chance * 100 + 0.5)}%<', probability)
+            score = pick["confidence"] if pick else None
+            match(rf'>{score}/100<' if score is not None else r'>Not available<', confidence)
+            match(r'>\d+\.\d{2,4}<|>Odds unavailable<', odds)
+    if groups:
+        assert groups == FORECAST_GROUPS, name + ": one table section per forecast family"
+        assert rows, name + ": forecast table rows are visible"
+        match(r'<select\b[^>]*\bdata-forecast-market-jump', visible)
+        for label in ('Outcome', 'Probability', 'Confidence', 'Odds'):
+            match(r'<th\b[^>]*scope="col"[^>]*>' + label + '</th>', visible)
+    else:
+        match("Forecasts are unavailable for these markets", visible)
+
+
 def verify_detail(origin, directory, scenarios):
     def escape(value):
         return html_module.escape(value, quote=True)
@@ -336,51 +384,45 @@ def verify_detail(origin, directory, scenarios):
         no_match("Score and result updates delayed", visible)
         (directory / f"detail-{name}.html").write_text(html, encoding="utf-8")
         assert 0 <= html.find("data-styled=") < html.find("<main"), name + ": CSS before content"
-        assert len(re.findall(r"<h1[\s>]", visible)) == 1
         if not scenario.get("data"):
+            assert len(re.findall(r"<h1[\s>]", visible)) == 1
             match("Match temporarily unavailable", visible)
             match("Try again", visible)
             continue
-        fixture, snapshot = scenario["data"]["fixture"], scenario["data"]["snapshot"]
+        data = scenario["data"]
+        fixture, snapshot = data["fixture"], data["snapshot"]
+        phone = visible.index('data-match-design="phone"')
+        desktop = visible.index('data-match-design="touchline"')
+        assert len(re.findall(r"<h1[\s>]", visible[phone:desktop])) == 1, name + ": phone heading"
+        assert len(re.findall(r"<h1[\s>]", visible[desktop:])) == 1, name + ": desktop heading"
         assert escape(fixture["homeTeam"]["name"]) in visible and escape(fixture["awayTeam"]["name"]) in visible
-        assert visible.count("data-detail-market=") == 4, name
         match('data-match-detail', visible)
-        match('data-section="markets"', visible)
-        match('Markets &amp; Odds', visible)
         no_match(r"/_next/image|\s\$[\w-]+=", visible)
+        _, markets = get(origin, f"/detail-cases/{name}?panel=markets")
+        verify_forecast_tables(markets, data, name)
         if snapshot:
             assert f'data-detail-revision="{snapshot["revisionId"]}"' in visible
-            record = match(r'<p\b[^>]*data-prediction-record="true"[^>]*>([\s\S]*?)</p>', visible).group(1)
-            for source in {item["source"]["kind"] for item in snapshot["markets"]}:
-                match("AI prediction" if source == "ai" else "API-Football", record)
-            if any(item["source"]["provisional"] for item in snapshot["markets"]):
-                match("Provisional estimate", record)
-            statuses = {"current": "Current prediction", "locked": "Locked prediction", "historical": "Historical publication", "void": "Void cycle"}
-            match(statuses[snapshot["applicability"]], record)
-            for item in snapshot["markets"]:
-                family = item["market"]["family"]
-                assert item["market"]["period"] == "regulation-including-stoppage-time"
-                _, panel = get(origin, f"/detail-cases/{name}?market={family}")
-                match(f'data-market-panel="{family}"', panel)
-                prediction = re.escape(PREDICTION_LABELS[item["market"]["selection"]])
-                match(r'>Our prediction</dt><dd><strong><span\b[^>]*>' + prediction + r'(?:<|$)', panel)
-                rounded = int(item["market"]["selectedProbability"] * 100 + 0.5)
-                match(r'>Estimated probability</dt><dd><b>' + str(rounded) + r'%</b>', panel)
-                for selection in item["market"]["probabilities"]:
-                    match(r'<li\b[^>]*><span><span\b[^>]*>' + re.escape(PREDICTION_LABELS[selection]) + r'(?:<| ·)', panel)
-                assert iso(snapshot["publishedAt"]) in panel
-                outcome = next((entry for entry in snapshot["outcomes"] if entry["family"] == family), None)
-                if snapshot["applicability"] != "historical":
-                    status = outcome["status"] if outcome else "pending"
-                    match(f'data-outcome="{status}"', panel)
-                if name == "unsafe-links":
-                    no_match(r'href="https://localhost|href="javascript:|<script>', panel)
-                    match("original explanation is unavailable", panel)
-                elif snapshot["analysis"]["state"] == "available":
-                    for reason in snapshot["analysis"]["reasons"]:
-                        assert escape(reason["text"]) in panel, name + ": original reason text"
-                else:
-                    match("original explanation is unavailable", panel)
+            record = re.search(r'<p\b[^>]*data-prediction-record="true"[^>]*>([\s\S]*?)</p>', visible)
+            if record:
+                assert iso(snapshot["publishedAt"]) in record.group(1)
+                statuses = {"locked": "Locked prediction", "historical": "Historical publication", "void": "Void cycle"}
+                if snapshot["applicability"] in statuses:
+                    match(statuses[snapshot["applicability"]], record.group(1))
+            _, analysis = get(origin, f"/detail-cases/{name}?panel=analysis")
+            match('data-active-match-tab="analysis"', analysis)
+            if name == "unsafe-links":
+                no_match(r'href="https://localhost|href="javascript:|<script>', analysis)
+                match("original explanation is unavailable", analysis)
+            elif snapshot["analysis"]["state"] == "available":
+                for reason in snapshot["analysis"]["reasons"]:
+                    assert escape(reason["text"]) in analysis, name + ": original reason text"
+                    if name == "linked-evidence":
+                        for url in reason["sourceUrls"]:
+                            link = match(r'<a\b[^>]*href="' + re.escape(escape(url)) + r'"[^>]*>', analysis).group()
+                            match(r'\brel="noopener noreferrer"', link)
+                            match(r'\breferrerpolicy="no-referrer"', link, flags=re.IGNORECASE)
+            else:
+                match("original explanation is unavailable", analysis)
         else:
             match('data-detail-revision=""', visible)
             match('data-featured-pick="none"', visible)
@@ -405,6 +447,7 @@ def verify_history(origin, directory, scenarios):
     current, old, partial = (scenarios[name]["data"] for name in ["history-current", "history-old", "history-partial"])
     path = current["route"]["path"]
     _, primary = get(origin, path + "?section=history")
+    match('data-active-match-tab="history"', primary)
     match("data-revision-history", primary)
     no_match("data-history-snapshot=", primary)
     for name, data in [("old", old), ("partial", partial)]:
@@ -414,8 +457,9 @@ def verify_history(origin, directory, scenarios):
         assert f'data-history-snapshot="{data["snapshot"]["revisionId"]}"' in visible
         match("Historical prediction snapshot", visible)
         match("Historical publication", visible)
-        assert visible.count("data-detail-market=") == 8
         history = visible[visible.index('data-history-snapshot="'):]
+        assert history.count("data-detail-market=") == 4
+        no_match(r'\bdata-forecast-market=', visible)
         for item in data["snapshot"]["markets"]:
             prediction = re.escape(PREDICTION_LABELS[item["market"]["selection"]])
             match(r'>Prediction: <strong><span\b[^>]*>' + prediction + r'</span></strong>', history)

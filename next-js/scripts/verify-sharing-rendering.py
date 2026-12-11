@@ -7,7 +7,7 @@ from lib.runtime import ROOT, main_guard
 
 def verify(origin):
     token = "a" * 32
-    for viewer, expected in [("guest", "Log in or register to unlock this slip"), ("member", "Subscribe to unlock this slip"), ("eligible", "Arsenal")]:
+    for viewer, expected in [("guest", "Login or register to unlock all Slips"), ("member", "Subscribe to unlock this slip"), ("eligible", "Arsenal")]:
         response = request(origin, "/s/" + token, headers={"Cookie": "fixture-sharing-viewer=" + viewer})
         assert response.status == 200
         assert expected in visible_html(response.text)

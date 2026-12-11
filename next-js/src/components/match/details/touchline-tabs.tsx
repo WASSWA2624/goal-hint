@@ -18,7 +18,6 @@ import { Explanation, MarketsCard } from "./markets-card";
 import { TouchlineBody, TouchlineEmpty, TouchlineSurface } from "./touchline-ui";
 import { TouchlineStandings } from "./touchline-venue";
 import { MatchTabNavigation } from "./match-tab-navigation";
-import { BookmakerOddsPanel, MarketOddsPanel } from "./in-play-odds";
 
 const embeddedDisclosure = { open: true, byDefault: false, reveal: 0, embedded: true, toggle: () => {} };
 const untitledDisclosure = { ...embeddedDisclosure, hideHeading: true };
@@ -29,6 +28,7 @@ const Panel = styled.div`
   padding: var(--gh-spacing-3); min-inline-size: 0;
   min-block-size: min(var(--gh-size-70), 40dvh);
   scroll-margin-block-start: calc(var(--review-height, 0px) + var(--gh-spacing-12_5));
+  ${media.phone} { &[data-active-match-tab="markets"] { padding-inline: var(--gh-layout-gutter); } }
   ${focusRing}
 `;
 const ResultFilters = styled(RadioGroups)`
@@ -92,7 +92,7 @@ export function TouchlineTabs({ view }: { view: MatchView }) {
 }
 
 /** One copy of the match information panels for the desktop workspace and the phone tabs. */
-export function MatchSectionContent({ selected, view, desktop = false }: { selected: MatchInformationTab; view: MatchView; desktop?: boolean }) {
+export function MatchSectionContent({ selected, view }: { selected: MatchInformationTab; view: MatchView }) {
   const { data, locale, messages } = useStableDetails();
   return !hasMatchPredictionAccess(data)
     ? <LockedSurface><TouchlineEmpty><UnlockLink locale={locale} signedIn={data.access.signedIn} returnTo={data.route.path} stretch /></TouchlineEmpty></LockedSurface>
@@ -105,17 +105,7 @@ export function MatchSectionContent({ selected, view, desktop = false }: { selec
       {selected === "standings" && <TouchlineStandings view={view} />}
       {selected === "lineups" && <Section section="lineups" view={view}><LineupsSection /></Section>}
       {selected === "players" && <Section section="players" view={view}><PlayersSection /></Section>}
-      {selected === "markets" && <>
-        <ViewProvider value={{ ...view, marketsOpen: true }}>
-          <DisclosureProvider value={embeddedDisclosure}><MarketsCard embedded includeFeatured={desktop} /></DisclosureProvider>
-        </ViewProvider>
-        {data.selection === "applicable" && <>
-          <MarketOddsPanel kind="in-play" observation={data.inPlayOdds} messages={messages} search={view.marketSearch} />
-          {data.bookmakerOdds ? <BookmakerOddsPanel observation={data.bookmakerOdds} messages={messages} search={view.marketSearch} />
-            : <MarketOddsPanel kind="pre-match" observation={data.fixture.marketOdds} messages={messages} />}
-          {data.recoveredBookmakerOdds && <BookmakerOddsPanel observation={data.recoveredBookmakerOdds} messages={messages} search={view.marketSearch} />}
-        </>}
-      </>}
+      {selected === "markets" && <MarketsCard market={view.market} marketSearch={view.marketSearch} />}
       {selected === "events" && <Observations kind="events" />}
       {selected === "venue" && <Section section="context" view={view}><ContextSection /></Section>}
       {selected === "referee" && <Section section="referee" view={view}><RefereeSection /></Section>}

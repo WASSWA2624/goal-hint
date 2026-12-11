@@ -9,7 +9,7 @@ mobile layout. Both use the same information panels. Rows can open nested item v
 
 | Width | Layout |
 | --- | --- |
-| Below 64rem | Compact branded header with contextual Back, scoreboard, Verdict or replay card, and a horizontally scrolling information tab strip. An unscoped URL opens Team Stats. |
+| Below 64rem | Compact branded header with contextual Back, scoreboard, Verdict or replay card, and a horizontally scrolling information tab strip led by Markets & Odds. An unscoped URL opens Team Stats. |
 | Desktop (≥ 64rem) | A sidebar and section pane scroll independently below the shared header and progress bar. Match Details is the first and default item. Its scoreboard and Top Predictions have no repeated visible page title. Site footer links follow the content inside the right pane. |
 
 The banner puts a compact copy icon beside each available team name and beside
@@ -18,16 +18,18 @@ names. Copy match uses `Home vs Away Country League`, requires both team names
 and omits unavailable country or league values. The actions work with the public
 fixture facts alongside locked predictions. [Matches card copy behavior](match-card.md#copying-team-names).
 
-Desktop navigation continues with Match Statistics, Match Events, Lineups,
-Form & H2H, Standings, Players, Markets & Odds, Analysis, News & Insights,
+Desktop navigation continues with Markets & Odds, Match Statistics, Match Events,
+Lineups, Form & H2H, Standings, Players, Analysis, News & Insights,
 Match Info, Referees and Pick History. The selected link names its section.
 The mobile tab strip keeps arrow-key and Home/End navigation. Section selection,
 filters and items are addressable. Refresh and Back/Forward restore URL state.
 Legacy section and market links still resolve to their corresponding panels.
 
 Top Predictions uses the featured pick and up to four additional ranked published
-selections. Markets & Odds keeps the full supported market list, its disclosures,
-and authorized bookmaker comparisons. Analysis owns reasons, uncertainty and sources.
+selections. Markets & Odds groups the eight Matches filter families into outcome
+tables with probability, confidence out of 100 when recorded and eligible decimal
+odds. **Jump to a market** scrolls to a family heading and moves focus to it.
+Analysis owns reasons, uncertainty and sources.
 Pick History keeps revision and cycle comparisons. Match Statistics and Match Events
 own provider observations. Match Info keeps competition, venue, recovery time and
 nearby fixtures. Desktop lineups share one
@@ -55,19 +57,21 @@ existing server services. Restricted panels make no insight requests.
 
 ## URL state
 
-Section selection and drill-downs use browser history. Inline market expansion, filters,
-categories, search and pagination replace the current entry. Market search filters while typing
-and writes `mq` after a short pause. Unknown or invalid values fall back to defaults.
-Revision-history parameters are preserved, including when returning to the current scoreboard.
+Section selection and drill-downs use browser history. Section filters and pagination
+replace the current entry. Within Markets & Odds, a supported legacy market key or exact
+market name can move to the corresponding family table. Unknown or invalid values fall
+back to defaults or leave the selected panel in place. Revision-history parameters are
+preserved, including when returning to the current scoreboard.
 
 | Key | Meaning |
 | --- | --- |
-| `panel` | `details`, `stats`, `events`, `lineups`, `form`, `standings`, `players`, `markets`, `analysis`, `news`, `venue`, `referee`, `history`. `details` selects the desktop overview and falls back to Team Stats on mobile. `h2h` is a legacy alias within Form & H2H. |
+| `panel` | `details`, `markets`, `stats`, `events`, `lineups`, `form`, `standings`, `players`, `analysis`, `news`, `venue`, `referee`, `history`. `details` selects the desktop overview and falls back to Team Stats on mobile. `h2h` is a legacy alias within Form & H2H. |
 | `section` | `stats`, `h2h`, `form`, `lineups`, `players`, `news`, `injuries`, `context`, `referee`, `history` |
 | `item` | Item inside the open section: a fixture id, `home-{playerId}`/`away-{playerId}`, a news id or a metric |
 | `tab` | Section control: lineup detail mode, player position group, injury status or news type |
 | `team`, `venue`, `window`, `comp`, `page` | Section filters and page |
-| `market`, `mcat`, `mq`, `mk=closed` | Market panel, category, search text, collapsed All Markets & Odds |
+| `market`, `mq` | Supported legacy market key or exact market name for a family jump within Markets & Odds |
+| `mcat`, `mk` | Legacy category and disclosure keys. Markets & Odds keeps the eight-family view. |
 
 The page route removes these keys before validating the history keys (`revision`, `cycle`, `limit`
 and anchors), so a match URL with view state never becomes a 404.
