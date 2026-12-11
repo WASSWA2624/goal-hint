@@ -25,8 +25,10 @@ export type OwnerCode = Readonly<{ id: string; accountId: string; reference: str
 export type OwnerNotice = Readonly<{ id: string; accountId: string; phone: string | null; kind: string; reference: string | null; state: string;
   channel?: "sms" | "whatsapp"; lastError: string | null; attempts: number; createdAt: string; attemptedAt: string | null }>;
 
+export type SubscriptionSummary = Readonly<Record<"today" | "week" | "month", Readonly<{ subscribers: number; revenue: number }>>>;
+
 /** creditHeld is all positive balances (credit members may still spend); creditOwed the negative ones after reversals. */
-export type OwnerOverview = Readonly<{ pending: number; active: number; todayRevenue: number; weekRevenue: number; monthRevenue: number; trials: number; busy: number;
+export type OwnerOverview = Readonly<{ pending: number; active: number; subscriptionSummary: SubscriptionSummary; trials: number; busy: number;
   creditHeld: number; creditOwed: number }>;
 export type OwnerAccount = Readonly<{ id: string; phone: string | null; status: string; lastSignInAt: string }>;
 export type OwnerUser = Readonly<{ id: string; phone: string | null; blockedAt: string | null; blockedReason: string | null; erasedAt: string | null; lastSignInAt: string;

@@ -149,16 +149,17 @@ test("user management, accounting and retention on restricted MySQL",{timeout:18
  async function manual(who,amount=3000){const r=await codes.manual({phone:who.phone,planId,amountReceivedUgx:amount,note:"Synthetic code"},"owner");assert.equal(r.status,"created");return r.grant;}
  async function report(who,tid=`TEST${++n}`){const r=await payments.submit(who,{planId,payerPhone:who.phone,network:"mtn",transactionId:tid,amount:5000,accepted:true},jpeg());assert.equal(r.status,"saved");return db.query(tx=>tx.paymentSubmission.findUniqueOrThrow({where:{reference:r.reference.slice(1)}}));}
  const fields=(id,amount=5000,network="mtn")=>({network,transactionRef:id,planId,amountReceivedUgx:amount});
- const revenueTotals = async (service = members) => {
-  const { todayRevenue, weekRevenue, monthRevenue } = await service.overview();
-  return { todayRevenue, weekRevenue, monthRevenue };
- };
- await t.test("Kampala revenue uses the day, week and month of the same cash snapshot", async subtest => {
+ const summary = async () => (await members.overview()).subscriptionSummary;
+ await t.test("Kampala period totals count distinct paid subscribers alongside cash receipts", async subtest => {
   subtest.after(() => { clock = base; });
   const bounds = revenueBounds(base);
   assert.equal(bounds.today.toISOString(), "2026-11-11T21:00:00.000Z");
   assert.equal(bounds.week.toISOString(), "2026-11-08T21:00:00.000Z");
   assert.equal(bounds.month.toISOString(), "2026-10-31T21:00:00.000Z");
+
+  assert.deepEqual(await summary(), {
+    today: { subscribers: 0, revenue: 0 }, week: { subscribers: 0, revenue: 0 }, month: { subscribers: 0, revenue: 0 },
+  });
 
   clock = +bounds.today - 1;
   const a = await member(), p = await report(a, "FORMREVENUE");
@@ -166,11 +167,17 @@ test("user management, accounting and retention on restricted MySQL",{timeout:18
   const ownerPayment = await codes.manual({ phone: b.phone, planId, network: "airtel", transactionRef: "OWNERREVENUE",
     amountReceivedUgx: 7000, note: "Synthetic owner payment" }, "owner");
   assert.equal(ownerPayment.status, "created");
-  assert.deepEqual(await revenueTotals(), { todayRevenue: 7000, weekRevenue: 7000, monthRevenue: 7000 });
+  assert.deepEqual(await summary(), {
+    today: { subscribers: 1, revenue: 7000 }, week: { subscribers: 1, revenue: 7000 }, month: { subscribers: 1, revenue: 7000 },
+  });
   clock = +bounds.today;
-  assert.deepEqual(await revenueTotals(), { todayRevenue: 0, weekRevenue: 7000, monthRevenue: 7000 });
+  assert.deepEqual(await summary(), {
+    today: { subscribers: 0, revenue: 0 }, week: { subscribers: 1, revenue: 7000 }, month: { subscribers: 1, revenue: 7000 },
+  });
   assert.equal((await codes.approvePayment(p.id, fields("FORMREVENUE"), "owner")).status, "created");
-  assert.deepEqual(await revenueTotals(), { todayRevenue: 5000, weekRevenue: 12000, monthRevenue: 12000 });
+  assert.deepEqual(await summary(), {
+    today: { subscribers: 1, revenue: 5000 }, week: { subscribers: 2, revenue: 12000 }, month: { subscribers: 2, revenue: 12000 },
+  });
 
   clock = base;
   const c=await member(),r=await manual(c);
@@ -187,8 +194,10 @@ test("user management, accounting and retention on restricted MySQL",{timeout:18
    priceUgx:0,amountReceivedUgx:0,createdAt:trialAt,createdBy:"system:registration",activatedAt:trialAt,startsAt:trialAt,endsAt:new Date(clock+2*DAY)}}));
   clock=Date.parse("2026-11-05T21:30:00Z");await manual(await member(),2000);clock=base;
   await db.query(tx=>tx.ownerAuditEvent.create({data:{at:new Date(base),actor:"system",action:"uploads_busy",targetType:"payment",targetId:"ceiling",details:{}}}));
-  const atSnapshot = { todayRevenue: 8000, weekRevenue: 15000, monthRevenue: 17000 };
-  assert.deepEqual(await revenueTotals(), atSnapshot);
+  const atSnapshot = {
+    today: { subscribers: 2, revenue: 8000 }, week: { subscribers: 3, revenue: 15000 }, month: { subscribers: 4, revenue: 17000 },
+  };
+  assert.deepEqual(await summary(), atSnapshot);
   const v=await members.overview();assert.equal(v.active,4);assert.equal(v.trials,1);assert.equal(v.busy,1);assert.equal(v.creditHeld,2000);assert.equal(v.creditOwed,0);
 
   clock = base + 1;
@@ -198,47 +207,43 @@ test("user management, accounting and retention on restricted MySQL",{timeout:18
   assert.equal(topUp.status, "saved");
   const topUpRow = await db.query(tx => tx.paymentSubmission.findUniqueOrThrow({ where: { reference: topUp.reference.slice(1) } }));
   assert.equal((await codes.approvePayment(topUpRow.id, { network: "mtn", transactionRef: "TOPUPREVENUE", amountReceivedUgx: 5000 }, "owner")).status, "credited");
-  await manual(await member(), 1000);
+  await manual(a, 1000);
 
   clock = base;
-  assert.deepEqual(await revenueTotals(), atSnapshot, "cash recorded after the snapshot is excluded");
+  assert.deepEqual(await summary(), atSnapshot, "cash recorded after the snapshot is excluded");
   clock = base + 1;
-  const afterSnapshot = { todayRevenue: 14000, weekRevenue: 21000, monthRevenue: 23000 };
-  assert.deepEqual(await revenueTotals(), afterSnapshot, "the later snapshot includes both new cash entries");
+  const afterSnapshot = {
+    today: { subscribers: 2, revenue: 14000 }, week: { subscribers: 3, revenue: 21000 }, month: { subscribers: 4, revenue: 23000 },
+  };
+  assert.deepEqual(await summary(), afterSnapshot, "the later snapshot includes both new cash entries");
   assert.equal((await codes.purchaseWithCredit(buyer, { planId, requestKey: randomUUID(), accepted: true })).status, "created");
-  assert.deepEqual(await revenueTotals(), afterSnapshot, "spending credit does not count the cash again");
+  assert.deepEqual(await summary(), {
+    today: { subscribers: 3, revenue: 14000 }, week: { subscribers: 4, revenue: 21000 }, month: { subscribers: 5, revenue: 23000 },
+  }, "a credit purchase adds a subscriber without adding cash revenue");
  });
- await t.test("overview reuses cash aggregates for coincident Kampala periods", async subtest => {
+ await t.test("one activity query handles coincident Kampala period starts", async subtest => {
   subtest.after(() => { clock = base; });
   clock = Date.parse("2027-01-31T21:00:00Z");
   await manual(await member(), 4000);
 
-  const { monday, mondayCalls, firstOfMonth, firstOfMonthCalls } = await db.query(async tx => {
-   const payments = subtest.mock.fn(input => tx.paymentSubmission.aggregate(input));
-   const manualCash = subtest.mock.fn(input => tx.accessCode.aggregate(input));
-   const observedClient = {
-    paymentSubmission: { count: input => tx.paymentSubmission.count(input), aggregate: payments },
-    accessCode: { count: input => tx.accessCode.count(input), aggregate: manualCash },
-    ownerAuditEvent: tx.ownerAuditEvent,
-    $queryRaw: tx.$queryRaw.bind(tx),
-   };
-   const observedMembers = createUsers({ query: operation => operation(observedClient) }, now, config);
-
-   clock = Date.parse("2026-11-09T08:00:00Z");
-   const monday = await revenueTotals(observedMembers);
-   const mondayCalls = [payments.mock.callCount(), manualCash.mock.callCount()];
-   payments.mock.resetCalls();
-   manualCash.mock.resetCalls();
-
-   clock = Date.parse("2027-02-01T08:00:00Z");
-   const firstOfMonth = await revenueTotals(observedMembers);
-   const firstOfMonthCalls = [payments.mock.callCount(), manualCash.mock.callCount()];
-   return { monday, mondayCalls, firstOfMonth, firstOfMonthCalls };
+  const inspectSummary = at => db.query(async tx => {
+    const activityQueries = subtest.mock.fn((...args) => tx.$queryRaw(...args));
+    const observedMembers = createUsers({ query: operation => operation({
+      paymentSubmission: tx.paymentSubmission, accessCode: tx.accessCode, ownerAuditEvent: tx.ownerAuditEvent,
+      $queryRaw: activityQueries,
+    }) }, () => Date.parse(at), config);
+    const { subscriptionSummary } = await observedMembers.overview();
+    const calls = activityQueries.mock.calls.filter(({ arguments: [sql] }) => sql[0].includes("WITH SubscriptionActivity AS"));
+    assert.equal(calls.length, 1);
+    return subscriptionSummary;
   });
-  assert.deepEqual(monday, { todayRevenue: 0, weekRevenue: 0, monthRevenue: 2000 });
-  assert.deepEqual(mondayCalls, [2, 2]);
-  assert.deepEqual(firstOfMonth, { todayRevenue: 4000, weekRevenue: 4000, monthRevenue: 4000 });
-  assert.deepEqual(firstOfMonthCalls, [1, 1]);
+
+  assert.deepEqual(await inspectSummary("2026-11-09T08:00:00Z"), {
+    today: { subscribers: 0, revenue: 0 }, week: { subscribers: 0, revenue: 0 }, month: { subscribers: 1, revenue: 2000 },
+  });
+  assert.deepEqual(await inspectSummary("2027-02-01T08:00:00Z"), {
+    today: { subscribers: 1, revenue: 4000 }, week: { subscribers: 1, revenue: 4000 }, month: { subscribers: 1, revenue: 4000 },
+  });
  });
  await t.test("signed-in devices, blocking and erasure preserve accounting while removing personal data",async()=>{
   const who=await member();await manual(who);const accepted=await sessions.signIn(who.phone,"unknown");assert.ok(await sessions.verify(accepted.token));

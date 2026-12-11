@@ -342,6 +342,11 @@ function createClient(emptyUsers: boolean) {
       if (sql.includes("FROM SubscriptionSettings")) return [{ id: 1 }];
       if (sql.includes("AS credited")) return [{ credited: values[0] === accountId ? 12000 : 0, used: 0, reversed: 0, corrected: 0, transferred: 0 }];
       if (sql.includes("AS held")) return [{ held: null, owed: null }];
+      if (sql.includes("WITH SubscriptionActivity AS")) return [
+        { period: "month", subscribers: 1_234n, revenue: "9876500" },
+        { period: "today", subscribers: 0n, revenue: "5000" },
+        { period: "week", subscribers: 12n, revenue: "28000" },
+      ];
       return [{ total: 1n }];
     },
     memberSession: { findMany: async (query?: OwnedQuery) => ownedRows(state.devices, query).filter(row => !query?.where?.codeEnteredAt || row.unlocked),

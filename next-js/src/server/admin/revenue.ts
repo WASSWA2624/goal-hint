@@ -1,19 +1,42 @@
 import "server-only";
 
+import type { SubscriptionSummary } from "../../domain/owner-members.ts";
 import type { Prisma } from "../generated/prisma/client.ts";
 
-/**
- * The one definition of counted revenue, shared by the Overview and the Profit page so their totals cannot diverge: approved
- * payments that were not reversed, both user reports and owner-recorded payments (credit top-ups included), at the
- * moment they were approved; plus the amounts the owner recorded with a manual access period (no network), when it was
- * created. Trials, reissues and number changes carry no amount. Revenue is cash: spending credit is never counted again.
- */
-export type RevenueRange = Readonly<{ gte: Date; lte?: Date; lt?: Date }>;
+type Period = keyof SubscriptionSummary;
+type SummaryRow = Readonly<{ period: Period; subscribers: bigint; revenue: Prisma.Decimal | null }>;
 
-export function countedPaymentWhere(range: RevenueRange) {
-  return { status: "approved", reversedAt: null, decidedAt: range } as const satisfies Prisma.PaymentSubmissionWhereInput;
-}
+/** Count each subscribing account once per period. Top-ups bring in cash, and spending that credit can buy access later. */
+export async function readSubscriptionSummary(tx: Prisma.TransactionClient, at: Date,
+  starts: Readonly<Record<Period, Date>>): Promise<SubscriptionSummary> {
+  const earliest = starts.week < starts.month ? starts.week : starts.month;
+  const rows = await tx.$queryRaw<SummaryRow[]>`
+    WITH SubscriptionActivity AS (
+      SELECT accountId, decidedAt AS occurredAt, amountReceivedUgx AS revenue,
+        purpose = 'plan' AND priceUgx > 0 AS subscribed
+      FROM PaymentSubmission
+      WHERE status = 'approved' AND reversedAt IS NULL AND decidedAt BETWEEN ${earliest} AND ${at}
+      UNION ALL
+      SELECT accountId, createdAt, CASE WHEN source = 'manual' THEN amountReceivedUgx ELSE 0 END, TRUE
+      FROM AccessCode
+      WHERE createdAt BETWEEN ${earliest} AND ${at}
+        AND ((source = 'manual' AND amountReceivedUgx > 0) OR (source IN ('credit', 'renewal') AND priceUgx > 0))
+    ), Periods AS (
+      SELECT 'today' AS period, ${starts.today} AS startsAt
+      UNION ALL SELECT 'week', ${starts.week}
+      UNION ALL SELECT 'month', ${starts.month}
+    )
+    SELECT p.period, COUNT(DISTINCT CASE WHEN a.subscribed THEN a.accountId END) AS subscribers, SUM(a.revenue) AS revenue
+    FROM Periods p LEFT JOIN SubscriptionActivity a ON a.occurredAt >= p.startsAt
+    GROUP BY p.period`;
 
-export function countedManualWhere(range: RevenueRange) {
-  return { source: "manual", createdAt: range } as const satisfies Prisma.AccessCodeWhereInput;
+  const summary = {
+    today: { subscribers: 0, revenue: 0 },
+    week: { subscribers: 0, revenue: 0 },
+    month: { subscribers: 0, revenue: 0 },
+  };
+  for (const { period, subscribers, revenue } of rows) {
+    summary[period] = { subscribers: Number(subscribers), revenue: Number(revenue ?? 0) };
+  }
+  return summary;
 }
