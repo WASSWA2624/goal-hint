@@ -1,6 +1,6 @@
 /** Browser acceptance for the native match page using explicitly synthetic stored fixtures. */
 const matchPath = "/en/matches/10000000-0000-4000-8000-000000000005/finished-regulation";
-const desktopTabs = ["details", "markets", "stats", "events", "lineups", "form", "standings", "players", "analysis", "news", "venue", "referee", "history"];
+const desktopTabs = ["details", "markets", "events", "stats", "lineups", "form", "standings", "players", "analysis", "news", "venue", "referee", "history"];
 const forecastGroups = ["match-result", "double-chance", "total-goals", "both-teams-to-score", "home-team-goals", "away-team-goals",
   "goal:full-time:combination:double-chance:total:2.5", "goal:full-time:combination:result:total:2.5"];
 
@@ -137,7 +137,7 @@ export async function verifyMatchTabs(page, { origin = "http://127.0.0.1:3118", 
   await page.setExtraHTTPHeaders({ "x-test-viewer": "anonymous" });
   await page.route("**/api/account/session", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ phone: null, administrator: false, subscription: null }) }));
   const path = matchPath;
-  const tabs = ["markets", "stats", "lineups", "form", "analysis", "events", "standings", "players", "news", "venue", "referee", "history"];
+  const tabs = ["markets", "events", "stats", "lineups", "form", "analysis", "standings", "players", "news", "venue", "referee", "history"];
   const nav = page.getByRole("tablist", { name: "Match information", exact: true });
   const panel = page.locator("#match-information-panel:visible, [data-match-content]:visible");
   async function select(id) {
@@ -166,7 +166,13 @@ export async function verifyMatchTabs(page, { origin = "http://127.0.0.1:3118", 
     check(await nav.locator("[data-match-tab]").evaluateAll(elements => elements.map(element => element.dataset.matchTab).join(",")) === tabs.join(","), "prioritized shared tab order");
     check(await nav.evaluate(element => element.scrollWidth > element.clientWidth), "mobile navigation scrolls horizontally");
     check(await page.locator('[data-active-match-tab="stats"]').count() === 1, "Team Stats is the initial tab");
-    check(await nav.evaluate(element => element.scrollLeft <= 1), "Markets & Odds starts visibly before the selected Team Stats tab");
+    check(await nav.evaluate(element => element.scrollLeft <= 1), "Markets & Odds and Match Events lead the unscoped mobile tab strip");
+    const defaultTab = nav.getByRole("tab", { selected: true });
+    await defaultTab.focus();
+    check(await defaultTab.evaluate(element => {
+      const box = element.getBoundingClientRect(), strip = element.parentElement.getBoundingClientRect();
+      return element === document.activeElement && box.left >= strip.left - 1 && box.right <= strip.right + 1;
+    }), "keyboard focus reveals Team Stats from the start of the strip");
     const hero = await page.locator("[data-verdict]:visible").elementHandle();
     const navigationCount = navigations.length;
     const right = page.getByRole("button", { name: "Scroll tabs right", exact: true });
@@ -411,6 +417,10 @@ export async function verifyMatchTabs(page, { origin = "http://127.0.0.1:3118", 
     await page.locator('[data-active-match-tab="markets"]').waitFor();
     check(await nav.locator('[data-match-tab="markets"]').evaluate(element => element === document.activeElement && element.parentElement.scrollLeft <= 1),
       "Home selects and focuses the first mobile tab, Markets & Odds");
+    await nav.getByRole("tab", { selected: true }).press("ArrowRight");
+    await page.locator('[data-active-match-tab="events"]').waitFor();
+    check(await nav.locator('[data-match-tab="events"]').evaluate(element => element === document.activeElement),
+      "Right Arrow from Markets & Odds selects and focuses Match Events");
     await page.goto(origin + path + "?panel=h2h&venue=away", { waitUntil: "networkidle" });
     check(await page.locator('[data-active-match-tab="form"]').count() === 1 && await results.getByRole("radio", { name: "Head-to-Head", exact: true }).isChecked(), "legacy H2H link opens the combined results tab");
     await page.setViewportSize({ width: 1024, height: 1000 });

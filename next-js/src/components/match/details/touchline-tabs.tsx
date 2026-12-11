@@ -84,7 +84,7 @@ export function TouchlineTabs({ view }: { view: MatchView }) {
   function select(tab: MatchInformationTab) { preserveViewport(); update(current => openDetailTab(current, tab)); }
   return <Surface data-touchline-tabs onClickCapture={preserveViewport} onChangeCapture={preserveViewport}
     onKeyDownCapture={event => { if (["Enter", " ", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) preserveViewport(); }}>
-    <MatchTabNavigation selected={selected} allowed={allowed} onSelect={select} />
+    <MatchTabNavigation selected={selected} allowed={allowed} showLeadingTabs={!view.panel && !view.market && !view.section} onSelect={select} />
     <Panel ref={panel} role="tabpanel" id="match-information-panel" aria-labelledby={`match-tab-${selected}`} tabIndex={0} data-active-match-tab={selected}>
       <MatchSectionContent selected={selected} view={view} />
     </Panel>
