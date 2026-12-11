@@ -40,7 +40,9 @@ const ScrollButton = styled.button`
   ${focusRing}
 `;
 
-export function MatchTabNavigation({ selected, allowed, onSelect }: { selected: MatchInformationTab; allowed: boolean; onSelect: (tab: MatchInformationTab) => void }) {
+export function MatchTabNavigation({ selected, allowed, showLeadingTabs, onSelect }: {
+  selected: MatchInformationTab; allowed: boolean; showLeadingTabs: boolean; onSelect: (tab: MatchInformationTab) => void;
+}) {
   const { messages } = useStableDetails();
   const strip = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ left: false, right: false });
@@ -68,9 +70,10 @@ export function MatchTabNavigation({ selected, allowed, onSelect }: { selected: 
       const box = list.getBoundingClientRect(), tab = target.getBoundingClientRect();
       const last = list.scrollWidth - list.clientWidth;
       const start = list.scrollLeft + tab.left - box.left;
-      // Keep the first two tabs in view together when they fit.
-      const offset = selected === matchDetailTabs[0] ? 0
-        : selected === matchDetailTabs[1] ? start + tab.width - box.width
+      // Start an unscoped view at Markets, while allowing keyboard focus to reveal Team Stats.
+      const leading = matchDetailTabs.indexOf(selected) <= 2;
+      const offset = selected === matchDetailTabs[0] || (showLeadingTabs && target !== list.ownerDocument.activeElement) ? 0
+        : leading ? start + tab.width - box.width
         : selected === matchDetailTabs.at(-1) ? last : start + (tab.width - box.width) / 2;
       const left = Math.max(0, Math.min(last, offset));
       list.scrollTo({ left, behavior: "instant" });
@@ -80,7 +83,7 @@ export function MatchTabNavigation({ selected, allowed, onSelect }: { selected: 
     const observer = new ResizeObserver(center);
     observer.observe(list); observer.observe(target);
     return () => observer.disconnect();
-  }, [selected]);
+  }, [selected, showLeadingTabs]);
   function keyDown(event: KeyboardEvent<HTMLButtonElement>, id: MatchInformationTab) {
     const index = matchDetailTabs.indexOf(id);
     const next = event.key === "Home" ? 0 : event.key === "End" ? matchDetailTabs.length - 1
