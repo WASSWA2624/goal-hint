@@ -101,11 +101,19 @@ export function MatchTabNavigation({ selected, allowed, showLeadingTabs, onSelec
     const list = strip.current;
     list?.scrollBy({ left: direction * Math.max(160, list.clientWidth * .7), behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }
+  function revealFocusedTab(target: HTMLButtonElement) {
+    const list = strip.current;
+    if (!list) return;
+    const box = list.getBoundingClientRect(), tab = target.getBoundingClientRect();
+    const offset = tab.left < box.left ? tab.left - box.left : Math.max(0, tab.right - box.right);
+    if (offset) list.scrollBy({ left: offset, behavior: "instant" });
+  }
   return <Bar data-match-tab-navigation>
     <ScrollButton type="button" aria-label={messages.text("touchline.scrollTabsLeft")} disabled={!edges.left} onClick={() => scroll(-1)}><ChevronLeftIcon /></ScrollButton>
     <Strip ref={strip} role="tablist" aria-label={messages.text("touchline.tabs")} aria-orientation="horizontal">
       {matchDetailTabs.map(id => <Tab type="button" key={id} id={`match-tab-${id}`} role="tab" aria-selected={selected === id} aria-controls="match-information-panel"
-        tabIndex={selected === id ? 0 : -1} data-match-tab={id} onClick={() => onSelect(id)} onKeyDown={event => keyDown(event, id)}>{content(id)}</Tab>)}
+        tabIndex={selected === id ? 0 : -1} data-match-tab={id} onClick={() => onSelect(id)} onKeyDown={event => keyDown(event, id)}
+        onFocus={event => revealFocusedTab(event.currentTarget)}>{content(id)}</Tab>)}
     </Strip>
     <ScrollButton type="button" aria-label={messages.text("touchline.scrollTabsRight")} disabled={!edges.right} onClick={() => scroll(1)}><ChevronRightIcon /></ScrollButton>
   </Bar>;
