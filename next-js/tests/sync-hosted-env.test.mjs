@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseEnv } from "node:util";
-import { applyConfig, localChanges, patchSettings } from "../scripts/sync-hosted-env.mjs";
+import { applyConfig, localChanges, patchSettings, verifySeparateCredentials } from "../scripts/sync-hosted-env.mjs";
 
 const staging = "GOAL_HINT_DEPLOYMENT_ENVIRONMENT=staging\n";
 const production = "GOAL_HINT_DEPLOYMENT_ENVIRONMENT=production\n";
@@ -79,6 +79,56 @@ test("Flutterwave sync accepts only credentials and the webhook URL for the sele
       assert.throws(select, error => error.message === key + " has an invalid value.");
     }
   }
+});
+
+test("ShuleKeeper sync validates generated keys and binds the webhook to the selected host", () => {
+  const [apiKey, webhookSecret, webhookUrl] = ["API_KEY", "WEBHOOK_SECRET", "WEBHOOK_URL"]
+    .map(key => `GOAL_HINT_SHULEKEEPER_${key}`);
+  const keys = [apiKey, webhookSecret, webhookUrl];
+  const path = "/api/payments/shulekeeper/webhook";
+  const syntheticKey = `skp_${"Ab0_-234".repeat(8)}`;
+  for (const [profile, target, host, otherHost] of [
+    [staging, "staging", "test.goalhint.com", "goalhint.com"],
+    [production, "production", "goalhint.com", "test.goalhint.com"],
+  ]) {
+    const values = [syntheticKey, "synthetic-secret", `https://${host}${path}`];
+    const valid = profile + keys.map((key, index) => `${key}=${values[index]}\n`).join("");
+    assert.deepEqual(localChanges(valid, target, keys, []), keys.map((key, index) => ({ key, action: "set", value: values[index] })));
+    assert.deepEqual(localChanges(profile, target, keys, []).map(({ action }) => action), ["skip", "skip", "skip"]);
+    const enable = "GOAL_HINT_SHULEKEEPER_ENABLED";
+    assert.doesNotThrow(() => localChanges(profile + `${enable}=false\n`, target, [enable], []));
+    const activate = () => localChanges(profile + `${enable}=true\n`, target, [enable], []);
+    if (target === "staging") assert.deepEqual(activate(), [{ key: enable, action: "set", value: "true" }]);
+    else assert.throws(activate, { message: `${enable} has an invalid value.` });
+    for (const [key, invalid] of [
+      [apiKey, syntheticKey.slice(0, -1)], [apiKey, `${syntheticKey.slice(0, -1)}/`], [apiKey, `other_${syntheticKey.slice(4)}`],
+      [webhookSecret, "a".repeat(15)], [webhookSecret, "'synthetic with space'"], [webhookSecret, "a".repeat(4097)],
+      [webhookUrl, `https://${otherHost}${path}`], [webhookUrl, `https://${host}${path}?extra=1`],
+      [webhookUrl, `http://${host}${path}`], [webhookUrl, `https://${host}/api/payments/flutterwave/webhook`],
+    ]) {
+      const select = () => localChanges(profile + `${key}=${invalid}\n`, target, [key], []);
+      assert.throws(select, error => error.message === `${key} has an invalid value.`);
+    }
+  }
+});
+
+test("hosted ShuleKeeper credentials and legacy webhook secrets stay separate across environments", () => {
+  const changes = [
+    { key: "GOAL_HINT_SHULEKEEPER_API_KEY", action: "set", value: `skp_${"a".repeat(64)}` },
+    { key: "GOAL_HINT_SHULEKEEPER_WEBHOOK_SECRET", action: "set", value: "synthetic-callback-key" },
+    { key: "GOAL_HINT_FLUTTERWAVE_WEBHOOK_SECRET", action: "set", value: "synthetic-flutterwave-secret" },
+  ];
+  for (const { key, value } of changes) {
+    assert.throws(() => verifySeparateCredentials(changes, () => ({ [key]: value })),
+      error => error.message === `${key} must differ across hosted environments.`);
+  }
+  assert.doesNotThrow(() => verifySeparateCredentials(changes, () => ({ GOAL_HINT_SHULEKEEPER_API_KEY: `skp_${"b".repeat(64)}` })));
+  const changesWithoutCredentialUpdates = [
+    { key: "GOAL_HINT_SHULEKEEPER_API_KEY", action: "clear" },
+    { key: "GOAL_HINT_SHULEKEEPER_WEBHOOK_SECRET", action: "skip" },
+    { key: "GOAL_HINT_SHULEKEEPER_WEBHOOK_URL", action: "set", value: "https://test.goalhint.com/api/payments/shulekeeper/webhook" },
+  ];
+  verifySeparateCredentials(changesWithoutCredentialUpdates, () => assert.fail("No other hosted settings are needed"));
 });
 
 test("the actual Node dotenv parse protects an unselected value from an ambiguous assignment", () => {

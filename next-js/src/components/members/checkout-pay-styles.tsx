@@ -67,6 +67,18 @@ export const PayTotal = styled.div`
     font-weight: ${({ theme }) => theme.typography.weight.heavy}; overflow-wrap: anywhere;
   }
 `;
+export const PayPackage = styled(PayTotal)`
+  > div {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+  }
+  [data-pay-package-part="name"] { overflow-wrap: anywhere; }
+  [data-pay-package-part="duration"] {
+    color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-secondary); font-weight: normal;
+    white-space: nowrap;
+  }
+  strong { white-space: nowrap; }
+`;
 export const PayMethods = styled.section`
   display: grid; gap: var(--gh-spacing-4); min-inline-size: 0;
   max-inline-size: ${({ theme }) => theme.layout.formMaxWidth};
@@ -125,9 +137,12 @@ export const PayChoiceList = styled.div<{ $twoColumns?: boolean }>`
   grid-template-columns: ${({ $twoColumns }) => $twoColumns ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)"};
   ${media.desktop} { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 `;
+export const PayMethodFields = styled.div`
+  display: grid; gap: var(--gh-spacing-2); min-inline-size: 0;
+`;
 export const PayMethod = styled.label`
   ${choiceSurface}
-  display: flex; align-items: center; gap: var(--gh-spacing-3);
+  display: flex; align-items: center; align-self: start; gap: var(--gh-spacing-3);
   padding-block: var(--gh-spacing-1);
   font-size: var(--gh-font-emphasis); line-height: var(--gh-leading-reading);
   strong { overflow-wrap: anywhere; }

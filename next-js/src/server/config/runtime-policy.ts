@@ -94,8 +94,8 @@ const optional = <Schema extends z.ZodType>(schema: Schema) =>
   );
 const text = optional(z.string().trim().min(1).regex(/^[^\r\n\0]+$/));
 const token = optional(z.string().min(1).regex(/^\S+$/));
-// Invalid or incomplete private payment configuration closes Flutterwave checkout without taking the app offline.
-const flutterwaveSetting = optional(z.string());
+// Invalid or incomplete private payment configuration must not take the app offline.
+const paymentSetting = optional(z.string());
 const integer = z.string().regex(/^(0|[1-9]\d*)$/).transform(Number).pipe(z.int().nonnegative());
 const count = optional(integer.refine((value) => value > 0));
 const boundedCount = (minimum: number, maximum: number, fallback: number) =>
@@ -157,11 +157,15 @@ const environmentSchema = z.object({
   GOAL_HINT_TRUSTED_PROXY_CIDRS: text.describe("Comma-separated exact proxy IPs/CIDRs, verified from the actual socket chain. Blank trusts no forwarded address."),
   GOAL_HINT_CUSTOMER_SUPPORT_NUMBER: subscriptionPhone.describe("Supply the customer support call/SMS number separately from receiving wallets."),
   GOAL_HINT_CUSTOMER_SUPPORT_WHATSAPP_NUMBER: subscriptionPhone.describe("Supply the customer support WhatsApp number independently, even when it matches the call number."),
-  GOAL_HINT_FLUTTERWAVE_PUBLIC_KEY: flutterwaveSetting.describe("Optional private Flutterwave public key for this environment."),
-  GOAL_HINT_FLUTTERWAVE_SECRET_KEY: flutterwaveSetting.describe("Private Flutterwave v3 secret key for this environment."),
-  GOAL_HINT_FLUTTERWAVE_ENCRYPTION_KEY: flutterwaveSetting.describe("Optional private Flutterwave encryption key for this environment."),
-  GOAL_HINT_FLUTTERWAVE_WEBHOOK_SECRET: flutterwaveSetting.describe("Private Flutterwave webhook secret unique to this environment."),
-  GOAL_HINT_FLUTTERWAVE_WEBHOOK_URL: flutterwaveSetting.describe("The exact HTTPS Flutterwave webhook address registered for this environment."),
+  GOAL_HINT_FLUTTERWAVE_PUBLIC_KEY: paymentSetting.describe("Optional private Flutterwave public key for this environment."),
+  GOAL_HINT_FLUTTERWAVE_SECRET_KEY: paymentSetting.describe("Private Flutterwave v3 secret key for this environment."),
+  GOAL_HINT_FLUTTERWAVE_ENCRYPTION_KEY: paymentSetting.describe("Optional private Flutterwave encryption key for this environment."),
+  GOAL_HINT_FLUTTERWAVE_WEBHOOK_SECRET: paymentSetting.describe("Private Flutterwave webhook secret unique to this environment."),
+  GOAL_HINT_FLUTTERWAVE_WEBHOOK_URL: paymentSetting.describe("The exact HTTPS Flutterwave webhook address registered for this environment."),
+  GOAL_HINT_SHULEKEEPER_ENABLED: enabled.describe("Enable ShuleKeeper payment initiation in hosted staging after the sandbox account is ready."),
+  GOAL_HINT_SHULEKEEPER_API_KEY: paymentSetting.describe("Private ShuleKeeper merchant API key for this environment."),
+  GOAL_HINT_SHULEKEEPER_WEBHOOK_SECRET: paymentSetting.describe("Private ShuleKeeper merchant callback key of at least 16 characters, unique to this environment."),
+  GOAL_HINT_SHULEKEEPER_WEBHOOK_URL: paymentSetting.describe("The exact HTTPS ShuleKeeper merchant callback address for this environment."),
   GOAL_HINT_FOOTBALL_ENABLED: enabled.describe("Use true or false; paid calls require approved bounded policy."),
   GOAL_HINT_AI_ENABLED: enabled.describe("Use true or false; AI calls require an approved billing policy."),
   GOAL_HINT_RESEARCH_ENABLED: enabled.describe("Use true or false; research calls require licensing and a separate budget."),
@@ -308,43 +312,48 @@ export class RuntimePolicyError extends Error {
 const secret = (value: string | null) => value === null ? null : new Secret(value);
 
 const flutterwaveWebhookPath = "/api/payments/flutterwave/webhook";
-const flutterwaveHostedOrigins = { staging: "https://test.goalhint.com", production: "https://goalhint.com" } as const;
+const shulekeeperWebhookPath = "/api/payments/shulekeeper/webhook";
+const hostedPaymentOrigins = { staging: "https://test.goalhint.com", production: "https://goalhint.com" } as const;
 
-function privateFlutterwaveToken(value: string | null): string | null {
+function privatePaymentToken(value: string | null): string | null {
   return value && value.length <= 4096 && /^[^\s\u0000-\u001f\u007f]+$/u.test(value) ? value : null;
 }
 
-function validFlutterwaveWebhookUrl(value: string | null, hostedOrigin: string | null): string | null {
+function validPaymentWebhookUrl(value: string | null, path: string, hostedOrigin: string | null): string | null {
   if (!value) return null;
-  if (hostedOrigin) return value === `${hostedOrigin}${flutterwaveWebhookPath}` ? value : null;
+  if (hostedOrigin) return value === `${hostedOrigin}${path}` ? value : null;
   let url: URL;
   try { url = new URL(value); } catch { return null; }
-  return url.protocol === "https:" && url.href === `${url.origin}${flutterwaveWebhookPath}` && url.href === value &&
+  return url.protocol === "https:" && url.href === `${url.origin}${path}` && url.href === value &&
     url.hostname.includes(".") && !url.port && !isIP(url.hostname) && !/(?:^|\.)(?:localhost|goalhint\.com)$/u.test(url.hostname)
     ? value : null;
 }
 
-function flutterwaveConfig(settings: z.output<typeof environmentSchema>) {
+function paymentEnvironment(settings: z.output<typeof environmentSchema>) {
   const deployment = settings.GOAL_HINT_DEPLOYMENT_ENVIRONMENT;
   const hosted = settings.NODE_ENV === "production" && (deployment === "production" || deployment === "staging");
   const local = deployment === "development" || deployment === null && settings.NODE_ENV !== "production";
   const mode = hosted && deployment === "production" ? "live" : hosted || local ? "sandbox" : null;
-  const hostedOrigin = hosted ? flutterwaveHostedOrigins[deployment] : null;
-  const publicKey = privateFlutterwaveToken(settings.GOAL_HINT_FLUTTERWAVE_PUBLIC_KEY);
-  const secretKey = privateFlutterwaveToken(settings.GOAL_HINT_FLUTTERWAVE_SECRET_KEY);
+  return { mode, hostedOrigin: hosted ? hostedPaymentOrigins[deployment] : null } as const;
+}
+
+function flutterwaveConfig(settings: z.output<typeof environmentSchema>, environment: ReturnType<typeof paymentEnvironment>) {
+  const { mode, hostedOrigin } = environment;
+  const publicKey = privatePaymentToken(settings.GOAL_HINT_FLUTTERWAVE_PUBLIC_KEY);
+  const secretKey = privatePaymentToken(settings.GOAL_HINT_FLUTTERWAVE_SECRET_KEY);
   const keySuffix = mode === "live" ? "-" : "_TEST-";
   const configuredKey = (value: string | null, prefix: string) => mode && value?.startsWith(prefix + keySuffix) &&
     value.length > prefix.length + keySuffix.length ? value : null;
   const usableSecretKey = configuredKey(secretKey, "FLWSECK");
-  const webhookUrl = mode ? validFlutterwaveWebhookUrl(settings.GOAL_HINT_FLUTTERWAVE_WEBHOOK_URL, hostedOrigin) : null;
-  const configuredWebhookSecret = privateFlutterwaveToken(settings.GOAL_HINT_FLUTTERWAVE_WEBHOOK_SECRET);
+  const webhookUrl = mode ? validPaymentWebhookUrl(settings.GOAL_HINT_FLUTTERWAVE_WEBHOOK_URL, flutterwaveWebhookPath, hostedOrigin) : null;
+  const configuredWebhookSecret = privatePaymentToken(settings.GOAL_HINT_FLUTTERWAVE_WEBHOOK_SECRET);
   const webhookSecret = webhookUrl ? configuredWebhookSecret : null;
   const checkoutIssues: FlutterwaveSetupIssue[] = [];
   if (!mode) checkoutIssues.push("mode");
   else {
     if (!usableSecretKey) checkoutIssues.push("server-key");
-    if (hosted && !webhookUrl) checkoutIssues.push("webhook-url");
-    if (hosted && !configuredWebhookSecret) checkoutIssues.push("webhook-secret");
+    if (hostedOrigin && !webhookUrl) checkoutIssues.push("webhook-url");
+    if (hostedOrigin && !configuredWebhookSecret) checkoutIssues.push("webhook-secret");
   }
 
   return {
@@ -354,19 +363,40 @@ function flutterwaveConfig(settings: z.output<typeof environmentSchema>) {
     webhookSecret: secret(webhookSecret),
     webhookUrl: secret(webhookSecret ? webhookUrl : null),
     publicKey: secret(configuredKey(publicKey, "FLWPUBK")),
-    encryptionKey: secret(mode ? privateFlutterwaveToken(settings.GOAL_HINT_FLUTTERWAVE_ENCRYPTION_KEY) : null),
+    encryptionKey: secret(mode ? privatePaymentToken(settings.GOAL_HINT_FLUTTERWAVE_ENCRYPTION_KEY) : null),
     checkoutIssues,
     checkoutReady: checkoutIssues.length === 0,
   } as const;
 }
 
+function shulekeeperConfig(settings: z.output<typeof environmentSchema>, environment: ReturnType<typeof paymentEnvironment>) {
+  const { mode, hostedOrigin } = environment;
+  const apiKey = mode ? privatePaymentToken(settings.GOAL_HINT_SHULEKEEPER_API_KEY) : null;
+  const endpoint = settings.GOAL_HINT_SHULEKEEPER_WEBHOOK_URL;
+  const webhookUrl = mode
+    ? validPaymentWebhookUrl(endpoint, shulekeeperWebhookPath, hostedOrigin)
+      ?? (!hostedOrigin ? validPaymentWebhookUrl(endpoint, shulekeeperWebhookPath, hostedPaymentOrigins.staging) : null)
+    : null;
+  const callbackKey = privatePaymentToken(settings.GOAL_HINT_SHULEKEEPER_WEBHOOK_SECRET);
+  const webhookSecret = webhookUrl && callbackKey && callbackKey.length >= 16 ? callbackKey : null;
+  const merchantKey = apiKey && /^skp_[A-Za-z0-9_-]{64}$/u.test(apiKey) ? apiKey : null;
+  return {
+    apiKey: secret(merchantKey),
+    webhookSecret: secret(webhookSecret),
+    webhookUrl: secret(webhookSecret ? webhookUrl : null),
+    checkoutReady: settings.GOAL_HINT_SHULEKEEPER_ENABLED && hostedOrigin === hostedPaymentOrigins.staging && !!merchantKey && !!webhookSecret,
+  };
+}
+
 function assemble(settings: z.output<typeof environmentSchema>) {
+  const payment = paymentEnvironment(settings);
   return freeze({
     mode: settings.NODE_ENV,
     scope: settings.GOAL_HINT_OPERATION_SCOPE,
     public: publicPolicy,
     rules: operatingRules,
-    flutterwave: flutterwaveConfig(settings),
+    flutterwave: flutterwaveConfig(settings, payment),
+    shulekeeper: shulekeeperConfig(settings, payment),
     capabilities: {
       database: settings.GOAL_HINT_DATABASE_ENABLED,
       football: settings.GOAL_HINT_FOOTBALL_ENABLED,

@@ -24,7 +24,7 @@ function actionError(action: unknown, code: string, status: number, message: unk
     case "balance-changed": return "The amount changed. Check the new total and try again.";
   }
   if (status === 429) return "Too many attempts. Try again in a minute.";
-  if (action === "check-flutterwave") return "Couldn’t check payment status. Try again.";
+  if (action === "check-flutterwave" || action === "check-shulekeeper") return "Couldn’t check payment status. Try again.";
   return typeof message === "string" ? message : checkoutUnavailable;
 }
 

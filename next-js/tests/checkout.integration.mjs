@@ -99,8 +99,7 @@ test("checkout accounting and concurrent receipt reconciliation on real MySQL", 
     assert.equal((await service.quote(who, { ...selection, purpose: "topup", planId: null, topUpUgx: 5000 })).ok, true);
     assert.equal((await service.confirm(who, selection, randomUUID(), quote.value.quoteKey, true)).ok, false);
     const input = { selection, requestKey: randomUUID(), quoteKey: quote.value.quoteKey, confirmed: true,
-      network: "mtn", returnTo: "/en/slips", origin: "http://localhost:3000" };
-    assert.equal((await service.startFlutterwave(who, { ...input, network: "other" })).ok, false);
+      returnTo: "/en/slips", origin: "http://localhost:3000" };
     assert.equal((await service.startFlutterwave(who, { ...input, confirmed: false })).ok, false);
     assert.equal((await service.startFlutterwave(who, { ...input, quoteKey: "stale" })).code, "quote-changed");
     assert.equal(providerCreateCount, 0);
@@ -117,7 +116,7 @@ test("checkout accounting and concurrent receipt reconciliation on real MySQL", 
       assert.equal(sent.currency, "UGX");
       assert.equal(sent.email, businessReceiptEmail);
       assert.equal(sent.phone_number, `+${who.phone}`);
-      assert.equal(sent.network, "MTN");
+      assert.equal(Object.hasOwn(sent, "network"), false);
       const redirect = new URL(sent.redirect_url);
       assert.ok(redirect.pathname.startsWith(`/api/payments/flutterwave/return/${sent.tx_ref}.`));
       assert.equal(redirect.search, "");
@@ -184,6 +183,140 @@ test("checkout accounting and concurrent receipt reconciliation on real MySQL", 
     assert.equal(approved.status, "approved");
     assert.equal(approved.checkoutUrl, null);
     assert.equal((await createAccessCodes({ database, now }).subscriptionStatus(who)).activeUntil, new Date(now() + 7 * 86_400_000).toISOString());
+  });
+  await t.test("ShuleKeeper grants access once from a matched callback even before initiation returns", async () => {
+    const who = await member(), other = await member(), selection = select({ method: "flw" });
+    const id = randomUUID();
+    let sendCount = 0, onCreate, releaseCreate;
+    const entered = new Promise(resolve => { onCreate = resolve; });
+    const release = new Promise(resolve => { releaseCreate = resolve; });
+    const client = { async create(input) { sendCount++; onCreate(input); await release; return id; } };
+    const flutterwave = { mode: "sandbox", checkoutReady: true, client: {
+      async create() { assert.fail("A staged ShuleKeeper purchase must never dispatch to direct Flutterwave"); },
+      async lookup() { assert.fail("A ShuleKeeper payment must never be verified through direct Flutterwave"); },
+    } };
+    const legacy = createCheckout({ database, config, now, flutterwave });
+    const service = createCheckout({ database, config, now, flutterwave, shulekeeper: { checkoutReady: true, client } });
+    const { businessReceiptEmail } = await database.query(tx => tx.subscriptionSettings.findUniqueOrThrow({ where: { id: 1 } }));
+    let oldQuote;
+    try {
+      await database.query(tx => tx.subscriptionSettings.update({ where: { id: 1 }, data: { businessReceiptEmail: "legacy-receipt@example.test" } }));
+      oldQuote = await legacy.quote(who, selection);
+      assert.equal(oldQuote.ok, true, oldQuote.message);
+      const topUpQuote = await service.quote(who, select({ purpose: "topup", planId: null, topUpUgx: 5000, method: "flw" }));
+      assert.equal(topUpQuote.ok, true, topUpQuote.message);
+      assert.equal(topUpQuote.value.checkoutProvider, undefined);
+    } finally {
+      await database.query(tx => tx.subscriptionSettings.update({ where: { id: 1 }, data: { businessReceiptEmail } }));
+    }
+    const quote = await service.quote(who, selection);
+    assert.equal(quote.ok, true, quote.message);
+    assert.equal((await service.read(who)).shulekeeperAvailable, true);
+    assert.equal((await service.read(who)).flutterwaveAvailable, false);
+    assert.equal(quote.value.checkoutProvider, "shulekeeper");
+    const input = { selection, requestKey: randomUUID(), quoteKey: quote.value.quoteKey, confirmed: true };
+    assert.equal((await service.startShulekeeper(who, { ...input, quoteKey: oldQuote.value.quoteKey })).code, "quote-changed");
+    assert.equal((await service.startFlutterwave(who, { ...input, network: "mtn", origin: "http://localhost:3000" })).code, "quote-changed");
+    const starting = service.startShulekeeper({ ...who, phone: other.phone }, input);
+    const sent = await Promise.race([entered, starting.then(result => assert.fail(result.message ?? "Checkout did not reach ShuleKeeper"))]);
+    try {
+      assert.deepEqual(sent, { reference: sent.reference, amountUgx: 5000, phone: who.phone });
+      const replay = await service.startShulekeeper(who, input);
+      assert.equal(replay.value.request.id, sent.reference);
+      assert.equal(replay.value.request.checkoutProvider, "shulekeeper");
+      assert.equal(replay.value.request.status, "provider-pending");
+      assert.equal(replay.value.request.checkoutUrl, null);
+      assert.equal(sendCount, 1);
+      assert.equal((await service.checkShulekeeper(other, sent.reference)).ok, false);
+      assert.equal((await service.checkFlutterwave(who, sent.reference)).ok, false);
+      assert.equal(await service.reconcileFlutterwave(sent.reference, "410001"), null);
+      const payment = { id, reference: sent.reference, phone: `+${who.phone}`, amountUgx: 5000, currency: "UGX", paidAt: new Date(now()) };
+      for (const mismatch of [{ reference: randomUUID() }, { phone: other.phone }, { amountUgx: 4999 }, { currency: "USD" }]) {
+        assert.equal(await checkout.reconcileShulekeeper({ ...payment, ...mismatch }), null);
+      }
+      const callback = () => checkout.reconcileShulekeeper(payment);
+      assert.deepEqual((await Promise.all([callback(), callback()])).map(outcome => outcome.status), ["approved", "approved"]);
+      assert.equal(await checkout.reconcileShulekeeper({ ...payment, id: randomUUID() }), null);
+      assert.equal((await checkout.checkShulekeeper(who, sent.reference)).value.status, "approved");
+      assert.equal(await database.query(tx => tx.accessCode.count({ where: { paymentSubmissionId: sent.reference } })), 1);
+      assert.equal(await database.query(tx => tx.paymentReceipt.count({ where: { provider: "skp", transactionId: id, allocatedSubmissionId: sent.reference } })), 1);
+    } finally { releaseCreate(); }
+    assert.equal((await starting).value.request.status, "approved");
+  });
+  await t.test("ShuleKeeper verifies the alternate number before charging the existing price and funding split", async () => {
+    const who = await member(), other = await member();
+    await fund(who, 500);
+    const selection = select({ method: "flw", payerRoute: "alternate", walletUgx: 500 });
+    const sends = [], messages = [], transactionId = randomUUID();
+    const service = createCheckout({ database, config, now,
+      sms: { async sendSms(message) { messages.push(message); } },
+      shulekeeper: { checkoutReady: true, client: { async create(charge) { sends.push(charge); return transactionId; } } },
+    });
+    assert.equal((await service.readPurchase(who)).alternatePayerAvailable, true);
+    const quote = await service.quote(who, selection);
+    assert.equal(quote.ok, true, quote.message);
+    assert.equal(quote.value.checkoutProvider, "shulekeeper");
+    assert.equal(quote.value.totalUgx, 5100);
+    assert.equal(quote.value.amountToSend, 4600);
+    const input = { selection, requestKey: randomUUID(), quoteKey: quote.value.quoteKey, confirmed: true, origin: null };
+    assert.equal((await service.startShulekeeper(who, input)).code, "invalid-code");
+    const sent = await service.sendFlutterwaveCode(who, input, other.phone);
+    assert.equal(sent.ok, true, sent.message);
+    assert.equal(messages[0].phone, other.phone);
+    assert.equal(sends.length, 0);
+    const code = messages[0].message.match(/\b\d{6}\b/u)?.[0];
+    const proof = { challengeId: sent.value.challengeId, code };
+    assert.equal((await service.verifyFlutterwaveCode(other, input, proof)).ok, false);
+    assert.equal((await service.verifyFlutterwaveCode(who, input, { ...proof, code: code === "000000" ? "111111" : "000000" })).ok, false);
+    const started = await service.verifyFlutterwaveCode(who, input, proof);
+    assert.equal(started.ok, true, started.message);
+    const { request } = started.value;
+    assert.equal(started.value.checkoutUrl, null);
+    assert.deepEqual(sends, [{ reference: request.id, phone: other.phone, amountUgx: 4600 }]);
+    assert.equal((await service.verifyFlutterwaveCode(who, input, proof)).value.request.id, request.id);
+    assert.equal(sends.length, 1);
+    assert.equal((await service.readPurchase(who)).availableWalletUgx, 0);
+    const payment = { reference: request.id, id: transactionId, phone: other.phone, amountUgx: 4600, currency: "UGX", paidAt: new Date(now()) };
+    assert.equal(await service.reconcileShulekeeper({ ...payment, phone: who.phone }), null);
+    for (let replay = 0; replay < 2; replay++) assert.equal((await service.reconcileShulekeeper(payment)).status, "approved");
+    const saved = await service.checkShulekeeper(who, request.id);
+    assert.equal(saved.value.subscriptionGranted, true);
+    assert.equal(await database.query(tx => tx.accessCode.count({ where: { paymentSubmissionId: request.id } })), 1);
+    assert.equal(await database.query(tx => tx.walletEntry.count({ where: { accessCode: { paymentSubmissionId: request.id }, amountUgx: -500 } })), 1);
+  });
+
+  await t.test("an ambiguous ShuleKeeper send stays pending without a second charge attempt", async () => {
+    const who = await member(), selection = select({ method: "flw" });
+    let sendCount = 0;
+    const client = { async create() { sendCount++; throw new Error("Synthetic lost provider response"); } };
+    const service = createCheckout({ database, config, now, shulekeeper: { checkoutReady: true, client } });
+    const quote = await service.quote(who, selection);
+    const input = { selection, requestKey: randomUUID(), quoteKey: quote.value.quoteKey, confirmed: true };
+    const pending = (await service.startShulekeeper(who, input)).value.request;
+    assert.equal(pending.status, "provider-pending");
+    assert.equal((await service.startShulekeeper(who, input)).value.request.id, pending.id);
+    assert.equal(sendCount, 1);
+    const later = createCheckout({ database, config, now: () => now() + 31 * 60_000 });
+    assert.equal((await later.checkShulekeeper(who, pending.id)).value.status, "provider-pending");
+    const payment = { id: `A${randomUUID()}`, reference: pending.id, phone: who.phone, amountUgx: 5000, currency: "UGX", paidAt: new Date(now()) };
+    await database.query(tx => tx.memberAccount.update({ where: { id: who.accountId }, data: { blockedAt: new Date(now()) } }));
+    assert.equal((await later.reconcileShulekeeper(payment)).status, "provider-pending");
+    const verified = await database.query(tx => tx.paymentReceipt.findFirst({
+      where: { provider: "skp", intendedSubmissionId: pending.id },
+    }));
+    assert.equal(verified.intendedSubmissionId, pending.id);
+    assert.equal(verified.allocatedSubmissionId, null);
+    assert.equal(await database.query(tx => tx.accessCode.count({ where: { paymentSubmissionId: pending.id } })), 0);
+    await database.query(tx => tx.memberAccount.update({ where: { id: who.accountId }, data: { blockedAt: null } }));
+    assert.equal((await later.reconcileShulekeeper(payment)).status, "approved");
+    assert.equal(await database.query(tx => tx.paymentReceipt.count({ where: { provider: "skp", allocatedSubmissionId: pending.id } })), 1);
+    const next = (await service.startShulekeeper(who, { ...input, requestKey: randomUUID() })).value.request;
+    const second = { ...payment, id: payment.id.toLowerCase(), reference: next.id };
+    assert.equal((await later.reconcileShulekeeper(second)).status, "approved");
+    const receipts = await database.query(tx => tx.paymentReceipt.findMany({ where: { provider: "skp",
+      allocatedSubmissionId: { in: [pending.id, next.id] } }, select: { transactionId: true, transactionKey: true } }));
+    assert.deepEqual(new Set(receipts.map(receipt => receipt.transactionId)), new Set([payment.id, second.id]));
+    assert.equal(new Set(receipts.map(receipt => receipt.transactionKey)).size, 2);
   });
   await t.test("remembered provider follows the latest approved subscription, including legacy payments", async () => {
     const who = await member(), other = await member();
@@ -288,7 +421,7 @@ test("checkout accounting and concurrent receipt reconciliation on real MySQL", 
       assert.equal(started.ok, true, started.message);
       assert.equal(started.value.checkoutUrl, checkoutUrl);
       assert.equal(providerCharges.length, 1);
-      assert.equal(providerCharges[0].network, "AIRTEL");
+      assert.equal(Object.hasOwn(providerCharges[0], "network"), false, "Subscription starts ignore a client network");
       assert.equal(providerCharges[0].phone_number, `+${selected.phone}`);
       assert.equal(providerCharges[0].email, businessReceiptEmail, "Start uses the current private address even when a client supplies another");
       assert.equal(JSON.stringify(started).includes(businessReceiptEmail), false);

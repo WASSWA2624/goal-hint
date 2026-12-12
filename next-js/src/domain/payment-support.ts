@@ -1,5 +1,6 @@
 import { isCanonicalPhone, smsHref, telHref, waHref } from "./phone.ts";
 import { contactPageEmailHref } from "./contact-page-email.ts";
+import { flutterwaveSessionMinutes } from "./flutterwave-checkout.ts";
 import { formatUgx } from "./subscription-plans.ts";
 import { supportContactsOf, type SupportContactSettings } from "./support-contacts.ts";
 
@@ -11,8 +12,30 @@ export type PaymentSupportContext = {
   status?: string;
 };
 
+export type SubscriptionPaymentSupport = {
+  purpose?: string;
+  status: string;
+  endsAt: string | null;
+  submittedAt?: string;
+  verifiedUgx?: number;
+  amountToSend?: number;
+  subscriptionGranted?: boolean;
+};
+
+/** A missing grant qualifies immediately after confirmation. Unconfirmed requests get the existing provider window. */
+export function subscriptionPaymentSupportAt(payment: SubscriptionPaymentSupport): number | null {
+  if ((payment.purpose && payment.purpose !== "plan") || payment.subscriptionGranted || payment.endsAt) return null;
+  const awaitingConfirmation = payment.status === "provider-pending" || payment.status === "pending";
+  const verifiedUgx = payment.verifiedUgx ?? 0;
+  const verified = awaitingConfirmation && verifiedUgx > 0 && verifiedUgx >= (payment.amountToSend ?? 0);
+  if (payment.status === "approved" || payment.status === "provider-credit" || verified) return 0;
+  const submittedAt = payment.submittedAt ? Date.parse(payment.submittedAt) : NaN;
+  return awaitingConfirmation && Number.isFinite(submittedAt) ? submittedAt + flutterwaveSessionMinutes * 60_000 : null;
+}
+
 const statusHelp: Readonly<Record<string, string>> = {
   "provider-pending": "My payment is pending.",
+  "provider-credit": "My payment was credited to my wallet.",
   pending: "My payment is awaiting approval.",
   "awaiting-proof": "My request needs payment proof.",
   remaining: "My payment has a remaining balance.",

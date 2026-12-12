@@ -1,29 +1,36 @@
 "use client";
 
-import { useEffect } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { ButtonLink } from "@/components/ui/controls";
-import { ChatIcon, MailIcon, PhoneIcon } from "@/components/ui/icons";
-import { informationHref } from "@/domain/navigation-paths";
-import { paymentSupportLinks, type PaymentSupportContext } from "@/domain/payment-support";
+import { ChatIcon } from "@/components/ui/icons";
+import { Stack } from "@/components/ui/layout";
+import { paymentSupportLinks, subscriptionPaymentSupportAt, type SubscriptionPaymentSupport } from "@/domain/payment-support";
 import type { SupportContactSettings } from "@/domain/support-contacts";
-import { createMessages } from "@/i18n/messages";
 import { AccountSectionActions } from "./account-workspace";
 import { refreshMemberSession } from "./member-session";
 
 export type StatusSettings = SupportContactSettings & { supportEmail: string | null };
 
-export function PaymentStatusSupport({ locale, settings, context }: { locale: string; settings: StatusSettings; context: PaymentSupportContext }) {
-  const m = createMessages(locale);
-  const links = paymentSupportLinks(settings, context);
-  return <AccountSectionActions>
-    {links.call && <ButtonLink href={links.call} variant="secondary" data-analytics-ignore><PhoneIcon />Call admin</ButtonLink>}
-    {links.whatsapp && <ButtonLink href={links.whatsapp} variant="secondary" data-analytics-ignore><ChatIcon />WhatsApp admin</ButtonLink>}
-    {links.text && <ButtonLink href={links.text} variant="secondary" data-analytics-ignore><ChatIcon />Text admin</ButtonLink>}
-    {links.email && <ButtonLink href={links.email} variant="secondary" data-analytics-ignore><MailIcon />{m.text("subscribe.emailAdmin")}</ButtonLink>}
-    {!links.call && !links.whatsapp && !links.text && !links.email &&
-      <ButtonLink href={informationHref("contact", locale)} variant="secondary" prefetch={false}>{m.text("account.contactSupport")}</ButtonLink>}
-  </AccountSectionActions>;
+type SupportPayment = SubscriptionPaymentSupport & { planName: string; priceUgx: number; reference: string };
+
+export function PaymentStatusSupport({ settings, payment }: { settings: StatusSettings; payment: SupportPayment }) {
+  const supportAt = subscriptionPaymentSupportAt(payment);
+  const whatsapp = paymentSupportLinks(settings, { planName: payment.planName, reference: payment.reference,
+    status: payment.status, amountUgx: payment.amountToSend || payment.priceUgx }).whatsapp;
+  const subscribe = useCallback((notify: () => void) => {
+    if (!whatsapp || supportAt === null || supportAt <= Date.now()) return () => {};
+    const timer = setTimeout(notify, Math.max(0, supportAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [supportAt, whatsapp]);
+  const eligible = useSyncExternalStore(subscribe, () => supportAt !== null && supportAt <= Date.now(), () => supportAt === 0);
+  if (!eligible || !whatsapp) return null;
+  return <Stack as="section" $gap="sm" aria-label="Payment support" data-account-payment-support>
+    <h3>Need help with your payment?</h3>
+    <AccountSectionActions>
+      <ButtonLink href={whatsapp} variant="secondary" prefetch={false} data-analytics-ignore><ChatIcon />WhatsApp admin</ButtonLink>
+    </AccountSectionActions>
+  </Stack>;
 }
 
 /** While a report waits, re-read the page every 20 s and whenever the tab comes back. router.refresh also drops the

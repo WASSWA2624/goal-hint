@@ -7,6 +7,7 @@ import type { UserAccessSummary } from "./user-access.ts";
 export type OwnerPayment = Readonly<{ id: string; reference: string; accountId: string; accountPhone: string | null; payerPhone: string | null;
   workflowVersion?: number;
   method?: string | null;
+  checkoutProvider?: "shulekeeper";
   payerRoute?: CheckoutPayerRoute | null;
   payerNetwork?: MobileNetwork | null;
   network: string; transactionId: string; amount: number; purpose: "plan" | "topup"; planId: string | null; planName: string; durationDays: number | null; price: number;

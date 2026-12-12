@@ -22,7 +22,7 @@ const paymentSelect = {
   id: true, reference: true, accountId: true, payerPhone: true, claimedNetwork: true, claimedTxnRef: true, claimedTxnKey: true,
   claimedAmountUgx: true, screenshotAmountUgx: true, purpose: true, planId: true, planName: true, durationDays: true, priceUgx: true, submittedAt: true, status: true, imageSha256: true,
   transactionRef: true, network: true, amountReceivedUgx: true, account: { select: { phone: true, creditUgx: true } }, screenshot: { select: { submissionId: true } },
-  workflowVersion: true, method: true, payerRoute: true, payerNetwork: true, decidedAt: true, code: { select: { startsAt: true, endsAt: true } },
+  workflowVersion: true, method: true, checkoutProvider: true, payerRoute: true, payerNetwork: true, decidedAt: true, code: { select: { startsAt: true, endsAt: true } },
   receiptClaims: {
     where: { withdrawn: false }, orderBy: [{ createdAt: "desc" }, { id: "asc" }],
     select: { amountUgx: true, payerPhone: true, paidAt: true, original: true,
@@ -79,7 +79,7 @@ function ownerPayment(r: PaymentRow, related: readonly RelatedPayment[], payerAc
     .find(network => network === "mtn" || network === "airtel") ?? null;
   return { id: r.id, workflowVersion: r.workflowVersion, reference: formatPaymentReference(r.reference), accountId: r.accountId, accountPhone: r.account.phone,
     method: r.method, payerRoute: payerRoute === "registered" || payerRoute === "alternate" ? payerRoute : null,
-    payerNetwork,
+    ...(r.checkoutProvider === "shulekeeper" ? { checkoutProvider: r.checkoutProvider } : {}), payerNetwork,
     payerPhone: r.method === "flw" && r.payerPhone ? maskPhone(r.payerPhone) : r.payerPhone,
     network: r.payerNetwork ?? r.claimedNetwork, transactionId: normalizeTransactionId(r.claimedTxnRef ?? ""), amount: r.claimedAmountUgx,
     purpose: r.purpose === "topup" ? "topup" : "plan", accountCreditUgx: r.account.creditUgx, planId: r.planId,
@@ -87,7 +87,7 @@ function ownerPayment(r: PaymentRow, related: readonly RelatedPayment[], payerAc
     ...(includeDecision ? { decidedAt: r.decidedAt?.toISOString() ?? null,
       ...(r.code ? { accessPeriod: { startsAt: r.code.startsAt.toISOString(), endsAt: r.code.endsAt.toISOString() } } : {}) } : {}),
     ...(r.workflowVersion === 2 ? { receiptSummary: receiptSummary(r) } : {}),
-    final: r.transactionRef ? { network: r.payerNetwork ?? r.network, transactionId: normalizeTransactionId(r.transactionRef), amount: r.amountReceivedUgx } : null,
+    final: r.transactionRef ? { network: r.payerNetwork ?? r.network, transactionId: r.checkoutProvider === "shulekeeper" ? r.transactionRef : normalizeTransactionId(r.transactionRef), amount: r.amountReceivedUgx } : null,
     checks: paymentChecks({ received: r.amountReceivedUgx, price: r.priceUgx, transactionId: !!r.claimedTxnKey,
       approved: r.claimedTxnKey ? reference(related.find(s => s.id !== r.id && s.approvedTxnKey?.split(":")[1] === r.claimedTxnKey)) : null,
       pending: r.claimedTxnKey ? reference(related.find(s => s.accountId !== r.accountId && s.status === "pending" && s.claimedTxnKey === r.claimedTxnKey)) : null,

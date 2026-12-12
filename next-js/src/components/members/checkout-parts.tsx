@@ -1,12 +1,9 @@
 "use client";
 import styled from "styled-components";
 import { textFieldSurface } from "@/components/ui/filled-surfaces";
-import { ChatIcon, ChevronLeftIcon, ChevronRightIcon } from "@/components/ui/icons";
-import { informationHref } from "@/domain/navigation-paths";
-import { paymentSupportLinks, type PaymentSupportContext } from "@/domain/payment-support";
-import type { SupportContactSettings } from "@/domain/support-contacts";
+import { ChevronLeftIcon, ChevronRightIcon } from "@/components/ui/icons";
 import { WizardActions } from "./payment-wizard";
-import { Button, ButtonLink, TextInput, focusTreatment } from "@/components/ui/controls";
+import { Button, TextInput, focusTreatment } from "@/components/ui/controls";
 import { CriteriaDialog, type CriteriaDialogProps } from "@/components/ui/criteria-dialog";
 
 export function CheckoutDialog(props: CriteriaDialogProps) {
@@ -53,23 +50,3 @@ export const CheckoutMessage = styled.textarea`
   color: ${({ theme }) => theme.color.text}; ${textFieldSurface}
   ${focusTreatment}
 `;
-
-const PaymentSupport = styled.section`
-  display: grid; gap: var(--gh-spacing-2); min-inline-size: 0;
-  max-inline-size: ({ theme }) => theme.layout.formMaxWidth;
-  padding-block-start: var(--gh-spacing-3);
-  border-block-start: ({ theme }) => theme.border.thin solid ({ theme }) => theme.color.border;
-  h3 { margin: 0; font-size: var(--gh-font-reading); }
-`;
-
-export function CheckoutSupport({ locale, settings, context }: {
-  locale: string; settings: SupportContactSettings | undefined; context: PaymentSupportContext;
-}) {
-  const whatsapp = settings ? paymentSupportLinks(settings, context).whatsapp : null;
-  return <PaymentSupport aria-label="Payment support" data-checkout-support>
-    <h3>Need help with your payment?</h3>
-    <ButtonLink href={whatsapp ?? informationHref("contact", locale)} variant="secondary" prefetch={false} data-analytics-ignore>
-      <ChatIcon />{whatsapp ? "WhatsApp admin" : "Contact Us"}
-    </ButtonLink>
-  </PaymentSupport>;
-}

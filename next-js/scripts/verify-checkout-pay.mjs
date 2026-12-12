@@ -11,10 +11,9 @@ const alternate = { name: "Pay with another number" };
 const registered = { name: "Goal Hint registered number" };
 const registeredAssent = "Continue to confirm total & accept Terms.";
 const verificationAssent = "Pay to confirm total & accept Terms.";
-const smsHelp = "Verify phone number by SMS";
 const paymentCodeLifetimeMs = 24 * 60 * 60 * 1000;
 const noManualControls = /Payment Details|Review payment|Copy receiving number|Add or correct payment|Withdraw proof/iu;
-const historyAndPhoneActions = 'a[href^="tel:"], a[href^="sms:"], [data-account-payment-support], [data-checkout-status], [data-purchase-blocker]';
+const historyAndPhoneActions = 'a[href^="tel:"], a[href^="sms:"], [data-account-payment-support], [data-checkout-support], [data-checkout-status], [data-purchase-blocker]';
 const blockedPayment = "60c76c13-e2c5-4082-a98b-0ccb0d67eecc";
 const plans = [["Starter", "1,100", "1,200"], ["Basic", "2,200", "2,300"], ["Pro", "5,500", "5,600"]];
 function assert(condition, message) {
@@ -82,7 +81,7 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
   const continuePayment = scope.getByRole("button", { name: "Continue", exact: true });
   const verifyCode = scope.getByRole("button", { name: "Verify and pay", exact: true });
   const quoteAmount = async amount => {
-    await page.locator("[data-pay-amount]").filter({ hasText: "UGX " + amount }).waitFor();
+    await page.locator("[data-pay-amount]").filter({ hasText: "UGX " + amount }).first().waitFor();
   };
   const totalAbove = async locator => {
     const total = await scope.locator("[data-checkout-total]").boundingBox();
@@ -99,6 +98,8 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
   };
   const checkFreshCheckout = async () => {
     assert(!await page.locator(historyAndPhoneActions).count(), "Checkout omits payment history and Call/Text actions.");
+    assert(!await page.getByRole("link", { name: "WhatsApp admin", exact: true }).count()
+      && !await page.getByText("Need help with your payment?", { exact: true }).count(), "Checkout omits payment support before submission.");
     assert(!await page.locator('a[href*="section=payments"]').count()
       && !await page.getByText("Manage", { exact: true }).count(), "Checkout omits prior-payment shortcuts.");
   };
@@ -108,12 +109,11 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
     await page.locator("[data-payment-selection]").waitFor();
     await page.waitForURL(url => url.searchParams.get("checkoutStep") === "pay");
   };
-  const openDetails = async options => {
-    if (options) await scope.getByRole("radio", options).check();
-    assert(!await scope.getByRole("radio", { name: "MTN Mobile Money" }).count()
-      && !await sendCode.count(), "Choosing a method keeps the member on Pay Using.");
-    await continuePayment.click();
-    await page.waitForURL(url => url.searchParams.get("checkoutStep") === "provider");
+  const choosePayer = async options => {
+    await scope.getByRole("radio", options).check();
+    assert(new URL(page.url()).searchParams.get("checkoutStep") === "pay", "Changing the payer leaves Pay Using in place.");
+    assert(!await scope.getByRole("radio", { name: /^(MTN Mobile Money|Airtel Money)$/u }).count()
+      && !await scope.getByText("Mobile Money network", { exact: true }).count(), "The subscription checkout has no network selector.");
   };
   const backToPicker = async () => {
     await scope.getByRole("button", { name: "Back", exact: true }).click();
@@ -146,6 +146,7 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
     }
     if (body.action === "flutterwave-send-code") {
       assert(!Object.hasOwn(body, "confirmed"), "Sending a code does not confirm the payment.");
+      assert(body.selection.purpose !== "plan" || !Object.hasOwn(body, "network"), "Sending a subscription SMS code does not require a network.");
       const challengeId = "fixture-challenge-" + ++challengeSequence;
       liveChallenge = { challengeId, requestKey: body.requestKey };
       const issuedAt = Date.now() - (current.serverClockBehind ? paymentCodeLifetimeMs + 60_000 : 0);
@@ -161,6 +162,7 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
     }
     if (["flutterwave-verify-code", "start-flutterwave"].includes(body.action)) {
       assert(body.confirmed === true, "Starting authorization confirms the payment.");
+      assert(body.selection.purpose !== "plan" || !Object.hasOwn(body, "network"), "Subscription authorization does not require a network.");
       return route.fulfill({ json: { checkoutUrl: hostedUrl, request: { id: body.requestKey, status: "provider-pending",
         method: "flw", reference: "PUI", purpose: body.selection.purpose } } });
     }
@@ -222,17 +224,17 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
           assert(!await scope.locator("[data-pay-wallet], [data-pay-earned-days], input[data-phone-input]").count()
             && !await scope.getByText(/Use wallet balance|Redeem earned days/iu).count(),
             "Pay Using omits the wallet, earned days and phone-entry controls despite positive balances.");
-          const whatsapp = new URL(await page.getByRole("link", { name: "WhatsApp admin", exact: true }).getAttribute("href"));
-          assert(whatsapp.hostname === "wa.me" && whatsapp.pathname === "/256700000904"
-            && whatsapp.searchParams.get("text")?.includes(`${plan} package, UGX ${price}`), "Use configured WhatsApp with selected package context.");
+          const packageParts = await summary.locator("[data-pay-package-part]").evaluateAll(parts =>
+            parts.map(part => part.getBoundingClientRect().y + part.getBoundingClientRect().height / 2));
+          assert(packageParts.length === 3 && Math.max(...packageParts) - Math.min(...packageParts) <= 1,
+            "Package name, duration and price share a horizontal row.");
           await assertActions(scope, continuePayment);
           if (plan === "Pro") await inspect(page, mode, width, outputDirectory, "pay-using-pro");
           if (plan === "Starter") {
-            await openDetails(registered);
+            await choosePayer(registered);
+            await continuePayment.and(page.locator(":enabled")).waitFor();
             await quoteAmount(price);
-            assert(await continuePayment.isDisabled(), "Registered checkout waits for a network.");
-            await scope.getByRole("radio", { name: "MTN Mobile Money" }).check();
-            assert(await continuePayment.isEnabled(), "The registered action becomes payable without a checkbox.");
+            assert(!await payer.count() && !await sendCode.count(), "The registered payer uses Continue and no editable phone.");
             await assertActions(scope, continuePayment);
             await assertAssent(scope, continuePayment, registeredAssent);
             await inspect(page, mode, width, outputDirectory, "registered");
@@ -243,17 +245,17 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
                 && started.selection.payerRoute === "registered" && started.confirmed, "Registered checkout starts a distinct authorization.");
               await open(mode, width, { blocked: "yes" });
               await payStep(plan);
-            } else await backToPicker();
+            }
           }
           await otherRow.getByText(alternate.name, { exact: true }).click();
-          assert(await scope.getByRole("radio", alternate).isChecked(), "The alternate row selects its radio.");
+          await choosePayer(alternate);
           const payerFills = await scope.locator("[data-pay-method]").evaluateAll(rows => rows.map(row => getComputedStyle(row).backgroundColor));
           assert(payerFills[0] !== payerFills[1], "The chosen payer row has a distinct background.");
-          await openDetails();
           await quoteAmount(total);
-          await totalAbove(payer);
-          assert(await sendCode.isDisabled(), "SMS waits for the payer number and network.");
-          await scope.getByText(smsHelp, { exact: true }).waitFor();
+          assert(await payer.evaluate(field => field.closest("[data-phone-field]")?.previousElementSibling?.matches('[data-pay-method="alternate"]')),
+            "The country code and phone input sit immediately below the alternate choice.");
+          await scope.locator("[data-phone-country-trigger]").waitFor();
+          assert(await sendCode.isDisabled() && !await continuePayment.count(), "Send SMS code replaces Continue and waits for a valid payer number.");
           assert(await scope.getByRole("link", { name: "Terms", exact: true }).count() === 0, "SMS delivery has no payment assent.");
           assert(await page.getByText(noManualControls).count() === 0, "Retired transfer actions are absent.");
           if (plan === "Starter") {
@@ -264,30 +266,34 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
               return getComputedStyle(button).backgroundColor;
             });
             const disabledFill = await fill();
+            await payer.fill("77200");
+            assert(await sendCode.isDisabled(), "An incomplete number cannot send a code.");
             await payer.fill("772000001");
-            assert(await sendCode.isDisabled(), "A number alone cannot send a code.");
-            await scope.getByRole("radio", { name: "MTN Mobile Money" }).check();
-            assert(await sendCode.isEnabled(), "A valid number and network enable code delivery.");
+            await sendCode.and(page.locator(":enabled")).waitFor();
             const activeFill = await fill();
             assert(activeFill !== disabledFill && ![activeFill, disabledFill].includes("rgba(0, 0, 0, 0)"),
               "Send SMS code has distinct visible backgrounds.");
             await inspect(page, mode, width, outputDirectory, "sms-ready");
+            await choosePayer(registered);
+            await continuePayment.and(page.locator(":enabled")).waitFor();
+            assert(!await payer.count() && !await sendCode.count(), "Switching back to registered hides the phone and Send SMS code.");
+            await choosePayer(alternate);
+            assert(await payer.inputValue() === "772000001", "Toggling the payer preserves the entered number.");
             await backToPackages();
           }
         }
-        checks.push(`${mode}, ${width}px: payer choice and Continue, three catalogue prices, independent registered and alternate paths, payment support`);
+        checks.push(`${mode}, ${width}px: payer choice and Continue, three catalogue prices, registered and alternate paths without network or pre-payment support`);
         await open(mode, width, { blocked: "yes", wallet: "400" });
         await payStep("Starter");
-        await openDetails(alternate);
+        await choosePayer(alternate);
         await page.getByRole("checkbox", { name: /Use wallet balance/iu }).check();
         await page.getByText(/Cash due UGX 800/u).waitFor();
         await payer.fill("772000001");
-        const mobileNetwork = width === 1440 ? "Airtel Money" : "MTN Mobile Money";
-        await page.getByRole("radio", { name: mobileNetwork }).check();
         await sendCode.click();
         await code.waitFor();
         await scope.getByRole("heading", { name: "Enter SMS code" }).waitFor();
         await scope.getByText("Use this code once within 24 hours.", { exact: true }).waitFor();
+        await checkFreshCheckout();
         if (current.serverClockBehind) {
           const renderedAt = await page.evaluate(() => performance.now());
           await page.waitForFunction(rendered => performance.now() >= rendered + 1100, renderedAt);
@@ -329,10 +335,9 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
         assert(posts.filter(post => post.action === "flutterwave-change-number").length === changes + 2,
           "Back also invalidates the active challenge.");
         await payStep("Starter");
-        await openDetails(alternate);
+        await choosePayer(alternate);
         const wallet = scope.getByRole("checkbox", { name: /Use wallet balance/iu });
         if (!await wallet.isChecked()) await wallet.check();
-        await scope.getByRole("radio", { name: mobileNetwork }).check();
         await payer.fill("752000001");
         await sendCode.click();
         await code.waitFor();
@@ -341,13 +346,11 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
         const verified = posts.at(-1);
         assert(verified.action === "flutterwave-verify-code" && verified.code === "123456" && verified.requestKey !== blockedPayment
           && verified.selection.walletUgx === 400 && verified.selection.payerRoute === "alternate", "Confirm the split quote and authorize a distinct SMS-verified payment.");
-        checks.push(`${mode}, ${width}px: split totals, full challenge recipient, one-line payment assent, reject mismatch, resend/change, immediate ${mobileNetwork} authorization`);
+        checks.push(`${mode}, ${width}px: split totals, full challenge recipient, one-line payment assent, reject mismatch, resend/change, immediate networkless authorization`);
       }
     }
     await open("light", 390, { support: "call-only" });
     await payStep("Starter");
-    const contact = page.getByRole("link", { name: "Contact Us", exact: true });
-    assert(new URL(await contact.getAttribute("href"), origin).pathname === "/en/contact", "Use the existing public contact page without WhatsApp.");
     await checkFreshCheckout();
 
     for (const [mode, availability] of [["light", "on"], ["dark", "off"]]) {
@@ -355,7 +358,7 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
       await payStep("Starter");
       assert(await scope.getByRole("radio", registered).isEnabled() === (availability === "on")
         && !await scope.getByRole("radio", alternate).count(), "Wallet fallback preserves the registered method's eligibility.");
-      await openDetails({ name: "Pay from wallet", exact: true });
+      await choosePayer({ name: "Pay from wallet", exact: true });
       await quoteAmount("1,100");
       await scope.getByRole("link", { name: "Terms", exact: true }).waitFor();
       assert(await scope.getByRole("checkbox", { name: /I confirm/iu }).count() === 0, "Wallet payment follows action-based assent.");
@@ -392,6 +395,85 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
   }
 }
 
+export async function verifyShulekeeperCheckout(page, { origin, outputDirectory, widths = [390, 1440] } = {}) {
+  origin = localOrigin(origin);
+  const paymentId = "60c76c13-e2c5-4082-a98b-0ccb0d67eecf";
+  const checks = [], starts = [], statusChecks = [];
+  let sequence = 0, currentPayment = null, statusGate = null, releaseStatus;
+  const scope = page.locator(checkout);
+  const pay = scope.getByRole("button", { name: "Continue", exact: true });
+  await page.route(endpoint, async route => {
+    const request = route.request();
+    if (request.method() === "GET") {
+      const fixture = await (await route.fetch()).json();
+      return route.fulfill({ json: { ...fixture, flutterwaveAvailable: false, shulekeeperAvailable: true,
+        registeredPayerAvailable: true, alternatePayerAvailable: false } });
+    }
+    const body = request.postDataJSON();
+    if (body.action === "quote") {
+      const fixture = await (await route.fetch()).json();
+      return route.fulfill({ json: { ...fixture, checkoutProvider: "shulekeeper" } });
+    }
+    if (body.action === "start-shulekeeper") {
+      starts.push(body);
+      currentPayment = { ...body.selection, id: paymentId, reference: "PTEST-SKP", checkoutProvider: "shulekeeper",
+        status: "provider-pending", planName: "Basic", durationDays: 7, priceUgx: 2200, amountToSend: 2200, reportedUgx: 0,
+        verifiedUgx: 0, remainingUgx: 2200, excessUgx: 0, endsAt: null, reservationUntil: null, reason: null, revision: 0, receipts: [] };
+      return route.fulfill({ json: { request: currentPayment } });
+    }
+    if (body.action === "check-shulekeeper" && currentPayment?.id === body.id) {
+      statusChecks.push(body);
+      await statusGate;
+      currentPayment = { ...currentPayment, status: "approved", reportedUgx: 2200, verifiedUgx: 2200, remainingUgx: 0, revision: 1 };
+      return route.fulfill({ json: currentPayment });
+    }
+    return route.fulfill({ status: 400, json: { message: "Unexpected synthetic ShuleKeeper action" } });
+  });
+  try {
+    for (const mode of ["light", "dark"]) for (const width of widths) {
+      const startCount = starts.length, statusCount = statusChecks.length;
+      await page.setViewportSize({ width, height: 1080 });
+      await page.emulateMedia({ colorScheme: mode, reducedMotion: "reduce" });
+      await page.goto(`${origin}/en/subscribe?shulekeeper=yes&alternate=off&scenario=shulekeeper-${++sequence}`);
+      await page.waitForFunction(theme => getComputedStyle(document.documentElement).colorScheme === theme, mode);
+      await page.getByRole("radio", { name: /Basic/iu }).check();
+      await page.getByRole("button", { name: "Continue to Pay" }).click();
+      await scope.getByRole("radio", registered).check();
+      assert(new URL(page.url()).searchParams.get("checkoutStep") === "pay"
+        && !await scope.locator("[data-phone-field], [data-pay-provider]").count(),
+        "ShuleKeeper uses the registered phone without collecting a network or payer details.");
+      await pay.and(page.locator(":enabled")).waitFor();
+      await assertActions(scope, pay);
+      await assertAssent(scope, pay, registeredAssent);
+      await inspect(page, mode, width, outputDirectory, "shulekeeper");
+      assert(starts.length === startCount, "Viewing the total and consent does not initiate a request.");
+      await pay.click();
+      await page.waitForURL(url => url.origin === origin && url.pathname === "/en/account" && url.searchParams.get("payment") === paymentId);
+      const pending = page.locator('[data-checkout-status="provider-pending"]');
+      const refresh = pending.getByRole("button", { name: "Check payment status", exact: true });
+      await pending.getByText("Already paid? Check payment status before trying again.", { exact: true }).waitFor();
+      assert(!await pending.getByRole("button", { name: "Continue payment", exact: true }).count(),
+        "A ShuleKeeper payment does not use a browser authorization link.");
+      const submission = starts.at(-1);
+      assert(starts.length === startCount + 1 && submission.confirmed === true && !Object.hasOwn(submission, "network")
+        && submission.selection.purpose === "plan" && submission.selection.payerRoute === "registered" && submission.selection.walletUgx === 0,
+      "Send one confirmed ShuleKeeper plan request for the registered number.");
+      statusGate = new Promise(resolve => { releaseStatus = resolve; });
+      await refresh.click();
+      await pending.and(page.locator('[aria-busy="true"]')).waitFor();
+      assert(await refresh.isVisible() && await refresh.isDisabled(), "Preserve the status action label during the request.");
+      releaseStatus();
+      await page.locator('[data-checkout-status="approved"]').waitFor();
+      assert(statusChecks.length === statusCount + 1, "Check the saved request through the ShuleKeeper action.");
+      checks.push(`ShuleKeeper consent, initiation and Account status in ${mode} at ${width}px`);
+    }
+    return checks;
+  } finally {
+    releaseStatus?.();
+    await page.unrouteAll({ behavior: "wait" });
+  }
+}
+
 if (import.meta.main) {
   const [origin, playwrightModule, outputDirectory] = process.argv.slice(2);
   const { chromium } = await import(pathToFileURL(playwrightModule).href);
@@ -400,6 +482,8 @@ if (import.meta.main) {
     const page = await browser.newPage();
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
+    const shulekeeperChecks = await verifyShulekeeperCheckout(page, { origin, outputDirectory });
+    for (const check of shulekeeperChecks) process.stdout.write("PASS " + check + "\n");
     const checks = await verifyCheckoutPay(page, { origin, outputDirectory });
     for (const check of checks) process.stdout.write("PASS " + check + "\n");
     await verifyAccountPaymentManagement(page, origin);

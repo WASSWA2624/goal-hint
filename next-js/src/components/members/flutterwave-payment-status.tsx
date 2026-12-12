@@ -25,7 +25,8 @@ export function FlutterwavePaymentStatus({ locale, request, busy, checkoutClosed
   const resolving = pending && request.verifiedUgx > 0;
   const cancelled = request.status === "cancelled";
   const mayResume = pending || cancelled || request.status === "rejected";
-  const resume = mayResume && !resolving && request.checkoutUrl && validFlutterwaveCheckoutUrl(request.checkoutUrl) ? request.checkoutUrl : null;
+  const resume = request.checkoutProvider !== "shulekeeper" && mayResume && !resolving && request.checkoutUrl
+    && validFlutterwaveCheckoutUrl(request.checkoutUrl) ? request.checkoutUrl : null;
   return <Stack $gap="sm" data-checkout-status={request.status} aria-busy={busy || undefined}>
     {request.maskedPayerPhone && <p data-payment-payer>{request.payerNetwork === "mtn" ? "MTN Mobile Money"
       : request.payerNetwork === "airtel" ? "Airtel Money" : "Mobile Money"} · {request.maskedPayerPhone}</p>}

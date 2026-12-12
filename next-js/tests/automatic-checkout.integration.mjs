@@ -47,7 +47,7 @@ test("automatic checkout on isolated MySQL", { timeout: 600_000 }, async t => {
     return outcome.value;
   }
   const start = (selection, quote, network = "mtn", requestKey = randomUUID()) => ({
-    selection, requestKey, quoteKey: quote.quoteKey, confirmed: true, network, origin: "http://localhost:3000",
+    selection, requestKey, quoteKey: quote.quoteKey, confirmed: true, ...(selection.purpose === "topup" ? { network } : {}), origin: "http://localhost:3000",
   });
   const verified = new Map(), charges = [], messages = [];
   const referenceMissing = { status: "error", message: "No transaction was found for this id", data: null };
@@ -168,7 +168,7 @@ test("automatic checkout on isolated MySQL", { timeout: 600_000 }, async t => {
     assert.equal((await post({ action: "start-flutterwave", ...earlier }, 409)).code, "provider-pending");
     assert.equal(charges.length, before + 1);
     assert.deepEqual(await get("?scope=purchase"), { availableWalletUgx: 1100, availableReferralDays: 0,
-      flutterwaveAvailable: true, registeredPayerAvailable: true, alternatePayerAvailable: true });
+      flutterwaveAvailable: true, shulekeeperAvailable: false, registeredPayerAvailable: true, alternatePayerAvailable: true });
 
     const registered = await attempt(selection(plans[2], { walletUgx: 1100 }));
     const registeredStarted = await post({ action: "start-flutterwave", ...registered });
@@ -176,7 +176,7 @@ test("automatic checkout on isolated MySQL", { timeout: 600_000 }, async t => {
     assert.equal(registeredStarted.request.priceUgx, 5500);
     assert.equal(registeredStarted.request.amountToSend, 4400);
     assert.deepEqual(await post({ action: "start-flutterwave", ...registered }), registeredStarted);
-    await post({ action: "start-flutterwave", ...registered, network: "airtel" }, 409);
+    assert.deepEqual(await post({ action: "start-flutterwave", ...registered, network: "airtel" }), registeredStarted);
     assert.equal((await get("?scope=purchase")).availableWalletUgx, 0);
     await post({ action: "quote", selection: selection(plans[2], { walletUgx: 1100 }) }, 409);
 
@@ -253,7 +253,7 @@ test("automatic checkout on isolated MySQL", { timeout: 600_000 }, async t => {
     assert.equal(await database.query(tx => tx.checkoutPayerChallenge.count({ where: { id: challenge.challengeId } })), 0);
     assert.equal(charges.length, before + 1);
     assert.equal(charges.at(-1).amount, 1550);
-    assert.equal(charges.at(-1).network, "AIRTEL");
+    assert.equal(Object.hasOwn(charges.at(-1), "network"), false);
     assert.equal(charges.at(-1).phone_number, `+${phone}`);
     assert.equal(charges.at(-1).tx_ref, request.id);
     assert.equal(request.totalUgx, 2300);
@@ -293,10 +293,11 @@ test("automatic checkout on isolated MySQL", { timeout: 600_000 }, async t => {
       assert.equal(response.status, 200);
       return response.json();
     }
-    const matching = await queuedPayments("alternate", "airtel");
+    const matching = await queuedPayments("alternate", "all");
     assert.equal(matching.total, 1);
     assert.deepEqual(matching.payments.map(payment => [payment.id, payment.payerRoute, payment.payerNetwork]),
-      [[request.id, "alternate", "airtel"]]);
+      [[request.id, "alternate", null]]);
+    assert.equal((await queuedPayments("alternate", "airtel")).total, 0);
     assert.equal((await queuedPayments("registered", "airtel")).total, 0);
     assert.equal((await queuedPayments("alternate", "mtn")).total, 0);
   });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { paymentSupportLinks, paymentSupportMessage } from "../src/domain/payment-support.ts";
+import { paymentSupportLinks, paymentSupportMessage, subscriptionPaymentSupportAt } from "../src/domain/payment-support.ts";
 
 const contact = (fields) => ({ label: "Support", network: "other", calls: false, whatsapp: false, enabled: true, primary: false, ...fields });
 const request = { planName: "Starter & Plus", priceUgx: 1100, reference: "PR-TEST123", reason: "Internal provider details" };
@@ -43,4 +43,25 @@ test("Account payment help drafts a neutral status without assuming the member p
   assert.equal(new URL(links.text).searchParams.get("body"),
     "Hello, I need help with payment request PN4KY (wallet top-up). My request was cancelled.");
   assert.equal(paymentSupportMessage({}), "Hello, I need help checking my payment.");
+});
+
+test("unconfirmed subscription requests become eligible after the existing 30-minute checkout window", () => {
+  const submittedAt = "2026-12-12T10:00:00.000Z";
+  const pending = { purpose: "plan", status: "provider-pending", endsAt: null, submittedAt, amountToSend: 1100 };
+  assert.equal(subscriptionPaymentSupportAt(pending), Date.parse("2026-12-12T10:30:00.000Z"));
+  assert.equal(subscriptionPaymentSupportAt({ ...pending, status: "pending", verifiedUgx: 1100 }), 0);
+  assert.equal(subscriptionPaymentSupportAt({ ...pending, verifiedUgx: 600 }), Date.parse("2026-12-12T10:30:00.000Z"));
+  assert.equal(subscriptionPaymentSupportAt({ ...pending, purpose: "topup" }), null);
+  assert.equal(subscriptionPaymentSupportAt({ ...pending, status: "cancelled" }), null);
+  assert.equal(subscriptionPaymentSupportAt({ ...pending, submittedAt: "invalid" }), null);
+});
+
+test("confirmed subscription payments qualify for help only without a linked grant", () => {
+  const confirmed = { purpose: "plan", status: "approved", endsAt: null };
+  assert.equal(subscriptionPaymentSupportAt(confirmed), 0);
+  assert.equal(subscriptionPaymentSupportAt({ ...confirmed, status: "provider-credit" }), 0);
+  assert.equal(subscriptionPaymentSupportAt({ ...confirmed, endsAt: "2026-12-01T00:00:00.000Z" }), null);
+  assert.equal(subscriptionPaymentSupportAt({ ...confirmed, subscriptionGranted: true }), null);
+  assert.equal(subscriptionPaymentSupportAt({ ...confirmed, status: "reversed" }), null);
+  assert.equal(subscriptionPaymentSupportAt({ ...confirmed, purpose: "referral" }), null);
 });

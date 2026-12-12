@@ -40,7 +40,7 @@ const nextConfig: NextConfig = {
     ];
     const privateSources = ["/analytics", "/api/analytics/:path*", "/admin", "/admin/:path*", "/api/admin/:path*",
       "/en/account", "/en/subscribe", `/en/slips${publishedSlipParameters}`, "/en/best-slips/:date/:number",
-      "/api/account/:path*", "/api/slips/:path*", "/api/payments/flutterwave/:path*",
+      "/api/account/:path*", "/api/slips/:path*", "/api/payments/flutterwave/:path*", "/api/payments/shulekeeper/webhook",
       "/r/:path*", "/s/:path*", "/payment-review/:path*", passwordResetPagePath];
     const publicCache = [["/flags/:file*", "public, max-age=2592000, stale-while-revalidate=86400"],
       ["/brand/:file*", "public, max-age=86400, stale-while-revalidate=604800"],

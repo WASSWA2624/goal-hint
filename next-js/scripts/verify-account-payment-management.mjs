@@ -21,13 +21,13 @@ export async function verifyAccountPaymentManagement(page, origin) {
       await check.waitFor();
       await resume.waitFor();
       const support = page.locator("[data-account-payment-support]");
-      for (const [name, scheme] of [["Call admin", "tel:"], ["WhatsApp admin", "https://wa.me/"], ["Text admin", "sms:"], ["Email admin", "mailto:"]]) {
-        const link = support.getByRole("link", { name });
-        await link.waitFor();
-        const href = await link.getAttribute("href");
-        assert.ok(href.startsWith(scheme));
-        if (scheme !== "tel:") assert.match(decodeURIComponent(href), /payment request PMAN3/u);
-      }
+      await support.getByRole("heading", { name: "Need help with your payment?" }).waitFor();
+      const whatsapp = support.getByRole("link", { name: "WhatsApp admin" });
+      await whatsapp.waitFor();
+      let draft = new URL(await whatsapp.getAttribute("href"));
+      assert.equal(draft.origin, "https://wa.me");
+      assert.equal(draft.searchParams.get("text"), "Hello, I need help with payment request PMAN3 (Basic package, UGX 2,200). My payment is pending.");
+      assert.equal(await support.getByRole("link").count(), 1);
       await page.route(authorization, route => route.fulfill({ status: 200, body: "Synthetic existing authorization" }));
       await Promise.all([page.waitForURL(authorization), resume.click()]);
       await page.unroute(authorization);
@@ -42,7 +42,19 @@ export async function verifyAccountPaymentManagement(page, origin) {
       await check.click();
       await page.locator('[data-checkout-status="cancelled"]').waitFor();
       assert.equal(await resume.count(), 0);
+      assert.equal(await support.count(), 0);
       await page.unroute(checkoutEndpoint);
+      const detail = `${origin}/en/account?section=payments&payment=${provider}`;
+      await page.goto(`${detail}&support=fresh`);
+      await page.locator('[data-checkout-status="provider-pending"]').waitFor();
+      assert.equal(await support.count(), 0);
+      await page.goto(`${detail}&support=complete`);
+      await page.locator('[data-checkout-status="approved"]').waitFor();
+      assert.equal(await support.count(), 0);
+      await page.goto(`${detail}&support=missing`);
+      await whatsapp.waitFor();
+      draft = new URL(await whatsapp.getAttribute("href"));
+      assert.equal(draft.searchParams.get("text"), "Hello, I need help with payment request PMAN3 (Basic package, UGX 2,200). My payment was approved.");
     }
   }
 }

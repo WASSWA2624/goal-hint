@@ -38,8 +38,11 @@ export const checkoutEvidenceSchema = z.object({ provider: z.enum(["mtn", "airte
   submissionId: z.uuid().nullable().default(null), imageSha256: z.string().regex(/^[a-f0-9]{64}$/u).nullable().default(null) }).strict();
 export type CheckoutEvidenceCheck = { reuse: "available" | "current" | "own" | "reported"; imageRepeated: boolean; reference?: string };
 export type CheckoutQuote = CheckoutSelection & { quoteKey: string; planName: string; priceUgx: number; totalUgx: number; durationDays: number;
+  checkoutProvider?: "shulekeeper";
   amountToSend: number; availableWalletUgx: number; availableReferralDays: number; recipient: string | null; recipientName: string | null };
 export type CheckoutRequest = { id: string; reference: string; status: string; purpose: string; method: string; planId: string | null;
+  checkoutProvider?: "shulekeeper";
+  subscriptionGranted?: boolean;
   planName: string; priceUgx: number; durationDays: number; walletUgx: number; referralDays: number; amountToSend: number;
   reportedUgx: number; verifiedUgx: number; remainingUgx: number; excessUgx: number; endsAt: string | null;
   reservationUntil: string | null; reason: string | null; revision: number; checkoutUrl?: string | null;
@@ -49,7 +52,7 @@ export type CheckoutRequest = { id: string; reference: string; status: string; p
   receipts: { id: string; transactionId: string; amountUgx: number; paidAt: string; verified: boolean; disputed: boolean; withdrawn: boolean;
     canWithdraw?: boolean }[] };
 type CheckoutFunding = { availableWalletUgx: number; availableReferralDays: number;
-  flutterwaveAvailable?: boolean; registeredPayerAvailable?: boolean; alternatePayerAvailable?: boolean };
+  flutterwaveAvailable?: boolean; shulekeeperAvailable?: boolean; registeredPayerAvailable?: boolean; alternatePayerAvailable?: boolean };
 export type CheckoutPurchaseView = CheckoutFunding;
 export type CheckoutView = CheckoutFunding & { lastMethod: string | null; requests: CheckoutRequest[]; maskedRegisteredPhone?: string | null };
 

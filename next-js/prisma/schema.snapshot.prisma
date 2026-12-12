@@ -2213,7 +2213,7 @@ model CheckoutPayerChallenge {
   sessionHash String        @db.Char(64)
   phone       String        @db.VarChar(15)
   quoteKey    String        @db.Char(64)
-  network     String        @db.VarChar(8)
+  network     String?       @db.VarChar(8)
   codeHash    String        @db.Char(64)
   attempts    Int           @default(0) @db.UnsignedTinyInt
   createdAt   DateTime      @db.DateTime(3)
@@ -2322,6 +2322,8 @@ model PaymentSubmission {
   reservationActive    Boolean            @default(false)
   reservationUntil     DateTime?          @db.DateTime(3)
   revision             Int                @default(0) @db.UnsignedInt
+  checkoutProvider     String?            @db.VarChar(16)
+  providerTransactionId String?           @db.VarChar(40)
   checkoutUrl          String?            @db.VarChar(255)
   checkoutUrlExpiresAt DateTime?          @db.DateTime(3)
   checkoutLease        String?            @db.Char(36)
@@ -2334,6 +2336,7 @@ model PaymentSubmission {
   receiptClaims        PaymentReceiptClaim[]
 
   @@unique([id, accountId])
+  @@unique([checkoutProvider, providerTransactionId])
   @@index([claimedTxnKey])
   @@index([status, submittedAt])
   @@index([accountId, submittedAt])

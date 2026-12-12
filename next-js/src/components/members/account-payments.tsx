@@ -43,7 +43,8 @@ export function AccountPayments({ locale, reports, dashboard, contact, returnTo,
   const [leftDirectDetail, setLeftDirectDetail] = useState(false), writing = useRef(false);
   const history = (dashboard?.activity ?? []).filter(entry => entry.kind === "payment");
   const current = reports.filter((report): report is PaymentStatus =>
-    !!report && ([...checkoutOpenStatuses, "superseded", "rejected", "reversed", "cancelled"] as readonly string[]).includes(report.status));
+    !!report && (([...checkoutOpenStatuses, "superseded", "rejected", "reversed", "cancelled"] as readonly string[]).includes(report.status)
+      || report.status === "approved" && report.purpose !== "topup" && !report.endsAt));
   const legacy = selectedStatus ? [selectedStatus, ...current.filter(report => report.reference !== selectedStatus.reference)] : current;
   const requests = (checkout?.requests ?? []).map(request => updated?.id === request.id && updated.revision > request.revision ? updated : request);
   const managed = paymentId ? requests.find(request => request.id === paymentId) : undefined;
@@ -70,15 +71,6 @@ export function AccountPayments({ locale, reports, dashboard, contact, returnTo,
   const items = records.filter(record => (status === "all" || status === record.status)
     && `${record.reference} ${record.label} ${record.plan}`.toLocaleLowerCase(locale).includes(query));
   const filtered = status !== "all" || query !== "";
-  const paymentSupport = (entry?: typeof records[number]) => <Stack $gap="sm" data-account-payment-support>
-    <h3>Payment support</h3>
-    <PaymentStatusSupport locale={locale} settings={contact} context={{
-      ...(entry && { planName: entry.plan, reference: entry.reference, status: entry.status }),
-      ...(entry?.request && { amountUgx: entry.request.amountToSend || entry.request.priceUgx, purpose: entry.request.purpose }),
-      ...(entry?.report && { amountUgx: entry.report.priceUgx, purpose: entry.report.purpose ?? "plan" }),
-    }} />
-  </Stack>;
-
   async function check(request: CheckoutRequest) {
     if (writing.current) return;
     const activePage = window.location.pathname + window.location.search;
@@ -88,7 +80,8 @@ export function AccountPayments({ locale, reports, dashboard, contact, returnTo,
     setBusy(true);
     setFeedback(null);
     try {
-      const saved = await sendCheckout<CheckoutRequest>({ action: "check-flutterwave", id: request.id }, controller.signal);
+      const action = request.checkoutProvider === "shulekeeper" ? "check-shulekeeper" : "check-flutterwave";
+      const saved = await sendCheckout<CheckoutRequest>({ action, id: request.id }, controller.signal);
       setUpdated(saved);
       if (status !== "all" && saved.status !== status) setStatus("all");
       if (query && !`${saved.reference} ${checkoutRequestLabel(saved)} ${displayPlan(saved)}`.toLocaleLowerCase(locale).includes(query)) {
@@ -110,7 +103,6 @@ export function AccountPayments({ locale, reports, dashboard, contact, returnTo,
   if (paymentId && !managed && !selectedStatus) return <Stack $gap="sm" data-account-payments>
     <p role="status">This payment is unavailable.</p>
     <div><ButtonLink variant="secondary" href={accountSectionHref(locale, "payments", returnTo)} prefetch={false}>Back to Payments</ButtonLink></div>
-    {paymentSupport()}
   </Stack>;
 
   return <div data-account-payments>
@@ -135,7 +127,6 @@ export function AccountPayments({ locale, reports, dashboard, contact, returnTo,
     </> : null}
     empty={<>
       <AccountFine role="status">{m.text(filtered ? "account.noMatchingPayments" : dashboard || checkout ? "account.noPayments" : "account.paymentsUnavailable")}</AccountFine>
-      {!filtered && paymentSupport()}
       {filtered && <TextAction type="button" onClick={() => { setSearchText(""); setQuery(""); setStatus("all"); }}>
         {m.text("feed.filters.resetFilters")}
       </TextAction>}
@@ -171,7 +162,8 @@ export function AccountPayments({ locale, reports, dashboard, contact, returnTo,
         {entry.report && <p>{formatUgx(entry.report.priceUgx)}</p>}
         {entry.report?.rejectText && <p>{entry.report.rejectText}</p>}
       </>}
-      {paymentSupport(entry)}
+      {entry.request ? <PaymentStatusSupport settings={contact} payment={entry.request} />
+        : entry.report && <PaymentStatusSupport settings={contact} payment={entry.report} />}
     </>} />
   </div>;
 }

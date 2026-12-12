@@ -4,10 +4,9 @@ import { z } from "zod";
 import { validFlutterwaveAuthorizationUrl, type FlutterwaveMode, type FlutterwaveNetwork } from "../../domain/flutterwave-checkout.ts";
 import { readLimitedBody } from "../http/private-http.ts";
 
-export { validFlutterwaveCheckoutUrl } from "../../domain/flutterwave-checkout.ts";
+export { flutterwaveSessionMinutes, validFlutterwaveCheckoutUrl } from "../../domain/flutterwave-checkout.ts";
 
 const api = "https://api.flutterwave.com/v3/";
-export const flutterwaveSessionMinutes = 30;
 export const flutterwaveReference = z.uuid();
 export const flutterwaveTransactionId = z.union([z.string(), z.number().int().positive().max(Number.MAX_SAFE_INTEGER)])
   .transform(String).pipe(z.string().regex(/^[1-9]\d{0,19}$/u));
@@ -17,7 +16,7 @@ export type FlutterwaveTransaction = Readonly<{
 }>;
 type FlutterwaveLookup = { kind: "found"; transaction: FlutterwaveTransaction } | { kind: "missing" | "unconfirmed" };
 export type FlutterwaveClient = Readonly<{
-  create(input: { reference: string; amountUgx: number; email: string; phone: string; network: FlutterwaveNetwork; redirectUrl: string }): Promise<string>;
+  create(input: { reference: string; amountUgx: number; email: string; phone: string; network?: FlutterwaveNetwork; redirectUrl: string }): Promise<string>;
   lookup(reference: string, transactionId?: string): Promise<FlutterwaveLookup>;
   verify(reference: string, transactionId?: string): Promise<FlutterwaveTransaction | null>;
 }>;
@@ -79,7 +78,7 @@ export function createFlutterwaveClient(secretKey: string, mode: FlutterwaveMode
       const { status, ok, body } = await call("charges?type=mobile_money_uganda", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
           tx_ref: reference, amount: amountUgx, currency: "UGX", redirect_url: redirectUrl,
-          email, phone_number: `+${phone}`, network: network.toUpperCase(),
+          email, phone_number: `+${phone}`, ...(network ? { network: network.toUpperCase() } : {}),
         }),
       });
       const error = errorResponse.safeParse(body);

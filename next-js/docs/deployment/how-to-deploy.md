@@ -458,6 +458,36 @@ after verifying `20261111170100_local_goal_market_source` and its current check
 constraints. Verify existing O/U 1.5 history and a new local forecast publication
 and settlement in the isolated test database before enabling the production worker.
 
+#### ShuleKeeper payment settings
+
+| Private profile | Merchant account | ShuleKeeper callback URL |
+| --- | --- | --- |
+| `.env.test` | Sandbox | `https://test.goalhint.com/api/payments/shulekeeper/webhook` |
+| `.env.production` | Live, after sandbox qualification | `https://goalhint.com/api/payments/shulekeeper/webhook` |
+
+Generate the merchant key under **Settings → Payment API key** and store it as
+`GOAL_HINT_SHULEKEEPER_API_KEY`. Set the account's HTTPS URL and callback signing
+key under **Settings → Payment callback**. The matching profile fields are
+`GOAL_HINT_SHULEKEEPER_WEBHOOK_URL` and `GOAL_HINT_SHULEKEEPER_WEBHOOK_SECRET`.
+Use a different API key and signing key for each account. [ShuleKeeper Payments merchant portal](https://payments.shulekeeper.com/).
+
+Deploy the checkout release with the additive ShuleKeeper migration and leave
+`GOAL_HINT_SHULEKEEPER_ENABLED=false` in `.env.test` while binding the callback.
+Preview the private profile with the following command and add `--apply` after
+reviewing the name-only changes.
+
+```sh
+npm run env:sync -- --target staging --key GOAL_HINT_SHULEKEEPER_API_KEY --key GOAL_HINT_SHULEKEEPER_WEBHOOK_SECRET --key GOAL_HINT_SHULEKEEPER_WEBHOOK_URL
+```
+
+Verify that an unsigned POST to the staging callback returns HTTP 401. Confirm
+the merchant is backed by the sandbox, then set `GOAL_HINT_SHULEKEEPER_ENABLED=true`
+in `.env.test` and sync that key. Verify a sandbox payment, its signed callback
+and one access grant. Qualify a duplicate delivery against the same payment and
+receipt. Production activation needs separate live credentials and a subsequent
+release. To pause new staging charges, sync `GOAL_HINT_SHULEKEEPER_ENABLED=false`
+while retaining the callback URL and signing key for existing requests.
+
 ### VPS live football worker
 
 On `server2.goalhint.com`, the production account's crontab runs

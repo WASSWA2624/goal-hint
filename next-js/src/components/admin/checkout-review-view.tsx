@@ -110,7 +110,7 @@ export function CheckoutReviewView({ payment, detail, loading, error, accountId,
       <ReviewHead data-payment-head><PaymentAccountSummary payment={payment} status={detail?.status ?? payment.status} busy={loading} /></ReviewHead>
       <Body>
         {error && <><p role="alert">{error}</p><Button type="button" variant="secondary" onClick={onReload}>Retry payment details</Button></>}
-        {isProviderManaged && <Muted>Flutterwave verifies and settles this payment.</Muted>}
+        {isProviderManaged && <Muted>{payment.checkoutProvider === "shulekeeper" ? "ShuleKeeper" : "Flutterwave"} verifies and settles this payment.</Muted>}
         {detail &&
         <Transactions aria-label="Transaction details"><h3>Transaction details</h3>
         <PaymentFacts aria-label="Payment method, funding and days">

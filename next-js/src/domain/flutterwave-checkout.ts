@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 export const flutterwaveCustomerEmail = z.email().max(254);
+export const flutterwaveSessionMinutes = 30;
 export const flutterwaveNetwork = z.enum(["mtn", "airtel"]);
 export type FlutterwaveNetwork = z.infer<typeof flutterwaveNetwork>;
 export type FlutterwaveMode = "sandbox" | "live";

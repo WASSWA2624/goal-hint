@@ -9,7 +9,7 @@ const modules = {
   '@/components/members/member-controls': exportsFor(['MemberNavigationRecovery']),
   '@/components/members/subscribe-controls': exportsFor(['SubscribeIntro', 'SubscribeLayout']),
   '@/components/members/checkout-flow': exportsFor(['CheckoutFlow']),
-  '@/components/members/checkout-parts': exportsFor(['CheckoutPanel', 'CheckoutSupport']),
+  '@/components/members/checkout-parts': exportsFor(['CheckoutPanel']),
   '@/components/members/subscription-return': exportsFor(['SubscriptionReturn']),
   '@/components/members/payment-status': exportsFor(['ApprovalRefresh']),
   '@/components/members/subscription-summary-card': exportsFor(['SubscriptionSummaryCard']),
@@ -46,7 +46,7 @@ function route({ identity = member, mode = 'on', status = async () => subscripti
   return createSubscribeRoute({ plans: offers, services: async () => ({ config: { production: false },
     settings: { settings: { ...paymentSettings, paywallMode: mode } }, sessions: { verify: async () => identity },
     codes: { subscriptionStatus: status }, payments: { view },
-    ...(checkout ? { checkout: { readPurchase: checkout, flutterwaveReady: true, flutterwaveMode: 'sandbox' } } : {}),
+    ...(checkout ? { checkout: { readPurchase: checkout, canStartShulekeeper: () => false, flutterwaveReady: true, flutterwaveMode: 'sandbox' } } : {}),
   }) });
 }
 

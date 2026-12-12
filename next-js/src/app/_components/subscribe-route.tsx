@@ -16,7 +16,6 @@ import { matchReturnPath, memberAuthPath, memberReturnPath, sharedSlipReturnPath
 import { matchesHref } from "@/domain/navigation-paths";
 import { adminLandingPath } from "@/domain/admin-navigation";
 import type { SubscriptionPlanView } from "@/domain/subscription-plans";
-import { publicSupportContactSettings } from "@/domain/public-support-settings";
 import { offeredTrialDays, type SubscriptionStatus } from "@/domain/subscription-summary";
 import { effectiveSubscriptionSettings } from "@/domain/subscription-settings";
 import { createMessages } from "@/i18n/messages";
@@ -79,7 +78,8 @@ export function createSubscribeRoute({ services = () => getMemberServices({ fres
     const salesOpen = subscriptionCheckoutPublished(settings, resolved.config.production);
     const hostedSalesOpen = !!resolved.checkout?.flutterwaveReady
       && flutterwaveCheckoutPublished(settings, resolved.config.production && resolved.checkout.flutterwaveMode !== "sandbox");
-    const checkoutPublished = salesOpen || hostedSalesOpen;
+    const shulekeeperSalesOpen = !topUp && resolved.checkout?.canStartShulekeeper(settings) === true;
+    const checkoutPublished = salesOpen || hostedSalesOpen || shulekeeperSalesOpen;
     const alreadyAllowed = administrator || allowsContentWithoutSubscription(resolved.settings, !!eligible, eligible?.paidAccessOverride);
     if (checkoutReturn && alreadyAllowed) return restoreCheckoutOrigin(locale, checkoutReturn);
     const status = eligible ? resolved.codes?.subscriptionStatus(eligible).catch(() => null) ?? null : null;
@@ -98,7 +98,7 @@ export function createSubscribeRoute({ services = () => getMemberServices({ fres
     const mobileMoneyAvailable = hostedSalesOpen && checkoutView?.flutterwaveAvailable === true
       && (checkoutView.registeredPayerAvailable === true || checkoutView.alternatePayerAvailable === true);
     const offers = payableCheckoutPlans(plansForSale, salesOpen ? checkoutView?.availableWalletUgx ?? 0 : 0,
-      mobileMoneyAvailable);
+      mobileMoneyAvailable || shulekeeperSalesOpen && checkoutView?.shulekeeperAvailable === true);
     const unavailable = !settings || session.kind === "unavailable" || !!eligible && checkoutPublished &&
       (!subscriptionStatus || availablePlans.status === "rejected" || !!resolved.checkout && !checkoutView);
     const activeUntil = subscriptionStatus?.activeUntil ?? null;
@@ -130,7 +130,7 @@ export function createSubscribeRoute({ services = () => getMemberServices({ fres
       {checkoutAvailable && eligible && checkoutView && <CheckoutFlow key={`${draftScope}:${topUp ? "credit" : redeemDays ? "referral" : "plans"}`} locale={locale} plans={offers}
         account={{ id: eligible.accountId, draftScope }} initialView={checkoutView} returnTo={returnTo}
         topUp={topUp} salesOpen={newCheckoutAvailable} ordinarySalesOpen={salesOpen} referralsOpen={referralsOpen} noticeBeforeCheckout={trialNotice}
-        redeemDays={redeemDays} support={publicSupportContactSettings(settings)} direct={!!checkoutReturn} />}
+        redeemDays={redeemDays} direct={!!checkoutReturn} />}
     </SubscribeLayout></PublicShell>;
   };
 }

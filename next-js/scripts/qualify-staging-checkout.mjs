@@ -135,7 +135,8 @@ async function checkCase(db, provider, label, spec, item) {
   const { requestId, requestKey, providerId: transactionId } = item;
   const quotedCash = baseUgx + (purpose === "plan" && route === "alternate" ? 100 : 0) - walletUgx;
   const row = await needSingleRequest(db, requestId, requestKey, label);
-  check(row.method === "flw" && row.purpose === purpose && row.payerRoute === route && row.payerNetwork === network
+  check(row.method === "flw" && row.purpose === purpose && row.payerRoute === route
+    && (row.payerNetwork === network || purpose === "plan" && row.payerNetwork === null)
     && row.status === outcome && row.priceUgx === baseUgx && row.walletUgx === walletUgx && row.claimedAmountUgx === quotedCash
     && !row.reservationActive && row.termsVersion && row.acceptedAt, `${label} doesn't match the expected request or final hold state.`);
   const verified = await provider.verify(requestId, transactionId);
@@ -236,7 +237,7 @@ async function exerciseCase(label, spec) {
     const confirmed = await terminal.question('Review the current staging Terms and the quote. Type "confirm sandbox" to start this test: ');
     check(confirmed === "confirm sandbox", "Sandbox case stopped before SMS or charge.");
     const requestKey = randomUUID();
-    const input = { selection, requestKey, quoteKey: quote.value.quoteKey, confirmed: true, network, origin: stagingOrigin, returnTo: "/en/subscribe" };
+    const input = { selection, requestKey, quoteKey: quote.value.quoteKey, confirmed: true, ...(purpose === "topup" ? { network } : {}), origin: stagingOrigin, returnTo: "/en/subscribe" };
     const pendingRequest = () => database.query(tx => tx.paymentSubmission.findUnique({ where: { requestKey }, select: { id: true } }));
     console.log(`Attempt ${requestKey}.`);
     let result;

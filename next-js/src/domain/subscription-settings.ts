@@ -322,7 +322,7 @@ export function applySettingsChanges(current: SubscriptionSettings, changes: Set
 export type FlutterwaveSetupIssue = "mode" | "server-key" | "webhook-url" | "webhook-secret";
 export type CheckoutReadinessIssue = Readonly<{ key: "plan" | "payment-number" | "contact" | "privacy" | "terms"; message: string }>;
 export type CheckoutReadinessFacts = Readonly<{ activePlans: number; privacyReleaseReady: boolean; termsReleaseReady: boolean; flutterwaveAvailable?: boolean }>;
-export type PaymentReadinessItem = Readonly<{ key: "mtn" | "airtel" | "flutterwave"; label: string; detail: string }>;
+export type PaymentReadinessItem = Readonly<{ key: "mtn" | "airtel" | "flutterwave" | "shulekeeper"; label: string; detail: string }>;
 
 const flutterwaveSetupMessages: Readonly<Record<FlutterwaveSetupIssue, string>> = {
   mode: "Checkout mode is unavailable for this deployment.",
@@ -334,14 +334,17 @@ const flutterwaveSetupMessages: Readonly<Record<FlutterwaveSetupIssue, string>> 
 /** Owner-only details; no receiving account values or provider credentials. */
 export function paymentReadiness(settings: SubscriptionSettings, flutterwave: {
   mode: FlutterwaveMode | null; checkoutIssues: readonly FlutterwaveSetupIssue[];
-}, businessReceiptEmailConfigured: boolean): readonly PaymentReadinessItem[] {
+}, businessReceiptEmailConfigured: boolean, shulekeeperReady = false): readonly PaymentReadinessItem[] {
   const flutterwaveIssues = flutterwave.checkoutIssues.map(issue => flutterwaveSetupMessages[issue]);
   if (!businessReceiptEmailConfigured) flutterwaveIssues.push("A business receipt email is required.");
   if (flutterwave.mode === "live" && !hasPublicPhoneSupport(settings)) flutterwaveIssues.push("A public Call or WhatsApp support contact is required.");
-  return [
+  const readiness: PaymentReadinessItem[] = [
     { key: "flutterwave", label: "Flutterwave", detail: flutterwaveIssues.join(" ") ||
       `${flutterwave.mode === "live" ? "Live" : "Sandbox"} settings are ready. Verify collection, webhook delivery and settlement in Flutterwave.` },
   ];
+  if (shulekeeperReady) readiness.push({ key: "shulekeeper", label: "ShuleKeeper",
+    detail: "Sandbox checkout is enabled for eligible registered-number packages." });
+  return readiness;
 }
 
 /** Setup for offering purchases to customers, independent of the paid access switch. */
