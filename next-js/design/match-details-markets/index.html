@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en" data-layout="desktop" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="description" content="Review the desktop and mobile Goal Hint Markets &amp; Odds design with illustrative forecasts.">
+  <title>Markets &amp; Odds Design Preview · Goal Hint</title>
+  <link rel="icon" href="/favicon.ico">
+  <link rel="preload" href="/Manrope.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/brand.css">
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/review.mjs"></script>
+</head>
+<body>
+  <a class="skip-link" href="#markets-title">Skip to Markets &amp; Odds</a>
+  <header class="review-bar">
+    <div class="review-inner">
+      <div class="review-identity">
+        <img class="brand brand-primary" src="/logo.svg" alt="Goal Hint" width="132" height="32">
+        <img class="brand brand-inverse" src="/logo-inverse.svg" alt="Goal Hint" width="132" height="32">
+        <span class="review-caption">Design preview</span>
+      </div>
+      <div class="review-controls">
+        <nav class="layout-controls" aria-label="Preview layout">
+          <a data-layout-link="desktop" href="/?view=desktop" aria-current="true">Desktop</a>
+          <a data-layout-link="mobile" href="/?view=mobile">Mobile</a>
+        </nav>
+        <button class="theme-control" id="theme-control" type="button" aria-pressed="false">
+          <span class="theme-symbol" aria-hidden="true"></span>Dark theme
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="preview" id="preview">
+    <section class="match-hero" aria-labelledby="match-title" id="match-details">
+      <header class="match-meta">
+        <span class="competition">Premier League <span aria-hidden="true">·</span> Matchweek 16</span>
+        <span class="sample-tag">Illustrative fixture</span>
+      </header>
+      <h1 class="visually-hidden" id="match-title" tabindex="-1">Match Details: Arsenal vs Liverpool</h1>
+      <div class="scoreboard">
+        <div class="team team-home">
+          <span class="crest crest-home" aria-hidden="true">ARS</span>
+          <div class="team-identity"><strong>Arsenal</strong><span>Home</span></div>
+        </div>
+        <div class="match-time">
+          <time datetime="2026-12-12T20:30:00+03:00"><strong>20:30</strong><span>Sat, 12 Dec · EAT</span></time>
+        </div>
+        <div class="team team-away">
+          <span class="crest crest-away" aria-hidden="true">LIV</span>
+          <div class="team-identity"><strong>Liverpool</strong><span>Away</span></div>
+        </div>
+      </div>
+    </section>
+
+    <div class="match-workspace">
+      <nav class="match-navigation" aria-label="Match information" tabindex="0">
+        <p class="navigation-heading">Match sections</p>
+        <ul class="match-links" id="match-links">
+          <li data-section="details"><a href="#match-details">Match Details</a></li>
+          <li data-section="markets"><a href="#markets-title" aria-current="location">Markets &amp; Odds</a></li>
+          <li data-section="stats"><button type="button" disabled><span class="desktop-label">Match Statistics</span><span class="mobile-label">Team Stats</span></button></li>
+          <li data-section="events"><button type="button" disabled>Match Events</button></li>
+          <li data-section="lineups"><button type="button" disabled>Lineups</button></li>
+          <li data-section="form"><button type="button" disabled>Form &amp; H2H</button></li>
+          <li data-section="standings"><button type="button" disabled>Standings</button></li>
+          <li data-section="players"><button type="button" disabled>Players</button></li>
+          <li data-section="analysis"><button type="button" disabled>Analysis</button></li>
+          <li data-section="news"><button type="button" disabled>News</button></li>
+          <li data-section="venue"><button type="button" disabled>Venue</button></li>
+          <li data-section="referee"><button type="button" disabled>Referee</button></li>
+          <li data-section="history"><button type="button" disabled>History</button></li>
+        </ul>
+      </nav>
+
+      <section class="markets" aria-labelledby="markets-title">
+        <header class="markets-header">
+          <div>
+            <h2 id="markets-title" tabindex="-1">Markets &amp; Odds</h2>
+            <p>Illustrative forecasts <span aria-hidden="true">·</span> Decimal odds</p>
+          </div>
+          <div class="market-jump">
+            <label class="visually-hidden" for="market-jump">Jump to a market</label>
+            <select id="market-jump">
+              <option value="">Jump to a market</option>
+            </select>
+          </div>
+        </header>
+        <div class="market-grid" id="market-grid"></div>
+        <noscript><p>Enable JavaScript to review the market tables.</p></noscript>
+      </section>
+    </div>
+  </main>
+
+  <template id="market-template">
+    <section class="market-card">
+      <h3 class="market-title" tabindex="-1"></h3>
+      <table class="market-table">
+        <colgroup><col><col class="probability-column"><col class="confidence-column"><col class="odds-column"></colgroup>
+        <thead>
+          <tr><th scope="col">Outcome</th><th scope="col">Probability</th><th scope="col">Confidence</th><th scope="col">Odds</th></tr>
+        </thead>
+      </table>
+    </section>
+  </template>
+</body>
+</html>

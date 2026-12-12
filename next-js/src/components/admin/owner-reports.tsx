@@ -5,6 +5,8 @@ import styled from "styled-components";
 import Link from "@/components/navigation/navigation-link";
 import { BellIcon, CalendarIcon, CardIcon, ChartIcon, ChevronRightIcon, ImageIcon, UserIcon, UserPlusIcon, type IconProps } from "@/components/ui/icons";
 import { AppLoading } from "@/components/navigation/navigation-progress";
+import { filledTableRows, sectionSurface } from "@/components/ui/filled-surfaces";
+import { desktopSectionFrame, SectionHeading } from "@/components/ui/layout";
 import { formatUgx } from "@/domain/subscription-plans";
 import type { OwnerOverview } from "@/domain/owner-members";
 import type { FootballCoverage } from "@/domain/football-coverage";
@@ -35,6 +37,7 @@ const archiveStatus = {
   running: "Running", "waiting-quota": "Waiting on quota", retrying: "Retrying", "caught-up": "Finished",
   pending: "Pending", unavailable: "Unavailable", unreported: "No worker report yet",
 } as const;
+const subscriptionPeriods = [["today", "Today"], ["week", "This week"], ["month", "This month"]] as const;
 
 export function OverviewReport({ report }: { report: Report }) {
   const { value } = report;
@@ -42,8 +45,6 @@ export function OverviewReport({ report }: { report: Report }) {
     { label: "Pending payments", value: value.pending, icon: CardIcon, href: "/admin/payments", attention: !!value.pending },
     { label: "Upload alerts this week", value: value.busy, icon: ImageIcon, href: report.uploadAlertsHref, attention: !!value.busy },
     { label: "Users with active paid access", value: value.active, icon: UserIcon },
-    { label: "Revenue this week", value: formatUgx(value.weekRevenue), icon: ChartIcon },
-    { label: "Revenue this month", value: formatUgx(value.monthRevenue), icon: CalendarIcon },
     { label: "Trials this week", value: value.trials, icon: UserPlusIcon },
     { label: "Credit held by members", value: formatUgx(value.creditHeld), icon: CardIcon },
     { label: "Message notices to check", value: report.noticeCount ?? "Unavailable", icon: BellIcon, attention: !!report.noticeCount },
@@ -52,7 +53,32 @@ export function OverviewReport({ report }: { report: Report }) {
     metrics.push({ label: "Credit owed after reversals", value: formatUgx(value.creditOwed), icon: CardIcon, attention: true });
   }
 
-  return <OverviewMetrics label="Admin overview" metrics={metrics} />;
+  return <>
+    <SubscriptionSummary summary={value.subscriptionSummary} />
+    <OverviewMetrics label="Admin overview" metrics={metrics} />
+  </>;
+}
+
+function SubscriptionSummary({ summary }: { summary: OwnerOverview["subscriptionSummary"] }) {
+  return <SubscriptionCard aria-labelledby="subscription-summary-heading">
+    <SectionHeading id="subscription-summary-heading">Subscriptions and revenue</SectionHeading>
+    <SubscriptionTable aria-labelledby="subscription-summary-heading" aria-describedby="subscription-summary-note">
+      <thead><tr>
+        <th scope="col">Period</th>
+        <th scope="col">Paid subscribers</th>
+        <th scope="col">Cash revenue</th>
+      </tr></thead>
+      <tbody>{subscriptionPeriods.map(([period, label]) => {
+        const { subscribers, revenue } = summary[period];
+        return <tr key={period}>
+          <th scope="row">{label}</th>
+          <td>{numberFormat.format(subscribers)}</td>
+          <td>{formatUgx(revenue)}</td>
+        </tr>;
+      })}</tbody>
+    </SubscriptionTable>
+    <SubscriptionNote id="subscription-summary-note">Each subscriber is counted once per period. Cash revenue includes credit top-ups.</SubscriptionNote>
+  </SubscriptionCard>;
 }
 
 export function FootballCoverageReport({ report }: { report: FootballCoverage }) {
@@ -133,6 +159,45 @@ function OverviewMetrics({ label, metrics, compact = false }: { label: string; m
 export function OverviewLoading() {
   return <AppLoading />;
 }
+
+const SubscriptionCard = styled.section`
+  display: grid;
+  gap: var(--gh-spacing-2);
+  min-inline-size: 0;
+  padding: var(--gh-spacing-3);
+  border-radius: ${({ theme }) => theme.radius.surface};
+  ${sectionSurface}
+  ${desktopSectionFrame}
+`;
+
+const SubscriptionTable = styled.table`
+  ${filledTableRows}
+  inline-size: 100%;
+  border-collapse: collapse;
+  color: ${({ theme }) => theme.color.text};
+  font-variant-numeric: tabular-nums;
+
+  th, td {
+    padding: var(--gh-spacing-2) var(--gh-spacing-1_5);
+    text-align: end;
+
+    ${media.tablet} { padding-inline: var(--gh-spacing-2); }
+  }
+
+  th:first-child { text-align: start; }
+  thead th {
+    background: ${({ theme }) => theme.color.cardHeader};
+    color: ${({ theme }) => theme.color.mutedText};
+    font-size: var(--gh-font-secondary);
+  }
+
+  tbody td { font-weight: var(--gh-weight-heavy); }
+`;
+
+const SubscriptionNote = styled.p`
+  color: ${({ theme }) => theme.color.mutedText};
+  font-size: var(--gh-font-secondary);
+`;
 
 const MetricGrid = styled.dl`
   display: grid;

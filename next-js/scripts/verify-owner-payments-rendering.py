@@ -603,6 +603,17 @@ def overview_notices(origin):
         fixture_json(origin, "/api/fixture/payments", {"scenario": "baseline"})
 
 
+def overview_subscription_summary(html):
+    table = match(r'<table\b[^>]*aria-labelledby="subscription-summary-heading"[^>]*>(.*?)</table>', html, flags=re.S).group(1)
+    assert re.findall(r'<th scope="col">([^<]+)</th>', table) == ["Period", "Paid subscribers", "Cash revenue"]
+    assert re.findall(r'<th scope="row">([^<]+)</th><td>([^<]+)</td><td>([^<]+)</td>', table) == [
+        ("Today", "0", "UGX 5,000"),
+        ("This week", "12", "UGX 28,000"),
+        ("This month", "1,234", "UGX 9,876,500"),
+    ]
+    no_match(r"Revenue this (week|month)", html)
+
+
 def owner_navigation(origin):
     """All owner routes share regular navigation and preserve the production private gate."""
     routes = ["/admin", "/admin/payments", "/admin/codes", "/admin/users", "/admin/password-requests",
@@ -653,7 +664,7 @@ def main():
         password_requests_api(server.origin)
         overview_notices(server.origin)
         user_directory(server.origin)
-        for path,labels in [("/admin/payments",["Payments"]),("/admin/codes",["Grant access manually","Extend","Revoke","Phone or reference"]),("/admin",["Users with active paid access","Revenue this week","Revenue this month","Pending payments","Trials this week",
+        for path,labels in [("/admin/payments",["Payments"]),("/admin/codes",["Grant access manually","Extend","Revoke","Phone or reference"]),("/admin",["Users with active paid access","Subscriptions and revenue","Pending payments","Trials this week",
             "Upload alerts this week","Credit held by members","Message notices to check"]),("/admin/users?accountId=00000000-0000-4000-8000-000000000100",["Search users","Add User","Edit Login","Delete or Erase"]),("/admin/audit",["Audit"])]:
             response=request(server.origin,path);html=visible_html(response.text)
             assert response.status==200,(path,response.status)
@@ -662,6 +673,7 @@ def main():
             assert "data-analytics-ignore" in html
             for removed in ["#code=", 'href="sms:', 'href="https://wa.me/', "Reissue"]:
                 assert removed not in html, (path, removed)
+            if path == "/admin": overview_subscription_summary(html)
             if path=="/admin/payments":assert "(1) Payments" in response.text
         note = request(server.origin, "/admin/users?accountId=00000000-0000-4000-8000-000000000100&action=note")
         assert note.status == 200 and "Save note" not in visible_html(note.text)

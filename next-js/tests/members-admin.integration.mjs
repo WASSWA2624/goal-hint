@@ -86,8 +86,14 @@ test("user management, accounting and retention on restricted MySQL",{timeout:18
  async function manual(who,amount=3000){const r=await codes.manual({phone:who.phone,planId,amountReceivedUgx:amount,note:"Synthetic code"},"owner");assert.equal(r.status,"created");return r.grant;}
  async function report(who,tid=`TEST${++n}`){const r=await payments.submit(who,{planId,payerPhone:who.phone,network:"mtn",transactionId:tid,amount:5000,accepted:true},jpeg());assert.equal(r.status,"saved");return db.query(tx=>tx.paymentSubmission.findUniqueOrThrow({where:{reference:r.reference.slice(1)}}));}
  const fields=(id,amount=5000,network="mtn")=>({network,transactionRef:id,planId,amountReceivedUgx:amount});
- await t.test("EAT week/month revenue counts both submission sources and manual money, excluding trials/replacements/reversals",async()=>{
-  const bounds=revenueBounds(base);assert.equal(bounds.week.toISOString(),"2026-11-08T21:00:00.000Z");assert.equal(bounds.month.toISOString(),"2026-10-31T21:00:00.000Z");
+ await t.test("Kampala period totals count distinct paid subscribers alongside cash receipts",async()=>{
+  const bounds = revenueBounds(base);
+  assert.equal(bounds.today.toISOString(), "2026-11-11T21:00:00.000Z");
+  assert.equal(bounds.week.toISOString(), "2026-11-08T21:00:00.000Z");
+  assert.equal(bounds.month.toISOString(), "2026-10-31T21:00:00.000Z");
+  assert.deepEqual((await members.overview()).subscriptionSummary, {
+    today: { subscribers: 0, revenue: 0 }, week: { subscribers: 0, revenue: 0 }, month: { subscribers: 0, revenue: 0 },
+  });
   const a=await member(),p=await report(a,"FORMREVENUE");await codes.approvePayment(p.id,fields("FORMREVENUE"),"owner");
   const b=await member();assert.equal((await codes.manual({phone:b.phone,planId,network:"airtel",transactionRef:"OWNERREVENUE",amountReceivedUgx:7000,note:"Synthetic owner wallet"},"owner")).status,"created");
   const c=await member(),r=await manual(c);
@@ -104,7 +110,30 @@ test("user management, accounting and retention on restricted MySQL",{timeout:18
    priceUgx:0,amountReceivedUgx:0,createdAt:trialAt,createdBy:"system:registration",activatedAt:trialAt,startsAt:trialAt,endsAt:new Date(clock+2*DAY)}}));
   clock=Date.parse("2026-11-05T21:30:00Z");await manual(await member(),2000);clock=base;
   await db.query(tx=>tx.ownerAuditEvent.create({data:{at:new Date(base),actor:"system",action:"uploads_busy",targetType:"payment",targetId:"ceiling",details:{}}}));
-  const v=await members.overview();assert.equal(v.weekRevenue,15000);assert.equal(v.monthRevenue,17000);assert.equal(v.active,4);assert.equal(v.trials,1);assert.equal(v.busy,1);assert.equal(v.creditHeld,2000);assert.equal(v.creditOwed,0);
+  const v = await members.overview();
+  assert.deepEqual(v.subscriptionSummary, {
+    today: { subscribers: 3, revenue: 15000 }, week: { subscribers: 3, revenue: 15000 }, month: { subscribers: 4, revenue: 17000 },
+  });
+  assert.equal(v.active,4);assert.equal(v.trials,1);assert.equal(v.busy,1);assert.equal(v.creditHeld,2000);assert.equal(v.creditOwed,0);
+
+  clock = +bounds.today - 1;
+  await manual(await member(), 1000);
+  const walletMember = await member();
+  const topup = await payments.submit(walletMember, { purpose: "topup", topUpUgx: 5000, payerPhone: walletMember.phone,
+    network: "mtn", transactionId: "TOPUPREVENUE", accepted: true }, jpeg());
+  assert.equal(topup.status, "saved");
+  const topupRow = await db.query(tx => tx.paymentSubmission.findUniqueOrThrow({ where: { reference: topup.reference.slice(1) } }));
+  assert.equal((await codes.approvePayment(topupRow.id, fields("TOPUPREVENUE"), "owner")).status, "credited");
+  clock = +bounds.today;
+  await manual(a, 1000);
+  clock = base;
+  assert.deepEqual((await members.overview()).subscriptionSummary, {
+    today: { subscribers: 3, revenue: 16000 }, week: { subscribers: 4, revenue: 22000 }, month: { subscribers: 5, revenue: 24000 },
+  });
+  assert.equal((await codes.purchaseWithCredit(walletMember, { planId, requestKey: randomUUID(), accepted: true })).status, "created");
+  assert.deepEqual((await members.overview()).subscriptionSummary, {
+    today: { subscribers: 4, revenue: 16000 }, week: { subscribers: 5, revenue: 22000 }, month: { subscribers: 6, revenue: 24000 },
+  });
  });
  await t.test("signed-in devices, blocking and erasure preserve accounting while removing personal data",async()=>{
   const who=await member();await manual(who);const accepted=await sessions.signIn(who.phone,"unknown");assert.ok(await sessions.verify(accepted.token));

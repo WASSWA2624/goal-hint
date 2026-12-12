@@ -45,7 +45,10 @@ test("isolated demo keeps owner screens and analytics available without fabricat
   await seedDemoWorkspace(database, nowMs);
   assert.deepEqual(await counts(), seeded, "restarting does not duplicate visits or financial records");
   const users = createUsers(database), overview = await users.overview();
-  assert.ok(overview.pending >= 0); assert.ok(overview.active >= 0); assert.ok(overview.monthRevenue >= 0);
+  assert.ok(overview.pending >= 0); assert.ok(overview.active >= 0);
+  for (const { subscribers, revenue } of Object.values(overview.subscriptionSummary)) {
+    assert.ok(subscribers >= 0); assert.ok(revenue >= 0);
+  }
   const review = createPaymentReview(database);
   for (const tab of ["pending", "approved", "rejected", "superseded"]) assert.ok(Array.isArray((await review.list(tab)).payments));
   const report = await createAnalyticsReporter(database).report({ from: addReportingDays(today, -29), to: today, compare: "previous", filters: {} });
