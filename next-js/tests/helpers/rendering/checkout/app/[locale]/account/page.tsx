@@ -2,11 +2,13 @@ import { AccountPayments } from "@/components/members/account-payments";
 import { paymentRequestId } from "@/domain/account-navigation";
 import { legacyId, payerPhone, plans, providerId, quote, settings, shulekeeperId, view } from "../../fixture";
 
+const overdueSubmittedAt = new Date(Date.now() - 24 * 60 * 60_000).toISOString();
+
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const parameters = await searchParams;
   const checkout = view();
   const baseline = { ...quote({ purpose: "plan", planId: plans[1]!.id, method: "flw", walletUgx: 0, referralDays: 0, topUpUgx: 0 }),
-    submittedAt: new Date(Date.now() - 24 * 60 * 60_000).toISOString(), endsAt: null, reason: null, revision: 0, reservationUntil: null, reportedUgx: 0,
+    submittedAt: overdueSubmittedAt, endsAt: null, reason: null, revision: 0, reservationUntil: null, reportedUgx: 0,
     verifiedUgx: 0, remainingUgx: 0, excessUgx: 0 };
   checkout.requests = [
     { ...baseline, id: legacyId, reference: "PMAN2", method: "mtn", status: "cancelled", reportedUgx: 2500,

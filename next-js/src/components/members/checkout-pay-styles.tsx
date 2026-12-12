@@ -74,7 +74,7 @@ export const PayPackage = styled(PayTotal)`
   }
   [data-pay-package-part="name"] { overflow-wrap: anywhere; }
   [data-pay-package-part="duration"] {
-    color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-secondary); font-weight: normal;
+    color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-secondary); font-weight: var(--gh-weight-body);
     white-space: nowrap;
   }
   strong { white-space: nowrap; }

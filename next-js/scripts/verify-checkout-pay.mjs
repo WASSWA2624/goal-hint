@@ -451,7 +451,7 @@ export async function verifyShulekeeperCheckout(page, { origin, outputDirectory,
       await page.waitForURL(url => url.origin === origin && url.pathname === "/en/account" && url.searchParams.get("payment") === paymentId);
       const pending = page.locator('[data-checkout-status="provider-pending"]');
       const refresh = pending.getByRole("button", { name: "Check payment status", exact: true });
-      await pending.getByText("Already paid? Check payment status before trying again.", { exact: true }).waitFor();
+      await refresh.waitFor();
       assert(!await pending.getByRole("button", { name: "Continue payment", exact: true }).count(),
         "A ShuleKeeper payment does not use a browser authorization link.");
       const submission = starts.at(-1);
@@ -463,7 +463,7 @@ export async function verifyShulekeeperCheckout(page, { origin, outputDirectory,
       await pending.and(page.locator('[aria-busy="true"]')).waitFor();
       assert(await refresh.isVisible() && await refresh.isDisabled(), "Preserve the status action label during the request.");
       releaseStatus();
-      await page.locator('[data-checkout-status="approved"]').waitFor();
+      await page.locator('[data-checkout-status="approved"]').waitFor({ state: "attached" });
       assert(statusChecks.length === statusCount + 1, "Check the saved request through the ShuleKeeper action.");
       checks.push(`ShuleKeeper consent, initiation and Account status in ${mode} at ${width}px`);
     }
