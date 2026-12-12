@@ -248,7 +248,8 @@ export function createCheckout({ database, config, flutterwave, shulekeeper, sms
 
   async function settleHostedSuccess(tx: Tx, at: Date, account: MemberAccount | null, row: PaymentSubmission,
     existing: { id: string } | null, identity: { provider: string; transactionKey: string; transactionId: string },
-    actor: string, amountUgx: number, paidAt: Date, providerBinding: { providerTransactionId?: string } = {}) {
+    actor: string, amountUgx: number, paidAt: Date) {
+    const providerBinding = row.checkoutProvider === "shulekeeper" ? { providerTransactionId: identity.transactionId } : {};
     const result = { requestId: row.id, status: row.status };
     const receiptId = existing?.id ?? await recordHostedReceipt(tx, row.id, identity, actor, amountUgx, paidAt, at);
     if (row.reservationActive) await tx.paymentSubmission.update({ where: { id: row.id }, data: { reservationActive: false, reservationUntil: null } });
@@ -373,7 +374,7 @@ export function createCheckout({ database, config, flutterwave, shulekeeper, sms
       const existing = await tx.paymentReceipt.findUnique({ where: { provider_transactionKey: key } });
       if (existing && existing.intendedSubmissionId !== row.id) return null;
       return settleHostedSuccess(tx, at, account, row, existing, { ...key, transactionId: payment.id }, actor,
-        payment.amountUgx, payment.paidAt, { providerTransactionId: payment.id });
+        payment.amountUgx, payment.paidAt);
     });
   }
 
