@@ -68,8 +68,9 @@ export async function getMemberServices({ freshSettings = false }: { freshSettin
   const { mode, checkoutReady, checkoutOrigin, secretKey } = policy.flutterwave;
   const flutterwave: Parameters<typeof createCheckout>[0]["flutterwave"] = mode && secretKey
     ? { mode, checkoutReady, hostedOrigin: checkoutOrigin, client: createFlutterwaveClient(secretKey.read(), mode) } : undefined;
-  const { apiKey, checkoutReady: shulekeeperReady } = policy.shulekeeper;
-  const shulekeeper = apiKey && shulekeeperReady ? { client: createShulekeeperClient(apiKey.read()), checkoutReady: true } : undefined;
+  const { apiKey, checkoutReady: shulekeeperReady, mode: shulekeeperMode } = policy.shulekeeper;
+  const shulekeeper = apiKey && shulekeeperReady && shulekeeperMode
+    ? { client: createShulekeeperClient(apiKey.read()), checkoutReady: true, mode: shulekeeperMode } : undefined;
   const settings = database ? settingsServiceFor(database) : null;
   return { ...memberAuthServices(config, keyed ? database : null),
     settings: await (freshSettings ? settings?.currentFresh() : settings?.current()) ?? { settings: null, source: "unavailable" },

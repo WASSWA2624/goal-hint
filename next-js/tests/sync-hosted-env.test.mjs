@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseEnv } from "node:util";
-import { applyConfig, localChanges, patchSettings, verifySeparateCredentials } from "../scripts/sync-hosted-env.mjs";
+import { applyConfig, localChanges, patchSettings, requiresOtherHostedLock, verifyHostedCredentials } from "../scripts/sync-hosted-env.mjs";
 
 const staging = "GOAL_HINT_DEPLOYMENT_ENVIRONMENT=staging\n";
 const production = "GOAL_HINT_DEPLOYMENT_ENVIRONMENT=production\n";
@@ -98,8 +98,8 @@ test("ShuleKeeper sync validates generated keys and binds the webhook to the sel
     const enable = "GOAL_HINT_SHULEKEEPER_ENABLED";
     assert.doesNotThrow(() => localChanges(profile + `${enable}=false\n`, target, [enable], []));
     const activate = () => localChanges(profile + `${enable}=true\n`, target, [enable], []);
-    if (target === "staging") assert.deepEqual(activate(), [{ key: enable, action: "set", value: "true" }]);
-    else assert.throws(activate, { message: `${enable} has an invalid value.` });
+    assert.deepEqual(activate(), [{ key: enable, action: "set", value: "true" }]);
+    assert.throws(() => localChanges(profile + `${enable}=yes\n`, target, [enable], []), { message: `${enable} has an invalid value.` });
     for (const [key, invalid] of [
       [apiKey, syntheticKey.slice(0, -1)], [apiKey, `${syntheticKey.slice(0, -1)}/`], [apiKey, `other_${syntheticKey.slice(4)}`],
       [webhookSecret, "a".repeat(15)], [webhookSecret, "'synthetic with space'"], [webhookSecret, "a".repeat(4097)],
@@ -119,16 +119,69 @@ test("hosted ShuleKeeper credentials and legacy webhook secrets stay separate ac
     { key: "GOAL_HINT_FLUTTERWAVE_WEBHOOK_SECRET", action: "set", value: "synthetic-flutterwave-secret" },
   ];
   for (const { key, value } of changes) {
-    assert.throws(() => verifySeparateCredentials(changes, () => ({ [key]: value })),
+    assert.throws(() => verifyHostedCredentials("staging", changes, staging, () => ({ [key]: value })),
       error => error.message === `${key} must differ across hosted environments.`);
   }
-  assert.doesNotThrow(() => verifySeparateCredentials(changes, () => ({ GOAL_HINT_SHULEKEEPER_API_KEY: `skp_${"b".repeat(64)}` })));
+  assert.doesNotThrow(() => verifyHostedCredentials("staging", changes, staging, () => ({ GOAL_HINT_SHULEKEEPER_API_KEY: `skp_${"b".repeat(64)}` })));
   const changesWithoutCredentialUpdates = [
     { key: "GOAL_HINT_SHULEKEEPER_API_KEY", action: "clear" },
     { key: "GOAL_HINT_SHULEKEEPER_WEBHOOK_SECRET", action: "skip" },
     { key: "GOAL_HINT_SHULEKEEPER_WEBHOOK_URL", action: "set", value: "https://test.goalhint.com/api/payments/shulekeeper/webhook" },
   ];
-  verifySeparateCredentials(changesWithoutCredentialUpdates, () => assert.fail("No other hosted settings are needed"));
+  assert.equal(requiresOtherHostedLock(changes), true);
+  assert.equal(requiresOtherHostedLock(changesWithoutCredentialUpdates), true);
+  verifyHostedCredentials("staging", changesWithoutCredentialUpdates, staging, () => assert.fail("No other hosted settings are needed"));
+});
+
+test("flag-only activation validates the effective settings and compares both retained credentials", () => {
+  const enabled = "GOAL_HINT_SHULEKEEPER_ENABLED";
+  const apiKey = "GOAL_HINT_SHULEKEEPER_API_KEY";
+  const webhookSecret = "GOAL_HINT_SHULEKEEPER_WEBHOOK_SECRET";
+  const webhookUrl = "GOAL_HINT_SHULEKEEPER_WEBHOOK_URL";
+  const activation = [{ key: enabled, action: "set", value: "true" }];
+  assert.equal(requiresOtherHostedLock(activation), true);
+  for (const [profile, target, host] of [[staging, "staging", "test.goalhint.com"], [production, "production", "goalhint.com"]]) {
+    const credentials = {
+      [apiKey]: `skp_${"A".repeat(64)}`,
+      [webhookSecret]: "synthetic-signing-key",
+      [webhookUrl]: `https://${host}/api/payments/shulekeeper/webhook`,
+    };
+    const hosted = Object.entries(credentials).reduce((text, [key, value]) => text + `${key}=${value}\n`, profile);
+    const active = patchSettings(hosted, activation).updated;
+    let reads = 0;
+    verifyHostedCredentials(target, activation, active, () => { reads++; return {}; });
+    assert.equal(reads, 1);
+    for (const key of [apiKey, webhookSecret]) {
+      assert.throws(() => verifyHostedCredentials(target, activation, active, () => ({ [key]: credentials[key] })),
+        { message: `${key} must differ across hosted environments.` });
+    }
+    for (const key of Object.keys(credentials)) {
+      const clearing = [{ key, action: "clear" }];
+      const incomplete = patchSettings(active, clearing).updated;
+      assert.throws(() => verifyHostedCredentials(target, clearing, incomplete, () => assert.fail("Incomplete config should be rejected first")),
+        { message: `${key} is required to enable ShuleKeeper.` });
+    }
+    const wrongHost = host === "goalhint.com" ? "test.goalhint.com" : "goalhint.com";
+    assert.throws(() => verifyHostedCredentials(target, activation, active.replace(credentials[webhookUrl], `https://${wrongHost}/api/payments/shulekeeper/webhook`),
+      () => assert.fail("Invalid config should be rejected first")), { message: `${webhookUrl} has an invalid value.` });
+  }
+});
+
+test("unrelated settings and skipped ShuleKeeper keys do not read or lock the other profile", () => {
+  const changes = [
+    { key: "YOOLA_SMS_SENDER", action: "set", value: "Synthetic" },
+    { key: "GOAL_HINT_SHULEKEEPER_WEBHOOK_SECRET", action: "skip" },
+  ];
+  const enabledProfile = production + "GOAL_HINT_SHULEKEEPER_ENABLED=true\n";
+  const noRead = () => assert.fail("No credentials need cross-environment verification");
+  assert.equal(requiresOtherHostedLock(changes), false);
+  verifyHostedCredentials("production", changes, enabledProfile, noRead);
+  for (const disable of [{ action: "set", value: "false" }, { action: "clear" }]) {
+    const disabling = [{ key: "GOAL_HINT_SHULEKEEPER_ENABLED", ...disable },
+      { key: "GOAL_HINT_SHULEKEEPER_WEBHOOK_SECRET", action: "clear" }];
+    assert.equal(requiresOtherHostedLock(disabling), false);
+    verifyHostedCredentials("production", disabling, patchSettings(enabledProfile, disabling).updated, noRead);
+  }
 });
 
 test("the actual Node dotenv parse protects an unselected value from an ambiguous assignment", () => {

@@ -463,29 +463,36 @@ and settlement in the isolated test database before enabling the production work
 | Private profile | Merchant account | ShuleKeeper callback URL |
 | --- | --- | --- |
 | `.env.test` | Sandbox | `https://test.goalhint.com/api/payments/shulekeeper/webhook` |
-| `.env.production` | Live, after sandbox qualification | `https://goalhint.com/api/payments/shulekeeper/webhook` |
+| `.env.production` | Live | `https://goalhint.com/api/payments/shulekeeper/webhook` |
 
 Generate the merchant key under **Settings → Payment API key** and store it as
 `GOAL_HINT_SHULEKEEPER_API_KEY`. Set the account's HTTPS URL and callback signing
 key under **Settings → Payment callback**. The matching profile fields are
 `GOAL_HINT_SHULEKEEPER_WEBHOOK_URL` and `GOAL_HINT_SHULEKEEPER_WEBHOOK_SECRET`.
-Use a different API key and signing key for each account. [ShuleKeeper Payments merchant portal](https://payments.shulekeeper.com/).
+Use a different API key and signing key for each account. Hosted sync validates
+the complete configuration before enabling checkout and compares credentials
+under both hosted release locks. [ShuleKeeper Payments merchant portal](https://payments.shulekeeper.com/).
 
-Deploy the checkout release with the additive ShuleKeeper migration and leave
-`GOAL_HINT_SHULEKEEPER_ENABLED=false` in `.env.test` while binding the callback.
-Preview the private profile with the following command and add `--apply` after
-reviewing the name-only changes.
+Deploy the checkout release with its payment migrations. Keep
+`GOAL_HINT_SHULEKEEPER_ENABLED=false` in the target profile while binding its
+callback. Preview the private profile with the following command and add
+`--apply` after reviewing the name-only changes. Use `--target production` to
+select `.env.production`.
 
 ```sh
 npm run env:sync -- --target staging --key GOAL_HINT_SHULEKEEPER_API_KEY --key GOAL_HINT_SHULEKEEPER_WEBHOOK_SECRET --key GOAL_HINT_SHULEKEEPER_WEBHOOK_URL
 ```
 
-Verify that an unsigned POST to the staging callback returns HTTP 401. Confirm
-the merchant is backed by the sandbox, then set `GOAL_HINT_SHULEKEEPER_ENABLED=true`
-in `.env.test` and sync that key. Verify a sandbox payment, its signed callback
-and one access grant. Qualify a duplicate delivery against the same payment and
-receipt. Production activation needs separate live credentials and a subsequent
-release. To pause new staging charges, sync `GOAL_HINT_SHULEKEEPER_ENABLED=false`
+Verify that an unsigned POST to the target callback returns HTTP 401. Confirm
+the merchant account matches the target. On production, check published Privacy
+and Terms, an enabled public phone support contact, Paid Access On and an active
+plan. Set `GOAL_HINT_SHULEKEEPER_ENABLED=true` in the target profile, then preview
+and apply that key through `env:sync`. On staging, use an approved sandbox
+payer to verify checkout, the merchant's signed callback and one access grant.
+Replaying the same callback should leave one receipt and one grant. Record
+actual settlement separately from webhook authentication and release checks.
+
+To pause new ShuleKeeper charges, sync `GOAL_HINT_SHULEKEEPER_ENABLED=false`
 while retaining the callback URL and signing key for existing requests.
 
 ### VPS live football worker

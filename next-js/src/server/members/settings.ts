@@ -260,9 +260,10 @@ export function createSettingsService(database: DatabaseRuntime,
       const { flutterwave, shulekeeper } = getRuntimePolicy();
       const businessReceiptEmailConfigured = !!validBusinessReceiptEmail(row?.businessReceiptEmail);
       const flutterwaveAvailable = flutterwave.checkoutReady && businessReceiptEmailConfigured && (flutterwave.mode !== "live" || hasPublicPhoneSupport(settings));
+      const shulekeeperAvailable = shulekeeper.checkoutReady && (shulekeeper.mode !== "live" || hasPublicPhoneSupport(settings));
       return { settings, source, businessReceiptEmailConfigured, environmentFields,
-        checkoutReadiness: checkoutReadiness(settings, { ...facts, flutterwaveAvailable: shulekeeper.checkoutReady || flutterwaveAvailable }),
-        paymentReadiness: paymentReadiness(settings, flutterwave, businessReceiptEmailConfigured, shulekeeper.checkoutReady) };
+        checkoutReadiness: checkoutReadiness(settings, { ...facts, flutterwaveAvailable: shulekeeperAvailable || flutterwaveAvailable }),
+        paymentReadiness: paymentReadiness(settings, flutterwave, businessReceiptEmailConfigured, shulekeeper.checkoutReady ? shulekeeper.mode : null) };
     },
 
     /**

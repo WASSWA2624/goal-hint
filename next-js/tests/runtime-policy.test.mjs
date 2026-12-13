@@ -199,7 +199,7 @@ test("the complete documented environment example parses safely without approval
   assert.equal(policy.scope, "disabled");
   assert.ok(Object.values(policy.capabilities).every((value) => value === false));
   assert.ok(Object.values(policy.secrets).every((value) => value === null));
-  assert.deepEqual(policy.shulekeeper, { apiKey: null, webhookSecret: null, webhookUrl: null, checkoutReady: false });
+  assert.deepEqual(policy.shulekeeper, { mode: "sandbox", apiKey: null, webhookSecret: null, webhookUrl: null, checkoutReady: false });
   function assertUnresolved(value) {
     if (value !== null && typeof value === "object") {
       for (const child of Object.values(value)) assertUnresolved(child);
@@ -555,7 +555,7 @@ test("ShuleKeeper credentials are private and callbacks bind to the selected env
   const path = "/api/payments/shulekeeper/webhook";
   const stage = `https://test.goalhint.com${path}`;
   const live = `https://goalhint.com${path}`;
-  const empty = { apiKey: null, webhookSecret: null, webhookUrl: null, checkoutReady: false };
+  const empty = { mode: null, apiKey: null, webhookSecret: null, webhookUrl: null, checkoutReady: false };
   for (const [target, endpoint, other] of [["staging", stage, live], ["production", live, stage]]) {
     const profile = { ...foundation, GOAL_HINT_SHULEKEEPER_WEBHOOK_URL: endpoint };
     const environment = { NODE_ENV: "production", GOAL_HINT_DEPLOYMENT_ENVIRONMENT: target };
@@ -564,22 +564,28 @@ test("ShuleKeeper credentials are private and callbacks bind to the selected env
     assert.equal(configured.apiKey.read(), profile.GOAL_HINT_SHULEKEEPER_API_KEY);
     assert.equal(configured.webhookSecret.read(), profile.GOAL_HINT_SHULEKEEPER_WEBHOOK_SECRET);
     assert.equal(configured.webhookUrl.read(), endpoint);
+    const mode = target === "production" ? "live" : "sandbox";
+    assert.equal(configured.mode, mode);
     assert.equal(configured.checkoutReady, false);
-    assert.equal(parseRuntimePolicy({ ...environment, ...profile, GOAL_HINT_SHULEKEEPER_ENABLED: "true" }).shulekeeper.checkoutReady, target === "staging");
+    const enabled = { ...environment, ...profile, GOAL_HINT_SHULEKEEPER_ENABLED: "true" };
+    assert.equal(parseRuntimePolicy(enabled).shulekeeper.checkoutReady, true);
+    assert.equal(parseRuntimePolicy({ ...enabled, GOAL_HINT_SHULEKEEPER_API_KEY: "" }).shulekeeper.checkoutReady, false);
     assertDeepFrozen(configured);
     for (const output of [JSON.stringify(configured), inspect(configured, { depth: null })]) {
       assert.ok(Object.values(profile).every(value => !output.includes(value)));
     }
     assert.equal(policy.flutterwave.checkoutReady, false);
-    assert.deepEqual(parseRuntimePolicy(environment).shulekeeper, empty);
+    assert.deepEqual(parseRuntimePolicy(environment).shulekeeper, { ...empty, mode });
 
     for (const invalid of [other, endpoint.replace("https:", "http:"), endpoint.replace("/shulekeeper/", "/flutterwave/"), `${endpoint}?extra=1`, `${endpoint}/`]) {
-      const { webhookSecret, webhookUrl } = parseRuntimePolicy({ ...environment, ...profile, GOAL_HINT_SHULEKEEPER_WEBHOOK_URL: invalid }).shulekeeper;
+      const { webhookSecret, webhookUrl, checkoutReady } = parseRuntimePolicy({ ...enabled, GOAL_HINT_SHULEKEEPER_WEBHOOK_URL: invalid }).shulekeeper;
+      assert.equal(checkoutReady, false);
       assert.equal(webhookSecret, null);
       assert.equal(webhookUrl, null);
     }
     for (const invalid of ["", "a".repeat(15), "invalid whitespace", "a".repeat(4097)]) {
-      const { webhookSecret, webhookUrl } = parseRuntimePolicy({ ...environment, ...profile, GOAL_HINT_SHULEKEEPER_WEBHOOK_SECRET: invalid }).shulekeeper;
+      const { webhookSecret, webhookUrl, checkoutReady } = parseRuntimePolicy({ ...enabled, GOAL_HINT_SHULEKEEPER_WEBHOOK_SECRET: invalid }).shulekeeper;
+      assert.equal(checkoutReady, false);
       assert.equal(webhookSecret, null);
       assert.equal(webhookUrl, null);
     }
@@ -592,6 +598,7 @@ test("ShuleKeeper credentials are private and callbacks bind to the selected env
     assert.equal(development(stage, { GOAL_HINT_SHULEKEEPER_API_KEY: invalid }).apiKey, null);
   }
   assert.equal(development(stage).webhookUrl.read(), stage);
+  assert.equal(development(stage, { GOAL_HINT_SHULEKEEPER_ENABLED: "true" }).checkoutReady, false);
   assert.equal(development(`https://development.example.net${path}`).webhookSecret.read(), foundation.GOAL_HINT_SHULEKEEPER_WEBHOOK_SECRET);
   assert.equal(development(live).webhookUrl, null);
   assert.equal(development(`https://127.0.0.1${path}`).webhookSecret, null);

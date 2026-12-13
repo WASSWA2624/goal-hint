@@ -334,7 +334,7 @@ const flutterwaveSetupMessages: Readonly<Record<FlutterwaveSetupIssue, string>> 
 /** Owner-only details; no receiving account values or provider credentials. */
 export function paymentReadiness(settings: SubscriptionSettings, flutterwave: {
   mode: FlutterwaveMode | null; checkoutIssues: readonly FlutterwaveSetupIssue[];
-}, businessReceiptEmailConfigured: boolean, shulekeeperReady = false): readonly PaymentReadinessItem[] {
+}, businessReceiptEmailConfigured: boolean, shulekeeperMode: "sandbox" | "live" | null = null): readonly PaymentReadinessItem[] {
   const flutterwaveIssues = flutterwave.checkoutIssues.map(issue => flutterwaveSetupMessages[issue]);
   if (!businessReceiptEmailConfigured) flutterwaveIssues.push("A business receipt email is required.");
   if (flutterwave.mode === "live" && !hasPublicPhoneSupport(settings)) flutterwaveIssues.push("A public Call or WhatsApp support contact is required.");
@@ -342,8 +342,9 @@ export function paymentReadiness(settings: SubscriptionSettings, flutterwave: {
     { key: "flutterwave", label: "Flutterwave", detail: flutterwaveIssues.join(" ") ||
       `${flutterwave.mode === "live" ? "Live" : "Sandbox"} settings are ready. Verify collection, webhook delivery and settlement in Flutterwave.` },
   ];
-  if (shulekeeperReady) readiness.push({ key: "shulekeeper", label: "ShuleKeeper",
-    detail: "Sandbox checkout is enabled for eligible registered-number packages." });
+  if (shulekeeperMode) readiness.push({ key: "shulekeeper", label: "ShuleKeeper",
+    detail: shulekeeperMode === "live" && !hasPublicPhoneSupport(settings) ? "A public Call or WhatsApp support contact is required."
+      : `${shulekeeperMode === "live" ? "Live" : "Sandbox"} checkout is enabled for eligible subscription packages.` });
   return readiness;
 }
 

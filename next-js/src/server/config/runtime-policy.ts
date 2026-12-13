@@ -162,7 +162,7 @@ const environmentSchema = z.object({
   GOAL_HINT_FLUTTERWAVE_ENCRYPTION_KEY: paymentSetting.describe("Optional private Flutterwave encryption key for this environment."),
   GOAL_HINT_FLUTTERWAVE_WEBHOOK_SECRET: paymentSetting.describe("Private Flutterwave webhook secret unique to this environment."),
   GOAL_HINT_FLUTTERWAVE_WEBHOOK_URL: paymentSetting.describe("The exact HTTPS Flutterwave webhook address registered for this environment."),
-  GOAL_HINT_SHULEKEEPER_ENABLED: enabled.describe("Enable ShuleKeeper payment initiation in hosted staging after the sandbox account is ready."),
+  GOAL_HINT_SHULEKEEPER_ENABLED: enabled.describe("Enable ShuleKeeper payments after configuring the merchant account and callback for this hosted environment."),
   GOAL_HINT_SHULEKEEPER_API_KEY: paymentSetting.describe("Private ShuleKeeper merchant API key for this environment."),
   GOAL_HINT_SHULEKEEPER_WEBHOOK_SECRET: paymentSetting.describe("Private ShuleKeeper merchant callback key of at least 16 characters, unique to this environment."),
   GOAL_HINT_SHULEKEEPER_WEBHOOK_URL: paymentSetting.describe("The exact HTTPS ShuleKeeper merchant callback address for this environment."),
@@ -381,10 +381,11 @@ function shulekeeperConfig(settings: z.output<typeof environmentSchema>, environ
   const webhookSecret = webhookUrl && callbackKey && callbackKey.length >= 16 ? callbackKey : null;
   const merchantKey = apiKey && /^skp_[A-Za-z0-9_-]{64}$/u.test(apiKey) ? apiKey : null;
   return {
+    mode,
     apiKey: secret(merchantKey),
     webhookSecret: secret(webhookSecret),
     webhookUrl: secret(webhookSecret ? webhookUrl : null),
-    checkoutReady: settings.GOAL_HINT_SHULEKEEPER_ENABLED && hostedOrigin === hostedPaymentOrigins.staging && !!merchantKey && !!webhookSecret,
+    checkoutReady: settings.GOAL_HINT_SHULEKEEPER_ENABLED && hostedOrigin !== null && !!merchantKey && !!webhookSecret,
   };
 }
 

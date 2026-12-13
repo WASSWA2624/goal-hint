@@ -15,6 +15,8 @@ const targets = {
 const flutterwaveWebhookPath = "/api/payments/flutterwave/webhook";
 const flutterwaveWebhookSecretKey = "GOAL_HINT_FLUTTERWAVE_WEBHOOK_SECRET";
 const shulekeeperWebhookPath = "/api/payments/shulekeeper/webhook";
+const shulekeeperEnabledKey = "GOAL_HINT_SHULEKEEPER_ENABLED";
+const shulekeeperWebhookUrlKey = "GOAL_HINT_SHULEKEEPER_WEBHOOK_URL";
 const shulekeeperApiKey = "GOAL_HINT_SHULEKEEPER_API_KEY";
 const shulekeeperWebhookSecretKey = "GOAL_HINT_SHULEKEEPER_WEBHOOK_SECRET";
 const webKeys = new Set([
@@ -27,7 +29,9 @@ const flutterwaveKeys = new Set([
   "GOAL_HINT_FLUTTERWAVE_PUBLIC_KEY", "GOAL_HINT_FLUTTERWAVE_SECRET_KEY", "GOAL_HINT_FLUTTERWAVE_ENCRYPTION_KEY",
   flutterwaveWebhookSecretKey, "GOAL_HINT_FLUTTERWAVE_WEBHOOK_URL",
 ]);
-const shulekeeperKeys = new Set(["GOAL_HINT_SHULEKEEPER_ENABLED", shulekeeperApiKey, shulekeeperWebhookSecretKey, "GOAL_HINT_SHULEKEEPER_WEBHOOK_URL"]);
+const shulekeeperCredentials = [shulekeeperApiKey, shulekeeperWebhookSecretKey];
+const shulekeeperRequiredKeys = [...shulekeeperCredentials, shulekeeperWebhookUrlKey];
+const shulekeeperKeys = new Set([shulekeeperEnabledKey, ...shulekeeperRequiredKeys]);
 const separateHostedCredentials = new Set([flutterwaveWebhookSecretKey, shulekeeperApiKey, shulekeeperWebhookSecretKey]);
 const keyName = /^[A-Z][A-Z0-9_]*$/u;
 const maxBytes = 256 * 1024;
@@ -103,10 +107,10 @@ function validateValue(target, key, value) {
     GOAL_HINT_FLUTTERWAVE_ENCRYPTION_KEY: token.test(value),
     [flutterwaveWebhookSecretKey]: token.test(value),
     GOAL_HINT_FLUTTERWAVE_WEBHOOK_URL: value === `https://${targets[target].host}${flutterwaveWebhookPath}`,
-    GOAL_HINT_SHULEKEEPER_ENABLED: value === "false" || (value === "true" && target === "staging"),
+    [shulekeeperEnabledKey]: value === "false" || value === "true",
     [shulekeeperApiKey]: /^skp_[A-Za-z0-9_-]{64}$/u.test(value),
     [shulekeeperWebhookSecretKey]: value.length >= 16 && token.test(value),
-    GOAL_HINT_SHULEKEEPER_WEBHOOK_URL: value === `https://${targets[target].host}${shulekeeperWebhookPath}`,
+    [shulekeeperWebhookUrlKey]: value === `https://${targets[target].host}${shulekeeperWebhookPath}`,
   };
   ensure(!/[\x00-\x1f\x7f]/u.test(value) && value.length <= 4096 && rules[key] !== false, `${key} has an invalid value.`);
   if (key === "GOAL_HINT_ADMIN_PHONES") {
@@ -339,6 +343,15 @@ export function applyConfig({ paths, originals, updated, verify, write, restart,
 }
 
 const isCredentialUpdate = ({ key, action }) => action === "set" && separateHostedCredentials.has(key);
+const isShulekeeperChange = ({ key, action }) => action !== "skip" && shulekeeperKeys.has(key);
+
+// The effective flag is only known after reading the target under its release lock.
+export function requiresOtherHostedLock(changes) {
+  if (changes.some(isCredentialUpdate)) return true;
+  const disablesShulekeeper = changes.some(({ key, action, value }) => key === shulekeeperEnabledKey
+    && (action === "clear" || (action === "set" && value === "false")));
+  return !disablesShulekeeper && changes.some(isShulekeeperChange);
+}
 
 function otherHostedSettings(environment) {
   const otherEnvironment = environment === "staging" ? "production" : "staging";
@@ -347,12 +360,26 @@ function otherHostedSettings(environment) {
   return parseEnv(envText(readFile(path, { mode: 0o600, privateFile: true })));
 }
 
-export function verifySeparateCredentials(changes, readOtherSettings) {
-  const updates = changes.filter(isCredentialUpdate);
-  if (!updates.length) return;
-  const settings = readOtherSettings();
-  for (const { key, value } of updates) {
-    ensure(value !== settings[key], `${key} must differ across hosted environments.`);
+export function verifyHostedCredentials(environment, changes, updated, readOtherSettings) {
+  const credentials = new Map(changes.filter(isCredentialUpdate).map(({ key, value }) => [key, value]));
+  if (changes.some(isShulekeeperChange)) {
+    const records = assignments(updated);
+    const effective = parseEnv(updated);
+    requireUnique(records, shulekeeperEnabledKey);
+    if (effective[shulekeeperEnabledKey] === "true") {
+      for (const key of shulekeeperRequiredKeys) {
+        requireUnique(records, key);
+        const value = effective[key];
+        ensure(value?.trim(), `${key} is required to enable ShuleKeeper.`);
+        validateValue(environment, key, value);
+      }
+      for (const key of shulekeeperCredentials) credentials.set(key, effective[key]);
+    }
+  }
+  if (!credentials.size) return;
+  const other = readOtherSettings();
+  for (const [key, value] of credentials) {
+    ensure(value !== other[key], `${key} must differ across hosted environments.`);
   }
 }
 
@@ -374,8 +401,8 @@ export function remoteMain(request) {
       }
     }
     const state = hostedFiles(environment, target);
-    verifySeparateCredentials(changes, () => otherHostedSettings(environment));
     const patch = patchSettings(state.settings, changes);
+    verifyHostedCredentials(environment, changes, patch.updated, () => otherHostedSettings(environment));
     const updated = Buffer.from(patch.updated);
     const details = [`Verified ${environment} / ${target.database} / ${state.commit.slice(0, 12)}.`, ...patch.summary];
     if (apply && !updated.equals(state.originals[0])) {
@@ -408,7 +435,7 @@ export function remoteMain(request) {
 function sshRequest(request, identityFile) {
   const target = targets[request.environment];
   // Lock both targets in one order when comparing credentials. Read-only descriptors keep dry runs from creating files.
-  const lockTargets = request.changes.some(isCredentialUpdate) ? Object.values(targets) : [target];
+  const lockTargets = requiresOtherHostedLock(request.changes) ? Object.values(targets) : [target];
   const locks = lockTargets.map((entry) => join(targetPaths(entry).privateDir, ".release.lock"));
   const verifyLocks = locks.map(lock => `test -f ${lock} && test ! -L ${lock}`).join(" && ");
   const holdLocks = locks.map((_, index) => `/usr/bin/flock --exclusive --wait 20 ${9 - index}`).join(" && ");

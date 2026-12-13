@@ -46,7 +46,7 @@ const resendDelayMs = 60_000;
 const verificationFailed = () => fail("The SMS code is invalid or expired. Check the code or request a new one.", "invalid-code");
 const quoteChanged = () => fail("The payable amount or balances changed. Review the updated breakdown and confirm again.", "quote-changed");
 type FlutterwaveCheckout = { client: FlutterwaveClient; checkoutReady: boolean; mode: "sandbox" | "live"; hostedOrigin?: string | null };
-type ShulekeeperCheckout = { client: ShulekeeperClient; checkoutReady: boolean };
+type ShulekeeperCheckout = { client: ShulekeeperClient; checkoutReady: boolean; mode: "sandbox" | "live" };
 type ShulekeeperStart = { selection: unknown; requestKey: unknown; quoteKey: unknown; confirmed: boolean };
 type FlutterwaveAttempt = { selection: unknown; requestKey: unknown; quoteKey: unknown; network?: unknown; origin: string | null };
 type FlutterwaveStart = FlutterwaveAttempt & { confirmed: boolean; returnTo: unknown };
@@ -166,7 +166,7 @@ export function createCheckout({ database, config, flutterwave, shulekeeper, sms
   const hostedOpen = (settings: Parameters<typeof flutterwaveCheckoutPublished>[0]) => !!flutterwave?.checkoutReady
     && flutterwaveCheckoutPublished(settings, config.production === true && flutterwave.mode !== "sandbox");
   const shulekeeperOpen = (settings: SubscriptionSettings | null | undefined, phone?: string | null) =>
-    shulekeeperReady && (phone === undefined || !!validUgandanMobilePhone(phone)) && flutterwaveCheckoutPublished(settings, false);
+    shulekeeperReady && (phone === undefined || !!validUgandanMobilePhone(phone)) && flutterwaveCheckoutPublished(settings, shulekeeper?.mode === "live");
   const usesShulekeeper = (selection: CheckoutSelection) => shulekeeperReady && selection.method === "flw" && selection.purpose === "plan";
   const smsReady = () => !!sms && (sms.configured?.() ?? true);
   async function readCheckout<T>(member: MemberIdentity, read: (context: {

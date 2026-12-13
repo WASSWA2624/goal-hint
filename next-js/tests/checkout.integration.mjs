@@ -196,7 +196,7 @@ test("checkout accounting and concurrent receipt reconciliation on real MySQL", 
       async lookup() { assert.fail("A ShuleKeeper payment must never be verified through direct Flutterwave"); },
     } };
     const legacy = createCheckout({ database, config, now, flutterwave });
-    const service = createCheckout({ database, config, now, flutterwave, shulekeeper: { checkoutReady: true, client } });
+    const service = createCheckout({ database, config, now, flutterwave, shulekeeper: { mode: "sandbox", checkoutReady: true, client } });
     const { businessReceiptEmail } = await database.query(tx => tx.subscriptionSettings.findUniqueOrThrow({ where: { id: 1 } }));
     let oldQuote;
     try {
@@ -243,6 +243,23 @@ test("checkout accounting and concurrent receipt reconciliation on real MySQL", 
     } finally { releaseCreate(); }
     assert.equal((await starting).value.request.status, "approved");
   });
+  await t.test("live ShuleKeeper requires the public phone support used for production Mobile Money", async () => {
+    const who = await member(), selection = select({ method: "flw" });
+    const service = createCheckout({ database, config, now, shulekeeper: { mode: "live", checkoutReady: true,
+      client: { async create() { assert.fail("An unavailable live checkout cannot begin a payment"); } } } });
+    assert.equal((await service.readPurchase(who)).shulekeeperAvailable, false);
+    assert.equal((await service.quote(who, selection)).code, "provider-unavailable");
+    const { contactPhone } = await database.query(tx => tx.subscriptionSettings.findUniqueOrThrow({ where: { id: 1 } }));
+    try {
+      await database.query(tx => tx.subscriptionSettings.update({ where: { id: 1 }, data: { contactPhone: "256700000901" } }));
+      assert.equal((await service.readPurchase(who)).shulekeeperAvailable, true);
+      const quote = await service.quote(who, selection);
+      assert.equal(quote.ok, true, quote.message);
+      assert.equal(quote.value.checkoutProvider, "shulekeeper");
+    } finally {
+      await database.query(tx => tx.subscriptionSettings.update({ where: { id: 1 }, data: { contactPhone } }));
+    }
+  });
   await t.test("ShuleKeeper verifies the alternate number before charging the existing price and funding split", async () => {
     const who = await member(), other = await member();
     await fund(who, 500);
@@ -250,7 +267,7 @@ test("checkout accounting and concurrent receipt reconciliation on real MySQL", 
     const sends = [], messages = [], transactionId = randomUUID();
     const service = createCheckout({ database, config, now,
       sms: { async sendSms(message) { messages.push(message); } },
-      shulekeeper: { checkoutReady: true, client: { async create(charge) { sends.push(charge); return transactionId; } } },
+      shulekeeper: { mode: "sandbox", checkoutReady: true, client: { async create(charge) { sends.push(charge); return transactionId; } } },
     });
     assert.equal((await service.readPurchase(who)).alternatePayerAvailable, true);
     const quote = await service.quote(who, selection);
@@ -289,7 +306,7 @@ test("checkout accounting and concurrent receipt reconciliation on real MySQL", 
     const who = await member(), selection = select({ method: "flw" });
     let sendCount = 0;
     const client = { async create() { sendCount++; throw new Error("Synthetic lost provider response"); } };
-    const service = createCheckout({ database, config, now, shulekeeper: { checkoutReady: true, client } });
+    const service = createCheckout({ database, config, now, shulekeeper: { mode: "sandbox", checkoutReady: true, client } });
     const quote = await service.quote(who, selection);
     const input = { selection, requestKey: randomUUID(), quoteKey: quote.value.quoteKey, confirmed: true };
     const pending = (await service.startShulekeeper(who, input)).value.request;
