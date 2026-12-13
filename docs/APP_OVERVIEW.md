@@ -40,11 +40,11 @@ An eligible member selects an active package in **Subscribe**. **Pay** shows the
 
 | Method | Confirmation |
 | --- | --- |
-| **Goal Hint registered number** | The member chooses MTN Mobile Money or Airtel Money and approves the Flutterwave charge on the number registered to their account. Goal Hint checks the provider transaction, reference, amount and currency before issuing access. |
+| **Goal Hint registered number** | The member authorizes a Mobile Money charge on their registered phone. The existing Flutterwave flow opens its authorization page. The opt-in ShuleKeeper staging flow sends a prompt to the phone and waits for a verified callback before issuing access. |
 | **Pay with another number** | The transfer step shows the receiver and allows eligible wallet funding. The member transfers the remaining amount, adds a transaction message or photo, and enters the sender's number before review. An administrator verifies the transfer and approves it. |
 | **Wallet balance** | The member can fund the full price on the manual transfer step. If manual transfers are unavailable and the balance covers the package, **Pay from wallet** is available under **Pay Using**. Confirmation debits the wallet and issues access together. |
 
-An eligible member can start a new Mobile Money payment while an earlier one is pending. **Account → Payments** keeps each request available for its own status checks and other eligible actions. Subscribe checkout offers **WhatsApp admin** when configured and **Contact Us** otherwise. Registered-number checkout requires the verified owner's private **Business receipt email** from **Admin → Settings → Payments**. [Payment follow-up and configuration](../implementation-docs/payments.md), [wallet funding](../implementation-docs/wallet-and-referrals.md).
+An eligible member can start a new Mobile Money payment while an earlier one is pending. **Account → Payments** keeps each request available for its own status checks and other eligible actions. Subscribe checkout offers **WhatsApp admin** when configured and **Contact Us** otherwise. Direct Flutterwave checkout requires the verified owner's private **Business receipt email** from **Admin → Settings → Payments**. [Payment follow-up and configuration](../implementation-docs/payments.md), [wallet funding](../implementation-docs/wallet-and-referrals.md).
 
 ### When subscription access starts and ends
 
@@ -67,6 +67,7 @@ The verified web archive is promoted through staging and production with the sam
 ## Current boundaries
 
 - **Payments.** The 4 December 2026 checkout, payment management and notices release reached staging and production. The staging sandbox verified a single approved request, receipt and access period. Production verification covered the web release and its public access boundaries. The Subscribe follow-up is implemented in source and awaits deployment. Live collection, settlement and receipt delivery remain unverified. [Payment limits](../implementation-docs/payments.md#implementation-limits), [member payment refinement rollout](../implementation-docs/deployment-and-version-control.md#member-payment-refinement-rollout).
+- **ShuleKeeper migration.** Registered-number checkout and signed callback handling are implemented in source behind a staging-only switch. Hosted sandbox verification and production activation are pending. [Payment settings](../next-js/docs/deployment/how-to-deploy.md#shulekeeper-payment-settings).
 - **Coverage and model evidence.** Fixture coverage, rights and verified evidence govern what appears. Broader period, player and statistic forecasts and new accuracy claims require model qualification. [Prediction gaps](../implementation-docs/prediction-engine.md#gaps-and-limits).
 - **Distribution and device alerts.** The signed Android release has emulator evidence. Physical-device release acceptance, public Windows signing and Apple and Linux release qualification remain open. Payment alerts require applicable credentials and device acceptance. [Native release evidence](../flutter/docs/releases.md), [payment alerts](../next-js/docs/payment-review-alerts.md).
 

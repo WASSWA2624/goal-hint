@@ -44,6 +44,10 @@ export function createCheckoutHandlers(services: MemberServicesSource = getMembe
           origin: flutterwaveCheckoutOrigin(request, services.checkout.flutterwaveMode, services.checkout.flutterwaveHostedOrigin),
         }); break;
         case "check-flutterwave": result = await services.checkout.checkFlutterwave(member!, id); break;
+        case "start-shulekeeper": result = await services.checkout.startShulekeeper(member!, { selection: body.selection,
+          requestKey: body.requestKey, quoteKey: body.quoteKey, confirmed: body.confirmed === true,
+        }); break;
+        case "check-shulekeeper": result = await services.checkout.checkShulekeeper(member!, id); break;
         case "confirm": result = await services.checkout.confirm(member!, body.selection, String(body.requestKey ?? ""), String(body.quoteKey ?? ""), body.confirmed === true, body.proof, image); break;
         case "attach": result = await services.checkout.attach(member!, id, body.proof, image); break;
         case "cancel": result = await services.checkout.cancel(member!, id); break;

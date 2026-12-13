@@ -31,6 +31,22 @@ class CheckoutMigrationTest(unittest.TestCase):
         self.assertIn("'rejected','cancelled'", canonical.read_text(encoding="utf-8"))
         self.assertNotIn("UPDATE PaymentSubmission", canonical.read_text(encoding="utf-8"))
 
+    def test_shulekeeper_overlay_verifies_additive_identity_before_recording_the_migration(self):
+        name = "20261212120000_shulekeeper_checkout"
+        canonical = ROOT / "prisma" / "migrations" / name / "migration.sql"
+        sql = canonical.read_text(encoding="utf-8")
+        overlay = (ROOT / "prisma" / "mariadb" / f"{name}.sql").read_text(encoding="utf-8")
+        self.assertIn(hashlib.sha256(canonical.read_bytes()).hexdigest(), overlay)
+        self.assertLess(overlay.index("verification failed"), overlay.index("INSERT INTO _prisma_migrations"))
+        self.assertIn("already partly installed", overlay)
+        self.assertIn(sql[sql.index("ALTER TABLE"):].replace("DROP CHECK", "DROP CONSTRAINT").strip(), overlay)
+        self.assertIn("providerTransactionId VARCHAR(40) CHARACTER SET ascii COLLATE ascii_bin NULL", sql)
+        self.assertNotIn("transactionId = transactionKey", sql)
+        self.assertIn("allocatedSubmissionId IS NOT NULL OR allocatedAt IS NULL", sql)
+        self.assertIn("allocatedSubmissionId IS NULL OR allocatedSubmissionId = intendedSubmissionId", sql)
+        self.assertNotIn("UPDATE PaymentSubmission", sql)
+        self.assertNotIn("UPDATE PaymentReceipt", sql)
+
     def test_accounting_roles_are_append_only(self):
         grants = (ROOT / "docs" / "deployment" / "payment-checkout-grants.sql").read_text(encoding="utf-8")
         for table in ["ReferralCredit", "PaymentEvent"]:

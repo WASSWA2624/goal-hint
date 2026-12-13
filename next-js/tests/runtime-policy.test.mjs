@@ -191,6 +191,7 @@ test("the complete documented environment example parses safely without approval
     "YOOLA_SMS_API_KEY", "YOOLA_SMS_SENDER",
     "GOAL_HINT_FLUTTERWAVE_PUBLIC_KEY", "GOAL_HINT_FLUTTERWAVE_SECRET_KEY", "GOAL_HINT_FLUTTERWAVE_ENCRYPTION_KEY",
     "GOAL_HINT_FLUTTERWAVE_WEBHOOK_SECRET", "GOAL_HINT_FLUTTERWAVE_WEBHOOK_URL",
+    "GOAL_HINT_SHULEKEEPER_ENABLED", "GOAL_HINT_SHULEKEEPER_API_KEY", "GOAL_HINT_SHULEKEEPER_WEBHOOK_SECRET", "GOAL_HINT_SHULEKEEPER_WEBHOOK_URL",
   ]);
   for (const key of ["NODE_ENV", "GOAL_HINT_PROBABILITY_SUM_TOLERANCE", "GOAL_HINT_CONSISTENCY_TOLERANCE"]) documentedKeys.delete(key);
   assert.deepEqual(Object.keys(env).sort(), [...documentedKeys].sort());
@@ -198,6 +199,7 @@ test("the complete documented environment example parses safely without approval
   assert.equal(policy.scope, "disabled");
   assert.ok(Object.values(policy.capabilities).every((value) => value === false));
   assert.ok(Object.values(policy.secrets).every((value) => value === null));
+  assert.deepEqual(policy.shulekeeper, { apiKey: null, webhookSecret: null, webhookUrl: null, checkoutReady: false });
   function assertUnresolved(value) {
     if (value !== null && typeof value === "object") {
       for (const child of Object.values(value)) assertUnresolved(child);
@@ -543,6 +545,57 @@ test("Flutterwave recognizes only environment-bound credentials and keeps all se
   }
   assert.equal(development(`https://development.example.net${path}`).webhookSecret.read(), "synthetic-development-webhook");
   policyError(() => parseRuntimePolicy({ GOAL_HINT_FLUTTERWAVE_SECRET: "" }), ["GOAL_HINT_*"]);
+});
+
+test("ShuleKeeper credentials are private and callbacks bind to the selected environment", () => {
+  const foundation = {
+    GOAL_HINT_SHULEKEEPER_API_KEY: `skp_${"Ab9_-".repeat(12)}Ax0_`,
+    GOAL_HINT_SHULEKEEPER_WEBHOOK_SECRET: "synthetic-shulekeeper-signing-key",
+  };
+  const path = "/api/payments/shulekeeper/webhook";
+  const stage = `https://test.goalhint.com${path}`;
+  const live = `https://goalhint.com${path}`;
+  const empty = { apiKey: null, webhookSecret: null, webhookUrl: null, checkoutReady: false };
+  for (const [target, endpoint, other] of [["staging", stage, live], ["production", live, stage]]) {
+    const profile = { ...foundation, GOAL_HINT_SHULEKEEPER_WEBHOOK_URL: endpoint };
+    const environment = { NODE_ENV: "production", GOAL_HINT_DEPLOYMENT_ENVIRONMENT: target };
+    const policy = parseRuntimePolicy({ ...environment, ...profile });
+    const configured = policy.shulekeeper;
+    assert.equal(configured.apiKey.read(), profile.GOAL_HINT_SHULEKEEPER_API_KEY);
+    assert.equal(configured.webhookSecret.read(), profile.GOAL_HINT_SHULEKEEPER_WEBHOOK_SECRET);
+    assert.equal(configured.webhookUrl.read(), endpoint);
+    assert.equal(configured.checkoutReady, false);
+    assert.equal(parseRuntimePolicy({ ...environment, ...profile, GOAL_HINT_SHULEKEEPER_ENABLED: "true" }).shulekeeper.checkoutReady, target === "staging");
+    assertDeepFrozen(configured);
+    for (const output of [JSON.stringify(configured), inspect(configured, { depth: null })]) {
+      assert.ok(Object.values(profile).every(value => !output.includes(value)));
+    }
+    assert.equal(policy.flutterwave.checkoutReady, false);
+    assert.deepEqual(parseRuntimePolicy(environment).shulekeeper, empty);
+
+    for (const invalid of [other, endpoint.replace("https:", "http:"), endpoint.replace("/shulekeeper/", "/flutterwave/"), `${endpoint}?extra=1`, `${endpoint}/`]) {
+      const { webhookSecret, webhookUrl } = parseRuntimePolicy({ ...environment, ...profile, GOAL_HINT_SHULEKEEPER_WEBHOOK_URL: invalid }).shulekeeper;
+      assert.equal(webhookSecret, null);
+      assert.equal(webhookUrl, null);
+    }
+    for (const invalid of ["", "a".repeat(15), "invalid whitespace", "a".repeat(4097)]) {
+      const { webhookSecret, webhookUrl } = parseRuntimePolicy({ ...environment, ...profile, GOAL_HINT_SHULEKEEPER_WEBHOOK_SECRET: invalid }).shulekeeper;
+      assert.equal(webhookSecret, null);
+      assert.equal(webhookUrl, null);
+    }
+  }
+
+  const development = (endpoint, overrides = {}) => parseRuntimePolicy({
+    GOAL_HINT_DEPLOYMENT_ENVIRONMENT: "development", ...foundation, GOAL_HINT_SHULEKEEPER_WEBHOOK_URL: endpoint, ...overrides,
+  }).shulekeeper;
+  for (const invalid of ["", "skp_short", `SKP_${"a".repeat(64)}`, `skp_${"a".repeat(65)}`, `skp_${"a".repeat(63)}.`, `${foundation.GOAL_HINT_SHULEKEEPER_API_KEY}\n`]) {
+    assert.equal(development(stage, { GOAL_HINT_SHULEKEEPER_API_KEY: invalid }).apiKey, null);
+  }
+  assert.equal(development(stage).webhookUrl.read(), stage);
+  assert.equal(development(`https://development.example.net${path}`).webhookSecret.read(), foundation.GOAL_HINT_SHULEKEEPER_WEBHOOK_SECRET);
+  assert.equal(development(live).webhookUrl, null);
+  assert.equal(development(`https://127.0.0.1${path}`).webhookSecret, null);
+  assert.deepEqual(parseRuntimePolicy({ NODE_ENV: "production", ...foundation, GOAL_HINT_SHULEKEEPER_WEBHOOK_URL: stage }).shulekeeper, empty);
 });
 
 test("only empty settings masked by the local launcher bypass the unknown-key checks", () => {

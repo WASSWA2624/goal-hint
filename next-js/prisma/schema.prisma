@@ -2297,6 +2297,8 @@ model PaymentSubmission {
   reservationActive    Boolean            @default(false)
   reservationUntil     DateTime?          @db.DateTime(3)
   revision             Int                @default(0) @db.UnsignedInt
+  checkoutProvider     String?            @db.VarChar(16)
+  providerTransactionId String?           @db.VarChar(40)
   checkoutUrl          String?            @db.VarChar(255)
   checkoutUrlExpiresAt DateTime?          @db.DateTime(3)
   checkoutLease        String?            @db.Char(36)
@@ -2309,6 +2311,7 @@ model PaymentSubmission {
   receiptClaims        PaymentReceiptClaim[]
 
   @@unique([id, accountId])
+  @@unique([checkoutProvider, providerTransactionId])
   @@index([claimedTxnKey])
   @@index([status, submittedAt])
   @@index([accountId, submittedAt])

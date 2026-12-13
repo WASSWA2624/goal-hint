@@ -763,12 +763,97 @@ export async function verifyFlutterwaveCheckout(page, { origin, outputDirectory 
   }
 }
 
+/** Exercise registered-number Mobile Money independently of the direct Flutterwave flow. */
+export async function verifyShulekeeperCheckout(page, { origin, outputDirectory } = {}) {
+  origin = fixtureOrigin(origin);
+  const checks = [], payments = [], statusChecks = [];
+  let sequence = 0, currentPayment = null, statusGate = null, releaseStatus;
+  await page.route(endpoint, async intercepted => {
+    const request = intercepted.request();
+    if (request.method() === "GET") return intercepted.fulfill({ json: {
+      flutterwaveAvailable: false, shulekeeperAvailable: true, availableWalletUgx: 0, availableReferralDays: 0,
+      lastMethod: null, requests: currentPayment ? [currentPayment] : [],
+    } });
+    const body = checkoutPayload(request);
+    if (body?.action === "quote") return intercepted.continue();
+    if (body?.action === "start-shulekeeper") {
+      payments.push(body);
+      currentPayment = { ...body.selection, ...paymentSummary, id: body.requestKey, reference: "PTEST-SKP",
+        checkoutProvider: "shulekeeper", status: "provider-pending", checkoutUrl: null };
+      return intercepted.fulfill({ json: { request: currentPayment } });
+    }
+    if (body?.action === "check-shulekeeper" && currentPayment?.id === body.id) {
+      statusChecks.push(body);
+      await statusGate;
+      currentPayment = { ...currentPayment, status: "approved", reportedUgx: 5000, verifiedUgx: 5000, remainingUgx: 0, revision: 1 };
+      return intercepted.fulfill({ json: currentPayment });
+    }
+    return intercepted.fulfill({ status: 400, json: { message: "Unexpected synthetic ShuleKeeper action" } });
+  });
+
+  try {
+    for (const mode of themes) for (const width of [390, 1440]) {
+      currentPayment = null;
+      const startCount = payments.length, statusCount = statusChecks.length;
+      await checkoutPage(page, origin, { mode, width, flutterwave: "0", shulekeeper: "1", direct: "1", scenario: `shulekeeper-${Date.now()}-${++sequence}` });
+      await page.getByText("Synthetic fixture. Never send money.", { exact: true }).waitFor();
+      await page.getByRole("button", { name: /Weekly/u }).click();
+      const shell = page.locator("[data-checkout-pay]");
+      const method = shell.getByRole("radio", { name: registeredLabel, exact: true });
+      await method.check();
+      assert(await method.isEnabled() && await shell.getByRole("radio", { name: manualLabel, exact: true }).isEnabled(),
+        "ShuleKeeper makes registered-number payment available alongside manual payment.");
+      await shell.locator("[data-pay-continue]").filter({ hasText: /^Continue$/u }).click();
+      await assertProgress(page, registeredSteps, "Pay");
+
+      const form = page.getByRole("form", { name: registeredLabel });
+      const pay = form.getByRole("button", { name: "Send payment request", exact: true });
+      const consent = form.getByRole("checkbox", { name: /I accept the Terms/iu });
+      await pay.waitFor();
+      assert(await pay.isDisabled() && !await consent.isChecked(), "Sending the request requires explicit consent.");
+      assert(!await form.getByRole("radio").count() && !await form.getByRole("textbox").count(),
+        "ShuleKeeper needs no network or payer detail entry.");
+      await assertNoRegisteredPhone(shell);
+      await form.getByText("Approve the Mobile Money request on your registered phone.", { exact: true }).waitFor();
+      await form.and(page.locator('form[aria-busy="false"]')).waitFor();
+      await consent.check();
+      assert(await pay.isEnabled(), "Consent and the current quote enable sending the request.");
+      await inspectCheckout(page, "[data-checkout-pay]", `${mode} ${width}px ShuleKeeper registered checkout`);
+      await capturePay(page, outputDirectory, `shulekeeper-${width}-${mode}`);
+
+      await pay.click();
+      const pending = page.locator('[data-checkout-status="provider-pending"]');
+      const refresh = pending.getByRole("button", { name: "Check payment status", exact: true });
+      await refresh.waitFor();
+      assert(new URL(page.url()).origin === origin && new URL(page.url()).searchParams.get("payment") === currentPayment?.id,
+        "Pending payment stays on the checkout site with a refreshable payment ID.");
+      assert(payments.length === startCount + 1 && payments.at(-1)?.confirmed === true && !Object.hasOwn(payments.at(-1), "network"),
+        "The registered checkout sends one confirmed provider request without a network.");
+      await pending.getByText(/Approve the Mobile Money prompt if it appears/u).waitFor();
+      assert(!await pending.getByRole("button", { name: /Resume/u }).count(), "The payment has no external authorization page.");
+      await inspectCheckout(page, '[data-checkout-status="provider-pending"]', `${mode} ${width}px ShuleKeeper status`);
+      statusGate = new Promise(resolve => { releaseStatus = resolve; });
+      await refresh.click();
+      await pending.and(page.locator('[aria-busy="true"]')).waitFor();
+      assert(await refresh.isVisible() && await refresh.isDisabled(), "Status refresh keeps its label visible while loading.");
+      releaseStatus();
+      await page.locator('[data-checkout-status="approved"]').getByRole("heading", { name: "Payment successful" }).waitFor();
+      assert(statusChecks.length === statusCount + 1, "Status refresh checks the same saved ShuleKeeper payment.");
+      checks.push(`ShuleKeeper consent, request, pending status and approval in ${mode} at ${width}px`);
+    }
+    return checks;
+  } finally {
+    releaseStatus?.();
+    await page.unrouteAll({ behavior: "wait" });
+  }
+}
+
 if (import.meta.main) {
   const [origin, playwrightModule, outputDirectory] = process.argv.slice(2);
   const { chromium } = await import(pathToFileURL(playwrightModule).href);
   const browser = await chromium.launch({ channel: "chrome" });
   try {
-    for (const verify of [verifyFlutterwaveCheckout, verifyCheckoutPay]) {
+    for (const verify of [verifyShulekeeperCheckout, verifyFlutterwaveCheckout, verifyCheckoutPay]) {
       const page = await browser.newPage();
       const errors = [];
       page.on("pageerror", error => errors.push(error.message));

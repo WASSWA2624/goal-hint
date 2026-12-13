@@ -36,6 +36,7 @@ export type CheckoutEvidenceCheck = { reuse: "available" | "current" | "own" | "
 export type CheckoutQuote = CheckoutSelection & { quoteKey: string; planName: string; priceUgx: number; durationDays: number;
   amountToSend: number; availableWalletUgx: number; availableReferralDays: number; recipient: string | null; recipientName: string | null };
 export type CheckoutRequest = { id: string; reference: string; status: string; purpose: string; method: string; planId: string | null;
+  checkoutProvider?: "shulekeeper";
   planName: string; priceUgx: number; durationDays: number; walletUgx: number; referralDays: number; amountToSend: number;
   reportedUgx: number; verifiedUgx: number; remainingUgx: number; excessUgx: number; endsAt: string | null;
   reservationUntil: string | null; reason: string | null; revision: number; checkoutUrl?: string | null;
@@ -43,7 +44,8 @@ export type CheckoutRequest = { id: string; reference: string; status: string; p
   canReconfirmWithClosedSales?: boolean;
   receipts: { id: string; transactionId: string; amountUgx: number; paidAt: string; verified: boolean; disputed: boolean; withdrawn: boolean;
     canWithdraw?: boolean }[] };
-export type CheckoutView = { availableWalletUgx: number; availableReferralDays: number; lastMethod: string | null; requests: CheckoutRequest[]; flutterwaveAvailable?: boolean };
+export type CheckoutView = { availableWalletUgx: number; availableReferralDays: number; lastMethod: string | null; requests: CheckoutRequest[];
+  flutterwaveAvailable?: boolean; shulekeeperAvailable?: boolean };
 
 export function canAttachCheckoutProof(request: CheckoutRequest): boolean {
   return (request.method === "mtn" || request.method === "airtel") && !!request.reservationUntil
@@ -70,9 +72,9 @@ export function checkoutRequestLabel(request: CheckoutRequest): string {
   if (request.status === "reversed") return "Payment reversed";
   return checkoutLabels[request.status] ?? "Payment status unavailable";
 }
-export function checkoutMethodAvailable(method: string, balances: Pick<CheckoutView, "availableWalletUgx" | "availableReferralDays" | "flutterwaveAvailable">,
+export function checkoutMethodAvailable(method: string, balances: Pick<CheckoutView, "availableWalletUgx" | "availableReferralDays" | "flutterwaveAvailable" | "shulekeeperAvailable">,
   providers: ManualPaymentSettings) {
-  if (method === "flw") return balances.flutterwaveAvailable === true;
+  if (method === "flw") return balances.shulekeeperAvailable === true || balances.flutterwaveAvailable === true;
   return method === "mtn" || method === "airtel" ? manualPaymentProvider(providers, method).reason === null
     : method === "wallet" ? balances.availableWalletUgx > 0 : method === "referral" && balances.availableReferralDays > 0;
 }

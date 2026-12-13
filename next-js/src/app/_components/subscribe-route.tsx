@@ -85,8 +85,9 @@ export function createSubscribeRoute({ services = () => getMemberServices({ fres
     const eligible = member && !member.blocked && !member.administrator ? member : null;
     const settings = effectiveSubscriptionSettings(resolved.settings.settings, eligible?.paidAccessOverride);
     const salesOpen = subscriptionCheckoutPublished(settings, resolved.config.production);
-    const hostedSalesOpen = !topUp && !!resolved.checkout?.flutterwaveReady
-      && flutterwaveCheckoutPublished(settings, resolved.config.production && resolved.checkout.flutterwaveMode !== "sandbox");
+    const hostedSalesOpen = !topUp && !!resolved.checkout && (resolved.checkout.canStartShulekeeper(settings)
+      || resolved.checkout.flutterwaveReady
+        && flutterwaveCheckoutPublished(settings, resolved.config.production && resolved.checkout.flutterwaveMode !== "sandbox"));
     const checkoutPublished = salesOpen || hostedSalesOpen;
     const alreadyAllowed = administrator || allowsContentWithoutSubscription(resolved.settings, !!eligible, eligible?.paidAccessOverride);
     if (checkoutReturn && !paymentId && !receiptId && !cancelledId && alreadyAllowed) return restoreCheckoutOrigin(locale, checkoutReturn);
@@ -112,7 +113,7 @@ export function createSubscribeRoute({ services = () => getMemberServices({ fres
       redirect(accountPaymentHref(locale, receiptId, returnTo, !!checkoutReturn, fromCheckout));
     }
     const offers = payableCheckoutPlans(plansForSale, salesOpen ? settings : null, salesOpen ? checkoutView?.availableWalletUgx ?? 0 : 0,
-      hostedSalesOpen && checkoutView?.flutterwaveAvailable === true);
+      hostedSalesOpen && (checkoutView?.shulekeeperAvailable === true || checkoutView?.flutterwaveAvailable === true));
     const paymentView = payment.status === "fulfilled" ? payment.value : null;
     const view: PaymentView | null = checkoutView ? { ...paymentView, acceptedTerms: paymentView?.acceptedTerms ?? false,
       status: paymentView?.status ?? null, checkout: checkoutView } : paymentView;

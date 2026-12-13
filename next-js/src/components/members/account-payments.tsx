@@ -32,13 +32,14 @@ import { PaymentNotice, PaymentStatusSupport, type StatusSettings } from "./paym
 import { WizardReview } from "./payment-wizard";
 import { SubscriptionReturn } from "./subscription-return";
 
-type PaymentAction = { action: "check-flutterwave" | "cancel" } | { action: "withdraw"; claimId: string }
+type PaymentAction = { action: "check-flutterwave" | "check-shulekeeper" | "cancel" } | { action: "withdraw"; claimId: string }
   | { action: "reconfirm"; walletUgx: number; referralDays: number; amountToSend: number; confirmed: true };
 
 const openStatuses: readonly string[] = checkoutOpenStatuses;
 const resubmitStatuses = ["rejected", "cancelled", "superseded"];
 const checkoutMutationMessage = {
   "check-flutterwave": "Couldn’t check the payment. Try again shortly.",
+  "check-shulekeeper": "Couldn’t check the payment. Try again shortly.",
   cancel: "Couldn’t cancel the request. Refresh and try again.",
   withdraw: "Couldn’t withdraw the proof. Refresh and check its status.",
   reconfirm: "Couldn’t confirm the request. Check the funding details and try again.",
@@ -189,7 +190,9 @@ export function AccountPayments({ locale, reports, dashboard, contact, phone, re
         </WizardReview>
         {entry.request.reason && <p>{entry.request.reason}</p>}
         {entry.request.method === "flw" ? <FlutterwavePaymentStatus locale={locale} request={entry.request} settings={contact}
-          first={false} busy={busy} checkoutClosed={false} embedded onCheck={() => void change(entry.request!, { action: "check-flutterwave" })} />
+          first={false} busy={busy} checkoutClosed={false} embedded onCheck={() => void change(entry.request!, {
+            action: entry.request!.checkoutProvider === "shulekeeper" ? "check-shulekeeper" : "check-flutterwave",
+          })} />
           : <ManualRequest request={entry.request} locale={locale} contact={contact} returnTo={returnTo}
             direct={direct && entry.id === paymentId} fromCheckout={fromCheckout && entry.id === paymentId} busy={busy}
             salesOpen={salesOpen} referralsOpen={referralsOpen} walletAvailable={checkout?.availableWalletUgx ?? 0}

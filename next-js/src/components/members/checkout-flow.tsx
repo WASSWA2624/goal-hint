@@ -89,7 +89,7 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
   const [readingActive, setReadingActive] = useState(false);
   const [warningsAccepted, setWarningsAccepted] = useState("");
   const [showNew, setShowNew] = useState(false), [submittedId, setSubmittedId] = useState<string | null>(null);
-  const readId = showNew ? null : receiptId ?? cancelledId ?? paymentId;
+  const readId = showNew ? null : submittedId ?? receiptId ?? cancelledId ?? paymentId;
   const submitting = useRef(false), heading = useRef<HTMLHeadingElement>(null);
   const [quoteEpoch, setQuoteEpoch] = useState(0), lastQuote = useRef<DisplayedQuote | null>(null);
   const payQuote = useRef<DisplayedQuote | null>(null);
@@ -106,13 +106,14 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
   const page = useRef("");
   const selectedPlan = plans.find(plan => plan.id === draft.planId);
   const selectedPlanPrice = selectedPlan?.priceUgx ?? 0;
-  const flutterwaveAvailable = !topUp && salesOpen && view.flutterwaveAvailable === true;
+  const shulekeeper = view.shulekeeperAvailable === true;
+  const registeredAvailable = !topUp && salesOpen && (shulekeeper || view.flutterwaveAvailable === true);
   const { step } = draft;
   const manualStep = step === checkoutProviderStep;
   const registeredStep = step === checkoutRegisteredStep;
-  const flutterwave = registeredStep && draft.method === "flw" && flutterwaveAvailable;
+  const registered = registeredStep && draft.method === "flw" && registeredAvailable;
   const wizardStep = manualStep || registeredStep ? 1 : step;
-  const networkAvailable = (method: string) => method === "flw" ? flutterwaveAvailable
+  const networkAvailable = (method: string) => method === "flw" ? registeredAvailable
     : (ordinarySalesOpen || method === "referral") && checkoutMethodAvailable(method, view, settings);
   const normalizeDraft = useCallback((value: CheckoutDraft, balances = view) => {
     if (value.attachingId) return value;
@@ -125,7 +126,7 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
     const picker = separated.step === 1 && separated.purpose === "plan" && manualReady && separated.useWallet
       ? chooseCheckoutMethod({ ...separated, method: separated.method === "wallet" ? separated.mobileMethod ?? "" : separated.method }, "wallet", false, funding, plans)
       : separated;
-    const registeredReady = !topUp && salesOpen && balances.flutterwaveAvailable === true;
+    const registeredReady = !topUp && salesOpen && (balances.shulekeeperAvailable === true || balances.flutterwaveAvailable === true);
     return shareUnchanged<CheckoutDraft>(value, withCheckoutProvider(capCheckoutFunding(picker, funding, plans), providers, balances.lastMethod, registeredReady));
   }, [manualReady, ordinarySalesOpen, plans, salesOpen, settings, topUp, view]);
   function validStep(target: CheckoutDraft["step"], value: CheckoutDraft, screenshot: Blob | null) {
@@ -133,7 +134,7 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
       (checkoutOpenStatuses as readonly string[]).includes(r.status));
     if (value.attachingId && !attaching) return 0;
     const providerUnavailable = target === checkoutProviderStep && (topUp || value.purpose !== "plan" || !manualReady || attaching)
-      || target === checkoutRegisteredStep && (value.purpose !== "plan" || value.method !== "flw" || !flutterwaveAvailable || attaching);
+      || target === checkoutRegisteredStep && (value.purpose !== "plan" || value.method !== "flw" || !registeredAvailable || attaching);
     return restoredCheckoutStep(providerUnavailable || value.method === "flw" && isCheckoutEvidenceStep(target) ? 1 : target, {
       validPackage: attaching || (topUp ? validTopUp(Number(value.topUpUgx))
         : value.purpose !== "plan" || plans.some(plan => plan.id === value.planId)),
@@ -282,12 +283,12 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
   const selectionKey = JSON.stringify(selection());
   const quote = pricedSelection?.selectionKey === selectionKey ? pricedSelection.quote : null;
   const quoteIdentity = JSON.stringify([quoteEpoch, selectionKey, selectedPlan?.priceUgx, selectedPlan?.durationDays]);
-  const reviewQuoteKey = loaded && canStartDraft && (isCheckoutEvidenceStep(draft.step) || flutterwave) && !draft.attachingId
+  const reviewQuoteKey = loaded && canStartDraft && (isCheckoutEvidenceStep(draft.step) || registered) && !draft.attachingId
     ? quoteIdentity : null;
   const quotePending = !!reviewQuoteKey && finishedQuote !== reviewQuoteKey;
   useMobileScreenRefresh({ refresh: () => refresh(false), blocked: () => !loaded || busy || readingActive || quotePending ||
     submitting.current || foregroundRefreshes.current > 0 });
-  const hostedQuote = flutterwave ? quote : null;
+  const hostedQuote = registered ? quote : null;
   useEffect(() => {
     const retry = () => setQuoteEpoch(epoch => epoch + 1);
     window.addEventListener("online", retry);
@@ -419,21 +420,30 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
     setDraft(current => current.requestKey === draft.requestKey ? { ...current, attempted: true } : current);
   }
 
-  async function payWithRegisteredNumber(network: FlutterwaveNetwork) {
-    if (submitting.current || !hostedQuote || quotePending || !draft.accepted) return;
+  async function payWithRegisteredNumber(network?: FlutterwaveNetwork) {
+    if (submitting.current || !hostedQuote || quotePending || !draft.accepted || (!shulekeeper && !network)) return;
     submitting.current = true; setBusy(true); setError("");
     try {
       const current = await confirmQuote();
       rememberSubmission();
-      const result = await send<{ checkoutUrl: string; request: CheckoutRequest }>({ action: "start-flutterwave", selection: selection(),
-        requestKey: draft.requestKey, quoteKey: current.quoteKey, confirmed: true, network,
-        return: subscriptionReturnPath(returnTo) ?? matchesHref(locale) });
-      if (typeof result.checkoutUrl !== "string" || !validFlutterwaveCheckoutUrl(result.checkoutUrl)) throw new Error(m.text("checkout.flutterwave.unavailable"));
+      const result = await send<{ checkoutUrl?: string; request: CheckoutRequest }>({
+        action: shulekeeper ? "start-shulekeeper" : "start-flutterwave", selection: selection(), requestKey: draft.requestKey,
+        quoteKey: current.quoteKey, confirmed: true,
+        ...(shulekeeper ? {} : { network, return: subscriptionReturnPath(returnTo) ?? matchesHref(locale) }),
+      });
+      const link = result.checkoutUrl;
+      if (!shulekeeper && (typeof link !== "string" || !validFlutterwaveCheckoutUrl(link))) throw new Error(m.text("checkout.flutterwave.unavailable"));
       setView(previous => ({ ...previous, requests: [result.request, ...previous.requests.filter(request => request.id !== result.request.id)] }));
       setSubmittedId(result.request.id); setShowNew(false); resetCheckout();
       void refreshMemberSession();
       void refreshNotificationUnread({ afterMutation: true });
-      window.location.assign(result.checkoutUrl);
+      if (!shulekeeper && link) window.location.assign(link);
+      if (shulekeeper) {
+        const url = new URL(window.location.href);
+        url.searchParams.set("payment", result.request.id);
+        writeContextHistory({}, url.pathname + url.search + url.hash, "replace");
+        if (result.request.status === "approved") router.refresh();
+      }
     } catch (e) { setError((e as Error).message); }
     finally { submitting.current = false; setBusy(false); }
   }
@@ -524,7 +534,7 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
   const showForm = loaded && !currentStatus && (attachable || !receiptId && canStartDraft);
   const packageStep = !topUp && draft.step === 0;
   const payStep = !topUp && wizardStep === 1;
-  const registeredProgress = flutterwaveAvailable && draft.purpose === "plan" && !draft.useWallet && (packageStep || payStep && draft.method === "flw");
+  const registeredProgress = registeredAvailable && draft.purpose === "plan" && !draft.useWallet && (packageStep || payStep && draft.method === "flw");
   const manualBackStep = !topUp && draft.purpose === "plan" && external ? checkoutProviderStep : 1;
   const wizardTitle = topUp && wizardStep < 2 ? m.text("credit.topUp")
     : ["Choose your package", draft.purpose === "referral" ? "Redeem earned days" : "Pay for your package", "Payment Details", "Review payment"][wizardStep]!;
@@ -576,7 +586,7 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
         onCheck={async () => {
           if (busy) return;
           setBusy(true); setError("");
-          try { await send({ action: "check-flutterwave", id: currentStatus.id }); await refresh(); }
+          try { await send({ action: currentStatus.checkoutProvider === "shulekeeper" ? "check-shulekeeper" : "check-flutterwave", id: currentStatus.id }); await refresh(); }
           catch (e) { setError((e as Error).message); } finally { setBusy(false); }
         }} error={error} /> :
       <CheckoutPanel id="report">
@@ -622,12 +632,12 @@ export function CheckoutFlow({ locale, settings, plans, account, initialView, to
       </EarnedDaysRedemption> : <CheckoutPay locale={locale} plan={packageSummary} settings={settings} manualStep={manualStep}
         registeredStep={registeredStep} method={draft.method} useWallet={draft.useWallet}
         walletUgx={Number(draft.walletUgx)} availableWalletUgx={view.availableWalletUgx}
-        flutterwaveAvailable={flutterwaveAvailable} showRegisteredUnavailable={!flutterwaveAvailable} ordinarySalesOpen={ordinarySalesOpen}
+        flutterwaveAvailable={registeredAvailable} showRegisteredUnavailable={!registeredAvailable} ordinarySalesOpen={ordinarySalesOpen}
         lastProvider={view.lastMethod} disabled={busy} onMethodChange={chooseMethod} onChangePackage={() => goBack(0)}
         onChooseRegistered={() => selectMobileMoney("registered")} onChooseManual={() => selectMobileMoney("manual")}
         onBackToPay={() => goBack(1)} onContinue={() => void next()}>
-        {flutterwave ? <CheckoutRegisteredPayment locale={locale} accepted={draft.accepted} onBack={() => goBack(1)}
-          onAccept={accepted => update({ accepted })} busy={busy} quoteReady={!!hostedQuote} quotePending={quotePending}
+        {registered ? <CheckoutRegisteredPayment locale={locale} accepted={draft.accepted} onBack={() => goBack(1)}
+          onAccept={accepted => update({ accepted })} busy={busy} quoteReady={!!hostedQuote} quotePending={quotePending} shulekeeper={shulekeeper}
           onRetry={() => { setError(""); setQuoteEpoch(epoch => epoch + 1); }} onPay={network => void payWithRegisteredNumber(network)} />
           : (manualStep || draft.method === "wallet") && <PaymentDestination availableWalletUgx={view.availableWalletUgx} selection={selection()}
             settings={settings} plans={plans} quoteEpoch={quoteEpoch} displayed={payQuote} />}

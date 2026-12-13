@@ -52,31 +52,33 @@ function CheckoutNetworks({ label, name, selected, disabled, settings, onChange 
   </PayProviders>;
 }
 
-export function CheckoutRegisteredPayment({ locale, accepted, onAccept, busy, quoteReady, quotePending, onBack, onRetry, onPay }: {
+export function CheckoutRegisteredPayment({ locale, accepted, onAccept, busy, quoteReady, quotePending, shulekeeper, onBack, onRetry, onPay }: {
   locale: string;
   accepted: boolean;
   onAccept: (accepted: boolean) => void;
   busy: boolean;
   quoteReady: boolean;
   quotePending: boolean;
+  shulekeeper: boolean;
   onBack: () => void;
   onRetry: () => void;
-  onPay: (network: FlutterwaveNetwork) => void;
+  onPay: (network?: FlutterwaveNetwork) => void;
 }) {
   const m = createMessages(locale);
   const [network, setNetwork] = useState<FlutterwaveNetwork | "">("");
-  const canContinue = !busy && !quotePending && quoteReady && accepted && !!network;
+  const canContinue = !busy && !quotePending && quoteReady && accepted && (shulekeeper || !!network);
   return <PayDirectForm aria-label={m.text("checkout.flutterwave.method")} noValidate aria-busy={busy || quotePending}
     onSubmit={event => {
       event.preventDefault();
-      if (canContinue) onPay(network);
+      if (canContinue) onPay(shulekeeper ? undefined : network || undefined);
     }}>
-    <CheckoutNetworks label={m.text("checkout.flutterwave.network")} name="network" selected={network} disabled={busy}
-      onChange={value => { setNetwork(value); onAccept(false); }} />
+    {shulekeeper ? <p>{m.text("checkout.shulekeeper.instructions")}</p> : <CheckoutNetworks label={m.text("checkout.flutterwave.network")} name="network" selected={network} disabled={busy}
+      onChange={value => { setNetwork(value); onAccept(false); }} />}
     <Assent><input type="checkbox" required disabled={busy} checked={accepted} onChange={event => onAccept(event.currentTarget.checked)} />
       <span>{m.text("checkout.flutterwave.acceptTerms")} <a href={informationHref("terms", locale)} target="_blank" rel="noopener">{m.text("account.terms")}</a>.</span>
     </Assent>
-    <CheckoutStepActions onBack={onBack} disabled={busy} advanceDisabled={!canContinue} label={m.text("subscribe.wizard.continue")} />
+    <CheckoutStepActions onBack={onBack} disabled={busy} advanceDisabled={!canContinue}
+      label={m.text(shulekeeper ? "checkout.shulekeeper.send" : "subscribe.wizard.continue")} />
     {!quoteReady && !quotePending && <Button type="button" variant="secondary" disabled={busy} onClick={onRetry}>{m.text("checkout.flutterwave.retryQuote")}</Button>}
   </PayDirectForm>;
 }

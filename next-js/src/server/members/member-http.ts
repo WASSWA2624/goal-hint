@@ -23,6 +23,7 @@ import { createAccountNotifications, type AccountNotificationsService } from "./
 import { createReferralReviews, type ReferralReviews } from "./referral-reviews.ts";
 import { createCheckout, type Checkout } from "./checkout.ts";
 import { createFlutterwaveClient } from "./flutterwave.ts";
+import { createShulekeeperClient } from "./shulekeeper.ts";
 import { getRuntimePolicy } from "../config/runtime-policy.ts";
 import { createPasswordRecovery, type PasswordRecovery } from "./password-recovery.ts";
 import { createMemberCommunity, type MemberCommunity } from "./member-community.ts";
@@ -62,9 +63,12 @@ export async function getMemberAuthServices(source = getAnalyticsServices): Prom
 export async function getMemberServices({ freshSettings = false }: { freshSettings?: boolean } = {}): Promise<MemberServices> {
   const { database, config } = await getAnalyticsServices();
   const keyed = memberKeyAvailable(config);
-  const { mode, checkoutReady, checkoutOrigin, secretKey } = getRuntimePolicy().flutterwave;
+  const policy = getRuntimePolicy();
+  const { mode, checkoutReady, checkoutOrigin, secretKey } = policy.flutterwave;
   const flutterwave: Parameters<typeof createCheckout>[0]["flutterwave"] = mode && secretKey
     ? { mode, checkoutReady, hostedOrigin: checkoutOrigin, client: createFlutterwaveClient(secretKey.read(), mode) } : undefined;
+  const { apiKey, checkoutReady: shulekeeperReady } = policy.shulekeeper;
+  const shulekeeper = apiKey && shulekeeperReady ? { client: createShulekeeperClient(apiKey.read()), checkoutReady: true } : undefined;
   const settings = database ? settingsServiceFor(database) : null;
   return { ...memberAuthServices(config, keyed ? database : null),
     settings: await (freshSettings ? settings?.currentFresh() : settings?.current()) ?? { settings: null, source: "unavailable" },
@@ -78,7 +82,7 @@ export async function getMemberServices({ freshSettings = false }: { freshSettin
     referralReviews: database && keyed ? createReferralReviews({ database, config }) : null,
     passwordRecovery: database && keyed ? createPasswordRecovery({ database, config }) : null,
     community: database && keyed ? createMemberCommunity({ database }) : null,
-    checkout: database && keyed ? createCheckout({ database, config, ...(flutterwave ? { flutterwave } : {}) }) : null,
+    checkout: database && keyed ? createCheckout({ database, config, ...(flutterwave ? { flutterwave } : {}), ...(shulekeeper ? { shulekeeper } : {}) }) : null,
     offer: database ? () => readOffer(database) : null };
 }
 

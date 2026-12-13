@@ -27,8 +27,9 @@ export function FlutterwavePaymentStatus({ locale, request, settings, first, bus
   whatsappOnly?: boolean;
 }) {
   const m = createMessages(locale);
-  const [title, description] = copy[request.status as keyof typeof copy] ?? copy["provider-pending"];
+  const [title, statusDescription] = copy[request.status as keyof typeof copy] ?? copy["provider-pending"];
   const pending = request.status === "provider-pending";
+  const description = pending && request.checkoutProvider === "shulekeeper" ? "checkout.shulekeeper.pending" : statusDescription;
   const failed = request.status === "rejected";
   const checkable = pending || request.status === "cancelled";
   const resume = checkable && request.checkoutUrl && validFlutterwaveCheckoutUrl(request.checkoutUrl) ? request.checkoutUrl : null;

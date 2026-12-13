@@ -24,6 +24,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
     availableReferralDays: amount(parameters.earnedDays, 365, current.availableReferralDays),
     lastMethod: parameters.lastProvider === "mtn" || parameters.lastProvider === "airtel" ? parameters.lastProvider : current.lastMethod,
     flutterwaveAvailable,
+    shulekeeperAvailable: parameters.shulekeeper === "1",
     ...(scenario ? { requests: providerPayment ? [providerPayment] : [] } : {}) };
   const scenarioSettings = { ...settings,
     mtnEnabled: settings.mtnEnabled && parameters.disabledProvider !== "mtn" && parameters.disabledProvider !== "both",

@@ -2,7 +2,7 @@ const checkoutUnavailable = "Couldn’t complete this action. Try again.";
 
 function providerActionError(action: string, code: unknown, status: number) {
   if (status === 429) return "Too many attempts. Try again in a minute.";
-  if (action === "check-flutterwave") return "Couldn’t check payment status. Try again.";
+  if (action === "check-flutterwave" || action === "check-shulekeeper") return "Couldn’t check payment status. Try again.";
   if (code === "provider-closed") return "This payment is closed. Check its status or start a new purchase.";
   if (code === "quote-changed" || code === "balance-changed") return "The amount changed. Check the new total and try again.";
   return "Couldn’t open payment. Try again.";
@@ -20,7 +20,7 @@ export async function sendCheckout<T>(body: Record<string, unknown>, image: Blob
     const selection = body.selection;
     const registeredQuote = action === "quote" && typeof selection === "object" && selection !== null
       && "method" in selection && selection.method === "flw";
-    if (action === "start-flutterwave" || action === "check-flutterwave" || registeredQuote) {
+    if (action === "start-flutterwave" || action === "start-shulekeeper" || action === "check-flutterwave" || action === "check-shulekeeper" || registeredQuote) {
       throw new Error(providerActionError(action, result?.code, response.status));
     }
     throw new Error(typeof result?.message === "string" ? result.message : checkoutUnavailable);

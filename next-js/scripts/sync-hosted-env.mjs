@@ -14,6 +14,9 @@ const targets = {
 };
 const flutterwaveWebhookPath = "/api/payments/flutterwave/webhook";
 const flutterwaveWebhookSecretKey = "GOAL_HINT_FLUTTERWAVE_WEBHOOK_SECRET";
+const shulekeeperWebhookPath = "/api/payments/shulekeeper/webhook";
+const shulekeeperApiKey = "GOAL_HINT_SHULEKEEPER_API_KEY";
+const shulekeeperWebhookSecretKey = "GOAL_HINT_SHULEKEEPER_WEBHOOK_SECRET";
 const webKeys = new Set([
   "YOOLA_SMS_API_KEY", "YOOLA_SMS_SENDER",
   "GOAL_HINT_ADMIN_PHONES", "GOAL_HINT_ADMIN_PASSWORD",
@@ -24,6 +27,8 @@ const flutterwaveKeys = new Set([
   "GOAL_HINT_FLUTTERWAVE_PUBLIC_KEY", "GOAL_HINT_FLUTTERWAVE_SECRET_KEY", "GOAL_HINT_FLUTTERWAVE_ENCRYPTION_KEY",
   flutterwaveWebhookSecretKey, "GOAL_HINT_FLUTTERWAVE_WEBHOOK_URL",
 ]);
+const shulekeeperKeys = new Set(["GOAL_HINT_SHULEKEEPER_ENABLED", shulekeeperApiKey, shulekeeperWebhookSecretKey, "GOAL_HINT_SHULEKEEPER_WEBHOOK_URL"]);
+const separateHostedCredentials = new Set([flutterwaveWebhookSecretKey, shulekeeperApiKey, shulekeeperWebhookSecretKey]);
 const keyName = /^[A-Z][A-Z0-9_]*$/u;
 const maxBytes = 256 * 1024;
 const wait = new Int32Array(new SharedArrayBuffer(4));
@@ -77,7 +82,7 @@ function requireUnique(records, key) {
 
 function validateSelection(target, key, action) {
   ensure(keyName.test(key), "Select environment keys by their exact uppercase names.");
-  ensure(webKeys.has(key) || flutterwaveKeys.has(key), `${key} cannot be changed by this command for ${target}.`);
+  ensure(webKeys.has(key) || flutterwaveKeys.has(key) || shulekeeperKeys.has(key), `${key} cannot be changed by this command for ${target}.`);
   ensure(action !== "clear" || key !== "GOAL_HINT_ANALYTICS_SECRET", `${key} cannot be cleared by this command.`);
 }
 
@@ -96,8 +101,12 @@ function validateValue(target, key, value) {
     GOAL_HINT_FLUTTERWAVE_PUBLIC_KEY: flutterwaveKey("FLWPUBK"),
     GOAL_HINT_FLUTTERWAVE_SECRET_KEY: flutterwaveKey("FLWSECK"),
     GOAL_HINT_FLUTTERWAVE_ENCRYPTION_KEY: token.test(value),
-    GOAL_HINT_FLUTTERWAVE_WEBHOOK_SECRET: token.test(value),
+    [flutterwaveWebhookSecretKey]: token.test(value),
     GOAL_HINT_FLUTTERWAVE_WEBHOOK_URL: value === `https://${targets[target].host}${flutterwaveWebhookPath}`,
+    GOAL_HINT_SHULEKEEPER_ENABLED: value === "false" || (value === "true" && target === "staging"),
+    [shulekeeperApiKey]: /^skp_[A-Za-z0-9_-]{64}$/u.test(value),
+    [shulekeeperWebhookSecretKey]: value.length >= 16 && token.test(value),
+    GOAL_HINT_SHULEKEEPER_WEBHOOK_URL: value === `https://${targets[target].host}${shulekeeperWebhookPath}`,
   };
   ensure(!/[\x00-\x1f\x7f]/u.test(value) && value.length <= 4096 && rules[key] !== false, `${key} has an invalid value.`);
   if (key === "GOAL_HINT_ADMIN_PHONES") {
@@ -329,16 +338,22 @@ export function applyConfig({ paths, originals, updated, verify, write, restart,
   }
 }
 
-const webhookSecretUpdate = (changes) => changes.find(({ key, action }) => key === flutterwaveWebhookSecretKey && action === "set");
+const isCredentialUpdate = ({ key, action }) => action === "set" && separateHostedCredentials.has(key);
 
-function verifySeparateWebhookSecret(environment, changes) {
-  const update = webhookSecretUpdate(changes);
-  if (!update) return;
+function otherHostedSettings(environment) {
   const otherEnvironment = environment === "staging" ? "production" : "staging";
   const other = targets[otherEnvironment];
   const path = join(targetPaths(other).privateDir, other.file);
-  const settings = parseEnv(envText(readFile(path, { mode: 0o600, privateFile: true })));
-  ensure(update.value !== settings[flutterwaveWebhookSecretKey], `${flutterwaveWebhookSecretKey} must differ across hosted environments.`);
+  return parseEnv(envText(readFile(path, { mode: 0o600, privateFile: true })));
+}
+
+export function verifySeparateCredentials(changes, readOtherSettings) {
+  const updates = changes.filter(isCredentialUpdate);
+  if (!updates.length) return;
+  const settings = readOtherSettings();
+  for (const { key, value } of updates) {
+    ensure(value !== settings[key], `${key} must differ across hosted environments.`);
+  }
 }
 
 export function remoteMain(request) {
@@ -359,7 +374,7 @@ export function remoteMain(request) {
       }
     }
     const state = hostedFiles(environment, target);
-    verifySeparateWebhookSecret(environment, changes);
+    verifySeparateCredentials(changes, () => otherHostedSettings(environment));
     const patch = patchSettings(state.settings, changes);
     const updated = Buffer.from(patch.updated);
     const details = [`Verified ${environment} / ${target.database} / ${state.commit.slice(0, 12)}.`, ...patch.summary];
@@ -392,8 +407,8 @@ export function remoteMain(request) {
 
 function sshRequest(request, identityFile) {
   const target = targets[request.environment];
-  // Lock both targets in one order when comparing webhook secrets. Read-only descriptors keep dry runs from creating files.
-  const lockTargets = webhookSecretUpdate(request.changes) ? Object.values(targets) : [target];
+  // Lock both targets in one order when comparing credentials. Read-only descriptors keep dry runs from creating files.
+  const lockTargets = request.changes.some(isCredentialUpdate) ? Object.values(targets) : [target];
   const locks = lockTargets.map((entry) => join(targetPaths(entry).privateDir, ".release.lock"));
   const verifyLocks = locks.map(lock => `test -f ${lock} && test ! -L ${lock}`).join(" && ");
   const holdLocks = locks.map((_, index) => `/usr/bin/flock --exclusive --wait 20 ${9 - index}`).join(" && ");
@@ -426,6 +441,7 @@ function main() {
     console.log("Reads next-js/.env.test for staging or next-js/.env.production for production. Dry-run is the default.");
     console.log(`Web keys: ${[...webKeys].join(", ")}`);
     console.log(`Flutterwave keys (sandbox for staging, live for production): ${[...flutterwaveKeys].join(", ")}`);
+    console.log(`ShuleKeeper keys (separate staging and production credentials): ${[...shulekeeperKeys].join(", ")}`);
     return;
   }
   ensure(Object.hasOwn(targets, values.target), "Use --target staging or --target production.");

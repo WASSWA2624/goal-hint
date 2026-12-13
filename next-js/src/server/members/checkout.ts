@@ -25,6 +25,7 @@ import { takeMemberLimit, memberRateRules } from "./rate-limit.ts";
 import { flutterwaveReference, flutterwaveSessionMinutes, flutterwaveTransactionId, validFlutterwaveCheckoutUrl, type FlutterwaveClient } from "./flutterwave.ts";
 import { flutterwaveReturnUrl } from "./flutterwave-navigation.ts";
 import { flutterwaveNetwork, validFlutterwaveAuthorizationUrl, type FlutterwaveMode } from "../../domain/flutterwave-checkout.ts";
+import { shulekeeperReference, shulekeeperTransactionId, type ShulekeeperClient, type ShulekeeperPayment } from "./shulekeeper.ts";
 
 type Tx = Prisma.TransactionClient;
 type Result<T> = { ok: true; value: T } | { ok: false; message: string; code?: string };
@@ -33,25 +34,29 @@ const open = (status: string) => (checkoutOpenStatuses as readonly string[]).inc
 const claimsSelect = { id: true, amountUgx: true, paidAt: true, receipt: true, withdrawn: true } as const;
 const hostedSessionMs = flutterwaveSessionMinutes * 60_000;
 const hostedPending = "provider-pending";
-const providerActor = "flutterwave";
 type FlutterwaveCheckout = { client: FlutterwaveClient; checkoutReady: boolean; mode: "sandbox" | "live"; hostedOrigin?: string | null };
-type FlutterwaveStart = { selection: unknown; requestKey: unknown; quoteKey: unknown; confirmed: boolean; network: unknown; returnTo: unknown; origin: string | null };
+type ShulekeeperCheckout = { client: ShulekeeperClient; checkoutReady: boolean };
+type RegisteredStart = { selection: unknown; requestKey: unknown; quoteKey: unknown; confirmed: boolean };
+type FlutterwaveStart = RegisteredStart & { network: unknown; returnTo: unknown; origin: string | null };
 type FlutterwavePreparation = { row: PaymentSubmission; lease: null } | { row: PaymentSubmission; lease: string; phone: string; receiptEmail: string };
 const flutterwaveUnavailable = () => fail("Flutterwave is unavailable for this purchase.", "provider-unavailable");
+const shulekeeperUnavailable = () => fail("Payment with your registered number is unavailable for this purchase.", "provider-unavailable");
 const requestKeyConflict = () => fail("Start a new purchase for these payment choices.", "request-key-conflict");
 
 function hostedLink(row: PaymentSubmission, at: Date, mode?: FlutterwaveMode): string | null {
-  return row.method === "flw" && row.status !== "approved" && row.status !== "reversed" && row.checkoutUrl && row.checkoutUrlExpiresAt && row.checkoutUrlExpiresAt > at
+  return row.method === "flw" && row.checkoutProvider !== "shulekeeper" && row.status !== "approved" && row.status !== "reversed"
+    && row.checkoutUrl && row.checkoutUrlExpiresAt && row.checkoutUrlExpiresAt > at
     && validFlutterwaveCheckoutUrl(row.checkoutUrl, mode) ? row.checkoutUrl : null;
 }
 
 function hostedExpired(row: PaymentSubmission, at: Date): boolean {
-  return row.method === "flw" && row.status === hostedPending && !hostedLink(row, at) && !(row.checkoutLeaseUntil && row.checkoutLeaseUntil > at);
+  return row.method === "flw" && row.checkoutProvider !== "shulekeeper" && row.status === hostedPending
+    && !hostedLink(row, at) && !(row.checkoutLeaseUntil && row.checkoutLeaseUntil > at);
 }
 
 export function activeHostedCheckoutWhere(accountId: string, at: Date): Prisma.PaymentSubmissionWhereInput {
   return { accountId, method: "flw", status: { in: [hostedPending, "cancelled", "rejected"] },
-    OR: [{ checkoutUrlExpiresAt: { gt: at } }, { checkoutLeaseUntil: { gt: at } }] };
+    OR: [{ checkoutProvider: "shulekeeper", status: hostedPending }, { checkoutUrlExpiresAt: { gt: at } }, { checkoutLeaseUntil: { gt: at } }] };
 }
 
 export async function paymentEvent(tx: Tx, submissionId: string, action: string, actor: string, at: Date,
@@ -107,6 +112,7 @@ async function requestView(tx: Tx, row: PaymentSubmission, at = new Date(), host
       ? row.rejectText : null,
     canReconfirmWithClosedSales: claims.some(c => !c.withdrawn && c.receipt.verifiedAt && !c.receipt.disputed
       && c.receipt.intendedSubmissionId === row.id && !c.receipt.allocatedSubmissionId),
+    ...(row.checkoutProvider === "shulekeeper" ? { checkoutProvider: "shulekeeper" as const } : {}),
     ...(row.method === "flw" ? { checkoutUrl: hostedMode ? hostedLink(row, at, hostedMode) : null } : {}), revision: row.revision,
     receipts: claims.map(c => ({ id: c.id, transactionId: c.receipt.transactionId,
       amountUgx: c.amountUgx, paidAt: c.paidAt.toISOString(), verified: !!c.receipt.verifiedAt,
@@ -121,9 +127,35 @@ async function currentMember(tx: Tx, member: MemberIdentity, at: Date) {
     && session.authenticatedAt && !session.passwordResetAt && session.expiresAt > at && !member.administrator ? account : null;
 }
 
-export function createCheckout({ database, config, flutterwave, now = Date.now }: {
-  database: DatabaseRuntime; config: Pick<AnalyticsConfig, "key"> & Partial<Pick<AnalyticsConfig, "production">>; flutterwave?: FlutterwaveCheckout; now?: () => number;
+async function approveProviderPayment(tx: Tx, row: PaymentSubmission, account: MemberAccount | null, at: Date,
+  payment: { provider: "flw" | "skp"; transactionId: string; paidAt: Date }) {
+  if (!account?.phone || account.blockedAt || account.erasedAt || row.purpose !== "plan" || !row.durationDays) return false;
+  const { provider, transactionId, paidAt } = payment;
+  const actor = provider === "skp" ? "shulekeeper" : "flutterwave";
+  // The receipt key column's collation folds case, so hash opaque ShuleKeeper IDs before claiming the slot.
+  const transactionKey = provider === "skp" ? createHash("sha256").update(transactionId).digest("hex").slice(0, 40) : transactionId;
+  const key = { provider, transactionKey };
+  if (await tx.paymentReceipt.findUnique({ where: { provider_transactionKey: key } })) return false;
+  const receiptId = randomUUID();
+  await tx.paymentReceipt.create({ data: { ...key, id: receiptId, transactionId, verifiedAt: at, verifiedBy: actor,
+    amountUgx: row.priceUgx, receivedAt: paidAt, intendedSubmissionId: row.id, allocatedSubmissionId: row.id, allocatedAt: at } });
+  await tx.paymentReceiptClaim.create({ data: { id: randomUUID(), submissionId: row.id, receiptId, amountUgx: row.priceUgx, paidAt, createdAt: at } });
+  await createAccessPeriod(tx, account, { source: "payment", paymentSubmissionId: row.id, planId: row.planId,
+    planName: row.planName, priceUgx: row.priceUgx, durationDays: row.durationDays, termsVersion: row.termsVersion }, actor, at, { appendAfterCurrent: true });
+  await tx.paymentSubmission.update({ where: { id: row.id }, data: { status: "approved", decidedAt: at, decidedBy: actor,
+    network: "flw", transactionRef: transactionId, amountReceivedUgx: row.priceUgx, rejectReason: null, rejectText: null,
+    ...(provider === "skp" ? { providerTransactionId: transactionId } : {}),
+    checkoutUrl: null, checkoutUrlExpiresAt: null, checkoutLease: null, checkoutLeaseUntil: null, revision: { increment: 1 } } });
+  await paymentEvent(tx, row.id, "approved", actor, at, undefined, receiptId, { receivedUgx: row.priceUgx });
+  return true;
+}
+
+export function createCheckout({ database, config, flutterwave, shulekeeper, now = Date.now }: {
+  database: DatabaseRuntime; config: Pick<AnalyticsConfig, "key"> & Partial<Pick<AnalyticsConfig, "production">>;
+  flutterwave?: FlutterwaveCheckout; shulekeeper?: ShulekeeperCheckout; now?: () => number;
 }) {
+  const shulekeeperReady = shulekeeper?.checkoutReady ?? false;
+  const registeredUnavailable = shulekeeperReady ? shulekeeperUnavailable : flutterwaveUnavailable;
   const run = <T>(fn: (tx: Tx, at: Date) => Promise<T>) => accessCodeTransaction(database, tx => fn(tx, new Date(now())));
   const effectiveSettings = (settings: SubscriptionSettings, paidAccessOverride: boolean) =>
     effectiveSubscriptionSettings(settingsServiceFor(database).withConfiguredSupport(settings), paidAccessOverride);
@@ -138,9 +170,13 @@ export function createCheckout({ database, config, flutterwave, now = Date.now }
   const hostedOpen = (settings: Parameters<typeof flutterwaveCheckoutPublished>[0], phone?: string | null) =>
     !!flutterwave?.checkoutReady && (phone === undefined || !!validUgandanMobilePhone(phone)) &&
     flutterwaveCheckoutPublished(settings, config.production === true && flutterwave.mode !== "sandbox");
+  const shulekeeperOpen = (settings: SubscriptionSettings | null | undefined, phone?: string | null) =>
+    shulekeeperReady && (phone === undefined || !!validUgandanMobilePhone(phone)) && flutterwaveCheckoutPublished(settings, false);
   async function quote(tx: Tx, selection: CheckoutSelection, settings: SubscriptionSettings, account: Pick<MemberAccount, "id" | "phone">,
     receiptEmailConfigured = false): Promise<Result<CheckoutQuote>> {
-    if (selection.method === "flw" && (!receiptEmailConfigured || !hostedOpen(settings, account.phone))) return flutterwaveUnavailable();
+    const shulekeeperQuote = selection.method === "flw" && shulekeeperReady;
+    if (selection.method === "flw" && !(shulekeeperQuote ? shulekeeperOpen(settings, account.phone)
+      : receiptEmailConfigured && hostedOpen(settings, account.phone))) return registeredUnavailable();
     if (selection.method !== "flw" && !newCheckoutOpen(settings, selection.purpose)) return fail("Subscriptions are not open yet.");
     const accountId = account.id;
     const balances = await checkoutBalances(tx, accountId);
@@ -151,7 +187,7 @@ export function createCheckout({ database, config, flutterwave, now = Date.now }
       || selection.purpose !== "plan" && selection.purpose !== "referral" && selection.method === "referral") return fail("Check the package and payment method.");
     const priceUgx = plan?.priceUgx ?? (selection.purpose === "topup" ? selection.topUpUgx : 0);
     if (selection.method === "flw" && (selection.purpose !== "plan" || selection.walletUgx !== 0 || selection.referralDays !== 0 || priceUgx < 1))
-      return flutterwaveUnavailable();
+      return registeredUnavailable();
     if (selection.walletUgx > priceUgx || selection.walletUgx > balances.availableWalletUgx || selection.referralDays > balances.availableReferralDays)
       return fail("Your available balance changed. Check the funding breakdown and confirm again.", "balance-changed");
     const { amountToSend } = fundingAmounts(priceUgx, selection.walletUgx);
@@ -163,7 +199,8 @@ export function createCheckout({ database, config, flutterwave, now = Date.now }
     const value = { ...selection, ...balances, priceUgx, durationDays: plan?.durationDays ?? 0,
       planName: plan?.name ?? (selection.purpose === "referral" ? "Referral days" : "Account credit"), amountToSend,
       recipient: provider?.number ?? null, recipientName: provider?.name ?? null };
-    return { ok: true, value: { ...value, quoteKey: config.key("checkout-quote", JSON.stringify([accountId, value])) } };
+    const quoteContents = shulekeeperQuote ? [accountId, value, "shulekeeper"] : [accountId, value];
+    return { ok: true, value: { ...value, quoteKey: config.key("checkout-quote", JSON.stringify(quoteContents)) } };
   }
 
   async function reserveImage(tx: Tx, image: Buffer | null, at: Date) {
@@ -254,7 +291,7 @@ export function createCheckout({ database, config, flutterwave, now = Date.now }
   async function reconcileFlutterwave(reference: string, transactionId?: string): Promise<{ requestId: string; status: string } | null> {
     if (!flutterwave || !flutterwaveReference.safeParse(reference).success) return null;
     const candidate = await database.query(tx => tx.paymentSubmission.findUnique({ where: { id: reference } }));
-    if (!candidate || candidate.method !== "flw" || candidate.workflowVersion !== 2) return null;
+    if (!candidate || candidate.method !== "flw" || candidate.workflowVersion !== 2 || candidate.checkoutProvider === "shulekeeper") return null;
     const current = { requestId: candidate.id, status: hostedExpired(candidate, new Date(now())) ? "cancelled" : candidate.status };
     if (candidate.status === "approved" || candidate.status === "reversed") return current;
     const verified = await flutterwave.client.verify(reference, transactionId);
@@ -265,9 +302,11 @@ export function createCheckout({ database, config, flutterwave, now = Date.now }
     if (verifiedStatus !== "successful" && !failureStatus) return current;
     return run(async (tx, at) => {
       const account = await lockMemberAccount(tx, candidate.accountId);
+      const providerActor = "flutterwave";
       await lockSettings(tx, providerActor, at);
       const row = await tx.paymentSubmission.findUnique({ where: { id: candidate.id } });
-      if (!row || row.method !== "flw" || row.accountId !== candidate.accountId || row.priceUgx !== verified.amountUgx) return null;
+      if (!row || row.method !== "flw" || row.accountId !== candidate.accountId || row.priceUgx !== verified.amountUgx
+        || row.checkoutProvider === "shulekeeper") return null;
       const result = { requestId: row.id, status: row.status };
       if (row.status === "approved" || row.status === "reversed") return result;
       if (failureStatus) {
@@ -282,34 +321,47 @@ export function createCheckout({ database, config, flutterwave, now = Date.now }
         }
         return { ...result, status: failureStatus };
       }
-      if (!account?.phone || account.blockedAt || account.erasedAt || row.purpose !== "plan" || !row.durationDays) return result;
-      const key = { provider: "flw", transactionKey: verified.id };
-      const existing = await tx.paymentReceipt.findUnique({ where: { provider_transactionKey: key } });
-      if (existing) return result;
-      const paidAt = verified.paidAt ?? at, receiptId = randomUUID();
-      await tx.paymentReceipt.create({ data: { ...key, id: receiptId, transactionId: verified.id, verifiedAt: at, verifiedBy: providerActor,
-        amountUgx: row.priceUgx, receivedAt: paidAt, intendedSubmissionId: row.id, allocatedSubmissionId: row.id, allocatedAt: at } });
-      await tx.paymentReceiptClaim.create({ data: { id: randomUUID(), submissionId: row.id, receiptId, amountUgx: row.priceUgx, paidAt, createdAt: at } });
-      await createAccessPeriod(tx, account, { source: "payment", paymentSubmissionId: row.id, planId: row.planId,
-        planName: row.planName, priceUgx: row.priceUgx, durationDays: row.durationDays, termsVersion: row.termsVersion }, providerActor, at, { appendAfterCurrent: true });
-      await tx.paymentSubmission.update({ where: { id: row.id }, data: { status: "approved", decidedAt: at, decidedBy: providerActor, network: "flw",
-        transactionRef: verified.id, amountReceivedUgx: row.priceUgx, rejectReason: null, rejectText: null,
-        checkoutUrl: null, checkoutUrlExpiresAt: null, checkoutLease: null, checkoutLeaseUntil: null, revision: { increment: 1 } } });
-      await paymentEvent(tx, row.id, "approved", providerActor, at, undefined, receiptId, { receivedUgx: row.priceUgx });
-      return { ...result, status: "approved" };
+      const approved = await approveProviderPayment(tx, row, account, at, { provider: "flw", transactionId: verified.id, paidAt: verified.paidAt ?? at });
+      return approved ? { ...result, status: "approved" } : result;
+    });
+  }
+
+  async function reconcileShulekeeper(payment: ShulekeeperPayment): Promise<{ requestId: string; status: string } | null> {
+    const phone = validUgandanMobilePhone(payment.phone);
+    if (!phone || payment.currency !== "UGX" || !shulekeeperReference.safeParse(payment.reference).success
+      || !shulekeeperTransactionId.safeParse(payment.id).success || !Number.isFinite(+payment.paidAt)) return null;
+    const candidate = await database.query(tx => tx.paymentSubmission.findUnique({ where: { id: payment.reference }, select: { accountId: true, checkoutProvider: true } }));
+    if (candidate?.checkoutProvider !== "shulekeeper") return null;
+    return run(async (tx, at) => {
+      const account = await lockMemberAccount(tx, candidate.accountId);
+      await lockSettings(tx, "shulekeeper", at);
+      const row = await tx.paymentSubmission.findUnique({ where: { id: payment.reference } });
+      if (!row || row.accountId !== candidate.accountId || row.checkoutProvider !== "shulekeeper" || row.priceUgx !== payment.amountUgx
+        || row.providerTransactionId && row.providerTransactionId !== payment.id || row.payerPhone && row.payerPhone !== phone) return null;
+      const result = { requestId: row.id, status: row.status };
+      if (row.status === "approved" || row.status === "reversed") return row.transactionRef === payment.id ? result : null;
+      if (row.status !== hostedPending || row.payerPhone !== phone) return null;
+      const bound = await tx.paymentSubmission.findFirst({ where: { checkoutProvider: "shulekeeper", providerTransactionId: payment.id }, select: { id: true } });
+      if (bound && bound.id !== row.id) return null;
+      const approved = await approveProviderPayment(tx, row, account, at, { provider: "skp", transactionId: payment.id, paidAt: payment.paidAt });
+      return approved ? { ...result, status: "approved" } : null;
     });
   }
 
   return Object.freeze({
     flutterwaveMode: flutterwave?.mode ?? null,
-    flutterwaveReady: flutterwave?.checkoutReady ?? false,
+    flutterwaveReady: !shulekeeperReady && (flutterwave?.checkoutReady ?? false),
     flutterwaveHostedOrigin: flutterwave?.hostedOrigin ?? null,
+    shulekeeperReady,
     reconcileFlutterwave,
+    reconcileShulekeeper,
+    canStartShulekeeper: shulekeeperOpen,
     async canStartFlutterwave(settings: SubscriptionSettings | null | undefined, phone?: string | null): Promise<boolean> {
-      return hostedOpen(settings, phone) && !!validBusinessReceiptEmail(await settingsServiceFor(database).readBusinessReceiptEmail().catch(() => null));
+      return !shulekeeperReady && hostedOpen(settings, phone)
+        && !!validBusinessReceiptEmail(await settingsServiceFor(database).readBusinessReceiptEmail().catch(() => null));
     },
     async startFlutterwave(member: MemberIdentity, input: FlutterwaveStart): Promise<Result<{ checkoutUrl: string; request: CheckoutRequest }>> {
-      if (!flutterwave?.checkoutReady || !input.origin) return fail("Flutterwave checkout is unavailable.", "provider-unavailable");
+      if (shulekeeperReady || !flutterwave?.checkoutReady || !input.origin) return fail("Flutterwave checkout is unavailable.", "provider-unavailable");
       const parsed = checkoutSelectionSchema.safeParse(input.selection);
       const requestKey = flutterwaveReference.safeParse(input.requestKey);
       const network = flutterwaveNetwork.safeParse(input.network);
@@ -326,7 +378,7 @@ export function createCheckout({ database, config, flutterwave, now = Date.now }
         const previous = await tx.paymentSubmission.findUnique({ where: { requestKey: requestKey.data } });
         if (previous) {
           if (previous.accountId !== account.id) return fail("Request unavailable.");
-          if (previous.method !== selection.method || previous.purpose !== selection.purpose || previous.planId !== selection.planId
+          if (previous.checkoutProvider === "shulekeeper" || previous.method !== selection.method || previous.purpose !== selection.purpose || previous.planId !== selection.planId
             || selection.walletUgx !== 0 || selection.referralDays !== 0 || selection.topUpUgx !== 0) return requestKeyConflict();
           const started = await tx.paymentEvent.findFirst({ where: { submissionId: previous.id, action: "provider_checkout_started" }, select: { details: true } });
           const details = started?.details;
@@ -382,7 +434,7 @@ export function createCheckout({ database, config, flutterwave, now = Date.now }
     async checkFlutterwave(member: MemberIdentity, id: string): Promise<Result<CheckoutRequest>> {
       if (!flutterwave || !flutterwaveReference.safeParse(id).success) return fail("Flutterwave request unavailable.");
       const owned = await run(async (tx, at) => !!await currentMember(tx, member, at) && !!await tx.paymentSubmission.findFirst({
-        where: { id, accountId: member.accountId, method: "flw" }, select: { id: true },
+        where: { id, accountId: member.accountId, method: "flw", checkoutProvider: null }, select: { id: true },
       }) && await takeMemberLimit(tx, config, { purpose: "flutterwave-check", value: member.accountId, maximum: 12, windowMs: 60_000 }, at));
       if (!owned) return fail("Flutterwave request unavailable.");
       try { await reconcileFlutterwave(id); }
@@ -392,6 +444,72 @@ export function createCheckout({ database, config, flutterwave, now = Date.now }
         const row = await tx.paymentSubmission.findUnique({ where: { id } });
         if (!row || row.accountId !== member.accountId) return fail("Flutterwave request unavailable.");
         return { ok: true, value: await requestView(tx, row, at) };
+      });
+    },
+    async startShulekeeper(member: MemberIdentity, input: RegisteredStart): Promise<Result<{ request: CheckoutRequest }>> {
+      if (!shulekeeper?.checkoutReady) return shulekeeperUnavailable();
+      const parsed = checkoutSelectionSchema.safeParse(input.selection);
+      const requestKey = shulekeeperReference.safeParse(input.requestKey);
+      if (!parsed.success || parsed.data.method !== "flw" || !requestKey.success || !input.confirmed) return fail("Check the package and terms.");
+      const selection = parsed.data;
+      type Preparation = { row: PaymentSubmission; phone: string | null };
+      const ready = await run(async (tx, at): Promise<Result<Preparation>> => {
+        const account = await currentMember(tx, member, at);
+        if (!account?.phone) return fail(authCopy.loginAgain);
+        const previous = await tx.paymentSubmission.findUnique({ where: { requestKey: requestKey.data } });
+        if (previous) {
+          if (previous.accountId !== account.id) return fail("Request unavailable.");
+          if (previous.checkoutProvider !== "shulekeeper" || previous.purpose !== selection.purpose || previous.planId !== selection.planId
+            || selection.walletUgx !== 0 || selection.referralDays !== 0 || selection.topUpUgx !== 0) return requestKeyConflict();
+          return { ok: true, value: { row: previous, phone: null } };
+        }
+        const phone = validUgandanMobilePhone(account.phone);
+        if (!phone) return shulekeeperUnavailable();
+        if (!await takeMemberLimit(tx, config, { purpose: "shulekeeper-start", value: account.id, maximum: 6, windowMs: 60_000 }, at))
+          return fail("Too many payment attempts. Try again in a minute.");
+        const settings = await checkoutSettings(tx, at, account.paidAccessOverride);
+        await expire(tx, account.id, at);
+        const quoted = await quote(tx, selection, settings, account);
+        if (!quoted.ok) return quoted;
+        const q = quoted.value;
+        if (q.quoteKey !== input.quoteKey) return fail("The payable amount or payment method changed. Review the updated breakdown and confirm again.", "quote-changed");
+        const row = await tx.paymentSubmission.create({ data: { id: randomUUID(), requestKey: requestKey.data, reference: newReference().slice(2),
+          source: "checkout", workflowVersion: 2, accountId: account.id, purpose: "plan", planId: q.planId, planName: q.planName,
+          priceUgx: q.priceUgx, durationDays: q.durationDays, method: "flw", claimedNetwork: "flw", claimedAmountUgx: q.priceUgx,
+          checkoutProvider: "shulekeeper", payerPhone: phone, status: hostedPending, submittedAt: at,
+          submittedSessionHash: member.tokenHash, termsVersion: termsNotice.reviewedOn, acceptedAt: at } });
+        await paymentEvent(tx, row.id, "provider_checkout_started", "member", at, undefined, undefined, { provider: "shulekeeper" });
+        return { ok: true, value: { row, phone } };
+      });
+      if (!ready.ok) return ready;
+
+      const { row, phone } = ready.value;
+      let acceptedId: string | null = null;
+      if (phone) {
+        try {
+          const transaction = shulekeeperTransactionId.safeParse(await shulekeeper.client.create({ reference: row.id, amountUgx: row.priceUgx, phone }));
+          if (transaction.success) acceptedId = transaction.data;
+        } catch { /* The charge may have reached the provider. Keep the saved attempt pending for its callback. */ }
+      }
+      return run(async (tx, at) => {
+        const account = await lockMemberAccount(tx, row.accountId);
+        if (!account) return fail("Request unavailable.");
+        if (acceptedId) {
+          await lockSettings(tx, "shulekeeper", at);
+          const bound = await tx.paymentSubmission.findFirst({ where: { checkoutProvider: "shulekeeper", providerTransactionId: acceptedId }, select: { id: true } });
+          if (!bound) await tx.paymentSubmission.updateMany({ where: { id: row.id, checkoutProvider: "shulekeeper", providerTransactionId: null },
+            data: { providerTransactionId: acceptedId } });
+        }
+        const saved = await tx.paymentSubmission.findUniqueOrThrow({ where: { id: row.id } });
+        return { ok: true, value: { request: await requestView(tx, saved, at) } };
+      });
+    },
+    async checkShulekeeper(member: MemberIdentity, id: string): Promise<Result<CheckoutRequest>> {
+      if (!shulekeeperReference.safeParse(id).success) return fail("Request unavailable.");
+      return run(async (tx, at) => {
+        if (!await currentMember(tx, member, at)) return fail("Request unavailable.");
+        const row = await tx.paymentSubmission.findFirst({ where: { id, accountId: member.accountId, checkoutProvider: "shulekeeper" } });
+        return row ? { ok: true, value: await requestView(tx, row, at) } : fail("Request unavailable.");
       });
     },
     async checkEvidence(member: MemberIdentity, input: unknown) {
@@ -428,13 +546,14 @@ export function createCheckout({ database, config, flutterwave, now = Date.now }
       });
     },
     async read(member: MemberIdentity, paymentId?: string): Promise<CheckoutView | null> {
-      const state = flutterwave?.checkoutReady ? await settingsServiceFor(database).currentCheckout() : null;
+      const state = flutterwave?.checkoutReady || shulekeeperReady ? await settingsServiceFor(database).currentCheckout() : null;
       return run(async (tx, at) => {
         const account = await currentMember(tx, member, at);
         if (!account) return null;
-        const hostedAvailable = !!state
-          && hostedOpen(effectiveSubscriptionSettings(state.settings, account.paidAccessOverride), account.phone);
-        const flutterwaveAvailable = hostedAvailable && state.businessReceiptEmailConfigured;
+        const settings = state ? effectiveSubscriptionSettings(state.settings, account.paidAccessOverride) : null;
+        const hostedAvailable = hostedOpen(settings, account.phone);
+        const flutterwaveAvailable = !shulekeeperReady && hostedAvailable && state?.businessReceiptEmailConfigured;
+        const shulekeeperAvailable = shulekeeperOpen(settings, account.phone);
         await expire(tx, member.accountId, at);
         const rows = await tx.paymentSubmission.findMany({ where: { accountId: member.accountId, workflowVersion: 2 }, orderBy: [{ submittedAt: "desc" }, { id: "desc" }], take: 20 });
         const exactId = paymentRequestId(paymentId);
@@ -449,6 +568,7 @@ export function createCheckout({ database, config, flutterwave, now = Date.now }
         });
         return { ...await checkoutBalances(tx, member.accountId), lastMethod: last?.method ?? last?.network ?? null,
           ...(flutterwaveAvailable ? { flutterwaveAvailable } : {}),
+          ...(shulekeeperAvailable ? { shulekeeperAvailable } : {}),
           requests: await Promise.all(rows.map(row => requestView(tx, row, at, hostedAvailable ? flutterwave?.mode : undefined))) };
       });
     },
@@ -458,7 +578,7 @@ export function createCheckout({ database, config, flutterwave, now = Date.now }
         const account = await currentMember(tx, member, at);
         if (!account) return fail(authCopy.loginAgain);
         await expire(tx, account.id, at);
-        if (parsed.data.method === "flw") {
+        if (parsed.data.method === "flw" && !shulekeeperReady) {
           const { settings, receiptEmail } = await flutterwaveSettings(tx, at, account.paidAccessOverride);
           return quote(tx, parsed.data, settings, account, !!receiptEmail);
         }
