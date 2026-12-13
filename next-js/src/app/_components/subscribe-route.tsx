@@ -80,7 +80,7 @@ export function createSubscribeRoute({ services = () => getMemberServices({ fres
     if (approvalId) {
       const payment = eligible ? await resolved.checkout?.checkShulekeeper(eligible, approvalId).catch(() => null) : null;
       const contact = { contactPhone: settings?.contactPhone ?? null, whatsappPhone: settings?.whatsappPhone ?? null,
-        supportContacts: settings?.supportContacts, supportEmail: null };
+        supportContacts: settings?.supportContacts ?? null, supportEmail: null };
       return <PublicShell locale={locale} showAccount><SubscribeLayout>
         <SubscribeIntro locale={locale} />
         <MemberNavigationRecovery expectedPhone={eligible?.phone ?? null} />
