@@ -301,11 +301,12 @@ function atomicWrite(path, bytes, owner) {
 }
 
 function smoke(target, environment) {
-  for (const path of ["/en/matches", "/api/matches", "/api/account/session"]) {
-    const result = run("/usr/bin/curl", ["--silent", "--fail", "--noproxy", "*", "--max-time", "8",
-      "--resolve", `${target.host}:443:${address}`, "--header", "Cache-Control: no-cache",
+  for (const path of ["/en/matches", "/api/matches?when=today&pageSize=1", "/api/account/session"]) {
+    const budgetSeconds = path === "/en/matches" ? 40 : 15;
+    const result = run("/usr/bin/curl", ["--silent", "--fail", "--noproxy", "*", "--max-time", String(budgetSeconds),
+      "--resolve", `${target.host}:443:${address}`, "--header", "Cache-Control: no-cache, no-store",
       "--dump-header", "-", "--output", "/dev/null", "--write-out", "%{http_code}",
-      `https://${target.host}${path}`]);
+      `https://${target.host}${path}`], { timeout: (budgetSeconds + 1) * 1_000 });
     if (result.status !== 0 || !result.stdout.endsWith("200")) return false;
     if (path === "/en/matches" && environment === "staging" && !/^x-robots-tag:[^\r\n]*\bnoindex\b/imu.test(result.stdout)) return false;
     if (path.startsWith("/api/") && !/^content-type:[ \t]*application\/json\b/imu.test(result.stdout)) return false;

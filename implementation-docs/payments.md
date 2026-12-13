@@ -73,6 +73,6 @@ The **Subscriptions and revenue** card in Admin Overview pairs paid subscriber c
 
 ## Implementation limits
 
-Staging passed the ShuleKeeper callback authentication probes. Settlement from an actual merchant payment and production activation remain unverified. [Staging and live settings](../next-js/docs/deployment/how-to-deploy.md#shulekeeper-payment-settings).
+Staging passed ShuleKeeper callback authentication probes. Production has live checkout enabled, and the live merchant has the production callback URL saved. Settlement from an actual merchant payment remains unverified. [Staging and live settings](../next-js/docs/deployment/how-to-deploy.md#shulekeeper-payment-settings).
 
 The Subscribe follow-up reached staging and production on 10 December 2026. Hosted checks covered web deployment and public access rules. Isolated tests with simulated providers verified both payment routes, SMS verification, independent pending requests and same-key retries. Earlier staging verified a registered-number sandbox payment. Handset delivery, live collection and provider receipt delivery still require separate evidence. Provider-side refunds and chargebacks remain outside the integration. [Subscribe rollout](deployment-and-version-control.md#subscribe-checkout-follow-up-rollout), [staging qualification](../next-js/docs/deployment/automatic-checkout-qualification.md), [prior sandbox verification](deployment-and-version-control.md#classic-checkout-staging-qualification), [legacy reversal guards](../next-js/src/server/members/access-codes.ts).
