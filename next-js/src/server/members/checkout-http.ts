@@ -7,7 +7,14 @@ export function createCheckoutHandlers(services: MemberServicesSource = getMembe
   return {
     GET: memberRoute(async ({ request, services, member }) => {
       const query = new URL(request.url).searchParams;
-      const value = query.get("scope") === "purchase" ? await services.checkout?.readPurchase(member!)
+      const scope = query.get("scope");
+      if (scope === "shulekeeper-status") {
+        if (member!.blocked) return json({ message: "Checkout is unavailable." }, 403);
+        if (!services.checkout) return json({ message: "Checkout is unavailable." }, 503);
+        const status = await services.checkout.checkShulekeeper(member!, query.get("payment") ?? "");
+        return status.ok ? json(status.value) : json({ message: status.message }, 404);
+      }
+      const value = scope === "purchase" ? await services.checkout?.readPurchase(member!)
         : await services.checkout?.read(member!, query.get("payment") ?? undefined);
       return value ? json(value) : json({ message: "Checkout is unavailable." }, 503);
     }, { services, access: "account" }),

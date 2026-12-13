@@ -224,6 +224,7 @@ test("checkout accounting and concurrent receipt reconciliation on real MySQL", 
       const replay = await service.startShulekeeper(who, input);
       assert.equal(replay.value.request.id, sent.reference);
       assert.equal(replay.value.request.checkoutProvider, "shulekeeper");
+      assert.equal(replay.value.request.providerAccepted, false);
       assert.equal(replay.value.request.status, "provider-pending");
       assert.equal(replay.value.request.checkoutUrl, null);
       assert.equal(sendCount, 1);
@@ -237,7 +238,9 @@ test("checkout accounting and concurrent receipt reconciliation on real MySQL", 
       const callback = () => checkout.reconcileShulekeeper(payment);
       assert.deepEqual((await Promise.all([callback(), callback()])).map(outcome => outcome.status), ["approved", "approved"]);
       assert.equal(await checkout.reconcileShulekeeper({ ...payment, id: randomUUID() }), null);
-      assert.equal((await checkout.checkShulekeeper(who, sent.reference)).value.status, "approved");
+      const approved = (await checkout.checkShulekeeper(who, sent.reference)).value;
+      assert.equal(approved.status, "approved");
+      assert.equal(approved.providerAccepted, true);
       assert.equal(await database.query(tx => tx.accessCode.count({ where: { paymentSubmissionId: sent.reference } })), 1);
       assert.equal(await database.query(tx => tx.paymentReceipt.count({ where: { provider: "skp", transactionId: id, allocatedSubmissionId: sent.reference } })), 1);
     } finally { releaseCreate(); }

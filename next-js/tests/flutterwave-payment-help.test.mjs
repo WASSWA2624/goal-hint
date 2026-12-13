@@ -65,3 +65,13 @@ test("confirmed subscription payments qualify for help only without a linked gra
   assert.equal(subscriptionPaymentSupportAt({ ...confirmed, status: "reversed" }), null);
   assert.equal(subscriptionPaymentSupportAt({ ...confirmed, purpose: "referral" }), null);
 });
+
+test("only payment approval opts in to immediate help for recorded plan failures", () => {
+  const payment = { purpose: "plan", endsAt: null };
+  for (const status of ["rejected", "cancelled", "reversed"]) {
+    assert.equal(subscriptionPaymentSupportAt({ ...payment, status }), null);
+    assert.equal(subscriptionPaymentSupportAt({ ...payment, status }, { includeFailed: true }), 0);
+  }
+  assert.equal(subscriptionPaymentSupportAt({ ...payment, status: "rejected", purpose: "topup" }, { includeFailed: true }), null);
+  assert.equal(subscriptionPaymentSupportAt({ ...payment, status: "approved", subscriptionGranted: true }, { includeFailed: true }), null);
+});

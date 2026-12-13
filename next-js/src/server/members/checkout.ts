@@ -123,7 +123,8 @@ async function requestView(tx: Tx, row: PaymentSubmission, at = new Date(), host
       ? row.rejectText : null,
     canReconfirmWithClosedSales: claims.some(c => !c.withdrawn && c.receipt.verifiedAt && !c.receipt.disputed
       && c.receipt.intendedSubmissionId === row.id && !c.receipt.allocatedSubmissionId),
-    ...(row.checkoutProvider === "shulekeeper" ? { checkoutProvider: "shulekeeper" as const } : {}),
+    ...(row.checkoutProvider === "shulekeeper"
+      ? { checkoutProvider: "shulekeeper" as const, providerAccepted: !!row.providerTransactionId } : {}),
     ...(row.method === "flw" ? { checkoutUrl: hostedMode ? hostedLink(row, at, hostedMode) : null } : {}), revision: row.revision,
     receipts: claims.map(c => ({ id: c.id, transactionId: c.receipt.transactionId,
       amountUgx: c.amountUgx, paidAt: c.paidAt.toISOString(), verified: !!c.receipt.verifiedAt,
@@ -568,7 +569,7 @@ export function createCheckout({ database, config, flutterwave, shulekeeper, sms
         await lockSettings(tx, "shulekeeper", at);
         const bound = await tx.paymentSubmission.findFirst({ where: { checkoutProvider: "shulekeeper", providerTransactionId: acceptedId }, select: { id: true } });
         if (!bound) await tx.paymentSubmission.updateMany({ where: { id: row.id, checkoutProvider: "shulekeeper", providerTransactionId: null },
-          data: { providerTransactionId: acceptedId } });
+          data: { providerTransactionId: acceptedId, revision: { increment: 1 } } });
       }
       const saved = await tx.paymentSubmission.findUniqueOrThrow({ where: { id: row.id } });
       return { ok: true, value: { checkoutUrl: null, request: await requestView(tx, saved, at) } };

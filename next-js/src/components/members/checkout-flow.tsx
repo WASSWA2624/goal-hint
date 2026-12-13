@@ -17,7 +17,7 @@ import type { SubscriptionPlanView } from "@/domain/subscription-plans";
 import { validTopUp, walletRules } from "@/domain/wallet";
 import { createMessages } from "@/i18n/messages";
 import { subscriptionReturnPath } from "@/domain/member-navigation";
-import { matchesHref } from "@/domain/navigation-paths";
+import { localePath, matchesHref } from "@/domain/navigation-paths";
 import { refreshMemberSession } from "./member-session";
 import { refreshNotificationUnread } from "./notification-state";
 import { PaymentWizard, WizardActions } from "./payment-wizard";
@@ -29,6 +29,7 @@ import { CheckoutActionError, sendCheckout as send } from "./checkout-client";
 import { createCheckoutRefresh, revalidateCheckout } from "./checkout-refresh";
 import { loadCheckoutDraft, saveCheckoutDraft, type CheckoutDraft } from "./checkout-draft";
 import { clearProtectedDrafts } from "./draft-storage";
+import { MobileMoneyApproval, observeApprovalDeparture } from "./mobile-money-approval";
 
 type DisplayedQuote = { selectionKey: string; quote: CheckoutQuote };
 type ProviderStart = { checkoutUrl?: string | null; request: CheckoutRequest };
@@ -63,6 +64,7 @@ export function CheckoutFlow({ locale, plans, account, initialView, topUp = fals
   const [quoteEpoch, setQuoteEpoch] = useState(0), lastQuote = useRef<DisplayedQuote | null>(null);
   const [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const [confirmation, setConfirmation] = useState("");
+  const [preparingApproval, setPreparingApproval] = useState(false);
   const submitting = useRef(false), heading = useRef<HTMLHeadingElement>(null);
   const backgroundRefresh = useRef<ReturnType<typeof createCheckoutRefresh> | null>(null);
   const foregroundRefreshes = useRef(0);
@@ -296,8 +298,29 @@ export function CheckoutFlow({ locale, plans, account, initialView, topUp = fals
   function handoff({ checkoutUrl, request }: ProviderStart) {
     resetCheckout();
     refreshPaymentEffects();
-    if (checkoutUrl && validFlutterwaveCheckoutUrl(checkoutUrl)) window.location.assign(checkoutUrl);
+    if (request.checkoutProvider === "shulekeeper") {
+      router.replace(localePath(locale) + "/subscribe?" + new URLSearchParams({ approval: request.id }));
+    } else if (checkoutUrl && validFlutterwaveCheckoutUrl(checkoutUrl)) window.location.assign(checkoutUrl);
     else router.replace(accountPaymentHref(locale, request.id, returnTo, direct));
+  }
+  async function submitProvider(input: Record<string, unknown>) {
+    rememberSubmission();
+    if (!expectsShulekeeper) { handoff(await send<ProviderStart>(input)); return; }
+    const href = window.location.href;
+    let left = false;
+    const stopObserving = observeApprovalDeparture(href, () => { left = true; setPreparingApproval(false); });
+    setPreparingApproval(true);
+    try {
+      const result = await send<ProviderStart>(input);
+      if (!left && location.href === href && !document.querySelector("[data-navigation-pending]")) handoff(result);
+      else {
+        setPreparingApproval(false);
+        refreshPaymentEffects();
+      }
+    } catch (error) {
+      setPreparingApproval(false);
+      throw error;
+    } finally { stopObserving(); }
   }
   const attempt = quote && selection && { selection, requestKey: draft.requestKey, quoteKey: quote.quoteKey };
   const checkoutReturn = topUp ? null : subscriptionReturnPath(returnTo) ?? matchesHref(locale);
@@ -316,10 +339,8 @@ export function CheckoutFlow({ locale, plans, account, initialView, topUp = fals
         }
         else await send({ action: "flutterwave-change-number", requestKey: draft.requestKey });
       } else {
-        rememberSubmission();
         const action = quote?.checkoutProvider === "shulekeeper" ? "start-shulekeeper" : "start-flutterwave";
-        const result = await send<ProviderStart>({ action, ...input, confirmed: true });
-        handoff(result);
+        await submitProvider({ action, ...input, confirmed: true });
       }
     });
   }
@@ -327,11 +348,10 @@ export function CheckoutFlow({ locale, plans, account, initialView, topUp = fals
   function verifyCode(code: string, network?: FlutterwaveNetwork) {
     if (!attempt || !challenge || quotePending) return;
     void mutate(async () => {
-      rememberSubmission();
-      handoff(await send<ProviderStart>({
+      await submitProvider({
         action: "flutterwave-verify-code", ...attempt, confirmed: true, ...(network && { network }),
         challengeId: challenge.challengeId, code, return: checkoutReturn,
-      }));
+      });
     });
   }
   function confirmImmediate() {
@@ -358,6 +378,8 @@ export function CheckoutFlow({ locale, plans, account, initialView, topUp = fals
       disabled={busy || quotePending || !quote} onBack={goBack} />}
     {!quotePending && !quote && selection && <Button variant="secondary" disabled={busy} onClick={() => setQuoteEpoch(epoch => epoch + 1)}>Try again</Button>}
   </PayDirectForm>;
+
+  if (preparingApproval) return <><AppLoading active={busy} /><MobileMoneyApproval locale={locale} /></>;
 
   return <>
     <AppLoading active={!loaded || busy || quotePending} />

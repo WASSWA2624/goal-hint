@@ -1,14 +1,27 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { CheckoutFlow } from "@/components/members/checkout-flow";
+import { MobileMoneyApproval } from "@/components/members/mobile-money-approval";
 import { SubscribeLayout } from "@/components/members/subscribe-styles";
-import { plans, legacyId, providerId, purchaseView } from "../../fixture";
+import { plans, legacyId, payerPhone, providerId, purchaseView, quote, settings, shulekeeperId } from "../../fixture";
 
 export const dynamic = "force-dynamic";
 
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const parameters = await searchParams;
-  if (parameters.receipt === legacyId) redirect(`/en/account?section=payments&payment=${legacyId}`);
-  if (parameters.payment === providerId) redirect(`/en/account?section=payments&payment=${providerId}`);
+  if (parameters.receipt === legacyId) redirect("/en/account?section=payments&payment=" + legacyId);
+  if (parameters.payment === providerId) redirect("/en/account?section=payments&payment=" + providerId);
+  if (parameters.approval === shulekeeperId) {
+    const payment = quote({ purpose: "plan", planId: plans[1]!.id, method: "flw", walletUgx: 0,
+      referralDays: 0, topUpUgx: 0, payerRoute: "registered" });
+    const submittedAt = new Date(Date.now() - (parameters.approvalState === "overdue" ? 60 * 60_000 : 0)).toISOString();
+    return <main><Link href="/en/account">Account</Link><SubscribeLayout>
+      <MobileMoneyApproval locale="en" contact={settings} initialRequest={{ ...payment, id: shulekeeperId,
+        reference: "PTEST-SKP", status: "provider-pending", checkoutProvider: "shulekeeper", providerAccepted: true,
+        maskedPayerPhone: payerPhone, submittedAt, endsAt: null, reason: null, revision: 0, reservationUntil: null,
+        reportedUgx: 0, verifiedUgx: 0, remainingUgx: payment.amountToSend, excessUgx: 0, receipts: [] }} />
+    </SubscribeLayout></main>;
+  }
   const scenario = parameters.scenario?.replace(/[^a-z0-9-]/giu, "").slice(0, 80);
   const current = { ...purchaseView(Number(parameters.wallet ?? 0), Number(parameters.earnedDays ?? 0)),
     ...(parameters.shulekeeper === "yes" && { shulekeeperAvailable: true }),
@@ -17,7 +30,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   current.alternatePayerAvailable = parameters.alternate !== "off";
   return <main><SubscribeLayout>
     <CheckoutFlow locale="en" plans={plans} account={{ id: "11111111-1111-4111-8111-111111111111",
-      ...(scenario ? { draftScope: `checkout-preview-${scenario}` } : {}) }} initialView={current}
+      ...(scenario ? { draftScope: "checkout-preview-" + scenario } : {}) }} initialView={current}
       topUp={parameters.add === "credit"} direct={parameters.direct === "yes"} salesOpen={parameters.sales !== "paused"}
       redeemDays={parameters.redeem === "days"}
       returnTo="/en/builder" />

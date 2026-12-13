@@ -1,3 +1,4 @@
+import type { CheckoutRequest } from "../../domain/checkout.ts";
 import { withProtectedAutomaticDialogs } from "../ui/automatic-modal-state.ts";
 
 const checkoutUnavailable = "Couldn’t complete this action. Try again.";
@@ -26,6 +27,19 @@ function actionError(action: unknown, code: string, status: number, message: unk
   if (status === 429) return "Too many attempts. Try again in a minute.";
   if (action === "check-flutterwave" || action === "check-shulekeeper") return "Couldn’t check payment status. Try again.";
   return typeof message === "string" ? message : checkoutUnavailable;
+}
+
+export async function readShulekeeperStatus(id: string, signal: AbortSignal): Promise<CheckoutRequest> {
+  const query = new URLSearchParams({ scope: "shulekeeper-status", payment: id });
+  const response = await fetch("/api/account/checkout?" + query, { cache: "no-store", credentials: "same-origin", signal });
+  if (!response.ok) {
+    throw new CheckoutActionError(String(response.status), "Couldn’t check payment status. Try again.");
+  }
+  const payment: CheckoutRequest = await response.json();
+  if (payment?.id !== id || payment.checkoutProvider !== "shulekeeper" || !Number.isSafeInteger(payment.revision)) {
+    throw new Error("Couldn’t check payment status. Try again.");
+  }
+  return payment;
 }
 
 export async function sendCheckout<T>(body: Record<string, unknown>, signal?: AbortSignal): Promise<T> {

@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { MemberNavigationRecovery } from "@/components/members/member-controls";
 import { SubscribeIntro, SubscribeLayout } from "@/components/members/subscribe-controls";
 import { CheckoutFlow } from "@/components/members/checkout-flow";
+import { MobileMoneyApproval } from "@/components/members/mobile-money-approval";
 import { ApprovalRefresh } from "@/components/members/payment-status";
 import { SubscriptionSummaryCard } from "@/components/members/subscription-summary-card";
 import { FreeTrialControl } from "@/components/members/free-trial-control";
@@ -54,8 +55,9 @@ export function createSubscribeRoute({ services = () => getMemberServices({ fres
     const redeemDays = !topUp && parameters.redeem === "days";
     const checkoutReturn = !topUp && !redeemDays && parameters.checkout === "1" ? subscriptionReturnPath(parameters.return) ?? matchesHref(locale) : null;
     const returnTo = checkoutReturn ?? memberReturnPath(parameters.return);
+    const approvalId = paymentRequestId(parameters.approval);
     const previousPayment = paymentRequestId(parameters.receipt) ?? paymentRequestId(parameters.payment) ?? paymentRequestId(parameters.cancelled);
-    if (previousPayment) redirect(accountPaymentHref(locale, previousPayment, returnTo, !!checkoutReturn,
+    if (!approvalId && previousPayment) redirect(accountPaymentHref(locale, previousPayment, returnTo, !!checkoutReturn,
       parameters.paymentStatus === "cancelled"));
     const resolved = await services().catch(() => null);
     const returnMatch = matchReturnPath(returnTo);
@@ -75,6 +77,16 @@ export function createSubscribeRoute({ services = () => getMemberServices({ fres
     const administrator = !!member && !member.blocked && member.administrator;
     const eligible = member && !member.blocked && !member.administrator ? member : null;
     const settings = effectiveSubscriptionSettings(resolved.settings.settings, eligible?.paidAccessOverride);
+    if (approvalId) {
+      const payment = eligible ? await resolved.checkout?.checkShulekeeper(eligible, approvalId).catch(() => null) : null;
+      const contact = { contactPhone: settings?.contactPhone ?? null, whatsappPhone: settings?.whatsappPhone ?? null,
+        supportContacts: settings?.supportContacts, supportEmail: null };
+      return <PublicShell locale={locale} showAccount><SubscribeLayout>
+        <SubscribeIntro locale={locale} />
+        <MemberNavigationRecovery expectedPhone={eligible?.phone ?? null} />
+        <MobileMoneyApproval locale={locale} contact={contact} initialRequest={payment?.ok ? payment.value : null} />
+      </SubscribeLayout></PublicShell>;
+    }
     const salesOpen = subscriptionCheckoutPublished(settings, resolved.config.production);
     const hostedSalesOpen = !!resolved.checkout?.flutterwaveReady
       && flutterwaveCheckoutPublished(settings, resolved.config.production && resolved.checkout.flutterwaveMode !== "sandbox");

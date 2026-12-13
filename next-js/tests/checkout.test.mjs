@@ -246,6 +246,45 @@ test("checkout code delivery omits confirmation and verification receives only e
   assert.deepEqual(forwarded, [false, false, false, true]);
 });
 
+test("ShuleKeeper status uses a private account-scoped GET without consuming checkout attempts", async () => {
+  const owner = { accountId: randomUUID(), blocked: false };
+  const other = { accountId: randomUUID(), blocked: false };
+  const paymentId = randomUUID();
+  const pending = { id: paymentId, status: "provider-pending", providerAccepted: true };
+  let signedIn = null;
+  const checks = [];
+  const { GET } = createCheckoutHandlers(async () => ({
+    config: { production: false }, settings: { settings: { paywallMode: "off" } },
+    sessions: { async verify() { return signedIn; } },
+    checkout: {
+      async allow() { assert.fail("A read must not count as a checkout attempt"); },
+      async checkShulekeeper(member, id) {
+        checks.push(id);
+        return member === owner && id === paymentId
+          ? { ok: true, value: pending } : { ok: false, message: "Request unavailable." };
+      },
+    },
+  }));
+  const read = (id, site = "same-origin") => GET(new Request(
+    "http://localhost/api/account/checkout?scope=shulekeeper-status&payment=" + id,
+    { headers: { "sec-fetch-site": site } }
+  ));
+  assert.equal((await read(paymentId)).status, 403);
+  signedIn = { ...owner, blocked: true };
+  assert.equal((await read(paymentId)).status, 403);
+  signedIn = owner;
+  assert.equal((await read(paymentId, "cross-site")).status, 403);
+  assert.deepEqual(checks, []);
+  signedIn = other;
+  assert.equal((await read(paymentId)).status, 404);
+  signedIn = owner;
+  assert.equal((await read(randomUUID())).status, 404);
+  const result = await read(paymentId);
+  assert.equal(result.status, 200);
+  assert.equal(result.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await result.json(), pending);
+});
+
 test("the Flutterwave start action ignores any email supplied by an authenticated browser", async () => {
   const member = { accountId: randomUUID(), tokenHash: "a".repeat(64), phone: "256700000123", blocked: false };
   const checkoutUrl = "https://checkout-v2.dev-flutterwave.com/captcha/verify/2363:synthetic/transaction";

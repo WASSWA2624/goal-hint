@@ -14,8 +14,10 @@ export type StatusSettings = SupportContactSettings & { supportEmail: string | n
 
 type SupportPayment = SubscriptionPaymentSupport & { planName: string; priceUgx: number; reference: string };
 
-export function PaymentStatusSupport({ settings, payment }: { settings: StatusSettings; payment: SupportPayment }) {
-  const supportAt = subscriptionPaymentSupportAt(payment);
+export function PaymentStatusSupport({ settings, payment, includeFailed = false }: {
+  settings: StatusSettings; payment: SupportPayment; includeFailed?: boolean;
+}) {
+  const supportAt = subscriptionPaymentSupportAt(payment, { includeFailed });
   const whatsapp = paymentSupportLinks(settings, { planName: payment.planName, reference: payment.reference,
     status: payment.status, amountUgx: payment.amountToSend || payment.priceUgx }).whatsapp;
   const subscribe = useCallback((notify: () => void) => {

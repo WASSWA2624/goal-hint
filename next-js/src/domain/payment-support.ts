@@ -23,8 +23,9 @@ export type SubscriptionPaymentSupport = {
 };
 
 /** A missing grant qualifies immediately after confirmation. Unconfirmed requests get the existing provider window. */
-export function subscriptionPaymentSupportAt(payment: SubscriptionPaymentSupport): number | null {
+export function subscriptionPaymentSupportAt(payment: SubscriptionPaymentSupport, { includeFailed = false } = {}): number | null {
   if ((payment.purpose && payment.purpose !== "plan") || payment.subscriptionGranted || payment.endsAt) return null;
+  if (includeFailed && ["rejected", "cancelled", "reversed"].includes(payment.status)) return 0;
   const awaitingConfirmation = payment.status === "provider-pending" || payment.status === "pending";
   const verifiedUgx = payment.verifiedUgx ?? 0;
   const verified = awaitingConfirmation && verifiedUgx > 0 && verifiedUgx >= (payment.amountToSend ?? 0);

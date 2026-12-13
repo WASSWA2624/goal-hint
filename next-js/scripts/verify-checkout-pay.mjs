@@ -398,13 +398,58 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
 export async function verifyShulekeeperCheckout(page, { origin, outputDirectory, widths = [390, 1440] } = {}) {
   origin = localOrigin(origin);
   const paymentId = "60c76c13-e2c5-4082-a98b-0ccb0d67eecf";
-  const checks = [], starts = [], statusChecks = [];
-  let sequence = 0, currentPayment = null, statusGate = null, releaseStatus;
+  const pinText = "Enter your Mobile Money PIN on your phone to complete the payment. If the PIN prompt does not appear, dial *185# on Airtel or *165# on MTN to approve the transaction.";
+  const confirmed = { status: "approved", subscriptionGranted: true, verifiedUgx: 2200,
+    endsAt: new Date(Date.now() + 7 * 86_400_000).toISOString() };
+  const failed = { status: "rejected", reason: "The Mobile Money provider declined this payment." };
+  const missingGrant = { status: "approved", subscriptionGranted: false, verifiedUgx: 2200 };
+  const cases = [
+    { name: "success and automatic Matches redirect", outcome: confirmed },
+    { name: "failure and WhatsApp assistance", outcome: failed },
+    { name: "confirmed payment without access and WhatsApp assistance", outcome: missingGrant },
+    { name: "voluntary departure while confirmation is in flight", outcome: confirmed, leave: true },
+  ];
+  const checks = [], starts = [], statusChecks = [], automaticPaymentsRedirects = [];
+  let sequence = 0, currentPayment = null, scenario, startedResponse, statusResponse;
   const scope = page.locator(checkout);
   const pay = scope.getByRole("button", { name: "Continue", exact: true });
+  const approval = page.locator("[data-payment-approval]");
+  const pin = approval.getByText(pinText, { exact: true });
+  const support = approval.getByRole("link", { name: "WhatsApp admin", exact: true });
+  const isApproval = url => url.origin === origin && url.pathname === "/en/subscribe" && url.searchParams.get("approval") === paymentId;
+  const isMatches = url => url.origin === origin && url.pathname === "/en/matches";
+  const onNavigation = frame => {
+    if (frame !== page.mainFrame()) return;
+    const url = new URL(frame.url());
+    if (url.pathname === "/en/account" && url.searchParams.get("section") === "payments") automaticPaymentsRedirects.push(url.pathname);
+  };
+  page.on("framenavigated", onNavigation);
+  function holdResponse() {
+    let release, finish;
+    const waiting = new Promise(resolve => { release = resolve; });
+    const finished = new Promise(resolve => { finish = resolve; });
+    return { waiting, release, finished, finish };
+  }
+
   await page.route(endpoint, async route => {
     const request = route.request();
     if (request.method() === "GET") {
+      const query = new URL(request.url()).searchParams;
+      if (query.get("scope") === "shulekeeper-status") {
+        assert(query.get("payment") === paymentId, "The status lookup is scoped to the saved payment.");
+        statusChecks.push(query.get("payment"));
+        const gate = statusResponse;
+        await gate.waiting;
+        currentPayment = { ...currentPayment, ...scenario.outcome, revision: 1 };
+        try {
+          await route.fulfill({ json: currentPayment });
+        } catch (error) {
+          if (!scenario.leave) throw error;
+        } finally {
+          gate.finish();
+        }
+        return;
+      }
       const fixture = await (await route.fetch()).json();
       return route.fulfill({ json: { ...fixture, flutterwaveAvailable: false, shulekeeperAvailable: true,
         registeredPayerAvailable: true, alternatePayerAvailable: false } });
@@ -417,59 +462,124 @@ export async function verifyShulekeeperCheckout(page, { origin, outputDirectory,
     if (body.action === "start-shulekeeper") {
       starts.push(body);
       currentPayment = { ...body.selection, id: paymentId, reference: "PTEST-SKP", checkoutProvider: "shulekeeper",
-        status: "provider-pending", planName: "Basic", durationDays: 7, priceUgx: 2200, amountToSend: 2200, reportedUgx: 0,
+        status: "provider-pending", providerAccepted: true, submittedAt: new Date().toISOString(),
+        planName: "Basic", durationDays: 7, priceUgx: 2200, amountToSend: 2200, reportedUgx: 0,
         verifiedUgx: 0, remainingUgx: 2200, excessUgx: 0, endsAt: null, reservationUntil: null, reason: null, revision: 0, receipts: [] };
-      return route.fulfill({ json: { request: currentPayment } });
-    }
-    if (body.action === "check-shulekeeper" && currentPayment?.id === body.id) {
-      statusChecks.push(body);
-      await statusGate;
-      currentPayment = { ...currentPayment, status: "approved", reportedUgx: 2200, verifiedUgx: 2200, remainingUgx: 0, revision: 1 };
-      return route.fulfill({ json: currentPayment });
+      const gate = startedResponse;
+      await gate.waiting;
+      try {
+        await route.fulfill({ json: { request: currentPayment } });
+      } finally {
+        gate.finish();
+      }
+      return;
     }
     return route.fulfill({ status: 400, json: { message: "Unexpected synthetic ShuleKeeper action" } });
   });
-  try {
-    for (const mode of ["light", "dark"]) for (const width of widths) {
-      const startCount = starts.length, statusCount = statusChecks.length;
-      await page.setViewportSize({ width, height: 1080 });
-      await page.emulateMedia({ colorScheme: mode, reducedMotion: "reduce" });
-      await page.goto(`${origin}/en/subscribe?shulekeeper=yes&alternate=off&scenario=shulekeeper-${++sequence}`);
-      await page.waitForFunction(theme => getComputedStyle(document.documentElement).colorScheme === theme, mode);
-      await page.getByRole("radio", { name: /Basic/iu }).check();
-      await page.getByRole("button", { name: "Continue to Pay" }).click();
-      await scope.getByRole("radio", registered).check();
-      assert(new URL(page.url()).searchParams.get("checkoutStep") === "pay"
-        && !await scope.locator("[data-phone-field], [data-pay-provider]").count(),
-        "ShuleKeeper uses the registered phone without collecting a network or payer details.");
-      await pay.and(page.locator(":enabled")).waitFor();
-      await assertActions(scope, pay);
-      await assertAssent(scope, pay, registeredAssent);
-      await inspect(page, mode, width, outputDirectory, "shulekeeper");
-      assert(starts.length === startCount, "Viewing the total and consent does not initiate a request.");
-      await pay.click();
-      await page.waitForURL(url => url.origin === origin && url.pathname === "/en/account" && url.searchParams.get("payment") === paymentId);
-      const pending = page.locator('[data-checkout-status="provider-pending"]');
-      const refresh = pending.getByRole("button", { name: "Check payment status", exact: true });
-      await refresh.waitFor();
-      assert(!await pending.getByRole("button", { name: "Continue payment", exact: true }).count(),
-        "A ShuleKeeper payment does not use a browser authorization link.");
-      const submission = starts.at(-1);
-      assert(starts.length === startCount + 1 && submission.confirmed === true && !Object.hasOwn(submission, "network")
-        && submission.selection.purpose === "plan" && submission.selection.payerRoute === "registered" && submission.selection.walletUgx === 0,
-      "Send one confirmed ShuleKeeper plan request for the registered number.");
-      statusGate = new Promise(resolve => { releaseStatus = resolve; });
-      await refresh.click();
-      await pending.and(page.locator('[aria-busy="true"]')).waitFor();
-      assert(await refresh.isVisible() && await refresh.isDisabled(), "Preserve the status action label during the request.");
-      releaseStatus();
-      await page.locator('[data-checkout-status="approved"]').waitFor({ state: "attached" });
-      assert(statusChecks.length === statusCount + 1, "Check the saved request through the ShuleKeeper action.");
-      checks.push(`ShuleKeeper consent, initiation and Account status in ${mode} at ${width}px`);
+
+  async function start(mode, width) {
+    await page.setViewportSize({ width, height: 1080 });
+    await page.emulateMedia({ colorScheme: mode, reducedMotion: "reduce" });
+    await page.goto(origin + "/en/subscribe?shulekeeper=yes&alternate=off&scenario=shulekeeper-" + ++sequence);
+    await page.waitForFunction(theme => getComputedStyle(document.documentElement).colorScheme === theme, mode);
+    await page.getByRole("radio", { name: /Basic/iu }).check();
+    await page.getByRole("button", { name: "Continue to Pay" }).click();
+    await scope.getByRole("radio", registered).check();
+    assert(new URL(page.url()).searchParams.get("checkoutStep") === "pay"
+      && !await scope.locator("[data-phone-field], [data-pay-provider]").count(),
+      "ShuleKeeper uses the registered phone without collecting a network or payer details.");
+    await pay.and(page.locator(":enabled")).waitFor();
+    await assertActions(scope, pay);
+    await assertAssent(scope, pay, registeredAssent);
+    assert(await page.getByRole("link", { name: "WhatsApp admin", exact: true }).count() === 0,
+      "The payment action has no support button before submission.");
+    const startCount = starts.length;
+    startedResponse = holdResponse();
+    statusResponse = holdResponse();
+    const started = page.waitForRequest(request => request.method() === "POST" && endpoint.test(request.url())
+      && request.postDataJSON()?.action === "start-shulekeeper");
+    const statusRead = page.waitForRequest(request => new URL(request.url()).searchParams.get("scope") === "shulekeeper-status");
+    await pay.click();
+    await started;
+    await pin.waitFor();
+    assert(!await support.count(), "Approval guidance is immediate and payment support is hidden while confirmation is recent.");
+    startedResponse.release();
+    await startedResponse.finished;
+    await page.waitForURL(isApproval);
+    await pin.waitFor();
+    await statusRead;
+    assert(await approval.getByRole("status").filter({ hasText: /waiting|pending|awaiting/iu }).count() > 0,
+      "The approval step reports that the payment is awaiting confirmation.");
+    assert(!await support.count(), "A recent pending payment does not show payment support.");
+    assert(await page.locator("[data-app-loading]").count() === 0, "Passive status checks stay quiet.");
+    const submission = starts.at(-1);
+    assert(starts.length === startCount + 1 && submission.confirmed === true && !Object.hasOwn(submission, "network")
+      && submission.selection.purpose === "plan" && submission.selection.payerRoute === "registered" && submission.selection.walletUgx === 0,
+      "Checkout sends one confirmed registered-number payment with no network selection.");
+
+    const layout = await inspectAppLayout(page, "[data-payment-approval]");
+    assert(layout.failures.length === 0, JSON.stringify(layout.failures));
+    assert(!await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1),
+      "Payment approval fits " + mode + " at " + width + "px.");
+    if (outputDirectory) {
+      await mkdir(outputDirectory, { recursive: true });
+      await approval.screenshot({ path: join(outputDirectory, "approval-" + mode + "-" + width + ".png") });
     }
+  }
+
+  try {
+    let caseIndex = 0;
+    for (const mode of ["light", "dark"]) for (const width of widths) {
+      scenario = cases[caseIndex++ % cases.length];
+      const count = statusChecks.length;
+      await start(mode, width);
+      if (scenario.leave) {
+        await page.getByRole("link", { name: "Account", exact: true }).click();
+        await page.waitForURL(url => url.origin === origin && url.pathname === "/en/account" && !url.search);
+        statusResponse.release();
+        await statusResponse.finished;
+        assert(!await page.waitForURL(isMatches, { timeout: 1_000 }).then(() => true, () => false),
+          "A delayed confirmation must not navigate away from the destination chosen by the member.");
+      } else {
+        statusResponse.release();
+        if (scenario.outcome === confirmed) {
+          await page.waitForURL(isMatches);
+          await page.getByRole("heading", { name: "Matches preview", exact: true }).waitFor();
+          assert(!await support.count(), "Activated access goes straight to Matches.");
+        } else {
+          await support.waitFor();
+          assert(isApproval(new URL(page.url())), "An exception keeps the member on the approval screen.");
+          await pin.waitFor({ state: "hidden" });
+          if (scenario.outcome === failed) await approval.getByText(failed.reason, { exact: true }).waitFor();
+          else await approval.getByText(/subscription.{0,30}(?:not|n.t).{0,30}activat/iu).waitFor();
+        }
+      }
+      assert(statusChecks.length === count + 1, "The approval reads the saved payment without initiating another charge.");
+      checks.push("ShuleKeeper approval " + scenario.name + " in " + mode + " at " + width + "px");
+    }
+
+    for (const mode of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme: mode, reducedMotion: "reduce" });
+      scenario = { outcome: { status: "provider-pending", verifiedUgx: 0, subscriptionGranted: false, endsAt: null,
+        submittedAt: new Date(Date.now() - 60 * 60_000).toISOString() } };
+      statusResponse = holdResponse();
+      statusResponse.release();
+      const read = page.waitForRequest(request => new URL(request.url()).searchParams.get("scope") === "shulekeeper-status");
+      await page.goto(origin + "/en/subscribe?approval=" + paymentId + "&approvalState=overdue");
+      await read;
+      await statusResponse.finished;
+      await support.waitFor();
+      assert(await approval.getByRole("status").filter({ hasText: /unconfirmed|pending|taking longer|confirm/iu }).count() > 0,
+        "An overdue payment reports that confirmation is unresolved.");
+      assert(isApproval(new URL(page.url())), "An overdue payment stays on the approval screen.");
+      checks.push("ShuleKeeper overdue approval and WhatsApp assistance in " + mode);
+    }
+    assert(automaticPaymentsRedirects.length === 0, "No approval state automatically opens Account Payments.");
     return checks;
   } finally {
-    releaseStatus?.();
+    startedResponse?.release();
+    statusResponse?.release();
+    page.off("framenavigated", onNavigation);
     await page.unrouteAll({ behavior: "wait" });
   }
 }

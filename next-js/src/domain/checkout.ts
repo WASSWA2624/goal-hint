@@ -42,6 +42,7 @@ export type CheckoutQuote = CheckoutSelection & { quoteKey: string; planName: st
   amountToSend: number; availableWalletUgx: number; availableReferralDays: number; recipient: string | null; recipientName: string | null };
 export type CheckoutRequest = { id: string; reference: string; status: string; purpose: string; method: string; planId: string | null;
   checkoutProvider?: "shulekeeper";
+  providerAccepted?: boolean;
   subscriptionGranted?: boolean;
   planName: string; priceUgx: number; durationDays: number; walletUgx: number; referralDays: number; amountToSend: number;
   reportedUgx: number; verifiedUgx: number; remainingUgx: number; excessUgx: number; endsAt: string | null;
