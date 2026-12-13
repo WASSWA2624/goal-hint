@@ -972,3 +972,9 @@ On 13 December 2026, staging and production deployed commit `17ea771328ddc5ebc97
 Staging retained its sandbox configuration. Production synced its distinct live credentials from the private production profile. The live merchant saved the production HTTPS callback URL, and the production flag sync enabled ShuleKeeper checkout and passed HTTPS after Passenger restarted. A live payment and settlement were outside the rollout checks. [Payment implementation](payments.md), [hosted settings runbook](../next-js/docs/deployment/how-to-deploy.md#shulekeeper-payment-settings).
 
 The hosted settings sync uses a one-record request for the current Matches feed and applies the same timeout budgets as the release receiver. It uses the pinned origin and restores the previous settings if restart checks fail. [Hosted settings sync](../next-js/scripts/sync-hosted-env.mjs).
+
+## Mobile Money payment approval rollout
+
+On 13 December 2026, staging and production activated `f9d8f01482d092e1ba3ccd966c7824947f559b6c`, Next build `vyofMnDnbc4yVhBFIc6rm`. Both used ZIP SHA-256 `e5669b02637ab45974ac8141420aa3b8fee92fefe3097feb63b3a8e270db3339` and verified the 107 required MariaDB migrations. The migration inventory was unchanged.
+
+The isolated checkout browser suite passed 20 checks in light and dark themes. It used simulated payments to exercise PIN guidance, status updates, WhatsApp eligibility, activation routing and voluntary navigation. The hosted release checks covered HTTPS readiness and the exact build. [Payment approval and provider limits](payments.md#shulekeeper-authorization).
