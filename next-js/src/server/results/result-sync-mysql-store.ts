@@ -256,10 +256,11 @@ export function createMysqlResultSyncStore(options: Readonly<{
             if (await tx.resultProviderObservation.findUnique({ where: { id } })) return null;
             const before = await tx.footballFixture.findUniqueOrThrow({ where: { id: observation.fixtureId },
               select: { status: true, retrievedAt: true, kickoff: true } });
-            const receipt = await lifecycle.observeProjection(observation, tx);
+            const receipt = await lifecycle.observeProjection(observation, tx, batch.id);
             async function record(outcome: string, resultId: string | null, reason?: string) {
-              const body = evidenceSerialize({ observation, lifecycleId: receipt.id, outcome, lifecycleOutcome: receipt.outcome,
-                resultId, appliedAt: at, ...(reason ? { reason } : {}) });
+              const body = evidenceSerialize({ storageVersion: 2, batchId: batch.id, fixtureId: observation.fixtureId,
+                lifecycleId: receipt.id, outcome, lifecycleOutcome: receipt.outcome, resultId, appliedAt: at,
+                ...(reason ? { reason } : {}) });
               await tx.$executeRaw`INSERT INTO ResultProviderObservation (id, batchId, fixtureId, lifecycleId, retrievedAt, integrity, body)
                 VALUES (${id}, ${batch.id}, ${observation.fixtureId}, ${receipt.id}, ${new Date(observation.retrievedAt)},
                   SHA2(CAST(JSON_EXTRACT(${body}, '$') AS CHAR), 256), JSON_EXTRACT(${body}, '$'))`;

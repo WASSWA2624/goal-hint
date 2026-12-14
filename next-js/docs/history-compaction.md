@@ -1,18 +1,23 @@
 # Result and lifecycle history compaction
 
-**Status: dry-run only.** `npm run db:compaction-report` counts which result-sync
-and lifecycle history rows a future, separately approved compaction could remove.
-It never deletes, archives or rewrites a row, and no deletion path exists in the
-application. No migration, grant, schema or UI change accompanies it. No
+**Status: dry-run only for deletion.** `npm run db:compaction-report` counts
+which result-sync and lifecycle history rows a future, separately approved
+compaction could remove. It never deletes, archives or rewrites a row, and no
+historical deletion path exists in the application. New result-sync writes use
+versioned compact receipts, enabled by a shape-check migration; this grants no
+delete rights and does not change the census's read-only behavior. No
 prediction/result/evidence/audit deletion period has been approved
 ([backup and restore](backup-restore.md), OP-08/13/31), and the lifecycle runbook
 still says "never erase evidence" ([schedule lifecycle](schedule-lifecycle.md)).
 
 ## Why nonempty polls grow
 
-Each nonempty result poll stores a sealed `ResultSyncBatch` (whose body also
-copies every observation), one `ResultProviderObservation` per fixture and a
-`FixtureLifecycleObservation` receipt. Material observations add a
+Each nonempty result poll stores a sealed `ResultSyncBatch` with the complete
+observations. New writes store compact v2 `ResultProviderObservation` and
+`FixtureLifecycleObservation` receipts that reference the sealed batch; readers
+verify its integrity and reconstruct the original lifecycle observation.
+Legacy receipts retain their original payload and remain readable. Material
+observations add a
 `PredictionChangeEvent`; changed result content, including the elapsed minute,
 adds a predecessor-linked `FixtureResult` with its own event and later a
 settlement receipt. Successful empty polls already store nothing
@@ -34,7 +39,9 @@ then follow the policy's tiers until the horizon is exhausted.
 | `MarketSettlementRevision`, `ExtendedMarketSettlementRevision`, `ImpliedMarketResultEvidence` | `FixtureResult` | FK, RESTRICT |
 | `FixtureResultState.resultId` | head `FixtureResult` | FK, RESTRICT |
 | `FixtureLifecycleObservation.cycleId` | `PredictionCycle` | outgoing FK; does not block deletion |
+| compact v2 lifecycle receipt | `ResultSyncBatch.body.observations[]` | sealed JSON reference; reader verifies the batch seal and observation identity |
 | `FixtureResult.body.observationId` | the observation that created it | JSON only |
+| compact v2 result receipt | `ResultSyncBatch.body.observations[]` | `batchId`/`fixtureId` columns bind the source; receipt keeps outcome and result metadata |
 | `ResultProviderObservation.body.resultId` | the head result when it was applied | JSON only |
 | `FixtureResult.body.previousId` | the predecessor result | JSON only |
 | `ImpliedMarketResultEvidence.body.sources[].sourceRef` | private stored responses | JSON only |

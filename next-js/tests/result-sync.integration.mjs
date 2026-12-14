@@ -10,6 +10,7 @@ import { createFootballCatalogStore } from '../src/server/football/catalog-mysql
 import { createScheduleLifecycleService } from '../src/server/predictions/lifecycle-service.ts';
 import { parseLifecycleInput } from '../src/server/predictions/lifecycle-input.ts';
 import { historyJson } from '../src/server/predictions/history-read.ts';
+import { inspectHistoryCompaction } from '../src/server/database/history-compaction.ts';
 import { normalizeFixture } from '../src/server/football/api-football-normalize.ts';
 import { createMysqlDailySelectionStore } from '../src/server/selection/selection-mysql-store.ts';
 import { createMysqlResultSyncStore } from '../src/server/results/result-sync-mysql-store.ts';
@@ -118,6 +119,8 @@ test('shared result synchronization on isolated genuine MySQL', { timeout: 420_0
         assert.equal(await poller.runOnce(), true);
         assert.equal(channels(s.source, 'live').length, 2);
         assert.equal((await timeline()).events.items[0].elapsed, 10);
+        const history = await inspectHistoryCompaction(a, { maxFixtures: 500, pageSize: 100, maxBatches: 5000 });
+        assert.ok(history.retainedChains.lifecycleInPlay.rows > 0);
         await poller.stop();
       });
       await t.test('many concurrent ticks and a competing replica cannot multiply provider requests', async () => {
@@ -400,7 +403,43 @@ test('shared result synchronization on isolated genuine MySQL', { timeout: 420_0
       await t.test('reusing an originally accepted cached response cannot regress a newer result', async () => {
         const s = await seed([catalogFixture(10016, { kickoff: new Date(p.now()-300_000).toISOString(), status: 'FT', score: { fulltime: score(1,0) } })]);
         await s.poller.runOnce(); const fixture = await s.fixture();
-        const observation = await a.query(async (tx) => historyJson((await tx.resultProviderObservation.findFirstOrThrow({ where: { fixtureId: fixture.id } })).body).observation);
+        const stored = await a.query(async (tx) => {
+          const provider = await tx.resultProviderObservation.findFirstOrThrow({ where: { fixtureId: fixture.id } });
+          const providerBody = historyJson(provider.body);
+          assert.equal(providerBody.storageVersion, 2);
+          assert.equal(providerBody.batchId, provider.batchId);
+          assert.equal(providerBody.fixtureId, fixture.id);
+          assert.equal(Object.hasOwn(providerBody, 'observation'), false);
+          const batch = await tx.resultSyncBatch.findUniqueOrThrow({ where: { id: provider.batchId } });
+          const rawObservation = batch.body.observations.find(value => value.fixtureId === fixture.id);
+          const observation = historyJson(batch.body).observations.find(value => value.fixtureId === fixture.id);
+          const lifecycle = await tx.fixtureLifecycleObservation.findUniqueOrThrow({ where: { id: provider.lifecycleId } });
+          const receiptBody = historyJson(lifecycle.receiptJson);
+          assert.equal(receiptBody.storageVersion, 2);
+          assert.deepEqual(receiptBody.observationRef, { batchId: provider.batchId, fixtureId: fixture.id });
+          assert.equal(Object.hasOwn(receiptBody, 'observation'), false);
+          const legacyProvider = { observation: rawObservation, lifecycleId: providerBody.lifecycleId, outcome: providerBody.outcome,
+            lifecycleOutcome: providerBody.lifecycleOutcome, resultId: providerBody.resultId, appliedAt: providerBody.appliedAt,
+            ...(Object.hasOwn(providerBody, 'reason') ? { reason: providerBody.reason } : {}) };
+          const legacyReceipt = { id: lifecycle.receiptJson.id, fixtureId: lifecycle.receiptJson.fixtureId,
+            cycleId: lifecycle.receiptJson.cycleId, fixtureVersion: lifecycle.receiptJson.fixtureVersion,
+            at: lifecycle.receiptJson.at, outcome: lifecycle.receiptJson.outcome, reason: lifecycle.receiptJson.reason,
+            policyHash: lifecycle.receiptJson.policyHash, observation: rawObservation };
+          const providerCompactBytes = Buffer.byteLength(JSON.stringify(provider.body));
+          const providerLegacyBytes = Buffer.byteLength(JSON.stringify(legacyProvider));
+          const lifecycleCompactBytes = Buffer.byteLength(JSON.stringify(lifecycle.receiptJson));
+          const lifecycleLegacyBytes = Buffer.byteLength(JSON.stringify(legacyReceipt));
+          assert.ok(providerCompactBytes < providerLegacyBytes);
+          assert.ok(lifecycleCompactBytes < lifecycleLegacyBytes);
+          const compactBytes = providerCompactBytes + lifecycleCompactBytes;
+          const legacyBytes = providerLegacyBytes + lifecycleLegacyBytes;
+          assert.ok(compactBytes < legacyBytes, `compact receipt bodies (${compactBytes}) should be smaller than legacy copies (${legacyBytes})`);
+          t.diagnostic(`Synthetic receipt JSON bytes: ResultProviderObservation ${providerLegacyBytes} -> ${providerCompactBytes}, ` +
+            `FixtureLifecycleObservation ${lifecycleLegacyBytes} -> ${lifecycleCompactBytes}, combined ${legacyBytes} -> ${compactBytes}.`);
+          return { lifecycleId: provider.lifecycleId, observation };
+        });
+        assert.deepEqual((await lifecycle().receipt(stored.lifecycleId)).observation, stored.observation);
+        const observation = stored.observation;
         advance(60_000); s.rows[0].score.fulltime = score(3,0); await s.poller.runOnce();
         const current = await s.store.result(fixture.id); await s.poller.stop();
         const lease = await s.store.acquire(resultHash('cached-response-owner'), 30_000);

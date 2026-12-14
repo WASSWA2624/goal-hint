@@ -80,7 +80,8 @@ const observationReasons = Prisma.sql`orz AS (SELECT o.id, o.lifecycleId, OCTET_
       AND JSON_UNQUOTE(JSON_EXTRACT(fr.body, '$.observationId')) = o.id)`;
 // LIFECYCLE_REASONS order; a receipt shared by a retained observation (cached replay) stays with it.
 const lifecycleReasons = Prisma.sql`lrz AS (SELECT OCTET_LENGTH(CAST(l.receiptJson AS CHAR)) AS bytes,
-      (JSON_UNQUOTE(JSON_EXTRACT(l.receiptJson, '$.observation.status')) <=> 'live') AS inPlay,
+      (COALESCE(JSON_UNQUOTE(JSON_EXTRACT(l.receiptJson, '$.observation.status')),
+        JSON_UNQUOTE(JSON_EXTRACT(l.receiptJson, '$.status')))) <=> 'live' AS inPlay,
       CASE WHEN EXISTS (SELECT 1 FROM PredictionChangeEvent e WHERE e.lifecycleId = l.id) THEN 'change-event'
         WHEN NOT (l.outcome <=> 'unchanged') THEN 'non-confirmation-outcome'
         WHEN NOT EXISTS (SELECT 1 FROM ResultProviderObservation o WHERE o.lifecycleId = l.id AND o.fixtureId = l.fixtureId) THEN 'no-result-sync-source'

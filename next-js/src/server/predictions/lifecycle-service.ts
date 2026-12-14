@@ -46,8 +46,9 @@ export function createScheduleLifecycleService(options: Readonly<{
   }
   async function ingest(input: LifecycleObservation, existingTransaction?: Transaction,
     canonical?: Readonly<{ apply(): Promise<unknown>; retain(): Promise<unknown> }>,
-    projection?: "catalog" | "results"): Promise<LifecycleReceipt> {
+    projection?: "catalog" | "results", sourceBatchId?: string): Promise<LifecycleReceipt> {
     const observation = parseLifecycle(lifecycleObservationSchema, input), id = evidenceFingerprint(observation);
+    const compactBatchId = projection === "results" && sourceBatchId !== undefined ? historyHash.parse(sourceBatchId) : null;
     const retainUnresolvedStatus = observation.status === "unknown" &&
       (projection === "results" || (projection === "catalog" && observation.providerStatus !== null));
     const authorizeObservation = () => authorize(observation, retainUnresolvedStatus);
@@ -64,8 +65,11 @@ export function createScheduleLifecycleService(options: Readonly<{
           season: { include: { competition: { include: { providers: true } } } } } });
         const target = fixture.activeCycleId === null ? null : { fixtureId: fixture.id, cycleId: fixture.activeCycleId };
         async function record(fixtureVersion: bigint, outcome: LifecycleReceipt["outcome"], reason: string) {
+          // Result sync keeps its full input in the sealed batch; this receipt stores only a verified source reference.
           const payload = evidenceSerialize({ id, fixtureId: fixture.id, cycleId: target?.cycleId ?? null,
-            fixtureVersion, at: now, outcome, reason, policyHash: evidenceFingerprint(policy), observation });
+            fixtureVersion, at: now, outcome, reason, policyHash: evidenceFingerprint(policy),
+            ...(compactBatchId === null ? { observation } : { storageVersion: 2, status: observation.status,
+              observationRef: { batchId: compactBatchId, fixtureId: fixture.id } }) });
           await tx.$executeRaw`INSERT INTO FixtureLifecycleObservation
             (id, fixtureId, cycleId, fixtureVersion, at, retrievedAt, outcome, reason, integrity, receiptJson)
             VALUES (${id}, ${fixture.id}, ${target?.cycleId ?? null}, ${fixtureVersion}, ${new Date(now)}, ${new Date(observation.retrievedAt)},
@@ -213,7 +217,8 @@ export function createScheduleLifecycleService(options: Readonly<{
   };
   return Object.freeze({ observe: (input: LifecycleInput) => ingest(parseLifecycleInput(input)), coordinateFixtureMutation,
     /** Preserve rejected result evidence before any fixture, lifecycle cursor or cutoff change. */
-    observeProjection: (input: LifecycleObservation, transaction: Transaction) => ingest(input, transaction, undefined, "results"),
+    observeProjection: (input: LifecycleObservation, transaction: Transaction, sourceBatchId: string) =>
+      ingest(input, transaction, undefined, "results", sourceBatchId),
     receipt(id: string) { parseLifecycle(historyHash, id); return database.transaction((tx) => storedLifecycleReceipt(tx, id)); },
     history(fixtureId: string, limit = 100) {
       parseLifecycle(historyId, fixtureId); parseLifecycle(historyVersion.max(100), limit);
