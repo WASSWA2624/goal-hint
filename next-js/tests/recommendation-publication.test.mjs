@@ -179,14 +179,20 @@ test('publication rechecks the sealed owning decision, original quote provenance
       providerUpdatedAt: null, fromCache: false, currentPage: 1, totalPages: 1 }],
     fixtures: [{ externalId: context.externalFixtureId, outcome: 'apply', observationHash: evidenceHash('observed-row'),
       quoteManifest: { bookmakerId: 8, kickoffAt: context.kickoffAt, bets: [{ betId: 12, betName: 'Double Chance', valuesHash: snapshot.valuesHash }] } }], catalog: [] };
+  const manifestHash = evidenceHash('manifest');
   const state = { stage: { jobId: candidate.context.jobId, phase: 'fallback', kind: 'completed', at: context.analysisAt + 2500,
     value: { status: 'candidate', candidate } }, snapshot, sourceBatch: base, observedBatch: null, costCapUsdPicos: 0n,
-    policy: recommendationPolicy };
+    policy: recommendationPolicy, compactIntent: false, manifestHash };
   const sealed = (body, extra = {}) => [{ body: evidenceSerialize(body), validIntegrity: true, ...extra }];
-  const tx = { async $queryRaw(strings, ...parameters) {
+  const tx = { dailyRunManifest: { async findUnique({ where }) {
+    assert.equal(where.runId, context.runId);
+    return { manifestHash: state.manifestHash };
+  } }, async $queryRaw(strings, ...parameters) {
     const sql = strings.join('');
     if (sql.includes('PredictionRefreshStage')) return sealed(state.stage);
-    if (sql.includes('PredictionRefreshIntent')) return sealed({ member: { jobId: candidate.context.jobId, context },
+    if (sql.includes('PredictionRefreshIntent')) return sealed({
+      ...(state.compactIntent ? { storageVersion: 2, manifestHash } : {}),
+      member: { jobId: candidate.context.jobId, context },
       plan: { recommendationPolicy: state.policy, ai: { job: { costCapUsdPicos: state.costCapUsdPicos } } } });
     if (sql.includes('ProviderOddsSnapshot')) return sealed(state.snapshot, { batchId: base.id });
     if (sql.includes("scopeKey='bets'")) return sealed({ ...base, kind: 'bets', scopeKey: 'bets', fixtures: [], catalog: [{ id: 12, name: 'Double Chance' }] });
@@ -194,11 +200,17 @@ test('publication rechecks the sealed owning decision, original quote provenance
     throw new Error(`Unexpected query: ${sql}`);
   } };
   const input = { candidate, evidenceSnapshotId: decision.evidenceSnapshotId };
-  for (const costCapUsdPicos of [0n, 10n ** 30n, 10n ** 38n - 1n]) {
-    state.costCapUsdPicos = costCapUsdPicos;
-    assert.equal(await validatePublishedRecommendation(tx, input, context.analysisAt + 3000), true,
-      'the sealed refresh intent retains the full nonnegative DECIMAL(38,0) cost range');
+  for (const compactIntent of [false, true]) {
+    state.compactIntent = compactIntent;
+    for (const costCapUsdPicos of [0n, 10n ** 30n, 10n ** 38n - 1n]) {
+      state.costCapUsdPicos = costCapUsdPicos;
+      assert.equal(await validatePublishedRecommendation(tx, input, context.analysisAt + 3000), true,
+        'both stored formats retain the full nonnegative DECIMAL(38,0) cost range');
+    }
   }
+  state.manifestHash = evidenceHash('unrelated-manifest');
+  await assert.rejects(validatePublishedRecommendation(tx, input, context.analysisAt + 3000), /publication refused|unavailable/iu);
+  state.manifestHash = manifestHash;
   const legacyPolicy = recommendationPolicyForVersion('probability-qualified-odds-v1');
   assert.ok(legacyPolicy);
   const legacy = { ...candidate, audit: { ...candidate.audit, recommendation: { ...decision, policyVersion: legacyPolicy.version } } };
