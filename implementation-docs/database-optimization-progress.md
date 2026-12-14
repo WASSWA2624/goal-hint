@@ -1,13 +1,15 @@
 # GoalHint database optimization progress
 
 - **Updated:** 14 December 2026
-- **Current stage:** Compact-intent checks passed on development; staging promotion pending
-- **Development candidate:** `a896dd413396b1bde9dd5216de87ca70c49a24f9`
+- **Current stage:** Validated compact-intent release deployed to staging; representative staging pipeline data remains unavailable
+- **Development candidate:** `b6b6cbefe44a1590b9619177a31964b843591a8d`
 - **Validation runtime:** Node.js 24.18.1, npm 11.16.0, isolated MySQL 8.4.13
 - **Production approval:** Not requested or granted
 - **Scope:** Development validation and release-gated staging promotion
 
-No hosted data, schemas, releases, services, schedules, or backups were changed.
+The staging application release was updated to the development candidate. No
+hosted database data or schema, provider schedules, production release, or
+backup was changed.
 This plan follows the progressive gates in
 [goalhint-database-optimization.md](../prompts/goalhint-database-optimization.md).
 The prior
@@ -28,11 +30,15 @@ primary-key probes; no payloads, user records, or provider calls were returned.
 | VPS root filesystem | Shared host | 528,219,406,336 bytes total; 465,266,872,320 used; 36,093,243,392 available (about 33.61 GiB, 93% used) | Not database-only | MariaDB and Apache were active. |
 
 Both hosted databases reported MariaDB 11.4.14 and 107 applied migrations with
-no unfinished entries. The production and staging symlinks resolve to the same
-release archive. These are point-in-time measurements, not a growth rate.
+no unfinished entries. At the time of this baseline, the production and staging
+symlinks resolved to the same release archive. These are point-in-time
+measurements, not a growth rate. The staging figures predate the web rollout;
+the deployment verified the same 107-migration ledger and did not apply
+migrations or write application data. No post-deployment physical-size
+remeasurement was made.
 
-The development branch contains compact-intent commit
-`09e53c9cfca6d29e07e819d3063871ed02d17dc2`; staging and production remain at
+The development and staging branches contain the compact-intent candidate
+`b6b6cbefe44a1590b9619177a31964b843591a8d`; production remains at
 `f9d8f01482d092e1ba3ccd966c7824947f559b6c`. The development migration
 inventory and `schema.prisma` match the hosted release at all 107 migrations.
 The three migration directories previously missing from the feature checkout
@@ -88,7 +94,7 @@ separate approval and a verified recovery plan.
 - Compact-intent, refresh, and recommendation tests on the pinned runtime: **57 passed, 0 failed, 0 skipped**, including the genuine isolated MySQL integration cases. No external provider calls were made.
 - Related worker, selection, publication, slips, and settlement regression/integration suites on isolated MySQL: **285 passed, 0 failed, 0 skipped**.
 - Historical prediction reads: **23 passed**; predictor registry and chronology integration: **12 passed**; prediction-model, walk-forward, and slip-accuracy regressions: **126 passed**, all with no skips. One predictor run timed out during migration startup while other MySQL suites were running; the isolated rerun passed.
-- `npm run db:generate`, `npm run db:validate`, `npm run typecheck`, and changed-file ESLint: **passed** on Node.js 24.18.1 / npm 11.16.0. A Node 26 build also passed with two existing dynamic-filesystem tracing warnings in the downloads catalog; the pinned release package build is pending.
+- `npm run db:generate`, `npm run db:validate`, `npm run typecheck`, and changed-file ESLint: **passed** on Node.js 24.18.1 / npm 11.16.0. A Node 26 build also passed with two existing dynamic-filesystem tracing warnings in the downloads catalog. The exact candidate was packaged on pinned Node.js 24.18.1 / npm 11.16.0 as a 45,704,783-byte ZIP (43.6 MiB, 8,914 files); the adjacent SHA-256 verified as `d8d099cca7c962d80c9c00a84326dee6b079f576929074fa26a4f837fcf90a48`.
 - Full-repository ESLint reports one existing purity error in `tests/helpers/rendering/checkout/app/[locale]/subscribe/page.tsx` (`Date.now()` during render).
 - Full unit suite on the pinned runtime: **3,901 passed, 29 failed, 1 skipped**. Failures are in unchanged account, checkout, locale, matches/feed, and page-loading tests; none is in the compact-intent files. The release candidate adds the compact-intent change and development documentation to the existing staging history.
 - A physical database or query-performance comparison and a prediction-accuracy benchmark have not been established. The synthetic serialization assertion demonstrates a smaller body, not a production savings estimate.
@@ -97,28 +103,37 @@ separate approval and a verified recovery plan.
 
 ### Development: compact-intent validation passed; broad baseline failures remain
 
-The development candidate is `a896dd413396b1bde9dd5216de87ca70c49a24f9`.
+The development candidate is `b6b6cbefe44a1590b9619177a31964b843591a8d`.
 It has the migration-aligned compact writer and
 legacy-compatible reader. Focused, genuine-MySQL, worker, selection,
 publication, slips, settlement, type-check, build, and changed-file lint checks
 passed. The full unit suite and full-repository lint retain the unrelated
-failures listed above. No hosted database was modified.
+failures listed above. The exact candidate package build also passed.
 
-### Staging: not promoted
+### Staging: deployed; data-pipeline qualification is limited
 
-The staging database has no refresh intents or run manifests, so it cannot
-demonstrate storage savings from historical compaction. The deployed staging
-release lacks the compact writer. The documented `deploy-hosted.py` procedure
-requires the candidate to be reachable from `origin/development` and the
-candidate to be the exact `origin/staging` tip. Development is a descendant of
-staging and its migration inventory matches the 107 applied migrations. No
-staging deployment has occurred yet.
+`origin/staging` was fast-forwarded to
+`b6b6cbefe44a1590b9619177a31964b843591a8d`, then deployed using the verified
+host key. The preview showed 32 additions, 202 changed files, 29 files absent
+from the new manifest, and an unchanged migration inventory. The release
+receiver verified the candidate build and all 107 required migrations; it
+applied no migrations. Its HTTPS checks passed for Matches, match APIs,
+unauthenticated Account session, build assets, and staging `noindex`. A
+post-deployment browser visit loaded the Matches screen. It showed “Fixture
+data unavailable,” consistent with the previously measured zero staging
+`PredictionRefreshIntent` and `DailyRunManifest` rows.
 
-Next, advance the validated development candidate through the documented
-staging branch and deployment procedure. Keep staging provider jobs disabled;
-qualify worker behavior with synthetic responses and isolated MySQL. Any
-synthetic staging records and size measurements must be labeled and must not
-contain production data. Verify recovery and rollback before production review.
+Staging provider jobs remain disabled. No representative staging rows were
+inserted: there is no validated staging seed/cleanup facility, and a live
+pipeline run would require trusted fixture ingestion and controlled worker
+execution. The compact/legacy, worker, generation, publication, slips,
+settlement, and historical-read paths were instead exercised by the passing
+isolated genuine-MySQL suites listed above. Those tests are not a substitute
+for staged end-to-end data, storage-efficiency measurements, or live worker
+qualification. No post-deployment physical database-size measurement was made.
+The receiver removed the prior active installation after the candidate passed
+its smoke checks; it retains failure-time recovery, but post-success rollback
+was not rehearsed. A rollback release must be rebuilt from the prior commit.
 
 ### Production: blocked
 
