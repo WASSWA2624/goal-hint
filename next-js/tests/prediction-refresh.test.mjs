@@ -3,9 +3,47 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { predictorHarness } from './helpers/predictor-service-fixtures.mjs';
 import { fallbackServiceSetup } from './helpers/fallback-service-fixtures.mjs';
+import { jobEnvelope } from './helpers/job-fixtures.mjs';
+import { evidenceFingerprint, evidenceSerialize } from '../src/server/evidence/evidence-input.ts';
 import { createEvidenceService } from '../src/server/evidence/evidence-service.ts';
+import { durableJobId } from '../src/server/jobs/job-input.ts';
+import { refreshArchiveJson } from '../src/server/refresh/refresh-archive.ts';
+import { compactRefreshIntent, hydrateRefreshIntent, refreshIntentManifestReference } from '../src/server/refresh/refresh-intent-archive.ts';
 import { createPredictionRefreshService } from '../src/server/refresh/refresh-service.ts';
 import { evidenceAuthority, evidenceContext, evidenceHash, evidencePolicy, evidenceSource } from './helpers/evidence-fixtures.mjs';
+
+test('compact intent storage shares the sealed manifest and restores the original refresh member', () => {
+  const runId = randomUUID(), now = Date.parse('2026-10-09T15:00:00Z'), kickoffAt = now + 60_000;
+  const entries = [0, 1].map((rank) => {
+    const fixtureId = randomUUID(), cycleId = randomUUID();
+    const envelope = jobEnvelope({ refresh: { runId, fixtureId, cycleId } });
+    return { fixtureId, cycleId, kickoffAt, rank, envelope };
+  });
+  const manifest = { version: 1, runId, entries };
+  const member = (entry) => ({ jobId: durableJobId(entry.envelope), manifest, entry, now,
+    cycle: { id: entry.cycleId, fixtureId: entry.fixtureId, cutoffAt: kickoffAt - 30_000 },
+    context: evidenceContext(undefined, { runId, fixtureId: entry.fixtureId, cycleId: entry.cycleId, analysisAt: now, cutoffAt: now, kickoffAt }) });
+  const plan = { ai: { job: { costCapUsdPicos: 10n ** 38n - 1n } } };
+  const intents = entries.map((entry) => ({ member: member(entry), plan, pin: null }));
+  const sealed = { runId, manifestHash: evidenceFingerprint(manifest), manifestJson: evidenceSerialize(manifest) };
+  for (const original of intents) {
+    const legacyIntegrity = evidenceHash(original.member.jobId);
+    const compact = compactRefreshIntent(original, legacyIntegrity);
+    assert.equal(refreshIntentManifestReference(original), null);
+    assert.deepEqual(hydrateRefreshIntent(original), original);
+    assert.equal(compact.legacyIntegrity, legacyIntegrity);
+    assert.equal(Object.hasOwn(compact.member, 'manifest'), false);
+    assert.deepEqual(refreshIntentManifestReference(compact), { runId, manifestHash: sealed.manifestHash });
+    const decoded = refreshArchiveJson(evidenceSerialize(compact));
+    assert.deepEqual(hydrateRefreshIntent(decoded, sealed), original);
+    assert.throws(() => hydrateRefreshIntent(decoded), { reason: 'unavailable' });
+    assert.throws(() => hydrateRefreshIntent(decoded, { ...sealed, manifestJson: { ...manifest, entries: [] } }), { reason: 'unavailable' });
+    const unrelated = entries[(original.member.entry.rank + 1) % entries.length];
+    assert.throws(() => hydrateRefreshIntent({ ...decoded, member: { ...decoded.member, entry: unrelated } }, sealed), { reason: 'unavailable' });
+    assert.throws(() => hydrateRefreshIntent({ ...decoded, member: { ...decoded.member, jobId: durableJobId(unrelated.envelope) } }, sealed),
+      { reason: 'unavailable' });
+  }
+});
 
 test('refresh cancellation stops primary AI before provider dispatch', async () => {
   const h = await predictorHarness(), controller = new AbortController(); controller.abort();

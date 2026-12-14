@@ -15,6 +15,7 @@ import { selectionRunWindow } from "../selection/selection-read.ts";
 import { PredictionRefreshError, refreshFail, type RefreshIntent, type RefreshMember, type RefreshOutcome, type RefreshPhase } from "./refresh-contract.ts";
 import { parseRefreshPlan, refreshPin } from "./refresh-input.ts";
 import { decodeFallbackStage, encodeFallbackStage, refreshArchiveJson } from "./refresh-archive.ts";
+import { compactRefreshIntent, hydrateRefreshIntent, refreshIntentManifestReference } from "./refresh-intent-archive.ts";
 
 type Transaction = Prisma.TransactionClient;
 type Table = "PredictionRefreshIntent" | "PredictionRefreshStage" | "PredictionRefreshOutcome";
@@ -39,6 +40,18 @@ async function insert(tx: Transaction, table: Table, jobId: string, body: unknow
   await tx.$executeRawUnsafe(`INSERT INTO ${table} (jobId, ${phase === undefined ? "" : "phase, kind,"} integrity, body)
     VALUES (?, ${phase === undefined ? "" : "?, ?,"} SHA2(CAST(JSON_EXTRACT(?, '$') AS CHAR), 256), JSON_EXTRACT(?, '$'))`,
     jobId, ...(phase === undefined ? [] : [phase, kind]), encoded, encoded);
+}
+
+async function readIntent(tx: Transaction, jobId: string): Promise<RefreshIntent | null> {
+  const archive = await read<unknown>(tx, "PredictionRefreshIntent", jobId);
+  if (archive === null) return null;
+  const reference = refreshIntentManifestReference(archive);
+  const manifest = reference === null ? null : await tx.dailyRunManifest.findUnique({ where: { runId: reference.runId },
+    select: { runId: true, manifestHash: true, manifestJson: true } });
+  const intent = hydrateRefreshIntent(archive, manifest ?? undefined);
+  if (intent.member.jobId !== jobId || evidenceFingerprint(parseRefreshPlan(intent.plan, intent.member)) !== evidenceFingerprint(intent.plan) ||
+      evidenceFingerprint(refreshPin(intent.member, intent.plan)) !== evidenceFingerprint(intent.pin)) return refreshFail("unavailable");
+  return intent;
 }
 
 /** Repair the outcome in the same transaction as an authenticated queue acknowledgement. */
@@ -66,7 +79,7 @@ export function createMysqlRefreshStore(database: DatabaseRuntime, queue: JobQue
       return refreshFail("unavailable");
     }
   }
-  async function member(tx: Transaction, lease: Pick<JobLease, "job" | "jobId">): Promise<RefreshMember> {
+  async function member(tx: Transaction, lease: Pick<JobLease, "job" | "jobId">): Promise<{ value: RefreshMember; manifestHash: string }> {
     const identity = lease.job.envelope.refresh;
     if (!identity) return refreshFail("invalid-request");
     const row = await tx.runFixture.findUnique({ where: { runId_fixtureId_cycleId: identity }, include: { run: { include: { manifest: true } } } });
@@ -102,25 +115,23 @@ export function createMysqlRefreshStore(database: DatabaseRuntime, queue: JobQue
     const context = parseEvidenceContext({ ...identity, fixtureVersion: fixture.dataVersion, provider: "api-football", externalFixtureId: Number(fixture.externalId),
       home: { teamId: fixture.homeTeamId, externalId: external(fixture.homeTeam) }, away: { teamId: fixture.awayTeamId, externalId: external(fixture.awayTeam) },
       kickoffAt: cycle.kickoffAt, analysisAt: now, cutoffAt });
-    return freezeEvidence({ jobId: lease.jobId, manifest, entry, cycle, context, now });
+    return { value: freezeEvidence({ jobId: lease.jobId, manifest, entry, cycle, context, now }), manifestHash: row.run.manifest.manifestHash };
   }
   return Object.freeze({
     /** Reuse publication eligibility for reviewed queue recovery, without dispatching I/O. */
-    recoveryMember: (tx: Transaction, job: JobLease["job"]) => member(tx, { job, jobId: job.id }),
-    loadMember: (lease: JobLease) => transact((tx) => member(tx, lease)),
-    intent: (jobId: string) => transact(async (tx) => {
-      const intent = await read<RefreshIntent>(tx, "PredictionRefreshIntent", jobId);
-      if (intent && (intent.member.jobId !== jobId || evidenceFingerprint(parseRefreshPlan(intent.plan, intent.member)) !== evidenceFingerprint(intent.plan) ||
-        evidenceFingerprint(refreshPin(intent.member, intent.plan)) !== evidenceFingerprint(intent.pin))) return refreshFail("unavailable");
-      return intent;
-    }),
+    recoveryMember: async (tx: Transaction, job: JobLease["job"]) => (await member(tx, { job, jobId: job.id })).value,
+    loadMember: (lease: JobLease) => transact(async (tx) => (await member(tx, lease)).value),
+    intent: (jobId: string) => transact((tx) => readIntent(tx, jobId)),
     saveIntent: (lease: JobLease, intent: RefreshIntent) => transact(async (tx) => {
       await queue.assertOwned(tx, lease);
-      const known = await read<RefreshIntent>(tx, "PredictionRefreshIntent", lease.jobId);
+      const known = await readIntent(tx, lease.jobId);
       if (known) return known;
-      await member(tx, lease);
-      if (intent.member.jobId !== lease.jobId) return refreshFail("invalid-request");
-      await insert(tx, "PredictionRefreshIntent", lease.jobId, intent); return intent;
+      const { value, manifestHash } = await member(tx, lease);
+      const compact = compactRefreshIntent(intent);
+      if (intent.member.jobId !== lease.jobId || compact.manifestHash !== manifestHash ||
+          compact.member.context.fixtureId !== value.context.fixtureId || compact.member.context.cycleId !== value.context.cycleId)
+        return refreshFail("invalid-request");
+      await insert(tx, "PredictionRefreshIntent", lease.jobId, compact); return intent;
     }),
     stage: (jobId: string, phase: RefreshPhase, kind: Stage["kind"]) => transact((tx) => storedRefreshStage(tx, jobId, phase, kind)),
     start: (lease: JobLease, phase: RefreshPhase) => transact(async (tx) => {

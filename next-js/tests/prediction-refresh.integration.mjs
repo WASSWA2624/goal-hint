@@ -6,7 +6,8 @@ import { createPredictionRefreshService } from '../src/server/refresh/refresh-se
 import { createJobWorker } from '../src/server/jobs/job-worker.ts';
 import { createJobRegistry } from '../src/server/jobs/job-registry.ts';
 import { evidenceHash } from './helpers/evidence-fixtures.mjs';
-import { evidenceFingerprint } from '../src/server/evidence/evidence-input.ts';
+import { evidenceFingerprint, evidenceSerialize } from '../src/server/evidence/evidence-input.ts';
+import { refreshPin } from '../src/server/refresh/refresh-input.ts';
 import { parseForecastSourceReceipts } from '../src/server/fallback/source-receipts.ts';
 import { readSourceReceipts } from '../src/server/comparison/source-receipts-read.ts';
 
@@ -14,8 +15,14 @@ test('one manifest-owned prediction refresh through real MySQL services', { time
   await withPredictionPipeline(t, async (db) => {
     const scenarios = [{}, { ai: 'invalid' }, { ai: 'outage' }, { ai: 'timeout' }, { missing: true }, { ai: 'budget' },
       { ai: 'partial' }, { ai: 'invalid', fallback: 'none' }, { ai: 'partial', fallback: 'timeout' }, { research: true },
-      { ai: 'invalid', fallback: 'outage' }, { observation: 'outage' }, { observation: 'live' }, {}, {}, {}];
+      { ai: 'invalid', fallback: 'outage' }, { observation: 'outage' }, { observation: 'live' }, {}, {}, {}, {}];
     const h = await refreshHarness(db, scenarios);
+    async function storedIntent(jobId) {
+      const [row] = await db.a.query((tx) => tx.$queryRaw`SELECT CAST(body AS CHAR) AS body,
+        integrity = SHA2(CAST(body AS CHAR), 256) AS sealed FROM PredictionRefreshIntent WHERE jobId = ${jobId}`);
+      assert.equal(Number(row.sealed), 1);
+      return JSON.parse(row.body);
+    }
     async function execute(index) {
       h.source.clock.value = db.now(); assert.equal(await h.worker.runOnce(), true);
       const outcome = await h.outcome(index);
@@ -29,7 +36,12 @@ test('one manifest-owned prediction refresh through real MySQL services', { time
       const prompt = JSON.stringify(h.calls.ai[0].prompt);
       assert.equal(prompt.includes('API-Football fallback'), false); assert.equal(prompt.includes('away-win":0.5'), false);
       const revision = (await db.publisher.displayForFixture(outcome.fixtureId)).revision;
-      assert.equal(revision.candidate.context.pin.id, (await h.store.intent(outcome.jobId)).pin.id);
+      const intent = await h.store.intent(outcome.jobId), stored = await storedIntent(outcome.jobId);
+      assert.equal(revision.candidate.context.pin.id, intent.pin.id);
+      assert.equal(stored.storageVersion, 2);
+      assert.equal(Object.hasOwn(stored.member, 'manifest'), false);
+      assert.equal(stored.manifestHash, evidenceFingerprint(h.selected.manifest));
+      assert.deepEqual(intent.member.manifest, h.selected.manifest);
     });
     for (const [index, reason] of [[1,'invalid-output'],[2,'uncertain-usage'],[3,'timeout'],[4,'insufficient-evidence'],[5,'job-budget-exhausted']]) {
       await t.test(`AI ${reason} uses bounded provider fallback`, async () => {
@@ -71,8 +83,12 @@ test('one manifest-owned prediction refresh through real MySQL services', { time
     await t.test('worker death after AI dispatch recovers pinned identity and never redispatches AI', async () => {
       const lease = await db.queue.claim(evidenceHash('dead-refresh-worker'), h.jobs.types);
       const member = await h.store.loadMember(lease), plan = h.configure(member);
-      const { refreshPin } = await import('../src/server/refresh/refresh-input.ts');
       await h.store.saveIntent(lease, { member, plan, pin: refreshPin(member, plan) });
+      const stored = await storedIntent(lease.jobId), first = await storedIntent(await h.jobIdAt(0));
+      assert.equal(stored.storageVersion, 2);
+      assert.equal(Object.hasOwn(stored.member, 'manifest'), false);
+      assert.equal(stored.manifestHash, first.manifestHash, 'each fixture references the same run manifest');
+      assert.notEqual(stored.member.jobId, first.member.jobId);
       // Persist real evidence before dying at the next outbound boundary.
       await h.store.start(lease, 'evidence');
       const evidence = await h.serviceOptions.evidence.collect(plan.evidence);
@@ -99,10 +115,29 @@ test('one manifest-owned prediction refresh through real MySQL services', { time
       assert.equal(outcome.revisionId, accepted.revision.id); assert.equal(h.calls.ai.length, before + 1);
       assert.equal((await db.queue.usage(outcome.jobId)).filter((usage) => usage.provider === 'ai').reduce((sum, usage) => sum + usage.requests, 0), 1);
     });
+    await t.test('a saved legacy intent still resumes beside compact intents in the same run', async () => {
+      const lease = await db.queue.claim(evidenceHash('legacy-refresh-worker'), h.jobs.types);
+      const member = await h.store.loadMember(lease), plan = h.configure(member), pin = refreshPin(member, plan);
+      const encoded = evidenceSerialize({ member, plan, pin });
+      await db.a.query((tx) => tx.$executeRaw`INSERT INTO PredictionRefreshIntent (jobId, integrity, body)
+        VALUES (${lease.jobId}, SHA2(CAST(JSON_EXTRACT(${encoded}, '$') AS CHAR), 256), JSON_EXTRACT(${encoded}, '$'))`);
+      const restored = await h.store.intent(lease.jobId);
+      assert.deepEqual(restored.member.manifest, h.selected.manifest);
+      assert.equal(evidenceFingerprint(restored.plan), evidenceFingerprint(plan));
+      assert.deepEqual(restored.pin, pin);
+      await db.queue.retry(lease, 'lease-expired', true);
+      db.setTime(db.now() + 101);
+      const outcome = await execute(15);
+      assert.equal(outcome.outcome, 'published');
+      assert.equal(outcome.jobId, lease.jobId);
+      const stored = await storedIntent(outcome.jobId);
+      assert.equal(Object.hasOwn(stored, 'storageVersion'), false);
+      assert.equal(stored.member.manifest.runId, h.selected.manifest.runId);
+    });
     await t.test('two workers claim once and aggregate progress counts terminal outcomes honestly', async () => {
       const other = createJobWorker({ queue: db.otherQueue, registry: h.jobs, ownerId: evidenceHash('second-worker') });
       await Promise.all([h.worker.runOnce(), other.runOnce()]);
-      assert.equal((await h.outcome(15)).outcome, 'published');
+      assert.equal((await h.outcome(16)).outcome, 'published');
       const progress = await h.service.reconcileRun(h.selected.selected.runId);
       assert.equal(progress.total, scenarios.length); assert.equal(progress.terminal, scenarios.length); assert.equal(progress.finished, true);
       assert.equal(progress.completed, scenarios.length - 1); // Status outage is a failed terminal job.
@@ -130,6 +165,14 @@ test('one manifest-owned prediction refresh through real MySQL services', { time
         const changed = structuredClone(intent.plan); alter(changed);
         assert.throws(() => parseRefreshPlan(changed, intent.member), (error) => error.reason === 'policy-required');
       }
+    });
+    await t.test('a valid compact row seal cannot substitute another manifest hash', async () => {
+      const jobId = await h.jobIdAt(0), wrongHash = evidenceHash('unrelated-manifest');
+      await db.instance.executeAdmin(`UPDATE PredictionRefreshIntent SET
+        integrity = SHA2(CAST(JSON_SET(body, '$.manifestHash', '${wrongHash}') AS CHAR), 256),
+        body = JSON_SET(body, '$.manifestHash', '${wrongHash}') WHERE jobId = '${jobId}'`);
+      assert.equal((await storedIntent(jobId)).manifestHash, wrongHash);
+      await assert.rejects(h.store.intent(jobId), (error) => error.reason === 'unavailable');
     });
   });
 });
