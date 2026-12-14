@@ -6,6 +6,8 @@
 
 ### Add and spend credit
 
+The funding steps below describe this checkout revision. The 13 December hosted release record describes automatic Mobile Money top-ups and alternate-number payments. [Hosted payment flows](payments.md#13-december-2026-hosted-release).
+
 | Action | What the member does | What the app records |
 | --- | --- | --- |
 | **Top up** | Open **Account → Wallet → Top up**, enter UGX 1,000–500,000 and use a configured manual MTN MoMo or Airtel Money receiver. Submit evidence and follow its status. | A partial transfer leaves the request open for the remainder. When verified receipts cover the amount, approval adds wallet credit and records any excess separately as overpayment. The balance is available for a later purchase. |
