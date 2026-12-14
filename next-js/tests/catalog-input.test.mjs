@@ -178,6 +178,22 @@ test("complete empty requires verified, exactly scoped successful retrieval whil
   assert.equal(batch.status, "complete"); assert.equal(batch.completeEmpty, true);
   assert.equal(batch.observedAt, NOW - 1000); assert.equal(batch.latestRetrievedAt, NOW - 1000);
   assert.deepEqual(batch.missingCoverage, ["provider-update-time"]);
+});
+
+test("historical backfill omits fixture rows before the exact 730-day kickoff cutoff without degrading completeness", () => {
+  const cutoff = NOW - 730 * 24 * 60 * 60 * 1000;
+  const scope = { competitionId: 39, season: 2024 };
+  const atCutoff = fixture(31), older = fixture(32);
+  for (const [row, kickoff] of [[atCutoff, cutoff], [older, cutoff - 1]]) {
+    row.kickoff = kickoff;
+    row.competition.season = 2024;
+  }
+  const input = request({ kind: "fixtures", query: scope }, { bounds: { ...request().bounds, priority: "historical-backfill" } });
+  const observation = result([atCutoff, older], "fixtures", { league: "39", season: "2024", timezone: "Africa/Kampala" });
+  const batch = prepare(input, observation);
+  assert.equal(batch.status, "complete");
+  assert.deepEqual(batch.rows.fixtures.map(({ id }) => id), [31]);
+  assert.equal(batch.invalidRows, 0);
   assert.equal(batch.provenance[0].providerUpdatedAt, null);
   assert.equal("quota" in batch.provenance[0], false);
   assert.equal(JSON.stringify(batch).includes("98765"), false);

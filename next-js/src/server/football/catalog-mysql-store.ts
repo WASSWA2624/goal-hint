@@ -13,6 +13,7 @@ import { finalStatus, incompleteResultEvidence, requiresResultInvestigation, unr
 import type { NormalizedFixture, NormalizedTeam, NormalizedCompetition, SourceTimestamps } from "./api-football-normalize.ts";
 import type { CatalogAuthority, CatalogPreparedBatch, CatalogSelection, CatalogTeamMapping } from "./catalog-contract.ts";
 import { normalizeCatalogSearch, isSafeCatalogLogo, parseCatalogTeamMapping, catalogScopeKey, assertCatalogPreparedBatch, parseCatalogEvidenceRef } from "./catalog-input.ts";
+import { retainedFootballKickoff } from "./history-retention.ts";
 import { reviewedDuplicateReplacement, reviewedFixtureMatches, reviewedFixtureRejectionCount, reviewedFixtureReplayMarkerMatches,
   reviewedHistoryFixtureRepair } from "./history-fixture-correction.ts";
 
@@ -432,7 +433,7 @@ export function createFootballCatalogStore(database: DatabaseRuntime, options: R
         const verified = score?.verified === true && scoreEvidence && proof !== null && trusted(authority.verifyRegulationScore, proof);
         const sealResult = verified && isPlayedFinalStatus(input.status) && input.kickoff !== null &&
           input.kickoff < input.source.retrievedAt && input.source.retrievedAt <= recordedAt.getTime();
-        if (historical && !sealResult) continue;
+        if (historical && (!sealResult || !retainedFootballKickoff(input.kickoff, clock.now()))) continue;
         const findExisting = () => transaction.footballFixture.findUnique({ where: { provider_externalId: {
           provider: PROVIDER, externalId: BigInt(input.id),
         } }, include: fixtureRelations });

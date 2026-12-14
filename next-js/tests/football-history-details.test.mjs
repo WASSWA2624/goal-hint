@@ -71,7 +71,8 @@ function harness(previousFacts = null, { eligible = true, onFinalDetails, previo
           nextCheckAt: archive?.nextCheckAt ?? null }];
       }
       if (!eligible || statement.sql.includes("detail.nextCheckAt<=") && !["due", "legacy-exhausted"].includes(classify())) return [];
-      if (statement.sql.includes("f.kickoff>=") && getReportingDate(target.kickoffAt.getTime()) !== getReportingDate(now)) return [];
+      if ((statement.sql.match(/f\.kickoff>=/gu)?.length ?? 0) > 1 &&
+          getReportingDate(target.kickoffAt.getTime()) !== getReportingDate(now)) return [];
       return [{ ...target, ...flags(), archiveState: archive?.state ?? null, nextCheckAt: archive?.nextCheckAt ?? null }];
     },
     footballHistoryDetailState: {

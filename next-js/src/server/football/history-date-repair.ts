@@ -11,6 +11,7 @@ import { parseCatalogImportRequest } from "./catalog-input.ts";
 import { catalogPersistenceUnavailable, CatalogStoreError } from "./catalog-mysql-store.ts";
 import type { createFootballCatalogImporter } from "./catalog-service.ts";
 import type { createFootballHistorySource } from "./history-source.ts";
+import { footballHistoryCutoffDate, retainedFootballKickoff } from "./history-retention.ts";
 
 export type HistoricalDateRepair = Readonly<{
   status: "complete" | "unavailable" | "partial" | "failed" | "deferred";
@@ -63,6 +64,9 @@ export function createFootballHistoryDateRepair(options: Readonly<{
   const allowed = new Set(options.competitionIds);
   const scope = evidenceFingerprint([...allowed].sort((left, right) => left - right));
   return async (date: ReportingDate, attempt: number, bounds: ApiFootballBounds, workflow: ApiFootballFallbackWorkflow): Promise<HistoricalDateRepair> => {
+    if (date < footballHistoryCutoffDate(options.now())) {
+      return { status: "unavailable", reason: "outside-retention-window", requests: 0, fixtures: 0, changed: 0 };
+    }
     if (date >= getReportingDate(options.now())) {
       return { status: "deferred", reason: "current-date-awaiting-close", requests: 0, fixtures: 0, changed: 0 };
     }
@@ -96,9 +100,11 @@ export function createFootballHistoryDateRepair(options: Readonly<{
       if (!matchesDate(response, date, options.now()) || response.status === "failed") {
         return { status: deferred.has(reason) ? "deferred" : "failed", reason, requests, fixtures: 0, changed: 0 };
       }
+      response = { ...response, data: response.data.filter((fixture) => retainedFootballKickoff(fixture.kickoff, options.now())) };
       await options.source.savePage({ ...selector, rows: [{ version: 1, bounds, response }], retrievedAt: response.provenance[0]!.retrievedAt });
     }
 
+    response = { ...response, data: response.data.filter((fixture) => retainedFootballKickoff(fixture.kickoff, options.now())) };
     const data = response.data.filter((fixture) => allowed.has(fixture.competition.id));
     const resultComplete = complete(response);
     const subset = data.length !== response.data.length;

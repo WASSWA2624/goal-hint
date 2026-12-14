@@ -12,6 +12,7 @@ import { API_FOOTBALL_CONTRACT_VERSION, apiFootballEndpoints } from "./api-footb
 import { normalizeFixture, type NormalizedFixture, type NormalizedTeam, type NormalizedCompetition } from "./api-football-normalize.ts";
 import type { CatalogAuthority, CatalogImportRequest, CatalogPreparedBatch, CatalogProviderRow, CatalogSelection, CatalogTeamMapping } from "./catalog-contract.ts";
 import type { ApiFootballResult, ApiFootballFailure } from "./api-football-contract.ts";
+import { retainedFootballKickoff } from "./history-retention.ts";
 
 const positive = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const nonnegative = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
@@ -300,6 +301,8 @@ export function validateCatalogBatch(input: CatalogImportRequest, result: ApiFoo
   let rejected = 0;
   for (const raw of observation.data) {
     const value = schema.safeParse(raw);
+    if (request.bounds.priority === "historical-backfill" && value.success && "homeTeam" in value.data &&
+        !retainedFootballKickoff(value.data.kickoff, now.data)) continue;
     if (!value.success || !inScope(value.data, request.selection) || ids.has(value.data.id) || !sources(value.data).every((source) =>
       source.retrievedAt <= now.data && (source.providerUpdatedAt === null || source.providerUpdatedAt <= source.retrievedAt) && validPages.some((page) =>
         source.endpoint === apiFootballEndpoints[page.endpoint].path && source.retrievedAt === page.retrievedAt && source.providerUpdatedAt === page.providerUpdatedAt))) {

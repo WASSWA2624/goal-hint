@@ -24,6 +24,7 @@ import { normalizeFootballHistoryOddsMapping } from "./history-odds-mapping.ts";
 import { isFootballHistoryPersonRecord, isFootballHistoryPersonRecordEndpoint, readFootballHistoryPersonGroup } from "./history-person-records.ts";
 import { archivedCoachRowId, archivedPlayerProfileRowId, archivedPlayerStatisticsRowId, playerStatisticsProviderId } from "./history-player-statistics-input.ts";
 import type { FootballHistoryPlayerProfileSelector, FootballHistoryPlayerStatisticsSelector } from "./history-player-statistics.ts";
+import { retainedApiFootballFixture } from "./history-retention.ts";
 
 export type FixtureQuery = Readonly<{ date?: string; live?: true; competitionId?: number; season?: number;
   teamId?: number; from?: string; to?: string; round?: string; fixtureId?: number; fixtureIds?: readonly number[];
@@ -683,7 +684,9 @@ export function createApiFootballAdapter(options: ApiFootballAdapterOptions) {
             }
             const feedback = { ...observedQuota, kind: "success" } as const;
             const provenance = source(envelope, retrievedAt, feedback, false);
-            if (options.responseArchive && validPagePosition(endpoint, params, envelope)) {
+            const retainedHistoryPage = endpoint !== "fixtures" || bounds.priority !== "historical-backfill" ||
+              envelope.rows.every((row) => retainedApiFootballFixture(row, clock.now()));
+            if (options.responseArchive && validPagePosition(endpoint, params, envelope) && retainedHistoryPage) {
               if (!apiFootballEnvelopeMayBeArchived(parsed.body, key)) {
                 captured = failure("schema-error");
                 return { value: null, feedback: { ...observedQuota, kind: "provider-error" } };

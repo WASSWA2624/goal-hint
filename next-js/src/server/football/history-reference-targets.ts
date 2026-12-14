@@ -7,6 +7,7 @@ import { readHistoryCountryTargets } from "./history-country-targets.ts";
 import { readHistoryPersonRecordTargets } from "./history-person-record-targets.ts";
 import type { FootballHistoryReferenceTarget } from "./history-reference.ts";
 import { readPendingHistoryCoachProfiles, readPendingHistorySubjectIds } from "./history-subjects.ts";
+import { footballHistoryCutoffAt } from "./history-retention.ts";
 
 const provider = "api-football";
 const leaderboardDatasets = [["top-scorers", "topScorers"], ["top-assists", "topAssists"],
@@ -25,14 +26,15 @@ type TeamSeason = LeagueSeason & Readonly<{ teamId: bigint }>;
 type LeaderboardSeason = LeagueSeason & Readonly<{ endpoint: ApiFootballLeaderboard }>;
 type HalfStatisticsFixture = Readonly<{ fixtureId: bigint; homeTeamId: bigint; awayTeamId: bigint }>;
 
-function pendingRounds(database: DatabaseRuntime, competitionIds: readonly number[], limit: number) {
+function pendingRounds(database: DatabaseRuntime, competitionIds: readonly number[], limit: number, cutoff: Date) {
   // Match the same sorted selector used by the oversized fixture fallback.
   return database.query((client) => client.$queryRaw<LeagueSeason[]>(Prisma.sql`
     SELECT league.externalId AS competitionId, season.year AS season
     FROM FootballSeason AS season
     JOIN FootballCompetitionProvider AS league ON league.competitionId = season.competitionId AND league.provider = ${provider}
     WHERE league.externalId IN (${Prisma.join(competitionIds.map(BigInt))})
-      AND EXISTS (SELECT 1 FROM FootballFixture AS fixture WHERE fixture.seasonId = season.id AND fixture.provider = ${provider})
+      AND EXISTS (SELECT 1 FROM FootballFixture AS fixture WHERE fixture.seasonId = season.id AND fixture.provider = ${provider}
+        AND fixture.kickoff >= ${cutoff})
       AND NOT EXISTS (SELECT 1 FROM FootballCompetitionProvider AS alternate WHERE alternate.competitionId = league.competitionId
         AND alternate.provider = league.provider AND alternate.externalId <> league.externalId)
       AND NOT EXISTS (SELECT 1 FROM FootballHistorySourcePage AS archived WHERE archived.endpoint = 'fixtureRounds'
@@ -43,7 +45,8 @@ function pendingRounds(database: DatabaseRuntime, competitionIds: readonly numbe
     LIMIT ${limit}`));
 }
 
-function pendingLeaderboards(database: DatabaseRuntime, competitionIds: readonly number[], endpoints: readonly ApiFootballLeaderboard[], limit: number) {
+function pendingLeaderboards(database: DatabaseRuntime, competitionIds: readonly number[], endpoints: readonly ApiFootballLeaderboard[], limit: number,
+  cutoff: Date) {
   const requested = endpoints.map((endpoint, order) => Prisma.sql`SELECT CONVERT(${endpoint} USING utf8mb4) COLLATE utf8mb4_unicode_ci AS endpoint,
     ${`$.${apiFootballLeaderboards[endpoint].coverage}`} AS coveragePath, ${order} AS sortOrder`);
   return database.query((client) => client.$queryRaw<LeaderboardSeason[]>(Prisma.sql`
@@ -52,7 +55,8 @@ function pendingLeaderboards(database: DatabaseRuntime, competitionIds: readonly
     JOIN FootballCompetitionProvider AS league ON league.competitionId = season.competitionId AND league.provider = ${provider}
     CROSS JOIN (${Prisma.join(requested, " UNION ALL ")}) AS requested
     WHERE league.externalId IN (${Prisma.join(competitionIds.map(BigInt))})
-      AND EXISTS (SELECT 1 FROM FootballFixture AS fixture WHERE fixture.seasonId = season.id AND fixture.provider = ${provider})
+      AND EXISTS (SELECT 1 FROM FootballFixture AS fixture WHERE fixture.seasonId = season.id AND fixture.provider = ${provider}
+        AND fixture.kickoff >= ${cutoff})
       AND NOT EXISTS (SELECT 1 FROM FootballCompetitionProvider AS alternate WHERE alternate.competitionId = league.competitionId
         AND alternate.provider = league.provider AND alternate.externalId <> league.externalId)
       AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(season.coverage, requested.coveragePath)), 'null') <> 'false'
@@ -63,7 +67,7 @@ function pendingLeaderboards(database: DatabaseRuntime, competitionIds: readonly
     LIMIT ${limit}`));
 }
 
-function pendingHalfStatistics(database: DatabaseRuntime, competitionIds: readonly number[], limit: number) {
+function pendingHalfStatistics(database: DatabaseRuntime, competitionIds: readonly number[], limit: number, cutoff: Date) {
   const coverage = Prisma.sql`COALESCE(JSON_UNQUOTE(JSON_EXTRACT(season.coverage, '$."fixtures.statistics_fixtures"')), 'null')`;
   // Walk the kickoff index backwards until the batch is filled. Starting
   // from league mappings can join and sort the entire fixture archive.
@@ -75,7 +79,8 @@ function pendingHalfStatistics(database: DatabaseRuntime, competitionIds: readon
     STRAIGHT_JOIN FootballTeamProvider AS home ON home.teamId = fixture.homeTeamId AND home.provider = fixture.provider
     STRAIGHT_JOIN FootballTeamProvider AS away ON away.teamId = fixture.awayTeamId AND away.provider = fixture.provider
     LEFT JOIN FixtureFacts AS facts ON facts.fixtureId = fixture.id
-    WHERE fixture.provider = ${provider} AND league.externalId IN (${Prisma.join(competitionIds.map(BigInt))}) AND season.year >= 2024
+    WHERE fixture.provider = ${provider} AND league.externalId IN (${Prisma.join(competitionIds.map(BigInt))})
+      AND fixture.kickoff >= ${cutoff}
       AND fixture.status IN ('finished-regulation', 'finished-extra-time', 'finished-penalties') AND fixture.kickoff <= UTC_TIMESTAMP(3)
       AND fixture.regulationVerifiedAt <= UTC_TIMESTAMP(3) AND fixture.regulationEvidenceRef IS NOT NULL
       AND fixture.regulationHome IS NOT NULL AND fixture.regulationAway IS NOT NULL AND fixture.homeTeamId <> fixture.awayTeamId
@@ -94,13 +99,13 @@ function pendingHalfStatistics(database: DatabaseRuntime, competitionIds: readon
     LIMIT ${limit}`));
 }
 
-function pendingTeamStatistics(database: DatabaseRuntime, competitionIds: readonly number[], limit: number) {
+function pendingTeamStatistics(database: DatabaseRuntime, competitionIds: readonly number[], limit: number, cutoff: Date) {
   // The archive hashes JSON with selector keys sorted as league, season, team.
   return database.query((client) => client.$queryRaw<TeamSeason[]>(Prisma.sql`
     WITH observed_teams AS (
-      SELECT seasonId, homeTeamId AS teamId FROM FootballFixture WHERE provider = ${provider}
+      SELECT seasonId, homeTeamId AS teamId FROM FootballFixture WHERE provider = ${provider} AND kickoff >= ${cutoff}
       UNION
-      SELECT seasonId, awayTeamId AS teamId FROM FootballFixture WHERE provider = ${provider}
+      SELECT seasonId, awayTeamId AS teamId FROM FootballFixture WHERE provider = ${provider} AND kickoff >= ${cutoff}
     )
     SELECT league.externalId AS competitionId, season.year AS season, team.externalId AS teamId
     FROM observed_teams AS observed
@@ -121,13 +126,14 @@ function pendingTeamStatistics(database: DatabaseRuntime, competitionIds: readon
 
 /** Reuse canonical season, team and venue identities already discovered by the archive. */
 export async function readHistoryReferenceTargets(database: DatabaseRuntime, competitionIds: readonly number[],
-  dataset: HistoryReferenceDataset | undefined, maxDatasetTargets: number, globalScope = false) {
+  dataset: HistoryReferenceDataset | undefined, maxDatasetTargets: number, globalScope = false, at = Date.now()) {
   if (!Number.isSafeInteger(maxDatasetTargets) || maxDatasetTargets < 1 || maxDatasetTargets > 100) {
     throw new RangeError("Choose a historical reference request limit between 1 and 100.");
   }
   const competitionMapping = { provider, externalId: { in: competitionIds.map(BigInt) } };
   const competition = { providers: { some: competitionMapping } };
-  const fixture = { provider, season: { competition } };
+  const cutoff = new Date(footballHistoryCutoffAt(at));
+  const fixture = { provider, kickoff: { gte: cutoff }, season: { competition } };
   const include = (value: HistoryReferenceDataset) => dataset === undefined || dataset === value;
   const leaderboardEndpoints = leaderboardDatasets.filter(([name]) => include(name)).map(([, endpoint]) => endpoint);
   const targets: FootballHistoryReferenceTarget[] = [];
@@ -139,7 +145,7 @@ export async function readHistoryReferenceTargets(database: DatabaseRuntime, com
   const [seasons, venues, teams, teamStatistics, rounds, leaderboards, halfStatistics, personRecords, coachProfiles, countryTargets,
     discoveredTeams] = await Promise.all([
     include("teams") || include("standings") || include("injuries") ? database.query((client) => client.footballSeason.findMany({
-      where: { competition, fixtures: { some: { provider } } }, select: { year: true, coverage: true,
+      where: { competition, fixtures: { some: fixture } }, select: { year: true, coverage: true,
         competition: { select: { providers: { where: competitionMapping, select: { externalId: true } } } } },
       orderBy: { year: "desc" },
     })) : [],
@@ -149,10 +155,10 @@ export async function readHistoryReferenceTargets(database: DatabaseRuntime, com
       { homeFixtures: { some: fixture } }, { awayFixtures: { some: fixture } },
     ] } }, select: { externalId: true, team: { select: { providers: { where: { provider }, select: { externalId: true }, take: 2 } } } },
     orderBy: { externalId: "asc" } })) : [],
-    include("team-statistics") && competitionIds.length ? pendingTeamStatistics(database, competitionIds, maxDatasetTargets + 1) : [],
-    include("rounds") && competitionIds.length ? pendingRounds(database, competitionIds, maxDatasetTargets + 1) : [],
-    leaderboardEndpoints.length && competitionIds.length ? pendingLeaderboards(database, competitionIds, leaderboardEndpoints, maxDatasetTargets + 1) : [],
-    include("half-statistics") && competitionIds.length ? pendingHalfStatistics(database, competitionIds, maxDatasetTargets + 1) : [],
+    include("team-statistics") && competitionIds.length ? pendingTeamStatistics(database, competitionIds, maxDatasetTargets + 1, cutoff) : [],
+    include("rounds") && competitionIds.length ? pendingRounds(database, competitionIds, maxDatasetTargets + 1, cutoff) : [],
+    leaderboardEndpoints.length && competitionIds.length ? pendingLeaderboards(database, competitionIds, leaderboardEndpoints, maxDatasetTargets + 1, cutoff) : [],
+    include("half-statistics") && competitionIds.length ? pendingHalfStatistics(database, competitionIds, maxDatasetTargets + 1, cutoff) : [],
     globalScope && (dataset === undefined || dataset === "trophies" || dataset === "sidelined")
       ? readHistoryPersonRecordTargets(database, dataset, maxDatasetTargets) : { targets: [], hasMoreTargets: false },
     globalScope && include("coach-profiles") ? readPendingHistoryCoachProfiles(database, maxDatasetTargets + 1) : [],
@@ -212,11 +218,13 @@ export async function readHistoryReferenceTargets(database: DatabaseRuntime, com
 }
 
 /** Use observed competition seasons and skip explicit provider noncoverage. */
-export async function readHistoryPlayerStatisticsTargets(database: DatabaseRuntime, competitionIds: readonly number[]) {
+export async function readHistoryPlayerStatisticsTargets(database: DatabaseRuntime, competitionIds: readonly number[], at = Date.now()) {
   const scope = new Set(competitionIds);
   if (!scope.size) return [];
+  const cutoff = new Date(footballHistoryCutoffAt(at));
   const rows = await database.query((client) => client.footballSeason.findMany({ where: {
-    fixtures: { some: { provider } }, competition: { providers: { some: { provider, externalId: { in: [...scope].map(BigInt) } } } },
+    fixtures: { some: { provider, kickoff: { gte: cutoff } } },
+    competition: { providers: { some: { provider, externalId: { in: [...scope].map(BigInt) } } } },
   }, select: { year: true, coverage: true,
     competition: { select: { providers: { where: { provider }, select: { externalId: true } } } } }, orderBy: { year: "desc" } }));
   return rows.flatMap(({ year, coverage, competition }) => {

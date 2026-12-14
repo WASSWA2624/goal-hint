@@ -1,7 +1,7 @@
 import "server-only";
 
 import { createHash } from "node:crypto";
-import { addReportingDays, getReportingDate, parseReportingDate, utcInstantFromEpochMilliseconds,
+import { addReportingDays, getReportingDate, utcInstantFromEpochMilliseconds,
   type ReportingDate, type UtcInstant } from "../../domain/calendar.ts";
 import type { createApiFootballAdapter } from "./api-football-adapter.ts";
 import { API_FOOTBALL_CONTRACT_VERSION, apiFootballFixtureRoundParameters, type ApiFootballBounds, type ApiFootballFallbackWorkflow,
@@ -13,6 +13,7 @@ import type { HistoricalDateRepair } from "./history-date-repair.ts";
 import { reviewedHistoryFixtureRepair } from "./history-fixture-correction.ts";
 import { footballHistoryCatalogMaxAgeMs, footballHistoryFixtureScopeFingerprint, type FootballHistorySeasonScope } from "./history-fixture-scope.ts";
 import { footballHistorySourceMaxRows } from "./history-source.ts";
+import { footballHistoryCutoffDate } from "./history-retention.ts";
 import type { FixtureBackfillManifest, FixtureBackfillManifestStore } from "./history-fixture-manifest.ts";
 
 export const historyBackfillLimits = Object.freeze({ defaultRequests: 6, maximumRequests: 100 });
@@ -189,9 +190,10 @@ export function createFootballHistoryBackfill(options: Readonly<{
     onImport?: (result: HistoricalImport) => void, signal?: AbortSignal) {
     const today = getReportingDate(options.now());
     const currentYear = Number(today.slice(0, 4));
-    const minSeason = input.oldestSeason ?? 1000;
+    const requestedMinSeason = input.oldestSeason ?? 1000;
+    const minSeason = Math.max(requestedMinSeason, Number(footballHistoryCutoffDate(options.now()).slice(0, 4)));
     if (!Number.isSafeInteger(input.maxRequests) || input.maxRequests < 2 || input.maxRequests > historyBackfillLimits.maximumRequests ||
-        !Number.isSafeInteger(minSeason) || minSeason < 1000 || minSeason > currentYear ||
+        !Number.isSafeInteger(requestedMinSeason) || requestedMinSeason < 1000 || requestedMinSeason > currentYear ||
         (input.competitionId === undefined ? approved.size === 0 : !approved.has(input.competitionId))) {
       throw new RangeError("Choose an approved competition, a valid oldest season, and a request limit between 2 and 100.");
     }
@@ -274,14 +276,22 @@ export function createFootballHistoryBackfill(options: Readonly<{
 
     // Reserve at most one dated request per archive job. The season scan continues to make progress with the remaining budget.
     let dateRepair = manifest.dateRepair;
-    const oldestCoveredSeason = plan.reduce((oldest, { scope }) => Math.min(oldest, scope.season), currentYear);
-    const oldestDate = parseReportingDate(`${oldestCoveredSeason}-01-01`);
+    const oldestDate = footballHistoryCutoffDate(options.now());
+    if (dateRepair) {
+      const pending = dateRepair.pending.filter((entry) => entry.date >= oldestDate);
+      if (pending.length !== dateRepair.pending.length) {
+        dateRepair = { ...dateRepair, pending };
+        manifest = { ...manifest, dateRepair };
+        await options.manifest?.save(competitionIds, minSeason, manifest, options.now());
+      }
+    }
     if (options.repairDate && options.manifest && input.competitionId === undefined && await canDispatch()) {
       const state: NonNullable<FixtureBackfillManifest["dateRepair"]> = dateRepair ?? { nextOlder: addReportingDays(today, -1), nextRecent: today, completed: 0, unavailable: 0,
         fixtures: 0, changed: 0, pending: [], retryTurn: false, last: null };
       const now = options.now();
-      const retry = state.pending.find((entry) => entry.reason !== missedDateAwaitingScan && entry.retryAt <= now);
-      const missed = state.pending.find((entry) => entry.reason === missedDateAwaitingScan);
+      const retainedPending = state.pending.filter((entry) => entry.date >= oldestDate);
+      const retry = retainedPending.find((entry) => entry.reason !== missedDateAwaitingScan && entry.retryAt <= now);
+      const missed = retainedPending.find((entry) => entry.reason === missedDateAwaitingScan);
       const newlyClosed = state.nextRecent < today ? addReportingDays(today, -1) : null;
       const unscanned = newlyClosed ?? missed?.date ?? (state.nextOlder >= oldestDate ? state.nextOlder : null);
       const pending = state.retryTurn || unscanned === null ? retry : undefined;
@@ -297,7 +307,7 @@ export function createFootballHistoryBackfill(options: Readonly<{
         const outcome = await options.repairDate(date, attempt, requestBounds, { signal: signal ?? new AbortController().signal,
           deadlineAt: requestBounds.deadlineAt, check, beforeReserve: check, beforeDispatch: check });
         requests += outcome.requests;
-        const waiting = state.pending.filter((entry) => entry.date !== date);
+        const waiting = retainedPending.filter((entry) => entry.date !== date);
         if (outcome.status === "partial" || outcome.status === "failed" || outcome.status === "deferred") {
           const delay = Math.min(dateRepairMaxRetryDelayMs, retryDelayMs * 2 ** Math.min(attempt - 1, 7));
           waiting.push({ date, status: outcome.status, reason: outcome.reason ?? "incomplete-date-coverage",
@@ -307,7 +317,7 @@ export function createFootballHistoryBackfill(options: Readonly<{
         const missedDates: typeof state.pending = [];
         if (advancedRecent) {
           // The v1 worker treats each queued date as due pending work during rollback.
-          for (let skipped = addReportingDays(newlyClosed, -1); skipped >= state.nextRecent; skipped = addReportingDays(skipped, -1)) {
+          for (let skipped = addReportingDays(newlyClosed, -1); skipped >= state.nextRecent && skipped >= oldestDate; skipped = addReportingDays(skipped, -1)) {
             missedDates.push({ date: skipped, status: "deferred", reason: missedDateAwaitingScan, attempt: 1, retryAt: 0 });
           }
         }

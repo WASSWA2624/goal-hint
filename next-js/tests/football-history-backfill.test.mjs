@@ -25,6 +25,29 @@ test("duplicate league season records share one fixture selector and retain repo
   assert.equal(competition.seasons[0].coverage.odds, null);
 });
 
+test("the requested oldest season is clamped to the rolling 730-day cutoff year", async () => {
+  const h = harness();
+  await h.run({ maxRequests: 6, oldestSeason: 2020 });
+  assert.ok(h.imported.every(({ selection }) => selection.query.season >= 2024));
+});
+
+test("date repair declines dates before the rolling retention window without source reads or provider calls", async () => {
+  let sourceReads = 0;
+  const repair = createFootballHistoryDateRepair({
+    competitionIds: [11], retentionEvidenceRef: "verified-history-retention",
+    source: { async latestPage() { sourceReads++; return null; }, async savePage() { sourceReads++; } },
+    async fetch() { assert.fail("out-of-window dates must not reach the provider"); },
+    importer: { async importObservation() { assert.fail("out-of-window dates must not reach persistence"); } },
+    async readComplete() { sourceReads++; return null; },
+    async hasKnownFixtures() { sourceReads++; return false; },
+    now: () => utcInstantFromEpochMilliseconds(Date.parse("2026-11-12T02:00:00.000Z")),
+  });
+  assert.deepEqual(await repair("2024-11-11", 1, catalogBounds(), {}), {
+    status: "unavailable", reason: "outside-retention-window", requests: 0, fixtures: 0, changed: 0,
+  });
+  assert.equal(sourceReads, 0);
+});
+
 function harness(failures = [], upcomingSeasons, progress = {}) {
   const receipts = new Map(), requests = [], imported = [];
   const reads = [];
@@ -232,8 +255,9 @@ test("history priority uses verified weighted support for both target teams at t
       assert.match(sql.sql, /barrier\.cycleId IS NULL/u);
       return targets;
     }
-    queries.push(competitionId);
-    return competitionId === "league-7" ? history : [];
+    const league = competitionId?.values?.[0] ?? competitionId;
+    queries.push(league);
+    return league === "league-7" ? history : [];
   } }) };
   const scope7 = { competitionId: 7, season: 2026 }, scope11 = { competitionId: 11, season: 2026 };
   assert.deepEqual(await readUpcomingFootballHistoryPriority(db, [scope11, scope7], at), scope7);
@@ -328,11 +352,11 @@ test("after several missed days the date checkpoint scans newest first and resum
     .map((date) => [date, 1]));
 });
 
-test("the date scan ends at the oldest listed season without certifying unlisted competitions", async () => {
+test("the date scan stops at the retention boundary without certifying unlisted competitions", async () => {
   let manifest = { version: 1, anchorDate: "2026-11-12", dateScanned: true, catalogAt: Date.parse("2026-11-12T02:00:00Z"),
     seasons: [{ scope: { competitionId: 11, season: 2025 }, coverage: {} }], unlistedCompetitions: [7],
     cursor: { next: 1, completed: 1, empty: 0, deferred: [] },
-    dateRepair: { nextOlder: "2025-01-01", nextRecent: "2026-11-12", completed: 0, unavailable: 0, fixtures: 0,
+    dateRepair: { nextOlder: "2024-11-12", nextRecent: "2026-11-12", completed: 0, unavailable: 0, fixtures: 0,
       changed: 0, pending: [], retryTurn: false, last: null } };
   const observations = [];
   const h = harness([], undefined, {
@@ -345,12 +369,12 @@ test("the date scan ends at the oldest listed season without certifying unlisted
   const input = { maxRequests: 2 };
   const result = await h.run(input);
   assert.equal(result.dateComplete, true);
-  assert.equal(result.dateRepair.nextOlder, "2024-12-31");
+  assert.equal(result.dateRepair.nextOlder, "2024-11-11");
   assert.equal(result.status, "partial");
   assert.deepEqual(result.unlistedCompetitions, [7]);
   assert.equal(result.fixtureScopeFingerprint, undefined);
   assert.equal((await h.run(input)).requests, 0);
-  assert.deepEqual(observations, ["2025-01-01"]);
+  assert.deepEqual(observations, ["2024-11-12"]);
 });
 
 test("date repair replays its saved observation after catalog coordination failure without a second provider request", async () => {

@@ -503,7 +503,10 @@ launcher starts the worker only when it can take the lock. An active worker
 continues across checks with a 24-hour runtime cap and graceful shutdown.
 It reads the private `worker.env` and the active worker release's
 approval register. The dedicated database user has football and job permissions
-and requires TLS. Before switching hosts, run the launcher with `--check` to
+and requires TLS. Before enabling rolling football-history retention, apply and
+verify the table-scoped reads and audit-only delete grant in
+[football-history-retention-grants.sql](./football-history-retention-grants.sql).
+Before switching hosts, run the launcher with `--check` to
 verify policy and the database connection without calling the provider. Disable
 the former production worker before starting the new one. Staging provider jobs
 remain disabled.

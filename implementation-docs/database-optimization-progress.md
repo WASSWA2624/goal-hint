@@ -1,19 +1,20 @@
 # GoalHint database optimization progress
 
 - **Updated:** 14 December 2026
-- **Current stage:** Expired production response-cache cleanup and table rebuild completed; historical football purges remain unqualified
-- **Development base:** `b6b6cbefe44a1590b9619177a31964b843591a8d`
+- **Current stage:** Production cache and eligible fixture-audit cleanup completed; rolling retention code validated locally but not deployed
+- **Development base:** `e22f1a90` (`codex/database-optimization-dev`, tracking `origin/development`)
 - **Staging candidate:** `759f7cb94454ee465b366e30287d9c592ad31a49`; build `mrhzbAw0h8wgIkr0wgss6`
 - **Validation runtime:** Node.js 24.18.1, npm 11.16.0, isolated MySQL 8.4.13
 - **Production approval:** Owner authorization for the scoped cleanup was provided 14 December 2026
-- **Scope:** Development/staging receipt rollout and production disposable-cache cleanup; broader historical deletion remains blocked
+- **Scope:** Prior development/staging receipt rollout, production cache and protected audit cleanup, and a pending rolling-retention release
 
-Staging runs the validated development candidate; its receipt-shape migration
-was applied and the 108-migration ledger verified. In production, 23,031
-expired `PublicResponseCache` rows were removed in bounded batches and only
-that disposable cache table was rebuilt. No football history, forecasts,
-settlements, user/payment records, provider schedules, release, or backup was
-changed.
+The prior staging candidate and receipt-shape migration remain as documented
+below; the rolling-retention source changes in this continuation have not been
+deployed to staging or production. Production cleanup first removed expired
+`PublicResponseCache` rows, then separately removed only eligible old
+`FootballFixtureAudit` rows and rebuilt that table. No canonical fixture,
+prediction, slip, settlement, account, payment or subscription records were
+deleted.
 This plan follows the progressive gates in
 [goalhint-database-optimization.md](../prompts/goalhint-database-optimization.md).
 The prior
@@ -66,7 +67,7 @@ history, settlement, recovery, user data, or application behavior.
 | Recommendation history | Up to 120 days and eight matches per team | Unchanged | This separate recent-form input does not establish a safe retention period for other readers. |
 | Minimum reliable retention | Not established | Not established | No real-data shorter-window accuracy comparison is available. The selected AI model/calibration provenance and approved chronological evaluation protocol remain unresolved; synthetic tests do not establish an accuracy-preserving cutoff. |
 | New result/lifecycle receipts | Each observation was repeated in the sealed batch and two receipt bodies | Development and staging write compact v2 receipts referencing the sealed batch; legacy rows remain readable | One synthetic fixture measured serialized JSON of 994→384 bytes for `ResultProviderObservation` and 1,090→530 for `FixtureLifecycleObservation`. No historical backfill or production storage measurement has occurred. |
-| Physical database storage | Production 433,900,699,648 bytes at the baseline above | No cleanup or rebuild; unchanged and not remeasured | No physical disk space has been reclaimed. |
+| Physical database storage | Production 433,900,699,648 bytes at the baseline above | Schema directory not independently remeasured after cache and audit-table rebuilds | The cache rebuild recovered about 1.25 GiB and the audit rebuild about 1.41 GiB on separate shared-filesystem intervals; neither is a database-only attribution. |
 
 These are model input bounds, not deletion authorization. The current model
 does not consume fixture results older than 730 days for a live fit, but
@@ -77,11 +78,12 @@ frozen, point-in-time dataset and a qualified chronological comparison before
 shortening the model window or deleting older records.
 
 The API-Football inventory describes endpoint-specific normalized and raw
-fields. Its current raw-data policy preserves successful provider payloads,
+fields. The production release still preserves successful provider payloads,
 including unfamiliar nested fields, for source-history and schema-change
-detection; it does not claim that every adapter stores every raw field. Removing
-archived fields is therefore a lossy schema/retention change, not a harmless
-projection cleanup. No API payload or historical source page was changed.
+detection. The un-deployed source change filters old fixture rows from new
+historical raw archives; existing raw pages are unchanged. Removing other
+archived fields remains a lossy schema/retention change, not a harmless
+projection cleanup.
 
 Expired `PublicResponseCache` rows were removed under the existing expiry rule
 in bounded production batches on 14 December 2026, and the table was rebuilt.
@@ -154,6 +156,7 @@ separate approval and a verified recovery plan.
 - Related worker, selection, publication, slips, and settlement regression/integration suites on isolated MySQL: **285 passed, 0 failed, 0 skipped**.
 - Historical prediction reads: **23 passed**; predictor registry and chronology integration: **12 passed**; prediction-model, walk-forward, and slip-accuracy regressions: **126 passed**, all with no skips. One predictor run timed out during migration startup while other MySQL suites were running; the isolated rerun passed.
 - `npm run db:generate`, `npm run db:validate`, `npm run typecheck`, and changed-file ESLint: **passed** on Node.js 24.18.1 / npm 11.16.0. A Node 26 build also passed with two existing dynamic-filesystem tracing warnings in the downloads catalog. Candidate `759f7cb94454ee465b366e30287d9c592ad31a49` was packaged on pinned Node.js 24.18.1 / npm 11.16.0 as a 45,709,642-byte ZIP (43.6 MiB, 8,918 files); SHA-256 `d20ea3fdbec28ae39660dbfe0c452356db36c6f4db5c7650daa023dc0cb7ca9a`.
+- Rolling 730-day retention continuation on Node.js 24.18.1 / npm 11.16.0: **201 focused regressions** and **41 isolated MySQL 8.4.13 catalog integration tests**, with zero failures or skips. The MySQL suite exercises the bounded audit purge using only the required per-table read privileges and `DELETE` on `FootballFixtureAudit`. Changed-file ESLint, explicit typecheck and production build passed. The build again reported the two existing dynamic-filesystem tracing warnings in the downloads catalog. No provider calls were made.
 - Full-repository ESLint reports one existing purity error in `tests/helpers/rendering/checkout/app/[locale]/subscribe/page.tsx` (`Date.now()` during render).
 - Earlier full unit suite on the pinned runtime: **3,901 passed, 29 failed, 1 skipped**. Failures were in unchanged account, checkout, locale, matches/feed, and page-loading tests. This suite was not rerun for the compact-receipt follow-up, so it is not a full-suite result for candidate `759f7cb9`.
 - A physical database or query-performance comparison and a prediction-accuracy benchmark have not been established. The synthetic serialization assertion demonstrates a smaller body, not a production savings estimate.
@@ -229,7 +232,7 @@ staging-table reduction. Prediction accuracy and calibration passed isolated
 regression suites; no staging-data or production accuracy comparison was
 possible.
 
-### Production: expired-cache cleanup completed; historical purges remain blocked
+### Production: expired-cache and protected audit cleanup completed
 
 The production identity was verified as `ghprod_prod` on MariaDB 11.4.14 over
 strict host-key-verified SSH and verified database TLS. The only deletion
@@ -255,51 +258,76 @@ decreased from 396,723,978,240 to 395,409,620,992 bytes.
 | VPS root filesystem available | 34,224,943,104 bytes | 35,570,839,552 bytes | 1,345,896,448 bytes higher (about 1.25 GiB) |
 | Expired cache rows/body bytes in a later sample | 22,729 / 1,197,458,622 bytes before cleanup | 389 / 20,529,730 bytes after rebuild | Rolling cache expiry continues |
 
-The filesystem figures are a shared-host before/after measurement, so
-concurrent activity can affect the net; the production schema directory's
-physical size was not independently measured. A post-rebuild production
-browser check loaded Matches with 125 total and 50 initial visible fixtures
-and no visible error. No before/after latency benchmark was taken. The
-existing live-runner cache sweep remains bounded to 100 rows per pass; worker
-execution was not restarted or otherwise changed.
+The filesystem figures are shared-host before/after measurements, so
+concurrent activity can affect the net; neither operation independently
+measured the production schema directory. A post-cache-rebuild browser check
+loaded Matches with 125 total and 50 initially visible fixtures and no visible
+error. After the audit rebuild, `https://goalhint.com/en/matches` returned
+HTTP 200 (TTFB about 4.21 seconds; total about 5.61 seconds). There is no
+matched latency baseline. The existing cache sweep remains bounded to 100
+rows per pass.
 
-No football-history, forecast, settlement, observation, odds, refresh-intent,
-payment or user rows were deleted. The historical kickoff span remains
-2015-03-12 through 2027-06-13; no football coverage was removed. The production
-`PredictionRefreshIntent` file was last measured at 177,842,683,904 bytes. The
-latest available host free space is about 33.12 GiB, so rebuilding that table
-on this host would not fit safely. Deleting its rows alone would not return
-filesystem space.
+#### Protected historical audit cleanup
+
+The production identity was again verified as `ghprod_prod` on MariaDB
+11.4.14 over strict host-key-verified SSH and verified database TLS. The exact
+eligibility predicate used fixture kickoff earlier than the 730-day cutoff
+and excluded any fixture with a published prediction or published slip leg.
+In 103 bounded batches, the operation permanently deleted **1,013,442**
+`FootballFixtureAudit` rows. The same guarded eligibility query then returned
+zero rows. No `FootballFixture`, prediction, slip, settlement, user, payment,
+subscription, odds or provider-observation rows were deleted.
+
+`OPTIMIZE NO_WRITE_TO_BINLOG TABLE FootballFixtureAudit WAIT 5` completed with
+status `OK`. The table's InnoDB metadata allocation fell from
+2,160,361,472 to 564,740,096 bytes. During the rebuild, shared root-filesystem
+availability rose from 34,263,003,136 to 35,780,554,752 bytes: a measured net
+increase of **1,517,551,616 bytes** (about 1.41 GiB). The production
+InnoDB-metadata total afterward was 394,334,519,296 bytes. Metadata allocation
+and filesystem recovery are different measurements.
+
+| Metric | Before audit rebuild | After audit rebuild |
+| --- | ---: | ---: |
+| `FootballFixtureAudit` InnoDB metadata | 2,160,361,472 bytes | 564,740,096 bytes |
+| Shared root-filesystem available space | 34,263,003,136 bytes | 35,780,554,752 bytes |
+| Exact eligible audit rows remaining | Purge was in progress | 0 |
+| Canonical fixture kickoff span | 2015-03-12 through 2027-06-13 | Unchanged |
+
+The post-cleanup audit table contained 624,171 rows. Canonical fixtures and
+historical results were retained; this was audit-history deletion, not
+fixture-history pruning. Production's `PredictionRefreshIntent` file was last
+measured at 177,842,683,904 bytes; on-host scratch space remains insufficient
+for rebuilding that table safely.
 
 Remaining large tables include `PredictionRefreshIntent`,
 `ExtendedMarketSettlementRevision`, `FixturePickPrediction`,
 `FixtureLifecycleObservation`, `ResultProviderObservation`,
 `PredictionRefreshResult`, `ProviderOddsSnapshot`, `PredictionRefreshStage`,
 and `ResultSyncBatch`. Their records participate in recovery, published
-history, odds, result corrections or settlement. The current history census
-has no apply/delete path, and the live backup runbook has no verified
-off-server essential-data restore, approved RPO/RTO or configured live
-binding. This owner authorization is recorded; no further approval was
-requested. No historical football purge or essential-data deletion was
-attempted without a row-level dependency classifier and recoverable
-essential-data copy.
+history, odds, result corrections or settlement. The live backup runbook has
+no verified off-server essential-data restore, approved RPO/RTO or configured
+live binding. Owner authorization covers the completed bounded audit cleanup;
+no forecast, settlement, odds, account or payment data was removed. Larger
+data categories still require separate dependency and recovery qualification.
 
 ## Reassessment and next step
 
 The compact refresh-intent and result/lifecycle writers are deployed to
 staging, but its database has no refresh intents or run manifests. Historical
 compaction, live pipeline qualification and rollback rehearsal remain
-unverified. Production cleanup so far is limited to disposable expired cache
-data; the 730-day prediction-input bound alone does not classify older records
-that may support published history, corrections or settlement.
+unverified. Production has reclaimed space from expired caches and eligible
+fixture-audit rows; no canonical football history or essential user data has
+been purged. The rolling 730-day ingestion and audit-retention guards are
+present in local source but are not yet deployed. The production worker's
+audit-table delete privilege has not been verified.
 
-Development's exact MySQL, worker, slip, settlement, type-check, and package
-gates pass. The cache-only production operation recovered about 1.25 GiB net
-on the shared filesystem; no physical space was recovered from football
-tables. Further large-table cleanup remains blocked by missing essential-data
-recovery evidence, unclassified row dependencies, and insufficient on-host
-scratch capacity for the largest rebuilds. No fixed size target applies, and
-no daily growth rate or prediction-accuracy change is established. Keep
-logical deletion, reusable tablespace, physical filesystem recovery and
-growth as separate measurements; do not project the eight-record sample to
-the full production table.
+The earlier development gates cover compact receipts and refresh intents, not
+this retention change. Focused retention tests and typecheck pass; lint, build
+and deployment checks remain pending. The cache and audit rebuilds recovered
+measurable space on separate shared-host intervals; neither yields a
+database-only physical-size total. Further large-table cleanup remains
+blocked by missing verified off-server essential-data recovery, unclassified
+row dependencies and insufficient on-host scratch capacity. No full-history
+accuracy comparison, matched performance benchmark or daily growth rate is
+established. Keep logical deletion, metadata allocation, physical filesystem
+recovery and growth as separate measurements.

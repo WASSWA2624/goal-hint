@@ -15,6 +15,7 @@ import type { FootballHistoryPlayerPaginationConflict, FootballHistoryPlayerProf
   FootballHistoryPlayerStatisticsTarget } from "./history-player-statistics.ts";
 import { footballHistoryPlayerSubjectDatasets, indexHistorySubjects, type FootballHistorySubjectPage } from "./history-subjects.ts";
 import { encodeFootballSourcePage, footballSourceHash as hash, readFootballSourcePagePayload } from "./source-page-payload.ts";
+import { retainedApiFootballFixture } from "./history-retention.ts";
 
 export const footballHistorySourceMaxRows = 10_000;
 const selectors = {
@@ -219,7 +220,7 @@ function sameFixtureScope(rows: readonly unknown[], parameters: Readonly<Record<
 }
 
 /** Private replay storage. Only validated response rows and their request identity are retained. */
-export function createFootballHistorySource(database: DatabaseRuntime) {
+export function createFootballHistorySource(database: DatabaseRuntime, now: () => number = Date.now) {
   async function preparePage(endpoint: Endpoint, parameters: Record<string, string>, value: unknown, observedAt: number, rowCount: number) {
     return encodeFootballSourcePage({ endpoint, parameters, contract: API_FOOTBALL_CONTRACT_VERSION,
       observedAt, rowCount, body: Buffer.from(JSON.stringify(value)) });
@@ -421,7 +422,8 @@ export function createFootballHistorySource(database: DatabaseRuntime) {
         throw new Error("Invalid historical archive page.");
       }
       if (isFootballHistoryPersonRecordEndpoint(endpoint)) return savePersonRecordPage(endpoint, parameters, input.rows, input.retrievedAt, tx);
-      return writePage(endpoint, parameters, input.rows, input.retrievedAt, input.rows.length, tx);
+      const rows = endpoint === "fixtures" ? input.rows.filter((row) => retainedApiFootballFixture(row, now())) : input.rows;
+      return writePage(endpoint, parameters, rows, input.retrievedAt, rows.length, tx);
     },
     async savePlayerStatisticsPage(input: FootballHistoryPlayerStatisticsPage) {
       return savePlayerPage(input, playerStatisticsPages(input));

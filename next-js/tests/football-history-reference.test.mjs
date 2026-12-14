@@ -508,6 +508,7 @@ test("round and team-season pages reject restricted round lists, invalid seasons
 
 test("round discovery reads only observed unarchived league-season selectors with the fallback archive hash", async () => {
   const queries = [];
+  const cutoff = new Date(CATALOG_NOW - 730 * 24 * 60 * 60 * 1000);
   const database = { query: (callback) => callback({
     async $queryRaw(query) {
       queries.push(query);
@@ -515,12 +516,12 @@ test("round discovery reads only observed unarchived league-season selectors wit
     },
     footballTeamProvider: { async findMany() { return [{ externalId: 10n, team: { providers: [{ externalId: 10n }] } }]; } },
   }) };
-  assert.deepEqual(await readHistoryReferenceTargets(database, [39], "rounds", 1), { targets: [roundsTarget], hasMoreTargets: true });
-  assert.deepEqual(await readHistoryReferenceTargets(database, [39], "team-seasons", 1), { targets: [teamSeasonsTarget], hasMoreTargets: false });
+  assert.deepEqual(await readHistoryReferenceTargets(database, [39], "rounds", 1, false, CATALOG_NOW), { targets: [roundsTarget], hasMoreTargets: true });
+  assert.deepEqual(await readHistoryReferenceTargets(database, [39], "team-seasons", 1, false, CATALOG_NOW), { targets: [teamSeasonsTarget], hasMoreTargets: false });
   assert.equal(queries.length, 1);
   assert.match(queries[0].sql, /EXISTS \(SELECT 1 FROM FootballFixture AS fixture WHERE fixture\.seasonId = season\.id/u);
   assert.match(queries[0].sql, /archived\.endpoint = 'fixtureRounds'[\s\S]+"dates":"true","league":"[\s\S]+"timezone":"Africa\/Kampala"/u);
-  assert.deepEqual(queries[0].values, ["api-football", 39n, "api-football", API_FOOTBALL_CONTRACT_VERSION, 2]);
+  assert.deepEqual(queries[0].values, ["api-football", 39n, "api-football", cutoff, API_FOOTBALL_CONTRACT_VERSION, 2]);
 
   const saved = [];
   const archive = createFootballHistorySource({ query: (callback) => callback({ footballHistorySourcePage: {
@@ -576,16 +577,18 @@ test("leaderboard archives reject cross-season statistics, missing metrics, dupl
 
 test("leaderboard targets use observed seasons, advertised coverage and bounded archive lookups", async () => {
   const queries = [];
+  const cutoff = new Date(CATALOG_NOW - 730 * 24 * 60 * 60 * 1000);
   const database = { query: (callback) => callback({ async $queryRaw(query) {
     queries.push(query);
     return [{ competitionId: 39n, season: 2025, endpoint: "topRedCards" }, { competitionId: 39n, season: 2024, endpoint: "topRedCards" }];
   } }) };
-  assert.deepEqual(await readHistoryReferenceTargets(database, [39], "top-red-cards", 1),
+  assert.deepEqual(await readHistoryReferenceTargets(database, [39], "top-red-cards", 1, false, CATALOG_NOW),
     { targets: [leaderboardTargets[3]], hasMoreTargets: true });
   assert.match(queries[0].sql, /EXISTS \(SELECT 1 FROM FootballFixture AS fixture WHERE fixture\.seasonId = season\.id/u);
   assert.match(queries[0].sql, /JSON_UNQUOTE\(JSON_EXTRACT\(season\.coverage, requested\.coveragePath\)\)/u);
   assert.match(queries[0].sql, /archived\.endpoint = requested\.endpoint[\s\S]+SHA2\(CONCAT\('\{"league":"', league\.externalId/u);
-  assert.deepEqual(queries[0].values, ["api-football", "topRedCards", "$.top_cards", 0, 39n, "api-football", API_FOOTBALL_CONTRACT_VERSION, 2]);
+  assert.deepEqual(queries[0].values, ["api-football", "topRedCards", "$.top_cards", 0, 39n, "api-football",
+    cutoff, API_FOOTBALL_CONTRACT_VERSION, 2]);
 });
 
 const halfTarget = { endpoint: "fixtureHalfStatistics", fixtureId: 1234, homeTeamId: 10, awayTeamId: 20 };
@@ -619,17 +622,19 @@ test("half statistics require both expected teams when nonempty and valid half s
 
 test("half-statistics planning checks played fixtures, applicable coverage and already archived selectors", async () => {
   const queries = [];
+  const cutoff = new Date(CATALOG_NOW - 730 * 24 * 60 * 60 * 1000);
   const database = { query: (callback) => callback({ async $queryRaw(query) {
     queries.push(query);
     return [{ fixtureId: 1234n, homeTeamId: 10n, awayTeamId: 20n }, { fixtureId: 1235n, homeTeamId: 11n, awayTeamId: 21n }];
   } }) };
-  assert.deepEqual(await readHistoryReferenceTargets(database, [39], "half-statistics", 1), { targets: [halfTarget], hasMoreTargets: true });
-  assert.match(queries[0].sql, /season\.year >= 2024[\s\S]+fixture\.status IN \('finished-regulation', 'finished-extra-time', 'finished-penalties'\)/u);
+  assert.deepEqual(await readHistoryReferenceTargets(database, [39], "half-statistics", 1, false, CATALOG_NOW),
+    { targets: [halfTarget], hasMoreTargets: true });
+  assert.match(queries[0].sql, /fixture\.kickoff >= \?[\s\S]+fixture\.status IN \('finished-regulation', 'finished-extra-time', 'finished-penalties'\)/u);
   assert.match(queries[0].sql, /fixture\.regulationVerifiedAt <= UTC_TIMESTAMP\(3\)/u);
   assert.match(queries[0].sql, /FORCE INDEX \(FootballFixture_kickoff_idx\)[\s\S]+ORDER BY fixture\.kickoff DESC, fixture\.id DESC/u);
   assert.match(queries[0].sql, /fixtures\.statistics_fixtures[\s\S]+\$\[0\]\.statistics[\s\S]+\$\[1\]\.statistics/u);
   assert.match(queries[0].sql, /archived\.endpoint = 'fixtureHalfStatistics'[\s\S]+"half":"true"/u);
-  assert.deepEqual(queries[0].values, ["api-football", 39n, API_FOOTBALL_CONTRACT_VERSION, 2]);
+  assert.deepEqual(queries[0].values, ["api-football", 39n, cutoff, API_FOOTBALL_CONTRACT_VERSION, 2]);
 });
 
 test("reference transport stops after three consecutive errors and a valid scoped response resets the count", async () => {

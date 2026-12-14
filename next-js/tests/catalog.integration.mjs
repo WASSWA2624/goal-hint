@@ -15,6 +15,7 @@ import { validateCatalogBatch } from "../src/server/football/catalog-input.ts";
 import { createFootballHistoryDetails } from "../src/server/football/history-details.ts";
 import { createFootballHistoryDateRepair } from "../src/server/football/history-date-repair.ts";
 import { createFootballHistoryFixtureReplay } from "../src/server/football/history-fixture-replay.ts";
+import { createFootballFixtureAuditRetention } from "../src/server/football/history-retention.ts";
 import { createFootballHistorySource } from "../src/server/football/history-source.ts";
 import { createLiveLocalEngine } from "../src/server/intelligence/live-local-engine.ts";
 import { NOVEMBER_REPLAY_WINDOW, loadNovemberReplayEvidence, loadNovemberReplayEvidenceInTransaction, readNovemberReplayPage,
@@ -70,9 +71,12 @@ test("canonical football catalog invariants on isolated genuine MySQL", { timeou
   t.beforeEach(() => instance.assertOwnership());
   const migrationPassword = randomBytes(24).toString("hex");
   const applicationPassword = randomBytes(24).toString("hex");
+  const retentionPassword = randomBytes(24).toString("hex");
   const migrationUrl = `mysql://catalog_migration:${migrationPassword}@127.0.0.1:${instance.port}/goal_hint_test`;
   const applicationUrl = `mysql://catalog_application:${applicationPassword}@127.0.0.1:${instance.port}/goal_hint_test`;
+  const retentionUrl = `mysql://catalog_retention:${retentionPassword}@127.0.0.1:${instance.port}/goal_hint_test`;
   const env = isolatedEnvironment(applicationUrl, migrationUrl);
+  const retentionEnv = isolatedEnvironment(retentionUrl, migrationUrl);
   const databases = [];
   function replica() {
     const database = createDatabase(parseRuntimePolicy(env));
@@ -83,6 +87,7 @@ test("canonical football catalog invariants on isolated genuine MySQL", { timeou
     await instance.executeAdmin(`
       CREATE USER 'catalog_migration'@'127.0.0.1' IDENTIFIED BY '${migrationPassword}';
       CREATE USER 'catalog_application'@'127.0.0.1' IDENTIFIED BY '${applicationPassword}';
+      CREATE USER 'catalog_retention'@'127.0.0.1' IDENTIFIED BY '${retentionPassword}';
       GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX, REFERENCES, TRIGGER
         ON goal_hint_test.* TO 'catalog_migration'@'127.0.0.1';
     `);
@@ -102,8 +107,14 @@ test("canonical football catalog invariants on isolated genuine MySQL", { timeou
       GRANT SELECT ON goal_hint_test.FixtureLifecycleObservation TO 'catalog_application'@'127.0.0.1';
       GRANT SELECT ON goal_hint_test.IntelligenceShadowRevision TO 'catalog_application'@'127.0.0.1';
       GRANT SELECT, INSERT ON goal_hint_test.FootballHistorySourcePage TO 'catalog_application'@'127.0.0.1';
+      GRANT SELECT ON goal_hint_test.FootballFixture TO 'catalog_retention'@'127.0.0.1';
+      GRANT SELECT, DELETE ON goal_hint_test.FootballFixtureAudit TO 'catalog_retention'@'127.0.0.1';
+      GRANT SELECT ON goal_hint_test.PredictionSet TO 'catalog_retention'@'127.0.0.1';
+      GRANT SELECT ON goal_hint_test.PublishedSlipLeg TO 'catalog_retention'@'127.0.0.1';
     `);
     const firstDatabase = replica(), secondDatabase = replica();
+    const retentionDatabase = createDatabase(parseRuntimePolicy(retentionEnv));
+    databases.push(retentionDatabase);
     const clock = { now: () => CATALOG_NOW + 60_000 };
     const firstStore = createFootballCatalogStore(firstDatabase, { clock });
     const secondStore = createFootballCatalogStore(secondDatabase, { clock });
@@ -1287,6 +1298,33 @@ test("canonical football catalog invariants on isolated genuine MySQL", { timeou
       assert.equal(recovered.fullyCovered, true);
       assert.equal(recovered.coverage.storedComplete, 4);
       assert.equal((await start()({ maxRequests: 1 })).requests, 0);
+    });
+
+    await t.test("bounded audit retention runs with table-scoped reads and delete access", async () => {
+      const fixtureId = 148_001;
+      const importNow = Date.parse("2024-01-15T08:00:00.000Z");
+      const oldStore = createFootballCatalogStore(firstDatabase, { clock: { now: () => importNow }, historicalResults: true });
+      await operation([catalogFixture(fixtureId, {
+        competitionId: 14_800, season: 2023, homeId: 148_010, awayId: 148_011,
+        kickoff: "2023-12-15T12:00:00.000Z", status: "FT", goals: { home: 1, away: 0 },
+        score: { fulltime: { home: 1, away: 0 }, extratime: null, penalty: null },
+      })], { store: oldStore, now: importNow }).run({ kind: "fixtures",
+        query: { competitionId: 14_800, season: 2023 } });
+      const stored = await fixture(fixtureId);
+      assert.ok(stored);
+      const before = await retentionDatabase.query((tx) => tx.footballFixtureAudit.count({ where: { fixtureId: stored.id } }));
+      assert.equal(before, 1);
+
+      const reconcile = createFootballFixtureAuditRetention(retentionDatabase, 10);
+      let cleanup = { deleted: 0, complete: false }, totalDeleted = 0, attempts = 0;
+      while (!cleanup.complete && attempts < 10) {
+        cleanup = await reconcile(CATALOG_NOW + 60_000);
+        totalDeleted += cleanup.deleted;
+        attempts++;
+      }
+      assert.equal(cleanup.complete, true);
+      assert.ok(totalDeleted >= before);
+      assert.equal(await firstDatabase.query((tx) => tx.footballFixtureAudit.count({ where: { fixtureId: stored.id } })), 0);
     });
   } finally {
     try { await Promise.all(databases.map((database) => database.disconnect())); }

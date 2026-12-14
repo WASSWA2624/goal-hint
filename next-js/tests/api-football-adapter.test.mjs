@@ -136,6 +136,20 @@ test("durable fixture ingestion saves exact validated bytes before normalizing a
   assert.equal(normalized, 2);
 });
 
+test("historical fixture responses containing out-of-window rows are not copied to the raw archive", async () => {
+  let archived = 0;
+  const state = setup({ respond: url => jsonResponse(url, [fixture(31)]), options: {
+    responseArchive: { async save() { archived++; } },
+  } });
+  const oldNow = NOW + 800 * 86_400_000;
+  state.setNow(oldNow);
+  const result = await state.adapter.evidence.fixturesByDate("2026-10-08",
+    bounds({ priority: "historical-backfill", deadlineAt: oldNow + 60_000 }));
+  assert.equal(result.status, "complete");
+  assert.deepEqual(result.data.map(({ id }) => id), [31], "the catalog boundary performs the authoritative row filter");
+  assert.equal(archived, 0);
+});
+
 test("an opt-in fresh private replay keeps original provenance and consumes zero dispatches", async () => {
   const saved = new Map(), replayRequests = [];
   const responseArchive = {

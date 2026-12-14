@@ -12,6 +12,7 @@ import { API_FOOTBALL_CONTRACT_VERSION, type ApiFootballResult } from "./api-foo
 import { scoredGoalDetails } from "./fixture-event-evidence.ts";
 import { FIXTURE_FACTS_MAX_BYTES, saveFixtureFacts } from "./fixture-facts-store.ts";
 import type { FixtureDetailFacts, NormalizedFixtureMatchDetails } from "./fixture-match-details.ts";
+import { footballHistoryCutoffAt } from "./history-retention.ts";
 
 const MINUTE = 60_000, DAY = 24 * 60 * MINUTE;
 const quotaStops = new Set(["quota-denied", "rate-limited"]);
@@ -40,9 +41,9 @@ type BatchReport = BatchCounts & Readonly<{ newestDate: ReportingDate; oldestDat
 type DetailCoverage = "stored-complete" | "unsupported" | "legacy-exhausted" | "quota-delayed" | "temporarily-failed" | "delayed" | "due";
 type CoverageRow = Readonly<{ detailCoverage: DetailCoverage; fixtureCount: bigint; nextCheckAt: Date | null }>;
 
-const eligibleFixture = Prisma.sql`f.provider='api-football' AND f.kickoff<=UTC_TIMESTAMP(3)
-  AND f.status IN ('finished-regulation','finished-extra-time','finished-penalties')
-  AND f.regulationVerifiedAt IS NOT NULL AND f.regulationVerifiedAt<=UTC_TIMESTAMP(3)
+const eligibleFixture = (at: number) => Prisma.sql`f.provider='api-football' AND f.kickoff>=${new Date(footballHistoryCutoffAt(at))}
+  AND f.kickoff<=${new Date(at)} AND f.status IN ('finished-regulation','finished-extra-time','finished-penalties')
+  AND f.regulationVerifiedAt IS NOT NULL AND f.regulationVerifiedAt<=${new Date(at)}
   AND f.regulationEvidenceRef IS NOT NULL AND f.regulationHome IS NOT NULL AND f.regulationAway IS NOT NULL`;
 
 const storedFacts = {
@@ -98,7 +99,7 @@ const unambiguous = Prisma.sql`NOT EXISTS (SELECT 1 FROM FootballTeamProvider m 
   AND NOT EXISTS (SELECT 1 FROM FootballCompetitionProvider m WHERE m.competitionId=s.competitionId
   AND m.provider='api-football' AND m.externalId<>cp.externalId)`;
 
-const withinScope = (ids: readonly number[]) => Prisma.sql`cp.externalId IN (${Prisma.join(ids)}) AND ${eligibleFixture} AND ${unambiguous}`;
+const withinScope = (ids: readonly number[], at: number) => Prisma.sql`cp.externalId IN (${Prisma.join(ids)}) AND ${eligibleFixture(at)} AND ${unambiguous}`;
 // Reopen old, unresolved rows that stopped after three attempts. Resolved rows
 // remain excluded by the separate evidence predicate.
 const retryDue = (at: number) => Prisma.sql`(detail.nextCheckAt IS NULL OR detail.nextCheckAt<=${new Date(at)})`;
@@ -132,7 +133,7 @@ export async function readFootballHistoryDetailCoverage(database: DatabaseRuntim
       WHEN JSON_UNQUOTE(JSON_EXTRACT(detail.state,'$.retry'))='quota-delayed' THEN 'quota-delayed'
       WHEN JSON_UNQUOTE(JSON_EXTRACT(detail.state,'$.retry'))='temporarily-failed' THEN 'temporarily-failed'
       ELSE 'delayed' END AS detailCoverage, detail.nextCheckAt
-      ${archiveFixtures} WHERE ${withinScope(ids)}) AS fixtureCoverage
+      ${archiveFixtures} WHERE ${withinScope(ids, at)}) AS fixtureCoverage
     GROUP BY detailCoverage`));
   const counts = new Map(rows.map((row) => [row.detailCoverage, Number(row.fixtureCount)]));
   const pending = counts.get("due") ?? 0, legacyExhausted = counts.get("legacy-exhausted") ?? 0;
@@ -273,7 +274,7 @@ export function createFootballHistoryDetails(options: Readonly<{
     // Do not lock the candidate scan or its league, season and team joins.
     // A descending kickoff scan covers Kampala dates newest first. Persisted retry times let it continue past gaps.
     const day = reportingBoundsAt(at);
-    const scope = Prisma.sql`${withinScope(ids)} AND ${due(at)} ${todayOnly
+    const scope = Prisma.sql`${withinScope(ids, at)} AND ${due(at)} ${todayOnly
       ? Prisma.sql`AND f.kickoff>=${new Date(day.startInclusive)} AND f.kickoff<${new Date(day.endExclusive)}` : Prisma.empty}`;
     const rows = await database.query((tx) => tx.$queryRaw<Target[]>(Prisma.sql`SELECT STRAIGHT_JOIN ${candidateColumns} ${archiveFixtures}
       WHERE ${scope}
@@ -305,7 +306,7 @@ export function createFootballHistoryDetails(options: Readonly<{
         const [locked] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM FootballFixture WHERE id=${item.target.fixtureId} FOR UPDATE`;
         if (!locked) return null;
         const [raw] = await tx.$queryRaw<Target[]>(Prisma.sql`${candidateQuery} WHERE f.id=${item.target.fixtureId}
-          AND ${eligibleFixture} AND ${unambiguous}`);
+          AND ${eligibleFixture(checkedAt)} AND ${unambiguous}`);
         if (!raw) return null;
         const row = target(raw);
         if (initialState(row).reservation !== item.reservation || !sameFixture(row, item.target)) return null;
