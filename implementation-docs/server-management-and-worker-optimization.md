@@ -15,6 +15,36 @@ The VPS serves production and staging through cPanel, Apache and Passenger. Both
 
 The November host audit recorded Ubuntu 24.04.5, 12 vCPUs, about 24 GiB RAM and loopback Memcached. Application jobs use MariaDB. Identify the running web release from its receipt, the football process from its worker selector and ready event, and the publisher from its launcher and slot result. [Effective host settings](../next-js/docs/reports/vps-optimization-2026-11-28.md#privileged-host-inspection), [web receipt](deployment-and-version-control.md#phone-spacing-and-matches-recovery-rollout), [Passenger recovery](deployment-and-version-control.md#cpanel-passenger-recovery), [football and publisher handoff](deployment-and-version-control.md#forecast-readiness-and-result-recovery-promotion).
 
+## Verified SSH access
+
+On 14 December 2026, the operator established strict-key SSH access to
+`server2.goalhint.com` (`104.207.86.22`) on port `21098` as `ghprod`. The
+existing `~/.ssh/hypernova-ghprod` key and
+`~/.ssh/goalhint_hypernova_known_hosts` file worked for a non-destructive
+login and host inventory. The account is not root and currently has no
+passwordless `sudo`.
+
+The read-only inventory confirmed production and staging links at
+`~/goal-hint` and `~/goal-hint-test`, private settings directories at
+`~/goal-hint-private` and `~/goal-hint-test-private`, and MariaDB schemas
+`ghprod_prod` and `ghprod_test`. The `ghprod` crontab runs the football worker
+every five minutes, the stored slip publisher at 30-minute and daily audit
+slots, and no in-band database cleanup is currently indicated. Worker access
+is separate from deployment access and must retain its private launcher and
+database role. [Verified connection procedure](../next-js/docs/deployment/how-to-deploy.md#verified-operator-ssh-access).
+
+### Administrative access status
+
+The 14 December 2026 verification established strict root SSH access on port
+`21098` using `~/.ssh/goalhint_vps_admin`. The session reported
+`root@server2.goalhint.com` as effective UID `0`, with sudo available.
+
+Read-only MariaDB inspection confirmed MariaDB `11.4.14`, the
+`root@localhost` administrative identity, all-database privileges and grant
+option. The `ghprod` account remains separate for routine deployment and
+worker operations. No server, SSH, database, service or worker configuration
+was changed.
+
 ## Process and worker responsibilities
 
 - **Web requests.** Passenger serves the public site, sessions, owner tools and checkout, including payment webhooks. Matches and Slips read stored results. Matches can stream counts ahead of the list. The Slips tab can start the gated archive request during navigation. Builder generates combinations on request at `/en/builder`. [Feed timings](../next-js/docs/reports/interactive-feed-delivery-2026-11-28.md#initial-matches-cards-and-best-slips-navigation), [Slip Builder](slip-builder.md), [Payments](payments.md).
