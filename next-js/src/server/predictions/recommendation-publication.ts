@@ -8,6 +8,7 @@ import { storedOddsBatchSchema, storedOddsSnapshotSchema } from "../odds/odds-my
 import type { OddsBatchBody } from "../odds/odds-contract.ts";
 import { assertHistorySeal, historyJson } from "./history-read.ts";
 import { decodeFallbackStage, refreshArchiveJson } from "../refresh/refresh-archive.ts";
+import { refreshIntentManifestReference } from "../refresh/refresh-intent-archive.ts";
 import { publicationFail, type PublishRevisionInput } from "./publication-contract.ts";
 import { matchFrozenRecommendationPolicy } from "./recommendation-input.ts";
 
@@ -40,6 +41,12 @@ export async function validatePublishedRecommendation(tx: Tx, input: PublishRevi
     evidenceFingerprint(owner.context) !== evidenceFingerprint(context.context) ||
     evidenceFingerprint(resolved?.candidate) !== evidenceFingerprint(input.candidate) ||
     recommendation.policyVersion !== policy.version) return publicationFail("unauthorized");
+  const reference = refreshIntentManifestReference(intent);
+  if (reference) {
+    if (reference.runId !== context.context.runId) return publicationFail("unauthorized");
+    const manifest = await tx.dailyRunManifest.findUnique({ where: { runId: reference.runId }, select: { manifestHash: true } });
+    if (manifest?.manifestHash !== reference.manifestHash) return publicationFail("unauthorized");
+  }
   const selected = recommendation.selected;
   if (!selected) return true;
   const quote = selected.quote;
