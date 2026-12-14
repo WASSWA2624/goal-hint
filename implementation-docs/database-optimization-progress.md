@@ -1,16 +1,19 @@
 # GoalHint database optimization progress
 
 - **Updated:** 14 December 2026
-- **Current stage:** Production cache and eligible fixture-audit cleanup completed; rolling retention code validated locally but not deployed
+- **Current stage:** Production cache and eligible fixture-audit cleanup completed; rolling retention deployed to staging, production worker activation pending
 - **Development base:** `e22f1a90` (`codex/database-optimization-dev`, tracking `origin/development`)
-- **Staging candidate:** `759f7cb94454ee465b366e30287d9c592ad31a49`; build `mrhzbAw0h8wgIkr0wgss6`
+- **Development candidate:** `9981c901b1134f6f0c4daec3df624a1961e1c4f3`
+- **Staging candidate:** `9981c901b1134f6f0c4daec3df624a1961e1c4f3`; build `EiqRD75y_v3607Nq7wW_M`
 - **Validation runtime:** Node.js 24.18.1, npm 11.16.0, isolated MySQL 8.4.13
 - **Production approval:** Owner authorization for the scoped cleanup was provided 14 December 2026
 - **Scope:** Prior development/staging receipt rollout, production cache and protected audit cleanup, and a pending rolling-retention release
 
-The prior staging candidate and receipt-shape migration remain as documented
-below; the rolling-retention source changes in this continuation have not been
-deployed to staging or production. Production cleanup first removed expired
+The prior compact-receipt rollout remains as documented below. The rolling
+retention web release is now deployed to staging; staging keeps provider jobs
+disabled, so its live cleanup worker has not run. Production's worker has not
+been switched, and its least-privilege audit grant is not verified. Production
+cleanup first removed expired
 `PublicResponseCache` rows, then separately removed only eligible old
 `FootballFixtureAudit` rows and rebuilt that table. No canonical fixture,
 prediction, slip, settlement, account, payment or subscription records were
@@ -318,8 +321,9 @@ compaction, live pipeline qualification and rollback rehearsal remain
 unverified. Production has reclaimed space from expired caches and eligible
 fixture-audit rows; no canonical football history or essential user data has
 been purged. The rolling 730-day ingestion and audit-retention guards are
-present in local source but are not yet deployed. The production worker's
-audit-table delete privilege has not been verified.
+deployed to staging, but provider jobs remain disabled there. Production worker
+activation is pending verification of its audit-only delete privilege and the
+production release gates.
 
 The earlier development gates cover compact receipts and refresh intents, not
 this retention change. Focused retention tests and typecheck pass; lint, build

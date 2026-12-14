@@ -44,26 +44,20 @@ export function createFootballFixtureAuditRetention(database: DatabaseRuntime, b
     const batch = await database.transaction(async (tx) => {
       const deleted = await tx.$executeRaw(Prisma.sql`
         DELETE FROM FootballFixtureAudit
-        WHERE fixtureId IN (
-          SELECT fixture.id
-          FROM FootballFixture AS fixture FORCE INDEX (FootballFixture_kickoff_idx)
-          WHERE fixture.provider = 'api-football' AND fixture.kickoff < ${cutoff}
-            AND NOT EXISTS (SELECT 1 FROM PredictionSet AS prediction
-              WHERE prediction.fixtureId = fixture.id AND prediction.publishedAt IS NOT NULL)
-            AND NOT EXISTS (SELECT 1 FROM PublishedSlipLeg AS leg WHERE leg.fixtureId = fixture.id)
-        )
-        ORDER BY id
-        LIMIT ${batchSize}`);
-      const remaining = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
-        SELECT audit.id
-        FROM FootballFixture AS fixture FORCE INDEX (FootballFixture_kickoff_idx)
-        JOIN FootballFixtureAudit AS audit ON audit.fixtureId = fixture.id
-        WHERE fixture.provider = 'api-football' AND fixture.kickoff < ${cutoff}
-          AND NOT EXISTS (SELECT 1 FROM PredictionSet AS prediction
-            WHERE prediction.fixtureId = fixture.id AND prediction.publishedAt IS NOT NULL)
-          AND NOT EXISTS (SELECT 1 FROM PublishedSlipLeg AS leg WHERE leg.fixtureId = fixture.id)
-        LIMIT 1`);
-      return { deleted, more: remaining.length > 0 };
+        WHERE id IN (
+          SELECT candidate.id FROM (
+            SELECT audit.id
+            FROM FootballFixture AS fixture FORCE INDEX (FootballFixture_kickoff_idx)
+            JOIN FootballFixtureAudit AS audit ON audit.fixtureId = fixture.id
+            WHERE fixture.provider = 'api-football' AND fixture.kickoff < ${cutoff}
+              AND NOT EXISTS (SELECT 1 FROM PredictionSet AS prediction
+                WHERE prediction.fixtureId = fixture.id AND prediction.publishedAt IS NOT NULL)
+              AND NOT EXISTS (SELECT 1 FROM PublishedSlipLeg AS leg WHERE leg.fixtureId = fixture.id)
+            ORDER BY fixture.kickoff, audit.id
+            LIMIT ${batchSize}
+          ) AS candidate
+        )`);
+      return { deleted, more: deleted === batchSize };
     }, { isolationLevel: "ReadCommitted", maxWait: 10_000, timeout: 30_000 });
     if (!batch.more) completedDate = date;
     return { deleted: batch.deleted, complete: !batch.more };

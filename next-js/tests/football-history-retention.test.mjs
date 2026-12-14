@@ -37,12 +37,10 @@ test("new historical fixture source pages omit rows older than the rolling cutof
 });
 
 test("expired audit cleanup is bounded, guarded, resumable, and runs once per Kampala day", async () => {
-  const queries = [];
   const statements = [];
-  const batches = [{ deleted: 2, more: true }, { deleted: 1, more: false }, { deleted: 0, more: false }];
+  const batches = [2, 1, 0];
   const transaction = {
-    async $executeRaw(query) { statements.push(query); return batches[queries.length]?.deleted ?? 0; },
-    async $queryRaw(query) { queries.push(query); return batches[queries.length - 1]?.more ? [{ id: "remaining" }] : []; },
+    async $executeRaw(query) { statements.push(query); return batches[statements.length - 1] ?? 0; },
   };
   const database = { async transaction(operation, options) {
     assert.equal(options.isolationLevel, "ReadCommitted");
@@ -54,16 +52,13 @@ test("expired audit cleanup is bounded, guarded, resumable, and runs once per Ka
   assert.deepEqual(await reconcile(NOW + 1), { deleted: 1, complete: true });
   assert.deepEqual(await reconcile(NOW + 2), { deleted: 0, complete: true });
   assert.deepEqual(await reconcile(NOW + DAY), { deleted: 0, complete: true });
-  assert.equal(queries.length, 3, "a completed Kampala day does not rescan until the next day");
-  assert.equal(statements.length, 3);
-  assert.match(statements[0].sql, /DELETE FROM FootballFixtureAudit/u);
+  assert.equal(statements.length, 3, "a completed Kampala day does not rescan until the next day");
+  assert.match(statements[0].sql, /DELETE FROM FootballFixtureAudit\s+WHERE id IN/u);
   assert.match(statements[0].sql, /fixture\.kickoff < \?/u);
   assert.match(statements[0].sql, /prediction\.publishedAt IS NOT NULL/u);
   assert.match(statements[0].sql, /PublishedSlipLeg/u);
-  assert.match(statements[0].sql, /LIMIT \?/u);
+  assert.match(statements[0].sql, /ORDER BY fixture\.kickoff, audit\.id\s+LIMIT \?/u);
   assert.ok(statements[0].values.some((value) => value instanceof Date && value.getTime() === footballHistoryCutoffAt(NOW)));
-  assert.match(queries[0].sql, /LIMIT 1/u);
-  assert.match(queries[0].sql, /PublishedSlipLeg/u);
 });
 
 test("audit cleanup rechecks after an interrupted transaction instead of marking the day complete", async () => {

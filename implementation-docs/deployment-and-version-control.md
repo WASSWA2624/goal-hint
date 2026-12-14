@@ -992,3 +992,18 @@ Best Slips, and Builder; the staging fixture and publication data remained
 empty. Provider jobs stayed disabled, so the complete live prediction pipeline
 was not qualified and production was not promoted. [Database optimization
 progress](database-optimization-progress.md), [hosted release runbook](../next-js/docs/deployment/how-to-deploy.md#vps-staging-and-release-promotion).
+
+## Rolling football retention staging rollout
+
+Later on 14 December, `development` and `staging` fast-forwarded to commit
+`9981c901b1134f6f0c4daec3df624a1961e1c4f3`. The pinned Node.js 24.18.1
+release archive had SHA-256
+`1954ce8fbdb832ba35bc10e4f5ad6a6c52d0bea1169728adc101947add434b6c`.
+The staging receiver transferred 3,752,854 bytes and verified all 108
+required MariaDB migrations; the migration inventory was unchanged, so no
+migration ran. The Chrome gate passed with zero page errors. Matches and Best
+Slips showed the expected empty staging coverage, and provider jobs remained
+disabled. The release guard is therefore deployed to staging, but its live
+worker cleanup has not run. Production was not promoted while the worker's
+table-scoped audit-delete grant remains unverified. [Retention implementation
+and test evidence](database-optimization-progress.md), [grant procedure](../next-js/docs/deployment/football-history-retention-grants.sql).
