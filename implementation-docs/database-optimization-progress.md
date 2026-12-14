@@ -1,17 +1,19 @@
 # GoalHint database optimization progress
 
 - **Updated:** 14 December 2026
-- **Current stage:** Compact result/lifecycle receipt storage deployed to staging; representative-data pipeline qualification remains blocked
+- **Current stage:** Expired production response-cache cleanup and table rebuild completed; historical football purges remain unqualified
 - **Development base:** `b6b6cbefe44a1590b9619177a31964b843591a8d`
 - **Staging candidate:** `759f7cb94454ee465b366e30287d9c592ad31a49`; build `mrhzbAw0h8wgIkr0wgss6`
 - **Validation runtime:** Node.js 24.18.1, npm 11.16.0, isolated MySQL 8.4.13
-- **Production approval:** Not requested or granted
-- **Scope:** Development and staging validation; production remains blocked
+- **Production approval:** Owner authorization for the scoped cleanup was provided 14 December 2026
+- **Scope:** Development/staging receipt rollout and production disposable-cache cleanup; broader historical deletion remains blocked
 
-Staging now runs the validated development candidate. Its reviewed
-receipt-shape migration was applied and the 108-migration ledger verified. No
-historical or user data was changed, provider schedules were not enabled, and
-production and backups were not changed.
+Staging runs the validated development candidate; its receipt-shape migration
+was applied and the 108-migration ledger verified. In production, 23,031
+expired `PublicResponseCache` rows were removed in bounded batches and only
+that disposable cache table was rebuilt. No football history, forecasts,
+settlements, user/payment records, provider schedules, release, or backup was
+changed.
 This plan follows the progressive gates in
 [goalhint-database-optimization.md](../prompts/goalhint-database-optimization.md).
 The prior
@@ -217,56 +219,88 @@ deployment account.
 | Staging schema directory allocation | 27,222,016 bytes | Not measurable by the deployment account | No filesystem savings established |
 | Staging InnoDB data + index estimate | 9,977,856 bytes | 9,977,856 bytes | No estimated data/index reduction |
 | Staging `DATA_FREE` estimate | 17,244,160 bytes | 4,194,304 bytes | 13,049,856-byte metadata decrease; not proven reclaimed disk |
-| Production database allocation | 433,900,699,648 bytes in the pre-deployment audit | Not remeasured; no production writes | No production savings established |
-| VPS root filesystem used | 465,266,872,320 bytes | 467,084,873,728 bytes | 1,818,001,408 bytes more used; cause not attributed |
-| VPS root filesystem available | 36,093,243,392 bytes | 34,275,241,984 bytes | 1,818,001,408 bytes less available |
+| Production database allocation | 433,900,699,648 bytes in the pre-deployment audit | See the production cleanup measurement below | — |
+| VPS root filesystem used | 465,266,872,320 bytes | See the production cleanup measurement below | — |
+| VPS root filesystem available | 36,093,243,392 bytes | See the production cleanup measurement below | — |
 | Refresh-intent file size / database growth | Not established as a current comparison | Not remeasured | No savings or growth rate claimed |
 
-No physical database bytes are claimed as recovered. The staging directory
-could not be measured after deployment, and root filesystem usage increased
-between snapshots. The compact serialization tests establish smaller synthetic
-payloads, not an observed table or filesystem reduction. Prediction accuracy
-and calibration were exercised in isolated regression suites; no
-staging-data or production accuracy comparison was possible.
+The staging directory could not be measured after deployment. The compact
+serialization tests establish smaller synthetic payloads, not an observed
+staging-table reduction. Prediction accuracy and calibration passed isolated
+regression suites; no staging-data or production accuracy comparison was
+possible.
 
-### Production: blocked
+### Production: expired-cache cleanup completed; historical purges remain blocked
 
-No production deployment, table copy, rename, delete, backup deletion, or other
-database write was performed. Before proposing the first production change:
+The production identity was verified as `ghprod_prod` on MariaDB 11.4.14 over
+strict host-key-verified SSH and verified database TLS. The only deletion
+predicate was the application's existing `expiresAt <= UTC_TIMESTAMP(3)` rule
+for `PublicResponseCache`. Expired bodies already fail the cache freshness
+check; the table has no triggers or foreign keys. A pre-cleanup query found
+22,729 expired rows containing 1,197,458,622 serialized body bytes. Bounded
+deletes removed 23,031 rows as additional short-lived entries expired during
+the operation. No other table was changed.
 
-1. Complete development and staging validation for the exact artifact.
-2. Obtain a current encrypted off-host production backup and verified restore
-   evidence, with owner-approved RPO/RTO and retention.
-3. Use an isolated, adequately sized restore for the full-table rehearsal;
-   do not attempt a rebuild on the VPS with its current free space.
-4. Report exact affected rows, byte reduction, locks, temporary capacity,
-   rollback procedure, worker/web compatibility, and monitoring limits.
-5. Present that specific plan and obtain explicit owner approval.
+`OPTIMIZE NO_WRITE_TO_BINLOG TABLE PublicResponseCache WAIT 5` completed with
+status `OK`; MariaDB recreated and analyzed the table. `innodb_file_per_table`
+was enabled. InnoDB metadata for this table changed from 1,382,334,464 bytes
+(data, indexes and `DATA_FREE`) to 54,345,728 bytes. This is engine metadata,
+not the measured physical file size. The same-schema InnoDB metadata total
+decreased from 396,723,978,240 to 395,409,620,992 bytes.
 
-The pre-deployment audit showed 36,093,243,392 bytes free on the VPS and a
-177,842,683,904-byte apparent `PredictionRefreshIntent` file. A single
-additional copy at the current file size would exceed the available space by
-at least 141,749,440,512 bytes (132.01 GiB), before temporary sort space,
-transaction logs, safety headroom, or rollback capacity. This is a lower-bound
-shortfall, not a complete rebuild estimate. No production table rebuild,
-physical reclamation, or storage purchase was attempted; an adequately sized
-off-server restore and measured rehearsal are prerequisites.
+| Metric | Before the cache rebuild | After the cache rebuild | Result |
+| --- | ---: | ---: | --- |
+| Production `PublicResponseCache` InnoDB metadata | 1,382,334,464 bytes | 54,345,728 bytes | 1,327,988,736 bytes lower |
+| Production database InnoDB metadata total | 396,723,978,240 bytes | 395,409,620,992 bytes | 1,314,357,248 bytes lower |
+| VPS root filesystem used | 467,135,172,608 bytes | 465,789,276,160 bytes | 1,345,896,448 bytes lower |
+| VPS root filesystem available | 34,224,943,104 bytes | 35,570,839,552 bytes | 1,345,896,448 bytes higher (about 1.25 GiB) |
+| Expired cache rows/body bytes in a later sample | 22,729 / 1,197,458,622 bytes before cleanup | 389 / 20,529,730 bytes after rebuild | Rolling cache expiry continues |
+
+The filesystem figures are a shared-host before/after measurement, so
+concurrent activity can affect the net; the production schema directory's
+physical size was not independently measured. A post-rebuild production
+browser check loaded Matches with 125 total and 50 initial visible fixtures
+and no visible error. No before/after latency benchmark was taken. The
+existing live-runner cache sweep remains bounded to 100 rows per pass; worker
+execution was not restarted or otherwise changed.
+
+No football-history, forecast, settlement, observation, odds, refresh-intent,
+payment or user rows were deleted. The historical kickoff span remains
+2015-03-12 through 2027-06-13; no football coverage was removed. The production
+`PredictionRefreshIntent` file was last measured at 177,842,683,904 bytes. The
+latest available host free space is about 33.12 GiB, so rebuilding that table
+on this host would not fit safely. Deleting its rows alone would not return
+filesystem space.
+
+Remaining large tables include `PredictionRefreshIntent`,
+`ExtendedMarketSettlementRevision`, `FixturePickPrediction`,
+`FixtureLifecycleObservation`, `ResultProviderObservation`,
+`PredictionRefreshResult`, `ProviderOddsSnapshot`, `PredictionRefreshStage`,
+and `ResultSyncBatch`. Their records participate in recovery, published
+history, odds, result corrections or settlement. The current history census
+has no apply/delete path, and the live backup runbook has no verified
+off-server essential-data restore, approved RPO/RTO or configured live
+binding. This owner authorization is recorded; no further approval was
+requested. No historical football purge or essential-data deletion was
+attempted without a row-level dependency classifier and recoverable
+essential-data copy.
 
 ## Reassessment and next step
 
-The compact refresh-intent and result/lifecycle writers are now deployed to
-staging, but the staging database has no refresh intents or run manifests.
-Historical compaction, live pipeline qualification, comparative storage
-measurements, and rollback rehearsal remain unverified; do not treat isolated
-MySQL tests or the successful web smoke as substitutes. A controlled,
-removable synthetic-fixture method and a measured isolated MariaDB rehearsal
-are needed before staging can pass the historical compaction gate.
+The compact refresh-intent and result/lifecycle writers are deployed to
+staging, but its database has no refresh intents or run manifests. Historical
+compaction, live pipeline qualification and rollback rehearsal remain
+unverified. Production cleanup so far is limited to disposable expired cache
+data; the 730-day prediction-input bound alone does not classify older records
+that may support published history, corrections or settlement.
 
 Development's exact MySQL, worker, slip, settlement, type-check, and package
-gates pass. Production remains blocked by incomplete staging qualification,
-missing verified off-host backup/restore evidence, absent owner approval, and
-insufficient on-host scratch capacity. No database physical bytes have been
-reclaimed, no fixed size target applies, and no daily growth rate is
-established. Measure logical reduction, reusable tablespace, filesystem
-reclamation, backup/cache storage, and growth separately; never project the
-eight-record sample to the full production table.
+gates pass. The cache-only production operation recovered about 1.25 GiB net
+on the shared filesystem; no physical space was recovered from football
+tables. Further large-table cleanup remains blocked by missing essential-data
+recovery evidence, unclassified row dependencies, and insufficient on-host
+scratch capacity for the largest rebuilds. No fixed size target applies, and
+no daily growth rate or prediction-accuracy change is established. Keep
+logical deletion, reusable tablespace, physical filesystem recovery and
+growth as separate measurements; do not project the eight-record sample to
+the full production table.
