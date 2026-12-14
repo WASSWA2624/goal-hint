@@ -255,6 +255,52 @@ sites through Apache and Passenger with the pinned Node.js version. Connect on
 SSH port `21098` as `ghprod`, with the operator key in the SSH agent and the
 verified host key in `~/.ssh/goalhint_hypernova_known_hosts`.
 
+### Verified operator SSH access
+
+The active VPS SSH procedure was verified on 14 December 2026 with strict host
+key checking:
+
+```sh
+ssh -F none -T -p 21098 \
+  -i ~/.ssh/hypernova-ghprod \
+  -o IdentitiesOnly=yes \
+  -o BatchMode=yes \
+  -o StrictHostKeyChecking=yes \
+  -o "UserKnownHostsFile=$HOME/.ssh/goalhint_hypernova_known_hosts" \
+  ghprod@104.207.86.22
+```
+
+The session connects as `ghprod` on `server2.goalhint.com`. It is not a root
+session and the account currently has no passwordless `sudo`. The verified
+read-only inventory found the production and staging application links at
+`~/goal-hint` and `~/goal-hint-test`, with private settings under
+`~/goal-hint-private` and `~/goal-hint-test-private`. The persistent databases
+are `ghprod_prod` and `ghprod_test`. Do not infer database or service
+administration privileges from SSH access; use only the existing private,
+role-specific procedures for privileged checks or changes.
+
+### Administrative SSH status
+
+The 14 December 2026 administrative verification established root SSH with
+the existing `goalhint_vps_admin` private key on port `21098`:
+
+```sh
+ssh -F none -T -p 21098 \
+  -i ~/.ssh/goalhint_vps_admin \
+  -o IdentitiesOnly=yes \
+  -o BatchMode=yes \
+  -o StrictHostKeyChecking=yes \
+  -o "UserKnownHostsFile=$HOME/.ssh/goalhint_hypernova_known_hosts" \
+  root@104.207.86.22
+```
+
+The remote session reported `root` (UID `0`) on
+`server2.goalhint.com`, passwordless sudo availability, and
+MariaDB `11.4.14`. Read-only checks confirmed `root@localhost` with
+all-database privileges and grant option. Port `22` is not the verified
+administrative procedure. Do not add keys, change SSH settings or perform
+privileged service/database operations unless separately authorized.
+
 | Branch | URL | Active application path | Private settings | Persistent database |
 | --- | --- | --- | --- | --- |
 | `development` | Localhost | `next-js/` in the local checkout | `.env.development` | Designated local development database |

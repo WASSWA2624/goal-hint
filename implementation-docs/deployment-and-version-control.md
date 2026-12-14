@@ -20,6 +20,26 @@ Next.js owns the web UI, routes and server logic. The project pins Node.js 24.18
 | [Staging](https://test.goalhint.com) (`staging`) | Apache and Passenger serve the app under `ghprod`. The app uses `ghprod_test` and private settings in `goal-hint-test-private`. HTTPS checks require `noindex`. Live provider jobs stay disabled. |
 | [Production](https://goalhint.com) (`production`) | Apache and Passenger serve the app under `ghprod`. The app uses `ghprod_prod` and private settings in `goal-hint-private`. Production worker and publisher launchers have their own private settings and database grants. |
 
+The active operator SSH endpoint is `ghprod@104.207.86.22:21098`
+(`server2.goalhint.com`). The 14 December 2026 verification used
+`~/.ssh/hypernova-ghprod`, strict checking against
+`~/.ssh/goalhint_hypernova_known_hosts`, and read-only commands. The
+`ghprod` account is not root and has no passwordless `sudo`. Keep privileged
+administration outside ordinary web and worker procedures until the operator
+explicitly approves it. The verified application links are `~/goal-hint` and
+`~/goal-hint-test`; the private settings directories and database schemas are
+separate. The published deployment procedure remains
+[VPS staging and release promotion](../next-js/docs/deployment/how-to-deploy.md#vps-staging-and-release-promotion).
+
+The 14 December 2026 administrative verification established root SSH on
+port `21098` with `~/.ssh/goalhint_vps_admin` and strict host-key checking
+against `~/.ssh/goalhint_hypernova_known_hosts`. The remote effective user
+was `root` (UID `0`) on `server2.goalhint.com`, with sudo available.
+Read-only MariaDB checks confirmed MariaDB `11.4.14`, `root@localhost`, and
+all-database privileges with grant option. The `ghprod` account remains the
+routine deployment and worker identity. No server, SSH, database, service or
+deployment configuration was changed during verification.
+
 Both hosted sites share the VPS. Rehearse changes to Apache capacity, MariaDB and shared systemd units in an isolated Linux environment. Compare production against passive traffic and bounded normal-use checks. Following cPanel maintenance, check both stored Passenger interpreter paths and the regenerated HTTP and HTTPS includes. [Local launcher](../next-js/scripts/development.py), [host measurements](../next-js/docs/operations-monitoring.md#vps-performance-measurements), [cPanel Passenger recovery](#cpanel-passenger-recovery).
 
 ## Git, checks and packaging
