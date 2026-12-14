@@ -135,6 +135,30 @@ The receiver removed the prior active installation after the candidate passed
 its smoke checks; it retains failure-time recovery, but post-success rollback
 was not rehearsed. A rollback release must be rebuilt from the prior commit.
 
+#### Staging optimization measurements
+
+The staging rollout deployed application files only. It did not compact records,
+rebuild tables, or reclaim database storage. The before values below are the
+latest available point-in-time audit values, not measurements taken immediately
+before and after this deployment.
+
+| Metric | Before | After | Reduction |
+| --- | --- | --- | --- |
+| Staging `PredictionRefreshIntent` physical size | Not measured; the table had zero estimated rows | Not measured | Not measured |
+| Staging refresh-intent logical size | Zero estimated records | No database writes; not remeasured | Not applicable |
+| Production database physical size | 433,900,699,648 bytes in the pre-deployment audit | No production change; not remeasured | None measured |
+| VPS storage used | 465,266,872,320 bytes in the pre-deployment audit | Not remeasured | None measured |
+| VPS available storage | 36,093,243,392 bytes in the pre-deployment audit | Not remeasured | None measured |
+| Average refresh-intent record size | Not established by the eight-row sample | Not measured | Not measured |
+| Daily database growth | Not established | Not measured | Not measured |
+| Backup storage and cache storage | Not measured | Not measured | Not measured |
+
+No database physical bytes are claimed as recovered. The compact serialization
+tests establish smaller synthetic payloads, not an observed table or filesystem
+reduction. Prediction accuracy and calibration were exercised in the isolated
+regression suites; no staging-data or production accuracy comparison was
+possible.
+
 ### Production: blocked
 
 No production deployment, table copy, rename, delete, backup deletion, or other
@@ -148,6 +172,15 @@ database write was performed. Before proposing the first production change:
 4. Report exact affected rows, byte reduction, locks, temporary capacity,
    rollback procedure, worker/web compatibility, and monitoring limits.
 5. Present that specific plan and obtain explicit owner approval.
+
+The pre-deployment audit showed 36,093,243,392 bytes free on the VPS and a
+177,842,683,904-byte apparent `PredictionRefreshIntent` file. A single
+additional copy at the current file size would exceed the available space by
+at least 141,749,440,512 bytes (132.01 GiB), before temporary sort space,
+transaction logs, safety headroom, or rollback capacity. This is a lower-bound
+shortfall, not a complete rebuild estimate. No production table rebuild,
+physical reclamation, or storage purchase was attempted; an adequately sized
+off-server restore and measured rehearsal are prerequisites.
 
 ## Reassessment and next step
 
