@@ -118,6 +118,12 @@ Saved results can be reused only while the job remains eligible. An interrupted
 evidence/status stage fails conservatively; an interrupted AI/fallback stage can
 still resolve through remaining approved fallback capacity or saved AI groups.
 
+The development source stores each new refresh intent without repeating its
+run's manifest. The compact record retains the member payload and a verified
+hash reference to the shared sealed manifest; readers reconstruct the same
+logical intent from compact or legacy records. This changes neither the table
+schema nor append-only grants. Hosted adoption is not yet verified.
+
 A published refresh is read before eligibility/configuration checks and returns
 its original publication/revision. A lost publication response does not start
 research or prediction again. Non-published final receipts also replay unchanged.

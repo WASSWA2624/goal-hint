@@ -1,0 +1,144 @@
+# GoalHint database optimization progress
+
+- **Updated:** 14 December 2026
+- **Current stage:** Compact-intent checks passed on development; staging promotion pending
+- **Production approval:** Not requested or granted
+- **Scope:** Read-only hosted measurements and local compact-intent validation
+
+No hosted data, schemas, releases, services, schedules, or backups were changed.
+This plan follows the progressive gates in
+[goalhint-database-optimization.md](../prompts/goalhint-database-optimization.md).
+The prior
+[database audit](./database-storage-audit-2026-12-14.md) and its
+[per-table inventory](./database-storage-audit-2026-12-14-tables.csv) remain
+the historical baseline; the figures below are a fresh, read-only recheck.
+
+## Current baseline
+
+Rechecked around 09:48 UTC using the pinned SSH host key and MariaDB's existing
+root options file. The database queries used metadata and eight indexed,
+primary-key probes; no payloads, user records, or provider calls were returned.
+
+| Environment | Current release / database | Physical database allocation | InnoDB metadata | Other evidence |
+| --- | --- | ---: | ---: | --- |
+| Production | `f9d8f01482d092e1ba3ccd966c7824947f559b6c`; `ghprod_prod` | 433,900,699,648 bytes (about 404.1 GiB) | 153 tables; about 365.77 GiB data + indexes; 125,209,323 estimated rows | `PredictionRefreshIntent`: 100,546 estimated rows, 156,172,468,224 data bytes; `.ibd` is 177,842,683,904 apparent bytes (about 165.63 GiB). |
+| Staging | Same release; `ghprod_test` | 27,222,016 bytes (about 26 MiB) | 153 tables; about 9.5 MiB data + indexes; 805 estimated rows | `PredictionRefreshIntent` and `DailyRunManifest` each have zero estimated rows. |
+| VPS root filesystem | Shared host | 528,219,406,336 bytes total; 465,266,872,320 used; 36,093,243,392 available (about 33.61 GiB, 93% used) | Not database-only | MariaDB and Apache were active. |
+
+Both hosted databases reported MariaDB 11.4.14 and 107 applied migrations with
+no unfinished entries. The production and staging symlinks resolve to the same
+release archive. These are point-in-time measurements, not a growth rate.
+
+The development branch contains compact-intent commit
+`09e53c9cfca6d29e07e819d3063871ed02d17dc2`; staging and production remain at
+`f9d8f01482d092e1ba3ccd966c7824947f559b6c`. The development migration
+inventory and `schema.prisma` match the hosted release at all 107 migrations.
+The three migration directories previously missing from the feature checkout
+are present on development. No migration or schema edit was needed, and no
+applied migration was changed or replayed.
+
+The prior audit did not verify a complete current production backup or
+off-host recovery copy, and that recovery gap remains a production blocker.
+
+## Ranked optimization opportunities
+
+| Rank | Candidate and root cause | Potential benefit | Risk and dependencies | Status |
+| --- | --- | --- | --- | --- |
+| 1 | **Compact new refresh intents.** Development stores a reference to the shared, sealed `DailyRunManifest` rather than repeating it in every refresh intent. The implementation is in [refresh-intent-archive.ts](../next-js/src/server/refresh/refresh-intent-archive.ts#L44) and the [refresh store](../next-js/src/server/refresh/refresh-mysql-store.ts#L117). | Reduces future intent-body growth. Eight indexed production probes found legacy bodies of 677,010–1,745,569 bytes; embedded manifest text was 608,088–1,701,104 bytes. The manifest accounted for 93.7% of the combined sampled body bytes. These probes are not a statistical cohort, so no whole-table savings are projected. | The reader validates the shared manifest hash and reconstructs the original intent. Production read-path overhead and savings remain unmeasured. Staging has no intent or manifest rows, so any staged size result must use labeled synthetic data. | Focused and genuine-MySQL compact-intent tests pass. Staging promotion and historical compaction rehearsal remain pending. |
+| 2 | **Bounded result/lifecycle history review.** Repeated result polls write batches, observations, and lifecycle receipts. | Potentially material: the audit estimated about 19.35 GiB for lifecycle observations, 11.35 GiB for provider observations, and 4.75 GiB for sync batches. Eligible rows and bytes are unknown. | High: settlement, corrections, cursors, and recovery depend on these records. The existing tool is read-only; retention approval and a verified recovery point are prerequisites to any deletion. | Keep unchanged. A small off-peak census may be proposed after environment and load review; no deletion is authorized. |
+| 3 | **Supported-market filtering at ingestion.** Avoid storing data that no supported feature consumes. | Unknown until an authoritative market list and provider request/response behavior are traced. | High: market support spans ingestion, predictions, odds, published history, and settlement. Previously supported markets may still have obligations. | Investigate only; retain data until dependencies and rights are established. |
+| 4 | **Expired response-cache bodies.** Expired rows can be reconciled, but deleting rows does not shrink the InnoDB file. | The prior audit measured 15,231 expired rows; the entire table was under 1 GiB then. The count and byte share need a fresh bounded measurement before any proposal. | Low logical-data risk, but little near-term capacity benefit and no direct filesystem reclaim. Rebuild needs substantial temporary space. | Defer; not the first meaningful optimization. |
+| 5 | **Historical odds retention.** Large immutable odds datasets may eventually qualify for source-specific policies. | The audit estimated about 9.32 GiB for provider snapshots. No eligible deletion total is established. | High: rights, closing prices, published quotes, and replay dependencies remain unresolved; the current documentation says no purge job exists. | Retain pending an owner-approved policy and complete reader review. |
+
+Even hypothetically removing all estimated `PredictionRefreshIntent` data would
+leave about 220.32 GiB of other production data and index metadata. Reaching
+50,000,000,000 bytes therefore requires separately proven optimizations or a
+larger storage redesign; the target is not a reason to discard required history.
+
+## Candidate 1 evidence and limits
+
+The active hosted release stores the full intent. Development implements
+versioned compact writes and legacy hydration. The test assertion in
+[prediction-refresh.test.mjs](../next-js/tests/prediction-refresh.test.mjs#L37)
+checks that the compact serialized body is smaller for a synthetic run, while
+tests verify lossless hydration, integrity validation, foreign-job rejection,
+legacy compatibility, and the saved-legacy/compact mixed-run path.
+
+Eight read-only probes selected the first primary-key row at hexadecimal
+prefixes `0`, `2`, `4`, `6`, `8`, `a`, `c`, and `e`. The query returned only
+serialized body length, embedded manifest length, and whether `storageVersion`
+was present. All eight were legacy rows. Across these probes, mean body length
+was 1,006,963 bytes and mean embedded-manifest text was 943,212 bytes. This is
+useful root-cause evidence, not a production savings estimate: it is a small,
+hash-spaced sample, and compact body lengths were not calculated from production
+payloads.
+
+The existing [legacy-compaction rehearsal](../next-js/scripts/compact-prediction-refresh-intents.mjs#L1)
+copies, verifies, and can switch tables only in an explicitly isolated
+MariaDB restore. It retains the original table for rollback. It is not a
+production cleanup command. A full table copy/rebuild would need temporary
+space on the order of the current 165.63 GiB file plus safety headroom, while
+the VPS has only 33.61 GiB available. Dropping the legacy copy would require a
+separate approval and a verified recovery plan.
+
+### Development validation
+
+- Focused compact-intent, refresh, and recommendation tests: **18 passed, 0 failed**.
+- Genuine isolated MySQL refresh suite: **46 passed, 0 failed, 0 skipped**, including legacy recovery beside compact rows, concurrent workers, and manifest integrity checks. No external provider calls were made.
+- Related worker, selection, publication, slips, and settlement regression/integration suites on isolated MySQL: **285 passed, 0 failed, 0 skipped**.
+- Historical prediction reads: **23 passed**; predictor registry and chronology integration: **12 passed**; prediction-model, walk-forward, and slip-accuracy regressions: **126 passed**, all with no skips.
+- `npm run db:generate`, `npm run db:validate`, `npm run typecheck`, and `npm run build`: **passed**. The build reported two existing dynamic-filesystem tracing warnings in the downloads catalog.
+- Changed-file ESLint: **passed**. Full-repository ESLint reports one existing purity error in `tests/helpers/rendering/checkout/app/[locale]/subscribe/page.tsx` (`Date.now()` during render).
+- Full unit suite: **3,900 passed, 30 failed, 1 skipped**. Failures are in unchanged account, checkout, locale, matches/feed, and page-loading tests; none is in the compact-intent files. The candidate diff from staging is limited to the compact-intent change and existing development documentation.
+- A physical database or query-performance comparison and a prediction-accuracy benchmark have not been established. The synthetic serialization assertion demonstrates a smaller body, not a production savings estimate.
+
+## Environment gates
+
+### Development: compact-intent validation passed; broad baseline failures remain
+
+The development release has the migration-aligned compact writer and
+legacy-compatible reader. Focused, genuine-MySQL, worker, selection,
+publication, slips, settlement, type-check, build, and changed-file lint checks
+passed. The full unit suite and full-repository lint retain the unrelated
+failures listed above. No hosted database was modified.
+
+### Staging: not promoted
+
+The staging database has no refresh intents or run manifests, so it cannot
+demonstrate storage savings from historical compaction. The deployed staging
+release lacks the compact writer. The documented `deploy-hosted.py` procedure
+requires the candidate to be reachable from `origin/development` and the
+candidate to be the exact `origin/staging` tip. Development is a descendant of
+staging and its migration inventory matches the 107 applied migrations. No
+staging deployment has occurred yet.
+
+Next, advance the validated development candidate through the documented
+staging branch and deployment procedure. Keep staging provider jobs disabled;
+qualify worker behavior with synthetic responses and isolated MySQL. Any
+synthetic staging records and size measurements must be labeled and must not
+contain production data. Verify recovery and rollback before production review.
+
+### Production: blocked
+
+No production deployment, table copy, rename, delete, backup deletion, or other
+database write was performed. Before proposing the first production change:
+
+1. Complete development and staging validation for the exact artifact.
+2. Obtain a current encrypted off-host production backup and verified restore
+   evidence, with owner-approved RPO/RTO and retention.
+3. Use an isolated, adequately sized restore for the full-table rehearsal;
+   do not attempt a rebuild on the VPS with its current free space.
+4. Report exact affected rows, byte reduction, locks, temporary capacity,
+   rollback procedure, worker/web compatibility, and monitoring limits.
+5. Present that specific plan and obtain explicit owner approval.
+
+## Reassessment and next step
+
+The safest first optimization remains compact writes for future refresh
+intents, not immediate historical deletion. Development now has the compact
+implementation and migration-aligned source; its exact MySQL, worker, slip,
+settlement, type-check, and build gates pass. Before production, staging must
+validate the artifact and a recoverable off-server backup plus specific owner
+approval must be established. Record logical and physical results separately;
+do not claim the 50 GB target or a growth rate until comparable measurements
+support it.
