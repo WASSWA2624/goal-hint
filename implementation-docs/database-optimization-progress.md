@@ -184,11 +184,19 @@ off-server restore and measured rehearsal are prerequisites.
 
 ## Reassessment and next step
 
-The safest first optimization remains compact writes for future refresh
-intents, not immediate historical deletion. Development now has the compact
-implementation and migration-aligned source; its exact MySQL, worker, slip,
-settlement, type-check, and build gates pass. Before production, staging must
-validate the artifact and a recoverable off-server backup plus specific owner
-approval must be established. Record logical and physical results separately;
-do not claim the 50 GB target or a growth rate until comparable measurements
-support it.
+The compact writer is now deployed to staging, but the staging database has no
+refresh intents or run manifests. Historical compaction, live pipeline
+qualification, comparative storage measurements, and rollback rehearsal remain
+unverified; do not treat isolated MySQL tests or the successful web smoke as
+substitutes. A controlled, removable synthetic-fixture method and a measured
+isolated MariaDB rehearsal are needed before staging can pass the historical
+compaction gate.
+
+Development's exact MySQL, worker, slip, settlement, type-check, and package
+gates pass. Production remains blocked by incomplete staging qualification,
+missing verified off-host backup/restore evidence, absent owner approval, and
+insufficient on-host scratch capacity. No database physical bytes have been
+reclaimed, the 50 GB objective is unmet, and no daily growth rate is
+established. Measure logical reduction, reusable tablespace, filesystem
+reclamation, backup/cache storage, and growth separately; never project the
+eight-record sample to the full production table.
