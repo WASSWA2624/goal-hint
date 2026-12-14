@@ -2,8 +2,10 @@
 
 - **Updated:** 14 December 2026
 - **Current stage:** Compact-intent checks passed on development; staging promotion pending
+- **Development candidate:** `a896dd413396b1bde9dd5216de87ca70c49a24f9`
+- **Validation runtime:** Node.js 24.18.1, npm 11.16.0, isolated MySQL 8.4.13
 - **Production approval:** Not requested or granted
-- **Scope:** Read-only hosted measurements and local compact-intent validation
+- **Scope:** Development validation and release-gated staging promotion
 
 No hosted data, schemas, releases, services, schedules, or backups were changed.
 This plan follows the progressive gates in
@@ -83,20 +85,20 @@ separate approval and a verified recovery plan.
 
 ### Development validation
 
-- Focused compact-intent, refresh, and recommendation tests: **18 passed, 0 failed**.
-- Genuine isolated MySQL refresh suite: **46 passed, 0 failed, 0 skipped**, including legacy recovery beside compact rows, concurrent workers, and manifest integrity checks. No external provider calls were made.
+- Compact-intent, refresh, and recommendation tests on the pinned runtime: **57 passed, 0 failed, 0 skipped**, including the genuine isolated MySQL integration cases. No external provider calls were made.
 - Related worker, selection, publication, slips, and settlement regression/integration suites on isolated MySQL: **285 passed, 0 failed, 0 skipped**.
-- Historical prediction reads: **23 passed**; predictor registry and chronology integration: **12 passed**; prediction-model, walk-forward, and slip-accuracy regressions: **126 passed**, all with no skips.
-- `npm run db:generate`, `npm run db:validate`, `npm run typecheck`, and `npm run build`: **passed**. The build reported two existing dynamic-filesystem tracing warnings in the downloads catalog.
-- Changed-file ESLint: **passed**. Full-repository ESLint reports one existing purity error in `tests/helpers/rendering/checkout/app/[locale]/subscribe/page.tsx` (`Date.now()` during render).
-- Full unit suite: **3,900 passed, 30 failed, 1 skipped**. Failures are in unchanged account, checkout, locale, matches/feed, and page-loading tests; none is in the compact-intent files. The candidate diff from staging is limited to the compact-intent change and existing development documentation.
+- Historical prediction reads: **23 passed**; predictor registry and chronology integration: **12 passed**; prediction-model, walk-forward, and slip-accuracy regressions: **126 passed**, all with no skips. One predictor run timed out during migration startup while other MySQL suites were running; the isolated rerun passed.
+- `npm run db:generate`, `npm run db:validate`, `npm run typecheck`, and changed-file ESLint: **passed** on Node.js 24.18.1 / npm 11.16.0. A Node 26 build also passed with two existing dynamic-filesystem tracing warnings in the downloads catalog; the pinned release package build is pending.
+- Full-repository ESLint reports one existing purity error in `tests/helpers/rendering/checkout/app/[locale]/subscribe/page.tsx` (`Date.now()` during render).
+- Full unit suite on the pinned runtime: **3,901 passed, 29 failed, 1 skipped**. Failures are in unchanged account, checkout, locale, matches/feed, and page-loading tests; none is in the compact-intent files. The release candidate adds the compact-intent change and development documentation to the existing staging history.
 - A physical database or query-performance comparison and a prediction-accuracy benchmark have not been established. The synthetic serialization assertion demonstrates a smaller body, not a production savings estimate.
 
 ## Environment gates
 
 ### Development: compact-intent validation passed; broad baseline failures remain
 
-The development release has the migration-aligned compact writer and
+The development candidate is `a896dd413396b1bde9dd5216de87ca70c49a24f9`.
+It has the migration-aligned compact writer and
 legacy-compatible reader. Focused, genuine-MySQL, worker, selection,
 publication, slips, settlement, type-check, build, and changed-file lint checks
 passed. The full unit suite and full-repository lint retain the unrelated
