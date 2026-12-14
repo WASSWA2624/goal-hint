@@ -83,15 +83,14 @@ detection; it does not claim that every adapter stores every raw field. Removing
 archived fields is therefore a lossy schema/retention change, not a harmless
 projection cleanup. No API payload or historical source page was changed.
 
-Expired `PublicResponseCache` rows remain the clearest low-risk logical cleanup
-candidate. The live worker already calls the bounded reconciler with batches
-of 100, and the operator command is bounded. The isolated MySQL cache suite's
-maintenance-command subtest passed; the same run had two other failures outside
-that subtest: an unordered immutable-row comparison and an active-lifetime/as-of
-comparison. The prior 15,231-row count and whole-table allocation are not a
-current expired-subset measurement. Deleting expired rows does not reclaim
-InnoDB file space; rebuilding the table requires separate capacity, staging,
-recovery, and production-approval checks.
+Expired `PublicResponseCache` rows were removed under the existing expiry rule
+in bounded production batches on 14 December 2026, and the table was rebuilt.
+The cleanup and measured host-space change are recorded below. A later sample
+found 389 newly expired rows (about 20.5 MB of serialized bodies), so the
+existing live-runner reconciliation remains necessary for normal short-TTL
+cache churn. The isolated MySQL cache suite's maintenance-command subtest
+passed; the same run had two other failures outside that subtest: an unordered
+immutable-row comparison and an active-lifetime/as-of comparison.
 
 Development also now stores each incoming result observation once in its sealed
 `ResultSyncBatch`; new `ResultProviderObservation` and
@@ -114,7 +113,7 @@ historical compaction.
 | 1 | **Compact new refresh intents.** Development stores a reference to the shared, sealed `DailyRunManifest` rather than repeating it in every refresh intent. The implementation is in [refresh-intent-archive.ts](../next-js/src/server/refresh/refresh-intent-archive.ts#L44) and the [refresh store](../next-js/src/server/refresh/refresh-mysql-store.ts#L117). | Reduces future intent-body growth. Eight indexed production probes found legacy bodies of 677,010–1,745,569 bytes; embedded manifest text was 608,088–1,701,104 bytes. The manifest accounted for 93.7% of the combined sampled body bytes. These probes are not a statistical cohort, so no whole-table savings are projected. | The reader validates the shared manifest hash and reconstructs the original intent. Production read-path overhead and savings remain unmeasured. Staging has no intent or manifest rows, so any staged size result must use labeled synthetic data. | Deployed to staging; historical compaction and representative measurements remain pending. |
 | 2 | **Bounded result/lifecycle history review.** Development and staging now write compact v2 result/lifecycle receipts, keeping the complete observation once in its sealed batch; legacy rows remain readable. | The audit estimated about 19.35 GiB for lifecycle observations, 11.35 GiB for provider observations, and 4.75 GiB for sync batches. Actual duplicate bytes and historical candidates are unknown. | High: settlement, corrections, cursors, and recovery depend on these records. The census remains read-only; historical deletion needs a qualified staging run, retention approval, and verified recovery. | Compact writers and the shape migration are deployed to staging. No historical purge, production rollout, or physical reclaim. |
 | 3 | **Supported-market filtering at ingestion.** Avoid storing data that no supported feature consumes. | Unknown until an authoritative market list and provider request/response behavior are traced. | High: market support spans ingestion, predictions, odds, published history, and settlement. Previously supported markets may still have obligations. | Investigate only; retain data until dependencies and rights are established. |
-| 4 | **Expired response-cache bodies.** The worker already runs bounded reconciliation, and the operator command supports bounded batches. | The prior audit measured 15,231 expired rows; the whole table was under 1 GiB then. Current expired rows and their bytes are unmeasured. | Low logical-data risk. Row deletion does not shrink the InnoDB file; rebuild needs separate temporary-space and approval checks. | Existing cleanup retained; no new deletion or rebuild performed. |
+| 4 | **Expired response-cache bodies.** The worker already runs bounded reconciliation, and the operator command supports bounded batches. | 23,031 expired rows were removed; a later sample found 389 newly expired rows (about 20.5 MB serialized). The table's InnoDB metadata fell from about 1.382 GB to 54.3 MB. | Low logical-data risk. Rebuilding the disposable cache needs temporary space; future short-TTL entries continue to expire. | Completed 14 December 2026. Net shared-root availability increased by 1,345,896,448 bytes (about 1.25 GiB); bounded worker cleanup remains enabled. |
 | 5 | **Historical odds retention.** Large immutable odds datasets may eventually qualify for source-specific policies. | The audit estimated about 9.32 GiB for provider snapshots. No eligible deletion total is established. | High: rights, closing prices, published quotes, and replay dependencies remain unresolved; the current documentation says no purge job exists. | Retain pending an owner-approved policy and complete reader review. |
 
 Even hypothetically removing all estimated `PredictionRefreshIntent` data would
