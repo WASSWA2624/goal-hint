@@ -29,12 +29,15 @@ test('compact intent storage shares the sealed manifest and restores the origina
   for (const original of intents) {
     const legacyIntegrity = evidenceHash(original.member.jobId);
     const compact = compactRefreshIntent(original, legacyIntegrity);
+    const compactBody = evidenceSerialize(compact);
     assert.equal(refreshIntentManifestReference(original), null);
     assert.deepEqual(hydrateRefreshIntent(original), original);
     assert.equal(compact.legacyIntegrity, legacyIntegrity);
     assert.equal(Object.hasOwn(compact.member, 'manifest'), false);
+    assert.ok(Buffer.byteLength(compactBody) < Buffer.byteLength(evidenceSerialize(original)),
+      'each compact intent should omit more shared-manifest bytes than its reference metadata adds');
     assert.deepEqual(refreshIntentManifestReference(compact), { runId, manifestHash: sealed.manifestHash });
-    const decoded = refreshArchiveJson(evidenceSerialize(compact));
+    const decoded = refreshArchiveJson(compactBody);
     assert.deepEqual(hydrateRefreshIntent(decoded, sealed), original);
     assert.throws(() => hydrateRefreshIntent(decoded), { reason: 'unavailable' });
     assert.throws(() => hydrateRefreshIntent(decoded, { ...sealed, manifestJson: { ...manifest, entries: [] } }), { reason: 'unavailable' });
