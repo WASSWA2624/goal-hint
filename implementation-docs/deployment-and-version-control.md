@@ -978,3 +978,17 @@ The hosted settings sync uses a one-record request for the current Matches feed 
 On 13 December 2026, staging and production activated `f9d8f01482d092e1ba3ccd966c7824947f559b6c`, Next build `vyofMnDnbc4yVhBFIc6rm`. Both used ZIP SHA-256 `e5669b02637ab45974ac8141420aa3b8fee92fefe3097feb63b3a8e270db3339` and verified the 107 required MariaDB migrations. The migration inventory was unchanged.
 
 The isolated checkout browser suite passed 20 checks in light and dark themes. It used simulated payments to exercise PIN guidance, status updates, WhatsApp eligibility, activation routing and voluntary navigation. The hosted release checks covered HTTPS readiness and the exact build. [Payment approval and provider limits](payments.md#shulekeeper-authorization).
+
+## Compact result/lifecycle receipts staging rollout
+
+On 14 December 2026, staging fast-forwarded to commit
+`759f7cb94454ee465b366e30287d9c592ad31a49` and activated Next build
+`mrhzbAw0h8wgIkr0wgss6`. The 45,709,642-byte ZIP had SHA-256
+`d20ea3fdbec28ae39660dbfe0c452356db36c6f4db5c7650daa023dc0cb7ca9a`;
+the receiver transferred 3,354,691 bytes. Staging applied
+`20261214115300_compact_result_observation_bodies` and verified all 108
+required MariaDB migrations. Post-deployment browser checks loaded Matches,
+Best Slips, and Builder; the staging fixture and publication data remained
+empty. Provider jobs stayed disabled, so the complete live prediction pipeline
+was not qualified and production was not promoted. [Database optimization
+progress](database-optimization-progress.md), [hosted release runbook](../next-js/docs/deployment/how-to-deploy.md#vps-staging-and-release-promotion).

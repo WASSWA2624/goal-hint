@@ -1,15 +1,17 @@
 # GoalHint database optimization progress
 
 - **Updated:** 14 December 2026
-- **Current stage:** Compact result/lifecycle receipt storage validated in isolated MySQL; staging still lacks representative pipeline data
-- **Development baseline:** `b6b6cbefe44a1590b9619177a31964b843591a8d`
+- **Current stage:** Compact result/lifecycle receipt storage deployed to staging; representative-data pipeline qualification remains blocked
+- **Development base:** `b6b6cbefe44a1590b9619177a31964b843591a8d`
+- **Staging candidate:** `759f7cb94454ee465b366e30287d9c592ad31a49`; build `mrhzbAw0h8wgIkr0wgss6`
 - **Validation runtime:** Node.js 24.18.1, npm 11.16.0, isolated MySQL 8.4.13
 - **Production approval:** Not requested or granted
-- **Scope:** Development validation and release-gated staging promotion
+- **Scope:** Development and staging validation; production remains blocked
 
-The staging application release was updated to the development candidate. No
-hosted database data or schema, provider schedules, production release, or
-backup was changed.
+Staging now runs the validated development candidate. Its reviewed
+receipt-shape migration was applied and the 108-migration ledger verified. No
+historical or user data was changed, provider schedules were not enabled, and
+production and backups were not changed.
 This plan follows the progressive gates in
 [goalhint-database-optimization.md](../prompts/goalhint-database-optimization.md).
 The prior
@@ -17,36 +19,34 @@ The prior
 [per-table inventory](./database-storage-audit-2026-12-14-tables.csv) remain
 the historical baseline; the figures below are a fresh, read-only recheck.
 
-## Current baseline
+## Pre-deployment storage baseline
 
 Rechecked around 09:48 UTC using the pinned SSH host key and MariaDB's existing
 root options file. The database queries used metadata and eight indexed,
 primary-key probes; no payloads, user records, or provider calls were returned.
 
-| Environment | Current release / database | Physical database allocation | InnoDB metadata | Other evidence |
+| Environment | Release / database at audit time | Physical database allocation | InnoDB metadata | Other evidence |
 | --- | --- | ---: | ---: | --- |
 | Production | `f9d8f01482d092e1ba3ccd966c7824947f559b6c`; `ghprod_prod` | 433,900,699,648 bytes (about 404.1 GiB) | 153 tables; about 365.77 GiB data + indexes; 125,209,323 estimated rows | `PredictionRefreshIntent`: 100,546 estimated rows, 156,172,468,224 data bytes; `.ibd` is 177,842,683,904 apparent bytes (about 165.63 GiB). |
 | Staging | Same release; `ghprod_test` | 27,222,016 bytes (about 26 MiB) | 153 tables; about 9.5 MiB data + indexes; 805 estimated rows | `PredictionRefreshIntent` and `DailyRunManifest` each have zero estimated rows. |
 | VPS root filesystem | Shared host | 528,219,406,336 bytes total; 465,266,872,320 used; 36,093,243,392 available (about 33.61 GiB, 93% used) | Not database-only | MariaDB and Apache were active. |
 
 Both hosted databases reported MariaDB 11.4.14 and 107 applied migrations with
-no unfinished entries. At the time of this baseline, the production and staging
-symlinks resolved to the same release archive. These are point-in-time
-measurements, not a growth rate. The staging figures predate the web rollout;
-the deployment verified the same 107-migration ledger and did not apply
-migrations or write application data. No post-deployment physical-size
-remeasurement was made.
+no unfinished entries at the 09:48 UTC audit. At that time, production and
+staging symlinks resolved to the same release archive. These are point-in-time
+measurements, not a growth rate. Staging has since advanced to the candidate
+above and applied the new migration; production remains at its audited release
+and 107-migration ledger.
 
 At the prior baseline, development and staging both contained
 `b6b6cbefe44a1590b9619177a31964b843591a8d`; production remains at
 `f9d8f01482d092e1ba3ccd966c7824947f559b6c`. The three migration directories
 previously missing from the feature checkout were reconciled without editing
-or replaying applied migrations. This follow-up adds one new development
-migration, `20261214115300_compact_result_observation_bodies`, which updates
-only the accepted JSON shapes for legacy and compact receipt bodies. The
-development source now has 108 migrations; the isolated MySQL integration
-tests applied and verified them. Staging and production remain at 107 until
-staging promotion; no new migration has been applied to either hosted database.
+or replaying applied migrations. The new
+`20261214115300_compact_result_observation_bodies` migration changes only the
+accepted JSON shapes for legacy and compact receipt bodies. Development and
+staging now have 108 verified migrations; the migration has not been applied
+to production.
 
 The prior audit did not verify a complete current production backup or
 off-host recovery copy, and that recovery gap remains a production blocker.
@@ -63,7 +63,7 @@ history, settlement, recovery, user data, or application behavior.
 | Local Engine history | Up to 730 days before each forecast cutoff; 180-day recency half-life; at most 1,500 eligible results | Unchanged | The reader requires same-competition, point-in-time, verified regulation results and excludes the target fixture. The fit requires effective support of 30 competition results and six per team. |
 | Recommendation history | Up to 120 days and eight matches per team | Unchanged | This separate recent-form input does not establish a safe retention period for other readers. |
 | Minimum reliable retention | Not established | Not established | No real-data shorter-window accuracy comparison is available. The selected AI model/calibration provenance and approved chronological evaluation protocol remain unresolved; synthetic tests do not establish an accuracy-preserving cutoff. |
-| New result/lifecycle receipts | Each observation was repeated in the sealed batch and two receipt bodies | Development now writes compact v2 receipts referencing the sealed batch; legacy rows remain readable | One synthetic fixture measured serialized JSON of 994→384 bytes for `ResultProviderObservation` and 1,090→530 for `FixtureLifecycleObservation`. No historical backfill, staging deployment, or production storage measurement has occurred. |
+| New result/lifecycle receipts | Each observation was repeated in the sealed batch and two receipt bodies | Development and staging write compact v2 receipts referencing the sealed batch; legacy rows remain readable | One synthetic fixture measured serialized JSON of 994→384 bytes for `ResultProviderObservation` and 1,090→530 for `FixtureLifecycleObservation`. No historical backfill or production storage measurement has occurred. |
 | Physical database storage | Production 433,900,699,648 bytes at the baseline above | No cleanup or rebuild; unchanged and not remeasured | No physical disk space has been reclaimed. |
 
 These are model input bounds, not deletion authorization. The current model
@@ -109,8 +109,8 @@ historical compaction.
 
 | Rank | Candidate and root cause | Potential benefit | Risk and dependencies | Status |
 | --- | --- | --- | --- | --- |
-| 1 | **Compact new refresh intents.** Development stores a reference to the shared, sealed `DailyRunManifest` rather than repeating it in every refresh intent. The implementation is in [refresh-intent-archive.ts](../next-js/src/server/refresh/refresh-intent-archive.ts#L44) and the [refresh store](../next-js/src/server/refresh/refresh-mysql-store.ts#L117). | Reduces future intent-body growth. Eight indexed production probes found legacy bodies of 677,010–1,745,569 bytes; embedded manifest text was 608,088–1,701,104 bytes. The manifest accounted for 93.7% of the combined sampled body bytes. These probes are not a statistical cohort, so no whole-table savings are projected. | The reader validates the shared manifest hash and reconstructs the original intent. Production read-path overhead and savings remain unmeasured. Staging has no intent or manifest rows, so any staged size result must use labeled synthetic data. | Focused and genuine-MySQL compact-intent tests pass. Staging promotion and historical compaction rehearsal remain pending. |
-| 2 | **Bounded result/lifecycle history review.** Development now writes compact v2 result/lifecycle receipts, keeping the complete observation once in its sealed batch; legacy rows remain readable. | The audit estimated about 19.35 GiB for lifecycle observations, 11.35 GiB for provider observations, and 4.75 GiB for sync batches. Actual duplicate bytes and historical candidates are unknown. | High: settlement, corrections, cursors, and recovery depend on these records. The census remains read-only; historical deletion needs a qualified staging run, retention approval, and verified recovery. | New development writes are compact; migration and genuine-MySQL checks pass. No staged rollout, historical purge, or physical reclaim. |
+| 1 | **Compact new refresh intents.** Development stores a reference to the shared, sealed `DailyRunManifest` rather than repeating it in every refresh intent. The implementation is in [refresh-intent-archive.ts](../next-js/src/server/refresh/refresh-intent-archive.ts#L44) and the [refresh store](../next-js/src/server/refresh/refresh-mysql-store.ts#L117). | Reduces future intent-body growth. Eight indexed production probes found legacy bodies of 677,010–1,745,569 bytes; embedded manifest text was 608,088–1,701,104 bytes. The manifest accounted for 93.7% of the combined sampled body bytes. These probes are not a statistical cohort, so no whole-table savings are projected. | The reader validates the shared manifest hash and reconstructs the original intent. Production read-path overhead and savings remain unmeasured. Staging has no intent or manifest rows, so any staged size result must use labeled synthetic data. | Deployed to staging; historical compaction and representative measurements remain pending. |
+| 2 | **Bounded result/lifecycle history review.** Development and staging now write compact v2 result/lifecycle receipts, keeping the complete observation once in its sealed batch; legacy rows remain readable. | The audit estimated about 19.35 GiB for lifecycle observations, 11.35 GiB for provider observations, and 4.75 GiB for sync batches. Actual duplicate bytes and historical candidates are unknown. | High: settlement, corrections, cursors, and recovery depend on these records. The census remains read-only; historical deletion needs a qualified staging run, retention approval, and verified recovery. | Compact writers and the shape migration are deployed to staging. No historical purge, production rollout, or physical reclaim. |
 | 3 | **Supported-market filtering at ingestion.** Avoid storing data that no supported feature consumes. | Unknown until an authoritative market list and provider request/response behavior are traced. | High: market support spans ingestion, predictions, odds, published history, and settlement. Previously supported markets may still have obligations. | Investigate only; retain data until dependencies and rights are established. |
 | 4 | **Expired response-cache bodies.** The worker already runs bounded reconciliation, and the operator command supports bounded batches. | The prior audit measured 15,231 expired rows; the whole table was under 1 GiB then. Current expired rows and their bytes are unmeasured. | Low logical-data risk. Row deletion does not shrink the InnoDB file; rebuild needs separate temporary-space and approval checks. | Existing cleanup retained; no new deletion or rebuild performed. |
 | 5 | **Historical odds retention.** Large immutable odds datasets may eventually qualify for source-specific policies. | The audit estimated about 9.32 GiB for provider snapshots. No eligible deletion total is established. | High: rights, closing prices, published quotes, and replay dependencies remain unresolved; the current documentation says no purge job exists. | Retain pending an owner-approved policy and complete reader review. |
@@ -152,18 +152,19 @@ separate approval and a verified recovery plan.
 - Compact result/lifecycle receipt storage and its census compatibility: **27 result-sync and 17 history-compaction tests passed**, with genuine isolated MySQL and no skips. One synthetic result reduced the two receipt bodies from 2,084 to 914 serialized JSON bytes (1,170 bytes, 56.1%); this is not physical allocation or a production estimate.
 - Related worker, selection, publication, slips, and settlement regression/integration suites on isolated MySQL: **285 passed, 0 failed, 0 skipped**.
 - Historical prediction reads: **23 passed**; predictor registry and chronology integration: **12 passed**; prediction-model, walk-forward, and slip-accuracy regressions: **126 passed**, all with no skips. One predictor run timed out during migration startup while other MySQL suites were running; the isolated rerun passed.
-- `npm run db:generate`, `npm run db:validate`, `npm run typecheck`, and changed-file ESLint: **passed** on Node.js 24.18.1 / npm 11.16.0. A Node 26 build also passed with two existing dynamic-filesystem tracing warnings in the downloads catalog. The exact candidate was packaged on pinned Node.js 24.18.1 / npm 11.16.0 as a 45,704,783-byte ZIP (43.6 MiB, 8,914 files); the adjacent SHA-256 verified as `d8d099cca7c962d80c9c00a84326dee6b079f576929074fa26a4f837fcf90a48`.
+- `npm run db:generate`, `npm run db:validate`, `npm run typecheck`, and changed-file ESLint: **passed** on Node.js 24.18.1 / npm 11.16.0. A Node 26 build also passed with two existing dynamic-filesystem tracing warnings in the downloads catalog. Candidate `759f7cb94454ee465b366e30287d9c592ad31a49` was packaged on pinned Node.js 24.18.1 / npm 11.16.0 as a 45,709,642-byte ZIP (43.6 MiB, 8,918 files); SHA-256 `d20ea3fdbec28ae39660dbfe0c452356db36c6f4db5c7650daa023dc0cb7ca9a`.
 - Full-repository ESLint reports one existing purity error in `tests/helpers/rendering/checkout/app/[locale]/subscribe/page.tsx` (`Date.now()` during render).
-- Full unit suite on the pinned runtime: **3,901 passed, 29 failed, 1 skipped**. Failures are in unchanged account, checkout, locale, matches/feed, and page-loading tests; none is in the compact-intent files. The release candidate adds the compact-intent change and development documentation to the existing staging history.
+- Earlier full unit suite on the pinned runtime: **3,901 passed, 29 failed, 1 skipped**. Failures were in unchanged account, checkout, locale, matches/feed, and page-loading tests. This suite was not rerun for the compact-receipt follow-up, so it is not a full-suite result for candidate `759f7cb9`.
 - A physical database or query-performance comparison and a prediction-accuracy benchmark have not been established. The synthetic serialization assertion demonstrates a smaller body, not a production savings estimate.
 
 ## Environment gates
 
 ### Development: compact-intent and compact-receipt validation passed
 
-The development baseline is `b6b6cbefe44a1590b9619177a31964b843591a8d`.
-The follow-up adds compact result/lifecycle receipts while retaining legacy
-hydration and uses the sealed batch as the single full-observation source.
+The development base is `b6b6cbefe44a1590b9619177a31964b843591a8d`; candidate
+`759f7cb94454ee465b366e30287d9c592ad31a49` adds compact result/lifecycle
+receipts while retaining legacy hydration and uses the sealed batch as the
+single full-observation source.
 Migration validation, typecheck, targeted lint, production build, result-sync
 (43 tests), prediction-history (23 tests), history-compaction (17 tests), and
 November replay-store integration (1 test) passed on the pinned runtime and
@@ -174,16 +175,17 @@ listed above; they were not rerun for this follow-up.
 
 ### Staging: deployed; data-pipeline qualification is limited
 
-`origin/staging` was fast-forwarded to
-`b6b6cbefe44a1590b9619177a31964b843591a8d`, then deployed using the verified
-host key. The preview showed 32 additions, 202 changed files, 29 files absent
-from the new manifest, and an unchanged migration inventory. The release
-receiver verified the candidate build and all 107 required migrations; it
-applied no migrations. Its HTTPS checks passed for Matches, match APIs,
-unauthenticated Account session, build assets, and staging `noindex`. A
-post-deployment browser visit loaded the Matches screen. It showed “Fixture
-data unavailable,” consistent with the previously measured zero staging
-`PredictionRefreshIntent` and `DailyRunManifest` rows.
+`origin/staging` was fast-forwarded from
+`b6b6cbefe44a1590b9619177a31964b843591a8d` to candidate
+`759f7cb94454ee465b366e30287d9c592ad31a49` and deployed over strict,
+verified SSH. The preview showed 31 additions, 221 changed files, and 29
+obsolete files; 3,354,691 bytes were transferred. The receiver applied
+`20261214115300_compact_result_observation_bodies`, then verified all 108
+required MariaDB migrations and the candidate build `mrhzbAw0h8wgIkr0wgss6`.
+Its HTTPS release checks passed. Post-deployment browser visits loaded Matches,
+Best Slips, and Builder. Matches showed “Fixture data unavailable,” and Best
+Slips showed its empty state, consistent with staging's limited data and
+disabled provider jobs.
 
 Staging provider jobs remain disabled. No representative staging rows were
 inserted: there is no validated staging seed/cleanup facility, and a live
@@ -192,34 +194,40 @@ execution. The compact/legacy, worker, generation, publication, slips,
 settlement, and historical-read paths were instead exercised by the passing
 isolated genuine-MySQL suites listed above. Those tests are not a substitute
 for staged end-to-end data, storage-efficiency measurements, or live worker
-qualification. No post-deployment physical database-size measurement was made.
-The receiver removed the prior active installation after the candidate passed
-its smoke checks; it retains failure-time recovery, but post-success rollback
-was not rehearsed. A rollback release must be rebuilt from the prior commit.
+qualification. The migration changed the accepted receipt JSON shapes and
+recorded its ledger entry; no historical rows were compacted or deleted. The
+receiver removed the prior active installation after the candidate passed its
+smoke checks; it retains failure-time recovery, but post-success rollback was
+not rehearsed. A rollback release must be rebuilt from the prior commit.
 
 #### Staging optimization measurements
 
-The staging rollout deployed application files only. It did not compact records,
-rebuild tables, or reclaim database storage. The before values below are the
-latest available point-in-time audit values, not measurements taken immediately
-before and after this deployment.
+The staging rollout applied one schema migration but did not compact records,
+rebuild tables, or intentionally reclaim database storage. The latest
+read-only `information_schema` query reported 153 InnoDB tables, 807 estimated
+rows, 9,977,856 bytes of data plus indexes, and 14,172,160 bytes including
+`DATA_FREE`. The prior audit reported 805 estimated rows, the same data-plus-
+index estimate, and 27,222,016 bytes including `DATA_FREE`. The metadata
+difference is in estimated free space; it is not a physical-reclamation
+measurement. Direct `du` of the staging schema directory was denied to the
+deployment account.
 
-| Metric | Before | After | Reduction |
+| Metric | Pre-deployment baseline | Post-deployment measurement | Interpretation |
 | --- | --- | --- | --- |
-| Staging `PredictionRefreshIntent` physical size | Not measured; the table had zero estimated rows | Not measured | Not measured |
-| Staging refresh-intent logical size | Zero estimated records | No database writes; not remeasured | Not applicable |
-| Production database physical size | 433,900,699,648 bytes in the pre-deployment audit | No production change; not remeasured | None measured |
-| VPS storage used | 465,266,872,320 bytes in the pre-deployment audit | Not remeasured | None measured |
-| VPS available storage | 36,093,243,392 bytes in the pre-deployment audit | Not remeasured | None measured |
-| Average refresh-intent record size | Not established by the eight-row sample | Not measured | Not measured |
-| Daily database growth | Not established | Not measured | Not measured |
-| Backup storage and cache storage | Not measured | Not measured | Not measured |
+| Staging schema directory allocation | 27,222,016 bytes | Not measurable by the deployment account | No filesystem savings established |
+| Staging InnoDB data + index estimate | 9,977,856 bytes | 9,977,856 bytes | No estimated data/index reduction |
+| Staging `DATA_FREE` estimate | 17,244,160 bytes | 4,194,304 bytes | 13,049,856-byte metadata decrease; not proven reclaimed disk |
+| Production database allocation | 433,900,699,648 bytes in the pre-deployment audit | Not remeasured; no production writes | No production savings established |
+| VPS root filesystem used | 465,266,872,320 bytes | 467,084,873,728 bytes | 1,818,001,408 bytes more used; cause not attributed |
+| VPS root filesystem available | 36,093,243,392 bytes | 34,275,241,984 bytes | 1,818,001,408 bytes less available |
+| Refresh-intent file size / database growth | Not established as a current comparison | Not remeasured | No savings or growth rate claimed |
 
-No database physical bytes are claimed as recovered. The compact serialization
-tests establish smaller synthetic payloads, not an observed table or filesystem
-reduction. Prediction accuracy and calibration were exercised in the isolated
-regression suites; no staging-data or production accuracy comparison was
-possible.
+No physical database bytes are claimed as recovered. The staging directory
+could not be measured after deployment, and root filesystem usage increased
+between snapshots. The compact serialization tests establish smaller synthetic
+payloads, not an observed table or filesystem reduction. Prediction accuracy
+and calibration were exercised in isolated regression suites; no
+staging-data or production accuracy comparison was possible.
 
 ### Production: blocked
 
@@ -246,13 +254,13 @@ off-server restore and measured rehearsal are prerequisites.
 
 ## Reassessment and next step
 
-The compact writer is now deployed to staging, but the staging database has no
-refresh intents or run manifests. Historical compaction, live pipeline
-qualification, comparative storage measurements, and rollback rehearsal remain
-unverified; do not treat isolated MySQL tests or the successful web smoke as
-substitutes. A controlled, removable synthetic-fixture method and a measured
-isolated MariaDB rehearsal are needed before staging can pass the historical
-compaction gate.
+The compact refresh-intent and result/lifecycle writers are now deployed to
+staging, but the staging database has no refresh intents or run manifests.
+Historical compaction, live pipeline qualification, comparative storage
+measurements, and rollback rehearsal remain unverified; do not treat isolated
+MySQL tests or the successful web smoke as substitutes. A controlled,
+removable synthetic-fixture method and a measured isolated MariaDB rehearsal
+are needed before staging can pass the historical compaction gate.
 
 Development's exact MySQL, worker, slip, settlement, type-check, and package
 gates pass. Production remains blocked by incomplete staging qualification,
