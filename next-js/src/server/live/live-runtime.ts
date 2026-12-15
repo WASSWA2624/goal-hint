@@ -196,6 +196,12 @@ export type LiveRuntimeOverrides = Readonly<{
   onDateImportFailure?: Parameters<typeof createDailySelectionService>[0]["onDateImportFailure"];
   onCurrentDayCoverage?: Parameters<typeof createCurrentDayContextJob>[0]["onCoverage"];
 }>;
+
+export function forecastHistoryPreparationAllowed(historyImportsEnabled: boolean, coordinated: boolean,
+  localFirstForecasts: boolean, historyAdapterAvailable: boolean) {
+  return historyImportsEnabled && coordinated && localFirstForecasts && historyAdapterAvailable;
+}
+
 /** Composes the prediction cascade on shared durable stores. */
 export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: LiveRuntimeOverrides = {}) {
   const verify = liveReadiness(inputPolicy, overrides.approvals), policy = liveOptionalPolicy(inputPolicy, verify), refs = liveReferences(policy);
@@ -344,14 +350,15 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
       transactionTimeoutMs: 120_000, ...(coordinated ? { sealFixtureResults: true } : {}),
       ...(localEvidence ? { sealTeamHistory: true } : {}) });
     const importer = createFootballCatalogImporter({ adapter, store: catalog, authority: authorities.catalog });
-    const forecastHistory = coordinated && localFirstForecasts && historyAdapter ? createForecastHistoryPreparation({
+    const forecastHistory = forecastHistoryPreparationAllowed(archiveEnabled, coordinated, localFirstForecasts, historyAdapter !== null) && historyAdapter
+      ? createForecastHistoryPreparation({
       database, queue, competitionIds: policy.choices.competitionIds ?? [], retentionEvidenceRef: refs.retention,
       importer: createFootballCatalogImporter({ adapter: historyAdapter,
         store: createFootballCatalogStore(database, { historicalResults: true, transactionTimeoutMs: 30_000 }), authority: authorities.catalog }),
       providerDayEndsAt: () => quota.current()?.endsAt ?? null,
       ...(batchPolicy.enabled ? { kickoffWindow: collectingBatch } : {}),
       ...(overrides.onForecastHistory ? { report: overrides.onForecastHistory } : {}),
-    }) : null;
+      }) : null;
     const discoverFixtures = coordinated ? createLiveDiscoveryImport({ importer, competitionIds: policy.choices.competitionIds ?? [],
       retentionEvidenceRef: refs.retention }) : null;
     const archivePriority = productionHistory ? { currentFixtureWorkDue: () => currentFixtureWorkDue(database, Date.now()) } : {};

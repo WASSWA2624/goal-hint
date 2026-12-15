@@ -265,7 +265,13 @@ verified host key in `~/.ssh/goalhint_hypernova_known_hosts`.
 
 The live football process remains under
 `/home/ghprod/goal-hint-worker/current` and its existing five-minute launcher.
-Historical import switches in the private `worker.env` remain false. A
+In the current source, `GOAL_HINT_HISTORY_IMPORT_ENABLED=false` disables both
+historical archive imports and forecast-history supplementation while preserving
+current/upcoming fixture discovery, live results and enabled detail polling.
+Production's active release had this switch false but still ran
+`football.forecast-history` jobs, recording 75 provider requests on 15 December;
+verify a compatible worker handoff before assuming the historical fetch has
+stopped. A
 fixture-only retention pass runs every minute to remove eligible rows that
 cross the rolling 730-day cutoff; it shares a non-overlap lock with the full
 cleanup and does not touch payload or operational-retention tables. The full
