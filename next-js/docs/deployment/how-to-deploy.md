@@ -471,6 +471,12 @@ verify policy and the database connection without calling the provider. Disable
 the former production worker before starting the new one. Staging provider jobs
 remain disabled.
 
+In current production, `GOAL_HINT_HISTORY_IMPORT_ENABLED=false` disables
+historical archive imports and forecast-history supplementation while retaining
+current/upcoming fixture discovery, live results and enabled detail polling.
+The private profile also keeps pre-match batch processing disabled because that
+mode requires forecast-history preparation.
+
 For a release on the same host, verify the candidate with the existing
 launcher's `--check`. Select its versioned directory atomically between Best
 Slips publication slots. The deployment SSH session may see the worker lock
@@ -482,6 +488,12 @@ lock. Verify the new ready signal, attached pollers and the next paired
 publication. Keep the prior worker release available for rollback. Resolve the
 active release’s `node_modules` before pruning older packages, since compatible
 releases can share one installed dependency directory.
+
+The 15 December 2026 handoff stopped the exact worker PID, switched to
+`4cd40920edcdab6b7aec924951e82f31ac566d74-production`, and restarted through the
+existing launcher. The replacement reported `ready` with history imports off,
+result and match-details pollers attached, and no post-handoff forecast-history
+job creation.
 
 When promoting a compatible release with the pre-match batch enabled, carry the
 matching football and Best Slips launcher settings forward together. Check the
