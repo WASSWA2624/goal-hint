@@ -44,7 +44,6 @@ import { createFootballHistoryReference, verifyFootballHistoryReferencePass } fr
 import { createHistoricalReferenceCheckpoint } from "../football/history-reference-checkpoint.ts";
 import { readHistoryPlayerStatisticsTargets, readHistoryReferenceTargets, type HistoryReferenceDataset } from "../football/history-reference-targets.ts";
 import { createFootballHistorySource, type FootballHistoryReferencePhase } from "../football/history-source.ts";
-import { createFootballFixtureAuditRetention } from "../football/history-retention.ts";
 import { createMysqlProviderCoverageStore } from "../football/provider-coverage-store.ts";
 import { readPendingHistorySubjectIds, type FootballHistoryPlayerSubjectDataset } from "../football/history-subjects.ts";
 import { quotaPriorities } from "../football/quota-contract.ts";
@@ -1094,7 +1093,7 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
       return detailPoller;
     }
     return Object.freeze({ policy, database, queue, quota, workload, registry, hourlySelectionEnabled, settlement, cache, catalog: importer,
-      historyBackfill, historyDetails, historyReference, historyRetention: productionTarget ? createFootballFixtureAuditRetention(database) : null,
+      historyBackfill, historyDetails, historyReference,
       resultPoller, liveMatchPoller, inPlayOdds, day,
       coordinated, forecastConcurrency, forecastRecovery, localFirstForecasts, apiFallbackEnabled, currentDayContextEnabled: currentDayContext !== null,
       preMatchBatch: batchDefinition ? { windowForDate: batchWindowForDate, definition: batchDefinition } : null,

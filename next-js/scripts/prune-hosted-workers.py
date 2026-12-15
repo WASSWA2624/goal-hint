@@ -42,9 +42,33 @@ def cron_launchers(roots):
     expected = {root / "private" / ROLE_LAUNCHERS[role] for role, root in roots.items()}
     cron = subprocess.run(["crontab", "-l"], capture_output=True, check=True, text=True)
     actual = []
+    retention_entry_seen = False
     for line in cron.stdout.splitlines():
         line = line.strip()
         if not line or line.startswith("#") or re.match(r"[A-Za-z_][A-Za-z0-9_]*\s*=", line):
+            continue
+        command, _, marker = line.partition("#")
+        publisher_launcher = roots["publisher"] / "private" / ROLE_LAUNCHERS["publisher"]
+        expected_audit = [
+            "36", "23", "*", "*", "*", "/bin/bash", str(publisher_launcher),
+            "--audit-window", ">>", str(roots["publisher"] / "private" / "publisher.log"), "2>&1",
+        ]
+        if not marker.strip() and shlex.split(command) == expected_audit:
+            actual.append(publisher_launcher)
+            continue
+        if marker.strip() == "goalhint-history-retention":
+            expected_retention = [
+                "0", "21", "*", "*", "*", "cd", str(roots["football"] / "retention" / "current"),
+                "&&", "/usr/bin/flock", "-n", str(roots["football"] / "retention" / "worker.lock"),
+                "/usr/bin/timeout", "--signal=TERM", "--kill-after=30s", "6h",
+                "/opt/node-v24.18.1-linux-x64/bin/node", "--conditions=react-server",
+                f"--env-file={roots['football'] / 'private' / 'worker.env'}",
+                "src/workers/football-history-retention.ts", ">>",
+                str(roots["football"] / "logs" / "retention.log"), "2>&1",
+            ]
+            if retention_entry_seen or shlex.split(command) != expected_retention:
+                raise PruneError("The tagged history-retention cron entry changed. Review it before pruning.")
+            retention_entry_seen = True
             continue
         words = shlex.split(line, comments=True)
         command_position = 1 if words[0].startswith("@") else 5

@@ -4,7 +4,11 @@ Use [VPS staging and release promotion](#vps-staging-and-release-promotion)
 for current deployments. The shared-host setup, update, settings and
 troubleshooting commands record the former hosting procedure.
 
-## Former shared host
+## Former shared host (historical only)
+
+The host and database values below are retired; do not connect to them. The
+legacy `deploy-cpanel.py` defaults now point to the GoalHint VPS, but current
+production releases must use the staging-qualified promotion procedure above.
 
 | | |
 | --- | --- |
@@ -221,27 +225,10 @@ TLS and matching access/budget approvals. Use `.env.example` and the
 analytics secret, username and password hash; changing the secret changes visitor
 keys. See [analytics setup](../analytics.md).
 
-**Content:** the separate worker deployment now runs on the hosting account. Its
-five-minute cron holds a file lock and runs the live worker for at most 270
-seconds, allowing shared hosting to reclaim the process between invocations.
-Database leases, approved provider limits and existing job idempotency remain
-authoritative. This avoids dependence on a local computer or an SSH tunnel.
-
-After worker code changes, prepare the git-ignored worker environment and existing
-owner register, then run:
-
-```powershell
-python scripts/deploy-worker-cpanel.py --env-file ../deploy/.private/nextjs/.env.worker.production.local --approvals ../deploy/.private/nextjs/.goal-hint/worker-owner-approvals.json
-```
-
-Worker credentials live in `~/goal-hint-worker/private/`, outside the web bundle.
-The worker source is in versioned releases under `~/goal-hint-worker/releases/`;
-`current` selects the active one. Read sanitized events in
-`~/goal-hint-worker/logs/worker.log`. Its cron is tagged `# goalhint-worker`; the
-installer preserves unrelated entries and stores the original crontab in
-`~/goal-hint-worker/crontab.before`. To stop the worker schedule, remove only its
-tagged entry, then let the bounded invocation finish. Keep the prior release for
-rollback; do not reset job, forecast or quota data.
+**Former shared-host worker setup (retired):** cPanel deployment instructions
+and local worker-environment uploads do not apply to GoalHint production.
+Production uses the VPS worker configuration described below; keep its private
+environment and approvals on the server.
 
 ## Troubleshooting
 
@@ -273,6 +260,34 @@ verified host key in `~/.ssh/goalhint_hypernova_known_hosts`.
 | `development` | Localhost | `next-js/` in the local checkout | `.env.development` | Designated local development database |
 | `staging` | `https://test.goalhint.com` | `~/goal-hint-test` | `~/goal-hint-test-private/.env.test` | `ghprod_test` |
 | `production` | `https://goalhint.com` | `~/goal-hint` | `~/goal-hint-private/.env.production` | `ghprod_prod` |
+
+### VPS football worker and rolling retention
+
+The live football process remains under
+`/home/ghprod/goal-hint-worker/current` and its existing five-minute launcher.
+Historical import switches in the private `worker.env` remain false. A separate
+retention release runs the bounded 730-day cleanup once daily at 21:00 UTC,
+midnight in Kampala (`Africa/Kampala`). A file lock prevents overlap; the
+six-hour timeout leaves current/upcoming fixture and result processing on the
+existing worker schedule. The tagged production cron is `0 21 * * *`; sanitized
+fixture and dependent-row counts, plus the separate terminal refresh-intent
+retention results, are appended to the private retention log.
+
+Deploy the retention source from `next-js/` with the fixed GoalHint VPS target:
+
+```powershell
+python scripts/deploy-worker-cpanel.py --apply
+```
+
+The deployer uses the `ghprod` SSH identity and pinned
+`~/.ssh/goalhint_hypernova_known_hosts`, retains the server's private
+configuration, and does not upload local secrets. It verifies `ghprod_prod`,
+runs the initial cleanup, then installs the tagged cron while preserving other
+entries. The standalone release is selected by
+`/home/ghprod/goal-hint-worker/retention/current`; sanitized cleanup counts are
+appended to `/home/ghprod/goal-hint-worker/logs/retention.log`. The five-minute
+live-worker cron is not replaced. See the [retention grants](./football-history-retention-grants.sql)
+and [production cleanup measurements](../../../implementation-docs/database-optimization-progress.md).
 
 Each hosted environment has its own approval register and MariaDB migration
 credentials. Application and migration accounts use verified TLS on loopback.
@@ -504,7 +519,7 @@ continues across checks with a 24-hour runtime cap and graceful shutdown.
 It reads the private `worker.env` and the active worker release's
 approval register. The dedicated database user has football and job permissions
 and requires TLS. Before enabling rolling football-history retention, apply and
-verify the table-scoped reads and audit-only delete grant in
+verify the table-scoped reads, dependent-row deletes and shadow-state update in
 [football-history-retention-grants.sql](./football-history-retention-grants.sql).
 Before switching hosts, run the launcher with `--check` to
 verify policy and the database connection without calling the provider. Disable
@@ -575,7 +590,9 @@ For confirmed obsolete worker packages, run
 production account. Pass `--football FULL_COMMIT` or `--publisher FULL_COMMIT`
 once per candidate. The default previews the selection. `--apply` rechecks
 launcher references, package ownership and both worker locks before deletion.
-Keep any package used by the current, shadow or fallback launchers.
+The exact tagged `goalhint-history-retention` cron is recognized; other
+unexpected schedule changes still stop pruning. Keep any package used by the
+current, shadow or fallback launchers.
 
 The owner confirmed publication rights and authorized quota use on production.
 `GOAL_HINT_FOOTBALL_EXISTING_PREPAID=true` uses the current direct prepaid term
@@ -607,7 +624,7 @@ collection and live details are enabled.
 
 Apply the `20261113130000_football_history_import_status` [MariaDB overlay](../../prisma/mariadb/20261113130000_football_history_import_status.sql) on each isolated target before qualifying the worker. The web role needs `SELECT` on `FootballHistoryImportStatus`. The worker needs `SELECT` and `INSERT` on that table and `UPDATE` on `status`, `coverage` and `updatedAt`. Verify the worker's existing fixture, result and job grants plus `SELECT`/`INSERT` on `FootballHistorySourcePage` and `SELECT`/`INSERT`/`UPDATE` on `FootballHistoryDetailState` and `FixtureFacts`. The stored historical response pages use the recorded private-use terms.
 
-On the promoted production worker set `GOAL_HINT_DEPLOYMENT_ENVIRONMENT=production` and `GOAL_HINT_HISTORY_IMPORT_ENABLED=true`. Retain the existing shared provider account and competition scope. Enable `GOAL_HINT_LIVE_DETAILS_ENABLED=true` for an eligible verified plan. The history jobs share the enrichment budget and yield to daily selection, live scores and details. Keep hosted staging's provider jobs disabled. Qualify the same archive runtime with the synthetic fixture job in `tests/live-runtime.integration.mjs` before production activation.
+Keep `GOAL_HINT_HISTORY_IMPORT_ENABLED=false` and `GOAL_HINT_COORDINATED_FOOTBALL_ENABLED=false` while historical imports are stopped under the owner-directed 730-day cleanup. The retention deployment packages both switches as false and installs the standalone daily cleanup at midnight `Africa/Kampala`; verify the active release, crontab entry and worker log before treating the policy as operational. Do not enable historical imports as part of this cleanup. Keep hosted staging's provider jobs disabled.
 
 Check Admin Overview for counts at each stage of today's fixture coverage and for each historical phase's imported, remaining and unavailable coverage. An unknown count indicates that the stored receipts do not establish a total. Odds catalogs and prices use the existing rights and freshness gates. The historical job captures the available odds mapping when configured. Historical prices outside the provider's available pre-match window and historical in-play odds remain unavailable. The job resumes from persisted fixture, detail and reference receipts across restarts and quota resets.
 

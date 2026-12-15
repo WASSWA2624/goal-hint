@@ -1,29 +1,95 @@
 # GoalHint database optimization progress
 
 - **Updated:** 14 December 2026
-- **Current stage:** Production cache and eligible fixture-audit cleanup completed; rolling retention deployed to staging, production worker activation pending
-- **Development base:** `e22f1a90` (`codex/database-optimization-dev`, tracking `origin/development`)
-- **Development candidate:** `9981c901b1134f6f0c4daec3df624a1961e1c4f3`
-- **Staging candidate:** `9981c901b1134f6f0c4daec3df624a1961e1c4f3`; build `EiqRD75y_v3607Nq7wW_M`
-- **Validation runtime:** Node.js 24.18.1, npm 11.16.0, isolated MySQL 8.4.13
+- **Current stage:** Production 730-day fixture retention and compact refresh-intent storage are active. Bounded deletion and two verified table rebuilds recovered about 189.3 GB of root-filesystem space. Further work is focused on large prediction and observation tables; the compact result/lifecycle writer is not deployed to production.
+- **Production target:** `server2.goalhint.com` (`104.207.86.22:21098`), database `ghprod_prod`
 - **Production approval:** Owner authorization for the scoped cleanup was provided 14 December 2026
-- **Scope:** Prior development/staging receipt rollout, production cache and protected audit cleanup, and a pending rolling-retention release
+- **Scope:** Enforce the rolling football-history cutoff, retain essential user/financial/published/settlement data, and reclaim safe physical storage without a fixed database-size target
 
-The prior compact-receipt rollout remains as documented below. The rolling
-retention web release is now deployed to staging; staging keeps provider jobs
-disabled, so its live cleanup worker has not run. Production's worker has not
-been switched, and its least-privilege audit grant is not verified. Production
-cleanup first removed expired
-`PublicResponseCache` rows, then separately removed only eligible old
-`FootballFixtureAudit` rows and rebuilt that table. No canonical fixture,
-prediction, slip, settlement, account, payment or subscription records were
-deleted.
-This plan follows the progressive gates in
-[goalhint-database-optimization.md](../prompts/goalhint-database-optimization.md).
-The prior
-[database audit](./database-storage-audit-2026-12-14.md) and its
+The prior [database audit](./database-storage-audit-2026-12-14.md) and its
 [per-table inventory](./database-storage-audit-2026-12-14-tables.csv) remain
-the historical baseline; the figures below are a fresh, read-only recheck.
+the historical baseline. Earlier sections below preserve point-in-time
+investigations; the current production measurements and unresolved work are
+recorded first. The encrypted off-server snapshot of essential account,
+financial, configuration and migration data was integrity-verified before the
+cleanup. No disposable football-history backup was required.
+
+## Current production state and physical recovery
+
+The standalone retention worker is selected at
+`/home/ghprod/goal-hint-worker/retention/current`. Its crontab runs it once
+daily at `21:00 UTC` (`00:00 Africa/Kampala`), with a non-overlap lock and a
+six-hour timeout. Historical import switches remain false, and historical
+fixture ingestion rejects kickoffs outside the rolling 730-day window. The
+14 December 21:00 run deleted 18 newly expired fixtures and 89 dependent
+rows; the 21:01 payload pass removed one unreferenced completed result batch.
+The latest indexed production count is zero expired fixtures and zero archived
+`FootballHistorySourcePage` rows. The worker also completed its separate
+terminal refresh-intent cleanup.
+
+The compact refresh-intent reader/writer is active in the production worker.
+Before rebuilding, `PredictionRefreshIntent.ibd` occupied
+180,246,020,096 bytes and `PredictionRefreshStage.ibd` occupied
+9,114,222,592 bytes. Bounded retention removed 115,396 intents and 625,998
+stages, and compacted 115,226 fallback-stage payloads. The verified table
+rebuilds reduced the files to 26,214,400 and 54,525,952 bytes respectively;
+subsequent live writes grew them to 28,311,552 and 75,497,472 bytes. The
+current intent table has 139 rows. No incomplete, pending or otherwise
+unverified intent was deleted during the table reconstruction.
+
+| Metric | Before rebuild | Immediately after rebuild | Latest check |
+| --- | ---: | ---: | ---: |
+| `PredictionRefreshIntent.ibd` | 180,246,020,096 bytes | 26,214,400 bytes | 28,311,552 bytes |
+| `PredictionRefreshStage.ibd` | 9,114,222,592 bytes | 54,525,952 bytes | 75,497,472 bytes |
+| Production schema directory (`du -sb`, apparent bytes) | 437,241,588,278 | 247,936,917,990 | 248,366,866,918 |
+| Root filesystem available | 28,528,869,376 bytes | 217,833,525,248 bytes | 217,451,180,032 bytes |
+| Root filesystem used | — | 283,526,590,464 bytes | 283,908,935,680 bytes (57% by `df`) |
+| Net physical availability recovered across both rebuilds | — | **189,304,655,872 bytes** | Later shared-server activity changed free space by -382,345,216 bytes |
+
+The database-directory figures are apparent file sizes. The 189,304,655,872
+byte change is the measured net increase in root-filesystem availability over
+the rebuild window, so it is the physical recovery measurement; it is not
+attributed solely to the MariaDB schema. The root filesystem is 528,219,406,336
+bytes total.
+
+| Largest remaining production tables | Current data + index allocation |
+| --- | ---: |
+| `ExtendedMarketSettlementRevision` | 52,426,129,408 bytes |
+| `FixturePickPrediction` | 47,218,409,472 bytes |
+| `FixtureLifecycleObservation` | 21,072,920,576 bytes |
+| `ResultProviderObservation` | 15,218,769,920 bytes |
+| `PredictionRefreshResult` | 13,876,133,888 bytes |
+| `ProviderOddsSnapshot` | 10,001,973,248 bytes |
+| `ResultSyncBatch` | 5,083,250,688 bytes |
+
+These remaining tables have little `DATA_FREE`; the observed allocation is
+live data rather than already-freed pages. Deleting or rebuilding them without
+verified dependency handling would risk published history, corrections,
+settlement or recovery.
+
+**Unresolved production blocker:** the compact v2 result/lifecycle writer and
+reader are in source and passed isolated/staging checks, but are not deployed
+to production. Production has an unfinished
+`20261214115300_compact_result_observation_bodies` migration: the
+`FixtureLifecycleObservation_shape` check is absent and
+`ResultProviderObservation` still has its legacy check. MariaDB 11.4 rejected
+`ALGORITHM=INPLACE` for restoring the lifecycle check and requires
+`ALGORITHM=COPY`; the server's `innodb_tmpdir` cannot be changed dynamically.
+No table-copy DDL was started, because it would require a write-blocking
+operation on active live data. The migration ledger remains unfinished and
+must not be marked applied until both checks are restored and verified. Current
+largest-table allocation does not establish a safe deletion count or an exact
+minimum temporary-space requirement.
+
+Production live-feed verification at 21:09 UTC returned HTTP 200 with ten live
+fixtures. The worker's 21:09:19 result poll applied all ten; provider-to-
+database latency was 1,645 ms. This confirms that live-result ingestion was
+active during the current production check.
+
+The production user, payment, subscription, published-prediction and active
+settlement data were preserved. Current and upcoming fixtures remain
+unaffected by the historical cutoff. The daily cleanup is operational; the
+broader database optimization remains in progress.
 
 ## Pre-deployment storage baseline
 
@@ -40,22 +106,24 @@ primary-key probes; no payloads, user records, or provider calls were returned.
 Both hosted databases reported MariaDB 11.4.14 and 107 applied migrations with
 no unfinished entries at the 09:48 UTC audit. At that time, production and
 staging symlinks resolved to the same release archive. These are point-in-time
-measurements, not a growth rate. Staging has since advanced to the candidate
-above and applied the new migration; production remains at its audited release
-and 107-migration ledger.
+measurements, not a growth rate. Later staging and production changes are
+recorded in the sections below and in the current production status at the top
+of this document.
 
 At the prior baseline, development and staging both contained
-`b6b6cbefe44a1590b9619177a31964b843591a8d`; production remains at
+`b6b6cbefe44a1590b9619177a31964b843591a8d`, and production contained
 `f9d8f01482d092e1ba3ccd966c7824947f559b6c`. The three migration directories
 previously missing from the feature checkout were reconciled without editing
 or replaying applied migrations. The new
 `20261214115300_compact_result_observation_bodies` migration changes only the
 accepted JSON shapes for legacy and compact receipt bodies. Development and
-staging now have 108 verified migrations; the migration has not been applied
-to production.
+staging had 108 verified migrations at that point. The migration's later
+production state is documented above.
 
-The prior audit did not verify a complete current production backup or
-off-host recovery copy, and that recovery gap remains a production blocker.
+At the 09:48 UTC audit time, no complete current production backup or off-host
+recovery copy had been verified. A later encrypted essential-data recovery copy
+is documented in the production cleanup section above; no independent cloud
+backup is claimed.
 
 ## Revised objective and historical-data findings
 
@@ -115,21 +183,21 @@ historical compaction.
 
 | Rank | Candidate and root cause | Potential benefit | Risk and dependencies | Status |
 | --- | --- | --- | --- | --- |
-| 1 | **Compact new refresh intents.** Development stores a reference to the shared, sealed `DailyRunManifest` rather than repeating it in every refresh intent. The implementation is in [refresh-intent-archive.ts](../next-js/src/server/refresh/refresh-intent-archive.ts#L44) and the [refresh store](../next-js/src/server/refresh/refresh-mysql-store.ts#L117). | Reduces future intent-body growth. Eight indexed production probes found legacy bodies of 677,010–1,745,569 bytes; embedded manifest text was 608,088–1,701,104 bytes. The manifest accounted for 93.7% of the combined sampled body bytes. These probes are not a statistical cohort, so no whole-table savings are projected. | The reader validates the shared manifest hash and reconstructs the original intent. Production read-path overhead and savings remain unmeasured. Staging has no intent or manifest rows, so any staged size result must use labeled synthetic data. | Deployed to staging; historical compaction and representative measurements remain pending. |
-| 2 | **Bounded result/lifecycle history review.** Development and staging now write compact v2 result/lifecycle receipts, keeping the complete observation once in its sealed batch; legacy rows remain readable. | The audit estimated about 19.35 GiB for lifecycle observations, 11.35 GiB for provider observations, and 4.75 GiB for sync batches. Actual duplicate bytes and historical candidates are unknown. | High: settlement, corrections, cursors, and recovery depend on these records. The census remains read-only; deletion needs a row-level recheck/locking apply path and verified recovery. | Compact writers and the shape migration are deployed to staging. Owner authorization is recorded; no historical purge or physical reclaim has occurred. |
+| 1 | **Compact new refresh intents.** The production worker stores a reference to the shared, sealed `DailyRunManifest` rather than repeating it in each refresh intent. The implementation is in [refresh-intent-archive.ts](../next-js/src/server/refresh/refresh-intent-archive.ts#L44) and the [refresh store](../next-js/src/server/refresh/refresh-mysql-store.ts#L117). | Eight indexed production probes found legacy bodies of 677,010–1,745,569 bytes; embedded manifest text was 608,088–1,701,104 bytes. The manifest accounted for 93.7% of the combined sampled body bytes. The production rebuild reduced the intent file from 180,246,020,096 bytes to 26,214,400 bytes before normal writes resumed. | The reader validates the shared manifest hash and reconstructs the original intent. Production compaction is measured; savings from individual new compact writes are not extrapolated from the sample. | Compact writer/reader deployed; 115,396 intents and 625,998 stages deleted by bounded retention, then the retained tables were rebuilt and verified. |
+| 2 | **Bounded result/lifecycle history review.** Source and staging use compact v2 receipts, keeping the complete observation once in its sealed batch; legacy rows remain readable. | Current production allocations are 21,072,920,576 bytes for lifecycle observations, 15,218,769,920 for provider observations, and 5,083,250,688 for result batches. | High: settlement, corrections, cursors, and recovery depend on these records. Production's shape migration is unfinished, and blocking table-copy DDL has not been run while live writes continue. No historical receipt deletion is authorized by this compaction. | Production compact-receipt writer is not deployed; production migration repair and any physical compaction remain open. |
 | 3 | **Supported-market filtering at ingestion.** Avoid storing data that no supported feature consumes. | Unknown until an authoritative market list and provider request/response behavior are traced. | High: market support spans ingestion, predictions, odds, published history, and settlement. Previously supported markets may still have obligations. | Investigate only; retain data until dependencies and rights are established. |
 | 4 | **Expired response-cache bodies.** The worker already runs bounded reconciliation, and the operator command supports bounded batches. | 23,031 expired rows were removed; a later sample found 389 newly expired rows (about 20.5 MB serialized). The table's InnoDB metadata fell from about 1.382 GB to 54.3 MB. | Low logical-data risk. Rebuilding the disposable cache needs temporary space; future short-TTL entries continue to expire. | Completed 14 December 2026. Net shared-root availability increased by 1,345,896,448 bytes (about 1.25 GiB); bounded worker cleanup remains enabled. |
 | 5 | **Historical odds retention.** Large immutable odds datasets may eventually qualify for source-specific policies. | The audit estimated about 9.32 GiB for provider snapshots. No eligible deletion total is established. | High: rights, closing prices, published quotes, and replay dependencies remain unresolved; the current documentation says no purge job exists. | Owner authorization is recorded; retain until source rights, readers, dependencies, and recoverable-data handling are qualified. |
 
-Even hypothetically removing all estimated `PredictionRefreshIntent` data would
-leave about 220.32 GiB of other production data and index metadata. The
-remaining large tables need separate dependency, capacity, and recovery
-analysis; this estimate does not justify discarding required history.
+The refresh-intent rebuild addressed the former largest table. The remaining
+large tables need separate dependency, capacity, and recovery analysis; their
+measured allocation does not justify discarding required history.
 
 ## Candidate 1 evidence and limits
 
-The active hosted release stores the full intent. Development implements
-versioned compact writes and legacy hydration. The test assertion in
+The original production baseline stored the full intent. The compact-intent
+worker release is now active in production and retains legacy hydration. The
+test assertion in
 [prediction-refresh.test.mjs](../next-js/tests/prediction-refresh.test.mjs#L37)
 checks that the compact serialized body is smaller for a synthetic run, while
 tests verify lossless hydration, integrity validation, foreign-job rejection,
@@ -313,25 +381,116 @@ live binding. Owner authorization covers the completed bounded audit cleanup;
 no forecast, settlement, odds, account or payment data was removed. Larger
 data categories still require separate dependency and recovery qualification.
 
-## Reassessment and next step
+#### Historical production cache follow-up and capacity snapshot
 
-The compact refresh-intent and result/lifecycle writers are deployed to
-staging, but its database has no refresh intents or run manifests. Historical
-compaction, live pipeline qualification and rollback rehearsal remain
-unverified. Production has reclaimed space from expired caches and eligible
-fixture-audit rows; no canonical football history or essential user data has
-been purged. The rolling 730-day ingestion and audit-retention guards are
-deployed to staging, but provider jobs remain disabled there. Production worker
-activation is pending verification of its audit-only delete privilege and the
-production release gates.
+The following captures a cache-only state before the corrected-host retention
+deployment and intent-table rebuild; use the current measurements at the top
+of this document.
 
-The earlier development gates cover compact receipts and refresh intents, not
-this retention change. Focused retention tests and typecheck pass; lint, build
-and deployment checks remain pending. The cache and audit rebuilds recovered
-measurable space on separate shared-host intervals; neither yields a
-database-only physical-size total. Further large-table cleanup remains
-blocked by missing verified off-server essential-data recovery, unclassified
-row dependencies and insufficient on-host scratch capacity. No full-history
-accuracy comparison, matched performance benchmark or daily growth rate is
-established. Keep logical deletion, metadata allocation, physical filesystem
-recovery and growth as separate measurements.
+A later production pass used the deployed cache reconciler in bounded batches.
+It removed 10,810 expired `PublicResponseCache` rows in total; the `--all`
+operation reached its 1,000-pass safeguard after acknowledging 1,000,000
+invalidation events. Three further 100-row passes removed 201 more expired
+bodies. The invalidation journal was retained. A subsequent indexed check
+found 43,346,637 unacknowledged journal rows; this backlog is not cache-body
+space and was not pursued to completion. At the final check, 10 newly expired
+cache rows remained as the live application continued writing short-lived entries.
+
+`OPTIMIZE NO_WRITE_TO_BINLOG TABLE ghprod_prod.PublicResponseCache WAIT 5`
+completed with status `OK`. The cache `.ibd` fell from 809,500,672 to
+15,728,640 bytes immediately after rebuild, while root-filesystem availability
+rose from 32,003,354,624 to 32,797,126,656 bytes (793,772,032 bytes net).
+Subsequent cache writes grew the file to 27,262,976 bytes. The exact production
+schema-directory allocation measured 437,759,549,440 bytes before the cleanup
+sequence and 437,170,249,728 bytes at the final check; live database activity
+means that 589,299,712-byte difference cannot be attributed solely to the
+cache rebuild. Final root capacity was 528,219,406,336 total,
+468,612,370,432 used and 32,747,745,280 available (94% used).
+
+At this historical snapshot, `PredictionRefreshIntent` had 114,385 estimated
+rows and 176,639,639,552 bytes of InnoDB data. The production worker was then
+release `4a8bdc40a7ec8cb01dbdc1f54d7e7e3ded90f1e4`, started by the five-minute
+cron; production's `f9d8f014` source did not contain the rolling-retention
+module. Those statements describe the earlier cache-only follow-up and are
+superseded by the current production measurements at the top of this document.
+
+At that time, no current backup artifact was found in the inspected server
+setup directory, MariaDB binary logging was disabled, and no verified off-host
+production restore was documented. The later encrypted essential-data recovery
+copy and its verification are recorded above. This follow-up deleted cache
+bodies only; it did not delete fixtures, results, odds, raw provider
+responses, predictions, settlements, user, payment or subscription records.
+
+#### Historical fixture-detail cutoff census before cleanup
+
+This census predates both authorized production purge passes and is retained as
+an earlier point-in-time record; the current result is at the top of this
+document.
+
+The owner-authorized 730-day detail cutoff was evaluated at
+`2024-12-14 16:17:04.502 UTC`, using fixture kickoff as the age boundary.
+Indexed kickoff joins found zero older rows in `FixtureFacts`,
+`LiveMatchSnapshot` and `FootballHistoryDetailState`. The same check found
+817,633 canonical fixtures older than the cutoff; those fixture records were
+not part of this detail-only request and were not altered.
+
+At that earlier check, `FootballHistorySourcePage` contained 35,153 pages, all
+retrieved after the cutoff. The later decision to stop historical imports and
+remove the archive is documented in the production cleanup section above.
+
+## Historical reassessment before corrected-host access
+
+This assessment preceded the successful production cleanup above. The
+off-server essential-data copy, production compact-intent worker, retention
+schedule, grants and filesystem measurements were subsequently verified and
+are recorded at the top of this document. Compact result/lifecycle receipt
+deployment and further large-table optimization remain unresolved. No
+full-history accuracy comparison, matched performance benchmark or comparable
+database-growth rate is established.
+
+#### Historical production access blocker, resolved later on 14 December
+
+The initial deployment attempt used stale server settings and failed before
+reaching the GoalHint VPS. The corrected connection now uses
+`server2.goalhint.com` (`104.207.86.22:21098`) and its pinned host key. The
+post-purge census, narrowly scoped grants, payload deletion, capacity-safe
+rebuilds, worker deployment and post-cleanup measurements are complete as
+recorded above.
+
+#### 14 December fixture purge continuation
+
+The owner-authorized SQL purge ran in 819 committed batches of at most 1,000
+fixtures. At the operation's fixed cutoff (`2024-12-14 17:07:33.175 UTC`), it
+deleted 818,677 eligible `FootballFixture` rows, 818,677 `FixtureResult` rows,
+818,677 `FixtureResultState` rows, 10 `FixtureLifecycleState` rows, 67
+`FixtureLifecycleObservation` rows, 67 `ResultProviderObservation` rows, 10
+`PredictionChangeEvent` rows, one `SettlementEventReceipt` row and 475
+`FootballFixtureAudit` rows. The candidate query excluded fixtures with
+prediction-cycle/set, published-slip or settlement references. This is the
+confirmed SQL operation result; the newer rolling cutoff was not recounted
+after the operation, so it does not establish that no additional fixture has
+since expired.
+
+| Metric | Before the fixture purge | After the fixture purge |
+| --- | ---: | ---: |
+| Fixtures older than the operation cutoff | 818,677 | 0 at that fixed cutoff; current-cutoff count unavailable |
+| `FixtureResult` / `FixtureResultState` rows deleted | 818,677 / 818,677 eligible | 818,677 / 818,677 deleted |
+| Production schema-directory allocation | 438,336,054,249 bytes, last measured at 17:05 UTC | Not measured |
+| `PredictionRefreshIntent` allocation | Last measured at 176,639,639,552 InnoDB data bytes; the old-fixture join had no matches | Not measured; the purge did not target it |
+| VPS root free space | Last available observation about 30.42 GB, with concurrent DB activity | Not measured |
+| Physical space reclaimed by this fixture purge | — | Not measured; no fixture-table compaction was run |
+| Historical import switches | Both previously verified false; no active Node importer or dedicated history schedule | No deployment change; the five-minute worker cron remains |
+| Daily production cleanup | Not installed | Not operational |
+
+`FootballHistorySourcePage` compressed payloads and sealed `ResultSyncBatch`
+bodies were not rewritten or deleted by this earlier SQL run. That result
+applies only to the 818,677-fixture operation; the subsequent archive purge
+and verified physical rebuild are recorded above.
+
+The encrypted essential-data, production-configuration and crontab recovery
+artifacts were copied to the development computer and restored into a
+temporary schema for verification. Their SHA-256 digests were rechecked on
+14 December. This is an off-server recovery copy, not an independent cloud
+backup. The retention worker, physical compaction, raw-response purge and
+automatic schedule are now active in production; the remaining refresh-intent
+capacity and reader-compatibility blocker is documented at the top.

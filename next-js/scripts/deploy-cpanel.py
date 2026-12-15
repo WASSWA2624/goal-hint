@@ -1,4 +1,4 @@
-"""Deploy the cPanel bundle to the Namecheap host over key-only SSH.
+"""Deploy the cPanel bundle to the GoalHint production VPS over pinned key-only SSH.
 
 Usage:
   python scripts/deploy-cpanel.py [--build] [--zip PATH]   upload, activate, restart, verify
@@ -18,8 +18,8 @@ Private files live once in ~/goal-hint-private/ (.env.production.local and
 .goal-hint/) and are copied into every release. --config-pull/--config-push edit
 them through git-ignored local copies; the files never pass through command lines.
 Authentication uses only the SSH key: password prompts are disabled.
-Override the target with CPANEL_SSH_HOST, CPANEL_SSH_PORT, CPANEL_SSH_USER,
-CPANEL_SSH_KEY, CPANEL_APP_ROOT and CPANEL_DOMAIN.
+The host, account and port are fixed to GoalHint production. Override only the
+identity file, application root, or domain when explicitly required.
 """
 from __future__ import annotations
 
@@ -43,10 +43,11 @@ from lib.runtime import CommandError, ROOT, main_guard
 from lib.deployment import PRIVATE_ROOT, web_archive
 from lib.app_downloads import prepare_app_downloads
 
-HOST = os.environ.get("CPANEL_SSH_HOST", "66.29.132.57")
-PORT = os.environ.get("CPANEL_SSH_PORT", "21098")
-USER = os.environ.get("CPANEL_SSH_USER", "hossuney")
-KEY = Path(os.environ.get("CPANEL_SSH_KEY", Path.home() / ".ssh" / "goalhint_deploy"))
+HOST = "server2.goalhint.com"
+PORT = "21098"
+USER = "ghprod"
+KEY = Path(os.environ.get("CPANEL_SSH_KEY", Path.home() / ".ssh" / "hypernova-ghprod"))
+KNOWN_HOSTS = Path.home() / ".ssh" / "goalhint_hypernova_known_hosts"
 APP_ROOT = os.environ.get("CPANEL_APP_ROOT", "goal-hint")
 DOMAIN = os.environ.get("CPANEL_DOMAIN", "goalhint.com")
 ZIP = web_archive()
@@ -65,9 +66,9 @@ LEGACY_CONFIG_KEYS = {
     "GOAL_HINT_ANALYTICS_ADMIN_USERNAME", "GOAL_HINT_ANALYTICS_ADMIN_PASSWORD_HASH",
 }
 
-SSH_OPTIONS = ["-i", str(KEY), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "PasswordAuthentication=no",
-               "-o", "KbdInteractiveAuthentication=no", "-o", "ConnectTimeout=20", "-o", "StrictHostKeyChecking=accept-new",
-               "-o", "LogLevel=ERROR"]
+SSH_OPTIONS = ["-F", "none", "-i", str(KEY), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "PasswordAuthentication=no",
+               "-o", "KbdInteractiveAuthentication=no", "-o", "ConnectTimeout=20", "-o", "StrictHostKeyChecking=yes",
+               "-o", f"UserKnownHostsFile={KNOWN_HOSTS}", "-o", "LogLevel=ERROR"]
 
 # Runs on the server as `bash -s -- <command> <args>`. Release paths are all under $HOME.
 REMOTE = r"""

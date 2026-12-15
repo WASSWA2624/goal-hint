@@ -1,93 +1,177 @@
-"""Deploy the approved worker separately from the public web bundle, then install its bounded cron."""
-from datetime import datetime, timezone
+"""Deploy the rolling football-history retention worker to the GoalHint VPS."""
+
 import argparse
+from datetime import datetime, timezone
+import hashlib
 from pathlib import Path
-import runpy
 import shlex
 import subprocess
 import tempfile
 import zipfile
 
 from lib.runtime import CommandError, ROOT, main_guard
-from lib.deployment import PRIVATE_ROOT
+
+
+HOST = "ghprod@104.207.86.22"
+PORT = 21098
+NODE = "/opt/node-v24.18.1-linux-x64/bin/node"
+WORKER_ROOT = "/home/ghprod/goal-hint-worker"
+RETENTION_FILES = (
+    "src/server/football/history-retention.ts",
+    "src/workers/football-history-retention.ts",
+)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--env-file', type=Path, default=PRIVATE_ROOT / '.env.worker.production.local')
-    parser.add_argument('--approvals', type=Path, default=PRIVATE_ROOT / '.goal-hint/worker-owner-approvals.json')
+    parser.add_argument("--identity-file", type=Path, default=Path.home() / ".ssh/hypernova-ghprod")
+    parser.add_argument("--known-hosts", type=Path, default=Path.home() / ".ssh/goalhint_hypernova_known_hosts")
+    parser.add_argument("--apply", action="store_true", help="deploy, run the initial cleanup, and install its daily schedule")
     options = parser.parse_args()
-    for file in [options.env_file, options.approvals]:
-        if not file.is_file():
-            raise CommandError('Supply the private worker environment and approved owner register; no worker was deployed.')
-    deploy = runpy.run_path(str(ROOT / 'scripts/deploy-cpanel.py'))
-    commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
-    stamp = datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S') + '-' + commit[:7]
+    if not options.apply:
+        parser.error("--apply is required to deploy or run production cleanup")
+    for path in (options.identity_file, options.known_hosts):
+        if not path.is_file():
+            raise CommandError(f"Required pinned SSH file is unavailable: {path}")
+
+    sources = {name: ROOT / name for name in RETENTION_FILES}
+    for name, path in sources.items():
+        if not path.is_file():
+            raise CommandError(f"Required retention source is unavailable: {name}")
+    digest = hashlib.sha256()
+    for name, path in sources.items():
+        digest.update(name.encode("utf-8"))
+        digest.update(path.read_bytes())
+    release_id = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S") + "-" + digest.hexdigest()[:12]
+
+    ssh_args = [
+        "ssh", "-F", "none", "-T", "-p", str(PORT), "-i", str(options.identity_file),
+        "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes",
+        "-o", "ConnectTimeout=20", "-o", f'UserKnownHostsFile="{options.known_hosts.as_posix()}"',
+    ]
 
     def remote(script, timeout=600):
-        result = subprocess.run([deploy['tool']('ssh'), *deploy['SSH_OPTIONS'], '-p', deploy['PORT'],
-            f"{deploy['USER']}@{deploy['HOST']}", 'bash -s'], input=script.encode('utf-8'),
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
-        output = result.stdout.decode('utf-8', 'replace')
+        result = subprocess.run(
+            [*ssh_args, "--", HOST, "bash -s"],
+            input=script.replace("\r\n", "\n").encode("utf-8"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=timeout,
+        )
+        output = result.stdout.decode("utf-8", "replace")
         if output:
-            print(output, end='', flush=True)
+            print(output, end="", flush=True)
         if result.returncode:
-            raise CommandError('Worker deployment failed; private diagnostics remain on the target. No existing web release was changed.')
+            error = result.stderr.decode("utf-8", "replace")
+            if error:
+                print(error, end="", flush=True)
+            raise CommandError("GoalHint worker deployment failed; inspect the target retention log before retrying.")
 
-    remote('umask 077\nmkdir -p "$HOME/goal-hint-worker/incoming"\nchmod 700 "$HOME/goal-hint-worker" "$HOME/goal-hint-worker/incoming"\n')
-    with tempfile.TemporaryDirectory(prefix='goalhint-worker-') as temporary:
-        archive = Path(temporary) / 'worker.zip'
-        with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as bundle:
-            for file in sorted((ROOT / 'src').rglob('*')):
-                if file.is_file():
-                    bundle.write(file, 'release/' + file.relative_to(ROOT).as_posix())
-            for name in ['package.json', 'package-lock.json', 'scripts/cpanel-worker.sh']:
-                if name.endswith('.sh'):
-                    bundle.writestr('release/' + name, (ROOT / name).read_bytes().replace(b'\r\n', b'\n'))
-                else:
-                    bundle.write(ROOT / name, 'release/' + name)
-            bundle.write(options.env_file, 'private/.env.production.local')
-            bundle.write(options.approvals, 'private/.goal-hint/owner-approvals.json')
-        deploy['scp'](archive, 'goal-hint-worker/incoming/worker.zip')
-    remote('''set -euo pipefail
+    remote(f'''set -euo pipefail
 umask 077
-root="$HOME/goal-hint-worker"
-stamp=''' + shlex.quote(stamp) + '''
-stage="$root/releases/$stamp"
-mkdir -p "$stage" "$root/private" "$root/logs"
-unzip -q "$root/incoming/worker.zip" -d "$stage"
-rm -f "$root/incoming/worker.zip"
-cp -a "$stage/private/." "$root/private/"
-chmod -R go-rwx "$root/private" "$stage/private"
-export PATH="$HOME/nodevenv/goal-hint/24/bin:$PATH"
-cd "$stage/release"
-npm ci --omit=dev --ignore-scripts --no-audit --no-fund --engine-strict=false > "$root/logs/install-$stamp.log" 2>&1
-ln -s "$root/private/.goal-hint" .goal-hint
-printf '%s' '{"action":"live-status","payload":{}}' | node --conditions=react-server --env-file="$root/private/.env.production.local" src/server/operations/cli-bridge.mjs > "$root/logs/readiness-$stamp.json"
-node --input-type=module - "$root/logs/readiness-$stamp.json" <<'JS'
-import {readFileSync} from 'node:fs';
-const result=JSON.parse(readFileSync(process.argv[2],'utf8').split('\\x1e').at(-1));
-if(!result.ok || !result.value?.ready){ console.log(JSON.stringify({ready:false,gaps:result.value?.gaps ?? ['runtime-unavailable']})); process.exit(1); }
-console.log(JSON.stringify({ready:true,account:result.value.account}));
+test "$(id -un)" = ghprod
+root={shlex.quote(WORKER_ROOT)}
+profile="$root/private/worker.env"
+node={shlex.quote(NODE)}
+current=$(readlink -e "$root/current")
+case "$current" in "$root"/releases/*) ;; *) exit 1 ;; esac
+test "$(stat -c '%U:%a' "$profile")" = ghprod:600
+test -x "$node"
+mkdir -p "$root/incoming" "$root/retention/releases" "$root/logs"
+chmod 700 "$root" "$root/incoming" "$root/retention" "$root/retention/releases" "$root/logs"
+printf 'WORKER_RELEASE=%s\\n' "$current"
+''')
+
+    with tempfile.TemporaryDirectory(prefix="goalhint-retention-") as directory:
+        archive = Path(directory) / "retention.zip"
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+            for name, path in sources.items():
+                bundle.write(path, name)
+        scp_args = [
+            "scp", "-F", "none", "-P", str(PORT), "-i", str(options.identity_file),
+            "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes",
+            "-o", "ConnectTimeout=20", "-o", f'UserKnownHostsFile="{options.known_hosts.as_posix()}"',
+            str(archive), f"{HOST}:{WORKER_ROOT}/incoming/retention-{release_id}.zip",
+        ]
+        uploaded = subprocess.run(scp_args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+        if uploaded.returncode:
+            raise CommandError("Retention bundle upload failed; no active release or schedule was changed.")
+
+    release = f"{WORKER_ROOT}/retention/releases/{release_id}"
+    remote(f'''set -euo pipefail
+umask 077
+root={shlex.quote(WORKER_ROOT)}
+profile="$root/private/worker.env"
+node={shlex.quote(NODE)}
+current=$(readlink -e "$root/current")
+stage={shlex.quote(release)}
+mkdir "$stage"
+cp -a "$current/src" "$stage/src"
+unzip -q "$root/incoming/retention-{release_id}.zip" -d "$stage"
+rm -f "$root/incoming/retention-{release_id}.zip"
+ln -s "$current/node_modules" "$stage/node_modules"
+ln -s "$current/package.json" "$stage/package.json"
+ln -s "$current/.goal-hint" "$stage/.goal-hint"
+mkdir -p "$root/logs"
+cd "$stage"
+"$node" --conditions=react-server --env-file="$profile" --input-type=module <<'JS'
+import {{ disconnectDatabase, getDatabase }} from "./src/server/database/client.ts";
+let database;
+try {{
+  if (process.env.GOAL_HINT_HISTORY_IMPORT_ENABLED !== "false" ||
+      process.env.GOAL_HINT_COORDINATED_FOOTBALL_ENABLED !== "false") {{
+    throw new Error("Historical football import switches must remain disabled.");
+  }}
+  database = getDatabase();
+  const [target] = await database.query(client => client.$queryRaw`
+    SELECT DATABASE() AS schemaName, CURRENT_USER() AS account, UTC_TIMESTAMP(3) AS at`);
+  if (target?.schemaName !== "ghprod_prod" || !String(target.account).startsWith("ghprod_live@")) {{
+    throw new Error("Unexpected production database target.");
+  }}
+  console.log(JSON.stringify({{ event: "retention-preflight", schema: target.schemaName, account: target.account, imports: false }}));
+}} finally {{
+  await disconnectDatabase();
+}}
 JS
-ln -sfn "$stage/release" "$root/current.next"
-mv -Tf "$root/current.next" "$root/current"
-chmod 700 scripts/cpanel-worker.sh
-python3 - <<'PY'
+/usr/bin/flock -n "$root/retention/worker.lock" /usr/bin/timeout --signal=TERM --kill-after=30s 6h \\
+  "$node" --conditions=react-server --env-file="$profile" src/workers/football-history-retention.ts \\
+  >> "$root/logs/retention.log" 2>&1 || {{
+    tail -n 40 "$root/logs/retention.log" || true
+    exit 1
+  }}
+tail -n 40 "$root/logs/retention.log"
+ln -s "$stage" "$root/retention/current.next"
+mv -Tf "$root/retention/current.next" "$root/retention/current"
+python3 - "$root" "$node" <<'PY'
 from pathlib import Path
-import os,subprocess
-root=Path.home()/'goal-hint-worker'
-old=subprocess.run(['crontab','-l'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,universal_newlines=True).stdout
-lines=[line for line in old.splitlines() if '# goalhint-worker' not in line]
-lines.append('*/5 * * * * /bin/bash '+str(root)+'/current/scripts/cpanel-worker.sh >> '+str(root)+'/logs/worker.log 2>&1 # goalhint-worker')
-backup=root/'crontab.before'
-if not backup.exists(): backup.write_text(old)
-subprocess.run(['crontab','-'],input='\\n'.join(lines)+'\\n',universal_newlines=True,check=True)
+import shlex
+import subprocess
+import sys
+
+root = Path(sys.argv[1])
+node = sys.argv[2]
+result = subprocess.run(["crontab", "-l"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+if result.returncode and "no crontab" not in result.stderr.lower():
+    raise SystemExit("Could not read the existing production crontab.")
+lines = [line for line in result.stdout.splitlines() if "# goalhint-history-retention" not in line]
+current = root / "retention/current"
+profile = root / "private/worker.env"
+lock = root / "retention/worker.lock"
+log = root / "logs/retention.log"
+command = (
+    "0 21 * * * cd " + shlex.quote(str(current)) + " && /usr/bin/flock -n " +
+    shlex.quote(str(lock)) + " /usr/bin/timeout --signal=TERM --kill-after=30s 6h " +
+    shlex.quote(node) + " --conditions=react-server --env-file=" + shlex.quote(str(profile)) +
+    " src/workers/football-history-retention.ts >> " + shlex.quote(str(log)) +
+    " 2>&1 # goalhint-history-retention"
+)
+lines.append(command)
+subprocess.run(["crontab", "-"], input="\\n".join(lines) + "\\n", text=True, check=True)
+print("DAILY_RETENTION=00:00 Africa/Kampala (21:00 UTC)")
 PY
-nohup /bin/bash "$root/current/scripts/cpanel-worker.sh" >> "$root/logs/worker.log" 2>&1 < /dev/null &
-printf 'Worker activated: %s; cron every five minutes, maximum 270 seconds per invocation.\\n' "$stamp"
-''', timeout=900)
+printf 'RETENTION_RELEASE=%s\\n' "$stage"
+''', timeout=21_600)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main_guard(main)

@@ -1,6 +1,46 @@
--- Apply with the deployment owner before enabling production football retention.
--- Replace the schema, account and host with the target's private values.
-GRANT SELECT ON `goal_hint_db`.`FootballFixture` TO 'goal_hint_football'@'worker-host';
-GRANT SELECT, DELETE ON `goal_hint_db`.`FootballFixtureAudit` TO 'goal_hint_football'@'worker-host';
-GRANT SELECT ON `goal_hint_db`.`PredictionSet` TO 'goal_hint_football'@'worker-host';
-GRANT SELECT ON `goal_hint_db`.`PublishedSlipLeg` TO 'goal_hint_football'@'worker-host';
+-- Table-scoped privileges required by production football and operational retention.
+-- The worker connects as ghprod_live@localhost; no global or FK-bypass grants are used.
+GRANT SELECT, DELETE ON `ghprod_prod`.`FootballFixture` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`SettlementEventReceipt` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`PredictionChangeEvent` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`ResultProviderObservation` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`FootballFixtureAudit` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`FixtureEvidenceSnapshotSource` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE, UPDATE ON `ghprod_prod`.`IntelligenceShadowState` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`IntelligenceShadowCheck` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`NovemberReplayAction` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`FixtureOddsPrice` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`FixtureResultState` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`ImpliedMarketResultEvidence` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`FixtureLifecycleObservation` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`FixtureLifecycleState` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`FixtureInPlayOddsHistory` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`FixtureInPlayOdds` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`FixtureFacts` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`FootballHistoryDetailState` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`LiveMatchSnapshot` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`NovemberReplayProjection` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`NovemberReplayRevision` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`EvidenceSourceVersion` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`FixtureEvidenceSnapshot` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`IntelligenceShadowRevision` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`FixtureOddsState` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`RecoveredPreMatchOddsSnapshot` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`FixtureResult` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`ProviderOddsSnapshot` TO 'ghprod_live'@'localhost';
+GRANT SELECT ON `ghprod_prod`.`PredictionCycle` TO 'ghprod_live'@'localhost';
+GRANT SELECT ON `ghprod_prod`.`PredictionSet` TO 'ghprod_live'@'localhost';
+GRANT SELECT ON `ghprod_prod`.`PublishedSlipLeg` TO 'ghprod_live'@'localhost';
+GRANT SELECT ON `ghprod_prod`.`SettlementBatch` TO 'ghprod_live'@'localhost';
+GRANT SELECT ON `ghprod_prod`.`MarketSettlement` TO 'ghprod_live'@'localhost';
+GRANT SELECT ON `ghprod_prod`.`MarketSettlementRevision` TO 'ghprod_live'@'localhost';
+GRANT SELECT ON `ghprod_prod`.`ExtendedMarketSettlement` TO 'ghprod_live'@'localhost';
+GRANT SELECT ON `ghprod_prod`.`ExtendedMarketSettlementRevision` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`FootballHistorySourcePage` TO 'ghprod_live'@'localhost';
+GRANT SELECT, UPDATE ON `ghprod_prod`.`FootballProviderCoverage` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`ResultSyncBatch` TO 'ghprod_live'@'localhost';
+GRANT SELECT ON `ghprod_prod`.`DurableJob` TO 'ghprod_live'@'localhost';
+GRANT SELECT, UPDATE, DELETE ON `ghprod_prod`.`PredictionRefreshStage` TO 'ghprod_live'@'localhost';
+REVOKE DELETE ON `ghprod_prod`.`PredictionRefreshOutcome` FROM 'ghprod_live'@'localhost';
+GRANT SELECT ON `ghprod_prod`.`PredictionRefreshOutcome` TO 'ghprod_live'@'localhost';
+GRANT SELECT, DELETE ON `ghprod_prod`.`PredictionRefreshIntent` TO 'ghprod_live'@'localhost';

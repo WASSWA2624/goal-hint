@@ -138,10 +138,12 @@ recover. The shared quota gateway still counts its request, and the fenced
 poller cadence or missing-fixture attempt state still advances. Partial, failed,
 malformed and nonempty responses retain the original durable path. Previously
 stored pending batches, including empty ones, still recover unchanged. This
-reduces quiet-period receipt growth without deleting or compacting lifecycle,
-forecast, result, settlement or correction evidence. Clock-only result revisions
-and historical evidence retention remain separate work; the read-only
-[history compaction census](history-compaction.md) sizes them.
+reduces quiet-period receipt growth without rewriting observation bodies at
+ingestion. The separate production retention worker deletes a completed
+`ResultSyncBatch` only when no normalized `ResultProviderObservation` references
+it; pending and referenced batches are preserved. Historical
+`FootballHistorySourcePage` archives are removed while historical import is
+disabled. The cleanup does not delete published forecast or settlement records.
 
 Each fixture applies under the existing provider → fixture locking order inside
 the lease-owned transaction. `observeProjection` reuses lifecycle validation,
@@ -188,8 +190,14 @@ final-status/regulation verification. 027 will settle the same locked selections
 
 Grant SELECT/INSERT/UPDATE on `ResultPollerLease` and `FixtureResultState`;
 SELECT/INSERT plus UPDATE(`completedAt`) on `ResultSyncBatch`; SELECT/INSERT only
-on `FixtureResult` and `ResultProviderObservation`. Reuse existing lifecycle,
-history, cutoff and quota grants. No DELETE or immutable-body UPDATE is needed.
+on `FixtureResult` and `ResultProviderObservation` for the sync path. The
+separate retention role additionally has table-scoped DELETE on eligible
+fixture dependencies, `ResultProviderObservation`, `ResultSyncBatch`,
+`FootballHistorySourcePage` and terminal refresh payload tables, plus UPDATE on
+`FootballProviderCoverage` and `IntelligenceShadowState` (the worker updates
+only their source and revision pointers).
+See the [production retention grants](deployment/football-history-retention-grants.sql).
+No global privilege or foreign-key bypass is used.
 New tables use InnoDB and binary identity collation; account FK columns match
 the existing quota account's collation.
 

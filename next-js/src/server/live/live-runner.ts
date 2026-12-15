@@ -322,13 +322,6 @@ async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () =
         if (settled > 0) log({ event: "settled", fixtures: settled });
       } catch (error) { log({ event: "settlement-failed", reason: reason(error) }); }
       try { await runtime.cache.reconcile(100); } catch (error) { log({ event: "cache-reconcile-failed", reason: reason(error) }); }
-      if (runtime.historyRetention) {
-        try {
-          const retention = await runtime.historyRetention(now);
-          if (retention.deleted > 0) log({ event: "football-history-retention", deletedAudits: retention.deleted,
-            completeForKampalaDay: retention.complete });
-        } catch (error) { log({ event: "football-history-retention-failed", reason: reason(error) }); }
-      }
       const finishedAt = Date.now();
       if (finishedAt - heartbeatAt >= POLLER_REVIEW_MS) {
         heartbeatAt = finishedAt;
