@@ -14,6 +14,42 @@ The Next.js worker imports fixtures, makes point-in-time forecasts, publishes el
 
 The main entry points are the [live worker](../next-js/src/workers/live.ts), [runner](../next-js/src/server/live/live-runner.ts), [runtime composition](../next-js/src/server/live/live-runtime.ts), [refresh service](../next-js/src/server/refresh/refresh-service.ts) and [Prisma schema](../next-js/prisma/schema.prisma).
 
+## How the implementation works
+
+The engine is a point-in-time pipeline, not a single model call. Every forecast
+is tied to a fixture occurrence, a selection run, a frozen evidence snapshot,
+an analysis cutoff and an immutable publication record. The worker does not
+recalculate an older forecast from newer data.
+
+| Stage | Implementation | What it proves before the next stage |
+| --- | --- | --- |
+| 1. Fixture and run selection | [Live runner](../next-js/src/server/live/live-runner.ts), [selection service](../next-js/src/server/selection/selection-service.ts), [selection store](../next-js/src/server/selection/selection-mysql-store.ts) | The fixture is in scope, has a known kickoff and active cycle, and is admitted by the provider plan and queue limits. The daily or hourly run stores its immutable member manifest. |
+| 2. Evidence collection | [Evidence service](../next-js/src/server/evidence/evidence-service.ts), [snapshot builder](../next-js/src/server/evidence/evidence-snapshot.ts), [fixture model evidence](../next-js/src/server/evidence/fixture-model-evidence.ts) | The exact fixture, teams, competition, season, source clocks and available facts are frozen. A later observation cannot be used to recreate an earlier forecast as though it existed at the cutoff. |
+| 3. Local fit | [Live local engine](../next-js/src/server/intelligence/live-local-engine.ts), [history reader](../next-js/src/server/intelligence/live-local-history.ts), [goal fit](../next-js/src/server/intelligence/local-goals-fit.ts), [Poisson model](../next-js/src/server/intelligence/local-goals-model.ts) | The same-competition history meets the league and team support floors. A recency-weighted regularized Poisson fit converges and produces supported home/away goal rates. |
+| 4. Market evaluation | [Forecast market evaluator](../next-js/src/server/predictions/forecast-market-evaluator.ts), [market registry](../next-js/src/domain/market-registry.ts), [score markets](../next-js/src/domain/score-distribution-markets.ts) | The fitted score distribution is coherent with the registered match-result, double-chance, total-goals and BTTS markets. Each exact selection receives probabilities and an independent availability reason when it cannot be evaluated. |
+| 5. Decision and proof | [Forecast decision](../next-js/src/server/predictions/forecast-decision.ts), [recommendation selection](../next-js/src/server/refresh/recommendation-selection.ts), [forecast orchestration](../next-js/src/server/refresh/forecast-orchestration.ts) | The engine chooses one supported recommendation, records source/model provenance and hashes the complete decision. The decision is not accepted until the evidence and candidate hashes match the sealed refresh stage. |
+| 6. Atomic publication | [Publication service](../next-js/src/server/predictions/publication-service.ts), [publication eligibility](../next-js/src/server/predictions/publication-eligibility.ts), [history store](../next-js/src/server/predictions/history-mysql-store.ts) | The fixture is still scheduled, the cycle is open, the job lease is valid, the observation is fresh and the exact run/member remains in the manifest. One transaction appends the revision and advances the cycle pointer. |
+| 7. Official pick | [Official Best Pick store](../next-js/src/server/matches/official-best-pick-store.ts), [official policy](../next-js/src/domain/official-best-pick.ts), [featured decision](../next-js/src/domain/local-featured-decision.ts) | The numerical forecast meets confidence and probability floors. If public odds are allowed, the exact market and selection also need a verified, fresh quote. An abstention is stored when either condition fails. |
+| 8. Cutoff and lifecycle | [Cutoff service](../next-js/src/server/predictions/cutoff-service.ts), [lifecycle service](../next-js/src/server/predictions/lifecycle-service.ts), [calendar](../next-js/src/domain/calendar.ts) | The cycle closes at the effective deadline, locks the eligible revision and freezes the featured pick. Later play, postponement, cancellation or a conflicting observation can void or invalidate the cycle through append-only operations. |
+| 9. Result and settlement | [Result sync](../next-js/src/server/results/result-sync-service.ts), [settlement service](../next-js/src/server/settlement/settlement-service.ts), [market settlement](../next-js/src/domain/market-settlement.ts) | A verified final result is matched to the locked occurrence. Settlement grades only the frozen revision, appends correction revisions when evidence changes, and keeps headline and extended-market records separate. |
+| 10. Public read | [Public feed](../next-js/src/server/matches/public-feed.ts), [detail service](../next-js/src/server/matches/detail-service.ts), [Performance](../next-js/src/server/performance/performance-service.ts), [slip recommendations](../next-js/src/server/slips/best-slip-recommendations.ts) | The web reads stored projections, applies viewer access and odds rights, and never reruns the model to answer a browser request. |
+
+The worker's durable job ledger coordinates these stages. `PredictionRefreshIntent`
+stores the sealed plan and model pin, `PredictionRefreshStage` records
+checkpointed phases, `PredictionRefreshOutcome` records the terminal result,
+and `PredictionSet`/`PredictionCycle` preserve accepted forecasts and their
+cutoff state. Fenced leases prevent a stale worker from completing another
+worker's job; replay finds the existing receipt before repeating an ambiguous
+publication.
+
+The current production profile uses the complete Local Engine-first cascade.
+It does not dispatch provider prediction requests. Historical archive imports
+and forecast-history supplementation are disabled by
+`GOAL_HINT_HISTORY_IMPORT_ENABLED=false`, while fixture discovery, results and
+enabled detail polling continue. The 730-day retention worker is separate from
+the forecast model and removes expired fixture data without deleting published
+predictions or settlements.
+
 ## Current implementation
 
 ### Fixture intake, selection and refresh
