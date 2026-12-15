@@ -13,7 +13,7 @@ import { readFootballCoverage } from '../src/server/admin/football-coverage.ts';
 import { createJobWorker } from '../src/server/jobs/job-worker.ts';
 import { selectionTriggerBounds } from '../src/server/live/live-plan.ts';
 import { latestSelectionOccurrence } from '../src/server/live/live-runner.ts';
-import { createLiveRuntime } from '../src/server/live/live-runtime.ts';
+import { createLiveRuntime, forecastHistoryPreparationAllowed } from '../src/server/live/live-runtime.ts';
 import { createMatchFeedService } from '../src/server/matches/feed-service.ts';
 import { latestOddsSlot, ODDS_CATALOG_TYPE, ODDS_IMPORT_TYPE, ODDS_SWEEP_MS, oddsImportEnvelope, oddsScheduleEnvelopes,
   oddsSlotDates } from '../src/server/odds/odds-jobs.ts';
@@ -61,6 +61,14 @@ const requirementFor = { GOAL_HINT_BUDGET_APPROVAL_REF: 'budget-approval', GOAL_
   GOAL_HINT_FRESHNESS_POLICY_REF: 'freshness-policy', GOAL_HINT_PIPELINE_INTEGRITY_REF: 'pipeline-integrity',
   GOAL_HINT_FOOTBALL_PUBLIC_RIGHTS_REF: 'football-public-rights', GOAL_HINT_QUALITY_QUALIFICATION_REF: 'quality-qualification',
   GOAL_HINT_RELEASE_APPROVAL_REF: 'release-approval' };
+
+test('historical forecast fetching requires the history-import switch and coordinated runtime', () => {
+  assert.equal(forecastHistoryPreparationAllowed(false, true, true, true), false);
+  assert.equal(forecastHistoryPreparationAllowed(true, false, true, true), false);
+  assert.equal(forecastHistoryPreparationAllowed(true, true, false, true), false);
+  assert.equal(forecastHistoryPreparationAllowed(true, true, true, false), false);
+  assert.equal(forecastHistoryPreparationAllowed(true, true, true, true), true);
+});
 
 test('the live runtime imports, publishes fallback forecasts and serves them through the public feed', { timeout: 420_000 }, async (t) => {
   let instance;
@@ -399,7 +407,16 @@ test('the live runtime imports, publishes fallback forecasts and serves them thr
         { kickoff: iso(now - (index + 1) * DAY), season: currentSeason, status: 'FT', homeId: 801, awayId: 802,
           goals: { home: 2, away: 1 }, score: { fulltime: { home: 2, away: 1 }, halftime: { home: 1, away: 0 }, extratime: null, penalty: null } }));
       const reports = [], requests = [];
-      const ready = await createLiveRuntime(parseRuntimePolicy({ ...policyEnv, GOAL_HINT_COORDINATED_FOOTBALL_ENABLED: 'true' }), {
+      const disabled = await createLiveRuntime(parseRuntimePolicy({ ...policyEnv, GOAL_HINT_COORDINATED_FOOTBALL_ENABLED: 'true' }), {
+        approvals, syntheticArchive: true, fetcher,
+      });
+      try {
+        assert.equal(disabled.enrichment.historyEnabled, false);
+        assert.equal(disabled.enrichment.forecastHistoryEnabled, false);
+        assert.equal(disabled.enrichment.registry.find('football.forecast-history', 1), undefined);
+      } finally { await disabled.close(); }
+      const ready = await createLiveRuntime(parseRuntimePolicy({ ...policyEnv, GOAL_HINT_COORDINATED_FOOTBALL_ENABLED: 'true',
+        GOAL_HINT_HISTORY_IMPORT_ENABLED: 'true' }), {
         approvals, syntheticArchive: true, onForecastHistory: report => reports.push(report), fetcher: async (input, init) => {
           const url = new URL(input instanceof URL || typeof input === 'string' ? input : input.url);
           if (url.pathname === '/status') {
