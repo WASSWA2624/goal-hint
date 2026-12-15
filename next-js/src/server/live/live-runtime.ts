@@ -608,6 +608,7 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
       localEngine: createLiveLocalEngine(database, {
         ...(coordinated && providerArchive ? { verifyPrivateUse: () => verify(refs.retention, "football-private-use") } : {}),
         ...(competitionPriorRef ? { sparsePrior: { competitionReference: competitionPriorRef, comparable: comparablePriors, verify: verifySparsePrior } } : {}),
+        dixonColesShadowEnabled: process.env.GOAL_HINT_DIXON_COLES_ENABLED === "true",
       }),
       ...(localFirstForecasts ? { localFirstQualification: { verifyLocalNumericalBasis: (candidate, context, group) =>
         verify(refs.retention, "football-private-use") && verifiesLocalBaselineMarket(candidate, context, group, verifySparsePrior) } } : {}),

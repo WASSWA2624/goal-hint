@@ -12,6 +12,7 @@ import { localGoalFirstHalfShare, readLiveLocalGoalHistory, type LocalGoalTarget
 import { estimateLocalGoals, goalProbabilities, hasLocalGoalSamples, localGoalDefaults, localGoalModelVersion } from "./local-goals-model.ts";
 
 import { estimateSparseLocalGoalPrior, SPARSE_LOCAL_GOAL_PRIOR_VERSION, verifiesSparseLocalGoalPrior } from "./sparse-local-goal-prior.ts";
+import { fitCompetitionGoalModel, fittedGoalModelVersion, scoreFittedCompetitionGoals } from "./fitted-goals-model.ts";
 
 const archiveContextBudgetMs = 300;
 type SparsePriorAuthority = Readonly<{
@@ -62,9 +63,10 @@ export function verifiesLocalBaselineMarket(candidate: ResolvedForecastCandidate
 /** Read only point-in-time regulation results for the target's canonical league.
  * No fixture needs a prediction cycle to be useful as historical evidence. */
 export function createLiveLocalEngine(database: DatabaseRuntime, options: Readonly<{
-  verifyPrivateUse?: () => boolean; sparsePrior?: SparsePriorAuthority;
+  verifyPrivateUse?: () => boolean; sparsePrior?: SparsePriorAuthority; dixonColesShadowEnabled?: boolean;
 }> = {}) {
   const { verifyPrivateUse, sparsePrior } = options;
+  const dixonColesShadowEnabled = options.dixonColesShadowEnabled === true;
   return async (expected: FallbackContext, ai: Pick<ResolvedForecastCandidate["audit"], "aiStatus" | "aiReason">, clock: () => UtcInstant,
     check: () => void, cascade?: ForecastCascade): Promise<ResolvedForecastCandidate |
       Readonly<{ unavailable: LocalForecastAbstention }> | null> => {
@@ -119,8 +121,22 @@ export function createLiveLocalEngine(database: DatabaseRuntime, options: Readon
       }
     }
     check();
-    const at = clock(), expectedGoals = prior?.rates ?? forecast?.expectedGoals;
-    const probabilities = prior ? goalProbabilities(prior.rates.home, prior.rates.away) : forecast?.probabilities;
+    let dixonShadow: ReturnType<typeof scoreFittedCompetitionGoals> | null = null;
+    if (dixonColesShadowEnabled && evidence && primaryCompetitionId) {
+      const fit = fitCompetitionGoalModel({
+        competitionId: primaryCompetitionId,
+        asOf: context.cutoffAt,
+        history: evidence.history.map(({ halfTime, ...result }) => { void halfTime; return result; }),
+      });
+      if (fit.status === "fitted") {
+        dixonShadow = scoreFittedCompetitionGoals(fit.artifact, evidence.fixture);
+      }
+    }
+    const at = clock();
+    const fittedCandidate = dixonShadow?.status === "scored" ? dixonShadow : null;
+    const expectedGoals = prior?.rates ?? fittedCandidate?.expectedGoals ?? forecast?.expectedGoals;
+    const probabilities = prior ? goalProbabilities(prior.rates.home, prior.rates.away)
+      : fittedCandidate?.probabilities ?? forecast?.probabilities;
     if (at < context.analysisAt || at >= context.kickoffAt) return null;
     if (!expectedGoals || !probabilities) return supported ? { unavailable: "invalid-local-score-model" } as const : null;
     const result = validateMarketSnapshot({
@@ -134,7 +150,8 @@ export function createLiveLocalEngine(database: DatabaseRuntime, options: Readon
     }
     const firstHalfShare = !supported && evidence ? localGoalFirstHalfShare(evidence.history) : undefined;
     const sample = prior?.sample ?? forecast!.diagnostics;
-    const provenance = { kind: "local-engine" as const, modelVersion: prior ? SPARSE_LOCAL_GOAL_PRIOR_VERSION : forecast!.modelVersion,
+    const provenance = { kind: "local-engine" as const,
+      modelVersion: prior ? SPARSE_LOCAL_GOAL_PRIOR_VERSION : fittedCandidate ? fittedGoalModelVersion() : forecast!.modelVersion,
       historyHash: prior?.historyHash ?? forecast!.historyHash, evidenceHash: expected.evidenceHash,
       rates: { ...expectedGoals, ...(firstHalfShare === undefined ? {} : { firstHalfShare }) },
       sample: { matches: sample.matches, homeEffectiveMatches: sample.homeEffectiveMatches, awayEffectiveMatches: sample.awayEffectiveMatches },
