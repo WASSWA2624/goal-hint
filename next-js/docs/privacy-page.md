@@ -1,9 +1,9 @@
 # Privacy page and data-flow review
 
-On 22 November 2026 the owner approved publication and confirmed Wilson Wasswa
-individually as supplier, with Hoima Road, Wakiso, Uganda as the business and
-service address. The implementation adds current account and payment disclosures
-and the retention decisions below. Statements dated October record the earlier
+On 22 November 2026 the owner approved publication. The public page identifies
+Goal Hint as the service and does not publish an individual's name or business
+address. The implementation adds current account and payment disclosures and
+the retention decisions below. Statements dated October record the earlier
 prelaunch review. See the app overview for hosted deployment status.
 
 Prompt 039 implements `/en/privacy` in the existing information/public shell.
@@ -13,11 +13,12 @@ typography and square components, and retains the footer link and prelaunch
 
 ## Publication gate and confirmed owner facts
 
-On **12 October 2026**, the owner supplied Wilson Wasswa, Uganda, as the operator,
-a worldwide English-speaking audience aged 18+, and the same person as the
-privacy/correction/dispute owner. The exact approved public email is
-`wasswawilon0002@gmail.com`. `src/domain/public-operator.ts` holds the shared facts;
-the Contact page publishes the email without a form or sending backend.
+On **12 October 2026**, the owner supplied operator and contact facts, a
+worldwide English-speaking audience aged 18+, and the privacy/correction/dispute
+contact. The public page identifies Goal Hint rather than an individual. The
+exact approved public email is `wasswawilon0002@gmail.com`.
+`src/domain/public-operator.ts` holds the shared facts; the Contact page
+publishes the email without a form or sending backend.
 
 The owner confirmed a Namecheap-hosted database, no launch visitor analytics,
 advertising or affiliate promotions, and public API-Football data/logo permission.
@@ -30,8 +31,9 @@ remains null. The server country and actual log/backup retention periods are
 explicitly unknown. A daily frequency does not establish a deletion period.
 `releaseReady` therefore remains false until the hosting, log, source-retention
 and deletion/backup disclosures can be completed from actual operating facts.
-The page no longer presents operator identity, contact, audience, analytics choice
-or a planned date as missing. No public indexing or deployment approval is implied.
+The public page identifies Goal Hint as the service and omits the operator's
+personal name and business address. No public indexing or deployment approval
+is implied.
 
 Earlier 10 October decisions deferred these owner facts; the 12 October answers
 supersede those deferrals for the facts listed above. Jurisdiction-specific privacy
@@ -62,7 +64,7 @@ and completed processing inventory, without inventing legal bases or exemptions.
 | Third-party images | Approved API-Sports team and league PNGs are resized and cached by Goal Hint. The provider receives the server request when the cache fetches or refreshes an original. Other approved remote hosts receive direct browser requests and associated IP/request/browser information under browser rules. | `components/ui/provider-image.ts` and `app/badges/[kind]/[id]/[size]/route.ts` restrict optimization to known provider paths and five sizes, with no redirects and seven-day cache revalidation. `team-logo.tsx` uses `referrerPolicy=no-referrer` for browser requests; this suppresses the page address, not the connecting IP. Catalog approval still controls permitted URLs. Cache refresh is on demand; cached files in retained releases persist until deployment cleanup. Browser HTTP caching is separate. |
 | First-party assets and source links | Bundled Goal Hint brand files and local Manrope font use site requests. Clicking news/provider links visits an external service with its own processing rules. | `app/layout.tsx`, brand components, `match-detail-content.tsx`. Per-match source links suppress referrers; do not claim that every external service's cookies/log retention is controlled by Goal Hint. No third-party asset is embedded by the privacy page. |
 | Football, reporting, evidence and predictions | Structured API-Football data, attributable reporting and immutable football/evaluation/audit records are distinct from visitor profiles; sources can mention identifiable players/people. | Catalog retention authority and evidence `reuse.retainUntil` gate permitted ingestion/reuse/display. Public reads cannot dispatch provider/research/model work or send visitor search text to those services. OP-08/13/31 still require actual permission-compatible retention/deletion/backup evidence. A permission deadline does not prove physical deletion of all copies. |
-| Privacy rights/contact | Wilson Wasswa handles requests at the owner-approved public email on Contact. | A fixed mailto opens the visitor's email client. No form, sending backend, delivery test or unsupported response deadline is added. The hosting/retention facts still prevent final notice publication. |
+| Privacy rights/contact | Goal Hint handles requests at the owner-approved public email on Contact. | A fixed mailto opens the visitor's email client. No form, sending backend, delivery test or unsupported response deadline is added. The hosting/retention facts still prevent final notice publication. |
 | Backup and recovery tooling (045) | Private encrypted snapshots/logs can contain the database's structured football/source/history, operational records and shared caches (including request-derived pagination/search text). No visitor profile or new analytics collection is added. | Owner explicitly chose **local verification only**. The executed drill uses synthetic data and ephemeral in-memory keys, restores only to process-owned disposable instances and cleans its owned artifacts. No persistent application backup schedule, hosted storage recipient, deletion period or source-retention entitlement is enabled. Future backup/key access, source permissions, physical deletion/suppression after restore and hosted retention must be approved under OP-08/13/26/30/31/32. Private health events are allowlisted and backup metrics stay pending without fresh approved evidence. See `backup-restore.md`. |
 
 The application has not been redesigned to resolve these operating decisions.

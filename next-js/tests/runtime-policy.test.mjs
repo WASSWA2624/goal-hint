@@ -134,6 +134,17 @@ test("invalid support configuration is rejected without echoing the value", () =
   assert.ok(!error.message.includes(value));
 });
 
+test("shadow feature switches are recognized and strictly boolean", () => {
+  const flags = {
+    GOAL_HINT_CROSS_MARKET_CANDIDATE_ENABLED: "false",
+    GOAL_HINT_DIXON_COLES_ENABLED: "false",
+    GOAL_HINT_HIGH_PRICE_SHADOW_ENABLED: "false",
+  };
+  assert.doesNotThrow(() => parseRuntimePolicy(flags));
+  policyError(() => parseRuntimePolicy({ ...flags, GOAL_HINT_DIXON_COLES_ENABLED: "yes" }),
+    ["GOAL_HINT_DIXON_COLES_ENABLED"]);
+});
+
 test("public exports expose only the immutable browser-safe product projection", () => {
   assert.deepEqual(Object.keys(publicExports), ["publicPolicy"]);
   assert.deepEqual(Object.keys(publicPolicy).sort(), [
@@ -183,6 +194,7 @@ test("the complete documented environment example parses safely without approval
     "GOAL_HINT_FOOTBALL_LIVE_STATISTICS_SECONDS", "GOAL_HINT_FOOTBALL_LINEUP_LEAD_MINUTES", "GOAL_HINT_FOOTBALL_LINEUP_POLL_MINUTES",
     "GOAL_HINT_ODDS_SWEEP_HOURS", "GOAL_HINT_ODDS_RECONCILIATION_MINUTES",
     "GOAL_HINT_OFFICIAL_MIN_CONFIDENCE", "GOAL_HINT_OFFICIAL_PROBABILITY_TIE_BP", "GOAL_HINT_OFFICIAL_ODDS_FRESH_MINUTES",
+    "GOAL_HINT_CROSS_MARKET_CANDIDATE_ENABLED", "GOAL_HINT_DIXON_COLES_ENABLED", "GOAL_HINT_HIGH_PRICE_SHADOW_ENABLED",
     "GOAL_HINT_FORECAST_SOURCE_ORDER", "GOAL_HINT_API_PREDICTION_FALLBACK_ENABLED", "GOAL_HINT_RESEARCH_HOSTS",
     "GOAL_HINT_ANALYTICS_ENABLED", "GOAL_HINT_ANALYTICS_SECRET", "GOAL_HINT_ANALYTICS_RETENTION_DAYS", "GOAL_HINT_ANALYTICS_GEO_SOURCE",
     // Administrator credentials are private configuration and do not grant provider capabilities.

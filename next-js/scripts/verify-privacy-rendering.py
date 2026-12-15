@@ -13,7 +13,7 @@ def main() -> None:
             notice=notice, sections=["access", "payments", "requests", "search", "storage", "tracking", "images", "football", "retention", "choices"],
             patterns=[r'<time[^>]*date[Tt]ime="2026-11-22"[^>]*data-notice-effective[^>]*>Effective from Sunday, November 22, 2026',
                 "cached pagination links can contain your search text", "not necessarily erased at that exact time",
-                "Wilson Wasswa, of Hoima Road, Wakiso, Uganda", "responsible for collecting personal data",
+                "Goal Hint operates this service and is responsible for collecting personal data",
                 "aged 18 and over", "provider-managed copies remain unverified",
                 "handles privacy requests through the email on the Contact page",
                 r"Gmail \(Google\) handles your sender address, message and any attachments",
@@ -36,7 +36,7 @@ def main() -> None:
                 "five years after the relevant tax period ends", "targets 30 days for expiry", "exact retention and removal periods remain unverified",
                 "Current responses can be reused for up to 5 seconds.*up to 6 hours",
                 "At most 20 navigation records.*older than 30 minutes"],
-            forbidden=r'prelaunch data-handling summary|id="privacy-release"|TODO|TBD|Lorem ipsum|example\.com|mailto:|untrusted-query|\{(?:date|minutes|seconds|hours|entries|operator|country|audience|minimumAge|requestsOwner)\}',
+            forbidden=r'prelaunch data-handling summary|id="privacy-release"|Wilson Wasswa|Hoima Road, Wakiso, Uganda|TODO|TBD|Lorem ipsum|example\.com|mailto:|untrusted-query|\{(?:date|minutes|seconds|hours|entries|operator|country|audience|minimumAge|requestsOwner)\}',
             forms=r"<form|<iframe|<input")
         match(r'href="/en/help"', visible)
         print(f"PASS production privacy HTML: {path}")

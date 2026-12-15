@@ -1,9 +1,9 @@
 # Terms page and factual review
 
 On 22 November 2026 the owner approved publication of the updated Terms of
-Service. Wilson Wasswa is the individual supplier. The business and service
-address is Hoima Road, Wakiso, Uganda. The Terms disclose how to review and
-leave checkout, how transactions and access are verified, and how to contact
+Service. The public Terms identify Goal Hint as the service provider and do not
+publish an individual's name or business address. They disclose how to review
+and leave checkout, how transactions and access are verified, and how to contact
 support about a cancellation or refund. Applicable consumer rights remain in
 effect. Consent for new purchases uses the 22 November 2026 terms version.
 Live payments still require merchant, settlement and webhook verification. See
@@ -18,11 +18,12 @@ canonical is `https://goalhint.com/en/terms`; prelaunch `noindex, follow` remain
 ## October prelaunch review and owner decisions
 
 The owner facts confirmed on **12 October 2026** supersede the earlier deferrals:
-Wilson Wasswa operates Goal Hint from Uganda for English-speaking football fans
-worldwide aged 18+, handles privacy/correction/dispute requests, and approves the
-published email `wasswawilon0002@gmail.com`. Shared operator facts come from
+Goal Hint serves English-speaking football fans worldwide aged 18+ and handles
+privacy/correction/dispute requests through the published email
+`wasswawilon0002@gmail.com`. Shared operator facts come from
 `src/domain/public-operator.ts`; contact guidance retains concrete report details,
-audited correction behavior and no invented response deadline.
+audited correction behavior and no invented response deadline. The public Terms
+do not include an individual's name or business address.
 
 The owner confirmed public API-Football data/logo permission. This is recorded as
 owner confirmation, not independent contract verification. The owner also permits

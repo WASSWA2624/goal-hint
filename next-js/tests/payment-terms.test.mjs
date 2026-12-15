@@ -88,7 +88,13 @@ test("owner-published notices use the new effective date and preserve the site d
     assert.equal((await privateMetadata({})).robots.index, false);
   }
   const copy = createContentMessages("en");
-  assert.match(copy.text("terms.service.supplier"), /Wilson Wasswa supplies Goal Hint as an individual.*Hoima Road, Wakiso, Uganda/u);
+  assert.match(copy.text("terms.service.supplier"), /Goal Hint provides this service/u);
+  for (const key of ["privacy.intro", "privacy.choices.contact", "privacy.choices.correspondence",
+    "terms.intro", "terms.service.supplier", "terms.outcomes.process"]) {
+    const text = copy.text(key);
+    assert.doesNotMatch(text, /Wilson Wasswa|Hoima Road, Wakiso, Uganda/u, key);
+  }
+  assert.match(copy.text("privacy.choices.contact"), /Goal Hint handles privacy requests/u);
   assert.match(copy.text("terms.access.refunds"), /cancellation, refund and other consumer rights.*payment reference/u);
   assert.match(copy.text("privacy.choices.complaint"), /Uganda’s Personal Data Protection Office/u);
   assert.match(copy.text("privacy.retention.tax"), /five years after the relevant tax period ends/u);
