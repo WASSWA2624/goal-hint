@@ -1,7 +1,7 @@
 # GoalHint database optimization progress
 
-- **Updated:** 14 December 2026
-- **Current stage:** Production 730-day fixture retention and compact refresh-intent storage are active. Bounded deletion and two verified table rebuilds recovered about 189.3 GB of root-filesystem space. Further work is focused on large prediction and observation tables; the compact result/lifecycle writer is not deployed to production.
+- **Updated:** 15 December 2026
+- **Current stage:** Production football-history retention now has a fixture-only minute cadence plus the full midnight cleanup. Online cache and refresh-table rebuilds recovered a further measured 3,361,734,656 bytes of root-filesystem availability. The compact result/lifecycle writer remains undeployed; large live prediction, settlement and observation tables remain protected.
 - **Production target:** `server2.goalhint.com` (`104.207.86.22:21098`), database `ghprod_prod`
 - **Production approval:** Owner authorization for the scoped cleanup was provided 14 December 2026
 - **Scope:** Enforce the rolling football-history cutoff, retain essential user/financial/published/settlement data, and reclaim safe physical storage without a fixed database-size target
@@ -17,15 +17,18 @@ cleanup. No disposable football-history backup was required.
 ## Current production state and physical recovery
 
 The standalone retention worker is selected at
-`/home/ghprod/goal-hint-worker/retention/current`. Its crontab runs it once
-daily at `21:00 UTC` (`00:00 Africa/Kampala`), with a non-overlap lock and a
-six-hour timeout. Historical import switches remain false, and historical
-fixture ingestion rejects kickoffs outside the rolling 730-day window. The
-14 December 21:00 run deleted 18 newly expired fixtures and 89 dependent
-rows; the 21:01 payload pass removed one unreferenced completed result batch.
-The latest indexed production count is zero expired fixtures and zero archived
-`FootballHistorySourcePage` rows. The worker also completed its separate
-terminal refresh-intent cleanup.
+`/home/ghprod/goal-hint-worker/retention/current`. Its full cleanup runs daily
+at `21:00 UTC` (`00:00 Africa/Kampala`) under a lock; a separate
+`--fixtures-only` pass runs every minute with the same lock. Historical import
+switches remain false, and historical fixture ingestion rejects kickoffs
+outside the exact rolling 730-day window. The 15 December 03:28 catch-up
+deleted 18 eligible expired fixtures and 72 dependent rows; the 03:36
+deployment pass deleted one more fixture and four dependent rows. The latter
+also removed six `FootballHistorySourcePage` rows and 43 unreferenced
+`ResultSyncBatch` rows. At 03:57 UTC, the indexed expired-fixture count was
+zero; both public Matches and Slips pages returned HTTP 200 at 03:44 UTC. The
+minute cadence bounds cleanup lag to the next tick; it cannot make a time-based cron
+instantaneous.
 
 The compact refresh-intent reader/writer is active in the production worker.
 Before rebuilding, `PredictionRefreshIntent.ibd` occupied
@@ -33,24 +36,78 @@ Before rebuilding, `PredictionRefreshIntent.ibd` occupied
 9,114,222,592 bytes. Bounded retention removed 115,396 intents and 625,998
 stages, and compacted 115,226 fallback-stage payloads. The verified table
 rebuilds reduced the files to 26,214,400 and 54,525,952 bytes respectively;
-subsequent live writes grew them to 28,311,552 and 75,497,472 bytes. The
-current intent table has 139 rows. No incomplete, pending or otherwise
-unverified intent was deleted during the table reconstruction.
+subsequent live writes grew them to 28,311,552 and 75,497,472 bytes. A further
+terminal cleanup removed 311 intents and 1,561 redundant stages and compacted
+311 fallback receipts. Online rebuilds left the current files at 10,485,760
+and 54,525,952 bytes; the exact remaining counts are four intents and 115,563
+stages. No incomplete, pending or otherwise unverified intent was deleted.
 
 | Metric | Before rebuild | Immediately after rebuild | Latest check |
 | --- | ---: | ---: | ---: |
-| `PredictionRefreshIntent.ibd` | 180,246,020,096 bytes | 26,214,400 bytes | 28,311,552 bytes |
-| `PredictionRefreshStage.ibd` | 9,114,222,592 bytes | 54,525,952 bytes | 75,497,472 bytes |
-| Production schema directory (`du -sb`, apparent bytes) | 437,241,588,278 | 247,936,917,990 | 248,366,866,918 |
-| Root filesystem available | 28,528,869,376 bytes | 217,833,525,248 bytes | 217,451,180,032 bytes |
-| Root filesystem used | — | 283,526,590,464 bytes | 283,908,935,680 bytes (57% by `df`) |
-| Net physical availability recovered across both rebuilds | — | **189,304,655,872 bytes** | Later shared-server activity changed free space by -382,345,216 bytes |
+| `PredictionRefreshIntent.ibd` | 180,246,020,096 bytes | 26,214,400 bytes | 10,485,760 bytes (15 Dec 03:31 UTC) |
+| `PredictionRefreshStage.ibd` | 9,114,222,592 bytes | 54,525,952 bytes | 54,525,952 bytes (15 Dec 03:31 UTC) |
+| Production schema directory (`du -sb`, apparent bytes) | 437,241,588,278 | 247,936,917,990 | 248,072,315,366 bytes (15 Dec 03:57 UTC) |
+| Production database data + index allocation (`information_schema`) | — | — | 232,323,858,432 bytes (15 Dec 03:57 UTC) |
+| Root filesystem available | 28,528,869,376 bytes | 217,833,525,248 bytes | 219,712,512,000 bytes (15 Dec 03:57 UTC) |
+| Root filesystem used | — | 283,526,590,464 bytes | 281,647,603,712 bytes (57% by `df`, 15 Dec 03:57 UTC) |
+| Net physical availability recovered across both rebuilds | — | **189,304,655,872 bytes** | Later shared-host activity changes current free space; see the timestamped measurement below |
 
 The database-directory figures are apparent file sizes. The 189,304,655,872
 byte change is the measured net increase in root-filesystem availability over
 the rebuild window, so it is the physical recovery measurement; it is not
 attributed solely to the MariaDB schema. The root filesystem is 528,219,406,336
 bytes total.
+
+At 02:39:54 UTC on 15 December, a read-only production check measured the
+schema directory at 250,867,737,062 apparent bytes and the sum of InnoDB table
+data plus indexes at 235,187,339,264 bytes. The shared root filesystem had
+284,375,064,576 bytes used and 216,985,051,136 bytes available (57% used).
+`PredictionRefreshIntent.ibd` was 41,943,040 bytes. The worker cron had
+restarted the selected release after pruning; its heartbeat showed the batch
+policy matched and both result and detail pollers active.
+
+The inactive-release pruning window increased root availability from
+214,911,709,184 to 217,027,932,160 bytes, a measured 2,116,222,976-byte
+increase. The 03:57 UTC reading above is the current shared-host measurement;
+the additional cache and refresh-table compactions below are separately
+measured operations.
+
+During the 15 December 03:22 UTC cache-cleanup window, bounded reconciliation
+removed 25,178 expired response bodies and acknowledged 26,000 invalidation
+events only after generation verification. An online
+`ALTER TABLE ... FORCE, ALGORITHM=INPLACE, LOCK=NONE` rebuild reduced
+`PublicResponseCache.ibd` from 3,342,860,288 to
+50,331,648 bytes. Root availability rose from 216,614,154,240 to
+219,906,686,976 bytes in that operation, a measured 3,292,532,736-byte gain.
+At 03:31, the same online rebuild method compacted the refresh tables:
+`PredictionRefreshIntent.ibd` fell from 41,943,040 to 10,485,760 bytes and
+`PredictionRefreshStage.ibd` from 92,274,688 to 54,525,952 bytes; root
+availability rose by a further 69,201,920 bytes. The two operations recovered
+3,361,734,656 bytes immediately. At 03:57, after live writes refilled some
+cache space, root availability was 219,712,512,000 bytes and the schema
+directory was 248,072,315,366 bytes. `information_schema` reported
+232,323,858,432 bytes of table data and indexes. Relative to the pre-rebuild
+root reading, the latest net availability gain was 3,098,357,760 bytes. At
+that check, `PredictionRefreshIntent` and `PredictionRefreshStage` had 9,961,472
+and 52,248,576 bytes of data plus indexes respectively; `PublicResponseCache`
+had 262,422,528 bytes and the durable `PublicCacheInvalidation` journal had
+4,458,512,384 bytes. Including the
+previously measured table rebuilds and release pruning, documented operation
+gains total 194,782,613,504 bytes; this excludes unrelated shared-host activity.
+
+At 03:56 UTC, two bounded production cache-reconciliation passes (limits 100
+and 1,000) removed 1,100 expired response bodies and acknowledged 1,100 journal
+entries only after generation verification. No journal rows were deleted. A
+03:57 check still found 1,441 expired bodies, consistent with ongoing cache
+writes. `PublicResponseCache` had 7,340,032 bytes of `DATA_FREE`; another table
+rebuild was not warranted for this small reclaimable amount.
+
+The 03:28 operational-retention pass removed 311 terminal
+`PredictionRefreshIntent` rows and 1,561 redundant stages while compacting 311
+fallback receipts. The 03:28 and 03:36 payload passes removed 39
+`FootballHistorySourcePage` rows and 255 unreferenced completed
+`ResultSyncBatch` rows in total. The protected historical and published
+prediction records were not part of these operations.
 
 | Largest remaining production tables | Current data + index allocation |
 | --- | ---: |
@@ -60,26 +117,45 @@ bytes total.
 | `ResultProviderObservation` | 15,218,769,920 bytes |
 | `PredictionRefreshResult` | 13,876,133,888 bytes |
 | `ProviderOddsSnapshot` | 10,001,973,248 bytes |
+| `GoalMarketExtension` | 8,632,778,752 bytes |
+| `ExtendedMarketPublishedPick` | 8,181,121,024 bytes |
 | `ResultSyncBatch` | 5,083,250,688 bytes |
+| `EvidenceSourceVersion` | 4,524,326,912 bytes |
+| `FixtureEvidenceSnapshot` | 4,494,852,096 bytes |
+| `PublicCacheInvalidation` | 4,458,512,384 bytes |
 
 These remaining tables have little `DATA_FREE`; the observed allocation is
 live data rather than already-freed pages. Deleting or rebuilding them without
 verified dependency handling would risk published history, corrections,
 settlement or recovery.
 
+The 4,458,512,384-byte `PublicCacheInvalidation` table remains the durable
+cache journal and is not compacted or bulk-deleted. At 03:44 UTC it had
+43,924,589 unacknowledged rows. The worker acknowledges these only after
+verifying each row against the current `PublicCacheTag` generation. The
+1,000-row reconciliation candidate is selected, but the still-running process
+uses the prior 100-row batch; do not treat the candidate as live until its
+ready event is observed after the current process drains. `PublicResponseCache`
+had 1,726 expired rows at 03:44 UTC and its `.ibd` had refilled to
+209,715,200 bytes after the rebuild; 1,441 expired rows remained at 03:57
+after the bounded passes. See the [cache store](../next-js/src/server/cache/mysql-public-cache.ts)
+and [worker maintenance loop](../next-js/src/server/live/live-runner.ts).
+
 **Unresolved production blocker:** the compact v2 result/lifecycle writer and
 reader are in source and passed isolated/staging checks, but are not deployed
 to production. Production has an unfinished
 `20261214115300_compact_result_observation_bodies` migration: the
 `FixtureLifecycleObservation_shape` check is absent and
-`ResultProviderObservation` still has its legacy check. MariaDB 11.4 rejected
-`ALGORITHM=INPLACE` for restoring the lifecycle check and requires
-`ALGORITHM=COPY`; the server's `innodb_tmpdir` cannot be changed dynamically.
-No table-copy DDL was started, because it would require a write-blocking
-operation on active live data. The migration ledger remains unfinished and
-must not be marked applied until both checks are restored and verified. Current
-largest-table allocation does not establish a safe deletion count or an exact
-minimum temporary-space requirement.
+`ResultProviderObservation` still has its legacy check. MariaDB 11.4 requires
+`ALGORITHM=COPY` to restore the lifecycle check. The temporary-space blocker
+was resolved by mounting the root-backed
+`/var/lib/mysql/goalhint-innodb-tmp` directory at
+`/tmp/.ghp-innodb-tmp-20261215` and setting `innodb_tmpdir` to that path; the
+filesystem had more than 219 GB available at the latest check. The migration
+still requires write-blocking copies of live observation tables. Eight live
+fixtures were present at 03:31 UTC, so no copy DDL has been started. The
+migration ledger remains unfinished and must not be marked applied until both
+checks are restored and verified.
 
 Production live-feed verification at 21:09 UTC returned HTTP 200 with ten live
 fixtures. The worker's 21:09:19 result poll applied all ten; provider-to-

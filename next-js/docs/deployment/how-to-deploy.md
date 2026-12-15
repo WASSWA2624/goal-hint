@@ -265,13 +265,16 @@ verified host key in `~/.ssh/goalhint_hypernova_known_hosts`.
 
 The live football process remains under
 `/home/ghprod/goal-hint-worker/current` and its existing five-minute launcher.
-Historical import switches in the private `worker.env` remain false. A separate
-retention release runs the bounded 730-day cleanup once daily at 21:00 UTC,
-midnight in Kampala (`Africa/Kampala`). A file lock prevents overlap; the
-six-hour timeout leaves current/upcoming fixture and result processing on the
-existing worker schedule. The tagged production cron is `0 21 * * *`; sanitized
-fixture and dependent-row counts, plus the separate terminal refresh-intent
-retention results, are appended to the private retention log.
+Historical import switches in the private `worker.env` remain false. A
+fixture-only retention pass runs every minute to remove eligible rows that
+cross the rolling 730-day cutoff; it shares a non-overlap lock with the full
+cleanup and does not touch payload or operational-retention tables. The full
+bounded cleanup still runs daily at 21:00 UTC, midnight in Kampala
+(`Africa/Kampala`). The minute pass has a four-minute timeout; the daily pass
+waits up to five minutes for the shared lock and has a six-hour timeout. The
+tagged production crons are `* * * * *` and `0 21 * * *`; fixture and
+dependent-row counts, plus the separate terminal refresh-intent retention
+results, are appended to the private retention log when work is performed.
 
 Deploy the retention source from `next-js/` with the fixed GoalHint VPS target:
 
@@ -282,8 +285,8 @@ python scripts/deploy-worker-cpanel.py --apply
 The deployer uses the `ghprod` SSH identity and pinned
 `~/.ssh/goalhint_hypernova_known_hosts`, retains the server's private
 configuration, and does not upload local secrets. It verifies `ghprod_prod`,
-runs the initial cleanup, then installs the tagged cron while preserving other
-entries. The standalone release is selected by
+runs the initial cleanup, then installs both tagged crons while preserving
+other entries. The standalone release is selected by
 `/home/ghprod/goal-hint-worker/retention/current`; sanitized cleanup counts are
 appended to `/home/ghprod/goal-hint-worker/logs/retention.log`. The five-minute
 live-worker cron is not replaced. See the [retention grants](./football-history-retention-grants.sql)
@@ -554,6 +557,11 @@ requires an explicit pair. Retain the compatible rollback pair and its
 packages. A missing pair stops the launcher and records the selected revision.
 Keeping the ordinary batch settings in the existing football `worker.env`
 allows versioned workers to inherit those settings at startup.
+The launcher removes only the four site-only `GOAL_HINT_SHULEKEEPER_*`
+settings from the shared web profile before starting the older publisher
+runtime. It writes the filtered profile with mode `0600` in the private
+directory and removes it when the invocation exits; do not filter publisher
+database, approval or odds-rights settings.
 
 Qualify the launcher with a separate staging fixture `HOME` and candidate
 packages at the same relative paths. Run
@@ -624,7 +632,7 @@ collection and live details are enabled.
 
 Apply the `20261113130000_football_history_import_status` [MariaDB overlay](../../prisma/mariadb/20261113130000_football_history_import_status.sql) on each isolated target before qualifying the worker. The web role needs `SELECT` on `FootballHistoryImportStatus`. The worker needs `SELECT` and `INSERT` on that table and `UPDATE` on `status`, `coverage` and `updatedAt`. Verify the worker's existing fixture, result and job grants plus `SELECT`/`INSERT` on `FootballHistorySourcePage` and `SELECT`/`INSERT`/`UPDATE` on `FootballHistoryDetailState` and `FixtureFacts`. The stored historical response pages use the recorded private-use terms.
 
-Keep `GOAL_HINT_HISTORY_IMPORT_ENABLED=false` and `GOAL_HINT_COORDINATED_FOOTBALL_ENABLED=false` while historical imports are stopped under the owner-directed 730-day cleanup. The retention deployment packages both switches as false and installs the standalone daily cleanup at midnight `Africa/Kampala`; verify the active release, crontab entry and worker log before treating the policy as operational. Do not enable historical imports as part of this cleanup. Keep hosted staging's provider jobs disabled.
+Keep `GOAL_HINT_HISTORY_IMPORT_ENABLED=false` while historical imports are stopped under the owner-directed 730-day cleanup. The retention deployment installs the standalone daily cleanup at midnight `Africa/Kampala`; verify the active release, crontab entry and worker log before treating the policy as operational. Daily pre-match slip processing is separate from historical imports and requires `GOAL_HINT_PRE_MATCH_BATCH_ENABLED=true` together with `GOAL_HINT_COORDINATED_FOOTBALL_ENABLED=true` on a compatible production worker. Preflight the exact production database target, hand off the existing process through its lock, then verify a coordinated heartbeat with both live pollers attached. If the batch is intentionally disabled, disable coordinated mode too. Do not enable historical imports as part of this cleanup. Keep hosted staging's provider jobs disabled.
 
 Check Admin Overview for counts at each stage of today's fixture coverage and for each historical phase's imported, remaining and unavailable coverage. An unknown count indicates that the stored receipts do not establish a total. Odds catalogs and prices use the existing rights and freshness gates. The historical job captures the available odds mapping when configured. Historical prices outside the provider's available pre-match window and historical in-play odds remain unavailable. The job resumes from persisted fixture, detail and reference receipts across restarts and quota resets.
 

@@ -26,7 +26,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--identity-file", type=Path, default=Path.home() / ".ssh/hypernova-ghprod")
     parser.add_argument("--known-hosts", type=Path, default=Path.home() / ".ssh/goalhint_hypernova_known_hosts")
-    parser.add_argument("--apply", action="store_true", help="deploy, run the initial cleanup, and install its daily schedule")
+    parser.add_argument("--apply", action="store_true", help="deploy, run the initial cleanup, and install retention schedules")
     options = parser.parse_args()
     if not options.apply:
         parser.error("--apply is required to deploy or run production cleanup")
@@ -118,8 +118,7 @@ cd "$stage"
 import {{ disconnectDatabase, getDatabase }} from "./src/server/database/client.ts";
 let database;
 try {{
-  if (process.env.GOAL_HINT_HISTORY_IMPORT_ENABLED !== "false" ||
-      process.env.GOAL_HINT_COORDINATED_FOOTBALL_ENABLED !== "false") {{
+  if (process.env.GOAL_HINT_HISTORY_IMPORT_ENABLED !== "false") {{
     throw new Error("Historical football import switches must remain disabled.");
   }}
   database = getDatabase();
@@ -153,21 +152,35 @@ node = sys.argv[2]
 result = subprocess.run(["crontab", "-l"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 if result.returncode and "no crontab" not in result.stderr.lower():
     raise SystemExit("Could not read the existing production crontab.")
-lines = [line for line in result.stdout.splitlines() if "# goalhint-history-retention" not in line]
+lines = [
+    line for line in result.stdout.splitlines()
+    if "# goalhint-history-retention" not in line and "# goalhint-expired-fixture-retention" not in line
+]
 current = root / "retention/current"
 profile = root / "private/worker.env"
 lock = root / "retention/worker.lock"
 log = root / "logs/retention.log"
-command = (
-    "0 21 * * * cd " + shlex.quote(str(current)) + " && /usr/bin/flock -n " +
-    shlex.quote(str(lock)) + " /usr/bin/timeout --signal=TERM --kill-after=30s 6h " +
+enter = "cd " + shlex.quote(str(current)) + " && "
+lock_path = shlex.quote(str(lock))
+worker = (
     shlex.quote(node) + " --conditions=react-server --env-file=" + shlex.quote(str(profile)) +
     " src/workers/football-history-retention.ts >> " + shlex.quote(str(log)) +
     " 2>&1 # goalhint-history-retention"
 )
-lines.append(command)
+lines.append(
+    "0 21 * * * " + enter + "/usr/bin/flock -w 300 " + lock_path +
+    " /usr/bin/timeout --signal=TERM --kill-after=30s 6h " + worker
+)
+lines.append(
+    "* * * * * " + enter + "/usr/bin/flock -n " + lock_path +
+    " /usr/bin/timeout --signal=TERM --kill-after=30s 4m " +
+    shlex.quote(node) + " --conditions=react-server --env-file=" + shlex.quote(str(profile)) +
+    " src/workers/football-history-retention.ts --fixtures-only >> " + shlex.quote(str(log)) +
+    " 2>&1 # goalhint-expired-fixture-retention"
+)
 subprocess.run(["crontab", "-"], input="\\n".join(lines) + "\\n", text=True, check=True)
 print("DAILY_RETENTION=00:00 Africa/Kampala (21:00 UTC)")
+print("FIXTURE_RETENTION=every minute (fixture-only; shared non-overlap lock)")
 PY
 printf 'RETENTION_RELEASE=%s\\n' "$stage"
 ''', timeout=21_600)

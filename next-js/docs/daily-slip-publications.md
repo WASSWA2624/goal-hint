@@ -153,11 +153,28 @@ the provider. A recovery apply takes the preview's `planHash` with
 publisher lock and live slot. The original process receipt and plan remain
 intact, and archive timestamps record the actual commit.
 
+Recovery is same-day only: it rejects a prior reporting day, and it cannot
+create a missing process receipt or sealed plan. Once the reporting day has
+closed, do not backdate or manually append a replacement publication.
+
 The append still checks the exact bookmaker quote, current forecast, scheduled
 status and 30-minute kickoff lead. An already published band remains in the
 archive. A retry can recover a remaining band within the approved date. Compare
 the report with the database append receipts and live Slips filter for each
 supported band. [Recovery implementation](../src/server/slips/recover-best-slips.ts).
+
+Committed slips are historical publication records. A later stored pass may
+append newly eligible combinations under the same checks, but it must not
+delete or replace a committed slip to rerun generation.
+
+When pre-match batch mode is disabled, the standalone stored `--once` path
+checks the current Kampala publication slot using the stored forecast and odds
+cohort; it does not need a sealed batch plan and does not call the provider.
+It still applies the current publication window, exact-offer freshness,
+fixture, and kickoff-lead checks at append time. Each odds band is searched
+independently, and a `searchLimited` or `partialCoverage` result means an empty
+band is not proof that every possible combination was examined. This path is
+for the current slot, not a way to recreate a closed reporting day.
 
 ## Targeted odds refresh
 

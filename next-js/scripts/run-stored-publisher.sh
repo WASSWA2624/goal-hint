@@ -126,19 +126,28 @@ web_profile="$HOME/goal-hint/standalone/.env.production"
    -O "$profile" && "$(stat -c '%a' -- "$profile")" == 600 ]] ||
   fail 'The private publisher runtime or profiles are unavailable.'
 
+compatible_web_profile=$(mktemp "$private/.publisher-web-profile.XXXXXXXX")
+trap 'rm -f -- "$compatible_web_profile"' EXIT
+# The stored publisher does not consume the site's separate ShuleKeeper settings.
+sed -E '/^[[:space:]]*(export[[:space:]]+)?GOAL_HINT_SHULEKEEPER_(ENABLED|API_KEY|WEBHOOK_SECRET|WEBHOOK_URL)[[:space:]]*=/d' \
+  "$web_profile" > "$compatible_web_profile"
+chmod 600 "$compatible_web_profile"
+
 cd -- "$publisher_release"
 export NODE_ENV=production GOAL_HINT_SLIP_ODDS_REFRESH_ENABLED=true GOAL_HINT_PRE_MATCH_BATCH_ENABLED=true
 export GOAL_HINT_PRE_MATCH_BATCH_EXCEPTION_DATE="$exception" GOAL_HINT_PRE_MATCH_BATCH_PROCESS_RESERVE_MINUTES=45
-worker=("$node" --conditions=react-server "--env-file=$web_profile" "--env-file=$profile"
+worker=("$node" --conditions=react-server "--env-file=$compatible_web_profile" "--env-file=$profile"
         src/workers/slips.ts --stored)
 
 if [[ "$mode" == --recover-day ]]; then
-  exec /usr/bin/flock -w 120 -E 75 "$private/publisher.lock" /usr/bin/timeout \
-    --signal=TERM --kill-after=15s 420s "${worker[@]}" "$@"
+  /usr/bin/flock -w 120 -E 75 "$private/publisher.lock" /usr/bin/timeout \
+    --signal=TERM --kill-after=15s 420s "${worker[@]}" "$@" || exit $?
+  exit 0
 fi
 if [[ "$eat_day" == "$exception" ]]; then
-  exec /usr/bin/flock -w 120 -E 75 "$private/publisher.lock" /usr/bin/timeout \
-    --signal=TERM --kill-after=15s 420s "${worker[@]}" --once
+  /usr/bin/flock -w 120 -E 75 "$private/publisher.lock" /usr/bin/timeout \
+    --signal=TERM --kill-after=15s 420s "${worker[@]}" --once || exit $?
+  exit 0
 fi
 
 # Give the worker time to record its cutoff result before this supervisor exits.

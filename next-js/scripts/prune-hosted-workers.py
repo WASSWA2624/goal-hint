@@ -43,6 +43,7 @@ def cron_launchers(roots):
     cron = subprocess.run(["crontab", "-l"], capture_output=True, check=True, text=True)
     actual = []
     retention_entry_seen = False
+    fixture_retention_entry_seen = False
     for line in cron.stdout.splitlines():
         line = line.strip()
         if not line or line.startswith("#") or re.match(r"[A-Za-z_][A-Za-z0-9_]*\s*=", line):
@@ -59,7 +60,7 @@ def cron_launchers(roots):
         if marker.strip() == "goalhint-history-retention":
             expected_retention = [
                 "0", "21", "*", "*", "*", "cd", str(roots["football"] / "retention" / "current"),
-                "&&", "/usr/bin/flock", "-n", str(roots["football"] / "retention" / "worker.lock"),
+                "&&", "/usr/bin/flock", "-w", "300", str(roots["football"] / "retention" / "worker.lock"),
                 "/usr/bin/timeout", "--signal=TERM", "--kill-after=30s", "6h",
                 "/opt/node-v24.18.1-linux-x64/bin/node", "--conditions=react-server",
                 f"--env-file={roots['football'] / 'private' / 'worker.env'}",
@@ -70,12 +71,26 @@ def cron_launchers(roots):
                 raise PruneError("The tagged history-retention cron entry changed. Review it before pruning.")
             retention_entry_seen = True
             continue
+        if marker.strip() == "goalhint-expired-fixture-retention":
+            expected_fixture_retention = [
+                "*", "*", "*", "*", "*", "cd", str(roots["football"] / "retention" / "current"),
+                "&&", "/usr/bin/flock", "-n", str(roots["football"] / "retention" / "worker.lock"),
+                "/usr/bin/timeout", "--signal=TERM", "--kill-after=30s", "4m",
+                "/opt/node-v24.18.1-linux-x64/bin/node", "--conditions=react-server",
+                f"--env-file={roots['football'] / 'private' / 'worker.env'}",
+                "src/workers/football-history-retention.ts", "--fixtures-only", ">>",
+                str(roots["football"] / "logs" / "retention.log"), "2>&1",
+            ]
+            if fixture_retention_entry_seen or shlex.split(command) != expected_fixture_retention:
+                raise PruneError("The tagged fixture-retention cron entry changed. Review it before pruning.")
+            fixture_retention_entry_seen = True
+            continue
         words = shlex.split(line, comments=True)
         command_position = 1 if words[0].startswith("@") else 5
         if len(words) <= command_position:
             raise PruneError("Could not verify the hosted worker cron entries.")
         actual.append(Path(words[command_position]))
-    if set(actual) != expected:
+    if not retention_entry_seen or not fixture_retention_entry_seen or set(actual) != expected:
         raise PruneError("The hosted cron launches have changed. Review worker references first.")
     return expected
 
