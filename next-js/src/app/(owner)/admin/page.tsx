@@ -2,17 +2,14 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { getShellInstant } from "@/app/_components/shell-time";
 import { redirectToAccountLogin } from "@/server/members/account-login-redirect";
-import { FootballCoverageReport, OverviewLoading, OverviewReport } from "@/components/admin/owner-reports";
+import { AdminOverviewLive, OverviewLoading } from "@/components/admin/owner-reports";
 import { VisuallyHidden } from "@/components/ui/visually-hidden";
-import { getReportingDate, utcInstantFromEpochMilliseconds } from "@/domain/calendar";
-import { createUsers, revenueBounds } from "@/server/admin/users";
-import { createPaymentNoticeAdmin } from "@/server/admin/payment-notices";
 import { Notice } from "@/components/analytics/dashboard/dashboard-styles";
 import { adminPageGate } from "@/server/admin/admin-http";
-import { readFootballCoverage } from "@/server/admin/football-coverage";
 import { getRuntimePolicy } from "@/server/config/runtime-policy";
 import type { DatabaseRuntime } from "@/server/database/client";
 import { LoadingTheme } from "@/styles/loading-theme";
+import { readAdminOverview } from "@/server/admin/overview.ts";
 
 export const metadata: Metadata = { title: "Admin · Goal Hint" };
 
@@ -33,25 +30,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
 
 async function OverviewMetrics({ database }: { database: DatabaseRuntime }) {
   const now = await getShellInstant();
-  const [value, noticeCount] = await Promise.all([
-    createUsers(database, () => now).overview().catch(() => null),
-    createPaymentNoticeAdmin(database, () => now).attentionCount().catch(() => null),
-  ]);
-  if (!value) return <Notice $tone="error">Member storage is unavailable.</Notice>;
-  const dates = revenueBounds(now);
-  const auditQuery = new URLSearchParams({ action: "uploads_busy", period: "custom",
-    startDate: getReportingDate(utcInstantFromEpochMilliseconds(+dates.week)),
-    endDate: getReportingDate(now) });
-  return <>
-    <OverviewReport report={{ value, noticeCount, uploadAlertsHref: `/admin/audit?${auditQuery}` }} />
-    <Suspense fallback={<OverviewLoading />}>
-      <FootballCoverageMetrics database={database} />
-    </Suspense>
-  </>;
-}
-
-async function FootballCoverageMetrics({ database }: { database: DatabaseRuntime }) {
-  const now = await getShellInstant();
-  const report = await readFootballCoverage(database, now, getRuntimePolicy().choices.competitionIds ?? []);
-  return <FootballCoverageReport report={report} />;
+  const snapshot = await readAdminOverview(database, now, getRuntimePolicy().choices.competitionIds ?? []);
+  if (!snapshot) return <Notice $tone="error">Member storage is unavailable.</Notice>;
+  return <AdminOverviewLive initial={snapshot} />;
 }

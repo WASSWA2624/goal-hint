@@ -50,7 +50,7 @@ Public feed requests without a member or recognized legacy session credential us
 
 ## Admin reporting
 
-**Admin → Overview** shows **Subscriptions and revenue** with one row each for Today, This week and This month. Each period runs from its Kampala calendar start through the time of the report. Weeks begin on Monday. [Admin Overview](../next-js/src/app/(owner)/admin/page.tsx), [period bounds](../next-js/src/server/admin/users.ts).
+**Admin → Overview** shows **Subscriptions and revenue** with one row each for Today, This week and This month. Each period runs from its Kampala calendar start through the time of the report. Weeks begin on Monday. While the page is visible and online, the owner-only overview endpoint refreshes the member, revenue and football coverage cards every 15 seconds and retains the last confirmed values after a temporary read failure. [Admin Overview](../next-js/src/app/(owner)/admin/page.tsx), [overview polling](../next-js/src/components/admin/admin-overview-polling.ts), [period bounds](../next-js/src/server/admin/users.ts).
 
 The **Paid subscribers** column counts distinct accounts with a qualifying purchase in the period. Positive-price plan payments count at approval while they remain unreversed. Paid manual grants, wallet purchases and automatic wallet renewals count when their access period is recorded, including purchases that queue behind existing access. Subsequent expiry, number changes and reissues preserve the original purchase count. A trial, free grant, referral-only redemption or wallet top-up alone adds no subscriber. The adjacent cash total follows the same dates. [Summary query](../next-js/src/server/admin/revenue.ts), [cash revenue rules](payments.md#records-access-and-controls).
 

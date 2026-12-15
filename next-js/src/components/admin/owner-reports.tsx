@@ -1,6 +1,6 @@
 "use client";
 
-import type { ComponentType } from "react";
+import { useEffect, useState, type ComponentType } from "react";
 import styled from "styled-components";
 import Link from "@/components/navigation/navigation-link";
 import { BellIcon, CalendarIcon, CardIcon, ChartIcon, ChevronRightIcon, ImageIcon, UserIcon, UserPlusIcon, type IconProps } from "@/components/ui/icons";
@@ -10,8 +10,10 @@ import { desktopSectionFrame, SectionHeading } from "@/components/ui/layout";
 import { formatUgx } from "@/domain/subscription-plans";
 import type { OwnerOverview } from "@/domain/owner-members";
 import type { FootballCoverage } from "@/domain/football-coverage";
+import type { AdminOverviewSnapshot } from "@/domain/admin-overview.ts";
 import { publicPolicy } from "@/domain/public-policy";
 import { media } from "@/styles/theme";
+import { startAdminOverviewPolling } from "./admin-overview-polling.ts";
 
 type Report = Readonly<{ value: OwnerOverview; noticeCount: number | null; uploadAlertsHref: string }>;
 type Metric = Readonly<{
@@ -56,6 +58,16 @@ export function OverviewReport({ report }: { report: Report }) {
   return <>
     <SubscriptionSummary summary={value.subscriptionSummary} />
     <OverviewMetrics label="Admin overview" metrics={metrics} />
+  </>;
+}
+
+export function AdminOverviewLive({ initial }: { initial: AdminOverviewSnapshot }) {
+  const [snapshot, setSnapshot] = useState(initial);
+  useEffect(() => startAdminOverviewPolling(setSnapshot), []);
+  return <>
+    <OverviewReport report={{ value: snapshot.overview, noticeCount: snapshot.noticeCount,
+      uploadAlertsHref: snapshot.uploadAlertsHref }} />
+    <FootballCoverageReport report={snapshot.coverage} />
   </>;
 }
 
