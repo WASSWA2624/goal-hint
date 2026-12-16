@@ -15,7 +15,10 @@ one bounded search per odds band. Builder applies the same shared generation
 priority to its full eligible cohort and requested filters. Each result batch
 is globally ranked by combined win probability, exact total odds, fewer matches,
 then kickoff proximity, with fixture reuse controlled by the existing mode.
-Unused picks from every window remain eligible until selected. Current quote,
+Unused picks from every window remain eligible until selected. The shared
+correction is deployed in web commit `f156ca2d` to staging and production, but
+the separately versioned publisher runtime has not been qualified or promoted
+and still cannot start for the active football release. Current quote,
 qualification, daily allocation, band capacity, reuse, deadline, and search
 bounds still apply. [Shared priority](../src/domain/slip-kickoff-flow.ts),
 [staged planner](../src/domain/staged-best-slips.ts), [Builder](slip-builder.md).
@@ -27,8 +30,7 @@ process and then a deadline. The date had no sealed plan and no appended slips.
 The live production API returns `awaiting-publication` with zero rows for that
 date. Same-day recovery requires the original plan and cannot synthesize one
 after cutoff. The web archive and policy pages are live, but the separate
-publisher package and reviewed pair are not. The follow-up global-reranking
-correction in the current checkout is not deployed. Production approval for
+publisher package and reviewed pair are not. Production approval for
 public football rights, quality qualification and release approval is still
 needed; staging's disabled provider scope also prevents operational
 qualification. After those gates are satisfied, register and check the exact

@@ -1084,13 +1084,19 @@ closing the release.
 
 ## Slip and policy web follow-up
 
-On 16 December, staging and production deployed the web archive at commit
-`3e4c6478` with Next build `l-7aj2-jx-nrGWzuZQHNT`. Public route checks for
-`/en/slips` returned HTTP 200 on both hosts. This web package does not install
-or approve a separate stored publisher package, and it does not resolve the
-missing reviewed pair for football release `c045a77d`. The production public
-Best Slips API returned `awaiting-publication` with zero rows for
-16 December; staging returned `odds-unavailable` with provider jobs disabled.
-The follow-up global-reranking correction now in the working tree is not in
-this web package. [Selector and incident](automatic-slips.md#shared-selector-update-and-16-december-run-incident),
-[staging](https://test.goalhint.com/en/slips), [production](https://goalhint.com/en/slips).
+On 16 December, staging and production deployed web commit `f156ca2d` from the
+same verified archive, Next build `Is8ZCtKHvBsIkI5EjmgMs`. The package passed
+the 108-migration ledger check on both hosts and the live Chrome gates. Staging
+returned its expected zero-coverage Matches and `staging-odds-not-approved`
+Best Slips states with no page errors. Production Chrome verified 139 Matches
+rows, an existing one-slip historical cohort, and no page errors. Today's
+production Best Slips page returned `awaiting-publication` with zero rows.
+This rollout deploys the Builder selection correction and includes the staged
+planner source in the web archive, but it does not install or approve the
+separately versioned stored publisher package
+and does not resolve the missing reviewed pair for football release
+`c045a77d`. Production rights, quality qualification and release approval are
+still outstanding; staging provider scope remains disabled. [Selector and
+incident](automatic-slips.md#shared-selector-update-and-16-december-run-incident),
+[staging](https://test.goalhint.com/en/slips),
+[production](https://goalhint.com/en/slips).

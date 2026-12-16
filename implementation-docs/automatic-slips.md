@@ -10,8 +10,12 @@ disjoint ranked batch across those windows. Builder applies the same priority
 to the complete eligible cohort for its requested filters. Both rank by
 combined win probability, exact total odds, fewer matches, then kickoff
 proximity. Existing daily, band, quote, access, reuse, and search limits remain
-in force. The follow-up global-reranking correction in this checkout is
-source-only until its publisher package is qualified and promoted. [Shared priority](../next-js/src/domain/slip-kickoff-flow.ts),
+in force. The Builder selection correction is deployed in the staging and
+production web archive as commit `f156ca2d`. The staged planner code is present
+in that artifact, but the separate stored publisher runtime has not been
+qualified or promoted and still has no reviewed pair for the active football
+release, so scheduled generation does not use it.
+[Shared priority](../next-js/src/domain/slip-kickoff-flow.ts),
 [staged generation](../next-js/src/domain/staged-best-slips.ts),
 [Builder generation](../next-js/src/domain/slip-builder.ts).
 
@@ -25,11 +29,13 @@ published and the plan cannot be recreated after cutoff. The public production
 Slips API currently returns `awaiting-publication` with zero rows for
 16 December. This is a production release-pairing failure, separate from the
 selector change. The web archive and policy pages are live; the production
-publisher package and private pair register are not. A staging fixture proved
-the pair file and package path checks only; staging's disabled provider scope
-did not qualify a real worker run. Do not approve an unknown publisher package
-to clear it: first satisfy production rights, quality and release approval,
-qualify the exact pair in staging, install both packages and the private pair
+publisher package and private pair register are not. Staging's web build passed
+the host migration and Chrome gates, but its disabled provider scope and
+unapproved rights do not qualify a real publisher worker run. A prior staging
+fixture proved the pair file and package path checks only. Do not approve an
+unknown publisher package to clear it: first satisfy production rights,
+quality and release approval, qualify the exact pair in staging, install both
+packages and the private pair
 register, run `--check` for the candidate and rollback pair, and verify the next
 processing receipt, sealed plan, append receipt, and daily audit.
 
