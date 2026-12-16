@@ -3,7 +3,7 @@ import "server-only";
 import { setTimeout as sleep } from "node:timers/promises";
 import { automaticBestSlipOddsBands, type BestSlipOddsBand } from "../../domain/best-slip-odds-bands.ts";
 import { bestSlipActivePublicationDays, bestSlipAppendBatchSize, bestSlipFixtureInterval, bestSlipFixtureWindow,
-  bestSlipKickoffBufferMs, bestSlipPreferredKickoffWindowMs, bestSlipPublicationHour,
+  bestSlipKickoffBufferMs, bestSlipPublicationHour,
   bestSlipPublicationIntervalMs } from "../../domain/best-slip-publication-hour.ts";
 import { automaticBestSlipPriority, bestSlipCombinationIdentity, buildHourlyBestSlips, buildUpcomingBestSlipProofs,
   compareAutomaticBestSlipPriority, compareAutomaticBestSlipTiming } from "../../domain/best-slips.ts";
@@ -29,7 +29,7 @@ type BandPublicationResult = Readonly<{
   feasibleBeforeAllocation: number; selected: number; published: number; fixtureConflicts: number;
   deferredForUpcoming: number; searchLimited: boolean; upcomingSearchLimited?: boolean; search?: BandSearch["searchDiagnostics"];
   reason: "published" | "partially-published" | "already-published" | "no-eligible-fixtures" | "no-eligible-prices" |
-    "release-window" | "no-eligible-slip" | "search-limited" | "fixture-conflict" | "eligibility-recheck" |
+    "no-eligible-slip" | "search-limited" | "fixture-conflict" | "eligibility-recheck" |
     "deferred-for-closer-upcoming-slip" | "unavailable";
 }>;
 
@@ -179,14 +179,11 @@ export async function readPublicationCohort(read: SlipCohortReader, day: Reporti
 
 /** Check the current set and the closing set during the midnight handoff. */
 export function createDailySlipPublisher({ database, competitionIds, verifyPublicOdds, providerOdds = true, now = Date.now, read,
-  preferredKickoffWindowMs = bestSlipPreferredKickoffWindowMs,
   store = createPublishedSlips(database) }: Readonly<{
   database: DatabaseRuntime; competitionIds: readonly number[]; verifyPublicOdds: () => boolean;
-  providerOdds?: boolean; now?: () => number; read?: SlipCohortReader; preferredKickoffWindowMs?: number;
+  providerOdds?: boolean; now?: () => number; read?: SlipCohortReader;
   store?: Pick<ReturnType<typeof createPublishedSlips>, "hourlyState" | "append">;
 }>) {
-  if (!Number.isSafeInteger(preferredKickoffWindowMs) || preferredKickoffWindowMs < bestSlipKickoffBufferMs)
-    throw new RangeError("Invalid automatic slip kickoff window.");
   const oddsEnabled = () => providerOdds && provenTrue(verifyPublicOdds);
   const storedRead = read ?? createStoredSlipCohort({ database: () => database, competitionIds: () => competitionIds, providerOdds });
 
@@ -227,21 +224,23 @@ export function createDailySlipPublisher({ database, competitionIds, verifyPubli
       priorFixtureConflicts: [...pricedFixtures].filter(id => fixtures.has(id)).length, searchLimited: cohort.searchLimited };
     const earlyReason = !canProcessAt(evaluatedAt) ? "unavailable"
       : !eligibleSelections ? cohort.forecastFixtures && !pricedFixtures.size ? "no-eligible-prices" : "no-eligible-fixtures"
-      : !selections.some(({ kickoffAt }) => kickoffAt - evaluatedAt <= preferredKickoffWindowMs) ? "release-window" : null;
+      : null;
     if (earlyReason) {
       for (const { id } of openBands) report(id, earlyReason, observed);
       const status = earlyReason === "unavailable" ? "unavailable" : earlyReason === "no-eligible-prices" ? "odds-unavailable" : "no-qualifying";
       return { day, status, eligibleSelections, searchLimited: cohort.searchLimited, bandResults: summarize() };
     }
 
+    const releaseCutoff = bestSlipFixtureWindow(day).endExclusive;
+    const releaseLookaheadMs = Math.max(0, releaseCutoff - evaluatedAt);
     // Evaluate every open band at the same clock against the same unallocated pool.
     const plans = openBands.map(({ id: band }): BandPlan => {
       const search = buildHourlyBestSlips(day, band, bestSlipAppendBatchSize, evaluatedAt, { selections }, combinations,
-        preferredKickoffWindowMs, { includeAlternatives: true });
+        releaseLookaheadMs, { includeAlternatives: true });
       return { band, search, candidates: search.alternatives ?? search.slips };
     });
-    const allocation = allocateBandSlips(plans, slot.hourAt, evaluatedAt + preferredKickoffWindowMs, stored.kickoffWindows ?? [],
-      band => buildUpcomingBestSlipProofs(day, band, evaluatedAt, selections, combinations, preferredKickoffWindowMs));
+    const allocation = allocateBandSlips(plans, slot.hourAt, releaseCutoff, stored.kickoffWindows ?? [],
+      band => buildUpcomingBestSlipProofs(day, band, evaluatedAt, selections, combinations, releaseLookaheadMs));
     let searchLimited = cohort.searchLimited;
 
     let newBands = 0, newSlips = 0, alreadyPublished = false, unavailable = false;

@@ -72,9 +72,12 @@ and continues to check every half hour. The Today view can include still
 actionable rows from the closing set with their original day and rank.
 Explicit dates continue to browse their original publications.
 
-In standalone half-hour mode, the earliest leg must be inside the release lookahead. Later legs can kick off
-through the end of the operational set, including across midnight. One bounded
-search per exact odds band considers same-book combinations across the window.
+In standalone half-hour mode, the earliest leg can start anywhere in the
+remaining operational set through its 03:00 Kampala cutoff; there is no
+six-hour first-kickoff gate. Every selected leg must still be at least 30
+minutes from kickoff at selection and commit. One bounded search per exact odds
+band considers same-book combinations across the remaining day, including
+across midnight.
 For each new slip, the current selector searches unused qualifying selections
 from the earliest remaining anchor window, then extends its prefix by successive
 30-minute windows only if required. It re-evaluates remaining selections from
@@ -89,13 +92,11 @@ record the selected and committed counts, the retained feasible alternatives
 before allocation, fixture conflicts, and why a band did not publish. Branch
 counts describe bounded search work and can include repeated branches.
 
-When a candidate reaches beyond the earliest-leg release horizon, the worker
-can compare an upcoming alternative in the same exact odds band using the stored
-verified quotes. It leaves the shared fixtures available when the alternative is
-unclaimed and has stronger win evidence, or has equal evidence with a tighter
-span. The gap to the original candidate's latest released kickoff must exceed
-the upcoming span. Each later slot makes a fresh decision from the current
-fixture and price evidence.
+All currently qualifying combinations in the remaining operational day are
+ranked together, so a later candidate competes on the same probability, exact
+odds, match-count and kickoff-proximity priorities as an earlier candidate.
+The first-kickoff horizon alone cannot defer or exclude a candidate. Each later
+slot re-evaluates current fixture and price evidence for unused matches.
 
 The first anchor, the append batch, slip snapshots and normalized original
 forecast membership commit together. Each band can commit one nonempty
@@ -294,7 +295,7 @@ unmeasured.
 | --- | --- |
 | Matches forecasts, market definitions, display and permissions | **Compliant — leave untouched.** Slip generation consumes stored fixture, forecast and quote evidence. The Matches engine, its publication cutoff, public routes and screen components remain unchanged. |
 | Automatic odds bands and price checks | **Compliant — leave untouched.** Exact odds determine membership before rounding. Same-book prices, the current rights checks, and the six public band definitions remain in force. |
-| Automatic cadence, candidate ranking and kickoff buffer | **Partially compliant — minimal fix.** The baseline already checks half-hour Kampala slots, applies the 30-minute buffer and configured release window, and ranks on a conservative bound. The stored cohort and write-time binder now reject trusted starts even while the fixture still appears scheduled. The existing featured recommendation supplies the pick qualification policy. |
+| Automatic cadence, candidate ranking and kickoff buffer | **Partially compliant — minimal fix.** The publisher checks half-hour Kampala slots, retains the 30-minute selection and commit buffer, and ranks on a conservative bound. Standalone selection searches through the remaining operational day without a six-hour first-kickoff gate; staged planning continues to use its explicitly bounded planning window. The stored cohort and write-time binder also reject trusted starts even while the fixture still appears scheduled. The existing featured recommendation supplies the pick qualification policy. |
 | Automatic fixture reuse | **Compliant — leave untouched.** The append transaction enforces daily fixture ownership across six bands, including earlier publications. Retries and simultaneous writers share the same allocation scope. |
 | Published snapshots, availability and settlement | **Partially compliant — minimal fix.** The archive already seals original legs and odds and resolves results against their original cycles. The operational projection now also uses trusted early-start evidence while the fixture is still scheduled. **Conflicting/unclear.** The app lacks bookmaker settlement evidence to establish a canceled or postponed leg's payout or effective odds. |
 | Builder filters and reuse | **Partially compliant — minimal fix.** The search already keeps reuse request-local and enforces selected bounds, markets and exact quotes. The Builder now filters closed, expired and already-started fixtures before the bounded cohort read and rechecks selected fixtures once after the search. Unaffected slips remain in the result. **Conflicting/unclear.** `0.01` is the editing step. The existing decimal-odds minimum is `1.01`, and the existing server-side pick qualification floor still applies. |

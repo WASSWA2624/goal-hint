@@ -15,7 +15,7 @@ import type { CardSnapshotPick } from "./match-card.ts";
 import type { PeriodPerformance } from "./browse-period.ts";
 import type { ContentAccess } from "./paywall.ts";
 import { bestSlipBand, bestSlipBandLimit, bestSlipExactRange, bestSlipOddsBands, dailyBestSlipBandLimit, defaultBestSlipOddsBand, type BestSlipOddsBand } from "./best-slip-odds-bands.ts";
-import { bestSlipAppendBatchSize, bestSlipFixtureWindow, bestSlipKickoffBufferMs, bestSlipPreferredKickoffWindowMs } from "./best-slip-publication-hour.ts";
+import { bestSlipAppendBatchSize, bestSlipFixtureWindow, bestSlipKickoffBufferMs } from "./best-slip-publication-hour.ts";
 import { compareSlipGenerationPriority, slipKickoffProximity, slipKickoffWindow } from "./slip-kickoff-flow.ts";
 import { slipMarketFamilies } from "./slip-markets.ts";
 import { slipProbabilityLowerBound } from "./slip-probability.ts";
@@ -156,10 +156,10 @@ function stagedBandDepths(pricesByPool: SearchPoolFixturePrices, releasedPools: 
   return { pools, teamsMin, teamsMax };
 }
 
-/** Rank combinations whose first kickoff is within the slot's release horizon. */
+/** Rank combinations across the remaining operational day unless a staged caller supplies a narrower horizon. */
 export function buildHourlyBestSlips(day: ReportingDate, band: BestSlipOddsBand, capacity: number, asOf: number,
   editorial: Omit<EditorialSlipSearch, "exclusiveMaximum" | "combinationIdentity" | "allowMixedBookmakers">, priorCombinations: ReadonlySet<string>,
-  releaseLookaheadMs = bestSlipPreferredKickoffWindowMs,
+  releaseLookaheadMs = Math.max(0, bestSlipFixtureWindow(day).endExclusive - asOf),
   options: BestSlipBandPolicy & Readonly<{ includeAlternatives?: boolean; allowMixedBookmakers?: boolean }> = {}): HourlyBestSlipResult {
   const { startInclusive, endExclusive } = bestSlipFixtureWindow(day);
   const latestFirstKickoffAt = asOf + releaseLookaheadMs;
@@ -265,9 +265,10 @@ export function buildHourlyBestSlips(day: ReportingDate, band: BestSlipOddsBand,
 
 type UpcomingBestSlipProof = Readonly<{ slip: BuiltSlip; priority: ReturnType<typeof automaticBestSlipPriority> }>;
 
-/** Find currently qualified combinations beyond the release horizon for comparison only. */
+/** Find currently qualified combinations beyond the supplied horizon for comparison only. */
 export function buildUpcomingBestSlipProofs(day: ReportingDate, band: BestSlipOddsBand, asOf: number,
-  selections: readonly SlipSelection[], priorCombinations: ReadonlySet<string>, releaseLookaheadMs = bestSlipPreferredKickoffWindowMs):
+  selections: readonly SlipSelection[], priorCombinations: ReadonlySet<string>,
+  releaseLookaheadMs = Math.max(0, bestSlipFixtureWindow(day).endExclusive - asOf)):
   Readonly<{ byFixture: ReadonlyMap<string, readonly UpcomingBestSlipProof[]>; searchLimited: boolean }> {
   const { endExclusive } = bestSlipFixtureWindow(day);
   const releaseThrough = asOf + releaseLookaheadMs;

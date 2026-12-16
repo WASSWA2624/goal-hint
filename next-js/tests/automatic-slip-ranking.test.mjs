@@ -16,12 +16,12 @@ const build = (selections, capacity = 1, asOf = midnight, priorFixtures) => buil
 const fixtureIds = (slips) => slips.map(({ selections }) => selections.map(({ fixtureId }) => fixtureId));
 const ids = (...selections) => selections.map(({ fixtureId }) => fixtureId);
 
-test('probability ranks eligible kickoff groups and the release horizon defers later fixtures', () => {
+test('probability ranks qualifying kickoff groups across the remaining operational day', () => {
   const early = [selection(1, 185, '2.00', 0.88), selection(2, 190, '2.00', 0.89)];
   const later = [selection(3, 295, '2.00', 0.94, { bookmakerId: 9 }), selection(4, 300, '2.00', 0.95, { bookmakerId: 9 })];
   const evening = [selection(5, 1100, '2.00', 0.90, { bookmakerId: 10 }), selection(6, 1110, '2.00', 0.91, { bookmakerId: 10 })];
   const offers = [evening[0], later[1], ...early, later[0], evening[1]];
-  assert.deepEqual(fixtureIds(build(offers, 3)), [ids(...later), ids(...early)]);
+  assert.deepEqual(fixtureIds(build(offers, 3)), [ids(...later), ids(...evening), ids(...early)]);
   const asOf = midnight + 900 * minute;
   const refreshed = [selection(5, 1100, '2.00', 0.90, { at: asOf, bookmakerId: 10 }),
     selection(6, 1110, '2.00', 0.91, { at: asOf, bookmakerId: 10 })];
