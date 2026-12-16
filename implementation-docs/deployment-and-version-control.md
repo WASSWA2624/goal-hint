@@ -1080,5 +1080,17 @@ to work around this incident. Qualify an exact football/publisher pair on
 staging, confirm the rollback pair and required profile settings, then run
 `--check` against both before switching the selector. Verify the following
 processing receipt, sealed plan, public append receipt, and daily audit before
-closing the release. The selector and policy-page edits in the current working
-tree are source only and are not included in the c045 deployment.
+closing the release.
+
+## Slip and policy web follow-up
+
+On 16 December, staging and production deployed the web archive at commit
+`3e4c6478` with Next build `l-7aj2-jx-nrGWzuZQHNT`. Public route checks for
+`/en/slips` returned HTTP 200 on both hosts. This web package does not install
+or approve a separate stored publisher package, and it does not resolve the
+missing reviewed pair for football release `c045a77d`. The production public
+Best Slips API returned `awaiting-publication` with zero rows for
+16 December; staging returned `odds-unavailable` with provider jobs disabled.
+The follow-up global-reranking correction now in the working tree is not in
+this web package. [Selector and incident](automatic-slips.md#shared-selector-update-and-16-december-run-incident),
+[staging](https://test.goalhint.com/en/slips), [production](https://goalhint.com/en/slips).

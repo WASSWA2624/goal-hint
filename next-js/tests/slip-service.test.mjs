@@ -258,7 +258,7 @@ test('manual builds group overnight fixtures without a hard kickoff span', async
   assert.equal(result.state, 'generated');
   assert.equal(result.data.qualifyingMatches, 4);
   assert.deepEqual(result.data.slips.map(slip => slip.selections.map(leg => leg.fixtureId)),
-    [[first.fixtureId, second.fixtureId], [third.fixtureId, fourth.fixtureId]]);
+    [[third.fixtureId, fourth.fixtureId], [first.fixtureId, second.fixtureId]]);
   assert.equal(result.searchLimited, false);
 });
 
@@ -583,17 +583,17 @@ test('custom slip pools expose partial Double Chance quotes across books without
   assert.deepEqual(slipPricesFromBookmakers(fixture, { ...current, kickoffAt: current.kickoffAt + 1000 }), []);
 });
 
-test('Build Slips selects the earlier qualified kickoff before a stronger later match', async () => {
+test('Build Slips ranks a stronger later match before an earlier lower-probability match', async () => {
   const early = record('earlier', { kickoffAt: now + 1_800_000 }, 0.65);
   const late = record('later', { kickoffAt: now + 3_600_000 }, 0.8);
   const result = await service(async parameters => page(parameters, [late, early])).query(criteria({
     markets: ['match-result'], totalMin: 200, totalMax: 200, teamsMin: 1, teamsMax: 1, slips: 1,
   }));
   assert.equal(result.state, 'generated');
-  assert.equal(result.data.slips[0].selections[0].fixtureId, 'earlier');
+  assert.equal(result.data.slips[0].selections[0].fixtureId, 'later');
 });
 
-test('Automatic Builder ranks the earliest viable window and re-evaluates unused fixtures for each slip', async () => {
+test('Automatic Builder globally ranks qualifying slips and re-evaluates unused fixtures', async () => {
   const minute = 60_000, halfHour = 30 * minute, start = Math.ceil((now + halfHour) / halfHour) * halfHour;
   const at = (id, offset, probability, price) => {
     const fixture = record(id, { kickoffAt: start + offset * minute }, probability);
@@ -613,9 +613,10 @@ test('Automatic Builder ranks the earliest viable window and re-evaluates unused
     assert.equal(result.state, 'generated');
     return result.data.slips.map(({ selections }) => selections.map(({ fixtureId }) => fixtureId));
   };
-  assert.deepEqual(pairs(disjoint), [['a', 'c'], ['b', 'later-1']]);
-  assert.deepEqual(pairs(reuse), [['a', 'c'], ['a', 'd']]);
-  assert.deepEqual(pairs(three), pairs(disjoint));
+  assert.deepEqual(pairs(disjoint), [['later-1', 'later-2'], ['a', 'c']]);
+  assert.deepEqual(pairs(reuse), [['later-1', 'later-2'], ['a', 'later-1']]);
+  assert.deepEqual(pairs(three), [['later-1', 'later-2'], ['a', 'd'], ['b', 'c']]);
+  assert.equal(new Set(pairs(three).flat()).size, 6);
 });
 
 test('Automatic Builder progressively extends windows and maximizes use of eligible disjoint fixtures', async () => {
@@ -631,7 +632,7 @@ test('Automatic Builder progressively extends windows and maximizes use of eligi
   const pairs = result => result.data.slips.map(({ selections }) => selections.map(({ fixtureId }) => fixtureId));
   assert.equal(disjoint.state, 'generated');
   assert.equal(disjoint.data.qualifyingMatches, records.length);
-  assert.deepEqual(pairs(disjoint), [['same-first', 'same-second'], ['mixed-first', 'borrowed'], ['later-partner', 'isolated']]);
+  assert.deepEqual(pairs(disjoint), [['borrowed', 'later-partner'], ['isolated', 'distant'], ['same-first', 'mixed-first']]);
   const reused = pairs(reuse);
   assert.equal(reused.length, 8);
   assert.equal(new Set(reused.map(pair => pair.join('|'))).size, reused.length);

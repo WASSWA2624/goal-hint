@@ -527,7 +527,7 @@ export type EditorialSlipSearch = Readonly<{
 
 export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRecord[], asOf: number, ranking?: SlipRanking,
   options: Readonly<{ allowPublishedFallback?: boolean; reserveCandidateFixtures?: boolean; groupByKickoff?: boolean; kickoffFirst?: boolean;
-    chronologicalKickoffs?: boolean; editorial?: EditorialSlipSearch }> = {}): SlipBuildResult {
+    chronologicalKickoffs?: boolean; generationPriority?: boolean; editorial?: EditorialSlipSearch }> = {}): SlipBuildResult {
   serializeSlipCriteria(criteria); utcInstantFromEpochMilliseconds(asOf);
   if (hasJointProbabilityBounds(criteria) && !ranking?.probability) throw new RangeError("Whole-slip probability bounds require a qualified joint estimator.");
   const range = slipCriteriaRange(criteria);
@@ -658,6 +658,7 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
   }
   const chronologicalKickoffs = options.chronologicalKickoffs === true && !options.editorial;
   const groupByKickoff = options.groupByKickoff === true && !options.editorial;
+  const generationPriority = options.generationPriority === true && !options.editorial;
   const candidateOrder = options.kickoffFirst ? (left: Candidate, right: Candidate) =>
     left.selection.kickoffAt - right.selection.kickoffAt || compareCandidates(left, right) : compareCandidates;
   candidates.sort(candidateOrder);
@@ -750,9 +751,10 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
   });
   const compareRank = compareSlips ? (left: Combination, right: Combination) => compareSlips(left.slip, right.slip)
     : (left: Combination, right: Combination) => quality(right) - quality(left) || compareCombinationPrices(left, right);
+  const compareGenerationRank = (left: Combination, right: Combination) => compareGeneration(left, right) || compareRank(left, right);
   const compareBatchPriority = options.kickoffFirst ? (left: Combination, right: Combination) =>
     compareKickoffWindows(slipKickoffWindow(left.slip), slipKickoffWindow(right.slip)) || compareQuality(left, right) : compareQuality;
-  const compare = chronologicalKickoffs ? (left: Combination, right: Combination) => compareGeneration(left, right)
+  const compare = generationPriority ? compareGenerationRank : chronologicalKickoffs ? (left: Combination, right: Combination) => compareGeneration(left, right)
     || compareRank(left, right)
     : groupByKickoff ? (left: Combination, right: Combination) => compareBatchPriority(left, right)
       || compareSlipKickoffs(left.slip, right.slip) || compareRank(left, right) : compareRank;
@@ -973,7 +975,8 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
       }
       return slips;
     }
-    const batch = compatibleBatch(combinations, limit, seed.slice(0, limit), undefined, remainingBatchNodes);
+    const batch = compatibleBatch(combinations, limit, seed.slice(0, limit), generationPriority
+      ? { compareQuality: compareGeneration, reuse: criteria.reuse } : undefined, remainingBatchNodes);
     remainingBatchNodes -= batch.nodes;
     searchLimited ||= batch.limited;
     return prior?.size && compareSlips ? batch.slips.sort(compareSlips) : batch.slips;

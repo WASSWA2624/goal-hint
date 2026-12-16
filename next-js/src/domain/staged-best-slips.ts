@@ -4,7 +4,7 @@ import { buildHourlyBestSlips } from "./best-slips.ts";
 import type { PreMatchBatchWindow } from "./pre-match-batch.ts";
 import type { BuiltSlip, SlipSelection } from "./slip-builder.ts";
 import type { UtcInstant } from "./calendar.ts";
-import { buildSuccessiveKickoffSlips, groupSlipKickoffs } from "./slip-kickoff-flow.ts";
+import { buildSuccessiveKickoffSlips, groupSlipKickoffs, slipKickoffWindowStart } from "./slip-kickoff-flow.ts";
 import { isEditorialSlipOfferFresh } from "./slip-quote.ts";
 
 type StagedSearch = Readonly<{
@@ -22,7 +22,7 @@ const interval = bestSlipPublicationIntervalMs;
 const maximumBandSearchNodes = 15_000;
 const emptyCombinations: ReadonlySet<string> = new Set();
 
-/** Plan one slip per eligible band and kickoff window from the batch's verified official offers. */
+/** Plan a globally ranked disjoint batch per eligible band from the verified official offers. */
 export function buildStagedBestSlips({ window, asOf, selections, oddsBands, priorFixtures, priorCombinations,
   hasTime, legacyRules = false }: StagedSearch) {
   const { date, firstKickoffAt, endKickoffExclusive } = window;
@@ -58,6 +58,24 @@ export function buildStagedBestSlips({ window, asOf, selections, oddsBands, prio
 
   for (const { batch, usedFixtures, combinations } of bands) {
     if (!hasTimeRemaining()) break;
+    if (!legacyRules) {
+      // Score every successive kickoff window together so a weaker early slip cannot outrank a stronger later one.
+      const found = buildHourlyBestSlips(date, batch.oddsBand, stagedBestSlipBandCapacity, asOf, {
+        selections: eligible, priorFixtures: usedFixtures,
+        maximumSearchNodes: maximumBandSearchNodes, shouldContinue: hasTimeRemaining,
+      }, combinations, endKickoffExclusive - asOf, { independentBands: true, allowMixedBookmakers: true });
+      batch.slips.push(...found.slips);
+      batch.searchLimited ||= found.searchLimited;
+      searchLimited ||= found.searchLimited;
+      for (const slip of found.slips) {
+        for (const { fixtureId } of slip.selections) usedFixtures.add(fixtureId);
+        const anchor = slipKickoffWindowStart(slip.selections[0]!.kickoffAt, firstKickoffAt);
+        const stats = windowStats.get(anchor);
+        if (stats) stats.slips++;
+      }
+      if (!hasTimeRemaining()) timedOut = true;
+      continue;
+    }
     let remainingWork = maximumBandSearchNodes;
     const result = buildSuccessiveKickoffSlips<SlipSelection, BuiltSlip>(eligible, {
       kickoffAt: ({ kickoffAt }) => kickoffAt,

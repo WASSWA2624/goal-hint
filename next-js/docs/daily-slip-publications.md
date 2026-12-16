@@ -9,27 +9,32 @@ account erasure. Personal saved slips retain their separate privacy lifecycle.
 
 ### Shared source selector and production incident (16 December 2026)
 
-Staged Best Slips and Builder now share a successive-window selector. It groups
-eligible selections into 30-minute kickoff windows, starts from the earliest
-window that still has an unused qualifying fixture, and widens the prefix by
-one window only when no combination qualifies yet. Every new slip re-evaluates
-all unused qualifying selections, including remaining picks from earlier
-windows that have already supplied slips. Combination priority is combined win
-probability, exact total odds, fewer matches, then kickoff proximity. Current
-quote, qualification, daily allocation, band capacity, reuse, deadline, and
-bounded-search rules still constrain the result. [Shared helper](../src/domain/slip-kickoff-flow.ts),
+Staged Best Slips groups the accepted day's selections into successive
+30-minute kickoff windows and evaluates the full 03:00–02:59 Kampala set in
+one bounded search per odds band. Builder applies the same shared generation
+priority to its full eligible cohort and requested filters. Each result batch
+is globally ranked by combined win probability, exact total odds, fewer matches,
+then kickoff proximity, with fixture reuse controlled by the existing mode.
+Unused picks from every window remain eligible until selected. Current quote,
+qualification, daily allocation, band capacity, reuse, deadline, and search
+bounds still apply. [Shared priority](../src/domain/slip-kickoff-flow.ts),
 [staged planner](../src/domain/staged-best-slips.ts), [Builder](slip-builder.md).
 
 The 16 December production run did not reach planning: the active football
 revision had no reviewed package in the private publisher-pair register, so the
 publisher launcher refused to start. Production logs recorded an incomplete
 process and then a deadline. The date had no sealed plan and no appended slips.
-Same-day recovery requires that original plan and cannot synthesize one after
-cutoff. The source selector update is not yet a hosted release. Qualify and
-register a matching publisher before the next football selector change; verify
-the pair with `--check`, then independently confirm the next processing receipt,
-sealed plan, append receipt, and daily audit. Preserve the fail-closed pairing
-and recovery checks.
+The live production API returns `awaiting-publication` with zero rows for that
+date. Same-day recovery requires the original plan and cannot synthesize one
+after cutoff. The web archive and policy pages are live, but the separate
+publisher package and reviewed pair are not. The follow-up global-reranking
+correction in the current checkout is not deployed. Production approval for
+public football rights, quality qualification and release approval is still
+needed; staging's disabled provider scope also prevents operational
+qualification. After those gates are satisfied, register and check the exact
+candidate and rollback pairs, then verify the next processing receipt, sealed
+plan, append receipt, and daily audit. Preserve the fail-closed pairing and
+recovery checks.
 
 `createDailySlipPublisher` reads the stored Matches forecasts and exact featured
 picks in kickoff order. It follows a bounded kickoff cursor. The selector checks

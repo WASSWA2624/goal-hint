@@ -29,11 +29,11 @@ test('the daily sweep covers 48 half-hour windows, respects the band cap and exc
   assert.deepEqual(plan([...outer, ...slate.toReversed()], options), result);
 });
 
-test('each new automatic slip reuses every still-unused pick from an earlier generated window', () => {
+test('each new automatic slip globally ranks every still-unused pick', () => {
   const first = [priced(1, 0, { odds: '6.00', probability: 0.98 }), priced(2, 1, { odds: '7.00', probability: 0.96 })];
   const later = priced(3, 60, { odds: '6.00', probability: 0.99 });
   const result = plan([later, ...first], { oddsBands: ['5-10'] });
-  assert.deepEqual(result.batches[0].slips.map(ids), [[first[0].fixtureId], [first[1].fixtureId], [later.fixtureId]]);
+  assert.deepEqual(result.batches[0].slips.map(ids), [[later.fixtureId], [first[0].fixtureId], [first[1].fixtureId]]);
   assert.deepEqual(result.windows.slice(0, 3).map(({ slips }) => slips), [2, 0, 1]);
 });
 
@@ -92,12 +92,12 @@ test('daily generation checks all four supported ranges and ignores explicitly r
   ]);
 });
 
-test('each band searches its own current window before borrowing from the immediately following window', () => {
+test('each band globally ranks its own qualifying slips across kickoff windows', () => {
   const early = [priced(1, 0, { odds: '3.00', probability: 0.96 }), priced(2, 1, { odds: '3.00', probability: 0.97 })];
   const later = [priced(3, 30, { odds: '6.00', probability: 0.99 }), priced(4, 40, { odds: '1.30', probability: 0.88 })];
   const result = plan([...later, ...early], { oddsBands: ['5-10', '10-20'] });
   assert.deepEqual(result.batches.map(({ oddsBand }) => oddsBand), ['5-10', '10-20']);
-  assert.deepEqual(result.batches[0].slips.map(ids), [early.map(({ fixtureId }) => fixtureId), [later[0].fixtureId]]);
+  assert.deepEqual(result.batches[0].slips.map(ids), [[later[0].fixtureId], early.map(({ fixtureId }) => fixtureId)]);
   assert.deepEqual(result.batches[1].slips.map(ids), [[early[1].fixtureId, later[0].fixtureId]]);
   assert.deepEqual(result.windows.slice(0, 2).map(({ slips }) => slips), [2, 1]);
 });
@@ -121,7 +121,7 @@ test('a later-only combination must wait for its own anchor', () => {
   assert.deepEqual(result.windows.slice(0, 3).map(({ slips }) => slips), [0, 0, 1]);
 });
 
-test('rolling borrowing chooses strength within the first viable prefix and keeps its original anchor', () => {
+test('rolling generation chooses the strongest unused qualifying combinations globally', () => {
   const anchor = priced(1, 10, { odds: '3.00' });
   const weak = priced(2, 60, { odds: '3.00', probability: 0.7 });
   const strong = priced(3, 80, { odds: '3.00', probability: 0.8 });
@@ -129,7 +129,7 @@ test('rolling borrowing chooses strength within the first viable prefix and keep
   const options = { oddsBands: ['5-10'] };
   const picks = [strongest, strong, anchor, weak];
   const result = plan(picks, options);
-  assert.deepEqual(result.batches[0].slips.map(ids), [[anchor.fixtureId, strong.fixtureId], [weak.fixtureId, strongest.fixtureId]]);
+  assert.deepEqual(result.batches[0].slips.map(ids), [[strong.fixtureId, strongest.fixtureId], [anchor.fixtureId, weak.fixtureId]]);
   assert.deepEqual(result.windows.slice(0, 5).map(({ slips }) => slips), [1, 0, 1, 0, 0]);
   assert.deepEqual(plan(picks, { ...options, legacyRules: true }).batches[0].slips.map(ids), [[weak.fixtureId, strong.fixtureId]]);
 });
