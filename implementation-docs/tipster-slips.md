@@ -1,0 +1,139 @@
+# Tipster Slips
+
+## Source implementation
+
+This document describes repository source added by plan 314. The feature is not
+deployed by this change, the `20261216150000_tipster_slips` migration has not
+been applied, and there is no production verification for these routes. The
+default migration policy limits free slips to authenticated members. The owner
+can switch that audience and configure reapplication, publication limits,
+price bounds and increments, earnings clearing days, and minimum payout.
+Applications are free; the stored application-fee field is future-facing and
+is not collected.
+
+## Approval and creator identity
+
+An authenticated member submits a nickname and private MTN/Airtel payout
+details through Account → Tipster. The owner reviews applications at
+`/admin/tipsters`, can approve or reject with a reason, suspend or restore an
+approved account, and mark payout details verified. Payout verification is an
+owner review; no mobile-money identity verification provider is connected.
+Application events and owner actions are recorded. Approved accounts receive
+a permanent random `KT` code. Ownership and all mutations use account IDs.
+
+An approved creator can edit the nickname and payout details. Changing payout
+provider, phone or account-holder name clears verification. Payout details are
+visible to the account owner and authorized administrators only. Reapplication
+after rejection is controlled by the owner setting. Suspended creators cannot
+save or publish through the approved-owner service.
+
+## Manual publication
+
+`/en/builder` keeps Auto Build as its default. `/en/builder?mode=manual` adds
+Manual Build for approved tipsters. Fixture search uses scheduled future
+`FootballFixture` rows and shared market outcomes. Supported explicit markets
+are match result, double chance, 2.5 total goals, and both teams to score. One
+outcome per fixture is enforced. Odds are copied only from non-stale existing
+`FixtureOddsPrice` rows; missing prices remain unavailable and do not enter a
+total. Publication rechecks the fixtures, price policy, future kickoff and
+Kampala calendar-day limit in a profile-locked transaction.
+
+Draft JSON is mutable and can be edited or deleted by its creator. Publication
+creates an append-only `TipsterSlipPublication` and immutable ordered
+`TipsterSlipSelection` rows with a copied team, competition, kickoff, market,
+outcome, price and price amount. A published slip cannot be deleted or edited.
+Owner moderation can hide or suspend it while preserving confirmed buyer
+access. The default allowance is three publications per Africa/Kampala day;
+the profile lock prevents concurrent requests from bypassing the cap.
+
+## Discovery, privacy and settlement
+
+`/en/slips` retains its existing Goal Hint Slips source. The Tipster Slips source
+adds search by nickname, tipster code or slip code; settlement status cards;
+settled-in-period performance for 7, 15, 30, 90 days or all time; and recent,
+win-rate or low-price ordering. The list returns published metadata only.
+`GET /api/tipster-slips/{code}` returns selections only for the creator, a
+confirmed buyer account, a free slip allowed by policy, or a signed-in member
+under the default free audience. Otherwise the response contains
+`selections: null`; metadata does not include fixture names or picks. API
+responses are private no-store. A copied URL never grants paid access. The six
+status totals in this feed describe slips currently loaded for its search;
+the interface labels that scope. Non-recent sorting is limited to the first
+40-result response.
+
+Slip and creator performance comes from the existing result settlement
+function and the immutable published selections. A definitive losing leg loses
+the slip even if another leg is unresolved; otherwise unresolved legs remain
+pending. Void and cancelled legs are neutral beside graded legs; an all-void
+slip is void, and a slip with only void/cancelled legs is cancelled when any
+leg was cancelled. Win rate uses only won and lost slips. Its period uses the
+last verified settlement time. Average total odds
+use saved publication odds from won/lost slips and exclude missing odds. The
+current implementation reads at most 2,000 published slips per matched
+tipster for a performance read and does not cache or maintain a settlement
+aggregate; higher-volume results need a bounded aggregate before production
+scale. Fixture picks use the shared odds reader, which honors the public-odds
+setting and current odds-state freshness; unavailable or stale quotes remain
+null and never contribute to total odds.
+
+## Individual checkout and ledger
+
+Paid slips are purchased separately from subscriptions. The authenticated
+buyer chooses their registered account phone or enters another Uganda phone;
+the form never asks for a Mobile Money network. The Flutterwave authorization
+redirect handles provider PIN/approval. The payer phone does not establish
+ownership: the pending purchase is bound to the buyer account, and selections
+unlock only after the shared webhook or signed return path verifies the
+Flutterwave transaction server-side. The reference, UGX currency, exact amount
+and optional charged amount are checked. Duplicate webhook and return reads
+cannot grant a second entitlement or sale credit. A buyer can find confirmed
+purchases under Account Overview after subscription access ends.
+
+Confirmed gross sales create append-only tipster and platform ledger entries.
+The stored policy defaults to 60% of gross for the tipster and 40% for Goal
+Hint. Tipster earnings are pending for the configured clearing period; a
+dashboard read releases eligible entries to available. It is not a scheduled
+release job, so pending entries may remain until the creator opens the
+dashboard. The Flutterwave verification response currently used here does not
+return an exact processor fee. Platform ledger rows therefore keep the fee and
+net amount unknown (`null`); they do not assume 3%.
+
+Creators can request any amount up to cleared available earnings after the
+owner has verified payout details. A profile lock protects concurrent requests
+and active requests reserve funds. Admin transitions are requested → approved
+→ processing → paid, with failure/cancellation paths. The owner must enter a
+transaction reference before marking a payout paid. The application does not
+send the payout itself or independently confirm the disbursement. Verified
+charge reversals revoke the purchase and append tipster/platform adjustments;
+recovery beyond remaining sale funds is kept as a pending ledger debit to avoid
+making available funds negative. Refund initiation and legal refund handling
+are not implemented here.
+
+## Routes, storage and verification
+
+| Route | Access and behavior |
+| --- | --- |
+| `GET /api/tipster-slips` | Public published metadata, search and performance. |
+| `GET /api/tipster-slips/fixtures` | Public scheduled fixture and market-price search; returns fixture market options, not creator picks. |
+| `GET /api/tipster-slips/{code}` | Public metadata; pick projection is permission-gated server-side. |
+| `GET/POST /api/account/tipster` | Authenticated account application, creator dashboard, purchased slips, draft, purchase and payout actions. Writes require same-origin checks. |
+| `GET/POST /api/admin/tipsters` | Existing admin guard; application review, payout transitions, policy changes and moderation. |
+
+The migration adds applications and append-only application events, permanent
+profiles, mutable drafts, immutable publications/selections, account-bound
+purchases, tipster and platform ledgers, payout requests and singleton policy
+settings. `TipsterAuditEvent`, profile identity and financial ledger rows have
+database append-only or immutable triggers. The Prisma client is generated by
+`npm run db:generate`.
+
+Verified locally for this source change: schema validation and client
+generation, TypeScript compilation, focused domain tests for price policy,
+missing odds, selection privacy projection, settlement, 60/40 splits and
+payout transitions, admin-route guard tests, the shared theme-token audit, and
+the theme SSR fixture. No Tipster database integration, Flutterwave
+sandbox/live, feature-specific light/dark or mobile rendering, migration
+deployment or production test has been run. Remaining release work includes
+applying the migration, provider checkout verification, payment/refund policy
+review, feature-specific theme and mobile render checks, and integration tests
+for concurrency, webhook replay, purchase ownership, settlement and payout
+recovery.

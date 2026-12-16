@@ -201,6 +201,7 @@ model FootballFixture {
   liveMatchSnapshots    LiveMatchSnapshot[]
   historyDetailState    FootballHistoryDetailState?
   publishedSlipLegs     PublishedSlipLeg[]
+  tipsterSlipSelections TipsterSlipSelection[]
   id                    String                        @id @default(uuid()) @db.Char(36)
   resultState           FixtureResultState?
   results               FixtureResult[]
@@ -2010,6 +2011,9 @@ model MemberAccount {
   notifications    MemberNotification[]
   referralCredits  ReferralCredit[]
   communicationDeliveries CommunicationDelivery[]
+  tipsterApplication TipsterApplication?
+  tipsterProfile TipsterProfile?
+  tipsterPurchases TipsterSlipPurchase[] @relation("TipsterBuyer")
 
   @@index([autoRenew])
   @@index([autoRenewPlanId])
@@ -2033,6 +2037,225 @@ model MemberNotification {
   @@index([accountId, dismissedAt, withdrawnAt, occurredAt, id], map: "MemberNotification_feed_idx")
   @@index([accountId, readAt, dismissedAt, withdrawnAt], map: "MemberNotification_unread_idx")
   @@index([occurredAt])
+}
+
+// Creator identity is account-bound. Payout details are private and are never part of public reads.
+model TipsterApplication {
+  id                    String   @id @db.Char(36)
+  accountId             String   @unique @db.Char(36)
+  status                String   @default("not_applied") @db.VarChar(16)
+  nickname              String?  @db.VarChar(48)
+  payoutProvider        String?  @db.VarChar(24)
+  payoutPhone           String?  @db.VarChar(15)
+  payoutAccountHolder   String?  @db.VarChar(100)
+  payoutVerifiedAt      DateTime? @db.DateTime(3)
+  payoutVerifiedBy      String?  @db.Char(36)
+  submittedAt           DateTime? @db.DateTime(3)
+  decidedAt             DateTime? @db.DateTime(3)
+  decidedBy             String?  @db.Char(36)
+  decisionReason        String?  @db.VarChar(500)
+  account               MemberAccount @relation(fields: [accountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  profile               TipsterProfile?
+  events                TipsterApplicationEvent[]
+
+  @@index([status, submittedAt])
+}
+
+model TipsterApplicationEvent {
+  id            String   @id @db.Char(36)
+  applicationId String   @db.Char(36)
+  action        String   @db.VarChar(24)
+  actorId       String?  @db.Char(36)
+  reason        String?  @db.VarChar(500)
+  createdAt     DateTime @db.DateTime(3)
+  application  TipsterApplication @relation(fields: [applicationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([applicationId, createdAt])
+}
+
+model TipsterAuditEvent {
+  id        String   @id @db.Char(36)
+  accountId String   @db.Char(36)
+  actorId   String?  @db.Char(36)
+  action    String   @db.VarChar(32)
+  subjectId String?  @db.Char(36)
+  details   Json?
+  createdAt DateTime @db.DateTime(3)
+
+  @@index([accountId, createdAt])
+  @@index([action, createdAt])
+  @@index([subjectId])
+}
+
+model TipsterProfile {
+  id            String   @id @db.Char(36)
+  applicationId String   @unique @db.Char(36)
+  accountId     String   @unique @db.Char(36)
+  code          String   @unique @db.VarChar(32)
+  createdAt     DateTime @db.DateTime(3)
+  application   TipsterApplication @relation(fields: [applicationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  account       MemberAccount @relation(fields: [accountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  slips         TipsterSlip[]
+  ledger        TipsterLedgerEntry[]
+  payouts       TipsterPayoutRequest[]
+
+  @@index([code])
+}
+
+// Draft JSON is mutable. Published terms and picks live in a separate append-only publication snapshot.
+model TipsterSlip {
+  id         String   @id @db.Char(36)
+  profileId  String   @db.Char(36)
+  code       String   @unique @db.VarChar(24)
+  status     String   @default("draft") @db.VarChar(16)
+  draftJson  Json
+  moderatedAt DateTime? @db.DateTime(3)
+  moderatedBy String? @db.Char(36)
+  moderationReason String? @db.VarChar(500)
+  createdAt  DateTime @db.DateTime(3)
+  updatedAt  DateTime @db.DateTime(3)
+  profile    TipsterProfile @relation(fields: [profileId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  publication TipsterSlipPublication?
+  purchases  TipsterSlipPurchase[]
+
+  @@index([profileId, status, updatedAt])
+  @@index([status, updatedAt])
+}
+
+model TipsterSlipPublication {
+  slipId          String   @id @db.Char(36)
+  priceUgx        Int      @db.UnsignedInt
+  totalOdds       Decimal? @db.Decimal(10, 4)
+  selectionCount  Int      @db.UnsignedSmallInt
+  snapshotJson    Json
+  integrity       String   @db.Char(64)
+  publishedAt     DateTime @db.DateTime(3)
+  slip            TipsterSlip @relation(fields: [slipId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  selections      TipsterSlipSelection[]
+
+  @@index([publishedAt])
+}
+
+model TipsterSlipSelection {
+  id              String   @id @db.Char(36)
+  slipId          String   @db.Char(36)
+  position        Int      @db.UnsignedSmallInt
+  fixtureId       String   @db.Char(36)
+  kickoffAt       DateTime @db.DateTime(3)
+  homeTeam        String   @db.VarChar(100)
+  awayTeam        String   @db.VarChar(100)
+  competition     String   @db.VarChar(160)
+  marketFamily    String   @db.VarChar(32)
+  outcome         String   @db.VarChar(32)
+  line            Decimal? @db.Decimal(6, 2)
+  oddsDecimal     Decimal? @db.Decimal(10, 4)
+  probability     Decimal? @db.Decimal(7, 6)
+  publication     TipsterSlipPublication @relation(fields: [slipId], references: [slipId], onDelete: Restrict, onUpdate: Restrict)
+  fixture         FootballFixture @relation(fields: [fixtureId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([slipId, position])
+  @@index([fixtureId])
+}
+
+model TipsterSlipPurchase {
+  id                   String   @id @db.Char(36)
+  accountId            String   @db.Char(36)
+  slipId               String   @db.Char(36)
+  amountUgx            Int      @db.UnsignedInt
+  status               String   @default("pending") @db.VarChar(16)
+  payerRoute           String   @db.VarChar(10)
+  payerPhone           String   @db.VarChar(15)
+  requestKey           String   @unique @db.Char(36)
+  providerTransactionId String? @unique @db.VarChar(40)
+  checkoutUrl          String?  @db.VarChar(255)
+  checkoutLease        String?  @db.Char(36)
+  checkoutLeaseUntil   DateTime? @db.DateTime(3)
+  transactionRef       String?  @db.VarChar(40)
+  termsVersion         String   @db.VarChar(24)
+  acceptedAt           DateTime @db.DateTime(3)
+  createdAt            DateTime @db.DateTime(3)
+  confirmedAt          DateTime? @db.DateTime(3)
+  account              MemberAccount @relation("TipsterBuyer", fields: [accountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  slip                 TipsterSlip @relation(fields: [slipId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  ledgerEntries        TipsterLedgerEntry[]
+  platformLedger       TipsterPlatformLedgerEntry[]
+
+  @@index([status, createdAt])
+  @@index([accountId, slipId, createdAt])
+}
+
+// Signed deltas keep balances reconstructable. Pending, available and paid-out are separate buckets.
+model TipsterLedgerEntry {
+  id          String   @id @db.Char(36)
+  profileId   String   @db.Char(36)
+  purchaseId  String?  @db.Char(36)
+  payoutId    String?  @db.Char(36)
+  kind        String   @db.VarChar(24)
+  bucket      String   @db.VarChar(16)
+  amountUgx   Int
+  feeUgx      Int      @default(0) @db.UnsignedInt
+  providerRef String?  @db.VarChar(64)
+  createdAt   DateTime @db.DateTime(3)
+  profile     TipsterProfile @relation(fields: [profileId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  purchase    TipsterSlipPurchase? @relation(fields: [purchaseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  payout      TipsterPayoutRequest? @relation(fields: [payoutId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([profileId, kind, providerRef])
+  @@index([profileId, bucket, createdAt])
+  @@index([purchaseId])
+}
+
+// Goal Hint's 40% gross share, net of a provider fee only when the actual fee is confirmed.
+model TipsterPlatformLedgerEntry {
+  id                    String   @id @db.Char(36)
+  purchaseId            String   @db.Char(36)
+  kind                  String   @db.VarChar(16)
+  grossShareUgx         Int
+  providerFeeUgx        Int?
+  providerFeeVerifiedAt DateTime? @db.DateTime(3)
+  netUgx                Int?
+  providerRef           String   @unique @db.VarChar(64)
+  createdAt             DateTime @db.DateTime(3)
+  purchase              TipsterSlipPurchase @relation(fields: [purchaseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([purchaseId, createdAt])
+  @@index([createdAt])
+}
+
+model TipsterPayoutRequest {
+  id             String   @id @db.Char(36)
+  profileId      String   @db.Char(36)
+  amountUgx      Int      @db.UnsignedInt
+  recipient      String   @db.VarChar(15)
+  provider       String   @db.VarChar(24)
+  status         String   @default("requested") @db.VarChar(16)
+  requestedAt    DateTime @db.DateTime(3)
+  decidedAt      DateTime? @db.DateTime(3)
+  decidedBy      String?  @db.Char(36)
+  transactionRef String?  @db.VarChar(64)
+  reason         String?  @db.VarChar(500)
+  profile        TipsterProfile @relation(fields: [profileId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  ledgerEntries  TipsterLedgerEntry[]
+
+  @@index([status, requestedAt])
+  @@index([profileId, requestedAt])
+}
+
+model TipsterSettings {
+  id                       Int      @id @db.UnsignedTinyInt
+  applicationsEnabled      Boolean  @default(true)
+  reapplicationEnabled     Boolean  @default(false)
+  applicationFeeUgx        Int      @default(0) @db.UnsignedInt
+  freeAccessPolicy         String   @default("members") @db.VarChar(16)
+  dailyPublishLimit        Int      @default(3) @db.UnsignedSmallInt
+  minimumPriceUgx          Int      @default(0) @db.UnsignedInt
+  priceIncrementUgx        Int      @default(500) @db.UnsignedInt
+  maximumPriceUgx          Int      @default(100000) @db.UnsignedInt
+  tipsterShareBasisPoints  Int      @default(6000) @db.UnsignedSmallInt
+  clearingDays             Int      @default(7) @db.UnsignedSmallInt
+  minimumPayoutUgx          Int      @default(0) @db.UnsignedInt
+  updatedAt                DateTime @db.DateTime(3)
+  updatedBy                String?  @db.Char(36)
 }
 
 // One registration identity per canonical phone digest, retained without its number.

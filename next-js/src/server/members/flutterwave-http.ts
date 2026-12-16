@@ -67,12 +67,13 @@ export function createFlutterwaveWebhookHandler({
       try { payload = JSON.parse(new TextDecoder().decode(bytes)); }
       catch { return invalid(); }
       const type = event.safeParse(payload);
-      if (type.success && type.data.event !== "charge.completed") return json({ received: true });
+      if (type.success && !type.data.event.startsWith("charge.")) return json({ received: true });
       const payment = type.success ? charge.safeParse(payload) : directCharge.safeParse(payload);
       if (!payment.success) return invalid(payload);
-      const checkout = (await services()).checkout;
-      if (!checkout) return empty(503);
-      await checkout.reconcileFlutterwave(payment.data.reference, payment.data.id);
+      const resolved = await services();
+      if (!resolved.checkout && !resolved.tipsters) return empty(503);
+      const matched = await resolved.checkout?.reconcileFlutterwave(payment.data.reference, payment.data.id);
+      if (!matched) await resolved.tipsters?.reconcileFlutterwave(payment.data.reference, payment.data.id);
       return json({ received: true });
     } catch (error) {
       return empty(error instanceof BodyDeadlineError ? 408 : 503);
@@ -91,15 +92,21 @@ export function createFlutterwaveReturnHandler(services: MemberServicesSource = 
     const txRef = query.get("tx_ref"), transaction = query.get("transaction_id");
     if (txRef !== null && txRef !== reference || transaction !== null && !flutterwaveTransactionId.safeParse(transaction).success)
       return empty(400);
-    let result: { requestId: string; status: string } | null = null;
+    let result: { requestId: string; status: string; tipsterSlipCode?: string } | null = null;
     try {
-      const { checkout, config } = await services();
+      const { checkout, tipsters, config } = await services();
       if (!validFlutterwaveReturn(reference, returnTo, state, config.key, topUp)) return empty(403);
       if (checkout) {
         try { result = await checkout.reconcileFlutterwave(reference, transaction ?? undefined); }
         catch { /* The status page can reconcile a transient provider failure. */ }
       }
+      if (!result && tipsters) {
+        try { result = await tipsters.reconcileFlutterwave(reference, transaction ?? undefined); }
+        catch { /* The slip page can reconcile a transient provider failure. */ }
+      }
     } catch { return empty(503); }
+    if (result?.tipsterSlipCode && /^TS[A-F0-9]{16}$/u.test(result.tipsterSlipCode))
+      return redirect(`/en/slips?source=tipster&slip=${result.tipsterSlipCode}`);
     // Standard can report an abandoned checkout as failed with only the reference.
     // Browser status supplies UI guidance. Reconciliation uses provider verification.
     const status = query.get("status");

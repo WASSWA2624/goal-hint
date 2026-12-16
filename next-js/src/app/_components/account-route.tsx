@@ -15,6 +15,7 @@ import { AccountNotifications } from "@/components/members/account-notifications
 import { AccountActivity } from "@/components/members/account-activity";
 import { AccountReferrals, AccountReferralSummary } from "@/components/members/account-referrals";
 import { AccountReferralReviews } from "@/components/members/account-referral-reviews";
+import { PurchasedTipsterSlips, TipsterAccount } from "@/components/members/tipster-account";
 import { AccountVerificationForm, LegacyPasswordCodeForm } from "@/components/members/account-verification";
 import { ApprovalRefresh } from "@/components/members/payment-status";
 import { Stack } from "@/components/ui/layout";
@@ -218,8 +219,10 @@ export function createAccountRoute({ services = getMemberServices, plans = readP
                   <AccountActionLink href={accountSectionHref(locale, "phone", returnTo)} prefetch={false}>{messages.text("account.changePhone")}</AccountActionLink>
                   <AccountActionLink href={accountSectionHref(locale, "password", returnTo)} prefetch={false}>{messages.text("account.changePassword")}</AccountActionLink>
                   <AccountActionLink href={accountSectionHref(locale, "devices", returnTo)} prefetch={false}>{messages.text("account.manageDevices")}</AccountActionLink>
+                  <AccountActionLink href={accountSectionHref(locale, "tipster", returnTo)} prefetch={false}>Become a Tipster</AccountActionLink>
                 </AccountSectionActions>
               </AccountPanel>
+              <PurchasedTipsterSlips />
             </>}
             {section === "subscription" && queued.length > 0 && <AccountPanel title={messages.text("account.nextPackages")}>
               {queued.map(code => <AccountFacts key={code.id} $columns={3}>
@@ -245,6 +248,7 @@ export function createAccountRoute({ services = getMemberServices, plans = readP
             {section === "notifications" && <AccountNotifications key={`${member.accountId}:${notificationBefore ?? ""}`}
               locale={locale} initial={notifications} returnTo={returnTo} before={notificationBefore} />}
             {section === "activity" && <AccountActivity locale={locale} dashboard={dashboard} />}
+            {section === "tipster" && <TipsterAccount />}
         </>;
       }
       return <PublicShell locale={locale} showAccount workspace>

@@ -4,6 +4,8 @@
 
 Each package buys a fixed period of account access and unlocks the same features. Members can authorize a Mobile Money charge through the configured automatic checkout provider or buy the period using wallet credit. Wallet auto-renewal is separate and opt-in. **Account → Subscription** shows the current and queued periods. The account has the same entitlement on the web and in the Flutter shell. [Account](../next-js/src/app/_components/account-route.tsx), [Subscribe](../next-js/src/app/_components/subscribe-route.tsx), [Flutter host](../flutter/lib/web/web_app_shell.dart), [payments](payments.md).
 
+Individual Tipster Slip purchases are a separate account-bound entitlement: a subscription does not unlock paid Tipster selections, and a confirmed slip purchase does not start or extend a subscription. Purchased Tipster Slips remain available in Account Overview after membership access expires. The Tipster purchase and payment behavior in source has not been deployed. [Tipster access rules](tipster-slips.md), [purchase reconciliation](payments.md#individual-tipster-slip-purchases).
+
 ## Current implementation
 
 ### Packages and prices

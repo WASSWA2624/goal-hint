@@ -46,6 +46,7 @@ export function subscriptionReturnPath(value: unknown): string | null {
   const slips = bestSlipsHref();
   if (value === "/en/best-slips") return slips;
   if ([localePath(), memberHomePath, slips, builderHref()].includes(value)) return value;
+  if (/^\/en\/slips\?source=tipster&slip=TS[A-F0-9]{16}$/u.test(value)) return value;
   const browse = subscriptionBrowseReturn(value);
   if (browse) return browse;
   const published = /^\/en\/(?:slips|best-slips)\/(\d{4}-\d{2}-\d{2})\/([1-9]\d{0,10})$/u.exec(value);

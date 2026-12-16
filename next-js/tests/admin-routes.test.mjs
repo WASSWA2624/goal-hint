@@ -81,8 +81,8 @@ test("account verification, recovery and trial activation use their protected me
   }
 });
 
-test("the scan sees the admin shell, sign-in and sign-out, and the Plans and Settings pages and routes", () => {
-  for (const page of ["src/app/(owner)/admin/page.tsx", "src/app/(owner)/admin/plans/page.tsx", "src/app/(owner)/admin/settings/page.tsx", "src/app/(owner)/admin/payments/page.tsx", "src/app/(owner)/admin/codes/page.tsx", "src/app/(owner)/admin/users/page.tsx", "src/app/(owner)/admin/audit/page.tsx"]) assert.ok(pages.includes(page), pages.join());
+test("the scan sees the admin shell, sign-in and sign-out, and the Plans, Settings and Tipsters pages and routes", () => {
+  for (const page of ["src/app/(owner)/admin/page.tsx", "src/app/(owner)/admin/plans/page.tsx", "src/app/(owner)/admin/settings/page.tsx", "src/app/(owner)/admin/payments/page.tsx", "src/app/(owner)/admin/codes/page.tsx", "src/app/(owner)/admin/users/page.tsx", "src/app/(owner)/admin/audit/page.tsx", "src/app/(owner)/admin/tipsters/page.tsx"]) assert.ok(pages.includes(page), pages.join());
   for (const route of [loginRoute, signOutRoute, plansRoute, settingsRoute]) assert.ok(routes.includes(route), routes.join());
 });
 

@@ -19,6 +19,7 @@ import { pageMetadata } from "@/server/seo/metadata";
 import { ServerThemeUntilHydrated } from "@/styles/provider";
 import { getShellInstant, PublicShell } from "./public-shell";
 import { slipConfigurationIdSchema } from "@/domain/slip-configurations";
+import { BuilderModeSwitch, TipsterManualBuilder } from "@/components/slips/tipster-manual-builder";
 
 type Props = Readonly<{ params: Promise<{ locale: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }>;
 type BuilderDraft = Omit<ComponentProps<typeof SlipBuilder>, "result" | "entryState" | "premiumOnly" | "signedIn">;
@@ -60,6 +61,13 @@ export function createSlipsRoute({ read = readPublicSlipBuild, instant = getShel
       const [{ locale }, rawQuery, at] = await Promise.all([params, searchParams, instant()]);
       const today = getReportingDate(at);
       const { configuration, ...query } = rawQuery;
+      if (query.mode === "manual") {
+        const draftId = slipConfigurationIdSchema.safeParse(query.draft).success ? query.draft as string : undefined;
+        return <PublicShell locale={locale} today={today} current="slips" app compact>
+          <BuilderModeSwitch manualSelected />
+          <TipsterManualBuilder {...(draftId ? { draftId } : {})} />
+        </PublicShell>;
+      }
       const configurationId = slipConfigurationIdSchema.safeParse(configuration).success ? configuration as string : null;
       const initialInputs: SlipInputs = {};
       for (const field of slipInputFields) {
@@ -117,6 +125,7 @@ export function createSlipsRoute({ read = readPublicSlipBuild, instant = getShel
         ...(initialMarkets ? { initialMarkets } : {}) };
       return <PublicShell showAccount locale={locale} today={today} current="slips" app compact>
         <SlipStack $builderFrame>
+          <BuilderModeSwitch manualSelected={false} />
           <SlipBuilderChrome locale={locale} showAccount />
           <Suspense fallback={<SlipBuilderLoading locale={locale} criteria={criteria} jointEstimates={jointEstimates} />}>
             <ServerThemeUntilHydrated><Content draft={draft} at={at} build={!error && query.build === "1"} /></ServerThemeUntilHydrated>

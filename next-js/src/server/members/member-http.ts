@@ -28,6 +28,7 @@ import { createYoolaMessaging } from "./yoola-messaging.ts";
 import { getRuntimePolicy } from "../config/runtime-policy.ts";
 import { createPasswordRecovery, type PasswordRecovery } from "./password-recovery.ts";
 import { createMemberCommunity, type MemberCommunity } from "./member-community.ts";
+import { createTipsterService } from "../tipsters/tipster-service.ts";
 
 export const memberRefusal = "We couldn't complete this. Please contact us.";
 export type MemberServices = Readonly<{ config: AnalyticsConfig; settings: SettingsState; sessions: MemberSessions | null; payments?: Payments | null; codes?: AccessCodes | null; auth?: MemberAuth | null;
@@ -40,6 +41,7 @@ export type MemberServices = Readonly<{ config: AnalyticsConfig; settings: Setti
   passwordRecovery?: PasswordRecovery | null;
   community?: MemberCommunity | null;
   checkout?: Checkout | null;
+  tipsters?: ReturnType<typeof createTipsterService> | null;
   offer?: (() => Promise<SubscriptionOffer | null>) | null }>;
 export type MemberServicesSource = () => Promise<MemberServices>;
 
@@ -86,6 +88,10 @@ export async function getMemberServices({ freshSettings = false }: { freshSettin
     community: database && keyed ? createMemberCommunity({ database }) : null,
     checkout: database && keyed ? createCheckout({ database, config, ...(flutterwave ? { flutterwave } : {}),
       ...(shulekeeper ? { shulekeeper } : {}), sms: createYoolaMessaging() }) : null,
+    tipsters: database && keyed ? createTipsterService(database, {
+      ...(flutterwave ? { flutterwave } : {}), config,
+      ...(settings ? { receiptEmail: () => settings.readBusinessReceiptEmail() } : {}),
+    }) : null,
     offer: database ? () => readOffer(database) : null };
 }
 

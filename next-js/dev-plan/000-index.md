@@ -274,3 +274,10 @@ restrictions. Public odds display and production activation remain separately co
 | Official implementation references (§16) | Consult from each relevant prompt when verifying external contracts and compatible versions. |
 
 The specification's acceptance criteria remain the final checklist. Prompt 048 reconciles each criterion with concrete evidence and reports unmet gates; it does not hide missing features inside a generic finishing step.
+
+## 314 Tipster slips
+
+See [314 — Tipster slips](314-tipster-slips.md) for the account, publishing,
+paid-access, ledger and payout implementation plan. This plan does not indicate
+that the feature is deployed or that unresolved product settings have been
+approved for production.

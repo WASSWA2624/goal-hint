@@ -5,9 +5,6 @@ import { ServerThemeUntilHydrated } from "@/styles/provider";
 import { BestSlipsLoading } from "@/components/slips/best-slips-loading";
 
 import { BestSlips } from "@/components/slips/best-slips";
-import { CriteriaPanel } from "@/components/slips/slip-styles";
-import { TextLink } from "@/components/ui/controls";
-import { Inline, Stack } from "@/components/ui/layout";
 import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { redirect } from "next/navigation";
 import { BestSlipsQueryError, parseBestSlipsQuery, type BestSlipsQuery } from "@/domain/best-slips-query";
@@ -22,20 +19,12 @@ import { timedRequestPhase, withDocumentTiming } from "@/server/http/request-tim
 import { readBestSlipsBrowseSnapshot } from "@/server/slips/best-slips-browse";
 import { gateBestSlips } from "@/server/slips/slip-preview";
 import { bestSlipsMetadata } from "@/server/seo/metadata";
-import { homeBrowseLinks } from "@/server/seo/home-query";
 import { getDiscoveryPolicy } from "@/server/seo/policy";
 import { isDocumentRequest } from "@/server/seo/read-status";
 import { getShellDate, PublicShell } from "./public-shell";
+import { SlipSourceSwitch, TipsterSlips } from "@/components/slips/tipster-slips";
 
 type Props = Readonly<{ params: Promise<{ locale: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }>;
-function BrowsePredictions({ day, locale }: { day: ReportingDate; locale: string }) {
-  const m = createMessages(locale), links = homeBrowseLinks({ day, slips: [] }, locale);
-  return <CriteriaPanel as="nav" aria-labelledby="browse-predictions"><Stack $gap="sm">
-    <h2 id="browse-predictions">{m.text("bestSlips.browseTitle")}</h2>
-    <Inline>{links.map(([href, label]) => <TextLink key={href} href={href} prefetch={false}>{m.text(label)}</TextLink>)}</Inline>
-  </Stack></CriteriaPanel>;
-}
-
 export function createBestSlipsRoute({ read = readBestSlipsBrowseSnapshot, access = resolveViewerContentAccessFresh,
   policy = getDiscoveryPolicy, document = isDocumentRequest } = {}) {
   function readVerified(locale: string, query: BestSlipsQuery, today: ReportingDate, initial: ViewerAccess) {
@@ -50,8 +39,7 @@ export function createBestSlipsRoute({ read = readBestSlipsBrowseSnapshot, acces
   }
   async function Content({ locale, query, today, viewer }: { locale: string; query: BestSlipsQuery; today: ReportingDate; viewer: ViewerAccess }) {
     const result = await readVerified(locale, query, today, viewer);
-    return <BestSlips result={result} locale={locale} signedIn={result.access?.signedIn ?? false}
-      emptyNavigation={<BrowsePredictions day={result.day} locale={locale} />} />;
+    return <BestSlips result={result} locale={locale} signedIn={result.access?.signedIn ?? false} />;
   }
   return {
     async generateMetadata({ params, searchParams }: Props) {
@@ -60,6 +48,13 @@ export function createBestSlipsRoute({ read = readBestSlipsBrowseSnapshot, acces
     },
     async Page({ params, searchParams }: Props) {
       const [{ locale }, values, today] = await Promise.all([params, searchParams, getShellDate()]);
+      if (values.source === "tipster") {
+        const code = typeof values.slip === "string" && /^TS[A-F0-9]{16}$/u.test(values.slip) ? values.slip : undefined;
+        return <PublicShell locale={locale} today={today} current="best-slips" app compact>
+          <SlipSourceSwitch tipsterSelected />
+          <TipsterSlips {...(code ? { initialCode: code } : {})} />
+        </PublicShell>;
+      }
       const viewer = await timedRequestPhase("access", access).catch(() => ({ tier: "free", signedIn: false, mode: "free" } as const));
       let query: BestSlipsQuery;
       try {
@@ -76,11 +71,12 @@ export function createBestSlipsRoute({ read = readBestSlipsBrowseSnapshot, acces
       // Flight navigation can commit the controls without carrying the archive
       // stream. The mounted screen reads the same gated archive endpoint once.
       return <PublicShell locale={locale} today={today} current="best-slips" app compact>
+        <SlipSourceSwitch tipsterSelected={false} />
         <VisuallyHidden as="h1">{createMessages(locale).text("bestSlips.title")}</VisuallyHidden>
         {direct ? <Suspense fallback={<BestSlipsLoading locale={locale} today={today} query={query} heading={false} />}>
           <ServerThemeUntilHydrated><Content locale={locale} query={query} today={today} viewer={viewer} /></ServerThemeUntilHydrated>
         </Suspense> : <BestSlips result={emptySlipBrowsePage(today, query, "data-unavailable")} locale={locale} initialRead
-          emptyNavigation={<BrowsePredictions day={today} locale={locale} />} />}
+        />}
       </PublicShell>;
     },
   };
