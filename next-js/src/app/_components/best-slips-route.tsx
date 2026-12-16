@@ -5,6 +5,9 @@ import { ServerThemeUntilHydrated } from "@/styles/provider";
 import { BestSlipsLoading } from "@/components/slips/best-slips-loading";
 
 import { BestSlips } from "@/components/slips/best-slips";
+import { CriteriaPanel } from "@/components/slips/slip-styles";
+import { TextLink } from "@/components/ui/controls";
+import { Inline, Stack } from "@/components/ui/layout";
 import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { redirect } from "next/navigation";
 import { BestSlipsQueryError, parseBestSlipsQuery, type BestSlipsQuery } from "@/domain/best-slips-query";
@@ -14,6 +17,7 @@ import type { ReportingDate } from "@/domain/calendar";
 import { bestSlipsHref } from "@/domain/navigation";
 import { emptySlipBrowsePage } from "@/domain/slip-browse-window";
 import { createMessages } from "@/i18n/messages";
+import { homeBrowseLinks } from "@/server/seo/home-query";
 import { resolveViewerContentAccessFresh, type ViewerAccess } from "@/server/members/viewer-access";
 import { timedRequestPhase, withDocumentTiming } from "@/server/http/request-timing";
 import { readBestSlipsBrowseSnapshot } from "@/server/slips/best-slips-browse";
@@ -25,6 +29,14 @@ import { getShellDate, PublicShell } from "./public-shell";
 import { SlipSourceSwitch, TipsterSlips } from "@/components/slips/tipster-slips";
 
 type Props = Readonly<{ params: Promise<{ locale: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }>;
+function BrowsePredictions({ day, locale }: { day: ReportingDate; locale: string }) {
+  const m = createMessages(locale), links = homeBrowseLinks({ day, slips: [] }, locale);
+  return <CriteriaPanel as="nav" aria-labelledby="browse-predictions"><Stack $gap="sm">
+    <h2 id="browse-predictions">{m.text("bestSlips.browseTitle")}</h2>
+    <Inline>{links.map(([href, label]) => <TextLink key={href} href={href} prefetch={false}>{m.text(label)}</TextLink>)}</Inline>
+  </Stack></CriteriaPanel>;
+}
+
 export function createBestSlipsRoute({ read = readBestSlipsBrowseSnapshot, access = resolveViewerContentAccessFresh,
   policy = getDiscoveryPolicy, document = isDocumentRequest } = {}) {
   function readVerified(locale: string, query: BestSlipsQuery, today: ReportingDate, initial: ViewerAccess) {
@@ -39,7 +51,8 @@ export function createBestSlipsRoute({ read = readBestSlipsBrowseSnapshot, acces
   }
   async function Content({ locale, query, today, viewer }: { locale: string; query: BestSlipsQuery; today: ReportingDate; viewer: ViewerAccess }) {
     const result = await readVerified(locale, query, today, viewer);
-    return <BestSlips result={result} locale={locale} signedIn={result.access?.signedIn ?? false} />;
+    return <BestSlips result={result} locale={locale} signedIn={result.access?.signedIn ?? false}
+      emptyNavigation={<BrowsePredictions day={result.day} locale={locale} />} />;
   }
   return {
     async generateMetadata({ params, searchParams }: Props) {
@@ -76,7 +89,7 @@ export function createBestSlipsRoute({ read = readBestSlipsBrowseSnapshot, acces
         {direct ? <Suspense fallback={<BestSlipsLoading locale={locale} today={today} query={query} heading={false} />}>
           <ServerThemeUntilHydrated><Content locale={locale} query={query} today={today} viewer={viewer} /></ServerThemeUntilHydrated>
         </Suspense> : <BestSlips result={emptySlipBrowsePage(today, query, "data-unavailable")} locale={locale} initialRead
-        />}
+          emptyNavigation={<BrowsePredictions day={today} locale={locale} />} />}
       </PublicShell>;
     },
   };

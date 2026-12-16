@@ -1,12 +1,13 @@
 "use client";
 
-import { memo, useCallback, useMemo, useTransition } from "react";
+import { memo, useCallback, useMemo, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { AppBrandBar } from "@/components/navigation/app-brand-bar";
 import { SubscriptionListOrigin } from "@/components/members/prediction-unlock";
+import { TextLink } from "@/components/ui/controls";
 import { Stack } from "@/components/ui/layout";
 import { useDesktopLayout } from "@/components/ui/use-desktop-layout";
-import { bestSlipsHref } from "@/domain/navigation";
+import { bestSlipsHref, matchesHref } from "@/domain/navigation";
 import type { SlipsBrowseResult } from "@/domain/best-slips";
 import { bestSlipsPageSearch } from "@/domain/best-slips-query";
 import { bestSlipBand, defaultBestSlipsBrowseBand } from "@/domain/best-slip-odds-bands";
@@ -24,8 +25,9 @@ import { useBestSlipsBrowse } from "./use-best-slips-browse";
 const MemoBestSlipCard = memo(BestSlipCard);
 const MemoBestSlipsFilters = memo(BestSlipsFilters);
 
-export function BestSlips({ result, locale, signedIn = false, initialRead = false }: {
+export function BestSlips({ result, locale, signedIn = false, initialRead = false, emptyNavigation }: {
   result: SlipsBrowseResult; locale: string; signedIn?: boolean; initialRead?: boolean;
+  emptyNavigation?: ReactNode;
 }) {
   const m = createMessages(locale), router = useRouter();
   const desktop = useDesktopLayout();
@@ -60,16 +62,16 @@ export function BestSlips({ result, locale, signedIn = false, initialRead = fals
       <FilterButton type="button" onClick={browse.retry} disabled={browse.updating}>{m.text("bestSlips.filters.retry")}</FilterButton>
     </Stack></CriteriaPanel>
     : content.slips.length === 0 && listWindow && content.state === "generated" ? <CriteriaPanel role="status"><Stack $gap="sm">
-      <h2>{searchContinues ? "No more slips available." : "No slips available yet."}</h2>
-      <p>{listWindow.bandTotal === 0 ? "No slips have been published in this odds range yet." : "No slips match the selected filters."}</p>
+      <h2>{m.text(searchContinues ? "bestSlips.filters.emptyPage" : listWindow.bandTotal === 0 ? "bestSlips.filters.emptyBand" : "bestSlips.filters.empty", { oddsRange })}</h2>
+      <p>{m.text(searchContinues ? "bestSlips.filters.emptyPageHint" : "bestSlips.filters.emptyHint")}</p>
       {pageOutOfBounds && <FilterButton type="button" onClick={browse.goToFirstPage} disabled={browse.updating}>{m.text("pagination.firstPage")}</FilterButton>}
     </Stack></CriteriaPanel>
     : content.slips.length === 0 ? <CriteriaPanel role="status"><Stack $gap="sm">
-      <h2>No slips available yet.</h2>
-      <p>{content.state === "awaiting-publication" || content.state === "generated"
-        ? "No slips have been published in this odds range yet." : m.text(content.state === "odds-unavailable" ? "bestSlips.oddsUnavailable"
-          : content.state === "model-unavailable" ? "bestSlips.modelUnavailable" : content.state === "rate-limited"
-            ? "slips.state.rate-limited.description" : "bestSlips.insufficient", { oddsRange })}</p>
+      <h2>{m.text("bestSlips.emptyTitle")}</h2>
+      <p>{m.text(content.state === "odds-unavailable" ? "bestSlips.oddsUnavailable" : content.state === "model-unavailable"
+        ? "bestSlips.modelUnavailable" : content.state === "awaiting-publication" ? "bestSlips.awaitingPublication"
+        : content.state === "rate-limited" ? "slips.state.rate-limited.description" : "bestSlips.insufficient", { oddsRange })}</p>
+      <TextLink href={matchesHref(locale)} prefetch={false}>{m.text("bestSlips.browseMatches")}</TextLink>
     </Stack></CriteriaPanel> :
       <SlipMatchRefreshProvider slips={watchedSlips} initialStates={initialStates} enabled={desktop && browse.entitled} editorial onAccessRevoked={browse.revokeAccess}
         {...(content.summary?.asOf !== undefined ? { initialAsOf: content.summary.asOf } : {})}>
@@ -83,5 +85,5 @@ export function BestSlips({ result, locale, signedIn = false, initialRead = fals
       failed={browse.appendError} disabled={browse.updating} locale={locale} scope={bestSlipsPageSearch(browse.displayQuery)}
       retryable={browse.appendRetryable} retryAfter={browse.appendRetryAfter} />
   </SlipStack>;
-  return page;
+  return emptyNavigation ? <Stack $gap="sm">{page}{!browse.initialLoading && content.slips.length === 0 && emptyNavigation}</Stack> : page;
 }
