@@ -249,20 +249,24 @@ probability filters continue to use the verified binding described below.
 
 ## Ranking and separate slips
 
-Fully Automatic builds visit half-hour kickoff groups in order and can produce
-several slips per group, up to the requested count. Builder searches the current
-group first. To fill a remaining request, it can borrow from the immediately
-following group and keeps at least one leg from the current group. It favors
-fewer borrowed legs and greater whole-slip win strength. With Reuse Matches Off,
-each selected fixture is reserved for the rest of the build. With reuse On,
-distinct slips can share fixtures. Results are ordered by first and last kickoff.
+Automatic and manual-outcome builds use the same successive 30-minute kickoff
+search. Each new slip starts from the earliest window with an unused qualifying
+fixture. The search evaluates all remaining picks from that window and later
+windows, including still-unused picks in windows that have already supplied a
+slip. It widens the prefix one window at a time when no combination qualifies
+yet, while honoring the selected interval, markets, probabilities, odds,
+match-count limits, reuse choice and bounded search budgets. With Reuse Matches
+Off, selected fixtures are reserved for later slips in that build. With reuse
+On, different slips can share fixtures, but the same combination is not
+returned twice.
 
-Manual and mixed choices search the selected range as a whole. Earliest first
-and last kickoffs lead the comparison of equal-sized batches, followed by
-whole-slip win strength and kickoff overlap. The default score is the Fréchet
-lower bound. Weakest and average leg probability can distinguish two zero
-bounds. Exact odds, selection count and canonical order resolve remaining
-ties. Rows within a slip follow kickoff and canonical identifier order.
+The shared rank is combined winning probability first, exact total odds second,
+fewer matches third, then a smaller kickoff gap and span. A verified joint
+estimate supplies the combined probability only when the server binding is
+qualified; otherwise the conservative Fréchet lower bound is used. A zero
+probability tie proceeds to odds without substituting average leg probability
+for the combined estimate. Rows within a slip follow kickoff and canonical
+identifier order; list display preserves the chosen generation order.
 
 `src/domain/joint-slip-model.ts` shares the same joint-model contract, validity
 check, marginal probability bounds and estimator ranking between custom and

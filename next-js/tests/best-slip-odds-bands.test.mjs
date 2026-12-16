@@ -370,11 +370,11 @@ test('a future pair whose separation equals its exact span can be claimed by a r
   assert.deepEqual(publishedLookaheadFixtures(batches), [[early.fixtureId, first.fixtureId], [nearer.fixtureId, last.fixtureId]]);
 });
 
-test('equal quality favors the slip with less interleaving in the current batch or earlier published slots', async () => {
+test('equal probability, odds and count favor the closer kickoff span before utilization tie-breaks', async () => {
   const first = [lookaheadPick(1, 200, 0.98, '2.40'), lookaheadPick(2, 280, 0.98, '2.40')];
   const second = [lookaheadPick(3, 250, 0.90, '2.40', 9), lookaheadPick(4, 300, 0.90, '2.40', 9),
     lookaheadPick(5, 370, 0.90, '2.40', 9)];
-  const expected = [first, second.slice(1)].map(group => group.map(({ fixtureId }) => fixtureId));
+  const expected = [first, second.slice(0, 2)].map(group => group.map(({ fixtureId }) => fixtureId));
   const batch = lookaheadPublisher([...first, ...second]);
   assert.equal((await batch.publish()).newSlips, 2);
   assert.deepEqual(publishedLookaheadFixtures(batch.batches), expected);

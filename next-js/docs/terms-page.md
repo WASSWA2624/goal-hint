@@ -1,19 +1,32 @@
 # Terms page and factual review
 
-On 22 November 2026 the owner approved publication of the updated Terms of
-Service. The public Terms identify Goal Hint as the service provider and do not
-publish an individual's name or business address. They disclose how to review
-and leave checkout, how transactions and access are verified, and how to contact
-support about a cancellation or refund. Applicable consumer rights remain in
-effect. Consent for new purchases uses the 22 November 2026 terms version.
-Live payments still require merchant, settlement and webhook verification. See
-the app overview for hosted deployment status.
+## Current source and publication state (reviewed 16 December 2026)
 
-Prompt 040 implements `/en/terms` in the existing public/information shell.
-English strings are externalized, headings and topic anchors are semantic, and
-the footer identifies the current page. The shared `InformationNotice` header
-keeps the terms/privacy review date and square status surface consistent. The
-canonical is `https://goalhint.com/en/terms`; prelaunch `noindex, follow` remains.
+`/en/terms` uses the shared information-page shell and theme tokens, with a
+responsive topic navigation, readable section cards and a back-to-top link.
+The ordered contents links target named, keyboard-focusable sections. Desktop
+uses a sticky contents column; mobile and tablet place it before the policy
+sections. A back-to-top link returns to the policy start. The layout supports
+light and dark themes. The canonical remains
+`https://goalhint.com/en/terms`; index behavior follows the current site
+discovery policy.
+
+The source notice records `publication: published`, `releaseReady: true`,
+`effectiveOn: 2026-11-22` and `reviewedOn: 2026-12-16`. The readiness flag is an
+existing application setting and does not mean legal approval. Terms explain
+the actual information service, forecast uncertainty, subscriptions, generic
+checkout/payment handling, account credit and responsible-gambling guidance.
+The current plans differ by duration and provide the same full access. The page
+does not select a governing law, make a licensing claim, or name a geographic
+market. It has a visible review section identifying disclosures that may be
+required under applicable local law. No new refund, renewal, payment or access
+policy was introduced in this edit.
+
+The c045 staging and production artifact predates this source review; until a
+new release is qualified and promoted, its displayed last-updated date remains
+the earlier value. The current source shows 16 December 2026. Older dated notes
+below record prior decisions and implementation history, not the current page
+copy or deployment state.
 
 ## October prelaunch review and owner decisions
 

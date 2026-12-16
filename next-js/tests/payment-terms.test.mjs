@@ -77,10 +77,10 @@ test("production payments stay closed without support even when notices are publ
   assert.equal(f.created.length, 0);
 });
 
-test("owner-published notices use the new effective date and preserve the site discovery policy", async () => {
+test("owner-published notices expose the current review date and preserve the site discovery policy", async () => {
   for (const [page, notice] of [["privacy", privacyNotice], ["terms", termsNotice]]) {
     assert.deepEqual([notice.publication, notice.releaseReady, notice.effectiveOn, notice.reviewedOn],
-      ["published", true, "2026-11-22", "2026-11-22"]);
+      ["published", true, "2026-11-22", "2026-12-16"]);
     const publicMetadata = createInformationMetadata(page, () => ({ index: true }));
     assert.equal((await publicMetadata({})).robots.index, true);
     assert.equal((await publicMetadata({ searchParams: Promise.resolve({ q: "query" }) })).robots.index, false);
@@ -96,8 +96,12 @@ test("owner-published notices use the new effective date and preserve the site d
   }
   assert.match(copy.text("privacy.choices.contact"), /Goal Hint handles privacy requests/u);
   assert.match(copy.text("terms.access.refunds"), /cancellation, refund and other consumer rights.*payment reference/u);
-  assert.match(copy.text("privacy.choices.complaint"), /Uganda’s Personal Data Protection Office/u);
-  assert.match(copy.text("privacy.retention.tax"), /five years after the relevant tax period ends/u);
+  assert.match(copy.text("privacy.review.body"), /confirm whether applicable laws where Goal Hint is offered require additional privacy disclosures/u);
+  assert.match(copy.text("terms.review.body"), /confirm whether applicable laws where Goal Hint is offered require additional consumer/u);
+  assert.match(copy.text("terms.access.body"), /Plans differ only by duration and provide the same full access/u);
+  assert.doesNotMatch(Object.values((await import("../src/i18n/messages/privacy.ts")).privacyMessages).join(" "), /Uganda|Kampala|UGX|Flutterwave|MTN|Airtel|Uganda’s Personal Data Protection Office/u);
+  assert.doesNotMatch(Object.values((await import("../src/i18n/messages/terms.ts")).termsMessages).join(" "), /Uganda|Kampala|UGX|Flutterwave|MTN|Airtel/u);
+  assert.match(copy.text("privacy.retention.tax"), /vary with the rules that apply and need jurisdiction-specific review/u);
   assert.match(copy.text("privacy.retention.accounts"), /24 months of inactivity.*12-month target/u);
   assert.match(copy.text("privacy.retention.backups"), /targets 30 days.*exact retention and removal periods remain unverified/u);
 });

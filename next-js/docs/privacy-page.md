@@ -1,15 +1,30 @@
 # Privacy page and data-flow review
 
-On 22 November 2026 the owner approved publication. The public page identifies
-Goal Hint as the service and does not publish an individual's name or business
-address. The implementation adds current account and payment disclosures and
-the retention decisions below. Statements dated October record the earlier
-prelaunch review. See the app overview for hosted deployment status.
+## Current source and publication state (reviewed 16 December 2026)
 
-Prompt 039 implements `/en/privacy` in the existing information/public shell.
-The English page is server rendered, has section anchors, readable shared
-typography and square components, and retains the footer link and prelaunch
-`noindex, follow`. Its canonical is `https://goalhint.com/en/privacy`.
+`/en/privacy` uses the shared information-page shell and theme tokens. Its
+responsive single-column layout becomes a two-column layout at desktop widths;
+the topic navigation stays visible while scrolling on desktop and wraps above
+the sections on smaller screens. The ordered table of contents links to
+focusable, named sections, and a back-to-top link returns to the policy start.
+The layout supports the application's light and dark themes. The canonical
+remains `https://goalhint.com/en/privacy` and index behavior follows the current
+site discovery policy.
+
+The source notice records `publication: published`, `releaseReady: true`,
+`effectiveOn: 2026-11-22` and `reviewedOn: 2026-12-16`. The existing readiness
+flag is an application setting; it is not legal approval. The page itself now
+calls out that jurisdiction-specific privacy wording, regulator or complaint
+details, transfer safeguards and related requirements still need review. The
+copy uses general service and payment terms without limiting the audience to a
+country or market. Approximate country and city remain disclosed only where the
+application actually derives them for optional analytics.
+
+The c045 staging and production artifact predates this source review; until a
+new release is qualified and promoted, its displayed last-updated date remains
+the earlier value. The current source shows 16 December 2026. Older dated notes
+below record prior decisions and implementation history, not the current page
+copy or deployment state.
 
 ## Publication gate and confirmed owner facts
 

@@ -7,7 +7,8 @@ import type { MarketSource } from "./markets.ts";
 import { formatOddsHundredths, oddsRules, parseDecimalOdds } from "./odds.ts";
 import { publicPolicy } from "./public-policy.ts";
 import type { SlipForecastReference } from "./slip-forecast-reference.ts";
-import { compareKickoffWindows, groupSlipKickoffs, kickoffOverlap, slipKickoffIntervalMs, slipKickoffWindow } from "./slip-kickoff-flow.ts";
+import { buildSuccessiveKickoffSlips, compareKickoffWindows, compareSlipGenerationPriority,
+  kickoffOverlap, slipKickoffIntervalMs, slipKickoffProximity, slipKickoffWindow } from "./slip-kickoff-flow.ts";
 import { slipProbabilityLowerBound } from "./slip-probability.ts";
 import type { EditorialSlipOffer, SlipBookmaker } from "./slip-quote.ts";
 import { slipGoalExtension, slipMarketHasVerifiedBinding, allowedSlipMarketOutcomes, isSlipGoalExtensionSelection, isSlipMarketFamily, isSlipMarketSelection, matchesSlipForecast,
@@ -739,15 +740,20 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
   const probability = ranking?.probability;
   const compareSlips = ranking?.compare;
   const quality = (item: Combination) => probability ? probability(item.slip)! : item.probabilityLowerBound;
-  const compareQuality = (left: Combination, right: Combination) => quality(right) - quality(left)
-    || (!probability && left.probabilityLowerBound === 0
-      ? right.weakestProbability - left.weakestProbability || right.slip.averageProbability - left.slip.averageProbability : 0);
+  const compareQuality = (left: Combination, right: Combination) => quality(right) - quality(left);
+  const compareGeneration = (left: Combination, right: Combination) => compareSlipGenerationPriority({
+    probability: quality(left), oddsProduct: left.product, oddsDenominator: left.denominator,
+    matchCount: left.slip.selections.length, kickoff: slipKickoffProximity(left.slip.selections),
+  }, {
+    probability: quality(right), oddsProduct: right.product, oddsDenominator: right.denominator,
+    matchCount: right.slip.selections.length, kickoff: slipKickoffProximity(right.slip.selections),
+  });
   const compareRank = compareSlips ? (left: Combination, right: Combination) => compareSlips(left.slip, right.slip)
     : (left: Combination, right: Combination) => quality(right) - quality(left) || compareCombinationPrices(left, right);
   const compareBatchPriority = options.kickoffFirst ? (left: Combination, right: Combination) =>
     compareKickoffWindows(slipKickoffWindow(left.slip), slipKickoffWindow(right.slip)) || compareQuality(left, right) : compareQuality;
-  const compare = chronologicalKickoffs ? (left: Combination, right: Combination) => left.laterLegs - right.laterLegs
-    || compareQuality(left, right) || compareKickoffWindows(slipKickoffWindow(left.slip), slipKickoffWindow(right.slip)) || compareRank(left, right)
+  const compare = chronologicalKickoffs ? (left: Combination, right: Combination) => compareGeneration(left, right)
+    || compareRank(left, right)
     : groupByKickoff ? (left: Combination, right: Combination) => compareBatchPriority(left, right)
       || compareSlipKickoffs(left.slip, right.slip) || compareRank(left, right) : compareRank;
   let searchNodes = 0, searchWork = 0, exhausted = false, retainedSelections = 0;
@@ -838,8 +844,8 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
   function enumerate(pool: readonly Candidate[], prices: CompletionBounds, start: number, target: number, product: bigint,
     diversifying = false, laterLegs = 0, bestPossibleBound = 1, borrowThrough?: number): boolean {
     const anchorThrough = borrowThrough ?? latestFirstKickoffAt;
-    const minimizeBorrowing = borrowThrough !== undefined || preferFewerLaterLegs;
-    if (laterLegs > fewestLaterLegs) return false;
+    const minimizeBorrowing = preferFewerLaterLegs;
+    if (minimizeBorrowing && laterLegs > fewestLaterLegs) return false;
     // Remaining selections can contribute at most one each, so they cannot improve this partial bound.
     if (rankSingleByLowerBound && (!minimizeBorrowing || laterLegs === fewestLaterLegs)
       && (retained[0]?.probabilityLowerBound ?? 0) > Math.max(0, bestPossibleBound) + Number.EPSILON * target * 4) return false;
@@ -904,8 +910,8 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
         exhausted = true; searchLimited = true; break;
       }
       searchNodes++; searchWork += weight;
-      const nextLaterLegs = laterLegs + Number(minimizeBorrowing && candidate.selection.kickoffAt > anchorThrough!);
-      if (nextLaterLegs > fewestLaterLegs) continue;
+      const nextLaterLegs = laterLegs + Number(anchorThrough !== undefined && candidate.selection.kickoffAt > anchorThrough);
+      if (minimizeBorrowing && nextLaterLegs > fewestLaterLegs) continue;
       if (fixtures.has(candidate.selection.fixtureId) || first && candidate.selection.oddsBasis !== first.oddsBasis) continue;
       if (first && sameBookmaker && candidate.selection.bookmaker?.id !== first.bookmaker?.id) {
         bookmakerPrunedBranches++;
@@ -924,8 +930,9 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
     }
     return false;
   }
-  function select(limit = criteria.slips): BuiltSlip[] {
+  function select(limit = criteria.slips, excludedSlipIdentities: ReadonlySet<string> = new Set()): BuiltSlip[] {
     let combinations = [...new Map([...retained, ...diversified].map((item) => [item.key, item])).values()];
+    if (excludedSlipIdentities.size) combinations = combinations.filter(({ slip }) => !excludedSlipIdentities.has(slip.id));
     const prior = options.editorial?.priorFixtures;
     const overlaps = new Map(prior?.size ? combinations.map((item) => [item,
       item.slip.selections.filter(({ fixtureId }) => prior.has(fixtureId)).length]) : []);
@@ -1000,16 +1007,20 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
     }
   }
   function searchKickoffWindows(): BuiltSlip[] {
-    const windows = groupSlipKickoffs(candidates, ({ selection }) => selection.kickoffAt);
-    const results: BuiltSlip[] = [], used = new Set<string>();
-    const available = ({ selection }: Candidate) => !used.has(selection.fixtureId);
-    const appendWindowSlips = (pool: readonly Candidate[], borrowThrough?: number) => {
+    const result = buildSuccessiveKickoffSlips<Candidate, BuiltSlip>(candidates, {
+      kickoffAt: ({ selection }) => selection.kickoffAt,
+      fixtureId: ({ selection }) => selection.fixtureId,
+      origin: range.window.startInclusive,
+      reuseFixtures: criteria.reuse,
+      slipIdentity: ({ id }) => id,
+      maximumSlips: criteria.slips,
+      buildBest: (pool, anchorStart, throughExclusive, seenSlipIdentities) => {
       const maximumDepth = Math.min(maximumSelections, new Set(pool.map(({ selection }) => selection.fixtureId)).size);
-      if (maximumDepth < criteria.teamsMin) return;
+      if (maximumDepth < criteria.teamsMin) return {};
       if (retainedSelectionLimit < criteria.teamsMin) {
         exhausted = true;
         searchLimited = true;
-        return;
+        return { searchLimited: true, stop: true };
       }
       retained.length = 0;
       retainedSelections = 0;
@@ -1018,27 +1029,18 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
       diversifiedFixtures.clear();
       fewestLaterLegs = Infinity;
       const bounds = completionBounds(pool);
+      const borrowThrough = throughExclusive > anchorStart + slipKickoffIntervalMs
+        ? anchorStart + slipKickoffIntervalMs - 1 : undefined;
       for (let count = criteria.teamsMin; count <= maximumDepth && !exhausted; count++) {
         enumerate(pool, bounds, 0, count, 1n, false, 0, 1, borrowThrough);
       }
-      const slips = select(criteria.slips - results.length);
-      results.push(...slips);
-      for (const { selections } of slips) {
-        retainedSelectionLimit -= selections.length;
-        if (!criteria.reuse) for (const { fixtureId } of selections) used.add(fixtureId);
-      }
-    };
-    for (const start of [...windows.keys()].sort((left, right) => left - right)) {
-      const window = windows.get(start)!;
-      appendWindowSlips(window.filter(available));
-      if (results.length >= criteria.slips || exhausted) break;
-      const next = start + slipKickoffIntervalMs;
-      const current = window.filter(available);
-      const following = windows.get(next)?.filter(available);
-      if (current.length && following?.length) appendWindowSlips([...current, ...following], next - 1);
-      if (results.length >= criteria.slips || exhausted) break;
-    }
-    return results.sort((left, right) => compareKickoffWindows(slipKickoffWindow(left), slipKickoffWindow(right)));
+      const slip = select(1, seenSlipIdentities)[0];
+      if (slip) retainedSelectionLimit -= slip.selections.length;
+      return { ...(slip ? { slip } : {}), searchLimited, stop: exhausted };
+      },
+    });
+    searchLimited ||= result.searchLimited;
+    return result.slips.map(({ slip }) => slip);
   }
   if (!chronologicalKickoffs) search();
   const slips = chronologicalKickoffs ? searchKickoffWindows() : select();

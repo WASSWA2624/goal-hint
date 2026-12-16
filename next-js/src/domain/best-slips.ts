@@ -16,7 +16,7 @@ import type { PeriodPerformance } from "./browse-period.ts";
 import type { ContentAccess } from "./paywall.ts";
 import { bestSlipBand, bestSlipBandLimit, bestSlipExactRange, bestSlipOddsBands, dailyBestSlipBandLimit, defaultBestSlipOddsBand, type BestSlipOddsBand } from "./best-slip-odds-bands.ts";
 import { bestSlipAppendBatchSize, bestSlipFixtureWindow, bestSlipKickoffBufferMs, bestSlipPreferredKickoffWindowMs } from "./best-slip-publication-hour.ts";
-import { slipKickoffWindow } from "./slip-kickoff-flow.ts";
+import { compareSlipGenerationPriority, slipKickoffProximity, slipKickoffWindow } from "./slip-kickoff-flow.ts";
 import { slipMarketFamilies } from "./slip-markets.ts";
 import { slipProbabilityLowerBound } from "./slip-probability.ts";
 import { isEditorialSlipOfferFresh } from "./slip-quote.ts";
@@ -97,16 +97,6 @@ export function bestSlipDailyCriteria(today: string, band: BestSlipOddsBand, pol
   return criteria;
 }
 
-function cachedPriceOrder() {
-  const prices = new WeakMap<BuiltSlip, ReturnType<typeof bestSlipExactTotal>>();
-  const exactPrice = (slip: BuiltSlip) => {
-    const price = prices.get(slip) ?? bestSlipExactTotal(slip.selections);
-    prices.set(slip, price);
-    return price;
-  };
-  return (left: BuiltSlip, right: BuiltSlip) => compareBestSlipPrices(exactPrice(left), exactPrice(right));
-}
-
 type HourlyBestSlipResult = Omit<SlipBuildResult, "editorialSearch"> & Readonly<{
   alternatives?: readonly BuiltSlip[];
   searchDiagnostics?: Omit<NonNullable<SlipBuildResult["editorialSearch"]>, "alternatives"> & Readonly<{ priorCombinationConflicts: number }>;
@@ -115,22 +105,21 @@ type HourlyBestSlipResult = Omit<SlipBuildResult, "editorialSearch"> & Readonly<
 /** The Fréchet bound ranks stored marginal probabilities without assuming independent legs. */
 export function automaticBestSlipPriority(slip: BuiltSlip) {
   const window = slipKickoffWindow(slip);
-  let probabilitySum = 0, weakestProbability = 1, longestGap = 0, previousKickoff = window.start;
+  let probabilitySum = 0, longestGap = 0, previousKickoff = window.start;
   for (const { kickoffAt, probability } of slip.selections) {
     probabilitySum += probability;
-    weakestProbability = Math.min(weakestProbability, probability);
     longestGap = Math.max(longestGap, kickoffAt - previousKickoff);
     previousKickoff = kickoffAt;
   }
-  return { window, span: window.end - window.start, longestGap, weakestProbability, averageProbability: slip.averageProbability,
-    lowerBound: slipProbabilityLowerBound(probabilitySum, slip.selections.length) };
+  return { window, span: window.end - window.start, longestGap, matchCount: slip.selections.length,
+    exactTotal: bestSlipExactTotal(slip.selections), lowerBound: slipProbabilityLowerBound(probabilitySum, slip.selections.length) };
 }
 
 type AutomaticBestSlipPriority = ReturnType<typeof automaticBestSlipPriority>;
 
-export function compareAutomaticBestSlipQuality(left: AutomaticBestSlipPriority, right: AutomaticBestSlipPriority) {
-  return right.lowerBound - left.lowerBound || (left.lowerBound === 0
-    ? right.weakestProbability - left.weakestProbability || right.averageProbability - left.averageProbability : 0);
+export function compareAutomaticBestSlipPriority(left: AutomaticBestSlipPriority, right: AutomaticBestSlipPriority) {
+  return right.lowerBound - left.lowerBound || compareBestSlipPrices(left.exactTotal, right.exactTotal)
+    || left.matchCount - right.matchCount || compareAutomaticBestSlipTiming(left, right);
 }
 
 export function compareAutomaticBestSlipTiming(left: AutomaticBestSlipPriority, right: AutomaticBestSlipPriority) {
@@ -231,15 +220,23 @@ export function buildHourlyBestSlips(day: ReportingDate, band: BestSlipOddsBand,
     scores.set(slip, summary);
     return summary;
   };
-  const comparePrice = cachedPriceOrder();
+  const prices = new WeakMap<BuiltSlip, ReturnType<typeof bestSlipExactTotal>>();
+  const exactPrice = (slip: BuiltSlip) => {
+    const price = prices.get(slip) ?? bestSlipExactTotal(slip.selections);
+    prices.set(slip, price);
+    return price;
+  };
   const compare = (left: BuiltSlip, right: BuiltSlip) => {
     const a = score(left), b = score(right);
-    return a.laterLegs - b.laterLegs || compareAutomaticBestSlipQuality(a, b) || compareAutomaticBestSlipTiming(a, b) ||
-      b.weakestProbability - a.weakestProbability || b.averageProbability - a.averageProbability ||
+    const leftPrice = exactPrice(left), rightPrice = exactPrice(right);
+    return compareSlipGenerationPriority({ probability: a.lowerBound, oddsProduct: leftPrice.product,
+      oddsDenominator: leftPrice.denominator, matchCount: left.selections.length,
+      kickoff: slipKickoffProximity(left.selections) }, { probability: b.lowerBound, oddsProduct: rightPrice.product,
+      oddsDenominator: rightPrice.denominator, matchCount: right.selections.length,
+      kickoff: slipKickoffProximity(right.selections) }) ||
       b.minimumSupport - a.minimumSupport || b.meanSupport - a.meanSupport
       || (a.maximumPrice < b.maximumPrice ? -1 : a.maximumPrice > b.maximumPrice ? 1 : 0)
-      || left.selections.length - right.selections.length
-      || comparePrice(left, right) || left.id.localeCompare(right.id);
+      || left.id.localeCompare(right.id);
   };
   let priorCombinationConflicts = 0;
   const { editorialSearch, ...result } = buildSlips({ ...bestSlipDailyCriteria(day, band, options),
@@ -295,11 +292,11 @@ export function buildDailyBestSlips(day: ReportingDate, band: BestSlipOddsBand, 
   editorial: Omit<EditorialSlipSearch, "exclusiveMaximum" | "combinationIdentity">, priorCombinations: ReadonlySet<string>) {
   if (!qualifiedJointModel(model, asOf)) throw new RangeError("A current calibrated joint model is required.");
   const joint = jointSlipRanking(model);
-  const comparePrice = cachedPriceOrder();
   const result = buildSlips(bestSlipDailyCriteria(day, band), [], asOf, {
     probability: joint.probability,
     accepts: (slip) => !priorCombinations.has(bestSlipCombinationIdentity(slip.selections)) && joint.ranking.accepts(slip),
-    compare: (left, right) => joint.probability(right)! - joint.probability(left)! || comparePrice(left, right)
+    compare: (left, right) => joint.probability(right)! - joint.probability(left)!
+      || compareBestSlipPrices(bestSlipExactTotal(left.selections), bestSlipExactTotal(right.selections))
       || left.selections.length - right.selections.length || left.id.localeCompare(right.id),
   }, { editorial: { ...editorial, combinationIdentity: bestSlipCombinationIdentity, exclusiveMaximum: bestSlipExactRange(band).exclusiveMaximum } });
   return { ...result, excludedUnestimated: joint.unestimated(), slips: result.slips.map((slip): BestSlip =>

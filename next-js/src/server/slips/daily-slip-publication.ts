@@ -6,7 +6,7 @@ import { bestSlipActivePublicationDays, bestSlipAppendBatchSize, bestSlipFixture
   bestSlipKickoffBufferMs, bestSlipPreferredKickoffWindowMs, bestSlipPublicationHour,
   bestSlipPublicationIntervalMs } from "../../domain/best-slip-publication-hour.ts";
 import { automaticBestSlipPriority, bestSlipCombinationIdentity, buildHourlyBestSlips, buildUpcomingBestSlipProofs,
-  compareAutomaticBestSlipQuality, compareAutomaticBestSlipTiming } from "../../domain/best-slips.ts";
+  compareAutomaticBestSlipPriority, compareAutomaticBestSlipTiming } from "../../domain/best-slips.ts";
 import { utcInstantFromEpochMilliseconds, type ReportingDate, type UtcInstant } from "../../domain/calendar.ts";
 import { localDateTimeValue } from "../../domain/date-time.ts";
 import { feedQueryRules } from "../../domain/feed-query.ts";
@@ -79,7 +79,7 @@ function allocateBandSlips(plans: readonly BandPlan[], hourAt: number, releaseCu
   const ranked = plans.flatMap(({ band, candidates }) => {
     const order = bandOrder(band);
     return candidates.map(slip => ({ band, order, slip, priority: automaticBestSlipPriority(slip) }));
-  }).sort((a, b) => compareAutomaticBestSlipQuality(a.priority, b.priority) || a.order - b.order);
+  }).sort((a, b) => compareAutomaticBestSlipPriority(a.priority, b.priority) || a.order - b.order);
   const selected = new Map(plans.map(({ band }) => [band, new Set<BuiltSlip>()])), fixtures = new Set<string>();
   const futureByBand = new Map<BestSlipOddsBand, UpcomingProofs>();
   let coveredWindows = mergeKickoffWindows(priorWindows);
@@ -98,7 +98,7 @@ function allocateBandSlips(plans: readonly BandPlan[], hourAt: number, releaseCu
     futureByBand.set(band, upcoming);
     return slip.selections.some(({ fixtureId, kickoffAt }) => kickoffAt > releaseCutoff
       && upcoming.byFixture.get(fixtureId)?.some(({ slip: later, priority: laterPriority }) => {
-        const quality = compareAutomaticBestSlipQuality(laterPriority, priority);
+        const quality = compareAutomaticBestSlipPriority(laterPriority, priority);
         return (quality < 0 || quality === 0 && laterPriority.span < priority.span)
           && laterPriority.window.start - lastReleased > laterPriority.span && !usesFixtures(later, fixtures);
       }));
@@ -106,7 +106,7 @@ function allocateBandSlips(plans: readonly BandPlan[], hourAt: number, releaseCu
   function pickComparable(candidates: readonly RankedSlip[], onHeld: (candidate: RankedSlip) => void) {
     for (let start = 0; start < candidates.length;) {
       let end = start + 1;
-      while (end < candidates.length && compareAutomaticBestSlipQuality(candidates[start]!.priority, candidates[end]!.priority) === 0) end++;
+      while (end < candidates.length && compareAutomaticBestSlipPriority(candidates[start]!.priority, candidates[end]!.priority) === 0) end++;
       const comparable = candidates.slice(start, end).filter(candidate => {
         if (!canSelect(candidate)) return false;
         if (!protectsUpcoming(candidate)) return true;
@@ -314,7 +314,7 @@ export function createDailySlipPublisher({ database, competitionIds, verifyPubli
       const slot = bestSlipPublicationHour(evaluatedAt);
       const oddsBands = automaticBestSlipOddsBands.filter(({ id }) => !stored.closed.has(id) && !stored.publishedHours.get(id)?.has(slot.hourAt))
         .map(({ id }) => id);
-      const result = buildStagedBestSlips({ window, asOf: evaluatedAt, selections: cohort.selections, oddsBands,
+      const result = buildStagedBestSlips({ window, asOf: utcInstantFromEpochMilliseconds(evaluatedAt), selections: cohort.selections, oddsBands,
         priorFixtures: stored.bandFixtures, priorCombinations: stored.bandCombinations, hasTime,
         ...(window.mode === "exception" && { legacyRules: true }) });
       return !hasTime() || result.timedOut ? null : result.batches.map(batch => ({ ...batch, partialCoverage: cohort.partialCoverage }));

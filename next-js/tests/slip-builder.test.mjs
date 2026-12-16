@@ -519,12 +519,12 @@ test('Builder plans equally strong slips together and displays them in kickoff o
   assert.deepEqual(reusable.slips.map(fixtureIds), [['match-1', 'match-2'], ['match-2', 'match-3']]);
 });
 
-test('Builder prefers stronger legs before timing when neither slip has a positive conservative win bound', () => {
-  const at = (id, minutes, probability) => record(id, '2.00', probability, { kickoffAt: kickoffAt + minutes * 60_000 });
-  const records = [at('near-a', 0, 0.55), at('near-b', 1, 0.55), at('strong-a', 0, 0.65),
-    at('strong-b', 120, 0.65), at('strong-c', 240, 0.65)];
-  const result = buildSlips(criteria({ teamsMin: 3, teamsMax: 3, slips: 1 }), records, asOf, undefined, { groupByKickoff: true });
-  assert.deepEqual(result.slips.map(fixtureIds), [['strong-a', 'strong-b', 'strong-c']]);
+test('Builder applies odds before match count when the combined probability ties at zero', () => {
+  const at = (id, minutes, probability, odds) => record(id, odds, probability, { kickoffAt: kickoffAt + minutes * 60_000 });
+  const records = [at('high-odds-a', 0, 0.5, '2.00'), at('high-odds-b', 1, 0.5, '2.00'),
+    at('low-odds-a', 2, 0.5, '1.40'), at('low-odds-b', 3, 0.5, '1.40'), at('low-odds-c', 4, 0.5, '1.40')];
+  const result = buildSlips(criteria({ teamsMin: 2, teamsMax: 3, slips: 1, probMin: 0 }), records, asOf, undefined, { groupByKickoff: true });
+  assert.deepEqual(result.slips.map(fixtureIds), [['high-odds-a', 'high-odds-b']]);
 });
 
 test('missing forecasts, provisional/delayed/closed records and nonfuture fixtures never build slips', () => {

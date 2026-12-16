@@ -1,7 +1,7 @@
 # GoalHint database optimization progress
 
-- **Updated:** 15 December 2026
-- **Current stage:** Production football-history retention now has a fixture-only minute cadence plus the full midnight cleanup. Online cache and refresh-table rebuilds recovered a further measured 3,361,734,656 bytes of root-filesystem availability. The compact result/lifecycle writer remains undeployed; large live prediction, settlement and observation tables remain protected.
+- **Updated:** 16 December 2026
+- **Current stage:** The production compact v2 result/lifecycle writer and reader are deployed after both MariaDB shape checks were restored and migration `20261214115300_compact_result_observation_bodies` was verified complete. Football and retention schedules resumed after the copy operations. No historical receipt backfill or physical observation-table compaction was performed; large live prediction, settlement and observation tables remain protected.
 - **Production target:** `server2.goalhint.com` (`104.207.86.22:21098`), database `ghprod_prod`
 - **Production approval:** Owner authorization for the scoped cleanup was provided 14 December 2026
 - **Scope:** Enforce the rolling football-history cutoff, retain essential user/financial/published/settlement data, and reclaim safe physical storage without a fixed database-size target
@@ -130,37 +130,37 @@ verified dependency handling would risk published history, corrections,
 settlement or recovery.
 
 The 4,458,512,384-byte `PublicCacheInvalidation` table remains the durable
-cache journal and is not compacted or bulk-deleted. At 03:44 UTC it had
-43,924,589 unacknowledged rows. The worker acknowledges these only after
-verifying each row against the current `PublicCacheTag` generation. The
-1,000-row reconciliation candidate is selected, but the still-running process
-uses the prior 100-row batch; do not treat the candidate as live until its
-ready event is observed after the current process drains. `PublicResponseCache`
-had 1,726 expired rows at 03:44 UTC and its `.ibd` had refilled to
+cache journal and is not compacted or bulk-deleted. At 03:44 UTC on 15
+December it had 43,924,589 unacknowledged rows. The worker acknowledges these
+only after verifying each row against the current `PublicCacheTag` generation.
+The c045 production worker became ready at 07:00 UTC on 16 December and uses
+the deployed 1,000-row reconciliation batch. `PublicResponseCache` had 1,726
+expired rows at 03:44 UTC on 15 December and its `.ibd` had refilled to
 209,715,200 bytes after the rebuild; 1,441 expired rows remained at 03:57
-after the bounded passes. See the [cache store](../next-js/src/server/cache/mysql-public-cache.ts)
-and [worker maintenance loop](../next-js/src/server/live/live-runner.ts).
+after the bounded passes. These are dated measurements, not current counts.
+See the [cache store](../next-js/src/server/cache/mysql-public-cache.ts) and
+[worker maintenance loop](../next-js/src/server/live/live-runner.ts).
 
-**Unresolved production blocker:** the compact v2 result/lifecycle writer and
-reader are in source and passed isolated/staging checks, but are not deployed
-to production. Production has an unfinished
-`20261214115300_compact_result_observation_bodies` migration: the
-`FixtureLifecycleObservation_shape` check is absent and
-`ResultProviderObservation` still has its legacy check. MariaDB 11.4 requires
-`ALGORITHM=COPY` to restore the lifecycle check. The temporary-space blocker
-was resolved by mounting the root-backed
-`/var/lib/mysql/goalhint-innodb-tmp` directory at
-`/tmp/.ghp-innodb-tmp-20261215` and setting `innodb_tmpdir` to that path; the
-filesystem had more than 219 GB available at the latest check. The migration
-still requires write-blocking copies of live observation tables. Eight live
-fixtures were present at 03:31 UTC, so no copy DDL has been started. The
-migration ledger remains unfinished and must not be marked applied until both
-checks are restored and verified.
+**Resolved on 16 December 2026:** With the owner-authorized maintenance pause,
+the active football worker and both retention schedules were stopped. MariaDB's
+global `tmpdir` now uses `/tmp/.ghp-innodb-tmp-20261215`, backed by
+`/var/lib/mysql/goalhint-innodb-tmp`, through
+`/etc/mysql/mariadb.conf.d/99-goalhint-large-tmpdir.cnf`; MariaDB was restarted
+to load that setting. `ALGORITHM=COPY, LOCK=SHARED` restored the compact v2
+shape checks on `FixtureLifecycleObservation` and
+`ResultProviderObservation`. Both definitions and their compact JSON branches
+were verified before the checksum-matched migration row was marked finished
+with one applied step over verified TLS. The release receiver then verified
+all 108 required migrations. The original production crontab was restored and
+matched its protected pre-maintenance copy. The c045 worker was ready at 07:00
+UTC with results and match-detail pollers attached, history import off, and no
+new `football.forecast-history` jobs observed after startup. Existing receipt
+bodies were not backfilled, and the large observation tables were not
+physically compacted.
 
-Production live-feed verification at 21:09 UTC returned HTTP 200 with ten live
-fixtures. The worker's 21:09:19 result poll applied all ten; provider-to-
-database latency was 1,645 ms. This confirms that live-result ingestion was
-active during the current production check.
+On 15 December, live-feed verification at 21:09 UTC returned HTTP 200 with ten
+live fixtures. The worker's 21:09:19 result poll applied all ten; provider-to-
+database latency was 1,645 ms. This records the state at that earlier check.
 
 The production user, payment, subscription, published-prediction and active
 settlement data were preserved. Current and upcoming fixtures remain
@@ -260,7 +260,7 @@ historical compaction.
 | Rank | Candidate and root cause | Potential benefit | Risk and dependencies | Status |
 | --- | --- | --- | --- | --- |
 | 1 | **Compact new refresh intents.** The production worker stores a reference to the shared, sealed `DailyRunManifest` rather than repeating it in each refresh intent. The implementation is in [refresh-intent-archive.ts](../next-js/src/server/refresh/refresh-intent-archive.ts#L44) and the [refresh store](../next-js/src/server/refresh/refresh-mysql-store.ts#L117). | Eight indexed production probes found legacy bodies of 677,010–1,745,569 bytes; embedded manifest text was 608,088–1,701,104 bytes. The manifest accounted for 93.7% of the combined sampled body bytes. The production rebuild reduced the intent file from 180,246,020,096 bytes to 26,214,400 bytes before normal writes resumed. | The reader validates the shared manifest hash and reconstructs the original intent. Production compaction is measured; savings from individual new compact writes are not extrapolated from the sample. | Compact writer/reader deployed; 115,396 intents and 625,998 stages deleted by bounded retention, then the retained tables were rebuilt and verified. |
-| 2 | **Bounded result/lifecycle history review.** Source and staging use compact v2 receipts, keeping the complete observation once in its sealed batch; legacy rows remain readable. | Current production allocations are 21,072,920,576 bytes for lifecycle observations, 15,218,769,920 for provider observations, and 5,083,250,688 for result batches. | High: settlement, corrections, cursors, and recovery depend on these records. Production's shape migration is unfinished, and blocking table-copy DDL has not been run while live writes continue. No historical receipt deletion is authorized by this compaction. | Production compact-receipt writer is not deployed; production migration repair and any physical compaction remain open. |
+| 2 | **Bounded result/lifecycle history review.** Production now writes compact v2 receipts, keeping the complete observation once in its sealed batch; legacy rows remain readable. | The 15 December production inventory measured 21,072,920,576 bytes for lifecycle observations, 15,218,769,920 for provider observations, and 5,083,250,688 for result batches. | High: settlement, corrections, cursors, and recovery depend on these records. No historical receipt deletion or backfill is authorized by this compaction. | The compact writer/reader and shape migration deployed on 16 December. No historical physical compaction was performed; retain the tables and monitor future compact writes. |
 | 3 | **Supported-market filtering at ingestion.** Avoid storing data that no supported feature consumes. | Unknown until an authoritative market list and provider request/response behavior are traced. | High: market support spans ingestion, predictions, odds, published history, and settlement. Previously supported markets may still have obligations. | Investigate only; retain data until dependencies and rights are established. |
 | 4 | **Expired response-cache bodies.** The worker already runs bounded reconciliation, and the operator command supports bounded batches. | 23,031 expired rows were removed; a later sample found 389 newly expired rows (about 20.5 MB serialized). The table's InnoDB metadata fell from about 1.382 GB to 54.3 MB. | Low logical-data risk. Rebuilding the disposable cache needs temporary space; future short-TTL entries continue to expire. | Completed 14 December 2026. Net shared-root availability increased by 1,345,896,448 bytes (about 1.25 GiB); bounded worker cleanup remains enabled. |
 | 5 | **Historical odds retention.** Large immutable odds datasets may eventually qualify for source-specific policies. | The audit estimated about 9.32 GiB for provider snapshots. No eligible deletion total is established. | High: rights, closing prices, published quotes, and replay dependencies remain unresolved; the current documentation says no purge job exists. | Owner authorization is recorded; retain until source rights, readers, dependencies, and recoverable-data handling are qualified. |

@@ -59,7 +59,7 @@ After a release, check `/en/matches`, `/en/slips`, `/en/builder` and any changed
 | `DATABASE_URL`, `MIGRATION_DATABASE_URL`, `TEST_DATABASE_URL`, `GOAL_HINT_DATABASE_ENABLED` | Provide separate application, migration, and test connections and control database-backed functionality. |
 | `GOAL_HINT_DATABASE_CONNECTION_MODE`, `GOAL_HINT_DATABASE_TLS_MODE`, `GOAL_HINT_DATABASE_TLS_CA_FILE`, `GOAL_HINT_DATABASE_ACCESS_REF` | Govern transport, certificate trust and the approved access policy. |
 | `GOAL_HINT_FOOTBALL_ENABLED`, `API_FOOTBALL_KEY`, `GOAL_HINT_COMPETITION_IDS`, `GOAL_HINT_FOOTBALL_PRIVATE_USE_REF`, `GOAL_HINT_FOOTBALL_PUBLIC_RIGHTS_REF`, `GOAL_HINT_FOOTBALL_ODDS_RIGHTS_REF` | Govern football provider use, competition scope and public data/odds rights. |
-| `GOAL_HINT_CROSS_MARKET_CANDIDATE_ENABLED`, `GOAL_HINT_DIXON_COLES_ENABLED`, `GOAL_HINT_HIGH_PRICE_SHADOW_ENABLED` | Strict boolean switches for independently qualified private shadow evaluators; all default off. |
+| `GOAL_HINT_CROSS_MARKET_CANDIDATE_ENABLED`, `GOAL_HINT_DIXON_COLES_ENABLED`, `GOAL_HINT_HIGH_PRICE_SHADOW_ENABLED` | Strict boolean switches that default off. On 16 December, all three were set true in staging and production web settings and the production football worker profile. Dixon–Coles now supplies live forecast probabilities when a fitted candidate is available and no qualified sparse prior takes precedence; the owner accepted the missing holdout review. Cross-market and high-price remain standalone evaluators with no production call site, and high-price has no qualified exact-quote cohort. |
 | `GOAL_HINT_SLIP_ODDS_REFRESH_ENABLED` | Enables the targeted refresh in the football worker and the slot completion check in the stored Best Slips publisher. Default is false. Enable it in both worker profiles for coordinated operation. |
 | `GOAL_HINT_AI_ENABLED`, `AI_API_KEY`, `GOAL_HINT_RESEARCH_ENABLED`, `RESEARCH_API_KEY`, `GOAL_HINT_BUDGET_APPROVAL_REF`, `GOAL_HINT_RELEASE_APPROVAL_REF` | Configure optional integrations and reference operational approvals. |
 | `GOAL_HINT_ADMIN_PHONES`, `GOAL_HINT_ADMIN_PASSWORD`, `GOAL_HINT_ANALYTICS_SECRET`, `GOAL_HINT_TRUSTED_PROXY_CIDRS` | Configure administrator authentication, keyed server protections including reset-link encryption, and trusted proxies. |
@@ -1028,3 +1028,57 @@ disabled. The release guard is therefore deployed to staging, but its live
 worker cleanup has not run. Production was not promoted while the worker's
 table-scoped audit-delete grant remains unverified. [Retention implementation
 and test evidence](database-optimization-progress.md), [grant procedure](../next-js/docs/deployment/football-history-retention-grants.sql).
+
+## Compact receipts and model-switch rollout
+
+On 16 December 2026, staging and production activated commit
+`c045a77df6e229903216bb8bdde17d4838721f6b`, Next build
+`rkwePTgRG_r2WkyzW8EYN`, from the same ZIP with SHA-256
+`97ab2e1daaad6487774445bbd3e5eab6279be1b9762a0435560f1ad638b2c675`.
+Both targets passed HTTPS checks for Matches, Privacy and Terms and verified
+all 108 required MariaDB migrations. Staging keeps `noindex` and provider jobs
+disabled. The canonical and active web settings in both environments were
+updated together and Passenger restarts requested.
+
+Production had an unfinished `20261214115300_compact_result_observation_bodies`
+ledger entry. With football ingestion and retention paused, MariaDB restarted
+to use the root-backed large temporary directory at
+`/tmp/.ghp-innodb-tmp-20261215`. `ALGORITHM=COPY, LOCK=SHARED` restored the
+compact v2 shape checks on `FixtureLifecycleObservation` and
+`ResultProviderObservation`; both definitions were verified before the
+checksum-matched migration row was marked complete with one applied step.
+The receiver then verified the complete migration inventory. The original
+production crontab was restored and matched its secure pre-maintenance copy.
+
+The production football selector now points to
+`c045a77df6e229903216bb8bdde17d4838721f6b-production`. Its candidate passed
+the no-provider-call policy, TLS database and fixture-read preflight. The
+07:00 UTC ready event showed Local Engine-first forecasts, history import off,
+and both result and match-detail pollers attached. The production web settings
+and worker profile have all three prediction switches true; staging web
+settings match. The owner explicitly authorized Dixon–Coles in live forecasts
+without independent holdout review. Cross-market and high-price evaluators
+still have no production caller, and the required qualified high-price cohort
+is absent, so those true flags do not produce evaluations or publications.
+No historical receipt backfill or physical table compaction was performed.
+[Prediction behavior and limits](prediction-engine.md#runtime-configuration),
+[database state](database-optimization-progress.md).
+
+## 16 December Best Slips publisher incident
+
+After the c045 football selector became active, the production Best Slips
+launcher rejected it because the private `publisher-pairs` register had no
+reviewed publisher release for that football revision. The football candidate's
+own policy/database preflight and its 07:00 ready event did not verify publisher
+compatibility. The publisher recorded `process-incomplete`, followed by
+`deadline`. Read-only database checks found no `StagedBestSlipPlan` or
+`DailySlipPublication` rows for 16 December. Because the normal 02:30 Kampala
+cutoff had passed and recovery requires the original sealed plan, today's slips
+could not be safely reconstructed or published. The existing launcher and
+same-day recovery gates remain intact; do not register an unreviewed publisher
+to work around this incident. Qualify an exact football/publisher pair on
+staging, confirm the rollback pair and required profile settings, then run
+`--check` against both before switching the selector. Verify the following
+processing receipt, sealed plan, public append receipt, and daily audit before
+closing the release. The selector and policy-page edits in the current working
+tree are source only and are not included in the c045 deployment.

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bestSlipBuilder, bestSlipCriteria as currentBestSlipCriteria, bestSlipViews, bestSlipsRules, jointSlipProbability } from '../src/domain/best-slips.ts';
+import { automaticBestSlipPriority, bestSlipBuilder, bestSlipCriteria as currentBestSlipCriteria, bestSlipViews, bestSlipsRules,
+  compareAutomaticBestSlipPriority, jointSlipProbability } from '../src/domain/best-slips.ts';
 import { jointSlipRanking } from '../src/domain/joint-slip-model.ts';
 import { createBestSlipsService, gateBestSlips } from '../src/server/slips/best-slips.ts';
 import { createBestSlipsHandler } from '../src/server/slips/best-slips-http.ts';
@@ -93,6 +94,20 @@ test('joint probability takes priority; tied estimates prefer more matches then 
   assert.deepEqual(result.slips.slice(1).map(slip => slip.totalOdds), ['5.20', '5.00']);
   const tied = generate(bestSlipCriteria(today), data, { ...model, estimate: () => 0.75 });
   assert.deepEqual(tied.slips.map(slip => slip.selections.length), [2, 1, 1]);
+});
+
+test('automatic publication ranking compares probability, exact odds, match count, then kickoff proximity', () => {
+  const slip = (id, prices, probabilities, minutes) => ({ id, selections: prices.map((odds, index) => ({
+    fixtureId: `${id}-${index}`, odds, probability: probabilities[index], kickoffAt: now + minutes[index] * 60_000,
+  })) });
+  const rank = candidate => automaticBestSlipPriority(candidate);
+  const highProbability = slip('probability', ['1.20'], [0.9], [0]);
+  const highOdds = slip('odds', ['2.00', '2.00'], [0.5, 0.5], [0, 1]);
+  const lowOddsMoreMatches = slip('many', ['1.40', '1.40', '1.40'], [0.5, 0.5, 0.5], [0, 1, 2]);
+  assert.ok(compareAutomaticBestSlipPriority(rank(highProbability), rank(highOdds)) < 0);
+  assert.ok(compareAutomaticBestSlipPriority(rank(highOdds), rank(lowOddsMoreMatches)) < 0);
+  const wider = slip('wide', ['2.00', '2.00'], [0.5, 0.5], [0, 10]);
+  assert.ok(compareAutomaticBestSlipPriority(rank(highOdds), rank(wider)) < 0);
 });
 
 test('Best Slips order is the shared joint ranking used by custom builds', () => {

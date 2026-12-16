@@ -593,7 +593,7 @@ test('Build Slips selects the earlier qualified kickoff before a stronger later 
   assert.equal(result.data.slips[0].selections[0].fixtureId, 'earlier');
 });
 
-test('Automatic Builder fills a kickoff window in chronological order up to the requested count', async () => {
+test('Automatic Builder ranks the earliest viable window and re-evaluates unused fixtures for each slip', async () => {
   const minute = 60_000, halfHour = 30 * minute, start = Math.ceil((now + halfHour) / halfHour) * halfHour;
   const at = (id, offset, probability, price) => {
     const fixture = record(id, { kickoffAt: start + offset * minute }, probability);
@@ -613,13 +613,12 @@ test('Automatic Builder fills a kickoff window in chronological order up to the 
     assert.equal(result.state, 'generated');
     return result.data.slips.map(({ selections }) => selections.map(({ fixtureId }) => fixtureId));
   };
-  // The two strongest fixtures form a valid slip together, but leave an incompatible pair.
-  assert.deepEqual(pairs(disjoint), [['a', 'd'], ['b', 'c']]);
-  assert.deepEqual(pairs(reuse), [['a', 'b'], ['a', 'c']]);
-  assert.deepEqual(pairs(three), [...pairs(disjoint), ['later-1', 'later-2']]);
+  assert.deepEqual(pairs(disjoint), [['a', 'c'], ['b', 'later-1']]);
+  assert.deepEqual(pairs(reuse), [['a', 'c'], ['a', 'd']]);
+  assert.deepEqual(pairs(three), pairs(disjoint));
 });
 
-test('Automatic Builder prefers its own kickoff window, borrows only from the next and respects fixture reuse', async () => {
+test('Automatic Builder progressively extends windows and maximizes use of eligible disjoint fixtures', async () => {
   const minute = 60_000, halfHour = 30 * minute, start = Math.ceil((now + halfHour) / halfHour) * halfHour;
   const at = (id, offset, probability) => record(id, { kickoffAt: start + offset * minute }, probability);
   const records = [
@@ -632,14 +631,14 @@ test('Automatic Builder prefers its own kickoff window, borrows only from the ne
   const pairs = result => result.data.slips.map(({ selections }) => selections.map(({ fixtureId }) => fixtureId));
   assert.equal(disjoint.state, 'generated');
   assert.equal(disjoint.data.qualifyingMatches, records.length);
-  assert.deepEqual(pairs(disjoint), [['same-first', 'same-second'], ['mixed-first', 'borrowed']]);
-  assert.deepEqual(pairs(reuse), [
-    ['same-first', 'same-second'], ['same-first', 'mixed-first'], ['same-second', 'mixed-first'],
-    ['mixed-first', 'borrowed'], ['mixed-first', 'later-partner'], ['borrowed', 'later-partner'],
-  ]);
+  assert.deepEqual(pairs(disjoint), [['same-first', 'same-second'], ['mixed-first', 'borrowed'], ['later-partner', 'isolated']]);
+  const reused = pairs(reuse);
+  assert.equal(reused.length, 8);
+  assert.equal(new Set(reused.map(pair => pair.join('|'))).size, reused.length);
+  assert.ok(reused.flat().length > new Set(reused.flat()).size);
 });
 
-test('Automatic Builder sorts a borrowed slip by its earliest kickoff after filling the current window', async () => {
+test('Automatic Builder ranks probability before closeness across viable combinations in a window', async () => {
   const minute = 60_000, halfHour = 30 * minute, start = Math.ceil((now + halfHour) / halfHour) * halfHour;
   const at = (id, offset, probability) => record(id, { kickoffAt: start + offset * minute }, probability);
   const records = [at('early-anchor', 5, 0.7), at('first-local', 10, 0.89), at('second-local', 20, 0.88), at('next', 35, 0.8)];
@@ -648,5 +647,5 @@ test('Automatic Builder sorts a borrowed slip by its earliest kickoff after fill
   }));
   assert.equal(result.state, 'generated');
   assert.deepEqual(result.data.slips.map(({ selections }) => selections.map(({ fixtureId }) => fixtureId)),
-    [['early-anchor', 'next'], ['first-local', 'second-local']]);
+    [['first-local', 'second-local'], ['early-anchor', 'next']]);
 });

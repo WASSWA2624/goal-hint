@@ -7,6 +7,30 @@ account erasure. Personal saved slips retain their separate privacy lifecycle.
 
 ## Publication boundary
 
+### Shared source selector and production incident (16 December 2026)
+
+Staged Best Slips and Builder now share a successive-window selector. It groups
+eligible selections into 30-minute kickoff windows, starts from the earliest
+window that still has an unused qualifying fixture, and widens the prefix by
+one window only when no combination qualifies yet. Every new slip re-evaluates
+all unused qualifying selections, including remaining picks from earlier
+windows that have already supplied slips. Combination priority is combined win
+probability, exact total odds, fewer matches, then kickoff proximity. Current
+quote, qualification, daily allocation, band capacity, reuse, deadline, and
+bounded-search rules still constrain the result. [Shared helper](../src/domain/slip-kickoff-flow.ts),
+[staged planner](../src/domain/staged-best-slips.ts), [Builder](slip-builder.md).
+
+The 16 December production run did not reach planning: the active football
+revision had no reviewed package in the private publisher-pair register, so the
+publisher launcher refused to start. Production logs recorded an incomplete
+process and then a deadline. The date had no sealed plan and no appended slips.
+Same-day recovery requires that original plan and cannot synthesize one after
+cutoff. The source selector update is not yet a hosted release. Qualify and
+register a matching publisher before the next football selector change; verify
+the pair with `--check`, then independently confirm the next processing receipt,
+sealed plan, append receipt, and daily audit. Preserve the fail-closed pairing
+and recovery checks.
+
 `createDailySlipPublisher` reads the stored Matches forecasts and exact featured
 picks in kickoff order. It follows a bounded kickoff cursor. The selector checks
 prior membership when allocating fixtures. Forecast and quote rights,
@@ -26,11 +50,12 @@ New automatic slips use the four browsing bands from 5.00 inclusive to 100.00
 exclusive. Their exact boundaries are 5.00, 10.00, 20.00, 50.00 and 100.00.
 The retired 2.50–5.00 and 100.00–200.00 bands retain their archive identities
 and ranks. The engine multiplies leg prices before rounding the displayed
-total. It ranks eligible new combinations using a conservative whole-slip
-probability bound derived from the original pick probabilities. No assumption
-of independence is needed, and the bound is used internally for ranking. Each
-fixture can appear once per band in the same operational set under staged plan
-versions 3 and 4. Standalone and earlier staged plans reserve fixtures across all bands.
+total. It ranks eligible new combinations by the conservative whole-slip
+probability bound derived from the original pick probabilities, then exact
+total odds, fewer matches, and kickoff proximity. No assumption of independence
+is needed, and the bound is used internally for ranking. Each fixture can
+appear once per band in the same operational set under staged plan versions 3
+and 4. Standalone and earlier staged plans reserve fixtures across all bands.
 Adjacent sets retain the applicable fixture claims when a fixture is rescheduled
 across a boundary. Earlier published appearances count even if a slip later
 becomes unavailable or void. Historical overlap remains in the archive.
@@ -45,13 +70,13 @@ Explicit dates continue to browse their original publications.
 In standalone half-hour mode, the earliest leg must be inside the release lookahead. Later legs can kick off
 through the end of the operational set, including across midnight. One bounded
 search per exact odds band considers same-book combinations across the window.
-The conservative whole-slip win bound ranks first. Equal zero bounds compare
-weakest and average leg probability before applying kickoff preferences.
-Each open band searches the same pool. Among equal-quality candidates, the
-publisher prefers less overlap with slips already allocated or sealed in the
-same operational set. Smaller gaps between kickoffs, shorter spans and earlier
-final kickoffs distinguish further ties. Odds-band precedence rotates at exact
-ties. Each commit appends up to 32 slips per band and slot in first-kickoff order
+For each new slip, the current selector searches unused qualifying selections
+from the earliest remaining anchor window, then extends its prefix by successive
+30-minute windows only if required. It re-evaluates remaining selections from
+earlier windows even after a slip has been generated there. Shared ranking uses
+the conservative whole-slip bound, exact total odds, fewer matches and kickoff
+proximity. Odds-band precedence rotates at exact ties. Each commit appends up to
+32 slips per band and slot in first-kickoff order
 to bound transaction work. The daily set has no publication quota. Later
 checks can append new qualifying slips after any prior count. Search limits
 are reported in the run and recorded on affected batches. Private `bandResults`

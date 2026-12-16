@@ -4,7 +4,7 @@ import { publicOperator } from "./public-operator.ts";
 export const termsNotice = Object.freeze({
   publication: "published",
   releaseReady: true,
-  reviewedOn: "2026-11-22",
+  reviewedOn: "2026-12-16",
   effectiveOn: "2026-11-22",
   plannedEffectiveOn: publicOperator.plannedLaunchOn,
   blockers: Object.freeze(["privacy", "payments", "refunds", "data-protection", "jurisdiction", "paid-rights"] as const),
