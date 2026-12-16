@@ -2,10 +2,13 @@
 
 ## Source implementation
 
-This document describes repository source added by plan 314. The feature is not
-deployed by this change, the `20261216150000_tipster_slips` migration has not
-been applied, and there is no production verification for these routes. The
-default migration policy limits free slips to authenticated members. The owner
+This document describes repository source added by plan 314. The feature and
+`20261216150000_tipster_slips` migration were deployed to staging on 16 December
+2026 in commit `b3f4beb4ca85acb81d63a24bae6d0b857c9830ba`, Next build
+`LrvlhwvE4BGTyX7dsG3jY`. Staging verified all 109 required migrations. The
+public Tipster page and feed API return HTTP 200; the current staging feed has
+no published Tipster slips. Production has not been changed and awaits approval.
+The stored policy defaults free slip picks to authenticated members. The owner
 can switch that audience and configure reapplication, publication limits,
 price bounds and increments, earnings clearing days, and minimum payout.
 Applications are free; the stored application-fee field is future-facing and
@@ -130,10 +133,13 @@ Verified locally for this source change: schema validation and client
 generation, TypeScript compilation, focused domain tests for price policy,
 missing odds, selection privacy projection, settlement, 60/40 splits and
 payout transitions, admin-route guard tests, the shared theme-token audit, and
-the theme SSR fixture. No Tipster database integration, Flutterwave
-sandbox/live, feature-specific light/dark or mobile rendering, migration
-deployment or production test has been run. Remaining release work includes
-applying the migration, provider checkout verification, payment/refund policy
-review, feature-specific theme and mobile render checks, and integration tests
-for concurrency, webhook replay, purchase ownership, settlement and payout
-recovery.
+the theme SSR fixture. Staging on 16 December passed the hosted Chrome release
+gate with zero page errors and verified the empty Matches and Best Slips states.
+The Tipster source page rendered in light and dark themes; its feed API returned
+HTTP 200 with `no-store`, and no Tipster publications existed in staging. The
+manual builder returned HTTP 200 and its signed-out account API returned HTTP
+403. Staging retained `noindex` and provider jobs remain disabled. Authenticated
+application and creator flows, paid Flutterwave checkout/webhooks, settlement,
+payout dispatch, mobile rendering, production deployment and production tests
+remain unverified. Integration tests for concurrency, webhook replay, purchase
+ownership, settlement and payout recovery also remain release work.

@@ -1122,3 +1122,24 @@ public Best Slips API returned awaiting-publication with zero rows for
 16 December after the missed cutoff; staging returned odds-unavailable with
 provider jobs disabled. [Selector and incident](automatic-slips.md#shared-selector-update-and-16-december-run-incident),
 [staging](https://test.goalhint.com/en/slips), [production](https://goalhint.com/en/slips).
+
+## Tipster Slips staging release
+
+On 16 December 2026, staging activated commit
+`b3f4beb4ca85acb81d63a24bae6d0b857c9830ba`, Next build
+`LrvlhwvE4BGTyX7dsG3jY`, from archive SHA-256
+`d4b695f6a267e637a1cfd3597dcdf2c6a071219863a9c4e23d99871665cf4522`. The
+staging receiver applied `20261216150000_tipster_slips` on the first candidate
+and verified all 109 required MariaDB migrations. That candidate was rolled
+back when the Chrome gate could not recognize the changed Best Slips empty
+state. The follow-up restored the shared localized empty-state labels and
+browse links; the corrected release passed Chrome with zero page errors. It
+reported zero staging fixtures, zero Best Slips rows while odds approval is
+disabled, and no published Tipster slips.
+
+The signed-out Tipster page and `GET /api/tipster-slips` returned HTTP 200;
+the API uses `no-store`. `/en/builder?mode=manual` returned HTTP 200 with a
+sign-in prompt, and the signed-out `/api/account/tipster` request returned
+HTTP 403. The Tipster page rendered in light and dark themes. Staging retained
+`noindex`; provider jobs remain disabled. No production release or migration
+was performed. Production promotion awaits the owner's approval.
