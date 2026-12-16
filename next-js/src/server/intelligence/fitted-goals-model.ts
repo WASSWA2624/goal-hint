@@ -259,6 +259,13 @@ function correctedProbabilities(home: number, away: number, rho: number): Intell
   });
 }
 
+/** Rebuild the exact market marginals from the fitted rates and low-score correction. */
+export function fittedGoalMarketProbabilities(home: number, away: number, rho: number): IntelligenceProbabilities | null {
+  if (!supportedGoalRate(home) || !supportedGoalRate(away) || !Number.isFinite(rho) ||
+    rho < rhoBounds.min || rho > rhoBounds.max) return null;
+  return correctedProbabilities(home, away, rho);
+}
+
 /** Apply a frozen fit to a fixture without reading or refitting its training sample. */
 export function scoreFittedCompetitionGoals(
   artifactInput: FittedGoalModel, fixtureInput: FittedGoalFixture,
@@ -298,7 +305,7 @@ export function scoreFittedCompetitionGoals(
     Math.min(homeEffectiveMatches, awayEffectiveMatches) < 20 || (fixture.neutralVenue && artifact.training.effectiveNeutralMatches === 0);
   return freezeEvidence({
     status: "scored", artifactHash: artifact.hash, modelVersion: artifact.version, dependence, rho, expectedGoals, distribution,
-    probabilities: correctedProbabilities(expectedGoals.home, expectedGoals.away, rho),
+    probabilities: fittedGoalMarketProbabilities(expectedGoals.home, expectedGoals.away, rho)!,
     evidence: { competitionEffectiveMatches, homeEffectiveMatches, awayEffectiveMatches, connectedTeamHistory, usesSparsePrior,
       support: usesSparsePrior ? "competition-prior" : "connected-team-history",
       uncertainty: highUncertainty ? "high" : "moderate", eligibleForPublication: false, reason: "uncalibrated-fitted-model",

@@ -3,11 +3,12 @@ import test from "node:test";
 import { marketRules } from "../src/domain/markets.ts";
 import { evidenceFingerprint, evidenceSerialize } from "../src/server/evidence/evidence-input.ts";
 import { assertProviderFallbackCandidate } from "../src/server/fallback/fallback-adapter.ts";
-import { LIVE_FORECAST_CASCADE, SUPPORTED_REGULATION_FORECAST_CASCADE } from "../src/server/fallback/fallback-contract.ts";
+import { LIVE_FORECAST_CASCADE, LOCAL_FIRST_FORECAST_CASCADE, SUPPORTED_REGULATION_FORECAST_CASCADE } from "../src/server/fallback/fallback-contract.ts";
 import { parseResolvedForecastCandidate } from "../src/server/fallback/fallback-input.ts";
 import { parseForecastSourceReceipts } from "../src/server/fallback/source-receipts.ts";
 import { API_FOOTBALL_CONTRACT_VERSION } from "../src/server/football/api-football-contract.ts";
-import { createLiveLocalEngine, verifiesLocalBaselineMarket } from "../src/server/intelligence/live-local-engine.ts";
+import { createLiveLocalEngine, verifiesLocalGoalMarket } from "../src/server/intelligence/live-local-engine.ts";
+import { fittedGoalModelVersion } from "../src/server/intelligence/fitted-goals-model.ts";
 import { readPreMatchForecastReadiness } from "../src/server/live/pre-match-forecast-readiness.ts";
 import { evidenceHash } from "./helpers/evidence-fixtures.mjs";
 import { FALLBACK_NOW, fallbackPolicy, fallbackRawPrediction, fallbackResponse } from "./helpers/fallback-adapter-fixtures.mjs";
@@ -85,6 +86,33 @@ test("live cascade publishes a coherent local forecast using stored verified res
   assert.equal(value.requestsDispatched, 0);
   assert.equal(reads, 1);
   assert.equal(setup.collected.length, 0);
+});
+
+test("enabled Dixon-Coles forecasts pass live qualification only with matching fitted evidence and probabilities", async () => {
+  const setup = fallbackServiceSetup({ reason: "unconfigured" });
+  const rows = storedLocalResults(setup.expected.context);
+  const database = { query: async (operation) => operation({ $queryRaw: async () => rows }) };
+  const engine = createLiveLocalEngine(database, { dixonColesShadowEnabled: true });
+  const candidate = await engine(setup.expected, { aiStatus: "denied", aiReason: "unconfigured" }, () => FALLBACK_NOW,
+    () => {}, SUPPORTED_REGULATION_FORECAST_CASCADE);
+  assert.equal(candidate?.unavailable, undefined);
+  assert.equal(candidate.markets["match-result"].provenance.modelVersion, fittedGoalModelVersion());
+  for (const group of ["match-result", "total-goals", "both-teams-to-score"]) {
+    assert.equal(verifiesLocalGoalMarket(candidate, setup.expected, group), true);
+  }
+
+  const match = candidate.markets["match-result"];
+  const tampered = { ...candidate, markets: { ...candidate.markets,
+    "match-result": { ...match, provenance: { ...match.provenance,
+      dixonColes: { ...match.provenance.dixonColes, rho: match.provenance.dixonColes.rho + 0.01 } } } } };
+  assert.equal(verifiesLocalGoalMarket(tampered, setup.expected, "match-result"), false);
+
+  const service = setup.makeService({ fallback: null, localEngine: engine,
+    localFirstQualification: { verifyLocalNumericalBasis: verifiesLocalGoalMarket } });
+  const published = await service.resolve(setup.request({ sourceCascade: LOCAL_FIRST_FORECAST_CASCADE, bounds: null, maxElapsedMs: 5000 }));
+  assert.equal(published.status, "candidate", published.reason);
+  assert.equal(published.candidate.markets["match-result"].provenance.numericalBasis, "qualified-local-model");
+  assert.deepEqual(parseResolvedForecastCandidate(published.candidate), published.candidate);
 });
 
 test("authorized archive context is optional when its database read fails", async () => {
@@ -535,6 +563,6 @@ test("the supported scheduled engine scores sparse teams only under the specific
   assert.equal(match.provenance.sample.homeEffectiveMatches, 0);
   assert.equal(match.provenance.sample.awayEffectiveMatches, 0);
   assert.equal(match.provenance.sparsePrior.qualificationRef, reference);
-  assert.equal(verifiesLocalBaselineMarket(candidate, expected, "match-result", approved), true);
-  assert.equal(verifiesLocalBaselineMarket(candidate, expected, "match-result"), false);
+  assert.equal(verifiesLocalGoalMarket(candidate, expected, "match-result", approved), true);
+  assert.equal(verifiesLocalGoalMarket(candidate, expected, "match-result"), false);
 });

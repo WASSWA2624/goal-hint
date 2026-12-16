@@ -49,7 +49,7 @@ import { readPendingHistorySubjectIds, type FootballHistoryPlayerSubjectDataset 
 import { quotaPriorities } from "../football/quota-contract.ts";
 import { createPolicyQuotaGateway } from "../football/quota-gateway.ts";
 import { createMysqlQuotaStore } from "../football/quota-mysql-store.ts";
-import { createLiveLocalEngine, verifiesLocalBaselineMarket } from "../intelligence/live-local-engine.ts";
+import { createLiveLocalEngine, verifiesLocalGoalMarket } from "../intelligence/live-local-engine.ts";
 import { LOCAL_GOALS_VERSION } from "../intelligence/local-goals-model.ts";
 import { sparseLocalGoalQualificationRef, SPARSE_LOCAL_GOAL_PRIOR_VERSION } from "../intelligence/sparse-local-goal-prior.ts";
 import { JobQueueError } from "../jobs/job-contract.ts";
@@ -611,7 +611,7 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
         dixonColesShadowEnabled: process.env.GOAL_HINT_DIXON_COLES_ENABLED === "true",
       }),
       ...(localFirstForecasts ? { localFirstQualification: { verifyLocalNumericalBasis: (candidate, context, group) =>
-        verify(refs.retention, "football-private-use") && verifiesLocalBaselineMarket(candidate, context, group, verifySparsePrior) } } : {}),
+        verify(refs.retention, "football-private-use") && verifiesLocalGoalMarket(candidate, context, group, verifySparsePrior) } } : {}),
       selectionPolicy: sourceOrder === "provider-first" ? "provider-baseline" : "optional-ai-primary", verifyRequest: authorities.verifyFallbackRequest });
     const refreshStore = createMysqlRefreshStore(database, queue);
     if (aiModel !== null) try { ai = await createLiveAiRuntime({ policy, verify, refs, model: aiModel, database, store: refreshStore,

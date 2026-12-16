@@ -29,6 +29,20 @@ generated Prisma client and the private approval-register link. Both were
 restored from the pinned release inputs, and the deployed client imports under
 Node 24.18.1.
 
+At 02:27 Kampala on 17 December, production had current-day fixture forecasts
+stored, but their latest refreshes were `retained-previous/no-valid-family`:
+the Local Engine emitted the fitted Dixon–Coles version, while live numerical
+qualification recognized only the baseline Poisson and reviewed sparse-prior
+versions. The resulting forecasts were marked delayed, so the odds-refresh job
+found zero candidates and dispatched zero provider requests; the publisher
+therefore had no priced selections to combine. This was a forecast-validation
+mismatch, not an absence of fixture records or an odds-provider response. The
+17 December source fix now verifies the fitted version's training evidence,
+sample support, rho and recomputed market marginals before it can qualify. It
+keeps probabilities provisional because the independent holdout review is
+still absent. Production deployment and a fresh priced-publication run remain
+to be verified before this incident is resolved.
+
 A production one-shot at 18:38 Kampala reached the slot gate but could not
 publish: the 18:30 slot's five-minute paired-refresh window had closed at 18:35.
 It appended no slips. A second one-shot at 19:01 used the successful 19:00

@@ -12,7 +12,8 @@ import { localGoalFirstHalfShare, readLiveLocalGoalHistory, type LocalGoalTarget
 import { estimateLocalGoals, goalProbabilities, hasLocalGoalSamples, localGoalDefaults, localGoalModelVersion } from "./local-goals-model.ts";
 
 import { estimateSparseLocalGoalPrior, SPARSE_LOCAL_GOAL_PRIOR_VERSION, verifiesSparseLocalGoalPrior } from "./sparse-local-goal-prior.ts";
-import { fitCompetitionGoalModel, fittedGoalModelVersion, scoreFittedCompetitionGoals } from "./fitted-goals-model.ts";
+import { fitCompetitionGoalModel, fittedGoalMarketProbabilities, fittedGoalModelVersion,
+  scoreFittedCompetitionGoals } from "./fitted-goals-model.ts";
 
 const archiveContextBudgetMs = 300;
 type SparsePriorAuthority = Readonly<{
@@ -41,21 +42,37 @@ async function readComparableCompetitionIds(database: DatabaseRuntime, target: L
   });
 }
 
-/** The established baseline alone can supply this version's regulation-time groups. */
-export function verifiesLocalBaselineMarket(candidate: ResolvedForecastCandidate, expected: FallbackContext, group: SourceGroup,
+/** Verify the numerical source and point-in-time proof for a local regulation market. */
+export function verifiesLocalGoalMarket(candidate: ResolvedForecastCandidate, expected: FallbackContext, group: SourceGroup,
   verifySparsePrior?: (reference: string) => boolean): boolean {
   const item = candidate.markets[group];
   if (!item.available || item.provenance.kind !== "local-engine" ||
     item.provenance.evidenceHash !== expected.evidenceHash || evidenceFingerprint(candidate.context) !== evidenceFingerprint(expected) ||
     item.timestamps.generatedAt !== item.timestamps.retrievedAt || item.timestamps.retrievedAt < expected.context.analysisAt ||
     item.timestamps.retrievedAt >= expected.context.kickoffAt) return false;
-  const { rates, sample, modelVersion, sparsePrior } = item.provenance;
-  if (sparsePrior ? modelVersion !== SPARSE_LOCAL_GOAL_PRIOR_VERSION || !verifySparsePrior?.(sparsePrior.qualificationRef) ||
-    !verifiesSparseLocalGoalPrior(sparsePrior, sample.matches) : modelVersion !== localGoalModelVersion() ||
-    !hasLocalGoalSamples(sample.matches, sample.homeEffectiveMatches, sample.awayEffectiveMatches)) return false;
+  const { rates, sample, modelVersion, sparsePrior, dixonColes } = item.provenance;
+  let probabilities: ReturnType<typeof goalProbabilities>[SourceGroup];
+  if (sparsePrior) {
+    if (modelVersion !== SPARSE_LOCAL_GOAL_PRIOR_VERSION || !verifySparsePrior?.(sparsePrior.qualificationRef) ||
+      !verifiesSparseLocalGoalPrior(sparsePrior, sample.matches)) return false;
+    probabilities = goalProbabilities(rates.home, rates.away)[group];
+  } else if (modelVersion === fittedGoalModelVersion()) {
+    if (!dixonColes || !/^[a-f0-9]{64}$/u.test(dixonColes.artifactHash) || !/^[a-f0-9]{64}$/u.test(dixonColes.trainingHash) ||
+      dixonColes.dependence !== "dixon-coles" || !dixonColes.connectedTeamHistory || dixonColes.usesSparsePrior ||
+      dixonColes.trainingHash !== item.provenance.historyHash || dixonColes.trainingMatches !== sample.matches ||
+      dixonColes.homeEffectiveMatches !== sample.homeEffectiveMatches || dixonColes.awayEffectiveMatches !== sample.awayEffectiveMatches ||
+      !hasLocalGoalSamples(dixonColes.competitionEffectiveMatches, dixonColes.homeEffectiveMatches, dixonColes.awayEffectiveMatches)) return false;
+    const fittedProbabilities = fittedGoalMarketProbabilities(rates.home, rates.away, dixonColes.rho);
+    if (!fittedProbabilities) return false;
+    probabilities = fittedProbabilities[group];
+  } else {
+    if (modelVersion !== localGoalModelVersion() || dixonColes !== undefined ||
+      !hasLocalGoalSamples(sample.matches, sample.homeEffectiveMatches, sample.awayEffectiveMatches)) return false;
+    probabilities = goalProbabilities(rates.home, rates.away)[group];
+  }
   try {
     const expectedGroup = validateMarketGroup(group, { source: "local-engine", period: marketRules.period,
-      probabilities: goalProbabilities(rates.home, rates.away)[group], ...(group === "total-goals" ? { line: marketRules.totalGoalsLine } : {}) });
+      probabilities, ...(group === "total-goals" ? { line: marketRules.totalGoalsLine } : {}) });
     return expectedGroup.valid && evidenceFingerprint(expectedGroup.markets[0]) === evidenceFingerprint(item.market);
   } catch { return false; }
 }
@@ -122,6 +139,7 @@ export function createLiveLocalEngine(database: DatabaseRuntime, options: Readon
     }
     check();
     let dixonShadow: ReturnType<typeof scoreFittedCompetitionGoals> | null = null;
+    let dixonTrainingHash: string | null = null, dixonTrainingMatches: number | null = null;
     if (dixonColesShadowEnabled && evidence && primaryCompetitionId) {
       const fit = fitCompetitionGoalModel({
         competitionId: primaryCompetitionId,
@@ -129,7 +147,12 @@ export function createLiveLocalEngine(database: DatabaseRuntime, options: Readon
         history: evidence.history.map(({ halfTime, ...result }) => { void halfTime; return result; }),
       });
       if (fit.status === "fitted") {
-        dixonShadow = scoreFittedCompetitionGoals(fit.artifact, evidence.fixture);
+        const score = scoreFittedCompetitionGoals(fit.artifact, evidence.fixture);
+        if (score.status === "scored") {
+          dixonShadow = score;
+          dixonTrainingHash = fit.artifact.training.historyHash;
+          dixonTrainingMatches = fit.artifact.training.matches;
+        }
       }
     }
     const at = clock();
@@ -149,12 +172,19 @@ export function createLiveLocalEngine(database: DatabaseRuntime, options: Readon
       return supported ? { unavailable: "invalid-local-score-model" } as const : null;
     }
     const firstHalfShare = !supported && evidence ? localGoalFirstHalfShare(evidence.history) : undefined;
-    const sample = prior?.sample ?? forecast!.diagnostics;
+    const sample = prior?.sample ?? (fittedCandidate ? { matches: dixonTrainingMatches!,
+      homeEffectiveMatches: fittedCandidate.evidence.homeEffectiveMatches, awayEffectiveMatches: fittedCandidate.evidence.awayEffectiveMatches }
+      : forecast!.diagnostics);
     const provenance = { kind: "local-engine" as const,
       modelVersion: prior ? SPARSE_LOCAL_GOAL_PRIOR_VERSION : fittedCandidate ? fittedGoalModelVersion() : forecast!.modelVersion,
-      historyHash: prior?.historyHash ?? forecast!.historyHash, evidenceHash: expected.evidenceHash,
+      historyHash: prior?.historyHash ?? dixonTrainingHash ?? forecast!.historyHash, evidenceHash: expected.evidenceHash,
       rates: { ...expectedGoals, ...(firstHalfShare === undefined ? {} : { firstHalfShare }) },
       sample: { matches: sample.matches, homeEffectiveMatches: sample.homeEffectiveMatches, awayEffectiveMatches: sample.awayEffectiveMatches },
+      ...(fittedCandidate ? { dixonColes: { artifactHash: fittedCandidate.artifactHash, trainingHash: dixonTrainingHash!,
+        trainingMatches: dixonTrainingMatches!, rho: fittedCandidate.rho, dependence: fittedCandidate.dependence,
+        competitionEffectiveMatches: fittedCandidate.evidence.competitionEffectiveMatches,
+        homeEffectiveMatches: fittedCandidate.evidence.homeEffectiveMatches, awayEffectiveMatches: fittedCandidate.evidence.awayEffectiveMatches,
+        connectedTeamHistory: true as const, usesSparsePrior: false as const } } : {}),
       ...(prior ? { sparsePrior: prior.proof } : {}) };
     const markets = Object.fromEntries(Object.entries(result.markets).map(([family, market]) => [family, market.available ? {
       ...market, fallback: null, timestamps: { generatedAt: at, retrievedAt: at, providerUpdatedAt: null },

@@ -139,7 +139,9 @@ function marketProof(item: Extract<ResolvedForecastMarket, { available: true }>,
       confidence: { ...support, status: (engine.provisional ? "provisional" : engine.calibration.kind === "evaluated" ? "calibrated" : "evaluated") as
         "provisional" | "calibrated" | "evaluated", calibrationVersion: engine.calibration.version, evaluationVersion: engine.evaluation.version } };
     case "local-engine":
-      return { provenance: { ...base, modelVersion: engine.modelVersion, policyVersion: null, sourceEvidenceRefs: [engine.historyHash, ...(engine.sparsePrior ? [engine.sparsePrior.qualificationRef] : [])], sourceIds,
+      return { provenance: { ...base, modelVersion: engine.modelVersion, policyVersion: null, sourceEvidenceRefs: [engine.historyHash,
+        ...(engine.dixonColes ? [engine.dixonColes.artifactHash, engine.dixonColes.trainingHash] : []),
+        ...(engine.sparsePrior ? [engine.sparsePrior.qualificationRef] : [])], sourceIds,
         ...(engine.numericalBasis ? { numericalBasis: engine.numericalBasis } : {}) },
         confidence: { ...support, status: "provisional" as const, sample: engine.sample } };
     case "api-football":

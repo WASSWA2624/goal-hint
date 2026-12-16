@@ -212,7 +212,7 @@ const environmentSchema = z.object({
   GOAL_HINT_OFFICIAL_ODDS_FRESH_MINUTES: boundedCount(1, defaultOfficialBestPickPolicy.quoteFreshnessMs / 60_000,
     defaultOfficialBestPickPolicy.quoteFreshnessMs / 60_000),
   GOAL_HINT_CROSS_MARKET_CANDIDATE_ENABLED: enabled.describe("Enable the private cross-market candidate only after its independent qualification gates pass."),
-  GOAL_HINT_DIXON_COLES_ENABLED: enabled.describe("Enable the private Dixon-Coles shadow only after independent holdout review."),
+  GOAL_HINT_DIXON_COLES_ENABLED: enabled.describe("Enable fitted Dixon-Coles probabilities in live forecasts; this switch does not establish calibration or predictive accuracy."),
   GOAL_HINT_HIGH_PRICE_SHADOW_ENABLED: enabled.describe("Enable the private high-price shadow only after its evidence and qualification gates pass."),
   GOAL_HINT_TEAM_CODES_IMPORT_ENABLED: enabledByDefault.describe("Use true or false (default true); the live runner imports team codes only from spare quota, so they stay off on Free and slow plans."),
   GOAL_HINT_LIVE_DETAILS_ENABLED: enabled.describe("Use true or false (default false); centrally collect fixture statistics/events within the verified plan's bounded live-detail allowance."),

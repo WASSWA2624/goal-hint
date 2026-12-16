@@ -7,7 +7,7 @@ import { LEGACY_LOCAL_FIRST_FORECAST_CASCADE, LIVE_FORECAST_CASCADE, LOCAL_FIRST
   QUALIFIED_FORECAST_CASCADE } from "../src/server/fallback/fallback-contract.ts";
 import { parseFallbackAiResult, parseResolvedForecastCandidate } from "../src/server/fallback/fallback-input.ts";
 import { resolveFallbackCandidate } from "../src/server/fallback/fallback-resolution.ts";
-import { verifiesLocalBaselineMarket } from "../src/server/intelligence/live-local-engine.ts";
+import { verifiesLocalGoalMarket } from "../src/server/intelligence/live-local-engine.ts";
 import { goalProbabilities, localGoalModelVersion } from "../src/server/intelligence/local-goals-model.ts";
 import { OpenAiTransportError } from "../src/server/predictor/openai-transport.ts";
 import { SCORE_SCHEMA_VERSION } from "../src/server/predictor/predictor-prompt.ts";
@@ -66,7 +66,7 @@ function localCandidate({ expected, ai, now, baseline = false, result = false })
 for (const cascade of [LEGACY_LOCAL_FIRST_FORECAST_CASCADE, LOCAL_FIRST_FORECAST_CASCADE]) test(
   `sealed ${cascade} decisions preserve their Local Engine source marker without dispatching API-Football`, async () => {
   let calls = 0;
-  const h = fallbackServiceSetup({ reason: "unconfigured", service: { localFirstQualification: { verifyLocalNumericalBasis: verifiesLocalBaselineMarket },
+  const h = fallbackServiceSetup({ reason: "unconfigured", service: { localFirstQualification: { verifyLocalNumericalBasis: verifiesLocalGoalMarket },
     async localEngine(expected, ai, current) {
       calls++;
       return localCandidate({ expected, ai: { status: ai.aiStatus, reason: ai.aiReason }, now: current(), baseline: true, result: true });
@@ -84,7 +84,7 @@ for (const cascade of [LEGACY_LOCAL_FIRST_FORECAST_CASCADE, LOCAL_FIRST_FORECAST
 });
 
 test("Local Engine gaps can use independently verified API result and double chance without replacing supported goal groups", async () => {
-  const h = fallbackServiceSetup({ reason: "unconfigured", service: { localFirstQualification: { verifyLocalNumericalBasis: verifiesLocalBaselineMarket },
+  const h = fallbackServiceSetup({ reason: "unconfigured", service: { localFirstQualification: { verifyLocalNumericalBasis: verifiesLocalGoalMarket },
     async localEngine(expected, ai, current) {
       return localCandidate({ expected, ai: { status: ai.aiStatus, reason: ai.aiReason }, now: current(), baseline: true });
     } } });
@@ -105,7 +105,7 @@ test("Local Engine gaps can use independently verified API result and double cha
 });
 
 test("disabling new fallback abstains, and local operational failure cannot trigger an API call", async () => {
-  const qualification = { verifyLocalNumericalBasis: verifiesLocalBaselineMarket };
+  const qualification = { verifyLocalNumericalBasis: verifiesLocalGoalMarket };
   const disabled = fallbackServiceSetup({ reason: "unconfigured", service: { localFirstQualification: qualification, async localEngine() { return null; } } });
   const request = disabled.request({ sourceCascade: LOCAL_FIRST_FORECAST_CASCADE, bounds: null, maxElapsedMs: 5000 });
   const result = await disabled.service.resolve(request);

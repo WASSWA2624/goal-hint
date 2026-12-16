@@ -10,7 +10,7 @@ import type { ProviderFallbackAuthority, ProviderFallbackPolicy } from "../fallb
 import { goalProfileForLocalFirstCascade, isLocalFirstForecastCascade, LIVE_FORECAST_CASCADE, QUALIFIED_FORECAST_CASCADE,
   SUPPORTED_REGULATION_FORECAST_CASCADE,
   type FallbackContext, type FallbackResolutionAuthority, type ForecastSourceOrder } from "../fallback/fallback-contract.ts";
-import { verifiesLocalBaselineMarket } from "../intelligence/live-local-engine.ts";
+import { verifiesLocalGoalMarket } from "../intelligence/live-local-engine.ts";
 import { localGoalModelVersion } from "../intelligence/local-goals-model.ts";
 import type { FallbackRefreshRequest } from "../fallback/fallback-service.ts";
 import { API_FOOTBALL_CONTRACT_VERSION, type ApiFootballEndpoint, type ApiFootballResult } from "../football/api-football-contract.ts";
@@ -179,7 +179,7 @@ export function createLiveAuthorities(options: Readonly<{
         if (market.provenance.kind === "local-engine") {
           if (!verify(refs.retention, "football-private-use")) return false;
           if (isLocalFirstForecastCascade(input.candidate.audit.sourceCascade)) return options.localFirstForecasts === true &&
-            market.provenance.numericalBasis === "qualified-local-model" && verifiesLocalBaselineMarket(input.candidate, input.candidate.context,
+            market.provenance.numericalBasis === "qualified-local-model" && verifiesLocalGoalMarket(input.candidate, input.candidate.context,
               market.market.family === "double-chance" ? "match-result" : market.market.family, options.verifySparsePrior);
           return cascadeEnabled && input.candidate.audit.sourceCascade === LIVE_FORECAST_CASCADE && market.provenance.modelVersion === localModelVersion &&
             market.provenance.evidenceHash === input.candidate.context.evidenceHash;

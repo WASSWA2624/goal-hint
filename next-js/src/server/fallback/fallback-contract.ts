@@ -92,6 +92,9 @@ export type ForecastProvenance = Readonly<{
   kind: "local-engine"; modelVersion: string; historyHash: string; evidenceHash: string;
   rates: LocalPoissonRates;
   sample: Readonly<{ matches: number; homeEffectiveMatches: number; awayEffectiveMatches: number }>;
+  dixonColes?: Readonly<{ artifactHash: string; trainingHash: string; trainingMatches: number; rho: number; dependence: "dixon-coles";
+    competitionEffectiveMatches: number; homeEffectiveMatches: number; awayEffectiveMatches: number;
+    connectedTeamHistory: true; usesSparsePrior: false }>;
   sparsePrior?: SparseLocalGoalPriorProof;
     numericalBasis?: "qualified-local-model";
 }>;
