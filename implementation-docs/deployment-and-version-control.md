@@ -1066,31 +1066,59 @@ No historical receipt backfill or physical table compaction was performed.
 
 ## 16 December Best Slips publisher incident
 
-After the c045 football selector became active, the production Best Slips
-launcher rejected it because the private `publisher-pairs` register had no
-reviewed publisher release for that football revision. The football candidate's
-own policy/database preflight and its 07:00 ready event did not verify publisher
-compatibility. The publisher recorded `process-incomplete`, followed by
-`deadline`. Read-only database checks found no `StagedBestSlipPlan` or
-`DailySlipPublication` rows for 16 December. Because the normal 02:30 Kampala
-cutoff had passed and recovery requires the original sealed plan, today's slips
-could not be safely reconstructed or published. The existing launcher and
-same-day recovery gates remain intact; do not register an unreviewed publisher
-to work around this incident. Qualify an exact football/publisher pair on
-staging, confirm the rollback pair and required profile settings, then run
-`--check` against both before switching the selector. Verify the following
-processing receipt, sealed plan, public append receipt, and daily audit before
-closing the release.
+The c045 football selector initially had no matching publisher in the private
+`publisher-pairs` register. The launcher failed closed; the 02:30 Kampala
+cutoff passed without a sealed plan or publication rows. Same-day staged
+recovery cannot create that missing plan.
+
+The source commit dbaef81e85e4c5b7c2594acc6a214880670502af removes the
+standalone six-hour first-kickoff ceiling. Its search horizon now reaches the
+end of the remaining operational set, retaining exact-price, current-forecast,
+fixture-status and 30-minute kickoff checks. The commit was pushed to
+development, staging and production refs. A 4,332-member publisher source
+archive was validated and installed as a versioned release. Its existing
+dependency lock matched the approved runtime. The first run exposed two
+packaging omissions: src/server/generated/prisma is ignored by Git, and the
+private .goal-hint approval link is not part of a source archive. The pinned
+generated client was installed with archive SHA-256
+aa6aceb53abb1be0e748c5c322d4d7a257ecd2f158aa5413c6479a1637f6bd1f
+and tree SHA-256
+8acba9c3f75e7b277a9b553e0bea3a31235ffcbee553b2defbe08fcacd088691.
+The candidate links to the same private approval register as the active
+football release; no approval contents were copied into the package.
+
+The active production pair is football c045a77df6e229903216bb8bdde17d4838721f6b
+to publisher dbaef81e85e4c5b7c2594acc6a214880670502af. The previous publisher
+pair and release remain available for rollback. The production launcher check
+passed, and the generated database client imported under Node 24.18.1. A manual
+one-shot at 18:38 Kampala returned unavailable because its 18:30 paired-refresh
+window had expired at 18:35; it appended no slips. A lock-protected one-shot
+started at 19:01 and exited successfully after the 19:00 paired refresh
+succeeded. It reported zero eligible selections, zero exact offers and zero
+new slips in all four bands, with no search limit reached. The production
+publication log records `no-eligible-prices` for 5–10, 10–20, 20–50 and
+50–100. Production /en/slips and each band API returned HTTP 200 with
+awaiting-publication and zero rows for 16 December.
+
+The production football worker scheduled the 18:30 odds refresh and the
+database receipt completed successfully. Production crontab checks the football
+worker every five minutes and the publisher every half hour; the hosted
+publisher's ordinary mode still stops at the 02:30 cutoff. The 01:45 daily
+window and 02:36 audit remain scheduled. The next regular cycle begins at
+00:00 Kampala on 17 December, but that scheduled run has not yet occurred.
+
+Staging provider jobs remain disabled and the host has no separate staging
+publisher runtime or pair register. The candidate passed the isolated staging
+launcher fixture; this is not an operational staging publisher deployment.
 
 ## Slip and policy web follow-up
 
 On 16 December, staging and production deployed the web archive at commit
 `3e4c6478` with Next build `l-7aj2-jx-nrGWzuZQHNT`. Public route checks for
 `/en/slips` returned HTTP 200 on both hosts. This web package does not install
-or approve a separate stored publisher package, and it does not resolve the
-missing reviewed pair for football release `c045a77d`. The production public
-Best Slips API returned `awaiting-publication` with zero rows for
-16 December; staging returned `odds-unavailable` with provider jobs disabled.
-The follow-up global-reranking correction now in the working tree is not in
-this web package. [Selector and incident](automatic-slips.md#shared-selector-update-and-16-december-run-incident),
+or approve a separate stored publisher package. Publisher logic deploys
+through its versioned worker release and private pair register. The production
+public Best Slips API returned awaiting-publication with zero rows for
+16 December after the missed cutoff; staging returned odds-unavailable with
+provider jobs disabled. [Selector and incident](automatic-slips.md#shared-selector-update-and-16-december-run-incident),
 [staging](https://test.goalhint.com/en/slips), [production](https://goalhint.com/en/slips).

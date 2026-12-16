@@ -627,6 +627,18 @@ runtime. It writes the filtered profile with mode `0600` in the private
 directory and removes it when the invocation exits; do not filter publisher
 database, approval or odds-rights settings.
 
+Build publisher packages from the exact source commit with the pinned Prisma
+generator, and include `src/server/generated/prisma`. Git archives omit this
+ignored generated client. Keep `.goal-hint/owner-approvals.json` outside the
+release and link `.goal-hint` to the approved private register used by the
+active football release. Verify that the link resolves and the register file
+is readable without printing its contents. Before adding a pair, import
+`src/server/database/client.ts` under the deployed Node version with the
+`react-server` condition, then run the candidate check and a staging-backed
+read-only preflight. The launcher's `--check` proves the pair and source path;
+it does not load the Prisma client, read approvals, connect to the database or
+verify that a publication can complete.
+
 Qualify the launcher with a separate staging fixture `HOME` and candidate
 packages at the same relative paths. Run
 `bash next-js/tests/hosted-publisher-launcher.test.sh` and then

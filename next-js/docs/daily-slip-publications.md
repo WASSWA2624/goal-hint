@@ -20,21 +20,21 @@ qualification, daily allocation, band capacity, reuse, deadline, and search
 bounds still apply. [Shared priority](../src/domain/slip-kickoff-flow.ts),
 [staged planner](../src/domain/staged-best-slips.ts), [Builder](slip-builder.md).
 
-The 16 December production run did not reach planning: the active football
-revision had no reviewed package in the private publisher-pair register, so the
-publisher launcher refused to start. Production logs recorded an incomplete
-process and then a deadline. The date had no sealed plan and no appended slips.
-The live production API returns `awaiting-publication` with zero rows for that
-date. Same-day recovery requires the original plan and cannot synthesize one
-after cutoff. The web archive and policy pages are live, but the separate
-publisher package and reviewed pair are not. The follow-up global-reranking
-correction in the current checkout is not deployed. Production approval for
-public football rights, quality qualification and release approval is still
-needed; staging's disabled provider scope also prevents operational
-qualification. After those gates are satisfied, register and check the exact
-candidate and rollback pairs, then verify the next processing receipt, sealed
-plan, append receipt, and daily audit. Preserve the fail-closed pairing and
-recovery checks.
+The 16 December production run initially failed to start because the active
+football revision had no reviewed package in the private publisher-pair
+register. The publisher release is now installed and paired with the active
+c045 football release. Standalone selection covers the remaining operational
+kickoff set without a six-hour first-kickoff limit; the 30-minute kickoff buffer
+and verified-price gates remain. The missed run had no sealed plan or appended
+slips. A late one-shot at 18:38 Kampala could not use the 18:30 slot because
+its five-minute paired-refresh window had expired. Production's public page
+and four band APIs still showed zero slips for the date at that check.
+The 19:01 one-shot used a successful 19:00 refresh and evaluated the full
+remaining selection set, but found zero eligible selections and zero exact
+offers in every band; search limits were not reached and no slips were added.
+Same-day recovery cannot synthesize the missing batch plan. Staging provider
+jobs remain disabled and there is no separate hosted staging publisher
+runtime. [Promotion and live evidence](../../../implementation-docs/deployment-and-version-control.md#16-december-best-slips-publisher-incident).
 
 `createDailySlipPublisher` reads the stored Matches forecasts and exact featured
 picks in kickoff order. It follows a bounded kickoff cursor. The selector checks
@@ -206,6 +206,12 @@ fixture, and kickoff-lead checks at append time. Each odds band is searched
 independently, and a `searchLimited` or `partialCoverage` result means an empty
 band is not proof that every possible combination was examined. This path is
 for the current slot, not a way to recreate a closed reporting day.
+
+The hosted publisher can use a late one-shot only while the matching
+half-hour odds-refresh job is still inside that slot's five-minute deadline.
+After the slot expires, it reports timed-out and appends nothing; wait for a
+valid future slot rather than bypassing the paired-refresh gate or backdating
+the missed slot.
 
 ## Targeted odds refresh
 

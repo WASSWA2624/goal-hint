@@ -10,28 +10,39 @@ disjoint ranked batch across those windows. Builder applies the same priority
 to the complete eligible cohort for its requested filters. Both rank by
 combined win probability, exact total odds, fewer matches, then kickoff
 proximity. Existing daily, band, quote, access, reuse, and search limits remain
-in force. The follow-up global-reranking correction in this checkout is
-source-only until its publisher package is qualified and promoted. [Shared priority](../next-js/src/domain/slip-kickoff-flow.ts),
+in force. The standalone publisher no longer limits its first kickoff to six
+hours from the current slot; it searches through the remaining operational
+kickoff set. The 30-minute kickoff buffer still applies at selection and commit.
+This behavior is deployed in publisher release
+dbaef81e85e4c5b7c2594acc6a214880670502af, paired with production football
+release c045a77df6e229903216bb8bdde17d4838721f6b. [Shared priority](../next-js/src/domain/slip-kickoff-flow.ts),
 [staged generation](../next-js/src/domain/staged-best-slips.ts),
 [Builder generation](../next-js/src/domain/slip-builder.ts).
 
-On 16 December 2026, the production publisher could not start against the
-active football release: its private reviewed-pair register had no matching
-publisher package. The launcher correctly failed closed. The normal publication
-cutoff then passed; the database had no sealed plan and no publication rows for
-the date. The daily audit recorded `process-incomplete` and then `deadline`.
-Same-day recovery requires the original completed plan, so no slips were
-published and the plan cannot be recreated after cutoff. The public production
-Slips API currently returns `awaiting-publication` with zero rows for
-16 December. This is a production release-pairing failure, separate from the
-selector change. The web archive and policy pages are live; the production
-publisher package and private pair register are not. A staging fixture proved
-the pair file and package path checks only; staging's disabled provider scope
-did not qualify a real worker run. Do not approve an unknown publisher package
-to clear it: first satisfy production rights, quality and release approval,
-qualify the exact pair in staging, install both packages and the private pair
-register, run `--check` for the candidate and rollback pair, and verify the next
-processing receipt, sealed plan, append receipt, and daily audit.
+On 16 December 2026, the first production attempts failed closed because the
+private reviewed-pair register had no publisher package for the active
+`c045a77d` football release. The daily run then missed its 02:30 Kampala
+cutoff and produced no sealed plan or publication rows. The candidate publisher
+release is now installed and paired with c045; the prior publisher package and
+pair are retained for rollback. The package initially lacked the ignored
+generated Prisma client and the private approval-register link. Both were
+restored from the pinned release inputs, and the deployed client imports under
+Node 24.18.1.
+
+A production one-shot at 18:38 Kampala reached the slot gate but could not
+publish: the 18:30 slot's five-minute paired-refresh window had closed at 18:35.
+It appended no slips. A second one-shot at 19:01 used the successful 19:00
+refresh, then evaluated all four bands: eligible selections 0, exact offers 0,
+new slips 0, and search limits not reached. Each band reported
+`no-eligible-prices`. At verification, `/en/slips` and all four band API reads
+returned successfully, with `awaiting-publication` and zero rows for 16
+December. The missing sealed batch plan cannot be reconstructed by
+`--recover-day`. In standalone mode, a late one-shot can use only a current
+half-hour slot whose matching odds-refresh job is still within its five-minute
+deadline; an expired slot remains closed. Staging provider jobs are disabled
+and there is no separate hosted staging publisher runtime, so staging checks
+used an isolated fixture rather than live provider processing. [Production
+release evidence](deployment-and-version-control.md#16-december-best-slips-publisher-incident).
 
 ## Purpose and scope
 
