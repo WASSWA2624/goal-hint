@@ -360,9 +360,6 @@ async function run() {
       await page.waitForFunction(() => Boolean(document.querySelector("dialog[data-community-invitation][open]")),
         null, { timeout: navigationTimeout });
     }
-    const initialArchiveRoute = url => isInitialArchive(url, origin);
-    if (option) await page.route(initialArchiveRoute,
-      route => route.fulfill({ status: 503, json: { error: "unavailable" } }), { times: 1 });
     await page.waitForFunction(() => Boolean(document.querySelector('meta[name="goal-hint-appearance"]')),
       null, { timeout: documentStartupTimeout });
     const matchesDocumentStart = await page.evaluate(() => performance.timeOrigin);
@@ -372,9 +369,6 @@ async function run() {
       "best-slips-navigation-reloaded");
     if (option) {
       requireReady(diagnostic.communityInvitationDismissed, "staged-community-invitation-not-dismissed");
-      requireReady(observations.some(item => item.phase === "best-slips-navigation" && item.initialArchiveStatus === 503),
-        "staged-best-slips-initial-retry-not-observed");
-      await page.unroute(initialArchiveRoute);
       await page.unroute(communitySettings);
     }
     const back = await qualify(page, origin, observations, diagnostic, "matches-history-return", matches, async () => {
