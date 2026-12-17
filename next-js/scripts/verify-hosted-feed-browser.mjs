@@ -143,7 +143,7 @@ async function openBestSlips(page, origin) {
   // The app keeps its foreground progress indicator visible for 30 seconds
   // during client-side route changes. Match that window for the URL commit.
   await page.waitForURL(url => url.origin === origin && url.pathname === bestSlips, { waitUntil: "commit", timeout: phaseTimeout });
-  await page.getByRole("link", { name: "Goal Hint Slips", exact: true }).click({ timeout: navigationTimeout });
+  await page.getByRole("tab", { name: "Goal Hint Slips", exact: true }).click({ timeout: navigationTimeout });
   await page.waitForURL(url => url.origin === origin && url.pathname === bestSlips
     && url.searchParams.get("source") === "goalhint", { waitUntil: "commit", timeout: phaseTimeout });
 }
