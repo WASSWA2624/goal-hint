@@ -13,9 +13,8 @@ proximity. Existing daily, band, quote, access, reuse, and search limits remain
 in force. The standalone publisher no longer limits its first kickoff to six
 hours from the current slot; it searches through the remaining operational
 kickoff set. The 30-minute kickoff buffer still applies at selection and commit.
-This behavior is deployed in publisher release
-dbaef81e85e4c5b7c2594acc6a214880670502af, paired with production football
-release c045a77df6e229903216bb8bdde17d4838721f6b. [Shared priority](../next-js/src/domain/slip-kickoff-flow.ts),
+This behavior is deployed in publisher and production football release
+`f07606154523160d34cad2aceb7d31a2bb110ae8`. [Shared priority](../next-js/src/domain/slip-kickoff-flow.ts),
 [staged generation](../next-js/src/domain/staged-best-slips.ts),
 [Builder generation](../next-js/src/domain/slip-builder.ts).
 
@@ -57,6 +56,39 @@ and there is no separate hosted staging publisher runtime, so staging checks
 used an isolated fixture rather than live provider processing. [Production
 release evidence](deployment-and-version-control.md#16-december-best-slips-publisher-incident).
 
+## 17 December production recovery and Matches reader fix
+
+On 17 December 2026, the production web, football worker and standalone
+publisher were aligned on release `f07606154523160d34cad2aceb7d31a2bb110ae8`.
+The publisher's private pairing check passed. The scheduled publication cron
+and five-minute football cron are active; the daily window and audit remain on
+their existing Kampala schedule. The matching future daily run has not yet
+been observed.
+
+The 01:45 Kampala daily-window invocation ran with the previous publisher
+pair, which pointed the active f076 worker at the dbaef package. The publisher
+log records `ERR_MODULE_NOT_FOUND` for that package's generated Prisma client;
+the worker could not build or seal the daily plan. The f076 publisher package
+now includes the generated client and private approval link, passes the live
+pair check and production readiness preflight, and is paired with f076.
+
+The 07:30 Kampala one-shot used the successful refresh for its exact slot. It
+found 31 upcoming fixtures and 60 exact priced offers, but none had a
+forecast-qualified offer, so no combination passed the existing publication
+rules. The run wrote zero slips. The live `/en/slips` page and all four odds
+band APIs returned HTTP 200 with zero rows and `awaiting-publication`. The
+missed pre-match plan was absent, so `--recover-day` could not replay it; the
+current-slot run did not bypass the missing forecasts or price checks.
+
+Separately, production Matches had returned HTTP 503 for pages containing
+three Dixon–Coles forecast records. Their stored seals and market rows were
+valid, but the older web and publisher readers rejected the newer forecast
+provenance written by the active worker. The f076 reader accepts those
+records. After the web rollout, `/en/matches` rendered the feed, and fixture
+pages 36, 38 and 41 each returned HTTP 200 with `state: ready` for the three
+previously failing fixtures. This resolved the Matches outage without
+relaxing forecast or slip eligibility. [Release evidence](deployment-and-version-control.md#17-december-production-rollout-and-matches-reader-fix).
+
 ## Purpose and scope
 
 **Slips** at `/en/slips` shows verified publications from the dedicated Best Slips worker. The football worker can supply a targeted price refresh before each slot. **Builder** at `/en/builder` generates slips on request. The former `/en/best-slips` URL redirects permanently and retains its query. [Archive route](../next-js/src/app/_components/best-slips-route.tsx), [Redirects](../next-js/next.config.ts), [Slip Builder](slip-builder.md), [Worker operations](server-management-and-worker-optimization.md).
@@ -65,7 +97,7 @@ The collection at `https://goalhint.com/en/slips` uses `Slips — Daily football
 
 An opt-in pre-match batch seals selected combinations from the audited official Best Picks of its own accepted Local Engine forecasts in a private plan. The dedicated publisher can append only those combinations after the matching process job succeeds within its work window. Ordinary batches can append from midnight until 02:30 Kampala time. The dated exception can append from 07:00 using the plan sealed before 06:30. The append transaction rebinds each leg to the accepted run and original fixture occurrence, then rechecks the current exact bookmaker offer, fixture eligibility and existing allocations. A new verified offer can price the same accepted pick. Published slips keep their original rank, identity, selections and prices. At 03:00 the previous kickoff set has closed for new slips and settlement can still record outcomes on its original legs. [Batch schedule](server-management-and-worker-optimization.md#pre-match-batch), [Staged plan](../next-js/src/server/slips/staged-best-slip-plan.ts).
 
-The rolling daytime worker prepares future fixtures, forecasts and prices independently of nightly slip generation. Production runs this work on the c045 worker, ready at 07:00 UTC on 16 December with both live pollers attached. The overnight planner still uses only the official Best Picks accepted by its own dated run. Future odds can update eligible future Best Picks while accepted nightly picks and published slip snapshots remain sealed. Staging provider jobs stay disabled. [Worker schedule](server-management-and-worker-optimization.md#pre-match-batch), [Accepted cohort](../next-js/src/server/slips/slip-cohort.ts).
+The rolling daytime worker prepares future fixtures, forecasts and prices independently of nightly slip generation. Production runs this work on the f076 worker. The overnight planner still uses only the official Best Picks accepted by its own dated run. Future odds can update eligible future Best Picks while accepted nightly picks and published slip snapshots remain sealed. Staging provider jobs stay disabled. [Worker schedule](server-management-and-worker-optimization.md#pre-match-batch), [Accepted cohort](../next-js/src/server/slips/slip-cohort.ts).
 
 A 07:30 kickoff is inside the exception forecast and slip planning scope. Its eligible forecast can become visible once the 07:00 release gate opens. A slip with that kickoff still needs a full 30-minute lead at the database's final pre-commit check. If that check runs after 07:00, the combination is skipped. [Batch window](../next-js/src/domain/pre-match-batch.ts), [Forecast release gate](../next-js/src/server/matches/forecast-embargo.ts), [Publication checks](../next-js/src/server/slips/published-slips.ts).
 
@@ -112,7 +144,7 @@ Between 00:00 and 02:59 Kampala time, Today combines newly published slips with 
 
 ### Tipster Slips source
 
-The Slips route keeps **Goal Hint Slips** as its default source and adds **Tipster Slips** in the same page. The Goal Hint branch retains its date, outcome, odds-band, subscription and publication behavior. Tipster browsing uses its own six settlement cards, nickname/code/slip search, performance period and sort controls; its status totals explicitly describe the slips currently loaded for that search. Search and performance data come from published metadata, while the pick list is projected only for the creator, confirmed purchaser, or free-slip audience allowed by Tipster settings. A paid URL never grants access. [Source switch and branch](../next-js/src/app/_components/best-slips-route.tsx), [Tipster feed](../next-js/src/components/slips/tipster-slips.tsx), [Tipster access projection](../next-js/src/server/tipsters/tipster-service.ts), [Tipster implementation limits](tipster-slips.md).
+The Slips route defaults to **Tipster Slips** and keeps **Goal Hint Slips** in the same page at `?source=goalhint`; `?source=goal` remains a legacy alias and `?source=tipster` remains a shareable explicit Tipster URL. The Goal Hint branch retains its date, outcome, odds-band, subscription and publication behavior. Its archive exposes browse buckets 2–5, 5–10, 10–20, 20–50 and Above 50, classified from sealed total odds with inclusive lower and exclusive upper bounds. These browse buckets do not change persisted publication-band IDs, automatic publisher configuration, or stable rank links. Tipster browsing uses its own six settlement cards, nickname/code/slip search, performance period and sort controls; its status totals explicitly describe the slips currently loaded for that search. Search and performance data come from published metadata, while the pick list is projected only for the creator, confirmed purchaser, or free-slip audience allowed by Tipster settings. A paid URL never grants access. [Source switch and branch](../next-js/src/app/_components/best-slips-route.tsx), [browse bands](../next-js/src/domain/best-slip-odds-bands.ts), [Tipster feed](../next-js/src/components/slips/tipster-slips.tsx), [Tipster access projection](../next-js/src/server/tipsters/tipster-service.ts), [Tipster implementation limits](tipster-slips.md).
 
 ### Refresh and feedback
 

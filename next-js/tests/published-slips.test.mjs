@@ -220,7 +220,7 @@ test('exact unrounded band assignment and cross-band duplicate prevention surviv
   assert.equal(f.parents.length, 1); assert.equal(f.rows.length, 1);
 });
 
-test('historical 100.00 quotes move to the sixth filter without rewriting snapshots or public ranks', async () => {
+test('historical 100.00 quotes appear in Above 50 without rewriting snapshots or public ranks', async () => {
     const f = fixture(), original = slip(), currentBand = '100-200', oldBand = '50-100', price = '100.00';
     await f.publish({ oddsBand: currentBand, slips: [{ ...original, totalOdds: price,
       selections: original.selections.map(selection => priceSelection(selection, price)) }] });
@@ -237,7 +237,7 @@ test('historical 100.00 quotes move to the sixth filter without rewriting snapsh
     const sealed = JSON.stringify([f.parents, f.rows, f.legs]);
     const browse = await f.store.browse({ period: 'today', status: 'all', oddsBand: currentBand, page: 1 }, today);
     assert.equal(browse.browse.total, 1); assert.equal(browse.slips[0].rank, 81);
-    assert.equal((await f.store.browse({ period: 'today', status: 'all', oddsBand: oldBand, page: 1 }, today)).browse.total, 0);
+    assert.equal((await f.store.browse({ period: 'today', status: 'all', oddsBand: oldBand, page: 1 }, today)).browse.total, 1);
     assert.equal((await f.store.history({ ...query, oddsBand: currentBand })).total, 1);
     assert.equal((await f.store.day(today, false, currentBand)).slips.length, 1);
     assert.equal((await f.store.day(today)).slips[0].rank, 81);

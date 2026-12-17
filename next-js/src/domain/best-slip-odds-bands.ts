@@ -8,11 +8,60 @@ export const bestSlipOddsBands = [
   { id: "100-200", label: "100.00–200.00", minimumTotal: 10000, maximumTotal: 20000 },
 ] as const;
 export type BestSlipOddsBand = typeof bestSlipOddsBands[number]["id"];
-/** The active ranges for generation, publication and the page's odds controls. */
+/** Automatic publication ranges retain stable stored IDs. */
 export const automaticBestSlipOddsBands = bestSlipOddsBands.filter(({ id }) => id !== "1.5-5" && id !== "100-200");
-export const browsableBestSlipOddsBands = automaticBestSlipOddsBands;
 export const defaultBestSlipOddsBand: BestSlipOddsBand = "1.5-5";
-export const defaultBestSlipsBrowseBand: BestSlipOddsBand = "5-10";
+
+/** Public browse ranges are independent of the persisted publication-band IDs. */
+export const bestSlipsBrowseBands = [
+  { id: "2-5", label: "2–5", minimumTotal: 200, maximumTotal: 500 },
+  { id: "5-10", label: "5–10", minimumTotal: 500, maximumTotal: 1000 },
+  { id: "10-20", label: "10–20", minimumTotal: 1000, maximumTotal: 2000 },
+  { id: "20-50", label: "20–50", minimumTotal: 2000, maximumTotal: 5000 },
+  { id: "above-50", label: "Above 50", minimumTotal: 5000, maximumTotal: null },
+] as const;
+export type BestSlipsBrowseBand = typeof bestSlipsBrowseBands[number]["id"];
+export const browsableBestSlipOddsBands = bestSlipsBrowseBands;
+export const defaultBestSlipsBrowseBand: BestSlipsBrowseBand = "2-5";
+
+export function bestSlipsBrowseBand(value: BestSlipsBrowseBand = defaultBestSlipsBrowseBand) {
+  const band = bestSlipsBrowseBands.find(band => band.id === value);
+  if (!band) throw new RangeError("Unknown Best Slips browse range.");
+  return band;
+}
+
+/** Lower bounds belong to their band; upper bounds belong to the following band. */
+export function bestSlipBrowseBandFor(totalOdds: string): BestSlipsBrowseBand | null {
+  if (!/^\d+\.\d{2}$/.test(totalOdds)) return null;
+  const value = BigInt(totalOdds.replace(".", ""));
+  return bestSlipsBrowseBands.find(band => value >= BigInt(band.minimumTotal)
+    && (band.maximumTotal === null || value < BigInt(band.maximumTotal)))?.id ?? null;
+}
+
+/** Classify exact unrounded decimal products using the same inclusive/exclusive boundaries. */
+export function bestSlipBrowseBandForExactTotal(product: bigint, denominator: bigint): BestSlipsBrowseBand | null {
+  if (product < 0n || denominator <= 0n) return null;
+  const scaled = product * 100n;
+  return bestSlipsBrowseBands.find(band => scaled >= BigInt(band.minimumTotal) * denominator
+    && (band.maximumTotal === null || scaled < BigInt(band.maximumTotal) * denominator))?.id ?? null;
+}
+
+export function bestSlipBrowseStorageBands(value: BestSlipsBrowseBand = defaultBestSlipsBrowseBand): readonly BestSlipOddsBand[] {
+  const browseBand = bestSlipsBrowseBand(value);
+  return browseBand.id === "2-5" ? ["1.5-5"]
+    : browseBand.id === "above-50" ? ["50-100", "100-200"] : [browseBand.id];
+}
+
+/** Include neighboring persisted families to safely classify older boundary quotes. */
+export function bestSlipBrowsePublicationBands(value: BestSlipsBrowseBand = defaultBestSlipsBrowseBand): readonly BestSlipOddsBand[] {
+  const backingIds = bestSlipBrowseStorageBands(value);
+  const indexes = backingIds.flatMap(id => {
+    const index = bestSlipOddsBands.findIndex(band => band.id === id);
+    return index < 0 ? [] : [index];
+  });
+  const minimum = Math.max(0, Math.min(...indexes) - 1), maximum = Math.min(bestSlipOddsBands.length - 1, Math.max(...indexes) + 1);
+  return bestSlipOddsBands.slice(minimum, maximum + 1).map(band => band.id);
+}
 /** Original band capacity and permanent stride for historical rank links. */
 export const bestSlipBandLimit = 20;
 /** Historical version-three publication and version-one append limit. */

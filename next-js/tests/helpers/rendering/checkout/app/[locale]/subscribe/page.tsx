@@ -14,7 +14,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   if (parameters.approval === shulekeeperId) {
     const payment = quote({ purpose: "plan", planId: plans[1]!.id, method: "flw", walletUgx: 0,
       referralDays: 0, topUpUgx: 0, payerRoute: "registered" });
-    const submittedAt = new Date(Date.now() - (parameters.approvalState === "overdue" ? 60 * 60_000 : 0)).toISOString();
+    // Fixed timestamps keep the fixture deterministic and cover both deadline states without render-time clock reads.
+    const submittedAt = parameters.approvalState === "overdue" ? "2000-01-01T00:00:00.000Z" : "2099-01-01T00:00:00.000Z";
     return <main><Link href="/en/account">Account</Link><SubscribeLayout>
       <MobileMoneyApproval locale="en" contact={settings} initialRequest={{ ...payment, id: shulekeeperId,
         reference: "PTEST-SKP", status: "provider-pending", checkoutProvider: "shulekeeper", providerAccepted: true,

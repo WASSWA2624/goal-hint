@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { prepareBestSlipsNavigation, takeBestSlipsNavigation } from '../src/components/slips/best-slips-navigation-read.ts';
 
-const archive = '/api/best-slips?period=today&status=all&page=1&oddsBand=5-10';
+const archive = '/api/best-slips?period=today&status=all&page=1&oddsBand=2-5';
 const route = '/en/slips';
 
 test('a tab navigation transfers its exact pending read once and drops completed private data', async t => {

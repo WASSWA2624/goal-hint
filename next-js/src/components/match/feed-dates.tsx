@@ -91,6 +91,16 @@ const DateNavigation = styled.nav`
   gap: var(--gh-spacing-1);
   min-inline-size: 0;
   &[data-date-navigation-row] { container: date-navigation / inline-size; }
+  &[data-compact-date-controls] {
+    > [data-date-strip-leading] { flex: 1 1 0; min-inline-size: 0; margin-block-start: var(--control-row-offset); }
+    > [data-date-strip-days], > [data-date-strip-arrow] { display: none; }
+    ${media.belowDesktop} {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      align-items: start;
+      > [data-date-strip-leading] { margin-block-start: 0; }
+    }
+  }
   &[data-feed-toolbar] {
     > [data-searchable-select] {
       flex: 1 1 var(--gh-size-20);
@@ -197,13 +207,30 @@ const CalendarButton = styled.button`
       font-variant-numeric: tabular-nums;
     }
   }
+  [data-compact-date-controls] & {
+    display: flex; align-items: center; justify-content: flex-start; gap: var(--gh-spacing-1); inline-size: auto; min-inline-size: var(--gh-size-24);
+    padding-inline: var(--gh-spacing-1_5); text-align: start;
+    > svg { flex: none; font-size: var(--gh-size-6); }
+    > [data-date-control-copy] {
+      display: grid; align-self: center; align-content: space-between; block-size: var(--gh-size-6); min-inline-size: 0;
+      gap: 0; line-height: 1;
+    }
+    > [data-date-control-copy] > b { font-size: var(--gh-font-caption); font-weight: ${({ theme }) => theme.typography.weight.medium}; line-height: 1; }
+    > [data-date-control-copy] > small { color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-micro); font-weight: ${({ theme }) => theme.typography.weight.medium}; line-height: 1; white-space: nowrap; }
+  }
+  ${media.belowDesktop} {
+    [data-compact-date-controls] & {
+      inline-size: auto; min-inline-size: var(--gh-size-24); max-inline-size: 100%; padding-inline: var(--gh-spacing-1_5);
+      > [data-date-control-copy] { display: grid; }
+    }
+  }
   ${media.hover} { &:hover:not([aria-expanded="true"]) { background: ${({ theme }) => theme.color.fieldHover}; } }
   ${focusRing}
 `;
 
 const DateFilterButton = styled(FilterDialogTrigger)`
   > span > [data-desktop-label] { display: none; }
-  @container date-navigation (max-width: ${({ theme }) => theme.viewport[22.5]}) {
+  @container date-navigation (max-width: ${({ theme }) => theme.viewport[20]}) {
     && { padding-inline: var(--gh-spacing-1_5); }
     > svg, > b { display: none; }
   }
@@ -249,10 +276,11 @@ export function FeedToolbar({ query, today, onApply, leaguePicker, filters }: {
 }
 
 /** Without link targets, dates edit an enclosing Filters draft and the child calendar uses its native dialog layer. */
-export function DateStrip({ locale, today, from, to, hrefForDay, onDatesChange, label, filters, leaguePicker }: {
+export function DateStrip({ locale, today, from, to, hrefForDay, onDatesChange, label, filters, leaguePicker,
+  leadingControl, compactControls = false }: {
   locale: string; today: ReportingDate; from: ReportingDate | null; to: ReportingDate | null;
   hrefForDay?: (date: ReportingDate) => string; onDatesChange: (from: ReportingDate, to: ReportingDate) => void;
-  label?: string; filters?: ReactNode; leaguePicker?: ReactNode;
+  label?: string; filters?: ReactNode; leaguePicker?: ReactNode; leadingControl?: ReactNode; compactControls?: boolean;
 }) {
   const messages = createMessages(locale), draft = hrefForDay === undefined;
   const startDate = from ?? today, endDate = to ?? startDate;
@@ -363,13 +391,18 @@ export function DateStrip({ locale, today, from, to, hrefForDay, onDatesChange, 
     : messages.text("feed.date.openSelectedRange", { from: messages.reportingDate(startDate), to: messages.reportingDate(endDate) })
     : startDate !== endDate ? messages.text("feed.date.rangeCurrent", { range: messages.reportingDateSpan(startDate, endDate) })
       : messages.text("feed.date.rangeOpen");
+  const startParts = messages.reportingDayParts(startDate), endParts = messages.reportingDayParts(endDate);
+  const compactDate = startDate === endDate ? `${startParts.day} ${startParts.month}`
+    : `${startParts.day} ${startParts.month} – ${endParts.day} ${endParts.month}`;
   return <><DateNavigation data-feed-toolbar={toolbar ? "" : undefined} data-date-navigation-row={showDay ? "" : undefined}
+    data-compact-date-controls={compactControls ? "" : undefined}
     aria-label={label ?? messages.text("feed.date.days")}>
     {leaguePicker}
-    <Scroll type="button" data-date-strip-arrow aria-controls={listId} aria-label={messages.text("feed.date.earlier")} onClick={() => move(-1)}>
+    {leadingControl && <div data-date-strip-leading>{leadingControl}</div>}
+    {!compactControls && <Scroll type="button" data-date-strip-arrow aria-controls={listId} aria-label={messages.text("feed.date.earlier")} onClick={() => move(-1)}>
       <ChevronLeftIcon />
-    </Scroll>
-    <Days id={listId} ref={list} data-date-strip-days onScroll={() => { updateVisible(); if (activated.current && !arrowTarget.current) extend(); }}
+    </Scroll>}
+    {!compactControls && <Days id={listId} ref={list} data-date-strip-days onScroll={() => { updateVisible(); if (activated.current && !arrowTarget.current) extend(); }}
       onPointerDown={activate} onWheel={activate} onFocus={activate}
       onKeyDown={(event) => { if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) activate(); }}>
       {chips.map(({ date, day, month, isToday, href, label }) => {
@@ -382,16 +415,16 @@ export function DateStrip({ locale, today, from, to, hrefForDay, onDatesChange, 
               onClick={event => plainClick(event, () => onDatesChange(date, date))}>{cell}</Day>}
         </li>;
       })}
-    </Days>
-    <Scroll type="button" data-date-strip-arrow aria-controls={listId} aria-label={messages.text("feed.date.later")} onClick={() => move(1)}>
+    </Days>}
+    {!compactControls && <Scroll type="button" data-date-strip-arrow aria-controls={listId} aria-label={messages.text("feed.date.later")} onClick={() => move(1)}>
       <ChevronRightIcon />
-    </Scroll>
+    </Scroll>}
     <CalendarButton ref={calendarButton} type="button" data-date-strip-calendar data-feed-calendar={toolbar ? "" : undefined}
       aria-haspopup="dialog" aria-expanded={calendarOpen} aria-controls={calendarOpen ? calendarId : undefined}
       onClick={event => { event.currentTarget.focus({ preventScroll: true }); setCalendarOpen(true); }}
       aria-description={!toolbar && filters && selected ? messages.reportingDate(selected) : undefined}
       aria-label={calendarLabel} title={toolbar ? calendarLabel : undefined}>
-      {showDay ? <Icon strokeWidth={1.5}>
+      {compactControls ? <CalendarIcon strokeWidth={1.5} /> : showDay ? <Icon strokeWidth={1.5}>
         <rect x="3" y="5" width="18" height="17" />
         <path d="M7 2v5M17 2v5" />
         <line x1="3" x2="21" y1="9" y2="9" />
@@ -399,6 +432,7 @@ export function DateStrip({ locale, today, from, to, hrefForDay, onDatesChange, 
           {messages.reportingDayParts(anchor).day}
         </text>
       </Icon> : <CalendarIcon strokeWidth={1.5} />}
+      {compactControls && <span data-date-control-copy><b>{messages.text("bestSlips.filters.dateLabel")}</b><small>{compactDate}</small></span>}
     </CalendarButton>
     {filters}
   </DateNavigation>

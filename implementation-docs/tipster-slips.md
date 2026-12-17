@@ -2,12 +2,17 @@
 
 ## Source implementation
 
-This document describes repository source added by plan 314. The feature and
-`20261216150000_tipster_slips` migration were deployed to staging on 16 December
-2026 in commit `b3f4beb4ca85acb81d63a24bae6d0b857c9830ba`, Next build
-`LrvlhwvE4BGTyX7dsG3jY`. Staging verified all 109 required migrations. The
-public Tipster page and feed API return HTTP 200; the current staging feed has
-no published Tipster slips. Production has not been changed and awaits approval.
+This document describes repository source added by plan 314. After owner approval,
+the feature and `20261216150000_tipster_slips` migration were deployed to staging
+and production on 17 December 2026 in commit
+`f07606154523160d34cad2aceb7d31a2bb110ae8`, Next build
+`YK3vkHgWGMvfx58LABaXz`. Both environments verified all 109 required migrations.
+The public Tipster page and feed API return HTTP 200 in production. Deployment
+does not verify an authenticated creator, purchase, webhook or payout journey;
+those remain untested in production. Staging has no published Tipster slips.
+The Slips source tabs fill the available width on desktop and compact screens.
+Tipster Slips is the default at `/en/slips`; Goal Hint Slips is linked at the
+canonical `/en/slips?source=goalhint` URL.
 The stored policy defaults free slip picks to authenticated members. The owner
 can switch that audience and configure reapplication, publication limits,
 price bounds and increments, earnings clearing days, and minimum payout.

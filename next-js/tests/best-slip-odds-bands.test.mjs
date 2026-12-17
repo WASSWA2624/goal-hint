@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bestSlipOddsBands, bestSlipOddsBandFor, bestSlipPublicRank } from '../src/domain/best-slip-odds-bands.ts';
+import { bestSlipOddsBands, bestSlipOddsBandFor, bestSlipBrowseBandFor, bestSlipBrowseBandForExactTotal, bestSlipsBrowseBands, bestSlipPublicRank } from '../src/domain/best-slip-odds-bands.ts';
 import { bestSlipBandCriteria, bestSlipCombinationIdentity, buildDailyBestSlips, buildHourlyBestSlips } from '../src/domain/best-slips.ts';
 import { parseBestSlipsQuery, serializeBestSlipsQuery, selectSlipSummaryResult, defaultBestSlipsQuery } from '../src/domain/best-slips-query.ts';
 import { bestSlipsRangeKey } from '../src/domain/best-slips-client.ts';
@@ -83,10 +83,19 @@ test('odds bands have unambiguous boundaries and preserve their scope through da
   assert.deepEqual(bestSlipOddsBands.map(band => band.label), ['2.50–5.00','5.00–10.00','10.00–20.00','20.00–50.00','50.00–100.00','100.00–200.00']);
   assert.deepEqual(bestSlipOddsBands.map(band => [bestSlipBandCriteria(today, band.id).totalMin, bestSlipBandCriteria(today, band.id).totalMax]),
     [[250,499],[500,999],[1000,1999],[2000,4999],[5000,9999],[10000,20000]]);
-  for(const [index,band] of bestSlipOddsBands.entries()){
-    const query={...defaultBestSlipsQuery(),oddsBand:band.id,page:2};
+  assert.deepEqual(['1.99','2.00','4.99','5.00','9.99','10.00','19.99','20.00','49.99','50.00','200.00','200.01'].map(bestSlipBrowseBandFor),
+    [null,'2-5','2-5','5-10','5-10','10-20','10-20','20-50','20-50','above-50','above-50','above-50']);
+  assert.deepEqual([[49999n,10000n],[50000n,10000n],[99999n,10000n],[100000n,10000n],[499999n,10000n],[500000n,10000n]]
+    .map(([product, denominator]) => bestSlipBrowseBandForExactTotal(product, denominator)),
+    ['2-5','5-10','5-10','10-20','20-50','above-50']);
+  assert.deepEqual(bestSlipsBrowseBands.map(({ id, label }) => [id, label]),
+    [['2-5','2–5'],['5-10','5–10'],['10-20','10–20'],['20-50','20–50'],['above-50','Above 50']]);
+  for(const {id:band} of bestSlipsBrowseBands){
+    const query={...defaultBestSlipsQuery(),oddsBand:band,page:2};
     assert.deepEqual(parseBestSlipsQuery(serializeBestSlipsQuery(query),today),query);
-    assert.deepEqual(selectSlipSummaryResult(query,'won'),{period:'today',status:'won',oddsBand:band.id,page:1});
+    assert.deepEqual(selectSlipSummaryResult(query,'won'),{period:'today',status:'won',oddsBand:band,page:1});
+  }
+  for(const [index,band] of bestSlipOddsBands.entries()){
     assert.equal(bestSlipBandCriteria(today,band.id).slips,20); assert.equal(bestSlipPublicRank(band.id,20),(index+1)*20);
   }
   assert.notEqual(bestSlipsRangeKey({...defaultBestSlipsQuery(),oddsBand:'10-20'},today),bestSlipsRangeKey(defaultBestSlipsQuery(),today));

@@ -8,6 +8,7 @@ import { Inline, Stack, Surface } from "@/components/ui/layout";
 import { memberAuthPath } from "@/domain/member-navigation";
 import { CriteriaPanel, Note, SlipList, SlipStack } from "./slip-styles";
 import { media } from "@/styles/theme";
+import { focusRing } from "@/components/ui/filter-chrome";
 
 type Slip = { code: string; tipsterNickname: string; tipsterCode: string; publishedAt: string; priceUgx: number;
   totalOdds: number | null; selectionCount: number; status: string };
@@ -21,12 +22,21 @@ type Detail = Slip & { locked: boolean; purchaseRequired: boolean; selections: P
 const slipStatuses = ["all", "won", "lost", "pending", "void", "cancelled"] as const;
 const money = (value: number) => `UGX ${new Intl.NumberFormat("en-UG", { maximumFractionDigits: 0 }).format(value)}`;
 
-const SourceTabs = styled.nav`display: flex; gap: var(--gh-spacing-1); border-block-end: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};`;
+const SourceTabs = styled.nav`
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gh-spacing-0_5);
+  inline-size: 100%; min-inline-size: 0;
+  padding: var(--gh-spacing-0_5); border: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};
+  border-radius: ${({ theme }) => theme.radius.control}; background: ${({ theme }) => theme.color.surfaceMuted};
+`;
 const SourceLink = styled(Link)<{ $active: boolean }>`
-  display: inline-flex; align-items: center; justify-content: center; min-block-size: var(--form-control-height);
-  padding: var(--gh-spacing-1_5) var(--gh-spacing-3); border: 0; border-block-end: var(--gh-stroke-strong) solid ${({ theme, $active }) => $active ? theme.color.brand : "transparent"};
-  color: ${({ theme, $active }) => $active ? theme.color.text : theme.color.mutedText}; background: transparent;
+  display: inline-flex; align-items: center; justify-content: center; inline-size: 100%; min-inline-size: 0; min-block-size: var(--form-control-height);
+  padding: var(--gh-spacing-1) var(--gh-spacing-3); border: 0;
+  border-radius: ${({ theme }) => theme.radius.control};
+  color: ${({ theme, $active }) => $active ? theme.color.onAction : theme.color.mutedText};
+  background: ${({ theme, $active }) => $active ? theme.gradient.action : "transparent"};
   font: inherit; font-weight: ${({ theme, $active }) => $active ? theme.typography.weight.bold : theme.typography.weight.medium}; text-decoration: none;
+  white-space: nowrap; ${focusRing}
+  ${media.hover} { &:hover:not([aria-current="page"]) { color: ${({ theme }) => theme.color.text}; background: ${({ theme }) => theme.color.rowHover}; } }
 `;
 const Filters = styled.div`display: grid; gap: var(--gh-spacing-2); grid-template-columns: repeat(auto-fit,minmax(min(100%,var(--gh-size-52)),1fr));`;
 const Card = styled(Surface)`display: grid; gap: var(--gh-spacing-2); padding: var(--gh-spacing-2_5);`;
@@ -54,7 +64,7 @@ async function postAction(body: Record<string, unknown>) {
 
 export function SlipSourceSwitch({ tipsterSelected }: { tipsterSelected: boolean }) {
   return <SourceTabs aria-label="Slip source">
-    <SourceLink href="/en/slips" aria-current={!tipsterSelected ? "page" : undefined} $active={!tipsterSelected}>Goal Hint Slips</SourceLink>
+    <SourceLink href="/en/slips?source=goalhint" aria-current={!tipsterSelected ? "page" : undefined} $active={!tipsterSelected}>Goal Hint Slips</SourceLink>
     <SourceLink href="/en/slips?source=tipster" aria-current={tipsterSelected ? "page" : undefined} $active={tipsterSelected}>Tipster Slips</SourceLink>
   </SourceTabs>;
 }

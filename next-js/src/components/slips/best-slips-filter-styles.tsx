@@ -45,7 +45,7 @@ export const FilterButton = styled.button`
 
 export const OddsBandButtons = styled.div`
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: var(--gh-spacing-1);
   > button[aria-pressed="true"] {
     color: ${({ theme }) => theme.color.onAction};

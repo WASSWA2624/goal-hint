@@ -12,8 +12,8 @@ const totalTimeout = 115_000;
 const archiveUnavailableTitle = "Slips could not be loaded. Please try again.";
 let initialArchiveFailure;
 const isInitialArchive = (url, origin) => url.origin === origin && url.pathname === "/api/best-slips"
-  && url.searchParams.get("period") === "today" && url.searchParams.get("status") === "pending"
-  && url.searchParams.get("page") === "1" && url.searchParams.get("oddsBand") === "1.5-5";
+  && url.searchParams.get("period") === "today" && url.searchParams.get("status") === "all"
+  && url.searchParams.get("page") === "1" && url.searchParams.get("oddsBand") === "2-5";
 
 class ReadinessError extends Error {}
 
@@ -142,6 +142,9 @@ async function openBestSlips(page, origin) {
   // The app keeps its foreground progress indicator visible for 30 seconds
   // during client-side route changes. Match that window for the URL commit.
   await page.waitForURL(url => url.origin === origin && url.pathname === bestSlips, { waitUntil: "commit", timeout: phaseTimeout });
+  await page.getByRole("link", { name: "Goal Hint Slips", exact: true }).click({ timeout: navigationTimeout });
+  await page.waitForURL(url => url.origin === origin && url.pathname === bestSlips
+    && url.searchParams.get("source") === "goalhint", { waitUntil: "commit", timeout: phaseTimeout });
 }
 
 async function verifyStagingCoverage(page, origin, start) {
@@ -380,7 +383,7 @@ async function run() {
     });
     await verifyMore(page, observations, "matches");
     const coldSlips = await qualify(page, origin, observations, diagnostic, "best-slips-cold", bestSlips,
-      () => navigate(page, new URL(bestSlips, origin), build));
+      () => navigate(page, new URL(`${bestSlips}?source=goalhint`, origin), build));
     await verifyMore(page, observations, "best-slips");
     if (option) observations.push(await verifyStagedSlipFault(page));
     if (!staging && !cold && !back) await qualifyCoverage(page, origin, build, observations, diagnostic, matches,

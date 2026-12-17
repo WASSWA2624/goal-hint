@@ -17,9 +17,21 @@ import type { PerformanceSummaryCounts } from "@/domain/performance-summary";
 import { publicPolicy } from "@/domain/public-policy";
 import { commitSlipNumber, type SlipNumericField } from "@/domain/slip-input-guards";
 import { createMessages, type Messages } from "@/i18n/messages";
-import { bestSlipBand, browsableBestSlipOddsBands, defaultBestSlipsBrowseBand, type BestSlipOddsBand } from "@/domain/best-slip-odds-bands";
+import { bestSlipsBrowseBand, browsableBestSlipOddsBands, defaultBestSlipsBrowseBand, type BestSlipsBrowseBand } from "@/domain/best-slip-odds-bands";
 import { AppliedSelection, AppliedSummary, FilterButton, FiltersPanel, OddsBandButtons } from "./best-slips-filter-styles";
 import { SlipNumericInput } from "./slip-numeric-input";
+import { media } from "@/styles/theme";
+import styled from "styled-components";
+
+const OddsBandSelector = styled.div`
+  display: grid; min-inline-size: 0; inline-size: 100%;
+  [data-desktop-odds-bands] { display: grid; }
+  [data-mobile-odds-band] { display: none; }
+  ${media.belowDesktop} {
+    [data-desktop-odds-bands] { display: none; }
+    [data-mobile-odds-band] { display: block; }
+  }
+`;
 
 const periodLabels = {
   today: "feed.date.today", yesterday: "feed.date.yesterday", tomorrow: "feed.date.tomorrow",
@@ -29,7 +41,7 @@ const periodLabels = {
 } as const satisfies Record<BestSlipsPeriod, Parameters<Messages["text"]>[0]>;
 const numericFields = { probMin: "totalProbMin", probMax: "totalProbMax", matchesMin: "teamsMin", matchesMax: "teamsMax" } as const satisfies Record<BestSlipsRangeField, SlipNumericField>;
 
-type Draft = { period: BestSlipsPeriod; status: BestSlipsStatus | undefined; oddsBand: BestSlipOddsBand; from: string; to: string }
+type Draft = { period: BestSlipsPeriod; status: BestSlipsStatus | undefined; oddsBand: BestSlipsBrowseBand; from: string; to: string }
   & Record<BestSlipsRangeField, string>;
 
 function filterDraft(query: BestSlipsQuery, today: ReportingDate, wonFirst: boolean): Draft {
@@ -108,12 +120,12 @@ export function BestSlipsFilters({ query, appliedQuery = query, today, locale, b
   const performanceDates = bounds.from && bounds.to ? m.reportingDateRangeCompact(bounds.from, bounds.to) : m.text("bestSlips.filters.allDates");
   const browsingDates = appliedQuery.period === "all" ? scannedDates : bounds;
   const currentRange = browsingDates?.from && browsingDates.to ? m.reportingDateRangeCompact(browsingDates.from, browsingDates.to) : null;
-  const oddsLabel = bestSlipBand(appliedQuery.oddsBand).label;
+  const oddsLabel = bestSlipsBrowseBand(appliedQuery.oddsBand).label;
   const probabilityLabel = m.text("slips.averagePick"), matchCountLabel = m.text("bestSlips.filters.matchCount");
   const probabilityRange = rangeLabel(appliedQuery.probMin, appliedQuery.probMax,
     (value) => m.number(value / 100, { style: "percent", maximumFractionDigits: 3 }));
   const matchCountRange = rangeLabel(appliedQuery.matchesMin, appliedQuery.matchesMax, (value) => m.number(value));
-  const selectBand = (oddsBand: BestSlipOddsBand) => {
+  const selectBand = (oddsBand: BestSlipsBrowseBand) => {
     if ((appliedQuery.oddsBand ?? defaultBestSlipsBrowseBand) === oddsBand) return;
     const { cursor, ...filters } = appliedQuery;
     void cursor;
@@ -126,15 +138,24 @@ export function BestSlipsFilters({ query, appliedQuery = query, today, locale, b
       onResult={(result) => onChange(selectSlipSummaryResult(appliedQuery, result ?? "all"))}
       disabled={busy}
       resultAttributes={(result) => ({ "data-slip-result": result ?? "all" })} />
-    <DateStrip locale={locale} today={today} {...bounds} label={m.text("bestSlips.filters.slipDate")}
+    <DateStrip locale={locale} today={today} {...bounds} label={m.text("bestSlips.filters.dateLabel")} compactControls
+      leadingControl={<OddsBandSelector>
+        <OddsBandButtons role="group" aria-label={m.text("bestSlips.filters.oddsRange")} data-best-slips-odds-bands data-desktop-odds-bands>
+          {browsableBestSlipOddsBands.map(({ id, label }) => <FilterButton key={id} type="button" disabled={busy}
+            aria-pressed={(appliedQuery.oddsBand ?? defaultBestSlipsBrowseBand) === id} onClick={() => selectBand(id)}>{label}</FilterButton>)}
+        </OddsBandButtons>
+        <div data-mobile-odds-band>
+          <SelectInput label={m.text("bestSlips.filters.oddsRange")} aria-label={m.text("bestSlips.filters.oddsRange")} name="oddsBand"
+            value={appliedQuery.oddsBand ?? defaultBestSlipsBrowseBand} disabled={busy}
+            onChange={event => selectBand(event.currentTarget.value as BestSlipsBrowseBand)}>
+            {browsableBestSlipOddsBands.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+          </SelectInput>
+        </div>
+      </OddsBandSelector>}
       filters={<DateNavigationFilters locale={locale} ref={opener} aria-disabled={busy} data-best-slips-filter-trigger
         dialogId={dialogId} open={open} onClick={() => { if (!busy) openFilters(); }} />}
       hrefForDay={date => `${bestSlipsHref(locale)}${bestSlipsPageSearch(selectDates(date))}`}
       onDatesChange={(from, to) => onChange(selectDates(from, to))} />
-    <OddsBandButtons role="group" aria-label={m.text("bestSlips.filters.oddsRange")} data-best-slips-odds-bands>
-      {browsableBestSlipOddsBands.map(({ id }) => <FilterButton key={id} type="button" disabled={busy}
-        aria-pressed={(appliedQuery.oddsBand ?? defaultBestSlipsBrowseBand) === id} onClick={() => selectBand(id)}>{id.replace("-", "–")}</FilterButton>)}
-    </OddsBandButtons>
     <AppliedSummary data-best-slips-applied aria-live="polite" aria-atomic="true">
       <AppliedSelection data-applied-selection>
         <span data-browse-scope="mobile">{performanceDates}</span>

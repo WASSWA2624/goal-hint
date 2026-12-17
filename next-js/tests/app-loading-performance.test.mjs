@@ -7,6 +7,7 @@ const modules = {
   '@/components/performance/performance-dashboard': empty(['PerformanceDashboard']),
   '@/components/slips/best-slips': empty(['BestSlips']),
   '@/components/slips/best-slips-loading': empty(['BestSlipsLoading']),
+  '@/components/slips/tipster-slips': empty(['SlipSourceSwitch', 'TipsterSlips']),
   '@/components/slips/slip-styles': empty(['CriteriaPanel']),
   '@/components/ui/controls': empty(['TextLink']),
   '@/components/ui/visually-hidden': empty(['VisuallyHidden']),
@@ -29,17 +30,17 @@ const { default: OwnerLayout } = await import('../src/app/(owner)/layout.tsx');
 const props = query => ({ params: Promise.resolve({ locale: 'en' }), searchParams: Promise.resolve(query ?? {}) });
 const document = async () => true;
 
-test('the dedicated Best Slips route streams its valid shell before access or data reads', async () => {
+test('the dedicated Best Slips route streams its valid shell before archive reads', async () => {
   const calls = [];
   const route = createBestSlipsRoute({ document, access: async () => { calls.push('access'); return { tier: 'free', signedIn: false }; },
     read: async () => { calls.push('read'); return null; } });
   // Root and locale-home redirects are exercised by home-routes.test.mjs.
   const shell = await route.Page(props({ period: 'yesterday', oddsBand: '5-10', status: 'won' }));
-  const boundary = shell.props.children[1];
+  const boundary = shell.props.children.at(-1);
   assert.equal(boundary.type, Symbol.for('react.suspense'));
   assert.equal(boundary.props.fallback.type.name, 'BestSlipsLoading');
   assert.deepEqual(boundary.props.fallback.props.query, { period: 'yesterday', oddsBand: '5-10', status: 'won', page: 1 });
-  assert.deepEqual(calls, [], 'The shell must not wait for viewer or slip reads.');
+  assert.deepEqual(calls, ['access'], 'The shell must not wait for the archive read.');
 });
 
 test('Best Slips browser Flight commits the exact controls without a server archive read', async () => {
@@ -48,7 +49,7 @@ test('Best Slips browser Flight commits the exact controls without a server arch
     read: async () => { calls.push('read'); throw new Error('The browser owns the initial archive read'); },
     access: async () => { calls.push('access'); return { tier: 'free', signedIn: false }; } });
   const shell = await route.Page(props(query));
-  const view = shell.props.children[1];
+  const view = shell.props.children.at(-1);
   assert.equal(view.type.name, 'BestSlips');
   assert.equal(view.props.initialRead, true);
   assert.equal(view.props.result.access, undefined);
@@ -58,9 +59,9 @@ test('Best Slips browser Flight commits the exact controls without a server arch
   assert.equal(view.props.result.statistics, null);
   assert.equal(view.props.result.browse.total, null);
   assert.equal(view.props.emptyNavigation.type.name, 'BrowsePredictions');
-  assert.deepEqual(calls, []);
-  await assert.rejects(route.Page(props({ page: '0' })), error => error.digest.includes(';replace;/en/slips;'));
-  assert.deepEqual(calls, []);
+  assert.deepEqual(calls, ['access']);
+  await assert.rejects(route.Page(props({ page: '0' })), error => error.digest.includes('/en/slips?source=goalhint'));
+  assert.deepEqual(calls, ['access', 'access']);
 });
 
 test('Best Slips reads the published cohort once and projects it after the latest access check', async () => {
@@ -69,13 +70,28 @@ test('Best Slips reads the published cohort once and projects it after the lates
     calls.push(`read:${query.period}:${locale}`);
     return { day: '2026-11-03', state: 'generated', slips: [], searchLimited: false, partialCoverage: false };
   }, access: async () => { calls.push('access'); return { tier: 'free', signedIn: true }; } });
-  const shell = await route.Page(props());
-  const content = shell.props.children[1].props.children.props.children;
+  const shell = await route.Page(props({ source: 'goal' }));
+  const content = shell.props.children.at(-1).props.children.props.children;
   const rendered = await content.type(content.props);
-  assert.deepEqual(calls, ['read:today:en', 'access']);
+  assert.deepEqual(calls, ['access', 'read:today:en', 'access']);
   assert.equal(rendered.props.result.entitled, false);
   assert.equal(rendered.props.signedIn, true);
   assert.equal(rendered.props.emptyNavigation.type.name, 'BrowsePredictions');
+});
+
+test('the clean Slips route defaults to Tipster Slips and keeps the Goal Hint archive selectable', async () => {
+  const route = createBestSlipsRoute({ document, access: async () => ({ tier: 'free', signedIn: false }),
+    read: async () => { throw new Error('Goal Hint was not selected'); } });
+  const shell = await route.Page(props());
+  const [sourceSwitch, content] = shell.props.children;
+  assert.equal(sourceSwitch.type.name, 'SlipSourceSwitch');
+  assert.equal(sourceSwitch.props.tipsterSelected, true);
+  assert.equal(content.type.name, 'TipsterSlips');
+  for (const source of ['goalhint', 'goal']) {
+    const goalShell = await route.Page(props({ source }));
+    const [goalSwitch] = goalShell.props.children;
+    assert.equal(goalSwitch.props.tipsterSelected, false, `${source} keeps the Goal Hint archive selected`);
+  }
 });
 
 test('Best Slips keeps the original controls and an unknown total when the archive or access read fails', async () => {
@@ -89,10 +105,10 @@ test('Best Slips keeps the original controls and an unknown total when the archi
       return { ...base, state: 'generated', slips: [{ id: 'private-pick' }] };
     }, access: async () => { accessChecks++; throw new Error('private viewer detail'); } });
     const shell = await route.Page(props(query));
-    const content = shell.props.children[1].props.children.props.children;
+    const content = shell.props.children.at(-1).props.children.props.children;
     const rendered = await content.type(content.props);
     const slips = rendered.props.result;
-    assert.equal(accessChecks, failure === 'access-rejected' ? 1 : 0);
+    assert.equal(accessChecks, failure === 'access-rejected' ? 2 : 1);
     assert.equal(slips.state, 'data-unavailable');
     assert.equal(slips.statistics, null);
     assert.equal(slips.browse.total, null);

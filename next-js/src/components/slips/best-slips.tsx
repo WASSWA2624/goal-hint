@@ -10,7 +10,7 @@ import { useDesktopLayout } from "@/components/ui/use-desktop-layout";
 import { bestSlipsHref, matchesHref } from "@/domain/navigation";
 import type { SlipsBrowseResult } from "@/domain/best-slips";
 import { bestSlipsPageSearch } from "@/domain/best-slips-query";
-import { bestSlipBand, defaultBestSlipsBrowseBand } from "@/domain/best-slip-odds-bands";
+import { bestSlipsBrowseBand, defaultBestSlipsBrowseBand } from "@/domain/best-slip-odds-bands";
 import { createMessages } from "@/i18n/messages";
 import { CriteriaPanel, SlipList, SlipStack } from "./slip-styles";
 import { BestSlipCard } from "./best-slip-card";
@@ -36,7 +36,7 @@ export function BestSlips({ result, locale, signedIn = false, initialRead = fals
   const browse = useBestSlipsBrowse(result, recheckAccess, "/api/best-slips", initialRead);
   useMobileScreenRefresh({ refresh: browse.refresh, blocked: browse.initialLoading || browse.updating || browse.loadingMore });
   const content = browse.result;
-  const oddsRange = bestSlipBand(browse.displayQuery.oddsBand ?? defaultBestSlipsBrowseBand).label, listWindow = content.browse;
+  const oddsRange = bestSlipsBrowseBand(browse.displayQuery.oddsBand ?? defaultBestSlipsBrowseBand).label, listWindow = content.browse;
   const searchContinues = listWindow?.total === null && browse.hasMore;
   const pageOutOfBounds = listWindow?.total != null && listWindow.query.page > 1
     && (listWindow.query.page - 1) * listWindow.pageSize >= listWindow.total;

@@ -5,7 +5,11 @@ import { orderSlipKickoffGroups, slipKickoffPriority, type SlipKickoffRank } fro
 import { z } from "zod";
 import { getReportingDate, getReportingDayBounds, parseReportingDate, utcInstantFromEpochMilliseconds, validateReportingDateRange } from "../../domain/calendar.ts";
 import { bestSlipCombinationIdentity, bestSlipDailyCriteria, bestSlipExactTotal, bestSlipView, compareBestSlips, jointSlipProbability, qualifiedJointModel, type BestSlip, type BestSlipView, type BestSlipsResult, type JointSlipModel } from "../../domain/best-slips.ts";
-import { bestSlipBandRank, bestSlipExactRange, bestSlipOddsBands, bestSlipBandLimit, bestSlipOddsBandFor, bestSlipPublicationBands, bestSlipPublicRank, dailyBestSlipBandLimit, defaultBestSlipOddsBand, maximumBestSlipLocalRank, maximumBestSlipPublicRank, type BestSlipOddsBand } from "../../domain/best-slip-odds-bands.ts";
+import { bestSlipBandRank, bestSlipExactRange, bestSlipOddsBands, bestSlipBandLimit, bestSlipOddsBandFor,
+  bestSlipBrowseBandFor, bestSlipBrowseBandForExactTotal, bestSlipBrowsePublicationBands, bestSlipBrowseStorageBands,
+  bestSlipPublicationBands, bestSlipPublicRank,
+  dailyBestSlipBandLimit, defaultBestSlipOddsBand, defaultBestSlipsBrowseBand, maximumBestSlipLocalRank, maximumBestSlipPublicRank,
+  type BestSlipOddsBand, type BestSlipsBrowseBand } from "../../domain/best-slip-odds-bands.ts";
 import { bestSlipsQueryRules, matchesBestSlipsRanges, matchesBestSlipsStatus, parseBestSlipsCursor, parseBestSlipsQuery, parseBestSlipsWindow,
   resolveBestSlipsDates, serializeBestSlipsQuery, type BestSlipsQuery, type BestSlipsWindow } from "../../domain/best-slips-query.ts";
 import type { ReportingDate } from "../../domain/calendar.ts";
@@ -174,6 +178,13 @@ function reviewedSlipOffers(slip: BuiltSlip, at: number, perLegBookmaker = false
 function accurateAverage(slip: BuiltSlip) {
   const average = slip.selections.reduce((total, selection) => total + selection.probability, 0) / slip.selections.length;
   return Math.abs(average - slip.averageProbability) <= Number.EPSILON * slip.selections.length * 2;
+}
+
+function belongsToBrowseBand(parent: Publication, slip: BuiltSlip, band: BestSlipsBrowseBand, publishedAt: number, appendBatch?: AppendBatch) {
+  if (verifyPublishedOdds(parent, slip, publishedAt, appendBatch) === null) return false;
+  if (parent.version < 3) return bestSlipBrowseBandFor(slip.totalOdds) === band;
+  const { product, denominator } = bestSlipExactTotal(slip.selections);
+  return bestSlipBrowseBandForExactTotal(product, denominator) === band;
 }
 
 /** The snapshot parser binds each quoted decimal and bookmaker to its own offer before this check. */
@@ -632,7 +643,7 @@ export function createPublishedSlips(database: DatabaseRuntime, {
           : cursor ? Prisma.sql`AND eatDate<=${publicationDate(cursor.day)}` : Prisma.empty;
         const scope = allDates ? archiveDay
           : Prisma.sql`AND eatDate>=${publicationDate(previousDay ?? dates.from!)} AND eatDate<=${publicationDate(dates.to!)}`;
-        const sourceBands = bestSlipPublicationBands(query.oddsBand);
+        const sourceBands = bestSlipBrowsePublicationBands(query.oddsBand ?? defaultBestSlipsBrowseBand);
         const publicationLimit = (allDates ? bestSlipsQueryRules.scanDays : bestSlipsQueryRules.maximumDays) * (sourceBands.length + 1);
         // Read a table before sampling the clock. A clock-only SELECT does not establish an InnoDB snapshot.
         const headers = await timedRequestPhase("archive-headers", () => tx.$queryRaw<PublicationRow[]>(Prisma.sql`SELECT *,integrity=SHA2(CAST(bodyJson AS CHAR),256) AS validIntegrity
@@ -659,10 +670,10 @@ export function createPublishedSlips(database: DatabaseRuntime, {
           selected = selected.filter(row => row.eatDate.getTime() !== incompleteDay);
         }
         const parents = new Map(selected.map((row) => [row.id, publication(row)]));
-        const requestedBand = query.oddsBand ?? defaultBestSlipOddsBand;
+        const requestedBand = query.oddsBand ?? defaultBestSlipsBrowseBand;
         const batches = await timedRequestPhase("archive-append-batches", () => readAppendBatches(tx, parents, asOf));
         const dailyPublication = dailyView ? [...parents].find(([, parent]) => parent.day === dates.from && parent.version >= 3
-          && parent.oddsBand === requestedBand) : undefined;
+          && bestSlipBrowseStorageBands(requestedBand).includes(parent.oddsBand!)) : undefined;
         // Archive days always use their original public ranks.
         const legacyDailyOrder = dailyView && dates.from >= today && !dailyPublication;
         const statistics = { total: 0, won: 0, lost: 0, pending: 0, void: 0, cancelled: 0 };
@@ -673,7 +684,7 @@ export function createPublishedSlips(database: DatabaseRuntime, {
         const ranked: (SlipKickoffRank & { entry: PublishedSlipEntry; results: readonly SlipResult[];
           outcome: ReturnType<typeof slipSnapshotOutcome>; status: ReturnType<typeof slipSnapshotStatus>; completed: boolean })[] = [];
         const { pageSize } = bestSlipsQueryRules, offset = (query.page - 1) * pageSize;
-        for await (const entries of readOrderedBandPages(tx, parents, batches, requestedBand, legacyDailyOrder && !kickoffOrder, overlapDay)) {
+        for await (const entries of readOrderedBrowseBandPages(tx, parents, batches, requestedBand, legacyDailyOrder && !kickoffOrder, overlapDay)) {
           if (allDates) scannedThrough = parseReportingDate(entries.at(-1)!.parent.day);
           const ordered = entries.filter(({ parent, snapshot }) => parent.day !== overlapDay
             || snapshot.slip.selections.every(({ kickoffAt }) => kickoffAt > asOf && kickoffAt < overlapEnd));
@@ -852,6 +863,52 @@ async function* readOrderedBandPages(tx: Prisma.TransactionClient, parents: Read
         chunk = [];
       }
       chunk.push(...entries);
+    }
+  }
+  if (chunk.length) yield chunk;
+}
+
+/** Browse buckets classify persisted slips by their quoted total, without changing publication IDs or ranks. */
+async function* readOrderedBrowseBandPages(tx: Prisma.TransactionClient, parents: ReadonlyMap<string, Publication>,
+  batches: ReadonlyMap<string, readonly AppendBatch[]>, band: BestSlipsBrowseBand, sortByProbability: boolean, overlapDay?: ReportingDate) {
+  const sourceBands = bestSlipBrowsePublicationBands(band);
+  const days = new Map<string, Map<string, Publication>>();
+  for (const [id, parent] of parents) {
+    if (parent.version >= 3 && !sourceBands.includes(parent.oddsBand!)) continue;
+    const group = days.get(parent.day) ?? new Map<string, Publication>();
+    group.set(id, parent);
+    days.set(parent.day, group);
+  }
+  const overlap = overlapDay ? days.get(overlapDay) : undefined;
+  if (overlapDay) days.delete(overlapDay);
+  const selectedDays = overlap ? [overlap, ...days.values()] : [...days.values()];
+  let chunk: PublishedSlipEntry[] = [];
+  const append = (day: Map<string, Publication>, entries: readonly PublishedSlipEntry[]) => {
+    if (chunk.length && (chunk.length + entries.length > 128 || day !== overlap && chunk[0]?.parent.day === overlapDay)) return false;
+    chunk.push(...entries);
+    return true;
+  };
+  for (const day of selectedDays) {
+    if (band === "above-50") {
+      const entries: PublishedSlipEntry[] = [];
+      for await (const page of readAuditedPublicationPages(tx, day, batches)) {
+        entries.push(...page.filter(({ parent, snapshot, publishedAt, appendBatch }) =>
+          belongsToBrowseBand(parent, snapshot.slip, band, publishedAt, appendBatch)));
+      }
+      entries.sort((left, right) => (sortByProbability ? compareSlipDisplayProbability(left.snapshot.slip, right.snapshot.slip) : 0)
+        || publicRank(left.parent, left.row.rank) - publicRank(right.parent, right.row.rank));
+      for (let start = 0; start < entries.length; start += 128) {
+        const page = entries.slice(start, start + 128);
+        if (!append(day, page)) { yield chunk; chunk = []; chunk.push(...page); }
+      }
+      continue;
+    }
+    const storageBand = bestSlipBrowseStorageBands(band)[0]!;
+    for await (const page of readOrderedDayBandPages(tx, day, batches, storageBand, sortByProbability)) {
+      const entries = page.filter(({ parent, snapshot, publishedAt, appendBatch }) =>
+        belongsToBrowseBand(parent, snapshot.slip, band, publishedAt, appendBatch));
+      if (!entries.length) continue;
+      if (!append(day, entries)) { yield chunk; chunk = [...entries]; }
     }
   }
   if (chunk.length) yield chunk;

@@ -12,7 +12,6 @@ import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { redirect } from "next/navigation";
 import { BestSlipsQueryError, parseBestSlipsQuery, type BestSlipsQuery } from "@/domain/best-slips-query";
 import { prefersWonFirst } from "@/domain/paywall";
-import { browsableBestSlipOddsBands } from "@/domain/best-slip-odds-bands";
 import type { ReportingDate } from "@/domain/calendar";
 import { bestSlipsHref } from "@/domain/navigation";
 import { emptySlipBrowsePage } from "@/domain/slip-browse-window";
@@ -61,7 +60,9 @@ export function createBestSlipsRoute({ read = readBestSlipsBrowseSnapshot, acces
     },
     async Page({ params, searchParams }: Props) {
       const [{ locale }, values, today] = await Promise.all([params, searchParams, getShellDate()]);
-      if (values.source === "tipster") {
+      const hasGoalHintFilters = ["period", "status", "oddsBand", "from", "to", "page", "cursor", "summary",
+        "probMin", "probMax", "matchesMin", "matchesMax"].some(key => values[key] !== undefined);
+      if (values.source === "tipster" || values.source === undefined && !hasGoalHintFilters) {
         const code = typeof values.slip === "string" && /^TS[A-F0-9]{16}$/u.test(values.slip) ? values.slip : undefined;
         return <PublicShell locale={locale} today={today} current="best-slips" app compact>
           <SlipSourceSwitch tipsterSelected />
@@ -71,13 +72,10 @@ export function createBestSlipsRoute({ read = readBestSlipsBrowseSnapshot, acces
       const viewer = await timedRequestPhase("access", access).catch(() => ({ tier: "free", signedIn: false, mode: "free" } as const));
       let query: BestSlipsQuery;
       try {
-        const oddsBand = values.oddsBand;
-        const input = typeof oddsBand === "string" && (oddsBand === "1.5-5" || oddsBand === "100-200")
-          ? { ...values, oddsBand: browsableBestSlipOddsBands[0]!.id, page: undefined, cursor: undefined } : values;
-        query = parseBestSlipsQuery(input, today, prefersWonFirst(viewer) ? "all" : undefined);
+        query = parseBestSlipsQuery(values, today, prefersWonFirst(viewer) ? "all" : undefined);
       }
       catch (error) {
-        if (error instanceof BestSlipsQueryError) redirect(bestSlipsHref(locale));
+        if (error instanceof BestSlipsQueryError) redirect(`${bestSlipsHref(locale)}?source=goalhint`);
         throw error;
       }
       const direct = await document();
