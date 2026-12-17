@@ -1312,3 +1312,38 @@ share could be opened because no Tipster slip is published. Authenticated
 creator, purchase, webhook and payout journeys remain unverified in production.
 The updated publisher/generation worker was not part of this web release; no
 Goal Hint slip was generated or published as part of this activation.
+
+## 17 December Manual Builder and Tipster Slips release
+
+Staging and production activated web commit
+`b909793b5246e2ae108b52d0cb0021fd8f9e74b3`, Next build
+`TnJyIz5msI_N3gsumEOB2`, from the same 46,735,826-byte archive. Its SHA-256 is
+`8210d2484110a5b63682cf8feabc2c588048d5ba6a866ab7f5a074aaae2fa246`. The
+standalone build was reused from `499fcda3` because the follow-up commit only
+corrected the release browser check for the shared `tab` role. Both receivers
+reported no migration inventory change and verified all 110 required MariaDB
+migrations.
+
+Staging transferred 3,728,929 bytes across 291 files and passed the hosted
+Chrome gate with zero page errors. It verified Matches, the Tipster-to-Goal-Hint
+navigation and history return, the empty staging archive, and a cold
+`?source=goalhint` load. Staging has no fixture coverage or approved odds.
+
+Production transferred the same delta and activated under the owner's explicit
+instruction after staging passed. The populated-feed Chrome gate was not run:
+read-only checks found zero rows in all five Best Slips bands (`5-10`, `10-20`,
+`20-50`, `above-50`, `2-5`) for today and yesterday. Today returned
+`awaiting-publication`; yesterday returned `generated` with zero rows. The
+receiver verified HTTPS and build identity. Post-deployment requests for
+`/en/matches`, `/en/slips`, `/en/slips?source=goalhint` and
+`/en/builder?mode=manual` returned HTTP 200 with the new build identity. A
+browser check confirmed both Slips tabs, the signed-out Manual Build prompt, and
+no horizontal overflow at 390px. The signed-out tipster endpoint returned 403
+as expected. Authenticated creator, purchase, webhook and payout journeys were
+not exercised; no slip was generated or published by this release.
+
+The focused match-card and slip tests, Tipster/slip domain tests, typecheck and
+targeted ESLint passed. The full `npm run check` did not complete: its `npm
+test` phase reported failures in unrelated account/admin, Best Slips and test
+loader cases, and it was stopped before `test:scripts` and the final build step.
+The deployment package's standalone build completed successfully.
