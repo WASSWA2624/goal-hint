@@ -22,6 +22,21 @@ and the API returns HTTP 200 for every odds band. Today's Tipster and Goal Hint
 feeds remain empty. The Slips source tabs fill the available width on desktop
 and compact screens. Tipster Slips is the default at `/en/slips`; Goal Hint
 Slips is linked at the canonical `/en/slips?source=goalhint` URL.
+
+Public Tipster IDs are deployed to staging and production in commit
+`b4d267cc2478e53b2359cda02a4d41cb4e0882b9`, Next build
+`ASEvV9uPJsXxbRBUqvvin`; both databases verified all 110 migrations, including
+`20261217120000_tipster_public_identity`. Staging passed the hosted Chrome
+gate. Production was activated under the owner's explicit direction without
+the populated-feed Best Slips Chrome gate. Post-deploy checks verified the
+default Tipster tab, the Goal Hint tab at `?source=goalhint`, no horizontal
+overflow at 390px, HTTP 200 for all five current odds-band APIs, and the live
+`/r/AA0001` redirect to `/en/slips?source=tipster&tipster=AA0001`. Production
+has one approved Tipster identity (`AA0001`); staging has none. The Tipster
+feed and today's Best Slips archive contain no published rows. Account-bound
+share controls and a real slip link could not be exercised without a published
+Tipster slip or authenticated creator session. Archive and publisher state
+are separate: this web release generated and published no Goal Hint slips.
 The stored policy defaults free slip picks to authenticated members. The owner
 can switch that audience and configure reapplication, publication limits,
 price bounds and increments, earnings clearing days, and minimum payout.

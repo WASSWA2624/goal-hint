@@ -1285,3 +1285,30 @@ returned HTTP 200 for today and yesterday. Today's five browse bands returned
 `awaiting-publication` with zero rows; yesterday's returned `generated` with
 zero rows. This is an empty but healthy UI/API response, not evidence of a
 populated slip feed. No slip was generated or published by this web deployment.
+
+## 17 December public Tipster ID release
+
+Staging and production activated web commit
+`b4d267cc2478e53b2359cda02a4d41cb4e0882b9`, Next build
+`ASEvV9uPJsXxbRBUqvvin`, from the same 46,726,323-byte archive. Its SHA-256 is
+`83C390AD499AF0D8AFD5E0B4E5C22CD5A2216D9E109DE47F02DD88C0F30CC28E`. Both
+environments applied `20261217120000_tipster_public_identity` and verified all
+110 required MariaDB migrations. The migration creates the immutable public
+identity table, check constraint and no-update/no-delete triggers. Existing
+production data has one approved Tipster identity, `AA0001`; staging has no
+Tipster profiles or public identities.
+
+Staging passed the hosted Chrome gate with the deployed build. Production
+activation proceeded under the owner's explicit instruction despite an empty
+Best Slips cohort; the production populated-feed Chrome gate was not run.
+Receiver transfer, migration and build identity checks passed. Live production
+browser verification confirmed Tipster Slips as the `/en/slips` default,
+Goal Hint Slips at `?source=goalhint`, and a 390px viewport without horizontal
+overflow. `GET /r/AA0001` returned HTTP 303 to
+`/en/slips?source=tipster&tipster=AA0001`. The production Tipster feed API
+returned HTTP 200 with no slips, and each of the five Goal Hint odds-band APIs
+returned HTTP 200 with `awaiting-publication` and zero rows. No real Tipster
+share could be opened because no Tipster slip is published. Authenticated
+creator, purchase, webhook and payout journeys remain unverified in production.
+The updated publisher/generation worker was not part of this web release; no
+Goal Hint slip was generated or published as part of this activation.
