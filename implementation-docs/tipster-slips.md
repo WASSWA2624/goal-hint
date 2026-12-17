@@ -2,17 +2,24 @@
 
 ## Source implementation
 
-This document describes repository source added by plan 314. After owner approval,
-the feature and `20261216150000_tipster_slips` migration were deployed to staging
-and production on 17 December 2026 in commit
+This document describes repository source added by plan 314. The Tipster feature
+and `20261216150000_tipster_slips` migration were deployed to staging and
+production on 17 December 2026 in commit
 `f07606154523160d34cad2aceb7d31a2bb110ae8`, Next build
-`YK3vkHgWGMvfx58LABaXz`. Both environments verified all 109 required migrations.
+`YK3vkHgWGMvfx58LABaXz`; both environments verified all 109 required migrations.
 The public Tipster page and feed API return HTTP 200 in production. Deployment
 does not verify an authenticated creator, purchase, webhook or payout journey;
-those remain untested in production. Staging has no published Tipster slips.
-The Slips source tabs fill the available width on desktop and compact screens.
-Tipster Slips is the default at `/en/slips`; Goal Hint Slips is linked at the
-canonical `/en/slips?source=goalhint` URL.
+those remain untested in production.
+
+The follow-up performance-filter refinement is on staging at commit
+`885b8f7c2c64f3c62497d0f707980d522dd3b5e9`, build `BHyz8OSolasG9gU4mGpaj`.
+It replaces the performance period with the shared date/range picker and summary
+cards. Production remains on `f0760615` because its required populated Best Slips
+browser gate has no current or previous published cohort. Until promotion passes,
+production retains the earlier period control. Staging has no published Tipster
+slips. The Slips source tabs fill the available width on desktop and compact
+screens. Tipster Slips is the default at `/en/slips`; Goal Hint Slips is linked
+at the canonical `/en/slips?source=goalhint` URL.
 The stored policy defaults free slip picks to authenticated members. The owner
 can switch that audience and configure reapplication, publication limits,
 price bounds and increments, earnings clearing days, and minimum payout.

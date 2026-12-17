@@ -59,7 +59,7 @@
 | ☐ Not started | [046-staging-deployment.md](dev-plan/046-staging-deployment.md)                 | Hosting decision (OP-32)                                                                            |
 | ☐ Not started | [047-shadow-qualification.md](dev-plan/047-shadow-qualification.md)             | Quality qualification (OP-33); needs 011, 012 and 014                                               |
 | ☐ Not started | [048-release-readiness.md](dev-plan/048-release-readiness.md)                   | Release signoff (OP-34)                                                                             |
-| ☐ Not started | [049-production-deployment.md](dev-plan/049-production-deployment.md)           | Domain and production operation (OP-35)                                                             |
+| ◐ Partial     | [049-production-deployment.md](dev-plan/049-production-deployment.md)           | Staging release verified; production release is blocked by its populated Best Slips gate            |
 | ☑ Completed   | [050-feed-query-extensions.md](dev-plan/050-feed-query-extensions.md)           | —                                                                                                   |
 | ◐ Partial     | [051-feed-screen-layout.md](dev-plan/051-feed-screen-layout.md)                 | Remaining browser acceptance checks                                                                |
 | ◐ Partial     | [052-provider-odds-import.md](dev-plan/052-provider-odds-import.md)             | Odds trial (API plan upgrade); odds display rights (OP-36)                                          |

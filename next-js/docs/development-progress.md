@@ -5645,3 +5645,33 @@ page; mobile team names/scores are lighter and logos follow name font height.
 Targeted unit, genuine MySQL, type/lint/theme, production rendering and
 light/dark desktop/mobile browser checks passed. Details and fixture limits:
 [plan 270](../dev-plan/270-shared-date-time-and-match-filter-inputs.md).
+
+## Tipster performance-filter staging release — 17 December 2026
+
+Commit `885b8f7c2c64f3c62497d0f707980d522dd3b5e9` refines the shared slips
+summary cards, places Tipster Slips first, and replaces the performance-period
+selector with the shared date/range picker. Date and sort controls share a
+40px row; the Goal Hint combined-odds label and value alignment was retained.
+The server filters Tipster performance by the selected inclusive reporting-date
+window while preserving legacy API period parameters. Implementation and API
+docs were updated.
+
+The focused Tipster window/performance tests (21), TypeScript, targeted ESLint,
+theme contract and theme rendering checks passed before packaging. The cPanel
+archive was built from a clean export with Node 24.18.1. Replacing the default
+archive path failed with Windows `PermissionError`; the same completed verified
+bundle was written to a unique archive using the supported deployment helper.
+Its SHA-256 is
+`57da0cdf52cfb3562f86390c3d95030ab4c1044c50072cccf3d622d4228362f2`.
+
+Staging activated build `BHyz8OSolasG9gU4mGpaj` from that artifact. The
+receiver verified all 109 required migrations, transferred 3,610,174 bytes,
+and passed Chrome with the expected empty staging feeds and zero page errors.
+Browser verification confirmed the default Tipster tab, the Goal Hint query
+route, equal-width source tabs, 390px no-overflow, matching date/sort heights,
+the shared summary, and absence of the removed copy. Dark theme and desktop
+control alignment also passed. Production's source branch was advanced to the
+candidate, but the live service remains on `f0760615`: current and previous
+Best Slips reads both returned zero rows, so the populated-feed Chrome gate
+cannot pass. Production deployment was not attempted; its new 2–5 archive query
+also remains HTTP 400. See [release record](../../implementation-docs/deployment-and-version-control.md#17-december-tipster-performance-filter-staging-release).

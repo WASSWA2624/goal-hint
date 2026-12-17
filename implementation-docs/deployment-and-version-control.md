@@ -1218,3 +1218,37 @@ requires a populated Best Slips cohort with verified counts, so the archive
 release was not promoted and no production service or database was changed.
 Retry the release promotion after production has at least one valid published
 slip in a gate-supported view; keep the runbook's populated-feed requirement.
+
+## 17 December Tipster performance-filter staging release
+
+On 17 December 2026, the source branches `development`, `staging` and
+`production` were fast-forwarded to candidate commit
+`885b8f7c2c64f3c62497d0f707980d522dd3b5e9`. The isolated cPanel build produced
+Next build `BHyz8OSolasG9gU4mGpaj`. Windows denied replacing the existing default
+archive at its canonical path, so the verified bundle was published under a
+unique archive name through the existing checksum helper. Archive SHA-256 is
+`57da0cdf52cfb3562f86390c3d95030ab4c1044c50072cccf3d622d4228362f2`.
+
+Staging activated the artifact after a preview of 78 added, 285 changed and 76
+obsolete files. The receiver transferred 3,610,174 bytes across 363 files,
+verified all 109 required MariaDB migrations with no inventory change, and
+passed the hosted Chrome gate. It observed the documented empty staging Matches
+and Best Slips cohorts, browser-history return, a cold Goal Hint archive load,
+and zero page errors. A subsequent browser check confirmed Tipster Slips is the
+default, Goal Hint Slips opens at `?source=goalhint`, both tabs switch, the
+Tipster calendar and sort controls share a 40px row at 390px, the summary uses
+the shared six-card component, and the removed explanatory copy is absent.
+Goal Hint's odds/date/filter controls also aligned at desktop and mobile sizes;
+390px had no horizontal overflow in light or dark mode.
+
+The production branch now tracks the candidate, but the production service
+remains at `f07606154523160d34cad2aceb7d31a2bb110ae8`. The read-only production
+release preview found no migration inventory change. Live Best Slips API reads
+for both `period=today` and `period=yesterday` returned zero rows; today's state
+was `awaiting-publication`. The mandatory production Chrome gate requires a
+populated Best Slips cohort and cannot pass on this data. No production release
+was applied, and no production service or database was changed. The new 2–5
+archive query still returns HTTP 400 on the active production build. Retry
+promotion after the live production feed has a valid published cohort and the
+production band-query response has been corrected or the release gate accepts
+the candidate's valid response.
