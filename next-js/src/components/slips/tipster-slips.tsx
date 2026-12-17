@@ -1,10 +1,13 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import styled from "styled-components";
 import Link from "@/components/navigation/navigation-link";
 import { Button, ButtonLink, SelectInput, TextInput, TextLink } from "@/components/ui/controls";
 import { Inline, Stack, Surface } from "@/components/ui/layout";
+import { DateStrip } from "@/components/match/feed-dates";
+import { PerformanceSummary } from "@/components/performance/performance-summary";
+import { addReportingDays, type ReportingDate } from "@/domain/calendar";
 import { memberAuthPath } from "@/domain/member-navigation";
 import { CriteriaPanel, Note, SlipList, SlipStack } from "./slip-styles";
 import { media } from "@/styles/theme";
@@ -19,7 +22,7 @@ type Pick = { fixtureId: string; kickoffAt: string; homeTeam: string; awayTeam: 
   marketFamily: string; outcome: string; line: number | null; oddsDecimal: number | null };
 type Detail = Slip & { locked: boolean; purchaseRequired: boolean; selections: Pick[] | null; paymentStatus?: string | null;
   performance: { won: number; settledCount: number; winRate: number | null; averageTotalOdds: number | null; oddsSampleSize: number } };
-const slipStatuses = ["all", "won", "lost", "pending", "void", "cancelled"] as const;
+type SlipStatus = "all" | "won" | "lost" | "pending" | "void" | "cancelled";
 const money = (value: number) => `UGX ${new Intl.NumberFormat("en-UG", { maximumFractionDigits: 0 }).format(value)}`;
 
 const SourceTabs = styled.nav`
@@ -38,18 +41,26 @@ const SourceLink = styled(Link)<{ $active: boolean }>`
   white-space: nowrap; ${focusRing}
   ${media.hover} { &:hover:not([aria-current="page"]) { color: ${({ theme }) => theme.color.text}; background: ${({ theme }) => theme.color.rowHover}; } }
 `;
-const Filters = styled.div`display: grid; gap: var(--gh-spacing-2); grid-template-columns: repeat(auto-fit,minmax(min(100%,var(--gh-size-52)),1fr));`;
 const Card = styled(Surface)`display: grid; gap: var(--gh-spacing-2); padding: var(--gh-spacing-2_5);`;
 const CardTop = styled.div`display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: var(--gh-spacing-2);`;
 const Identity = styled.div`display: grid; gap: var(--gh-spacing-0_5); min-inline-size: 0; strong { overflow-wrap: anywhere; }`;
 const Meta = styled.div`display: flex; flex-wrap: wrap; gap: var(--gh-spacing-1) var(--gh-spacing-3); color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-secondary);`;
 const PerformanceList = styled.div`display: grid; gap: var(--gh-spacing-1);`;
-const StatusCards = styled.div`display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: var(--gh-spacing-1);
-  ${media.phone} { grid-template-columns: repeat(3,minmax(0,1fr)); }`;
-const StatusCard = styled.button<{ $selected: boolean }>`display: grid; gap: var(--gh-spacing-0_5); min-inline-size: 0; min-block-size: var(--gh-size-16);
-  padding: var(--gh-spacing-1_5); border: var(--gh-stroke-thin) solid ${({ theme, $selected }) => $selected ? theme.color.brand : theme.color.border};
-  border-radius: ${({ theme }) => theme.radius.control}; color: ${({ theme }) => theme.color.text}; background: ${({ theme, $selected }) => $selected ? theme.color.surfaceMuted : theme.color.surface};
-  font: inherit; text-align: start; cursor: pointer; strong { font-size: var(--gh-font-reading); } span { color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-caption); }`;
+const SortControl = styled.div`
+  inline-size: var(--gh-size-44); min-inline-size: 0;
+  ${media.belowDesktop} { inline-size: var(--gh-size-32); }
+`;
+const PerformanceToolbar = styled.div`
+  min-inline-size: 0;
+  [data-date-strip-calendar] { min-inline-size: 0; }
+  [data-date-control-copy] { flex: 1 1 auto; min-inline-size: 0; }
+  [data-date-control-copy] > small { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+  ${media.phone} {
+    [data-date-strip-calendar] { gap: var(--gh-spacing-0_5); padding-inline: var(--gh-spacing-1); }
+    [data-date-strip-calendar] > svg { font-size: var(--gh-size-5); }
+    [data-date-control-copy] > b { display: none; }
+  }
+`;
 const PerformanceRow = styled.div`display: grid; grid-template-columns: minmax(0,1fr) auto; gap: var(--gh-spacing-1) var(--gh-spacing-3); padding-block: var(--gh-spacing-1_5); border-block-start: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};`;
 const DetailPanel = styled(Surface)`display: grid; gap: var(--gh-spacing-3);`;
 const PickRow = styled.li`display: grid; gap: var(--gh-spacing-0_5); padding-block: var(--gh-spacing-2); border-block-start: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};`;
@@ -64,13 +75,14 @@ async function postAction(body: Record<string, unknown>) {
 
 export function SlipSourceSwitch({ tipsterSelected }: { tipsterSelected: boolean }) {
   return <SourceTabs aria-label="Slip source">
-    <SourceLink href="/en/slips?source=goalhint" aria-current={!tipsterSelected ? "page" : undefined} $active={!tipsterSelected}>Goal Hint Slips</SourceLink>
     <SourceLink href="/en/slips?source=tipster" aria-current={tipsterSelected ? "page" : undefined} $active={tipsterSelected}>Tipster Slips</SourceLink>
+    <SourceLink href="/en/slips?source=goalhint" aria-current={!tipsterSelected ? "page" : undefined} $active={!tipsterSelected}>Goal Hint Slips</SourceLink>
   </SourceTabs>;
 }
 
-export function TipsterSlips({ initialCode }: { initialCode?: string }) {
-  const [query, setQuery] = useState(""), [period, setPeriod] = useState("30"), [sort, setSort] = useState("recent"), [status, setStatus] = useState("all");
+export function TipsterSlips({ initialCode, locale, today }: { initialCode?: string; locale: string; today: ReportingDate }) {
+  const [query, setQuery] = useState(""), [dates, setDates] = useState(() => ({ from: addReportingDays(today, -29), to: today }));
+  const [sort, setSort] = useState("recent"), [status, setStatus] = useState<SlipStatus>("all");
   const [page, setPage] = useState<Page | null>(null), [activeCode, setActiveCode] = useState(initialCode ?? null);
   const [detail, setDetail] = useState<Detail | null>(null), [feedLoading, setFeedLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(Boolean(initialCode)), [error, setError] = useState<string | null>(null);
@@ -81,7 +93,7 @@ export function TipsterSlips({ initialCode }: { initialCode?: string }) {
     let active = true;
     const timer = setTimeout(() => {
       setFeedLoading(true); setError(null);
-      const params = new URLSearchParams({ q: query, period, sort });
+      const params = new URLSearchParams({ q: query, from: dates.from, to: dates.to, sort });
       fetch(`/api/tipster-slips?${params}`, { cache: "no-store" }).then(async response => {
         if (!response.ok) throw new Error("Tipster slips are temporarily unavailable.");
         return response.json() as Promise<Page>;
@@ -90,25 +102,28 @@ export function TipsterSlips({ initialCode }: { initialCode?: string }) {
         .finally(() => { if (active) setFeedLoading(false); });
     }, 180);
     return () => { active = false; clearTimeout(timer); };
-  }, [query, period, sort]);
+  }, [query, dates.from, dates.to, sort]);
+
+  const detailUrl = useCallback((code: string) => `/api/tipster-slips/${encodeURIComponent(code)}?${new URLSearchParams({ from: dates.from, to: dates.to })}`,
+    [dates.from, dates.to]);
 
   useEffect(() => {
     if (!activeCode) return;
     let active = true;
-    fetch(`/api/tipster-slips/${encodeURIComponent(activeCode)}?period=${period}`, { cache: "no-store" }).then(async response => {
+    fetch(detailUrl(activeCode), { cache: "no-store" }).then(async response => {
       if (!response.ok) throw new Error("This slip is unavailable.");
       return response.json() as Promise<Detail>;
     }).then(value => { if (active) setDetail(value); })
       .catch(issue => { if (active) { setDetail(null); setPaymentError(issue instanceof Error ? issue.message : "Unable to open this slip."); } })
       .finally(() => { if (active) setDetailLoading(false); });
     return () => { active = false; };
-  }, [activeCode, period]);
+  }, [activeCode, detailUrl]);
 
   async function loadMore() {
     if (!nextCursor) return;
     setFeedLoading(true); setError(null);
     try {
-      const params = new URLSearchParams({ q: query, period, sort, before: nextCursor });
+      const params = new URLSearchParams({ q: query, from: dates.from, to: dates.to, sort, before: nextCursor });
       const response = await fetch(`/api/tipster-slips?${params}`, { cache: "no-store" });
       if (!response.ok) throw new Error("More Tipster slips are temporarily unavailable.");
       const value = await response.json() as Page;
@@ -133,7 +148,7 @@ export function TipsterSlips({ initialCode }: { initialCode?: string }) {
       const result = await response.json() as { message?: string; status?: string; checkoutUrl?: string | null };
       if (!response.ok) throw new Error(result.message ?? "Unable to begin this payment.");
       if (result.checkoutUrl) { window.location.assign(result.checkoutUrl); return; }
-      const refreshed = await fetch(`/api/tipster-slips/${encodeURIComponent(detail.code)}`, { cache: "no-store" });
+      const refreshed = await fetch(detailUrl(detail.code), { cache: "no-store" });
       if (refreshed.ok) setDetail(await refreshed.json() as Detail);
       else setPaymentError("Payment is being checked. Return to this slip in a moment.");
     } catch (issue) { setPaymentError(issue instanceof Error ? issue.message : "Unable to begin this payment."); }
@@ -145,7 +160,7 @@ export function TipsterSlips({ initialCode }: { initialCode?: string }) {
     setPaymentBusy(true); setPaymentError(null);
     try {
       await postAction({ action: "check-purchase", code: detail.code });
-      const refreshed = await fetch(`/api/tipster-slips/${encodeURIComponent(detail.code)}?period=${period}`, { cache: "no-store" });
+      const refreshed = await fetch(detailUrl(detail.code), { cache: "no-store" });
       if (!refreshed.ok) throw new Error("Unable to refresh this slip.");
       setDetail(await refreshed.json() as Detail);
     } catch (issue) { setPaymentError(issue instanceof Error ? issue.message : "Unable to check payment status."); }
@@ -155,26 +170,26 @@ export function TipsterSlips({ initialCode }: { initialCode?: string }) {
   const returnTo = activeCode ? `/en/slips?source=tipster&slip=${activeCode}` : "/en/slips?source=tipster";
   const displayedDetail = detail?.code === activeCode ? detail : null;
   const visibleSlips = status === "all" ? page?.slips ?? [] : (page?.slips ?? []).filter(slip => slip.status === status);
-  const statusCount = (value: typeof slipStatuses[number]) => value === "all" ? page?.slips.length ?? 0 : (page?.slips ?? []).filter(slip => slip.status === value).length;
+  const summaryCounts = page ? {
+    total: page.slips.length,
+    won: page.slips.filter(slip => slip.status === "won").length,
+    lost: page.slips.filter(slip => slip.status === "lost").length,
+    pending: page.slips.filter(slip => slip.status === "pending").length,
+    void: page.slips.filter(slip => slip.status === "void").length,
+    cancelled: page.slips.filter(slip => slip.status === "cancelled").length,
+  } : null;
   return <SlipStack data-tipster-slips aria-busy={feedLoading || detailLoading || paymentBusy || undefined}>
-    <StatusCards role="group" aria-label="Slip results">
-      {slipStatuses.map(value => <StatusCard key={value} type="button" aria-pressed={status === value} $selected={status === value} onClick={() => setStatus(value)}>
-        <strong>{statusCount(value)}</strong><span>{value === "all" ? "All" : value[0]!.toUpperCase() + value.slice(1)}</span>
-      </StatusCard>)}
-    </StatusCards>
-    <Note>Status counts reflect the loaded Tipster Slips matching the current search.</Note>
+    <PerformanceSummary locale={locale} kind="slips" counts={summaryCounts} compactHeader showHeader={false}
+      showPricedFallbacks={false} showCoverage={false} activeResult={status === "all" ? undefined : status}
+      onResult={result => setStatus(result ?? "all")} disabled={!page} />
     <CriteriaPanel>
-      <Stack $gap="sm"><Filters>
+      <Stack $gap="sm">
         <TextInput label="Search tipster or slip" value={query} onChange={event => setQuery(event.target.value)} placeholder="Nickname, tipster code or slip code" />
-        <SelectInput label="Performance period" value={period} onChange={event => { if (activeCode) setDetailLoading(true); setPeriod(event.target.value); }}>
-          <option value="7">Last 7 days</option><option value="15">Last 15 days</option><option value="30">Last 30 days</option>
-          <option value="90">Last 90 days</option><option value="0">All time</option>
-        </SelectInput>
-        <SelectInput label="Sort slips" value={sort} onChange={event => setSort(event.target.value)}>
-          <option value="recent">Most recent</option><option value="win-rate">Tipster win rate</option><option value="price-low">Price: low to high</option>
-        </SelectInput>
-      </Filters>
-      <Note>Win rate uses settled slips by settlement date. The settled count shows the sample size; missing published odds are excluded from average odds.</Note>
+        <PerformanceToolbar><DateStrip locale={locale} today={today} from={dates.from} to={dates.to} compactControls label="Tipster performance dates"
+          onDatesChange={(from, to) => { if (activeCode) setDetailLoading(true); setDates({ from, to }); }}
+          filters={<SortControl><SelectInput label="Sort slips" value={sort} onChange={event => setSort(event.target.value)}>
+            <option value="recent">Most recent</option><option value="win-rate">Tipster win rate</option><option value="price-low">Price: low to high</option>
+          </SelectInput></SortControl>} /></PerformanceToolbar>
       </Stack>
     </CriteriaPanel>
     {displayedDetail && <DetailPanel aria-label={`Tipster slip ${displayedDetail.code}`}>

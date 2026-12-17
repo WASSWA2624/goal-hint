@@ -8,7 +8,8 @@ import { TipsterError } from "./tipster-service.ts";
 
 function errorResponse(error: unknown) {
   if (error instanceof TipsterError) return json({ error: error.code, message: error.message },
-    error.code === "unavailable" ? 503 : error.code === "not-approved" || error.code === "not-entitled" ? 403 : error.code === "not-found" ? 404 : 409);
+    error.code === "unavailable" ? 503 : error.code === "not-approved" || error.code === "not-entitled" ? 403
+      : error.code === "not-found" ? 404 : error.code === "invalid-filter" ? 400 : 409);
   return json({ error: "unavailable", message: "Tipster services are temporarily unavailable." }, 503);
 }
 
@@ -66,7 +67,8 @@ export function createTipsterSlipFeedHandler(services: MemberServicesSource = ge
       const query = new URL(request.url).searchParams;
       const before = query.get("before");
       const page = await tipsters.publicFeed({ search: query.get("q") ?? "", periodDays: Number(query.get("period") ?? 30),
-        sort: query.get("sort") ?? "recent", ...(before ? { cursor: before } : {}) });
+        sort: query.get("sort") ?? "recent", ...(before ? { cursor: before } : {}),
+        ...(query.has("from") ? { from: query.get("from")! } : {}), ...(query.has("to") ? { to: query.get("to")! } : {}) });
       return json(page);
     } catch (error) { return errorResponse(error); }
   };
@@ -89,8 +91,9 @@ export function createTipsterSlipReadHandler(services: MemberServicesSource = ge
       const resolved = await services();
       if (!resolved.tipsters || !resolved.sessions) return json({ message: "Tipster slips are unavailable." }, 503);
       const member = await resolved.sessions.verify(readCookie(request, memberCookieName(resolved.config.production)));
-      const periodDays = Number(new URL(request.url).searchParams.get("period") ?? 30);
-      const slip = await resolved.tipsters.readSlip(code, member?.blocked ? null : member?.accountId ?? null, !!member && !member.blocked, periodDays);
+      const query = new URL(request.url).searchParams, periodDays = Number(query.get("period") ?? 30);
+      const slip = await resolved.tipsters.readSlip(code, member?.blocked ? null : member?.accountId ?? null, !!member && !member.blocked, periodDays,
+        query.has("from") ? query.get("from")! : undefined, query.has("to") ? query.get("to")! : undefined);
       return json(slip);
     } catch (error) { return errorResponse(error); }
   };

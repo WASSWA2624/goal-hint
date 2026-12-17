@@ -27,6 +27,8 @@ const OddsBandSelector = styled.div`
   display: grid; min-inline-size: 0; inline-size: 100%;
   [data-desktop-odds-bands] { display: grid; }
   [data-mobile-odds-band] { display: none; }
+  [data-mobile-odds-band] [data-floating-field] > label,
+  [data-mobile-odds-band] [data-control-field] > [data-select-trigger] > [data-select-label] { padding-inline: 0; }
   ${media.belowDesktop} {
     [data-desktop-odds-bands] { display: none; }
     [data-mobile-odds-band] { display: block; }

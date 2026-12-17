@@ -1,7 +1,8 @@
 import "server-only";
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { getReportingDate, getReportingDayBounds, utcInstantFromEpochMilliseconds } from "../../domain/calendar.ts";
+import { CalendarValidationError, getReportingDate, getReportingDayBounds, utcInstantFromEpochMilliseconds, type InstantWindow } from "../../domain/calendar.ts";
+import { tipsterPerformanceDateWindow } from "../../domain/tipster-performance-window.ts";
 import { settleTipsterSlip as summarizeSlip, tipsterDraftSchema, tipsterApplicationSchema, tipsterManualMarketFamilies,
   tipsterSaleShares, eligiblePrice, totalTipsterOdds, canTransitionTipsterPayout,
   projectTipsterSlip, tipsterSlipVisible, type TipsterDraft, type TipsterPickResult } from "../../domain/tipster-slips.ts";
@@ -31,7 +32,7 @@ type Policy = Readonly<{
 export class TipsterError extends Error {
   readonly code: "unavailable" | "not-approved" | "application-closed" | "invalid-application" | "invalid-draft"
     | "fixture-unavailable" | "price-unavailable" | "daily-limit" | "not-found" | "not-entitled" | "payout-unavailable"
-    | "invalid-transition";
+    | "invalid-transition" | "invalid-filter";
   constructor(code: TipsterError["code"], message: string) {
     super(message); this.name = "TipsterError";
     this.code = code;
@@ -40,6 +41,18 @@ export class TipsterError extends Error {
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const atFromDatabase = async (tx: Tx) => (await tx.$queryRaw<{ at: Date }[]>`SELECT UTC_TIMESTAMP(3) AS at`)[0]!.at;
+function performanceWindow(from?: string, to?: string): InstantWindow | null {
+  try { return tipsterPerformanceDateWindow(from, to); }
+  catch (error) {
+    if (!(error instanceof CalendarValidationError)) throw error;
+    throw new TipsterError("invalid-filter", "Choose a valid performance date range of up to 366 days.");
+  }
+}
+function isWithinPerformanceWindow(settledAt: Date | null | undefined, window: InstantWindow | null, cutoff: number, allTime: boolean) {
+  if (!settledAt) return false;
+  const at = settledAt.getTime();
+  return window ? at >= window.startInclusive && at < window.endExclusive : allTime || at >= cutoff;
+}
 const rowPolicy = (row: TipsterSettingsRow): Policy => ({
   applicationsEnabled: row.applicationsEnabled, reapplicationEnabled: row.reapplicationEnabled, applicationFeeUgx: row.applicationFeeUgx,
   freeAccessPolicy: row.freeAccessPolicy, dailyPublishLimit: row.dailyPublishLimit, minimumPriceUgx: row.minimumPriceUgx,
@@ -345,8 +358,10 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     });
   }
 
-  async function publicFeed({ search = "", periodDays = 30, sort = "recent", cursor }: { search?: string; periodDays?: number; sort?: string; cursor?: string } = {}) {
+  async function publicFeed({ search = "", periodDays = 30, sort = "recent", cursor, from, to }:
+    { search?: string; periodDays?: number; sort?: string; cursor?: string; from?: string; to?: string } = {}) {
     periodDays = [0, 7, 15, 30, 90].includes(periodDays) ? periodDays : 30;
+    const window = performanceWindow(from, to), cutoff = now() - periodDays * 86_400_000;
     sort = ["recent", "price-low", "win-rate"].includes(sort) ? sort : "recent";
     const filter = search.trim().slice(0, 60), before = cursor ? new Date(cursor) : null;
     if (before && !Number.isFinite(+before)) throw new TipsterError("not-found", "Invalid result cursor.");
@@ -376,7 +391,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       for (const row of performanceRows) { const group = byTipster.get(row.profileId) ?? []; group.push(row); byTipster.set(row.profileId, group); }
       const performances = [...byTipster.entries()].map(([profileId, group]) => {
         const groupResults = group.flatMap((row) => {
-          const result = performanceSettlements.get(row.id); if (!result || periodDays > 0 && (!result.settledAt || result.settledAt.getTime() < now() - periodDays * 86_400_000)) return [];
+          const result = performanceSettlements.get(row.id); if (!result || !isWithinPerformanceWindow(result.settledAt, window, cutoff, periodDays === 0)) return [];
           return [{ row, result }];
         });
         const won = groupResults.filter(({ result }) => result.status === "won").length,
@@ -397,8 +412,9 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     });
   }
 
-  async function readSlip(code: string, accountId: string | null, visitorEligible = false, periodDays = 30) {
+  async function readSlip(code: string, accountId: string | null, visitorEligible = false, periodDays = 30, from?: string, to?: string) {
     periodDays = [0, 7, 15, 30, 90].includes(periodDays) ? periodDays : 30;
+    const window = performanceWindow(from, to), cutoff = now() - periodDays * 86_400_000;
     return database.query(async (tx) => {
       const slip = await tx.tipsterSlip.findUnique({ where: { code }, select: {
         id: true, code: true, profileId: true, status: true, moderatedAt: true,
@@ -422,7 +438,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       const profileSettlements = await pendingAndSettled(tx, profileRows.map((row) => row.id));
       const eligible = profileRows.flatMap((row) => {
         const result = profileSettlements.get(row.id);
-        return result && ["won", "lost"].includes(result.status) && (periodDays === 0 || result.settledAt && result.settledAt.getTime() >= now() - periodDays * 86_400_000)
+        return result && ["won", "lost"].includes(result.status) && isWithinPerformanceWindow(result.settledAt, window, cutoff, periodDays === 0)
           ? [{ status: result.status, totalOdds: row.publication?.totalOdds == null ? null : Number(row.publication.totalOdds) }] : [];
       });
       const won = eligible.filter((item) => item.status === "won").length, lost = eligible.length - won;

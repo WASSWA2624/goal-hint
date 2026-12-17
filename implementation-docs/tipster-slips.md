@@ -56,17 +56,23 @@ the profile lock prevents concurrent requests from bypassing the cap.
 
 ## Discovery, privacy and settlement
 
-`/en/slips` retains its existing Goal Hint Slips source. The Tipster Slips source
-adds search by nickname, tipster code or slip code; settlement status cards;
-settled-in-period performance for 7, 15, 30, 90 days or all time; and recent,
-win-rate or low-price ordering. The list returns published metadata only.
+`/en/slips` retains its existing Goal Hint Slips source. Tipster Slips is the
+left tab and remains the default. The Tipster source adds search by nickname,
+tipster code or slip code; the shared six-card settlement summary; settled
+performance selected with the shared single-date/range calendar; and recent,
+win-rate or low-price ordering. Performance defaults to the previous 30
+reporting dates through today. Choosing a date range filters performance by
+settlement time in the reporting-day window; it does not filter published slips.
+The public API accepts inclusive `from` and `to` reporting dates up to 366 days.
+Requests without those parameters retain the legacy `period` day filter for
+API compatibility. The list returns published metadata only.
 `GET /api/tipster-slips/{code}` returns selections only for the creator, a
 confirmed buyer account, a free slip allowed by policy, or a signed-in member
 under the default free audience. Otherwise the response contains
 `selections: null`; metadata does not include fixture names or picks. API
 responses are private no-store. A copied URL never grants paid access. The six
-status totals in this feed describe slips currently loaded for its search;
-the interface labels that scope. Non-recent sorting is limited to the first
+status totals in this feed describe slips currently loaded for its search.
+Non-recent sorting is limited to the first
 40-result response.
 
 Slip and creator performance comes from the existing result settlement

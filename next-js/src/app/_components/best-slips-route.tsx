@@ -66,7 +66,7 @@ export function createBestSlipsRoute({ read = readBestSlipsBrowseSnapshot, acces
         const code = typeof values.slip === "string" && /^TS[A-F0-9]{16}$/u.test(values.slip) ? values.slip : undefined;
         return <PublicShell locale={locale} today={today} current="best-slips" app compact>
           <SlipSourceSwitch tipsterSelected />
-          <TipsterSlips {...(code ? { initialCode: code } : {})} />
+          <TipsterSlips locale={locale} today={today} {...(code ? { initialCode: code } : {})} />
         </PublicShell>;
       }
       const viewer = await timedRequestPhase("access", access).catch(() => ({ tier: "free", signedIn: false, mode: "free" } as const));
