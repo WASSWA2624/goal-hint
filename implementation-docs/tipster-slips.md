@@ -104,19 +104,23 @@ access. The default allowance is three publications per Africa/Kampala day;
 the profile lock prevents concurrent requests from bypassing the cap.
 
 Manual Build uses the shared Matches `MatchCard` and kickoff grouping. Its
-conditional `statusAction` and `manualSelection` props are confined to that
-context; Matches still shows the original Upcoming badge, copies and suggested
-prediction. The reused market-dialog frame provides one radio choice across
-the supported families, and its Apply action updates the draft atomically.
-`SlipCardSummary` supplies the existing expandable review header. Selected
-draft rows use the shared `DesktopSlipRow` and `CleanLedgerSelection` numbered
-templates with Change and Remove actions. The existing account API handles
-draft persistence and publication. The side-by-side desktop review uses the
-same compact `CleanLedgerSelection` variant so numbered rows fit the available
-panel width. Probabilities are not stored in draft or
-Tipster publication records; the UI shows an exact current feed probability
-when available and otherwise states that it is unavailable. Favourites and
-personalized Tipster ranking remain unimplemented; see [plan 315](../next-js/dev-plan/315-tipster-discovery-favourites-ranking.md).
+conditional `statusAction` and `hideSuggestedPrediction` props are confined to
+that context; Matches still shows its original Upcoming badge, copy controls
+and suggested prediction. Manual Build loads scheduled fixtures in the next 30
+reporting days before search, and reuses the shared League selector, date
+picker, Filters trigger, SearchBar and fixture query. Search, dates, league and
+country filters narrow that list. The reused market-dialog frame provides one
+radio choice across supported families and commits it only on Apply. The
+shared expandable slip summary appears after the first pick; its numbered
+draft rows use `DesktopSlipRow` and `CleanLedgerSelection` with Change and
+Remove actions. On phones the collapsed summary sits before the fixture list
+without sticking to the viewport. Save draft and Publish slip stay together
+after the expanded rows. The account API handles draft persistence and
+publication, and a successful publish links to its public Tipster slip. The
+UI omits Goal Hint combined and per-pick prediction probabilities from manual
+and published Tipster slips; selected odds retain their existing quote source
+and exact stored values. No API or schema changed. Favourites and personalized Tipster
+ranking remain unimplemented; see [plan 315](../next-js/dev-plan/315-tipster-discovery-favourites-ranking.md).
 
 ## Discovery, privacy and settlement
 
@@ -241,16 +245,21 @@ ownership, settlement and payout recovery also remain release work.
 
 ## Manual Builder and Tipster detail refinement
 
-Manual Build reuses the shared Matches `SearchableSelect` for its league filter.
-Selected league IDs are passed to the existing fixture query alongside team
-search and the `DateStrip`; no fixture service was added. `ManualWorkspace`
-places the `SlipCardSummary` review beside fixtures on desktop and keeps its
-collapsed Current slip summary sticky at the bottom on phones. Expanding it
-shows the existing selection rows, Save draft, price and Publish controls.
-Publication uses the existing `CriteriaDialog` review with price, odds, the
-server-reported daily count and the immutable-publication notice. Saved drafts
-return their persisted `updatedAt`, displayed as an update timestamp rather
-than a publication time. No schema or migration changed.
+Manual Build requests scheduled fixtures across the next 30 reporting days
+before the user searches, then reuses the Matches `SearchableSelect`, shared
+date picker, Filters trigger and `SearchBar`. The existing matches endpoint
+receives search, date-window, league and country values; no fixture service
+was added. Its MatchCard keeps the original team and competition presentation
+and exact odds for the explicitly selected manual outcome while hiding
+suggested picks and copy controls only in this builder. Unselected markets
+show no borrowed price. The card's status area holds Add, or side-by-side Change and Remove
+actions. The current `SlipCardSummary` stays hidden at zero picks and is placed
+above fixtures on phones. Expanding it shows the shared numbered selection
+rows and the Save draft / Publish slip row after them. Publication uses the
+existing `CriteriaDialog` review with price, odds, server-reported daily count
+and the immutable-publication notice. A successful publication links to its
+public Tipster slip. Saved drafts return their persisted `updatedAt`, displayed
+as an update timestamp. No schema or API changed.
 
 For `GET /api/tipster-slips/{code}`, the public metadata query no longer fetches
 publication selections. The service runs the access policy before its second
@@ -258,6 +267,7 @@ selection query; only an owner, confirmed buyer, or permitted free viewer gets
 numbered rows with authorized media and verified score/status data. The shared
 `DesktopSlipRow` and `CleanLedgerSelection` have a Tipster snapshot variant;
 no fabricated probability is passed through Builder's numeric selection
-model. Both variants preserve team, fixture and explicit selection copy actions
-without buyer Share controls. The focused privacy and row-rendering evidence
+model. Tipster summaries and selection rows omit Goal Hint combined and
+per-pick AI probabilities while preserving source odds, team and fixture copy
+actions, and the absence of buyer Share controls. The focused privacy and row-rendering evidence
 is recorded with the implementation commit.

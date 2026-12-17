@@ -31,16 +31,11 @@ type SlipRowSelection = ({ selection: SlipSelection; tipsterSelection?: never } 
 export function DesktopSlipRow({ selection, tipsterSelection, locale, result, matchStates, analysisLinks = false, preview = false, position, clockInBadge = false,
   selectionAction }: SlipRowSelection) {
   if (tipsterSelection) {
-    const m = createMessages(locale);
     const kickoff = Date.parse(tipsterSelection.kickoffAt), market = tipsterMarketLabels[tipsterSelection.marketFamily];
     const status = settlementStatuses.includes(tipsterSelection.fixtureStatus as typeof settlementStatuses[number])
       ? tipsterSelection.fixtureStatus as typeof settlementStatuses[number] : "unknown";
     const pick = tipsterSelectionPick(tipsterSelection), odds = tipsterSelection.oddsDecimal ?? "Unavailable";
-    const probability = tipsterSelection.probability == null ? null
-      : m.number(tipsterSelection.probability, { style: "percent", maximumFractionDigits: 0 });
-    const displayProbability = probability === null ? <span data-pick-probability>Probability unavailable</span>
-      : <FeaturedProbability value={probability} confidence={undefined} messages={m} parenthesized />;
-    const description = `${market}: ${pick}; odds: ${odds}; ${probability === null ? "probability unavailable" : `probability: ${probability}`}`;
+    const description = `${market}: ${pick}; odds: ${odds}`;
     const slug = canonicalMatchSlug(tipsterSelection.homeTeam, tipsterSelection.awayTeam);
     return <li data-slip-selection={tipsterSelection.fixtureId} data-compact-selection={tipsterSelection.fixtureId}>
       <DesktopMatchRow fixtureId={tipsterSelection.fixtureId} locale={locale}
@@ -51,7 +46,7 @@ export function DesktopSlipRow({ selection, tipsterSelection, locale, result, ma
           logoUrl: tipsterSelection.competitionLogoUrl, countryFlagUrl: tipsterSelection.competitionCountryFlagUrl }}
         status={status} score={tipsterSelection.score} outcome={tipsterSelection.selectionResult as "correct" | "incorrect" | "pending" | "void"}
         market={<><span data-market-label data-row-market-label aria-hidden="true">{market}</span>
-          <strong data-pick-label aria-hidden="true"><FittedCardText full={pick} probability={displayProbability} /></strong></>}
+          <strong data-pick-label aria-hidden="true"><FittedCardText full={pick} /></strong></>}
         marketFamily={tipsterSelection.marketFamily} marketDescription={description} odds={odds} probabilityInMarket
         copyActions {...(analysisLinks ? { analysisHref: matchHref(tipsterSelection.fixtureId, slug, locale) } : {})}
         {...(selectionAction ? { details: selectionAction } : {})}

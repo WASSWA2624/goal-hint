@@ -56,14 +56,20 @@ test('authorized Tipster details use the original numbered slip-row components w
   const row = await readFile(new URL('../src/components/slips/tipster-slip-selection-row.tsx', import.meta.url), 'utf8');
   const desktop = await readFile(new URL('../src/components/slips/desktop-slip/desktop-slip-row.tsx', import.meta.url), 'utf8');
   const mobile = await readFile(new URL('../src/components/slips/compact-slip/clean-ledger-selection.tsx', import.meta.url), 'utf8');
+  const detail = await readFile(new URL('../src/components/slips/tipster-slips.tsx', import.meta.url), 'utf8');
   assert.match(row, /<DesktopSlipRow tipsterSelection=/u);
   assert.match(row, /<CleanLedgerSelection tipsterSelection=/u);
   assert.match(desktop, /<SlipMatchNumber position=\{position\}/u);
   assert.match(mobile, /<SlipMatchNumber position=\{position\}/u);
   assert.match(row, /Copy selection/u);
-  assert.match(desktop, /data-pick-probability/u);
-  assert.match(desktop, /Probability unavailable/u);
-  assert.match(mobile, /Probability unavailable/u);
+  const desktopTipster = desktop.slice(desktop.indexOf('if (tipsterSelection)'), desktop.indexOf('const m = createMessages(locale);'));
+  const mobileTipster = mobile.slice(mobile.indexOf('function TipsterCleanLedgerSelection'));
+  assert.doesNotMatch(desktopTipster, /tipsterSelection\.probability|data-pick-probability|Probability unavailable/u);
+  assert.doesNotMatch(mobileTipster, /selection\.probability|Probability unavailable/u);
+  assert.match(desktopTipster, /odds=/u, 'desktop Tipster selections continue to show their stored odds');
+  assert.match(mobileTipster, /data-leg-odds/u, 'mobile Tipster selections continue to show their stored odds');
+  assert.match(detail, /<SlipCardSummary[^>]*averageProbability=\{null\}\s+showProbability=\{false\}/u,
+    'Tipster detail hides the Goal Hint average probability in its shared summary');
   assert.doesNotMatch(row, /SlipShareAction|Share this slip/u);
 });
 
@@ -78,6 +84,11 @@ test('Manual Build selected rows use the shared numbered slip templates', async 
   assert.doesNotMatch(currentSlip, /<MatchCard\b/u, 'Matches cards stay in the fixture browser rather than replacing slip rows');
   assert.match(currentSlip, /Change/u);
   assert.match(currentSlip, /Remove/u);
+  assert.match(currentSlip, /showProbability=\{false\}/u);
+  assert.ok(currentSlip.indexOf('data-slip-selections') < currentSlip.indexOf('<DraftActionRow>'),
+    'Save draft and Publish remain after the expanded selection rows');
+  assert.match(builder, /\{picks\.length > 0 && <div data-manual-current-slip>/u,
+    'the current-slip card is absent until at least one selection exists');
 });
 
 test('settlement and performance exclude unresolved, void and cancelled slips', () => {

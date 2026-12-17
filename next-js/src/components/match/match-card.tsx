@@ -63,8 +63,10 @@ export type MatchCardProps = {
   showCopyActions?: boolean;
   /** Replace the standard Upcoming/result badge in this card's existing status slot. */
   statusAction?: ReactNode;
-  /** A creator-selected pick replaces the suggested prediction while a manual slip is reviewed. */
-  manualSelection?: Readonly<{ market: string; pick: string; odds: string | null; probability: number | null }>;
+  /** Manual Build keeps the shared fixture row and explicitly selected odds while hiding suggested picks. */
+  hideSuggestedPrediction?: boolean;
+  /** Exact quote from the explicitly selected Manual Build outcome. */
+  manualOdds?: string | null;
   signedIn?: boolean;
   analysisSlug: string;
   analysisRevision?: string | undefined;
@@ -657,7 +659,8 @@ function DesktopCard(props: ComponentProps<typeof DesktopMatchRow>) {
 
 function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, analysisRevision, markets, publishedMarket = false, selectedFamily, locale: requestedLocale,
   headingLevel = 2, eagerLogos = false, position, phoneFeed = false, feedGrouping, titleNote, offline = false, snapshotPick, lockedPrediction = false,
-  signedIn = false, interactive = true, accessReturnTo, kickoffPassed = false, showCopyActions = phoneFeed && interactive, statusAction, manualSelection }: MatchCardProps) {
+  signedIn = false, interactive = true, accessReturnTo, kickoffPassed = false, showCopyActions = phoneFeed && interactive, statusAction,
+  hideSuggestedPrediction = false, manualOdds }: MatchCardProps) {
   const locale = resolveLocale(requestedLocale);
   const messages = createMessages(locale);
   const titleId = `gh-match-${useId()}`;
@@ -694,6 +697,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
     : oddsKind === "pre-match" || oddsKind === "historical-pre-match" ? messages.text("touchline.preMatchOdds") : oddsCaption;
   const quote = featured?.featuredQuote ?? (retrospective?.featuredDecisionSealed ? retrospective.pick.historicalOdds : undefined);
   const oddsDescription = `${oddsLabel}: ${shownPrice ?? messages.text("outcome.unavailable")}${shownPrice && quote ? ` · ${bookmakerOddsSource(quote, messages)}` : ""}`;
+  const manualOddsDescription = manualOdds === undefined ? undefined : manualOdds === null ? "Tipster market odds unavailable" : `Tipster market odds: ${manualOdds}`;
   const valueDescription = featuredPriceValueText(featured, price?.price, messages);
   const mobileSource = prediction?.item.market.source;
   const source = snapshotPick ? null : mobileSource;
@@ -767,17 +771,15 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
     data-pick-absence={noForecast ? "no-forecast" : "no-qualifying-pick"} title={absenceTitle}>
     <CircleMinusIcon /><VisuallyHidden>{absenceTitle}</VisuallyHidden>
   </NoRecommendedPick> : null;
-  const pickState = gated ? "locked" : !prediction ? "none" : settledOutcome(outcome) ? "settled" : "open";
+  const pickState = hideSuggestedPrediction ? "none" : gated ? "locked" : !prediction ? "none" : settledOutcome(outcome) ? "settled" : "open";
   if (desktop) {
-    const marketDescription = manualSelection
-      ? `Tipster pick: ${manualSelection.market} · ${manualSelection.pick} · ${manualSelection.probability === null ? "Probability unavailable" : messages.number(manualSelection.probability, { style: "percent", maximumFractionDigits: 0 })} · ${manualSelection.odds === null ? "Odds unavailable" : `Odds ${manualSelection.odds}`}`
-      : offline ? "Predictions are unavailable in the saved view."
+    const marketDescription = hideSuggestedPrediction ? undefined : offline ? "Predictions are unavailable in the saved view."
         : gated ? messages.text("paywall.card")
           : forecastDescription ?? absenceTitle ?? reason ?? undefined;
     const publication = !phoneFeed && prediction && [sourceName,
       prediction.provisional ? messages.text("match.provisional") : null,
       prediction.publishedAt !== null ? `${messages.text("match.published")}: ${messages.reportingInstant(prediction.publishedAt)}` : null].filter(Boolean).join(" · ");
-    return <DesktopCard fixtureId={fixture.fixtureId} locale={locale} kickoffAt={fixture.kickoffAt} hideMetrics={phoneFeed} feedGrouping={feedGrouping}
+    return <DesktopCard fixtureId={fixture.fixtureId} locale={locale} kickoffAt={fixture.kickoffAt} hideMetrics={phoneFeed && !hideSuggestedPrediction} feedGrouping={feedGrouping}
       copyActions={copyActions}
       homeTeam={{ name: fixture.homeTeam.name, logoUrl: isSafeRemoteImageUrl(fixture.homeTeam.logoUrl) ? fixture.homeTeam.logoUrl : null }}
       awayTeam={{ name: fixture.awayTeam.name, logoUrl: isSafeRemoteImageUrl(fixture.awayTeam.logoUrl) ? fixture.awayTeam.logoUrl : null }}
@@ -788,29 +790,30 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
       outcome={offline ? "unavailable" : outcome} awaitingResult={awaitingResult} kickoffPassed={kickoffPassed} headingLevel={headingLevel} pickState={pickState}
       exactSettlement={exactSettlement}
       {...(statusAction ? { statusAction } : {})}
+      {...(hideSuggestedPrediction ? { hideSuggestion: true, hideProbability: true, oddsDescription: manualOddsDescription,
+        odds: manualOdds ?? "—" } : {})}
       {...(position !== undefined ? { position } : {})} {...(titleNote ? { titleNote } : {})}
       {...(!offline && interactive && !gated ? { analysisHref: detailHref } : {})}
       {...(unlockAction ? { predictionAction: unlockAction } : {})}
       {...(snapshotPick ? { matchState: "snapshot", savedScore: true } : {})}
-      offline={offline} interactive={interactive && !feedLocked} eagerLogos={eagerLogos} {...(!gated && !offline ? { marketFamily: shownFamily } : {})}
+      offline={offline} interactive={interactive && !feedLocked} eagerLogos={eagerLogos} {...(!gated && !offline && !hideSuggestedPrediction ? { marketFamily: shownFamily } : {})}
       {...(marketDescription ? { marketDescription } : {})}
-      market={manualSelection ? <span data-market-label>Tipster pick · {manualSelection.market}</span> : offline ? <span>Unavailable offline</span> : gated ? null : phoneFeed ? (feedPick ? feedMarket : null)
+      market={hideSuggestedPrediction ? null : offline ? <span>Unavailable offline</span> : gated ? null : phoneFeed ? (feedPick ? feedMarket : null)
         : <>
         {prediction && <span data-market-label aria-hidden="true">{family}:</span>}
         {pick ? <PickLine as="strong" data-pick-line="" data-pick-label title={publication || undefined}>
           <span data-pick-selection>{pick}</span>{sourceMarker}{fallbackLabel}
         </PickLine> : abstention ?? <strong data-pick-label data-no-pick={missing ?? undefined}>{noPickLabel}</strong>}
       </>}
-      pick={manualSelection ? <span data-pick-label data-manual-selection>{manualSelection.pick}</span> : phoneFeed && !offline && !gated ? feedPick
+      pick={phoneFeed && !offline && !gated ? feedPick
         ?? <span data-pick-label data-no-pick-label data-no-pick={missing ?? undefined}
           title={absenceTitle ?? undefined}>{noPickLabel}</span> : undefined}
-      pickOdd={manualSelection ? <span data-card-odds>{manualSelection.odds === null ? "Odds unavailable" : `Odds ${manualSelection.odds}`}</span> : pickOdd}
-      odds={manualSelection ? <span data-card-odds>{manualSelection.odds === null ? "Unavailable" : manualSelection.odds}</span> : phoneFeed ? undefined : <span data-card-odds data-pick-price={prediction ? "" : undefined} data-odds-kind={oddsKind}
+      pickOdd={pickOdd}
+      odds={hideSuggestedPrediction ? manualOdds ?? "—" : phoneFeed ? undefined : <span data-card-odds data-pick-price={prediction ? "" : undefined} data-odds-kind={oddsKind}
         title={oddsDescription}>{price?.price ?? "—"}{historicalReplayPrice && <VisuallyHidden> {oddsLabel}</VisuallyHidden>}
         {valueLabel}</span>}
-      probability={manualSelection ? <span data-pick-value>{manualSelection.probability === null ? "Probability unavailable" : messages.number(manualSelection.probability, { style: "percent", maximumFractionDigits: 0 })}</span>
-        : gated ? <span data-public-probability>{publicChanceLabel}</span> : <span data-pick-value>{probability ?? "—"}</span>}
-      details={offline ? <VisuallyHidden>Predictions are unavailable in the saved view.</VisuallyHidden>
+      probability={hideSuggestedPrediction ? null : gated ? <span data-public-probability>{publicChanceLabel}</span> : <span data-pick-value>{probability ?? "—"}</span>}
+      details={hideSuggestedPrediction ? null : offline ? <VisuallyHidden>Predictions are unavailable in the saved view.</VisuallyHidden>
         : !phoneFeed && !gated && !prediction && reason && !abstention ? <span data-no-pick-reason>{reason}</span> : null}
     />;
   }
@@ -829,7 +832,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
   const progress = showProgress && (!redesignedMobile || phoneFeed || !gated)
     ? <MatchState fixture={fixture} display={display} description={scoreDescription} lead={lead} clock={clock}
       messages={messages} snapshot={snapshotPick !== undefined} phoneFeed={phoneFeed} mobileFixture={redesignedMobile} /> : null;
-  return <Card tabIndex={-1} aria-labelledby={titleId} data-fixture-id={fixture.fixtureId} data-market={gated ? undefined : manualSelection ? manualSelection.market : shownFamily}
+  return <Card tabIndex={-1} aria-labelledby={titleId} data-fixture-id={fixture.fixtureId} data-market={gated || hideSuggestedPrediction ? undefined : shownFamily}
     data-match-header-result={headerResult}
     data-status={fixture.status} data-mobile-locked={gated && !offline ? "" : undefined}
     data-mobile-match-card={redesignedMobile ? "" : undefined} data-mobile-design={redesignedMobile ? "fixture" : "team-stack"}
@@ -853,10 +856,9 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
     </Meta>}
     {redesignedMobile ? <MobileMatchup home={homeTeam} away={awayTeam} center={progress} />
       : <Teams data-ledger-teams>{homeTeam}{awayTeam}{progress}</Teams>}
-    {redesignedMobile ? !gated && (manualSelection ? <MobileMatchPrediction market={`Your pick · ${manualSelection.market}`} pick={manualSelection.pick}
-      probability={manualSelection.probability === null ? "Probability unavailable" : messages.number(manualSelection.probability, { style: "percent", maximumFractionDigits: 0 })}
-      odds={<span data-match-pick-odd>{manualSelection.odds === null ? "Odds unavailable" : `Odds ${manualSelection.odds}`}</span>}
-      pickState="open" /> : pick ? <MobileMatchPrediction market={family} pick={pick} probability={inlineProbability}
+    {redesignedMobile ? hideSuggestedPrediction ? <MobileMatchPrediction pickState="none" odds={<span data-match-pick-odd data-odds-kind={manualOdds !== undefined ? "tipster-selection" : undefined}
+      title={manualOddsDescription}>{messages.text("match.cardOdd", { odds: manualOdds ?? "—" })}</span>} />
+      : !gated && (pick ? <MobileMatchPrediction market={family} pick={pick} probability={inlineProbability}
       alignPhoneFacts={groupedFeed}
       source={phoneFeed ? sourceMarker : mobileSource ? <ForecastSourceLabel source={mobileSource} messages={messages} /> : null}
       odds={pickOdd ?? (snapshotPick && shownPrice ? <span data-ledger-field="odds" data-leg-odds title={oddsDescription}>

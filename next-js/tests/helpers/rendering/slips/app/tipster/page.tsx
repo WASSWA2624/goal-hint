@@ -15,7 +15,7 @@ const selection: TipsterSlipSelectionView = {
 export default function TipsterSlipRenderingFixture() {
   return <PublicShell locale="en" today={today} current="slips" app compact>
     <h1>Tipster slip row rendering fixture</h1>
-    <SlipCardSummary totalOdds="1.85" averageProbability={null} selectionCount={1} index={0} locale="en"
+    <SlipCardSummary totalOdds="1.85" averageProbability={null} showProbability={false} selectionCount={1} index={0} locale="en"
       slipId="TS20261218B201" updatedAt={Date.parse("2026-12-17T09:12:00.000Z")} status="pending" outcome="pending"
       statusLabel="Published" showRank={false} collapsible initiallyOpen>
       <ol data-slip-selections aria-label="Tipster slip selections">

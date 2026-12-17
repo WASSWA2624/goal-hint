@@ -185,6 +185,7 @@ export function TipsterSlips({ initialCode, initialTipsterId, locale, today }: {
       {displayedDetail.performance && <Note>Tipster record: {displayedDetail.performance.won} won / {displayedDetail.performance.settledCount} settled · {displayedDetail.performance.winRate === null ? "No settled slips" : `${displayedDetail.performance.winRate}% win rate`}
         · {displayedDetail.performance.averageTotalOdds === null ? "Average odds unavailable" : `average odds ${displayedDetail.performance.averageTotalOdds.toFixed(2)} across ${displayedDetail.performance.oddsSampleSize} slips`}.</Note>}
       <SlipCardSummary totalOdds={displayedDetail.totalOdds === null ? "Unavailable" : displayedDetail.totalOdds.toFixed(2)} averageProbability={null}
+        showProbability={false}
         selectionCount={displayedDetail.selectionCount} index={0} locale={locale} publishedAt={Date.parse(displayedDetail.publishedAt)} slipId={displayedDetail.code}
         status="pending" outcome="pending" statusLabel={displayedDetail.locked ? "Locked" : displayedDetail.status} showRank={false} collapsible initiallyOpen>
         {displayedDetail.locked ? <>

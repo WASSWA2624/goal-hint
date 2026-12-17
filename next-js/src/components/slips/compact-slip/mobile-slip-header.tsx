@@ -11,8 +11,9 @@ import { SlipHeaderDate, SlipStatusBadge, type SlipHeaderPublication } from "../
 
 /** Shared by full slips, aggregate-only summaries and the design comparison. */
 export function MobileSlipHeader({ totalOdds, averageProbability, distinguishAverage = false, selectionCount, index, locale, outcome = "pending", status = outcome, statusLabel,
-  headingId, headerOnly = false, showRank = false, className, variant, publicationDay, publishedAt, updatedAt, hasAction = false, action }: {
+  headingId, headerOnly = false, showRank = false, showProbability = true, className, variant, publicationDay, publishedAt, updatedAt, hasAction = false, action }: {
   totalOdds: string; averageProbability: number | null; distinguishAverage?: boolean; selectionCount: number; index: number; locale: string;
+  showProbability?: boolean;
   statusLabel?: string;
   outcome?: SlipResultView["outcome"]; status?: SlipStatus; headingId?: string; headerOnly?: boolean; showRank?: boolean; className?: string; variant?: string; hasAction?: boolean; action?: ReactNode;
 } & SlipHeaderPublication) {
@@ -27,11 +28,11 @@ export function MobileSlipHeader({ totalOdds, averageProbability, distinguishAve
       <span data-header-label aria-hidden="true">{m.text(variant ? "slips.odds" : "slips.totalOdds")}</span>
       <VisuallyHidden>{m.text("slips.totalOdds")}: </VisuallyHidden><strong>{totalOdds}</strong>
     </span>
-    <span data-header-field="probability" title={m.text("slips.averageHint")}>
+    {showProbability && <span data-header-field="probability" title={m.text("slips.averageHint")}>
       <span data-header-label aria-hidden="true"><span data-label-full>{m.text(distinguishAverage ? "slips.averagePickShort" : "slips.probability")}</span>
         <span data-label-compact>{m.text(distinguishAverage ? "slips.averagePickMobile" : "slips.header.probabilityShort")}</span></span>
       <VisuallyHidden>{m.text(distinguishAverage ? "slips.averagePick" : "slips.probability")}: </VisuallyHidden><strong>{averageProbability === null ? "Unavailable" : formatSlipProbability(averageProbability, m)}</strong>
-    </span>
+    </span>}
     <span data-header-field="count" title={m.plural("slips.header.matchCount", selectionCount)}>
       <strong>{m.number(selectionCount)}</strong><span data-header-label aria-hidden="true">{m.text("slips.header.matches")}</span>
       <VisuallyHidden> {m.text("slips.header.matches")}</VisuallyHidden>
@@ -41,9 +42,10 @@ export function MobileSlipHeader({ totalOdds, averageProbability, distinguishAve
       data-mobile-slip-layout={variant ? undefined : "compact-rail"}
       data-header-action={hasAction ? "" : undefined}
       data-slip-toggle={headerOnly ? undefined : ""} data-header-summary data-header-variant={variant}
-      data-header-outcome={outcome} data-header-status-value={status} data-header-only={headerOnly ? "" : undefined} data-large-odds={totalOdds.length > 5 ? "" : undefined}
+      data-header-outcome={outcome} data-header-status-value={status} data-header-only={headerOnly ? "" : undefined}
+      data-show-probability={showProbability ? "true" : "false"} data-large-odds={totalOdds.length > 5 ? "" : undefined}
       data-header-publication={publicationDay || publishedAt !== undefined || updatedAt !== undefined ? "" : undefined}
-      aria-describedby={noteId}>
+      aria-describedby={showProbability ? noteId : undefined}>
       <h3 id={headingId ?? `${id}-heading`} data-header-identity data-dense-identity={index >= 99 ? "" : undefined}>
         {variant ? slipTitle : <span data-header-slip-number>
           <span data-header-number aria-hidden="true">{number}</span>
@@ -65,6 +67,6 @@ export function MobileSlipHeader({ totalOdds, averageProbability, distinguishAve
       </span>
       {action && <span data-header-actions>{action}</span>}
       {!headerOnly && <span data-header-chevron aria-hidden="true" />}
-      <span id={noteId} hidden>{m.text("slips.averageHint")}</span>
+      {showProbability && <span id={noteId} hidden>{m.text("slips.averageHint")}</span>}
     </MobileHeaderRow>;
 }

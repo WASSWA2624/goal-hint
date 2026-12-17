@@ -37,6 +37,10 @@ export type DesktopMatchRowProps = Readonly<{
   odds?: ReactNode; probability?: ReactNode; probabilityInMarket?: boolean; hideMetrics?: boolean; analysisHref?: string; analysisLabel?: string;
   /** One access action replaces all private prediction fields on a locked row. */
   predictionAction?: ReactNode;
+  /** Manual selection views can retain the fixture row and odds while hiding predictions. */
+  hideSuggestion?: boolean;
+  hideProbability?: boolean;
+  oddsDescription?: string | undefined;
   /** Contextual action in the existing status column, such as Manual Build selection. */
   statusAction?: ReactNode;
   headingLevel?: 2 | 3 | 4; titleNote?: string; position?: number;
@@ -51,7 +55,7 @@ export type DesktopMatchRowProps = Readonly<{
 
 /** One approved desktop match row for live feed records and immutable slip selections. */
 export function DesktopMatchRow({ fixtureId, locale, kickoffAt, homeTeam, awayTeam, competition, status, score, shootout, liveClock,
-  outcome, awaitingResult = false, market, pick, pickOdd, marketFamily, marketDescription, odds, probability, predictionAction, statusAction, analysisHref, analysisLabel, headingLevel = 4, titleNote, position,
+  outcome, awaitingResult = false, market, pick, pickOdd, marketFamily, marketDescription, odds, probability, predictionAction, hideSuggestion = false, hideProbability = false, oddsDescription, statusAction, analysisHref, analysisLabel, headingLevel = 4, titleNote, position,
   matchState: suppliedMatchState, savedScore = false, scoreDescription: suppliedScoreDescription, regulationOnly = false, details,
   pickState, eagerLogos = false, offline = false, preview = false, messages, datePrefix, interactive = true, clockInBadge = false, compactMatch = false,
   exactSettlement, probabilityInMarket = false, hideMetrics = false, kickoffPassed = false, feedGrouping, copyActions = false }: DesktopMatchRowProps) {
@@ -90,12 +94,13 @@ export function DesktopMatchRow({ fixtureId, locale, kickoffAt, homeTeam, awayTe
       shootout={shootout ? { home: m.number(shootout.home), away: m.number(shootout.away) } : null} /></Scoreline>
     : <span data-score {...scoreProps}>{status === "live" || final ? "–" : "VS"}</span>;
   const Heading = `h${headingLevel}` as "h2" | "h3" | "h4";
-  const metricIds = hideMetrics ? ["pick"] : probabilityInMarket ? ["odds"] : ["odds", "probability"];
+  const metricIds = hideMetrics ? ["pick"] : probabilityInMarket || hideProbability ? ["odds"] : ["odds", "probability"];
   const descriptionIds = [...(showKickoff ? ["date", "time"] : []), ...(showCompetition ? ["country", "league"] : []),
     "score", ...(visibleClock || clockText ? ["clock"] : []),
-    ...(predictionAction ? ["access"] : ["market", ...metricIds]), "status", ...(details ? ["details"] : [])]
+    ...(predictionAction ? ["access"] : hideSuggestion ? ["odds"] : ["market", ...metricIds]), "status", ...(details ? ["details"] : [])]
     .map((name) => `${id}-${name}`).join(" ");
   return <div data-desktop-row data-desktop-design="aligned-ledger" data-desktop-preview-row={preview || undefined}
+    data-manual-selection={hideSuggestion || undefined}
     data-fixture-id={preview ? undefined : fixtureId} data-market={marketFamily} data-outcome={outcome} data-pick-state={pickState}
     data-row-hide-metrics={hideMetrics || undefined} data-feed-grouping={feedGrouping}
     data-status={status} data-match-state={matchState} data-numbered-date={datePrefix ? "" : undefined}
@@ -132,14 +137,16 @@ export function DesktopMatchRow({ fixtureId, locale, kickoffAt, homeTeam, awayTe
         {copyActions && awayName && <TeamNameCopyButton name={awayName} messages={m} />}
       </span>
     </Heading>
-    {predictionAction ? <div data-row-unlock id={`${id}-access`}>{predictionAction}</div> : <>
+    {predictionAction ? <div data-row-unlock id={`${id}-access`}>{predictionAction}</div> : hideSuggestion ? <span data-row-odds id={`${id}-odds`} title={oddsDescription}>
+      <span data-number-label data-row-number-label>{m.text("details.odds")}:</span><strong>{odds}</strong>
+    </span> : <>
     <span data-row-market id={`${id}-market`} title={marketDescription}>{market}</span>
     {hideMetrics ? <span data-row-pick id={`${id}-pick`}>
       {pick}
       {pickOdd && <span data-row-pick-odd>{pickOdd}</span>}
     </span> : <>
       <span data-row-odds id={`${id}-odds`}><span data-number-label data-row-number-label>{m.text("details.odds")}:</span><strong>{odds}</strong></span>
-      {!probabilityInMarket && <span data-row-probability id={`${id}-probability`}><span data-number-label data-row-number-label aria-hidden="true">{m.text("match.columns.probabilityCompact")}:</span><VisuallyHidden>{m.text("slips.probability")}: </VisuallyHidden><strong>{probability}</strong></span>}
+      {!probabilityInMarket && !hideProbability && <span data-row-probability id={`${id}-probability`}><span data-number-label data-row-number-label aria-hidden="true">{m.text("match.columns.probabilityCompact")}:</span><VisuallyHidden>{m.text("slips.probability")}: </VisuallyHidden><strong>{probability}</strong></span>}
     </>}
     </>}
     <span data-row-status id={`${id}-status`}>{statusAction ?? <MatchStatus status={status} outcome={outcome} messages={m} awaitingResult={awaitingResult} kickoffPassed={kickoffPassed} exactSettlement={exactSettlement}

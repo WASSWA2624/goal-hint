@@ -52,6 +52,16 @@ const Board = styled.div<{ $indexLength: number }>`
       [data-row-pick-odd] { flex: none; white-space: nowrap; }
       [data-row-pick] > [data-no-pick-label] { color: ${({ theme }) => theme.color.mutedText}; font-weight: var(--gh-weight-body); }
     }
+    [data-desktop-row][data-manual-selection] {
+      --desktop-columns: var(--gh-size-23) var(--gh-size-29) minmax(0, 1fr) var(--gh-size-26) var(--gh-size-40);
+      [data-row-status] > [data-manual-pick-actions] { inline-size: 100%; }
+      [data-row-status] > [data-manual-pick-actions] button {
+        flex: 1 1 0; min-inline-size: 0; padding-inline: var(--gh-spacing-0_75);
+        white-space: nowrap; overflow-wrap: normal;
+      }
+      [data-row-status] > button { inline-size: 100%; min-inline-size: 0; padding-inline: var(--gh-spacing-1);
+        white-space: nowrap; overflow-wrap: normal; }
+    }
     background: ${({ theme }) => theme.color.page};
     border: 0;
     border-radius: ${({ theme }) => theme.radius.none};

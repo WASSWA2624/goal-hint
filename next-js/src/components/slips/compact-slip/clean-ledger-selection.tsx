@@ -129,8 +129,7 @@ function TipsterCleanLedgerSelection({ selection, locale, position, selectionAct
     ? selection.fixtureStatus as typeof settlementStatuses[number] : "unknown";
   const market = tipsterMarketLabels[selection.marketFamily], pick = tipsterSelectionPick(selection);
   const odds = selection.oddsDecimal ?? "Unavailable";
-  const probability = selection.probability == null ? null : m.number(selection.probability, { style: "percent", maximumFractionDigits: 0 });
-  const description = `${market}: ${pick}; odds: ${odds}; ${probability === null ? "probability unavailable" : `probability: ${probability}`}`;
+  const description = `${market}: ${pick}; odds: ${odds}`;
   const homeName = selection.homeTeam.trim(), awayName = selection.awayTeam.trim();
   const rowId = `tipster-slip-${selection.fixtureId}-${position ?? 0}`;
   return <li data-compact-selection={selection.fixtureId} data-slip-selection={selection.fixtureId}>
@@ -159,8 +158,6 @@ function TipsterCleanLedgerSelection({ selection, locale, position, selectionAct
           <ScoreFigures home={m.number(selection.score.home)} away={m.number(selection.score.away)} separator="-" />
         </Scoreline> : undefined} />
       <MobileMatchPrediction id={`${rowId}-pick`} title={description} description={description} market={market} pick={pick}
-        probability={probability === null ? <span data-number-label>Probability unavailable</span>
-          : <span data-number-label>{m.text("slips.probability")}: {probability}</span>}
         odds={<span data-ledger-field="odds" data-leg-odds><span data-number-label>Odds: </span><strong>{odds}</strong></span>} />
       <span data-result data-stack-result data-mobile-result><MatchStatus status={status} outcome={selection.selectionResult as "correct" | "incorrect" | "pending" | "void"}
         messages={m} snapshot /></span>

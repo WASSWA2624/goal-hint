@@ -141,4 +141,7 @@ export const MobileHeaderRow = styled.summary`
     grid-template-columns: minmax(0, 1fr) ${statusCardWidth} calc(2 * var(--slip-header-action-size) + var(--slip-header-action-gap));
     > h3 { align-self: center; }
   }
+  &&:not([data-header-variant])[data-show-probability="false"] [data-header-metrics] {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
 `;

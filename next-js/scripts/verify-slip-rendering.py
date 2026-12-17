@@ -545,7 +545,8 @@ def verify_tipster_detail_row(origin, directory):
     assert len(rows) == 1 and rows[0].attrs["data-slip-selection"] == "00000000-0000-4000-8000-00000000b201", "Tipster row: one authorized immutable selection"
     assert len(rows[0].nodes("button", "data-tipster-selection-copy")) == 1, "Tipster row: purchaser keeps per-selection copy"
     assert "Kampala City FC" in rows[0].text and "Entebbe United" in rows[0].text, "Tipster row: teams render from the authorized projection"
-    assert "Home win" in rows[0].text and "1.85" in rows[0].text and "Probability unavailable" in rows[0].text, "Tipster row: only stored odds are shown"
+    assert "Home win" in rows[0].text and "1.85" in rows[0].text, "Tipster row: explicit pick and stored odds are shown"
+    assert "Probability" not in rows[0].text and "Probability" not in disclosure.nodes("summary")[0].text, "Tipster UI omits Goal Hint probabilities"
     assert "data-slip-updated-at" in response.text and "Updated" in response.text, "Tipster draft header uses the persisted update timestamp"
     assert not document.nodes("button", "data-slip-share") and "Share slip" not in document.text, "Tipster buyer has no share control"
 

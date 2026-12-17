@@ -79,6 +79,11 @@ export const CompactCard = styled.article`
   [data-summary-average] { grid-area: average; justify-self: end; }
   [data-summary-count] { grid-area: count; justify-self: end; }
   [data-summary-status] { grid-column: 1 / -1; justify-self: end; }
+  &[data-show-probability="false"] {
+    [data-summary-average], [data-header-field="probability"] { display: none; }
+    [data-slip-summary]:not([data-mobile-slip-header]) { grid-template-areas: "identity status status" "odds count count"; }
+    [data-summary-status] { grid-area: status; grid-column: auto; }
+  }
   [data-toggle-chevron] {
     ${slipDisclosureIndicator}
     position: absolute; inset-inline-end: var(--gh-spacing-2_5); inset-block-start: var(--gh-spacing-2);
@@ -97,8 +102,13 @@ export const CompactCard = styled.article`
       grid-template-areas: "identity" "count" "odds" "average";
       row-gap: var(--gh-spacing-1);
     }
+    &[data-show-probability="false"][data-compact-slip="clean-ledger"] [data-slip-summary]:not([data-mobile-slip-header]) {
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-areas: "identity status" "odds count";
+    }
     &[data-compact-slip="clean-ledger"] [data-summary-count],
     &[data-compact-slip="clean-ledger"] [data-summary-average] { justify-self: start; }
+    &[data-show-probability="false"] [data-summary-status] { justify-self: end; }
   }
 
   /* 01: one broad fixture line followed by compact supporting rows. */
