@@ -16,6 +16,8 @@ import { fitCompetitionGoalModel, fittedGoalMarketProbabilities, fittedGoalModel
   scoreFittedCompetitionGoals } from "./fitted-goals-model.ts";
 
 const archiveContextBudgetMs = 300;
+/** Bump when live local-market qualification changes so hourly forecast jobs are reissued. */
+export const LIVE_LOCAL_GOAL_QUALIFICATION_VERSION = "local-goal-market-proof-v2";
 type SparsePriorAuthority = Readonly<{
   competitionReference: string;
   comparable: readonly Readonly<{ providerIds: readonly number[]; qualificationRef: string }>[];

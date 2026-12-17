@@ -49,8 +49,9 @@ import { readPendingHistorySubjectIds, type FootballHistoryPlayerSubjectDataset 
 import { quotaPriorities } from "../football/quota-contract.ts";
 import { createPolicyQuotaGateway } from "../football/quota-gateway.ts";
 import { createMysqlQuotaStore } from "../football/quota-mysql-store.ts";
-import { createLiveLocalEngine, verifiesLocalGoalMarket } from "../intelligence/live-local-engine.ts";
+import { createLiveLocalEngine, LIVE_LOCAL_GOAL_QUALIFICATION_VERSION, verifiesLocalGoalMarket } from "../intelligence/live-local-engine.ts";
 import { LOCAL_GOALS_VERSION } from "../intelligence/local-goals-model.ts";
+import { fittedGoalModelVersion } from "../intelligence/fitted-goals-model.ts";
 import { sparseLocalGoalQualificationRef, SPARSE_LOCAL_GOAL_PRIOR_VERSION } from "../intelligence/sparse-local-goal-prior.ts";
 import { JobQueueError } from "../jobs/job-contract.ts";
 import { durableJobId } from "../jobs/job-input.ts";
@@ -290,6 +291,7 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
     // New local-first intents omit AI. Retain the configured model for compatible sealed legacy intents.
     if (coordinated && !localFirstForecasts && aiModel?.evaluation.status !== "evaluated") aiModel = null;
     const sourceOrder = coordinated || localFootball ? "ai-first" : liveSourceOrder(policy);
+    const dixonColesEnabled = process.env.GOAL_HINT_DIXON_COLES_ENABLED === "true";
     const localEvidence = localFirstForecasts || sourceOrder === "ai-first";
     const qualificationBase = policy.choices.qualityQualificationRef;
     const competitionPriorRef = qualificationBase ? sparseLocalGoalQualificationRef(qualificationBase) : null;
@@ -300,6 +302,7 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
     const verifySparsePrior = (reference: string) => priorReferences.has(reference) && verify(reference, "quality-qualification");
     const localFirstLifecycle = (cascade: LocalFirstForecastCascade, featuredPolicy?: LocalFeaturedDecisionVersion) => ({
       engineVersion: evidenceFingerprint([cascade, goalProfileForLocalFirstCascade(cascade),
+        LIVE_LOCAL_GOAL_QUALIFICATION_VERSION, fittedGoalModelVersion(), dixonColesEnabled,
         evidenceFirstRecommendationPolicy.version, apiFallbackEnabled, LOCAL_GOALS_VERSION, API_FOOTBALL_CONTRACT_VERSION,
         ...(featuredPolicy ? [featuredPolicy] : []),
         ...(cascade === SUPPORTED_REGULATION_FORECAST_CASCADE ? [SPARSE_LOCAL_GOAL_PRIOR_VERSION,
@@ -309,8 +312,8 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
     const selection = Object.freeze({ ...selectionPolicy(policy, refs, workload), ...(coordinated || localFirstForecasts ? { forecastLifecycle: {
       // The featured policy changes selection at read and cutoff without changing the accepted forecast.
       ...(localFirstForecasts ? localFirstLifecycle(SUPPORTED_REGULATION_FORECAST_CASCADE) : {
-        engineVersion: evidenceFingerprint([QUALIFIED_FORECAST_CASCADE, evidenceFirstRecommendationPolicy.version, aiModel,
-          LOCAL_GOALS_VERSION, API_FOOTBALL_CONTRACT_VERSION]),
+        engineVersion: evidenceFingerprint([LIVE_LOCAL_GOAL_QUALIFICATION_VERSION, fittedGoalModelVersion(), dixonColesEnabled,
+          QUALIFIED_FORECAST_CASCADE, evidenceFirstRecommendationPolicy.version, aiModel, LOCAL_GOALS_VERSION, API_FOOTBALL_CONTRACT_VERSION]),
         marketRegistryVersion: MARKET_REGISTRY_VERSION,
       }),
     } } : {}) });
@@ -608,7 +611,7 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
       localEngine: createLiveLocalEngine(database, {
         ...(coordinated && providerArchive ? { verifyPrivateUse: () => verify(refs.retention, "football-private-use") } : {}),
         ...(competitionPriorRef ? { sparsePrior: { competitionReference: competitionPriorRef, comparable: comparablePriors, verify: verifySparsePrior } } : {}),
-        dixonColesShadowEnabled: process.env.GOAL_HINT_DIXON_COLES_ENABLED === "true",
+        dixonColesShadowEnabled: dixonColesEnabled,
       }),
       ...(localFirstForecasts ? { localFirstQualification: { verifyLocalNumericalBasis: (candidate, context, group) =>
         verify(refs.retention, "football-private-use") && verifiesLocalGoalMarket(candidate, context, group, verifySparsePrior) } } : {}),

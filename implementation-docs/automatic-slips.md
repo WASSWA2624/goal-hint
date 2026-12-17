@@ -40,8 +40,7 @@ mismatch, not an absence of fixture records or an odds-provider response. The
 17 December source fix now verifies the fitted version's training evidence,
 sample support, rho and recomputed market marginals before it can qualify. It
 keeps probabilities provisional because the independent holdout review is
-still absent. Production deployment and a fresh priced-publication run remain
-to be verified before this incident is resolved.
+still absent. The first fixed worker passed its startup and database checks, but the 04:00 Kampala hourly selection created only one forecast job: the job identity did not change when the qualification rule and Dixon–Coles switch changed, so successful stale abstentions were treated as current. The follow-up source fix includes the live qualification version, fitted-model version and Dixon–Coles switch in forecast identities, which makes the next hourly selection enqueue replacements for affected fixtures. Existing evidence, exact-price and paired-refresh checks remain in force; deployment and publication still require live verification.
 
 A production one-shot at 18:38 Kampala reached the slot gate but could not
 publish: the 18:30 slot's five-minute paired-refresh window had closed at 18:35.
