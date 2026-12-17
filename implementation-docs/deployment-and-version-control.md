@@ -1360,3 +1360,34 @@ reported failures in unrelated account/admin, Best Slips and test-loader cases,
 and it was stopped before `test:scripts` and the final build step. The focused
 checks listed above and the deployment package's standalone build completed
 successfully after the final code changes.
+
+## 18 December Manual Builder UI release
+
+Staging and production activated web source commit
+`39885539b956962bde2c6a90f908cab8e08a2b69`, Next build
+`Ug6c2rnUvc_bE42G0byHC`, from the same 46,778,354-byte archive. Its SHA-256 is
+`1e4b1e1f5bfd9462a1e53c81ab7657bf2633000e8b35f8283f28668921d763a7`. Both
+previews showed 40 added, 227 changed and 40 obsolete files. Each receiver
+transferred 3,526,136 bytes across 267 files, reported no migration inventory
+change, and verified all 110 required MariaDB migrations. No migration was
+applied for this release.
+
+Staging passed the hosted Chrome gate at 1440×900 with zero page errors.
+Matches returned its expected zero-coverage state, Best Slips reported
+staging odds were not approved, and Browser history returned to Matches. The
+cold Best Slips view remained in its expected unapproved-odds state. Production
+passed the hosted Chrome gate at 1440×900 with zero page errors. Matches loaded
+50 of 217 available records initially, then Load More reached 100 and 150 with
+ready counts. Today's default Best Slips view was `awaiting-publication`; the
+supported 5–10 band returned one row. Yesterday's five odds bands were empty.
+The verified release build was `Ug6c2rnUvc_bE42G0byHC` in both environments.
+
+Post-deployment HTTPS requests returned HTTP 200 on both sites for `/en/matches`,
+`/en/slips?source=tipster`, `/en/slips?source=goalhint` and
+`/en/builder?mode=manual`. The signed-out `/api/account/tipster` returned HTTP
+403 on both sites. Local verification passed typecheck, ESLint, 41 focused card
+and Tipster tests, and the slip server-rendering acceptance suite. Manual Build
+browser checks passed at 320, 360, 390, 430, 768, 1024 and 1440 CSS pixels in
+light and dark themes. The authenticated creator, saved-draft, publish,
+purchase, webhook and payout journeys were not exercised against hosted
+accounts. No slip was created or published by this web release.
