@@ -11,7 +11,7 @@ import { createMessages } from "@/i18n/messages";
 import { media } from "@/styles/theme";
 import { formatSlipPublicationDate } from "./slip-format";
 
-export type SlipHeaderPublication = { publicationDay?: ReportingDate; publishedAt?: number };
+export type SlipHeaderPublication = { publicationDay?: ReportingDate; publishedAt?: number; updatedAt?: number };
 
 const PublicationTime = styled.time`
   color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-caption); font-weight: ${({ theme }) => theme.typography.weight.body};
@@ -24,7 +24,7 @@ const PublicationTime = styled.time`
 `;
 
 /** A publication date never implies an invented midnight timestamp. */
-export function SlipHeaderDate({ publicationDay, publishedAt, locale }: SlipHeaderPublication & { locale: string }) {
+export function SlipHeaderDate({ publicationDay, publishedAt, updatedAt, locale }: SlipHeaderPublication & { locale: string }) {
   const m = createMessages(locale);
   if (publishedAt !== undefined) {
     const instant = utcInstantFromEpochMilliseconds(publishedAt);
@@ -33,6 +33,13 @@ export function SlipHeaderDate({ publicationDay, publishedAt, locale }: SlipHead
       <strong data-slip-date-layout="mobile" data-slip-generated-at>
         {parts.day} {parts.month} · {m.reportingTime(instant)} EAT</strong>
       <span data-slip-date-layout="desktop">{formatSlipPublicationDate(day, locale)} · {m.reportingTime(instant)} EAT</span>
+    </PublicationTime>;
+  }
+  if (updatedAt !== undefined) {
+    const instant = utcInstantFromEpochMilliseconds(updatedAt), day = getReportingDate(instant), parts = m.reportingDayParts(day);
+    return <PublicationTime data-slip-publication-date data-slip-updated-at dateTime={toUtcIsoString(instant)}>
+      <strong data-slip-date-layout="mobile">Updated {parts.day} {parts.month} · {m.reportingTime(instant)} EAT</strong>
+      <span data-slip-date-layout="desktop">Updated {formatSlipPublicationDate(day, locale)} · {m.reportingTime(instant)} EAT</span>
     </PublicationTime>;
   }
   if (!publicationDay) return null;

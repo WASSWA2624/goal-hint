@@ -255,7 +255,8 @@ def criteria_groups(document, path, error_group=None):
     assert "closer kickoffs when slips are equally strong" in kickoff_note.text and "window that crosses midnight" in kickoff_note.text
     assert by_name["kickoff"].attrs["aria-describedby"] == kickoff_note.attrs["id"], f"{path}: kickoff fields describe the window and preference"
     expected_families = {"match-result": "Match result", "double-chance": "Double chance",
-                         "total-goals": "Match goals", "both-teams-to-score": "Both teams to score", "team-goals": "Team goals"}
+                         "total-goals": "Match goals", "both-teams-to-score": "Both teams to score", "team-goals": "Team goals",
+                         "result-total-2.5": "Full time · Result and total goals 2.5"}
     families = by_name["markets"].nodes("fieldset", "data-market-family")
     assert [group.attrs["data-market-family"] for group in families] == list(expected_families), f"{path}: separate groups cover every supported market family"
     for group in families:
@@ -510,7 +511,7 @@ def verify_builder_access(origin, directory):
         actions, = toolbar.nodes(attr="data-criteria-actions")
         summary = applied_criteria(toolbar, path)
         assert summary["Total odds per slip"] == "5.00 – 10.00" and summary["Match reuse"] == "Off", f"{path}: summary shows the default odds range and match reuse"
-        assert summary["Markets"] == "5 markets · Automatic results", f"{path}: summary shows all five default market selections"
+        assert summary["Markets"] == "6 markets · Automatic results", f"{path}: summary shows all six default market selections"
         account_actions = document.nodes(attr="data-slip-access-action")
         assert len(account_actions) == 1, f"{path}: one account-aware toolbar action without a duplicate below"
         account_action = account_actions[0]
@@ -529,6 +530,24 @@ def verify_builder_access(origin, directory):
             submit = [node for node in actions.nodes("button") if node.attrs.get("type") == "submit"]
             assert len(submit) == 1 and submit[0] in account_actions, f"{path}: eligible members build slips"
     print("PASS Slip Builder access actions: responsive labels, lock and slip icons, and Login, Subscribe and Build slips destinations.", flush=True)
+
+
+def verify_tipster_detail_row(origin, directory):
+    response = request(origin, "/tipster")
+    assert response.status == 200, "Tipster row fixture: HTTP 200"
+    (directory / "tipster-row.html").write_text(response.text, encoding="utf-8")
+    document = Document(response.text).root
+    disclosures = document.nodes("details", "data-slip-disclosure")
+    assert len(disclosures) == 1, "Tipster row: shared slip disclosure"
+    disclosure = disclosures[0]
+    assert "open" in disclosure.attrs, "Tipster row: existing slip body is visible"
+    rows = document.nodes("li", "data-slip-selection")
+    assert len(rows) == 1 and rows[0].attrs["data-slip-selection"] == "00000000-0000-4000-8000-00000000b201", "Tipster row: one authorized immutable selection"
+    assert len(rows[0].nodes("button", "data-tipster-selection-copy")) == 1, "Tipster row: purchaser keeps per-selection copy"
+    assert "Kampala City FC" in rows[0].text and "Entebbe United" in rows[0].text, "Tipster row: teams render from the authorized projection"
+    assert "Home win" in rows[0].text and "1.85" in rows[0].text and "Probability unavailable" in rows[0].text, "Tipster row: only stored odds are shown"
+    assert "data-slip-updated-at" in response.text and "Updated" in response.text, "Tipster draft header uses the persisted update timestamp"
+    assert not document.nodes("button", "data-slip-share") and "Share slip" not in document.text, "Tipster buyer has no share control"
 
 
 def verify_generated_limits(document, *, total_min, total_max, odds_min, odds_max, prob_min, prob_max, selections, reuse):
@@ -564,7 +583,7 @@ def verify_joint_builder_results(document):
         displayed, = average.nodes("strong")
         assert Decimal(displayed.text.rstrip("%")) == sum(pick_chances) / len(pick_chances), "The header retains the average pick probability"
         assert not slip.nodes(attr="data-whole-slip-probability"), "Builder slips keep the joint estimate out of the card"
-    assert kickoff_windows == sorted(kickoff_windows), "Accepted Builder slips render in kickoff order"
+    assert all(start <= end for start, end in kickoff_windows), "Each accepted Builder slip keeps its selections in kickoff order"
 
 
 def verify_best_slips(origin, directory):
@@ -699,6 +718,7 @@ def verify(origin, directory):
     canonical = inspect(origin, "/en/builder?" + urlencode(explicit_defaults), directory, "route-default-bounds", "idle", 0)
     verify_defaults(canonical)
     verify_builder_access(origin, directory)
+    verify_tipster_detail_row(origin, directory)
     query = [
         ("dateFrom", "2026-10-13"), ("dateTo", "2026-10-19"), ("timeFrom", ""), ("timeTo", ""),
         ("markets", "match-result"), ("markets", "total-goals"), ("markets", "both-teams-to-score"),

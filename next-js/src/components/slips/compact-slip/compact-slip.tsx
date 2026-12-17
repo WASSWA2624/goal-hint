@@ -79,7 +79,7 @@ function SelectionRow({ selection, position, locale, result, matchStates, analys
 
 /** Aggregate-only previews and complete slips share exactly the same compact header and disclosure. */
 export function CompactSlipDisclosure({ totalOdds, averageProbability, estimatedProbability, selectionCount, index, locale, variant = "clean-ledger", statusLabel,
-  initiallyOpen = false, collapsible = true, showRank = true, slipId, headingId, outcome = "pending", status = outcome, publicationDay, publishedAt,
+  initiallyOpen = false, collapsible = true, showRank = true, slipId, headingId, outcome = "pending", status = outcome, publicationDay, publishedAt, updatedAt,
   fullProbabilityLabel = false, hasHeaderAction = false, action, children }: {
   totalOdds: string; averageProbability: number | null; estimatedProbability?: number | undefined; selectionCount: number; index: number; locale: string;
   statusLabel?: string;
@@ -94,7 +94,8 @@ export function CompactSlipDisclosure({ totalOdds, averageProbability, estimated
   const inlineAction = variant === "inline-ledger" && !collapsible ? action : null;
   const summary = <>
         <h3 data-summary-identity id={headingId ?? `${id}-heading`}><span>{messages.text("slips.slipTitle", { number: messages.number(index + 1) })}</span>
-          <SlipHeaderDate locale={locale} {...(publicationDay ? { publicationDay } : {})} {...(publishedAt !== undefined ? { publishedAt } : {})} />
+          <SlipHeaderDate locale={locale} {...(publicationDay ? { publicationDay } : {})}
+            {...(publishedAt !== undefined ? { publishedAt } : {})} {...(updatedAt !== undefined ? { updatedAt } : {})} />
           {index === 0 && showRank && <span data-rank>{messages.text("slips.topRanked")}</span>}</h3>
         <span data-summary-odds data-summary-fact title={`${messages.text("slips.totalOdds")}: ${totalOdds}`}><span data-fact-label>{messages.text("slips.totalOdds")}</span><strong>{totalOdds}</strong></span>
         <span data-summary-average data-summary-fact title={messages.text("slips.averageHint")}>
@@ -110,7 +111,8 @@ export function CompactSlipDisclosure({ totalOdds, averageProbability, estimated
     ? <MobileSlipHeader totalOdds={totalOdds} averageProbability={averageProbability} selectionCount={selectionCount} {...(statusLabel ? { statusLabel } : {})}
       distinguishAverage={distinguishAverage}
       index={index} locale={locale} outcome={outcome} status={status} headingId={headingId ?? `${id}-heading`} headerOnly={!collapsible} showRank={showRank} hasAction={!!action} {...(!collapsible && action ? { action } : {})}
-      {...(publicationDay ? { publicationDay } : {})} {...(publishedAt !== undefined ? { publishedAt } : {})} />
+      {...(publicationDay ? { publicationDay } : {})} {...(publishedAt !== undefined ? { publishedAt } : {})}
+      {...(updatedAt !== undefined ? { updatedAt } : {})} />
     : collapsible ? <summary data-slip-toggle data-slip-summary aria-describedby={`${id}-average-note`}>{summary}</summary>
       : <header data-slip-summary aria-describedby={`${id}-average-note`}>{summary}</header>;
   const content = <div data-slip-content>

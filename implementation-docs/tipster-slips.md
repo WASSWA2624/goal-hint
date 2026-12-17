@@ -89,6 +89,12 @@ outcome per fixture is enforced. Odds are copied only from non-stale existing
 total. Publication rechecks the fixtures, price policy, future kickoff and
 Kampala calendar-day limit in a profile-locked transaction.
 
+Odds stay as decimal strings from the stored four-place quote through fixture
+search, draft view and authorized desktop/mobile slip rows. Combined odds use
+integer arithmetic and one half-up rounding to four places only when every leg
+has a usable quote and the result fits the publication column; otherwise the
+total is unavailable.
+
 Draft JSON is mutable and can be edited or deleted by its creator. Publication
 creates an append-only `TipsterSlipPublication` and immutable ordered
 `TipsterSlipSelection` rows with a copied team, competition, kickoff, market,
@@ -102,9 +108,12 @@ conditional `statusAction` and `manualSelection` props are confined to that
 context; Matches still shows the original Upcoming badge, copies and suggested
 prediction. The reused market-dialog frame provides one radio choice across
 the supported families, and its Apply action updates the draft atomically.
-`SlipCardSummary` supplies the existing expandable review header and the
-selected fixture rows reuse `MatchCard`. The existing account API handles
-draft persistence and publication. Probabilities are not stored in draft or
+`SlipCardSummary` supplies the existing expandable review header. Selected
+draft rows use the shared `DesktopSlipRow` and `CleanLedgerSelection` numbered
+templates with Change and Remove actions. The existing account API handles
+draft persistence and publication. The side-by-side desktop review uses the
+same compact `CleanLedgerSelection` variant so numbered rows fit the available
+panel width. Probabilities are not stored in draft or
 Tipster publication records; the UI shows an exact current feed probability
 when available and otherwise states that it is unavailable. Favourites and
 personalized Tipster ranking remain unimplemented; see [plan 315](../next-js/dev-plan/315-tipster-discovery-favourites-ranking.md).
@@ -132,12 +141,20 @@ Non-recent sorting is limited to the first
 
 In the current UI, locked slip details show the shared slip summary, public
 metadata, a neutral locked state and purchase controls. The client renders the
-selection list only when the authenticated detail response is unlocked. Paid
-buyers receive selection text and copy controls; public list and detail pages
-do not expose a buyer Share action. Creator sale-link copying remains on the
-approved Tipster's Manual Build screen. Paid selections still use the
-Tipster-specific published snapshot data; per-pick probabilities and crest
-URLs are not part of that stored response and are shown as unavailable.
+selection list only when the authenticated detail response is unlocked. The
+detail service checks ownership, confirmed purchase and free-access policy
+before it queries selection snapshots and fixture media. The locked metadata
+query selects only the publication summary, and locked DTOs contain
+`selections: null`; fixture IDs and selection fields do not reach the public
+detail response. Paid and accessible free details render `SlipCardSummary`
+with the shared `DesktopSlipRow` or `CleanLedgerSelection` numbered row
+template. They keep immutable selection values and exact odds, show unavailable
+probability because publications do not store per-pick probabilities, and
+retain a per-selection copy action. Public list and detail pages do not expose
+a buyer Share action. Creator sale-link copying remains on the approved
+Tipster's Manual Build screen. Current fixture status, verified regulation
+score and crest metadata are read only after the access decision and are not
+immutable Tipster publication fields.
 
 Slip and creator performance comes from the existing result settlement
 function and the immutable published selections. A definitive losing leg loses
@@ -221,3 +238,26 @@ application and creator flows, paid Flutterwave checkout/webhooks, settlement,
 payout dispatch, mobile rendering, production deployment and production tests
 remain unverified. Integration tests for concurrency, webhook replay, purchase
 ownership, settlement and payout recovery also remain release work.
+
+## Manual Builder and Tipster detail refinement
+
+Manual Build reuses the shared Matches `SearchableSelect` for its league filter.
+Selected league IDs are passed to the existing fixture query alongside team
+search and the `DateStrip`; no fixture service was added. `ManualWorkspace`
+places the `SlipCardSummary` review beside fixtures on desktop and keeps its
+collapsed Current slip summary sticky at the bottom on phones. Expanding it
+shows the existing selection rows, Save draft, price and Publish controls.
+Publication uses the existing `CriteriaDialog` review with price, odds, the
+server-reported daily count and the immutable-publication notice. Saved drafts
+return their persisted `updatedAt`, displayed as an update timestamp rather
+than a publication time. No schema or migration changed.
+
+For `GET /api/tipster-slips/{code}`, the public metadata query no longer fetches
+publication selections. The service runs the access policy before its second
+selection query; only an owner, confirmed buyer, or permitted free viewer gets
+numbered rows with authorized media and verified score/status data. The shared
+`DesktopSlipRow` and `CleanLedgerSelection` have a Tipster snapshot variant;
+no fabricated probability is passed through Builder's numeric selection
+model. Both variants preserve team, fixture and explicit selection copy actions
+without buyer Share controls. The focused privacy and row-rendering evidence
+is recorded with the implementation commit.

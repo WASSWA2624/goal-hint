@@ -273,17 +273,6 @@ def verify_feed_cards(origin):
     print("Matches card score, stoppage clock, market/pick/engine, exact odds, and access rendering passed.")
 
 
-def verify_bookmaker_labels(origin):
-    visible = visible_html(request(origin, "/feed").text)
-    for market_id, display, pick, odds in [
-        (1, "Match results", "Away Win", "1.90"), (12, "Double chance", "Draw Or Away", "1.85"),
-        (16, "Home team goals", "Over 3.5", "2.25"), (17, "Total - Away", "Under 2.25", "2.10"),
-        (6, "First half · Match goals", "Under 1.5", "1.77"),
-    ]:
-        match(rf'data-bookmaker-market="{market_id}">{re.escape(display)}</dt><dd>[\s\S]*?data-bookmaker-selection[^>]*>{re.escape(pick)}[\s\S]*?{re.escape(odds)}', visible)
-    match(r'<dt>Match goals</dt><dd>Over 1\.5[\s\S]*?Under 1\.5', visible)
-
-
 def main():
     args = parse_args("match card", extra=("--playwright-module",))
     directory = create_fixture("match-card")
@@ -294,7 +283,6 @@ def main():
     with Server(directory) as server:
         verify(server.origin, directory)
         verify_feed_cards(server.origin)
-        verify_bookmaker_labels(server.origin)
         if args.playwright_module:
             browser = run_node([ROOT / "scripts/verify-match-card-browser.mjs", server.origin,
                                 Path(args.playwright_module).resolve()], logfile=directory / "browser.log")

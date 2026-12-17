@@ -13,15 +13,15 @@ import { CriteriaPanel, Note, SlipList, SlipStack } from "./slip-styles";
 import { media } from "@/styles/theme";
 import { UnderlinedTabs } from "@/components/ui/underlined-tabs";
 import { SlipCardSummary } from "./slip-card";
+import { TipsterSlipSelectionRow, type TipsterSlipSelectionView } from "./tipster-slip-selection-row";
+import { LockIcon } from "@/components/ui/icons";
 
 type Slip = { code: string; tipsterNickname: string; tipsterCode: string; publishedAt: string; priceUgx: number;
   totalOdds: number | null; selectionCount: number; status: string };
 type Performance = { tipsterNickname: string; tipsterCode: string; won: number; lost: number; settledCount: number;
   winRate: number | null; averageTotalOdds: number | null; oddsSampleSize: number };
 type Page = { slips: Slip[]; performances: Performance[]; nextCursor: string | null };
-type Pick = { fixtureId: string; kickoffAt: string; homeTeam: string; awayTeam: string; competition: string;
-  marketFamily: string; outcome: string; line: number | null; oddsDecimal: number | null };
-type Detail = Slip & { locked: boolean; purchaseRequired: boolean; selections: Pick[] | null; paymentStatus?: string | null;
+type Detail = Slip & { locked: boolean; purchaseRequired: boolean; selections: TipsterSlipSelectionView[] | null; paymentStatus?: string | null;
   performance: { won: number; settledCount: number; winRate: number | null; averageTotalOdds: number | null; oddsSampleSize: number } };
 type SlipStatus = "all" | "won" | "lost" | "pending" | "void" | "cancelled";
 const money = (value: number) => `UGX ${new Intl.NumberFormat("en-UG", { maximumFractionDigits: 0 }).format(value)}`;
@@ -48,7 +48,6 @@ const PerformanceToolbar = styled.div`
 `;
 const PerformanceRow = styled.div`display: grid; grid-template-columns: minmax(0,1fr) auto; gap: var(--gh-spacing-1) var(--gh-spacing-3); padding-block: var(--gh-spacing-1_5); border-block-start: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};`;
 const DetailPanel = styled(Surface)`display: grid; gap: var(--gh-spacing-3);`;
-const PickRow = styled.li`display: grid; gap: var(--gh-spacing-0_5); padding-block: var(--gh-spacing-2); border-block-start: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};`;
 const RadioGroup = styled.fieldset`display: grid; gap: var(--gh-spacing-1_5); border: 0; padding: 0; margin: 0; legend { font-weight: ${({ theme }) => theme.typography.weight.bold}; margin-block-end: var(--gh-spacing-1); }
   label { display: flex; align-items: center; gap: var(--gh-spacing-2); min-block-size: var(--form-control-height); }`;
 
@@ -73,7 +72,6 @@ export function TipsterSlips({ initialCode, initialTipsterId, locale, today }: {
   const [detailLoading, setDetailLoading] = useState(Boolean(initialCode)), [error, setError] = useState<string | null>(null);
   const [nextCursor, setNextCursor] = useState<string | null>(null), [payerRoute, setPayerRoute] = useState("registered");
   const [paymentBusy, setPaymentBusy] = useState(false), [paymentError, setPaymentError] = useState<string | null>(null);
-  const [shareNotice, setShareNotice] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -153,12 +151,6 @@ export function TipsterSlips({ initialCode, initialTipsterId, locale, today }: {
     finally { setPaymentBusy(false); }
   }
 
-  async function copySelection(pick: Pick) {
-    const selection = `${pick.homeTeam} vs ${pick.awayTeam} · ${pick.competition} · ${pick.marketFamily.replaceAll("-", " ")} · ${pick.outcome}${pick.line === null ? "" : ` ${pick.line}`}`;
-    try { await navigator.clipboard.writeText(selection); setShareNotice("Selection copied."); }
-    catch { setShareNotice(selection); }
-  }
-
   const returnTo = activeCode ? `/en/slips?source=tipster${initialTipsterId ? `&tipster=${initialTipsterId}` : ""}&slip=${activeCode}` : "/en/slips?source=tipster";
   const displayedDetail = detail?.code === activeCode ? detail : null;
   const visibleSlips = status === "all" ? page?.slips ?? [] : (page?.slips ?? []).filter(slip => slip.status === status);
@@ -194,9 +186,11 @@ export function TipsterSlips({ initialCode, initialTipsterId, locale, today }: {
         · {displayedDetail.performance.averageTotalOdds === null ? "Average odds unavailable" : `average odds ${displayedDetail.performance.averageTotalOdds.toFixed(2)} across ${displayedDetail.performance.oddsSampleSize} slips`}.</Note>}
       <SlipCardSummary totalOdds={displayedDetail.totalOdds === null ? "Unavailable" : displayedDetail.totalOdds.toFixed(2)} averageProbability={null}
         selectionCount={displayedDetail.selectionCount} index={0} locale={locale} publishedAt={Date.parse(displayedDetail.publishedAt)} slipId={displayedDetail.code}
-        status="pending" outcome="pending" statusLabel={displayedDetail.locked ? "Locked" : displayedDetail.status} showRank={false} initiallyOpen>
+        status="pending" outcome="pending" statusLabel={displayedDetail.locked ? "Locked" : displayedDetail.status} showRank={false} collapsible initiallyOpen>
         {displayedDetail.locked ? <>
-          <p>{displayedDetail.priceUgx === 0 ? "This free slip needs an eligible signed-in account. Selections stay hidden until access is confirmed." : `Selections are locked. Buy this slip for ${money(displayedDetail.priceUgx)} to open them after payment is verified.`}</p>
+          <Inline data-locked-slip-placeholder><LockIcon aria-hidden="true" /><Note>{displayedDetail.priceUgx === 0
+            ? "This free slip needs an eligible signed-in account. Selections stay hidden until access is confirmed."
+            : `Selections are locked. Buy this slip for ${money(displayedDetail.priceUgx)} to open them after payment is verified.`}</Note></Inline>
           {displayedDetail.priceUgx === 0 ? <ButtonLink href={memberAuthPath("login", returnTo)}>Sign in to open</ButtonLink>
             : displayedDetail.paymentStatus === "pending" ? <Stack $gap="sm"><p role="status">Your payment is awaiting provider confirmation. Picks stay locked until verification completes.</p>
               <Button type="button" disabled={paymentBusy} onClick={() => void checkPayment()}>{paymentBusy ? "Checking…" : "Check payment status"}</Button>
@@ -213,12 +207,8 @@ export function TipsterSlips({ initialCode, initialTipsterId, locale, today }: {
               <Inline><Button type="submit" disabled={paymentBusy}>{paymentBusy ? "Opening secure checkout…" : `Buy this slip for ${money(displayedDetail.priceUgx)}`}</Button>
                 <ButtonLink variant="quiet" href={memberAuthPath("login", returnTo)}>Sign in</ButtonLink></Inline>
             </form>}
-        </> : <ol>{displayedDetail.selections?.map((pick, index) => <PickRow key={`${pick.fixtureId}-${index}`}>
-          <strong>{pick.homeTeam} vs {pick.awayTeam}</strong><span>{pick.competition} · {new Date(pick.kickoffAt).toLocaleString("en-UG", { dateStyle: "medium", timeStyle: "short" })}</span>
-          <span>{pick.marketFamily.replaceAll("-", " ")} · {pick.outcome}{pick.line === null ? "" : ` ${pick.line}`}</span>
-          <span>{pick.oddsDecimal === null ? "Odds unavailable" : `Odds ${pick.oddsDecimal.toFixed(2)}`} · Probability unavailable</span>
-          <Button type="button" variant="quiet" onClick={() => void copySelection(pick)}>Copy selection</Button>
-        </PickRow>)}</ol>}
+        </> : <ol data-slip-selections aria-label="Tipster slip selections">{displayedDetail.selections?.map((pick, index) =>
+          <TipsterSlipSelectionRow key={`${pick.fixtureId}-${index}`} selection={pick} position={index + 1} locale={locale} />)}</ol>}
       </SlipCardSummary>
       {paymentError && !displayedDetail.locked && <p role="status">{paymentError}</p>}
     </DetailPanel>}
@@ -238,7 +228,6 @@ export function TipsterSlips({ initialCode, initialTipsterId, locale, today }: {
     </Card>)}</SlipList>}
     {!feedLoading && page && visibleSlips.length === 0 && <CriteriaPanel role="status"><p>{page.slips.length ? `No ${status} Tipster Slips match this search.` : "No Tipster Slips have been published for this search yet."}</p></CriteriaPanel>}
     {(feedLoading || detailLoading) && <p role="status">Loading Tipster Slips…</p>}
-    {shareNotice && <CriteriaPanel role="status"><p>{shareNotice}</p></CriteriaPanel>}
     {nextCursor && <Button type="button" variant="secondary" disabled={feedLoading} onClick={() => void loadMore()}>Load more</Button>}
   </SlipStack>;
 }

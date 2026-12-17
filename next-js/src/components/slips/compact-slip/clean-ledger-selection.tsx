@@ -1,6 +1,6 @@
 "use client";
 
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import Link from "@/components/navigation/navigation-link";
 import { cardMediaSource } from "@/components/match/competition-media";
 import { FeaturedProbability, ForecastSourceLabel } from "@/components/match/forecast-labels";
@@ -25,9 +25,27 @@ import { formatSlipLegMarket, formatSlipProbability } from "../slip-format";
 import { SlipSelectionOdds } from "../slip-selection-odds";
 import { CleanLedgerRow } from "./clean-ledger-styles";
 import { SlipMatchNumber } from "../slip-match-number";
+import type { TipsterSlipSelectionView } from "@/domain/tipster-slips";
+import { settlementStatuses } from "@/domain/market-settlement";
+import { tipsterMarketLabels, tipsterSelectionPick } from "../tipster-slip-selection-format";
 
 /** The original pick remains separate from the current match observation. */
-export function CleanLedgerSelection({ selection, locale, result, matchStates, analysisLinks = false, position }: {
+type CleanLedgerSelectionProps = { locale: string; result?: SlipResultView["results"][number]; matchStates?: readonly SlipMatchState[]; analysisLinks?: boolean;
+  position?: number; selectionAction?: ReactNode };
+type SelectionSource = ({ selection: SlipSelection; tipsterSelection?: never } | { selection?: never; tipsterSelection: TipsterSlipSelectionView }) & CleanLedgerSelectionProps;
+
+export function CleanLedgerSelection(props: SelectionSource) {
+  if (props.tipsterSelection) return <TipsterCleanLedgerSelection selection={props.tipsterSelection} locale={props.locale}
+    {...(props.position !== undefined ? { position: props.position } : {})}
+    {...(props.selectionAction ? { selectionAction: props.selectionAction } : {})} />;
+  if (!props.selection) return null;
+  return <StandardCleanLedgerSelection selection={props.selection} locale={props.locale}
+    {...(props.result ? { result: props.result } : {})} {...(props.matchStates ? { matchStates: props.matchStates } : {})}
+    {...(props.analysisLinks ? { analysisLinks: props.analysisLinks } : {})}
+    {...(props.position !== undefined ? { position: props.position } : {})} />;
+}
+
+function StandardCleanLedgerSelection({ selection, locale, result, matchStates, analysisLinks = false, position }: {
   selection: SlipSelection; locale: string; result?: SlipResultView["results"][number]; matchStates?: readonly SlipMatchState[]; analysisLinks?: boolean; position?: number;
 }) {
   const m = useMessages(locale), id = useId();
@@ -99,5 +117,54 @@ export function CleanLedgerSelection({ selection, locale, result, matchStates, a
   </>;
   return <li data-compact-selection={selection.fixtureId} data-slip-selection={selection.fixtureId}>
     <CleanLedgerRow role="group" {...props}>{content}</CleanLedgerRow>
+  </li>;
+}
+
+function TipsterCleanLedgerSelection({ selection, locale, position, selectionAction }: {
+  selection: TipsterSlipSelectionView; locale: string; position?: number; selectionAction?: ReactNode;
+}) {
+  const m = useMessages(locale);
+  const kickoff = Date.parse(selection.kickoffAt), kickoffAt = Number.isFinite(kickoff) ? utcInstantFromEpochMilliseconds(kickoff) : null;
+  const status = settlementStatuses.includes(selection.fixtureStatus as typeof settlementStatuses[number])
+    ? selection.fixtureStatus as typeof settlementStatuses[number] : "unknown";
+  const market = tipsterMarketLabels[selection.marketFamily], pick = tipsterSelectionPick(selection);
+  const odds = selection.oddsDecimal ?? "Unavailable";
+  const probability = selection.probability == null ? null : m.number(selection.probability, { style: "percent", maximumFractionDigits: 0 });
+  const description = `${market}: ${pick}; odds: ${odds}; ${probability === null ? "probability unavailable" : `probability: ${probability}`}`;
+  const homeName = selection.homeTeam.trim(), awayName = selection.awayTeam.trim();
+  const rowId = `tipster-slip-${selection.fixtureId}-${position ?? 0}`;
+  return <li data-compact-selection={selection.fixtureId} data-slip-selection={selection.fixtureId}>
+    <CleanLedgerRow role="group" data-ledger-row data-mobile-row data-mobile-design="fixture" data-mobile-match-card data-fixture-id={selection.fixtureId}
+      data-market={selection.marketFamily} data-outcome={selection.selectionResult} data-status={status} data-match-state="snapshot"
+      aria-labelledby={`${rowId}-teams`} aria-describedby={`${rowId}-pick`}>
+      <div data-ledger-meta data-mobile-meta>
+        <MobileMatchKickoff kickoff={kickoffAt} messages={m} prefix={position !== undefined && <SlipMatchNumber position={position} locale={locale} />} />
+        <MobileMatchCompetition league={selection.competition} country={selection.competitionCountry}
+          logo={cardMediaSource(selection.competitionLogoUrl)} flag={cardMediaSource(selection.competitionCountryFlagUrl) ?? null}
+          copyAction={homeName && awayName && <MatchCopyButton home={homeName} away={awayName}
+            country={selection.competitionCountry} league={selection.competition} messages={m} />} />
+      </div>
+      <MobileMatchup heading={`${homeName || "Home team"} vs ${awayName || "Away team"}`} id={`${rowId}-teams`}
+        home={<span data-ledger-home data-home data-team-side="home" title={homeName}>
+          <TeamLogo name={homeName || "Home team"} url={cardMediaSource(selection.homeTeamLogoUrl)} eager={false} size={18} />
+          <span data-team-name data-ledger-name>{homeName || "Home team"}</span>
+          {homeName && <TeamNameCopyButton name={homeName} messages={m} />}
+        </span>}
+        away={<span data-ledger-away data-away data-team-side="away" title={awayName}>
+          <TeamLogo name={awayName || "Away team"} url={cardMediaSource(selection.awayTeamLogoUrl)} eager={false} size={18} />
+          <span data-team-name data-ledger-name>{awayName || "Away team"}</span>
+          {awayName && <TeamNameCopyButton name={awayName} messages={m} />}
+        </span>}
+        center={selection.score ? <Scoreline data-score data-saved-score aria-label={`${homeName} ${selection.score.home}–${selection.score.away} ${awayName}`}>
+          <ScoreFigures home={m.number(selection.score.home)} away={m.number(selection.score.away)} separator="-" />
+        </Scoreline> : undefined} />
+      <MobileMatchPrediction id={`${rowId}-pick`} title={description} description={description} market={market} pick={pick}
+        probability={probability === null ? <span data-number-label>Probability unavailable</span>
+          : <span data-number-label>{m.text("slips.probability")}: {probability}</span>}
+        odds={<span data-ledger-field="odds" data-leg-odds><span data-number-label>Odds: </span><strong>{odds}</strong></span>} />
+      <span data-result data-stack-result data-mobile-result><MatchStatus status={status} outcome={selection.selectionResult as "correct" | "incorrect" | "pending" | "void"}
+        messages={m} snapshot /></span>
+    </CleanLedgerRow>
+    {selectionAction && <div data-selection-copy>{selectionAction}</div>}
   </li>;
 }

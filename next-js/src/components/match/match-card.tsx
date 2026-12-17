@@ -64,7 +64,7 @@ export type MatchCardProps = {
   /** Replace the standard Upcoming/result badge in this card's existing status slot. */
   statusAction?: ReactNode;
   /** A creator-selected pick replaces the suggested prediction while a manual slip is reviewed. */
-  manualSelection?: Readonly<{ market: string; pick: string; odds: number | null; probability: number | null }>;
+  manualSelection?: Readonly<{ market: string; pick: string; odds: string | null; probability: number | null }>;
   signedIn?: boolean;
   analysisSlug: string;
   analysisRevision?: string | undefined;
@@ -770,7 +770,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
   const pickState = gated ? "locked" : !prediction ? "none" : settledOutcome(outcome) ? "settled" : "open";
   if (desktop) {
     const marketDescription = manualSelection
-      ? `Tipster pick: ${manualSelection.market} · ${manualSelection.pick} · ${manualSelection.probability === null ? "Probability unavailable" : messages.number(manualSelection.probability, { style: "percent", maximumFractionDigits: 0 })} · ${manualSelection.odds === null ? "Odds unavailable" : `Odds ${manualSelection.odds.toFixed(2)}`}`
+      ? `Tipster pick: ${manualSelection.market} · ${manualSelection.pick} · ${manualSelection.probability === null ? "Probability unavailable" : messages.number(manualSelection.probability, { style: "percent", maximumFractionDigits: 0 })} · ${manualSelection.odds === null ? "Odds unavailable" : `Odds ${manualSelection.odds}`}`
       : offline ? "Predictions are unavailable in the saved view."
         : gated ? messages.text("paywall.card")
           : forecastDescription ?? absenceTitle ?? reason ?? undefined;
@@ -804,8 +804,8 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
       pick={manualSelection ? <span data-pick-label data-manual-selection>{manualSelection.pick}</span> : phoneFeed && !offline && !gated ? feedPick
         ?? <span data-pick-label data-no-pick-label data-no-pick={missing ?? undefined}
           title={absenceTitle ?? undefined}>{noPickLabel}</span> : undefined}
-      pickOdd={manualSelection ? <span data-card-odds>{manualSelection.odds === null ? "Odds unavailable" : `Odds ${manualSelection.odds.toFixed(2)}`}</span> : pickOdd}
-      odds={manualSelection ? <span data-card-odds>{manualSelection.odds === null ? "Unavailable" : manualSelection.odds.toFixed(2)}</span> : phoneFeed ? undefined : <span data-card-odds data-pick-price={prediction ? "" : undefined} data-odds-kind={oddsKind}
+      pickOdd={manualSelection ? <span data-card-odds>{manualSelection.odds === null ? "Odds unavailable" : `Odds ${manualSelection.odds}`}</span> : pickOdd}
+      odds={manualSelection ? <span data-card-odds>{manualSelection.odds === null ? "Unavailable" : manualSelection.odds}</span> : phoneFeed ? undefined : <span data-card-odds data-pick-price={prediction ? "" : undefined} data-odds-kind={oddsKind}
         title={oddsDescription}>{price?.price ?? "—"}{historicalReplayPrice && <VisuallyHidden> {oddsLabel}</VisuallyHidden>}
         {valueLabel}</span>}
       probability={manualSelection ? <span data-pick-value>{manualSelection.probability === null ? "Probability unavailable" : messages.number(manualSelection.probability, { style: "percent", maximumFractionDigits: 0 })}</span>
@@ -855,7 +855,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
       : <Teams data-ledger-teams>{homeTeam}{awayTeam}{progress}</Teams>}
     {redesignedMobile ? !gated && (manualSelection ? <MobileMatchPrediction market={`Your pick · ${manualSelection.market}`} pick={manualSelection.pick}
       probability={manualSelection.probability === null ? "Probability unavailable" : messages.number(manualSelection.probability, { style: "percent", maximumFractionDigits: 0 })}
-      odds={<span data-match-pick-odd>{manualSelection.odds === null ? "Odds unavailable" : `Odds ${manualSelection.odds.toFixed(2)}`}</span>}
+      odds={<span data-match-pick-odd>{manualSelection.odds === null ? "Odds unavailable" : `Odds ${manualSelection.odds}`}</span>}
       pickState="open" /> : pick ? <MobileMatchPrediction market={family} pick={pick} probability={inlineProbability}
       alignPhoneFacts={groupedFeed}
       source={phoneFeed ? sourceMarker : mobileSource ? <ForecastSourceLabel source={mobileSource} messages={messages} /> : null}

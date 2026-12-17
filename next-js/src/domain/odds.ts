@@ -41,6 +41,21 @@ export function parseRecordedDecimalOdds(value: string): DecimalOdds | null {
   return parsePrice(value, SCALE + 1n);
 }
 
+/** Multiply complete fixture prices and round once, half-up, to four decimal places. */
+export function totalDecimalOdds(values: readonly string[]): string | null {
+  if (!values.length) return null;
+  const prices = values.map(parseDecimalOdds);
+  if (prices.some((price) => price === null)) return null;
+  const product = prices.reduce((value, price) => value * price!.scaled, 1n);
+  const denominator = SCALE ** BigInt(prices.length - 1);
+  const scaledTotal = (product + denominator / 2n) / denominator;
+  if (scaledTotal <= SCALE) return null;
+  const whole = scaledTotal / SCALE;
+  if (whole > 999_999n) return null;
+  const fraction = (scaledTotal % SCALE).toString().padStart(4, "0").replace(/0+$/u, "");
+  return fraction ? `${whole}.${fraction}` : whole.toString();
+}
+
 export function isDecimalOddsValue(value: number): boolean {
   return Number.isFinite(value) && value >= oddsRules.minimumHundredths / 100;
 }

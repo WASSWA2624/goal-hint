@@ -42,8 +42,7 @@ const publications: readonly BestSlipView[] = Array.from({ length: 41 }, (_, day
 
 export async function fixtureBestSlipsSnapshot(query: BestSlipsQuery): Promise<BestSlipsResult> {
   const dates = resolveBestSlipsDates(query, today);
-  const scoped = publications.filter(view => bestSlipOddsBandFor(view.totalOdds) === (query.oddsBand ?? defaultBestSlipOddsBand)
-    && !(view.publicationDay === today && query.oddsBand === "100-200"));
+  const scoped = publications.filter(view => bestSlipOddsBandFor(view.totalOdds) === (query.oddsBand ?? defaultBestSlipOddsBand));
   const bandRows = scoped.filter((view) => !dates.from || view.publicationDay! >= dates.from && view.publicationDay! <= dates.to!);
   const inRange = bandRows.filter((view) => matchesBestSlipsRanges(query, view));
   const cursor = query.cursor ? parseBestSlipsCursor(query.cursor) : null;

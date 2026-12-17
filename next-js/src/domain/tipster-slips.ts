@@ -1,11 +1,35 @@
 import { z } from "zod";
 import { marketSelections, type MarketFamily } from "./markets.ts";
+import { totalDecimalOdds } from "./odds.ts";
 
 export const tipsterStatuses = ["not_applied", "pending", "approved", "rejected", "suspended"] as const;
 export const tipsterSlipStatuses = ["draft", "published", "hidden", "suspended"] as const;
 export const tipsterTimeframes = [7, 15, 30, 90, 0] as const;
 export const tipsterManualMarketFamilies = ["match-result", "double-chance", "total-goals", "both-teams-to-score"] as const satisfies readonly MarketFamily[];
 export type TipsterManualMarketFamily = typeof tipsterManualMarketFamilies[number];
+
+/** Authorized projection of an immutable published selection for the shared slip rows. */
+export type TipsterSlipSelectionView = Readonly<{
+  fixtureId: string;
+  kickoffAt: string;
+  homeTeam: string;
+  awayTeam: string;
+  competition: string;
+  marketFamily: TipsterManualMarketFamily;
+  outcome: string;
+  line: number | null;
+  oddsDecimal: string | null;
+  /** Present only for an active draft rendered from the current Matches forecast. Published selections omit it. */
+  probability?: number | null;
+  homeTeamLogoUrl: string | null;
+  awayTeamLogoUrl: string | null;
+  competitionLogoUrl: string | null;
+  competitionCountry: string | null;
+  competitionCountryFlagUrl: string | null;
+  fixtureStatus: string;
+  score: Readonly<{ home: number; away: number }> | null;
+  selectionResult: "correct" | "incorrect" | "pending" | "void" | "unavailable";
+}>;
 
 export const tipsterApplicationSchema = z.object({
   nickname: z.string().trim().min(2).max(48),
@@ -59,10 +83,9 @@ export function projectTipsterSlip<Metadata extends Record<string, unknown>, Sel
   return { ...metadata, selections: visible ? selections : null };
 }
 
-export function totalTipsterOdds(odds: readonly (number | null)[]): number | null {
-  if (!odds.length || odds.some((price) => price === null || !Number.isFinite(price) || price <= 1)) return null;
-  const total = odds.reduce<number>((value, price) => value * (price as number), 1);
-  return Number.isFinite(total) && total > 1 ? Number(total.toFixed(4)) : null;
+export function totalTipsterOdds(odds: readonly (string | null)[]): string | null {
+  if (!odds.length || odds.some((price) => price === null)) return null;
+  return totalDecimalOdds(odds as readonly string[]);
 }
 
 export type TipsterPickResult = "correct" | "incorrect" | "pending" | "void" | "cancelled" | "unavailable";

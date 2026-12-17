@@ -15,9 +15,11 @@ test('free and paid Tipster prices follow the configured UGX policy', () => {
 });
 
 test('published odds stay unavailable when any leg lacks a genuine price', () => {
-  assert.equal(totalTipsterOdds([2, 1.5]), 3);
-  assert.equal(totalTipsterOdds([2, null]), null);
-  assert.equal(totalTipsterOdds([2, 1]), null);
+  assert.equal(totalTipsterOdds(['2', '1.5']), '3');
+  assert.equal(totalTipsterOdds(['1.7001', '1.9002']), '3.2305');
+  assert.equal(totalTipsterOdds(['2', null]), null);
+  assert.equal(totalTipsterOdds(['2', '1']), null);
+  assert.equal(totalTipsterOdds(['99999.9999', '99999.9999']), null);
 });
 
 test('paid picks are absent from locked projections and free access follows the configured audience', () => {
@@ -31,6 +33,51 @@ test('paid picks are absent from locked projections and free access follows the 
   assert.equal(tipsterSlipVisible({ priceUgx: 0, owner: false, purchased: false, freeAccessPolicy: 'members', signedInMember: true }), true);
   assert.equal(tipsterSlipVisible({ priceUgx: 0, owner: false, purchased: false, freeAccessPolicy: 'public', signedInMember: false }), true);
   assert.equal(tipsterSlipVisible({ priceUgx: 5000, owner: false, purchased: true, freeAccessPolicy: 'members', signedInMember: false }), true);
+});
+
+test('locked detail resolves access before selecting private pick snapshots or media', async () => {
+  const service = await readFile(new URL('../src/server/tipsters/tipster-service.ts', import.meta.url), 'utf8');
+  const start = service.indexOf('async function readSlip('), end = service.indexOf('\n  async function ', start + 1);
+  assert.notEqual(start, -1);
+  const readSlip = service.slice(start, end);
+  const accessCheck = readSlip.indexOf('const visible = tipsterSlipVisible');
+  const selectionQuery = readSlip.indexOf('const selections = visible ? await tx.tipsterSlipSelection.findMany');
+  assert.ok(accessCheck >= 0 && selectionQuery > accessCheck, 'private selection query follows the server access decision');
+  assert.match(readSlip.slice(0, selectionQuery), /publication: \{ select: \{ priceUgx: true, totalOdds: true, selectionCount: true, publishedAt: true \} \}/u,
+    'public metadata query contains no publication selections');
+  assert.doesNotMatch(readSlip.slice(0, selectionQuery), /publication\.selections|selections:\s*\{/u);
+  assert.match(readSlip.slice(selectionQuery), /\}\) : \[\];[\s\S]*projectTipsterSlip\([\s\S]*selections\.map/u,
+    'locked viewers project an empty selection list to null');
+  assert.match(readSlip.slice(selectionQuery), /homeTeamLogoUrl: fixture\.homeTeam\.logoUrl[\s\S]*selectionResult:/u,
+    'fixture media and current selection status are part of the authorized projection only');
+});
+
+test('authorized Tipster details use the original numbered slip-row components without buyer sharing', async () => {
+  const row = await readFile(new URL('../src/components/slips/tipster-slip-selection-row.tsx', import.meta.url), 'utf8');
+  const desktop = await readFile(new URL('../src/components/slips/desktop-slip/desktop-slip-row.tsx', import.meta.url), 'utf8');
+  const mobile = await readFile(new URL('../src/components/slips/compact-slip/clean-ledger-selection.tsx', import.meta.url), 'utf8');
+  assert.match(row, /<DesktopSlipRow tipsterSelection=/u);
+  assert.match(row, /<CleanLedgerSelection tipsterSelection=/u);
+  assert.match(desktop, /<SlipMatchNumber position=\{position\}/u);
+  assert.match(mobile, /<SlipMatchNumber position=\{position\}/u);
+  assert.match(row, /Copy selection/u);
+  assert.match(desktop, /data-pick-probability/u);
+  assert.match(desktop, /Probability unavailable/u);
+  assert.match(mobile, /Probability unavailable/u);
+  assert.doesNotMatch(row, /SlipShareAction|Share this slip/u);
+});
+
+test('Manual Build selected rows use the shared numbered slip templates', async () => {
+  const builder = await readFile(new URL('../src/components/slips/tipster-manual-builder.tsx', import.meta.url), 'utf8');
+  const start = builder.indexOf('<div data-manual-current-slip>');
+  const end = builder.indexOf('</SlipCardSummary>', start);
+  const currentSlip = builder.slice(start, end);
+  assert.ok(currentSlip.includes('<TipsterSlipSelectionRow'), 'the selected rows use the shared slip row adapter');
+  assert.match(currentSlip, /<TipsterSlipSelectionRow[^>]*\bcompact\b/u, 'the narrow side panel uses the original compact responsive row template');
+  assert.ok(currentSlip.includes('data-slip-selections'), 'the rows remain inside the shared numbered selection list');
+  assert.doesNotMatch(currentSlip, /<MatchCard\b/u, 'Matches cards stay in the fixture browser rather than replacing slip rows');
+  assert.match(currentSlip, /Change/u);
+  assert.match(currentSlip, /Remove/u);
 });
 
 test('settlement and performance exclude unresolved, void and cancelled slips', () => {
