@@ -1252,3 +1252,13 @@ archive query still returns HTTP 400 on the active production build. Retry
 promotion after the live production feed has a valid published cohort and the
 production band-query response has been corrected or the release gate accepts
 the candidate's valid response.
+
+The gate has a separate band-selection mismatch to fix before a later retry:
+its production fallback omits `oddsBand`, so the candidate resolves it to the
+default 2–5 view. The automatic publisher excludes the persisted 1.5–5 band,
+so a routine 5–10 or higher publication would not populate that view. Update the
+verifier to check supported public bands and require real rows plus verified
+counts in whichever band is populated; do not waive the production data gate.
+Read-only checks confirmed zero rows in production's generated 5–10, 10–20,
+20–50 and 50–100 bands for both today and yesterday. The active old build returns
+HTTP 400 for the new 2–5 and Above 50 band IDs.
