@@ -5673,8 +5673,9 @@ the shared summary, and absence of the removed copy. Dark theme and desktop
 control alignment also passed. Production's source branch was advanced to the
 candidate, but the live service remains on `f0760615`: current and previous
 Best Slips reads both returned zero rows, so the populated-feed Chrome gate
-cannot pass. Production deployment was not attempted; its new 2–5 archive query
-also remains HTTP 400. The production verifier fallback also defaults to 2–5,
+cannot pass. Production activation was not attempted after the read-only
+preflight; its new 2–5 archive query also remains HTTP 400. The production
+verifier fallback also defaults to 2–5,
 which automatic publication excludes; update the verifier to validate a
 populated supported band without lowering the cohort requirement. See
 [release record](../../implementation-docs/deployment-and-version-control.md#17-december-tipster-performance-filter-staging-release).
