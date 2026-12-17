@@ -379,6 +379,9 @@ async function run() {
     }
     const back = await qualify(page, origin, observations, diagnostic, "matches-history-return", matches, async () => {
       await page.goBack({ waitUntil: "commit", timeout: phaseTimeout });
+      await page.waitForURL(url => url.origin === origin && url.pathname === bestSlips
+        && url.searchParams.get("source") !== "goalhint", { waitUntil: "commit", timeout: phaseTimeout });
+      await page.goBack({ waitUntil: "commit", timeout: phaseTimeout });
       await page.waitForURL(url => url.origin === origin && url.pathname === matches, { waitUntil: "commit", timeout: phaseTimeout });
     });
     await verifyMore(page, observations, "matches");
