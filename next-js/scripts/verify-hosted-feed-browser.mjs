@@ -1,5 +1,6 @@
 import { isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
+import { productionBestSlipsCoverageAlternatives } from "./lib/hosted-feed-coverage.mjs";
 
 const targets = new Set(["https://test.goalhint.com", "https://goalhint.com"]);
 const matches = "/en/matches";
@@ -386,7 +387,7 @@ async function run() {
     if (!staging && !cold && !back) await qualifyCoverage(page, origin, build, observations, diagnostic, matches,
       [["matches-today-all", "when=today&result=all"], ["matches-yesterday-all", "when=yesterday&result=all"]]);
     if (!staging && !slips && !coldSlips) await qualifyCoverage(page, origin, build, observations, diagnostic, bestSlips,
-      [["best-slips-yesterday-all", "period=yesterday&status=all"], ["best-slips-today-all", "period=today&status=all"]]);
+      productionBestSlipsCoverageAlternatives);
     requireReady(!diagnostic.pageErrors, "uncaught-page-error");
     return { build, viewport, observations, communityInvitationDismissed: diagnostic.communityInvitationDismissed, pageErrors: diagnostic.pageErrors };
   } catch (cause) {
