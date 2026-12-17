@@ -1,0 +1,62 @@
+[
+  {
+    "screen": "09",
+    "file": "09-Manual-Build-upcoming-Add-to-slip.png",
+    "purpose": "Manual Build landing: original Matches layout, no empty slip; status becomes Add to slip"
+  },
+  {
+    "screen": "10",
+    "file": "10-Manual-Build-Markets-no-pick.png",
+    "purpose": "Add to slip opens existing Markets dialogue, 0 selected, Apply disabled"
+  },
+  {
+    "screen": "11",
+    "file": "11-Manual-Build-Markets-one-pick.png",
+    "purpose": "Single radio outcome chosen across every market, Apply enabled"
+  },
+  {
+    "screen": "12",
+    "file": "12-Manual-Build-match-added-Change-Remove.png",
+    "purpose": "After Apply: compact current slip + Change / Remove on selected fixture"
+  },
+  {
+    "screen": "13",
+    "file": "13-Manual-Build-Change-pick-dialog.png",
+    "purpose": "Change reopens same Markets dialog with existing pick; replacement selected"
+  },
+  {
+    "screen": "14",
+    "file": "14-Manual-Build-after-pick-change.png",
+    "purpose": "After Apply: fixture remains selected; odds update; no duplicate match"
+  },
+  {
+    "screen": "15",
+    "file": "15-Manual-Build-after-remove.png",
+    "purpose": "After Remove: current slip hidden when empty; original fixture shows Add to slip"
+  },
+  {
+    "screen": "16",
+    "file": "16-Manual-Build-expanded-current-slip-actions.png",
+    "purpose": "Expanded original slip card: picks, copy, Change/Remove, Save draft and Publish slip at bottom"
+  },
+  {
+    "screen": "17",
+    "file": "17-Manual-Build-Save-draft-confirmation.png",
+    "purpose": "Save draft confirmation uses existing save handler"
+  },
+  {
+    "screen": "18",
+    "file": "18-Manual-Build-saved-draft-restored.png",
+    "purpose": "Draft state after successful save; selections remain available after return"
+  },
+  {
+    "screen": "19",
+    "file": "19-Manual-Build-Publish-slip-confirmation.png",
+    "purpose": "Publish confirmation uses existing price/review rules and publish handler"
+  },
+  {
+    "screen": "20",
+    "file": "20-Manual-Build-published-slip-success.png",
+    "purpose": "After confirmed publication: existing slip shown as published; no delete or edit actions once published"
+  }
+]
