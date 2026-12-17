@@ -1142,4 +1142,79 @@ the API uses `no-store`. `/en/builder?mode=manual` returned HTTP 200 with a
 sign-in prompt, and the signed-out `/api/account/tipster` request returned
 HTTP 403. The Tipster page rendered in light and dark themes. Staging retained
 `noindex`; provider jobs remain disabled. No production release or migration
-was performed. Production promotion awaits the owner's approval.
+was performed. Production promotion awaited the owner's approval at that time.
+
+## 17 December production rollout and Matches reader fix
+
+On 17 December 2026, staging and production activated the same verified web
+artifact for commit `f07606154523160d34cad2aceb7d31a2bb110ae8`, Next build
+`YK3vkHgWGMvfx58LABaXz`, SHA-256
+`0ec17979748fdcd354b96f70698e06446ab15b13b5b9b2a89f07bfc998f3ad44`.
+Staging moved from `092a7665101b`; its migration inventory was already
+complete. Production moved from `f156ca2d9a05`; the additive
+`20261216150000_tipster_slips` migration was applied after owner approval.
+Both targets verified all 109 migrations and passed the hosted deployment
+smoke checks. The production Tipster page and feed API return HTTP 200; no
+authenticated creator, purchase, webhook or payout journey was tested in this
+rollout.
+
+The production Matches outage came from a reader/worker version mismatch. The
+football worker wrote valid Dixon–Coles forecast records with provenance that
+the older web reader could not parse, causing a 503 for pages containing three
+affected records. Their database seals and market hashes passed integrity
+checks, and the f076 reader hydrated all three. After deployment, a browser
+opened `/en/matches` and rendered 110 matches. The previously failing fixture
+pages 36, 38 and 41 each returned HTTP 200 with `state: ready`, for fixture IDs
+`bbe37bca-7c43-42c3-b395-2651f8aeee4a`,
+`b65041af-218f-49df-b647-3c2cc055fd86` and
+`36bbf0a3-ab9f-4ab0-9dff-39f9a76d7707`.
+
+The production publisher package and football worker are both at f076; the
+private pair check passed. A guarded 07:30 Kampala one-shot's exact-slot odds
+refresh succeeded. It found 31 upcoming fixtures and 60 exact priced offers,
+but no forecast-qualified offers or valid combinations, so it wrote zero
+slips. The live `/en/slips` page showed zero publications. All four
+`/api/best-slips?period=today&status=all&oddsBand=...` responses returned HTTP
+200 with `awaiting-publication` and zero slips. No selection threshold was
+relaxed and nothing was fabricated. The 18 December 01:45 Kampala daily
+window is scheduled but has not yet been observed. [Automatic slips incident](automatic-slips.md#17-december-production-recovery-and-matches-reader-fix), [Tipster Slips](tipster-slips.md).
+
+The preceding 01:45 Kampala daily-window invocation ran after the active
+football selector had moved to f076 but the registered pair still pointed to
+the dbaef publisher package. Its generated Prisma client was absent, and the
+publisher log records `ERR_MODULE_NOT_FOUND`; no sealed daily plan was
+available for `--recover-day`. The f076 package now contains the generated
+client and passed both the launcher pair check and live read-only production
+readiness preflight.
+
+## 17 December Slips archive staging release
+
+On 17 December 2026, staging activated commit
+`768fda360f9eeb89e864fc06bef92dd8cb4ac71a`, Next build
+`2x6ysvlXSGN7O6FdmF3Nr`, from archive SHA-256
+`AB76A8D46001662F47DD482DF8FAF4ABB74BFB9631FA5CE91D7B410F498A1A9B`.
+The MariaDB migration inventory was unchanged; staging verified all 109
+required migrations. The hosted Chrome gate passed Matches, the default
+Tipster-to-Goal-Hint navigation, browser history return, and a cold
+`?source=goalhint` archive load with zero page errors. Staging had no fixture
+coverage and no current approved odds, which the staging gate permits. The
+new 2–5 archive query returned HTTP 200 with the honest `odds-unavailable`
+state and zero rows.
+
+Post-deployment Chromium checks at 320px, 390px and 1440px found no horizontal
+overflow. The odds control body, date button and filters action share one
+40px row; the date label's top and selected-date bottom align with the icon's
+bounds. At all three sizes, the two source tabs occupy equal halves of the
+available width, `/en/slips` selects Tipster Slips, and
+`/en/slips?source=goalhint` selects the Goal Hint archive. A 390px staging
+fault check injected one 503 into a filter update, confirmed accepted content
+was retained, and passed the retry in 914ms. Local responsive checks passed in
+both light and dark themes.
+
+Production remains at f076. On 17 December, its four supported publication
+bands returned zero rows for both today and yesterday, with `awaiting-publication`
+for today; the new 2–5 query returned HTTP 400. The production browser gate
+requires a populated Best Slips cohort with verified counts, so the archive
+release was not promoted and no production service or database was changed.
+Retry the release promotion after production has at least one valid published
+slip in a gate-supported view; keep the runbook's populated-feed requirement.
