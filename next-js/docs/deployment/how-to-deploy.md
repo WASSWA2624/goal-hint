@@ -130,6 +130,16 @@ For each schema change:
    data and CSV export over HTTPS. The deploy script's root-page check alone is
    insufficient.
 
+For `20261217120000_tipster_public_identity`, apply the reviewed migration on
+each hosted database before activating the web release. Verify the one-to-one
+table, unique ID index, two-letter/four-digit check, profile foreign key and
+both immutable-identity triggers. Backfilled IDs must follow profile creation
+time and profile ID; profile rows and sealed publications are not updated. Give
+the matching web application role `SELECT, INSERT` on `TipsterPublicIdentity`
+using [`tipster-public-identity-grants.sql`](./tipster-public-identity-grants.sql).
+Do not grant update or delete. Verify the web-role grant and zero-row table
+access through the target's TLS application connection before activation.
+
 For `20261120150000_recovered_pre_match_odds`, apply the canonical InnoDB
 migration before switching the app or worker. In each target database give
 the web role `SELECT` on `RecoveredPreMatchOddsSnapshot`. Give the worker role

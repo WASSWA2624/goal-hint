@@ -11,15 +11,17 @@ The public Tipster page and feed API return HTTP 200 in production. Deployment
 does not verify an authenticated creator, purchase, webhook or payout journey;
 those remain untested in production.
 
-The follow-up performance-filter refinement is on staging at commit
-`885b8f7c2c64f3c62497d0f707980d522dd3b5e9`, build `BHyz8OSolasG9gU4mGpaj`.
-It replaces the performance period with the shared date/range picker and summary
-cards. Production remains on `f0760615` because its required populated Best Slips
-browser gate has no current or previous published cohort. Until promotion passes,
-production retains the earlier period control. Staging has no published Tipster
-slips. The Slips source tabs fill the available width on desktop and compact
-screens. Tipster Slips is the default at `/en/slips`; Goal Hint Slips is linked
-at the canonical `/en/slips?source=goalhint` URL.
+The follow-up performance-filter refinement is deployed to staging and
+production at commit `421bfa6880a50c98985a9216b28afc5ef65c3630`, build
+`BHyz8OSolasG9gU4mGpaj`. It replaces the performance period with the shared
+date/range picker and summary cards. Staging passed the hosted Chrome gate.
+Production was activated under the owner's explicit direction while its
+published Best Slips cohort was empty; its populated-feed gate was not run.
+Manual production browser checks verified the responsive tabs and controls,
+and the API returns HTTP 200 for every odds band. Today's Tipster and Goal Hint
+feeds remain empty. The Slips source tabs fill the available width on desktop
+and compact screens. Tipster Slips is the default at `/en/slips`; Goal Hint
+Slips is linked at the canonical `/en/slips?source=goalhint` URL.
 The stored policy defaults free slip picks to authenticated members. The owner
 can switch that audience and configure reapplication, publication limits,
 price bounds and increments, earnings clearing days, and minimum payout.
@@ -33,8 +35,27 @@ details through Account → Tipster. The owner reviews applications at
 `/admin/tipsters`, can approve or reject with a reason, suspend or restore an
 approved account, and mark payout details verified. Payout verification is an
 owner review; no mobile-money identity verification provider is connected.
-Application events and owner actions are recorded. Approved accounts receive
-a permanent random `KT` code. Ownership and all mutations use account IDs.
+Application events and owner actions are recorded. Each approved account gets
+an immutable six-character public ID: two uppercase letters followed by four
+digits, beginning at `AA0001` and advancing in sequence. `0000` is reserved;
+the sequence rolls from `AA9999` to `AB0001`. Existing profiles receive stable
+backfilled IDs ordered by profile creation time and profile ID. New allocation
+locks the singleton Tipster settings row and reads the last public ID in the
+same transaction, preventing concurrent approvals from receiving duplicates.
+The old random `KT` profile code stays internal so sealed historical
+publications are not rewritten. Ownership and all mutations use account IDs.
+
+`TipsterPublicIdentity` is a separate, one-to-one table with a unique public ID,
+database format check, and no-update/no-delete triggers. The migration does not
+rewrite `TipsterProfile` or sealed slip rows. The web role needs `SELECT, INSERT`
+on the new table and no update/delete rights; see
+[`tipster-public-identity-grants.sql`](../next-js/docs/deployment/tipster-public-identity-grants.sql).
+
+Each approved Tipster can copy a public `/r/{tipsterId}` link from Account. It
+redirects to the Tipster feed filtered by that ID and does not create member
+referral rewards or change registration attribution. A slip share includes the
+Tipster ID in the share text and in `/r/{tipsterId}?slip={slipCode}`; opening it
+filters the feed and opens that slip under its existing access rules.
 
 An approved creator can edit the nickname and payout details. Changing payout
 provider, phone or account-holder name clears verification. Payout details are
@@ -65,7 +86,7 @@ the profile lock prevents concurrent requests from bypassing the cap.
 
 `/en/slips` retains its existing Goal Hint Slips source. Tipster Slips is the
 left tab and remains the default. The Tipster source adds search by nickname,
-tipster code or slip code; the shared six-card settlement summary; settled
+Tipster ID or slip code; the shared six-card settlement summary; settled
 performance selected with the shared single-date/range calendar; and recent,
 win-rate or low-price ordering. Performance defaults to the previous 30
 reporting dates through today. Choosing a date range filters performance by
@@ -137,18 +158,21 @@ are not implemented here.
 | `GET /api/tipster-slips` | Public published metadata, search and performance. |
 | `GET /api/tipster-slips/fixtures` | Public scheduled fixture and market-price search; returns fixture market options, not creator picks. |
 | `GET /api/tipster-slips/{code}` | Public metadata; pick projection is permission-gated server-side. |
+| `GET /r/{tipsterId}` | Redirects a valid approved Tipster ID to the Tipster feed; an optional valid `slip` query opens that slip. It does not create member-referral attribution. |
 | `GET/POST /api/account/tipster` | Authenticated account application, creator dashboard, purchased slips, draft, purchase and payout actions. Writes require same-origin checks. |
 | `GET/POST /api/admin/tipsters` | Existing admin guard; application review, payout transitions, policy changes and moderation. |
 
 The migration adds applications and append-only application events, permanent
-profiles, mutable drafts, immutable publications/selections, account-bound
+profiles, immutable public identities, mutable drafts, immutable publications/selections, account-bound
 purchases, tipster and platform ledgers, payout requests and singleton policy
 settings. `TipsterAuditEvent`, profile identity and financial ledger rows have
 database append-only or immutable triggers. The Prisma client is generated by
 `npm run db:generate`.
 
 Verified locally for this source change: schema validation and client
-generation, TypeScript compilation, focused domain tests for price policy,
+generation, TypeScript compilation, focused Tipster ID tests covering format,
+sequence rollover, overflow, referral paths and the non-mutating identity
+migration, plus existing focused tests for price policy,
 missing odds, selection privacy projection, settlement, 60/40 splits and
 payout transitions, admin-route guard tests, the shared theme-token audit, and
 the theme SSR fixture. Staging on 16 December passed the hosted Chrome release

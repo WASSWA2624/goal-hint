@@ -1241,17 +1241,16 @@ the shared six-card component, and the removed explanatory copy is absent.
 Goal Hint's odds/date/filter controls also aligned at desktop and mobile sizes;
 390px had no horizontal overflow in light or dark mode.
 
-The production branch now tracks the candidate, but the production service
-remains at `f07606154523160d34cad2aceb7d31a2bb110ae8`. The read-only production
+At the pre-promotion checkpoint, before the owner-directed activation recorded
+below, the production branch tracked the candidate while the production service
+remained at `f07606154523160d34cad2aceb7d31a2bb110ae8`. The read-only production
 release preview found no migration inventory change. Live Best Slips API reads
-for both `period=today` and `period=yesterday` returned zero rows; today's state
-was `awaiting-publication`. The mandatory production Chrome gate requires a
-populated Best Slips cohort and cannot pass on this data. No production release
-was applied, and no production service or database was changed. The new 2–5
-archive query still returns HTTP 400 on the active production build. Retry
-promotion after the live production feed has a valid published cohort and the
-production band-query response has been corrected or the release gate accepts
-the candidate's valid response.
+for `period=today` and `period=yesterday` returned zero rows; today's state was
+`awaiting-publication`. The ordinary production Chrome gate required a
+populated Best Slips cohort and could not pass on this data. The active old build
+also returned HTTP 400 for the new 2–5 archive query. The subsequent owner
+instruction explicitly authorized activating the candidate with the empty feed;
+the activation and its exact verification are recorded below.
 
 The gate has a separate band-selection mismatch to fix before a later retry:
 its production fallback omits `oddsBand`, so the candidate resolves it to the
@@ -1262,3 +1261,27 @@ counts in whichever band is populated; do not waive the production data gate.
 Read-only checks confirmed zero rows in production's generated 5–10, 10–20,
 20–50 and 50–100 bands for both today and yesterday. The active old build returns
 HTTP 400 for the new 2–5 and Above 50 band IDs.
+
+## 17 December Tipster performance-filter production activation
+
+After the production odds-band verifier fix, staging and production both
+activated commit `421bfa6880a50c98985a9216b28afc5ef65c3630`, Next build
+`BHyz8OSolasG9gU4mGpaj`, from the same ZIP with SHA-256
+`61b9896a9bdf36aff1371cfacffc8afb370b9a6c2bdcad186ac094355ba68909`.
+Staging passed the hosted Chrome gate. Production transferred 12,411,305 bytes
+across 589 changed files, kept its migration inventory unchanged, verified all
+109 required MariaDB migrations, and activated the candidate. Receiver HTTPS
+smoke checks and build identity verification passed.
+
+Production activation followed the owner's explicit instruction to deploy
+despite the empty publication feed. The production populated-feed Chrome gate
+was not run during activation; the runbook's populated-feed requirement remains
+in place for ordinary promotions. After activation, live Playwright checks at
+390×844 and 1440×900 verified `/en/slips`, Tipster Slips as the default,
+`?source=goalhint`, band selection, the date/calendar/filter row, icon/text
+alignment and no horizontal overflow in light and dark themes. The browser
+console reported zero errors. All six production archive API band values
+returned HTTP 200 for today and yesterday. Today's five browse bands returned
+`awaiting-publication` with zero rows; yesterday's returned `generated` with
+zero rows. This is an empty but healthy UI/API response, not evidence of a
+populated slip feed. No slip was generated or published by this web deployment.

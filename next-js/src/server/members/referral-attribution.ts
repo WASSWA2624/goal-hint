@@ -1,6 +1,7 @@
 import "server-only";
 import { timingSafeEqual } from "node:crypto";
 import { referralPath, referralRules, validReferralCode } from "../../domain/referrals.ts";
+import { tipsterIdSchema } from "../../domain/tipster-id.ts";
 import type { AnalyticsConfig } from "../analytics/analytics-config.ts";
 import { cookie, readCookie, redirect } from "../http/private-http.ts";
 import { getMemberServices, type MemberServicesSource } from "./member-http.ts";
@@ -27,9 +28,16 @@ export function createReferralLinkHandler(source: MemberServicesSource = getMemb
   return async (request: Request, code: string): Promise<Response> => {
     const destination = "/en/account?view=register";
     const target = request.headers.get("sec-fetch-dest"), purpose = request.headers.get("sec-purpose") ?? request.headers.get("purpose");
-    if (!validReferralCode(code) || target && target !== "document" || purpose?.includes("prefetch")) return redirect(destination);
+    if (target && target !== "document" || purpose?.includes("prefetch")) return redirect(destination);
     try {
       const services = await source(), name = referralCookieName(services.config.production), at = now();
+      if (tipsterIdSchema.safeParse(code).success && await services.tipsters?.hasPublicId(code)) {
+        const parameters = new URLSearchParams({ source: "tipster", tipster: code });
+        const slip = new URL(request.url).searchParams.get("slip");
+        if (slip && /^TS[A-F0-9]{16}$/u.test(slip)) parameters.set("slip", slip);
+        return redirect(`/en/slips?${parameters}`);
+      }
+      if (!validReferralCode(code)) return redirect(destination);
       if (readReferralAttribution(services.config, readCookie(request, name), at) || !await services.referrals?.inviter(code)) return redirect(destination);
       return redirect(destination, [cookie(services.config, name, signReferralAttribution(services.config, code, at), referralRules.attributionMs / 1000, "Lax")]);
     } catch { return redirect(destination); }

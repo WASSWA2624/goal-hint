@@ -7,9 +7,9 @@ import { DeskHead, DeskTitle, Panel, PanelBody, PanelHead, Segmented, StatGrid }
 
 type Application = { id: string; accountId: string; status: string; nickname: string | null; payoutProvider: string | null;
   payoutPhone: string | null; payoutAccountHolder: string | null; payoutVerifiedAt: Date | null; submittedAt: Date | null;
-  decidedAt: Date | null; decisionReason: string | null; account: { phone: string | null; createdAt: Date }; profile: { code: string } | null };
+  decidedAt: Date | null; decisionReason: string | null; account: { phone: string | null; createdAt: Date }; profile: { publicIdentity: { publicId: string } | null } | null };
 type Payout = { id: string; amountUgx: number; recipient: string; provider: string; status: string; requestedAt: Date;
-  transactionRef: string | null; reason: string | null; profile: { code: string; accountId: string; application: { nickname: string | null } } };
+  transactionRef: string | null; reason: string | null; profile: { publicIdentity: { publicId: string } | null; accountId: string; application: { nickname: string | null } } };
 type Settings = { applicationsEnabled: boolean; reapplicationEnabled: boolean; applicationFeeUgx: number; freeAccessPolicy: string;
   dailyPublishLimit: number; minimumPriceUgx: number; priceIncrementUgx: number; maximumPriceUgx: number;
   tipsterShareBasisPoints: number; clearingDays: number; minimumPayoutUgx: number };
@@ -66,7 +66,7 @@ export function TipstersEditor({ initial }: { initial: Initial }) {
         const next = event.currentTarget.value; setStatus(next); void load(next).catch(() => setMessage("Unable to refresh applications."));
       }}><option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected</option><option value="suspended">Suspended</option></SelectInput></PanelHead>
         <PanelBody><CardList>{data.applications.map((application) => <Item key={application.id}>
-          <strong>{application.nickname ?? "Unnamed applicant"}{application.profile ? ` · ${application.profile.code}` : ""}</strong>
+          <strong>{application.nickname ?? "Unnamed applicant"}{application.profile?.publicIdentity ? ` · ID ${application.profile.publicIdentity.publicId}` : ""}</strong>
           <Facts><div><dt>Account phone</dt><dd>{application.account.phone ?? "Unavailable"}</dd></div>
             <div><dt>Payout provider and phone</dt><dd>{application.payoutProvider ?? "—"} · {application.payoutPhone ?? "—"}</dd></div>
             <div><dt>Account holder</dt><dd>{application.payoutAccountHolder ?? "—"}</dd></div>
@@ -84,7 +84,7 @@ export function TipstersEditor({ initial }: { initial: Initial }) {
           </ActionRow></Item>)}{!data.applications.length && <Message>No {status} applications.</Message>}</CardList></PanelBody></Panel>}
 
       {tab === "Payouts" && <Panel><PanelHead><h2>Open payout requests</h2></PanelHead><PanelBody><CardList>{data.payouts.map((payout) => <Item key={payout.id}>
-        <strong>{payout.profile.application.nickname ?? "Tipster"} · {payout.profile.code} · {money(payout.amountUgx)}</strong>
+        <strong>{payout.profile.application.nickname ?? "Tipster"} · ID {payout.profile.publicIdentity?.publicId ?? "Unavailable"} · {money(payout.amountUgx)}</strong>
         <Facts><div><dt>Recipient</dt><dd>{payout.provider} · {payout.recipient}</dd></div><div><dt>Status</dt><dd>{payout.status}</dd></div>
           <div><dt>Requested</dt><dd>{new Date(payout.requestedAt).toLocaleString("en-UG")}</dd></div></Facts>
         <TextInput label="Reason or provider transaction reference" value={payout.status === "processing" ? transactionRef : reason}

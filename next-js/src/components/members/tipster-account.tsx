@@ -5,11 +5,12 @@ import styled from "styled-components";
 import { AccountPanel, AccountSectionActions } from "./account-workspace";
 import { Button, ButtonLink, SelectInput, TextInput, TextLink } from "@/components/ui/controls";
 import { formatPhone, normalizePhone } from "@/domain/phone";
+import { tipsterReferralPath, tipsterSlipReferralPath } from "@/domain/tipster-id";
 import { media } from "@/styles/theme";
 
 type Application = { status: string; nickname?: string | null; payoutProvider?: "mtn" | "airtel" | null; payoutPhone?: string | null;
   payoutAccountHolder?: string | null; payoutVerifiedAt?: string | null; decisionReason?: string | null };
-type Dashboard = { application: Application; profile: { code: string } | null; drafts: { id: string; code: string; updatedAt: string }[];
+type Dashboard = { application: Application; profile: { id: string } | null; drafts: { id: string; code: string; updatedAt: string }[];
   slips: { code: string; status: string; priceUgx: number; totalOdds: number | null; selectionCount: number; publishedAt: string | null }[];
   earnings: { pendingUgx: number; availableUgx: number; paidOutUgx: number; reservedUgx: number } | null;
   payouts: { id: string; amountUgx: number; provider: string; status: string; requestedAt: string; transactionRef: string | null; reason: string | null }[];
@@ -47,9 +48,9 @@ export function PurchasedTipsterSlips() {
   }, []);
   if (!purchases?.length) return null;
   return <AccountPanel title="My Purchased Slips"><List>{purchases.map(slip => <Row key={slip.id}>
-    <span><strong>{slip.tipsterNickname} · {slip.tipsterCode}</strong><br />{slip.code} · {slip.selectionCount} selections · {slip.status}
+    <span><strong>{slip.tipsterNickname} · Tipster ID {slip.tipsterCode}</strong><br />{slip.code} · {slip.selectionCount} selections · {slip.status}
       {slip.providerTransactionId && <><br />Flutterwave receipt {slip.providerTransactionId}</>}</span>
-    <TextLink href={`/en/slips?source=tipster&slip=${slip.code}`}>Open purchased slip</TextLink>
+    <TextLink href={tipsterSlipReferralPath(slip.tipsterCode, slip.code)}>Open purchased slip</TextLink>
   </Row>)}</List></AccountPanel>;
 }
 
@@ -98,9 +99,15 @@ export function TipsterAccount() {
   }
   async function copySalesLink() {
     const slip = data?.slips.find(item => item.status === "published");
-    if (!slip) return;
-    const url = new URL(`/en/slips?source=tipster&slip=${slip.code}`, window.location.origin).toString();
+    if (!slip || !data?.profile) return;
+    const url = new URL(tipsterSlipReferralPath(data.profile.id, slip.code), window.location.origin).toString();
     try { await navigator.clipboard.writeText(url); setNotice("Tipster Slip link copied."); }
+    catch { setNotice(url); }
+  }
+  async function copyTipsterLink() {
+    if (!data?.profile) return;
+    const url = new URL(tipsterReferralPath(data.profile.id), window.location.origin).toString();
+    try { await navigator.clipboard.writeText(url); setNotice("Tipster referral link copied."); }
     catch { setNotice(url); }
   }
   async function deleteDraft(id: string) {
@@ -133,11 +140,12 @@ export function TipsterAccount() {
   const earnings = data.earnings;
   return <PanelStack aria-busy={busy || undefined}>
     {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
-    <AccountPanel title={`${application.nickname ?? "Tipster"} · ${data.profile.code}`}>
+    <AccountPanel title={`${application.nickname ?? "Tipster"} · ID ${data.profile.id}`}>
       <Grid><div><strong>Publication allowance</strong><p>{data.allowance?.publishedToday ?? 0} of {data.allowance?.dailyLimit ?? 3} published today</p></div>
         <div><strong>Payout details</strong><p>{application.payoutProvider?.toUpperCase()} · {application.payoutPhone ? formatPhone(application.payoutPhone) : "Not set"}</p>
           <Fine>{application.payoutVerifiedAt ? "Verified" : "Waiting for admin verification"}</Fine></div></Grid>
       <AccountSectionActions><ButtonLink href="/en/builder?mode=manual">Manual Build</ButtonLink>
+        <Button type="button" variant="secondary" onClick={() => void copyTipsterLink()}>Copy Tipster referral link</Button>
         {data.slips.some(slip => slip.status === "published") && <Button type="button" variant="secondary" onClick={() => void copySalesLink()}>Copy latest sale link</Button>}</AccountSectionActions>
     </AccountPanel>
     <AccountPanel title="Public and payout details"><form onSubmit={submitApplication}>

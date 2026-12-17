@@ -2095,11 +2095,19 @@ model TipsterProfile {
   createdAt     DateTime @db.DateTime(3)
   application   TipsterApplication @relation(fields: [applicationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   account       MemberAccount @relation(fields: [accountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  publicIdentity TipsterPublicIdentity?
   slips         TipsterSlip[]
   ledger        TipsterLedgerEntry[]
   payouts       TipsterPayoutRequest[]
 
   @@index([code])
+}
+
+model TipsterPublicIdentity {
+  profileId String @id @db.Char(36)
+  publicId  String @unique @db.Char(6)
+  createdAt DateTime @db.DateTime(3)
+  profile   TipsterProfile @relation(fields: [profileId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 }
 
 // Draft JSON is mutable. Published terms and picks live in a separate append-only publication snapshot.

@@ -14,7 +14,7 @@ type MarketOption = { marketFamily: MarketFamily; outcome: string; odds: number 
 type Fixture = { id: string; kickoff: string | null; home: string; away: string; competition: string; prices: MarketOption[] };
 type Pick = { fixtureId: string; kickoffAt: string; homeTeam: string; awayTeam: string; competition: string;
   marketFamily: MarketFamily; outcome: string; line: number | null; oddsDecimal: number | null };
-type Data = { application: { status: string }; profile: { code: string } | null; drafts: { id: string; code: string; updatedAt: string }[];
+type Data = { application: { status: string }; profile: { id: string } | null; drafts: { id: string; code: string; updatedAt: string }[];
   allowance: { publishedToday: number; dailyLimit: number } | null; pricing: { minimumPriceUgx: number; maximumPriceUgx: number; priceIncrementUgx: number } | null };
 const marketTitle: Record<MarketFamily, string> = { "match-result": "Match result", "double-chance": "Double chance",
   "total-goals": "Total goals", "both-teams-to-score": "Both teams to score" };
@@ -150,7 +150,7 @@ export function TipsterManualBuilder({ draftId: initialDraftId }: { draftId?: st
 
   return <form onSubmit={saveDraft} aria-busy={busy || loading || undefined}>
     <BuilderGrid>
-      <CriteriaPanel><Inline><div><strong>{account.application.status === "approved" ? `Tipster ${account.profile.code}` : "Tipster access"}</strong>
+      <CriteriaPanel><Inline><div><strong>{account.application.status === "approved" ? `Tipster ID ${account.profile.id}` : "Tipster access"}</strong>
         <p>{account.allowance?.publishedToday ?? 0} of {account.allowance?.dailyLimit ?? 3} published today</p></div>
         {draftCode && draftCode.startsWith("TS") && !draftId && <Button type="button" variant="secondary" onClick={() => void copyShareLink()}>Copy sale link</Button>}
       </Inline></CriteriaPanel>

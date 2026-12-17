@@ -5679,3 +5679,12 @@ verifier fallback also defaults to 2–5,
 which automatic publication excludes; update the verifier to validate a
 populated supported band without lowering the cohort requirement. See
 [release record](../../implementation-docs/deployment-and-version-control.md#17-december-tipster-performance-filter-staging-release).
+
+Follow-up on 17 December: commit `421bfa6880a50c98985a9216b28afc5ef65c3630`
+fixes the verifier's band probing while retaining its populated-feed
+requirement, and is active on both staging and production. Staging passed the
+hosted Chrome gate. Production was activated at the owner's instruction
+without the populated-feed gate; the receiver smoke checks and manual live
+browser checks passed, but production still has zero slips for today. All six
+archive API band values return HTTP 200, and the empty UI shows the expected
+`awaiting-publication` state. See the [production activation record](../../implementation-docs/deployment-and-version-control.md#17-december-tipster-performance-filter-production-activation).

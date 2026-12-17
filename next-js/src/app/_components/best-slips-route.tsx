@@ -24,6 +24,7 @@ import { gateBestSlips } from "@/server/slips/slip-preview";
 import { bestSlipsMetadata } from "@/server/seo/metadata";
 import { getDiscoveryPolicy } from "@/server/seo/policy";
 import { isDocumentRequest } from "@/server/seo/read-status";
+import { tipsterIdSchema } from "@/domain/tipster-id";
 import { getShellDate, PublicShell } from "./public-shell";
 import { SlipSourceSwitch, TipsterSlips } from "@/components/slips/tipster-slips";
 
@@ -64,9 +65,11 @@ export function createBestSlipsRoute({ read = readBestSlipsBrowseSnapshot, acces
         "probMin", "probMax", "matchesMin", "matchesMax"].some(key => values[key] !== undefined);
       if (values.source === "tipster" || values.source === undefined && !hasGoalHintFilters) {
         const code = typeof values.slip === "string" && /^TS[A-F0-9]{16}$/u.test(values.slip) ? values.slip : undefined;
+        const tipsterId = typeof values.tipster === "string" && tipsterIdSchema.safeParse(values.tipster).success ? values.tipster : undefined;
         return <PublicShell locale={locale} today={today} current="best-slips" app compact>
           <SlipSourceSwitch tipsterSelected />
-          <TipsterSlips locale={locale} today={today} {...(code ? { initialCode: code } : {})} />
+          <TipsterSlips locale={locale} today={today} {...(code ? { initialCode: code } : {})}
+            {...(tipsterId ? { initialTipsterId: tipsterId } : {})} />
         </PublicShell>;
       }
       const viewer = await timedRequestPhase("access", access).catch(() => ({ tier: "free", signedIn: false, mode: "free" } as const));

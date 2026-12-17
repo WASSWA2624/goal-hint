@@ -80,6 +80,12 @@ band APIs returned HTTP 200 with zero rows and `awaiting-publication`. The
 missed pre-match plan was absent, so `--recover-day` could not replay it; the
 current-slot run did not bypass the missing forecasts or price checks.
 
+The subsequent read-only same-day `--recover-day` preview returned unavailable
+because no sealed plan had been recorded for the missed daily window. It
+appended nothing. The 17 December web release fixes the new browse-band API
+values but does not generate data; all five browse bands still have zero rows
+for today. No forecast, exact-price or publication checks were bypassed.
+
 Separately, production Matches had returned HTTP 503 for pages containing
 three Dixon–Coles forecast records. Their stored seals and market rows were
 valid, but the older web and publisher readers rejected the newer forecast

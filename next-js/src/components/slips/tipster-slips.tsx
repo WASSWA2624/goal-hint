@@ -9,6 +9,7 @@ import { DateStrip } from "@/components/match/feed-dates";
 import { PerformanceSummary } from "@/components/performance/performance-summary";
 import { addReportingDays, type ReportingDate } from "@/domain/calendar";
 import { memberAuthPath } from "@/domain/member-navigation";
+import { tipsterSlipReferralPath, type TipsterId } from "@/domain/tipster-id";
 import { CriteriaPanel, Note, SlipList, SlipStack } from "./slip-styles";
 import { media } from "@/styles/theme";
 import { focusRing } from "@/components/ui/filter-chrome";
@@ -80,14 +81,15 @@ export function SlipSourceSwitch({ tipsterSelected }: { tipsterSelected: boolean
   </SourceTabs>;
 }
 
-export function TipsterSlips({ initialCode, locale, today }: { initialCode?: string; locale: string; today: ReportingDate }) {
-  const [query, setQuery] = useState(""), [dates, setDates] = useState(() => ({ from: addReportingDays(today, -29), to: today }));
+export function TipsterSlips({ initialCode, initialTipsterId, locale, today }: { initialCode?: string; initialTipsterId?: TipsterId; locale: string; today: ReportingDate }) {
+  const [query, setQuery] = useState(initialTipsterId ?? ""), [dates, setDates] = useState(() => ({ from: addReportingDays(today, -29), to: today }));
   const [sort, setSort] = useState("recent"), [status, setStatus] = useState<SlipStatus>("all");
   const [page, setPage] = useState<Page | null>(null), [activeCode, setActiveCode] = useState(initialCode ?? null);
   const [detail, setDetail] = useState<Detail | null>(null), [feedLoading, setFeedLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(Boolean(initialCode)), [error, setError] = useState<string | null>(null);
   const [nextCursor, setNextCursor] = useState<string | null>(null), [payerRoute, setPayerRoute] = useState("registered");
   const [paymentBusy, setPaymentBusy] = useState(false), [paymentError, setPaymentError] = useState<string | null>(null);
+  const [shareNotice, setShareNotice] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -137,6 +139,20 @@ export function TipsterSlips({ initialCode, locale, today }: { initialCode?: str
     setPaymentError(null); setDetailLoading(true); setActiveCode(code);
   }
 
+  async function shareSlip(slip: Slip) {
+    const url = new URL(tipsterSlipReferralPath(slip.tipsterCode, slip.code), window.location.origin).toString();
+    const title = `${slip.tipsterNickname} Tipster Slip`;
+    const text = `Tipster ID: ${slip.tipsterCode}`;
+    try {
+      if (navigator.share) await navigator.share({ title, text, url });
+      else { await navigator.clipboard.writeText(`${text}\n${url}`); setShareNotice("Slip link copied with the Tipster ID."); }
+    } catch (issue) {
+      if (issue instanceof DOMException && issue.name === "AbortError") return;
+      try { await navigator.clipboard.writeText(`${text}\n${url}`); setShareNotice("Slip link copied with the Tipster ID."); }
+      catch { setShareNotice(url); }
+    }
+  }
+
   async function buy(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (!detail) return;
     setPaymentBusy(true); setPaymentError(null);
@@ -167,7 +183,7 @@ export function TipsterSlips({ initialCode, locale, today }: { initialCode?: str
     finally { setPaymentBusy(false); }
   }
 
-  const returnTo = activeCode ? `/en/slips?source=tipster&slip=${activeCode}` : "/en/slips?source=tipster";
+  const returnTo = activeCode ? `/en/slips?source=tipster${initialTipsterId ? `&tipster=${initialTipsterId}` : ""}&slip=${activeCode}` : "/en/slips?source=tipster";
   const displayedDetail = detail?.code === activeCode ? detail : null;
   const visibleSlips = status === "all" ? page?.slips ?? [] : (page?.slips ?? []).filter(slip => slip.status === status);
   const summaryCounts = page ? {
@@ -184,7 +200,7 @@ export function TipsterSlips({ initialCode, locale, today }: { initialCode?: str
       onResult={result => setStatus(result ?? "all")} disabled={!page} />
     <CriteriaPanel>
       <Stack $gap="sm">
-        <TextInput label="Search tipster or slip" value={query} onChange={event => setQuery(event.target.value)} placeholder="Nickname, tipster code or slip code" />
+        <TextInput label="Search tipster or slip" value={query} onChange={event => setQuery(event.target.value)} placeholder="Nickname, Tipster ID or slip code" />
         <PerformanceToolbar><DateStrip locale={locale} today={today} from={dates.from} to={dates.to} compactControls label="Tipster performance dates"
           onDatesChange={(from, to) => { if (activeCode) setDetailLoading(true); setDates({ from, to }); }}
           filters={<SortControl><SelectInput label="Sort slips" value={sort} onChange={event => setSort(event.target.value)}>
@@ -193,7 +209,7 @@ export function TipsterSlips({ initialCode, locale, today }: { initialCode?: str
       </Stack>
     </CriteriaPanel>
     {displayedDetail && <DetailPanel aria-label={`Tipster slip ${displayedDetail.code}`}>
-      <CardTop><Identity><strong>{displayedDetail.tipsterNickname} · {displayedDetail.tipsterCode}</strong><span>Slip {displayedDetail.code}</span></Identity>
+      <CardTop><Identity><strong>{displayedDetail.tipsterNickname} · Tipster ID {displayedDetail.tipsterCode}</strong><span>Slip {displayedDetail.code}</span></Identity>
         <Button type="button" variant="quiet" onClick={() => { setActiveCode(null); setDetail(null); setDetailLoading(false); setPaymentError(null); }}>Close</Button></CardTop>
       <Meta><span>{new Date(displayedDetail.publishedAt).toLocaleString("en-UG", { dateStyle: "medium", timeStyle: "short" })}</span>
         <span>{displayedDetail.selectionCount} selections</span><span>{displayedDetail.totalOdds ? `Total odds ${displayedDetail.totalOdds.toFixed(2)}` : "Odds unavailable"}</span>
@@ -227,20 +243,22 @@ export function TipsterSlips({ initialCode, locale, today }: { initialCode?: str
     </DetailPanel>}
     {page?.performances?.length ? <CriteriaPanel><Stack $gap="sm"><h2>Tipster performance</h2><PerformanceList>
       {page.performances.map(person => <PerformanceRow key={person.tipsterCode}>
-        <strong>{person.tipsterNickname} · {person.tipsterCode}</strong><span>{person.winRate === null ? "No settled slips" : `${person.winRate}% win rate`}</span>
+        <strong>{person.tipsterNickname} · Tipster ID {person.tipsterCode}</strong><span>{person.winRate === null ? "No settled slips" : `${person.winRate}% win rate`}</span>
         <span>{person.won} won / {person.settledCount} settled</span><span>{person.averageTotalOdds === null ? "Odds unavailable" : `Avg odds ${person.averageTotalOdds.toFixed(2)} · ${person.oddsSampleSize} slips`}</span>
       </PerformanceRow>)}
     </PerformanceList></Stack></CriteriaPanel> : null}
     {error && <CriteriaPanel role="alert"><p>{error}</p></CriteriaPanel>}
     {page && <SlipList>{visibleSlips.map(slip => <Card key={slip.code}>
-      <CardTop><Identity><strong>{slip.tipsterNickname} · {slip.tipsterCode}</strong><span>Slip {slip.code}</span></Identity>
+      <CardTop><Identity><strong>{slip.tipsterNickname} · Tipster ID {slip.tipsterCode}</strong><span>Slip {slip.code}</span></Identity>
         <strong>{slip.priceUgx === 0 ? "Free" : money(slip.priceUgx)}</strong></CardTop>
       <Meta><span>{new Date(slip.publishedAt).toLocaleString("en-UG", { dateStyle: "medium", timeStyle: "short" })}</span>
         <span>{slip.selectionCount} selections</span><span>{slip.totalOdds === null ? "Odds unavailable" : `Total odds ${slip.totalOdds.toFixed(2)}`}</span><span>{slip.status}</span></Meta>
-      <Button type="button" variant="secondary" onClick={() => openSlip(slip.code)}>{slip.priceUgx === 0 ? "Open free slip" : `View slip · ${money(slip.priceUgx)}`}</Button>
+      <Inline><Button type="button" variant="secondary" onClick={() => openSlip(slip.code)}>{slip.priceUgx === 0 ? "Open free slip" : `View slip · ${money(slip.priceUgx)}`}</Button>
+        <Button type="button" variant="quiet" onClick={() => void shareSlip(slip)}>Share · ID {slip.tipsterCode}</Button></Inline>
     </Card>)}</SlipList>}
     {!feedLoading && page && visibleSlips.length === 0 && <CriteriaPanel role="status"><p>{page.slips.length ? `No ${status} Tipster Slips match this search.` : "No Tipster Slips have been published for this search yet."}</p></CriteriaPanel>}
     {(feedLoading || detailLoading) && <p role="status">Loading Tipster Slips…</p>}
+    {shareNotice && <CriteriaPanel role="status"><p>{shareNotice}</p></CriteriaPanel>}
     {nextCursor && <Button type="button" variant="secondary" disabled={feedLoading} onClick={() => void loadMore()}>Load more</Button>}
   </SlipStack>;
 }
