@@ -1315,35 +1315,48 @@ Goal Hint slip was generated or published as part of this activation.
 
 ## 17 December Manual Builder and Tipster Slips release
 
-Staging and production activated web commit
-`b909793b5246e2ae108b52d0cb0021fd8f9e74b3`, Next build
-`TnJyIz5msI_N3gsumEOB2`, from the same 46,735,826-byte archive. Its SHA-256 is
-`8210d2484110a5b63682cf8feabc2c588048d5ba6a866ab7f5a074aaae2fa246`. The
-standalone build was reused from `499fcda3` because the follow-up commit only
-corrected the release browser check for the shared `tab` role. Both receivers
-reported no migration inventory change and verified all 110 required MariaDB
-migrations.
+Staging and production activated web source commit
+`21fb3211dfb938962917892fd686e767ea3ff5b4`, Next build
+`-hzzCYALkPez7lWZo5jYQ`, from the same 46,776,585-byte archive. Its SHA-256 is
+`1F910EB2EDC85B639F556F4EC0BE6B455130C7207A6604C755BFDEA513063596`. The
+standalone package build completed successfully. Both receivers reported no
+migration inventory change and verified all 110 required MariaDB migrations.
 
-Staging transferred 3,728,929 bytes across 291 files and passed the hosted
-Chrome gate with zero page errors. It verified Matches, the Tipster-to-Goal-Hint
-navigation and history return, the empty staging archive, and a cold
-`?source=goalhint` load. Staging has no fixture coverage or approved odds.
+Staging transferred 11,934,179 bytes across 401 files and passed the hosted
+Chrome gate with zero page errors. Matches returned the expected zero-coverage
+state, Best Slips reported that odds were not approved, and route navigation
+and history completed. The staging preview after activation found zero added,
+changed or obsolete files for the exact release commit.
 
-Production transferred the same delta and activated under the owner's explicit
-instruction after staging passed. The populated-feed Chrome gate was not run:
-read-only checks found zero rows in all five Best Slips bands (`5-10`, `10-20`,
-`20-50`, `above-50`, `2-5`) for today and yesterday. Today returned
-`awaiting-publication`; yesterday returned `generated` with zero rows. The
-receiver verified HTTPS and build identity. Post-deployment requests for
-`/en/matches`, `/en/slips`, `/en/slips?source=goalhint` and
-`/en/builder?mode=manual` returned HTTP 200 with the new build identity. A
-browser check confirmed both Slips tabs, the signed-out Manual Build prompt, and
-no horizontal overflow at 390px. The signed-out tipster endpoint returned 403
-as expected. Authenticated creator, purchase, webhook and payout journeys were
-not exercised; no slip was generated or published by this release.
+Production's normal populated-feed Chrome gate was run. It rejected the
+candidate with `production-best-slips-cohort-uncovered`: the tested Best Slips
+date and odds cohorts had no published rows. Today was
+`awaiting-publication`; yesterday was `generated` with zero rows in all five
+browse bands. Matches loaded all 108 available rows across three pages with
+ready performance counts, APIs returned HTTP 200, and Chrome reported zero
+page errors. The receiver restored the previous build after the gate rejection;
+a read-only release preview confirmed `b909793b5246` remained active.
 
-The focused match-card and slip tests, Tipster/slip domain tests, typecheck and
-targeted ESLint passed. The full `npm run check` did not complete: its `npm
-test` phase reported failures in unrelated account/admin, Best Slips and test
-loader cases, and it was stopped before `test:scripts` and the final build step.
-The deployment package's standalone build completed successfully.
+The requested production activation then proceeded under the owner's explicit
+empty-feed direction, without claiming that the populated-feed gate passed.
+Production transferred the same 11,934,179-byte delta across 401 files. The
+receiver verified the build identity, HTTPS smoke checks and all 110 required
+migrations. Post-deployment HTTPS returned HTTP 200 for `/en/slips`,
+`/en/slips?source=tipster`, `/en/slips?source=goalhint` and
+`/en/builder?mode=manual`; `/api/account/tipster` returned the expected 403,
+and `/api/tipster-slips` and `/api/best-slips?period=today` returned HTTP 200.
+A read-only production preview found zero file changes for the activated
+commit. The production populated-feed Chrome gate remains unpassed. No slip was
+generated or published by this web release; authenticated creator, purchase,
+webhook and payout journeys remain unverified.
+
+Local verification passed 105 focused Tipster, Builder and slip tests,
+typecheck, ESLint, theme rendering, and server-rendered acceptance checks. The
+manual Builder browser check passed at 320, 360, 390, 430, 768, 1024 and
+1440px in both themes, with exact four-place odds and no horizontal overflow;
+see [`verify-tipster-manual-browser.mjs`](../next-js/scripts/verify-tipster-manual-browser.mjs).
+An earlier full `npm run check` attempt did not complete: its `npm test` phase
+reported failures in unrelated account/admin, Best Slips and test-loader cases,
+and it was stopped before `test:scripts` and the final build step. The focused
+checks listed above and the deployment package's standalone build completed
+successfully after the final code changes.
