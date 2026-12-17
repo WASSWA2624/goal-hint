@@ -15,7 +15,8 @@ import type { SlipHeaderPublication } from "../slip-header-meta";
 import { slipHeaderState } from "../slip-header-outcome";
 
 export type DesktopSlipDisclosureProps = {
-  totalOdds: string; averageProbability: number; estimatedProbability?: number | undefined; selectionCount: number; index: number; locale: string;
+  totalOdds: string; averageProbability: number | null; estimatedProbability?: number | undefined; selectionCount: number; index: number; locale: string;
+  statusLabel?: string;
   initiallyOpen?: boolean; collapsible?: boolean; showRank?: boolean; slipId?: string; headingId?: string; children: ReactNode; headerAction?: ReactNode;
   outcome?: SlipResultView["outcome"]; status?: SlipStatus;
 } & SlipHeaderPublication;

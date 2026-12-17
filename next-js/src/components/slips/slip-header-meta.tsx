@@ -52,11 +52,11 @@ const slipStatusTones = {
   won: "correct", lost: "incorrect", void: "void", cancelled: "paused",
 } satisfies Record<SlipStatus, StatusTone>;
 
-export function SlipStatusBadge({ outcome, status = outcome, locale }: { outcome: SlipResultView["outcome"]; status?: SlipStatus; locale: string }) {
+export function SlipStatusBadge({ outcome, status = outcome, locale, label }: { outcome: SlipResultView["outcome"]; status?: SlipStatus; locale: string; label?: string }) {
   const m = createMessages(locale);
   return <StatusBadge $tone={slipStatusTones[status]} data-slip-status data-slip-outcome={outcome} data-slip-status-value={status}>
     <VisuallyHidden>{m.text("slips.header.status")}: </VisuallyHidden>
     {status === "in-progress" && <ProgressDot data-slip-progress-dot aria-hidden="true" />}
-    <span data-status-full>{m.text(`slips.header.${status}`)}</span>
+    <span data-status-full>{label ?? m.text(`slips.header.${status}`)}</span>
   </StatusBadge>;
 }

@@ -37,6 +37,8 @@ export type DesktopMatchRowProps = Readonly<{
   odds?: ReactNode; probability?: ReactNode; probabilityInMarket?: boolean; hideMetrics?: boolean; analysisHref?: string; analysisLabel?: string;
   /** One access action replaces all private prediction fields on a locked row. */
   predictionAction?: ReactNode;
+  /** Contextual action in the existing status column, such as Manual Build selection. */
+  statusAction?: ReactNode;
   headingLevel?: 2 | 3 | 4; titleNote?: string; position?: number;
   matchState?: string; savedScore?: boolean; scoreDescription?: string; regulationOnly?: boolean;
   details?: ReactNode; pickState?: string; interactive?: boolean; clockInBadge?: boolean; compactMatch?: boolean;
@@ -49,7 +51,7 @@ export type DesktopMatchRowProps = Readonly<{
 
 /** One approved desktop match row for live feed records and immutable slip selections. */
 export function DesktopMatchRow({ fixtureId, locale, kickoffAt, homeTeam, awayTeam, competition, status, score, shootout, liveClock,
-  outcome, awaitingResult = false, market, pick, pickOdd, marketFamily, marketDescription, odds, probability, predictionAction, analysisHref, analysisLabel, headingLevel = 4, titleNote, position,
+  outcome, awaitingResult = false, market, pick, pickOdd, marketFamily, marketDescription, odds, probability, predictionAction, statusAction, analysisHref, analysisLabel, headingLevel = 4, titleNote, position,
   matchState: suppliedMatchState, savedScore = false, scoreDescription: suppliedScoreDescription, regulationOnly = false, details,
   pickState, eagerLogos = false, offline = false, preview = false, messages, datePrefix, interactive = true, clockInBadge = false, compactMatch = false,
   exactSettlement, probabilityInMarket = false, hideMetrics = false, kickoffPassed = false, feedGrouping, copyActions = false }: DesktopMatchRowProps) {
@@ -140,9 +142,9 @@ export function DesktopMatchRow({ fixtureId, locale, kickoffAt, homeTeam, awayTe
       {!probabilityInMarket && <span data-row-probability id={`${id}-probability`}><span data-number-label data-row-number-label aria-hidden="true">{m.text("match.columns.probabilityCompact")}:</span><VisuallyHidden>{m.text("slips.probability")}: </VisuallyHidden><strong>{probability}</strong></span>}
     </>}
     </>}
-    <span data-row-status id={`${id}-status`}><MatchStatus status={status} outcome={outcome} messages={m} awaitingResult={awaitingResult} kickoffPassed={kickoffPassed} exactSettlement={exactSettlement}
+    <span data-row-status id={`${id}-status`}>{statusAction ?? <MatchStatus status={status} outcome={outcome} messages={m} awaitingResult={awaitingResult} kickoffPassed={kickoffPassed} exactSettlement={exactSettlement}
       snapshot={matchState === "snapshot"} offline={offline} compactMatch={compactMatch} fullExtraTimeLabel={feedGrouping !== undefined}
-      {...(clockInBadge ? { liveClock: clock, desktopClock: true } : {})} /></span>
+      {...(clockInBadge ? { liveClock: clock, desktopClock: true } : {})} />}</span>
     {details && <div data-row-details id={`${id}-details`}>{details}</div>}
     {detailsHref && <Link data-row-analysis data-match-analysis-link href={detailsHref} prefetch={false}
       aria-label={analysisLabel ? `${analysisLabel}: ${title}` : m.text("match.analysisLabel", { home, away })} aria-describedby={descriptionIds}

@@ -97,6 +97,18 @@ Owner moderation can hide or suspend it while preserving confirmed buyer
 access. The default allowance is three publications per Africa/Kampala day;
 the profile lock prevents concurrent requests from bypassing the cap.
 
+Manual Build uses the shared Matches `MatchCard` and kickoff grouping. Its
+conditional `statusAction` and `manualSelection` props are confined to that
+context; Matches still shows the original Upcoming badge, copies and suggested
+prediction. The reused market-dialog frame provides one radio choice across
+the supported families, and its Apply action updates the draft atomically.
+`SlipCardSummary` supplies the existing expandable review header and the
+selected fixture rows reuse `MatchCard`. The existing account API handles
+draft persistence and publication. Probabilities are not stored in draft or
+Tipster publication records; the UI shows an exact current feed probability
+when available and otherwise states that it is unavailable. Favourites and
+personalized Tipster ranking remain unimplemented; see [plan 315](../next-js/dev-plan/315-tipster-discovery-favourites-ranking.md).
+
 ## Discovery, privacy and settlement
 
 `/en/slips` retains its existing Goal Hint Slips source. Tipster Slips is the
@@ -117,6 +129,15 @@ responses are private no-store. A copied URL never grants paid access. The six
 status totals in this feed describe slips currently loaded for its search.
 Non-recent sorting is limited to the first
 40-result response.
+
+In the current UI, locked slip details show the shared slip summary, public
+metadata, a neutral locked state and purchase controls. The client renders the
+selection list only when the authenticated detail response is unlocked. Paid
+buyers receive selection text and copy controls; public list and detail pages
+do not expose a buyer Share action. Creator sale-link copying remains on the
+approved Tipster's Manual Build screen. Paid selections still use the
+Tipster-specific published snapshot data; per-pick probabilities and crest
+URLs are not part of that stored response and are shown as unavailable.
 
 Slip and creator performance comes from the existing result settlement
 function and the immutable published selections. A definitive losing leg loses

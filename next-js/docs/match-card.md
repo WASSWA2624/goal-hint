@@ -31,6 +31,13 @@ selection. Feed fixtures are passed directly through the existing `MatchCard`
 projection; they are never converted into artificial slip selections or a
 manufactured forecast distribution.
 
+Manual Build supplies two optional contextual values to this same card:
+`statusAction` replaces the status badge in the existing action slot, and
+`manualSelection` replaces the app-suggested prediction with the creator's
+chosen market, pick, odds and probability. `showCopyActions={false}` hides the
+feed copy controls in that context. With those props absent, `/en/matches`
+retains its normal Upcoming badge, copy controls and prediction projection.
+
 Matches uses Joined Cards and Banded Ledger as full-width sections. Kickoff sections own the exact date and time with a decorative clock, while league sections own the league logo, name, country flag and country name. Cards display the remaining context. Grouped phone cards place the market at the left, the method icon and emphasized pick and probability in the middle, and the odds at the right edge shared by the status. Kickoff and status use larger text in both layouts. Desktop status uses a flat label. Matches uses one layout subscription for all sections.
 
 Below 48rem, Matches cards in both groupings and slip legs use 4px vertical gaps between card sections, metadata lines and team rows. In kickoff groups, the league sits at the bottom of the status row. Kickoff-grouped Matches cards and slip legs extend the home copy target above its team row and the away target below its row. Their cards use 20px of bottom padding before a match divider. Consecutive kickoff groups have a 32px gap. On Matches, the larger, bolder scores share a column inset near the odds colon, including in scored fixtures without odds. Dated Predictions uses the base shared card spacing.

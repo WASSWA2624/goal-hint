@@ -61,6 +61,10 @@ export type MatchCardProps = {
   lockedPrediction?: boolean;
   /** Slip previews can expose public fixture copying independently of analysis navigation. */
   showCopyActions?: boolean;
+  /** Replace the standard Upcoming/result badge in this card's existing status slot. */
+  statusAction?: ReactNode;
+  /** A creator-selected pick replaces the suggested prediction while a manual slip is reviewed. */
+  manualSelection?: Readonly<{ market: string; pick: string; odds: number | null; probability: number | null }>;
   signedIn?: boolean;
   analysisSlug: string;
   analysisRevision?: string | undefined;
@@ -506,6 +510,15 @@ const Result = styled.span`
   }
 `;
 
+const StatusAction = styled.span`
+  position: relative;
+  z-index: var(--gh-layer-raised);
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-inline-size: 0;
+`;
+
 const Open = styled(Link)`
   position: absolute;
   inset: 0;
@@ -644,7 +657,7 @@ function DesktopCard(props: ComponentProps<typeof DesktopMatchRow>) {
 
 function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, analysisRevision, markets, publishedMarket = false, selectedFamily, locale: requestedLocale,
   headingLevel = 2, eagerLogos = false, position, phoneFeed = false, feedGrouping, titleNote, offline = false, snapshotPick, lockedPrediction = false,
-  signedIn = false, interactive = true, accessReturnTo, kickoffPassed = false, showCopyActions = phoneFeed && interactive }: MatchCardProps) {
+  signedIn = false, interactive = true, accessReturnTo, kickoffPassed = false, showCopyActions = phoneFeed && interactive, statusAction, manualSelection }: MatchCardProps) {
   const locale = resolveLocale(requestedLocale);
   const messages = createMessages(locale);
   const titleId = `gh-match-${useId()}`;
@@ -756,9 +769,11 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
   </NoRecommendedPick> : null;
   const pickState = gated ? "locked" : !prediction ? "none" : settledOutcome(outcome) ? "settled" : "open";
   if (desktop) {
-    const marketDescription = offline ? "Predictions are unavailable in the saved view."
-      : gated ? messages.text("paywall.card")
-      : forecastDescription ?? absenceTitle ?? reason ?? undefined;
+    const marketDescription = manualSelection
+      ? `Tipster pick: ${manualSelection.market} · ${manualSelection.pick} · ${manualSelection.probability === null ? "Probability unavailable" : messages.number(manualSelection.probability, { style: "percent", maximumFractionDigits: 0 })} · ${manualSelection.odds === null ? "Odds unavailable" : `Odds ${manualSelection.odds.toFixed(2)}`}`
+      : offline ? "Predictions are unavailable in the saved view."
+        : gated ? messages.text("paywall.card")
+          : forecastDescription ?? absenceTitle ?? reason ?? undefined;
     const publication = !phoneFeed && prediction && [sourceName,
       prediction.provisional ? messages.text("match.provisional") : null,
       prediction.publishedAt !== null ? `${messages.text("match.published")}: ${messages.reportingInstant(prediction.publishedAt)}` : null].filter(Boolean).join(" · ");
@@ -772,27 +787,29 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
       regulationOnly={regulationOnly} compactMatch={phoneFeed} {...(scoreDescription ? { scoreDescription } : {})}
       outcome={offline ? "unavailable" : outcome} awaitingResult={awaitingResult} kickoffPassed={kickoffPassed} headingLevel={headingLevel} pickState={pickState}
       exactSettlement={exactSettlement}
+      {...(statusAction ? { statusAction } : {})}
       {...(position !== undefined ? { position } : {})} {...(titleNote ? { titleNote } : {})}
       {...(!offline && interactive && !gated ? { analysisHref: detailHref } : {})}
       {...(unlockAction ? { predictionAction: unlockAction } : {})}
       {...(snapshotPick ? { matchState: "snapshot", savedScore: true } : {})}
       offline={offline} interactive={interactive && !feedLocked} eagerLogos={eagerLogos} {...(!gated && !offline ? { marketFamily: shownFamily } : {})}
       {...(marketDescription ? { marketDescription } : {})}
-      market={offline ? <span>Unavailable offline</span> : gated ? null : phoneFeed ? (feedPick ? feedMarket : null)
+      market={manualSelection ? <span data-market-label>Tipster pick · {manualSelection.market}</span> : offline ? <span>Unavailable offline</span> : gated ? null : phoneFeed ? (feedPick ? feedMarket : null)
         : <>
         {prediction && <span data-market-label aria-hidden="true">{family}:</span>}
         {pick ? <PickLine as="strong" data-pick-line="" data-pick-label title={publication || undefined}>
           <span data-pick-selection>{pick}</span>{sourceMarker}{fallbackLabel}
         </PickLine> : abstention ?? <strong data-pick-label data-no-pick={missing ?? undefined}>{noPickLabel}</strong>}
       </>}
-      pick={phoneFeed && !offline && !gated ? feedPick
+      pick={manualSelection ? <span data-pick-label data-manual-selection>{manualSelection.pick}</span> : phoneFeed && !offline && !gated ? feedPick
         ?? <span data-pick-label data-no-pick-label data-no-pick={missing ?? undefined}
           title={absenceTitle ?? undefined}>{noPickLabel}</span> : undefined}
-      pickOdd={pickOdd}
-      odds={phoneFeed ? undefined : <span data-card-odds data-pick-price={prediction ? "" : undefined} data-odds-kind={oddsKind}
+      pickOdd={manualSelection ? <span data-card-odds>{manualSelection.odds === null ? "Odds unavailable" : `Odds ${manualSelection.odds.toFixed(2)}`}</span> : pickOdd}
+      odds={manualSelection ? <span data-card-odds>{manualSelection.odds === null ? "Unavailable" : manualSelection.odds.toFixed(2)}</span> : phoneFeed ? undefined : <span data-card-odds data-pick-price={prediction ? "" : undefined} data-odds-kind={oddsKind}
         title={oddsDescription}>{price?.price ?? "—"}{historicalReplayPrice && <VisuallyHidden> {oddsLabel}</VisuallyHidden>}
         {valueLabel}</span>}
-      probability={gated ? <span data-public-probability>{publicChanceLabel}</span> : <span data-pick-value>{probability ?? "—"}</span>}
+      probability={manualSelection ? <span data-pick-value>{manualSelection.probability === null ? "Probability unavailable" : messages.number(manualSelection.probability, { style: "percent", maximumFractionDigits: 0 })}</span>
+        : gated ? <span data-public-probability>{publicChanceLabel}</span> : <span data-pick-value>{probability ?? "—"}</span>}
       details={offline ? <VisuallyHidden>Predictions are unavailable in the saved view.</VisuallyHidden>
         : !phoneFeed && !gated && !prediction && reason && !abstention ? <span data-no-pick-reason>{reason}</span> : null}
     />;
@@ -812,7 +829,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
   const progress = showProgress && (!redesignedMobile || phoneFeed || !gated)
     ? <MatchState fixture={fixture} display={display} description={scoreDescription} lead={lead} clock={clock}
       messages={messages} snapshot={snapshotPick !== undefined} phoneFeed={phoneFeed} mobileFixture={redesignedMobile} /> : null;
-  return <Card tabIndex={-1} aria-labelledby={titleId} data-fixture-id={fixture.fixtureId} data-market={gated ? undefined : shownFamily}
+  return <Card tabIndex={-1} aria-labelledby={titleId} data-fixture-id={fixture.fixtureId} data-market={gated ? undefined : manualSelection ? manualSelection.market : shownFamily}
     data-match-header-result={headerResult}
     data-status={fixture.status} data-mobile-locked={gated && !offline ? "" : undefined}
     data-mobile-match-card={redesignedMobile ? "" : undefined} data-mobile-design={redesignedMobile ? "fixture" : "team-stack"}
@@ -836,7 +853,10 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
     </Meta>}
     {redesignedMobile ? <MobileMatchup home={homeTeam} away={awayTeam} center={progress} />
       : <Teams data-ledger-teams>{homeTeam}{awayTeam}{progress}</Teams>}
-    {redesignedMobile ? !gated && (pick ? <MobileMatchPrediction market={family} pick={pick} probability={inlineProbability}
+    {redesignedMobile ? !gated && (manualSelection ? <MobileMatchPrediction market={`Your pick · ${manualSelection.market}`} pick={manualSelection.pick}
+      probability={manualSelection.probability === null ? "Probability unavailable" : messages.number(manualSelection.probability, { style: "percent", maximumFractionDigits: 0 })}
+      odds={<span data-match-pick-odd>{manualSelection.odds === null ? "Odds unavailable" : `Odds ${manualSelection.odds.toFixed(2)}`}</span>}
+      pickState="open" /> : pick ? <MobileMatchPrediction market={family} pick={pick} probability={inlineProbability}
       alignPhoneFacts={groupedFeed}
       source={phoneFeed ? sourceMarker : mobileSource ? <ForecastSourceLabel source={mobileSource} messages={messages} /> : null}
       odds={pickOdd ?? (snapshotPick && shownPrice ? <span data-ledger-field="odds" data-leg-odds title={oddsDescription}>
@@ -883,9 +903,9 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
     {unlockAction && <MobileUnlockArea data-mobile-unlock-area>{unlockAction}</MobileUnlockArea>}
     <Result data-result-badge={offline ? "saved" : result} data-stack-result
       data-live-minute={clock ? clock.minute ?? "" : undefined}>
-      <MatchStatus status={fixture.status} outcome={outcome} messages={messages} snapshot={snapshotPick !== undefined} offline={offline}
+      {statusAction ? <StatusAction data-match-status-action>{statusAction}</StatusAction> : <MatchStatus status={fixture.status} outcome={outcome} messages={messages} snapshot={snapshotPick !== undefined} offline={offline}
         liveClock={fixture.liveClock ?? null} awaitingResult={awaitingResult} kickoffPassed={kickoffPassed} compactMatch={phoneFeed}
-        regulationOnly={regulationOnly} exactSettlement={exactSettlement} fullExtraTimeLabel={groupedFeed} />
+        regulationOnly={regulationOnly} exactSettlement={exactSettlement} fullExtraTimeLabel={groupedFeed} />}
     </Result>
     {!offline && interactive && !feedLocked && <Open data-match-open href={targetHref} {...(gated && listOrigin ? { onClick: listOrigin.onClick } : {})} prefetch={false}
       title={gated ? undefined : absenceTitle ?? (phoneFeed ? forecastDescription ?? reason : pickDescription || null) ?? undefined}>

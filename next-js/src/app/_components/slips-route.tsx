@@ -65,7 +65,7 @@ export function createSlipsRoute({ read = readPublicSlipBuild, instant = getShel
         const draftId = slipConfigurationIdSchema.safeParse(query.draft).success ? query.draft as string : undefined;
         return <PublicShell locale={locale} today={today} current="slips" app compact>
           <BuilderModeSwitch manualSelected />
-          <TipsterManualBuilder {...(draftId ? { draftId } : {})} />
+          <TipsterManualBuilder {...(draftId ? { draftId } : {})} locale={locale} today={today} />
         </PublicShell>;
       }
       const configurationId = slipConfigurationIdSchema.safeParse(configuration).success ? configuration as string : null;

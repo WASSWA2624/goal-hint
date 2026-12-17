@@ -78,10 +78,11 @@ function SelectionRow({ selection, position, locale, result, matchStates, analys
 }
 
 /** Aggregate-only previews and complete slips share exactly the same compact header and disclosure. */
-export function CompactSlipDisclosure({ totalOdds, averageProbability, estimatedProbability, selectionCount, index, locale, variant = "clean-ledger",
+export function CompactSlipDisclosure({ totalOdds, averageProbability, estimatedProbability, selectionCount, index, locale, variant = "clean-ledger", statusLabel,
   initiallyOpen = false, collapsible = true, showRank = true, slipId, headingId, outcome = "pending", status = outcome, publicationDay, publishedAt,
   fullProbabilityLabel = false, hasHeaderAction = false, action, children }: {
-  totalOdds: string; averageProbability: number; estimatedProbability?: number | undefined; selectionCount: number; index: number; locale: string;
+  totalOdds: string; averageProbability: number | null; estimatedProbability?: number | undefined; selectionCount: number; index: number; locale: string;
+  statusLabel?: string;
   variant?: CompactSlipVariant; initiallyOpen?: boolean; collapsible?: boolean; showRank?: boolean; slipId?: string; headingId?: string;
   outcome?: SlipResultView["outcome"]; status?: SlipStatus; fullProbabilityLabel?: boolean; hasHeaderAction?: boolean; action?: ReactNode; children: ReactNode;
 } & SlipHeaderPublication) {
@@ -98,15 +99,15 @@ export function CompactSlipDisclosure({ totalOdds, averageProbability, estimated
         <span data-summary-odds data-summary-fact title={`${messages.text("slips.totalOdds")}: ${totalOdds}`}><span data-fact-label>{messages.text("slips.totalOdds")}</span><strong>{totalOdds}</strong></span>
         <span data-summary-average data-summary-fact title={messages.text("slips.averageHint")}>
           <span data-fact-label aria-hidden="true">{messages.text(fullProbabilityLabel ? averageLabel : shortAverageLabel)}</span><VisuallyHidden>{messages.text(averageLabel)}: </VisuallyHidden>
-          <strong>{formatSlipProbability(averageProbability, messages)}</strong></span>
+          <strong>{averageProbability === null ? "Unavailable" : formatSlipProbability(averageProbability, messages)}</strong></span>
         <span data-summary-count><span aria-hidden="true">{messages.plural("slips.selections", selectionCount)}</span>
           <VisuallyHidden>{messages.text("slips.selectionCount")}: {messages.number(selectionCount)}</VisuallyHidden></span>
-        <span data-summary-status><SlipStatusBadge outcome={outcome} status={status} locale={locale} /></span>
+        <span data-summary-status><SlipStatusBadge outcome={outcome} status={status} locale={locale} {...(statusLabel ? { label: statusLabel } : {})} /></span>
         {inlineAction ? <span data-slip-header-action>{inlineAction}</span> : hasHeaderAction && <span data-summary-action-space aria-hidden="true" />}
         {collapsible && <span data-toggle-chevron aria-hidden="true" />}
   </>;
   const header = variant === "clean-ledger"
-    ? <MobileSlipHeader totalOdds={totalOdds} averageProbability={averageProbability} selectionCount={selectionCount}
+    ? <MobileSlipHeader totalOdds={totalOdds} averageProbability={averageProbability} selectionCount={selectionCount} {...(statusLabel ? { statusLabel } : {})}
       distinguishAverage={distinguishAverage}
       index={index} locale={locale} outcome={outcome} status={status} headingId={headingId ?? `${id}-heading`} headerOnly={!collapsible} showRank={showRank} hasAction={!!action} {...(!collapsible && action ? { action } : {})}
       {...(publicationDay ? { publicationDay } : {})} {...(publishedAt !== undefined ? { publishedAt } : {})} />

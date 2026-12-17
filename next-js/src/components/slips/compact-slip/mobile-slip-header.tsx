@@ -10,13 +10,14 @@ import { MobileHeaderRow } from "./mobile-slip-header-styles";
 import { SlipHeaderDate, SlipStatusBadge, type SlipHeaderPublication } from "../slip-header-meta";
 
 /** Shared by full slips, aggregate-only summaries and the design comparison. */
-export function MobileSlipHeader({ totalOdds, averageProbability, distinguishAverage = false, selectionCount, index, locale, outcome = "pending", status = outcome,
+export function MobileSlipHeader({ totalOdds, averageProbability, distinguishAverage = false, selectionCount, index, locale, outcome = "pending", status = outcome, statusLabel,
   headingId, headerOnly = false, showRank = false, className, variant, publicationDay, publishedAt, hasAction = false, action }: {
-  totalOdds: string; averageProbability: number; distinguishAverage?: boolean; selectionCount: number; index: number; locale: string;
+  totalOdds: string; averageProbability: number | null; distinguishAverage?: boolean; selectionCount: number; index: number; locale: string;
+  statusLabel?: string;
   outcome?: SlipResultView["outcome"]; status?: SlipStatus; headingId?: string; headerOnly?: boolean; showRank?: boolean; className?: string; variant?: string; hasAction?: boolean; action?: ReactNode;
 } & SlipHeaderPublication) {
   const m = createMessages(locale), id = useId(), noteId = `${id}-probability-note`;
-  const label = m.text(`slips.header.${status}`);
+  const label = statusLabel ?? m.text(`slips.header.${status}`);
   const statusCaption = m.text("slips.header.status");
   const number = m.number(index + 1), slipTitle = m.text("slips.slipTitle", { number });
   const publication = <SlipHeaderDate locale={locale} {...(publicationDay ? { publicationDay } : {})} {...(publishedAt !== undefined ? { publishedAt } : {})} />;
@@ -28,7 +29,7 @@ export function MobileSlipHeader({ totalOdds, averageProbability, distinguishAve
     <span data-header-field="probability" title={m.text("slips.averageHint")}>
       <span data-header-label aria-hidden="true"><span data-label-full>{m.text(distinguishAverage ? "slips.averagePickShort" : "slips.probability")}</span>
         <span data-label-compact>{m.text(distinguishAverage ? "slips.averagePickMobile" : "slips.header.probabilityShort")}</span></span>
-      <VisuallyHidden>{m.text(distinguishAverage ? "slips.averagePick" : "slips.probability")}: </VisuallyHidden><strong>{formatSlipProbability(averageProbability, m)}</strong>
+      <VisuallyHidden>{m.text(distinguishAverage ? "slips.averagePick" : "slips.probability")}: </VisuallyHidden><strong>{averageProbability === null ? "Unavailable" : formatSlipProbability(averageProbability, m)}</strong>
     </span>
     <span data-header-field="count" title={m.plural("slips.header.matchCount", selectionCount)}>
       <strong>{m.number(selectionCount)}</strong><span data-header-label aria-hidden="true">{m.text("slips.header.matches")}</span>
@@ -59,7 +60,7 @@ export function MobileSlipHeader({ totalOdds, averageProbability, distinguishAve
         {!variant && <>
           <span data-header-label aria-hidden="true">{statusCaption}</span>
         </>}
-        {variant ? <span data-status-full>{label}</span> : <SlipStatusBadge outcome={outcome} status={status} locale={locale} />}
+        {variant ? <span data-status-full>{label}</span> : <SlipStatusBadge outcome={outcome} status={status} locale={locale} {...(statusLabel ? { label: statusLabel } : {})} />}
       </span>
       {action && <span data-header-actions>{action}</span>}
       {!headerOnly && <span data-header-chevron aria-hidden="true" />}
