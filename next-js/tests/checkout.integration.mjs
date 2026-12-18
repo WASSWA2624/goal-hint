@@ -67,12 +67,15 @@ test("checkout accounting and concurrent receipt reconciliation on real MySQL", 
     assert.equal((await verify(request.id, 6500)).ok, true);
     const history = () => database.query(tx => walletHistory(tx, who.accountId));
     assert.deepEqual(await history(), []);
+    let wroteCredit = false;
     await assert.rejects(database.transaction(async tx => {
       await lockMemberAccount(tx, who.accountId);
       const row = await tx.paymentSubmission.findUniqueOrThrow({ where: { id: request.id } });
       assert.equal((await allocateCheckout(tx, row, new Date(now()), "reviewer")).ok, true);
+      wroteCredit = (await tx.memberAccount.findUniqueOrThrow({ where: { id: who.accountId } })).creditUgx === 6500;
       throw new Error("simulated failure before commit");
-    }), /simulated failure before commit/u);
+    }), { name: "DatabaseOperationError", code: "failed" });
+    assert.equal(wroteCredit, true);
     assert.deepEqual(await history(), []);
     const approvals = await Promise.all([act(request.id, { action: "approve-checkout" }), act(request.id, { action: "approve-checkout" })]);
     assert.ok(approvals.every(result => result.ok));

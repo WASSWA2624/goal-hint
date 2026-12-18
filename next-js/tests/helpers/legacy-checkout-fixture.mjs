@@ -15,7 +15,7 @@ export async function seedLegacyCheckout(database, { who, planId, at, method = "
       planName: purpose === "plan" ? "Weekly" : "Account credit", durationDays: purpose === "plan" ? 7 : null,
       priceUgx, walletUgx, method, workflowVersion: 2, status, receivingNumber,
       payerPhone: who.phone, claimedNetwork: method, claimedTxnRef: transactionId, claimedTxnKey: transactionId,
-      claimedAmountUgx: amountUgx, submittedAt: at, reservationActive: open,
+      claimedAmountUgx: purpose === "topup" ? priceUgx : amountUgx, submittedAt: at, reservationActive: open,
       ...(open ? { reservationUntil: new Date(+at + 48 * 3_600_000) } : { decidedAt: at, decidedBy: "member" }),
     } });
     await tx.paymentReceipt.create({ data: { id: receiptId, provider: method, transactionId, transactionKey: transactionId, intendedSubmissionId: id } });
