@@ -20,8 +20,11 @@ export class DatabaseOperationError extends Error {
   }
 }
 
-function sanitized(error: unknown): DatabaseOperationError {
-  if (error instanceof DatabaseOperationError) return error;
+/** An application error with deliberately user-safe text. Driver errors are still sanitised. */
+export class DatabaseBusinessError extends Error {}
+
+function sanitized(error: unknown): DatabaseOperationError | DatabaseBusinessError {
+  if (error instanceof DatabaseOperationError || error instanceof DatabaseBusinessError) return error;
   let code: unknown;
   try {
     code = error !== null && typeof error === "object" && "code" in error ? error.code : null;

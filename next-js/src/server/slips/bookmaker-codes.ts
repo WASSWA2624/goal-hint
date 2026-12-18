@@ -1,6 +1,6 @@
 import "server-only";
 
-import { bookmakerOption } from "./bookmakers.ts";
+import { BookmakerError, bookmakerOption } from "./bookmakers.ts";
 import type { SlipBookmakerCode, SlipBookmakerCodeView } from "../../domain/bookmaker-codes.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 
@@ -21,11 +21,11 @@ export async function saveSlipBookmakerCodes(tx: Prisma.TransactionClient, slip:
   const changes = values.filter(({ bookmakerId, code }) => existing.get(bookmakerId) !== code);
   const additions = changes.filter(({ bookmakerId }) => !existing.has(bookmakerId));
   if (additions.length) {
-    if (!mayAdd) throw new RangeError("Bookmaker codes can be added while at least one match is upcoming.");
+    if (!mayAdd) throw new BookmakerError("Bookmaker codes can be added while at least one match is upcoming.");
     const bookIds = additions.map(({ bookmakerId }) => bookmakerId);
     const active = await tx.$queryRaw<{ id: string }[]>`
       SELECT id FROM Bookmaker WHERE active = TRUE AND id IN (${Prisma.join(bookIds)}) ORDER BY id LOCK IN SHARE MODE`;
-    if (active.length !== additions.length) throw new RangeError("Choose an active bookmaker for each new code.");
+    if (active.length !== additions.length) throw new BookmakerError("Choose an active bookmaker for each new code.");
   }
   const kept = values.map(({ bookmakerId }) => bookmakerId);
   const deleted = [...existing.keys()].filter(id => !kept.includes(id));

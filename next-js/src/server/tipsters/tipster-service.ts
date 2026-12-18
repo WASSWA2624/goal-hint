@@ -11,7 +11,7 @@ import { averageTipsterProbability, tipsterFeedPageSize, tipsterFeedSorts, tipst
   tipsterRating, withinTipsterBounds, type TipsterFeedStatus } from "../../domain/tipster-feed.ts";
 import { slipBookmakerCodesSchema } from "../../domain/bookmaker-codes.ts";
 import { saveSlipBookmakerCodes, slipBookmakerCodes } from "../slips/bookmaker-codes.ts";
-import { bookmakerOptions } from "../slips/bookmakers.ts";
+import { BookmakerError, bookmakerOptions } from "../slips/bookmakers.ts";
 import { settleSlipSelection } from "../../domain/slip-settlement.ts";
 import { validUgandanMobilePhone } from "../../domain/phone-mobile.ts";
 import { tipsterMarketCatalogue } from "../../domain/tipster-market-catalogue.ts";
@@ -25,7 +25,7 @@ import { termsNotice } from "../../domain/terms-notice.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
 import type { FlutterwaveMode } from "../../domain/flutterwave-checkout.ts";
 import type { MemberIdentity } from "../members/member-sessions.ts";
-import type { DatabaseRuntime } from "../database/client.ts";
+import { DatabaseBusinessError, type DatabaseRuntime } from "../database/client.ts";
 import { Prisma, type TipsterSettings as TipsterSettingsRow } from "../generated/prisma/client.ts";
 import type { AnalyticsConfig } from "../analytics/analytics-config.ts";
 import { flutterwaveReference, flutterwaveTransactionId, FlutterwaveStartRefused, validFlutterwaveCheckoutUrl, type FlutterwaveClient } from "../members/flutterwave.ts";
@@ -109,7 +109,7 @@ type Policy = Readonly<{
   tipsterShareBasisPoints: number; clearingDays: number; minimumPayoutUgx: number;
 }>;
 
-export class TipsterError extends Error {
+export class TipsterError extends DatabaseBusinessError {
   readonly code: "unavailable" | "not-approved" | "application-closed" | "invalid-application" | "invalid-draft"
     | "fixture-unavailable" | "price-unavailable" | "daily-limit" | "not-found" | "not-entitled" | "payout-unavailable"
     | "invalid-transition" | "invalid-filter";
@@ -689,7 +689,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       if (Object.values(changes).some(changed => changed.length))
         await audit(tx, accountId, actorId, "bookmaker-codes-changed", id, changes, at);
     } catch (error) {
-      if (error instanceof RangeError) throw new TipsterError("invalid-draft", error.message);
+      if (error instanceof BookmakerError) throw new TipsterError("invalid-draft", error.message);
       throw error;
     }
     return { codes: await slipBookmakerCodes(tx, target) };

@@ -32,8 +32,22 @@ const OddsBandSelector = styled.div`
   [data-mobile-odds-band] [data-control-field] > [data-select-trigger] > [data-select-label] { padding-inline: 0; }
   ${media.belowDesktop} {
     [data-desktop-odds-bands] { display: none; }
-    [data-mobile-odds-band] { display: block; inline-size: max-content; min-inline-size: var(--gh-size-24); }
+    [data-mobile-odds-band] { display: block; inline-size: var(--gh-size-22); }
+    [data-mobile-odds-band] select, [data-mobile-odds-band] [data-select-trigger] {
+      padding-inline-start: var(--gh-spacing-1_5); padding-inline-end: var(--gh-spacing-1_5); gap: var(--gh-spacing-1);
+    }
     [data-mobile-odds-band] [data-select-label] { white-space: nowrap; }
+  }
+`;
+
+const SlipFilterTrigger = styled(FilterDialogTrigger)`
+  ${media.belowDesktop} {
+    position: relative; inline-size: max-content; gap: var(--gh-spacing-1); padding-inline: var(--gh-spacing-1_5);
+    > svg { font-size: var(--gh-size-3_5); }
+    > b {
+      position: absolute; inset-block-start: var(--gh-spacing-0_25); inset-inline-end: var(--gh-spacing-0_5);
+      font-size: var(--gh-font-micro); line-height: var(--gh-leading-compact);
+    }
   }
 `;
 
@@ -156,9 +170,9 @@ export function BestSlipsFilters({ query, appliedQuery = query, today, locale, b
           </SelectInput>
         </div>
       </OddsBandSelector>}
-      filters={<FilterDialogTrigger ref={opener} aria-disabled={busy} data-best-slips-filter-trigger
+      filters={<SlipFilterTrigger ref={opener} aria-disabled={busy} data-best-slips-filter-trigger
         count={bestSlipsRangeFields.filter(field => appliedQuery[field] !== undefined).length}
-        dialogId={dialogId} open={open} onClick={() => { if (!busy) openFilters(); }}>{m.text("filters.title")}</FilterDialogTrigger>}
+        dialogId={dialogId} open={open} onClick={() => { if (!busy) openFilters(); }}>{m.text("filters.title")}</SlipFilterTrigger>}
       hrefForDay={date => `${bestSlipsHref(locale)}${bestSlipsPageSearch(selectDates(date))}`}
       onDatesChange={(from, to) => onChange(selectDates(from, to))} />
     <AppliedSummary data-best-slips-applied aria-live="polite" aria-atomic="true">
