@@ -17,7 +17,13 @@ const storedLogoMaxBytes = 128 * 1024;
 const pageSize = 25;
 
 export class BookmakerError extends DatabaseBusinessError {
-  constructor(message: string, readonly status = 400) { super(message); this.name = "BookmakerError"; }
+  readonly status: number;
+
+  constructor(message: string, status = 400) {
+    super(message);
+    this.name = "BookmakerError";
+    this.status = status;
+  }
 
   static is(error: unknown): error is BookmakerError {
     return DatabaseBusinessError.is(error) && error.name === "BookmakerError";
