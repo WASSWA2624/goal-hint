@@ -158,6 +158,16 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
   const desktop = useDesktopLayout();
   const deviceZone = useDeviceTimeZone();
   const recheckAccess = useCallback(() => { startTransition(() => router.refresh()); }, [router]);
+  useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem("goal-hint:auto-builder-url");
+      if (!window.location.search && saved) {
+        const url = new URL(saved, window.location.origin);
+        if (url.origin === window.location.origin && url.pathname === builderHref(locale) && url.searchParams.get("build") === "1")
+          router.replace(url.pathname + url.search, { scroll: false });
+      }
+    } catch { /* The default Builder remains available without session storage. */ }
+  }, [locale, router]);
   const enhanced = useSyncExternalStore(subscribeNever, clientReady, serverReady);
   const formRef = useRef<HTMLFormElement>(null), errorRef = useRef<HTMLParagraphElement>(null), resultsRef = useRef<HTMLElement>(null);
   const [selectedConfiguration, setSelectedConfiguration] = useState<ConfigurationChoice | null>(() => configurationId ? { id: configurationId } : null);
@@ -174,6 +184,35 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
     outcomes: initialOutcomes ?? criteria.outcomes ?? {}, automaticTeamGoals: initialAutomaticTeamGoals ?? criteria.automaticTeamGoals ?? [] });
   const [marketDraft, setMarketDraft] = useState(initialMarketDraft);
   const [reuse, setReuse] = useState(initialReuse ?? criteria.reuse);
+  const [restoredDraft, setRestoredDraft] = useState(false);
+  useEffect(() => {
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      try {
+        const saved = JSON.parse(sessionStorage.getItem("goal-hint:auto-builder") ?? "null") as { draft?: SlipInputs; parameters?: string; reuse?: boolean } | null;
+        const savedUrl = sessionStorage.getItem("goal-hint:auto-builder-url");
+        const currentUrl = window.location.pathname + window.location.search;
+        if ((!window.location.search || savedUrl === currentUrl) && saved?.draft && saved.parameters && typeof saved.reuse === "boolean" &&
+          slipInputFields.every(field => saved.draft?.[field] === undefined || typeof saved.draft[field] === "string")) {
+          const parsed = parseSlipCriteria(new URLSearchParams(saved.parameters), today);
+          setDraft(saved.draft); setAppliedCriteria(parsed); setMarketDraft(slipMarketFilterDraft(parsed)); setReuse(saved.reuse);
+          setKickoffZone(parsed.interval?.zone);
+        }
+      } catch { /* Invalid or unavailable session storage leaves the initial criteria intact. */ }
+      setRestoredDraft(true);
+    });
+    return () => { active = false; };
+  }, [today, routeDraftKey]);
+  useEffect(() => {
+    if (!restoredDraft) return;
+    try {
+      const parameters = serializeSlipCriteria(appliedCriteria);
+      setSlipMarketFilterParameters(parameters, marketDraft);
+      sessionStorage.setItem("goal-hint:auto-builder", JSON.stringify({ draft, parameters: parameters.toString(), reuse }));
+    }
+    catch { /* Session storage is optional. */ }
+  }, [restoredDraft, draft, appliedCriteria, marketDraft, reuse]);
   const missingKickoff = groupFields.kickoff.find((name) => !draft[name]?.trim());
   const marketsId = `${prefix}-markets`, advancedId = `${prefix}-advanced`;
   const currentParameters = useMemo(() => {
@@ -338,6 +377,8 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
     clearDialogIssue(group);
     if (group === "advanced") {
       setAppliedCriteria(validation.criteria);
+      try { sessionStorage.setItem("goal-hint:auto-builder", JSON.stringify({ draft, parameters: serializeSlipCriteria(validation.criteria).toString(), reuse })); }
+      catch { /* Storage is optional. */ }
       setKickoffZone(validation.criteria.interval?.zone);
       setSelectedConfiguration(draftConfiguration);
       setFeedbackKey((current) => current + 1); snapshot.current = null;
@@ -356,6 +397,7 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
   }
   function resetDialog(group: BuilderDialog) {
     if (group === "advanced") {
+      try { sessionStorage.removeItem("goal-hint:auto-builder-url"); } catch { /* Storage is optional. */ }
       setFeedbackKey((current) => current + 1);
       setKickoffZone(undefined); setDraft(resetDraft); setReuse(resetCriteria.reuse);
       setDraftConfiguration(null);
@@ -385,6 +427,7 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
     if (slipConfigurationIdSchema.safeParse(configuration).success) next.set("configuration", configuration!);
     next.set("build", "1"); setError(null); setFeedbackKey((current) => current + 1); trackEvent("slip_build");
     const href = `${action}?${next}`;
+    try { sessionStorage.setItem("goal-hint:auto-builder-url", href); } catch { /* Storage is optional. */ }
     startTransition(() => {
       if (`${window.location.pathname}${window.location.search}` === href) router.refresh();
       else router.push(href, { scroll: false });

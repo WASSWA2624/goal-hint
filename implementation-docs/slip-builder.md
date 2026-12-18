@@ -98,6 +98,17 @@ account API and publishing retains its price, eligibility, immutability and dail
 limit checks. The [Tipster service](../next-js/src/server/tipsters/tipster-service.ts)
 uses existing quote and forecast projections. No database migration is required.
 
+When a date is changed while a search is pending, Manual Build retains the
+current search text in the applied shared feed query. The ordinary Matches
+date-control behavior remains the default.
+
+Builder keeps editable Auto Build criteria and the last submitted build URL in
+browser session storage. Returning to the default Auto Build route restores that
+URL and reruns the build under current access and data rules. Explicit Builder
+URLs take precedence. Manual Build keeps its selected picks and applied feed
+query in the same browser session. Session storage does not provide recovery
+after the browser session ends.
+
 ### Manual Build verification
 
 The isolated Chromium fixture exercises the shared 50-row pagination and search,

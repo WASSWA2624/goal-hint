@@ -203,7 +203,7 @@ function ManualFixtureBrowser({ initialQuery, initialFeed, today, locale, picks,
   useEffect(() => {
     if (initialFeed.data) return;
     try {
-      const saved = window.history.state?.goalHintManualFeed as { parameters?: string; groupBy?: string; groupSort?: string } | undefined;
+      const saved = (window.history.state?.goalHintManualFeed ?? JSON.parse(sessionStorage.getItem("goal-hint:manual-feed") ?? "null")) as { parameters?: string; groupBy?: string; groupSort?: string } | undefined;
       if (saved?.parameters) {
         const parameters = new URLSearchParams(saved.parameters);
         const grouping = new URLSearchParams();
@@ -223,15 +223,18 @@ function ManualFixtureBrowser({ initialQuery, initialFeed, today, locale, picks,
     if (!accepted) return;
     try {
       const { grouping } = accepted.query;
-      window.history.replaceState({ ...window.history.state, goalHintManualFeed: {
+      const saved = {
         parameters: serializeFeedQuery(accepted.query, today).toString(),
         ...(grouping ? { groupBy: grouping.groupBy, groupSort: grouping.sortBy } : {}),
-      } }, "");
+      };
+      sessionStorage.setItem("goal-hint:manual-feed", JSON.stringify(saved));
+      window.history.replaceState({ ...window.history.state, goalHintManualFeed: saved }, "");
     } catch { /* History state is optional. */ }
   }, [accepted, today]);
   const apply = useCallback((next: FeedQuery) => applyQuery({ ...next, page: 1, status: "scheduled", picks: "all", futureOnly: true, result: undefined,
     includeScheduled: undefined, pricedFixturesOnly: undefined }), [applyQuery]);
   const applyLeagues = useCallback((leagues: string[]) => apply({ ...query, search: text, leagues, page: 1 }), [apply, query, text]);
+  const applyDate = useCallback((next: FeedQuery) => apply({ ...next, search: text }), [apply, text]);
   const reset = useCallback(() => apply(resetFeedFilters(query)), [apply, query]);
   const onSearchChange = useCallback((value: string, composing: boolean) => composing ? edit(value) : search(value), [edit, search]);
   const onSearchSubmit = useCallback((value: string) => search(value, true), [search]);
@@ -239,7 +242,7 @@ function ManualFixtureBrowser({ initialQuery, initialFeed, today, locale, picks,
   const initialFailure = !data && !pending && (initialFeed.error !== null || searchError !== null);
   return <>
     <ManualFeedTools><FeedFilters query={query} today={today} dateQuery={query} dateToday={today} scope={feedQueryHref(query, today)} performance={null}
-      leagues={data?.leagues ?? []} onApply={apply} onApplyLeagues={applyLeagues} searchText={text}
+      leagues={data?.leagues ?? []} onApply={apply} onApplyDate={applyDate} onApplyLeagues={applyLeagues} searchText={text}
       onSearchChange={onSearchChange} onSearchSubmit={onSearchSubmit} manualUpcomingOnly
       publishedMarkets={marketCatalog.publishedMarkets} marketsUnavailable={marketCatalog.marketsUnavailable}
       onMarketsOpen={marketCatalog.onMarketsOpen} onMarketsClose={marketCatalog.onMarketsClose} />

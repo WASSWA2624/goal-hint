@@ -116,6 +116,10 @@ Android and iOS system WebView builds with the refresh capability marker let the
 
 ## Verification
 
+The Tipster feed uses the shared slip summary for each published card, with
+available historical win rate and settled sample size. Manual Build preserves
+the typed search when a date control is applied during a pending search.
+
 The repository has a theme contract check and rendering suites for desktop and mobile. Use the feature tests to verify the server access and mutation rules, and the rendering fixtures to verify focus, overflow, feedback and light and dark variants. The 28 November hosted download check covered the single Android card and **Coming soon** on staging, and the published APK action and checksum on production. [Package test commands](../next-js/package.json), [theme contract](../next-js/scripts/verify-theme-contract.mjs), [download browser checks](../next-js/scripts/verify-app-downloads.mjs), [navigation rendering](../next-js/scripts/verify-navigation-rendering.py), [deployment evidence](deployment-and-version-control.md#native-app-downloads).
 
 The hosted web gate now checks that the Matches-to-Slips tab keeps the original document. The 28 November follow-up verified Matches counts ahead of the list and one Best Slips archive request per navigation in both production browser profiles. Its staging gate also covered same-document recovery after injected archive failures. The verification report separates cold document, tab click, ready controls and ready data timings. Use those checkpoints to distinguish a delayed route from an archive or database read. [Browser gate](../next-js/scripts/verify-hosted-feed-browser.mjs), [Initial-load measurements](../next-js/docs/reports/interactive-feed-delivery-2026-11-28.md#initial-matches-cards-and-best-slips-navigation), [Server and worker diagnosis](server-management-and-worker-optimization.md).

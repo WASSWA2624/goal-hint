@@ -25,12 +25,17 @@ type Detail = Slip & { locked: boolean; purchaseRequired: boolean; selections: T
   performance: { won: number; settledCount: number; winRate: number | null; averageTotalOdds: number | null; oddsSampleSize: number } };
 type SlipStatus = "all" | "won" | "lost" | "pending" | "void" | "cancelled";
 const money = (value: number) => `UGX ${new Intl.NumberFormat("en-UG", { maximumFractionDigits: 0 }).format(value)}`;
+const slipPresentation = (status: string) => {
+  switch (status) {
+    case "won": case "lost": return { status, outcome: status } as const;
+    case "void": case "cancelled": return { status, outcome: "void" } as const;
+    default: return { status: "pending", outcome: "pending" } as const;
+  }
+};
 
-const Card = styled(Surface)`display: grid; gap: var(--gh-spacing-2); padding: var(--gh-spacing-2_5);`;
 const CardTop = styled.div`display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: var(--gh-spacing-2);`;
 const Identity = styled.div`display: grid; gap: var(--gh-spacing-0_5); min-inline-size: 0; strong { overflow-wrap: anywhere; }`;
 const Meta = styled.div`display: flex; flex-wrap: wrap; gap: var(--gh-spacing-1) var(--gh-spacing-3); color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-secondary);`;
-const PerformanceList = styled.div`display: grid; gap: var(--gh-spacing-1);`;
 const SortControl = styled.div`
   inline-size: var(--gh-size-44); min-inline-size: 0;
   ${media.belowDesktop} { inline-size: var(--gh-size-32); }
@@ -46,7 +51,6 @@ const PerformanceToolbar = styled.div`
     [data-date-control-copy] > b { display: none; }
   }
 `;
-const PerformanceRow = styled.div`display: grid; grid-template-columns: minmax(0,1fr) auto; gap: var(--gh-spacing-1) var(--gh-spacing-3); padding-block: var(--gh-spacing-1_5); border-block-start: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};`;
 const DetailPanel = styled(Surface)`display: grid; gap: var(--gh-spacing-3);`;
 const RadioGroup = styled.fieldset`display: grid; gap: var(--gh-spacing-1_5); border: 0; padding: 0; margin: 0; legend { font-weight: ${({ theme }) => theme.typography.weight.bold}; margin-block-end: var(--gh-spacing-1); }
   label { display: flex; align-items: center; gap: var(--gh-spacing-2); min-block-size: var(--form-control-height); }`;
@@ -163,6 +167,7 @@ export function TipsterSlips({ initialCode, initialTipsterId, locale, today }: {
     cancelled: page.slips.filter(slip => slip.status === "cancelled").length,
   } : null;
   return <SlipStack data-tipster-slips aria-busy={feedLoading || detailLoading || paymentBusy || undefined}>
+    {nextCursor && <Note>Counts cover loaded slips.</Note>}
     <PerformanceSummary locale={locale} kind="slips" counts={summaryCounts} compactHeader showHeader={false}
       showPricedFallbacks={false} showCoverage={false} activeResult={status === "all" ? undefined : status}
       onResult={result => setStatus(result ?? "all")} disabled={!page} />
@@ -182,12 +187,12 @@ export function TipsterSlips({ initialCode, initialTipsterId, locale, today }: {
       <Meta><span>{new Date(displayedDetail.publishedAt).toLocaleString("en-UG", { dateStyle: "medium", timeStyle: "short" })}</span>
         <span>{displayedDetail.selectionCount} selections</span><span>{displayedDetail.totalOdds ? `Total odds ${displayedDetail.totalOdds.toFixed(2)}` : "Odds unavailable"}</span>
         <span>{displayedDetail.status}</span></Meta>
-      {displayedDetail.performance && <Note>Tipster record: {displayedDetail.performance.won} won / {displayedDetail.performance.settledCount} settled · {displayedDetail.performance.winRate === null ? "No settled slips" : `${displayedDetail.performance.winRate}% win rate`}
+      {displayedDetail.performance && <Note>Tipster record: {displayedDetail.performance.won} won / {displayedDetail.performance.settledCount} settled · {displayedDetail.performance.winRate === null ? "No settled slips" : `Tipster win rate ${displayedDetail.performance.winRate}%`}
         · {displayedDetail.performance.averageTotalOdds === null ? "Average odds unavailable" : `average odds ${displayedDetail.performance.averageTotalOdds.toFixed(2)} across ${displayedDetail.performance.oddsSampleSize} slips`}.</Note>}
       <SlipCardSummary totalOdds={displayedDetail.totalOdds === null ? "Unavailable" : displayedDetail.totalOdds.toFixed(2)} averageProbability={null}
         showProbability={false}
         selectionCount={displayedDetail.selectionCount} index={0} locale={locale} publishedAt={Date.parse(displayedDetail.publishedAt)} slipId={displayedDetail.code}
-        status="pending" outcome="pending" statusLabel={displayedDetail.locked ? "Locked" : displayedDetail.status} showRank={false} collapsible initiallyOpen>
+        {...slipPresentation(displayedDetail.status)} statusLabel={displayedDetail.locked ? "Locked" : displayedDetail.status} showRank={false} collapsible initiallyOpen>
         {displayedDetail.locked ? <>
           <Inline data-locked-slip-placeholder><LockIcon aria-hidden="true" /><Note>{displayedDetail.priceUgx === 0
             ? "This free slip needs an eligible signed-in account. Selections stay hidden until access is confirmed."
@@ -213,21 +218,20 @@ export function TipsterSlips({ initialCode, initialTipsterId, locale, today }: {
       </SlipCardSummary>
       {paymentError && !displayedDetail.locked && <p role="status">{paymentError}</p>}
     </DetailPanel>}
-    {page?.performances?.length ? <CriteriaPanel><Stack $gap="sm"><h2>Tipster performance</h2><PerformanceList>
-      {page.performances.map(person => <PerformanceRow key={person.tipsterCode}>
-        <strong>{person.tipsterNickname} · Tipster ID {person.tipsterCode}</strong><span>{person.winRate === null ? "No settled slips" : `${person.winRate}% win rate`}</span>
-        <span>{person.won} won / {person.settledCount} settled</span><span>{person.averageTotalOdds === null ? "Odds unavailable" : `Avg odds ${person.averageTotalOdds.toFixed(2)} · ${person.oddsSampleSize} slips`}</span>
-      </PerformanceRow>)}
-    </PerformanceList></Stack></CriteriaPanel> : null}
     {error && <CriteriaPanel role="alert"><p>{error}</p></CriteriaPanel>}
-    {page && <SlipList>{visibleSlips.map(slip => <Card key={slip.code}>
+    {page && <SlipList>{visibleSlips.map(slip => {
+      const performance = page.performances?.find(person => person.tipsterCode === slip.tipsterCode);
+      return <SlipCardSummary key={slip.code} totalOdds={slip.totalOdds === null ? "Unavailable" : slip.totalOdds.toFixed(2)}
+        averageProbability={null} showProbability={false} selectionCount={slip.selectionCount} index={0} locale={locale}
+        publishedAt={Date.parse(slip.publishedAt)} slipId={slip.code} {...slipPresentation(slip.status)} statusLabel={slip.status} showRank={false}>
       <CardTop><Identity><strong>{slip.tipsterNickname} · Tipster ID {slip.tipsterCode}</strong><span>Slip {slip.code}</span></Identity>
         <strong>{slip.priceUgx === 0 ? "Free" : money(slip.priceUgx)}</strong></CardTop>
-      <Meta><span>{new Date(slip.publishedAt).toLocaleString("en-UG", { dateStyle: "medium", timeStyle: "short" })}</span>
-        <span>{slip.selectionCount} selections</span><span>{slip.totalOdds === null ? "Odds unavailable" : `Total odds ${slip.totalOdds.toFixed(2)}`}</span><span>{slip.status}</span></Meta>
+      {performance && <Meta><span>{performance.winRate === null ? "No settled slips" : `Tipster win rate ${performance.winRate}%`}</span>
+        <span>{performance.settledCount} settled</span></Meta>}
       <Inline><Button type="button" variant="secondary" onClick={() => openSlip(slip.code)}>{slip.priceUgx === 0 ? "Open free slip" : `View slip · ${money(slip.priceUgx)}`}</Button></Inline>
-    </Card>)}</SlipList>}
-    {!feedLoading && page && visibleSlips.length === 0 && <CriteriaPanel role="status"><p>{page.slips.length ? `No ${status} Tipster Slips match this search.` : "No Tipster Slips have been published for this search yet."}</p></CriteriaPanel>}
+    </SlipCardSummary>;
+    })}</SlipList>}
+    {!feedLoading && page && visibleSlips.length === 0 && <CriteriaPanel role="status"><p>{page.slips.length ? `No ${status} Tipster Slips among the loaded results.` : "No Tipster Slips have been published for this search yet."}</p></CriteriaPanel>}
     {(feedLoading || detailLoading) && <p role="status">Loading Tipster Slips…</p>}
     {nextCursor && <Button type="button" variant="secondary" disabled={feedLoading} onClick={() => void loadMore()}>Load more</Button>}
   </SlipStack>;

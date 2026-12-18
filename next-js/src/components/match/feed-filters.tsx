@@ -34,10 +34,11 @@ import { DialogContent, DraftDateFields, LocationFields, Muted, Panel, StatusGro
 
 /** One applied draft and shared field tree serve every viewport. */
 export function FeedFilters({ query, today, dateQuery, dateToday, scope, performance, leagues, onApply, onApplyLeagues, searchText, onSearchChange, onSearchSubmit, publishedMarkets, marketsUnavailable,
-  onMarketsOpen, onMarketsClose, premiumOnly = false, pending = false, manualUpcomingOnly = false,
+  onMarketsOpen, onMarketsClose, onApplyDate, premiumOnly = false, pending = false, manualUpcomingOnly = false,
   providerOdds = publicPolicy.features.providerOdds }: {
   query: FeedQuery; today: ReportingDate; leagues: MatchFeedResponse["leagues"]; onApply: (next: FeedQuery) => void;
   onApplyLeagues: (leagues: string[]) => void;
+  onApplyDate?: (next: FeedQuery) => void;
   dateQuery: FeedQuery; dateToday: ReportingDate; scope: string; performance: ReactNode;
   searchText: string; onSearchChange: (text: string, composing: boolean) => void; onSearchSubmit: (text: string) => void;
   premiumOnly?: boolean; pending?: boolean; manualUpcomingOnly?: boolean; providerOdds?: boolean;
@@ -207,7 +208,7 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
     {native.map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
     {!fixedNativeWindow && <input type="hidden" name="tz" value={draft.zone} />}
     {performance}
-    <FeedToolbar query={dateQuery} today={dateToday} onApply={onApply} leaguePicker={
+    <FeedToolbar query={dateQuery} today={dateToday} onApply={onApplyDate ?? onApply} leaguePicker={
       <SearchableSelect label={messages.text("feed.filters.league")} values={query.leagues} options={leagueList}
         maximum={feedQueryRules.maximumLeagues} allLabel={messages.text("feed.filters.allLeagues")} searchLabel={messages.text("feed.filters.searchLeagues")}
         emptyLabel={messages.text("feed.filters.noOptionMatches")} noOptionsLabel={messages.text("feed.filters.noLeaguesForDates")}

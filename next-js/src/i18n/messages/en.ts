@@ -41,7 +41,7 @@ export const en = {
   "bestSlips.browseTitle": "Browse predictions",
   "bestSlips.description": "Daily prediction slips grouped by combined odds and ranked by estimated chance of winning.",
   "bestSlips.probability": "Win probability",
-  "bestSlips.emptyTitle": "No Best Slips available yet",
+  "bestSlips.emptyTitle": "No slips available yet",
   "bestSlips.oddsUnavailable": "Best Slips need current bookmaker odds approved for display. You can still browse matches and results.",
   "bestSlips.awaitingPublication": "No slips have been published in the {oddsRange} band yet.",
   "bestSlips.modelUnavailable": "Best Slips are waiting for verified probability estimates. You can still browse matches and results.",

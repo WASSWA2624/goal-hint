@@ -266,3 +266,12 @@ is recorded with the implementation commit.
 ## Manual Build shared feed refinement
 
 The fixture endpoint accepts an exact fixture ID and returns supported outcome quotes. Forecast values require full viewer access and respect forecast release visibility. Draft reads batch the current authorized forecast projections for saved selections. The shared Matches query supports the builder's opt-in future-only kickoff bound. The existing Tipster storage and settlement models remain in use. See [Builder](slip-builder.md) for UI and navigation behavior.
+
+## Slips interface refinement
+
+Published Tipster feed cards use the shared slip summary and show the available
+settled sample and historical win rate. The separate performance discovery panel
+is removed. Status counts and status filtering cover the loaded feed pages, and
+the interface identifies this scope while more pages are available. Favourites
+and favourite-first or purchase-first ranking remain unimplemented. Paid detail
+access continues to require the existing account-bound purchase verification.
