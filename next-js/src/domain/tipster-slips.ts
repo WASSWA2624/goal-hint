@@ -19,7 +19,7 @@ export type TipsterSlipSelectionView = Readonly<{
   outcome: string;
   line: number | null;
   oddsDecimal: string | null;
-  /** Present only for an active draft rendered from the current Matches forecast. Published selections omit it. */
+  /** Available on eligible drafts and publications that captured a forecast probability. */
   probability?: number | null;
   homeTeamLogoUrl: string | null;
   awayTeamLogoUrl: string | null;

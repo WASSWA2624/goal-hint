@@ -115,7 +115,7 @@ export function TipsterSlips({ initialCode, initialTipsterId, locale, today }: {
         onResult={result => setStatus(result ?? "all")} />
       <DateStrip locale={locale} today={today} from={dates.from} to={dates.to} compactControls label="Slip publication dates"
         onDatesChange={(from, to) => setDates({ from, to })}
-        filters={<SortControl><SelectInput label="Sort slips" value={sort} onChange={event => setSort(event.target.value)}>
+        filters={<SortControl><SelectInput label="Sort slips" fitOptions value={sort} onChange={event => setSort(event.target.value)}>
           <option value="recent">Most recent</option><option value="win-rate">Tipster win rate</option>
           <option value="price-low">Price: low to high</option><option value="highest-odds">Highest odds</option>
         </SelectInput></SortControl>} />

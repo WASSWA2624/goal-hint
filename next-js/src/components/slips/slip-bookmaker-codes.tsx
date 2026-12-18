@@ -10,6 +10,7 @@ import { Inline, Stack } from "@/components/ui/layout";
 import { SearchBar } from "@/components/ui/search-bar";
 import { useCopyFeedback } from "@/components/ui/use-copy-feedback";
 import { bookmakerBookingCode, type BookmakerOption, type SlipBookmakerCodeView } from "@/domain/bookmaker-codes";
+import { slipsMessages } from "@/i18n/messages/slips";
 
 const Row = styled.li`
   display: flex; align-items: center; gap: var(--gh-spacing-2); min-inline-size: 0;
@@ -40,7 +41,7 @@ export function useBookmakerOptions(search: string, active: boolean) {
       try {
         const params = new URLSearchParams({ q: search });
         const response = await fetch("/api/bookmakers/options?" + params, { cache: "no-store", signal: request.signal });
-        if (!response.ok) throw new Error(response.status === 403 ? "Sign in to browse bookmakers." : "Bookmakers are temporarily unavailable.");
+        if (!response.ok) throw new Error(response.status === 403 ? slipsMessages["tipsterSlips.loginToBrowseBookmakers"] : "Bookmakers are temporarily unavailable.");
         const data = await response.json() as { items: BookmakerOption[] };
         if (!request.signal.aborted) setItems(data.items);
       } catch (issue) {

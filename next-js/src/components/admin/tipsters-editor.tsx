@@ -1,10 +1,12 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import styled from "styled-components";
 import { Button, SelectInput, TextInput } from "@/components/ui/controls";
 import { Panel, PanelBody, PanelHead, Segmented, StatGrid } from "@/components/admin/desk-styles";
 import { TipsterManagement, TipsterSlipManagement } from "./tipster-management";
+import { RecordFormDialog } from "./record-toolbar";
+import { AppLoading } from "@/components/navigation/navigation-progress";
 
 type Payout = { id: string; amountUgx: number; recipient: string; provider: string; status: string; requestedAt: Date;
   transactionRef: string | null; reason: string | null; profile: { publicIdentity: { publicId: string } | null; accountId: string; application: { nickname: string | null } } };
@@ -12,6 +14,10 @@ type Settings = { applicationsEnabled: boolean; reapplicationEnabled: boolean; a
   dailyPublishLimit: number; minimumPriceUgx: number; priceIncrementUgx: number; maximumPriceUgx: number;
   tipsterShareBasisPoints: number; clearingDays: number; minimumPayoutUgx: number };
 type Initial = { payouts: Payout[]; settings: Settings } | null;
+const payoutActions = {
+  approved: "Approve", processing: "Start processing", paid: "Confirm paid", failed: "Mark failed", cancelled: "Cancel request",
+} as const;
+type PayoutAction = keyof typeof payoutActions;
 
 const Page = styled.div`display: grid; gap: var(--gh-spacing-3); min-inline-size: 0;`;
 const ActionRow = styled.div`display: flex; flex-wrap: wrap; align-items: center; gap: var(--gh-spacing-2);`;
@@ -26,8 +32,10 @@ const money = (value: number) => `UGX ${new Intl.NumberFormat("en-UG", { maximum
 
 export function TipstersEditor({ initial }: { initial: Initial }) {
   const [data, setData] = useState(initial), [tab, setTab] = useState("Applications");
-  const [reason, setReason] = useState(""), [transactionRef, setTransactionRef] = useState(""), [message, setMessage] = useState<string | null>(null);
+  const [payoutDecision, setPayoutDecision] = useState<{ payout: Payout; status: PayoutAction } | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const dialogId = useId(), formId = useId();
 
   async function load() {
     setBusy(true);
@@ -48,13 +56,24 @@ export function TipstersEditor({ initial }: { initial: Initial }) {
       const response = await fetch("/api/admin/tipsters", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
       const result = await response.json() as { message?: string };
       if (!response.ok) throw new Error(result.message ?? "Unable to save this review.");
+      setPayoutDecision(null);
       await load(); setMessage("Tipster records updated.");
     } catch (issue) { setMessage(issue instanceof Error ? issue.message : "Unable to save this review."); }
     finally { setBusy(false); }
   }
 
+  function submitPayout(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || !payoutDecision) return;
+    const fields = new FormData(event.currentTarget);
+    void send({ action: "review-payout", id: payoutDecision.payout.id, status: payoutDecision.status,
+      ...(fields.has("reason") && { reason: fields.get("reason") }),
+      ...(fields.has("transactionRef") && { transactionRef: fields.get("transactionRef") }) });
+  }
+
   return <Page aria-busy={busy || undefined}>
-    {message && <Message role="status">{message}</Message>}
+    <AppLoading active={busy} />
+    {message && !payoutDecision && <Message role="status">{message}</Message>}
     {!data ? <Panel><PanelBody><p role="alert">Tipster records are temporarily unavailable.</p></PanelBody></Panel> : <>
       <Segmented role="tablist" aria-label="Tipster administration">{["Applications", "Payouts", "Settings", "Slip moderation"].map((item) =>
         <button key={item} type="button" role="tab" aria-selected={tab === item} data-selected={tab === item || undefined} onClick={() => setTab(item)}>{item}</button>)}</Segmented>
@@ -64,19 +83,24 @@ export function TipstersEditor({ initial }: { initial: Initial }) {
         <strong>{payout.profile.application.nickname ?? "Tipster"} · ID {payout.profile.publicIdentity?.publicId ?? "Unavailable"} · {money(payout.amountUgx)}</strong>
         <Facts><div><dt>Recipient</dt><dd>{payout.provider} · {payout.recipient}</dd></div><div><dt>Status</dt><dd>{payout.status}</dd></div>
           <div><dt>Requested</dt><dd>{new Date(payout.requestedAt).toLocaleString("en-UG")}</dd></div></Facts>
-        <TextInput label="Reason or provider transaction reference" value={payout.status === "processing" ? transactionRef : reason}
-          onChange={(event) => payout.status === "processing" ? setTransactionRef(event.currentTarget.value) : setReason(event.currentTarget.value)} maxLength={500} />
-        <ActionRow>{payout.status === "requested" && <><Button disabled={busy} onClick={() => void send({ action: "review-payout", id: payout.id, status: "approved" })}>Approve</Button>
-          <Button variant="secondary" disabled={busy} onClick={() => void send({ action: "review-payout", id: payout.id, status: "failed", reason })}>Mark failed</Button>
-          <Button variant="quiet" disabled={busy} onClick={() => void send({ action: "review-payout", id: payout.id, status: "cancelled", reason })}>Cancel request</Button></>}
-          {payout.status === "approved" && <Button disabled={busy} onClick={() => void send({ action: "review-payout", id: payout.id, status: "processing" })}>Start processing</Button>}
-          {payout.status === "processing" && <><Button disabled={busy || !transactionRef.trim()} onClick={() => void send({ action: "review-payout", id: payout.id, status: "paid", transactionRef })}>Confirm paid</Button>
-            <Button variant="secondary" disabled={busy} onClick={() => void send({ action: "review-payout", id: payout.id, status: "failed", reason })}>Mark failed</Button></>}</ActionRow>
+        <ActionRow>{(payout.status === "requested" ? ["approved", "failed", "cancelled"] as const
+          : payout.status === "approved" ? ["processing"] as const : ["paid", "failed"] as const).map((status, index) =>
+          <Button key={status} type="button" variant={index ? "secondary" : "primary"} disabled={busy}
+            onClick={() => { setMessage(null); setPayoutDecision({ payout, status }); }}>{payoutActions[status]}</Button>)}</ActionRow>
       </Item>)}{!data.payouts.length && <Message>No open payout requests need review.</Message>}</CardList></PanelBody></Panel>}
 
       {tab === "Settings" && <SettingsForm settings={data.settings} busy={busy} onSave={(settings) => void send({ action: "update-settings", settings })} />}
       {tab === "Slip moderation" && <TipsterSlipManagement />}
     </>}
+    {payoutDecision && <RecordFormDialog id={dialogId} title={payoutActions[payoutDecision.status]} busy={busy} formId={formId}
+      onClose={() => { if (!busy) { setPayoutDecision(null); setMessage(null); } }} submitLabel="Confirm">
+      <form id={formId} onSubmit={submitPayout}>
+        <p>{payoutDecision.payout.profile.application.nickname ?? "Tipster"} · {money(payoutDecision.payout.amountUgx)}</p>
+        {payoutDecision.status === "paid" && <TextInput name="transactionRef" label="Confirmed provider transaction reference" required maxLength={64} />}
+        {(payoutDecision.status === "failed" || payoutDecision.status === "cancelled") && <TextInput name="reason" label="Reason" required maxLength={500} />}
+        {message && <Message role="alert">{message}</Message>}
+      </form>
+    </RecordFormDialog>}
   </Page>;
 }
 function SettingsForm({ settings, busy, onSave }: { settings: Settings; busy: boolean; onSave: (value: Record<string, unknown>) => void }) {
