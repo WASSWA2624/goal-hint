@@ -117,6 +117,10 @@ export class TipsterError extends DatabaseBusinessError {
     super(message); this.name = "TipsterError";
     this.code = code;
   }
+
+  static is(error: unknown): error is TipsterError {
+    return DatabaseBusinessError.is(error) && error.name === "TipsterError";
+  }
 }
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -511,7 +515,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     const results = [];
     for (const code of targets) {
       try { results.push(await eraseSlip(ownerId, code, reason, applicationId)); }
-      catch (error) { results.push({ code, status: "blocked", message: error instanceof TipsterError ? error.message : "The slip could not be erased." }); }
+      catch (error) { results.push({ code, status: "blocked", message: TipsterError.is(error) ? error.message : "The slip could not be erased." }); }
     }
     return { results };
   }
@@ -689,7 +693,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       if (Object.values(changes).some(changed => changed.length))
         await audit(tx, accountId, actorId, "bookmaker-codes-changed", id, changes, at);
     } catch (error) {
-      if (error instanceof BookmakerError) throw new TipsterError("invalid-draft", error.message);
+      if (BookmakerError.is(error)) throw new TipsterError("invalid-draft", error.message);
       throw error;
     }
     return { codes: await slipBookmakerCodes(tx, target) };

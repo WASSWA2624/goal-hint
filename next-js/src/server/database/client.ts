@@ -20,11 +20,19 @@ export class DatabaseOperationError extends Error {
   }
 }
 
-/** An application error with deliberately user-safe text. Driver errors are still sanitised. */
-export class DatabaseBusinessError extends Error {}
+const businessErrorBrand = Symbol.for("goal-hint.database.business-error");
+
+/** An application error with deliberately user-safe text, even across separately bundled server modules. */
+export class DatabaseBusinessError extends Error {
+  readonly [businessErrorBrand] = true;
+
+  static is(error: unknown): error is DatabaseBusinessError {
+    return error instanceof Error && businessErrorBrand in error && error[businessErrorBrand] === true;
+  }
+}
 
 function sanitized(error: unknown): DatabaseOperationError | DatabaseBusinessError {
-  if (error instanceof DatabaseOperationError || error instanceof DatabaseBusinessError) return error;
+  if (error instanceof DatabaseOperationError || DatabaseBusinessError.is(error)) return error;
   let code: unknown;
   try {
     code = error !== null && typeof error === "object" && "code" in error ? error.code : null;

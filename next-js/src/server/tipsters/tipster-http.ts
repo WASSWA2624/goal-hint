@@ -9,7 +9,7 @@ import { viewerContentAccessFromRequest } from "../members/viewer-access.ts";
 import { isMemberAdminPhone } from "../members/member-admin.ts";
 
 function errorResponse(error: unknown) {
-  if (error instanceof TipsterError) return json({ error: error.code, message: error.message },
+  if (TipsterError.is(error)) return json({ error: error.code, message: error.message },
     error.code === "unavailable" ? 503 : error.code === "not-approved" || error.code === "not-entitled" ? 403
       : error.code === "not-found" ? 404 : error.code === "invalid-filter" ? 400 : 409);
   return json({ error: "unavailable", message: "Tipster services are temporarily unavailable." }, 503);

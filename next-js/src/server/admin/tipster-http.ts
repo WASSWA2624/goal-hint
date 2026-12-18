@@ -86,7 +86,7 @@ export function createAdminTipsterHandlers({ verify = verifyMemberAdminSession }
           const results = [];
           for (const code of new Set(codes.data)) {
             try { results.push(await tipsters.moderateSlip(owner.accountId, code, status.data, reason)); }
-            catch (error) { results.push({ code, status: "blocked", message: error instanceof TipsterError ? error.message : "The slip could not be updated." }); }
+            catch (error) { results.push({ code, status: "blocked", message: TipsterError.is(error) ? error.message : "The slip could not be updated." }); }
           }
           return json({ results });
         }
@@ -96,7 +96,7 @@ export function createAdminTipsterHandlers({ verify = verifyMemberAdminSession }
         default: return fail(400, "Unknown tipster action.");
       }
     } catch (error) {
-      if (error instanceof TipsterError) return fail(error.code === "not-found" ? 404 : 409, error.message);
+      if (TipsterError.is(error)) return fail(error.code === "not-found" ? 404 : 409, error.message);
       if (error instanceof RangeError) return fail(400, "Invalid tipster filter.");
       return fail(503, "Tipster service is temporarily unavailable.");
     }

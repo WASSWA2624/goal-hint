@@ -16,8 +16,13 @@ export const bookmakerLogoMaxBytes = 2 * 1024 * 1024;
 const storedLogoMaxBytes = 128 * 1024;
 const pageSize = 25;
 
-export class BookmakerError extends DatabaseBusinessError {}
-export class DuplicateBookmakerName extends BookmakerError {}
+export class BookmakerError extends DatabaseBusinessError {
+  constructor(message: string, readonly status = 400) { super(message); this.name = "BookmakerError"; }
+
+  static is(error: unknown): error is BookmakerError {
+    return DatabaseBusinessError.is(error) && error.name === "BookmakerError";
+  }
+}
 
 const logoDirectory = () => path.join(appDownloadsRoot(), "bookmakers");
 function logoPath(key: string) {
@@ -88,21 +93,22 @@ export function createBookmakerRegistry(database: DatabaseRuntime) {
       if (keys.some(key => key.length > 150)) throw new RangeError("Choose shorter bookmaker names.");
       const logoKey = file ? await putLogo(file) : clearLogo ? null : undefined;
       const at = new Date();
+      const duplicateName = "A full name or short name is already in use.";
+      let conflictedName = false;
       const saved = await database.transaction(async tx => {
         if (id) await tx.$queryRaw`SELECT id FROM Bookmaker WHERE id=${id} FOR UPDATE`;
         const existing = id ? await tx.bookmaker.findUnique({ where: { id } }) : null;
         if (id && !existing) throw new BookmakerError("Bookmaker unavailable.");
         if (await tx.bookmakerName.count({ where: { nameKey: { in: keys }, ...(id && { bookmakerId: { not: id } }) } }))
-          throw new DuplicateBookmakerName("A full name or short name is already in use.");
+          return null;
         const data = { name, shortName, active, ...(logoKey !== undefined && { logoKey }), updatedAt: at };
         const row = existing ? await tx.bookmaker.update({ where: { id: existing.id }, data })
           : await tx.bookmaker.create({ data: { id: randomUUID(), ...data, createdAt: at } });
         await tx.bookmakerName.deleteMany({ where: { bookmakerId: row.id } });
-        try { await tx.bookmakerName.createMany({ data: keys.map(nameKey => ({ nameKey, bookmakerId: row.id })) }); }
-        catch (error) {
-          if (error && typeof error === "object" && "code" in error && error.code === "P2002")
-            throw new DuplicateBookmakerName("A full name or short name is already in use.");
-          throw error;
+        const names = await tx.bookmakerName.createMany({ data: keys.map(nameKey => ({ nameKey, bookmakerId: row.id })), skipDuplicates: true });
+        if (names.count !== keys.length) {
+          conflictedName = true;
+          throw new BookmakerError(duplicateName, 409);
         }
         await writeOwnerAudit(tx, { at, actor, action: "bookmaker_saved", targetType: "bookmaker", targetId: row.id,
           details: { before: existing && { name: existing.name, shortName: existing.shortName, active: existing.active, logo: !!existing.logoKey },
@@ -110,8 +116,13 @@ export function createBookmakerRegistry(database: DatabaseRuntime) {
         return { row, oldLogo: existing?.logoKey };
       }).catch(async error => {
         await removeLogo(logoKey);
+        if (conflictedName) throw new BookmakerError(duplicateName, 409);
         throw error;
       });
+      if (!saved) {
+        await removeLogo(logoKey);
+        throw new BookmakerError(duplicateName, 409);
+      }
       if (logoKey !== undefined) await removeLogo(saved.oldLogo);
       return bookmakerOption(saved.row);
     },

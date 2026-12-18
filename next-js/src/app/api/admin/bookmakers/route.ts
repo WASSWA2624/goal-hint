@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { adminRoute, readJsonBody } from "../../../../server/admin/admin-http.ts";
 import { json, readLimitedBody } from "../../../../server/http/private-http.ts";
-import { BookmakerError, DuplicateBookmakerName, bookmakerLogoMaxBytes, createBookmakerRegistry } from "../../../../server/slips/bookmakers.ts";
+import { BookmakerError, bookmakerLogoMaxBytes, createBookmakerRegistry } from "../../../../server/slips/bookmakers.ts";
 import { updateGoalHintSlipCodes } from "../../../../server/slips/goal-hint-bookmaker-codes.ts";
 
 const idSchema = z.uuid();
@@ -48,8 +48,8 @@ export const POST = adminRoute(async ({ request, services, owner }) => {
     if (body.action !== "save") return json({ message: "Choose a bookmaker action." }, 400);
     return json(await registry.save(owner.username, id.data, body.bookmaker, file, body.clearLogo === true));
   } catch (error) {
-    if (error instanceof DuplicateBookmakerName) return json({ message: error.message }, 409);
-    if (error instanceof BookmakerError || error instanceof RangeError) return json({ message: error.message }, 400);
+    if (BookmakerError.is(error)) return json({ message: error.message }, error.status);
+    if (error instanceof RangeError) return json({ message: error.message }, 400);
     if (error instanceof SyntaxError) return json({ message: "Send valid bookmaker details." }, 400);
     if (typeof error === "object" && error && "code" in error && (error.code === "P2002" || error.code === "conflict"))
       return json({ message: "This bookmaker name or short name is already in use." }, 409);
