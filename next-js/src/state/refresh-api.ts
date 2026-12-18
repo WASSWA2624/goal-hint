@@ -20,9 +20,9 @@ async function readFeedJson(href: string, signal: AbortSignal, timeoutMs?: numbe
 }
 
 /** Foreground continuations do not inherit the timeout of an in-flight passive poll. */
-export async function readRefreshFeedPage(query: FeedQuery, today: ReportingDate, page: number, signal: AbortSignal, timeoutMs?: number) {
+export async function readRefreshFeedPage(query: FeedQuery, today: ReportingDate, page: number, signal: AbortSignal, timeoutMs?: number, includeLeagues = false) {
   // The browser already has filter options from its initial server read.
-  return checkedFeedPage(await readFeedJson(`${feedPageApiHref(query, today, page)}&leagues=0`, signal, timeoutMs), query, today, page);
+  return checkedFeedPage(await readFeedJson(`${feedPageApiHref(query, today, page)}${includeLeagues ? "" : "&leagues=0"}`, signal, timeoutMs), query, today, page);
 }
 
 export async function readRefreshFeedWindow(query: FeedQuery, today: ReportingDate, firstPage: number, through: number,
@@ -60,10 +60,10 @@ export const refreshApi = publicRefreshApi.injectEndpoints({
         catch (cause) { return failure(cause); }
       },
     }),
-    feed: build.query<MatchFeedResponse, { query: FeedQuery; today: ReportingDate; page: number }>({
-      serializeQueryArgs: ({ queryArgs: { query, today, page } }) => feedPageApiHref(query, today, page),
-      async queryFn({ query, today, page }, api) {
-        try { return { data: await readRefreshFeedPage(query, today, page, api.signal) }; }
+    feed: build.query<MatchFeedResponse, { query: FeedQuery; today: ReportingDate; page: number; includeLeagues?: boolean }>({
+      serializeQueryArgs: ({ queryArgs: { query, today, page, includeLeagues } }) => feedPageApiHref(query, today, page) + (includeLeagues ? "&leagues=1" : ""),
+      async queryFn({ query, today, page, includeLeagues }, api) {
+        try { return { data: await readRefreshFeedPage(query, today, page, api.signal, undefined, includeLeagues) }; }
         catch (cause) { return failure(cause); }
       },
     }),

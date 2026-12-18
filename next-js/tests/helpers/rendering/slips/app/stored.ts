@@ -56,12 +56,15 @@ export function syntheticRecord(index: number, longNames = false, manualHome = f
   return { ...record, selectionPrices };
 }
 export const records = [...Array.from({ length: 6 }, (_, index) => syntheticRecord(index)), syntheticRecord(6, false, true)];
-export function syntheticFeed(parameters: FeedParameters, asOf = now) {
-  const query = parseFeedQuery(parameters, { today }), range = resolveFeedDates(query, today), total = records.length;
+export function syntheticFeed(parameters: FeedParameters, asOf = now, source = records) {
+  const query = parseFeedQuery(parameters, { today }), range = resolveFeedDates(query, today);
+  const matched = query.search ? source.filter(record => [record.homeTeam.name, record.awayTeam.name, record.competition.name]
+    .some(name => name?.toLowerCase().includes(query.search.toLowerCase()))) : source;
+  const total = matched.length;
   const totalPages = Math.ceil(total / query.pageSize), nextPage = query.page < totalPages ? query.page + 1 : null;
   const previousPage = query.page > 1 ? query.page - 1 : null;
   return storedMatchFeedResponseSchema.parse({ paginationVersion: "a".repeat(64),
-    records: records.slice((query.page - 1) * query.pageSize, query.page * query.pageSize).map((record) => {
+    records: matched.slice((query.page - 1) * query.pageSize, query.page * query.pageSize).map((record) => {
       const metadata = { ...record }; delete metadata.selectionPrices; return metadata;
     }),
     page: query.page, pageSize: query.pageSize, total, totalPages, nextPage, previousPage,

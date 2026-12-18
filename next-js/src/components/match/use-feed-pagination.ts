@@ -46,13 +46,14 @@ function waitForContinuation(delayMs: number, signal: AbortSignal, deadlineAt: n
   });
 }
 
-export function useFeedPagination({ query, today, data, enabled, onStatus }: {
+export function useFeedPagination({ query, today, data, enabled, onStatus, embedded = false }: {
   query: FeedQuery; today: ReportingDate; data: MatchFeedResponse; enabled: boolean;
-  onStatus: (href: string, message: string) => void;
+  onStatus: (href: string, message: string) => void; embedded?: boolean;
 }) {
   const dispatch = useAppDispatch();
   const router = useRouter();
-  const href = feedQueryHref(query, today), queryKey = feedQueryKey(query, today);
+  const href = embedded && typeof window !== "undefined" ? window.location.pathname + window.location.search : feedQueryHref(query, today);
+  const queryKey = feedQueryKey(query, today);
   const membershipHref = feedQueryHref({ ...query, grouping: undefined }, today);
   const [view, setView] = useState(() => initialLoadedFeed(data));
   const [source, setSource] = useState({ href: membershipHref, data });
@@ -220,7 +221,7 @@ export function useFeedPagination({ query, today, data, enabled, onStatus }: {
   useLayoutEffect(() => {
     request.current?.controller.abort(); request.current = null; retryCheckpoint.current = null; focusTarget.current = null;
     backgroundPage.current = null; anchoredView.current = null;
-  }, [href]);
+  }, [href, queryKey]);
   useLayoutEffect(() => {
     viewRef.current = view; enabledRef.current = enabled;
     const anchored = anchoredView.current;
@@ -247,7 +248,7 @@ export function useFeedPagination({ query, today, data, enabled, onStatus }: {
   useEffect(() => { if (!enabled) request.current?.controller.abort(); }, [enabled]);
   useEffect(() => {
     // A shallow-search return can briefly have the old server seed. Keep the real entry's checkpoint until the search is restored.
-    if (restoredLiveFeedSearch(window.location.pathname + window.location.search, queryRef.current, today) !== null) return;
+    if (!embedded && restoredLiveFeedSearch(window.location.pathname + window.location.search, queryRef.current, today) !== null) return;
     mounted.current = true;
     entryId.current = ensureFeedEntry(href);
     const previousCheckpoint = restoreFeedCheckpoint(entryId.current, queryKey, href, data.page);
@@ -292,7 +293,7 @@ export function useFeedPagination({ query, today, data, enabled, onStatus }: {
       window.removeEventListener("pagehide", save); window.removeEventListener("popstate", save);
       window.history.scrollRestoration = scrollRestoration;
     };
-  }, [announce, data.page, focusAndSave, href, queryKey, run, save, today]);
+  }, [announce, data.page, embedded, focusAndSave, href, queryKey, run, save, today]);
 
   const error = failure?.code ?? null, appendError = failure?.mode === "append";
   return { view, phase, error: appendError ? null : error, root, appendError,

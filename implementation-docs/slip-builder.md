@@ -72,7 +72,57 @@ The verified-price cohort passed 202 focused tests, including exact odds, probab
 
 ## Manual Tipster Build
 
-The ordinary `/en/builder` URL still opens Auto Build with its current generation and saved-filter flow. `/en/builder?mode=manual` adds Manual Build for approved tipsters, using the existing Matches feed API, `MatchCard`, kickoff grouping, shared `SearchBar`, searchable League selector, `DateStrip`, and shared market definitions. It loads scheduled fixtures in the next 30 reporting days before search; the shared date, league and country filters narrow the existing query. `MatchCard` receives `statusAction` and `hideSuggestedPrediction` only in this context. It hides copy controls and app-suggested outcomes there and displays a source quote only when it belongs to the explicit manual pick; unselected markets show unavailable odds. `/en/matches` keeps its existing badge, icons and copy behavior. A reused `MarketFilterDialog` presents one radio choice across market families and commits it only on Apply; Auto Build's multi-select logic is unchanged. The review reuses `SlipCardSummary`, remains beside fixtures on desktop and appears above fixtures on phones only after a pick exists. Expanded selection rows use shared row layouts, with side-by-side Change and Remove actions. Save draft and Publish slip stay in one row after the expanded rows. Save, publish, price, immutability and the Kampala-day publication cap keep their existing API handlers. Stored four-place quote text remains exact in outcomes and shared selection rows; a complete combined price is multiplied with integer arithmetic and rounded once to four places. Total odds are unavailable when a leg is unpriced or the result exceeds the publication column. Publishing opens the shared criteria dialog for a review of price, total odds, daily count and the immutable-publication notice; success links to the public Tipster slip. Saved drafts expose their persisted update timestamp. Manual and published Tipster slips omit Goal Hint combined and per-pick AI probabilities. A published slip cannot be deleted. [Manual builder](../next-js/src/components/slips/tipster-manual-builder.tsx), [MatchCard contract](../next-js/docs/match-card.md), [Tipster service](../next-js/src/server/tipsters/tipster-service.ts), [feature status and limits](tipster-slips.md).
+The ordinary `/en/builder` URL retains Auto Build. Approved Tipsters can open
+`/en/builder?mode=manual` for one editable slip. Manual Build uses the shared
+[Matches search](../next-js/src/components/match/use-live-feed-search.ts),
+[pagination](../next-js/src/components/match/use-feed-pagination.ts),
+[filter sheet](../next-js/src/components/match/feed-filters.tsx),
+[load more](../next-js/src/components/match/feed-pagination.tsx) and
+[MatchCard](../next-js/src/components/match/match-card.tsx). The first 50 fixtures
+load after the controls mount. Search and filters run against the server cohort,
+and subsequent pages preserve existing rows on failure. The default window is
+the next 30 reporting days. A read-time kickoff bound and scheduled status keep
+the builder in the future cohort. The Best picks control is hidden and the query
+uses all eligible outcomes. Other Matches controls retain their existing modes.
+
+The shared [Markets picker](../next-js/src/components/ui/catalogue-market-picker.tsx)
+is configured for one choice across the settlement-supported
+[Tipster catalogue](../next-js/src/domain/tipster-market-catalogue.ts). It shows
+available exact-outcome quotes and authorized forecast probabilities. Apply
+updates the selected fixture, while Cancel leaves the slip unchanged. Unselected
+cards omit odds and suggested picks. The editable shared slip rows show the
+selected forecast probability when available. Published Tipster rows and summary
+continue to omit forecast probabilities. An account-scoped browser session
+preserves the current slip across navigation. Saved drafts use the existing
+account API and publishing retains its price, eligibility, immutability and daily
+limit checks. The [Tipster service](../next-js/src/server/tipsters/tipster-service.ts)
+uses existing quote and forecast projections. No database migration is required.
+
+### Manual Build verification
+
+The isolated Chromium fixture exercises the shared 50-row pagination and search,
+including slow 3G, 500–2,000 ms API delays, stale searches, failed appends and
+both themes at 320–1440 px. The fixture uses synthetic records and mocked account
+actions. The [browser gate](../next-js/scripts/verify-tipster-manual-rendering.py)
+and [query tests](../next-js/tests/tipster-market-catalogue.test.mjs) cover these
+paths and the shared exact-outcome constraints.
+
+The final isolated browser run typed the search in 621 ms and recovered a failed
+append after loading two distinct batches of 50. Its seven requests included
+cancelled searches and retries. It also checked draft restoration and mocked
+publication. The previous builder fetched successive pages of 100 before
+presenting its results on each search.
+
+On the local development database, a 30-day unfiltered read returned zero rows
+in 620 ms, and a one-date, one-league read returned zero rows in 56 ms. Market,
+probability and combined reads failed in 60, 54 and 35 ms respectively. Read-only
+SQL diagnostics identified MariaDB error 1142 for `NovemberReplayProjection` in
+the original query, including ordinary Matches. Scheduled queries now omit that
+replay join because replay eligibility requires live or completed fixtures.
+The filtered query then encountered the same permission error for
+`FixturePickPrediction`. Filtered live-data verification remains blocked until
+the database reader has the required access. No grants were changed. Authenticated
+production draft and publication flows remain unverified.
 
 ## State, saved filters and sharing
 

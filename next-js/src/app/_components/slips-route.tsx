@@ -1,7 +1,7 @@
 import "server-only";
 
 import { Suspense, type ComponentProps } from "react";
-import { getReportingDate, utcInstantFromEpochMilliseconds } from "@/domain/calendar";
+import { addReportingDays, getReportingDate, utcInstantFromEpochMilliseconds } from "@/domain/calendar";
 import { validTimeZone } from "@/domain/device-calendar";
 import { isSlipMarketFamily, isSlipMarketSelection, slipMarketFamilies, slipMarketOutcomeMaximumLength, slipMarketSelections, slipTeamGoalSides,
   type SlipMarketFamily, type SlipMarketSelection } from "@/domain/slip-markets";
@@ -20,6 +20,8 @@ import { ServerThemeUntilHydrated } from "@/styles/provider";
 import { getShellInstant, PublicShell } from "./public-shell";
 import { slipConfigurationIdSchema } from "@/domain/slip-configurations";
 import { BuilderModeSwitch, TipsterManualBuilder } from "@/components/slips/tipster-manual-builder";
+import { applyFeedPageDefaults } from "@/domain/feed-query";
+import { parseMatchFeedQuery } from "@/server/matches/feed-service";
 
 type Props = Readonly<{ params: Promise<{ locale: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }>;
 type BuilderDraft = Omit<ComponentProps<typeof SlipBuilder>, "result" | "entryState" | "premiumOnly" | "signedIn">;
@@ -63,9 +65,15 @@ export function createSlipsRoute({ read = readPublicSlipBuild, instant = getShel
       const { configuration, ...query } = rawQuery;
       if (query.mode === "manual") {
         const draftId = slipConfigurationIdSchema.safeParse(query.draft).success ? query.draft as string : undefined;
+        const parameters = new URLSearchParams({ from: today, to: addReportingDays(today, 29), status: "scheduled", picks: "all", futureOnly: "1",
+          pageSize: "50", sort: "kickoff", dir: "asc" });
+        const initialQuery = applyFeedPageDefaults(parseMatchFeedQuery(parameters, today, { locale, asOf: at,
+          providerOdds: publicOddsEnabled() }), parameters, today);
+        // The embedded shared feed loads after the controls mount, so search remains usable during the first read.
+        const initialFeed = { data: null, error: null };
         return <PublicShell locale={locale} today={today} current="slips" app compact>
           <BuilderModeSwitch manualSelected />
-          <TipsterManualBuilder {...(draftId ? { draftId } : {})} locale={locale} today={today} />
+          <TipsterManualBuilder {...(draftId ? { draftId } : {})} locale={locale} today={today} initialQuery={initialQuery} initialFeed={initialFeed} />
         </PublicShell>;
       }
       const configurationId = slipConfigurationIdSchema.safeParse(configuration).success ? configuration as string : null;

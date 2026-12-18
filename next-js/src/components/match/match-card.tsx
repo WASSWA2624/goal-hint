@@ -67,6 +67,10 @@ export type MatchCardProps = {
   hideSuggestedPrediction?: boolean;
   /** Exact quote from the explicitly selected Manual Build outcome. */
   manualOdds?: string | null;
+  /** Exact selected Tipster market outcome and its currently available forecast probability. */
+  manualMarketLabel?: string;
+  manualPickLabel?: string;
+  manualProbability?: number | null;
   signedIn?: boolean;
   analysisSlug: string;
   analysisRevision?: string | undefined;
@@ -660,7 +664,7 @@ function DesktopCard(props: ComponentProps<typeof DesktopMatchRow>) {
 function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, analysisRevision, markets, publishedMarket = false, selectedFamily, locale: requestedLocale,
   headingLevel = 2, eagerLogos = false, position, phoneFeed = false, feedGrouping, titleNote, offline = false, snapshotPick, lockedPrediction = false,
   signedIn = false, interactive = true, accessReturnTo, kickoffPassed = false, showCopyActions = phoneFeed && interactive, statusAction,
-  hideSuggestedPrediction = false, manualOdds }: MatchCardProps) {
+  hideSuggestedPrediction = false, manualOdds, manualMarketLabel, manualPickLabel, manualProbability }: MatchCardProps) {
   const locale = resolveLocale(requestedLocale);
   const messages = createMessages(locale);
   const titleId = `gh-match-${useId()}`;
@@ -698,6 +702,10 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
   const quote = featured?.featuredQuote ?? (retrospective?.featuredDecisionSealed ? retrospective.pick.historicalOdds : undefined);
   const oddsDescription = `${oddsLabel}: ${shownPrice ?? messages.text("outcome.unavailable")}${shownPrice && quote ? ` · ${bookmakerOddsSource(quote, messages)}` : ""}`;
   const manualOddsDescription = manualOdds === undefined ? undefined : manualOdds === null ? "Tipster market odds unavailable" : `Tipster market odds: ${manualOdds}`;
+  const manualProbabilityLabel = manualProbability === undefined || manualProbability === null ? null
+    : messages.number(manualProbability, { style: "percent", maximumFractionDigits: 0 });
+  const manualValue = manualOdds && manualProbabilityLabel ? `${manualOdds} (${manualProbabilityLabel})` : manualOdds ?? manualProbabilityLabel;
+  const manualSelectionDetail = [manualMarketLabel, manualPickLabel, manualValue].filter(Boolean).join(" · ");
   const valueDescription = featuredPriceValueText(featured, price?.price, messages);
   const mobileSource = prediction?.item.market.source;
   const source = snapshotPick ? null : mobileSource;
@@ -791,7 +799,8 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
       exactSettlement={exactSettlement}
       {...(statusAction ? { statusAction } : {})}
       {...(hideSuggestedPrediction ? { hideSuggestion: true, hideProbability: true, oddsDescription: manualOddsDescription,
-        odds: manualOdds ?? "—" } : {})}
+        odds: manualOdds ?? null,
+        ...(manualSelectionDetail ? { manualSelectionDetail } : {}) } : {})}
       {...(position !== undefined ? { position } : {})} {...(titleNote ? { titleNote } : {})}
       {...(!offline && interactive && !gated ? { analysisHref: detailHref } : {})}
       {...(unlockAction ? { predictionAction: unlockAction } : {})}
@@ -809,7 +818,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
         ?? <span data-pick-label data-no-pick-label data-no-pick={missing ?? undefined}
           title={absenceTitle ?? undefined}>{noPickLabel}</span> : undefined}
       pickOdd={pickOdd}
-      odds={hideSuggestedPrediction ? manualOdds ?? "—" : phoneFeed ? undefined : <span data-card-odds data-pick-price={prediction ? "" : undefined} data-odds-kind={oddsKind}
+      odds={hideSuggestedPrediction ? manualOdds ?? null : phoneFeed ? undefined : <span data-card-odds data-pick-price={prediction ? "" : undefined} data-odds-kind={oddsKind}
         title={oddsDescription}>{price?.price ?? "—"}{historicalReplayPrice && <VisuallyHidden> {oddsLabel}</VisuallyHidden>}
         {valueLabel}</span>}
       probability={hideSuggestedPrediction ? null : gated ? <span data-public-probability>{publicChanceLabel}</span> : <span data-pick-value>{probability ?? "—"}</span>}
@@ -856,8 +865,10 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
     </Meta>}
     {redesignedMobile ? <MobileMatchup home={homeTeam} away={awayTeam} center={progress} />
       : <Teams data-ledger-teams>{homeTeam}{awayTeam}{progress}</Teams>}
-    {redesignedMobile ? hideSuggestedPrediction ? <MobileMatchPrediction pickState="none" odds={<span data-match-pick-odd data-odds-kind={manualOdds !== undefined ? "tipster-selection" : undefined}
-      title={manualOddsDescription}>{messages.text("match.cardOdd", { odds: manualOdds ?? "—" })}</span>} />
+      {redesignedMobile ? hideSuggestedPrediction ? manualSelectionDetail ? <MobileMatchPrediction {...(manualMarketLabel ? { market: manualMarketLabel } : {})} {...(manualPickLabel ? { pick: manualPickLabel } : {})}
+        probability={manualProbabilityLabel && <span data-ledger-field="probability" data-leg-probability>{manualProbabilityLabel}</span>}
+        odds={manualOdds && <span data-ledger-field="odds" data-leg-odds data-odds-kind="tipster-selection" title={manualOddsDescription}>{manualOdds}</span>}
+        pickState="open" /> : null
       : !gated && (pick ? <MobileMatchPrediction market={family} pick={pick} probability={inlineProbability}
       alignPhoneFacts={groupedFeed}
       source={phoneFeed ? sourceMarker : mobileSource ? <ForecastSourceLabel source={mobileSource} messages={messages} /> : null}

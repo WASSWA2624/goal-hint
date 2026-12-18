@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { marketSelections, type MarketFamily } from "./markets.ts";
+import { isSlipMarketSelection, slipMarketFamilies, type SlipMarketFamily } from "./slip-markets.ts";
 import { totalDecimalOdds } from "./odds.ts";
 
 export const tipsterStatuses = ["not_applied", "pending", "approved", "rejected", "suspended"] as const;
 export const tipsterSlipStatuses = ["draft", "published", "hidden", "suspended"] as const;
 export const tipsterTimeframes = [7, 15, 30, 90, 0] as const;
-export const tipsterManualMarketFamilies = ["match-result", "double-chance", "total-goals", "both-teams-to-score"] as const satisfies readonly MarketFamily[];
-export type TipsterManualMarketFamily = typeof tipsterManualMarketFamilies[number];
+export const tipsterManualMarketFamilies = slipMarketFamilies;
+export type TipsterManualMarketFamily = SlipMarketFamily;
 
 /** Authorized projection of an immutable published selection for the shared slip rows. */
 export type TipsterSlipSelectionView = Readonly<{
@@ -51,16 +51,16 @@ export const tipsterDraftSchema = z.object({
 }).superRefine((draft, context) => {
   const fixtures = new Set<string>();
   for (const [index, selection] of draft.selections.entries()) {
-    if (!marketSelections[selection.marketFamily].includes(selection.outcome as never)) {
+    if (!isSlipMarketSelection(selection.marketFamily, selection.outcome)) {
       context.addIssue({ code: "custom", path: ["selections", index, "outcome"], message: "Unsupported outcome." });
     }
     if (fixtures.has(selection.fixtureId)) {
       context.addIssue({ code: "custom", path: ["selections", index, "fixtureId"], message: "Choose one outcome per fixture." });
     }
     fixtures.add(selection.fixtureId);
-    if (selection.marketFamily === "total-goals" && selection.line !== undefined && selection.line !== null && selection.line !== 2.5) {
-      context.addIssue({ code: "custom", path: ["selections", index, "line"], message: "This total-goals market uses the 2.5 line." });
-    }
+    const line = /(?:^|[-:])(\d+\.\d+)$/u.exec(selection.outcome);
+    if (selection.line != null && (!line || selection.line !== Number(line[1])))
+      context.addIssue({ code: "custom", path: ["selections", index, "line"], message: "The line must match the selected outcome." });
   }
 });
 

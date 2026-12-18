@@ -39,6 +39,8 @@ export type DesktopMatchRowProps = Readonly<{
   predictionAction?: ReactNode;
   /** Manual selection views can retain the fixture row and odds while hiding predictions. */
   hideSuggestion?: boolean;
+  /** Manual Build's one chosen market and outcome, when the fixture has a saved selection. */
+  manualSelectionDetail?: ReactNode;
   hideProbability?: boolean;
   oddsDescription?: string | undefined;
   /** Contextual action in the existing status column, such as Manual Build selection. */
@@ -55,7 +57,7 @@ export type DesktopMatchRowProps = Readonly<{
 
 /** One approved desktop match row for live feed records and immutable slip selections. */
 export function DesktopMatchRow({ fixtureId, locale, kickoffAt, homeTeam, awayTeam, competition, status, score, shootout, liveClock,
-  outcome, awaitingResult = false, market, pick, pickOdd, marketFamily, marketDescription, odds, probability, predictionAction, hideSuggestion = false, hideProbability = false, oddsDescription, statusAction, analysisHref, analysisLabel, headingLevel = 4, titleNote, position,
+  outcome, awaitingResult = false, market, pick, pickOdd, marketFamily, marketDescription, odds, probability, predictionAction, hideSuggestion = false, manualSelectionDetail, hideProbability = false, oddsDescription, statusAction, analysisHref, analysisLabel, headingLevel = 4, titleNote, position,
   matchState: suppliedMatchState, savedScore = false, scoreDescription: suppliedScoreDescription, regulationOnly = false, details,
   pickState, eagerLogos = false, offline = false, preview = false, messages, datePrefix, interactive = true, clockInBadge = false, compactMatch = false,
   exactSettlement, probabilityInMarket = false, hideMetrics = false, kickoffPassed = false, feedGrouping, copyActions = false }: DesktopMatchRowProps) {
@@ -97,7 +99,8 @@ export function DesktopMatchRow({ fixtureId, locale, kickoffAt, homeTeam, awayTe
   const metricIds = hideMetrics ? ["pick"] : probabilityInMarket || hideProbability ? ["odds"] : ["odds", "probability"];
   const descriptionIds = [...(showKickoff ? ["date", "time"] : []), ...(showCompetition ? ["country", "league"] : []),
     "score", ...(visibleClock || clockText ? ["clock"] : []),
-    ...(predictionAction ? ["access"] : hideSuggestion ? ["odds"] : ["market", ...metricIds]), "status", ...(details ? ["details"] : [])]
+    ...(predictionAction ? ["access"] : hideSuggestion ? [manualSelectionDetail ? "pick" : odds !== undefined && odds !== null ? "odds" : ""] : ["market", ...metricIds]), "status", ...(details ? ["details"] : [])]
+    .filter(Boolean)
     .map((name) => `${id}-${name}`).join(" ");
   return <div data-desktop-row data-desktop-design="aligned-ledger" data-desktop-preview-row={preview || undefined}
     data-manual-selection={hideSuggestion || undefined}
@@ -137,9 +140,11 @@ export function DesktopMatchRow({ fixtureId, locale, kickoffAt, homeTeam, awayTe
         {copyActions && awayName && <TeamNameCopyButton name={awayName} messages={m} />}
       </span>
     </Heading>
-    {predictionAction ? <div data-row-unlock id={`${id}-access`}>{predictionAction}</div> : hideSuggestion ? <span data-row-odds id={`${id}-odds`} title={oddsDescription}>
-      <span data-number-label data-row-number-label>{m.text("details.odds")}:</span><strong>{odds}</strong>
-    </span> : <>
+    {predictionAction ? <div data-row-unlock id={`${id}-access`}>{predictionAction}</div> : hideSuggestion ? manualSelectionDetail
+      ? <span data-row-pick id={`${id}-pick`} title={oddsDescription}>{manualSelectionDetail}</span>
+      : odds === undefined || odds === null ? null : <span data-row-odds id={`${id}-odds`} title={oddsDescription}>
+        <span data-number-label data-row-number-label>{m.text("details.odds")}:</span><strong>{odds}</strong>
+      </span> : <>
     <span data-row-market id={`${id}-market`} title={marketDescription}>{market}</span>
     {hideMetrics ? <span data-row-pick id={`${id}-pick`}>
       {pick}

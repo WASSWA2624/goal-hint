@@ -47,7 +47,7 @@ export function selectFeedDateScope(query: FeedQuery, today: ReportingDate): Fee
   const range = resolveFeedDates(query, today);
   const includesHistory = range.startDate < today;
   const conflictsWithLive = query.status === "live" && (range.startDate !== today || range.endDate !== today);
-  const conflictsWithUpcoming = query.status === "scheduled" && range.endDate < today;
+  const conflictsWithUpcoming = !query.futureOnly && query.status === "scheduled" && range.endDate < today;
   return { ...query,
     probability: includesHistory && query.probability.minExclusive ? anyProbability : query.probability,
     status: conflictsWithLive || conflictsWithUpcoming ? "all" : query.status };

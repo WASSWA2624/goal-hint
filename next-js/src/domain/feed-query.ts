@@ -84,6 +84,8 @@ export type FeedQuery = Readonly<{
   pricedFixturesOnly?: true | undefined;
   /** Legacy API flag for browsing future imported fixtures. */
   includeScheduled?: true | undefined;
+  /** Restrict scheduled fixtures to kickoffs after the read time. */
+  futureOnly?: true | undefined;
   picks: PicksFilter;
   sort: FeedSort;
   /** Page-only grouping and in-section sort omitted from the stored feed and API. */
@@ -144,7 +146,7 @@ export function normalizeFeedSearch(value: string): string {
   if (value.length > feedQueryRules.maximumSearchLength || /[\u0000-\u001f\u007f]/u.test(value)) fail();
   return value.normalize("NFC").trim().replace(/\s+/gu, " ");
 }
-const keys = new Set(["result", "summary", "date", "from", "to", "when", "start", "end", "matchWindow", "timeFrom", "timeTo", "tz", "q", "league", "country", "status", "market", "marketAuto", "marketAll", "marketOff", "marketPick", "prob", "confidence", "odds", "oddsRequired", "priced", "picks", "includeScheduled", "sort", "dir", "page", "pageSize"]);
+const keys = new Set(["result", "summary", "date", "from", "to", "when", "start", "end", "matchWindow", "timeFrom", "timeTo", "tz", "q", "league", "country", "status", "market", "marketAuto", "marketAll", "marketOff", "marketPick", "prob", "confidence", "odds", "oddsRequired", "priced", "picks", "includeScheduled", "futureOnly", "sort", "dir", "page", "pageSize"]);
 export const feedQueryKeys: ReadonlySet<string> = keys;
 const leaguePattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u;
 const countryPattern = /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .'()&-]{0,127}$/u;
@@ -355,10 +357,11 @@ export function parseFeedQuery(input: FeedParameters, context: { today: Reportin
       direction !== undefined && direction !== "desc" && (direction !== "asc" || by === "live-first")) fail();
   const providerOdds = context.providerOdds ?? publicPolicy.features.providerOdds;
   const confidence = get("confidence"), oddsRequired = get("oddsRequired"), priced = get("priced");
-  const includeScheduled = get("includeScheduled");
+  const includeScheduled = get("includeScheduled"), futureOnly = get("futureOnly");
   if (oddsRequired !== undefined && oddsRequired !== "1") fail();
   if (priced !== undefined && priced !== "1") fail();
   if (includeScheduled !== undefined && (includeScheduled !== "1" || picks !== "all" || priced || oddsRequired)) fail();
+  if (futureOnly !== undefined && (futureOnly !== "1" || get("status") !== "scheduled" || picks !== "all")) fail();
   return {
     locale: resolveLocale(context.locale), ...(summary ? { summary } : {}), ...(result && result !== "all" ? { result: result as PredictionResultFilter } : {}), dates, search, ...(zone === undefined ? {} : { zone }), ...(time ? { time } : {}), ...(interval ? { interval } : {}),
     ...(matchWindow ? { matchWindow } : {}),
@@ -370,6 +373,7 @@ export function parseFeedQuery(input: FeedParameters, context: { today: Reportin
     ...(oddsRequired === undefined ? {} : { oddsRequired: true }),
     ...(priced === undefined ? {} : { pricedFixturesOnly: true }),
     ...(includeScheduled === undefined ? {} : { includeScheduled: true }),
+    ...(futureOnly === undefined ? {} : { futureOnly: true }),
     sort: { by, direction: direction ?? defaultSortDirection[by] },
     page: integer(get("page"), 1, feedQueryRules.maximumPage),
     pageSize: integer(get("pageSize"), feedQueryRules.pageSize, feedQueryRules.maximumPageSize),
@@ -497,6 +501,7 @@ export function serializeFeedQuery(query: FeedQuery, today: ReportingDate): URLS
   if (query.oddsRequired === true) result.set("oddsRequired", "1");
   if (query.pricedFixturesOnly === true) result.set("priced", "1");
   if (query.includeScheduled === true) result.set("includeScheduled", "1");
+  if (query.futureOnly === true) result.set("futureOnly", "1");
   if (query.picks === "best" || query.picks === "forecast" || query.picks === "only") result.set("picks", query.picks);
   else if (query.picks !== "all") fail();
   if (query.sort.by !== "kickoff") result.set("sort", query.sort.by);
@@ -513,7 +518,7 @@ export function serializeFeedQuery(query: FeedQuery, today: ReportingDate): URLS
       checked.probability.min !== query.probability.min || checked.probability.max !== query.probability.max ||
       checked.probability.minExclusive !== query.probability.minExclusive ||
       checked.minimumConfidence !== query.minimumConfidence || checked.oddsRequired !== query.oddsRequired ||
-      checked.pricedFixturesOnly !== query.pricedFixturesOnly || checked.includeScheduled !== query.includeScheduled || checked.matchWindow !== query.matchWindow ||
+      checked.pricedFixturesOnly !== query.pricedFixturesOnly || checked.includeScheduled !== query.includeScheduled || checked.futureOnly !== query.futureOnly || checked.matchWindow !== query.matchWindow ||
       checked.odds?.min !== odds?.min || checked.odds?.max !== odds?.max || checked.picks !== query.picks ||
       checked.zone !== (query.zone ?? query.time?.zone)) fail();
   return result;

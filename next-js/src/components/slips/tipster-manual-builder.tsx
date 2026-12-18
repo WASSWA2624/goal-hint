@@ -1,41 +1,54 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
 import styled from "styled-components";
 import { MatchCard } from "@/components/match/match-card";
+import { AppLoading } from "@/components/navigation/navigation-progress";
 import { MatchCardBoard, MatchFeedGroup } from "@/components/match/match-card-list";
+import { FeedFilters } from "@/components/match/feed-filters";
+import { FeedPagination } from "@/components/match/feed-pagination";
+import { useFeedPagination } from "@/components/match/use-feed-pagination";
+import { useLiveFeedSearch } from "@/components/match/use-live-feed-search";
+import { usePublishedFeedMarkets } from "@/components/match/use-published-feed-markets";
 import { Button, ButtonLink, TextInput } from "@/components/ui/controls";
-import { SearchableSelect } from "@/components/ui/searchable-select";
 import { CriteriaDialog, CriteriaDialogTitle } from "@/components/ui/criteria-dialog";
-import { DateNavigationFilters, DateStrip } from "@/components/match/feed-dates";
-import { SearchBar } from "@/components/ui/search-bar";
-import { MarketFilterCategory, MarketFilterChoice, MarketFilterChoices, MarketFilterDialog, marketFilterCategoryLabel } from "@/components/ui/market-filter-dialog";
+import { CatalogueMarketPicker } from "@/components/ui/catalogue-market-picker";
 import { Inline } from "@/components/ui/layout";
-import { FilterDialogContent, FilterDialogSection, FiltersDialog } from "@/components/ui/advanced-filter-dialog";
 import { SlipCardSummary } from "@/components/slips/slip-card";
 import { builderHref } from "@/domain/navigation";
-import { addReportingDays, getReportingDate, type ReportingDate } from "@/domain/calendar";
+import type { ReportingDate } from "@/domain/calendar";
 import { canonicalMatchSlug } from "@/domain/match-slug";
 import { groupFeedMatches } from "@/domain/feed-grouping";
-import { defaultMarkets } from "@/domain/feed-query";
+import { resetFeedFilters } from "@/domain/feed-controls";
+import { defaultFeedGrouping } from "@/domain/feed-grouping-preference";
+import { feedQueryHref, parseFeedPageGrouping, parseFeedQuery, serializeFeedQuery, type FeedQuery } from "@/domain/feed-query";
 import { totalDecimalOdds } from "@/domain/odds";
 import type { MatchFeedRecord, MatchFeedResponse } from "@/domain/match-feed";
-import { OptionLogo } from "@/components/match/filter-parts";
-import { eligiblePrice, tipsterManualMarketFamilies } from "@/domain/tipster-slips";
+import { eligiblePrice, tipsterDraftSchema } from "@/domain/tipster-slips";
+import { tipsterCatalogueByPick, tipsterMarketCatalogue } from "@/domain/tipster-market-catalogue";
+import type { FeedMarketPick } from "@/domain/feed-market-picks";
+import type { SlipMarketFamily } from "@/domain/slip-markets";
 import { UnderlinedTabs } from "@/components/ui/underlined-tabs";
 import { CriteriaPanel, Note } from "./slip-styles";
 import { createMessages } from "@/i18n/messages";
 import { media } from "@/styles/theme";
 import { TipsterSlipSelectionRow } from "./tipster-slip-selection-row";
 import type { TipsterSlipSelectionView } from "@/domain/tipster-slips";
-import { countryOptions } from "@/domain/feed-presentation";
+import { FeedStateProvider } from "@/state/provider";
+import { tipsterMarketLabels, tipsterSelectionPick } from "./tipster-slip-selection-format";
 
-type MarketFamily = typeof tipsterManualMarketFamilies[number];
-type MarketOption = { marketFamily: MarketFamily; outcome: string; odds: string | null; line?: number };
+type MarketFamily = SlipMarketFamily;
+type MarketOption = { marketFamily: MarketFamily; outcome: string; odds: string | null; line: number | null; probability?: number | null };
 type FixtureOptions = { id: string; prices: MarketOption[] };
-type ManualFixture = MatchFeedRecord & { manualPrices: MarketOption[] };
+type ManualFixtureBase = {
+  fixtureId: string; kickoffAt: number | null; homeTeam: { name: string | null }; awayTeam: { name: string | null };
+  competition: { name: string | null }; forecast: MatchFeedRecord["forecast"]; cycleId: string | null;
+};
+type ManualFixture = ManualFixtureBase & { manualPrices: MarketOption[] };
+type InitialFeed = { data: MatchFeedResponse | null; error: null };
 type Pick = { fixtureId: string; kickoffAt: string; homeTeam: string; awayTeam: string; competition: string;
-  marketFamily: MarketFamily; outcome: string; line: number | null; oddsDecimal: string | null };
+  marketFamily: MarketFamily; outcome: string; line: number | null; oddsDecimal: string | null; probability?: number | null };
 type Data = { application: { status: string }; profile: { id: string } | null; drafts: { id: string; code: string; updatedAt: string }[];
   allowance: { publishedToday: number; dailyLimit: number } | null; pricing: { minimumPriceUgx: number; maximumPriceUgx: number; priceIncrementUgx: number } | null };
 
@@ -43,7 +56,8 @@ const money = (value: number) => `UGX ${new Intl.NumberFormat("en-UG", { maximum
 const marketPickLabel: Record<string, string> = { "home-win": "Home win", draw: "Draw", "away-win": "Away win",
   "home-or-draw": "Home or draw", "away-or-draw": "Away or draw", "home-or-away": "Home or away",
   "over-2.5": "Over 2.5", "under-2.5": "Under 2.5", yes: "Yes", no: "No" };
-const marketFamilies = tipsterManualMarketFamilies;
+const catalogueIds = new Set(tipsterMarketCatalogue.map(entry => entry.id));
+const friendlyError = (issue: unknown, fallback: string) => issue instanceof TypeError ? fallback : issue instanceof Error ? issue.message : fallback;
 
 const BuilderGrid = styled.div`display: grid; gap: var(--gh-spacing-2);`;
 const ManualWorkspace = styled.div`
@@ -65,24 +79,7 @@ const ManualWorkspace = styled.div`
     && > [data-manual-current-slip] [data-slip-disclosure] > [data-slip-summary] [data-summary-status] { grid-area: status; grid-column: auto; }
   }
 `;
-const FixtureTools = styled.div`display: grid; gap: var(--gh-spacing-2);`;
-const ManualControlRow = styled.div`
-  min-inline-size: 0;
-  [data-date-navigation-row] {
-    display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) auto; align-items: stretch;
-  }
-  [data-date-navigation-row] > [data-searchable-select] { min-inline-size: 0; }
-  [data-date-strip-calendar] { max-inline-size: 100%; margin: 0; }
-  [data-date-control-copy] > small { overflow: hidden; text-overflow: ellipsis; }
-  ${media.belowDesktop} {
-    [data-date-navigation-row] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) var(--form-control-height); }
-    [data-date-strip-calendar] { min-inline-size: 0; padding-inline: var(--gh-spacing-1); }
-    [data-date-control-copy] > b { display: none; }
-    [data-manual-filter-trigger] { inline-size: var(--form-control-height); padding-inline: 0; }
-  }
-`;
-const FixtureResults = styled.div`display: grid; gap: var(--gh-spacing-3); min-inline-size: 0;`;
-const OutcomeLabel = styled.span`display: grid; gap: var(--gh-spacing-0_5); min-inline-size: 0;`;
+const FixtureResults = styled.div`display: grid; gap: var(--gh-spacing-2); min-inline-size: 0;`;
 const OutcomeFacts = styled.span`color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-secondary); font-variant-numeric: tabular-nums;`;
 const AccountSummary = styled.div`display: flex; align-items: center; justify-content: space-between; gap: var(--gh-spacing-2); min-inline-size: 0;
   > :first-child { min-inline-size: 0; }
@@ -94,9 +91,11 @@ const DraftActionRow = styled.div`display: grid; grid-template-columns: repeat(2
 const PickActions = styled.div.attrs<{ "data-manual-pick-actions"?: string }>({ "data-manual-pick-actions": "" })`display: flex; flex-wrap: nowrap; justify-content: flex-end; gap: var(--gh-spacing-1); position: relative; z-index: var(--gh-layer-raised);
   button { min-block-size: var(--form-control-height); padding-inline: var(--gh-spacing-1_5); }`;
 const FooterActions = styled.div`display: grid; gap: var(--gh-spacing-2); padding-block-start: var(--gh-spacing-2); border-block-start: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};`;
-const DialogOptions = styled.div`display: grid; gap: var(--gh-spacing-2);`;
-const Option = styled(MarketFilterChoice)`justify-content: space-between; gap: var(--gh-spacing-2); padding-inline: var(--gh-spacing-1);
-  min-block-size: var(--form-control-height); border-block-end: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};`;
+const ManualFeedTools = styled.div`display: grid; gap: var(--gh-spacing-2);`;
+const ManualFeedList = styled(FixtureResults)`
+  > [data-match-card-board] > li[data-manual-builder-card] [data-mobile-meta] { padding-block: var(--gh-spacing-0_5); }
+  [data-match-status-action] > button { min-block-size: var(--form-control-height); padding-inline: var(--gh-spacing-1_5); }
+`;
 
 export function BuilderModeSwitch({ manualSelected }: { manualSelected: boolean }) {
   return <UnderlinedTabs label="Builder mode" tabs={[
@@ -106,21 +105,27 @@ export function BuilderModeSwitch({ manualSelected }: { manualSelected: boolean 
 }
 
 async function post(body: Record<string, unknown>) {
-  const response = await fetch("/api/account/tipster", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  const result = await response.json() as { message?: string };
+  let response: Response, result: { message?: string };
+  try {
+    response = await fetch("/api/account/tipster", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    result = await response.json() as { message?: string };
+  } catch (issue) {
+    console.error("Tipster request failed", issue);
+    throw new Error("Unable to reach Tipster services. Please retry.");
+  }
   if (!response.ok) throw new Error(result.message ?? "Unable to save this draft.");
   return result as Record<string, unknown>;
 }
 
 function displayPick(pick: Pick) {
-  return marketPickLabel[pick.outcome] ?? pick.outcome;
+  return marketPickLabel[pick.outcome] ?? tipsterSelectionPick(pick);
 }
 
 function manualSlipSelection(pick: Pick, fixture?: MatchFeedRecord): TipsterSlipSelectionView {
   return {
     fixtureId: pick.fixtureId, kickoffAt: pick.kickoffAt, homeTeam: pick.homeTeam, awayTeam: pick.awayTeam,
     competition: pick.competition, marketFamily: pick.marketFamily, outcome: pick.outcome, line: pick.line,
-    oddsDecimal: pick.oddsDecimal, probability: null,
+    oddsDecimal: pick.oddsDecimal, probability: pick.probability ?? (fixture ? forecastProbability(fixture, pick.marketFamily, pick.outcome) : null),
     homeTeamLogoUrl: fixture?.homeTeam.logoUrl ?? null, awayTeamLogoUrl: fixture?.awayTeam.logoUrl ?? null,
     competitionLogoUrl: fixture?.competition.logoUrl ?? null, competitionCountry: fixture?.competition.country ?? null,
     competitionCountryFlagUrl: fixture?.competition.countryFlagUrl ?? null, fixtureStatus: fixture?.status ?? "unknown",
@@ -128,64 +133,196 @@ function manualSlipSelection(pick: Pick, fixture?: MatchFeedRecord): TipsterSlip
   };
 }
 
-function pickMarketOptions(fixture: ManualFixture) {
-  return fixture.manualPrices.map(option => ({ ...option, label: marketPickLabel[option.outcome] ?? option.outcome }));
+function forecastProbability(fixture: { forecast: MatchFeedRecord["forecast"] }, family: MarketFamily, outcome: string): number | null {
+  const forecast = fixture.forecast;
+  if (!forecast || "gated" in forecast) return null;
+  const market = forecast.markets.find(item => item.market.family === family)?.market;
+  return market ? (market.probabilities as Readonly<Record<string, number>>)[outcome] ?? null : null;
 }
 
-export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", today }: { draftId?: string; locale?: string; today: ReportingDate }) {
-  const [account, setAccount] = useState<Data | null>(null), [term, setTerm] = useState(""), [searchRevision, setSearchRevision] = useState(0);
-  const [fixtures, setFixtures] = useState<MatchFeedRecord[]>([]);
-  const [leagues, setLeagues] = useState<MatchFeedResponse["leagues"]>([]), [selectedLeagues, setSelectedLeagues] = useState<string[]>([]);
-  const [selectedCountries, setSelectedCountries] = useState<string[]>([]), [draftCountries, setDraftCountries] = useState<string[]>([]);
+const ignorePaginationStatus = () => {};
+
+function ManualFeedResults({ data, query, today, locale, picks, onOpen, onRemove, onRecords, onReset, pending }: {
+  data: MatchFeedResponse; query: FeedQuery; today: ReportingDate; locale: string; picks: readonly Pick[]; pending: boolean;
+  onOpen: (fixture: MatchFeedRecord) => void; onRemove: (fixtureId: string) => void; onRecords: (records: readonly MatchFeedRecord[]) => void;
+  onReset: () => void;
+}) {
+  const { view, phase, error, root, retry, showMore, appendError, appendRetryable, appendRetryAfter } =
+    useFeedPagination({ data, query, today, enabled: !pending, onStatus: ignorePaginationStatus, embedded: true });
+  const grouping = query.grouping ?? defaultFeedGrouping;
+  const groups = useMemo(() => groupFeedMatches(view.records, { ...grouping, locale, markets: query.markets }),
+    [grouping, locale, query.markets, view.records]);
+  useEffect(() => { onRecords(view.records); }, [onRecords, view.records]);
+  const messages = useMemo(() => createMessages(locale), [locale]);
+  const foreground = phase === "refresh" || phase === "restore";
+  return <ManualFeedList ref={root} tabIndex={-1} role="region" aria-label={messages.text("feed.matchList")}
+    aria-busy={pending || foreground || undefined} data-manual-feed-pages data-first-page={view.firstPage} data-last-page={view.lastPage}>
+    {groups.length > 0 && <MatchCardBoard locale={locale} rowNumberMaximum={(view.firstPage - 1) * data.pageSize + view.records.length}>
+      {groups.map(group => <MatchFeedGroup key={group.key} group={group} locale={locale}>
+        {group.records.map(fixture => {
+          const selected = picks.find(pick => pick.fixtureId === fixture.fixtureId);
+          const probability = selected && data.access.tier === "full" ? forecastProbability(fixture, selected.marketFamily, selected.outcome) ?? selected.probability ?? null : null;
+          const action: ReactNode = selected ? <PickActions>
+            <Button type="button" variant="secondary" aria-label={`Change ${displayPick(selected)} selection for ${fixture.homeTeam.name} versus ${fixture.awayTeam.name}`}
+              onClick={event => { event.preventDefault(); event.stopPropagation(); onOpen(fixture); }}>Change</Button>
+            <Button type="button" variant="quiet" aria-label={`Remove ${fixture.homeTeam.name} versus ${fixture.awayTeam.name} from slip`}
+              onClick={event => { event.preventDefault(); event.stopPropagation(); onRemove(fixture.fixtureId); }}>Remove</Button>
+          </PickActions> : <Button type="button" variant="secondary" aria-label={`Add ${fixture.homeTeam.name} versus ${fixture.awayTeam.name} to slip`}
+            onClick={event => { event.preventDefault(); event.stopPropagation(); onOpen(fixture); }}>+ Add to slip</Button>;
+          return <li key={fixture.fixtureId} data-manual-builder-card><MatchCard fixture={fixture}
+            analysisSlug={canonicalMatchSlug(fixture.homeTeam.name, fixture.awayTeam.name)} locale={locale} phoneFeed feedGrouping={grouping.groupBy}
+            publishedMarket signedIn={data.access.signedIn} showCopyActions={false} statusAction={action} hideSuggestedPrediction
+            {...(selected ? { manualOdds: selected.oddsDecimal, manualMarketLabel: tipsterMarketLabels[selected.marketFamily],
+              manualPickLabel: displayPick(selected), manualProbability: probability ?? null } : {})} /></li>;
+        })}
+      </MatchFeedGroup>)}
+    </MatchCardBoard>}
+    {view.records.length === 0 && !pending && <p role="status">No eligible upcoming fixtures match these filters.{" "}
+      <Button type="button" variant="quiet" onClick={onReset}>Reset filters</Button></p>}
+    <FeedPagination firstPage={view.firstPage} shown={view.records.length} locale={locale} data={view.data}
+      busy={pending || foreground || phase === "append"} loadingMore={phase === "append"} appendError={appendError}
+      appendRetryable={appendRetryable} appendRetryAfter={appendRetryAfter} onShowMore={showMore} error={error} onRetry={retry} />
+  </ManualFeedList>;
+}
+
+function ManualFixtureBrowser({ initialQuery, initialFeed, today, locale, picks, onOpen, onRemove, onRecords, onAccess }: {
+  initialQuery: FeedQuery; initialFeed: InitialFeed; today: ReportingDate; locale: string; picks: readonly Pick[];
+  onOpen: (fixture: MatchFeedRecord) => void; onRemove: (fixtureId: string) => void;
+  onRecords: (records: readonly MatchFeedRecord[]) => void;
+  onAccess: (full: boolean) => void;
+}) {
+  const router = useRouter();
+  const { accepted, pending, error: searchError, text, search, applyQuery, retrySearch, edit } = useLiveFeedSearch({ query: initialQuery, today,
+    data: initialFeed.data, access: initialFeed.data?.access ?? { tier: "free", signedIn: false }, suspended: false,
+    navigate: () => router.refresh(), refresh: () => router.refresh(), embedded: true });
+  const data = accepted?.data ?? initialFeed.data;
+  const query = accepted?.query ?? initialQuery;
+  const messages = useMemo(() => createMessages(locale), [locale]);
+  const marketCatalog = usePublishedFeedMarkets(false);
+  useEffect(() => { onAccess(data?.access.tier === "full"); }, [data?.access.tier, onAccess]);
+  useEffect(() => {
+    if (initialFeed.data) return;
+    try {
+      const saved = window.history.state?.goalHintManualFeed as { parameters?: string; groupBy?: string; groupSort?: string } | undefined;
+      if (saved?.parameters) {
+        const parameters = new URLSearchParams(saved.parameters);
+        const grouping = new URLSearchParams();
+        if (saved.groupBy) grouping.set("groupBy", saved.groupBy);
+        if (saved.groupSort) grouping.set("groupSort", saved.groupSort);
+        const restored = parseFeedQuery(parameters, { today, locale, providerOdds: true });
+        if (restored.futureOnly && restored.status === "scheduled" && restored.picks === "all") {
+          const preference = parseFeedPageGrouping(grouping);
+          applyQuery({ ...restored, ...(preference ? { grouping: preference } : {}) });
+          return;
+        }
+      }
+    } catch { /* Invalid or unavailable history state falls back to the default feed. */ }
+    applyQuery(initialQuery);
+  }, [applyQuery, initialFeed.data, initialQuery, locale, today]);
+  useEffect(() => {
+    if (!accepted) return;
+    try {
+      const { grouping } = accepted.query;
+      window.history.replaceState({ ...window.history.state, goalHintManualFeed: {
+        parameters: serializeFeedQuery(accepted.query, today).toString(),
+        ...(grouping ? { groupBy: grouping.groupBy, groupSort: grouping.sortBy } : {}),
+      } }, "");
+    } catch { /* History state is optional. */ }
+  }, [accepted, today]);
+  const apply = useCallback((next: FeedQuery) => applyQuery({ ...next, page: 1, status: "scheduled", picks: "all", futureOnly: true, result: undefined,
+    includeScheduled: undefined, pricedFixturesOnly: undefined }), [applyQuery]);
+  const applyLeagues = useCallback((leagues: string[]) => apply({ ...query, search: text, leagues, page: 1 }), [apply, query, text]);
+  const reset = useCallback(() => apply(resetFeedFilters(query)), [apply, query]);
+  const onSearchChange = useCallback((value: string, composing: boolean) => composing ? edit(value) : search(value), [edit, search]);
+  const onSearchSubmit = useCallback((value: string) => search(value, true), [search]);
+  const searchFailure = searchError ? messages.text(searchError === "rate-limited" ? "feed.rateLimited" : "feed.unavailable") : null;
+  const initialFailure = !data && !pending && (initialFeed.error !== null || searchError !== null);
+  return <>
+    <ManualFeedTools><FeedFilters query={query} today={today} dateQuery={query} dateToday={today} scope={feedQueryHref(query, today)} performance={null}
+      leagues={data?.leagues ?? []} onApply={apply} onApplyLeagues={applyLeagues} searchText={text}
+      onSearchChange={onSearchChange} onSearchSubmit={onSearchSubmit} manualUpcomingOnly
+      publishedMarkets={marketCatalog.publishedMarkets} marketsUnavailable={marketCatalog.marketsUnavailable}
+      onMarketsOpen={marketCatalog.onMarketsOpen} onMarketsClose={marketCatalog.onMarketsClose} />
+      {searchFailure && data && <p role="alert">{searchFailure} <Button type="button" variant="quiet" onClick={retrySearch}>Retry</Button></p>}
+    </ManualFeedTools>
+    <h2>Upcoming</h2>
+    {!data && !initialFailure && <div aria-busy="true"><AppLoading /><p role="status">Loading upcoming fixtures…</p></div>}
+    {initialFailure && <p role="alert">Couldn&apos;t load upcoming matches. <Button type="button" variant="quiet" onClick={retrySearch}>Retry</Button></p>}
+    {data && <ManualFeedResults data={data} query={query} today={today} locale={locale} picks={picks} pending={pending}
+      onOpen={onOpen} onRemove={onRemove} onRecords={onRecords} onReset={reset} />}
+  </>;
+}
+
+export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", today, initialQuery, initialFeed }: {
+  draftId?: string; locale?: string; today: ReportingDate; initialQuery: FeedQuery; initialFeed: InitialFeed;
+}) {
+  const [account, setAccount] = useState<Data | null>(null);
+  const [accountRetry, setAccountRetry] = useState(0);
   const [fixtureCache, setFixtureCache] = useState<Record<string, MatchFeedRecord>>({});
+  const [fullAccess, setFullAccess] = useState(false);
   const [picks, setPicks] = useState<Pick[]>([]), [price, setPrice] = useState(0), [draftId, setDraftId] = useState(initialDraftId ?? null);
   const [draftUpdatedAt, setDraftUpdatedAt] = useState<number | null>(null);
-  const [draftCode, setDraftCode] = useState<string | null>(null), [dates, setDates] = useState(() => ({ from: today, to: addReportingDays(today, 30) }));
-  const [editor, setEditor] = useState<ManualFixture | null>(null), [editorChoice, setEditorChoice] = useState<MarketOption | null>(null);
-  const pendingChangeId = useRef<string | null>(null);
+  const [draftCode, setDraftCode] = useState<string | null>(null);
+  const [sessionKey, setSessionKey] = useState<string | null>(null);
+  const [draftLoaded, setDraftLoaded] = useState(!initialDraftId);
+  const [editor, setEditor] = useState<ManualFixture | null>(null), [editorChoice, setEditorChoice] = useState<FeedMarketPick | null>(null);
   const marketRequestId = useRef(0);
-  const [loading, setLoading] = useState(true), [loadingMarkets, setLoadingMarkets] = useState(false), [busy, setBusy] = useState(false);
-  const [filterOpen, setFilterOpen] = useState(false), [publishReviewOpen, setPublishReviewOpen] = useState(false);
+  const marketRequest = useRef<AbortController | null>(null);
+  const [loadingMarkets, setLoadingMarkets] = useState(false), [busy, setBusy] = useState(false);
+  const [marketError, setMarketError] = useState<string | null>(null);
+  const [publishReviewOpen, setPublishReviewOpen] = useState(false);
   const [error, setError] = useState<string | null>(null), [notice, setNotice] = useState<string | null>(null);
   const [publishedHref, setPublishedHref] = useState<string | null>(null);
-  const marketDialogId = useId(), filterDialogId = useId();
+  const marketDialogId = useId();
   const messages = useMemo(() => createMessages(locale), [locale]);
-  const countries = useMemo(() => countryOptions(leagues)
-    .map(option => ({ ...option, icon: <OptionLogo url={option.logoUrl} /> })), [leagues]);
-  const openMarketPicker = useCallback(async (fixture: MatchFeedRecord) => {
+  const closeMarketPicker = useCallback(() => {
+    marketRequestId.current++;
+    marketRequest.current?.abort();
+    setEditor(null); setEditorChoice(null); setLoadingMarkets(false); setMarketError(null);
+  }, []);
+  const openMarketPicker = useCallback(async (fixture: ManualFixtureBase) => {
     const requestId = ++marketRequestId.current;
-    const search = fixture.homeTeam.name?.trim() || fixture.awayTeam.name?.trim() || "";
-    if (search.length < 2) { setError("Market data for this fixture is unavailable."); return; }
-    setLoadingMarkets(true); setEditor(null); setEditorChoice(null); setError(null); setNotice(null);
+    marketRequest.current?.abort();
+    const controller = new AbortController(); marketRequest.current = controller;
+    const current = picks.find(pick => pick.fixtureId === fixture.fixtureId);
+    const currentId = current ? tipsterMarketCatalogue.find(entry => entry.marketFamily === current.marketFamily && entry.outcome === current.outcome)?.id ?? null : null;
+    const options = tipsterMarketCatalogue.map(entry => ({ marketFamily: entry.marketFamily, outcome: entry.outcome, line: entry.line,
+      odds: null, probability: forecastProbability(fixture, entry.marketFamily, entry.outcome) }));
+    setLoadingMarkets(true); setMarketError(null); setEditor({ ...fixture, manualPrices: options }); setEditorChoice(currentId); setError(null); setNotice(null);
     try {
-      const response = await fetch(`/api/tipster-slips/fixtures?q=${encodeURIComponent(search)}`, { cache: "no-store" });
+      const params = new URLSearchParams({ id: fixture.fixtureId });
+      if (fixture.forecast && !("gated" in fixture.forecast) && fixture.cycleId) {
+        params.set("revision", fixture.forecast.revisionId); params.set("cycle", fixture.cycleId);
+      }
+      const response = await fetch(`/api/tipster-slips/fixtures?${params}`, { cache: "no-store", signal: controller.signal });
       if (!response.ok) throw new Error("Market data is temporarily unavailable.");
       const result = await response.json() as { fixtures: FixtureOptions[] };
       const optionSet = result.fixtures.find(item => item.id === fixture.fixtureId);
       if (!optionSet) throw new Error("This fixture no longer has eligible Tipster markets.");
       if (requestId !== marketRequestId.current) return;
-      const current = picks.find(pick => pick.fixtureId === fixture.fixtureId);
       const manualPrices = optionSet.prices;
-      const choice = current ? manualPrices.find(option => option.marketFamily === current.marketFamily && option.outcome === current.outcome) ?? null : null;
-      setEditor({ ...fixture, manualPrices }); setEditorChoice(choice);
+      setEditor({ ...fixture, manualPrices });
     } catch (issue) {
-      if (requestId === marketRequestId.current) setError(issue instanceof Error ? issue.message : "Unable to load fixture markets.");
+      if (requestId === marketRequestId.current && !controller.signal.aborted) {
+        console.error("Manual market values failed", issue);
+        setMarketError("Market values are temporarily unavailable. Please retry.");
+      }
     } finally {
       if (requestId === marketRequestId.current) setLoadingMarkets(false);
     }
   }, [picks]);
-  const openMarketPickerRef = useRef(openMarketPicker);
-
-  useEffect(() => { openMarketPickerRef.current = openMarketPicker; }, [openMarketPicker]);
+  useEffect(() => () => marketRequest.current?.abort(), []);
 
   useEffect(() => {
     let active = true;
     fetch("/api/account/tipster", { cache: "no-store" }).then(async response => {
       if (!response.ok) throw new Error("Sign in to use Manual Build.");
       return response.json() as Promise<Data>;
-    }).then(value => { if (active) setAccount(value); }).catch(issue => { if (active) setError(issue instanceof Error ? issue.message : "Unable to load Tipster access."); });
+    }).then(value => { if (active) { setAccount(value); setError(null); } }).catch(issue => {
+      if (active) { console.error("Tipster access failed", issue); setError(friendlyError(issue, "Unable to load Tipster access.")); }
+    });
     return () => { active = false; };
-  }, []);
+  }, [accountRetry]);
 
   useEffect(() => {
     if (!initialDraftId) return;
@@ -195,62 +332,52 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
       return response.json() as Promise<{ id: string; code: string; priceUgx: number; updatedAt: string; selections: Pick[] }>;
     }).then(value => { if (active) { const savedAt = Date.parse(value.updatedAt);
       setDraftId(value.id); setDraftCode(value.code); setDraftUpdatedAt(Number.isFinite(savedAt) ? savedAt : null);
-      setPrice(value.priceUgx); setPicks(value.selections); } })
-      .catch(issue => { if (active) setError(issue instanceof Error ? issue.message : "Unable to open this draft."); });
+      setPrice(value.priceUgx); setPicks(value.selections); setDraftLoaded(true); } })
+      .catch(issue => { if (active) setError(friendlyError(issue, "Unable to open this draft.")); });
     return () => { active = false; };
   }, [initialDraftId]);
 
+  const profileId = account?.profile?.id, approved = account?.application.status === "approved";
+  // Keep the editable slip through mode switches and match-detail navigation in this tab.
   useEffect(() => {
+    if (!profileId || !approved || !draftLoaded) return;
     let active = true;
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      setLoading(true); setError(null);
-      const feedQuery = new URLSearchParams({ when: "next-30-days", status: "scheduled", includeScheduled: "1", picks: "all",
-        pageSize: "100", sort: "kickoff", dir: "asc" });
-      if (term.trim().length >= 2) feedQuery.set("q", term.trim());
-      if (selectedLeagues.length) feedQuery.set("league", [...selectedLeagues].sort().join(","));
-      if (selectedCountries.length) feedQuery.set("country", [...selectedCountries].sort().join(","));
-      void (async () => {
+    queueMicrotask(() => {
+      if (!active) return;
+      const key = `goal-hint:manual-slip:${profileId}`;
+      if (!initialDraftId) {
         try {
-          let page = 1;
-          while (active) {
-            feedQuery.set("page", String(page));
-            const response = await fetch(`/api/matches?${feedQuery}`, { cache: "no-store", signal: controller.signal });
-            if (!response.ok) throw new Error("Fixture search is temporarily unavailable.");
-            const feed = await response.json() as MatchFeedResponse;
-            if (!active) return;
-            setLeagues(feed.leagues);
-            const scheduled = feed.records.filter(record => record.status === "scheduled");
-            setFixtures(current => {
-              const merged = new Map(current.map(record => [record.fixtureId, record]));
-              for (const record of scheduled) merged.set(record.fixtureId, record);
-              return [...merged.values()].sort((left, right) => (left.kickoffAt ?? 0) - (right.kickoffAt ?? 0));
-            });
-            setFixtureCache(current => Object.assign({}, current, Object.fromEntries(scheduled.map(record => [record.fixtureId, record]))));
-            const changeId = pendingChangeId.current;
-            const changeFixture = changeId ? scheduled.find(fixture => fixture.fixtureId === changeId) : undefined;
-            if (changeFixture) { pendingChangeId.current = null; openMarketPickerRef.current(changeFixture); }
-            if (!feed.nextPage || feed.nextPage <= page) break;
-            page = feed.nextPage;
+          const stored = JSON.parse(sessionStorage.getItem(key) ?? "null") as {
+            picks?: Pick[]; price?: number; draftId?: string | null; draftCode?: string | null; updatedAt?: number | null;
+          } | null;
+          if (stored && Array.isArray(stored.picks) && tipsterDraftSchema.safeParse({ priceUgx: stored.price, selections: stored.picks }).success &&
+            stored.picks.every(pick => typeof pick.kickoffAt === "string" && typeof pick.homeTeam === "string" &&
+              typeof pick.awayTeam === "string" && typeof pick.competition === "string" &&
+              (pick.oddsDecimal === null || typeof pick.oddsDecimal === "string"))) {
+            setPicks(stored.picks); setPrice(stored.price!); setDraftId(stored.draftId ?? null);
+            setDraftCode(stored.draftCode ?? null); setDraftUpdatedAt(stored.updatedAt ?? null);
           }
-        } catch (issue) {
-          if (active && !controller.signal.aborted) setError(issue instanceof Error ? issue.message : "Unable to search fixtures.");
-        } finally {
-          if (active) setLoading(false);
-        }
-      })();
-    }, 180);
-    return () => { active = false; controller.abort(); clearTimeout(timer); };
-  }, [term, searchRevision, selectedLeagues, selectedCountries]);
+        } catch { /* Session storage may be unavailable. */ }
+      }
+      setSessionKey(key);
+    });
+    return () => { active = false; };
+  }, [profileId, approved, draftLoaded, initialDraftId]);
+
+  useEffect(() => {
+    if (!sessionKey) return;
+    try {
+      if (!picks.length) sessionStorage.removeItem(sessionKey);
+      else sessionStorage.setItem(sessionKey, JSON.stringify({ picks, price, draftId, draftCode, updatedAt: draftUpdatedAt }));
+    } catch { /* Session storage may be unavailable. */ }
+  }, [sessionKey, picks, price, draftId, draftCode, draftUpdatedAt]);
+
+  const onFixtureRecords = useCallback((records: readonly MatchFeedRecord[]) => {
+    setFixtureCache(current => Object.assign({}, current, Object.fromEntries(records.map(record => [record.fixtureId, record]))));
+  }, []);
 
   const totalOdds = useMemo(() => picks.length && picks.every(pick => pick.oddsDecimal !== null)
     ? totalDecimalOdds(picks.map(pick => pick.oddsDecimal!)) : null, [picks]);
-  const windowFiltered = useMemo(() => fixtures.filter(fixture => {
-    if (fixture.kickoffAt === null) return false;
-    const kickoffDate = getReportingDate(fixture.kickoffAt);
-    return kickoffDate >= dates.from && kickoffDate <= dates.to;
-  }), [fixtures, dates]);
-  const groups = useMemo(() => groupFeedMatches(windowFiltered, { groupBy: "kickoff", sortBy: "feed-order", locale, markets: defaultMarkets }), [windowFiltered, locale]);
   const fixturesById = useMemo(() => new Map(Object.entries(fixtureCache)), [fixtureCache]);
   const editorFixture = editor;
 
@@ -260,22 +387,26 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
 
   function applyMarketPicker() {
     if (!editor || !editorChoice || !editorFixture) return;
-    const choice = editorChoice;
+    if (picks.length >= 30 && !picks.some(pick => pick.fixtureId === editor.fixtureId)) {
+      setMarketError("A slip can contain up to 30 selections."); return;
+    }
+    const identity = tipsterCatalogueByPick.get(editorChoice);
+    const choice = identity && editor.manualPrices.find(option => option.marketFamily === identity.marketFamily && option.outcome === identity.outcome);
+    if (!choice) return;
     const pick: Pick = { fixtureId: editorFixture.fixtureId,
       kickoffAt: editorFixture.kickoffAt === null ? "" : new Date(editorFixture.kickoffAt).toISOString(),
       homeTeam: editorFixture.homeTeam.name ?? "Home team", awayTeam: editorFixture.awayTeam.name ?? "Away team",
       competition: editorFixture.competition.name ?? "Competition", marketFamily: choice.marketFamily, outcome: choice.outcome,
-      line: choice.line ?? null, oddsDecimal: choice.odds };
+      line: choice.line ?? null, oddsDecimal: choice.odds, probability: choice.probability ?? null };
     setError(null); setPicks(current => current.some(existing => existing.fixtureId === pick.fixtureId)
       ? current.map(existing => existing.fixtureId === pick.fixtureId ? pick : existing) : [...current, pick]);
-    setEditor(null); setEditorChoice(null);
+    closeMarketPicker();
   }
   function openChange(pick: Pick) {
     const fixture = fixturesById.get(pick.fixtureId);
-    if (fixture) { openMarketPicker(fixture); return; }
-    pendingChangeId.current = pick.fixtureId;
-    setTerm(pick.homeTeam);
-    setSearchRevision(revision => revision + 1);
+    void openMarketPicker(fixture ?? { fixtureId: pick.fixtureId, kickoffAt: Date.parse(pick.kickoffAt) || null,
+      homeTeam: { name: pick.homeTeam }, awayTeam: { name: pick.awayTeam }, competition: { name: pick.competition },
+      forecast: null, cycleId: null });
   }
 
   function draftPayload() {
@@ -288,7 +419,8 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
       setDraftId(String(result.id)); setDraftCode(String(result.code));
       const savedAt = typeof result.updatedAt === "string" ? Date.parse(result.updatedAt) : NaN;
       setDraftUpdatedAt(Number.isFinite(savedAt) ? savedAt : null);
-      if (Array.isArray(result.selections)) setPicks(result.selections as Pick[]);
+      if (Array.isArray(result.selections)) setPicks((result.selections as Pick[]).map(selection => ({ ...selection,
+        probability: picks.find(pick => pick.fixtureId === selection.fixtureId && pick.marketFamily === selection.marketFamily && pick.outcome === selection.outcome)?.probability ?? null })));
       setNotice("Draft saved. Prices and fixture eligibility are refreshed from the server.");
     } catch (issue) { setError(issue instanceof Error ? issue.message : "Unable to save this draft."); }
     finally { setBusy(false); }
@@ -316,7 +448,9 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
     const url = new URL(`/en/slips?source=tipster&slip=${draftCode}`, window.location.origin).toString();
     try { await navigator.clipboard.writeText(url); setNotice("Slip link copied."); } catch { setNotice(url); }
   }
-  if (!account) return <CriteriaPanel aria-busy="true"><p role="status">{error ?? "Loading Tipster access…"}</p></CriteriaPanel>;
+  if (!account) return <CriteriaPanel aria-busy={!error || undefined}><p role={error ? "alert" : "status"}>{error ?? "Loading Tipster access…"}</p>
+    {error && <Button type="button" variant="quiet" onClick={() => { setError(null); setAccountRetry(value => value + 1); }}>Retry</Button>}
+  </CriteriaPanel>;
   if (!account.profile || account.application.status !== "approved") return <CriteriaPanel>
     <h2>Manual Build is for approved Tipsters</h2><p>Continue using Auto Build, or apply for Tipster access from your account.</p>
     <ButtonLink href="/en/account?section=tipster">Become a Tipster</ButtonLink>
@@ -327,7 +461,7 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
   const publishedToday = account.allowance?.publishedToday ?? 0, dailyLimit = account.allowance?.dailyLimit ?? 3;
   const priceIsValid = !!account.pricing && eligiblePrice(price, account.pricing);
   const publishDisabled = busy || !picks.length || !priceIsValid || publishedToday >= dailyLimit;
-  return <div aria-busy={busy || loading || undefined}>
+  return <div aria-busy={busy || loadingMarkets || undefined}>
     <BuilderGrid>
       <CriteriaPanel><AccountSummary><strong>{`Tipster ID ${account.profile.id}`}</strong>
         <span>{`Published today: ${publishedToday} of ${dailyLimit}`}</span>
@@ -340,42 +474,10 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
       </CriteriaPanel>}
       <ManualWorkspace>
       <div data-manual-fixture-browser><CriteriaPanel>
-        <FixtureTools>
-          <ManualControlRow><DateStrip locale={locale} today={today} from={dates.from} to={dates.to} label="Fixture filters" compactControls
-            leaguePicker={<SearchableSelect label="League" values={selectedLeagues} options={leagues.map(league => ({ value: league.id,
-              label: league.name ?? "Competition", detail: league.country, icon: <OptionLogo url={league.logoUrl} /> }))}
-              onValuesChange={setSelectedLeagues} allLabel="All leagues" searchLabel="Search leagues" emptyLabel="No league matches this search."
-              noOptionsLabel="No leagues are available." />}
-            filters={<DateNavigationFilters locale={locale} dialogId={filterDialogId} open={filterOpen} count={selectedCountries.length} compact
-              data-manual-filter-trigger onClick={() => { setDraftCountries(selectedCountries); setFilterOpen(true); }} />}
-            onDatesChange={(from, to) => setDates({ from, to })} /></ManualControlRow>
-          <SearchBar label="Search matches" value={term} onChange={event => setTerm(event.currentTarget.value)}
-            onSearch={() => setSearchRevision(revision => revision + 1)} autoComplete="off" placeholder="Search upcoming fixtures" />
-        </FixtureTools>
-        <h2>Upcoming</h2>
-        {loadingMarkets && <p role="status">Loading fixture odds…</p>}
-        {loading && <p role="status">Loading upcoming fixtures…</p>}
-        {!loading && !windowFiltered.length && <p role="status">No eligible upcoming fixtures match these filters.</p>}
-        <FixtureResults>
-          {groups.length > 0 && <MatchCardBoard locale={locale} rowNumberMaximum={windowFiltered.length}>
-            {groups.map(group => <MatchFeedGroup key={group.key} group={group} locale={locale}>
-              {group.records.map(fixture => {
-                const selected = picks.find(pick => pick.fixtureId === fixture.fixtureId);
-                const action: ReactNode = selected ? <PickActions>
-                  <Button type="button" variant="secondary" aria-label={`Change ${displayPick(selected)} selection for ${fixture.homeTeam.name} versus ${fixture.awayTeam.name}`}
-                    onClick={event => { event.preventDefault(); event.stopPropagation(); openMarketPicker(fixture); }}>Change</Button>
-                  <Button type="button" variant="quiet" aria-label={`Remove ${fixture.homeTeam.name} versus ${fixture.awayTeam.name} from slip`}
-                    onClick={event => { event.preventDefault(); event.stopPropagation(); removePick(fixture.fixtureId); }}>Remove</Button>
-                </PickActions> : <Button type="button" variant="primary"
-                  aria-label={`Add ${fixture.homeTeam.name} versus ${fixture.awayTeam.name} to slip`}
-                  onClick={event => { event.preventDefault(); event.stopPropagation(); openMarketPicker(fixture); }}>+ Add to slip</Button>;
-                return <li key={fixture.fixtureId}><MatchCard fixture={fixture} analysisSlug={canonicalMatchSlug(fixture.homeTeam.name, fixture.awayTeam.name)}
-                  locale={locale} phoneFeed feedGrouping="kickoff" publishedMarket signedIn={!!account.profile} showCopyActions={false} statusAction={action}
-                  hideSuggestedPrediction {...(selected ? { manualOdds: selected.oddsDecimal } : {})} /></li>;
-              })}
-            </MatchFeedGroup>)}
-          </MatchCardBoard>}
-        </FixtureResults>
+        <FeedStateProvider initial={{ query: initialQuery, today, data: initialFeed.data }}>
+          <ManualFixtureBrowser initialQuery={initialQuery} initialFeed={initialFeed} today={today} locale={locale} picks={picks}
+            onOpen={openMarketPicker} onRemove={removePick} onRecords={onFixtureRecords} onAccess={setFullAccess} />
+        </FeedStateProvider>
       </CriteriaPanel></div>
       {picks.length > 0 && <div data-manual-current-slip><h2>Current slip</h2><SlipCardSummary totalOdds={totalOddsLabel} averageProbability={null} showProbability={false}
         selectionCount={picks.length} index={0} locale={locale} status="pending" outcome="pending" statusLabel={draftId ? "Saved draft" : "Unsaved draft"}
@@ -389,7 +491,7 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
                 <Button type="button" variant="quiet" aria-label={`Remove ${pick.homeTeam} versus ${pick.awayTeam} from slip`}
                   onClick={() => removePick(pick.fixtureId)}>Remove</Button>
               </PickActions>;
-              return <TipsterSlipSelectionRow key={pick.fixtureId} selection={manualSlipSelection(pick, fixture)} compact
+              return <TipsterSlipSelectionRow key={pick.fixtureId} selection={manualSlipSelection(pick, fixture)} compact showForecastProbability={fullAccess}
                 position={index + 1} locale={locale} selectionAction={action} />;
             })}
           </ol>
@@ -405,42 +507,18 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
       </SlipCardSummary></div>}
       </ManualWorkspace>
     </BuilderGrid>
-    <FiltersDialog id={filterDialogId} locale={locale} open={filterOpen} group="manual-fixture-filters" closeLabel="Close fixture filters"
-      title="Filter fixtures" onCancel={() => setFilterOpen(false)} onReset={() => setDraftCountries([])}
-      onApply={() => { setSelectedCountries(draftCountries); setFilterOpen(false); }}>
-      <FilterDialogContent><FilterDialogSection>
-        <SearchableSelect label="Countries" values={draftCountries} options={countries} onValuesChange={setDraftCountries}
-          allLabel="All countries" searchLabel="Search countries" emptyLabel="No countries match this search."
-          noOptionsLabel="No countries are available for these fixtures." />
-      </FilterDialogSection></FilterDialogContent>
-    </FiltersDialog>
-    <MarketFilterDialog id={marketDialogId} locale={locale} open={!!editor} group="markets" applyDisabled={!editorChoice}
-      onApply={applyMarketPicker} onCancel={() => { setEditor(null); setEditorChoice(null); }} selection={{
-        fallback: <Note>Choose one outcome for this fixture.</Note>,
-        results: query => {
-          if (!editorFixture) return <Note>Fixture market data is unavailable. Search again to refresh it.</Note>;
-          const search = query.trim().toLocaleLowerCase();
-          const familyOptions = marketFamilies.map(family => {
-            const allOptions = pickMarketOptions(editorFixture).filter(option => option.marketFamily === family);
-            const categoryMatches = !!search && marketFilterCategoryLabel(messages, family).toLocaleLowerCase().includes(search);
-            const options = !search || categoryMatches ? allOptions : allOptions.filter(option => option.label.toLocaleLowerCase().includes(search));
-            return { family, options };
-          });
-          return <DialogOptions role="radiogroup" aria-label="Choose one market outcome">
-            {familyOptions.map(({ family, options }) => options.length > 0 && <MarketFilterCategory key={family} messages={messages} family={family}>
-              <MarketFilterChoices>{options.map(option => {
-                const checked = editorChoice?.marketFamily === option.marketFamily && editorChoice.outcome === option.outcome;
-                const pick: MarketOption = option;
-                return <Option key={`${family}-${option.outcome}`} data-market-outcome={`${family}:${option.outcome}`}>
-                  <input type="radio" name={`${marketDialogId}-selection`} checked={checked} onChange={() => setEditorChoice(pick)} />
-                  <OutcomeLabel><strong>{option.label}</strong><OutcomeFacts>{option.odds === null ? "Odds unavailable" : `Odds ${option.odds}`}</OutcomeFacts></OutcomeLabel>
-                </Option>;
-              })}</MarketFilterChoices>
-            </MarketFilterCategory>)}
-            {search && !familyOptions.some(({ options }) => options.length > 0) && <Note>No market outcomes match this search.</Note>}
-          </DialogOptions>;
-        },
-      }} />
+    <CatalogueMarketPicker id={marketDialogId} locale={locale} open={!!editor} singleSelection allowedIds={catalogueIds}
+      selectedIds={editorChoice ? [editorChoice] : []} groupModes={() => undefined} fallback={<Note>Choose one outcome for this fixture.</Note>}
+      status={picks.length >= 30 && editor && !picks.some(pick => pick.fixtureId === editor.fixtureId) ? <p role="status">A slip can contain up to 30 selections.</p> : loadingMarkets ? <p role="status">Loading market values…</p> : marketError && editor ? <p role="alert">{marketError}{" "}
+        <Button type="button" variant="quiet" onClick={() => void openMarketPicker(editor)}>Retry</Button></p> : null}
+      pickFacts={id => {
+        const entry = tipsterCatalogueByPick.get(id);
+        const option = entry && editor?.manualPrices.find(item => item.marketFamily === entry.marketFamily && item.outcome === entry.outcome);
+        const facts = [option?.odds, option?.probability == null ? null : messages.number(option.probability, { style: "percent", maximumFractionDigits: 0 })].filter(Boolean);
+        return <OutcomeFacts>{facts.length ? ` · ${facts.join(" · ")}` : " · Unavailable"}</OutcomeFacts>;
+      }}
+      onPick={(id, checked) => setEditorChoice(checked ? id : null)} onReset={() => setEditorChoice(null)}
+      onApply={applyMarketPicker} onCancel={closeMarketPicker} applyDisabled={!editorChoice || loadingMarkets || !!marketError || (picks.length >= 30 && !!editor && !picks.some(pick => pick.fixtureId === editor.fixtureId))} />
     <CriteriaDialog id={`${marketDialogId}-publish`} locale={locale} open={publishReviewOpen} onCancel={() => setPublishReviewOpen(false)}
       closeLabel="Close publication review" title={<CriteriaDialogTitle>Confirm publication</CriteriaDialogTitle>}
       onApply={() => void confirmPublish()} cancelLabel="Back to slip" applyLabel="Confirm and publish" applyDisabled={publishDisabled} busy={busy}>

@@ -13,8 +13,8 @@ import type { ReactNode } from "react";
 
 export type { TipsterSlipSelectionView } from "@/domain/tipster-slips";
 
-export function TipsterSlipSelectionRow({ selection, position, locale, selectionAction, compact = false }: {
-  selection: TipsterSlipSelectionView; position: number; locale: string; selectionAction?: ReactNode; compact?: boolean;
+export function TipsterSlipSelectionRow({ selection, position, locale, selectionAction, compact = false, showForecastProbability = false }: {
+  selection: TipsterSlipSelectionView; position: number; locale: string; selectionAction?: ReactNode; compact?: boolean; showForecastProbability?: boolean;
 }) {
   const desktop = useDesktopLayout();
   const market = tipsterMarketLabels[selection.marketFamily], pick = tipsterSelectionPick(selection);
@@ -29,6 +29,6 @@ export function TipsterSlipSelectionRow({ selection, position, locale, selection
   </>;
   const action = selectionAction ?? copyAction;
 
-  return desktop && !compact ? <DesktopSlipRow tipsterSelection={selection} position={position} locale={locale} selectionAction={action} />
-    : <CleanLedgerSelection tipsterSelection={selection} position={position} locale={locale} selectionAction={action} />;
+  return desktop && !compact ? <DesktopSlipRow tipsterSelection={selection} position={position} locale={locale} selectionAction={action} showForecastProbability={showForecastProbability} />
+    : <CleanLedgerSelection tipsterSelection={selection} position={position} locale={locale} selectionAction={action} showForecastProbability={showForecastProbability} />;
 }

@@ -5,6 +5,7 @@ import { memberRoute, getMemberServices, type MemberServicesSource } from "../me
 import { memberCookieName } from "../members/member-sessions.ts";
 import { flutterwaveCheckoutOrigin } from "../members/flutterwave-navigation.ts";
 import { TipsterError } from "./tipster-service.ts";
+import { viewerContentAccessFromRequest } from "../members/viewer-access.ts";
 
 function errorResponse(error: unknown) {
   if (error instanceof TipsterError) return json({ error: error.code, message: error.message },
@@ -22,7 +23,10 @@ export function createTipsterAccountHandlers(services: MemberServicesSource = ge
         const query = new URL(request.url).searchParams;
         if (scope === "application") return json(await resolved.tipsters.readApplication(member!.accountId));
         if (scope === "purchases") return json({ purchases: await resolved.tipsters.purchasedSlips(member!) });
-        if (scope === "draft") return json(await resolved.tipsters.readDraft(member!, query.get("id") ?? ""));
+        if (scope === "draft") {
+          const access = await viewerContentAccessFromRequest(request);
+          return json(await resolved.tipsters.readDraft(member!, query.get("id") ?? "", access.tier === "full"));
+        }
         return json(await resolved.tipsters.dashboard(member!));
       } catch (error) { return errorResponse(error); }
     }, { services, access: "account" }),
@@ -80,7 +84,13 @@ export function createTipsterFixtureSearchHandler(services: MemberServicesSource
       const { tipsters } = await services();
       if (!tipsters) return json({ message: "Fixture search is unavailable." }, 503);
       const query = new URL(request.url).searchParams;
-      return json({ fixtures: await tipsters.searchFixtures(query.get("q") ?? "", 20) });
+      const id = query.get("id"), revisionId = query.get("revision"), cycleId = query.get("cycle");
+      const uuid = /^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/iu;
+      if ((id && !uuid.test(id)) || (revisionId && !uuid.test(revisionId)) || (cycleId && !uuid.test(cycleId)))
+        return json({ message: "Invalid fixture reference." }, 400);
+      const access = id ? await viewerContentAccessFromRequest(request) : null;
+      return json({ fixtures: await tipsters.searchFixtures(query.get("q") ?? "", 20, id ?? undefined,
+        access?.tier === "full" ? revisionId && cycleId ? { revisionId, cycleId } : "current" : undefined) });
     } catch (error) { return errorResponse(error); }
   };
 }

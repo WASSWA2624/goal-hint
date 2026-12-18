@@ -51,10 +51,10 @@ test('supplemental Local Engine rows rank the reduced date cohort before any req
   const selection = (...filters) => {
     const scoped = query(['date', today], ['matchWindow', '1'], ['picks', 'forecast'], ...filters);
     return feedSql(scoped, resolveFeedDates(scoped, today), [39], true, null, false, false,
-      null, true, [], [], [], at, { officialIds: fixtureIds, fixtures: null }).pageJoins;
+      null, true, [], [], [], at, { supplementalScope: { officialIds: fixtureIds, fixtures: null } }).joins;
   };
   const unpriced = selection();
-  assert.match(unpriced.sql, /WITH FeedPickScope AS \(SELECT DISTINCT STRAIGHT_JOIN[\s\S]*FootballFixture_kickoff_idx[\s\S]*CAST\(f.id AS BINARY\) NOT IN/u);
+  assert.match(unpriced.sql, /WITH FeedPickScope AS \(SELECT DISTINCT STRAIGHT_JOIN[\s\S]*FootballFixture_kickoff_idx[\s\S]*CAST\(f.id AS BINARY\)\s+NOT\s+IN/u);
   assert.ok(unpriced.values.includes(JSON.stringify(fixtureIds)));
   assert.match(unpriced.sql, /FORCE INDEX \(FixturePickPrediction_revision_key\)[\s\S]*p.source='local-engine'/u);
   assert.doesNotMatch(unpriced.sql, /JOIN OddsImportBatch/u);

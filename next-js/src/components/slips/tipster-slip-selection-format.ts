@@ -5,6 +5,9 @@ export const tipsterMarketLabels = {
   "double-chance": "Double chance",
   "total-goals": "Match goals",
   "both-teams-to-score": "Both teams to score",
+  "team-goals": "Team goals",
+  "result-total-2.5": "Match result and match goals",
+  "double-chance-total-2.5": "Double chance and match goals",
 } as const;
 
 const pickLabels: Readonly<Record<string, string>> = {
@@ -13,12 +16,8 @@ const pickLabels: Readonly<Record<string, string>> = {
   yes: "Yes", no: "No",
 };
 
-export function tipsterSelectionPick(selection: TipsterSlipSelectionView) {
+export function tipsterSelectionPick(selection: Pick<TipsterSlipSelectionView, "marketFamily" | "outcome" | "line">) {
   const known = pickLabels[selection.outcome];
   if (known) return known;
-  if (selection.marketFamily === "total-goals" && selection.line !== null) {
-    const side = selection.outcome.replace(/[-_]?2\.5$/u, "");
-    return `${side === "under" ? "Under" : "Over"} ${selection.line}`;
-  }
   return selection.outcome.replaceAll("-", " ").replace(/\b\w/gu, (letter) => letter.toLocaleUpperCase());
 }

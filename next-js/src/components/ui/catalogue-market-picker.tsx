@@ -39,22 +39,25 @@ type CategoryToggle = ComponentProps<typeof MarketFilterCategory>["enabled"];
 /** Matches and Builder share one exact catalogue, layout and browsing state. Each caller owns its criteria. */
 export function CatalogueMarketPicker({ id, locale, open, selectedIds, showCatalogue = true, locked = false, resultsBusy = false,
   status, additionalResults, unavailableNote, fallback, invalid, describedBy, onPick, pickDisabled, groupModes, categoryEnabled, onReset, onApply, onCancel,
-  applyDisabled }: Readonly<{
+  applyDisabled, singleSelection = false, allowedIds, pickFacts }: Readonly<{
   id: string; locale: string; open: boolean; selectedIds: readonly FeedMarketPick[];
   showCatalogue?: boolean; locked?: boolean; resultsBusy?: boolean;
   status?: ReactNode; additionalResults?: (query: string) => ReactNode; unavailableNote?: ReactNode; fallback: ReactNode;
   invalid?: boolean | undefined; describedBy?: string | undefined;
   onPick: (id: FeedMarketPick, checked: boolean) => void;
   pickDisabled?: (id: FeedMarketPick) => boolean;
+  singleSelection?: boolean; allowedIds?: ReadonlySet<FeedMarketPick>; pickFacts?: (id: FeedMarketPick) => ReactNode;
   groupModes: (group: FeedMarketGroupId) => MarketPickerModes | undefined;
   categoryEnabled?: (family: MarketPickerCategory) => CategoryToggle;
   onReset: () => void; onApply: () => void; onCancel: () => void; applyDisabled?: boolean | undefined;
 }>) {
   const messages = useMemo(() => createMessages(locale), [locale]);
+  const radioName = `${id}-outcome`;
   const [view, setView] = useState({ open, selectedOnly: false });
   if (view.open !== open) setView({ open, selectedOnly: false });
-  const available = useMemo(() => open && showCatalogue ? predictionMarketFilterOptions(messages, matchesMarketChooserPicks) : [],
-    [messages, open, showCatalogue]);
+  const available = useMemo(() => open && showCatalogue ? predictionMarketFilterOptions(messages,
+    allowedIds ? matchesMarketChooserPicks.filter(id => allowedIds.has(id)) : matchesMarketChooserPicks) : [],
+    [allowedIds, messages, open, showCatalogue]);
   const selected = new Set(selectedIds);
   const selectionCount = selected.size;
   const selectedOnly = view.open === open && view.selectedOnly && selectionCount > 0;
@@ -67,14 +70,14 @@ export function CatalogueMarketPicker({ id, locale, open, selectedIds, showCatal
     const advanced = groupPredictionMarketOptions(matches.filter(option => option.category === null));
     const extra = additionalResults?.(query);
     const shown = marketFilterCategories.filter(family => standard.some(option => option.category === family) ||
-      !selectedOnly && (!categorySearch || categorySearch.families.has(family)));
+      !singleSelection && !selectedOnly && (!categorySearch || categorySearch.families.has(family)));
     const renderOption = ({ id, label, side, category, accessibleLabel }: PredictionMarketFilterOption) => {
       const unavailable = pickDisabled?.(id);
       return <MarketFilterChoice key={id} data-market-outcome={id} data-unpriced-pick={unavailable ? id : undefined}>
-        <input type="checkbox" checked={selected.has(id)} disabled={locked || unavailable}
+        <input type={singleSelection ? "radio" : "checkbox"} name={singleSelection ? radioName : undefined} checked={selected.has(id)} disabled={locked || unavailable}
           aria-label={side || category === null ? accessibleLabel : undefined}
           onChange={locked || unavailable ? undefined : event => onPick(id, event.currentTarget.checked)} />
-        {label}
+        {label}{pickFacts?.(id)}
       </MarketFilterChoice>;
     };
     const goalColumns = (scope: "total" | "home" | "away", choices: readonly PredictionMarketFilterOption[]) =>
@@ -99,7 +102,7 @@ export function CatalogueMarketPicker({ id, locale, open, selectedIds, showCatal
               const sideChoices = choices.filter(option => option.side === side);
               return <MarketFilterTeam key={side} label={label}
                 hidden={!sideChoices.length && (selectedOnly || !!query.trim() && !categorySearch?.families.has(family))}>
-                {!locked && <MarketFilterModes messages={messages} label={label} {...groupModes(`${side}-team-goals`)} />}
+                {!locked && !singleSelection && <MarketFilterModes messages={messages} label={label} {...groupModes(`${side}-team-goals`)} />}
                 {goalColumns(side, sideChoices)}
               </MarketFilterTeam>;
             })}
@@ -113,7 +116,7 @@ export function CatalogueMarketPicker({ id, locale, open, selectedIds, showCatal
           const { marketKey, definition, marketLabel } = option;
           const name = combinationNames[marketKey];
           return <MarketFilterTeam key={marketKey} label={name ? messages.text(name) : marketLabel}>
-            {!locked && <MarketFilterModes messages={messages} label={definition.label} {...groupModes(feedMarketGroupForPick(option))} />}
+            {!locked && !singleSelection && <MarketFilterModes messages={messages} label={definition.label} {...groupModes(feedMarketGroupForPick(option))} />}
             <CombinationChoices data-market-combination-options>{row.map(renderOption)}</CombinationChoices>
           </MarketFilterTeam>;
         }}
@@ -126,7 +129,7 @@ export function CatalogueMarketPicker({ id, locale, open, selectedIds, showCatal
     setView({ open, selectedOnly: false });
     onReset();
   }} onApply={onApply} onCancel={onCancel} applyDisabled={applyDisabled ?? false} selection={{
-    summary: !locked && <SelectionSummary>
+    summary: !locked && !singleSelection && <SelectionSummary>
       <span aria-live="polite">{messages.plural("feed.filters.marketSelected", selectionCount)}</span>
       {selectionCount > 0 && <TextButton onClick={() => setView(current => ({ ...current, selectedOnly: !selectedOnly }))}>
         {messages.text(selectedOnly ? "feed.filters.marketShowAll" : "feed.filters.marketShowSelected")}

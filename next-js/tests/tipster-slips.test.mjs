@@ -62,10 +62,12 @@ test('authorized Tipster details use the original numbered slip-row components w
   assert.match(desktop, /<SlipMatchNumber position=\{position\}/u);
   assert.match(mobile, /<SlipMatchNumber position=\{position\}/u);
   assert.match(row, /Copy selection/u);
-  const desktopTipster = desktop.slice(desktop.indexOf('if (tipsterSelection)'), desktop.indexOf('const m = createMessages(locale);'));
+  const desktopTipster = desktop.slice(desktop.indexOf('if (tipsterSelection)'), desktop.indexOf('const probability = formatSlipProbability'));
   const mobileTipster = mobile.slice(mobile.indexOf('function TipsterCleanLedgerSelection'));
-  assert.doesNotMatch(desktopTipster, /tipsterSelection\.probability|data-pick-probability|Probability unavailable/u);
-  assert.doesNotMatch(mobileTipster, /selection\.probability|Probability unavailable/u);
+  assert.match(desktopTipster, /showForecastProbability && tipsterSelection\.probability/u);
+  assert.match(mobileTipster, /showForecastProbability && selection\.probability/u);
+  assert.match(desktop, /showForecastProbability = false/u);
+  assert.match(mobileTipster, /showForecastProbability = false/u);
   assert.match(desktopTipster, /odds=/u, 'desktop Tipster selections continue to show their stored odds');
   assert.match(mobileTipster, /data-leg-odds/u, 'mobile Tipster selections continue to show their stored odds');
   assert.match(detail, /<SlipCardSummary[^>]*averageProbability=\{null\}\s+showProbability=\{false\}/u,
@@ -80,6 +82,7 @@ test('Manual Build selected rows use the shared numbered slip templates', async 
   const currentSlip = builder.slice(start, end);
   assert.ok(currentSlip.includes('<TipsterSlipSelectionRow'), 'the selected rows use the shared slip row adapter');
   assert.match(currentSlip, /<TipsterSlipSelectionRow[^>]*\bcompact\b/u, 'the narrow side panel uses the original compact responsive row template');
+  assert.match(currentSlip, /showForecastProbability/u, 'only the editable slip opts into forecast probabilities');
   assert.ok(currentSlip.includes('data-slip-selections'), 'the rows remain inside the shared numbered selection list');
   assert.doesNotMatch(currentSlip, /<MatchCard\b/u, 'Matches cards stay in the fixture browser rather than replacing slip rows');
   assert.match(currentSlip, /Change/u);

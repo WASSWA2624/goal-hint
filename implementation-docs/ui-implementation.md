@@ -37,7 +37,14 @@ The owner-only Admin Overview places **Paid subscribers** and **Cash revenue** s
 
 The Goal Hint Slips toolbar places the five exact-odds archive ranges beside its calendar and filters controls. Desktop uses selectable buttons; compact layouts use a labeled select whose label and selected value align at the same inline start. The odds selector, date control and filters action share one aligned control row; the date control includes its label and selected date or range. The date carousel is not part of this toolbar. Odds bands use inclusive lower and exclusive upper bounds, with Above 50 starting at 50.00. The Goal Hint/Tipster source switch uses the same theme tokens in either theme, spans the available row width, and `/en/slips` defaults to Tipster Slips; `?source=goalhint` opens the Goal Hint archive, with `?source=goal` retained as a legacy alias. [Odds and date controls](../next-js/src/components/slips/best-slips-filters.tsx), [date toolbar](../next-js/src/components/match/feed-dates.tsx), [source switch](../next-js/src/components/slips/tipster-slips.tsx).
 
-Manual Build keeps the shared `MatchCard` feed behavior and controls its differences with the manual selection props. The searchable League selector, search and `DateStrip` share the existing Matches query. `ManualWorkspace` places the slip review beside fixtures on desktop; below desktop it keeps the collapsed Current slip summary at the viewport edge until the review expands. Expanded rows use the shared slip disclosure and row components, and a shared `CriteriaDialog` reviews the immutable publish action before submission. The saved update time uses `updatedAt` from the account draft API. [Manual builder](../next-js/src/components/slips/tipster-manual-builder.tsx), [slip rows](../next-js/src/components/slips/desktop-slip/desktop-slip-row.tsx), [Tipster details](tipster-slips.md).
+Manual Build uses the shared Matches search, filter sheet, card and load-more
+components. Its card action replaces the status control and hides suggested
+picks and copy actions. The shared market dialog uses one radio choice across
+groups. The current slip uses the shared disclosure and numbered rows with
+available forecast probabilities, while published Tipster rows omit them.
+`ManualWorkspace` places the review beside fixtures on desktop and before
+fixtures on phones. A shared `CriteriaDialog` reviews publication.
+[Manual builder](../next-js/src/components/slips/tipster-manual-builder.tsx).
 
 ## How UI updates and refreshes
 

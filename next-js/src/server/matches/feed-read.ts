@@ -100,7 +100,7 @@ export function publicFixtureCohortScope(range: ReportingDateRange, competitionI
 
 /** Apply the same fixture filters to either the current kickoff or a stored occurrence. */
 function feedFixtureFilters(query: FeedQuery, range: MatchFeedRange, competitionIds: readonly number[], completedOnly: boolean,
-  embargoRunIds: readonly string[], kickoff: Prisma.Sql, status: Prisma.Sql) {
+  embargoRunIds: readonly string[], kickoff: Prisma.Sql, status: Prisma.Sql, asOf?: number) {
   const timeWindows = query.time ? kickoffTimeWindows(range, query.time) : null;
   const days = query.time ? kickoffTimeWindows(range, { ...query.time, from: "00:00", to: "23:59" }) : null;
   const inWindows = (windows: readonly { start: number; end: number }[]) => windows.length
@@ -112,6 +112,7 @@ function feedFixtureFilters(query: FeedQuery, range: MatchFeedRange, competition
       OR (${status}='scheduled' AND ${kickoff}>${range.overnight.observedAt}))` : Prisma.empty}
     ${completedOnly ? Prisma.sql`AND ${status} IN (${Prisma.join(completedFixtureStatuses)})` : Prisma.empty}`;
   const filters = [scope];
+  if (query.futureOnly) filters.push(asOf === undefined ? Prisma.sql`FALSE` : Prisma.sql`${kickoff} > ${new Date(asOf)}`);
   if (timeWindows) filters.push(inWindows(timeWindows));
   if (query.leagues.length > 0) filters.push(Prisma.sql`l.id IN (${Prisma.join(query.leagues)})`);
   if (query.countries.length > 0) filters.push(Prisma.sql`l.country IN (${Prisma.join(query.countries)})`);
@@ -221,7 +222,8 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
   const exactOutcome = localForecast || filtersPublishedFeedOutcomes(query) || publishedForecasts && searchesPredictionOutcomes(query);
   const requireExactPrice = query.oddsRequired === true || query.pricedFixturesOnly === true && searchesPredictionOutcomes(query);
   const readSelectedPrice = providerOdds && (!localForecast || query.odds !== null || requireExactPrice);
-  const replayScope = !localForecast && publishedForecasts && (exactOutcome || !isAnyMarkets(query.markets) ||
+  // Replay eligibility requires live or completed fixtures, so scheduled-only reads cannot use it.
+  const replayScope = query.status !== "scheduled" && !localForecast && publishedForecasts && (exactOutcome || !isAnyMarkets(query.markets) ||
     !isAnyProbability(query.probability) || Boolean(query.odds) || query.picks === "only" || publishedOnly || query.sort.by === "probability");
   const projected = exactOutcome || replayScope ? feedSelectedPickJoin(query, visibleSet, replayScope, readSelectedPrice, exactOutcome, automaticPicks, manualQuotes,
     readSelectedPrice && (independent || requireExactPrice || localForecast) ? quoteAsOf : undefined, undefined, independent, baselinePicks) : null;
@@ -245,7 +247,7 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
   // The provider equality is low-selectivity across a season archive. Keep this
   // date-bounded read on the kickoff index instead of scanning every provider row.
   const cohortJoins = Prisma.sql`FROM FootballFixture f FORCE INDEX (FootballFixture_kickoff_idx) ${feedFixtureRelations}`;
-  const { scope, filters } = feedFixtureFilters(query, range, competitionIds, completedOnly, embargoRunIds, Prisma.sql`f.kickoff`, Prisma.sql`f.status`);
+  const { scope, filters } = feedFixtureFilters(query, range, competitionIds, completedOnly, embargoRunIds, Prisma.sql`f.kickoff`, Prisma.sql`f.status`, quoteAsOf);
   const cohortFilters = [...filters];
   // Keep official rows out of the exact-outcome projection before it expands and ranks their markets.
   if (localForecast && supplementalScope?.officialIds.length) cohortFilters.push(feedFixtureMembership(supplementalScope.officialIds, false));
@@ -369,11 +371,11 @@ function searchMatches(search: FeedSearch, range: ReportingDateRange, directFixt
 }
 
 export type OfficialFixtureScope = Readonly<{ query: FeedQuery; range: ReportingDateRange; competitionIds: readonly number[];
-  search: FeedSearch | null; completedOnly?: boolean | undefined; embargoRunIds: readonly string[] }>;
+  search: FeedSearch | null; completedOnly?: boolean | undefined; embargoRunIds: readonly string[]; asOf?: number }>;
 
-export function officialOccurrenceFilters({ query, range, competitionIds, search, completedOnly, embargoRunIds }: OfficialFixtureScope,
+export function officialOccurrenceFilters({ query, range, competitionIds, search, completedOnly, embargoRunIds, asOf }: OfficialFixtureScope,
   kickoff: Prisma.Sql, status: Prisma.Sql) {
-  const { filters } = feedFixtureFilters(query, range, competitionIds, completedOnly ?? false, embargoRunIds, kickoff, status);
+  const { filters } = feedFixtureFilters(query, range, competitionIds, completedOnly ?? false, embargoRunIds, kickoff, status, asOf);
   let matches: ReturnType<typeof searchMatches> | null = null;
   if (search) {
     if (search.words < 1 || search.words > feedSearchWords || !search.teams.length && !search.competitions.length) filters.push(Prisma.sql`FALSE`);

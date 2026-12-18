@@ -81,13 +81,13 @@ save or publish through the approved-owner service.
 ## Manual publication
 
 `/en/builder` keeps Auto Build as its default. `/en/builder?mode=manual` adds
-Manual Build for approved tipsters. Fixture search uses scheduled future
-`FootballFixture` rows and shared market outcomes. Supported explicit markets
-are match result, double chance, 2.5 total goals, and both teams to score. One
-outcome per fixture is enforced. Odds are copied only from non-stale existing
-`FixtureOddsPrice` rows; missing prices remain unavailable and do not enter a
-total. Publication rechecks the fixtures, price policy, future kickoff and
-Kampala calendar-day limit in a profile-locked transaction.
+Manual Build for approved tipsters. Fixture browsing uses the shared Matches
+feed for scheduled future fixtures. Supported picks use the existing regulation
+settlement definitions for result, double chance, match and team goals, BTTS and
+the supported result/total and double-chance/total combinations. One outcome
+per fixture is enforced. Quotes are verified for the exact outcome; missing
+prices remain unavailable. Publication rechecks the fixtures, price policy,
+future kickoff and Kampala calendar-day limit in a profile-locked transaction.
 
 Odds stay as decimal strings from the stored four-place quote through fixture
 search, draft view and authorized desktop/mobile slip rows. Combined odds use
@@ -103,24 +103,14 @@ Owner moderation can hide or suspend it while preserving confirmed buyer
 access. The default allowance is three publications per Africa/Kampala day;
 the profile lock prevents concurrent requests from bypassing the cap.
 
-Manual Build uses the shared Matches `MatchCard` and kickoff grouping. Its
-conditional `statusAction` and `hideSuggestedPrediction` props are confined to
-that context; Matches still shows its original Upcoming badge, copy controls
-and suggested prediction. Manual Build loads scheduled fixtures in the next 30
-reporting days before search, and reuses the shared League selector, date
-picker, Filters trigger, SearchBar and fixture query. Search, dates, league and
-country filters narrow that list. The reused market-dialog frame provides one
-radio choice across supported families and commits it only on Apply. The
-shared expandable slip summary appears after the first pick; its numbered
-draft rows use `DesktopSlipRow` and `CleanLedgerSelection` with Change and
-Remove actions. On phones the collapsed summary sits before the fixture list
-without sticking to the viewport. Save draft and Publish slip stay together
-after the expanded rows. The account API handles draft persistence and
-publication, and a successful publish links to its public Tipster slip. The
-UI omits Goal Hint combined and per-pick prediction probabilities from manual
-and published Tipster slips; selected odds retain their existing quote source
-and exact stored values. No API or schema changed. Favourites and personalized Tipster
-ranking remain unimplemented; see [plan 315](../next-js/dev-plan/315-tipster-discovery-favourites-ranking.md).
+Manual Build reuses the Matches card, search, filters and pagination. It
+loads 50 future scheduled fixtures per page, with all eligible forecast outcomes
+and no Best picks restriction. The shared Markets picker offers one radio choice
+across supported groups. Available authorized forecast probabilities and exact
+quotes appear beside the outcome and in editable slip rows. Published Tipster
+rows continue to omit forecast probabilities. The current slip survives tab and
+detail navigation within the browser session. Save and Publish use the existing
+account API and publication rules. [Builder](slip-builder.md).
 
 ## Discovery, privacy and settlement
 
@@ -259,7 +249,8 @@ rows and the Save draft / Publish slip row after them. Publication uses the
 existing `CriteriaDialog` review with price, odds, server-reported daily count
 and the immutable-publication notice. A successful publication links to its
 public Tipster slip. Saved drafts return their persisted `updatedAt`, displayed
-as an update timestamp. No schema or API changed.
+as an update timestamp. The current fixture and draft read responses also expose
+authorized forecast probabilities. The database schema remains unchanged.
 
 For `GET /api/tipster-slips/{code}`, the public metadata query no longer fetches
 publication selections. The service runs the access policy before its second
@@ -271,3 +262,7 @@ model. Tipster summaries and selection rows omit Goal Hint combined and
 per-pick AI probabilities while preserving source odds, team and fixture copy
 actions, and the absence of buyer Share controls. The focused privacy and row-rendering evidence
 is recorded with the implementation commit.
+
+## Manual Build shared feed refinement
+
+The fixture endpoint accepts an exact fixture ID and returns supported outcome quotes. Forecast values require full viewer access and respect forecast release visibility. Draft reads batch the current authorized forecast projections for saved selections. The shared Matches query supports the builder's opt-in future-only kickoff bound. The existing Tipster storage and settlement models remain in use. See [Builder](slip-builder.md) for UI and navigation behavior.

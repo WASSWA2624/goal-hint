@@ -34,13 +34,13 @@ import { DialogContent, DraftDateFields, LocationFields, Muted, Panel, StatusGro
 
 /** One applied draft and shared field tree serve every viewport. */
 export function FeedFilters({ query, today, dateQuery, dateToday, scope, performance, leagues, onApply, onApplyLeagues, searchText, onSearchChange, onSearchSubmit, publishedMarkets, marketsUnavailable,
-  onMarketsOpen, onMarketsClose, premiumOnly = false, pending = false,
+  onMarketsOpen, onMarketsClose, premiumOnly = false, pending = false, manualUpcomingOnly = false,
   providerOdds = publicPolicy.features.providerOdds }: {
   query: FeedQuery; today: ReportingDate; leagues: MatchFeedResponse["leagues"]; onApply: (next: FeedQuery) => void;
   onApplyLeagues: (leagues: string[]) => void;
   dateQuery: FeedQuery; dateToday: ReportingDate; scope: string; performance: ReactNode;
   searchText: string; onSearchChange: (text: string, composing: boolean) => void; onSearchSubmit: (text: string) => void;
-  premiumOnly?: boolean; pending?: boolean; providerOdds?: boolean;
+  premiumOnly?: boolean; pending?: boolean; manualUpcomingOnly?: boolean; providerOdds?: boolean;
   publishedMarkets?: readonly FeedMarketPick[] | undefined; marketsUnavailable?: boolean | undefined;
   onMarketsOpen?: ((status: FeedQuery["status"]) => void) | undefined;
   onMarketsClose?: (() => void) | undefined;
@@ -68,7 +68,11 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
   }
   const locked = premiumOnly && draft.query.status !== "finished", live = draft.query.status === "live";
   const oddsEnabled = providerOdds && !locked;
-  const complete = useMemo(() => compileFeedFilterDraft(draft, today, oddsEnabled), [draft, today, oddsEnabled]);
+  const complete = useMemo(() => {
+    const compiled = compileFeedFilterDraft(draft, today, oddsEnabled);
+    return compiled && manualUpcomingOnly ? { ...compiled, status: "scheduled" as const, picks: "all" as const, result: undefined,
+      includeScheduled: undefined, pricedFixturesOnly: undefined } : compiled;
+  }, [draft, manualUpcomingOnly, today, oddsEnabled]);
   const queryTooLong = useMemo(() => open && !!complete && feedFilterQueryTooLong(complete, today), [open, complete, today]);
   useEffect(() => { dispatch(queryApplied(query)); }, [dispatch, query]);
   useEffect(() => { if (complete) dispatch(draftChanged(complete)); }, [complete, dispatch]);
@@ -140,7 +144,9 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
     const reset = resetFeedFilters(draft.query);
     setMarketEditor(null);
     setRememberedMarketPicks([]);
-    setDraft(feedFilterDraft(reset, getFeedToday(reset, Date.now()), deviceZone));
+    const scoped = manualUpcomingOnly ? { ...reset, status: "scheduled" as const, picks: "all" as const, result: undefined,
+      includeScheduled: undefined, pricedFixturesOnly: undefined } : reset;
+    setDraft(feedFilterDraft(scoped, getFeedToday(scoped, Date.now()), deviceZone));
   }
   function selectDraftDays(from: ReportingDate, to: ReportingDate) {
     setLastDate("to");
@@ -221,7 +227,8 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
       applyError={queryTooLong ? messages.text("feed.filters.queryTooLong") : undefined}>
       <DialogContent data-feed-dialog>
         <FilterDialogSection><StatusGroupingFields data-fields data-status-sort-fields>
-          <FeedStatusSelect name="status" locale={query.locale} value={draft.query.status} result={resultFilter}
+          <FeedStatusSelect name="status" locale={query.locale} value={manualUpcomingOnly ? "scheduled" : draft.query.status}
+            disabled={pending || manualUpcomingOnly} result={manualUpcomingOnly ? undefined : resultFilter}
             onResultChange={result => setDraft(current => ({ ...current, query: { ...current.query, result, page: 1 } }))}
             onChange={status => { setDraft(current => {
               const compiled = compileFeedFilterDraft(current, today, oddsEnabled) ?? current.query;
@@ -287,14 +294,14 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
           {oddsScopeHint && <Muted id={oddsScopeId} data-help>{oddsScopeHint}</Muted>}
         </FilterSection></FilterDialogSection>
         <FilterDialogSection>
-          <MarketFilterChoice>
+          {!manualUpcomingOnly && <MarketFilterChoice>
             <input type="checkbox" name="picks" value="best" checked={draft.query.picks === "best"}
               onChange={event => {
                 const picks = event.currentTarget.checked ? "best" : "all";
                 setDraft(current => ({ ...current, query: { ...current.query, picks, pricedFixturesOnly: undefined } }));
               }} />
             {messages.text("feed.filters.bestPicks")}
-          </MarketFilterChoice>
+          </MarketFilterChoice>}
           <MarketFilterControl dialogId={marketsId} open={marketsOpen} summary={marketSummary}
             onClick={() => {
               setMarketEditor(createFeedMarketEditor(draft.query, rememberedMarketPicks, locked));

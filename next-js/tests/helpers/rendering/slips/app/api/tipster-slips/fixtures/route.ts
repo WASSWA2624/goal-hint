@@ -1,10 +1,11 @@
-import { records } from "../../../stored";
+import { tipsterMarketCatalogue } from "@/domain/tipster-market-catalogue";
 
 export const dynamic = "force-dynamic";
 
-export function GET() {
-  return Response.json({ fixtures: records.map((fixture) => ({ id: fixture.fixtureId,
-    prices: (fixture.selectionPrices ?? []).map(({ family, selection, price }) => ({ marketFamily: family,
-      outcome: selection, odds: fixture.fixtureId === "synthetic-slip-1" && selection === "home-win" ? "1.7001" : price,
-      ...(family === "total-goals" ? { line: 2.5 } : {}) })) })) });
+export function GET(request: Request) {
+  const id = new URL(request.url).searchParams.get("id");
+  return Response.json({ fixtures: id ? [{ id, prices: tipsterMarketCatalogue.map(({ marketFamily, outcome, line }) => ({
+    marketFamily, outcome, line, odds: marketFamily === "match-result" && outcome === "home-win" ? "1.7001" : null,
+    probability: marketFamily === "match-result" && outcome === "home-win" ? 0.7 : null,
+  })) }] : [] });
 }

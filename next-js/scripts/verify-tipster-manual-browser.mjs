@@ -10,9 +10,142 @@ assert.equal(new URL(values.origin).protocol, "http:");
 const { chromium } = await import(pathToFileURL(resolve(values["playwright-module"])).href);
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 const output = resolve("output/playwright");
+const fixtureId = number => `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
 await mkdir(output, { recursive: true });
 
 try {
+  {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    const requests = [];
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+    let failedAppends = 2;
+    await page.route("**/api/matches?**", async route => {
+      const url = new URL(route.request().url());
+      const number = Number(url.searchParams.get("page") ?? 1);
+      requests.push({ page: number, search: url.searchParams.get("q") ?? "", at: Date.now() });
+      if (number === 2 && failedAppends > 0) { failedAppends--; await route.abort("failed"); return; }
+      await new Promise(resolve => setTimeout(resolve, !url.searchParams.has("q") || url.searchParams.get("q") === "Synthetic Home 7" ? 2000 : 500));
+      try { await route.continue(); } catch { /* The newer search cancelled this request. */ }
+    });
+    await page.goto(new URL("/manual-builder", values.origin).href, { waitUntil: "domcontentloaded" });
+    const search = page.getByLabel("Search matches");
+    await search.waitFor();
+    const network = await page.context().newCDPSession(page);
+    await network.send("Network.enable");
+    await network.send("Network.emulateNetworkConditions", { offline: false, latency: 400,
+      downloadThroughput: 62500, uploadThroughput: 12500, connectionType: "cellular3g" });
+    await search.fill("Synthetic Home 7");
+    await page.waitForTimeout(700);
+    const start = Date.now();
+    await search.fill("");
+    await search.pressSequentially("Synthetic Home 80", { delay: 20 });
+    assert.equal(await search.inputValue(), "Synthetic Home 80");
+    const typingMs = Date.now() - start;
+    await page.locator(`[data-fixture-id='${fixtureId(80)}']`).waitFor({ timeout: 60000 });
+    assert.ok(typingMs < 1800, `Typing remained responsive during the delayed read: ${typingMs}ms.`);
+    assert.equal(await page.locator("[data-manual-builder-card]").count(), 1);
+    await page.waitForTimeout(2500);
+    assert.equal(await page.locator(`[data-fixture-id='${fixtureId(80)}']`).count(), 1, "A stale response cannot replace the latest search.");
+    await network.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    await search.fill("");
+    try { await page.locator(`[data-fixture-id='${fixtureId(1)}']`).waitFor({ timeout: 15000 }); }
+    catch (error) { console.error({ requests, errors, body: (await page.locator("body").innerText()).slice(0, 2500) }); throw error; }
+    assert.equal(await page.locator("[data-manual-builder-card]").count(), 50);
+    const more = page.getByRole("button", { name: /show more|load more/iu });
+    await more.click();
+    await page.getByRole("button", { name: /retry|try again/iu }).first().waitFor({ timeout: 15000 });
+    assert.equal(await page.locator("[data-manual-builder-card]").count(), 50);
+    await page.getByRole("button", { name: /retry|try again/iu }).first().click();
+    await page.locator(`[data-fixture-id='${fixtureId(100)}']`).waitFor({ timeout: 15000 });
+    const ids = await page.locator("[data-manual-builder-card] [data-fixture-id]").evaluateAll(nodes => nodes.map(node => node.dataset.fixtureId));
+    assert.equal(ids.length, 100);
+    assert.equal(new Set(ids).size, 100);
+    console.log(`Delayed search: ${typingMs}ms typing; ${requests.length} requests, 50 + 50 unique fixtures, failed append recovered.`);
+    await page.close();
+  }
+  {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    let failInitial = true;
+    let delayRetry = true;
+    const actions = [];
+    await page.route("**/api/matches?**", async route => {
+      if (failInitial) { failInitial = false; await route.abort("failed"); return; }
+      if (delayRetry) { delayRetry = false; await new Promise(resolve => setTimeout(resolve, 1500)); }
+      await route.continue();
+    });
+    await page.route("**/api/account/tipster*", async route => {
+      if (route.request().method() !== "POST") {
+        if (new URL(route.request().url()).searchParams.get("scope") === "draft") {
+          await route.fulfill({ json: { id: "test-draft", code: "TS0001", priceUgx: 0, updatedAt: "2026-12-18T10:00:00Z",
+            selections: [{ fixtureId: fixtureId(1), kickoffAt: "2026-12-19T10:00:00Z", homeTeam: "Synthetic Home 1",
+              awayTeam: "Synthetic Away 1", competition: "Synthetic League", marketFamily: "match-result", outcome: "home-win",
+              line: null, oddsDecimal: "1.7001", probability: 0.7 }] } }); return;
+        }
+        await route.continue(); return;
+      }
+      const body = route.request().postDataJSON();
+      actions.push(body.action);
+      await route.fulfill({ json: body.action === "save-draft" ? { id: "test-draft", code: "TS0001",
+        updatedAt: "2026-12-18T10:00:00Z", selections: body.draft.selections.map(selection => ({ ...selection,
+          kickoffAt: "2026-12-19T10:00:00Z", homeTeam: "Synthetic Home 1", awayTeam: "Synthetic Away 1",
+          competition: "Synthetic League", oddsDecimal: "1.7001" })) } : { code: "TS0001", publishedToday: 1 } });
+    });
+    await page.goto(new URL("/manual-builder", values.origin).href, { waitUntil: "domcontentloaded" });
+    const retry = page.getByRole("button", { name: "Retry", exact: true });
+    await retry.waitFor();
+    assert.doesNotMatch(await page.locator("body").innerText(), /Failed to fetch/u);
+    await retry.click();
+    await page.getByRole("button", { name: /filters/iu }).first().click();
+    const loadingFilters = page.getByRole("dialog").last();
+    await loadingFilters.getByRole("button", { name: /apply filters/iu }).waitFor();
+    assert.equal(await loadingFilters.getByRole("button", { name: /apply filters/iu }).isEnabled(), true,
+      "Filters remain usable while the first page is loading.");
+    await page.keyboard.press("Escape");
+    const first = page.locator(`[data-manual-fixture-browser] [data-fixture-id='${fixtureId(1)}']`);
+    await first.waitFor();
+    await page.getByRole("button", { name: /filters/iu }).first().click();
+    let dialog = page.getByRole("dialog").last();
+    await dialog.waitFor();
+    assert.equal(await dialog.getByText("Best picks", { exact: true }).count(), 0);
+    await page.keyboard.press("Escape");
+    await first.getByRole("button", { name: /Add .* to slip/u }).click();
+    dialog = page.getByRole("dialog").last();
+    await dialog.getByRole("radio").first().check();
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    assert.ok(await first.getByRole("button", { name: /Add .* to slip/u }).isVisible());
+    await first.getByRole("button", { name: /Add .* to slip/u }).click();
+    await dialog.getByRole("radio").first().check();
+    await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+    await page.getByLabel("Search matches").fill("Synthetic Home 1");
+    await page.waitForFunction(() => new URLSearchParams(history.state?.goalHintManualFeed?.parameters).get("q") === "Synthetic Home 1");
+    await first.waitFor();
+    await first.locator("[data-match-open]").click({ position: { x: 8, y: 8 } });
+    await page.waitForURL(/\/en\/matches\//u);
+    await page.goBack();
+    await first.getByRole("button", { name: /Change/u }).waitFor();
+    assert.equal(await page.getByLabel("Search matches").inputValue(), "Synthetic Home 1");
+    await page.reload();
+    await first.getByRole("button", { name: /Change/u }).waitFor();
+    const slip = page.locator("[data-manual-current-slip]");
+    const disclosure = slip.locator("[data-slip-disclosure]");
+    if (!await disclosure.evaluate(node => node.open)) await disclosure.locator("summary").click();
+    await slip.getByRole("button", { name: "Save draft", exact: true }).click();
+    await page.getByText(/Draft saved/u).waitFor();
+    await slip.getByRole("button", { name: "Publish slip", exact: true }).click();
+    await page.getByRole("button", { name: "Confirm and publish", exact: true }).click();
+    await page.getByText(/Slip TS0001 published/u).waitFor();
+    assert.deepEqual(actions, ["save-draft", "save-draft", "publish"]);
+    assert.equal(await slip.count(), 0);
+    await page.goto(new URL("/manual-builder?draft=test-draft", values.origin).href);
+    await slip.waitFor();
+    const restoredDisclosure = slip.locator("[data-slip-disclosure]");
+    if (!await restoredDisclosure.evaluate(node => node.open)) await restoredDisclosure.locator("summary").click();
+    assert.match(await slip.locator(`[data-slip-selection='${fixtureId(1)}']`).innerText(), /70%/u);
+    console.log("Initial retry, shared filters, cancel, back/reload persistence and mocked draft restore/publish flow passed.");
+    await page.close();
+  }
   for (const width of [320, 360, 390, 430, 768, 1024, 1440]) {
     const layout = width >= 1024 ? "desktop" : `mobile-${width}`;
     const page = await browser.newPage({ viewport: { width, height: width < 500 ? 844 : 1000 } });
@@ -24,12 +157,12 @@ try {
     await page.getByRole("heading", { name: "Upcoming", exact: true }).waitFor();
     assert.equal(await page.locator("[data-manual-current-slip]").count(), 0,
       "An empty Current slip summary is hidden before the first pick.");
-    const firstFixture = page.locator("[data-manual-fixture-browser] [data-fixture-id='synthetic-slip-1']");
+    const firstFixture = page.locator(`[data-manual-fixture-browser] [data-fixture-id='${fixtureId(1)}']`);
     await firstFixture.waitFor({ timeout: 5000 });
     assert.doesNotMatch(await firstFixture.innerText(), /Home win|Away win|\bDraw\b|\d+%/u,
       "Manual fixture cards hide app-suggested outcomes and probabilities.");
-    assert.match(await firstFixture.innerText(), /Odds?:\s*—/u,
-      "An unselected market does not borrow a price from a hidden app suggestion.");
+    assert.doesNotMatch(await firstFixture.innerText(), /Odds?:\s*—/u,
+      "An unselected fixture omits unavailable odds.");
     await page.getByLabel("Search matches").fill("Synthetic");
     const add = page.getByRole("button", { name: /Add Synthetic Home 1 versus Synthetic Away 1 to slip/u });
     await add.waitFor({ timeout: 5000 });
@@ -58,7 +191,7 @@ try {
     await marketDialog.waitFor();
     await choices.nth(1).check();
     await marketDialog.getByRole("button", { name: "Apply", exact: true }).click();
-    assert.equal(await currentSlip.locator("[data-slip-selection='synthetic-slip-1']").count(), 1,
+    assert.equal(await currentSlip.locator(`[data-slip-selection='${fixtureId(1)}']`).count(), 1,
       "Changing an outcome replaces the existing pick instead of duplicating its fixture.");
     await firstFixture.getByRole("button", { name: /^Change\b/u }).click();
     await marketDialog.waitFor();
@@ -71,11 +204,11 @@ try {
       await page.waitForFunction(() => document.querySelector("[data-manual-current-slip] [data-slip-disclosure]")?.open);
     };
     await openDisclosure();
-    const row = currentSlip.locator("[data-slip-selection='synthetic-slip-1']");
+    const row = currentSlip.locator(`[data-slip-selection='${fixtureId(1)}']`);
     await row.waitFor();
-    assert.equal(await currentSlip.locator("[data-slip-selection='synthetic-slip-1']").count(), 1,
+    assert.equal(await currentSlip.locator(`[data-slip-selection='${fixtureId(1)}']`).count(), 1,
       "One fixture produces one current-slip row.");
-    assert.doesNotMatch(await row.innerText(), /Probability|\d+%/u, "Tipster rows omit AI prediction probabilities.");
+    assert.match(await row.innerText(), /70%/u, "The editable row shows the selected forecast probability.");
     assert.equal(await currentSlip.locator("[data-summary-average]").count(), 0, "The shared summary omits average probability.");
     assert.ok(await row.getByRole("button", { name: "Change", exact: true }).isVisible(), `${width}px shared row is visible`);
     assert.ok(await row.getByRole("button", { name: /Remove/u }).isVisible(), `${width}px Remove control is visible`);
@@ -119,7 +252,7 @@ try {
       await page.emulateMedia({ colorScheme: theme });
       await page.waitForFunction((dark) => matchMedia("(prefers-color-scheme: dark)").matches === dark, theme === "dark");
       if (previousFixtureSurface !== null) await page.waitForFunction((previous) => {
-        const fixture = document.querySelector("[data-manual-fixture-browser] [data-fixture-id='synthetic-slip-1']");
+        const fixture = document.querySelector("[data-manual-fixture-browser] [data-fixture-id='00000000-0000-4000-8000-000000000001']");
         return fixture !== null && getComputedStyle(fixture).backgroundColor !== previous;
       }, previousFixtureSurface);
       const fixtureSurface = await firstFixture.evaluate((node) => getComputedStyle(node).backgroundColor);

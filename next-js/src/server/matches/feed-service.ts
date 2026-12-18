@@ -177,7 +177,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
       const readStoredPages = () => timedRequestPhase("list-transaction", () => database.transaction(async (tx) => {
         const [search, embargoRunIds] = await Promise.all([storedFeedSearch(tx, query.search, range, competitionIds, query.locale, context.completedOnly, !!officialLookup),
           forecastEmbargoRunIds(tx, asOf)]);
-        const officialScope = officialLookup ? { query: officialLookup, range, competitionIds, search, completedOnly: context.completedOnly, embargoRunIds } : undefined;
+        const officialScope = officialLookup ? { query: officialLookup, range, competitionIds, search, completedOnly: context.completedOnly, embargoRunIds, asOf } : undefined;
         const cohort = feedSql(listQuery, range, competitionIds, providerOdds, search, context.completedOnly, publishedOnly && !pricedOnly,
           historyBefore, publishedForecasts, [], [], embargoRunIds, asOf, { independent: exactForecast });
         const [automatic, manual, exactBaselines] = await Promise.all([

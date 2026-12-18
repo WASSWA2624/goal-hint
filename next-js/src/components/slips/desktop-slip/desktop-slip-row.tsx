@@ -25,17 +25,19 @@ export { TruncatedText } from "@/components/match/truncated-text";
 
 /** Slip-specific authorization and immutable selection binding feed the shared desktop match renderer. */
 type SharedSlipSelectionProps = { locale: string; result?: SlipResultView["results"][number]; matchStates?: readonly SlipMatchState[];
-  analysisLinks?: boolean; preview?: boolean; position?: number; clockInBadge?: boolean; selectionAction?: ReactNode };
+  analysisLinks?: boolean; preview?: boolean; position?: number; clockInBadge?: boolean; selectionAction?: ReactNode; showForecastProbability?: boolean };
 type SlipRowSelection = ({ selection: SlipSelection; tipsterSelection?: never } | { selection?: never; tipsterSelection: TipsterSlipSelectionView }) & SharedSlipSelectionProps;
 
 export function DesktopSlipRow({ selection, tipsterSelection, locale, result, matchStates, analysisLinks = false, preview = false, position, clockInBadge = false,
-  selectionAction }: SlipRowSelection) {
+  selectionAction, showForecastProbability = false }: SlipRowSelection) {
   if (tipsterSelection) {
     const kickoff = Date.parse(tipsterSelection.kickoffAt), market = tipsterMarketLabels[tipsterSelection.marketFamily];
     const status = settlementStatuses.includes(tipsterSelection.fixtureStatus as typeof settlementStatuses[number])
       ? tipsterSelection.fixtureStatus as typeof settlementStatuses[number] : "unknown";
-    const pick = tipsterSelectionPick(tipsterSelection), odds = tipsterSelection.oddsDecimal ?? "Unavailable";
-    const description = `${market}: ${pick}; odds: ${odds}`;
+    const m = createMessages(locale), pick = tipsterSelectionPick(tipsterSelection), odds = tipsterSelection.oddsDecimal ?? "Unavailable";
+    const probability = showForecastProbability && tipsterSelection.probability != null
+      ? m.number(tipsterSelection.probability, { style: "percent", maximumFractionDigits: 0 }) : null;
+    const description = `${market}: ${pick}${probability ? ` (${probability})` : ""}; odds: ${odds}`;
     const slug = canonicalMatchSlug(tipsterSelection.homeTeam, tipsterSelection.awayTeam);
     return <li data-slip-selection={tipsterSelection.fixtureId} data-compact-selection={tipsterSelection.fixtureId}>
       <DesktopMatchRow fixtureId={tipsterSelection.fixtureId} locale={locale}
@@ -46,7 +48,7 @@ export function DesktopSlipRow({ selection, tipsterSelection, locale, result, ma
           logoUrl: tipsterSelection.competitionLogoUrl, countryFlagUrl: tipsterSelection.competitionCountryFlagUrl }}
         status={status} score={tipsterSelection.score} outcome={tipsterSelection.selectionResult as "correct" | "incorrect" | "pending" | "void"}
         market={<><span data-market-label data-row-market-label aria-hidden="true">{market}</span>
-          <strong data-pick-label aria-hidden="true"><FittedCardText full={pick} /></strong></>}
+          <strong data-pick-label aria-hidden="true"><FittedCardText full={probability ? `${pick} (${probability})` : pick} /></strong></>}
         marketFamily={tipsterSelection.marketFamily} marketDescription={description} odds={odds} probabilityInMarket
         copyActions {...(analysisLinks ? { analysisHref: matchHref(tipsterSelection.fixtureId, slug, locale) } : {})}
         {...(selectionAction ? { details: selectionAction } : {})}

@@ -31,13 +31,14 @@ import { tipsterMarketLabels, tipsterSelectionPick } from "../tipster-slip-selec
 
 /** The original pick remains separate from the current match observation. */
 type CleanLedgerSelectionProps = { locale: string; result?: SlipResultView["results"][number]; matchStates?: readonly SlipMatchState[]; analysisLinks?: boolean;
-  position?: number; selectionAction?: ReactNode };
+  position?: number; selectionAction?: ReactNode; showForecastProbability?: boolean };
 type SelectionSource = ({ selection: SlipSelection; tipsterSelection?: never } | { selection?: never; tipsterSelection: TipsterSlipSelectionView }) & CleanLedgerSelectionProps;
 
 export function CleanLedgerSelection(props: SelectionSource) {
   if (props.tipsterSelection) return <TipsterCleanLedgerSelection selection={props.tipsterSelection} locale={props.locale}
     {...(props.position !== undefined ? { position: props.position } : {})}
-    {...(props.selectionAction ? { selectionAction: props.selectionAction } : {})} />;
+    {...(props.selectionAction ? { selectionAction: props.selectionAction } : {})}
+    showForecastProbability={props.showForecastProbability ?? false} />;
   if (!props.selection) return null;
   return <StandardCleanLedgerSelection selection={props.selection} locale={props.locale}
     {...(props.result ? { result: props.result } : {})} {...(props.matchStates ? { matchStates: props.matchStates } : {})}
@@ -120,14 +121,17 @@ function StandardCleanLedgerSelection({ selection, locale, result, matchStates, 
   </li>;
 }
 
-function TipsterCleanLedgerSelection({ selection, locale, position, selectionAction }: {
-  selection: TipsterSlipSelectionView; locale: string; position?: number; selectionAction?: ReactNode;
+function TipsterCleanLedgerSelection({ selection, locale, position, selectionAction, showForecastProbability = false }: {
+  selection: TipsterSlipSelectionView; locale: string; position?: number; selectionAction?: ReactNode; showForecastProbability?: boolean;
 }) {
   const m = useMessages(locale);
   const kickoff = Date.parse(selection.kickoffAt), kickoffAt = Number.isFinite(kickoff) ? utcInstantFromEpochMilliseconds(kickoff) : null;
   const status = settlementStatuses.includes(selection.fixtureStatus as typeof settlementStatuses[number])
     ? selection.fixtureStatus as typeof settlementStatuses[number] : "unknown";
-  const market = tipsterMarketLabels[selection.marketFamily], pick = tipsterSelectionPick(selection);
+  const market = tipsterMarketLabels[selection.marketFamily], rawPick = tipsterSelectionPick(selection);
+  const probability = showForecastProbability && selection.probability != null
+    ? m.number(selection.probability, { style: "percent", maximumFractionDigits: 0 }) : null;
+  const pick = probability ? `${rawPick} (${probability})` : rawPick;
   const odds = selection.oddsDecimal ?? "Unavailable";
   const description = `${market}: ${pick}; odds: ${odds}`;
   const homeName = selection.homeTeam.trim(), awayName = selection.awayTeam.trim();
