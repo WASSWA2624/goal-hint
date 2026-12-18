@@ -68,7 +68,7 @@ function feedState({ pathname, phase, staging, diagnose = false }) {
   const empty = isMatches
     ? headings.some(text => text === "No fixtures confirmed" || text === "No matches for these filters")
     : headings.some(text => text === "No slips match these filters" || /^No published slips in .+ band for these dates$/u.test(text));
-  const emptyDetail = isMatches ? "" : describe("No Best Slips available yet");
+  const emptyDetail = isMatches ? "" : describe("No slips available yet") || describe("No Best Slips available yet");
   const noPublication = /^No slips have been published in the .+ band yet\.$/u.test(emptyDetail) ? "awaiting-publication"
     : staging && emptyDetail === "Best Slips need current bookmaker odds approved for display. You can still browse matches and results."
       ? "staging-odds-not-approved" : null;
