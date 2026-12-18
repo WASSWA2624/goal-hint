@@ -38,6 +38,10 @@ const descriptions: Readonly<Record<string, ActionDescription>> = Object.freeze(
   owner_signed_out: { label: authCopy.administratorLoggedOut, category: "security" },
   owner_sign_in_refused: { label: authCopy.administratorLoginRefused, category: "security" },
   settings_changed: { label: "Settings updated", category: "settings" },
+  bookmaker_saved: { label: "Bookmaker saved", category: "settings" },
+  bookmaker_deactivated: { label: "Bookmaker deactivated", category: "settings" },
+  bookmaker_deleted: { label: "Bookmaker deleted", category: "settings" },
+  goal_hint_slip_codes_changed: { label: "Goal Hint slip codes changed", category: "settings" },
   communication_saved: { label: "Communication saved", category: "settings" },
   communication_published: { label: "Communication published", category: "settings" },
   communication_status_changed: { label: "Communication status changed", category: "settings" },
@@ -105,6 +109,7 @@ const targetLabels: Readonly<Record<string, string>> = Object.freeze({
   member: "User", "member-session": "Device", device: "Device", payment: "Payment",
   "member-verification": "Verification", "saved-slip": "Saved slip", "password-request": "Password request",
   communication: "Communication", "communication-preset": "Communication preset",
+  bookmaker: "Bookmaker", "published-slip": "Goal Hint slip",
 });
 const opaqueIdentity = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32,}|[A-Za-z0-9_-]{43})$/iu;
 

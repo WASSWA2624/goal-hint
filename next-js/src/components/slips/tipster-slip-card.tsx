@@ -14,6 +14,7 @@ import type { TipsterFeedStatus } from "@/domain/tipster-feed";
 import { SlipCardSummary } from "./slip-card";
 import { SlipBookmakerCodesDialog } from "./slip-bookmaker-codes";
 import { TipsterSlipSelectionRow, type TipsterSlipSelectionView } from "./tipster-slip-selection-row";
+import { createMessages } from "@/i18n/messages";
 
 export type TipsterCardData = {
   code: string; tipsterNickname: string; tipsterCode: string; joinedAt: string; publishedAt: string; priceUgx: number;
@@ -131,10 +132,12 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh }: {
 
   const bookingCount = card.locked ? 0 : detail?.codes?.length ?? card.codeCount ?? 0;
   const review = card.paymentStatus === "pending";
+  const messages = createMessages(locale);
   const action = card.locked
     ? signedIn && (card.purchaseRequired || review) ? <Button type="button" onClick={() => { setError(null); setPayment(true); }}>
       <LockIcon />{review ? "Payment Under Review" : "Unlock Slip – " + money(card.priceUgx)}</Button>
-      : <ButtonLink href={memberAuthPath("login", shareHref)}><LockIcon />{card.priceUgx ? "Sign in to unlock" : "Sign in to view free slip"}</ButtonLink>
+      : <ButtonLink href={memberAuthPath("login", shareHref)}><LockIcon />{messages.text(card.priceUgx
+        ? "tipsterSlips.loginToUnlock" : "tipsterSlips.loginToViewFree")}</ButtonLink>
     : card.canManageCodes ? <Button type="button" variant="secondary" disabled={loading} onClick={() => void openCodes("manage")}>Manage Bookmaker Codes</Button>
       : bookingCount > 0 ? <Button type="button" variant="secondary" disabled={loading} onClick={() => void openCodes("copy")}>Copy Slip Codes</Button> : null;
   const { performance } = card;

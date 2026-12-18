@@ -58,7 +58,7 @@ test('Best Slips browser Flight commits the exact controls without a server arch
   assert.deepEqual(view.props.result.browse.query, { ...query, page: 2 });
   assert.equal(view.props.result.statistics, null);
   assert.equal(view.props.result.browse.total, null);
-  assert.equal(view.props.emptyNavigation.type.name, 'BrowsePredictions');
+  assert.equal(view.props.emptyNavigation, undefined);
   assert.deepEqual(calls, ['access']);
   await assert.rejects(route.Page(props({ page: '0' })), error => error.digest.includes('/en/slips?source=goalhint'));
   assert.deepEqual(calls, ['access', 'access']);
@@ -76,7 +76,7 @@ test('Best Slips reads the published cohort once and projects it after the lates
   assert.deepEqual(calls, ['access', 'read:today:en', 'access']);
   assert.equal(rendered.props.result.entitled, false);
   assert.equal(rendered.props.signedIn, true);
-  assert.equal(rendered.props.emptyNavigation.type.name, 'BrowsePredictions');
+  assert.equal(rendered.props.emptyNavigation, undefined);
 });
 
 test('the clean Slips route defaults to Tipster Slips and keeps the Goal Hint archive selectable', async () => {
