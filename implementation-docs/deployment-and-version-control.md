@@ -1391,3 +1391,7 @@ browser checks passed at 320, 360, 390, 430, 768, 1024 and 1440 CSS pixels in
 light and dark themes. The authenticated creator, saved-draft, publish,
 purchase, webhook and payout journeys were not exercised against hosted
 accounts. No slip was created or published by this web release.
+
+## 18 December Builder session release
+
+Staging and production verified web commit `91dbf5894161129417b74aea8a1aaf513edf264f` and Next build `CojffG7ZaQe2h5XIgyVpP` from the same archive, SHA-256 `1a119d148c9410d1b91dd714bdbb87b2f9b841daea1b6a84dcdad0ee81f36f71`. Both verified all 110 migrations. Staging Chrome saw zero fixture coverage and unapproved odds. Production Chrome verified Matches pagination to 150 rows and a populated 5–10 slips band. Both checks reported zero page errors. Authenticated creator and payment flows were not exercised on the hosted sites.
