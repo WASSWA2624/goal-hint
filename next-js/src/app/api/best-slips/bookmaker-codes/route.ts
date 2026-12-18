@@ -1,0 +1,30 @@
+import { getDatabase } from "../../../../server/database/client.ts";
+import { json, readCookie } from "../../../../server/http/private-http.ts";
+import { getMemberServices } from "../../../../server/members/member-http.ts";
+import { memberCookieName } from "../../../../server/members/member-sessions.ts";
+import { isMemberAdminPhone } from "../../../../server/members/member-admin.ts";
+import { viewerContentAccessFromRequest } from "../../../../server/members/viewer-access.ts";
+import { slipBookmakerCodes } from "../../../../server/slips/bookmaker-codes.ts";
+
+const hash = /^[a-f0-9]{64}$/u;
+
+export async function GET(request: Request) {
+  const query = new URL(request.url).searchParams;
+  const ids = [...new Set(query.getAll("id"))], slip = query.get("slip");
+  if ((!ids.length && !slip) || ids.length > 120 || ids.some(id => !hash.test(id)) || slip !== null && !hash.test(slip))
+    return json({ message: "Invalid slip reference." }, 400);
+  try {
+    const [access, services] = await Promise.all([viewerContentAccessFromRequest(request), getMemberServices()]);
+    const member = await services.sessions?.verify(readCookie(request, memberCookieName(services.config.production)), { touch: false });
+    const admin = !!member?.administrator && !member.blocked && isMemberAdminPhone(member.phone);
+    if (access.tier !== "full" && !admin) return json({ message: "Slip codes require access." }, 403);
+    const database = getDatabase();
+    if (slip) {
+      return json({ codes: await database.query(tx => slipBookmakerCodes(tx, { kind: "goalhint", id: slip })), admin });
+    }
+    const rows = await database.query(tx => tx.publishedSlipBookmakerCode.groupBy({
+      by: ["slipId"], where: { slipId: { in: ids } }, _count: true,
+    }));
+    return json({ admin, counts: Object.fromEntries(rows.map(row => [row.slipId, row._count])) });
+  } catch { return json({ message: "Bookmaker codes are temporarily unavailable." }, 503); }
+}

@@ -153,7 +153,7 @@ export function createSlipBuildService(options: Readonly<SlipReadSource & {
       const current = records.filter((record) => record.kickoffAt === null || completedAt < getPublicationDeadline(record.kickoffAt));
       if (joint && !approvedSlipJointModel(joint, completedAt)) return { ...base, state: "model-unavailable" };
       readStage = "build";
-      const kickoffPolicy = { generationPriority: true };
+      const kickoffPolicy = { chronologicalKickoffs: true };
       let data = joint ? jointSlipBuilder(joint.model, "exact-odds")(criteria, current, asOf, undefined, kickoffPolicy)
         : options.build ? options.build(criteria, current, asOf)
         : buildSlips(criteria, current, asOf, undefined, { ...kickoffPolicy, allowPublishedFallback: true, reserveCandidateFixtures: true });

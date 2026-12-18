@@ -29,7 +29,7 @@ export type FeaturedSlipCursor = Readonly<{ kickoffAt: number; fixtureId: string
 
 export type SlipCohortReader = (parameters: FeedParameters,
   context: Readonly<{ locale?: string; primaryBookmakerOnly?: boolean; featured?: boolean; total15?: "include" | "only";
-    minimumKickoffLeadMs?: number; includeAdditionalFeaturedGoals?: boolean; officialFeaturedOnly?: true;
+    minimumKickoffLeadMs?: number; includeAdditionalFeaturedGoals?: boolean; officialFeaturedOnly?: true; independentBands?: boolean;
     currentForecastsOnly?: true; forecastRunId?: string; acceptedBatchOnly?: true;
     automaticPage?: Readonly<{ day: ReportingDate; after?: FeaturedSlipCursor }>;
     additionalGoals?: Readonly<{ keys: readonly SlipGoalExtensionKey[]; only: boolean }> }>, clock: Clock) => Promise<SlipCohort>;
@@ -136,7 +136,7 @@ export function createStoredSlipCohort(options: Readonly<{
       const cursor = after ? Prisma.sql`AND (f.kickoff > ${new Date(after.kickoffAt)}
         OR (f.kickoff = ${new Date(after.kickoffAt)} AND f.id > ${after.fixtureId}))` : Prisma.empty;
       // Skip allocated fixtures before the page limit. An adjacent cycle can retain a rescheduled fixture.
-      const unused = automatic ? Prisma.sql`AND NOT EXISTS (
+      const unused = automatic && !context.independentBands ? Prisma.sql`AND NOT EXISTS (
         SELECT 1 FROM PublishedSlipLeg leg JOIN PublishedSlip slip ON slip.id=leg.slipId
         JOIN DailySlipPublication publication ON publication.id=slip.publicationId
         WHERE leg.fixtureId=f.id AND publication.eatDate BETWEEN ${new Date(`${addReportingDays(automatic.day, -1)}T00:00:00Z`)}

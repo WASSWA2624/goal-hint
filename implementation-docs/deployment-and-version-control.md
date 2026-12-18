@@ -1395,3 +1395,7 @@ accounts. No slip was created or published by this web release.
 ## 18 December Builder session release
 
 Staging and production verified web commit `91dbf5894161129417b74aea8a1aaf513edf264f` and Next build `CojffG7ZaQe2h5XIgyVpP` from the same archive, SHA-256 `1a119d148c9410d1b91dd714bdbb87b2f9b841daea1b6a84dcdad0ee81f36f71`. Both verified all 110 migrations. Staging Chrome saw zero fixture coverage and unapproved odds. Production Chrome verified Matches pagination to 150 rows and a populated 5–10 slips band. Both checks reported zero page errors. Authenticated creator and payment flows were not exercised on the hosted sites.
+
+## Canonical slips migration and publisher
+
+Apply `20261218190000_canonical_slip_controls` using the checked-in Prisma migration and MariaDB overlay. Confirm the new tables, constraints and triggers before enabling writes. Preserve the previous release and worker pair for recovery. Web deployment must precede scheduled publisher activation so the archive can read scheduled version-six parents and version-three append batches. Give the production publisher role only `INSERT` and `UPDATE` on `DailyBestSlipBandRun`; existing web schema permissions cover the registry and code routes. Verify that the app-downloads storage is persistent and writable for authorised logo uploads. Provider jobs remain disabled on hosted staging.

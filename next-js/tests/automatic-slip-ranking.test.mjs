@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bestSlipKickoffSpanMs } from '../src/domain/best-slip-publication-hour.ts';
+import { bestSlipKickoffSpanMs, goalHintBusinessDay, scheduledBestSlipDays } from '../src/domain/best-slip-publication-hour.ts';
 import { automaticBestSlipPriority, buildHourlyBestSlips } from '../src/domain/best-slips.ts';
 import { getReportingDayBounds } from '../src/domain/calendar.ts';
 import { pricedEditorialSelection } from './helpers/best-slip-publication-fixtures.mjs';
@@ -15,6 +15,32 @@ const build = (selections, capacity = 1, asOf = midnight, priorFixtures) => buil
   asOf, { selections, priorFixtures }, new Set()).slips;
 const fixtureIds = (slips) => slips.map(({ selections }) => selections.map(({ fixtureId }) => fixtureId));
 const ids = (...selections) => selections.map(({ fixtureId }) => fixtureId);
+
+test('scheduled bands own exact disjoint boundaries and continue beyond the historical upper range', () => {
+  const picks = ['1.99', '2.00', '4.99', '5.00', '10.00', '20.00', '50.00', '255.00'].map((odds, index) =>
+    selection(index + 1, 240, odds, 0.9, { bookmakerId: index + 1 }));
+  const run = band => buildHourlyBestSlips(day, band, 32, midnight, { selections: picks }, new Set(), undefined, { scheduled: true });
+  assert.deepEqual(['1.5-5', '5-10', '10-20', '20-50', '50-100'].map(band =>
+    run(band).slips.filter(slip => slip.selections.length === 1).map(slip => slip.totalOdds)),
+  [['4.99', '2.00'], ['5.00'], ['10.00'], ['20.00'], ['255.00', '50.00']]);
+});
+
+test('scheduled generation exhausts each half-hour window and carries remaining same-book fixtures forward', () => {
+  const offer = (index, time, probability, bookmakerId = 8) => selection(index, time, '2.50', probability, { bookmakerId });
+  const picks = [offer(1, 241, 0.96), offer(2, 244, 0.95), offer(3, 248, 0.91), offer(4, 250, 0.88),
+    offer(5, 254, 0.86), offer(6, 282, 0.99), offer(7, 280, 0.99, 9)];
+  const run = priorFixtures => buildHourlyBestSlips(day, '5-10', 32, midnight, { selections: picks, priorFixtures },
+    new Set(), undefined, { scheduled: true }).slips;
+  assert.deepEqual(fixtureIds(run()), [ids(picks[0], picks[1]), ids(picks[2], picks[3]), ids(picks[4], picks[5])]);
+  assert.deepEqual(fixtureIds(run(new Set(ids(picks[0], picks[1])))), [ids(picks[2], picks[3]), ids(picks[4], picks[5])]);
+});
+
+test('scheduled business dates stay on the same day through midnight and roll at 03:00 Kampala', () => {
+  const boundary = Date.parse('2026-12-01T03:00:00+03:00');
+  assert.equal(goalHintBusinessDay(boundary - 1), '2026-11-30');
+  assert.equal(goalHintBusinessDay(boundary), '2026-12-01');
+  assert.deepEqual(scheduledBestSlipDays(boundary), ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04']);
+});
 
 test('probability ranks qualifying kickoff groups across the remaining operational day', () => {
   const early = [selection(1, 185, '2.00', 0.88), selection(2, 190, '2.00', 0.89)];
@@ -51,13 +77,13 @@ test('probability outranks price, exact span and selection count', () => {
   assert.equal(Object.hasOwn(slip, 'estimatedProbability'), false);
 });
 
-test('comparable probability favors lower individual odds while preserving better prices for identical picks', () => {
+test('equal probability favors higher exact odds for different and identical picks', () => {
   const riskier = selection(1, 200, '4.60', 0.82);
   const conservative = selection(2, 200, '2.80', 0.82);
   const betterSamePick = selection(2, 200, '3.00', 0.82, { bookmakerId: 9 });
   const [slip] = build([riskier, conservative, betterSamePick]);
-  assert.deepEqual(fixtureIds([slip]), [ids(conservative)]);
-  assert.equal(slip.totalOdds, betterSamePick.odds);
+  assert.deepEqual(fixtureIds([slip]), [ids(riskier)]);
+  assert.equal(build([conservative, betterSamePick])[0].totalOdds, betterSamePick.odds);
   assert.deepEqual(fixtureIds(build([riskier, { ...conservative, probability: 0.81 }])), [ids(riskier)]);
 });
 
@@ -110,11 +136,11 @@ test('shorter span decides equal bounds ahead of stronger constituents, more boo
   assert.deepEqual(fixtureIds(build([...wide, ...extraOffers, ...nearby], 2)), [ids(...nearby), ids(...wide)]);
 });
 
-test('a zero lower bound keeps stronger leg evidence ahead of kickoff convenience', () => {
-  const stronger = [selection(1, 240, '2.40', 0.44), selection(2, 360, '2.40', 0.48)];
+test('kickoff proximity breaks a tie on a zero joint lower bound and equal odds', () => {
+  const stronger = [selection(1, 240, '2.40', 0.46), selection(2, 360, '2.40', 0.51)];
   const nearer = [selection(3, 240, '2.40', 0.39, { bookmakerId: 9 }), selection(4, 240, '2.40', 0.55, { bookmakerId: 9 })];
   const { slips } = buildHourlyBestSlips(day, '5-10', 1, midnight, { selections: [...nearer, ...stronger] }, new Set());
-  assert.deepEqual(fixtureIds(slips), [ids(...stronger)]);
+  assert.deepEqual(fixtureIds(slips), [ids(...nearer)]);
   assert.equal(automaticBestSlipPriority(slips[0]).lowerBound, 0);
   assert.equal(Object.hasOwn(slips[0], 'estimatedProbability'), false);
 });
@@ -147,9 +173,10 @@ test('kickoff ranking uses elapsed time across midnight and only the first leg m
   const before = selection(1, 1430, '2.00', 0.87, { at });
   const after = selection(2, 1460, '2.00', 0.89, { at });
   const wide = [selection(3, 1290, '2.00', 0.87, { at, bookmakerId: 9 }), selection(4, 1500, '2.00', 0.89, { at, bookmakerId: 9 })];
-  assert.deepEqual(fixtureIds(build([after, ...wide, before], 2, at)), [ids(before, after), ids(...wide)]);
+  const search = selections => buildHourlyBestSlips(day, '1.5-5', 2, at, { selections }, new Set(), 355 * minute).slips;
+  assert.deepEqual(fixtureIds(search([after, ...wide, before])), [ids(before, after), ids(...wide)]);
   assert.equal(bestSlipKickoffSpanMs([after, before]), 30 * minute);
-  assert.deepEqual(build([after, { ...before, kickoffAt: nextMidnight + 1 }], 1, at), []);
+  assert.deepEqual(search([after, { ...before, kickoffAt: nextMidnight + 1 }]), []);
 });
 
 test('fixture ownership includes 03:00 exactly and stops before the next 03:00', () => {
@@ -172,7 +199,7 @@ test('the bounded selector accepts every distinct qualifying slip up to its requ
 test('bounded full-day search discovers stronger distant legs while keeping a released kickoff', () => {
   const short = Array.from({ length: 8 }, (_, index) => selection(index + 1, 240 + 2 * index, '1.90', 0.90));
   const wide = Array.from({ length: 47 }, (_, index) => selection(index + 9, 500 + index * 7, '1.90', 0.99));
-  const result = buildHourlyBestSlips(day, '100-200', 1, midnight, { selections: [...wide, ...short] }, new Set(), undefined,
+  const result = buildHourlyBestSlips(day, '100-200', 1, midnight, { selections: [...wide, ...short] }, new Set(), 270 * minute,
     { includeAlternatives: true });
   assert.equal(result.searchLimited, true);
   const [slip] = result.slips;
@@ -186,7 +213,7 @@ test('the candidate cap retains a released anchor at each relevant bookmaker', (
   const higherAlternateOffer = selection(1, 240, '4.00', 0.75, { bookmakerId: 9 });
   const distant = Array.from({ length: 805 }, (_, index) => selection(index + 2, 500 + index % 300, '4.50', 0.99));
   const result = buildHourlyBestSlips(day, '10-20', 1, midnight,
-    { selections: [higherAlternateOffer, ...distant, anchor] }, new Set());
+    { selections: [higherAlternateOffer, ...distant, anchor] }, new Set(), 270 * minute);
   assert.equal(result.searchLimited, true);
   assert.equal(result.slips[0]?.totalOdds, '10.80');
   assert.equal(result.slips[0].selections[0].fixtureId, anchor.fixtureId);

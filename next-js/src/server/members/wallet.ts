@@ -96,14 +96,29 @@ function walletHistoryRows(tx: Pick<Prisma.TransactionClient, "walletEntry">, ac
   return tx.walletEntry.findMany({ where: { accountId, ...(before === undefined ? {} : { entryNumber: { lt: before } }) },
     orderBy: { entryNumber: "desc" }, take,
     select: { id: true, entryNumber: true, kind: true, amountUgx: true, balanceAfter: true, createdAt: true, actor: true, note: true,
-      paymentSubmission: { select: { reference: true } }, accessCode: { select: { reference: true } } } });
+      paymentSubmission: { select: { id: true, reference: true, purpose: true, status: true, checkoutProvider: true,
+        network: true, transactionRef: true, amountReceivedUgx: true, submittedAt: true, decidedAt: true,
+        receiptClaims: { where: { receipt: { allocatedSubmissionId: { not: null } } }, orderBy: { id: "asc" },
+          select: { receipt: { select: { provider: true, transactionId: true, amountUgx: true,
+            receivedAt: true, allocatedSubmissionId: true } } } } } },
+      accessCode: { select: { reference: true } } } });
 }
 
 function walletHistoryEntry(row: Awaited<ReturnType<typeof walletHistoryRows>>[number]): WalletEntryView {
+  const payment = row.paymentSubmission;
+  const receipts = payment?.receiptClaims.flatMap(({ receipt }) => receipt.allocatedSubmissionId === payment.id
+    ? [{ provider: receipt.provider, reference: receipt.transactionId, amountUgx: receipt.amountUgx,
+      receivedAt: receipt.receivedAt?.toISOString() ?? null }] : []) ?? [];
+  const singleReceipt = receipts.length === 1 ? receipts[0] : undefined;
   return { id: row.id, kind: row.kind as WalletKind, amountUgx: row.amountUgx, balanceAfter: row.balanceAfter,
     createdAt: row.createdAt.toISOString(), actor: row.actor as WalletEntryView["actor"], note: row.note,
     payment: row.paymentSubmission ? formatPaymentReference(row.paymentSubmission.reference) : null,
-    period: row.accessCode ? `C-${row.accessCode.reference}` : null };
+    period: row.accessCode ? `C-${row.accessCode.reference}` : null,
+    ...(payment && { sourcePayment: { purpose: payment.purpose, status: payment.status, currency: "UGX" as const,
+      provider: payment.checkoutProvider ?? singleReceipt?.provider ?? payment.network,
+      transactionRef: payment.transactionRef ?? singleReceipt?.reference ?? null, amountUgx: payment.amountReceivedUgx,
+      submittedAt: payment.submittedAt.toISOString(), decidedAt: payment.decidedAt?.toISOString() ?? null,
+      receipts } }) };
 }
 
 export async function walletHistoryPage(tx: Pick<Prisma.TransactionClient, "walletEntry">, accountId: string, take: number, before?: number) {

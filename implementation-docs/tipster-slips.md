@@ -267,11 +267,12 @@ is recorded with the implementation commit.
 
 The fixture endpoint accepts an exact fixture ID and returns supported outcome quotes. Forecast values require full viewer access and respect forecast release visibility. Draft reads batch the current authorized forecast projections for saved selections. The shared Matches query supports the builder's opt-in future-only kickoff bound. The existing Tipster storage and settlement models remain in use. See [Builder](slip-builder.md) for UI and navigation behavior.
 
-## Slips interface refinement
+## Canonical feed, management and bookmaker codes
 
-Published Tipster feed cards use the shared slip summary and show the available
-settled sample and historical win rate. The separate performance discovery panel
-is removed. Status counts and status filtering cover the loaded feed pages, and
-the interface identifies this scope while more pages are available. Favourites
-and favourite-first or purchase-first ranking remain unimplemented. Paid detail
-access continues to require the existing account-bound purchase verification.
+The feed filters publication dates by Kampala civil days. Its statistics count the filtered cohort before the outcome drilldown and pagination. Results arrive in batches of 20 through a cursor bound to the viewer, filters, sort and result version. The four sorts put unknown values last where relevant. The menu and filters distinguish missing metrics and validate lower and upper bounds. Match and bookmaker filters use only rows the viewer is authorised to inspect.
+
+The rolling 30-day card shows publications by publication time and wins and losses by settlement time. Win rate is wins divided by wins plus losses. The rating is ten times the 95% Wilson lower confidence bound, rounded to one decimal. A tipster with no settled wins or losses has no rating. Shared links load a summary first. Expanding an authorised card requests its selections separately. Codes, match data and sharing are subject to the same server decisions as direct requests.
+
+Admin Tipsters uses the Users record workspace and its list, detail and action patterns. Publication controls can block new publication and public discovery at the profile level. Slip moderation can hide or restore an existing record. The profile payout restriction gates payout actions under the existing ledger and policy. Eligible published slips can be erased before kickoff when there are no linked purchase records. Started or settled slips and slips tied to buyers or financial records retain their protected history. Permanent eligible profile deletion retires the public ID and leaves the ordinary member account and application audit in place. Actions record scope, actor and reason and return per-record outcomes for bulk moderation.
+
+Owner-managed bookmakers use unique normalised full and short names. Logos are validated and stored in the existing persistent media root. Referenced bookmaker records can be deactivated. Drafts and authorised published slips can hold one manually supplied code per bookmaker. Code changes leave the published selections, prices, timestamps and settlement intact. On accessible cards with codes, the same dialog supports individual copy actions. Owners and authorised staff can manage codes before the relevant cutoff. The Goal Hint code endpoint independently rechecks the existing Goal Hint entitlement.

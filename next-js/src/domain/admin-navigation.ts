@@ -11,6 +11,7 @@ export const adminSections = [
   { key: "communications", href: "/admin/communications", label: "Communications", layout: "record" },
   { key: "referrals", href: "/admin/referrals", label: "Referral review", layout: "record" },
   { key: "tipsters", href: "/admin/tipsters", label: "Tipsters", layout: "record" },
+  { key: "bookmakers", href: "/admin/bookmakers", label: "Bookmakers", layout: "record" },
   { key: "plans", href: "/admin/plans", label: "Plans", layout: "record" },
   { key: "audit", href: "/admin/audit", label: "Audit", layout: "record" },
   { key: "settings", href: "/admin/settings", label: "Settings", layout: "record" },

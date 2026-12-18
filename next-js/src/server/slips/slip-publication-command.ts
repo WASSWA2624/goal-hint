@@ -2,7 +2,7 @@ import "server-only";
 
 import { isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
-import { bestSlipPublicationHour } from "../../domain/best-slip-publication-hour.ts";
+import { bestSlipPublicationHour, goalHintBusinessDay } from "../../domain/best-slip-publication-hour.ts";
 import { parseReportingDate } from "../../domain/calendar.ts";
 import { preMatchBatchWindow } from "../../domain/pre-match-batch.ts";
 import { assertOperationAllowed, getRuntimePolicy, type EvidenceVerifier, type RuntimePolicy } from "../config/runtime-policy.ts";
@@ -10,7 +10,7 @@ import { createDatabase, DatabaseRuntime } from "../database/client.ts";
 import { loadOwnerApprovals, ownerEvidenceVerifier } from "../live/live-approvals.ts";
 import { approvedOddsDisplay } from "../odds/public-odds-policy.ts";
 import { waitForSlipOddsRefresh } from "../odds/slip-odds-refresh-slot.ts";
-import { createDailySlipPublisher, runDailySlipPublisher } from "./daily-slip-publication.ts";
+import { createDailySlipPublisher, recordBlockedScheduledSlipSlot, runDailySlipPublisher } from "./daily-slip-publication.ts";
 import { SlipPublicationError } from "./published-slips.ts";
 import { recoverBestSlips } from "./recover-best-slips.ts";
 import { activateBestSlipPlan, runPreMatchSlipPublisher } from "./staged-best-slip-plan.ts";
@@ -26,7 +26,7 @@ function storedSlipPublicationBinding(policy: RuntimePolicy): SlipPublicationBin
   return {
     authorizeWorker: runtime => Boolean(runtime.choices.competitionIds?.length),
     verifyEvidence,
-    createPublisher: database => createDailySlipPublisher({ database, competitionIds: policy.choices.competitionIds ?? [],
+    createPublisher: database => createDailySlipPublisher({ database, competitionIds: policy.choices.competitionIds ?? [], scheduled: true,
       verifyPublicOdds: () => approvedOddsDisplay(policy.choices.odds.rightsRef, verifyEvidence) }),
   };
 }
@@ -97,7 +97,8 @@ export async function runSlipPublicationCommand(args: readonly string[], signal:
         return job?.state ?? null;
       }, signal);
       const oddsRefresh = { publicationSlot: new Date(slot.hourAt).toISOString(), status };
-      if (status !== "succeeded") return { day: slot.day, status: "unavailable", oddsRefresh };
+      if (status !== "succeeded") return { day: goalHintBusinessDay(slot.hourAt), status: "unavailable", oddsRefresh,
+        bandResults: await recordBlockedScheduledSlipSlot(database, slot.hourAt) };
       await authorize();
       return { ...await publisher.publish(slot.hourAt), oddsRefresh };
     } }, signal, onResult, once);

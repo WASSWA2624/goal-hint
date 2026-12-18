@@ -15,7 +15,7 @@ fail() {
 
 mode=${1:-slot}
 case "$mode" in
-  slot|--daily-window|--audit-window) [[ $# -le 1 ]] || exit 64 ;;
+  slot|--once|--daily-window|--audit-window) [[ $# -le 1 ]] || exit 64 ;;
   --check) [[ $# -eq 1 || ( $# -eq 2 && $2 =~ $revision_pattern ) ]] || exit 64 ;;
   --recover-day)
     if [[ ! ${2:-} =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ||
@@ -38,9 +38,13 @@ if [[ "$mode" == --audit-window ]]; then
 import json
 import os
 import sys
+from datetime import date, timedelta
 
 path, day = sys.argv[1:]
+scheduled_day = (date.fromisoformat(day) - timedelta(days=1)).isoformat()
 outcome = "no-terminal-result"
+evaluated = {"already-published", "no-eligible-fixtures", "no-eligible-prices", "no-eligible-slip"}
+band_outcomes = {}
 try:
     with open(path, "rb") as log:
         start = max(0, os.fstat(log.fileno()).st_size - 256 * 1024)
@@ -53,7 +57,16 @@ try:
                 event = json.loads(line)
             except ValueError:
                 continue
-            if not isinstance(event, dict) or event.get("day") != day:
+            if not isinstance(event, dict):
+                continue
+            bands = [band for band in event.get("bandResults", []) if isinstance(band, dict) and band.get("day") == scheduled_day]
+            if bands:
+                for band in bands:
+                    key = band.get("band")
+                    if key and band_outcomes.get(key) != "published":
+                        band_outcomes[key] = "published" if band.get("published", 0) > 0 else band.get("reason")
+                continue
+            if event.get("day") != day:
                 continue
             if event.get("unavailableReason") == "deadline":
                 outcome = "deadline"
@@ -66,6 +79,14 @@ except FileNotFoundError:
 except OSError:
     outcome = "log-unavailable"
 
+if band_outcomes:
+    day = scheduled_day
+    if "published" in band_outcomes.values():
+        outcome = "published"
+    elif len(band_outcomes) == 5 and all(reason in evaluated for reason in band_outcomes.values()):
+        outcome = "no-qualifying"
+    else:
+        outcome = "no-terminal-result"
 print(json.dumps({"event": "best-slips-window-audit", "day": day, "outcome": outcome}))
 sys.exit(1 if outcome in ("deadline", "log-unavailable", "no-terminal-result") else 0)
 PY
@@ -111,20 +132,24 @@ if [[ "$mode" == --check ]]; then
   exit 0
 fi
 
-if [[ "$mode" != --recover-day ]]; then
-  if [[ "$eat_day" == "$exception" ]]; then
-    [[ "$mode" == --daily-window ]] && exit 0
-  elif ((seconds_since_midnight >= 150 * 60)); then
-    exit 0
-  fi
-fi
-
 node=/opt/node-v24.18.1-linux-x64/bin/node
 profile="$private/publisher.env"
 web_profile="$HOME/goal-hint/standalone/.env.production"
 [[ -x "$node" && -f "$web_profile" && -f "$profile" && ! -L "$profile" &&
    -O "$profile" && "$(stat -c '%a' -- "$profile")" == 600 ]] ||
   fail 'The private publisher runtime or profiles are unavailable.'
+
+batch=$(/usr/bin/awk -F= '/^[[:space:]]*(export[[:space:]]+)?GOAL_HINT_PRE_MATCH_BATCH_ENABLED[[:space:]]*=/ {
+  gsub(/[[:space:]"\047]/, "", $2); value=$2
+} END { print (value == "true" ? "true" : "false") }' "$web_profile" "$profile")
+if [[ "$mode" == --daily-window && "$batch" == false ]]; then exit 0; fi
+if [[ "$batch" == true && "$mode" != --recover-day ]]; then
+  if [[ "$eat_day" == "$exception" ]]; then
+    [[ "$mode" == --daily-window ]] && exit 0
+  elif ((seconds_since_midnight >= 150 * 60)); then
+    exit 0
+  fi
+fi
 
 compatible_web_profile=$(mktemp "$private/.publisher-web-profile.XXXXXXXX")
 trap 'rm -f -- "$compatible_web_profile"' EXIT
@@ -134,8 +159,7 @@ sed -E '/^[[:space:]]*(export[[:space:]]+)?GOAL_HINT_SHULEKEEPER_(ENABLED|API_KE
 chmod 600 "$compatible_web_profile"
 
 cd -- "$publisher_release"
-export NODE_ENV=production GOAL_HINT_SLIP_ODDS_REFRESH_ENABLED=true GOAL_HINT_PRE_MATCH_BATCH_ENABLED=true
-export GOAL_HINT_PRE_MATCH_BATCH_EXCEPTION_DATE="$exception" GOAL_HINT_PRE_MATCH_BATCH_PROCESS_RESERVE_MINUTES=45
+export NODE_ENV=production GOAL_HINT_PRE_MATCH_BATCH_ENABLED="$batch"
 worker=("$node" --conditions=react-server "--env-file=$compatible_web_profile" "--env-file=$profile"
         src/workers/slips.ts --stored)
 
@@ -144,7 +168,7 @@ if [[ "$mode" == --recover-day ]]; then
     --signal=TERM --kill-after=15s 420s "${worker[@]}" "$@" || exit $?
   exit 0
 fi
-if [[ "$eat_day" == "$exception" ]]; then
+if [[ "$batch" == false || "$mode" == --once || "$eat_day" == "$exception" ]]; then
   /usr/bin/flock -w 120 -E 75 "$private/publisher.lock" /usr/bin/timeout \
     --signal=TERM --kill-after=15s 420s "${worker[@]}" --once || exit $?
   exit 0

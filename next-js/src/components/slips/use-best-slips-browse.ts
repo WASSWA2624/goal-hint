@@ -1,6 +1,6 @@
 "use client";
 
-import { overnightRefreshInterval } from "@/domain/best-slip-publication-hour";
+import { goalHintRefreshInterval } from "@/domain/best-slip-publication-hour";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SlipsBrowseResult } from "@/domain/best-slips";
 import { bestSlipsPageSearch, bestSlipsQueryRules, parseBestSlipsQuery, serializeBestSlipsQuery, type BestSlipsQuery } from "@/domain/best-slips-query";
@@ -260,7 +260,7 @@ export function useBestSlipsBrowse(input: SlipsBrowseResult, onAccessChanged: ()
       arm();
     };
     const arm = () => {
-      const interval = latest.current[0]!.browse.query.period === "today" ? overnightRefreshInterval(Date.now(), 60_000) : 60_000;
+      const interval = latest.current[0]!.browse.query.period === "today" ? goalHintRefreshInterval(Date.now(), 60_000) : 60_000;
       timer = setTimeout(tick, interval);
     };
     arm();

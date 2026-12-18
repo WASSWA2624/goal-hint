@@ -23,6 +23,16 @@ export const bestSlipsBrowseBands = [
 export type BestSlipsBrowseBand = typeof bestSlipsBrowseBands[number]["id"];
 export const browsableBestSlipOddsBands = bestSlipsBrowseBands;
 export const defaultBestSlipsBrowseBand: BestSlipsBrowseBand = "2-5";
+export const scheduledBestSlipBands = bestSlipsBrowseBands.map(band => ({
+  ...band,
+  storageId: bestSlipBrowseStorageBands(band.id)[0]!,
+}));
+
+export function scheduledBestSlipRange(storageId: BestSlipOddsBand): Readonly<{ minimum: number; maximum: number | undefined; exclusiveMaximum: boolean }> {
+  const band = scheduledBestSlipBands.find(band => band.storageId === storageId);
+  if (!band) throw new RangeError("Unknown scheduled Best Slips band.");
+  return { minimum: band.minimumTotal, maximum: band.maximumTotal ?? undefined, exclusiveMaximum: true };
+}
 
 export function bestSlipsBrowseBand(value: BestSlipsBrowseBand = defaultBestSlipsBrowseBand) {
   const band = bestSlipsBrowseBands.find(band => band.id === value);

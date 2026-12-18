@@ -41,7 +41,7 @@ test('locked detail resolves access before selecting private pick snapshots or m
   assert.notEqual(start, -1);
   const readSlip = service.slice(start, end);
   const accessCheck = readSlip.indexOf('const visible = tipsterSlipVisible');
-  const selectionQuery = readSlip.indexOf('const selections = visible ? await tx.tipsterSlipSelection.findMany');
+  const selectionQuery = readSlip.indexOf('const selections = visible && !summary ? await tx.tipsterSlipSelection.findMany');
   assert.ok(accessCheck >= 0 && selectionQuery > accessCheck, 'private selection query follows the server access decision');
   assert.match(readSlip.slice(0, selectionQuery), /publication: \{ select: \{ priceUgx: true, totalOdds: true, selectionCount: true, publishedAt: true \} \}/u,
     'public metadata query contains no publication selections');
@@ -50,13 +50,14 @@ test('locked detail resolves access before selecting private pick snapshots or m
     'locked viewers project an empty selection list to null');
   assert.match(readSlip.slice(selectionQuery), /homeTeamLogoUrl: fixture\.homeTeam\.logoUrl[\s\S]*selectionResult:/u,
     'fixture media and current selection status are part of the authorized projection only');
+  assert.match(readSlip.slice(selectionQuery), /visible && !summary \? slipBookmakerCodes/u);
 });
 
 test('authorized Tipster details use the original numbered slip-row components without buyer sharing', async () => {
   const row = await readFile(new URL('../src/components/slips/tipster-slip-selection-row.tsx', import.meta.url), 'utf8');
   const desktop = await readFile(new URL('../src/components/slips/desktop-slip/desktop-slip-row.tsx', import.meta.url), 'utf8');
   const mobile = await readFile(new URL('../src/components/slips/compact-slip/clean-ledger-selection.tsx', import.meta.url), 'utf8');
-  const detail = await readFile(new URL('../src/components/slips/tipster-slips.tsx', import.meta.url), 'utf8');
+  const detail = await readFile(new URL('../src/components/slips/tipster-slip-card.tsx', import.meta.url), 'utf8');
   assert.match(row, /<DesktopSlipRow tipsterSelection=/u);
   assert.match(row, /<CleanLedgerSelection tipsterSelection=/u);
   assert.match(desktop, /<SlipMatchNumber position=\{position\}/u);
@@ -70,8 +71,9 @@ test('authorized Tipster details use the original numbered slip-row components w
   assert.match(mobileTipster, /showForecastProbability = false/u);
   assert.match(desktopTipster, /odds=/u, 'desktop Tipster selections continue to show their stored odds');
   assert.match(mobileTipster, /data-leg-odds/u, 'mobile Tipster selections continue to show their stored odds');
-  assert.match(detail, /<SlipCardSummary[^>]*averageProbability=\{null\}\s+showProbability=\{false\}/u,
-    'Tipster detail hides the Goal Hint average probability in its shared summary');
+  assert.match(detail, /<SlipCardSummary[^>]*averageProbability=\{average\}/u);
+  assert.match(detail, /headerAction=\{card\.own && card\.shareable \?/u);
+  assert.match(detail, /expanded && !card\.locked && detail\?\.selections/u);
   assert.doesNotMatch(row, /SlipShareAction|Share this slip/u);
 });
 

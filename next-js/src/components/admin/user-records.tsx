@@ -256,6 +256,17 @@ export function UserCreditTab({ account, active, revision = 0, onSessionEnded }:
         <Fact label="Recorded"><EatTime at={selected.createdAt} /></Fact>
         <Fact label="Actor">{actorLabels[selected.actor]}</Fact>
         {selected.payment && <Fact label="Payment">{selected.payment}</Fact>}
+        {selected.sourcePayment && <>
+          <Fact label="Purpose">{selected.sourcePayment.purpose === "topup" ? "Credit top-up" : "Subscription"}</Fact>
+          <Fact label="Payment status">{paymentLabels[selected.sourcePayment.status] ?? selected.sourcePayment.status}</Fact>
+          {selected.sourcePayment.amountUgx !== null && <Fact label="Confirmed amount">{formatCredit(selected.sourcePayment.amountUgx)}</Fact>}
+          {selected.sourcePayment.provider && <Fact label="Provider">{selected.sourcePayment.provider}</Fact>}
+          {selected.sourcePayment.receipts.length ? selected.sourcePayment.receipts.map(({ provider, reference }) =>
+            <Fact key={`${provider}:${reference}`} label="Transaction">{reference} · {provider}</Fact>)
+            : selected.sourcePayment.transactionRef && <Fact label="Transaction">{selected.sourcePayment.transactionRef}</Fact>}
+          <Fact label="Submitted"><EatTime at={selected.sourcePayment.submittedAt} /></Fact>
+          {selected.sourcePayment.decidedAt && <Fact label="Confirmed"><EatTime at={selected.sourcePayment.decidedAt} /></Fact>}
+        </>}
         {selected.period && <Fact label="Access period">{selected.period}</Fact>}
         {selected.note && <Fact label="Reason">{selected.note}</Fact>}
       </FactList>

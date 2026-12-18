@@ -1,12 +1,17 @@
 import "server-only";
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { CalendarValidationError, getReportingDate, getReportingDayBounds, utcInstantFromEpochMilliseconds, type InstantWindow } from "../../domain/calendar.ts";
+import { CalendarValidationError, getReportingDate, getReportingDayBounds, parseReportingDate, utcInstantFromEpochMilliseconds, type InstantWindow } from "../../domain/calendar.ts";
 import { tipsterPerformanceDateWindow } from "../../domain/tipster-performance-window.ts";
 import { nextTipsterId } from "../../domain/tipster-id.ts";
 import { settleTipsterSlip as summarizeSlip, tipsterDraftSchema, tipsterApplicationSchema,
   tipsterSaleShares, eligiblePrice, totalTipsterOdds, canTransitionTipsterPayout,
-  projectTipsterSlip, tipsterSlipVisible, type TipsterDraft, type TipsterPickResult } from "../../domain/tipster-slips.ts";
+  projectTipsterSlip, tipsterSlipVisible, tipsterWinRate, type TipsterDraft, type TipsterPickResult } from "../../domain/tipster-slips.ts";
+import { averageTipsterProbability, tipsterFeedPageSize, tipsterFeedSorts, tipsterFeedStatuses, tipsterFiltersSchema,
+  tipsterRating, withinTipsterBounds, type TipsterFeedStatus } from "../../domain/tipster-feed.ts";
+import { slipBookmakerCodesSchema } from "../../domain/bookmaker-codes.ts";
+import { saveSlipBookmakerCodes, slipBookmakerCodes } from "../slips/bookmaker-codes.ts";
+import { bookmakerOptions } from "../slips/bookmakers.ts";
 import { settleSlipSelection } from "../../domain/slip-settlement.ts";
 import { validUgandanMobilePhone } from "../../domain/phone-mobile.ts";
 import { tipsterMarketCatalogue } from "../../domain/tipster-market-catalogue.ts";
@@ -21,7 +26,7 @@ import { publicPolicy } from "../../domain/public-policy.ts";
 import type { FlutterwaveMode } from "../../domain/flutterwave-checkout.ts";
 import type { MemberIdentity } from "../members/member-sessions.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
-import type { Prisma, TipsterSettings as TipsterSettingsRow } from "../generated/prisma/client.ts";
+import { Prisma, type TipsterSettings as TipsterSettingsRow } from "../generated/prisma/client.ts";
 import type { AnalyticsConfig } from "../analytics/analytics-config.ts";
 import { flutterwaveReference, flutterwaveTransactionId, FlutterwaveStartRefused, validFlutterwaveCheckoutUrl, type FlutterwaveClient } from "../members/flutterwave.ts";
 import { flutterwaveReturnUrl } from "../members/flutterwave-navigation.ts";
@@ -33,6 +38,15 @@ import { isMarketFamily } from "../../domain/markets.ts";
 
 type Tx = Prisma.TransactionClient;
 type MarketReference = { revisionId: string; cycleId: string };
+function groupBySlip<T extends { slipId: string }>(rows: readonly T[]) {
+  const grouped = new Map<string, T[]>();
+  for (const row of rows) {
+    const list = grouped.get(row.slipId);
+    if (list) list.push(row);
+    else grouped.set(row.slipId, [row]);
+  }
+  return grouped;
+}
 
 type TipsterForecastTarget = MarketReference & { fixtureId: string; kickoffAt: number };
 
@@ -114,11 +128,6 @@ function performanceWindow(from?: string, to?: string): InstantWindow | null {
     throw new TipsterError("invalid-filter", "Choose a valid performance date range of up to 366 days.");
   }
 }
-function isWithinPerformanceWindow(settledAt: Date | null | undefined, window: InstantWindow | null, cutoff: number, allTime: boolean) {
-  if (!settledAt) return false;
-  const at = settledAt.getTime();
-  return window ? at >= window.startInclusive && at < window.endExclusive : allTime || at >= cutoff;
-}
 const rowPolicy = (row: TipsterSettingsRow): Policy => ({
   applicationsEnabled: row.applicationsEnabled, reapplicationEnabled: row.reapplicationEnabled, applicationFeeUgx: row.applicationFeeUgx,
   freeAccessPolicy: row.freeAccessPolicy, dailyPublishLimit: row.dailyPublishLimit, minimumPriceUgx: row.minimumPriceUgx,
@@ -154,8 +163,11 @@ function publicTipsterId(identity: { publicId: string } | null | undefined) {
 async function allocatePublicTipsterId(tx: Tx) {
   const settings = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM TipsterSettings WHERE id = 1 FOR UPDATE`;
   if (!settings.length) throw new TipsterError("unavailable", "Tipster settings are unavailable.");
-  const latest = await tx.tipsterPublicIdentity.findFirst({ orderBy: { publicId: "desc" }, select: { publicId: true } });
-  const id = nextTipsterId(latest?.publicId ?? null);
+  const [latest, retired] = await Promise.all([
+    tx.tipsterPublicIdentity.findFirst({ orderBy: { publicId: "desc" }, select: { publicId: true } }),
+    tx.retiredTipsterIdentity.findFirst({ orderBy: { publicId: "desc" }, select: { publicId: true } }),
+  ]);
+  const id = nextTipsterId([latest?.publicId, retired?.publicId].filter((value): value is string => !!value).sort().at(-1) ?? null);
   if (!id) throw new TipsterError("unavailable", "The Tipster ID sequence is full.");
   return id;
 }
@@ -165,10 +177,10 @@ async function audit(tx: Tx, accountId: string, actorId: string | null, action: 
 }
 
 async function approvedProfile(tx: Tx, accountId: string, lock = false) {
+  if (lock) await tx.$queryRaw`SELECT id FROM TipsterProfile WHERE accountId = ${accountId} FOR UPDATE`;
   const profile = await tx.tipsterProfile.findUnique({ where: { accountId }, include: { publicIdentity: true } });
   if (!profile) throw new TipsterError("not-approved", "Only approved tipsters can publish slips.");
   if (!profile.publicIdentity) throw new TipsterError("unavailable", "The Tipster public ID is unavailable.");
-  if (lock) await tx.$queryRaw`SELECT id FROM TipsterProfile WHERE id = ${profile.id} FOR UPDATE`;
   const application = await tx.tipsterApplication.findUnique({ where: { accountId }, select: { status: true } });
   if (application?.status !== "approved") throw new TipsterError("not-approved", "Tipster publishing is unavailable for this account.");
   return profile;
@@ -231,8 +243,8 @@ async function pendingAndSettled(tx: Tx, slipIds: readonly string[]) {
       const adjudication = settleSlipSelection(item.marketFamily, item.outcome, {
         status, cycleEligibility: { eligible: true }, regulationScore,
       });
-      const selectionResult = adjudication.status === "correct" || adjudication.status === "incorrect" || adjudication.status === "void"
-        ? adjudication.status : "pending";
+      const selectionResult = fixture.status === "cancelled" && adjudication.status === "void" ? "cancelled"
+        : adjudication.status === "correct" || adjudication.status === "incorrect" || adjudication.status === "void" ? adjudication.status : "pending";
       outcomes.push(selectionResult);
       selectionResults.set(item.fixtureId, selectionResult);
       if (adjudication.status !== "pending" && fixture.resultState?.lastVerifiedAt) dates.push(fixture.resultState.lastVerifiedAt);
@@ -241,6 +253,42 @@ async function pendingAndSettled(tx: Tx, slipIds: readonly string[]) {
     results.set(slipId, { status: summarizeSlip(outcomes), settledAt, selections: selectionResults });
   }
   return results;
+}
+
+const tipsterPerformancePeriod = 30 * 86_400_000;
+
+async function profilePerformance(tx: Tx, profileIds: readonly string[], at: number) {
+  const cutoff = new Date(at - tipsterPerformancePeriod);
+  const metrics = new Map(profileIds.map(id => [id, { published: 0, won: 0, lost: 0, settledCount: 0, winRate: null as number | null,
+    rating: null as number | null, averageTotalOdds: null as number | null, oddsSampleSize: 0 }]));
+  if (!profileIds.length) return metrics;
+  const rows = await tx.tipsterSlip.findMany({ where: { profileId: { in: [...profileIds] }, status: "published",
+    publication: { is: { OR: [{ publishedAt: { gte: cutoff } }, { selections: { some: { fixture: {
+      resultState: { is: { lastVerifiedAt: { gte: cutoff } } },
+    } } } }] } } }, select: { id: true, profileId: true, publication: { select: { publishedAt: true, totalOdds: true } } } });
+  const totals = new Map<string, number>();
+  for (let offset = 0; offset < rows.length; offset += 200) {
+    const batch = rows.slice(offset, offset + 200);
+    const outcomes = await pendingAndSettled(tx, batch.map(({ id }) => id));
+    for (const row of batch) {
+      const summary = metrics.get(row.profileId)!;
+      if (row.publication?.publishedAt && row.publication.publishedAt >= cutoff && +row.publication.publishedAt <= at) summary.published++;
+      const result = outcomes.get(row.id);
+      if (!result?.settledAt || result.settledAt < cutoff || +result.settledAt > at || result.status !== "won" && result.status !== "lost") continue;
+      if (result.status === "won") summary.won++; else summary.lost++;
+      if (row.publication?.totalOdds != null) {
+        totals.set(row.profileId, (totals.get(row.profileId) ?? 0) + Number(row.publication.totalOdds));
+        summary.oddsSampleSize++;
+      }
+    }
+  }
+  for (const [id, summary] of metrics) {
+    summary.settledCount = summary.won + summary.lost;
+    summary.winRate = tipsterWinRate(summary.won, summary.lost);
+    summary.rating = tipsterRating(summary.won, summary.lost);
+    if (summary.oddsSampleSize) summary.averageTotalOdds = Number((totals.get(id)! / summary.oddsSampleSize).toFixed(2));
+  }
+  return metrics;
 }
 
 export function createTipsterService(database: DatabaseRuntime, { now = Date.now, flutterwave, config, receiptEmail }:
@@ -302,21 +350,40 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     });
   }
 
-  async function readAdminApplications(status = "pending") {
-    return database.query((tx) => tx.tipsterApplication.findMany({ where: { status }, orderBy: [{ submittedAt: "asc" }, { id: "asc" }], take: 100,
+  async function readAdminApplications(status = "all", options: { search?: string; verified?: string; publication?: string; joinedSince?: string; page?: number } = {}) {
+    const search = options.search?.trim().slice(0, 100);
+    const joined = options.joinedSince ? getReportingDayBounds(parseReportingDate(options.joinedSince)).startInclusive : null;
+    return database.query(async tx => {
+      const identityIds = search ? await tx.$queryRaw<{ id: string }[]>`SELECT a.id FROM TipsterApplication a
+        LEFT JOIN TipsterProfile p ON p.applicationId=a.id LEFT JOIN TipsterPublicIdentity i ON i.profileId=p.id
+        WHERE LOCATE(LOWER(${search}), LOWER(a.nickname)) > 0 OR LOCATE(UPPER(${search}), i.publicId) > 0` : null;
+      const where: Prisma.TipsterApplicationWhereInput = {
+        status: status === "all" ? { in: ["pending", "approved", "rejected", "suspended"] } : status,
+        ...(identityIds && { id: { in: identityIds.map(row => row.id) } }),
+        ...(options.verified === "yes" ? { payoutVerifiedAt: { not: null } } : options.verified === "no" ? { payoutVerifiedAt: null } : {}),
+        ...(options.publication === "enabled" ? { profile: { is: { publishingDisabledAt: null } } }
+          : options.publication === "disabled" ? { profile: { is: { publishingDisabledAt: { not: null } } } } : {}),
+        ...(joined !== null && { account: { is: { createdAt: { gte: new Date(joined) } } } }),
+      };
+      const [applications, total] = await Promise.all([tx.tipsterApplication.findMany({ where, orderBy: [{ submittedAt: "desc" }, { id: "asc" }],
+        skip: ((options.page ?? 1) - 1) * 25, take: 25,
       select: { id: true, accountId: true, status: true, nickname: true, payoutProvider: true, payoutPhone: true, payoutAccountHolder: true,
         payoutVerifiedAt: true, submittedAt: true, decidedAt: true, decisionReason: true,
-        account: { select: { phone: true, createdAt: true } }, profile: { select: { publicIdentity: { select: { publicId: true } } } },
+        account: { select: { phone: true, createdAt: true } }, profile: { select: { publicIdentity: { select: { publicId: true } },
+          publishingDisabledAt: true, payoutsRestrictedAt: true, createdAt: true } },
         events: { orderBy: { createdAt: "desc" }, take: 10, select: { action: true, actorId: true, reason: true, createdAt: true } },
-      } }));
+      } }), tx.tipsterApplication.count({ where })]);
+      return { applications, total, hasMore: (options.page ?? 1) * 25 < total };
+    });
   }
 
   async function reviewApplication(ownerId: string, id: string, action: "approved" | "rejected" | "suspended" | "verify-payout", reason?: string) {
     return database.transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM TipsterApplication WHERE id=${id} FOR UPDATE`;
       const at = await atFromDatabase(tx), row = await tx.tipsterApplication.findUnique({ where: { id } });
       if (!row) throw new TipsterError("not-found", "Application not found.");
       if (action === "verify-payout") {
-        if (!row.payoutPhone || !row.payoutAccountHolder) throw new TipsterError("invalid-transition", "Payout details are incomplete.");
+        if (row.status !== "approved" || !row.payoutPhone || !row.payoutAccountHolder) throw new TipsterError("invalid-transition", "Approve the tipster and check their payout details.");
         await tx.tipsterApplication.update({ where: { id }, data: { payoutVerifiedAt: at, payoutVerifiedBy: ownerId } });
         await tx.tipsterApplicationEvent.create({ data: { id: randomUUID(), applicationId: id, action: "payout-verified", actorId: ownerId, createdAt: at } });
       } else {
@@ -336,9 +403,138 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
         await tx.tipsterApplicationEvent.create({ data: { id: randomUUID(), applicationId: id, action, actorId: ownerId,
           reason: reason?.trim().slice(0, 500) ?? null, createdAt: at } });
       }
-      await audit(tx, row.accountId, ownerId, action === "verify-payout" ? "payout-verified" : `application-${action}`, id, undefined, at);
+      await audit(tx, row.accountId, ownerId, action === "verify-payout" ? "payout-verified" : `application-${action}`, id,
+        { before: row.status, after: action === "verify-payout" ? row.status : action, reason: reason?.trim().slice(0, 500) ?? null,
+          verifiedBefore: row.payoutVerifiedAt?.toISOString() ?? null, verifiedAfter: action === "verify-payout" ? at.toISOString() : row.payoutVerifiedAt?.toISOString() ?? null }, at);
       return { updated: true };
     }, { isolationLevel: "ReadCommitted", timeout: 10_000 });
+  }
+
+  async function readAdminDetail(id: string) {
+    return database.transaction(async tx => {
+      const application = await tx.tipsterApplication.findUnique({ where: { id }, include: {
+        account: { select: { phone: true, createdAt: true, phoneVerifiedAt: true } },
+        profile: { include: { publicIdentity: true } },
+        events: { orderBy: { createdAt: "desc" }, take: 100, select: { action: true, actorId: true, reason: true, createdAt: true } },
+      } });
+      if (!application) throw new TipsterError("not-found", "Tipster not found.");
+      const profile = application.profile;
+      const activity = await tx.tipsterAuditEvent.findMany({ where: { accountId: application.accountId }, take: 100, orderBy: { createdAt: "desc" },
+        select: { id: true, action: true, actorId: true, details: true, createdAt: true } });
+      if (!profile) return { application, activity, performance: null, earnings: null, payouts: [] };
+      const [performance, ledger, payouts] = await Promise.all([
+        profilePerformance(tx, [profile.id], now()),
+        tx.tipsterLedgerEntry.groupBy({ by: ["bucket"], where: { profileId: profile.id }, _sum: { amountUgx: true } }),
+        tx.tipsterPayoutRequest.findMany({ where: { profileId: profile.id }, take: 100, orderBy: [{ requestedAt: "desc" }, { id: "desc" }] }),
+      ]);
+      const balances = new Map(ledger.map(item => [item.bucket, item._sum.amountUgx ?? 0]));
+      const openPayouts = await tx.tipsterPayoutRequest.aggregate({ where: { profileId: profile.id, status: { in: ["requested", "approved", "processing"] } },
+        _sum: { amountUgx: true } });
+      const reserved = openPayouts._sum.amountUgx ?? 0;
+      return { application, activity, performance: performance.get(profile.id)!, payouts, earnings: {
+        clearing: balances.get("clearing") ?? 0, available: (balances.get("available") ?? 0) - reserved, paid: balances.get("paid-out") ?? 0, reserved,
+      } };
+    }, { isolationLevel: "RepeatableRead" });
+  }
+
+  async function readAdminSlips({ id, search, state, page }: { id?: string; search: string; state: string; page: number }) {
+    return database.query(async tx => {
+      const profile = id ? await tx.tipsterProfile.findUnique({ where: { applicationId: id }, select: { id: true } }) : null;
+      if (id && !profile) return { items: [], total: 0, hasMore: false };
+      const where = { ...(profile ? { profileId: profile.id } : { publication: { isNot: null } }),
+        ...(search.trim() && { code: { contains: search.trim().slice(0, 24).toUpperCase() } }), ...(state !== "all" && { status: state }) };
+      const [rows, total] = await Promise.all([tx.tipsterSlip.findMany({ where, orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        skip: (page - 1) * 25, take: 25, select: { code: true, status: true, createdAt: true, moderationReason: true,
+          publication: { select: { publishedAt: true, totalOdds: true, selectionCount: true, priceUgx: true } },
+          profile: { select: { publicIdentity: { select: { publicId: true } }, application: { select: { nickname: true } } } },
+          _count: { select: { purchases: true } },
+        } }), tx.tipsterSlip.count({ where })]);
+      return { items: rows, total, hasMore: page * 25 < total };
+    });
+  }
+
+  function requiredAdminReason(reason: string) {
+    const value = reason.trim();
+    if (!value || value.length > 500) throw new TipsterError("invalid-transition", "Enter a reason of up to 500 characters.");
+    return value;
+  }
+
+  async function setProfileControl(actorId: string, id: string, control: "publication" | "payouts", restricted: boolean, explanation: string) {
+    const reason = requiredAdminReason(explanation);
+    return database.transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM TipsterProfile WHERE applicationId=${id} FOR UPDATE`;
+      const profile = await tx.tipsterProfile.findUnique({ where: { applicationId: id } });
+      if (!profile) throw new TipsterError("not-found", "Tipster profile not found.");
+      const at = await atFromDatabase(tx), field = control === "publication" ? "publishingDisabledAt" : "payoutsRestrictedAt";
+      await tx.tipsterProfile.update({ where: { id: profile.id }, data: { [field]: restricted ? at : null } });
+      await audit(tx, profile.accountId, actorId, control === "publication" ? "publication-policy" : "payout-restriction", profile.id,
+        { reason, before: !!profile[field], after: restricted }, at);
+      return { updated: true };
+    }, { isolationLevel: "ReadCommitted" });
+  }
+
+  async function eraseSlip(ownerId: string, code: string, reason: string, applicationId?: string) {
+    return database.transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM TipsterSlip WHERE code=${code} FOR UPDATE`;
+      const slip = await tx.tipsterSlip.findUnique({ where: { code }, include: { profile: true, publication: true, _count: { select: { purchases: true } } } });
+      if (!slip || applicationId && slip.profile.applicationId !== applicationId) throw new TipsterError("not-found", "Slip not found.");
+      if (slip._count.purchases) throw new TipsterError("invalid-transition", "This slip has payment records or buyer access to retain.");
+      const at = await atFromDatabase(tx);
+      if (slip.publication) {
+        const fixtureIds = await tx.tipsterSlipSelection.findMany({ where: { slipId: slip.id }, select: { fixtureId: true } });
+        if (!fixtureIds.length) throw new TipsterError("invalid-transition", "The published snapshot needs manual review.");
+        const locked = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT id FROM FootballFixture
+          WHERE id IN (${Prisma.join(fixtureIds.map(row => row.fixtureId))}) ORDER BY id FOR UPDATE`);
+        const ineligible = await tx.tipsterSlipSelection.count({ where: { slipId: slip.id, OR: [{ kickoffAt: { lte: at } },
+          { fixture: { is: { OR: [{ status: { not: "scheduled" } }, { kickoff: null }, { kickoff: { lte: at } },
+            { lifecycleState: { is: { OR: [{ actualStartedAt: { not: null } }, { issue: { not: null } }] } } }] } } },
+        ] } });
+        if (locked.length !== fixtureIds.length || ineligible)
+          throw new TipsterError("invalid-transition", "Keep slips with started, changed or settled fixtures in the archive.");
+      }
+      await audit(tx, slip.profile.accountId, ownerId, "slip-erased", slip.id, { reason, before: slip.status, after: "erased", code }, at);
+      if (slip.publication) {
+        await tx.tipsterSlipSelection.deleteMany({ where: { slipId: slip.id } });
+        await tx.tipsterSlipPublication.delete({ where: { slipId: slip.id } });
+      }
+      await tx.tipsterSlip.delete({ where: { id: slip.id } });
+      return { code, status: "erased" };
+    }, { isolationLevel: "ReadCommitted" });
+  }
+
+  async function eraseSlips(ownerId: string, scope: "selected" | "all", codes: readonly string[], explanation: string, applicationId?: string) {
+    const reason = requiredAdminReason(explanation);
+    if (scope === "all" && !applicationId) throw new TipsterError("invalid-transition", "Choose one tipster for all eligible slips.");
+    const targets = scope === "selected" ? [...new Set(codes)] : await database.query(async tx =>
+      (await tx.tipsterSlip.findMany({ where: { profile: { is: { applicationId: applicationId! } } }, orderBy: { createdAt: "desc" },
+        select: { code: true } })).map(slip => slip.code));
+    const results = [];
+    for (const code of targets) {
+      try { results.push(await eraseSlip(ownerId, code, reason, applicationId)); }
+      catch (error) { results.push({ code, status: "blocked", message: error instanceof TipsterError ? error.message : "The slip could not be erased." }); }
+    }
+    return { results };
+  }
+
+  async function deleteProfile(ownerId: string, applicationId: string, explanation: string) {
+    const reason = requiredAdminReason(explanation);
+    return database.transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM TipsterApplication WHERE id=${applicationId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM TipsterProfile WHERE applicationId=${applicationId} FOR UPDATE`;
+      const profile = await tx.tipsterProfile.findUnique({ where: { applicationId }, include: { publicIdentity: true,
+        _count: { select: { slips: true, ledger: true, payouts: true } } } });
+      if (!profile?.publicIdentity) throw new TipsterError("not-found", "Tipster profile not found.");
+      if (profile._count.slips || profile._count.ledger || profile._count.payouts)
+        throw new TipsterError("invalid-transition", "The profile still has slips, earnings or payouts linked to it.");
+      const at = await atFromDatabase(tx), publicId = profile.publicIdentity.publicId;
+      await tx.retiredTipsterIdentity.create({ data: { publicId, profileId: profile.id, retiredAt: at } });
+      await audit(tx, profile.accountId, ownerId, "profile-erased", profile.id, { publicId, reason, before: "registered", after: "retired" }, at);
+      await tx.tipsterPublicIdentity.delete({ where: { profileId: profile.id } });
+      await tx.tipsterProfile.delete({ where: { id: profile.id } });
+      await tx.tipsterApplication.update({ where: { id: applicationId }, data: { status: "rejected", nickname: null, payoutProvider: null,
+        payoutPhone: null, payoutAccountHolder: null, payoutVerifiedAt: null, payoutVerifiedBy: null, decidedAt: at, decidedBy: ownerId, decisionReason: reason } });
+      return { erased: true };
+    }, { isolationLevel: "ReadCommitted" });
   }
 
   async function searchFixtures(search: string, limit = 20, fixtureId?: string, requestedReference?: MarketReference | "current") {
@@ -380,21 +576,24 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     });
   }
 
-  async function saveDraft(member: MemberIdentity, input: unknown, id?: string) {
+  async function saveDraft(member: MemberIdentity, input: unknown, id?: string, codeInput?: unknown) {
     const parsed = tipsterDraftSchema.safeParse(input);
     if (!parsed.success) throw new TipsterError("invalid-draft", "Review the fixtures, picks and price.");
     const draft = parsed.data;
+    const codes = codeInput === undefined ? undefined : validatedBookingCodes(codeInput);
     return database.transaction(async (tx) => {
       const at = await atFromDatabase(tx), profile = await approvedProfile(tx, member.accountId);
       const settings = await policyFor(tx);
       if (!eligiblePrice(draft.priceUgx, settings)) throw new TipsterError("price-unavailable", "Choose a supported price increment.");
       const { selections } = await fixturesForDraft(tx, draft, at, false);
+      if (id) await tx.$queryRaw`SELECT id FROM TipsterSlip WHERE id=${id} AND profileId=${profile.id} FOR UPDATE`;
       const saved = id ? await tx.tipsterSlip.findFirst({ where: { id, profileId: profile.id, status: "draft" } }) : null;
       if (id && !saved) throw new TipsterError("not-found", "Draft not found.");
       const code = saved?.code ?? slipCode();
       const row = saved ? await tx.tipsterSlip.update({ where: { id: saved.id }, data: { draftJson: draft as unknown as Prisma.InputJsonValue, updatedAt: at } })
         : await tx.tipsterSlip.create({ data: { id: randomUUID(), profileId: profile.id, code, status: "draft", draftJson: draft as unknown as Prisma.InputJsonValue, createdAt: at, updatedAt: at } });
       await audit(tx, member.accountId, member.accountId, saved ? "draft-updated" : "draft-created", row.id, undefined, at);
+      if (codes) await writeBookingCodes(tx, row.id, member.accountId, member.accountId, codes, at, true);
       return { id: row.id, code: row.code, priceUgx: draft.priceUgx, updatedAt: row.updatedAt.toISOString(),
         selections: selections.map((selection) => ({ ...selection, kickoffAt: selection.kickoffAt.toISOString() })) };
     }, { isolationLevel: "ReadCommitted", timeout: 10_000 });
@@ -418,15 +617,18 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       });
       const probabilities = await tipsterForecastProbabilities(tx, targets, at);
       return { id: row.id, code: row.code, priceUgx: parsed.data.priceUgx, updatedAt: row.updatedAt.toISOString(),
+        codes: await slipBookmakerCodes(tx, { kind: "tipster", id: row.id }),
         selections: selections.map((selection) => ({ ...selection, kickoffAt: selection.kickoffAt.toISOString(),
           ...(includeForecasts ? { probability: probabilities.get(selection.fixtureId)?.get(`${selection.marketFamily}:${selection.outcome}`) ?? null } : {}) })) };
     });
   }
 
-  async function publishDraft(member: MemberIdentity, id: string, confirmed: boolean) {
+  async function publishDraft(member: MemberIdentity, id: string, confirmed: boolean, includeForecasts = false) {
     if (!confirmed) throw new TipsterError("invalid-draft", "Confirm the original picks and price before publishing.");
     return database.transaction(async (tx) => {
       const at = await atFromDatabase(tx), profile = await approvedProfile(tx, member.accountId, true), settings = await policyFor(tx, true);
+      if (profile.publishingDisabledAt) throw new TipsterError("not-approved", "New publication is disabled for this tipster.");
+      await tx.$queryRaw`SELECT id FROM TipsterSlip WHERE id=${id} AND profileId=${profile.id} FOR UPDATE`;
       const day = getReportingDayBounds(getReportingDate(utcInstantFromEpochMilliseconds(at.getTime())));
       const count = await tx.$queryRaw<{ count: bigint }[]>`SELECT COUNT(*) AS count FROM TipsterSlip s
         JOIN TipsterSlipPublication p ON p.slipId=s.id WHERE s.profileId=${profile.id} AND p.publishedAt>=${new Date(day.startInclusive)}
@@ -437,16 +639,23 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       const parsed = tipsterDraftSchema.safeParse(slip.draftJson);
       if (!parsed.success || !eligiblePrice(parsed.data.priceUgx, settings)) throw new TipsterError("invalid-draft", "The draft needs to be reviewed before publishing.");
       const { selections } = await fixturesForDraft(tx, parsed.data, at, true);
+      const current = includeForecasts ? await tx.footballFixture.findMany({ where: { id: { in: selections.map(selection => selection.fixtureId) } },
+        select: { id: true, kickoff: true, activeCycle: { select: { id: true, currentSetId: true, state: true } } } }) : [];
+      const probabilities = await tipsterForecastProbabilities(tx, current.flatMap(({ id, kickoff, activeCycle }) =>
+        kickoff && activeCycle?.state === "open" && activeCycle.currentSetId
+          ? [{ fixtureId: id, kickoffAt: +kickoff, revisionId: activeCycle.currentSetId, cycleId: activeCycle.id }] : []), +at);
+      const picks = selections.map(selection => ({ ...selection, probability: probabilities.get(selection.fixtureId)
+        ?.get(selection.marketFamily + ":" + selection.outcome) ?? null }));
       const odds = totalTipsterOdds(selections.map((selection) => selection.oddsDecimal));
       const snapshot = { slipCode: slip.code, tipsterCode: publicTipsterId(profile.publicIdentity), nickname: (await tx.tipsterApplication.findUniqueOrThrow({ where: { accountId: member.accountId }, select: { nickname: true } })).nickname,
         priceUgx: parsed.data.priceUgx, totalOdds: odds, selectionCount: selections.length, publishedAt: at.toISOString(),
-        selections: selections.map((selection) => ({ ...selection, kickoffAt: selection.kickoffAt.toISOString() })) };
+        selections: picks.map((selection) => ({ ...selection, kickoffAt: selection.kickoffAt.toISOString() })) };
       await tx.tipsterSlipPublication.create({ data: { slipId: slip.id, priceUgx: parsed.data.priceUgx,
         totalOdds: odds, selectionCount: selections.length, snapshotJson: snapshot, integrity: hashSnapshot(snapshot), publishedAt: at,
-        selections: { create: selections.map((selection, position) => ({ id: randomUUID(), position, fixtureId: selection.fixtureId,
+        selections: { create: picks.map((selection, position) => ({ id: randomUUID(), position, fixtureId: selection.fixtureId,
           kickoffAt: selection.kickoffAt, homeTeam: selection.homeTeam, awayTeam: selection.awayTeam, competition: selection.competition,
           marketFamily: selection.marketFamily, outcome: selection.outcome, line: selection.line, oddsDecimal: selection.oddsDecimal,
-          probability: null })) } } });
+          probability: selection.probability })) } } });
       await tx.tipsterSlip.update({ where: { id: slip.id }, data: { status: "published", updatedAt: at } });
       await audit(tx, member.accountId, member.accountId, "slip-published", slip.id, { count: selections.length, priceUgx: parsed.data.priceUgx }, at);
       return { code: slip.code, publishedAt: at.toISOString(), totalOdds: odds, selectionCount: selections.length,
@@ -466,6 +675,51 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     });
   }
 
+  function validatedBookingCodes(input: unknown) {
+    const parsed = slipBookmakerCodesSchema.safeParse(input);
+    if (!parsed.success) throw new TipsterError("invalid-draft", "Enter one valid code per bookmaker.");
+    return parsed.data;
+  }
+
+  async function writeBookingCodes(tx: Tx, id: string, accountId: string, actorId: string, codes: ReturnType<typeof validatedBookingCodes>,
+    at: Date, mayAdd: boolean) {
+    const target = { kind: "tipster", id } as const;
+    try {
+      const changes = await saveSlipBookmakerCodes(tx, target, codes, at, mayAdd);
+      if (Object.values(changes).some(changed => changed.length))
+        await audit(tx, accountId, actorId, "bookmaker-codes-changed", id, changes, at);
+    } catch (error) {
+      if (error instanceof RangeError) throw new TipsterError("invalid-draft", error.message);
+      throw error;
+    }
+    return { codes: await slipBookmakerCodes(tx, target) };
+  }
+
+  async function manageBookmakerCodes(actorId: string, code: string, input: unknown, admin = false) {
+    const codes = validatedBookingCodes(input);
+    return database.transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM TipsterSlip WHERE code=${code} FOR UPDATE`;
+      const slip = await tx.tipsterSlip.findUnique({ where: { code }, select: { id: true, status: true,
+        profile: { select: { accountId: true } }, publication: { select: { slipId: true } } } });
+      if (!slip || !admin && slip.profile.accountId !== actorId) throw new TipsterError("not-found", "Slip not found.");
+      const at = await atFromDatabase(tx);
+      const upcoming = slip.publication ? await tx.tipsterSlipSelection.count({ where: { slipId: slip.id, kickoffAt: { gt: at },
+        fixture: { status: "scheduled", kickoff: { gt: at }, OR: [
+          { lifecycleState: null }, { lifecycleState: { is: { actualStartedAt: null, issue: null } } },
+        ] },
+      } }) : Number(slip.status === "draft");
+      return writeBookingCodes(tx, slip.id, slip.profile.accountId, actorId, codes, at, upcoming > 0);
+    }, { isolationLevel: "ReadCommitted" });
+  }
+
+  async function searchBookmakers(accountId: string, search: string) {
+    return database.query(async tx => {
+      const profile = await tx.tipsterProfile.findUnique({ where: { accountId }, select: { id: true } });
+      if (!profile) throw new TipsterError("not-approved", "Bookmakers are available to tipsters.");
+      return bookmakerOptions(tx, search);
+    });
+  }
+
   async function hasPublicId(id: string) {
     return database.query(async tx => {
       const identity = await tx.tipsterPublicIdentity.findUnique({ where: { publicId: id },
@@ -474,115 +728,165 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     });
   }
 
-  async function publicFeed({ search = "", periodDays = 30, sort = "recent", cursor, from, to }:
-    { search?: string; periodDays?: number; sort?: string; cursor?: string; from?: string; to?: string } = {}) {
-    periodDays = [0, 7, 15, 30, 90].includes(periodDays) ? periodDays : 30;
-    const window = performanceWindow(from, to), cutoff = now() - periodDays * 86_400_000;
-    sort = ["recent", "price-low", "win-rate"].includes(sort) ? sort : "recent";
-    const filter = search.trim().slice(0, 60), before = cursor ? new Date(cursor) : null;
-    if (before && !Number.isFinite(+before)) throw new TipsterError("not-found", "Invalid result cursor.");
-    return database.query(async (tx) => {
-      const where = { status: "published", ...(filter ? { OR: [
-        { code: { contains: filter.toUpperCase() } },
-        { profile: { is: { publicIdentity: { is: { publicId: { contains: filter.toUpperCase() } } } } } },
-        { profile: { is: { application: { is: { nickname: { contains: filter } } } } } },
-      ] } : {}), ...(before ? { publication: { is: { publishedAt: { lt: before } } } } : {}) };
-      const rows = await tx.tipsterSlip.findMany({ where, orderBy: sort === "price-low" ? [{ publication: { priceUgx: "asc" } }, { updatedAt: "desc" }]
-        : [{ publication: { publishedAt: "desc" } }, { id: "desc" }], take: 40, select: {
-        id: true, code: true, profileId: true, status: true,
-        profile: { select: { publicIdentity: { select: { publicId: true } }, application: { select: { nickname: true, status: true } } } },
-        publication: { select: { priceUgx: true, totalOdds: true, selectionCount: true, publishedAt: true } },
-      } });
-      const liveRows = rows.filter((row) => row.profile.application.status === "approved" && row.publication !== null);
-      const settlements = await pendingAndSettled(tx, liveRows.map((row) => row.id));
-      const cards = liveRows.map((row) => ({ code: row.code, tipsterNickname: row.profile.application.nickname ?? "Tipster",
-        tipsterCode: publicTipsterId(row.profile.publicIdentity), publishedAt: row.publication!.publishedAt.toISOString(), priceUgx: row.publication!.priceUgx,
-        totalOdds: row.publication!.totalOdds === null ? null : Number(row.publication!.totalOdds), selectionCount: row.publication!.selectionCount,
-        status: settlements.get(row.id)?.status ?? "pending" }));
-      const profileIds = [...new Set(liveRows.map((row) => row.profileId))];
-      const performanceRows = profileIds.length ? await tx.tipsterSlip.findMany({ where: { profileId: { in: profileIds }, status: "published", publication: { isNot: null } },
-        orderBy: { publication: { publishedAt: "desc" } }, take: 2000, select: { id: true, profileId: true,
-          profile: { select: { publicIdentity: { select: { publicId: true } }, application: { select: { nickname: true } } } }, publication: { select: { totalOdds: true } } } }) : [];
-      const performanceSettlements = await pendingAndSettled(tx, performanceRows.map((row) => row.id));
-      const byTipster = new Map<string, typeof performanceRows>();
-      for (const row of performanceRows) { const group = byTipster.get(row.profileId) ?? []; group.push(row); byTipster.set(row.profileId, group); }
-      const performances = [...byTipster.entries()].map(([profileId, group]) => {
-        const groupResults = group.flatMap((row) => {
-          const result = performanceSettlements.get(row.id); if (!result || !isWithinPerformanceWindow(result.settledAt, window, cutoff, periodDays === 0)) return [];
-          return [{ row, result }];
-        });
-        const won = groupResults.filter(({ result }) => result.status === "won").length,
-          lost = groupResults.filter(({ result }) => result.status === "lost").length,
-          odds = groupResults.flatMap(({ row, result }) => !["won", "lost"].includes(result.status) || row.publication?.totalOdds == null ? [] : [Number(row.publication.totalOdds)]);
-        const profile = group[0]!.profile;
-        return { profileId, tipsterNickname: profile.application.nickname ?? "Tipster", tipsterCode: publicTipsterId(profile.publicIdentity),
-          won, lost, settledCount: won + lost, winRate: won + lost ? Math.round(won / (won + lost) * 10_000) / 100 : null,
-          averageTotalOdds: odds.length ? Number((odds.reduce((sum, value) => sum + value, 0) / odds.length).toFixed(2)) : null,
-          oddsSampleSize: odds.length };
+  async function publicFeed({ search = "", sort = "recent", cursor, from, to, status = "all", filters: input = {},
+    accountId = null, signedIn = false, admin = false }:
+    { search?: string; sort?: string; cursor?: string; from?: string; to?: string; status?: string; filters?: unknown;
+      accountId?: string | null; signedIn?: boolean; admin?: boolean } = {}) {
+    const at = now(), today = getReportingDate(utcInstantFromEpochMilliseconds(at));
+    const window = performanceWindow(from ?? (to === undefined ? today : undefined), to ?? (from === undefined ? today : undefined));
+    const parsed = tipsterFiltersSchema.safeParse(input);
+    if (!window || !parsed.success || !tipsterFeedSorts.some(value => value === sort) || !tipsterFeedStatuses.some(value => value === status)
+      || cursor && !/^TS[A-F0-9]{16}\.[a-f0-9]{64}$/u.test(cursor))
+      throw new TipsterError("invalid-filter", "Review the slip filters and try again.");
+    const filters = parsed.data;
+    const searchTerm = search.trim().slice(0, 100).toLocaleLowerCase("en");
+    const identityTerm = filters.identity?.toLocaleLowerCase("en");
+    const hasMatchFilters = !!(filters.league || filters.team || filters.bookmaker || filters.codes);
+    const joinedSince = filters.joinedSince ? new Date(getReportingDayBounds(parseReportingDate(filters.joinedSince)).startInclusive) : undefined;
+    const membershipCutoff = filters.membershipDays === undefined ? undefined : new Date(at - filters.membershipDays * 86_400_000);
+    const like = (value: string, term: string | undefined) => !term || value.toLocaleLowerCase("en").includes(term.toLocaleLowerCase("en"));
+    const publication: Prisma.TipsterSlipPublicationWhereInput = {
+      publishedAt: { gte: new Date(window.startInclusive), lt: new Date(Math.min(window.endExclusive, at + 1)) },
+      priceUgx: { ...(filters.pricing === "free" ? { equals: 0 } : filters.pricing === "paid" ? { gt: 0 } : {}),
+        ...(filters.priceMin !== undefined && { gte: filters.priceMin }), ...(filters.priceMax !== undefined && { lte: filters.priceMax }) },
+      ...(filters.oddsMin !== undefined || filters.oddsMax !== undefined ? { totalOdds: {
+        ...(filters.oddsMin !== undefined && { gte: filters.oddsMin }), ...(filters.oddsMax !== undefined && { lte: filters.oddsMax }),
+      } } : {}),
+      selectionCount: { ...(filters.matchesMin !== undefined && { gte: filters.matchesMin }),
+        ...(filters.matchesMax !== undefined && { lte: filters.matchesMax }) },
+    };
+    return database.transaction(async tx => {
+      const settings = await policyFor(tx);
+      const rows = await tx.tipsterSlip.findMany({ where: { status: "published", publication: { is: publication },
+        profile: { is: { publishingDisabledAt: null, application: { is: { status: "approved" } },
+          createdAt: { ...(joinedSince && { gte: joinedSince }), ...(membershipCutoff && { lte: membershipCutoff }) } } } },
+        orderBy: [{ publication: { publishedAt: "desc" } }, { code: "desc" }], select: { id: true, code: true, profileId: true,
+          profile: { select: { accountId: true, createdAt: true, publicIdentity: { select: { publicId: true } },
+            application: { select: { nickname: true } } } },
+          publication: { select: { priceUgx: true, totalOdds: true, selectionCount: true, publishedAt: true } },
+          purchases: { where: { accountId: accountId ?? "unavailable", status: { in: ["confirmed", "pending"] } },
+            select: { status: true } },
+        } });
+      const candidates = rows.flatMap(row => {
+        if (!row.publication || !row.profile.publicIdentity) return [];
+        const tipsterCode = publicTipsterId(row.profile.publicIdentity), tipsterNickname = row.profile.application.nickname ?? "Tipster";
+        if (identityTerm && tipsterCode.toLocaleLowerCase("en") !== identityTerm && !like(tipsterNickname, identityTerm)) return [];
+        const own = !!accountId && row.profile.accountId === accountId;
+        const purchased = row.purchases.some(({ status }) => status === "confirmed");
+        const paymentStatus = purchased ? "confirmed" : row.purchases.some(({ status }) => status === "pending") ? "pending" : null;
+        const visible = admin || tipsterSlipVisible({ priceUgx: row.publication.priceUgx, owner: own, purchased,
+          freeAccessPolicy: settings.freeAccessPolicy, signedInMember: signedIn });
+        if (hasMatchFilters && !visible || filters.access === "unlocked" && !visible
+          || filters.access === "purchased" && !purchased || filters.access === "not-purchased" && (!signedIn || purchased || own)) return [];
+        return [{ row, publication: row.publication, tipsterCode, tipsterNickname, own, purchased, paymentStatus, visible }];
       });
-      const sorted = sort === "win-rate" ? [...cards].sort((a, b) => {
-        const left = performances.find((entry) => entry.tipsterCode === a.tipsterCode)?.winRate ?? -1,
-          right = performances.find((entry) => entry.tipsterCode === b.tipsterCode)?.winRate ?? -1;
-        return right - left || a.tipsterCode.localeCompare(b.tipsterCode);
-      }) : cards;
-      return { slips: sorted, performances, nextCursor: sort === "recent" && rows.length === 40 ? rows.at(-1)?.publication?.publishedAt.toISOString() ?? null : null };
-    });
+      const performance = await profilePerformance(tx, [...new Set(candidates.map(({ row }) => row.profileId))], at);
+      const cards = [];
+      const totals = { total: 0, won: 0, lost: 0, pending: 0, void: 0, cancelled: 0 };
+      for (let offset = 0; offset < candidates.length; offset += 200) {
+        const batch = candidates.slice(offset, offset + 200);
+        const ids = batch.map(({ row }) => row.id), entitledIds = batch.filter(({ visible }) => visible).map(({ row }) => row.id);
+        const [settlement, probabilityRows, matchRows, codeRows] = await Promise.all([
+          pendingAndSettled(tx, ids),
+          tx.tipsterSlipSelection.findMany({ where: { slipId: { in: ids } }, select: { slipId: true, probability: true } }),
+          entitledIds.length && (filters.league || filters.team || searchTerm) ? tx.tipsterSlipSelection.findMany({
+            where: { slipId: { in: entitledIds } }, select: { slipId: true, competition: true, homeTeam: true, awayTeam: true },
+          }) : [],
+          entitledIds.length ? tx.tipsterSlipBookmakerCode.findMany({ where: { slipId: { in: entitledIds } }, select: { slipId: true, bookmakerId: true } }) : [],
+        ]);
+        const probabilities = groupBySlip(probabilityRows);
+        const matches = groupBySlip(matchRows);
+        const codes = groupBySlip(codeRows);
+        for (const { row, publication: pub, tipsterCode, tipsterNickname, own, purchased, paymentStatus, visible } of batch) {
+          const person = performance.get(row.profileId)!;
+          const averageProbability = averageTipsterProbability((probabilities.get(row.id) ?? []).map(({ probability }) => probability === null ? null : Number(probability)));
+          if (!withinTipsterBounds(person.rating, filters.ratingMin, filters.ratingMax)
+            || !withinTipsterBounds(person.winRate, filters.winRateMin, filters.winRateMax)
+            || person.settledCount < (filters.settledMin ?? 0)
+            || !withinTipsterBounds(averageProbability === null ? null : averageProbability * 100, filters.probabilityMin, filters.probabilityMax)) continue;
+          const slipMatches = matches.get(row.id) ?? [], slipCodes = codes.get(row.id) ?? [];
+          if ((filters.league || filters.team) && !slipMatches.some(match => like(match.competition, filters.league)
+            && (like(match.homeTeam, filters.team) || like(match.awayTeam, filters.team)))) continue;
+          if (filters.bookmaker && !slipCodes.some(code => code.bookmakerId === filters.bookmaker)
+            || filters.codes && (filters.codes === "available") !== (slipCodes.length > 0)) continue;
+          const outcome = (settlement.get(row.id)?.status ?? "pending") as Exclude<TipsterFeedStatus, "all">;
+          const totalOdds = pub.totalOdds === null ? null : Number(pub.totalOdds);
+          if (searchTerm && ![tipsterNickname, tipsterCode, outcome, totalOdds?.toString() ?? ""].some(value => like(value, searchTerm))
+            && !slipMatches.some(match => [match.competition, match.homeTeam, match.awayTeam].some(value => like(value, searchTerm)))) continue;
+          totals.total++;
+          totals[outcome]++;
+          if (status !== "all" && status !== outcome) continue;
+          cards.push({ code: row.code, tipsterNickname, tipsterCode, joinedAt: row.profile.createdAt.toISOString(), publishedAt: pub.publishedAt.toISOString(),
+            priceUgx: pub.priceUgx, totalOdds, averageProbability, selectionCount: pub.selectionCount, status: outcome, performance: person,
+            locked: !visible, purchaseRequired: pub.priceUgx > 0 && !purchased && !own && !admin,
+            paymentStatus, own, shareable: own, canManageCodes: own || admin, codeCount: visible ? slipCodes.length : null });
+        }
+      }
+      cards.sort((left, right) => (sort === "price-low" ? left.priceUgx - right.priceUgx
+        : sort === "highest-odds" ? (right.totalOdds ?? -1) - (left.totalOdds ?? -1)
+          : sort === "win-rate" ? (right.performance.winRate ?? -1) - (left.performance.winRate ?? -1) : 0)
+        || right.publishedAt.localeCompare(left.publishedAt) || right.code.localeCompare(left.code));
+      const version = hashSnapshot({ sort, status, filters, from: window.startInclusive, to: window.endExclusive, searchTerm,
+        viewer: accountId, codes: cards.map(({ code }) => code) });
+      const position = cursor ? cards.findIndex(({ code }) => code + "." + version === cursor) : -1;
+      if (cursor && position < 0) throw new TipsterError("invalid-transition", "The slip list changed. Reload the first page.");
+      const slips = cards.slice(position + 1, position + 1 + tipsterFeedPageSize);
+      return { slips, statistics: totals, nextCursor: position + 1 + slips.length < cards.length ? slips.at(-1)!.code + "." + version : null };
+    }, { isolationLevel: "RepeatableRead", timeout: 20_000 });
   }
 
-  async function readSlip(code: string, accountId: string | null, visitorEligible = false, periodDays = 30, from?: string, to?: string) {
-    periodDays = [0, 7, 15, 30, 90].includes(periodDays) ? periodDays : 30;
-    const window = performanceWindow(from, to), cutoff = now() - periodDays * 86_400_000;
-    return database.query(async (tx) => {
+  async function readSlip(code: string, accountId: string | null, visitorEligible = false, admin = false, summary = false) {
+    return database.transaction(async (tx) => {
       const slip = await tx.tipsterSlip.findUnique({ where: { code }, select: {
         id: true, code: true, profileId: true, status: true, moderatedAt: true,
-        profile: { select: { accountId: true, publicIdentity: { select: { publicId: true } }, application: { select: { status: true, nickname: true } } } },
+        profile: { select: { accountId: true, createdAt: true, publishingDisabledAt: true,
+          publicIdentity: { select: { publicId: true } }, application: { select: { status: true, nickname: true } } } },
         publication: { select: { priceUgx: true, totalOdds: true, selectionCount: true, publishedAt: true } },
       } });
       if (!slip?.publication) throw new TipsterError("not-found", "Slip not found.");
       const settings = await policyFor(tx);
-      const purchase = accountId ? await tx.tipsterSlipPurchase.findFirst({ where: { slipId: slip.id, accountId }, orderBy: { createdAt: "desc" },
-        select: { id: true, status: true } }) : null;
-      const owned = purchase?.status === "confirmed";
+      const purchases = accountId ? await tx.tipsterSlipPurchase.findMany({ where: { slipId: slip.id, accountId, status: { in: ["confirmed", "pending"] } },
+        select: { status: true } }) : [];
+      const owned = purchases.some(purchase => purchase.status === "confirmed");
       const own = !!accountId && slip.profile.accountId === accountId;
-      const visible = tipsterSlipVisible({ priceUgx: slip.publication.priceUgx, owner: own, purchased: owned,
+      const visible = tipsterSlipVisible({ priceUgx: slip.publication.priceUgx, owner: own || admin, purchased: owned,
         freeAccessPolicy: settings.freeAccessPolicy, signedInMember: visitorEligible });
-      if (slip.status !== "published" && !owned && !own) throw new TipsterError("not-found", "Slip not found.");
+      const publicSlip = slip.status === "published" && slip.profile.application.status === "approved" && !slip.profile.publishingDisabledAt;
+      if (!publicSlip && !owned && !own && !admin) throw new TipsterError("not-found", "Slip not found.");
       const settlement = await pendingAndSettled(tx, [slip.id]);
-      const selections = visible ? await tx.tipsterSlipSelection.findMany({ where: { slipId: slip.id }, orderBy: { position: "asc" }, select: {
-        fixtureId: true, kickoffAt: true, homeTeam: true, awayTeam: true, competition: true, marketFamily: true, outcome: true, line: true, oddsDecimal: true,
+      const selections = visible && !summary ? await tx.tipsterSlipSelection.findMany({ where: { slipId: slip.id }, orderBy: { position: "asc" }, select: {
+        fixtureId: true, kickoffAt: true, homeTeam: true, awayTeam: true, competition: true, marketFamily: true, outcome: true, line: true, oddsDecimal: true, probability: true,
         fixture: { select: { status: true, regulationHome: true, regulationAway: true, regulationVerifiedAt: true,
           homeTeam: { select: { logoUrl: true } }, awayTeam: { select: { logoUrl: true } },
           season: { select: { competition: { select: { country: true, logoUrl: true, countryFlagUrl: true } } } } } },
       } }) : [];
-      const profileRows = await tx.tipsterSlip.findMany({ where: { profileId: slip.profileId, status: "published", publication: { isNot: null } }, take: 2000,
-        orderBy: { publication: { publishedAt: "desc" } }, select: { id: true, publication: { select: { totalOdds: true } } } });
-      const profileSettlements = await pendingAndSettled(tx, profileRows.map((row) => row.id));
-      const eligible = profileRows.flatMap((row) => {
-        const result = profileSettlements.get(row.id);
-        return result && ["won", "lost"].includes(result.status) && isWithinPerformanceWindow(result.settledAt, window, cutoff, periodDays === 0)
-          ? [{ status: result.status, totalOdds: row.publication?.totalOdds == null ? null : Number(row.publication.totalOdds) }] : [];
-      });
-      const won = eligible.filter((item) => item.status === "won").length, lost = eligible.length - won;
-      const odds = eligible.flatMap((item) => item.totalOdds === null ? [] : [item.totalOdds]);
+      const [performance, codes, probabilities, codeCount] = await Promise.all([
+        profilePerformance(tx, [slip.profileId], now()),
+        visible && !summary ? slipBookmakerCodes(tx, { kind: "tipster", id: slip.id }) : null,
+        visible && !summary ? selections : tx.tipsterSlipSelection.findMany({ where: { slipId: slip.id }, select: { probability: true } }),
+        visible && summary ? tx.tipsterSlipBookmakerCode.count({ where: { slipId: slip.id } }) : null,
+      ]);
       return projectTipsterSlip({ code: slip.code, tipsterNickname: slip.profile.application.nickname ?? "Tipster", tipsterCode: publicTipsterId(slip.profile.publicIdentity),
         status: settlement.get(slip.id)?.status ?? "pending", publishedAt: slip.publication.publishedAt.toISOString(), priceUgx: slip.publication.priceUgx,
         totalOdds: slip.publication.totalOdds === null ? null : Number(slip.publication.totalOdds), selectionCount: slip.publication.selectionCount,
-        performance: { won, settledCount: won + lost, winRate: won + lost ? Math.round(won / (won + lost) * 10_000) / 100 : null,
-          averageTotalOdds: odds.length ? Number((odds.reduce((sum, value) => sum + value, 0) / odds.length).toFixed(2)) : null, oddsSampleSize: odds.length },
-        locked: !visible, purchaseRequired: slip.publication.priceUgx > 0 && !owned && !own,
-        paymentStatus: purchase?.status ?? null,
+        joinedAt: slip.profile.createdAt.toISOString(), performance: performance.get(slip.profileId)!,
+        averageProbability: averageTipsterProbability(probabilities.map(({ probability }) => probability === null ? null : Number(probability))),
+        codes, codeCount: codeCount ?? codes?.length ?? null, own, shareable: own && publicSlip, canManageCodes: own || admin,
+        locked: !visible, purchaseRequired: publicSlip && slip.publication.priceUgx > 0 && !owned && !own && !admin,
+        paymentStatus: owned ? "confirmed" : purchases.some(purchase => purchase.status === "pending") ? "pending" : null,
       }, selections.map((selection) => {
         const { fixture, ...snapshot } = selection;
         return { ...snapshot, kickoffAt: snapshot.kickoffAt.toISOString(), line: snapshot.line === null ? null : Number(snapshot.line),
           oddsDecimal: snapshot.oddsDecimal === null ? null : snapshot.oddsDecimal.toString(),
+          probability: snapshot.probability === null ? null : Number(snapshot.probability),
           homeTeamLogoUrl: fixture.homeTeam.logoUrl, awayTeamLogoUrl: fixture.awayTeam.logoUrl,
           competitionLogoUrl: fixture.season.competition.logoUrl, competitionCountry: fixture.season.competition.country,
           competitionCountryFlagUrl: fixture.season.competition.countryFlagUrl, fixtureStatus: fixture.status,
           score: fixture.regulationVerifiedAt && fixture.regulationHome !== null && fixture.regulationAway !== null
             ? { home: fixture.regulationHome, away: fixture.regulationAway } : null,
           selectionResult: settlement.get(slip.id)?.selections.get(snapshot.fixtureId) ?? "pending" };
-      }), visible);
-    });
+      }), visible && !summary);
+    }, { isolationLevel: "RepeatableRead" });
   }
 
   async function purchaseSlip(member: MemberIdentity, input: { code: unknown; requestKey: unknown; payerRoute: unknown; alternatePhone?: unknown;
@@ -611,9 +915,10 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       }
       await tx.$queryRaw`SELECT id FROM TipsterSlip WHERE code = ${code} FOR UPDATE`;
       const slip = await tx.tipsterSlip.findUnique({ where: { code }, include: {
-        publication: true, profile: { select: { accountId: true, application: { select: { status: true } } } },
+        publication: true, profile: { select: { accountId: true, publishingDisabledAt: true, application: { select: { status: true } } } },
       } });
-      if (!slip?.publication || slip.status !== "published" || slip.profile.application.status !== "approved") throw new TipsterError("not-found", "This slip is no longer available for purchase.");
+      if (!slip?.publication || slip.status !== "published" || slip.profile.publishingDisabledAt || slip.profile.application.status !== "approved")
+        throw new TipsterError("not-found", "This slip is no longer available for purchase.");
       if (slip.profile.accountId === account.id) throw new TipsterError("invalid-transition", "Tipsters do not need to buy their own slips.");
       if (slip.publication.priceUgx <= 0) throw new TipsterError("invalid-transition", "This slip is free to open.");
       const confirmed = await tx.tipsterSlipPurchase.findFirst({ where: { accountId: account.id, slipId: slip.id, status: "confirmed" }, select: { id: true } });
@@ -804,6 +1109,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     return database.transaction(async (tx) => {
       const at = await atFromDatabase(tx), profile = await approvedProfile(tx, member.accountId, true), settings = await policyFor(tx);
       const application = await tx.tipsterApplication.findUniqueOrThrow({ where: { accountId: member.accountId } });
+      if (profile.payoutsRestrictedAt) throw new TipsterError("payout-unavailable", "Payout requests are restricted for this tipster.");
       if (!application.payoutVerifiedAt || !application.payoutPhone || !application.payoutProvider) throw new TipsterError("payout-unavailable", "Verify payout details before requesting a withdrawal.");
       const ledger = await tx.tipsterLedgerEntry.aggregate({ where: { profileId: profile.id, bucket: "available" }, _sum: { amountUgx: true } });
       const reserved = await tx.tipsterPayoutRequest.aggregate({ where: { profileId: profile.id, status: { in: ["requested", "approved", "processing"] } }, _sum: { amountUgx: true } });
@@ -823,11 +1129,15 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       throw new TipsterError("invalid-transition", "This payout transition is not allowed.");
     }
     return database.transaction(async (tx) => {
+      const owner = await tx.tipsterPayoutRequest.findUnique({ where: { id }, select: { profileId: true } });
+      if (!owner) throw new TipsterError("not-found", "Payout request not found.");
+      await tx.$queryRaw`SELECT id FROM TipsterProfile WHERE id = ${owner.profileId} FOR UPDATE`;
       const at = await atFromDatabase(tx), row = await tx.tipsterPayoutRequest.findUnique({ where: { id }, include: { profile: true } });
       if (!row || !canTransitionTipsterPayout(row.status, status)) throw new TipsterError("invalid-transition", "This payout cannot move to that status.");
+      if (row.profile.payoutsRestrictedAt && (status === "approved" || status === "processing"))
+        throw new TipsterError("payout-unavailable", "Restore payouts before advancing this request.");
       if ((status === "failed" || status === "cancelled") && !reason?.trim()) throw new TipsterError("invalid-transition", "Add a reason for this payout decision.");
       if (status === "paid" && !transactionRef?.trim()) throw new TipsterError("invalid-transition", "Record the confirmed disbursement reference before marking paid.");
-      await tx.$queryRaw`SELECT id FROM TipsterProfile WHERE id = ${row.profileId} FOR UPDATE`;
       await tx.tipsterPayoutRequest.update({ where: { id }, data: { status, decidedAt: at, decidedBy: ownerId,
         reason: reason?.trim().slice(0, 500) ?? null, transactionRef: status === "paid" ? transactionRef!.trim().slice(0, 64) : row.transactionRef } });
       if (status === "paid") {
@@ -838,7 +1148,8 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
           { id: randomUUID(), profileId: row.profileId, payoutId: id, kind: "payout-release", bucket: "available", amountUgx: -row.amountUgx, feeUgx: 0, providerRef: `${id}:available`, createdAt: at },
         ], skipDuplicates: true });
       }
-      await audit(tx, row.profile.accountId, ownerId, `payout-${status}`, id, reason ? { reason: reason.slice(0, 500) } : undefined, at);
+      await audit(tx, row.profile.accountId, ownerId, `payout-${status}`, id,
+        { before: row.status, after: status, reason: reason?.trim().slice(0, 500) ?? null }, at);
       return { id, status };
     }, { isolationLevel: "ReadCommitted", timeout: 10_000 });
   }
@@ -856,6 +1167,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
 
   async function moderateSlip(ownerId: string, code: string, status: "published" | "hidden" | "suspended", reason?: string) {
     return database.transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM TipsterSlip WHERE code=${code} FOR UPDATE`;
       const slip = await tx.tipsterSlip.findUnique({ where: { code }, include: { publication: true, profile: { select: { accountId: true, application: { select: { status: true } } } } } });
       if (!slip?.publication) throw new TipsterError("not-found", "Published slip not found.");
       if (status === "published" && slip.profile.application.status !== "approved") throw new TipsterError("invalid-transition", "A suspended tipster cannot be republished.");
@@ -863,7 +1175,8 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       const at = await atFromDatabase(tx);
       await tx.tipsterSlip.update({ where: { id: slip.id }, data: { status, moderatedAt: at, moderatedBy: ownerId,
         moderationReason: status === "published" ? null : reason!.trim().slice(0, 500) } });
-      await audit(tx, slip.profile.accountId, ownerId, `slip-${status}`, slip.id, status === "published" ? undefined : { reason: reason!.trim().slice(0, 500) }, at);
+      await audit(tx, slip.profile.accountId, ownerId, `slip-${status}`, slip.id,
+        { reason: reason?.trim().slice(0, 500) ?? null, before: slip.status, after: status }, at);
       return { code, status };
     });
   }
@@ -888,7 +1201,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     });
   }
 
-  return Object.freeze({ submitApplication, readApplication, readAdminApplications, reviewApplication, searchFixtures,
+  return Object.freeze({ submitApplication, readApplication, readAdminApplications, reviewApplication, searchFixtures, searchBookmakers, manageBookmakerCodes,
     saveDraft, readDraft, publishDraft, deleteDraft, dailyAllowance, publicFeed, readSlip, purchasedSlips, purchaseSlip, checkPurchase, reconcileFlutterwave, dashboard, requestPayout, reviewPayout,
-    readAdminPayouts, readSettings, moderateSlip, updateSettings, hasPublicId });
+    readAdminPayouts, readSettings, moderateSlip, updateSettings, hasPublicId, readAdminDetail, readAdminSlips, setProfileControl, eraseSlips, deleteProfile });
 }

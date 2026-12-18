@@ -1,5 +1,8 @@
 "use client";
 
+import type { SlipBookmakerCodeView } from "@/domain/bookmaker-codes";
+import { BookmakerLogo, SlipBookmakerCodesDialog } from "./slip-bookmaker-codes";
+
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import styled from "styled-components";
@@ -266,6 +269,9 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
   const [picks, setPicks] = useState<Pick[]>([]), [price, setPrice] = useState(0), [draftId, setDraftId] = useState(initialDraftId ?? null);
   const [draftUpdatedAt, setDraftUpdatedAt] = useState<number | null>(null);
   const [draftCode, setDraftCode] = useState<string | null>(null);
+  const [bookmakerCodes, setBookmakerCodes] = useState<SlipBookmakerCodeView[]>([]);
+  const [codesDirty, setCodesDirty] = useState(false);
+  const [codesOpen, setCodesOpen] = useState(false);
   const [sessionKey, setSessionKey] = useState<string | null>(null);
   const [draftLoaded, setDraftLoaded] = useState(!initialDraftId);
   const [editor, setEditor] = useState<ManualFixture | null>(null), [editorChoice, setEditorChoice] = useState<FeedMarketPick | null>(null);
@@ -332,10 +338,10 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
     let active = true;
     fetch(`/api/account/tipster?scope=draft&id=${encodeURIComponent(initialDraftId)}`, { cache: "no-store" }).then(async response => {
       if (!response.ok) throw new Error("This draft is unavailable.");
-      return response.json() as Promise<{ id: string; code: string; priceUgx: number; updatedAt: string; selections: Pick[] }>;
+      return response.json() as Promise<{ id: string; code: string; priceUgx: number; updatedAt: string; selections: Pick[]; codes?: SlipBookmakerCodeView[] }>;
     }).then(value => { if (active) { const savedAt = Date.parse(value.updatedAt);
       setDraftId(value.id); setDraftCode(value.code); setDraftUpdatedAt(Number.isFinite(savedAt) ? savedAt : null);
-      setPrice(value.priceUgx); setPicks(value.selections); setDraftLoaded(true); } })
+      setPrice(value.priceUgx); setPicks(value.selections); setBookmakerCodes(value.codes ?? []); setDraftLoaded(true); } })
       .catch(issue => { if (active) setError(friendlyError(issue, "Unable to open this draft.")); });
     return () => { active = false; };
   }, [initialDraftId]);
@@ -359,6 +365,12 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
               (pick.oddsDecimal === null || typeof pick.oddsDecimal === "string"))) {
             setPicks(stored.picks); setPrice(stored.price!); setDraftId(stored.draftId ?? null);
             setDraftCode(stored.draftCode ?? null); setDraftUpdatedAt(stored.updatedAt ?? null);
+            if (stored.draftId) {
+              fetch(`/api/account/tipster?scope=draft&id=${encodeURIComponent(stored.draftId)}`, { cache: "no-store" })
+                .then(async response => response.ok ? await response.json() as { codes?: SlipBookmakerCodeView[] } : null)
+                .then(value => { if (active && value) setBookmakerCodes(value.codes ?? []); })
+                .catch(() => { /* A draft remains editable when its codes cannot be loaded. */ });
+            }
           }
         } catch { /* Session storage may be unavailable. */ }
       }
@@ -415,10 +427,12 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
   function draftPayload() {
     return { priceUgx: price, selections: picks.map(({ fixtureId, marketFamily, outcome, line }) => ({ fixtureId, marketFamily, outcome, line })) };
   }
+  const codesPayload = () => codesDirty ? { codes: bookmakerCodes.map(({ id, code }) => ({ bookmakerId: id, code })) } : {};
   async function saveDraft() {
     setBusy(true); setError(null); setNotice(null);
     try {
-      const result = await post({ action: "save-draft", ...(draftId ? { id: draftId } : {}), draft: draftPayload() });
+      const result = await post({ action: "save-draft", ...(draftId ? { id: draftId } : {}), draft: draftPayload(), ...codesPayload() });
+      setCodesDirty(false);
       setDraftId(String(result.id)); setDraftCode(String(result.code));
       const savedAt = typeof result.updatedAt === "string" ? Date.parse(result.updatedAt) : NaN;
       setDraftUpdatedAt(Number.isFinite(savedAt) ? savedAt : null);
@@ -436,11 +450,11 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
     if (!picks.length) { setError("Add at least one selection first."); setPublishReviewOpen(false); return; }
     setBusy(true); setError(null); setNotice(null);
     try {
-      const saved = await post({ action: "save-draft", ...(draftId ? { id: draftId } : {}), draft: draftPayload() });
+      const saved = await post({ action: "save-draft", ...(draftId ? { id: draftId } : {}), draft: draftPayload(), ...codesPayload() });
       const result = await post({ action: "publish", id: saved.id, confirmed: true });
-      const code = String(result.code); setDraftId(null); setDraftUpdatedAt(null); setDraftCode(code); setPicks([]);
+      const code = String(result.code); setDraftId(null); setDraftUpdatedAt(null); setDraftCode(code); setPicks([]); setBookmakerCodes([]); setCodesDirty(false);
       setPublishedHref(`/en/slips?source=tipster&slip=${encodeURIComponent(code)}`);
-      setNotice(`Slip ${code} published. Published picks and price are now locked.`);
+      setNotice("Slip published.");
       setAccount(current => current?.allowance ? { ...current, allowance: { ...current.allowance, publishedToday: Number(result.publishedToday) } } : current);
       setPublishReviewOpen(false);
     } catch (issue) { setError(issue instanceof Error ? issue.message : "Unable to publish this slip."); }
@@ -498,6 +512,13 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
                 position={index + 1} locale={locale} selectionAction={action} />;
             })}
           </ol>
+          <CriteriaPanel as="section" aria-label="Optional bookmaker codes">
+            <h3>Bookmaker Codes (optional)</h3>
+            {bookmakerCodes.map(item => <Inline key={item.id}><BookmakerLogo bookmaker={item} /><strong>{item.name}</strong><code>{item.code}</code></Inline>)}
+            <Button type="button" variant="secondary" onClick={() => setCodesOpen(true)}>
+              {bookmakerCodes.length ? "Manage Bookmaker Codes" : "Add Bookmaker Code"}
+            </Button>
+          </CriteriaPanel>
           <FooterActions>
             <TextInput label="Price in UGX (enter 0 for Free)" type="number" min="0" max={account.pricing?.maximumPriceUgx}
               step={account.pricing?.priceIncrementUgx ?? 500} value={price} onChange={event => setPrice(Number(event.target.value) || 0)} required />
@@ -510,6 +531,8 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
       </SlipCardSummary></div>}
       </ManualWorkspace>
     </BuilderGrid>
+    {codesOpen && <SlipBookmakerCodesDialog initial={bookmakerCodes} locale={locale} onClose={() => setCodesOpen(false)}
+      onSave={value => { setBookmakerCodes(value); setCodesDirty(true); }} />}
     <CatalogueMarketPicker id={marketDialogId} locale={locale} open={!!editor} singleSelection allowedIds={catalogueIds}
       selectedIds={editorChoice ? [editorChoice] : []} groupModes={() => undefined} fallback={<Note>Choose one outcome for this fixture.</Note>}
       status={picks.length >= 30 && editor && !picks.some(pick => pick.fixtureId === editor.fixtureId) ? <p role="status">A slip can contain up to 30 selections.</p> : loadingMarkets ? <p role="status">Loading market values…</p> : marketError && editor ? <p role="alert">{marketError}{" "}

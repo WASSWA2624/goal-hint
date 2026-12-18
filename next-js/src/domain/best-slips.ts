@@ -14,7 +14,8 @@ import type { FixtureSnapshot } from "./fixture-snapshot.ts";
 import type { CardSnapshotPick } from "./match-card.ts";
 import type { PeriodPerformance } from "./browse-period.ts";
 import type { ContentAccess } from "./paywall.ts";
-import { bestSlipBand, bestSlipBandLimit, bestSlipExactRange, bestSlipOddsBands, dailyBestSlipBandLimit, defaultBestSlipOddsBand, type BestSlipOddsBand } from "./best-slip-odds-bands.ts";
+import { bestSlipBand, bestSlipBandLimit, bestSlipExactRange, bestSlipOddsBands, dailyBestSlipBandLimit, defaultBestSlipOddsBand,
+  scheduledBestSlipRange, type BestSlipOddsBand } from "./best-slip-odds-bands.ts";
 import { bestSlipAppendBatchSize, bestSlipFixtureWindow, bestSlipKickoffBufferMs } from "./best-slip-publication-hour.ts";
 import { compareSlipGenerationPriority, slipKickoffProximity, slipKickoffWindow } from "./slip-kickoff-flow.ts";
 import { slipMarketFamilies } from "./slip-markets.ts";
@@ -97,6 +98,14 @@ export function bestSlipDailyCriteria(today: string, band: BestSlipOddsBand, pol
   return criteria;
 }
 
+export function scheduledBestSlipCriteria(today: string, band: BestSlipOddsBand): SlipCriteria {
+  const { minimum, maximum } = scheduledBestSlipRange(band);
+  const criteria = { ...bestSlipDailyCriteria(today, band) };
+  if (maximum === undefined) delete criteria.totalMax;
+  else criteria.totalMax = maximum;
+  return { ...criteria, totalMin: minimum };
+}
+
 type HourlyBestSlipResult = Omit<SlipBuildResult, "editorialSearch"> & Readonly<{
   alternatives?: readonly BuiltSlip[];
   searchDiagnostics?: Omit<NonNullable<SlipBuildResult["editorialSearch"]>, "alternatives"> & Readonly<{ priorCombinationConflicts: number }>;
@@ -160,7 +169,7 @@ function stagedBandDepths(pricesByPool: SearchPoolFixturePrices, releasedPools: 
 export function buildHourlyBestSlips(day: ReportingDate, band: BestSlipOddsBand, capacity: number, asOf: number,
   editorial: Omit<EditorialSlipSearch, "exclusiveMaximum" | "combinationIdentity" | "allowMixedBookmakers">, priorCombinations: ReadonlySet<string>,
   releaseLookaheadMs = Math.max(0, bestSlipFixtureWindow(day).endExclusive - asOf),
-  options: BestSlipBandPolicy & Readonly<{ includeAlternatives?: boolean; allowMixedBookmakers?: boolean }> = {}): HourlyBestSlipResult {
+  options: BestSlipBandPolicy & Readonly<{ includeAlternatives?: boolean; allowMixedBookmakers?: boolean; scheduled?: boolean }> = {}): HourlyBestSlipResult {
   const { startInclusive, endExclusive } = bestSlipFixtureWindow(day);
   const latestFirstKickoffAt = asOf + releaseLookaheadMs;
   const exactRange = bestSlipExactRange(band);
@@ -239,7 +248,8 @@ export function buildHourlyBestSlips(day: ReportingDate, band: BestSlipOddsBand,
       || left.id.localeCompare(right.id);
   };
   let priorCombinationConflicts = 0;
-  const { editorialSearch, ...result } = buildSlips({ ...bestSlipDailyCriteria(day, band, options),
+  const criteria = options.scheduled ? scheduledBestSlipCriteria(day, band) : bestSlipDailyCriteria(day, band, options);
+  const { editorialSearch, ...result } = buildSlips({ ...criteria,
     ...(depths?.pools.size && { teamsMin: depths.teamsMin, teamsMax: depths.teamsMax }), dateTo: addReportingDays(day, 1),
     ...(options.allowMixedBookmakers && capacity === 1 && { reuse: true }),
     markets: [...slipMarketFamilies], slips: capacity }, [], asOf, {
@@ -252,12 +262,13 @@ export function buildHourlyBestSlips(day: ReportingDate, band: BestSlipOddsBand,
       return true;
     },
     compare,
-  }, { editorial: { ...editorial, selections: depths ? eligible.filter(({ bookmaker }) => depths.pools.has(searchPool(bookmaker!.id))) : eligible,
+  }, { chronologicalKickoffs: options.scheduled === true, editorial: { ...editorial,
+    selections: depths ? eligible.filter(({ bookmaker }) => depths.pools.has(searchPool(bookmaker!.id))) : eligible,
     prioritizeRank: true,
     latestFirstKickoffAt, searchAcrossKickoffs: true, includeAlternatives: options.includeAlternatives === true,
     allowMixedBookmakers: options.allowMixedBookmakers === true,
-    combinationIdentity: bestSlipCombinationIdentity, exclusiveMaximum: exactRange.exclusiveMaximum } });
-  const slips = [...result.slips].sort(compare);
+    combinationIdentity: bestSlipCombinationIdentity, exclusiveMaximum: options.scheduled || exactRange.exclusiveMaximum } });
+  const slips = options.scheduled ? result.slips : [...result.slips].sort(compare);
   if (!editorialSearch) return { ...result, slips };
   const { alternatives, ...diagnostics } = editorialSearch;
   return { ...result, slips, alternatives, searchDiagnostics: { ...diagnostics, priorCombinationConflicts } };

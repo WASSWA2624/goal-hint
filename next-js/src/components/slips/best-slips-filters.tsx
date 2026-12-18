@@ -1,7 +1,8 @@
 "use client";
 
 import { useId, useRef, useState, type ReactNode } from "react";
-import { DateNavigationFilters, DateStrip } from "@/components/match/feed-dates";
+import { DateStrip } from "@/components/match/feed-dates";
+import { FilterDialogTrigger } from "@/components/ui/filter-dialog-trigger";
 import { PerformanceSummary } from "@/components/performance/performance-summary";
 import { FilterDialogContent, FilterDialogSection, FilterFieldRow, FilterSection, FiltersDialog } from "@/components/ui/advanced-filter-dialog";
 import { SelectInput } from "@/components/ui/controls";
@@ -31,7 +32,8 @@ const OddsBandSelector = styled.div`
   [data-mobile-odds-band] [data-control-field] > [data-select-trigger] > [data-select-label] { padding-inline: 0; }
   ${media.belowDesktop} {
     [data-desktop-odds-bands] { display: none; }
-    [data-mobile-odds-band] { display: block; }
+    [data-mobile-odds-band] { display: block; inline-size: max-content; min-inline-size: var(--gh-size-24); }
+    [data-mobile-odds-band] [data-select-label] { white-space: nowrap; }
   }
 `;
 
@@ -154,8 +156,9 @@ export function BestSlipsFilters({ query, appliedQuery = query, today, locale, b
           </SelectInput>
         </div>
       </OddsBandSelector>}
-      filters={<DateNavigationFilters locale={locale} ref={opener} aria-disabled={busy} data-best-slips-filter-trigger
-        dialogId={dialogId} open={open} onClick={() => { if (!busy) openFilters(); }} />}
+      filters={<FilterDialogTrigger ref={opener} aria-disabled={busy} data-best-slips-filter-trigger
+        count={bestSlipsRangeFields.filter(field => appliedQuery[field] !== undefined).length}
+        dialogId={dialogId} open={open} onClick={() => { if (!busy) openFilters(); }}>{m.text("filters.title")}</FilterDialogTrigger>}
       hrefForDay={date => `${bestSlipsHref(locale)}${bestSlipsPageSearch(selectDates(date))}`}
       onDatesChange={(from, to) => onChange(selectDates(from, to))} />
     <AppliedSummary data-best-slips-applied aria-live="polite" aria-atomic="true">

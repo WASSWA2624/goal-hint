@@ -11,9 +11,9 @@ export default async function AdminTipstersPage({ searchParams }: { searchParams
   if (!page.owner) redirectToAccountLogin();
   if (!page.services.database) return <TipstersEditor initial={null} />;
   const tipsters = createTipsterService(page.services.database);
-  const [applications, payouts, settings] = await Promise.all([
-    tipsters.readAdminApplications("pending").catch(() => null), tipsters.readAdminPayouts("open").catch(() => null),
+  const [payouts, settings] = await Promise.all([
+    tipsters.readAdminPayouts("open").catch(() => null),
     tipsters.readSettings().catch(() => null),
   ]);
-  return <TipstersEditor initial={applications && payouts && settings ? { applications, payouts, settings } : null} />;
+  return <TipstersEditor initial={payouts && settings ? { payouts, settings } : null} />;
 }

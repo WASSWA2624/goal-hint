@@ -33,3 +33,5 @@ next-js/prisma/migrations/20261124120000_half_hour_best_slip_appends/migration.s
 next-js/prisma/mariadb/20261124120000_half_hour_best_slip_appends.sql text eol=lf
 next-js/scripts/run-stored-publisher.sh text eol=lf
 next-js/tests/hosted-publisher-launcher.test.sh text eol=lf
+next-js/prisma/migrations/20261218190000_canonical_slip_controls/migration.sql text eol=lf
+next-js/prisma/mariadb/20261218190000_canonical_slip_controls.sql text eol=lf

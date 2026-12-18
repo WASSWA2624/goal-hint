@@ -50,12 +50,26 @@ export function bestSlipFixtureWindow(day: ReportingDate) {
   return dateTimeIntervalRange(bestSlipFixtureInterval(day), publicPolicy.reportingTimeZone, 2).window;
 }
 
+export function goalHintBusinessDay(now: number): ReportingDate {
+  const civilDay = getReportingDate(utcInstantFromEpochMilliseconds(now));
+  return now < bestSlipFixtureWindow(civilDay).startInclusive ? addReportingDays(civilDay, -1) : civilDay;
+}
+
+/** Search the active business day and the dates already supported by the Next 3 preset. */
+export function scheduledBestSlipDays(now: number): readonly ReportingDate[] {
+  const today = goalHintBusinessDay(now);
+  return [today, addReportingDays(today, 1), addReportingDays(today, 2), addReportingDays(today, 3)];
+}
+
 /** Wake a rolling Today view at the kickoff handoff, even during quiet polling. */
 export function overnightRefreshInterval(now: number, interval: number): number {
   const day = getReportingDate(utcInstantFromEpochMilliseconds(now));
-  const kickoffDayStarts = bestSlipFixtureWindow(day).startInclusive;
-  const nextBoundary = now < kickoffDayStarts ? kickoffDayStarts : getReportingDayBounds(day).endExclusive;
-  return Math.min(interval, nextBoundary - now);
+  const startsAt = bestSlipFixtureWindow(day).startInclusive;
+  return Math.min(interval, (now < startsAt ? startsAt : getReportingDayBounds(day).endExclusive) - now);
+}
+
+export function goalHintRefreshInterval(now: number, interval: number): number {
+  return Math.min(interval, bestSlipFixtureWindow(goalHintBusinessDay(now)).endExclusive - now);
 }
 
 /** A new set begins at midnight. The preceding set has a final window until 03:00. */

@@ -11,9 +11,9 @@ import { SlipHeaderDate, SlipStatusBadge, type SlipHeaderPublication } from "../
 
 /** Shared by full slips, aggregate-only summaries and the design comparison. */
 export function MobileSlipHeader({ totalOdds, averageProbability, distinguishAverage = false, selectionCount, index, locale, outcome = "pending", status = outcome, statusLabel,
-  headingId, headerOnly = false, showRank = false, showProbability = true, className, variant, publicationDay, publishedAt, updatedAt, hasAction = false, action }: {
+  headingId, headerOnly = false, showRank = false, showProbability = true, showNumber = true, className, variant, publicationDay, publishedAt, updatedAt, hasAction = false, action }: {
   totalOdds: string; averageProbability: number | null; distinguishAverage?: boolean; selectionCount: number; index: number; locale: string;
-  showProbability?: boolean;
+  showProbability?: boolean; showNumber?: boolean;
   statusLabel?: string;
   outcome?: SlipResultView["outcome"]; status?: SlipStatus; headingId?: string; headerOnly?: boolean; showRank?: boolean; className?: string; variant?: string; hasAction?: boolean; action?: ReactNode;
 } & SlipHeaderPublication) {
@@ -47,10 +47,10 @@ export function MobileSlipHeader({ totalOdds, averageProbability, distinguishAve
       data-header-publication={publicationDay || publishedAt !== undefined || updatedAt !== undefined ? "" : undefined}
       aria-describedby={showProbability ? noteId : undefined}>
       <h3 id={headingId ?? `${id}-heading`} data-header-identity data-dense-identity={index >= 99 ? "" : undefined}>
-        {variant ? slipTitle : <span data-header-slip-number>
+        {showNumber && (variant ? slipTitle : <span data-header-slip-number>
           <span data-header-number aria-hidden="true">{number}</span>
           <VisuallyHidden>{slipTitle}</VisuallyHidden>
-        </span>}
+        </span>)}
         {variant && publication}
         {!variant && (publicationDay || publishedAt !== undefined || updatedAt !== undefined) && <span data-header-generation>
           {publication}

@@ -18,29 +18,32 @@ export type DesktopSlipDisclosureProps = {
   totalOdds: string; averageProbability: number | null; estimatedProbability?: number | undefined; selectionCount: number; index: number; locale: string;
   statusLabel?: string;
   initiallyOpen?: boolean; collapsible?: boolean; showRank?: boolean; showProbability?: boolean; slipId?: string; headingId?: string; children: ReactNode; headerAction?: ReactNode;
-  outcome?: SlipResultView["outcome"]; status?: SlipStatus;
+  outcome?: SlipResultView["outcome"]; status?: SlipStatus; showNumber?: boolean;
+  leadingContent?: ReactNode; afterMetadata?: ReactNode; expanded?: boolean; onExpandedChange?: (open: boolean) => void;
 } & SlipHeaderPublication;
 
 /** Public aggregate previews and full desktop slips use the same selected native disclosure. */
 export function DesktopSlipDisclosure({ children, headerAction, collapsible = true, ...props }: DesktopSlipDisclosureProps) {
-  return <DesktopSlipLayout data-desktop-design="aligned-ledger" data-production-desktop-slip data-shareable={headerAction ? "true" : undefined}>
+  const separateAction = collapsible && !props.onExpandedChange;
+  return <DesktopSlipLayout data-desktop-design="aligned-ledger" data-production-desktop-slip data-shareable={separateAction && headerAction ? "true" : undefined}>
     <CompactSlipDisclosure {...props} variant="inline-ledger" fullProbabilityLabel collapsible={collapsible}
-      hasHeaderAction={collapsible && !!headerAction} action={collapsible ? undefined : headerAction}>{children}</CompactSlipDisclosure>
-    {collapsible && headerAction && <div data-slip-header-action>{headerAction}</div>}
+      hasHeaderAction={separateAction && !!headerAction} action={separateAction ? undefined : headerAction}>{children}</CompactSlipDisclosure>
+    {separateAction && headerAction && <div data-slip-header-action>{headerAction}</div>}
   </DesktopSlipLayout>;
 }
 
 /** Original snapshot facts and any supplied regulation results remain unchanged by desktop presentation. */
 export function DesktopSlip({ slip, index, locale, estimatedProbability, results, matchStates, initiallyOpen = false, shareSource, sharedSlip, publicShareHref,
-  publicationDay, publishedAt, outcome: suppliedOutcome, status: suppliedStatus, preMatchExpired }: {
+  publicationDay, publishedAt, outcome: suppliedOutcome, status: suppliedStatus, preMatchExpired, ...controls }: {
   slip: BuiltSlip; index: number; locale: string; estimatedProbability?: number | undefined; results?: SlipResultView["results"]; matchStates?: readonly SlipMatchState[]; initiallyOpen?: boolean;
   publicShareHref?: string; shareSource?: ShareSlipSource; sharedSlip?: SharedSlip; outcome?: SlipResultView["outcome"]; status?: SlipStatus;
   preMatchExpired?: boolean;
+  afterMetadata?: ReactNode; expanded?: boolean; onExpandedChange?: (open: boolean) => void;
 } & SlipHeaderPublication) {
   const headingId = useId();
   const currentStates = useRefreshedSlipMatchStates() ?? matchStates;
   const { outcome, status } = slipHeaderState(slip, results, currentStates, suppliedOutcome, suppliedStatus, preMatchExpired);
-  return <DesktopSlipDisclosure index={index} locale={locale} initiallyOpen={initiallyOpen} headingId={headingId} showRank={!sharedSlip}
+  return <DesktopSlipDisclosure index={index} locale={locale} initiallyOpen={initiallyOpen} headingId={headingId} showRank={!sharedSlip} {...controls}
     totalOdds={slip.totalOdds} averageProbability={slip.averageProbability} estimatedProbability={estimatedProbability}
     selectionCount={slip.selections.length} slipId={slip.id} outcome={outcome} status={status}
     {...(publicationDay ? { publicationDay } : {})} {...(publishedAt !== undefined ? { publishedAt } : {})}

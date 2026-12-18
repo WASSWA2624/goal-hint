@@ -3,17 +3,15 @@
 import { useState, type FormEvent } from "react";
 import styled from "styled-components";
 import { Button, SelectInput, TextInput } from "@/components/ui/controls";
-import { DeskHead, DeskTitle, Panel, PanelBody, PanelHead, Segmented, StatGrid } from "@/components/admin/desk-styles";
+import { Panel, PanelBody, PanelHead, Segmented, StatGrid } from "@/components/admin/desk-styles";
+import { TipsterManagement, TipsterSlipManagement } from "./tipster-management";
 
-type Application = { id: string; accountId: string; status: string; nickname: string | null; payoutProvider: string | null;
-  payoutPhone: string | null; payoutAccountHolder: string | null; payoutVerifiedAt: Date | null; submittedAt: Date | null;
-  decidedAt: Date | null; decisionReason: string | null; account: { phone: string | null; createdAt: Date }; profile: { publicIdentity: { publicId: string } | null } | null };
 type Payout = { id: string; amountUgx: number; recipient: string; provider: string; status: string; requestedAt: Date;
   transactionRef: string | null; reason: string | null; profile: { publicIdentity: { publicId: string } | null; accountId: string; application: { nickname: string | null } } };
 type Settings = { applicationsEnabled: boolean; reapplicationEnabled: boolean; applicationFeeUgx: number; freeAccessPolicy: string;
   dailyPublishLimit: number; minimumPriceUgx: number; priceIncrementUgx: number; maximumPriceUgx: number;
   tipsterShareBasisPoints: number; clearingDays: number; minimumPayoutUgx: number };
-type Initial = { applications: Application[]; payouts: Payout[]; settings: Settings } | null;
+type Initial = { payouts: Payout[]; settings: Settings } | null;
 
 const Page = styled.div`display: grid; gap: var(--gh-spacing-3); min-inline-size: 0;`;
 const ActionRow = styled.div`display: flex; flex-wrap: wrap; align-items: center; gap: var(--gh-spacing-2);`;
@@ -27,21 +25,20 @@ const Message = styled.p`color: ${({ theme }) => theme.color.mutedText};`;
 const money = (value: number) => `UGX ${new Intl.NumberFormat("en-UG", { maximumFractionDigits: 0 }).format(value)}`;
 
 export function TipstersEditor({ initial }: { initial: Initial }) {
-  const [data, setData] = useState(initial), [tab, setTab] = useState("Applications"), [status, setStatus] = useState("pending");
+  const [data, setData] = useState(initial), [tab, setTab] = useState("Applications");
   const [reason, setReason] = useState(""), [transactionRef, setTransactionRef] = useState(""), [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  async function load(applicationStatus = status) {
+  async function load() {
     setBusy(true);
     try {
-      const [applicationsResponse, payoutsResponse, settingsResponse] = await Promise.all([
-        fetch(`/api/admin/tipsters?scope=applications&status=${encodeURIComponent(applicationStatus)}`, { cache: "no-store" }),
+      const [payoutsResponse, settingsResponse] = await Promise.all([
         fetch("/api/admin/tipsters?scope=payouts&status=open", { cache: "no-store" }),
         fetch("/api/admin/tipsters?scope=settings", { cache: "no-store" }),
       ]);
-      if (!applicationsResponse.ok || !payoutsResponse.ok || !settingsResponse.ok) throw new Error("Unable to refresh tipster records.");
-      const [applicationBody, payoutBody, settingsBody] = await Promise.all([applicationsResponse.json(), payoutsResponse.json(), settingsResponse.json()]);
-      setData({ applications: applicationBody.applications, payouts: payoutBody.payouts, settings: settingsBody.settings });
+      if (!payoutsResponse.ok || !settingsResponse.ok) throw new Error("Unable to refresh tipster records.");
+      const [payoutBody, settingsBody] = await Promise.all([payoutsResponse.json(), settingsResponse.json()]);
+      setData({ payouts: payoutBody.payouts, settings: settingsBody.settings });
     } finally { setBusy(false); }
   }
 
@@ -57,31 +54,11 @@ export function TipstersEditor({ initial }: { initial: Initial }) {
   }
 
   return <Page aria-busy={busy || undefined}>
-    <DeskHead><DeskTitle><h1>Tipsters</h1><p>Review applications, payouts and publication policies.</p></DeskTitle></DeskHead>
     {message && <Message role="status">{message}</Message>}
     {!data ? <Panel><PanelBody><p role="alert">Tipster records are temporarily unavailable.</p></PanelBody></Panel> : <>
       <Segmented role="tablist" aria-label="Tipster administration">{["Applications", "Payouts", "Settings", "Slip moderation"].map((item) =>
         <button key={item} type="button" role="tab" aria-selected={tab === item} data-selected={tab === item || undefined} onClick={() => setTab(item)}>{item}</button>)}</Segmented>
-      {tab === "Applications" && <Panel><PanelHead><h2>Applications</h2><SelectInput label="Status" value={status} onChange={(event) => {
-        const next = event.currentTarget.value; setStatus(next); void load(next).catch(() => setMessage("Unable to refresh applications."));
-      }}><option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected</option><option value="suspended">Suspended</option></SelectInput></PanelHead>
-        <PanelBody><CardList>{data.applications.map((application) => <Item key={application.id}>
-          <strong>{application.nickname ?? "Unnamed applicant"}{application.profile?.publicIdentity ? ` · ID ${application.profile.publicIdentity.publicId}` : ""}</strong>
-          <Facts><div><dt>Account phone</dt><dd>{application.account.phone ?? "Unavailable"}</dd></div>
-            <div><dt>Payout provider and phone</dt><dd>{application.payoutProvider ?? "—"} · {application.payoutPhone ?? "—"}</dd></div>
-            <div><dt>Account holder</dt><dd>{application.payoutAccountHolder ?? "—"}</dd></div>
-            <div><dt>Payout verification</dt><dd>{application.payoutVerifiedAt ? new Date(application.payoutVerifiedAt).toLocaleString("en-UG") : "Not verified"}</dd></div>
-            <div><dt>Applied</dt><dd>{application.submittedAt ? new Date(application.submittedAt).toLocaleString("en-UG") : "—"}</dd></div>
-            <div><dt>Status</dt><dd>{application.status}{application.decisionReason ? ` · ${application.decisionReason}` : ""}</dd></div>
-          </Facts>
-          <TextInput label="Decision reason" value={reason} onChange={(event) => setReason(event.currentTarget.value)} maxLength={500} />
-          <ActionRow>{application.status === "pending" && <>
-            <Button disabled={busy} onClick={() => void send({ action: "review-application", id: application.id, status: "approved" })}>Approve</Button>
-            <Button variant="secondary" disabled={busy} onClick={() => void send({ action: "review-application", id: application.id, status: "rejected", reason })}>Reject</Button>
-          </>}{application.status === "approved" && <Button variant="secondary" disabled={busy} onClick={() => void send({ action: "review-application", id: application.id, status: "suspended", reason })}>Suspend</Button>}
-            {application.status === "suspended" && <Button disabled={busy} onClick={() => void send({ action: "review-application", id: application.id, status: "approved" })}>Restore publishing</Button>}
-            {!application.payoutVerifiedAt && application.payoutPhone && <Button variant="secondary" disabled={busy} onClick={() => void send({ action: "review-application", id: application.id, status: "verify-payout" })}>Verify payout details</Button>}
-          </ActionRow></Item>)}{!data.applications.length && <Message>No {status} applications.</Message>}</CardList></PanelBody></Panel>}
+      {tab === "Applications" && <TipsterManagement />}
 
       {tab === "Payouts" && <Panel><PanelHead><h2>Open payout requests</h2></PanelHead><PanelBody><CardList>{data.payouts.map((payout) => <Item key={payout.id}>
         <strong>{payout.profile.application.nickname ?? "Tipster"} · ID {payout.profile.publicIdentity?.publicId ?? "Unavailable"} · {money(payout.amountUgx)}</strong>
@@ -98,11 +75,10 @@ export function TipstersEditor({ initial }: { initial: Initial }) {
       </Item>)}{!data.payouts.length && <Message>No open payout requests need review.</Message>}</CardList></PanelBody></Panel>}
 
       {tab === "Settings" && <SettingsForm settings={data.settings} busy={busy} onSave={(settings) => void send({ action: "update-settings", settings })} />}
-      {tab === "Slip moderation" && <SlipModeration busy={busy} onSave={(body) => void send(body)} />}
+      {tab === "Slip moderation" && <TipsterSlipManagement />}
     </>}
   </Page>;
 }
-
 function SettingsForm({ settings, busy, onSave }: { settings: Settings; busy: boolean; onSave: (value: Record<string, unknown>) => void }) {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); const form = new FormData(event.currentTarget);
@@ -127,17 +103,4 @@ function SettingsForm({ settings, busy, onSave }: { settings: Settings; busy: bo
       </FormGrid><ActionRow><Button type="submit" disabled={busy}>Save policy</Button></ActionRow>
     </form>
   </PanelBody></Panel>;
-}
-
-function SlipModeration({ busy, onSave }: { busy: boolean; onSave: (value: Record<string, unknown>) => void }) {
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); const form = new FormData(event.currentTarget);
-    onSave({ action: "moderate-slip", code: form.get("code"), status: form.get("status"), reason: form.get("reason") });
-  }
-  return <Panel><PanelHead><h2>Published slip moderation</h2></PanelHead><PanelBody><p>Moderation hides a published slip from the public feed and keeps its original publication snapshot.</p>
-    <form onSubmit={submit}>
-      <FormGrid><TextInput name="code" label="Slip code" required minLength={6} maxLength={24} />
-        <SelectInput name="status" label="Action"><option value="hidden">Hide</option><option value="suspended">Suspend</option><option value="published">Restore visibility</option></SelectInput>
-        <TextInput name="reason" label="Reason" maxLength={500} /></FormGrid><ActionRow><Button type="submit" disabled={busy}>Save moderation action</Button></ActionRow>
-    </form></PanelBody></Panel>;
 }

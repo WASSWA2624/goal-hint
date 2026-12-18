@@ -79,13 +79,15 @@ export function buildSuccessiveKickoffSlips<TSelection,
     let found = false;
     const throughLimit = Math.min(lastStart + slipKickoffIntervalMs,
       anchorStart + (options.maximumWindowCount ?? Number.POSITIVE_INFINITY) * slipKickoffIntervalMs);
-    for (let throughExclusive = anchorStart + slipKickoffIntervalMs;
-      throughExclusive <= throughLimit; throughExclusive += slipKickoffIntervalMs) {
+    const pool: TSelection[] = [];
+    for (const start of starts) {
+      if (start < anchorStart) continue;
+      const throughExclusive = start + slipKickoffIntervalMs;
+      if (throughExclusive > throughLimit) break;
       if (options.hasTime?.() === false) { timedOut = true; stop = true; break; }
-      const pool = starts.filter(start => start >= anchorStart && start < throughExclusive)
-        .flatMap(start => groups.get(start)!).filter(selection => options.reuseFixtures
-          || !usedFixtures.has(options.fixtureId(selection)));
-      if (!pool.length) continue;
+      const additions = groups.get(start)!.filter(selection => options.reuseFixtures || !usedFixtures.has(options.fixtureId(selection)));
+      if (!additions.length) continue;
+      pool.push(...additions);
 
       const result = options.buildBest(pool, anchorStart, throughExclusive, seenSlipIdentities);
       searchLimited ||= result.searchLimited === true;

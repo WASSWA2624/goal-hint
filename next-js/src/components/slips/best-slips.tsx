@@ -4,10 +4,9 @@ import { memo, useCallback, useMemo, useTransition, type ReactNode } from "react
 import { useRouter } from "next/navigation";
 import { AppBrandBar } from "@/components/navigation/app-brand-bar";
 import { SubscriptionListOrigin } from "@/components/members/prediction-unlock";
-import { TextLink } from "@/components/ui/controls";
 import { Stack } from "@/components/ui/layout";
 import { useDesktopLayout } from "@/components/ui/use-desktop-layout";
-import { bestSlipsHref, matchesHref } from "@/domain/navigation";
+import { bestSlipsHref } from "@/domain/navigation";
 import type { SlipsBrowseResult } from "@/domain/best-slips";
 import { bestSlipsPageSearch } from "@/domain/best-slips-query";
 import { bestSlipsBrowseBand, defaultBestSlipsBrowseBand } from "@/domain/best-slip-odds-bands";
@@ -21,6 +20,7 @@ import { BestSlipsPagination, BestSlipsSummary } from "./best-slips-browse-prese
 import { slipViewKey } from "@/domain/slip-browse-window";
 import { FilterButton } from "./best-slips-filter-styles";
 import { useBestSlipsBrowse } from "./use-best-slips-browse";
+import { useGoalHintCodeCounts } from "./goal-hint-code-actions";
 
 const MemoBestSlipCard = memo(BestSlipCard);
 const MemoBestSlipsFilters = memo(BestSlipsFilters);
@@ -36,6 +36,12 @@ export function BestSlips({ result, locale, signedIn = false, initialRead = fals
   const browse = useBestSlipsBrowse(result, recheckAccess, "/api/best-slips", initialRead);
   useMobileScreenRefresh({ refresh: browse.refresh, blocked: browse.initialLoading || browse.updating || browse.loadingMore });
   const content = browse.result;
+  const codeIds = useMemo(() => {
+    const params = new URLSearchParams();
+    for (const view of content.slips) if (view.id && params.size < 120) params.append("id", view.id);
+    return params.toString();
+  }, [content.slips]);
+  const booking = useGoalHintCodeCounts(codeIds, browse.entitled);
   const oddsRange = bestSlipsBrowseBand(browse.displayQuery.oddsBand ?? defaultBestSlipsBrowseBand).label, listWindow = content.browse;
   const searchContinues = listWindow?.total === null && browse.hasMore;
   const pageOutOfBounds = listWindow?.total != null && listWindow.query.page > 1
@@ -61,23 +67,23 @@ export function BestSlips({ result, locale, signedIn = false, initialRead = fals
         : browse.readError === "changed" ? "bestSlips.filters.resultsChanged" : "bestSlips.filters.dataUnavailable")}</h2>
       <FilterButton type="button" onClick={browse.retry} disabled={browse.updating}>{m.text("bestSlips.filters.retry")}</FilterButton>
     </Stack></CriteriaPanel>
-    : content.slips.length === 0 && listWindow && content.state === "generated" ? <CriteriaPanel role="status"><Stack $gap="sm">
-      <h2>{m.text(searchContinues ? "bestSlips.filters.emptyPage" : listWindow.bandTotal === 0 ? "bestSlips.filters.emptyBand" : "bestSlips.filters.empty", { oddsRange })}</h2>
+    : content.slips.length === 0 && listWindow && content.state === "generated" && listWindow.bandTotal !== 0 ? <CriteriaPanel role="status"><Stack $gap="sm">
+      <h2>{m.text(searchContinues ? "bestSlips.filters.emptyPage" : "bestSlips.filters.empty", { oddsRange })}</h2>
       <p>{m.text(searchContinues ? "bestSlips.filters.emptyPageHint" : "bestSlips.filters.emptyHint")}</p>
       {pageOutOfBounds && <FilterButton type="button" onClick={browse.goToFirstPage} disabled={browse.updating}>{m.text("pagination.firstPage")}</FilterButton>}
     </Stack></CriteriaPanel>
     : content.slips.length === 0 ? <CriteriaPanel role="status"><Stack $gap="sm">
       <h2>{m.text("bestSlips.emptyTitle")}</h2>
       <p>{m.text(content.state === "odds-unavailable" ? "bestSlips.oddsUnavailable" : content.state === "model-unavailable"
-        ? "bestSlips.modelUnavailable" : content.state === "awaiting-publication" ? "bestSlips.awaitingPublication"
+        ? "bestSlips.modelUnavailable" : content.state === "awaiting-publication" || content.state === "generated" ? "bestSlips.awaitingPublication"
         : content.state === "rate-limited" ? "slips.state.rate-limited.description" : "bestSlips.insufficient", { oddsRange })}</p>
-      <TextLink href={matchesHref(locale)} prefetch={false}>{m.text("bestSlips.browseMatches")}</TextLink>
     </Stack></CriteriaPanel> :
       <SlipMatchRefreshProvider slips={watchedSlips} initialStates={initialStates} enabled={desktop && browse.entitled} editorial onAccessRevoked={browse.revokeAccess}
         {...(content.summary?.asOf !== undefined ? { initialAsOf: content.summary.asOf } : {})}>
         <SubscriptionListOrigin signedIn={content.access?.signedIn ?? signedIn} returnTo={bestSlipsHref(locale) + bestSlipsPageSearch(browse.displayQuery)}>
           <div tabIndex={-1} aria-busy={browse.updating}><SlipList data-slip-list>{content.slips.map(view => <div key={slipViewKey(view)} data-slip-key={slipViewKey(view)}>
-            <MemoBestSlipCard view={view} day={content.day} locale={locale} signedIn={content.access?.signedIn ?? signedIn} />
+            <MemoBestSlipCard view={view} day={content.day} locale={locale} signedIn={content.access?.signedIn ?? signedIn}
+              codeCount={view.id ? booking?.counts[view.id] ?? 0 : 0} codeAdmin={booking?.admin ?? false} />
           </div>)}</SlipList></div>
         </SubscriptionListOrigin>
       </SlipMatchRefreshProvider>}

@@ -54,6 +54,7 @@ const Row = styled.div`
       @container search-row (min-width: ${({ theme }) => theme.viewport[36]}) { > span, > b { display: inline; } }
     }
   }
+  &[data-search-filter-label] > [data-search-filters] > :is(span, b) { display: inline; }
 `;
 const Field = styled.div`
   container: search-field / inline-size;
@@ -136,7 +137,7 @@ export function SearchBar({ label, submitLabel, submitDisabled, onSearch, action
   const actionLabel = submitLabel ?? "Search";
   const submitForm = !!submitLabel && !onSearch;
   const blocked = input.disabled || submitDisabled;
-  return <Row className={className} data-search-bar data-control-field>
+  return <Row className={className} data-search-bar data-control-field data-search-filter-label={filters?.showLabel ? "" : undefined}>
     <Field data-feed-search data-floating-control data-text-field-frame data-search-action>
       <label htmlFor={id} title={label}>{label}</label><FloatingOutline label={label} />
       <input {...input} id={id} type="search" placeholder={placeholder || " "} aria-label={accessibleLabel ?? label} enterKeyHint="search" onKeyDown={event => {

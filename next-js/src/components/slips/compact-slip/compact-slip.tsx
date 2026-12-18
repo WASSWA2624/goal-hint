@@ -25,6 +25,8 @@ import { SlipHeaderDate, SlipStatusBadge, type SlipHeaderPublication } from "../
 import { useRefreshedSlipMatchStates } from "../slip-match-refresh";
 import { slipHeaderState } from "../slip-header-outcome";
 import { SlipSelectionOdds } from "../slip-selection-odds";
+import { Button } from "@/components/ui/controls";
+import { ChevronDownIcon } from "@/components/ui/icons";
 
 function SelectionRow({ selection, position, locale, result, matchStates, analysisLinks, showLogos }: {
   selection: SlipSelection; position: number; locale: string; result: SlipResultView["results"][number] | undefined; analysisLinks: boolean; showLogos: boolean;
@@ -80,20 +82,29 @@ function SelectionRow({ selection, position, locale, result, matchStates, analys
 /** Aggregate-only previews and complete slips share exactly the same compact header and disclosure. */
 export function CompactSlipDisclosure({ totalOdds, averageProbability, estimatedProbability, selectionCount, index, locale, variant = "clean-ledger", statusLabel,
   initiallyOpen = false, collapsible = true, showRank = true, slipId, headingId, outcome = "pending", status = outcome, publicationDay, publishedAt, updatedAt,
-  fullProbabilityLabel = false, showProbability = true, hasHeaderAction = false, action, children }: {
+  fullProbabilityLabel = false, showProbability = true, showNumber = true, hasHeaderAction = false, action, children,
+  leadingContent, afterMetadata, expanded, onExpandedChange }: {
   totalOdds: string; averageProbability: number | null; estimatedProbability?: number | undefined; selectionCount: number; index: number; locale: string;
   statusLabel?: string;
   variant?: CompactSlipVariant; initiallyOpen?: boolean; collapsible?: boolean; showRank?: boolean; slipId?: string; headingId?: string; showProbability?: boolean;
   outcome?: SlipResultView["outcome"]; status?: SlipStatus; fullProbabilityLabel?: boolean; hasHeaderAction?: boolean; action?: ReactNode; children: ReactNode;
+  showNumber?: boolean; leadingContent?: ReactNode; afterMetadata?: ReactNode; expanded?: boolean; onExpandedChange?: (open: boolean) => void;
 } & SlipHeaderPublication) {
   const messages = createMessages(locale), id = useId();
   const hasWholeSlipEstimate = estimatedProbability !== undefined;
-  const distinguishAverage = hasWholeSlipEstimate || publicationDay !== undefined;
+  const distinguishAverage = hasWholeSlipEstimate || publicationDay !== undefined || !showNumber;
   const averageLabel = distinguishAverage ? "slips.averagePick" : "slips.average";
   const shortAverageLabel = distinguishAverage ? "slips.averagePickShort" : "slips.averageShort";
-  const inlineAction = variant === "inline-ledger" && !collapsible ? action : null;
+  const nativeDisclosure = collapsible && !onExpandedChange;
+  const controlledAction = onExpandedChange && collapsible ? <span data-slip-card-actions>
+    {action}<Button variant="quiet" type="button" aria-label={expanded ? "Collapse slip" : "Expand slip"}
+      aria-controls={`${id}-content`} aria-expanded={expanded === true} onClick={() => onExpandedChange(!expanded)}>
+      <ChevronDownIcon style={expanded ? { transform: "rotate(180deg)" } : undefined} />
+    </Button>
+  </span> : action;
+  const inlineAction = variant === "inline-ledger" && !nativeDisclosure ? controlledAction : null;
   const summary = <>
-        <h3 data-summary-identity id={headingId ?? `${id}-heading`}><span>{messages.text("slips.slipTitle", { number: messages.number(index + 1) })}</span>
+        <h3 data-summary-identity id={headingId ?? `${id}-heading`}>{showNumber && <span>{messages.text("slips.slipTitle", { number: messages.number(index + 1) })}</span>}
           <SlipHeaderDate locale={locale} {...(publicationDay ? { publicationDay } : {})}
             {...(publishedAt !== undefined ? { publishedAt } : {})} {...(updatedAt !== undefined ? { updatedAt } : {})} />
           {index === 0 && showRank && <span data-rank>{messages.text("slips.topRanked")}</span>}</h3>
@@ -105,39 +116,43 @@ export function CompactSlipDisclosure({ totalOdds, averageProbability, estimated
           <VisuallyHidden>{messages.text("slips.selectionCount")}: {messages.number(selectionCount)}</VisuallyHidden></span>
         <span data-summary-status><SlipStatusBadge outcome={outcome} status={status} locale={locale} {...(statusLabel ? { label: statusLabel } : {})} /></span>
         {inlineAction ? <span data-slip-header-action>{inlineAction}</span> : hasHeaderAction && <span data-summary-action-space aria-hidden="true" />}
-        {collapsible && <span data-toggle-chevron aria-hidden="true" />}
+        {nativeDisclosure && <span data-toggle-chevron aria-hidden="true" />}
   </>;
   const header = variant === "clean-ledger"
     ? <MobileSlipHeader totalOdds={totalOdds} averageProbability={averageProbability} selectionCount={selectionCount} {...(statusLabel ? { statusLabel } : {})}
-      distinguishAverage={distinguishAverage} showProbability={showProbability}
-      index={index} locale={locale} outcome={outcome} status={status} headingId={headingId ?? `${id}-heading`} headerOnly={!collapsible} showRank={showRank} hasAction={!!action} {...(!collapsible && action ? { action } : {})}
+      distinguishAverage={distinguishAverage} showProbability={showProbability} showNumber={showNumber}
+      index={index} locale={locale} outcome={outcome} status={status} headingId={headingId ?? `${id}-heading`} headerOnly={!nativeDisclosure}
+      showRank={showRank} hasAction={!!controlledAction} {...(!nativeDisclosure && controlledAction ? { action: controlledAction } : {})}
       {...(publicationDay ? { publicationDay } : {})} {...(publishedAt !== undefined ? { publishedAt } : {})}
       {...(updatedAt !== undefined ? { updatedAt } : {})} />
-    : collapsible ? <summary data-slip-toggle data-slip-summary aria-describedby={showProbability ? `${id}-average-note` : undefined}>{summary}</summary>
+    : nativeDisclosure ? <summary data-slip-toggle data-slip-summary aria-describedby={showProbability ? `${id}-average-note` : undefined}>{summary}</summary>
       : <header data-slip-summary aria-describedby={showProbability ? `${id}-average-note` : undefined}>{summary}</header>;
-  const content = <div data-slip-content>
+  const content = <div data-slip-content id={`${id}-content`} hidden={onExpandedChange && !expanded}>
     {hasWholeSlipEstimate && <p data-whole-slip-probability>{messages.text("slips.wholeSlipWinProbability")} <strong>{formatSlipProbability(estimatedProbability, messages)}</strong></p>}
     {children}
   </div>;
   return <CompactCard data-compact-slip={variant} data-slip-id={slipId} data-show-probability={showProbability ? "true" : "false"}
-    data-phone-shareable={action && !inlineAction ? "" : undefined}>
+    data-phone-shareable={nativeDisclosure && action && !inlineAction ? "" : undefined}>
     {showProbability && variant !== "clean-ledger" && <VisuallyHidden id={`${id}-average-note`}>{messages.text("slips.averageHint")}</VisuallyHidden>}
-    {collapsible ? <details data-slip-disclosure open={initiallyOpen}>
+    {leadingContent}
+    {nativeDisclosure ? <details data-slip-disclosure open={initiallyOpen}>
       {header}
       {content}
     </details> : <>
       {header}
+      {afterMetadata}
       {content}
     </>}
-    {action && !inlineAction && (variant !== "clean-ledger" || collapsible) && <div data-phone-share-action>{action}</div>}
+    {action && !onExpandedChange && !inlineAction && (variant !== "clean-ledger" || nativeDisclosure) && <div data-phone-share-action>{action}</div>}
   </CompactCard>;
 }
 
 /** Original selection snapshots are reused by Best slips, generated slips and completed history. */
 export function CompactSlip({ slip, index, locale, estimatedProbability, variant = "clean-ledger", initiallyOpen = false, results, matchStates, analysisLinks = true, collapsible = true, showLogos = false, showRank = true,
-  publicationDay, publishedAt, outcome: suppliedOutcome, status: suppliedStatus, preMatchExpired, action }: {
+  publicationDay, publishedAt, outcome: suppliedOutcome, status: suppliedStatus, preMatchExpired, action, ...controls }: {
   slip: BuiltSlip; index: number; locale: string; estimatedProbability?: number | undefined; variant?: CompactSlipVariant; initiallyOpen?: boolean; results?: SlipResultView["results"];
   matchStates?: readonly SlipMatchState[]; analysisLinks?: boolean; collapsible?: boolean; showLogos?: boolean; showRank?: boolean;
+  afterMetadata?: ReactNode; expanded?: boolean; onExpandedChange?: (open: boolean) => void;
   outcome?: SlipResultView["outcome"]; status?: SlipStatus; action?: ReactNode;
   preMatchExpired?: boolean;
 } & SlipHeaderPublication) {
@@ -145,7 +160,7 @@ export function CompactSlip({ slip, index, locale, estimatedProbability, variant
   const currentStates = useRefreshedSlipMatchStates() ?? matchStates;
   const { outcome, status } = slipHeaderState(slip, results, currentStates, suppliedOutcome, suppliedStatus, preMatchExpired);
   return <CompactSlipDisclosure totalOdds={slip.totalOdds} averageProbability={slip.averageProbability} estimatedProbability={estimatedProbability} selectionCount={slip.selections.length}
-    index={index} locale={locale} variant={variant} initiallyOpen={initiallyOpen} collapsible={collapsible} showRank={showRank} slipId={slip.id} headingId={headingId} outcome={outcome} status={status} action={action}
+    index={index} locale={locale} variant={variant} initiallyOpen={initiallyOpen} collapsible={collapsible} showRank={showRank} slipId={slip.id} headingId={headingId} outcome={outcome} status={status} action={action} {...controls}
     {...(publicationDay ? { publicationDay } : {})} {...(publishedAt !== undefined ? { publishedAt } : {})}>
       <ul data-slip-selections aria-labelledby={headingId}>
         {slip.selections.map((selection, selectionIndex) => {

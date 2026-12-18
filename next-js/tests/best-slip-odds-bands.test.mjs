@@ -168,6 +168,44 @@ test('midnight checks both Kampala sets and continues to append beyond ten per b
   assert.deepEqual(bestSlipActivePublicationDays(start + 3 * 3_600_000), [today]);
 });
 
+test('scheduled publication retries a failed band independently across the active and upcoming days', async () => {
+  const at = bestSlipFixtureWindow(today).startInclusive + 1_800_000;
+  const states = new Map();
+  const outcomes = new Map();
+  let failBand = true;
+  const state = day => {
+    if (!states.has(day)) states.set(day, { publishedHours: new Map(), closed: new Set(), bandFixtures: new Map(), bandCombinations: new Map() });
+    return states.get(day);
+  };
+  const publisher = createDailySlipPublisher({ database: {}, competitionIds: [], scheduled: true, now: () => at,
+    verifyPublicOdds: () => true,
+    record: async (_db, slot, result) => {
+      assert.equal(slot, at);
+      outcomes.set(`${result.day}/${result.band}`, result);
+    },
+    store: { hourlyState: async day => state(day), async append(input) {
+      if (input.day === today && input.oddsBand === '5-10' && failBand) throw new Error('isolated band failure');
+      assert.equal(input.scheduled, true);
+      state(input.day).publishedHours.set(input.oddsBand, new Set([input.hourAt]));
+      return { status: 'published', appended: input.slips.length };
+    } },
+    read: async (_params, { automaticPage: { day }, independentBands }, clock) => {
+      assert.equal(independentBands, true);
+      const range = bestSlipFixtureWindow(day);
+      const featuredSelections = ['3.00', '6.00', '12.00', '35.00', '150.00'].map((odds, index) =>
+        pricedEditorialSelection(400 + index, { at, kickoffAt: range.startInclusive + 7_200_000, bookmakerId: index + 1, odds }));
+      return { today, asOf: clock.now(), range, records: [], featuredSelections, searchLimited: false, partialCoverage: false };
+    } });
+  const first = await publisher.publish(at);
+  assert.equal(first.newSlips, 19);
+  assert.equal(outcomes.size, 20);
+  assert.equal(outcomes.get(`${today}/5-10`).reason, 'unavailable');
+  assert.equal(outcomes.get(`${addReportingDays(today, 3)}/50-100`).reason, 'published');
+  failBand = false;
+  assert.equal((await publisher.publish(at)).newSlips, 1);
+  assert.equal((await publisher.publish(at)).newSlips, 0);
+});
+
 test('automatic reads advance a bounded kickoff cursor before reporting no candidates', async () => {
   const start = bestSlipFixtureWindow(today).startInclusive, at = start + 1_800_000;
   const selection = pricedEditorialSelection(99, { at, kickoffAt: at + 3_600_000, odds: '6.00' });

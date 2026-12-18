@@ -53,6 +53,9 @@ export const CompactCard = styled.article`
     border-end-start-radius: ${({ theme }) => theme.radius.none}; border-end-end-radius: ${({ theme }) => theme.radius.none};
   }
   [data-slip-content] { border-end-start-radius: var(--slip-inner-radius); border-end-end-radius: var(--slip-inner-radius); }
+  [data-slip-content][hidden] { display: none; }
+  [data-slip-card-actions] { display: inline-flex; align-items: center; gap: var(--gh-spacing-0_5); }
+  [data-slip-card-actions] > button { min-inline-size: var(--gh-size-7); min-block-size: var(--gh-size-7); padding: var(--gh-spacing-0_5); }
   [data-whole-slip-probability] {
     margin: 0; padding: var(--gh-spacing-1_25) var(--gh-spacing-2_25);
     color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-secondary); line-height: var(--gh-leading-compact);

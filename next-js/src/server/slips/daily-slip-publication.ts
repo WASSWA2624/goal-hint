@@ -1,10 +1,10 @@
 import "server-only";
 
 import { setTimeout as sleep } from "node:timers/promises";
-import { automaticBestSlipOddsBands, type BestSlipOddsBand } from "../../domain/best-slip-odds-bands.ts";
+import { automaticBestSlipOddsBands, scheduledBestSlipBands, type BestSlipOddsBand } from "../../domain/best-slip-odds-bands.ts";
 import { bestSlipActivePublicationDays, bestSlipAppendBatchSize, bestSlipFixtureInterval, bestSlipFixtureWindow,
   bestSlipKickoffBufferMs, bestSlipPublicationHour,
-  bestSlipPublicationIntervalMs } from "../../domain/best-slip-publication-hour.ts";
+  bestSlipPublicationIntervalMs, goalHintBusinessDay, scheduledBestSlipDays } from "../../domain/best-slip-publication-hour.ts";
 import { automaticBestSlipPriority, bestSlipCombinationIdentity, buildHourlyBestSlips, buildUpcomingBestSlipProofs,
   compareAutomaticBestSlipPriority, compareAutomaticBestSlipTiming } from "../../domain/best-slips.ts";
 import { utcInstantFromEpochMilliseconds, type ReportingDate, type UtcInstant } from "../../domain/calendar.ts";
@@ -18,7 +18,8 @@ import { buildStagedBestSlips } from "../../domain/staged-best-slips.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import type { SlipOddsRefreshStatus } from "../odds/slip-odds-refresh-slot.ts";
 import { provenTrue } from "../shared/authority-proof.ts";
-import { createPublishedSlips } from "./published-slips.ts";
+import { createPublishedSlips, scheduledBandReservations } from "./published-slips.ts";
+import { recordScheduledBandRun } from "./scheduled-band-run.ts";
 import { createStoredSlipCohort, type FeaturedSlipCursor, type SlipCohortReader } from "./slip-cohort.ts";
 
 type BandSearch = ReturnType<typeof buildHourlyBestSlips>;
@@ -28,7 +29,7 @@ type BandPublicationResult = Readonly<{
   fixturesWithoutForecast: number; forecastFixturesWithoutQualifiedOffer: number; priorFixtureConflicts: number;
   feasibleBeforeAllocation: number; selected: number; published: number; fixtureConflicts: number;
   deferredForUpcoming: number; searchLimited: boolean; upcomingSearchLimited?: boolean; search?: BandSearch["searchDiagnostics"];
-  reason: "published" | "partially-published" | "already-published" | "no-eligible-fixtures" | "no-eligible-prices" |
+  reason: "published" | "partially-published" | "already-published" | "no-eligible-fixtures" | "no-eligible-prices" | "odds-refresh-unavailable" |
     "no-eligible-slip" | "search-limited" | "fixture-conflict" | "eligibility-recheck" |
     "deferred-for-closer-upcoming-slip" | "unavailable";
 }>;
@@ -48,6 +49,19 @@ export type StagedBandPublicationResult = Readonly<{
 }>;
 
 const automaticCohortPagesPerSlot = 4;
+
+function bandRun(day: ReportingDate, band: BestSlipOddsBand, reason: BandPublicationResult["reason"]): BandPublicationResult {
+  return { day, band, reason, eligibleFixtures: 0, exactOffers: 0, fixturesWithoutForecast: 0, forecastFixturesWithoutQualifiedOffer: 0,
+    priorFixtureConflicts: 0, feasibleBeforeAllocation: 0, selected: 0, published: 0, fixtureConflicts: 0,
+    deferredForUpcoming: 0, searchLimited: false };
+}
+
+export async function recordBlockedScheduledSlipSlot(database: DatabaseRuntime, slotAt: number) {
+  const bandResults = scheduledBestSlipDays(slotAt).flatMap(day => scheduledBestSlipBands.map(({ storageId }) =>
+    bandRun(day, storageId, "odds-refresh-unavailable")));
+  await Promise.allSettled(bandResults.map(outcome => recordScheduledBandRun(database, slotAt, outcome)));
+  return bandResults;
+}
 
 type BandPlan = Readonly<{ band: BestSlipOddsBand; search: BandSearch; candidates: readonly BuiltSlip[] }>;
 export type StagedBestSlipBatch = Readonly<{ oddsBand: BestSlipOddsBand; slips: readonly BuiltSlip[];
@@ -142,7 +156,7 @@ function allocateBandSlips(plans: readonly BandPlan[], hourAt: number, releaseCu
 }
 
 export async function readPublicationCohort(read: SlipCohortReader, day: ReportingDate, calendarDay: ReportingDate, asOf: UtcInstant,
-  batch?: BatchScope) {
+  batch?: BatchScope, independentBands = false) {
   const window = batch ? { startInclusive: batch.window.firstKickoffAt, endExclusive: batch.window.endKickoffExclusive } : bestSlipFixtureWindow(day);
   const interval = batch ? { from: localDateTimeValue(window.startInclusive, publicPolicy.reportingTimeZone),
     to: localDateTimeValue(window.endExclusive - 1, publicPolicy.reportingTimeZone) } : bestSlipFixtureInterval(day);
@@ -153,6 +167,7 @@ export async function readPublicationCohort(read: SlipCohortReader, day: Reporti
   for (let page = 0; batch ? batch.hasTime() : page < automaticCohortPagesPerSlot; page++) {
     const cohort = await read(parameters, { featured: true, includeAdditionalFeaturedGoals: true,
       minimumKickoffLeadMs: bestSlipKickoffBufferMs, automaticPage: { day, ...(after ? { after } : {}) },
+      ...(independentBands && { independentBands }),
       ...(batch ? { currentForecastsOnly: true, officialFeaturedOnly: true, forecastRunId: batch.runId, acceptedBatchOnly: true } : {}) }, { now: () => asOf });
     if (cohort.asOf !== asOf || cohort.today !== calendarDay || cohort.range.startInclusive !== window.startInclusive
       || cohort.range.endExclusive !== window.endExclusive || !cohort.featuredSelections) throw new Error("Invalid automatic slip cohort.");
@@ -179,13 +194,67 @@ export async function readPublicationCohort(read: SlipCohortReader, day: Reporti
 
 /** Check the current set and the closing set during the midnight handoff. */
 export function createDailySlipPublisher({ database, competitionIds, verifyPublicOdds, providerOdds = true, now = Date.now, read,
-  store = createPublishedSlips(database) }: Readonly<{
+  store = createPublishedSlips(database), scheduled = false, record = recordScheduledBandRun }: Readonly<{
   database: DatabaseRuntime; competitionIds: readonly number[]; verifyPublicOdds: () => boolean;
   providerOdds?: boolean; now?: () => number; read?: SlipCohortReader;
   store?: Pick<ReturnType<typeof createPublishedSlips>, "hourlyState" | "append">;
+  scheduled?: boolean;
+  record?: typeof recordScheduledBandRun;
 }>) {
   const oddsEnabled = () => providerOdds && provenTrue(verifyPublicOdds);
   const storedRead = read ?? createStoredSlipCohort({ database: () => database, competitionIds: () => competitionIds, providerOdds });
+
+  async function publishScheduledDay(day: ReportingDate, asOf: UtcInstant, slot: ReturnType<typeof bestSlipPublicationHour>) {
+    const results: BandPublicationResult[] = [];
+    const [state, source] = await Promise.allSettled([
+      store.hourlyState(day), readPublicationCohort(storedRead, day, slot.day, asOf, undefined, true),
+    ]);
+    for (const { storageId: band } of scheduledBestSlipBands) {
+      let result = bandRun(day, band, "unavailable");
+      try {
+        if (state.status === "fulfilled" && source.status === "fulfilled") {
+          const stored = state.value, cohort = source.value, checkedAt = now();
+          const fixtures = scheduledBandReservations(stored.bandFixtures, band);
+          const eligible = cohort.selections.filter(({ fixtureId, kickoffAt }) => !fixtures.has(fixtureId)
+            && kickoffAt - checkedAt >= bestSlipKickoffBufferMs);
+          const sourceFixtures = new Set(cohort.selections.map(({ fixtureId }) => fixtureId));
+          result = { ...result, eligibleFixtures: new Set(eligible.map(({ fixtureId }) => fixtureId)).size, exactOffers: eligible.length,
+            fixturesWithoutForecast: cohort.fixtures - cohort.forecastFixtures,
+            forecastFixturesWithoutQualifiedOffer: Math.max(0, cohort.forecastFixtures - sourceFixtures.size),
+            priorFixtureConflicts: [...sourceFixtures].filter(id => fixtures.has(id)).length, searchLimited: cohort.searchLimited };
+          if (stored.closed.has(band) || stored.publishedHours.get(band)?.has(slot.hourAt)) result = { ...result, reason: "already-published" };
+          else if (bestSlipPublicationHour(checkedAt).hourAt === slot.hourAt && oddsEnabled()) {
+            const found = buildHourlyBestSlips(day, band, bestSlipAppendBatchSize, checkedAt, {
+              selections: eligible,
+              shouldContinue: () => bestSlipPublicationHour(now()).hourAt === slot.hourAt,
+            }, scheduledBandReservations(stored.bandCombinations, band), undefined, { scheduled: true });
+            result = { ...result, searchLimited: cohort.searchLimited || found.searchLimited, feasibleBeforeAllocation: found.slips.length,
+              selected: found.slips.length, search: found.searchDiagnostics };
+            if (found.slips.length) {
+              const append = await store.append({ day, oddsBand: band, hourAt: slot.hourAt, slips: found.slips, scheduled: true,
+                verifyPublicOdds, searchLimited: result.searchLimited, partialCoverage: cohort.partialCoverage });
+              result = { ...result, published: append.appended, reason: append.status === "published"
+                ? append.appended === found.slips.length ? "published" : "partially-published"
+                : append.status === "full" || append.status === "already-published" ? "already-published"
+                  : append.status === "stale" ? "unavailable" : "eligibility-recheck" };
+            } else {
+              result = { ...result, reason: result.searchLimited ? "search-limited" : eligible.length ? "no-eligible-slip"
+                : cohort.forecastFixtures && !sourceFixtures.size ? "no-eligible-prices" : "no-eligible-fixtures" };
+            }
+          }
+        }
+      } catch {
+        result = { ...result, reason: "unavailable" };
+      }
+      try { await record(database, slot.hourAt, result); }
+      catch {
+        try { await record(database, slot.hourAt, result); }
+        catch { result = { ...result, reason: result.published ? result.reason : "unavailable" }; }
+      }
+      results.push(result);
+    }
+    return results;
+  }
 
   async function publishDay(day: ReportingDate, asOf: UtcInstant, slot: ReturnType<typeof bestSlipPublicationHour>): Promise<DailySlipPublicationResult> {
     const bandResults = new Map<BestSlipOddsBand, BandPublicationResult>();
@@ -322,6 +391,16 @@ export function createDailySlipPublisher({ database, competitionIds, verifyPubli
       const asOf = utcInstantFromEpochMilliseconds(now()), slot = bestSlipPublicationHour(asOf);
       if (requestedHour !== undefined && requestedHour !== slot.hourAt) return { day: slot.day, status: "unavailable" };
       if (!oddsEnabled()) return { day: slot.day, status: "odds-unavailable" };
+
+      if (scheduled) {
+        const bandResults: BandPublicationResult[] = [];
+        for (const day of scheduledBestSlipDays(asOf)) bandResults.push(...await publishScheduledDay(day, asOf, slot));
+        const newSlips = bandResults.reduce((sum, { published }) => sum + published, 0);
+        const status = newSlips ? "published" : bandResults.some(({ reason }) => reason === "unavailable") ? "unavailable"
+          : bandResults.some(({ reason }) => reason === "already-published") ? "already-published" : "no-qualifying";
+        return { day: goalHintBusinessDay(asOf), status, newSlips, newBands: bandResults.filter(({ published }) => published > 0).length,
+          searchLimited: bandResults.some(({ searchLimited }) => searchLimited), bandResults };
+      }
 
       const results: DailySlipPublicationResult[] = [];
       for (const day of bestSlipActivePublicationDays(asOf)) {

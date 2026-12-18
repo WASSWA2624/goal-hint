@@ -24,7 +24,10 @@ export const walletKinds = ["topup", "overpayment", "purchase", "renewal", "reve
 export type WalletKind = (typeof walletKinds)[number];
 /** A ledger row as members and the owner see it; actor is a role, never an identity. */
 export type WalletEntryView = Readonly<{ id: string; kind: WalletKind; amountUgx: number; balanceAfter: number; createdAt: string;
-  actor: "admin" | "member" | "system"; note: string | null; payment: string | null; period: string | null }>;
+  actor: "admin" | "member" | "system"; note: string | null; payment: string | null; period: string | null;
+  sourcePayment?: Readonly<{ purpose: string; status: string; currency: "UGX"; provider: string | null;
+    transactionRef: string | null; amountUgx: number | null; submittedAt: string; decidedAt: string | null;
+    receipts: readonly Readonly<{ provider: string; reference: string; amountUgx: number | null; receivedAt: string | null }>[] }> }>;
 /** What a member sees of their credit: the balance, auto-renewal and recent history. */
 export type CreditView = Readonly<{ balanceUgx: number; availableBalanceUgx: number; autoRenew: boolean; autoRenewPlanId: string | null;
   history: readonly WalletEntryView[] }>;

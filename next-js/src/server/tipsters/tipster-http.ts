@@ -6,6 +6,7 @@ import { memberCookieName } from "../members/member-sessions.ts";
 import { flutterwaveCheckoutOrigin } from "../members/flutterwave-navigation.ts";
 import { TipsterError } from "./tipster-service.ts";
 import { viewerContentAccessFromRequest } from "../members/viewer-access.ts";
+import { isMemberAdminPhone } from "../members/member-admin.ts";
 
 function errorResponse(error: unknown) {
   if (error instanceof TipsterError) return json({ error: error.code, message: error.message },
@@ -23,6 +24,7 @@ export function createTipsterAccountHandlers(services: MemberServicesSource = ge
         const query = new URL(request.url).searchParams;
         if (scope === "application") return json(await resolved.tipsters.readApplication(member!.accountId));
         if (scope === "purchases") return json({ purchases: await resolved.tipsters.purchasedSlips(member!) });
+        if (scope === "bookmakers") return json({ items: await resolved.tipsters.searchBookmakers(member!.accountId, query.get("q") ?? "") });
         if (scope === "draft") {
           const access = await viewerContentAccessFromRequest(request);
           return json(await resolved.tipsters.readDraft(member!, query.get("id") ?? "", access.tier === "full"));
@@ -48,8 +50,13 @@ export function createTipsterAccountHandlers(services: MemberServicesSource = ge
       try {
         switch (body.action) {
           case "apply": return json(await resolved.tipsters.submitApplication(member!, body.application));
-          case "save-draft": return json(await resolved.tipsters.saveDraft(member!, body.draft, typeof body.id === "string" ? body.id : undefined));
-          case "publish": return json(await resolved.tipsters.publishDraft(member!, String(body.id ?? ""), body.confirmed === true));
+          case "save-draft": return json(await resolved.tipsters.saveDraft(member!, body.draft, typeof body.id === "string" ? body.id : undefined, body.codes));
+          case "publish": {
+            const access = await viewerContentAccessFromRequest(request);
+            return json(await resolved.tipsters.publishDraft(member!, String(body.id ?? ""), body.confirmed === true, access.tier === "full"));
+          }
+          case "bookmaker-codes": return json(await resolved.tipsters.manageBookmakerCodes(member!.accountId, String(body.code ?? ""), body.codes,
+            member!.administrator && isMemberAdminPhone(member!.phone)));
           case "delete-draft": return json(await resolved.tipsters.deleteDraft(member!, String(body.id ?? "")));
           case "request-payout": return json(await resolved.tipsters.requestPayout(member!, body.amountUgx));
           case "check-purchase": return json(await resolved.tipsters.checkPurchase(member!, String(body.code ?? "")));
@@ -66,14 +73,21 @@ export function createTipsterAccountHandlers(services: MemberServicesSource = ge
 export function createTipsterSlipFeedHandler(services: MemberServicesSource = getMemberServices) {
   return async (request: Request): Promise<Response> => {
     try {
-      const { tipsters } = await services();
+      const { tipsters, sessions, config } = await services();
       if (!tipsters) return json({ message: "Tipster slips are unavailable." }, 503);
       const query = new URL(request.url).searchParams;
-      const before = query.get("before");
-      const page = await tipsters.publicFeed({ search: query.get("q") ?? "", periodDays: Number(query.get("period") ?? 30),
+      const before = query.get("before"), rawFilters = query.get("filters");
+      if (rawFilters && rawFilters.length > 3000) return json({ message: "Invalid tipster filters." }, 400);
+      let filters: unknown;
+      try { filters = rawFilters ? JSON.parse(rawFilters) : {}; }
+      catch { return json({ message: "Invalid tipster filters." }, 400); }
+      const member = await sessions?.verify(readCookie(request, memberCookieName(config.production)), { touch: false });
+      const viewer = member && !member.blocked ? member : null;
+      const page = await tipsters.publicFeed({ search: query.get("q") ?? "", status: query.get("status") ?? "all", filters,
+        accountId: viewer?.accountId ?? null, signedIn: viewer !== null, admin: !!viewer?.administrator && isMemberAdminPhone(viewer.phone),
         sort: query.get("sort") ?? "recent", ...(before ? { cursor: before } : {}),
         ...(query.has("from") ? { from: query.get("from")! } : {}), ...(query.has("to") ? { to: query.get("to")! } : {}) });
-      return json(page);
+      return json({ ...page, signedIn: viewer !== null });
     } catch (error) { return errorResponse(error); }
   };
 }
@@ -101,9 +115,9 @@ export function createTipsterSlipReadHandler(services: MemberServicesSource = ge
       const resolved = await services();
       if (!resolved.tipsters || !resolved.sessions) return json({ message: "Tipster slips are unavailable." }, 503);
       const member = await resolved.sessions.verify(readCookie(request, memberCookieName(resolved.config.production)));
-      const query = new URL(request.url).searchParams, periodDays = Number(query.get("period") ?? 30);
-      const slip = await resolved.tipsters.readSlip(code, member?.blocked ? null : member?.accountId ?? null, !!member && !member.blocked, periodDays,
-        query.has("from") ? query.get("from")! : undefined, query.has("to") ? query.get("to")! : undefined);
+      const viewer = member && !member.blocked ? member : null;
+      const slip = await resolved.tipsters.readSlip(code, viewer?.accountId ?? null, viewer !== null,
+        !!viewer?.administrator && isMemberAdminPhone(viewer.phone), new URL(request.url).searchParams.get("summary") === "1");
       return json(slip);
     } catch (error) { return errorResponse(error); }
   };

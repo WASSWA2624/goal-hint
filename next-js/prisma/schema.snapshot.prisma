@@ -379,9 +379,25 @@ model PublishedSlip {
   appendBatch   DailyBestSlipAppendBatch? @relation(fields: [appendBatchId, publicationId], references: [id, publicationId], onDelete: Restrict, onUpdate: Restrict)
   legs          PublishedSlipLeg[]
   combination   DailyBestSlipCombination?
+  bookmakerCodes PublishedSlipBookmakerCode[]
 
   @@unique([publicationId, rank])
   @@index([appendBatchId, publicationId])
+}
+
+model DailyBestSlipBandRun {
+  eatDate          DateTime @db.Date
+  oddsBand         String   @db.VarChar(16)
+  slotAt           DateTime @db.DateTime(3)
+  checkedAt        DateTime @db.DateTime(3)
+  reason           String   @db.VarChar(48)
+  eligibleFixtures Int      @db.UnsignedInt
+  exactOffers      Int      @db.UnsignedInt
+  published        Int      @db.UnsignedInt
+  searchLimited    Boolean
+
+  @@id([eatDate, oddsBand, slotAt])
+  @@index([slotAt])
 }
 
 model DailyBestSlipCombination {
@@ -2093,6 +2109,8 @@ model TipsterProfile {
   accountId     String   @unique @db.Char(36)
   code          String   @unique @db.VarChar(32)
   createdAt     DateTime @db.DateTime(3)
+  publishingDisabledAt DateTime? @db.DateTime(3)
+  payoutsRestrictedAt DateTime? @db.DateTime(3)
   application   TipsterApplication @relation(fields: [applicationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   account       MemberAccount @relation(fields: [accountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   publicIdentity TipsterPublicIdentity?
@@ -2110,6 +2128,12 @@ model TipsterPublicIdentity {
   profile   TipsterProfile @relation(fields: [profileId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 }
 
+model RetiredTipsterIdentity {
+  publicId  String   @id @db.Char(6)
+  profileId String   @unique @db.Char(36)
+  retiredAt DateTime @db.DateTime(3)
+}
+
 // Draft JSON is mutable. Published terms and picks live in a separate append-only publication snapshot.
 model TipsterSlip {
   id         String   @id @db.Char(36)
@@ -2125,9 +2149,57 @@ model TipsterSlip {
   profile    TipsterProfile @relation(fields: [profileId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   publication TipsterSlipPublication?
   purchases  TipsterSlipPurchase[]
+  bookmakerCodes TipsterSlipBookmakerCode[]
 
   @@index([profileId, status, updatedAt])
   @@index([status, updatedAt])
+}
+
+model Bookmaker {
+  id            String    @id @db.Char(36)
+  name          String    @db.VarChar(100)
+  shortName     String?   @db.VarChar(32)
+  logoKey       String?   @unique @db.VarChar(48)
+  active        Boolean   @default(true)
+  createdAt     DateTime  @db.DateTime(3)
+  updatedAt     DateTime  @db.DateTime(3)
+  names         BookmakerName[]
+  tipsterCodes  TipsterSlipBookmakerCode[]
+  goalHintCodes PublishedSlipBookmakerCode[]
+
+  @@index([active, name, id])
+}
+
+model BookmakerName {
+  nameKey     String    @id @db.VarChar(150)
+  bookmakerId String   @db.Char(36)
+  bookmaker   Bookmaker @relation(fields: [bookmakerId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@index([bookmakerId])
+}
+
+model TipsterSlipBookmakerCode {
+  slipId      String   @db.Char(36)
+  bookmakerId String   @db.Char(36)
+  code        String   @db.VarChar(128)
+  updatedAt   DateTime @db.DateTime(3)
+  slip        TipsterSlip @relation(fields: [slipId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  bookmaker   Bookmaker @relation(fields: [bookmakerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([slipId, bookmakerId])
+  @@index([bookmakerId])
+}
+
+model PublishedSlipBookmakerCode {
+  slipId      String   @db.Char(64)
+  bookmakerId String   @db.Char(36)
+  code        String   @db.VarChar(128)
+  updatedAt   DateTime @db.DateTime(3)
+  slip        PublishedSlip @relation(fields: [slipId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  bookmaker   Bookmaker @relation(fields: [bookmakerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([slipId, bookmakerId])
+  @@index([bookmakerId])
 }
 
 model TipsterSlipPublication {

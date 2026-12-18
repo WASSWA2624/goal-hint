@@ -178,6 +178,9 @@ export function WalletHistory({ locale, credit }: { locale: string; credit: Cred
         <p><CreditChange data-credit-change={entry.amountUgx < 0 ? "out" : "in"}>{formatCreditChange(entry.amountUgx)}</CreditChange>
           {" · "}{m.text("credit.balanceAfter", { amount: m.number(entry.balanceAfter) })}</p>
         {(entry.payment || entry.note) && <p>{[entry.payment, entry.note].filter(Boolean).join(" · ")}</p>}
+        {entry.sourcePayment?.purpose === "topup" && (entry.sourcePayment.receipts.length
+          ? entry.sourcePayment.receipts.map(({ provider, reference }) => <p key={`${provider}:${reference}`}>{reference} · {provider}</p>)
+          : entry.sourcePayment.transactionRef && <p>{entry.sourcePayment.transactionRef}{entry.sourcePayment.provider ? " · " + entry.sourcePayment.provider : ""}</p>)}
         <AccountFine><time dateTime={entry.createdAt}>{formatPeriodEnd(new Date(entry.createdAt))}</time></AccountFine>
       </>} />
   </div>;

@@ -4,7 +4,8 @@ import test from "node:test";
 import { paidDatabase } from "./helpers/paid-database.mjs";
 import { MysqlServerUnavailableError } from "./helpers/mysql-instance.mjs";
 import { createAuthenticatedTestSessions } from "./helpers/member-fixtures.mjs";
-import { createCheckout } from "../src/server/members/checkout.ts";
+import { allocateCheckout, createCheckout } from "../src/server/members/checkout.ts";
+import { walletHistory } from "../src/server/members/wallet.ts";
 import { createFlutterwaveWebhookHandler } from "../src/server/members/flutterwave-http.ts";
 import { createFlutterwaveClient } from "../src/server/members/flutterwave.ts";
 import { createSettingsService } from "../src/server/members/settings.ts";
@@ -59,6 +60,35 @@ test("checkout accounting and concurrent receipt reconciliation on real MySQL", 
     await reviewWarnings(id, claim);
     return act(id, { action: "verify-receipt", ...verification(detail, claim, amountUgx) });
   }
+
+  await t.test("manual top-up credits the verified amount once and rolls back an interrupted allocation", async () => {
+    const who = await member();
+    const request = await seedLegacyCheckout(database, { who, at: new Date(now()), purpose: "topup", amountUgx: 6500 });
+    assert.equal((await verify(request.id, 6500)).ok, true);
+    const history = () => database.query(tx => walletHistory(tx, who.accountId));
+    assert.deepEqual(await history(), []);
+    await assert.rejects(database.transaction(async tx => {
+      await lockMemberAccount(tx, who.accountId);
+      const row = await tx.paymentSubmission.findUniqueOrThrow({ where: { id: request.id } });
+      assert.equal((await allocateCheckout(tx, row, new Date(now()), "reviewer")).ok, true);
+      throw new Error("simulated failure before commit");
+    }), /simulated failure before commit/u);
+    assert.deepEqual(await history(), []);
+    const approvals = await Promise.all([act(request.id, { action: "approve-checkout" }), act(request.id, { action: "approve-checkout" })]);
+    assert.ok(approvals.every(result => result.ok));
+    const [entry, duplicate] = await history();
+    assert.equal(duplicate, undefined);
+    assert.equal(entry.amountUgx, 6500);
+    assert.equal(entry.balanceAfter, 6500);
+    assert.equal(entry.sourcePayment.currency, "UGX");
+    assert.equal(entry.sourcePayment.purpose, "topup");
+    assert.equal(entry.sourcePayment.status, "approved");
+    assert.equal(entry.sourcePayment.receipts[0].reference, request.transactionId);
+    const cancelled = await seedLegacyCheckout(database, { who, at: new Date(now()), purpose: "topup", status: "cancelled" });
+    assert.equal((await act(cancelled.id, { action: "approve-checkout" })).ok, false);
+    assert.equal((await history()).length, 1);
+    assert.equal(await database.query(tx => tx.accessCode.count({ where: { accountId: who.accountId } })), 0);
+  });
 
   await t.test("Flutterwave links and verified payments remain idempotent across status changes and concurrent callbacks", async () => {
     const who = await member(), other = await member(), selection = select({ method: "flw" });

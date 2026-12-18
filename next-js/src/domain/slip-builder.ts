@@ -656,10 +656,10 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
     if (!hasRequestedForecast) excludedMissingForecast++;
     if (missingOdds && !qualifying.has(record.fixtureId)) excludedMissingOdds++;
   }
-  const chronologicalKickoffs = options.chronologicalKickoffs === true && !options.editorial;
+  const chronologicalKickoffs = options.chronologicalKickoffs === true;
   const groupByKickoff = options.groupByKickoff === true && !options.editorial;
   const generationPriority = options.generationPriority === true && !options.editorial;
-  const candidateOrder = options.kickoffFirst ? (left: Candidate, right: Candidate) =>
+  const candidateOrder = options.kickoffFirst || chronologicalKickoffs && !!options.editorial ? (left: Candidate, right: Candidate) =>
     left.selection.kickoffAt - right.selection.kickoffAt || compareCandidates(left, right) : compareCandidates;
   candidates.sort(candidateOrder);
   if (options.editorial?.order) {
@@ -1017,32 +1017,33 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
       reuseFixtures: criteria.reuse,
       slipIdentity: ({ id }) => id,
       maximumSlips: criteria.slips,
+      ...(shouldContinue && { hasTime: shouldContinue }),
       buildBest: (pool, anchorStart, throughExclusive, seenSlipIdentities) => {
-      const maximumDepth = Math.min(maximumSelections, new Set(pool.map(({ selection }) => selection.fixtureId)).size);
-      if (maximumDepth < criteria.teamsMin) return {};
-      if (retainedSelectionLimit < criteria.teamsMin) {
-        exhausted = true;
-        searchLimited = true;
-        return { searchLimited: true, stop: true };
-      }
-      retained.length = 0;
-      retainedSelections = 0;
-      retainedPriceGroups?.clear();
-      diversified.length = 0;
-      diversifiedFixtures.clear();
-      fewestLaterLegs = Infinity;
-      const bounds = completionBounds(pool);
-      const borrowThrough = throughExclusive > anchorStart + slipKickoffIntervalMs
-        ? anchorStart + slipKickoffIntervalMs - 1 : undefined;
-      for (let count = criteria.teamsMin; count <= maximumDepth && !exhausted; count++) {
-        enumerate(pool, bounds, 0, count, 1n, false, 0, 1, borrowThrough);
-      }
-      const slip = select(1, seenSlipIdentities)[0];
-      if (slip) retainedSelectionLimit -= slip.selections.length;
-      return { ...(slip ? { slip } : {}), searchLimited, stop: exhausted };
+        if (retainedSelectionLimit < criteria.teamsMin) return { searchLimited: true, stop: true };
+        retained.length = 0;
+        retainedSelections = 0;
+        retainedPriceGroups?.clear();
+        diversified.length = 0;
+        diversifiedFixtures.clear();
+        fewestLaterLegs = Infinity;
+        const inWindow = new Set(pool);
+        const ordered = sameBookmaker ? candidateGroups.map(group => group.filter(candidate => inWindow.has(candidate))) : [pool];
+        const borrowThrough = throughExclusive > anchorStart + slipKickoffIntervalMs
+          ? anchorStart + slipKickoffIntervalMs - 1 : undefined;
+        for (const windowCandidates of ordered) {
+          const depth = Math.min(maximumSelections, new Set(windowCandidates.map(({ selection }) => selection.fixtureId)).size);
+          if (depth < criteria.teamsMin || exhausted) continue;
+          const bounds = completionBounds(windowCandidates, options.editorial?.allowMixedBookmakers);
+          for (let count = criteria.teamsMin; count <= depth && !exhausted; count++) {
+            enumerate(windowCandidates, bounds, 0, count, 1n, false, 0, 1, borrowThrough);
+          }
+        }
+        const slip = select(1, seenSlipIdentities)[0];
+        if (slip) retainedSelectionLimit -= slip.selections.length;
+        return { ...(slip ? { slip } : {}), searchLimited, stop: exhausted };
       },
     });
-    searchLimited ||= result.searchLimited;
+    searchLimited ||= result.searchLimited || result.timedOut;
     return result.slips.map(({ slip }) => slip);
   }
   if (!chronologicalKickoffs) search();

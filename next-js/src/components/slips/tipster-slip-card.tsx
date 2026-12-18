@@ -1,0 +1,184 @@
+"use client";
+
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import styled from "styled-components";
+import { Button, ButtonLink, TextInput, TextLink } from "@/components/ui/controls";
+import { CriteriaDialog } from "@/components/ui/criteria-dialog";
+import { CalendarIcon, LockIcon, ShareIcon, StarIcon } from "@/components/ui/icons";
+import { Stack } from "@/components/ui/layout";
+import { useCopyFeedback } from "@/components/ui/use-copy-feedback";
+import { memberAuthPath } from "@/domain/member-navigation";
+import { bestSlipsHref } from "@/domain/navigation";
+import type { SlipBookmakerCodeView } from "@/domain/bookmaker-codes";
+import type { TipsterFeedStatus } from "@/domain/tipster-feed";
+import { SlipCardSummary } from "./slip-card";
+import { SlipBookmakerCodesDialog } from "./slip-bookmaker-codes";
+import { TipsterSlipSelectionRow, type TipsterSlipSelectionView } from "./tipster-slip-selection-row";
+
+export type TipsterCardData = {
+  code: string; tipsterNickname: string; tipsterCode: string; joinedAt: string; publishedAt: string; priceUgx: number;
+  totalOdds: number | null; averageProbability: number | null; selectionCount: number; status: Exclude<TipsterFeedStatus, "all">;
+  performance: { published: number; won: number; settledCount: number; winRate: number | null; rating: number | null };
+  locked: boolean; purchaseRequired: boolean; paymentStatus: string | null; own: boolean; shareable: boolean;
+  canManageCodes: boolean; codeCount?: number | null;
+};
+type Detail = TipsterCardData & { selections: TipsterSlipSelectionView[] | null; codes: SlipBookmakerCodeView[] | null };
+type Payment = { message?: string; status?: string; checkoutUrl?: string | null };
+const money = (value: number) => "UGX " + new Intl.NumberFormat("en-UG", { maximumFractionDigits: 0 }).format(value);
+
+export async function readTipsterSlip(code: string, signal?: AbortSignal, summary = false): Promise<Detail> {
+  const response = await fetch("/api/tipster-slips/" + encodeURIComponent(code) + (summary ? "?summary=1" : ""),
+    { cache: "no-store", ...(signal && { signal }) });
+  if (!response.ok) throw new Error("This slip is unavailable.");
+  return response.json();
+}
+
+async function postAction(body: Record<string, unknown>) {
+  const response = await fetch("/api/account/tipster", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const result = await response.json() as Payment;
+  if (!response.ok) throw new Error(result.message ?? "Unable to complete this request.");
+  return result;
+}
+
+const Header = styled.div`
+  display: grid; min-inline-size: 0; gap: var(--gh-spacing-0_5); padding: var(--gh-spacing-1_5);
+  strong { overflow-wrap: anywhere; }
+`;
+const Performance = styled.div`
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--gh-spacing-0_5) var(--gh-spacing-2);
+  color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-caption);
+  > span { display: inline-flex; gap: var(--gh-spacing-0_5); align-items: center; }
+`;
+const Actions = styled.div`
+  display: flex; justify-content: flex-end; gap: var(--gh-spacing-1); padding: var(--gh-spacing-1) var(--gh-spacing-1_5);
+  @media (max-width: ${({ theme }) => theme.viewport[40]}) { > :is(button, a) { flex: 1; } }
+`;
+const PaymentRoutes = styled.fieldset`
+  display: grid; gap: var(--gh-spacing-1); border: 0; padding: 0; margin: 0;
+  label { display: flex; align-items: center; gap: var(--gh-spacing-2); min-block-size: var(--form-control-height); }
+`;
+
+function OwnerShare({ href }: { href: string }) {
+  const { copy, status } = useCopyFeedback(typeof window === "undefined" ? href : window.location.origin + href, 2_000);
+  return <Button type="button" variant="quiet" aria-label="Copy share link" onClick={() => void copy()}>
+    <ShareIcon />{status && <span role="status">{status === "copied" ? "Copied" : "Copy failed"}</span>}
+  </Button>;
+}
+
+export function TipsterSlipCard({ slip, locale, signedIn, onRefresh }: {
+  slip: TipsterCardData; locale: string; signedIn: boolean; onRefresh: () => void;
+}) {
+  const [detail, setDetail] = useState<Detail | null>(null), [expanded, setExpanded] = useState(false);
+  const [payment, setPayment] = useState(false), [codes, setCodes] = useState<"copy" | "manage" | null>(null);
+  const [payer, setPayer] = useState("registered"), [busy, setBusy] = useState(false), [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const request = useRef<AbortController | null>(null);
+  const paymentId = useId();
+  const card = detail?.locked === slip.locked || !slip.locked ? detail ?? slip : slip;
+  const shareHref = bestSlipsHref(locale) + "?source=tipster&tipster=" + slip.tipsterCode + "&slip=" + slip.code;
+  const average = card.averageProbability;
+  const status = card.status;
+  const outcome = status === "won" || status === "lost" ? status : status === "pending" ? "pending" : "void";
+  useEffect(() => () => request.current?.abort(), []);
+
+  async function loadDetail() {
+    request.current?.abort();
+    const active = new AbortController();
+    request.current = active;
+    setLoading(true); setError(null);
+    try {
+      const fresh = await readTipsterSlip(slip.code, active.signal);
+      if (active.signal.aborted) return null;
+      setDetail(fresh);
+      return fresh;
+    } catch (issue) {
+      if (!active.signal.aborted) { setDetail(null); setError(issue instanceof Error ? issue.message : "Unable to load this slip."); }
+      return null;
+    } finally { if (!active.signal.aborted) setLoading(false); }
+  }
+
+  function toggle(open: boolean) {
+    setExpanded(open);
+    if (open) void loadDetail();
+  }
+  async function openCodes(mode: "copy" | "manage") {
+    const fresh = await loadDetail();
+    if (fresh && !fresh.locked && (mode === "copy" ? fresh.codes?.length : fresh.canManageCodes)) setCodes(mode);
+  }
+  async function buy(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true); setError(null);
+    const fields = new FormData(event.currentTarget);
+    try {
+      const result = await postAction({ action: "buy-slip", code: slip.code, requestKey: crypto.randomUUID(), payerRoute: payer,
+        ...(payer === "alternate" ? { alternatePhone: fields.get("alternatePhone") } : {}), confirmed: fields.get("confirm") === "on" });
+      if (result.checkoutUrl) { window.location.assign(result.checkoutUrl); return; }
+      const fresh = await loadDetail();
+      if (fresh && !fresh.locked) { setPayment(false); onRefresh(); }
+    } catch (issue) { setError(issue instanceof Error ? issue.message : "Unable to begin this payment."); }
+    finally { setBusy(false); }
+  }
+  async function checkPayment() {
+    setBusy(true); setError(null);
+    try {
+      await postAction({ action: "check-purchase", code: slip.code });
+      const fresh = await loadDetail();
+      if (fresh && !fresh.locked) { setPayment(false); onRefresh(); }
+    } catch (issue) { setError(issue instanceof Error ? issue.message : "Unable to check payment status."); }
+    finally { setBusy(false); }
+  }
+
+  const bookingCount = card.locked ? 0 : detail?.codes?.length ?? card.codeCount ?? 0;
+  const review = card.paymentStatus === "pending";
+  const action = card.locked
+    ? signedIn && (card.purchaseRequired || review) ? <Button type="button" onClick={() => { setError(null); setPayment(true); }}>
+      <LockIcon />{review ? "Payment Under Review" : "Unlock Slip – " + money(card.priceUgx)}</Button>
+      : <ButtonLink href={memberAuthPath("login", shareHref)}><LockIcon />{card.priceUgx ? "Sign in to unlock" : "Sign in to view free slip"}</ButtonLink>
+    : card.canManageCodes ? <Button type="button" variant="secondary" disabled={loading} onClick={() => void openCodes("manage")}>Manage Bookmaker Codes</Button>
+      : bookingCount > 0 ? <Button type="button" variant="secondary" disabled={loading} onClick={() => void openCodes("copy")}>Copy Slip Codes</Button> : null;
+  const { performance } = card;
+  const time = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Kampala", day: "2-digit", month: "short", year: "numeric" });
+  return <>
+    <SlipCardSummary totalOdds={card.totalOdds === null ? "Unavailable" : card.totalOdds.toFixed(2)} averageProbability={average}
+      selectionCount={card.selectionCount} index={0} locale={locale} publishedAt={Date.parse(card.publishedAt)}
+      status={status} outcome={outcome} showRank={false} showNumber={false} collapsible={!card.locked} expanded={expanded}
+      onExpandedChange={toggle} headerAction={card.own && card.shareable ? <OwnerShare href={shareHref} /> : null}
+      leadingContent={<Header><strong>{card.tipsterCode} - {card.tipsterNickname}</strong>
+        <Performance aria-label="Tipster performance over the last 30 days">
+          <span><CalendarIcon /><time dateTime={card.joinedAt}>{time.format(new Date(card.joinedAt))}</time></span>
+          <span><StarIcon />{performance.rating === null ? "No rating" : performance.rating.toFixed(1) + "/10"}</span>
+          <span>{performance.published} slips · 30d</span><span>{performance.won} won</span>
+          {performance.winRate !== null && <span>{performance.winRate}% · {performance.settledCount} settled</span>}
+          {performance.winRate === null && <span>0 settled</span>}
+        </Performance>
+      </Header>}
+      afterMetadata={action || error && !payment ? <Actions>{action}{error && !payment && <small role="alert">{error}</small>}</Actions> : null}>
+      {expanded && loading && <p role="status">Loading selections…</p>}
+      {expanded && !card.locked && detail?.selections && <ol data-slip-selections aria-label="Slip selections">
+        {detail.selections.map((selection, index) => <TipsterSlipSelectionRow key={selection.fixtureId} selection={selection} position={index + 1}
+          locale={locale} showForecastProbability />)}</ol>}
+    </SlipCardSummary>
+    {payment && <CriteriaDialog id={paymentId} open locale={locale} title={review ? "Payment Under Review" : "Unlock Slip"}
+      closeLabel="Close payment" onCancel={() => { if (!busy) { setPayment(false); setError(null); } }} busy={busy} hideFooter footer={null}>
+      {review ? <Stack $gap="sm"><p role="status">Waiting for provider confirmation.</p>
+        <Button type="button" disabled={busy} onClick={() => void checkPayment()}>{busy ? "Checking…" : "Check payment status"}</Button>
+      </Stack> : <form onSubmit={buy}><Stack $gap="sm">
+        <PaymentRoutes><legend>Pay with</legend>
+          <label><input type="radio" name="payerRoute" checked={payer === "registered"} onChange={() => setPayer("registered")} />Registered account phone</label>
+          <label><input type="radio" name="payerRoute" checked={payer === "alternate"} onChange={() => setPayer("alternate")} />Another phone number</label>
+        </PaymentRoutes>
+        {payer === "alternate" && <TextInput name="alternatePhone" label="Mobile Money phone" type="tel" inputMode="tel" autoComplete="tel" required />}
+        <label><input type="checkbox" name="confirm" required /> I have reviewed the purchase and agree to the <TextLink href="/en/terms">Terms</TextLink>.</label>
+        <Button type="submit" disabled={busy}>{busy ? "Opening secure checkout…" : "Pay " + money(card.priceUgx)}</Button>
+      </Stack></form>}
+      {error && <p role="alert">{error}</p>}
+    </CriteriaDialog>}
+    {codes && detail && !card.locked && !detail.locked && <SlipBookmakerCodesDialog key={codes} initial={detail.codes ?? []} locale={locale} onClose={() => setCodes(null)}
+      {...(codes === "manage" && { onSave: async (entries: SlipBookmakerCodeView[]) => {
+        await postAction({ action: "bookmaker-codes", code: slip.code, codes: entries.map(({ id, code }) => ({ bookmakerId: id, code })) });
+        await loadDetail();
+        onRefresh();
+      } })} />}
+  </>;
+}

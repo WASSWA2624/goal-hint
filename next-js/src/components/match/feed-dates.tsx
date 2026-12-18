@@ -96,10 +96,13 @@ const DateNavigation = styled.nav`
     > [data-date-strip-days], > [data-date-strip-arrow] { display: none; }
     ${media.belowDesktop} {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) auto auto;
+      grid-template-columns: max-content auto auto;
       align-items: start;
       > [data-date-strip-leading] { margin-block-start: 0; }
     }
+  }
+  &[data-compact-date-controls]:not(:has(> [data-date-strip-leading])) {
+    display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center;
   }
   &[data-feed-toolbar] {
     > [data-searchable-select] {
@@ -208,20 +211,17 @@ const CalendarButton = styled.button`
     }
   }
   [data-compact-date-controls] & {
-    display: flex; align-items: center; justify-content: flex-start; gap: var(--gh-spacing-1); inline-size: auto; min-inline-size: var(--gh-size-24);
+    display: flex; align-items: center; justify-content: flex-start; gap: var(--gh-spacing-1_5); inline-size: var(--gh-size-32); min-inline-size: var(--gh-size-32);
     padding-inline: var(--gh-spacing-1_5); text-align: start;
-    > svg { flex: none; font-size: var(--gh-size-6); }
+    > svg { flex: none; font-size: var(--gh-size-4); }
     > [data-date-control-copy] {
-      display: grid; align-self: center; align-content: space-between; block-size: var(--gh-size-6); min-inline-size: 0;
-      gap: 0; line-height: 1;
+      align-self: center; min-inline-size: 0; white-space: nowrap; line-height: var(--gh-leading-label);
+      font-size: var(--gh-font-secondary); font-variant-numeric: tabular-nums;
     }
-    > [data-date-control-copy] > b { font-size: var(--gh-font-caption); font-weight: ${({ theme }) => theme.typography.weight.medium}; line-height: 1; }
-    > [data-date-control-copy] > small { color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-micro); font-weight: ${({ theme }) => theme.typography.weight.medium}; line-height: 1; white-space: nowrap; }
   }
   ${media.belowDesktop} {
     [data-compact-date-controls] & {
-      inline-size: auto; min-inline-size: var(--gh-size-24); max-inline-size: 100%; padding-inline: var(--gh-spacing-1_5);
-      > [data-date-control-copy] { display: grid; }
+        inline-size: var(--gh-size-32); min-inline-size: var(--gh-size-32); padding-inline: var(--gh-spacing-1_5);
     }
   }
   ${media.hover} { &:hover:not([aria-expanded="true"]) { background: ${({ theme }) => theme.color.fieldHover}; } }
@@ -392,8 +392,9 @@ export function DateStrip({ locale, today, from, to, hrefForDay, onDatesChange, 
     : startDate !== endDate ? messages.text("feed.date.rangeCurrent", { range: messages.reportingDateSpan(startDate, endDate) })
       : messages.text("feed.date.rangeOpen");
   const startParts = messages.reportingDayParts(startDate), endParts = messages.reportingDayParts(endDate);
-  const compactDate = startDate === endDate ? `${startParts.day} ${startParts.month}`
-    : `${startParts.day} ${startParts.month} – ${endParts.day} ${endParts.month}`;
+  const compactStart = `${startDate.slice(-2)} ${startParts.month.slice(0, 3)}`;
+  const compactEnd = `${endDate.slice(-2)} ${endParts.month.slice(0, 3)}`;
+  const compactDate = startDate === endDate ? `${compactStart} ${startDate.slice(0, 4)}` : `${compactStart} - ${compactEnd}`;
   return <><DateNavigation data-feed-toolbar={toolbar ? "" : undefined} data-date-navigation-row={showDay ? "" : undefined}
     data-compact-date-controls={compactControls ? "" : undefined}
     aria-label={label ?? messages.text("feed.date.days")}>
@@ -423,7 +424,9 @@ export function DateStrip({ locale, today, from, to, hrefForDay, onDatesChange, 
       aria-haspopup="dialog" aria-expanded={calendarOpen} aria-controls={calendarOpen ? calendarId : undefined}
       onClick={event => { event.currentTarget.focus({ preventScroll: true }); setCalendarOpen(true); }}
       aria-description={!toolbar && filters && selected ? messages.reportingDate(selected) : undefined}
-      aria-label={calendarLabel} title={toolbar ? calendarLabel : undefined}>
+      aria-label={compactControls ? `${label ?? messages.text("feed.date.rangeOpen")} · ${selected ? messages.reportingDate(selected)
+        : `${messages.reportingDate(startDate)} - ${messages.reportingDate(endDate)}`}` : calendarLabel}
+      title={toolbar ? calendarLabel : undefined}>
       {compactControls ? <CalendarIcon strokeWidth={1.5} /> : showDay ? <Icon strokeWidth={1.5}>
         <rect x="3" y="5" width="18" height="17" />
         <path d="M7 2v5M17 2v5" />
@@ -432,7 +435,7 @@ export function DateStrip({ locale, today, from, to, hrefForDay, onDatesChange, 
           {messages.reportingDayParts(anchor).day}
         </text>
       </Icon> : <CalendarIcon strokeWidth={1.5} />}
-      {compactControls && <span data-date-control-copy><b>{messages.text("bestSlips.filters.dateLabel")}</b><small>{compactDate}</small></span>}
+      {compactControls && <span data-date-control-copy>{compactDate}</span>}
     </CalendarButton>
     {filters}
   </DateNavigation>

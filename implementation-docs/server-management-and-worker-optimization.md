@@ -124,3 +124,7 @@ The two six-minute windows around paired publication were 11:25–11:31 and 11:5
 | Due jobs / oldest age | 0 / none | 0 / none | 1 / 3 s |
 
 No sample recorded a current InnoDB row-lock wait. A live result poll applied four changes at 11:49 with 224 ms from provider receipt to database write. A subsequent four-change poll took 4,287 ms during the noon work. The candidate preserves the existing worker count, and these snapshots describe the observed windows. [Worker release and browser measurements](deployment-and-version-control.md#step-01-production-promotion).
+
+## Standalone Slips slot receipts
+
+With the pre-match batch disabled, the stored publisher runs once at every half-hour boundary under the existing launcher lock. Its paired odds refresh is still required when configured. Each slot checks five independent bands across the active 03:00 Kampala business day and next three days. The database records per-band reasons and candidate counts, including a blocked refresh. The 02:36 audit uses the closing business date for standalone runs and the civil date for staged batch logs.

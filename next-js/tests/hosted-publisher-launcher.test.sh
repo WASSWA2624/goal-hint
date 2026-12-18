@@ -65,7 +65,7 @@ expect() {
 printf '%s %s\n' "$football" "$publisher" > "$pairs"
 expect 0 "football $football, publisher $publisher" --check
 expect 78 "No reviewed publisher pair for football release $candidate" --check "$candidate"
-expect 0 "" slot
+expect 78 "private publisher runtime or profiles are unavailable" slot
 TEST_HMS="00 00 00" expect 78 "private publisher runtime or profiles are unavailable" slot
 expect 78 "private publisher runtime or profiles are unavailable" --recover-day 2026-12-07
 expect 64 "" --recover-day 2026-12-07 --apply-plan invalid
@@ -95,5 +95,10 @@ printf '%s\n' '{"day":"2026-12-07","status":"unavailable","unavailableReason":"d
 TEST_HMS="02 36 00" expect 1 '"outcome": "deadline"' --audit-window
 printf '%s\n' '{"day":"2026-12-07","status":"no-qualifying","stagedBandResults":[]}' >> "$publisher_root/private/publisher.log"
 TEST_HMS="02 36 00" expect 0 '"outcome": "no-qualifying"' --audit-window
+
+printf '%s\n' '{"bandResults":[{"day":"2026-12-06","band":"5-10","published":0,"reason":"odds-refresh-unavailable"}]}' > "$publisher_root/private/publisher.log"
+TEST_HMS="02 36 00" expect 1 '"outcome": "no-terminal-result"' --audit-window
+printf '%s\n' '{"bandResults":[{"day":"2026-12-06","band":"5-10","published":1,"reason":"published"}]}' >> "$publisher_root/private/publisher.log"
+TEST_HMS="02 36 00" expect 0 '"day": "2026-12-06", "outcome": "published"' --audit-window
 
 printf 'Hosted publisher launcher checks passed.\n'

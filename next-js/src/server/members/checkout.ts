@@ -12,7 +12,7 @@ import { receiptEvidenceValidation } from "../../domain/checkout-evidence.ts";
 import { checkoutNoticeKind } from "../../domain/account-notifications.ts";
 import { termsNotice } from "../../domain/terms-notice.ts";
 import { effectiveSubscriptionSettings, validBusinessReceiptEmail, type SubscriptionSettings } from "../../domain/subscription-settings.ts";
-import { validTopUp } from "../../domain/wallet.ts";
+import { validTopUp, walletRules } from "../../domain/wallet.ts";
 import type { AnalyticsConfig } from "../analytics/analytics-config.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import type { CheckoutPayerChallenge, MemberAccount, PaymentSubmission, Prisma } from "../generated/prisma/client.ts";
@@ -780,7 +780,8 @@ export async function allocateCheckout(tx: Tx, row: PaymentSubmission, at: Date,
   const received = receipts.reduce((sum, r) => sum + (r.amountUgx ?? 0), 0);
   const amounts = fundingAmounts(row.priceUgx, row.walletUgx, received);
   const added = row.purpose === "topup" ? received : amounts.excessUgx;
-  if (added > checkoutRules.maximumUgx || account.creditUgx - row.walletUgx + added > checkoutRules.maximumUgx)
+  if (amounts.excessUgx > walletRules.excessMaxUgx || added > checkoutRules.maximumUgx
+    || account.creditUgx - row.walletUgx + added > checkoutRules.maximumUgx)
     return fail("Verified funds remain unallocated for reconciliation because the resulting wallet would exceed the supported integer balance.");
   if (amounts.remainingUgx > 0) {
     await tx.paymentSubmission.update({ where: { id: row.id }, data: { status: "remaining", revision: { increment: 1 } } });
@@ -801,15 +802,16 @@ export async function allocateCheckout(tx: Tx, row: PaymentSubmission, at: Date,
     if (balances.availableReferralDays < row.referralDays) throw new Error("Reserved referral balance is unavailable.");
     await tx.referralCredit.create({ data: { id: randomUUID(), accountId: row.accountId, requestKey: `checkout:${row.id}`, days: -row.referralDays, kind: "redeem", createdAt: at } });
   }
-  const credit = row.purpose === "topup" ? received : amounts.excessUgx;
-  if (row.purpose === "topup") await appendWalletEntry(tx, row.accountId, { kind: "topup", amountUgx: row.priceUgx,
+  const topUp = row.purpose === "topup" ? Math.min(received, walletRules.topUpMaxUgx) : 0;
+  const extra = row.purpose === "topup" ? received - topUp : amounts.excessUgx;
+  if (topUp) await appendWalletEntry(tx, row.accountId, { kind: "topup", amountUgx: topUp,
     actor: "admin", at, paymentSubmissionId: row.id, requestKey: `checkout-topup:${row.id}` });
-  if (amounts.excessUgx) await appendWalletEntry(tx, row.accountId, { kind: "overpayment", amountUgx: amounts.excessUgx,
+  if (extra) await appendWalletEntry(tx, row.accountId, { kind: "overpayment", amountUgx: extra,
     actor: "admin", at, paymentSubmissionId: row.id, requestKey: `checkout-credit:${row.id}` });
   for (const receipt of receipts) await tx.paymentReceipt.update({ where: { id: receipt.id }, data: { allocatedSubmissionId: row.id, allocatedAt: at } });
   await tx.paymentSubmission.update({ where: { id: row.id }, data: { status: "approved", amountReceivedUgx: received, decidedAt: at, decidedBy: actor,
     rejectReason: null, rejectText: null, revision: { increment: 1 } } });
-  await paymentEvent(tx, row.id, "approved", actor, at, undefined, undefined, { receivedUgx: received, walletUgx: row.walletUgx, referralDays: row.referralDays, creditUgx: credit });
+  await paymentEvent(tx, row.id, "approved", actor, at, undefined, undefined, { receivedUgx: received, walletUgx: row.walletUgx, referralDays: row.referralDays, creditUgx: added });
   const last = await tx.accessCode.findFirst({ where: { accountId: row.accountId, revokedAt: null }, orderBy: { endsAt: "desc" }, select: { endsAt: true } });
   return { ok: true, value: { endsAt: last?.endsAt.toISOString() ?? null } };
 }

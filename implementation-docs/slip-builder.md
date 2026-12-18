@@ -1,6 +1,6 @@
 # Slip Builder
 
-Builder and staged Best Slips use the same generation priority. Builder evaluates the complete eligible cohort in the user's selected kickoff interval; staged daily publication searches the accepted 03:00–02:59 Kampala set independently for each odds band. Each selected result is ordered by combined win probability, exact total odds, fewer matches, then kickoff proximity. Unused qualifying fixtures remain candidates until allocated. User filters and existing daily, quote, access, uniqueness, model, and bounded-search rules still apply. [Shared ordering](../next-js/src/domain/slip-kickoff-flow.ts), [Builder selection](../next-js/src/domain/slip-builder.ts), [Best Slips selection](../next-js/src/domain/staged-best-slips.ts).
+Automatic results use the earliest qualifying half-hour kickoff pool, extending through successive windows with unused fixtures. Within a pool the selector ranks by combined probability, exact odds, fewer matches and kickoff proximity. Applied markets, probabilities, dates, prices and reuse still govern the Builder. Manual Tipster drafts can include one optional booking code per active registered bookmaker. [Shared ordering](../next-js/src/domain/slip-kickoff-flow.ts), [Builder selection](../next-js/src/domain/slip-builder.ts).
 
 ## Purpose and scope
 

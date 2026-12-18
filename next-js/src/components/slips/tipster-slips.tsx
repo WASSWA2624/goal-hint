@@ -1,238 +1,135 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import styled from "styled-components";
-import { Button, ButtonLink, SelectInput, TextInput, TextLink } from "@/components/ui/controls";
-import { Inline, Stack, Surface } from "@/components/ui/layout";
+import { Button, SelectInput } from "@/components/ui/controls";
 import { DateStrip } from "@/components/match/feed-dates";
+import { AppBrandBar } from "@/components/navigation/app-brand-bar";
+import { AppLoading } from "@/components/navigation/navigation-progress";
+import { SearchBar } from "@/components/ui/search-bar";
 import { PerformanceSummary } from "@/components/performance/performance-summary";
-import { addReportingDays, type ReportingDate } from "@/domain/calendar";
-import { memberAuthPath } from "@/domain/member-navigation";
+import { type ReportingDate } from "@/domain/calendar";
+import { bestSlipsHref } from "@/domain/navigation";
 import type { TipsterId } from "@/domain/tipster-id";
-import { CriteriaPanel, Note, SlipList, SlipStack } from "./slip-styles";
-import { media } from "@/styles/theme";
+import type { TipsterFeedStatus, TipsterFilters } from "@/domain/tipster-feed";
+import type { PerformanceSummaryCounts } from "@/domain/performance-summary";
+import { CriteriaPanel, SlipList, SlipStack } from "./slip-styles";
 import { UnderlinedTabs } from "@/components/ui/underlined-tabs";
-import { SlipCardSummary } from "./slip-card";
-import { TipsterSlipSelectionRow, type TipsterSlipSelectionView } from "./tipster-slip-selection-row";
-import { LockIcon } from "@/components/ui/icons";
+import { FiltersPanel } from "./best-slips-filter-styles";
+import { BestSlipsPagination } from "./best-slips-browse-presentation";
+import { TipsterFeedFilters } from "./tipster-feed-filters";
+import { TipsterSlipCard, readTipsterSlip, type TipsterCardData } from "./tipster-slip-card";
+import { getMemberSessionSnapshot, getServerMemberSessionSnapshot, subscribeMemberSession } from "@/components/members/member-session";
 
-type Slip = { code: string; tipsterNickname: string; tipsterCode: string; publishedAt: string; priceUgx: number;
-  totalOdds: number | null; selectionCount: number; status: string };
-type Performance = { tipsterNickname: string; tipsterCode: string; won: number; lost: number; settledCount: number;
-  winRate: number | null; averageTotalOdds: number | null; oddsSampleSize: number };
-type Page = { slips: Slip[]; performances: Performance[]; nextCursor: string | null };
-type Detail = Slip & { locked: boolean; purchaseRequired: boolean; selections: TipsterSlipSelectionView[] | null; paymentStatus?: string | null;
-  performance: { won: number; settledCount: number; winRate: number | null; averageTotalOdds: number | null; oddsSampleSize: number } };
-type SlipStatus = "all" | "won" | "lost" | "pending" | "void" | "cancelled";
-const money = (value: number) => `UGX ${new Intl.NumberFormat("en-UG", { maximumFractionDigits: 0 }).format(value)}`;
-const slipPresentation = (status: string) => {
-  switch (status) {
-    case "won": case "lost": return { status, outcome: status } as const;
-    case "void": case "cancelled": return { status, outcome: "void" } as const;
-    default: return { status: "pending", outcome: "pending" } as const;
-  }
-};
+type Result = { slips: TipsterCardData[]; statistics: PerformanceSummaryCounts; nextCursor: string | null; signedIn: boolean };
 
-const CardTop = styled.div`display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: var(--gh-spacing-2);`;
-const Identity = styled.div`display: grid; gap: var(--gh-spacing-0_5); min-inline-size: 0; strong { overflow-wrap: anywhere; }`;
-const Meta = styled.div`display: flex; flex-wrap: wrap; gap: var(--gh-spacing-1) var(--gh-spacing-3); color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-secondary);`;
 const SortControl = styled.div`
-  inline-size: var(--gh-size-44); min-inline-size: 0;
-  ${media.belowDesktop} { inline-size: var(--gh-size-32); }
+  inline-size: min(100%, var(--gh-size-48)); min-inline-size: 0;
+  select, option { white-space: nowrap; }
 `;
-const PerformanceToolbar = styled.div`
-  min-inline-size: 0;
-  [data-date-strip-calendar] { min-inline-size: 0; }
-  [data-date-control-copy] { flex: 1 1 auto; min-inline-size: 0; }
-  [data-date-control-copy] > small { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
-  ${media.phone} {
-    [data-date-strip-calendar] { gap: var(--gh-spacing-0_5); padding-inline: var(--gh-spacing-1); }
-    [data-date-strip-calendar] > svg { font-size: var(--gh-size-5); }
-    [data-date-control-copy] > b { display: none; }
-  }
-`;
-const DetailPanel = styled(Surface)`display: grid; gap: var(--gh-spacing-3);`;
-const RadioGroup = styled.fieldset`display: grid; gap: var(--gh-spacing-1_5); border: 0; padding: 0; margin: 0; legend { font-weight: ${({ theme }) => theme.typography.weight.bold}; margin-block-end: var(--gh-spacing-1); }
-  label { display: flex; align-items: center; gap: var(--gh-spacing-2); min-block-size: var(--form-control-height); }`;
 
-async function postAction(body: Record<string, unknown>) {
-  const response = await fetch("/api/account/tipster", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  const result = await response.json() as { message?: string };
-  if (!response.ok) throw new Error(result.message ?? "Unable to complete this request.");
-}
-
-export function SlipSourceSwitch({ tipsterSelected }: { tipsterSelected: boolean }) {
+export function SlipSourceSwitch({ tipsterSelected, locale = "en" }: { tipsterSelected: boolean; locale?: string }) {
+  const root = bestSlipsHref(locale);
   return <UnderlinedTabs label="Slip source" tabs={[
-    { href: "/en/slips?source=tipster", label: "Tipster Slips", active: tipsterSelected },
-    { href: "/en/slips?source=goalhint", label: "Goal Hint Slips", active: !tipsterSelected },
+    { href: root + "?source=tipster", label: "Tipster Slips", active: tipsterSelected },
+    { href: root + "?source=goalhint", label: "Goal Hint Slips", active: !tipsterSelected },
   ]} />;
 }
 
-export function TipsterSlips({ initialCode, initialTipsterId, locale, today }: { initialCode?: string; initialTipsterId?: TipsterId; locale: string; today: ReportingDate }) {
-  const [query, setQuery] = useState(initialTipsterId ?? ""), [dates, setDates] = useState(() => ({ from: addReportingDays(today, -29), to: today }));
-  const [sort, setSort] = useState("recent"), [status, setStatus] = useState<SlipStatus>("all");
-  const [page, setPage] = useState<Page | null>(null), [activeCode, setActiveCode] = useState(initialCode ?? null);
-  const [detail, setDetail] = useState<Detail | null>(null), [feedLoading, setFeedLoading] = useState(true);
-  const [detailLoading, setDetailLoading] = useState(Boolean(initialCode)), [error, setError] = useState<string | null>(null);
-  const [nextCursor, setNextCursor] = useState<string | null>(null), [payerRoute, setPayerRoute] = useState("registered");
-  const [paymentBusy, setPaymentBusy] = useState(false), [paymentError, setPaymentError] = useState<string | null>(null);
+export function TipsterSlips({ initialCode, initialTipsterId, locale, today }: {
+  initialCode?: string; initialTipsterId?: TipsterId; locale: string; today: ReportingDate;
+}) {
+  const [query, setQuery] = useState(initialTipsterId ?? ""), [search, setSearch] = useState(initialTipsterId ?? "");
+  const [dates, setDates] = useState({ from: today, to: today });
+  const [sort, setSort] = useState("recent"), [status, setStatus] = useState<TipsterFeedStatus>("all");
+  const [filters, setFilters] = useState<TipsterFilters>({}), [filterOpen, setFilterOpen] = useState(false);
+  const [result, setResult] = useState<{ identity: string; data: Result } | null>(null);
+  const [sharedResult, setShared] = useState<{ identity: string; code: string; data: TipsterCardData } | null>(null);
+  const [pending, setPending] = useState(true), [appending, setAppending] = useState(false);
+  const [error, setError] = useState<string | null>(null), [appendFailed, setAppendFailed] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const dialogId = useId(), request = useRef<AbortController | null>(null);
+  const refresh = useCallback(() => setRevision(value => value + 1), []);
+  const identity = useSyncExternalStore(subscribeMemberSession, getMemberSessionSnapshot, getServerMemberSessionSnapshot) ?? "";
+  const page = result?.identity === identity ? result.data : null;
+  const shared = sharedResult?.identity === identity && sharedResult.code === initialCode ? sharedResult.data : null;
+  const filterCount = Object.values(filters).filter(value => value !== undefined).length + Number(status !== "all");
 
   useEffect(() => {
-    let active = true;
-    const timer = setTimeout(() => {
-      setFeedLoading(true); setError(null);
-      const params = new URLSearchParams({ q: query, from: dates.from, to: dates.to, sort });
-      fetch(`/api/tipster-slips?${params}`, { cache: "no-store" }).then(async response => {
+    const timer = setTimeout(() => setSearch(query), 180);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  const parameters = new URLSearchParams({ q: search, from: dates.from, to: dates.to, sort, status, filters: JSON.stringify(filters) }).toString();
+  useEffect(() => {
+    const active = new AbortController();
+    request.current?.abort(); request.current = active;
+    const timer = setTimeout(async () => {
+      setPending(true); setAppending(false); setError(null); setAppendFailed(false);
+      try {
+        const response = await fetch("/api/tipster-slips?" + parameters, { cache: "no-store", signal: active.signal });
         if (!response.ok) throw new Error("Tipster slips are temporarily unavailable.");
-        return response.json() as Promise<Page>;
-      }).then(value => { if (active) { setPage(value); setNextCursor(value.nextCursor); } })
-        .catch(issue => { if (active) setError(issue instanceof Error ? issue.message : "Unable to load Tipster slips."); })
-        .finally(() => { if (active) setFeedLoading(false); });
-    }, 180);
-    return () => { active = false; clearTimeout(timer); };
-  }, [query, dates.from, dates.to, sort]);
-
-  const detailUrl = useCallback((code: string) => `/api/tipster-slips/${encodeURIComponent(code)}?${new URLSearchParams({ from: dates.from, to: dates.to })}`,
-    [dates.from, dates.to]);
+        const data = await response.json() as Result;
+        if (!active.signal.aborted) setResult({ identity, data });
+      } catch (issue) {
+        if (!active.signal.aborted) setError(issue instanceof Error ? issue.message : "Unable to load Tipster slips.");
+      } finally { if (!active.signal.aborted) setPending(false); }
+    }, 0);
+    return () => { clearTimeout(timer); request.current?.abort(); active.abort(); };
+  }, [parameters, revision, identity]);
 
   useEffect(() => {
-    if (!activeCode) return;
-    let active = true;
-    fetch(detailUrl(activeCode), { cache: "no-store" }).then(async response => {
-      if (!response.ok) throw new Error("This slip is unavailable.");
-      return response.json() as Promise<Detail>;
-    }).then(value => { if (active) setDetail(value); })
-      .catch(issue => { if (active) { setDetail(null); setPaymentError(issue instanceof Error ? issue.message : "Unable to open this slip."); } })
-      .finally(() => { if (active) setDetailLoading(false); });
-    return () => { active = false; };
-  }, [activeCode, detailUrl]);
+    if (!initialCode) return;
+    const active = new AbortController();
+    void readTipsterSlip(initialCode, active.signal, true).then(summary => {
+      if (!active.signal.aborted) setShared({ identity, code: initialCode, data: summary });
+    }).catch(() => { if (!active.signal.aborted) setError("This shared slip is unavailable."); });
+    return () => active.abort();
+  }, [initialCode, identity]);
 
   async function loadMore() {
-    if (!nextCursor) return;
-    setFeedLoading(true); setError(null);
+    if (!page?.nextCursor || appending || pending) return;
+    const active = new AbortController();
+    request.current = active; setAppending(true); setAppendFailed(false);
+    const query = new URLSearchParams(parameters);
+    query.set("before", page.nextCursor);
     try {
-      const params = new URLSearchParams({ q: query, from: dates.from, to: dates.to, sort, before: nextCursor });
-      const response = await fetch(`/api/tipster-slips?${params}`, { cache: "no-store" });
-      if (!response.ok) throw new Error("More Tipster slips are temporarily unavailable.");
-      const value = await response.json() as Page;
-      setPage(current => current ? { ...value, slips: [...current.slips, ...value.slips] } : value); setNextCursor(value.nextCursor);
-    } catch (issue) { setError(issue instanceof Error ? issue.message : "Unable to load more slips."); }
-    finally { setFeedLoading(false); }
+      const response = await fetch("/api/tipster-slips?" + query, { cache: "no-store", signal: active.signal });
+      if (response.status === 409) { refresh(); return; }
+      if (!response.ok) throw new Error("Unable to load more slips.");
+      const data = await response.json() as Result;
+      if (!active.signal.aborted) setResult(current => ({ identity, data: { ...data,
+        slips: [...new Map([...(current?.data.slips ?? []), ...data.slips].map(item => [item.code, item])).values()] } }));
+    } catch { if (!active.signal.aborted) setAppendFailed(true); }
+    finally { if (!active.signal.aborted) setAppending(false); }
   }
 
-  function openSlip(code: string) {
-    if (activeCode === code) return;
-    setPaymentError(null); setDetailLoading(true); setActiveCode(code);
-  }
-
-  async function buy(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); if (!detail) return;
-    setPaymentBusy(true); setPaymentError(null);
-    const fields = new FormData(event.currentTarget);
-    try {
-      const response = await fetch("/api/account/tipster", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "buy-slip", code: detail.code, requestKey: crypto.randomUUID(), payerRoute,
-          ...(payerRoute === "alternate" ? { alternatePhone: fields.get("alternatePhone") } : {}), confirmed: fields.get("confirm") === "on" }) });
-      const result = await response.json() as { message?: string; status?: string; checkoutUrl?: string | null };
-      if (!response.ok) throw new Error(result.message ?? "Unable to begin this payment.");
-      if (result.checkoutUrl) { window.location.assign(result.checkoutUrl); return; }
-      const refreshed = await fetch(detailUrl(detail.code), { cache: "no-store" });
-      if (refreshed.ok) setDetail(await refreshed.json() as Detail);
-      else setPaymentError("Payment is being checked. Return to this slip in a moment.");
-    } catch (issue) { setPaymentError(issue instanceof Error ? issue.message : "Unable to begin this payment."); }
-    finally { setPaymentBusy(false); }
-  }
-
-  async function checkPayment() {
-    if (!detail) return;
-    setPaymentBusy(true); setPaymentError(null);
-    try {
-      await postAction({ action: "check-purchase", code: detail.code });
-      const refreshed = await fetch(detailUrl(detail.code), { cache: "no-store" });
-      if (!refreshed.ok) throw new Error("Unable to refresh this slip.");
-      setDetail(await refreshed.json() as Detail);
-    } catch (issue) { setPaymentError(issue instanceof Error ? issue.message : "Unable to check payment status."); }
-    finally { setPaymentBusy(false); }
-  }
-
-  const returnTo = activeCode ? `/en/slips?source=tipster${initialTipsterId ? `&tipster=${initialTipsterId}` : ""}&slip=${activeCode}` : "/en/slips?source=tipster";
-  const displayedDetail = detail?.code === activeCode ? detail : null;
-  const visibleSlips = status === "all" ? page?.slips ?? [] : (page?.slips ?? []).filter(slip => slip.status === status);
-  const summaryCounts = page ? {
-    total: page.slips.length,
-    won: page.slips.filter(slip => slip.status === "won").length,
-    lost: page.slips.filter(slip => slip.status === "lost").length,
-    pending: page.slips.filter(slip => slip.status === "pending").length,
-    void: page.slips.filter(slip => slip.status === "void").length,
-    cancelled: page.slips.filter(slip => slip.status === "cancelled").length,
-  } : null;
-  return <SlipStack data-tipster-slips aria-busy={feedLoading || detailLoading || paymentBusy || undefined}>
-    {nextCursor && <Note>Counts cover loaded slips.</Note>}
-    <PerformanceSummary locale={locale} kind="slips" counts={summaryCounts} compactHeader showHeader={false}
-      showPricedFallbacks={false} showCoverage={false} activeResult={status === "all" ? undefined : status}
-      onResult={result => setStatus(result ?? "all")} disabled={!page} />
-    <CriteriaPanel>
-      <Stack $gap="sm">
-        <PerformanceToolbar><DateStrip locale={locale} today={today} from={dates.from} to={dates.to} compactControls label="Tipster performance dates"
-          onDatesChange={(from, to) => { if (activeCode) setDetailLoading(true); setDates({ from, to }); }}
-          filters={<SortControl><SelectInput label="Sort slips" value={sort} onChange={event => setSort(event.target.value)}>
-            <option value="recent">Most recent</option><option value="win-rate">Tipster win rate</option><option value="price-low">Price: low to high</option>
-          </SelectInput></SortControl>} /></PerformanceToolbar>
-        <TextInput label="Search tipster or slip" value={query} onChange={event => setQuery(event.target.value)} placeholder="Nickname, Tipster ID or slip code" />
-      </Stack>
-    </CriteriaPanel>
-    {displayedDetail && <DetailPanel aria-label={`Tipster slip ${displayedDetail.code}`}>
-      <CardTop><Identity><strong>{displayedDetail.tipsterNickname} · Tipster ID {displayedDetail.tipsterCode}</strong><span>Slip {displayedDetail.code}</span></Identity>
-        <Button type="button" variant="quiet" onClick={() => { setActiveCode(null); setDetail(null); setDetailLoading(false); setPaymentError(null); }}>Close</Button></CardTop>
-      <Meta><span>{new Date(displayedDetail.publishedAt).toLocaleString("en-UG", { dateStyle: "medium", timeStyle: "short" })}</span>
-        <span>{displayedDetail.selectionCount} selections</span><span>{displayedDetail.totalOdds ? `Total odds ${displayedDetail.totalOdds.toFixed(2)}` : "Odds unavailable"}</span>
-        <span>{displayedDetail.status}</span></Meta>
-      {displayedDetail.performance && <Note>Tipster record: {displayedDetail.performance.won} won / {displayedDetail.performance.settledCount} settled · {displayedDetail.performance.winRate === null ? "No settled slips" : `Tipster win rate ${displayedDetail.performance.winRate}%`}
-        · {displayedDetail.performance.averageTotalOdds === null ? "Average odds unavailable" : `average odds ${displayedDetail.performance.averageTotalOdds.toFixed(2)} across ${displayedDetail.performance.oddsSampleSize} slips`}.</Note>}
-      <SlipCardSummary totalOdds={displayedDetail.totalOdds === null ? "Unavailable" : displayedDetail.totalOdds.toFixed(2)} averageProbability={null}
-        showProbability={false}
-        selectionCount={displayedDetail.selectionCount} index={0} locale={locale} publishedAt={Date.parse(displayedDetail.publishedAt)} slipId={displayedDetail.code}
-        {...slipPresentation(displayedDetail.status)} statusLabel={displayedDetail.locked ? "Locked" : displayedDetail.status} showRank={false} collapsible initiallyOpen>
-        {displayedDetail.locked ? <>
-          <Inline data-locked-slip-placeholder><LockIcon aria-hidden="true" /><Note>{displayedDetail.priceUgx === 0
-            ? "This free slip needs an eligible signed-in account. Selections stay hidden until access is confirmed."
-            : `Selections are locked. Buy this slip for ${money(displayedDetail.priceUgx)} to open them after payment is verified.`}</Note></Inline>
-          {displayedDetail.priceUgx === 0 ? <ButtonLink href={memberAuthPath("login", returnTo)}>Sign in to open</ButtonLink>
-            : displayedDetail.paymentStatus === "pending" ? <Stack $gap="sm"><p role="status">Your payment is awaiting provider confirmation. Picks stay locked until verification completes.</p>
-              <Button type="button" disabled={paymentBusy} onClick={() => void checkPayment()}>{paymentBusy ? "Checking…" : "Check payment status"}</Button>
-              {paymentError && <p role="alert">{paymentError}</p>}</Stack>
-            : <form onSubmit={buy}>
-              <RadioGroup><legend>Pay with</legend>
-                <label><input type="radio" name="payerRoute" checked={payerRoute === "registered"} onChange={() => setPayerRoute("registered")} />Registered account phone</label>
-                <label><input type="radio" name="payerRoute" checked={payerRoute === "alternate"} onChange={() => setPayerRoute("alternate")} />Another phone number</label>
-              </RadioGroup>
-              {payerRoute === "alternate" && <TextInput name="alternatePhone" label="Mobile Money phone" type="tel" inputMode="tel" autoComplete="tel" required />}
-              <label><input type="checkbox" name="confirm" required /> I have reviewed the purchase and agree to the <TextLink href="/en/terms">Terms</TextLink>.</label>
-              {displayedDetail.paymentStatus === "failed" && <p role="status">The previous payment attempt did not complete. You can try again.</p>}
-              {paymentError && <p role="alert">{paymentError}</p>}
-              <Inline><Button type="submit" disabled={paymentBusy}>{paymentBusy ? "Opening secure checkout…" : `Buy this slip for ${money(displayedDetail.priceUgx)}`}</Button>
-                <ButtonLink variant="quiet" href={memberAuthPath("login", returnTo)}>Sign in</ButtonLink></Inline>
-            </form>}
-        </> : <ol data-slip-selections aria-label="Tipster slip selections">{displayedDetail.selections?.map((pick, index) =>
-          <TipsterSlipSelectionRow key={`${pick.fixtureId}-${index}`} selection={pick} position={index + 1} locale={locale} />)}</ol>}
-      </SlipCardSummary>
-      {paymentError && !displayedDetail.locked && <p role="status">{paymentError}</p>}
-    </DetailPanel>}
-    {error && <CriteriaPanel role="alert"><p>{error}</p></CriteriaPanel>}
-    {page && <SlipList>{visibleSlips.map(slip => {
-      const performance = page.performances?.find(person => person.tipsterCode === slip.tipsterCode);
-      return <SlipCardSummary key={slip.code} totalOdds={slip.totalOdds === null ? "Unavailable" : slip.totalOdds.toFixed(2)}
-        averageProbability={null} showProbability={false} selectionCount={slip.selectionCount} index={0} locale={locale}
-        publishedAt={Date.parse(slip.publishedAt)} slipId={slip.code} {...slipPresentation(slip.status)} statusLabel={slip.status} showRank={false}>
-      <CardTop><Identity><strong>{slip.tipsterNickname} · Tipster ID {slip.tipsterCode}</strong><span>Slip {slip.code}</span></Identity>
-        <strong>{slip.priceUgx === 0 ? "Free" : money(slip.priceUgx)}</strong></CardTop>
-      {performance && <Meta><span>{performance.winRate === null ? "No settled slips" : `Tipster win rate ${performance.winRate}%`}</span>
-        <span>{performance.settledCount} settled</span></Meta>}
-      <Inline><Button type="button" variant="secondary" onClick={() => openSlip(slip.code)}>{slip.priceUgx === 0 ? "Open free slip" : `View slip · ${money(slip.priceUgx)}`}</Button></Inline>
-    </SlipCardSummary>;
-    })}</SlipList>}
-    {!feedLoading && page && visibleSlips.length === 0 && <CriteriaPanel role="status"><p>{page.slips.length ? `No ${status} Tipster Slips among the loaded results.` : "No Tipster Slips have been published for this search yet."}</p></CriteriaPanel>}
-    {(feedLoading || detailLoading) && <p role="status">Loading Tipster Slips…</p>}
-    {nextCursor && <Button type="button" variant="secondary" disabled={feedLoading} onClick={() => void loadMore()}>Load more</Button>}
+  const cards = page?.slips ?? [];
+  const visible = shared && !cards.some(card => card.code === shared.code) ? [shared, ...cards] : cards;
+  return <SlipStack data-tipster-slips data-best-slips-page aria-busy={pending || appending || undefined}>
+    <AppBrandBar locale={locale} />
+    <AppLoading active={pending || appending} />
+    <FiltersPanel aria-label="Tipster slips filters">
+      <PerformanceSummary locale={locale} kind="slips" counts={page?.statistics ?? null} compactHeader showHeader={false}
+        showPricedFallbacks={false} showCoverage={false} activeResult={status === "all" ? undefined : status}
+        onResult={result => setStatus(result ?? "all")} />
+      <DateStrip locale={locale} today={today} from={dates.from} to={dates.to} compactControls label="Slip publication dates"
+        onDatesChange={(from, to) => setDates({ from, to })}
+        filters={<SortControl><SelectInput label="Sort slips" value={sort} onChange={event => setSort(event.target.value)}>
+          <option value="recent">Most recent</option><option value="win-rate">Tipster win rate</option>
+          <option value="price-low">Price: low to high</option><option value="highest-odds">Highest odds</option>
+        </SelectInput></SortControl>} />
+      <SearchBar label="Search tipster or slip" value={query} onChange={event => setQuery(event.target.value)}
+        submitLabel="Search" onSearch={() => { if (query === search) refresh(); else setSearch(query); }}
+        filters={{ label: "Filters", dialogId, open: filterOpen, onOpen: () => setFilterOpen(true), count: filterCount, showLabel: true }} />
+    </FiltersPanel>
+    {filterOpen && <TipsterFeedFilters id={dialogId} locale={locale} value={filters} status={status} onClose={() => setFilterOpen(false)}
+      onApply={(value, nextStatus) => { setFilters(value); setStatus(nextStatus); setFilterOpen(false); }} />}
+    {error && <CriteriaPanel role="alert"><p>{error}</p><Button type="button" variant="secondary" onClick={refresh}>Retry</Button></CriteriaPanel>}
+    {visible.length > 0 && <SlipList data-slip-list>{visible.map(slip =>
+      <TipsterSlipCard key={identity + "/" + slip.code} slip={slip} locale={locale} signedIn={page?.signedIn ?? !!identity} onRefresh={refresh} />)}</SlipList>}
+    {!pending && !error && !visible.length && <CriteriaPanel role="status"><p>No Tipster Slips match these filters.</p></CriteriaPanel>}
+    <BestSlipsPagination onShowMore={() => void loadMore()} hasMore={!!page?.nextCursor} loading={appending} failed={appendFailed}
+      disabled={pending} locale={locale} scope={parameters} retryable retryAfter={undefined} />
   </SlipStack>;
 }

@@ -4,7 +4,8 @@ import { prefersWonFirst } from "../../domain/paywall.ts";
 import type { BestSlipsResult } from "../../domain/best-slips.ts";
 import { bestSlipsQueryRules, parseBestSlipsQuery, resolveBestSlipsDates, serializeBestSlipsQuery,
   type BestSlipsDates, type BestSlipsQuery, type BestSlipsWindow } from "../../domain/best-slips-query.ts";
-import { addReportingDays, getReportingDate, utcInstantFromEpochMilliseconds, type ReportingDate } from "../../domain/calendar.ts";
+import { addReportingDays, type ReportingDate } from "../../domain/calendar.ts";
+import { goalHintBusinessDay } from "../../domain/best-slip-publication-hour.ts";
 import { isDevelopmentDemo } from "../../domain/development-demo.ts";
 import { emptySlipBrowsePage } from "../../domain/slip-browse-window.ts";
 import { getDatabase } from "../database/client.ts";
@@ -43,7 +44,7 @@ function createBestSlipsSnapshotReader({ read = readPublishedBestSlips, provider
   read?: typeof readPublishedBestSlips; providerOdds?: boolean; now?: () => number;
 } = {}) {
   return async (input: BestSlipsQuery, locale = "en", wonFirst?: boolean): Promise<BestSlipsResult> => {
-    const asOf = now(), day = getReportingDate(utcInstantFromEpochMilliseconds(asOf));
+    const asOf = now(), day = goalHintBusinessDay(asOf);
     const query = parseBestSlipsQuery(serializeBestSlipsQuery(input), day), dates = resolveBestSlipsDates(query, day);
     if (!(providerOdds ?? publicOddsEnabled())) return emptySlipBrowsePage(day, query, "odds-unavailable");
     try {
@@ -61,7 +62,7 @@ export const readBestSlipsBrowseSnapshot = createBestSlipsSnapshotReader();
 
 /** One audited snapshot for consecutively displayed pages. Gate all pages with the final viewer. */
 export async function readBestSlipsBrowseWindowSnapshot(input: BestSlipsQuery, window: BestSlipsWindow, wonFirst?: boolean) {
-  const asOf = Date.now(), day = getReportingDate(utcInstantFromEpochMilliseconds(asOf));
+  const asOf = Date.now(), day = goalHintBusinessDay(asOf);
   const query = parseBestSlipsQuery(serializeBestSlipsQuery(input), day), dates = resolveBestSlipsDates(query, day);
   if (!publicOddsEnabled()) return { pages: [emptySlipBrowsePage(day, query, "odds-unavailable")], reusedPrefix: false };
   const result = await timedRequestPhase("archive", async () =>

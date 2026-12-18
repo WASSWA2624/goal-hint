@@ -77,7 +77,10 @@ def deploy(options, bundle):
                  "-o", "ServerAliveCountMax=3"]
     if options.identity_file:
         arguments += ["-i", str(options.identity_file), "-o", "IdentitiesOnly=yes"]
-    arguments += ["-o", f'UserKnownHostsFile="{options.known_hosts.as_posix()}"']
+    arguments += ["-o", f'UserKnownHostsFile="{options.known_hosts.as_posix()}"',
+                  "-o", "GlobalKnownHostsFile=none", "-o", "UpdateHostKeys=no"]
+    if options.ssh_host == VPS:
+        arguments += ["-o", "HostKeyAlgorithms=+ssh-rsa"]
     remote = shlex.join(["python3", "-u", "-c", LOADER])
     request = {"target": options.target, "manifest": bundle.manifest, "preview": not options.apply,
                "migrationOptions": options.migration_options, "node": options.node,
