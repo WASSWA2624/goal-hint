@@ -6,17 +6,19 @@ import { promisify } from 'node:util';
 import test from 'node:test';
 import { getReportingDate } from '../src/domain/calendar.ts';
 import { COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, goalDefinitionsForLocalFirstProfile, LEGACY_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, legacyLocalFirstGoalMarketDefinitions, liveGoalMarketDefinitions,
-  LOCAL_FIRST_GOAL_EVALUATION_PROFILE, localFirstGoalMarketDefinitions } from '../src/domain/goal-market-definitions.ts';
+  LOCAL_FIRST_GOAL_EVALUATION_PROFILE, localFirstGoalMarketDefinitions, SUPPORTED_REGULATION_GOAL_EVALUATION_PROFILE } from '../src/domain/goal-market-definitions.ts';
 import { COMPLETE_LOCAL_FIRST_MARKET_REGISTRY_VERSION, LEGACY_LOCAL_FIRST_MARKET_REGISTRY_VERSION, LOCAL_FIRST_MARKET_REGISTRY_VERSION } from '../src/domain/market-registry.ts';
 import { marketRules, validateMarketSnapshot } from '../src/domain/markets.ts';
 import { defaultOfficialBestPickPolicy } from '../src/domain/official-best-pick.ts';
 import { predictionPickCatalogue } from '../src/domain/prediction-pick-catalogue.ts';
+import { deriveCompleteLocalRegulationMarket } from '../src/domain/score-distribution-markets.ts';
 import { parseRuntimePolicy } from '../src/server/config/runtime-policy.ts';
 import { createDatabase } from '../src/server/database/client.ts';
 import { buildEvidenceSnapshot } from '../src/server/evidence/evidence-snapshot.ts';
 import { createMysqlEvidenceStore } from '../src/server/evidence/evidence-mysql-store.ts';
 import { createFootballCatalogStore } from '../src/server/football/catalog-mysql-store.ts';
 import { createFootballCatalogImporter } from '../src/server/football/catalog-service.ts';
+import { fittedGoalMarketProbabilities, fittedGoalModelVersion } from '../src/server/intelligence/fitted-goals-model.ts';
 import { goalProbabilities, localGoalModelVersion } from '../src/server/intelligence/local-goals-model.ts';
 import { createMysqlJobQueue } from '../src/server/jobs/job-mysql-store.ts';
 import { readOfficialBestPickFixtureHistory } from '../src/server/matches/official-best-pick-store.ts';
@@ -30,7 +32,8 @@ import { createRevisionPublicationService } from '../src/server/predictions/publ
 import { RevisionPublicationError } from '../src/server/predictions/publication-contract.ts';
 import { unavailableForecastMarkets } from '../src/server/predictions/forecast-decision.ts';
 import { readFixturePickPredictions, readUnavailableFixturePickPredictions } from '../src/server/predictions/fixture-pick-store.ts';
-import { COMPLETE_LOCAL_FIRST_FORECAST_CASCADE, LEGACY_LOCAL_FIRST_FORECAST_CASCADE, LIVE_FORECAST_CASCADE, LOCAL_FIRST_FORECAST_CASCADE } from '../src/server/fallback/fallback-contract.ts';
+import { COMPLETE_LOCAL_FIRST_FORECAST_CASCADE, LEGACY_LOCAL_FIRST_FORECAST_CASCADE, LIVE_FORECAST_CASCADE,
+  LOCAL_FIRST_FORECAST_CASCADE, SUPPORTED_REGULATION_FORECAST_CASCADE } from '../src/server/fallback/fallback-contract.ts';
 import { createForecastRecovery } from '../src/server/refresh/forecast-recovery.ts';
 import { createMysqlRefreshStore } from '../src/server/refresh/refresh-mysql-store.ts';
 import { createMysqlDailySelectionStore } from '../src/server/selection/selection-mysql-store.ts';
@@ -385,6 +388,52 @@ test('atomic revision publication on isolated genuine MySQL', { timeout: 600_000
         assert.equal(picks, undefined);
         assert.deepEqual(official, []);
       }
+    });
+
+    await t.test('supported Dixon–Coles correction persists and replays its adjusted total goals', async () => {
+      const target = await setup(), { lease } = target;
+      const rates = { home: 1.6, away: 1 }, rho = -0.1283491786213913;
+      const observedAt = target.snapshot.context.analysisAt + 1000, trainingHash = evidenceHash('fitted-training-history');
+      const probabilities = fittedGoalMarketProbabilities(rates.home, rates.away, rho);
+      const markets = validateMarketSnapshot(Object.fromEntries(Object.entries(probabilities).map(([family, values]) => [family, {
+        source: 'local-engine', period: marketRules.period, probabilities: values,
+        ...(family === 'total-goals' ? { line: marketRules.totalGoalsLine } : {}),
+      }]))).markets;
+      const sample = { matches: 200, homeEffectiveMatches: 20, awayEffectiveMatches: 24 };
+      const provenance = { kind: 'local-engine', modelVersion: fittedGoalModelVersion(), historyHash: trainingHash,
+        evidenceHash: target.snapshot.hash, rates, sample, numericalBasis: 'qualified-local-model', dixonColes: {
+          rho, dependence: 'dixon-coles', artifactHash: evidenceHash('fitted-artifact'), trainingHash, trainingMatches: sample.matches,
+          competitionEffectiveMatches: 100, homeEffectiveMatches: 20, awayEffectiveMatches: 24, connectedTeamHistory: true, usesSparsePrior: false,
+        } };
+      const base = target.input.candidate;
+      const candidate = { ...base, context: { ...base.context, pin: null },
+        markets: Object.fromEntries(Object.entries(markets).map(([family, item]) => [family, { ...item, provenance, fallback: null,
+          timestamps: { generatedAt: observedAt, retrievedAt: observedAt, providerUpdatedAt: null }, flags: ['unknown-provider-update-time'] }])),
+        audit: { aiStatus: 'denied', aiReason: 'unconfigured', providerStatus: 'not-requested', providerReason: null,
+          sourceCascade: SUPPORTED_REGULATION_FORECAST_CASCADE, localStatus: 'candidate',
+          transitions: Object.fromEntries(Object.keys(markets)
+            .map((family) => [family, { ai: 'not-requested', local: 'candidate', provider: 'not-requested', selected: 'local-engine' }])) } };
+      const basePolicy = publicationPolicy();
+      const options = { recordForecastDecision: true, authority: publicationAuthority({ verifyGoalExtension: () => true }),
+        policy: publicationPolicy({ sources: { ...basePolicy.sources, 'local-engine': basePolicy.sources.ai } }),
+        officialBestPick: { policy: defaultOfficialBestPickPolicy, oddsPermitted: () => false } };
+      const service = publisher(a, options), replica = publisher(b, options), refresh = createMysqlRefreshStore(a, queue);
+      assert.equal(await refresh.start(lease, 'fallback'), true);
+      await refresh.complete(lease, 'fallback', { status: 'candidate', candidate });
+      const evaluationProfile = SUPPORTED_REGULATION_GOAL_EVALUATION_PROFILE;
+      const definitions = goalDefinitionsForLocalFirstProfile(evaluationProfile);
+      const input = { ...target.input, candidate, generationCompletedAt: at,
+        goalExtension: { evaluationProfile, localPoisson: rates, definitions, dixonColesRho: rho } };
+      await assert.rejects(service.publish({ ...input, goalExtension: { ...input.goalExtension, dixonColesRho: 0 } }, lease),
+        denied('invalid-request'));
+      const result = await service.publish(input, lease);
+      assert.equal(result.refresh.outcome, 'published');
+      const extension = await b.query((tx) => readGoalMarketExtension(tx, result.revision.id));
+      assert.equal(extension.dixonColesRho, rho);
+      const { definition, derivation } = extension.markets.find(({ definition }) => definition.key === 'goal:full-time:totals:total:0.5:binary');
+      assert.deepEqual(derivation, deriveCompleteLocalRegulationMarket(rates, definition, rho));
+      assert.notDeepEqual(derivation, deriveCompleteLocalRegulationMarket(rates, definition));
+      assert.deepEqual(await replica.resultForAttempt(result.refresh.id), result);
     });
 
     await t.test('a complete no-model attempt persists the unavailable catalogue without accepting a forecast revision', async () => {
