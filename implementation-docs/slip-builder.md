@@ -116,6 +116,7 @@ after the browser session ends.
 
 The isolated [Manual Build checks](../next-js/scripts/verify-tipster-manual-browser.mjs) cover all 62 rows, price precision, forecast values and controls at 320–1440px. [Shared filter checks](../next-js/scripts/verify-shared-filters-browser.mjs) exercise the five views in light and dark themes with synthetic data. These checks use local fixtures and mocked account responses.
 
+The [19 December production checks](deployment-and-version-control.md#19-december-filters-and-odds-rollout) compared the prices for 425 available outcomes across 12 upcoming fixtures. Both the Manual Build lookup and the generation price selector matched the Match Details display values. The signed-out browser checked the Manual Build sign-in requirement. No hosted member draft was published.
 
 The isolated Chromium fixture exercises the shared 50-row pagination and search,
 including slow 3G, 500–2,000 ms API delays, stale searches, failed appends and
