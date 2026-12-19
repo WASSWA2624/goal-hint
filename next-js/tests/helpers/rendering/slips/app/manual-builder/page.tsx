@@ -10,6 +10,6 @@ export default async function ManualBuilderRenderingFixture({ searchParams }: { 
   return <PublicShell locale="en" today={today} current="slips" app compact>
     <h1>Builder · Manual Build</h1>
     <BuilderModeSwitch manualSelected />
-    <TipsterManualBuilder {...(draft ? { draftId: draft } : {})} locale="en" today={today} initialQuery={initialQuery} initialFeed={{ data: null, error: null }} />
+    <TipsterManualBuilder providerOdds {...(draft ? { draftId: draft } : {})} locale="en" today={today} initialQuery={initialQuery} initialFeed={{ data: null, error: null }} />
   </PublicShell>;
 }

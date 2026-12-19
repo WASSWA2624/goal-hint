@@ -5,6 +5,7 @@ import { kickoffTimeWindows, validKickoffTime } from "./kickoff-time.ts";
 import type { StoredMatchFeedRecord } from "./match-feed.ts";
 import type { MarketSource } from "./markets.ts";
 import { formatOddsHundredths, oddsRules, parseDecimalOdds } from "./odds.ts";
+import { compareDisplayOdds } from "./reference-odds.ts";
 import { publicPolicy } from "./public-policy.ts";
 import type { SlipForecastReference } from "./slip-forecast-reference.ts";
 import { buildSuccessiveKickoffSlips, compareKickoffWindows, compareSlipGenerationPriority,
@@ -320,7 +321,7 @@ type Candidate = { selection: SlipSelection; scaledOdds: bigint; key: string };
 type QuotedPrice = { quote: SlipSelectionPrice; scaled: bigint };
 type UnpricedPick = Omit<SlipSelection, "odds" | "oddsBasis" | "bookmaker" | "forecast"> & { forecast: SlipForecastReference };
 type Combination = { slip: BuiltSlip; product: bigint; denominator: bigint; key: string; probabilityLowerBound: number; laterLegs: number;
-  weakestProbability: number; priceGroup: string };
+  weakestProbability: number };
 const SCALE = 10_000n;
 /** Compare canonical two-place slip totals without Number rounding or overflow. */
 export function compareSlipTotalOdds(left: string, right: string): number {
@@ -362,7 +363,7 @@ export function slipSelectionIdentity({ fixtureId, family, selection }: SlipSele
 export function slipCombinationIdentity(selections: readonly SlipSelection[]): string {
   return selections.map(slipSelectionIdentity).sort().join("|");
 }
-function combination(selected: readonly Candidate[], product: bigint, hasAlternativePrices: boolean, laterLegs: number): Combination {
+function combination(selected: readonly Candidate[], product: bigint, laterLegs: number): Combination {
   const ordered = [...selected].sort((left, right) => left.selection.kickoffAt - right.selection.kickoffAt || compareText(left.key, right.key));
   const selections = ordered.map((candidate) => candidate.selection), key = selected.map((candidate) => candidate.key).sort().join("|");
   const denominator = SCALE ** BigInt(selected.length);
@@ -372,7 +373,6 @@ function combination(selected: readonly Candidate[], product: bigint, hasAlterna
     weakestProbability = Math.min(weakestProbability, probability);
   }
   return { key, product, denominator, laterLegs, probabilityLowerBound: slipProbabilityLowerBound(probabilitySum, selections.length), weakestProbability,
-    priceGroup: hasAlternativePrices ? slipCombinationIdentity(selections) : key,
     slip: { id: key, selections, totalOdds: totalText(product, denominator),
       oddsBasis: selections[0]!.oddsBasis, averageProbability: probabilitySum / selections.length } };
 }
@@ -541,8 +541,6 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
       ? kickoffTimeWindows(range, { from: criteria.timeFrom, to: criteria.timeTo, zone: publicPolicy.reportingTimeZone })
       : null;
   let candidates: Candidate[] = [];
-  const considerAlternativePrices = criteria.totalMax !== undefined && criteria.teamsMax !== 1 && !ranking?.compare;
-  const alternativePrices = new Map<Candidate, { pick: UnpricedPick; quotes: QuotedPrice[] }>();
   const seen = new Set<string>(), qualifying = new Set<string>();
   let excludedMissingOdds = 0, excludedMissingForecast = 0, searchLimited = false;
   const minimumProbability = probabilityFraction(criteria.probMin);
@@ -622,34 +620,22 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
         if (!isSlipMarketSelection(family, selection) || probability === undefined || !Number.isFinite(probability)) continue;
         hasRequestedForecast = true;
         if (probability < minimum || probability > maximumProbability) continue;
-        let chosen: QuotedPrice | null = null, priced = false;
-        const prices = considerAlternativePrices ? new Map<bigint, QuotedPrice>() : null;
+        let chosen: QuotedPrice | null = null;
         for (const quote of quotesByPick.get(`${family}\0${selection}`) ?? []) {
           if (quote.basis !== "bookmaker" ||
             isSlipGoalExtensionSelection(selection) && !quote.bookmaker ||
             quote.retrievedAt > asOf || quote.providerUpdatedAt !== null && quote.providerUpdatedAt > asOf) continue;
           const odds = parseDecimalOdds(quote.price);
           if (!odds) continue;
-          priced = true;
-          if (odds.scaled < minimumOdds || maximumScaledOdds !== null && odds.scaled > maximumScaledOdds) continue;
-          if (!chosen || odds.scaled > chosen.scaled || odds.scaled === chosen.scaled &&
-            (quote.bookmaker?.id ?? 0) < (chosen.quote.bookmaker?.id ?? 0)) chosen = { quote, scaled: odds.scaled };
-          if (prices) {
-            const previous = prices.get(odds.scaled);
-            if (!previous || (quote.bookmaker?.id ?? 0) < (previous.quote.bookmaker?.id ?? 0)) prices.set(odds.scaled, { quote, scaled: odds.scaled });
-          }
+          if (!chosen || compareDisplayOdds(odds.scaled, chosen.scaled, quote.bookmaker?.id ?? 0, chosen.quote.bookmaker?.id ?? 0) < 0)
+            chosen = { quote, scaled: odds.scaled };
         }
-        if (!priced) missingOdds = true;
-        if (!chosen) continue;
+        if (!chosen) { missingOdds = true; continue; }
+        if (chosen.scaled < minimumOdds || maximumScaledOdds !== null && chosen.scaled > maximumScaledOdds) continue;
         const pick = { fixtureId: record.fixtureId, kickoffAt: kickoff,
           homeTeam: record.homeTeam, awayTeam: record.awayTeam, competition: record.competition, family,
           selection, probability, forecast: reference };
-        const candidate = candidateWithQuote(pick, chosen);
-        candidates.push(candidate);
-        if (prices && prices.size > 1) {
-          prices.delete(chosen.scaled);
-          alternativePrices.set(candidate, { pick, quotes: [...prices.values()] });
-        }
+        candidates.push(candidateWithQuote(pick, chosen));
         qualifying.add(record.fixtureId);
       }
     }
@@ -704,22 +690,6 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
     candidates.length = Math.min(candidates.length, slipBuilderRules.maximumCandidates);
     searchLimited = true;
   }
-  const hasAlternativePrices = alternativePrices.size > 0;
-  // Preserve coverage of distinct picks before spending the existing candidate budget on lower quotes.
-  if (hasAlternativePrices) {
-    for (const candidate of [...candidates]) {
-      const group = alternativePrices.get(candidate);
-      if (!group) continue;
-      group.quotes.sort((left, right) => left.scaled > right.scaled ? -1 : 1);
-      for (const quote of group.quotes) {
-        if (candidates.length === slipBuilderRules.maximumCandidates) { searchLimited = true; break; }
-        candidates.push(candidateWithQuote(group.pick, quote));
-      }
-      if (searchLimited && candidates.length === slipBuilderRules.maximumCandidates) break;
-    }
-    candidates.sort(candidateOrder);
-    alternativePrices.clear();
-  }
   let candidateGroups = [candidates];
   if (searchAcrossKickoffs && sameBookmaker) {
     // A same-book slip never needs completion bounds or branch visits from another bookmaker.
@@ -737,7 +707,6 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
     return { candidates: values, bounds, available: values, availableBounds: bounds, reservedFixtures: 0 };
   });
   const retained: Combination[] = [], diversified: Combination[] = [], diversifiedFixtures = new Set<string>();
-  const retainedPriceGroups = hasAlternativePrices ? new Map<string, number>() : null;
   const probability = ranking?.probability;
   const compareSlips = ranking?.compare;
   const quality = (item: Combination) => probability ? probability(item.slip)! : item.probabilityLowerBound;
@@ -780,7 +749,6 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
   let bookmakerPrunedBranches = 0, oddsPrunedBranches = 0;
   function setRetained(index: number, value: Combination) {
     retained[index] = value;
-    retainedPriceGroups?.set(value.priceGroup, index);
   }
   function swapRetained(first: number, second: number) {
     const value = retained[first]!;
@@ -813,14 +781,6 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
       if (!retained.length || compare(value, retained[0]!) < 0) retained[0] = value;
       return true;
     }
-    const variantPosition = retainedPriceGroups?.get(value.priceGroup);
-    if (variantPosition !== undefined) {
-      if (compare(value, retained[variantPosition]!) < 0) {
-        setRetained(variantPosition, value);
-        sinkRetained(variantPosition);
-      }
-      return true;
-    }
     // The worst-ranked root can be discarded until both combination and aggregate-leg budgets fit.
     // The disjoint reserve contains at most maximumCandidates further legs, keeping final payloads bounded.
     retainedSelections += value.slip.selections.length;
@@ -835,7 +795,6 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
     while (retained.length > slipBuilderRules.maximumCombinations || retainedSelections > retainedSelectionLimit) {
       searchLimited = true;
       retainedSelections -= retained[0]!.slip.selections.length;
-      retainedPriceGroups?.delete(retained[0]!.priceGroup);
       const last = retained.pop()!;
       if (!retained.length) break;
       setRetained(0, last);
@@ -888,7 +847,7 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
       // Compact candidate indexes keep the bounded seed memo small and prevent duplicate model estimates.
       const seedKey = !criteria.reuse ? selected.map((candidate) => candidateIndexes.get(candidate)!).join(",") : "";
       if (seedResults.has(seedKey)) return seedResults.get(seedKey)!;
-      const accepted = retain(combination(selected, product, hasAlternativePrices, laterLegs));
+      const accepted = retain(combination(selected, product, laterLegs));
       if (accepted && (preferFewerLaterLegs || singleKickoffSlip && borrowThrough !== undefined)) {
         fewestLaterLegs = Math.min(fewestLaterLegs, laterLegs);
       }
@@ -941,8 +900,8 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
     combinations.sort((left, right) => (overlaps.get(left) ?? 0) - (overlaps.get(right) ?? 0) || compare(left, right));
     let seed = diversified;
     const editorialIdentity = options.editorial?.combinationIdentity;
-    if (editorialIdentity || hasAlternativePrices) {
-      const identity = (item: Combination) => editorialIdentity ? editorialIdentity(item.slip.selections) : item.priceGroup;
+    if (editorialIdentity) {
+      const identity = (item: Combination) => editorialIdentity(item.slip.selections);
       const best = new Map<string, Combination>();
       for (const item of combinations) {
         const key = identity(item);
@@ -1022,7 +981,6 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
         if (retainedSelectionLimit < criteria.teamsMin) return { searchLimited: true, stop: true };
         retained.length = 0;
         retainedSelections = 0;
-        retainedPriceGroups?.clear();
         diversified.length = 0;
         diversifiedFixtures.clear();
         fewestLaterLegs = Infinity;

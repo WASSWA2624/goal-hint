@@ -58,6 +58,11 @@ const sourcesInOrder = (left: ReferenceOddsSource, right: ReferenceOddsSource) =
   (left.sourceId < right.sourceId ? -1 : left.sourceId > right.sourceId ? 1 : 0);
 const freshestFirst = (left: ReferenceOddsSource, right: ReferenceOddsSource) => observationsNewestFirst(left, right) || sourcesInOrder(left, right);
 
+/** One displayed offer per exact outcome. The lowest bookmaker ID breaks equal-price ties. */
+export function compareDisplayOdds(left: bigint, right: bigint, leftBook: number, rightBook: number) {
+  return left === right ? leftBook - rightBook : left > right ? -1 : 1;
+}
+
 /** Existing bookmaker-bound selections never substitute. Unbound requests use policy order, then freshest exact offer. */
 export function resolveReferenceOdds<Offer extends ReferenceOddsOffer>(selection: ReferenceOddsSelection, offers: readonly Offer[],
   policy: ReferenceBookmakerPolicy & Readonly<{ asOf: number; freshnessMs: number }>): ReferenceOddsResult<Offer> {
@@ -80,10 +85,9 @@ export function resolveReferenceOdds<Offer extends ReferenceOddsOffer>(selection
   const fresh = exact.filter((offer) => policy.asOf - offer.checkedAt <= policy.freshnessMs &&
     (offer.providerUpdatedAt === null || policy.asOf - offer.providerUpdatedAt <= policy.freshnessMs));
   const valid = fresh.filter(({ state, price }) => state === "open" && price !== null && parseDecimalOdds(price) !== null);
-  if (policy.highestPrice) valid.sort((left, right) => {
-    const difference = parseDecimalOdds(right.price!)!.scaled - parseDecimalOdds(left.price!)!.scaled;
-    return difference < 0n ? -1 : difference > 0n ? 1 : sourcesInOrder(left, right);
-  });
+  if (policy.highestPrice) valid.sort((left, right) =>
+    compareDisplayOdds(parseDecimalOdds(left.price!)!.scaled, parseDecimalOdds(right.price!)!.scaled,
+      left.bookmakerId ?? Infinity, right.bookmakerId ?? Infinity) || sourcesInOrder(left, right));
   const preferred = policy.highestPrice ? undefined : valid.find(({ bookmakerId }) => bookmakerId === policy.preferredBookmakerId);
   const fallback = policy.highestPrice ? undefined : policy.fallbackBookmakerIds?.map((id) => valid.find(({ bookmakerId }) => bookmakerId === id)).find(Boolean);
   const offer = preferred ?? fallback ?? valid[0];

@@ -59,9 +59,22 @@ export function paginationWindow(totalPages: number, firstVisiblePage: number, v
 
 export type FilterOption = Readonly<{ value: string; label: string; detail: string | null; logoUrl: string | null; fixtures: number }>;
 
+/** An empty country selection admits the entire cohort, including competitions without a country. */
+export function leaguesForCountries<T extends { country: string | null }>(leagues: readonly T[], countries: readonly string[]) {
+  if (!countries.length) return leagues;
+  const selected = new Set(countries);
+  return leagues.filter(league => league.country !== null && selected.has(league.country));
+}
+
+export function compatibleLeagueIds(leagues: MatchFeedResponse["leagues"], countries: readonly string[], ids: readonly string[]) {
+  if (!countries.length || !ids.length) return [...ids];
+  const allowed = new Set(leaguesForCountries(leagues, countries).map(league => league.id));
+  return ids.filter(id => allowed.has(id));
+}
+
 /** Leagues in the date cohort, most fixtures first, then name. */
-export function leagueOptions(leagues: MatchFeedResponse["leagues"], unknownLabel: string): FilterOption[] {
-  return leagues.map((league) => ({ value: league.id, label: league.name ?? unknownLabel, detail: league.country,
+export function leagueOptions(leagues: MatchFeedResponse["leagues"], unknownLabel: string, countries: readonly string[] = []): FilterOption[] {
+  return leaguesForCountries(leagues, countries).map((league) => ({ value: league.id, label: league.name ?? unknownLabel, detail: league.country,
     logoUrl: league.logoUrl, fixtures: league.fixtures }))
     .sort((a, b) => b.fixtures - a.fixtures || a.label.localeCompare(b.label) || a.value.localeCompare(b.value));
 }

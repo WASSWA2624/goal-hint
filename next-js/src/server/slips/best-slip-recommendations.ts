@@ -4,7 +4,7 @@ import { getPublicationDeadline } from "../../domain/calendar.ts";
 import { total15MarketKey, type FeaturedPrediction } from "../../domain/extended-markets.ts";
 import { displayMarketOddsPrice } from "../../domain/in-play-odds.ts";
 import { legacyForecastOutcome } from "../../domain/legacy-goal-market-identities.ts";
-import { decideLocalFeaturedPick, inspectExactLocalFeaturedQuote, localFeaturedBookmakerBetIds, localFeaturedQuoteScopeReason,
+import { decideLocalFeaturedPick, localFeaturedBookmakerBetIds, localFeaturedQuoteScopeReason,
   probabilityFirstTieredFeaturedDecisionVersion, verifiedLocalFeaturedBinding } from "../../domain/local-featured-decision.ts";
 import type { StoredMatchFeedRecord } from "../../domain/match-feed.ts";
 import { officialBestPickQuoteIsEligible, type OfficialBestPickDecision } from "../../domain/official-best-pick.ts";
@@ -17,6 +17,7 @@ import { Prisma } from "../generated/prisma/client.ts";
 import { readAcceptedBatchOfficialPicks } from "../matches/batch-official-picks.ts";
 import { readOfficialFeaturedDecisions } from "../matches/official-best-pick-store.ts";
 import { collectUpcomingLocalFeaturedCandidates, upcomingFeaturedPick } from "../matches/upcoming-featured-pick.ts";
+import { displayQuote } from "../odds/display-quote.ts";
 import { storedCurrentBookmakerQuotes, type StoredCurrentBookmakerQuotes } from "../odds/odds-mysql-store.ts";
 import { projectFeaturedGoalMarkets, readFeaturedGoalMarkets, type FeaturedGoalMarkets } from "../predictions/extended-market-read.ts";
 import { storedRevisions } from "../predictions/history-read.ts";
@@ -24,27 +25,15 @@ import { qualifiedEditorialSlipRevision } from "./slip-forecast.ts";
 import { projectSlipTotal15Forecast, readSlipGoalExtensions, storedSlipTotal15Forecasts } from "./slip-goal-forecast.ts";
 
 type QuoteOccurrence = Readonly<{ fixtureId: string; kickoffAt: number }>;
-type Bookmaker = StoredCurrentBookmakerQuotes["bookmakers"][number];
-type MarketBinding = NonNullable<ReturnType<typeof verifiedLocalFeaturedBinding>>;
 type PricedFeaturedSelection = SlipSelection & { forecast: SlipForecastReference; offer: EditorialSlipOffer };
 
-function exactOffer(book: Bookmaker, binding: MarketBinding, at: number): EditorialSlipOffer | null {
-  const inspected = inspectExactLocalFeaturedQuote(book, binding, at);
-  if (!inspected || !("quote" in inspected)) return null;
-  const result = editorialSlipOfferSchema.safeParse(inspected.quote);
-  return result.success ? result.data : null;
-}
-
-function exactOffers(quotes: StoredCurrentBookmakerQuotes | undefined, occurrence: QuoteOccurrence,
-  marketKey: string, selection: string, at: number): ReadonlyMap<number, EditorialSlipOffer | null> {
-  const offers = new Map<number, EditorialSlipOffer | null>();
+function exactOffer(quotes: StoredCurrentBookmakerQuotes | undefined, occurrence: QuoteOccurrence,
+  marketKey: string, selection: string, at: number): EditorialSlipOffer | null {
   const binding = verifiedLocalFeaturedBinding(marketKey, selection);
-  if (!quotes || !binding || localFeaturedQuoteScopeReason({ ...occurrence, quotes, decisionAt: at, quotesPermitted: true })) return offers;
-  for (const book of quotes.bookmakers) {
-    const id = book.bookmakerId;
-    offers.set(id, offers.has(id) ? null : exactOffer(book, binding, at));
-  }
-  return offers;
+  if (!quotes || !binding || localFeaturedQuoteScopeReason({ ...occurrence, quotes, decisionAt: at, quotesPermitted: true })) return null;
+  const best = displayQuote(quotes, binding, at);
+  const offer = editorialSlipOfferSchema.safeParse(best?.quote);
+  return offer.success ? offer.data : null;
 }
 
 function currentFeaturedSlipForecast(record: StoredMatchFeedRecord, at: number) {
@@ -89,21 +78,19 @@ function featuredSlipCandidates(record: StoredMatchFeedRecord, goals: FeaturedGo
   const supported = supportedFeaturedSlipPick(record.forecast!, pick, total15, includeAdditionalGoals);
   if (!supported) return [];
   const [quotedMarket, quotedSelection] = official?.status === "priced" ? [official.marketKey, official.selection] : [pick.key, pick.selection];
-  const offers = exactOffers(quotes, reference, quotedMarket, quotedSelection, at);
+  const offer = exactOffer(quotes, reference, quotedMarket, quotedSelection, at);
+  if (!offer || official?.status === "priced" && !officialBestPickQuoteIsEligible(offer, at, official.policy)) return [];
   // A batch's audited choice can use a newly verified offer for the same outcome.
   if (!acceptedBatch) {
-    const chosen = offers.get(pick.featuredQuote.bookmakerId);
-    if (!chosen) return [];
-    const { snapshotId: _snapshotId, receiptId: _receiptId, ...featuredQuote } = chosen;
+    const { snapshotId: _snapshotId, receiptId: _receiptId, ...featuredQuote } = offer;
     void _snapshotId; void _receiptId;
     if (evidenceFingerprint(featuredQuote) !== evidenceFingerprint(pick.featuredQuote)) return [];
   }
-  return [...offers.values()].flatMap((offer): PricedFeaturedSelection[] =>
-    !offer || official?.status === "priced" && !officialBestPickQuoteIsEligible(offer, at, official.policy) ? [] : [
+  return [
     { ...reference, ...supported, competition: record.competition, odds: displayMarketOddsPrice(offer.decimal), oddsBasis: "bookmaker",
       ...(pick.confidence === undefined ? {} : { confidence: pick.confidence }),
       bookmaker: { id: offer.bookmakerId, name: offer.bookmakerName }, offer },
-  ]);
+  ];
 }
 
 async function readSlipBatchDecisions(tx: Prisma.TransactionClient, occurrences: readonly Readonly<{
@@ -226,7 +213,7 @@ export async function verifyFeaturedSlipOffers(tx: Prisma.TransactionClient, sel
       const legacy = legacyForecastOutcome(official.marketKey, official.selection);
       if ((legacy?.family ?? official.marketKey) !== marketKey || (legacy?.selection ?? official.selection) !== choice) return false;
     }
-    const current = exactOffers(quotes.get(fixtureId), { fixtureId, kickoffAt }, marketKey, choice, at).get(offer.bookmakerId);
+    const current = exactOffer(quotes.get(fixtureId), { fixtureId, kickoffAt }, marketKey, choice, at);
     return !!current && (!official || officialBestPickQuoteIsEligible(current, at, official.policy)) &&
       evidenceFingerprint(current) === evidenceFingerprint(offer);
   });

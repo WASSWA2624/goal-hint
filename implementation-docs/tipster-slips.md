@@ -85,15 +85,22 @@ Manual Build for approved tipsters. Fixture browsing uses the shared Matches
 feed for scheduled future fixtures. Supported picks use the existing regulation
 settlement definitions for result, double chance, match and team goals, BTTS and
 the supported result/total and double-chance/total combinations. One outcome
-per fixture is enforced. Quotes are verified for the exact outcome; missing
-prices remain unavailable. Publication rechecks the fixtures, price policy,
+per fixture is enforced. The [price reader](../next-js/src/server/tipsters/tipster-prices.ts)
+checks the same public odds permission, occurrence and verified selection as
+Match Details. Picker, draft and publication prefer the highest eligible price
+and use the exact stored bookmaker projection when no full quote is available. Publication rechecks the fixtures, price policy,
 future kickoff and Kampala calendar-day limit in a profile-locked transaction.
 
 Odds stay as decimal strings from the stored four-place quote through fixture
 search, draft view and authorized desktop/mobile slip rows. Combined odds use
 integer arithmetic and one half-up rounding to four places only when every leg
 has a usable quote and the result fits the publication column; otherwise the
-total is unavailable.
+total is unavailable. An authorized viewer can see a missing publication price
+from the same fixture, kickoff, market and outcome using current pre-match,
+closing or recovered pre-match evidence. A complete set of legs can supply a
+missing total for display, search, sorting and filtering. Saved prices, archived
+totals and the signed publication remain unchanged. Locked cards cannot use
+this lookup to infer private picks.
 
 Draft JSON is mutable and can be edited or deleted by its creator. Publication
 creates an append-only `TipsterSlipPublication` and immutable ordered
@@ -241,8 +248,11 @@ date picker, Filters trigger and `SearchBar`. The existing matches endpoint
 receives search, date-window, league and country values; no fixture service
 was added. Its MatchCard keeps the original team and competition presentation
 and exact odds for the explicitly selected manual outcome while hiding
-suggested picks and copy controls only in this builder. Unselected markets
-show no borrowed price. The card's status area holds Add, or side-by-side Change and Remove
+suggested picks and copy controls only in this builder. The searchable **Add to Slip** dialog lists each settlement-supported pick alongside
+its odds, probability and confidence. An indexed estimate belongs to the requested
+released revision and exact selection. Older forecasts supply probabilities
+where eligible. Forecast visibility follows the viewer's access. Unselected
+fixtures omit suggested prices. The card's status area holds Add, or side-by-side Change and Remove
 actions. The current `SlipCardSummary` stays hidden at zero picks and is placed
 above fixtures on phones. Expanding it shows the shared numbered selection
 rows and the Save draft / Publish slip row after them. Publication uses the
@@ -269,7 +279,7 @@ The fixture endpoint accepts an exact fixture ID and returns supported outcome q
 
 ## Canonical feed, management and bookmaker codes
 
-The feed filters publication dates by Kampala civil days. Its statistics count the filtered cohort before the outcome drilldown and pagination. Results arrive in batches of 20 through a cursor bound to the viewer, filters, sort and result version. The four sorts put unknown values last where relevant. The menu and filters distinguish missing metrics and validate lower and upper bounds. Match and bookmaker filters use only rows the viewer is authorised to inspect.
+The feed filters publication dates by Kampala civil days. Its statistics count the filtered cohort before the outcome drilldown and pagination. Results arrive in batches of 20 through a cursor bound to the viewer, filters, sort and result version. The four sorts put unknown values last where relevant. The menu and filters distinguish missing metrics and validate lower and upper bounds. Match and bookmaker filters use only rows the viewer is authorised to inspect. The feed supplies searchable countries and leagues from these accessible selections. Changing countries clears incompatible leagues. Country, league and team constraints must match the same leg. The filter payload accepts `countries` and `leagues` arrays and retains the earlier `league` text field for existing clients. Search includes the slip code, tipster, displayed total, status and accessible team, competition and country names.
 
 The rolling 30-day card shows publications by publication time and wins and losses by settlement time. Win rate is wins divided by wins plus losses. The rating is ten times the 95% Wilson lower confidence bound, rounded to one decimal. A tipster with no settled wins or losses has no rating. Shared links load a summary first. Expanding an authorised card requests its selections separately. Codes, match data and sharing are subject to the same server decisions as direct requests.
 

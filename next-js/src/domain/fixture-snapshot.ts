@@ -58,18 +58,18 @@ export const unavailableMarketSchema = z.strictObject({
 });
 /** Market price for exactly one published pick (prompt 052). Information only, never a betting prompt.
  * An observation field: it changes without a fixture version bump and never fills another family's price. */
+export const displayPriceSchema = z.string().regex(/^[1-9]\d{0,4}\.\d{2,4}$/u).refine((value) => parseDecimalOdds(value) !== null);
 export const fixturePriceSchema = z.strictObject({
   family: marketFamilySchema,
   selection: z.string().min(1).max(64),
-  /** Projection prices retain their existing display precision. Recovered quotes retain the exact decimal. */
-  price: z.string().regex(/^[1-9]\d{0,4}\.\d{2,4}$/u),
+  price: displayPriceSchema,
   basis: z.enum(["bookmaker", "median"]),
   retrievedAt: instant,
   providerUpdatedAt: instant.nullable(),
   recovery: z.strictObject({ kind: z.literal("historical-pre-match"), bookmakerId: bookmakerOddsId, kickoffAt: instant }).optional(),
 }).refine(({ price, basis, retrievedAt, providerUpdatedAt, recovery }) => recovery === undefined
-  ? /^[1-9]\d{0,3}\.\d{2}$/u.test(price)
-  : basis === "bookmaker" && parseDecimalOdds(price) !== null && (providerUpdatedAt === null || providerUpdatedAt <= retrievedAt));
+  ? price.indexOf(".") <= 4
+  : basis === "bookmaker" && (providerUpdatedAt === null || providerUpdatedAt <= retrievedAt));
 export type FixturePrice = z.infer<typeof fixturePriceSchema>;
 /** In-play phase and provider-reported minute, present only while the fixture is live. */
 export const liveClockPhases = ["first-half", "half-time", "second-half", "extra-time", "break", "penalties", "interrupted", "suspended", "in-play"] as const;

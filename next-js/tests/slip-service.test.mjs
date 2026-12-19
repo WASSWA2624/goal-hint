@@ -406,7 +406,7 @@ test('manual alternatives use the own published outcome probability and suppleme
   assert.ok(automatic.data.slips[0].selections.every(value => value.selection === 'home-or-away'));
 });
 
-test('custom slips choose the best exact in-range price for a published fallback forecast and preserve the bookmaker', async () => {
+test('custom slips filter the displayed exact price before building and preserve the bookmaker', async () => {
   for (const source of ['api-football', 'local-engine', 'ai']) {
     const value = alternativeRecord('fixture-1', source);
     const fixture = { ...value, forecast: { ...value.forecast, provisional: true } };
@@ -419,14 +419,15 @@ test('custom slips choose the best exact in-range price for a published fallback
     const read = async parameters => ({ feed: page(parameters, [fixture]), selectionPrices });
     const input = criteria({ markets: ['double-chance'], outcomes: { 'double-chance': ['home-or-draw'] }, probMin: 0,
       oddsMax: 200, totalMin: 101, totalMax: 300, teamsMin: 1, teamsMax: 1 });
-    const result = await service(read).query(input);
+    assert.equal((await service(read).query(input)).state, 'no-qualifying');
+    const result = await service(read).query({ ...input, oddsMax: 201 });
     if (source === 'ai') {
       assert.equal(result.state, 'no-qualifying');
       continue;
     }
     assert.equal(result.state, 'generated');
-    assert.equal(result.data.slips[0].selections[0].odds, '1.9989');
-    assert.deepEqual(result.data.slips[0].selections[0].bookmaker, { id: 2, name: 'Best book' });
+    assert.equal(result.data.slips[0].selections[0].odds, '2.001');
+    assert.deepEqual(result.data.slips[0].selections[0].bookmaker, { id: 8, name: 'Outside bounds' });
     assert.equal(result.data.slips[0].selections[0].probability, 0.85);
     const reviewed = await service(read, { jointModel: { model: jointModel, verifyModel: () => true } }).query(input);
     assert.equal(reviewed.state, 'no-qualifying');
@@ -462,7 +463,7 @@ test('stored generation meets all custom limits when the recommended pick does n
   assert.deepEqual(records, original);
 });
 
-test('exact and ranged totals consider lower quoted prices without duplicating the same picks', async () => {
+test('exact and ranged totals use only displayed prices without duplicating the same picks', async () => {
   const records = ['a', 'b', 'c'].map(id => alternativeRecord(id));
   const selectionPrices = Object.fromEntries(records.map(value => [value.fixtureId, [
     { ...alternativePrices()[0], price: '2.10', bookmaker: { id: 4, name: 'First book' } },
@@ -471,22 +472,22 @@ test('exact and ranged totals consider lower quoted prices without duplicating t
   const read = async parameters => ({ feed: page(parameters, records), selectionPrices });
   const reader = service(read), reviewed = service(read, { jointModel: { model: jointModel, verifyModel: () => true } });
   const input = criteria({ markets: ['double-chance'], outcomes: { 'double-chance': ['home-or-draw'] },
-    oddsMin: 200, oddsMax: 210, totalMin: 400, totalMax: 400, slips: 20, reuse: true });
+    oddsMin: 200, oddsMax: 210, totalMin: 441, totalMax: 441, slips: 20, reuse: true });
   const original = structuredClone({ records, selectionPrices });
   const [exact, separate, ranged, withModel] = await Promise.all([
-    reader.query(input), reader.query({ ...input, reuse: false }), reader.query({ ...input, totalMax: 420 }),
+    reader.query(input), reader.query({ ...input, reuse: false }), reader.query({ ...input, totalMin: 400, totalMax: 450 }),
     reviewed.query({ ...input, totalProbMin: 75 }),
   ]);
   assert.equal(exact.state, 'generated');
   assert.equal(exact.data.slips.length, 3);
-  assert.ok(exact.data.slips.every(slip => slip.totalOdds === '4.00' && slip.selections.every(item => item.bookmaker.id === 3)));
+  assert.ok(exact.data.slips.every(slip => slip.totalOdds === '4.41' && slip.selections.every(item => item.bookmaker.id === 4)));
   assert.equal(separate.data.slips.length, 1);
   assert.equal(ranged.data.slips.length, 3);
-  assert.ok(ranged.data.slips.every(slip => slip.totalOdds === '4.20' && slip.selections.every(item => item.selection === 'home-or-draw')));
+  assert.ok(ranged.data.slips.every(slip => slip.totalOdds === '4.41' && slip.selections.every(item => item.selection === 'home-or-draw')));
   assert.equal(withModel.state, 'generated');
   assert.deepEqual(withModel.data.slips, exact.data.slips);
   assert.equal(Object.keys(withModel.data.jointProbabilities).length, 3);
-  assert.equal((await reader.query({ ...input, oddsMin: 205 })).state, 'no-combinations');
+  assert.equal((await reader.query({ ...input, totalMin: 400, totalMax: 420 })).state, 'no-combinations');
   assert.deepEqual({ records, selectionPrices }, original);
 });
 
@@ -524,7 +525,7 @@ test('reviewed price pools batch current primary quotes and supplement only comp
   const at = new Date(now - 1000), rows = [
     ['match-result', 'home-win', 200], ['match-result', 'draw', 300], ['match-result', 'away-win', 400],
     ['double-chance', 'home-or-draw', 150], ['both-teams-to-score', 'yes', 180], ['both-teams-to-score', 'no', 220],
-  ].map(([marketKey, selection, displayHundredths]) => ({ marketKey, selection, displayHundredths,
+  ].map(([marketKey, selection, displayHundredths]) => ({ marketKey, selection, displayHundredths, priceDecimal: (displayHundredths / 100).toFixed(4),
     basis: 'bookmaker', impliedProbability: '0.5', overround: '1.1', method: 'proportional-v1', snapshotId: 'synthetic-snapshot',
     fixtureId: source.fixtureId, kickoff: new Date(source.kickoffAt), checkedAt: at,
     retrievedAt: new Date(now - 2000), providerUpdatedAt: null, bookmakerExternalId: 'private-identifier' }));
@@ -552,7 +553,7 @@ test('reviewed price pools ignore old publication quotes and require the current
   const settings = { enabled: true, primaryBookmakerOnly: true };
   assert.deepEqual(await storedSlipPricePools({ $queryRaw: async () => [] }, [source], now, settings), { 'fixture-1': [] });
   const rows = [['home-win', 210], ['draw', 300], ['away-win', 400]].map(([selection, displayHundredths]) => ({
-    marketKey: 'match-result', selection, displayHundredths, basis: 'bookmaker', impliedProbability: '0.5', overround: '1.1',
+    marketKey: 'match-result', selection, displayHundredths, priceDecimal: (displayHundredths / 100).toFixed(4), basis: 'bookmaker', impliedProbability: '0.5', overround: '1.1',
     method: 'proportional-v1', snapshotId: 'complete-snapshot', retrievedAt: new Date(now - 2000), providerUpdatedAt: null,
     fixtureId: source.fixtureId, kickoff: new Date(source.kickoffAt), checkedAt: new Date(now - 1000),
   }));
@@ -578,7 +579,7 @@ test('custom slip pools expose partial Double Chance quotes across books without
   ] };
   const prices = slipPricesFromBookmakers(fixture, current);
   assert.deepEqual(prices.map(({ family, selection, price, bookmaker }) => [family, selection, price, bookmaker.id]), [
-    ['double-chance', 'home-or-draw', '1.9019', 8], ['double-chance', 'home-or-draw', '2.10', 2],
+    ['double-chance', 'home-or-draw', '2.10', 2],
   ]);
   assert.deepEqual(slipPricesFromBookmakers(fixture, { ...current, kickoffAt: current.kickoffAt + 1000 }), []);
 });

@@ -23,12 +23,12 @@ import { builderHref } from "@/domain/navigation";
 import type { ReportingDate } from "@/domain/calendar";
 import { canonicalMatchSlug } from "@/domain/match-slug";
 import { groupFeedMatches } from "@/domain/feed-grouping";
-import { resetFeedFilters } from "@/domain/feed-controls";
 import { defaultFeedGrouping } from "@/domain/feed-grouping-preference";
 import { feedQueryHref, parseFeedPageGrouping, parseFeedQuery, serializeFeedQuery, type FeedQuery } from "@/domain/feed-query";
-import { totalDecimalOdds } from "@/domain/odds";
+import { displayMarketOddsPrice } from "@/domain/in-play-odds";
+import { percent } from "@/components/match/details/labels";
 import type { MatchFeedRecord, MatchFeedResponse } from "@/domain/match-feed";
-import { eligiblePrice, tipsterDraftSchema } from "@/domain/tipster-slips";
+import { eligiblePrice, tipsterDraftSchema, totalTipsterOdds } from "@/domain/tipster-slips";
 import { tipsterCatalogueByPick, tipsterMarketCatalogue } from "@/domain/tipster-market-catalogue";
 import type { FeedMarketPick } from "@/domain/feed-market-picks";
 import type { SlipMarketFamily } from "@/domain/slip-markets";
@@ -42,7 +42,7 @@ import { FeedStateProvider } from "@/state/provider";
 import { tipsterMarketLabels, tipsterSelectionPick } from "./tipster-slip-selection-format";
 
 type MarketFamily = SlipMarketFamily;
-type MarketOption = { marketFamily: MarketFamily; outcome: string; odds: string | null; line: number | null; probability?: number | null };
+type MarketOption = { marketFamily: MarketFamily; outcome: string; odds: string | null; line: number | null; probability?: number | null; confidence?: number | null };
 type FixtureOptions = { id: string; prices: MarketOption[] };
 type ManualFixtureBase = {
   fixtureId: string; kickoffAt: number | null; homeTeam: { name: string | null }; awayTeam: { name: string | null };
@@ -56,9 +56,6 @@ type Data = { application: { status: string }; profile: { id: string } | null; d
   allowance: { publishedToday: number; dailyLimit: number } | null; pricing: { minimumPriceUgx: number; maximumPriceUgx: number; priceIncrementUgx: number } | null };
 
 const money = (value: number) => `UGX ${new Intl.NumberFormat("en-UG", { maximumFractionDigits: 0 }).format(value)}`;
-const marketPickLabel: Record<string, string> = { "home-win": "Home win", draw: "Draw", "away-win": "Away win",
-  "home-or-draw": "Home or draw", "away-or-draw": "Away or draw", "home-or-away": "Home or away",
-  "over-2.5": "Over 2.5", "under-2.5": "Under 2.5", yes: "Yes", no: "No" };
 const catalogueIds = new Set(tipsterMarketCatalogue.map(entry => entry.id));
 const friendlyError = (issue: unknown, fallback: string) => issue instanceof TypeError ? fallback : issue instanceof Error ? issue.message : fallback;
 
@@ -83,7 +80,6 @@ const ManualWorkspace = styled.div`
   }
 `;
 const FixtureResults = styled.div`display: grid; gap: var(--gh-spacing-2); min-inline-size: 0;`;
-const OutcomeFacts = styled.span`color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-secondary); font-variant-numeric: tabular-nums;`;
 const AccountSummary = styled.div`display: flex; align-items: center; justify-content: space-between; gap: var(--gh-spacing-2); min-inline-size: 0;
   > :first-child { min-inline-size: 0; }
   > :first-child, > :last-child { white-space: nowrap; }
@@ -121,14 +117,14 @@ async function post(body: Record<string, unknown>) {
 }
 
 function displayPick(pick: Pick) {
-  return marketPickLabel[pick.outcome] ?? tipsterSelectionPick(pick);
+  return tipsterSelectionPick(pick);
 }
 
 function manualSlipSelection(pick: Pick, fixture?: MatchFeedRecord): TipsterSlipSelectionView {
   return {
     fixtureId: pick.fixtureId, kickoffAt: pick.kickoffAt, homeTeam: pick.homeTeam, awayTeam: pick.awayTeam,
     competition: pick.competition, marketFamily: pick.marketFamily, outcome: pick.outcome, line: pick.line,
-    oddsDecimal: pick.oddsDecimal, probability: pick.probability ?? (fixture ? forecastProbability(fixture, pick.marketFamily, pick.outcome) : null),
+    oddsDecimal: pick.oddsDecimal, probability: pick.probability === undefined && fixture ? forecastProbability(fixture, pick.marketFamily, pick.outcome) : pick.probability ?? null,
     homeTeamLogoUrl: fixture?.homeTeam.logoUrl ?? null, awayTeamLogoUrl: fixture?.awayTeam.logoUrl ?? null,
     competitionLogoUrl: fixture?.competition.logoUrl ?? null, competitionCountry: fixture?.competition.country ?? null,
     competitionCountryFlagUrl: fixture?.competition.countryFlagUrl ?? null, fixtureStatus: fixture?.status ?? "unknown",
@@ -164,7 +160,7 @@ function ManualFeedResults({ data, query, today, locale, picks, onOpen, onRemove
       {groups.map(group => <MatchFeedGroup key={group.key} group={group} locale={locale}>
         {group.records.map(fixture => {
           const selected = picks.find(pick => pick.fixtureId === fixture.fixtureId);
-          const probability = selected && data.access.tier === "full" ? forecastProbability(fixture, selected.marketFamily, selected.outcome) ?? selected.probability ?? null : null;
+          const probability = selected && data.access.tier === "full" ? selected.probability === undefined ? forecastProbability(fixture, selected.marketFamily, selected.outcome) : selected.probability : null;
           const action: ReactNode = selected ? <PickActions>
             <Button type="button" variant="secondary" aria-label={`Change ${displayPick(selected)} selection for ${fixture.homeTeam.name} versus ${fixture.awayTeam.name}`}
               onClick={event => { event.preventDefault(); event.stopPropagation(); onOpen(fixture); }}>Change</Button>
@@ -188,8 +184,8 @@ function ManualFeedResults({ data, query, today, locale, picks, onOpen, onRemove
   </ManualFeedList>;
 }
 
-function ManualFixtureBrowser({ initialQuery, initialFeed, today, locale, picks, onOpen, onRemove, onRecords, onAccess }: {
-  initialQuery: FeedQuery; initialFeed: InitialFeed; today: ReportingDate; locale: string; picks: readonly Pick[];
+function ManualFixtureBrowser({ providerOdds, initialQuery, initialFeed, today, locale, picks, onOpen, onRemove, onRecords, onAccess }: {
+  providerOdds: boolean; initialQuery: FeedQuery; initialFeed: InitialFeed; today: ReportingDate; locale: string; picks: readonly Pick[];
   onOpen: (fixture: MatchFeedRecord) => void; onRemove: (fixtureId: string) => void;
   onRecords: (records: readonly MatchFeedRecord[]) => void;
   onAccess: (full: boolean) => void;
@@ -201,7 +197,8 @@ function ManualFixtureBrowser({ initialQuery, initialFeed, today, locale, picks,
   const data = accepted?.data ?? initialFeed.data;
   const query = accepted?.query ?? initialQuery;
   const messages = useMemo(() => createMessages(locale), [locale]);
-  const marketCatalog = usePublishedFeedMarkets(false);
+  const premiumOnly = data?.access.tier !== "full";
+  const marketCatalog = usePublishedFeedMarkets(premiumOnly);
   useEffect(() => { onAccess(data?.access.tier === "full"); }, [data?.access.tier, onAccess]);
   useEffect(() => {
     if (initialFeed.data) return;
@@ -212,7 +209,7 @@ function ManualFixtureBrowser({ initialQuery, initialFeed, today, locale, picks,
         const grouping = new URLSearchParams();
         if (saved.groupBy) grouping.set("groupBy", saved.groupBy);
         if (saved.groupSort) grouping.set("groupSort", saved.groupSort);
-        const restored = parseFeedQuery(parameters, { today, locale, providerOdds: true });
+        const restored = parseFeedQuery(parameters, { today, locale, providerOdds });
         if (restored.futureOnly && restored.status === "scheduled" && restored.picks === "all") {
           const preference = parseFeedPageGrouping(grouping);
           applyQuery({ ...restored, ...(preference ? { grouping: preference } : {}) });
@@ -221,7 +218,7 @@ function ManualFixtureBrowser({ initialQuery, initialFeed, today, locale, picks,
       }
     } catch { /* Invalid or unavailable history state falls back to the default feed. */ }
     applyQuery(initialQuery);
-  }, [applyQuery, initialFeed.data, initialQuery, locale, today]);
+  }, [applyQuery, initialFeed.data, initialQuery, locale, providerOdds, today]);
   useEffect(() => {
     if (!accepted) return;
     try {
@@ -238,7 +235,7 @@ function ManualFixtureBrowser({ initialQuery, initialFeed, today, locale, picks,
     includeScheduled: undefined, pricedFixturesOnly: undefined }), [applyQuery]);
   const applyLeagues = useCallback((leagues: string[]) => apply({ ...query, search: text, leagues, page: 1 }), [apply, query, text]);
   const applyDate = useCallback((next: FeedQuery) => apply({ ...next, search: text }), [apply, text]);
-  const reset = useCallback(() => apply(resetFeedFilters(query)), [apply, query]);
+  const reset = useCallback(() => apply(initialQuery), [apply, initialQuery]);
   const onSearchChange = useCallback((value: string, composing: boolean) => composing ? edit(value) : search(value), [edit, search]);
   const onSearchSubmit = useCallback((value: string) => search(value, true), [search]);
   const searchFailure = searchError ? messages.text(searchError === "rate-limited" ? "feed.rateLimited" : "feed.unavailable") : null;
@@ -246,7 +243,7 @@ function ManualFixtureBrowser({ initialQuery, initialFeed, today, locale, picks,
   return <>
     <ManualFeedTools><FeedFilters query={query} today={today} dateQuery={query} dateToday={today} scope={feedQueryHref(query, today)} performance={null}
       leagues={data?.leagues ?? []} onApply={apply} onApplyDate={applyDate} onApplyLeagues={applyLeagues} searchText={text}
-      onSearchChange={onSearchChange} onSearchSubmit={onSearchSubmit} manualUpcomingOnly
+      onSearchChange={onSearchChange} onSearchSubmit={onSearchSubmit} manualDefaults={initialQuery} premiumOnly={premiumOnly} providerOdds={providerOdds}
       publishedMarkets={marketCatalog.publishedMarkets} marketsUnavailable={marketCatalog.marketsUnavailable}
       onMarketsOpen={marketCatalog.onMarketsOpen} onMarketsClose={marketCatalog.onMarketsClose} />
       {searchFailure && data && <p role="alert">{searchFailure} <Button type="button" variant="quiet" onClick={retrySearch}>Retry</Button></p>}
@@ -259,8 +256,8 @@ function ManualFixtureBrowser({ initialQuery, initialFeed, today, locale, picks,
   </>;
 }
 
-export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", today, initialQuery, initialFeed }: {
-  draftId?: string; locale?: string; today: ReportingDate; initialQuery: FeedQuery; initialFeed: InitialFeed;
+export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", today, initialQuery, initialFeed, providerOdds = false }: {
+  draftId?: string; providerOdds?: boolean; locale?: string; today: ReportingDate; initialQuery: FeedQuery; initialFeed: InitialFeed;
 }) {
   const [account, setAccount] = useState<Data | null>(null);
   const [accountRetry, setAccountRetry] = useState(0);
@@ -295,9 +292,7 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
     const controller = new AbortController(); marketRequest.current = controller;
     const current = picks.find(pick => pick.fixtureId === fixture.fixtureId);
     const currentId = current ? tipsterMarketCatalogue.find(entry => entry.marketFamily === current.marketFamily && entry.outcome === current.outcome)?.id ?? null : null;
-    const options = tipsterMarketCatalogue.map(entry => ({ marketFamily: entry.marketFamily, outcome: entry.outcome, line: entry.line,
-      odds: null, probability: forecastProbability(fixture, entry.marketFamily, entry.outcome) }));
-    setLoadingMarkets(true); setMarketError(null); setEditor({ ...fixture, manualPrices: options }); setEditorChoice(currentId); setError(null); setNotice(null);
+    setLoadingMarkets(true); setMarketError(null); setEditor({ ...fixture, manualPrices: [] }); setEditorChoice(currentId); setError(null); setNotice(null);
     try {
       const params = new URLSearchParams({ id: fixture.fixtureId });
       if (fixture.forecast && !("gated" in fixture.forecast) && fixture.cycleId) {
@@ -391,27 +386,30 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
     setFixtureCache(current => Object.assign({}, current, Object.fromEntries(records.map(record => [record.fixtureId, record]))));
   }, []);
 
-  const totalOdds = useMemo(() => picks.length && picks.every(pick => pick.oddsDecimal !== null)
-    ? totalDecimalOdds(picks.map(pick => pick.oddsDecimal!)) : null, [picks]);
+  const totalOdds = useMemo(() => totalTipsterOdds(picks.map(pick => pick.oddsDecimal)), [picks]);
   const fixturesById = useMemo(() => new Map(Object.entries(fixtureCache)), [fixtureCache]);
-  const editorFixture = editor;
+  const marketPrices = useMemo(() => new Map(editor?.manualPrices.map(price =>
+    [price.marketFamily + ":" + price.outcome, price])), [editor]);
+  function marketOption(id: FeedMarketPick) {
+    const entry = tipsterCatalogueByPick.get(id);
+    return entry && marketPrices.get(entry.marketFamily + ":" + entry.outcome);
+  }
 
   function removePick(fixtureId: string) {
     setPicks(current => current.filter(pick => pick.fixtureId !== fixtureId));
   }
 
   function applyMarketPicker() {
-    if (!editor || !editorChoice || !editorFixture) return;
+    if (!editor || !editorChoice) return;
     if (picks.length >= 30 && !picks.some(pick => pick.fixtureId === editor.fixtureId)) {
       setMarketError("A slip can contain up to 30 selections."); return;
     }
-    const identity = tipsterCatalogueByPick.get(editorChoice);
-    const choice = identity && editor.manualPrices.find(option => option.marketFamily === identity.marketFamily && option.outcome === identity.outcome);
+    const choice = marketOption(editorChoice);
     if (!choice) return;
-    const pick: Pick = { fixtureId: editorFixture.fixtureId,
-      kickoffAt: editorFixture.kickoffAt === null ? "" : new Date(editorFixture.kickoffAt).toISOString(),
-      homeTeam: editorFixture.homeTeam.name ?? "Home team", awayTeam: editorFixture.awayTeam.name ?? "Away team",
-      competition: editorFixture.competition.name ?? "Competition", marketFamily: choice.marketFamily, outcome: choice.outcome,
+    const pick: Pick = { fixtureId: editor.fixtureId,
+      kickoffAt: editor.kickoffAt === null ? "" : new Date(editor.kickoffAt).toISOString(),
+      homeTeam: editor.homeTeam.name ?? "Home team", awayTeam: editor.awayTeam.name ?? "Away team",
+      competition: editor.competition.name ?? "Competition", marketFamily: choice.marketFamily, outcome: choice.outcome,
       line: choice.line ?? null, oddsDecimal: choice.odds, probability: choice.probability ?? null };
     setError(null); setPicks(current => current.some(existing => existing.fixtureId === pick.fixtureId)
       ? current.map(existing => existing.fixtureId === pick.fixtureId ? pick : existing) : [...current, pick]);
@@ -473,12 +471,13 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
     <ButtonLink href="/en/account?section=tipster">Become a Tipster</ButtonLink>
   </CriteriaPanel>;
 
-  const totalOddsLabel = totalOdds ?? (picks.some(pick => pick.oddsDecimal === null) && picks.some(pick => pick.oddsDecimal !== null)
+  const totalOddsLabel = totalOdds ? displayMarketOddsPrice(totalOdds) : (picks.some(pick => pick.oddsDecimal === null) && picks.some(pick => pick.oddsDecimal !== null)
     ? "Partial odds" : "Unavailable");
   const publishedToday = account.allowance?.publishedToday ?? 0, dailyLimit = account.allowance?.dailyLimit ?? 3;
   const priceIsValid = !!account.pricing && eligiblePrice(price, account.pricing);
   const publishDisabled = busy || !picks.length || !priceIsValid || publishedToday >= dailyLimit;
   return <div aria-busy={busy || loadingMarkets || undefined}>
+    <AppLoading active={busy || loadingMarkets} />
     <BuilderGrid>
       <CriteriaPanel><AccountSummary><strong>{`Tipster ID ${account.profile.id}`}</strong>
         <span>{`Published today: ${publishedToday} of ${dailyLimit}`}</span>
@@ -492,7 +491,7 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
       <ManualWorkspace>
       <div data-manual-fixture-browser><CriteriaPanel>
         <FeedStateProvider initial={{ query: initialQuery, today, data: initialFeed.data }}>
-          <ManualFixtureBrowser initialQuery={initialQuery} initialFeed={initialFeed} today={today} locale={locale} picks={picks}
+          <ManualFixtureBrowser providerOdds={providerOdds} initialQuery={initialQuery} initialFeed={initialFeed} today={today} locale={locale} picks={picks}
             onOpen={openMarketPicker} onRemove={removePick} onRecords={onFixtureRecords} onAccess={setFullAccess} />
         </FeedStateProvider>
       </CriteriaPanel></div>
@@ -522,7 +521,7 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
           <FooterActions>
             <TextInput label="Price in UGX (enter 0 for Free)" type="number" min="0" max={account.pricing?.maximumPriceUgx}
               step={account.pricing?.priceIncrementUgx ?? 500} value={price} onChange={event => setPrice(Number(event.target.value) || 0)} required />
-            <p>{picks.length} selections · {totalOdds === null ? totalOddsLabel === "Partial odds" ? "Partial odds" : "Total odds unavailable" : `Total odds ${totalOdds}`}</p>
+            <p>{picks.length} selections · {totalOdds === null ? totalOddsLabel === "Partial odds" ? "Partial odds" : "Total odds unavailable" : `Total odds ${totalOddsLabel}`}</p>
             <DraftActionRow>
               <Button type="button" variant="secondary" disabled={busy || !picks.length} onClick={() => void saveDraft()}>{busy ? "Saving…" : "Save draft"}</Button>
               <Button type="button" disabled={publishDisabled} onClick={publish}>Publish slip</Button>
@@ -533,15 +532,19 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
     </BuilderGrid>
     {codesOpen && <SlipBookmakerCodesDialog initial={bookmakerCodes} locale={locale} onClose={() => setCodesOpen(false)}
       onSave={value => { setBookmakerCodes(value); setCodesDirty(true); }} />}
-    <CatalogueMarketPicker id={marketDialogId} locale={locale} open={!!editor} singleSelection allowedIds={catalogueIds}
+    <CatalogueMarketPicker id={marketDialogId} locale={locale} open={!!editor} singleSelection allowedIds={catalogueIds} resultsBusy={loadingMarkets}
       selectedIds={editorChoice ? [editorChoice] : []} groupModes={() => undefined} fallback={<Note>Choose one outcome for this fixture.</Note>}
       status={picks.length >= 30 && editor && !picks.some(pick => pick.fixtureId === editor.fixtureId) ? <p role="status">A slip can contain up to 30 selections.</p> : loadingMarkets ? <p role="status">Loading market values…</p> : marketError && editor ? <p role="alert">{marketError}{" "}
         <Button type="button" variant="quiet" onClick={() => void openMarketPicker(editor)}>Retry</Button></p> : null}
       pickFacts={id => {
-        const entry = tipsterCatalogueByPick.get(id);
-        const option = entry && editor?.manualPrices.find(item => item.marketFamily === entry.marketFamily && item.outcome === entry.outcome);
-        const facts = [option?.odds, option?.probability == null ? null : messages.number(option.probability, { style: "percent", maximumFractionDigits: 0 })].filter(Boolean);
-        return <OutcomeFacts>{facts.length ? ` · ${facts.join(" · ")}` : " · Unavailable"}</OutcomeFacts>;
+        const option = marketOption(id);
+        const empty = loadingMarkets ? "…" : "—";
+        const odds = option?.odds ? displayMarketOddsPrice(option.odds) : empty;
+        const probability = option?.probability == null ? empty : percent(messages, option.probability);
+        const confidence = option?.confidence == null ? empty : messages.number(option.confidence) + "/100";
+        return <><strong aria-label={messages.text("details.odds") + " " + odds}>{odds}</strong>
+          <span aria-label={messages.text("details.probability") + " " + probability}>{probability}</span>
+          <span aria-label={messages.text("details.confidence") + " " + confidence}>{confidence}</span></>;
       }}
       onPick={(id, checked) => setEditorChoice(checked ? id : null)} onReset={() => setEditorChoice(null)}
       onApply={applyMarketPicker} onCancel={closeMarketPicker} applyDisabled={!editorChoice || loadingMarkets || !!marketError || (picks.length >= 30 && !!editor && !picks.some(pick => pick.fixtureId === editor.fixtureId))} />
@@ -553,7 +556,7 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
         <ul>
           <li>{picks.length} selections</li>
           <li>{price === 0 ? "Free" : money(price)}</li>
-          <li>{totalOdds === null ? totalOddsLabel === "Partial odds" ? "Combined odds are partial" : "Combined odds unavailable" : `Total odds ${totalOdds}`}</li>
+          <li>{totalOdds === null ? totalOddsLabel === "Partial odds" ? "Combined odds are partial" : "Combined odds unavailable" : `Total odds ${totalOddsLabel}`}</li>
           <li>Published today: {publishedToday} of {dailyLimit}</li>
         </ul>
         {!priceIsValid && <p role="alert">Enter a price allowed by the current Tipster price settings.</p>}

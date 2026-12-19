@@ -576,7 +576,7 @@ test('final rank uses odds before fewer matches when joint probabilities tie', (
   assert.deepEqual(build('2.10').map((slip) => slip.selections.length), [2, 1]);
 });
 
-test('the editorial reader retains the sealed featured outcome with verified offers from multiple bookmakers', async () => {
+test('the editorial reader retains the sealed featured outcome at the displayed verified price', async () => {
   const fixture = liveRecord();
   const source = slipForecastFixture({ localQualification: 'qualified', homeWin: 0.77, at: now });
   const legacy = slipForecastFixture({ localQualification: 'unqualified', homeWin: 0.77, at: now });
@@ -616,7 +616,6 @@ test('the editorial reader retains the sealed featured outcome with verified off
   assert.deepEqual(selections.map((selection) => [selection.family, selection.selection, selection.probability, selection.odds,
     selection.source, selection.bookmaker.id, selection.offer.snapshotId]), [
     ['match-result', 'home-win', 0.77, '1.6437', 'local-engine', 8, 'a'.repeat(64)],
-    ['match-result', 'home-win', 0.77, '1.4219', 'local-engine', 19, 'c'.repeat(64)],
   ]);
   for (const selection of selections) assert.deepEqual(selection.forecast, {
     cycleId: record.cycleId, revisionId: record.forecast.revisionId, publishedAt: source.row.publishedAt.getTime(),
@@ -657,8 +656,9 @@ test('the publication recheck locks the occurrence and verifies the chosen non-p
     offer: { ...offer, decimal: '1.5', bookmakerId: 21, snapshotId: 'a'.repeat(64) } };
   const alternateBook = { bookmakerId: 21, bookmakerName: null, offers: [{ ...original,
     snapshotId: alternative.offer.snapshotId, values: [{ label, odd: '1.5' }] }] };
-  assert.equal(await verifyFeaturedSlipOffers(locked, [selection, alternative], now,
-    async () => new Map([[fixtureId, { ...quotes, bookmakers: [book, alternateBook] }]]), async () => new Map()), true);
+  const updated = { ...quotes, bookmakers: [book, alternateBook] };
+  assert.equal(await recheck(updated), false, 'The previously selected price is no longer the displayed price');
+  assert.equal(await recheck(updated, alternative), true);
   assert.equal(await recheck({ ...quotes, kickoffAt: kickoffAt + 60_000 }), false);
   assert.equal(await recheck({ ...quotes, checkedAt: now + 1 }), false);
   assert.equal(await recheck({ ...quotes, bookmakers: [{ ...book, offers: [{ ...original, receiptId: 'd'.repeat(64) }] }] }), false);

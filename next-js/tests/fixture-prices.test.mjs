@@ -19,7 +19,8 @@ const price = (family, selection, value, overrides = {}) => ({ family, selection
 const home = price('match-result', 'home-win', '1.85'), over = price('total-goals', 'over-2.5', '1.90');
 const priced = (prices, overrides = {}) => fixture({ forecast: { runId: 'run-z', revisionId: 'revision-z', publishedAt: now, markets }, prices, ...overrides });
 
-test('fixture prices validate against the published picks, two places and no bookmaker identity', () => {
+test('fixture prices validate against the published picks, two to four places and no bookmaker identity', () => {
+  assert.equal(priced([{ ...home, price: '1.855' }]).prices[0].price, '1.855');
   assert.deepEqual(priced([home, over]).prices, [home, over]);
   assert.deepEqual(priced([]).prices, []);
   assert.equal(priced(undefined).prices, undefined, 'older snapshots without prices stay valid');
@@ -27,7 +28,7 @@ test('fixture prices validate against the published picks, two places and no boo
     [price('both-teams-to-score', 'yes', '1.80')], // a family with no published pick
     [price('match-result', 'away-win', '4.20')], // another selection of the shown family
     [home, home], // one price per family
-    [price('match-result', 'home-win', '1.855')], [price('match-result', 'home-win', '1.8')], [price('match-result', 'home-win', '01.85')],
+    [price('match-result', 'home-win', '1.85555')], [price('match-result', 'home-win', '1.8')], [price('match-result', 'home-win', '01.85')],
     [price('match-result', 'home-win', 1.85)], [price('match-result', 'home-win', '10000.00')],
     [{ ...home, bookmakerName: 'Synthetic bookmaker' }], [{ ...home, link: 'https://example.test/bet' }], [{ ...home, basis: 'exchange' }],
     [{ ...home, retrievedAt: now + 0.5 }], [{ ...home, providerUpdatedAt: undefined }],

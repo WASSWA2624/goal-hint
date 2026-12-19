@@ -1,3 +1,4 @@
+import { legacyForecastOutcome } from "./legacy-goal-market-identities.ts";
 import { resultTotal25MarketKey } from "./goal-market-definitions.ts";
 import { marketRules, type MarketFamily, type MarketSelection } from "./markets.ts";
 import { deMargin, DE_MARGIN_METHOD, oddsDisplayHundredths, parseDecimalOdds, type DecimalOdds } from "./odds.ts";
@@ -65,6 +66,23 @@ export function combinationOddsBinding(marketKey: string, pickKey: string) {
   if (marketKey !== resultTotal25MarketKey || !Object.hasOwn(resultTotal25OddsMapping.labels, pickKey)) return null;
   const { betId, betName, labels } = resultTotal25OddsMapping;
   return { betId, betName, label: labels[pickKey as keyof typeof labels], terms: "binary" as const };
+}
+
+export function exactOddsBinding(marketKey: string, selection: string) {
+  const combination = combinationOddsBinding(marketKey, selection);
+  if (combination) return combination;
+  const legacy = legacyForecastOutcome(marketKey, selection);
+  const launch = launchOddsMapping.find(({ family }) => family === (legacy?.family ?? marketKey));
+  const label = launch && Object.entries(launch.selections).find(([key]) => key === (legacy?.selection ?? selection))?.[1];
+  if (launch && label) return { betId: launch.betId, betName: launch.betName, label, terms: "binary" as const };
+  // The retained catalog identifies the period and side by bet ID/name and embeds the exact line in the label.
+  // These mappings verify half-goal binary settlement. Integer and quarter lines require separately verified payout terms.
+  const total = /^goal:(full-time|half-time):totals:(total|home|away):(\d+\.5):binary$/u.exec(marketKey);
+  if (!total || selection !== "over" && selection !== "under") return null;
+  const [, period, side, line] = total;
+  const mapping = side === "total" ? binaryGoalTotalOddsMapping[period as "full-time" | "half-time"]
+    : period === "full-time" && (side === "home" || side === "away") ? fullTimeTeamTotalOddsMapping[side] : null;
+  return mapping ? { ...mapping, label: `${selection === "over" ? "Over" : "Under"} ${line}`, terms: "binary" as const } : null;
 }
 
 export type OddsBetObservation = Readonly<{

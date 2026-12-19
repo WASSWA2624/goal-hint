@@ -216,7 +216,7 @@ export function resolveMatchCardPrediction(fixture: FixtureSnapshot, {
   const storedPrice = !filtered && fixture.status === "live" && (!phoneFeed || !candidatePrice?.recovery) ? null : candidatePrice;
   const replayPick = retrospective?.pick;
   const historicalReplayPrice = selection && replayPick?.historicalOdds && replayPick.odds ? displayMarketOddsPrice(replayPick.odds) : null;
-  const confirmedPrice = retrospective ? historicalReplayPrice : filtered ? filtered.odds : featured?.odds && preMatchPrice
+  const confirmedPrice = retrospective ? historicalReplayPrice : filtered ? filtered.odds && displayMarketOddsPrice(filtered.odds) : featured?.odds && preMatchPrice
     ? displayMarketOddsPrice(preMatchPrice) : fixture.status === "live" ? livePrice : preMatchPrice;
   const price = !selection ? null : snapshotPick ? { price: snapshotPick.odds }
     : confirmedPrice ? { price: confirmedPrice } : storedPrice;

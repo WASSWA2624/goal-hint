@@ -18,6 +18,7 @@ import { projectRetrospectiveForecast, readReplayBookmakerQuotes, replayPickPric
 import { publicPolicy } from "../../domain/public-policy.ts";
 import { storedFixtureOddsGroups, storedUpcomingOddsForFixtures } from "../odds/odds-read.ts";
 import { storedClosingBookmakerQuotes, storedCurrentBookmakerQuotes, storedRecoveredBookmakerQuotes, total15OddsForBookmaker } from "../odds/odds-mysql-store.ts";
+import { currentFeaturedPrice } from "../odds/display-quote.ts";
 import { projectBookmakerOdds } from "../odds/bookmaker-odds-read.ts";
 import { storedInPlayOdds } from "../odds/in-play-odds-read.ts";
 import { isLocalFootballDevelopment } from "../../domain/development-demo.ts";
@@ -231,7 +232,9 @@ export function createMatchDetailService(options: Readonly<{ database: DatabaseR
         const marketOdds = entry?.kickoffAt === kickoffAt ? entry.observation : null;
         const extendedOdds = total15Available ? total15OddsForBookmaker(quotes) : null;
         const withObservation = { ...response.fixture, ...(providerOdds ? { marketOdds } : {}) };
-        const featuredPrediction = needsUpcomingPick ? featured ?? null : response.fixture.featuredPrediction;
+        const saved = needsUpcomingPick ? featured ?? null : response.fixture.featuredPrediction;
+        const featuredPrediction = saved && response.fixture.cycle?.state === "open" && !response.fixture.featuredDecisionFrozen
+          ? currentFeaturedPrice(saved, quotes ?? undefined, asOf) : saved;
         const fixture = { ...withObservation, featuredPrediction };
         const compact = { ...response, asOf, fixture, ...(extendedOdds ? { extendedOdds } : {}) };
         const bytes = Buffer.byteLength(JSON.stringify(compact), "utf8");

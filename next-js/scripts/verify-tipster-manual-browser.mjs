@@ -161,7 +161,7 @@ try {
     await page.getByText(/Draft saved/u).waitFor();
     await slip.getByRole("button", { name: "Publish slip", exact: true }).click();
     await page.getByRole("button", { name: "Confirm and publish", exact: true }).click();
-    await page.getByText(/Slip TS0001 published/u).waitFor();
+    await page.getByText(/Slip published\./u).waitFor();
     assert.deepEqual(actions, ["save-draft", "save-draft", "publish"]);
     assert.equal(await slip.count(), 0);
     await page.goto(new URL("/manual-builder?draft=test-draft", values.origin).href);
@@ -174,7 +174,7 @@ try {
   }
   for (const width of [320, 360, 390, 430, 768, 1024, 1440]) {
     const layout = width >= 1024 ? "desktop" : `mobile-${width}`;
-    const page = await browser.newPage({ viewport: { width, height: width < 500 ? 844 : 1000 } });
+    const page = await browser.newPage({ colorScheme: [320, 390, 1024].includes(width) ? "dark" : "light", viewport: { width, height: width < 500 ? 844 : 1000 } });
     const pageErrors = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
     await page.goto(new URL("/manual-builder", values.origin).href, { waitUntil: "domcontentloaded" });
@@ -199,7 +199,14 @@ try {
     const marketDialog = page.getByRole("dialog");
     await marketDialog.waitFor();
     const choices = marketDialog.getByRole("radio");
-    assert.ok(await choices.count() > 0, "Manual markets offer explicit single-choice radio controls.");
+    await marketDialog.locator("[data-market-outcome]").first().waitFor();
+    assert.equal(await choices.count(), 62, "Every supported outcome is selectable.");
+    const rows = marketDialog.locator("[data-market-outcome]");
+    await rows.first().getByText("1.7001", { exact: true }).waitFor();
+    assert.match(await rows.first().innerText(), /70%[\s\S]*84/u);
+    const rowOverflow = await rows.evaluateAll(labels => labels.filter(label => label.scrollWidth > label.clientWidth + 1)
+      .map(label => label.innerText));
+    assert.deepEqual(rowOverflow, [], `${width}px pick rows fit the dialog`);
     assert.equal(await marketDialog.getByRole("button", { name: "Apply", exact: true }).isDisabled(), true,
       "Apply stays disabled until one outcome is selected.");
     await choices.first().check();

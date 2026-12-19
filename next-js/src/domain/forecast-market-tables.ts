@@ -38,10 +38,10 @@ function publishedPrice(data: MatchDetailResponse, marketKey: string, pickKey: s
   const legacy = legacyForecastOutcome(marketKey, pickKey);
   const live = legacy && marketOddsPrice(data.inPlayOdds, legacy.family, legacy.selection);
   if (live) return price(live, "in-play");
-  const extended = extendedOdds?.marketKey === marketKey && extendedOdds.selections.find(offer => offer.selection === pickKey);
-  if (extended) return price(extended.price, extendedOdds.kind);
   const quoted = exactPredictionPrice(data.bookmakerOdds, marketKey, pickKey);
   if (quoted && data.bookmakerOdds) return price(quoted, data.bookmakerOdds.kind);
+  const extended = extendedOdds?.marketKey === marketKey && extendedOdds.selections.find(offer => offer.selection === pickKey);
+  if (extended) return price(extended.price, extendedOdds.kind);
   if (legacy && fixture.status === "scheduled") {
     const observed = marketOddsPrice(fixture.marketOdds?.kind === "pre-match" ? fixture.marketOdds : null, legacy.family, legacy.selection);
     const group = data.odds?.find(item => item.family === legacy.family);

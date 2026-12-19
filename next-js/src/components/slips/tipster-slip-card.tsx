@@ -14,6 +14,7 @@ import type { TipsterFeedStatus } from "@/domain/tipster-feed";
 import { SlipCardSummary } from "./slip-card";
 import { SlipBookmakerCodesDialog } from "./slip-bookmaker-codes";
 import { TipsterSlipSelectionRow, type TipsterSlipSelectionView } from "./tipster-slip-selection-row";
+import { displayMarketOddsPrice } from "@/domain/in-play-odds";
 import { createMessages } from "@/i18n/messages";
 
 export type TipsterCardData = {
@@ -75,7 +76,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh }: {
   const [error, setError] = useState<string | null>(null);
   const request = useRef<AbortController | null>(null);
   const paymentId = useId();
-  const card = detail?.locked === slip.locked || !slip.locked ? detail ?? slip : slip;
+  const card = detail?.locked === slip.locked ? detail : slip;
   const shareHref = bestSlipsHref(locale) + "?source=tipster&tipster=" + slip.tipsterCode + "&slip=" + slip.code;
   const average = card.averageProbability;
   const status = card.status;
@@ -143,7 +144,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh }: {
   const { performance } = card;
   const time = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Kampala", day: "2-digit", month: "short", year: "numeric" });
   return <>
-    <SlipCardSummary totalOdds={card.totalOdds === null ? "Unavailable" : card.totalOdds.toFixed(2)} averageProbability={average}
+    <SlipCardSummary totalOdds={card.totalOdds === null ? "Unavailable" : displayMarketOddsPrice(String(card.totalOdds))} averageProbability={average}
       selectionCount={card.selectionCount} index={0} locale={locale} publishedAt={Date.parse(card.publishedAt)}
       status={status} outcome={outcome} showRank={false} showNumber={false} collapsible={!card.locked} expanded={expanded}
       onExpandedChange={toggle} headerAction={card.own && card.shareable ? <OwnerShare href={shareHref} /> : null}

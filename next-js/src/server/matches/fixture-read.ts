@@ -241,7 +241,7 @@ export async function storedFeedFixtures(tx: Prisma.TransactionClient, ids: read
     LEFT JOIN DurableJob j ON j.id=rf.jobId WHERE c.id IN (${Prisma.join(cycleIds)})`) : [];
   const work = new Map(workRows.map((row) => [row.cycleId, row.jobState]));
   const priceRows = (options.prices ?? publicPolicy.features.providerOdds) ? await tx.$queryRaw<(FixturePriceRow & { fixtureId: string })[]>(Prisma.sql`
-    SELECT fixtureId,marketKey,selection,basis,displayHundredths,CAST(impliedProbability AS CHAR) AS impliedProbability,
+    SELECT fixtureId,marketKey,selection,basis,CAST(priceDecimal AS CHAR) AS priceDecimal,CAST(impliedProbability AS CHAR) AS impliedProbability,
       CAST(overround AS CHAR) AS overround,method,snapshotId,retrievedAt,providerUpdatedAt
     FROM FixtureOddsPrice WHERE fixtureId IN (${Prisma.join(ids)}) AND stale=FALSE AND priceDecimal>=${minimumFixturePrice}
     ORDER BY fixtureId,marketKey,selection`) : [];

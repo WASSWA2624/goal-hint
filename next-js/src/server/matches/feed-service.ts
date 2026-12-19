@@ -46,7 +46,7 @@ import { readFeedAutomaticPicks, type FeedAutomaticPick } from "./feed-automatic
 import { readFeedManualExactQuotes, requestedFeedManualQuotes } from "./feed-manual-quotes.ts";
 import { restrictFeedPricedFixtures } from "./feed-priced-fixtures.ts";
 import { readPricedForecastFallbacks } from "./priced-forecast-fallback.ts";
-import { readMatchesBaselineChoices } from "./matches-baseline.ts";
+import { readMatchesBaselineChoices, withMatchesPickPrices } from "./matches-baseline.ts";
 import { gradeMatchesForecastCards, projectMatchesForecasts, readMatchesForecastAudit } from "./feed-forecast-results.ts";
 
 const storedFeedWindowSchema = z.array(storedMatchFeedResponseSchema).min(1).max(maximumFeedWindowRecords);
@@ -146,7 +146,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
     const exactForecast = context.browseFixtures === true && publishedForecasts && selectsIndependentFeedOutcome(query);
     const exactBest = exactForecast && query.picks === "best";
     const widerForecasts = query.picks === "forecast" && !query.result;
-    const supplementalOdds = !widerForecasts || query.odds !== null || query.oddsRequired === true || query.pricedFixturesOnly === true;
+    const priceAfterPaging = widerForecasts && !query.odds && !query.oddsRequired && !query.pricedFixturesOnly;
     const officialOnly = query.picks === "best" && !exactBest || query.picks === "forecast" && !!query.result;
     const officialResult = publishedForecasts && Boolean(query.result) && !exactForecast && !browseFixtures;
     const pricedOnly = publishedForecasts && useDefaultFeatured && query.picks === "only";
@@ -163,7 +163,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
     const firstOffset = continuation ? (continuation.firstPage - 1) * query.pageSize : offset;
     const prefixLength = offset - firstOffset;
     const { nominal, range } = resolveMatchFeedCohort(query, today, asOf);
-    const requestedManual = requestedFeedManualQuotes(listQuery, providerOdds && supplementalOdds, !context.completedOnly && range.window.endExclusive > asOf, exactForecast);
+    const requestedManual = requestedFeedManualQuotes(listQuery, providerOdds && !priceAfterPaging, !context.completedOnly && range.window.endExclusive > asOf, exactForecast);
     // Snapshot-only exact prices can change without a legacy public-price generation change.
     const cohortCache = requestedManual.length || range.overnight ? undefined : cache;
     const historyBefore = publishedOnly ? historicalFeedCutoff(query, range, today) : null;
@@ -182,7 +182,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
           historyBefore, publishedForecasts, [], [], embargoRunIds, asOf, { independent: exactForecast });
         const [automatic, manual, exactBaselines] = await Promise.all([
           exactForecast ? new Map<string, FeedAutomaticPick>()
-            : readFeedAutomaticPicks(tx, officialOnly ? listQuery : query, cohort, asOf, providerOdds && supplementalOdds),
+            : readFeedAutomaticPicks(tx, officialOnly ? listQuery : query, cohort, asOf, providerOdds),
           readFeedManualExactQuotes(tx, requestedManual, cohort, asOf),
           browseFixtures && exactForecast ? readMatchesBaselineChoices(tx, query, cohort, providerOdds, asOf) : [],
         ]);
@@ -252,7 +252,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
         const supplementalScope = widerForecasts ? await timedRequestPhase("list-forecast-scope",
           () => readSupplementalForecastScope(tx, sql, [...matchesOfficial?.keys() ?? []])) : null;
         const supplementalPicks = supplementalScope?.fixtures ? await timedRequestPhase("list-forecast-picks", () =>
-          readSupplementalForecastPicks(tx, query, supplementalScope.fixtures!, providerOdds && supplementalOdds,
+          readSupplementalForecastPicks(tx, query, supplementalScope.fixtures!, providerOdds && !priceAfterPaging,
             [...automatic.values()], manual, asOf)) : null;
         let widenedRows: Prisma.Sql | null = null;
         if (strictJoins && supplementalScope && supplementalPicks?.length !== 0) {
@@ -451,6 +451,15 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
             record.filteredPrediction = display;
           }
         }
+        if (priceAfterPaging && providerOdds) {
+          const picks = new Map(records.flatMap(record => record.filteredPrediction
+            ? [[record.fixtureId, { pick: record.filteredPrediction }] as const] : []));
+          const priced = await withMatchesPickPrices(tx, picks, asOf);
+          for (const record of records) {
+            const item = priced.get(record.fixtureId);
+            if (item) record.filteredPrediction = item.pick;
+          }
+        }
         if (fillsDefaultForecast) await timedRequestPhase("list-forecast-display",
           () => projectMatchesForecasts(tx, records, { query, asOf, providerOdds }, true));
         if (browseFixtures) await gradeMatchesForecastCards(tx, records, { query, asOf, providerOdds });
@@ -514,7 +523,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
         const descriptor = publicCacheDescriptor({ kind: "feed", locale: query.locale, now: asOf, range: sourceRange,
           deadlineAt: getDayBoundsInTimeZone(today, query.zone ?? query.time?.zone ?? publicPolicy.reportingTimeZone).endExclusive,
           query: { ...query, ...(through === undefined ? {} : { through }),
-            projection: "match-feed-list-v50", forecastVisibility, wonFirst: context.wonFirst === true,
+            projection: "match-feed-list-v51", forecastVisibility, wonFirst: context.wonFirst === true,
             providerOdds, completedOnly: context.completedOnly === true,
             publishedOnly, publishedForecasts, predictedMatchesOnly, browseFixtures, exactForecast, includePerformance: options.includePerformance !== false, today, dates: { from: range.startDate, to: range.endDate } },
           scope: [...competitionIds].sort((a, b) => a - b), parse });

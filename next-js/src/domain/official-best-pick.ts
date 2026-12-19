@@ -125,11 +125,10 @@ export function decideOfficialBestPick(input: OfficialInput, requestedPolicy: St
     if (!binding) return [];
     const offers = books.flatMap((book) => {
       const offer = inspectExactLocalFeaturedQuote(book, binding, decisionAt);
-      return offer && "quote" in offer && officialBestPickQuoteIsCurrent(offer.quote, decisionAt, policy) &&
-        (input.acceptQuote?.(pick, offer.quote) ?? true) ? [offer] : [];
+      return offer && "quote" in offer && officialBestPickQuoteIsCurrent(offer.quote, decisionAt, policy) ? [offer] : [];
     }).sort((left, right) => comparePrice(left.price.scaled, right.price.scaled) || left.quote.bookmakerId - right.quote.bookmakerId);
     const best = offers[0];
-    if (!best) return [];
+    if (!best || input.acceptQuote && !input.acceptQuote(pick, best.quote)) return [];
     comparableQuotes++;
     if (minimumOdds !== null && best.price.scaled < minimumOdds) return [];
     quotedAboveFloor++;

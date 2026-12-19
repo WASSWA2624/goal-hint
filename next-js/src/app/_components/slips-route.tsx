@@ -67,13 +67,14 @@ export function createSlipsRoute({ read = readPublicSlipBuild, instant = getShel
         const draftId = slipConfigurationIdSchema.safeParse(query.draft).success ? query.draft as string : undefined;
         const parameters = new URLSearchParams({ from: today, to: addReportingDays(today, 29), status: "scheduled", picks: "all", futureOnly: "1",
           pageSize: "50", sort: "kickoff", dir: "asc" });
+        const providerOdds = publicOddsEnabled();
         const initialQuery = applyFeedPageDefaults(parseMatchFeedQuery(parameters, today, { locale, asOf: at,
-          providerOdds: publicOddsEnabled() }), parameters, today);
+          providerOdds }), parameters, today);
         // The embedded shared feed loads after the controls mount, so search remains usable during the first read.
         const initialFeed = { data: null, error: null };
         return <PublicShell locale={locale} today={today} current="slips" app compact>
           <BuilderModeSwitch manualSelected />
-          <TipsterManualBuilder {...(draftId ? { draftId } : {})} locale={locale} today={today} initialQuery={initialQuery} initialFeed={initialFeed} />
+          <TipsterManualBuilder providerOdds={providerOdds} {...(draftId ? { draftId } : {})} locale={locale} today={today} initialQuery={initialQuery} initialFeed={initialFeed} />
         </PublicShell>;
       }
       const configurationId = slipConfigurationIdSchema.safeParse(configuration).success ? configuration as string : null;

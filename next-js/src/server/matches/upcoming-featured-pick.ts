@@ -9,6 +9,7 @@ import type { OfficialBestPickDecision } from "../../domain/official-best-pick.t
 import { marketDisplayName, marketDisplayPick } from "../../domain/prediction-label.ts";
 import { preMatchReferenceOddsFreshMs } from "../../domain/reference-odds.ts";
 import { createMessages } from "../../i18n/messages.ts";
+import { currentFeaturedPrice, currentFeaturedQuotes } from "../odds/display-quote.ts";
 import type { StoredCurrentBookmakerQuotes } from "../odds/odds-mysql-store.ts";
 import type { FeaturedGoalMarkets } from "../predictions/extended-market-read.ts";
 import type { Prisma } from "../generated/prisma/client.ts";
@@ -52,6 +53,9 @@ export async function readUpcomingFeaturedCoverage(tx: Prisma.TransactionClient,
     const pick = decision?.status === "priced" ? toFeaturedLocalDecision(decision, locale) : null;
     if (pick) available.set(fixtureId, pick);
   }
+  const priced = [...available].map(([fixtureId, pick]) => ({ fixtureId, pick, kickoffAt: expected.get(fixtureId)!.kickoffAt }));
+  const quotes = await currentFeaturedQuotes(tx, priced, asOf);
+  for (const { fixtureId, pick } of priced) available.set(fixtureId, currentFeaturedPrice(pick, quotes.get(fixtureId), asOf));
   if (!includeFallback) return { eligible, available };
   const remaining = applicable.filter(({ fixtureId }) => !available.has(fixtureId)).map(({ fixtureId }) => fixtureId);
   for (const [fixtureId, pick] of await readPricedForecastFallbacks(tx, remaining, asOf, oddsPermitted, locale, expected))

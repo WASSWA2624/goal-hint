@@ -1,4 +1,4 @@
-import { bookmakerGoalPrice, bookmakerMarketPrice, type PreMatchBookmakerOdds } from "./bookmaker-odds.ts";
+import { exactPredictionPrice, type PreMatchBookmakerOdds } from "./bookmaker-odds.ts";
 import { fullDetailSnapshot } from "./detail-snapshot.ts";
 import type { ExtendedSettlementStatus, FeaturedPrediction, RetrospectivePrediction } from "./extended-markets.ts";
 import { feedMarketPickIdentity } from "./feed-market-picks.ts";
@@ -44,14 +44,16 @@ function corePrice(data: MatchDetailResponse, family: MarketFamily): PredictionP
   const mode = data.snapshot?.applicability;
   if (selected || kind !== "in-play" || data.selection !== "applicable" || (mode !== "current" && mode !== "locked")) return price(selected, kind);
   const item = marketRow(data, family).item;
-  return item ? publishedBookmakerPrice(data, odds => bookmakerMarketPrice(odds, family, item.market.selection)) : { odds: null };
+  return item ? publishedBookmakerPrice(data, odds => exactPredictionPrice(odds, family, item.market.selection)) : { odds: null };
 }
 
 function publishedExtendedPrice(data: MatchDetailResponse, key: string, selection: string): PredictionPrice {
+  const current = exactPredictionPrice(data.bookmakerOdds, key, selection);
+  if (current) return price(current, data.bookmakerOdds?.kind);
   const observed = data.extendedOdds;
   const observedPrice = observed?.marketKey === key && observed.selections.find((offer) => offer.selection === selection)?.price;
   if (observed && observedPrice) return price(observedPrice, observed.kind);
-  return publishedBookmakerPrice(data, odds => bookmakerGoalPrice(odds, key, selection));
+  return publishedBookmakerPrice(data, odds => exactPredictionPrice(odds, key, selection));
 }
 
 function summaryStatus(data: MatchDetailResponse, status?: ExtendedSettlementStatus): ExtendedSettlementStatus {

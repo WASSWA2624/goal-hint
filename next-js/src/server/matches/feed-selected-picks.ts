@@ -265,7 +265,11 @@ export function feedSelectedPickJoin(query: FeedQuery, displayedSet: Prisma.Sql,
   const hasManualQuotes = providerOdds && manualQuotes.length > 0;
   const manualPrice = hasManualQuotes ? Prisma.sql`manualQuote.priceHundredths,` : Prisma.empty;
   const price = providerOdds ? Prisma.sql`COALESCE(pick.replayPrice,${manualPrice}quote.displayHundredths)` : Prisma.sql`NULL`;
-  const exactPrice = hasManualQuotes ? Prisma.sql`CASE WHEN pick.replayPrice IS NULL THEN manualQuote.priceDecimal END` : Prisma.sql`NULL`;
+  const decimal = hasManualQuotes ? Prisma.sql`COALESCE(manualQuote.priceDecimal, quote.priceDecimal)` : Prisma.sql`quote.priceDecimal`;
+  const exactPrice = providerOdds
+    ? Prisma.sql`CASE WHEN pick.replayPrice IS NULL THEN CAST(${decimal} AS CHAR) END`
+    : Prisma.sql`NULL`;
+  const comparablePrice = Prisma.sql`COALESCE(CAST(${exactPrice} AS DECIMAL(10,4)) * 100, ${price})`;
   const quoteFixture = quoteAsOf === undefined ? Prisma.empty : Prisma.sql`JOIN FeedPickScope priceFixture ON priceFixture.id=pick.fixtureId`;
   const verifiedPrice = verifiedProjectedOdds(Prisma.sql`quote`, Prisma.sql`priceFixture`, quoteAsOf);
   const quoteJoin = providerOdds ? Prisma.sql`LEFT JOIN FixtureOddsPrice quote ON quote.fixtureId=pick.fixtureId
@@ -287,7 +291,7 @@ export function feedSelectedPickJoin(query: FeedQuery, displayedSet: Prisma.Sql,
     criteria.push(Prisma.sql`pick.confidence>=${query.minimumConfidence}`);
   if (explore && (query.oddsRequired || query.pricedFixturesOnly)) criteria.push(Prisma.sql`${price} IS NOT NULL`);
   if (explore && query.odds && providerOdds)
-    criteria.push(Prisma.sql`${price} BETWEEN ${query.odds.min} AND ${query.odds.max}`);
+    criteria.push(Prisma.sql`${comparablePrice} BETWEEN ${query.odds.min} AND ${query.odds.max}`);
   const replayJoin = replayScope ? Prisma.sql`LEFT JOIN ${activeNovemberReplaySql} replay ON replay.fixtureId=f.id` : Prisma.empty;
   return { replayActive: recent, join(cohort: Prisma.Sql, where: Prisma.Sql) {
     const replayBody = replayScope ? Prisma.sql`JSON_UNQUOTE(JSON_EXTRACT(replay.body,'$.canonicalBody'))` : Prisma.sql`NULL`;
@@ -300,7 +304,7 @@ export function feedSelectedPickJoin(query: FeedQuery, displayedSet: Prisma.Sql,
           ROW_NUMBER() OVER (PARTITION BY pick.fixtureId ORDER BY pick.probability DESC,
             pick.confidence DESC,
             CASE pick.source WHEN 'local-engine' THEN 2 ELSE 1 END DESC,
-            ${price} DESC, CAST(pick.marketKey AS BINARY), CAST(pick.selection AS BINARY)) AS choice
+            ${comparablePrice} DESC, CAST(pick.marketKey AS BINARY), CAST(pick.selection AS BINARY)) AS choice
         FROM (${source}) pick ${quoteFixture} ${quoteJoin} ${manualQuoteJoin} WHERE ${Prisma.join(criteria, " AND ")}
       ) feedPick ON feedPick.fixtureId=f.id AND feedPick.choice=1`;
   } };

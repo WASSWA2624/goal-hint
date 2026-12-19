@@ -22,7 +22,7 @@ export function synchronizeFeedStatusDates(query: FeedQuery, today: ReportingDat
     delete synchronized.interval;
     return synchronized;
   }
-  if (query.status === "scheduled" && range.endDate < today) {
+  if (!query.futureOnly && query.status === "scheduled" && range.endDate < today) {
     return { ...query, interval: undefined, dates: { kind: "next-30-days" as const }, page: 1 };
   }
   if (query.status === "finished" && range.startDate > today) {

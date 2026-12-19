@@ -18,6 +18,7 @@ import { officialOccurrenceFilters, type feedSql, type OfficialFixtureScope } fr
 import { eligibleFrozenFeaturedStatus, readFrozenLocalFeaturedPicks } from "./frozen-featured-picks.ts";
 import { toFeaturedLocalDecision } from "./featured-pick-presentation.ts";
 import { readPricedForecastFallbacks } from "./priced-forecast-fallback.ts";
+import { currentFeaturedPrice, currentFeaturedQuotes } from "../odds/display-quote.ts";
 import { readUpcomingFeaturedOutcomes } from "./upcoming-featured-pick.ts";
 import { readAcceptedBatchOfficialPicks, type AcceptedBatchOfficialPick } from "./batch-official-picks.ts";
 import { forecastRunVisible } from "./forecast-embargo.ts";
@@ -242,6 +243,16 @@ async function readBatchFeedMembership(tx: Prisma.TransactionClient, asOf: numbe
         frozen: row.state !== "open" || row.status !== "scheduled", ...(rescheduled && { rescheduled: true }),
         ...(!rescheduled && row.canonicalKickoff?.getTime() !== original.kickoffAt && { correctedKickoff: true }),
         ...(decision?.status === "priced" && { modelVersion: decision.modelVersion }) });
+    }
+    const open = rows.flatMap(({ fixtureId }) => {
+      const choice = choices.get(fixtureId);
+      return choice && !choice.frozen && !choice.rescheduled && choice.kickoffAt > asOf
+        ? [{ fixtureId, kickoffAt: choice.kickoffAt, pick: choice.pick }] : [];
+    });
+    const quotes = await currentFeaturedQuotes(tx, open, asOf);
+    for (const { fixtureId, pick } of open) {
+      const current = currentFeaturedPrice(pick, quotes.get(fixtureId), asOf);
+      if (current !== pick) choices.set(fixtureId, { ...choices.get(fixtureId)!, pick: current });
     }
     if (rows.length < limit) break;
     after = rows.at(-1)!;

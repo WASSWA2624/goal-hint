@@ -1,7 +1,7 @@
 import type { FixturePrice } from "./fixture-snapshot.ts";
 import type { AcceptedMarket, MarketFamily } from "./markets.ts";
 import { publicPolicy } from "./public-policy.ts";
-import { bookmakerGoalPrice, bookmakerMarketPrice, type PreMatchBookmakerOdds } from "./bookmaker-odds.ts";
+import { exactPredictionPrice, type PreMatchBookmakerOdds } from "./bookmaker-odds.ts";
 import { marketOddsPrice, type MarketOddsObservation } from "./in-play-odds.ts";
 import type { FeaturedGoalMarket, FeaturedPrediction } from "./extended-markets.ts";
 import { marketDisplayName, marketDisplayPick } from "./prediction-label.ts";
@@ -25,7 +25,7 @@ export function rankFixtureOutcomes(markets: readonly Readonly<{ market: Accepte
   prices: PreMatchBookmakerOdds | null, observedOdds?: MarketOddsObservation | null, recommendation?: PublicRecommendation): FeaturedPrediction | null {
   const preMatchPrices = prices?.kind === "pre-match" ? prices : null;
   const preMatchObservation = observedOdds?.kind === "pre-match" ? observedOdds : null;
-  const corePrice = (family: MarketFamily, selection: string) => bookmakerMarketPrice(preMatchPrices, family, selection) ??
+  const corePrice = (family: MarketFamily, selection: string) => exactPredictionPrice(preMatchPrices, family, selection) ??
     marketOddsPrice(preMatchObservation, family, selection);
   const selected = recommendation?.selected;
   const recommended = selected?.confidence && markets.some(({ market }) => market.family === selected.family && market.source === selected.source &&
@@ -52,7 +52,7 @@ export function rankFixtureOutcomes(markets: readonly Readonly<{ market: Accepte
     const source = market.source === "local-poisson" ? "local-engine" : "ai";
     const confidence = forecastSourceConfidence(source);
     for (const selection of market.selections) {
-      const odds = bookmakerGoalPrice(preMatchPrices, market.key, selection.key);
+      const odds = exactPredictionPrice(preMatchPrices, market.key, selection.key);
       if (odds === null) continue;
       outcomes.push({ key: market.key, family: "total-goals", label: marketDisplayName(messages, { marketKey: market.key, marketLabel: market.label }), code: market.code,
         selection: selection.key, selectionLabel: marketDisplayPick(messages, selection.key, { marketKey: market.key, label: selection.label }),
@@ -70,7 +70,7 @@ export function rankFixtureOutcomes(markets: readonly Readonly<{ market: Accepte
 /** The stored two-place quote must describe this exact published pick. */
 function pickPrice(prices: readonly MarketPrice[], market: PublishedMarket["market"]): string | null {
   const value = prices.find((price) => price.family === market.family && price.selection === market.selection && !price.recovery)?.price;
-  return value && /^[1-9]\d{0,3}\.\d{2}$/u.test(value) ? value : null;
+  return value && /^[1-9]\d{0,4}\.\d{2}(?:\d?[1-9])?$/u.test(value) ? value : null;
 }
 
 /** Rank stored published picks by unrounded probability, evidence confidence and exact fresh price. */

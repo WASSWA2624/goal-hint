@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { marketFamilySchema, publicForecastSchema, publicVoidReasonSchema, publishedFamiliesSchema, publicChanceSchema } from "./fixture-snapshot.ts";
+import { displayPriceSchema, marketFamilySchema, publicForecastSchema, publicVoidReasonSchema, publishedFamiliesSchema, publicChanceSchema } from "./fixture-snapshot.ts";
 import { isCompletedFixtureStatus, isPlayedFinalStatus } from "./market-settlement.ts";
 import { dailyRunProgressSchema, matchFeedRecordSchema, storedMatchFeedRecordSchema } from "./match-feed.ts";
 import { contentAccessSchema } from "./content-access.ts";
@@ -71,7 +71,7 @@ export const detailOddsGroupSchema = z.strictObject({
   method: z.string().regex(/^[a-z0-9-]+-v\d+$/u),
   overround: z.string().regex(/^\d\.\d{12}$/u),
   retrievedAt: at, providerUpdatedAt: at.nullable(),
-  selections: z.array(z.strictObject({ selection: z.string().min(1).max(64), price: z.string().regex(/^[1-9]\d{0,3}\.\d{2}$/u),
+  selections: z.array(z.strictObject({ selection: z.string().min(1).max(64), price: displayPriceSchema,
     impliedProbability: probabilityText })).min(2).max(3),
 }).refine((group) => new Set(group.selections.map((item) => item.selection)).size === group.selections.length, "Duplicate odds selection.");
 export type DetailOddsGroup = z.infer<typeof detailOddsGroupSchema>;

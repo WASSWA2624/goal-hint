@@ -1,5 +1,4 @@
 import "server-only";
-
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { CalendarValidationError, getReportingDate, getReportingDayBounds, parseReportingDate, utcInstantFromEpochMilliseconds, type InstantWindow } from "../../domain/calendar.ts";
 import { tipsterPerformanceDateWindow } from "../../domain/tipster-performance-window.ts";
@@ -7,6 +6,7 @@ import { nextTipsterId } from "../../domain/tipster-id.ts";
 import { settleTipsterSlip as summarizeSlip, tipsterDraftSchema, tipsterApplicationSchema,
   tipsterSaleShares, eligiblePrice, totalTipsterOdds, canTransitionTipsterPayout,
   projectTipsterSlip, tipsterSlipVisible, tipsterWinRate, type TipsterDraft, type TipsterPickResult } from "../../domain/tipster-slips.ts";
+import { withinAverageProbability } from "../../domain/filter-bounds.ts";
 import { averageTipsterProbability, tipsterFeedPageSize, tipsterFeedSorts, tipsterFeedStatuses, tipsterFiltersSchema,
   tipsterRating, withinTipsterBounds, type TipsterFeedStatus } from "../../domain/tipster-feed.ts";
 import { slipBookmakerCodesSchema } from "../../domain/bookmaker-codes.ts";
@@ -15,14 +15,13 @@ import { BookmakerError, bookmakerOptions } from "../slips/bookmakers.ts";
 import { settleSlipSelection } from "../../domain/slip-settlement.ts";
 import { validUgandanMobilePhone } from "../../domain/phone-mobile.ts";
 import { tipsterMarketCatalogue } from "../../domain/tipster-market-catalogue.ts";
-import { inspectExactLocalFeaturedQuote, verifiedLocalFeaturedBinding } from "../../domain/local-featured-decision.ts";
-import { storedCurrentBookmakerQuotes } from "../odds/odds-mysql-store.ts";
+import { resolvedTipsterOdds, tipsterQuotes } from "./tipster-prices.ts";
+import { displayMarketOddsPrice } from "../../domain/in-play-odds.ts";
+import { readFixturePickPredictions } from "../predictions/fixture-pick-store.ts";
 import { projectSlipAdditionalGoalForecast, projectSlipTotal15Forecast, readSlipGoalExtensions } from "../slips/slip-goal-forecast.ts";
 import { slipGoalExtensions } from "../../domain/slip-markets.ts";
-import { parseDecimalOdds } from "../../domain/odds.ts";
 import { validBusinessReceiptEmail } from "../../domain/subscription-settings.ts";
 import { termsNotice } from "../../domain/terms-notice.ts";
-import { publicPolicy } from "../../domain/public-policy.ts";
 import type { FlutterwaveMode } from "../../domain/flutterwave-checkout.ts";
 import type { MemberIdentity } from "../members/member-sessions.ts";
 import { DatabaseBusinessError, type DatabaseRuntime } from "../database/client.ts";
@@ -31,7 +30,6 @@ import type { AnalyticsConfig } from "../analytics/analytics-config.ts";
 import { flutterwaveReference, flutterwaveTransactionId, FlutterwaveStartRefused, validFlutterwaveCheckoutUrl, type FlutterwaveClient } from "../members/flutterwave.ts";
 import { flutterwaveReturnUrl } from "../members/flutterwave-navigation.ts";
 import { lockMemberAccount } from "../members/access-codes.ts";
-import { storedUpcomingOddsRows } from "../odds/odds-read.ts";
 import { forecastEmbargoRunIds } from "../matches/forecast-embargo.ts";
 import { storedRevisions } from "../predictions/history-read.ts";
 import { isMarketFamily } from "../../domain/markets.ts";
@@ -51,8 +49,8 @@ function groupBySlip<T extends { slipId: string }>(rows: readonly T[]) {
 type TipsterForecastTarget = MarketReference & { fixtureId: string; kickoffAt: number };
 
 /** Project only released, sealed forecasts for the exact fixture and revision. */
-async function tipsterForecastProbabilities(tx: Tx, targets: readonly TipsterForecastTarget[], at: number) {
-  const result = new Map<string, Map<string, number>>();
+async function tipsterForecasts(tx: Tx, targets: readonly TipsterForecastTarget[], at: number) {
+  const result = new Map<string, Map<string, { probability: number; confidence: number | null }>>();
   if (!targets.length) return result;
   const embargo = new Set(await forecastEmbargoRunIds(tx, at));
   const revisions = await tx.predictionSet.findMany({ where: { publishedAt: { lte: new Date(at) },
@@ -60,7 +58,9 @@ async function tipsterForecastProbabilities(tx: Tx, targets: readonly TipsterFor
       cycle: { fixture: { activeCycleId: cycleId } } })) }, select: { id: true, runId: true } });
   const ids = revisions.filter(revision => !embargo.has(revision.runId)).map(revision => revision.id);
   if (!ids.length) return result;
-  const [sealed, extensions] = await Promise.all([storedRevisions(tx, ids), readSlipGoalExtensions(tx, ids)]);
+  const [sealed, extensions, indexed] = await Promise.all([
+    storedRevisions(tx, ids), readSlipGoalExtensions(tx, ids), readFixturePickPredictions(tx, ids, tipsterMarketKeys),
+  ]);
   for (const target of targets) {
     const revision = sealed.get(target.revisionId);
     if (!revision || revision.fixtureId !== target.fixtureId || revision.cycleId !== target.cycleId) continue;
@@ -68,41 +68,30 @@ async function tipsterForecastProbabilities(tx: Tx, targets: readonly TipsterFor
     const extension = extensions.get(revision.id) ?? null;
     const total15 = projectSlipTotal15Forecast(extension, target.fixtureId, target.kickoffAt, ref, at);
     const additional = projectSlipAdditionalGoalForecast(extension, target.fixtureId, target.kickoffAt, ref, at, slipGoalExtensions.map(({ key }) => key));
-    const probabilities = new Map<string, number>();
+    const exact = new Map(indexed.get(revision.id)?.map(pick => [pick.marketKey + "~" + pick.pickKey, pick]));
+    const estimates = new Map<string, { probability: number; confidence: number | null }>();
     for (const entry of tipsterMarketCatalogue) {
+      const key = entry.marketFamily + ":" + entry.outcome;
+      const pick = exact.get(entry.marketKey + "~" + entry.pickKey);
+      if (pick) {
+        if (pick.fixtureId === target.fixtureId && pick.cycleId === target.cycleId && pick.status === "estimated" && pick.probability != null)
+          estimates.set(key, { probability: pick.probability, confidence: pick.confidence });
+        continue;
+      }
       const core = isMarketFamily(entry.marketFamily) ? revision.candidate.markets[entry.marketFamily] : undefined;
       const value = total15 && entry.marketFamily === "total-goals" && entry.line === 1.5
         ? total15.probabilities[entry.outcome as keyof typeof total15.probabilities]
         : additional?.markets.find(({ key }) => key === entry.marketKey)?.probabilities[entry.pickKey]
           ?? (core?.available ? (core.market.probabilities as Readonly<Record<string, number>>)[entry.outcome] : undefined);
-      if (value !== undefined) probabilities.set(`${entry.marketFamily}:${entry.outcome}`, value);
+      if (value !== undefined) estimates.set(key, { probability: value, confidence: null });
     }
-    result.set(target.fixtureId, probabilities);
+    result.set(target.fixtureId, estimates);
   }
   return result;
 }
 
-/** Use the same verified bookmaker bindings as the slip builder for each exact outcome. */
-async function tipsterQuotes(tx: Tx, fixtures: readonly { fixtureId: string; kickoffAt: number | null }[], at: number) {
-  if (!publicPolicy.features.providerOdds) return new Map<string, Map<string, string>>();
-  const bindings = tipsterMarketCatalogue.flatMap(entry => {
-    const binding = verifiedLocalFeaturedBinding(entry.marketKey, entry.pickKey);
-    return binding ? [{ entry, binding }] : [];
-  });
-  const quotes = await storedCurrentBookmakerQuotes(tx, fixtures, at, [...new Set(bindings.map(({ binding }) => binding.betId))]);
-  const result = new Map<string, Map<string, string>>();
-  for (const [fixtureId, current] of quotes) {
-    const prices = new Map<string, string>();
-    for (const { entry, binding } of bindings) {
-      for (const book of current.bookmakers) {
-        const inspected = inspectExactLocalFeaturedQuote(book, binding, at);
-        if (inspected && "price" in inspected) { prices.set(`${entry.marketFamily}:${entry.outcome}`, inspected.price.text); break; }
-      }
-    }
-    result.set(fixtureId, prices);
-  }
-  return result;
-}
+const tipsterMarketKeys = [...new Set(tipsterMarketCatalogue.map(entry => entry.marketKey))];
+
 type Policy = Readonly<{
   applicationsEnabled: boolean; reapplicationEnabled: boolean; applicationFeeUgx: number; freeAccessPolicy: string;
   dailyPublishLimit: number; minimumPriceUgx: number; priceIncrementUgx: number; maximumPriceUgx: number;
@@ -205,16 +194,13 @@ async function fixturesForDraft(tx: Tx, draft: TipsterDraft, now: Date, forPubli
   } });
   const byId = new Map(fixtures.map((fixture) => [fixture.id, fixture as FixtureForPick]));
   if (fixtures.length !== ids.length) throw new TipsterError("fixture-unavailable", "One or more fixtures are no longer available.");
-  const prices = publicPolicy.features.providerOdds ? await storedUpcomingOddsRows(tx, ids, now.getTime()) : null;
-  const extendedPrices = await tipsterQuotes(tx, fixtures.map(fixture => ({ fixtureId: fixture.id, kickoffAt: fixture.kickoff?.getTime() ?? null })), now.getTime());
+  const prices = await tipsterQuotes(tx, fixtures.map(fixture => ({ fixtureId: fixture.id, kickoffAt: fixture.kickoff?.getTime() ?? null })), now.getTime());
   const selections = draft.selections.map((selection) => {
     const fixture = byId.get(selection.fixtureId);
     if (!fixture?.kickoff || forPublication && (fixture.status !== "scheduled" || fixture.kickoff <= now)) {
       throw new TipsterError("fixture-unavailable", "Remove fixtures that have started, ended or become unavailable.");
     }
-    const odds = prices?.get(fixture.id)?.find((item) => item.marketKey === selection.marketFamily && item.selection === selection.outcome);
-    const price = odds ? parseDecimalOdds(odds.priceDecimal)?.text ?? null : extendedPrices.get(fixture.id)?.get(`${selection.marketFamily}:${selection.outcome}`) ?? null;
-    if (odds && price === null) throw new TipsterError("fixture-unavailable", "A fixture price is invalid. Refresh and try again.");
+    const price = prices.get(fixture.id)?.get(selection.marketFamily + ":" + selection.outcome) ?? null;
     return {
       fixtureId: fixture.id, kickoffAt: fixture.kickoff, homeTeam: fixture.homeTeam.name?.trim() || "Home team",
       awayTeam: fixture.awayTeam.name?.trim() || "Away team", competition: fixture.season.competition.name?.trim() || "Competition",
@@ -556,8 +542,6 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
         season: { select: { competition: { select: { name: true } } } },
       } });
       const prices = await tipsterQuotes(tx, fixtures.map(fixture => ({ fixtureId: fixture.id, kickoffAt: fixture.kickoff?.getTime() ?? null })), at.getTime());
-      const legacyPrices = publicPolicy.features.providerOdds ? await storedUpcomingOddsRows(tx, fixtures.map(({ id }) => id), at.getTime()) : null;
-      const probabilities = new Map<string, number>();
       let reference = typeof requestedReference === "object" ? requestedReference : undefined;
       if (fixtureId && requestedReference === "current" && fixtures[0]?.kickoff) {
         const cycle = await tx.footballFixture.findUnique({ where: { id: fixtureId },
@@ -565,17 +549,15 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
         const active = cycle?.activeCycle, revisionId = active?.state === "closed" ? active.lockedSetId : active?.currentSetId;
         if (active && revisionId) reference = { revisionId, cycleId: active.id };
       }
-      if (fixtureId && reference && fixtures[0]?.kickoff) {
-        const values = await tipsterForecastProbabilities(tx, [{ ...reference, fixtureId, kickoffAt: fixtures[0].kickoff.getTime() }], at.getTime());
-        for (const [key, value] of values.get(fixtureId) ?? []) probabilities.set(key, value);
-      }
+      const estimates = fixtureId && reference && fixtures[0]?.kickoff
+        ? (await tipsterForecasts(tx, [{ ...reference, fixtureId, kickoffAt: fixtures[0].kickoff.getTime() }], at.getTime())).get(fixtureId)
+        : undefined;
       return fixtures.map((fixture) => ({ id: fixture.id, kickoff: fixture.kickoff?.toISOString() ?? null,
         home: fixture.homeTeam.name ?? "Home team", away: fixture.awayTeam.name ?? "Away team",
         competition: fixture.season.competition.name ?? "Competition",
         prices: tipsterMarketCatalogue.map(({ marketFamily, outcome, line }) => ({ marketFamily, outcome, line,
-          odds: parseDecimalOdds(legacyPrices?.get(fixture.id)?.find(price => price.marketKey === marketFamily && price.selection === outcome)?.priceDecimal ?? "")?.text
-            ?? prices.get(fixture.id)?.get(`${marketFamily}:${outcome}`) ?? null,
-          probability: probabilities.get(`${marketFamily}:${outcome}`) ?? null })),
+          odds: prices.get(fixture.id)?.get(marketFamily + ":" + outcome) ?? null,
+          ...(estimates?.get(marketFamily + ":" + outcome) ?? { probability: null, confidence: null }) })),
       }));
     });
   }
@@ -619,11 +601,11 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
         const revisionId = activeCycle?.state === "closed" ? activeCycle.lockedSetId : activeCycle?.currentSetId;
         return kickoff && activeCycle && revisionId ? [{ fixtureId: id, kickoffAt: kickoff.getTime(), revisionId, cycleId: activeCycle.id }] : [];
       });
-      const probabilities = await tipsterForecastProbabilities(tx, targets, at);
+      const probabilities = await tipsterForecasts(tx, targets, at);
       return { id: row.id, code: row.code, priceUgx: parsed.data.priceUgx, updatedAt: row.updatedAt.toISOString(),
         codes: await slipBookmakerCodes(tx, { kind: "tipster", id: row.id }),
         selections: selections.map((selection) => ({ ...selection, kickoffAt: selection.kickoffAt.toISOString(),
-          ...(includeForecasts ? { probability: probabilities.get(selection.fixtureId)?.get(`${selection.marketFamily}:${selection.outcome}`) ?? null } : {}) })) };
+          ...(includeForecasts ? { probability: probabilities.get(selection.fixtureId)?.get(`${selection.marketFamily}:${selection.outcome}`)?.probability ?? null } : {}) })) };
     });
   }
 
@@ -645,11 +627,11 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       const { selections } = await fixturesForDraft(tx, parsed.data, at, true);
       const current = includeForecasts ? await tx.footballFixture.findMany({ where: { id: { in: selections.map(selection => selection.fixtureId) } },
         select: { id: true, kickoff: true, activeCycle: { select: { id: true, currentSetId: true, state: true } } } }) : [];
-      const probabilities = await tipsterForecastProbabilities(tx, current.flatMap(({ id, kickoff, activeCycle }) =>
+      const probabilities = await tipsterForecasts(tx, current.flatMap(({ id, kickoff, activeCycle }) =>
         kickoff && activeCycle?.state === "open" && activeCycle.currentSetId
           ? [{ fixtureId: id, kickoffAt: +kickoff, revisionId: activeCycle.currentSetId, cycleId: activeCycle.id }] : []), +at);
       const picks = selections.map(selection => ({ ...selection, probability: probabilities.get(selection.fixtureId)
-        ?.get(selection.marketFamily + ":" + selection.outcome) ?? null }));
+        ?.get(selection.marketFamily + ":" + selection.outcome)?.probability ?? null }));
       const odds = totalTipsterOdds(selections.map((selection) => selection.oddsDecimal));
       const snapshot = { slipCode: slip.code, tipsterCode: publicTipsterId(profile.publicIdentity), nickname: (await tx.tipsterApplication.findUniqueOrThrow({ where: { accountId: member.accountId }, select: { nickname: true } })).nickname,
         priceUgx: parsed.data.priceUgx, totalOdds: odds, selectionCount: selections.length, publishedAt: at.toISOString(),
@@ -745,7 +727,8 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     const filters = parsed.data;
     const searchTerm = search.trim().slice(0, 100).toLocaleLowerCase("en");
     const identityTerm = filters.identity?.toLocaleLowerCase("en");
-    const hasMatchFilters = !!(filters.league || filters.team || filters.bookmaker || filters.codes);
+    const hasLocationFilters = !!(filters.countries?.length || filters.leagues?.length || filters.league || filters.team);
+    const hasMatchFilters = !!(hasLocationFilters || filters.bookmaker || filters.codes);
     const joinedSince = filters.joinedSince ? new Date(getReportingDayBounds(parseReportingDate(filters.joinedSince)).startInclusive) : undefined;
     const membershipCutoff = filters.membershipDays === undefined ? undefined : new Date(at - filters.membershipDays * 86_400_000);
     const like = (value: string, term: string | undefined) => !term || value.toLocaleLowerCase("en").includes(term.toLocaleLowerCase("en"));
@@ -753,9 +736,6 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       publishedAt: { gte: new Date(window.startInclusive), lt: new Date(Math.min(window.endExclusive, at + 1)) },
       priceUgx: { ...(filters.pricing === "free" ? { equals: 0 } : filters.pricing === "paid" ? { gt: 0 } : {}),
         ...(filters.priceMin !== undefined && { gte: filters.priceMin }), ...(filters.priceMax !== undefined && { lte: filters.priceMax }) },
-      ...(filters.oddsMin !== undefined || filters.oddsMax !== undefined ? { totalOdds: {
-        ...(filters.oddsMin !== undefined && { gte: filters.oddsMin }), ...(filters.oddsMax !== undefined && { lte: filters.oddsMax }),
-      } } : {}),
       selectionCount: { ...(filters.matchesMin !== undefined && { gte: filters.matchesMin }),
         ...(filters.matchesMax !== undefined && { lte: filters.matchesMax }) },
     };
@@ -786,6 +766,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       });
       const performance = await profilePerformance(tx, [...new Set(candidates.map(({ row }) => row.profileId))], at);
       const cards = [];
+      const leagues = new Map<string, { id: string; name: string; country: string | null; logoUrl: null; fixtures: number }>();
       const totals = { total: 0, won: 0, lost: 0, pending: 0, void: 0, cancelled: 0 };
       for (let offset = 0; offset < candidates.length; offset += 200) {
         const batch = candidates.slice(offset, offset + 200);
@@ -793,13 +774,22 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
         const [settlement, probabilityRows, matchRows, codeRows] = await Promise.all([
           pendingAndSettled(tx, ids),
           tx.tipsterSlipSelection.findMany({ where: { slipId: { in: ids } }, select: { slipId: true, probability: true } }),
-          entitledIds.length && (filters.league || filters.team || searchTerm) ? tx.tipsterSlipSelection.findMany({
-            where: { slipId: { in: entitledIds } }, select: { slipId: true, competition: true, homeTeam: true, awayTeam: true },
+          entitledIds.length ? tx.tipsterSlipSelection.findMany({
+            where: { slipId: { in: entitledIds } }, select: { slipId: true, competition: true, homeTeam: true, awayTeam: true,
+              fixtureId: true, kickoffAt: true, marketFamily: true, outcome: true, oddsDecimal: true,
+              fixture: { select: { season: { select: { competition: { select: { id: true, country: true } } } } } } },
           }) : [],
           entitledIds.length ? tx.tipsterSlipBookmakerCode.findMany({ where: { slipId: { in: entitledIds } }, select: { slipId: true, bookmakerId: true } }) : [],
         ]);
         const probabilities = groupBySlip(probabilityRows);
         const matches = groupBySlip(matchRows);
+        const odds = await resolvedTipsterOdds(tx, matchRows, at);
+        for (const match of matchRows) {
+          const { id, country } = match.fixture.season.competition;
+          const league = leagues.get(id);
+          if (league) league.fixtures++;
+          else leagues.set(id, { id, country, name: match.competition, logoUrl: null, fixtures: 1 });
+        }
         const codes = groupBySlip(codeRows);
         for (const { row, publication: pub, tipsterCode, tipsterNickname, own, purchased, paymentStatus, visible } of batch) {
           const person = performance.get(row.profileId)!;
@@ -807,16 +797,21 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
           if (!withinTipsterBounds(person.rating, filters.ratingMin, filters.ratingMax)
             || !withinTipsterBounds(person.winRate, filters.winRateMin, filters.winRateMax)
             || person.settledCount < (filters.settledMin ?? 0)
-            || !withinTipsterBounds(averageProbability === null ? null : averageProbability * 100, filters.probabilityMin, filters.probabilityMax)) continue;
+            || !withinAverageProbability(averageProbability, filters.probabilityMin, filters.probabilityMax)) continue;
           const slipMatches = matches.get(row.id) ?? [], slipCodes = codes.get(row.id) ?? [];
-          if ((filters.league || filters.team) && !slipMatches.some(match => like(match.competition, filters.league)
-            && (like(match.homeTeam, filters.team) || like(match.awayTeam, filters.team)))) continue;
+          if (hasLocationFilters && !slipMatches.some(match => {
+            const { id, country } = match.fixture.season.competition;
+            return (!filters.countries?.length || country && filters.countries.includes(country))
+              && (!filters.leagues?.length || filters.leagues.includes(id)) && like(match.competition, filters.league)
+              && (like(match.homeTeam, filters.team) || like(match.awayTeam, filters.team));
+          })) continue;
           if (filters.bookmaker && !slipCodes.some(code => code.bookmakerId === filters.bookmaker)
             || filters.codes && (filters.codes === "available") !== (slipCodes.length > 0)) continue;
           const outcome = (settlement.get(row.id)?.status ?? "pending") as Exclude<TipsterFeedStatus, "all">;
-          const totalOdds = pub.totalOdds === null ? null : Number(pub.totalOdds);
-          if (searchTerm && ![tipsterNickname, tipsterCode, outcome, totalOdds?.toString() ?? ""].some(value => like(value, searchTerm))
-            && !slipMatches.some(match => [match.competition, match.homeTeam, match.awayTeam].some(value => like(value, searchTerm)))) continue;
+          const totalOdds = odds.total(pub.totalOdds, slipMatches, pub.selectionCount);
+          if (!withinTipsterBounds(totalOdds, filters.oddsMin, filters.oddsMax)) continue;
+          if (searchTerm && ![row.code, tipsterNickname, tipsterCode, outcome, totalOdds === null ? "" : displayMarketOddsPrice(String(totalOdds))].some(value => like(value, searchTerm))
+            && !slipMatches.some(match => [match.competition, match.fixture.season.competition.country ?? "", match.homeTeam, match.awayTeam].some(value => like(value, searchTerm)))) continue;
           totals.total++;
           totals[outcome]++;
           if (status !== "all" && status !== outcome) continue;
@@ -835,7 +830,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       const position = cursor ? cards.findIndex(({ code }) => code + "." + version === cursor) : -1;
       if (cursor && position < 0) throw new TipsterError("invalid-transition", "The slip list changed. Reload the first page.");
       const slips = cards.slice(position + 1, position + 1 + tipsterFeedPageSize);
-      return { slips, statistics: totals, nextCursor: position + 1 + slips.length < cards.length ? slips.at(-1)!.code + "." + version : null };
+      return { slips, leagues: [...leagues.values()], statistics: totals, nextCursor: position + 1 + slips.length < cards.length ? slips.at(-1)!.code + "." + version : null };
     }, { isolationLevel: "RepeatableRead", timeout: 20_000 });
   }
 
@@ -864,6 +859,11 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
           homeTeam: { select: { logoUrl: true } }, awayTeam: { select: { logoUrl: true } },
           season: { select: { competition: { select: { country: true, logoUrl: true, countryFlagUrl: true } } } } } },
       } }) : [];
+      const oddsRows = visible && summary && slip.publication.totalOdds === null
+        ? await tx.tipsterSlipSelection.findMany({ where: { slipId: slip.id },
+          select: { fixtureId: true, kickoffAt: true, marketFamily: true, outcome: true, oddsDecimal: true } })
+        : selections;
+      const odds = await resolvedTipsterOdds(tx, oddsRows, now());
       const [performance, codes, probabilities, codeCount] = await Promise.all([
         profilePerformance(tx, [slip.profileId], now()),
         visible && !summary ? slipBookmakerCodes(tx, { kind: "tipster", id: slip.id }) : null,
@@ -872,7 +872,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       ]);
       return projectTipsterSlip({ code: slip.code, tipsterNickname: slip.profile.application.nickname ?? "Tipster", tipsterCode: publicTipsterId(slip.profile.publicIdentity),
         status: settlement.get(slip.id)?.status ?? "pending", publishedAt: slip.publication.publishedAt.toISOString(), priceUgx: slip.publication.priceUgx,
-        totalOdds: slip.publication.totalOdds === null ? null : Number(slip.publication.totalOdds), selectionCount: slip.publication.selectionCount,
+        totalOdds: odds.total(slip.publication.totalOdds, oddsRows, slip.publication.selectionCount), selectionCount: slip.publication.selectionCount,
         joinedAt: slip.profile.createdAt.toISOString(), performance: performance.get(slip.profileId)!,
         averageProbability: averageTipsterProbability(probabilities.map(({ probability }) => probability === null ? null : Number(probability))),
         codes, codeCount: codeCount ?? codes?.length ?? null, own, shareable: own && publicSlip, canManageCodes: own || admin,
@@ -881,7 +881,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       }, selections.map((selection) => {
         const { fixture, ...snapshot } = selection;
         return { ...snapshot, kickoffAt: snapshot.kickoffAt.toISOString(), line: snapshot.line === null ? null : Number(snapshot.line),
-          oddsDecimal: snapshot.oddsDecimal === null ? null : snapshot.oddsDecimal.toString(),
+          oddsDecimal: odds.price(selection),
           probability: snapshot.probability === null ? null : Number(snapshot.probability),
           homeTeamLogoUrl: fixture.homeTeam.logoUrl, awayTeamLogoUrl: fixture.awayTeam.logoUrl,
           competitionLogoUrl: fixture.season.competition.logoUrl, competitionCountry: fixture.season.competition.country,

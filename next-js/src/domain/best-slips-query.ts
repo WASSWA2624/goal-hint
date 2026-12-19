@@ -1,3 +1,4 @@
+import { withinAverageProbability, withinBounds } from "./filter-bounds.ts";
 import { addReportingDays, parseReportingDate, validateReportingDateRange, type ReportingDate } from "./calendar.ts";
 import { matchesPredictionResult, predictionResultFilters, type PredictionResult } from "./performance-summary.ts";
 import { slipPageSize } from "./slip-pagination.ts";
@@ -94,8 +95,8 @@ function parseMatchCount(value: string): number | null {
 export function matchesBestSlipsRanges(query: BestSlipsQuery, { averageProbability, matchCount }: {
   averageProbability: number; matchCount: number;
 }): boolean {
-  return averageProbability >= (query.probMin ?? 0) / 100 && averageProbability <= (query.probMax ?? 100) / 100
-    && matchCount >= (query.matchesMin ?? 1) && matchCount <= (query.matchesMax ?? Number.MAX_SAFE_INTEGER);
+  return withinAverageProbability(averageProbability, query.probMin ?? 0, query.probMax ?? 100)
+    && withinBounds(matchCount, query.matchesMin ?? 1, query.matchesMax ?? Number.MAX_SAFE_INTEGER);
 }
 
 export function parseBestSlipsQuery(input: URLSearchParams | Readonly<Record<string, string | string[] | undefined>>,

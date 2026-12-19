@@ -13,7 +13,7 @@ import { readMatchesForecastSettlements, type FeaturedSettlementPick } from "./f
 import { storedFeedFixtures } from "./fixture-read.ts";
 import { toFeaturedLocalDecision } from "./featured-pick-presentation.ts";
 import { eligibleFrozenFeaturedStatus, readFrozenLocalFeaturedPicks } from "./frozen-featured-picks.ts";
-import { matchesBaselinePick, readMatchesBaselineForecasts, withMatchesBaselinePrices } from "./matches-baseline.ts";
+import { matchesBaselinePick, readMatchesBaselineForecasts, withMatchesPickPrices } from "./matches-baseline.ts";
 import { readPricedForecastFallbacks } from "./priced-forecast-fallback.ts";
 
 type DisplayOptions = Readonly<{ query: FeedQuery; asOf: UtcInstant; providerOdds: boolean }>;
@@ -49,7 +49,7 @@ export async function projectMatchesForecasts(tx: Prisma.TransactionClient, reco
   const targets = missing.map(({ fixtureId, competition, kickoffAt, homeTeam, awayTeam }) =>
     ({ fixtureId, competitionId: competition.id, kickoffAt, homeTeamId: homeTeam.id, awayTeamId: awayTeam.id }));
   const predictions = await defaultBaselinePicks(tx, targets, options, history);
-  const displayed = withPrices && providerOdds ? await withMatchesBaselinePrices(tx, predictions, asOf) : predictions;
+  const displayed = withPrices && providerOdds ? await withMatchesPickPrices(tx, predictions, asOf) : predictions;
   for (const record of missing) record.baselinePrediction = displayed.get(record.fixtureId)!;
 }
 

@@ -9,7 +9,7 @@ import { bestPublishedFamily, rankFixtureOutcomes } from "./market-ranking.ts";
 import { selectedCardPrice } from "./match-card.ts";
 import { selectionOccurred } from "./market-settlement.ts";
 import { displayMarketOddsPrice, marketOddsPrice } from "./in-play-odds.ts";
-import { bookmakerMarketPrice } from "./bookmaker-odds.ts";
+import { exactPredictionPrice } from "./bookmaker-odds.ts";
 import { forecastExpectedReturn } from "./forecast-value.ts";
 import { resultFor } from "./match-insight-presentation.ts";
 import { recommendationFamily } from "./recommendation-view.ts";
@@ -54,8 +54,8 @@ export function detailMarketValue(data: MatchDetailResponse, family: MarketFamil
     || fixture.forecast?.revisionId !== snapshot.revisionId || fixture.cycleId !== snapshot.cycleId) return null;
   const market = snapshot.markets.find((entry) => entry.market.family === family)?.market;
   return market ? forecastExpectedReturn(market.selectedProbability,
-    marketOddsPrice(fixture.marketOdds?.kind === "pre-match" ? fixture.marketOdds : null, family, market.selection) ??
-    bookmakerMarketPrice(data.bookmakerOdds?.kind === "pre-match" ? data.bookmakerOdds : null, family, market.selection)) : null;
+    exactPredictionPrice(data.bookmakerOdds?.kind === "pre-match" ? data.bookmakerOdds : null, family, market.selection) ??
+    marketOddsPrice(fixture.marketOdds?.kind === "pre-match" ? fixture.marketOdds : null, family, market.selection)) : null;
 }
 
 /** Current public odds for the exact displayed pick; historical publications never inherit live prices. */
@@ -66,12 +66,12 @@ export function selectedDetailPrice(data: MatchDetailResponse, family: MarketFam
   const item = marketRow(data, family).item;
   if (!item) return null;
   if (fixture.status === "live") return marketOddsPrice(data.inPlayOdds, family, item.market.selection);
-  const bookmaker = bookmakerMarketPrice(data.bookmakerOdds, family, item.market.selection);
-  const saved = marketOddsPrice(fixture.marketOdds?.kind === "pre-match" ? fixture.marketOdds : null, family, item.market.selection) ??
-    (bookmaker ? displayMarketOddsPrice(bookmaker) : null) ?? selectedCardPrice(fixture, family, false)?.price ??
+  const bookmaker = exactPredictionPrice(data.bookmakerOdds, family, item.market.selection);
+  if (bookmaker) return displayMarketOddsPrice(bookmaker);
+  const saved = marketOddsPrice(fixture.marketOdds?.kind === "pre-match" ? fixture.marketOdds : null, family, item.market.selection) ?? selectedCardPrice(fixture, family, false)?.price ??
     data.odds?.find((group) => group.family === family)?.selections.find((price) => price.selection === item.market.selection)?.price;
   if (saved) return saved;
-  const recovered = bookmakerMarketPrice(data.recoveredBookmakerOdds, family, item.market.selection);
+  const recovered = exactPredictionPrice(data.recoveredBookmakerOdds, family, item.market.selection);
   return recovered ? displayMarketOddsPrice(recovered) : null;
 }
 

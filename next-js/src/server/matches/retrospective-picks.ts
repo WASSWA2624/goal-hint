@@ -4,7 +4,7 @@ import { isVerifiedPreMatchObservation, replayBookmakerBetIds, replayBookmakerQu
 import type { RetrospectivePrediction } from "../../domain/extended-markets.ts";
 import type { StoredFixtureSnapshot } from "../../domain/fixture-snapshot.ts";
 import { isPricedOnlyLocalFeaturedDecision } from "../../domain/local-featured-decision.ts";
-import { formatOddsHundredths } from "../../domain/odds.ts";
+import { formatOddsHundredths, parseDecimalOdds } from "../../domain/odds.ts";
 import type { NovemberReplayProjection } from "../intelligence/november-replay-store.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import { projectBookmakerOdds } from "../odds/bookmaker-odds-read.ts";
@@ -16,7 +16,7 @@ export function displayFeedSelectedPick({ marketKey, selection, probability, sou
   const identity = featuredPickIdentity(marketKey, selection, locale);
   if (!identity) return null;
   return { ...identity, source, probability, ...(confidence != null && { confidence: Number(confidence) }),
-    odds: exactPrice ?? (priceHundredths === null ? null : formatOddsHundredths(Number(priceHundredths))) };
+    odds: parseDecimalOdds(exactPrice ?? "")?.text ?? (priceHundredths === null ? null : formatOddsHundredths(Number(priceHundredths))) };
 }
 
 /** Public replay picks preserve the decision's own identity, probability and original forecast reference. */

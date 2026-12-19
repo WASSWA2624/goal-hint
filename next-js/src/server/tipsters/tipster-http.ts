@@ -1,5 +1,6 @@
 import "server-only";
 
+import { tipsterFiltersMaximumLength } from "../../domain/tipster-feed.ts";
 import { BodyDeadlineError, clientAddress, json, readCookie, readLimitedBody } from "../http/private-http.ts";
 import { memberRoute, getMemberServices, type MemberServicesSource } from "../members/member-http.ts";
 import { memberCookieName } from "../members/member-sessions.ts";
@@ -77,7 +78,7 @@ export function createTipsterSlipFeedHandler(services: MemberServicesSource = ge
       if (!tipsters) return json({ message: "Tipster slips are unavailable." }, 503);
       const query = new URL(request.url).searchParams;
       const before = query.get("before"), rawFilters = query.get("filters");
-      if (rawFilters && rawFilters.length > 3000) return json({ message: "Invalid tipster filters." }, 400);
+      if (rawFilters && rawFilters.length > tipsterFiltersMaximumLength) return json({ message: "Invalid tipster filters." }, 400);
       let filters: unknown;
       try { filters = rawFilters ? JSON.parse(rawFilters) : {}; }
       catch { return json({ message: "Invalid tipster filters." }, 400); }

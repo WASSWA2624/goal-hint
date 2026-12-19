@@ -79,6 +79,11 @@ export function parseOddsRange(value: string): OddsRange | null {
   return min >= oddsRules.minimumHundredths && min <= max && max <= oddsRules.maximumHundredths ? Object.freeze({ min, max }) : null;
 }
 
+/** Inclusive UI bounds are hundredths, provider prices retain all four places. */
+export function withinOddsRange(odds: DecimalOdds, range: OddsRange): boolean {
+  return odds.scaled >= BigInt(range.min) * 100n && odds.scaled <= BigInt(range.max) * 100n;
+}
+
 export function formatOddsRange(range: OddsRange): string {
   return `${formatOddsHundredths(range.min)}-${formatOddsHundredths(range.max)}`;
 }

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { validateReportingDateRange } from '../src/domain/calendar.ts';
 import { parseFeedQuery } from '../src/domain/feed-query.ts';
-import { feedSql } from '../src/server/matches/feed-read.ts';
+import { Prisma } from '../src/server/generated/prisma/client.ts';
+import { feedFixtureOrder, feedSql } from '../src/server/matches/feed-read.ts';
 import { feedSearchRules, storedFeedSearch } from '../src/server/matches/feed-search.ts';
 
 const range = validateReportingDateRange('2026-10-09', '2026-10-09', 31);
@@ -78,7 +79,9 @@ test('SQL filters matching fixtures before pagination and ranks exact, then wide
   const search = { query: query.search, words: 1, distinctive: 0,
     teams: [identity("team-a' OR 1=1", 1000, 1), identity('team-b', 640, 1, 0), identity('team-c', 1000, 1)],
     competitions: [identity('league-a', 600, 1, 0, 0)] };
+  const ordering = (query, sql) => feedFixtureOrder(query, Prisma.sql`f.kickoff`, Prisma.sql`f.status`, sql.displayProbability, sql.searchTerms);
   const sql = feedSql(query, range, [39], false, search);
+  const order = ordering(query, sql).order.sql.replace(/\s+/gu, ' ');
   assert.match(sql.searchJoin.sql, /sf\.homeTeamId IN \(\?,\?,\?\) OR sf\.awayTeamId IN \(\?,\?,\?\) OR ss\.competitionId IN \(\?\)/u);
   assert.match(sql.searchJoin.sql, /CASE WHEN sf\.homeTeamId IN \(\?,\?\) THEN \? WHEN sf\.homeTeamId IN \(\?\) THEN \?/u, 'equal identities share one branch');
   assert.match(sql.searchJoin.sql, /sf\.kickoff>=\? AND sf\.kickoff<\?/u);
@@ -87,8 +90,8 @@ test('SQL filters matching fixtures before pagination and ranks exact, then wide
   assert.match(sql.where.sql, /l\.id IN \(\?\).*f\.status=\?.*\(\(sm\.home \| sm\.away \| sm\.competition\) & \?\)=\?$/su,
     'without a distinctive word a fixture must cover every word');
   assert.doesNotMatch(`${sql.where.sql} ${sql.searchJoin.sql}`, /LIKE|team-a'|united/u);
-  assert.match(sql.order.sql, /^\(\(\(sm\.home \| sm\.away \| sm\.competition\) >> 16\) & \?\)=\? DESC, BIT_COUNT\(.*\) DESC, GREATEST\(sm\.home >> 48, sm\.away >> 48, sm\.competition >> 48\) DESC, /su);
-  assert.ok(sql.order.sql.endsWith(`${sql.pickProbability.sql} IS NULL ASC, ${sql.pickProbability.sql} ASC, f.kickoff ASC, f.id ASC`),
+  assert.match(order, /^\(\(\(sm\.home \| sm\.away \| sm\.competition\) >> 16\) & \?\)=\? DESC, BIT_COUNT\(.*\) DESC,\s*GREATEST\(sm\.home >> 48, sm\.away >> 48, sm\.competition >> 48\) DESC, /su);
+  assert.ok(order.endsWith(`${sql.displayProbability.sql} IS NULL ASC, ${sql.displayProbability.sql} ASC, f.kickoff ASC, f.id ASC`.replace(/\s+/gu, ' ')),
     'the authoritative displayed probability sort follows every search ranking key');
   assert.match(sql.exact.sql, /^\(\(\(sm\.home \| sm\.away \| sm\.competition\) >> 16\) & \?\)=\?$/u);
   assert.doesNotMatch(`${sql.scope.sql} ${sql.cohortJoins.sql}`, /sm\.|sf\./u, 'Known counts and league options retain the full date cohort.');
@@ -96,22 +99,20 @@ test('SQL filters matching fixtures before pagination and ranks exact, then wide
   assert.doesNotMatch(`${sql.scope.sql} ${sql.cohortJoins.sql}`, /\bm\.|\bop\.|MarketPrediction|FixtureOddsPrice/u, 'cohort counts never evaluate the shown pick');
   assert.throws(() => feedSql(query, range, [39]), unavailable);
   assert.throws(() => feedSql(query, range, [39], false, { ...search, query: 'other' }), unavailable);
-  const ordinary = feedSql(parseFeedQuery({ date: '2026-10-09' }, { today: '2026-10-09' }), range, [39]);
-  assert.equal(ordinary.order.sql, 'f.kickoff DESC, f.id DESC');
-  const liveFirst = feedSql(parseFeedQuery({ date: '2026-10-09', sort: 'live-first' }, { today: '2026-10-09' }), range, [39]);
-  assert.match(liveFirst.order.sql, /^CASE WHEN f.status='live' THEN 0 WHEN f.status IN \('scheduled','unknown'\) THEN CASE WHEN COALESCE\(f.kickoff<=\?,FALSE\) OR f.status='scheduled' AND f.providerStatus='TBD'/u);
-  assert.match(liveFirst.order.sql, /THEN CASE WHEN f.kickoff<=\? THEN 2 ELSE 3 END\s+WHEN f.status='scheduled' THEN 1 ELSE 3 END ELSE 3 END,/u);
-  assert.match(liveFirst.order.sql, /WHEN 'ET' THEN 6.*WHEN '2H' THEN 4\s+WHEN 'HT' THEN 3 WHEN '1H' THEN 2/u);
-  assert.match(liveFirst.order.sql, /f.kickoff IS NULL ASC, f.kickoff ASC, f.id ASC$/u);
-  assert.equal(liveFirst.pageJoins, liveFirst.cohortJoins);
-  const live = feedSql(parseFeedQuery({ date: '2026-10-09', sort: 'live-first', status: 'live' }, { today: '2026-10-09' }), range, [39]);
-  assert.match(live.order.sql, /^CASE WHEN f.status='live' THEN CASE f.providerStatus/u);
-  assert.match(live.order.sql, /JSON_EXTRACT\(r.body,'\$\.stoppageMinutes'\)/u);
-  assert.doesNotMatch(live.order.sql, /'scheduled'/u);
-  const scheduled = feedSql(parseFeedQuery({ date: '2026-10-09', sort: 'live-first', status: 'scheduled' }, { today: '2026-10-09' }), range, [39]);
-  assert.match(scheduled.order.sql, /THEN CASE WHEN f.kickoff<=\? THEN 2 ELSE 3 END\s+WHEN f.status='scheduled' THEN 1 ELSE 3 END, f.kickoff IS NULL ASC, f.kickoff ASC, f.id ASC$/u);
-  const earliest = feedSql({ ...query, search: '', sort: { by: 'kickoff', direction: 'asc' } }, range, [39]);
-  assert.equal(earliest.order.sql, 'f.kickoff ASC, f.id ASC');
+  const ordinary = parseFeedQuery({ date: '2026-10-09' }, { today: '2026-10-09' });
+  assert.equal(ordering(ordinary, feedSql(ordinary, range, [39])).order.sql.trim(), 'f.kickoff DESC, f.id DESC');
+  for (const status of ['all', 'live', 'scheduled']) {
+    const input = parseFeedQuery({ date: '2026-10-09', sort: 'live-first', status }, { today: '2026-10-09' });
+    const liveFirst = feedSql(input, range, [39]), sorted = ordering(input, liveFirst);
+    assert.match(sorted.columns.sql, /WHEN f.status='live' THEN 0\s+WHEN f.status IN \(\?,\?\) THEN 1\s+ELSE 2 END AS feedGroupCategory/u);
+    assert.match(sorted.order.sql, /feedGroupCategory ASC,\s+CASE WHEN feedGroupCategory=2 THEN COALESCE\(.*\) END DESC,\s+f.kickoff IS NULL ASC, f.kickoff ASC,/su);
+    assert.match(sorted.order.sql, /WHEN 'ET' THEN 6.*WHEN '2H' THEN 4\s+WHEN 'HT' THEN 3 WHEN '1H' THEN 2/u);
+    assert.match(sorted.order.sql, /JSON_EXTRACT\(r.body,'\$\.stoppageMinutes'\)/u);
+    assert.match(sorted.order.sql, /f.id ASC$/u);
+    assert.equal(liveFirst.pageJoins, liveFirst.cohortJoins);
+  }
+  const earliest = { ...query, search: '', sort: { by: 'kickoff', direction: 'asc' } };
+  assert.equal(ordering(earliest, feedSql(earliest, range, [39])).order.sql.trim(), 'f.kickoff ASC, f.id ASC');
 });
 
 test('a fixture combines the words its teams and competition cover, and a lone mention needs another named team', async () => {

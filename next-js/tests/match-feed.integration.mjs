@@ -130,7 +130,7 @@ test('exact market filters select a qualifying non-top prediction before countin
     const slot = Math.floor(p.now() / 10_800_000) * 10_800_000;
     odds.state.bets = launchBetCatalog();
     assert.equal((await importer.importCatalog(oddsRequest('bets', slot, { policy }))).status, 'complete');
-    const extendedPrices = new Map([[3400, '1.92'], [3402, '1.92'], [3403, '1.92'], [3404, '1.75']]);
+    const extendedPrices = new Map([[3400, '1.9201'], [3402, '1.92'], [3403, '1.92'], [3404, '1.75']]);
     odds.state.rows = candidates.map(({ id, price }) => {
       const otherOffers = [{ value: 'Under 1.5', odd: '1.92' }, { value: 'Over 2.5', odd: (price / 100).toFixed(2) }, { value: 'Under 2.5', odd: '2.05' }];
       const exactPrice = extendedPrices.get(id);
@@ -166,18 +166,20 @@ test('exact market filters select a qualifying non-top prediction before countin
     assert.equal(excluded.state, 'no-filter-matches');
     const total15 = await read({ date: today, marketPick: total15Pick, prob: '70-100', confidence: '68', sort: 'probability' });
     assert.deepEqual(total15.records.map(({ fixtureId, filteredPrediction: pick }) => [fixtureId, pick.key, pick.odds]),
-      [[3400, '1.92'], [3404, '1.75'], [3401, null]].map(([id, price]) => [fixtureIds.get(id), total15Market.marketKey, price]));
+      [[3400, '1.9201'], [3404, '1.75'], [3401, null]].map(([id, price]) => [fixtureIds.get(id), total15Market.marketKey, price]));
     const gated = gateFeedResponse(page, { tier: 'free', signedIn: false });
     assert.equal(gated.records[0].forecast.gated, true);
     assert.equal(gated.records[0].filteredPrediction, null);
     assert.deepEqual(gated.records[0].prices, []);
 
     const extendedParameters = { ...parameters, marketPick: total15Pick };
+    assert.equal((await read({ ...extendedParameters, odds: '1.80-1.92' })).total, 0,
+      'An exact 1.9201 price cannot pass a 1.92 maximum by rounding down.');
     const pricedExact = await read(extendedParameters);
     assert.equal(pricedExact.total, 1);
     assert.deepEqual(pricedExact.records.map(({ fixtureId, filteredPrediction: pick }) =>
       [fixtureId, pick.key, pick.selection, pick.probability, pick.confidence, pick.odds, pick.source]),
-    [[fixtureIds.get(3400), total15Market.marketKey, 'over', 0.76, 75, '1.92', 'local-engine']]);
+    [[fixtureIds.get(3400), total15Market.marketKey, 'over', 0.76, 75, '1.9201', 'local-engine']]);
     const summary = createMatchFeedSummaryService({ database: p.a, competitionIds: [39], providerOdds: true, clock });
     const counts = await summary.query(extendedParameters, { publishedForecasts: true });
     assert.equal(counts.total, pricedExact.total);

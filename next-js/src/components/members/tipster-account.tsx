@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import styled from "styled-components";
 import { AccountPanel, AccountSectionActions } from "./account-workspace";
 import { Button, ButtonLink, SelectInput, TextInput, TextLink } from "@/components/ui/controls";
+import { displayMarketOddsPrice } from "@/domain/in-play-odds";
 import { formatPhone, normalizePhone } from "@/domain/phone";
 import { tipsterReferralPath, tipsterSlipReferralPath } from "@/domain/tipster-id";
 import { media } from "@/styles/theme";
@@ -168,7 +169,7 @@ export function TipsterAccount() {
         <List>{data.drafts.map((draft) => <Row key={draft.id}><span>{draft.code} · draft updated {new Date(draft.updatedAt).toLocaleDateString("en-UG")}</span>
           <span><ButtonLink variant="quiet" href={`/en/builder?mode=manual&draft=${draft.id}`}>Edit draft</ButtonLink>
             <Button type="button" variant="quiet" disabled={busy} onClick={() => void deleteDraft(draft.id)}>Delete</Button></span></Row>)}</List>
-        <List>{data.slips.map((slip) => <Row key={slip.code}><span>{slip.code} · {slip.selectionCount} selections · {slip.totalOdds?.toFixed(2) ?? "Odds unavailable"}</span>
+        <List>{data.slips.map((slip) => <Row key={slip.code}><span>{slip.code} · {slip.selectionCount} selections · {slip.totalOdds == null ? "Odds unavailable" : displayMarketOddsPrice(String(slip.totalOdds))}</span>
           <span>{slip.priceUgx === 0 ? "Free" : formatUgx(slip.priceUgx)} · {slip.status}</span></Row>)}</List>
         {!data.slips.length && <Muted>No published slips yet.</Muted>}</>}
       {tab === "Earnings" && <><Grid><div><strong>Pending</strong><p>{formatUgx(earnings?.pendingUgx ?? 0)}</p></div><div><strong>Available / cleared</strong><p>{formatUgx(earnings?.availableUgx ?? 0)}</p></div><div><strong>Paid out</strong><p>{formatUgx(earnings?.paidOutUgx ?? 0)}</p></div></Grid>

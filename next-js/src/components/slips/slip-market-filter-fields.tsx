@@ -7,14 +7,15 @@ import { MarketFilterCategory, MarketFilterChoice, MarketFilterChoices, MarketFi
   marketAllCheck } from "@/components/ui/market-filter-dialog";
 import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { matchesMarketPicksForGroup } from "@/domain/feed-market-chooser";
-import { feedMarketPickId, type FeedMarketPick } from "@/domain/feed-market-picks";
+import { slipOutcomeCatalogue } from "@/domain/slip-outcome-catalogue";
+import type { FeedMarketPick } from "@/domain/feed-market-picks";
 import { slipMarketFamilyLabel } from "@/domain/market-filter-search";
 import { activeSlipMarketOutcomes, type SlipMarketFilterDraft } from "@/domain/slip-market-filter-draft";
 import { marketSelections } from "@/domain/markets";
 import { marketDisplayName, marketDisplayPick } from "@/domain/prediction-label";
 import { slipMarketDisplayContext } from "@/domain/slip-market-display";
 import type { SlipCriteria } from "@/domain/slip-builder";
-import { additionalSlipGoalMarkets, canonicalSlipOutcome, slipMarketHasVerifiedBinding, slipMarketFamilies, slipMarketSelections, total15SlipSelections,
+import { additionalSlipGoalMarkets, slipMarketHasVerifiedBinding, slipMarketFamilies, slipMarketSelections, total15SlipSelections,
   slipTeamGoalMode, slipTeamGoalSelections, slipTeamGoalSides, type SlipMarketFamily, type SlipMarketSelection,
   type SlipTeamGoalSide } from "@/domain/slip-markets";
 import type { Messages } from "@/i18n/messages";
@@ -37,13 +38,10 @@ const teamGoalRows = slipTeamGoalSides.map((side) => ({
 }));
 const unpricedMode = { disabled: true, checked: false } as const;
 type SlipPickerChoice = { family: SlipMarketFamily; side?: SlipTeamGoalSide; selection: SlipMarketSelection };
-const slipPickerChoices = new Map<FeedMarketPick, SlipPickerChoice>(slipMarketFamilies.flatMap(family =>
-  (slipMarketHasVerifiedBinding(family) ? slipMarketSelections[family] : []).flatMap(selection => {
-    const identity = canonicalSlipOutcome(family, selection);
-    const id = identity && feedMarketPickId(identity.marketKey, identity.pickKey);
-    const side = family === "team-goals" ? slipTeamGoalSides.find(value => slipTeamGoalSelections(value).includes(selection)) : undefined;
-    return id ? [[id, { family, selection, ...(side && { side }) }] as const] : [];
-  })));
+const slipPickerChoices = new Map<FeedMarketPick, SlipPickerChoice>(slipOutcomeCatalogue.flatMap(({ id, marketFamily: family, outcome: selection, binding }) => {
+  const side = family === "team-goals" ? slipTeamGoalSides.find(value => slipTeamGoalSelections(value).includes(selection)) : undefined;
+  return binding ? [[id, { family, selection, ...(side && { side }) }] as const] : [];
+}));
 
 type SelectedOutcomes = NonNullable<SlipCriteria["outcomes"]>;
 

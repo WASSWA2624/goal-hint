@@ -233,7 +233,8 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
   const displayAvailable = projectedOr(exactOutcome ? Prisma.sql`feedPick.marketKey IS NOT NULL AND feedPick.selection IS NOT NULL`
     : Prisma.sql`feedPick.marketKey IS NOT NULL`, pickAvailable);
   const displayProbability = projectedOr(Prisma.sql`feedPick.probability`, pickProbability);
-  const displayPrice = projectedOr(Prisma.sql`feedPick.priceHundredths`, Prisma.sql`op.displayHundredths`);
+  const displayPrice = projectedOr(Prisma.sql`COALESCE(CAST(feedPick.exactPrice AS DECIMAL(10,4)) * 100, feedPick.priceHundredths)`,
+    Prisma.sql`op.priceDecimal * 100`);
   const candidateMarket = Prisma.sql`b.family IN (${markets}) AND b.available=TRUE`;
   const rankedCandidateMarket = preferRecommendation
     ? Prisma.sql`CASE WHEN ${useRecommendation} THEN b.family=${recommendedFamily} ELSE ${candidateMarket} END`
@@ -241,7 +242,7 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
   // Honor a frozen recommendation first. Otherwise rank by probability, support, the exact fresh quote, and stable identity.
   const candidatePriceJoin = providerOdds ? Prisma.sql`LEFT JOIN FixtureOddsPrice bp ON bp.fixtureId=f.id
       AND bp.marketKey=b.family AND bp.selection=b.selection AND bp.stale=FALSE AND bp.priceDecimal>=${minimumFixturePrice}` : Prisma.empty;
-  const candidatePriceOrder = providerOdds ? Prisma.sql`bp.displayHundredths DESC,` : Prisma.empty;
+  const candidatePriceOrder = providerOdds ? Prisma.sql`bp.priceDecimal DESC,` : Prisma.empty;
   // The cohort joins alone serve the known count and league options: each shown-pick join below matches a full primary
   // key, (setId, family) and (fixtureId, marketKey, selection), so it never adds or removes a cohort row.
   // The provider equality is low-selectivity across a season archive. Keep this
@@ -252,7 +253,7 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
   // Keep official rows out of the exact-outcome projection before it expands and ranks their markets.
   if (localForecast && supplementalScope?.officialIds.length) cohortFilters.push(feedFixtureMembership(supplementalScope.officialIds, false));
   if (exactOutcome) filters.push(displayAvailable);
-  if (requireExactPrice) filters.push(providerOdds ? Prisma.sql`${displayPrice} IS NOT NULL` : Prisma.sql`FALSE`);
+  if (requireExactPrice) filters.push(providerOdds ? Prisma.sql`${projectedOr(Prisma.sql`feedPick.priceHundredths`, Prisma.sql`op.priceDecimal`)} IS NOT NULL` : Prisma.sql`FALSE`);
   const currentBookmakerPrice = verifiedProjectedOdds(Prisma.sql`op`, Prisma.sql`f`, requireExactPrice ? quoteAsOf : undefined);
   // Rank a date-bounded set in one pass instead of running a sorting subquery
   // for every fixture in a large historical range. LIMIT/page never enters it.
@@ -285,7 +286,7 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
     filters.push(Prisma.sql`${displayAvailable} AND ${displayProbability}${minimum}${probabilityFraction(query.probability.min)}
       AND ${displayProbability}<=${probabilityFraction(query.probability.max)}`);
   }
-  // Inclusive bounds on the shown pick's own stored two-place price. A fixture without a fresh price for exactly
+  // Inclusive bounds on the shown pick's exact price, in hundredths without rounding. A fixture without a fresh price for exactly
   // that family and selection drops out through NULL semantics; another family's price never qualifies it.
   // Odds stay unread while provider odds are not public, so the feed never depends on the odds tables then
   // (parseFeedQuery already rejects `odds` in that case; this guard keeps a hand-built query from joining).

@@ -104,10 +104,11 @@ test('market-implied odds groups (052) are labelled, complete, one per family an
     assert.equal(matchDetailResponseSchema.safeParse({ ...detail, odds }).success, false);
   }
   const [home, draw, away] = groups[0].selections;
+  assert.equal(detailOddsGroupSchema.parse({ ...groups[0], selections: [{ ...home, price: '1.855' }, draw, away] }).selections[0].price, '1.855');
   for (const group of [{ ...groups[0], label: 'estimated-probability' }, { ...groups[0], family: 'exact-score' }, { ...groups[0], basis: 'exchange' },
     { ...groups[0], bookmakerName: 'Synthetic bookmaker' }, { ...groups[0], bookmakerUrl: 'https://example.test/bet' },
     { ...groups[0], selections: [home] }, { ...groups[0], selections: [home, draw, away, home] }, { ...groups[0], selections: [home, home, away] },
-    { ...groups[0], selections: [{ ...home, price: '1.855' }, draw, away] }, { ...groups[0], selections: [{ ...home, impliedProbability: '1.000000000000' }, draw, away] },
+    { ...groups[0], selections: [{ ...home, price: '1.85555' }, draw, away] }, { ...groups[0], selections: [{ ...home, impliedProbability: '1.000000000000' }, draw, away] },
     { ...groups[0], selections: [{ ...home, impliedProbability: 0.5 }, draw, away] }, { ...groups[0], overround: '1.05' }, { ...groups[0], method: 'Proportional' }]) {
     assert.equal(detailOddsGroupSchema.safeParse(group).success, false, JSON.stringify(group).slice(0, 120));
   }

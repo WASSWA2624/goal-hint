@@ -10,6 +10,7 @@ import { SearchBar } from "@/components/ui/search-bar";
 import { PerformanceSummary } from "@/components/performance/performance-summary";
 import { type ReportingDate } from "@/domain/calendar";
 import { bestSlipsHref } from "@/domain/navigation";
+import type { MatchFeedResponse } from "@/domain/match-feed";
 import type { TipsterId } from "@/domain/tipster-id";
 import type { TipsterFeedStatus, TipsterFilters } from "@/domain/tipster-feed";
 import type { PerformanceSummaryCounts } from "@/domain/performance-summary";
@@ -21,7 +22,7 @@ import { TipsterFeedFilters } from "./tipster-feed-filters";
 import { TipsterSlipCard, readTipsterSlip, type TipsterCardData } from "./tipster-slip-card";
 import { getMemberSessionSnapshot, getServerMemberSessionSnapshot, subscribeMemberSession } from "@/components/members/member-session";
 
-type Result = { slips: TipsterCardData[]; statistics: PerformanceSummaryCounts; nextCursor: string | null; signedIn: boolean };
+type Result = { leagues: MatchFeedResponse["leagues"]; slips: TipsterCardData[]; statistics: PerformanceSummaryCounts; nextCursor: string | null; signedIn: boolean };
 
 const SortControl = styled.div`
   inline-size: min(100%, var(--gh-size-48)); min-inline-size: 0;
@@ -105,7 +106,8 @@ export function TipsterSlips({ initialCode, initialTipsterId, locale, today }: {
   }
 
   const cards = page?.slips ?? [];
-  const visible = shared && !cards.some(card => card.code === shared.code) ? [shared, ...cards] : cards;
+  const showShared = filterCount === 0 && search === (initialTipsterId ?? "") && dates.from === today && dates.to === today;
+  const visible = shared && showShared && !cards.some(card => card.code === shared.code) ? [shared, ...cards] : cards;
   return <SlipStack data-tipster-slips data-best-slips-page aria-busy={pending || appending || undefined}>
     <AppBrandBar locale={locale} />
     <AppLoading active={pending || appending} />
@@ -123,7 +125,7 @@ export function TipsterSlips({ initialCode, initialTipsterId, locale, today }: {
         submitLabel="Search" onSearch={() => { if (query === search) refresh(); else setSearch(query); }}
         filters={{ label: "Filters", dialogId, open: filterOpen, onOpen: () => setFilterOpen(true), count: filterCount, showLabel: true }} />
     </FiltersPanel>
-    {filterOpen && <TipsterFeedFilters id={dialogId} locale={locale} value={filters} status={status} onClose={() => setFilterOpen(false)}
+    {filterOpen && <TipsterFeedFilters id={dialogId} leagues={page?.leagues ?? []} locale={locale} value={filters} status={status} onClose={() => setFilterOpen(false)}
       onApply={(value, nextStatus) => { setFilters(value); setStatus(nextStatus); setFilterOpen(false); }} />}
     {error && <CriteriaPanel role="alert"><p>{error}</p><Button type="button" variant="secondary" onClick={refresh}>Retry</Button></CriteriaPanel>}
     {visible.length > 0 && <SlipList data-slip-list>{visible.map(slip =>

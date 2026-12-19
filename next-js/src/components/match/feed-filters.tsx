@@ -14,7 +14,7 @@ import { createFeedMarketEditor, feedMarketDraftKey, type FeedMarketEditor } fro
 import type { FeedMarketPick } from "@/domain/feed-market-picks";
 import { compileFeedFilterDraft, feedFilterDraft, feedFilterDraftDays, feedFilterDraftIssues, feedFilterQueryTooLong, selectFeedFilterDraftDays, type FeedFilterDraft } from "@/domain/feed-filter-draft";
 import { defaultFeedGrouping } from "@/domain/feed-grouping-preference";
-import { countryOptions, leagueOptions } from "@/domain/feed-presentation";
+import { compatibleLeagueIds } from "@/domain/feed-presentation";
 import { defaultMarkets, FeedQueryError, feedQueryRules, getFeedToday, matchFeedPageDefaults, matchesOddsScope, panelFilterCount, serializeFeedQuery, type FeedQuery } from "@/domain/feed-query";
 import type { MatchFeedResponse } from "@/domain/match-feed";
 import { matchesHref } from "@/domain/navigation";
@@ -29,23 +29,24 @@ import { DateNavigationFilters, DateStrip, FeedToolbar } from "./feed-dates";
 import { FeedGroupingFields } from "./feed-grouping-controls";
 import { FeedMarketPickerDialog, feedMarketLabels } from "./feed-market-filters";
 import { FeedStatusSelect } from "./feed-query-selects";
-import { OptionLogo } from "./filter-parts";
-import { DialogContent, DraftDateFields, LocationFields, Muted, Panel, StatusGroupingFields } from "./feed-filter-styles";
+import { LocationFilters, useLocationOptions } from "./location-options";
+import { DialogContent, DraftDateFields, Muted, Panel, StatusGroupingFields } from "./feed-filter-styles";
 
 /** One applied draft and shared field tree serve every viewport. */
 export function FeedFilters({ query, today, dateQuery, dateToday, scope, performance, leagues, onApply, onApplyLeagues, searchText, onSearchChange, onSearchSubmit, publishedMarkets, marketsUnavailable,
-  onMarketsOpen, onMarketsClose, onApplyDate, premiumOnly = false, pending = false, manualUpcomingOnly = false,
+  onMarketsOpen, onMarketsClose, onApplyDate, premiumOnly = false, pending = false, manualDefaults,
   providerOdds = publicPolicy.features.providerOdds }: {
   query: FeedQuery; today: ReportingDate; leagues: MatchFeedResponse["leagues"]; onApply: (next: FeedQuery) => void;
   onApplyLeagues: (leagues: string[]) => void;
   onApplyDate?: (next: FeedQuery) => void;
   dateQuery: FeedQuery; dateToday: ReportingDate; scope: string; performance: ReactNode;
   searchText: string; onSearchChange: (text: string, composing: boolean) => void; onSearchSubmit: (text: string) => void;
-  premiumOnly?: boolean; pending?: boolean; manualUpcomingOnly?: boolean; providerOdds?: boolean;
+  premiumOnly?: boolean; pending?: boolean; manualDefaults?: FeedQuery; providerOdds?: boolean;
   publishedMarkets?: readonly FeedMarketPick[] | undefined; marketsUnavailable?: boolean | undefined;
   onMarketsOpen?: ((status: FeedQuery["status"]) => void) | undefined;
   onMarketsClose?: (() => void) | undefined;
 }) {
+  const manualUpcomingOnly = !!manualDefaults;
   const messages = createMessages(query.locale), prefix = useId(), dispatch = useAppDispatch();
   const deviceZone = useDeviceTimeZone();
   const [draft, setDraft] = useState(() => feedFilterDraft(query, today, deviceZone));
@@ -79,15 +80,17 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
   useEffect(() => { if (complete) dispatch(draftChanged(complete)); }, [complete, dispatch]);
   if (draftScope === scope && !draft.query.matchWindow && draft.zone !== deviceZone) setDraft({ ...feedFilterDraft(complete ?? draft.query, today, deviceZone),
     probability: draft.probability, confidence: draft.confidence, odds: draft.odds });
-  const leagueList = useMemo(() => leagueOptions(leagues, createMessages(query.locale).text("match.competitionUnknown"))
-    .map(option => ({ ...option, icon: <OptionLogo url={option.logoUrl} /> })), [leagues, query.locale]);
-  const countryList = useMemo(() => countryOptions(leagues)
-    .map(option => ({ ...option, icon: <OptionLogo url={option.logoUrl} /> })), [leagues]);
-  const defaultSort = matchFeedPageDefaults.sort;
+  const { countryList, leagueList, appliedLeagueList } = useLocationOptions(leagues, draft.query.countries, query.locale, query.countries);
+  const appliedLeagues = compatibleLeagueIds(leagues, query.countries, query.leagues);
+  function updateLocation(base: FeedQuery, kind: "countries" | "leagues", values: string[]) {
+    const countries = kind === "countries" ? values : base.countries;
+    return { ...base, countries, leagues: compatibleLeagueIds(leagues, countries, kind === "leagues" ? values : base.leagues) };
+  }
+  const defaultSort = manualDefaults?.sort ?? matchFeedPageDefaults.sort;
   const grouping = draft.query.grouping ?? defaultFeedGrouping;
   const appliedGrouping = query.grouping ?? defaultFeedGrouping;
-  const count = panelFilterCount(query) + Number(query.picks !== "all") + Number(query.status !== "all") + Number(!!query.result)
-    + Number(query.dates.kind !== matchFeedPageDefaults.dates.kind)
+  const count = panelFilterCount(query) + Number(query.picks !== "all") + Number(!manualUpcomingOnly && query.status !== "all") + Number(!!query.result)
+    + Number(manualDefaults ? JSON.stringify(query.dates) !== JSON.stringify(manualDefaults.dates) : query.dates.kind !== matchFeedPageDefaults.dates.kind)
     + Number(query.sort.by !== defaultSort.by || query.sort.direction !== defaultSort.direction);
   const marketSummary = feedMarketLabels(messages, draft.query).join(", ") || messages.text("feed.filters.any");
   const readPublishedMarkets = () => { if (!locked) onMarketsOpen?.(draft.query.status); };
@@ -105,7 +108,7 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
   }
   function openFilters() {
     snapshot.current = draft;
-    setDraft(feedFilterDraft({ ...query, search: searchText }, today, deviceZone));
+    setDraft(feedFilterDraft({ ...query, leagues: appliedLeagues, search: searchText }, today, deviceZone));
     const saved = appliedMarketMemory.current;
     setRememberedMarketPicks(saved?.key === feedMarketDraftKey(query) ? saved.picks : []);
     setLastDate("to");
@@ -133,7 +136,7 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
       selectionLabel: (count: number) => messages.text("feed.filters.selectedCount", { count: messages.number(count) }),
       validate: (values: string[]) => {
         try {
-          if (feedFilterQueryTooLong({ ...base, [kind]: values }, today)) return messages.text("feed.filters.queryTooLong");
+          if (feedFilterQueryTooLong(updateLocation(base, kind, values), today)) return messages.text("feed.filters.queryTooLong");
         } catch (error) {
           if (!(error instanceof FeedQueryError)) throw error;
           return messages.text(kind === "leagues" ? "feed.filters.invalidLeagues" : "feed.filters.invalidCountries");
@@ -145,8 +148,7 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
     const reset = resetFeedFilters(draft.query);
     setMarketEditor(null);
     setRememberedMarketPicks([]);
-    const scoped = manualUpcomingOnly ? { ...reset, status: "scheduled" as const, picks: "all" as const, result: undefined,
-      includeScheduled: undefined, pricedFixturesOnly: undefined } : reset;
+    const scoped = manualDefaults ?? reset;
     setDraft(feedFilterDraft(scoped, getFeedToday(scoped, Date.now()), deviceZone));
   }
   function selectDraftDays(from: ReportingDate, to: ReportingDate) {
@@ -209,7 +211,7 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
     {!fixedNativeWindow && <input type="hidden" name="tz" value={draft.zone} />}
     {performance}
     <FeedToolbar query={dateQuery} today={dateToday} onApply={onApplyDate ?? onApply} leaguePicker={
-      <SearchableSelect label={messages.text("feed.filters.league")} values={query.leagues} options={leagueList}
+      <SearchableSelect label={messages.text("feed.filters.league")} values={appliedLeagues} options={appliedLeagueList}
         maximum={feedQueryRules.maximumLeagues} allLabel={messages.text("feed.filters.allLeagues")} searchLabel={messages.text("feed.filters.searchLeagues")}
         emptyLabel={messages.text("feed.filters.noOptionMatches")} noOptionsLabel={messages.text("feed.filters.noLeaguesForDates")}
         disabled={pending} onValuesChange={onApplyLeagues} confirmation={locationConfirmation("leagues", query, scope)} />
@@ -259,14 +261,10 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
           </DraftDateFields>
           {live && <Muted data-help>{messages.text("feed.filters.liveToday")}</Muted>}
         </FilterSection></FilterDialogSection>
-        <FilterDialogSection><LocationFields data-location-fields>{(["countries", "leagues"] as const).map(kind => <SearchableSelect key={kind} label={messages.text(`feed.filters.${kind}`)} name={kind === "leagues" ? "league" : "country"}
-          values={draft.query[kind]} options={kind === "leagues" ? leagueList : countryList}
-          maximum={kind === "leagues" ? feedQueryRules.maximumLeagues : feedQueryRules.maximumCountries}
-          allLabel={messages.text(kind === "leagues" ? "feed.filters.allLeagues" : "feed.filters.allCountries")}
-          searchLabel={messages.text("feed.filters.findOption", { label: messages.text(`feed.filters.${kind}`) })}
-          emptyLabel={messages.text("feed.filters.noOptionMatches")}
-          confirmation={locationConfirmation(kind, complete ?? draft.query, `${scope}:${open}:${draft.query[kind].join(",")}`)}
-          onValuesChange={values => setDraft(current => ({ ...current, query: { ...current.query, [kind]: values } }))} />)}</LocationFields></FilterDialogSection>
+        <FilterDialogSection><LocationFilters messages={messages} countries={draft.query.countries} leagues={draft.query.leagues}
+          countryList={countryList} leagueList={leagueList}
+          confirmation={kind => locationConfirmation(kind, complete ?? draft.query, `${scope}:${open}:${draft.query[kind].join(",")}`)}
+          onChange={(kind, values) => setDraft(current => ({ ...current, query: updateLocation(current.query, kind, values) }))} /></FilterDialogSection>
         <FilterDialogSection><FilterSection disabled={locked} data-probability-fields>
           <legend>{messages.text("feed.filters.probabilityLabel")}</legend>
           <FilterFieldRow data-fields>{probabilityInput("min")}{probabilityInput("max")}</FilterFieldRow>

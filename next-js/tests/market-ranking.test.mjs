@@ -6,7 +6,8 @@ import { parseFeedQuery } from "../src/domain/feed-query.ts";
 import { currentFeaturedOutcome, featuredFamily } from "../src/domain/match-details.ts";
 import { bestPublishedFamily, rankFixtureOutcomes } from "../src/domain/market-ranking.ts";
 import { preMatchReferenceOddsFreshMs } from "../src/domain/reference-odds.ts";
-import { feedSql } from "../src/server/matches/feed-read.ts";
+import { Prisma } from "../src/server/generated/prisma/client.ts";
+import { feedFixtureOrder, feedSql } from "../src/server/matches/feed-read.ts";
 import { upcomingFeaturedPick } from "../src/server/matches/upcoming-featured-pick.ts";
 
 const families = ["match-result", "total-goals"];
@@ -67,10 +68,10 @@ test("the Any default selects the highest-probability available family and keeps
   assert.equal(prices.find((entry) => entry.family === family)?.price, "1.30");
   assert.equal(bestCardFamily({ forecast: { markets: items.filter((entry) => entry.market.family !== family) }, prices }, query.markets), "both-teams-to-score");
   const sql = feedSql(query, validateReportingDateRange("2026-10-14", "2026-10-14", 31), [39], true);
-  assert.match(sql.joins.sql, /ORDER BY b.selectedProbability DESC, CASE b.source WHEN 'local-engine' THEN 1 ELSE 0 END DESC,\s+bp.displayHundredths DESC/u);
+  assert.match(sql.joins.sql, /ORDER BY b.selectedProbability DESC, CASE b.source WHEN 'local-engine' THEN 1 ELSE 0 END DESC,\s+bp.priceDecimal DESC/u);
   assert.equal(sql.pickAvailable.sql, "m.available=TRUE", "an explicit recommendation abstention can still have a published forecast");
   assert.match(sql.joins.sql, /op.marketKey=m.family\s+AND op.selection=CASE WHEN/u);
-  assert.doesNotMatch(sql.where.sql, /op.displayHundredths BETWEEN/u);
+  assert.doesNotMatch(sql.where.sql, /op.priceDecimal \* 100 BETWEEN/u);
   assert.doesNotMatch(sql.countJoins.sql, /ROW_NUMBER|FixtureOddsPrice|selectedProbability DESC/u,
     'availability counts do not rank every match or fetch prices');
   assert.equal(sql.pageJoins, sql.cohortJoins, 'ordinary kickoff pagination skips market work when no market constraint applies');
@@ -170,7 +171,9 @@ test("public forecast rows require a published market without applying the recom
   assert.equal(published.pickAvailable.sql, "m.available=TRUE");
   assert.match(published.displayAvailable.sql, /^CASE WHEN .+ THEN feedPick\.marketKey IS NOT NULL ELSE m\.available=TRUE END$/su);
   assert.doesNotMatch(published.joins.sql, /feedRecommendation/u);
-  assert.match(published.order.sql, /^CASE WHEN f\.status='live' THEN 0 WHEN f\.status IN \('scheduled','unknown'\) THEN CASE WHEN/u);
+  const sort = feedFixtureOrder(query, Prisma.sql`f.kickoff`, Prisma.sql`f.status`, published.displayProbability, published.searchTerms);
+  assert.match(sort.columns.sql, /WHEN f\.status='live' THEN 0\s+WHEN f\.status IN \(\?,\?\) THEN 1/u);
+  assert.match(sort.order.sql, /feedGroupCategory ASC/u);
   assert.equal(published.pageJoins, published.countJoins);
 
   const picksOnly = feedSql({ ...query, picks: "only" }, range, [39], true, null, false, true);
@@ -202,17 +205,18 @@ test("feed SQL ranks the candidate's exact fresh price only when provider odds a
   const query = parseFeedQuery(new URLSearchParams("market=match-result,total-goals&prob=60-100&odds=1.50-3.00&sort=probability"), { today, providerOdds: true });
   const enabled = feedSql(query, range, [39], true);
   assert.match(enabled.joins.sql, /LEFT JOIN FixtureOddsPrice bp ON bp.fixtureId=f.id\s+AND bp.marketKey=b.family AND bp.selection=b.selection AND bp.stale=FALSE/u);
-  assert.match(enabled.joins.sql, /ROW_NUMBER\(\) OVER \(PARTITION BY f.id ORDER BY b.selectedProbability DESC, CASE b.source WHEN 'local-engine' THEN 1 ELSE 0 END DESC,\s+bp.displayHundredths DESC, b.family ASC, b.selection ASC/u);
+  assert.match(enabled.joins.sql, /ROW_NUMBER\(\) OVER \(PARTITION BY f.id ORDER BY b.selectedProbability DESC, CASE b.source WHEN 'local-engine' THEN 1 ELSE 0 END DESC,\s+bp.priceDecimal DESC, b.family ASC, b.selection ASC/u);
   assert.match(enabled.joins.sql, /op.marketKey=m.family\s+AND op.selection=CASE WHEN/u);
   assert.match(enabled.where.sql, /ELSE m.selectedProbability END>=\?/u);
   assert.match(enabled.where.sql, /ELSE m.selectedProbability END<=\?/u);
-  assert.match(enabled.where.sql, /op.displayHundredths BETWEEN \? AND \?/u);
+  assert.match(enabled.where.sql, /op.priceDecimal \* 100 BETWEEN \? AND \?/u);
   assert.doesNotMatch(enabled.where.sql, /'\$\.decimal'/u);
-  assert.match(enabled.order.sql, /ELSE m.selectedProbability END IS NULL ASC,/u);
-  assert.match(enabled.order.sql, /ELSE m.selectedProbability END DESC/u);
+  const sort = feedFixtureOrder(query, Prisma.sql`f.kickoff`, Prisma.sql`f.status`, enabled.displayProbability, enabled.searchTerms);
+  assert.match(sort.order.sql, /ELSE m.selectedProbability END IS NULL ASC,/u);
+  assert.match(sort.order.sql, /ELSE m.selectedProbability END DESC/u);
   assert.match(enabled.joins.sql, /LEFT JOIN PredictionSet rp ON rp.id=/u);
   assert.match(enabled.where.sql, /rp\.feedRecommendation,[\s\S]*'\$\.probability'/u);
-  assert.doesNotMatch(enabled.joins.sql + enabled.where.sql + enabled.order.sql, /candidateJson/u);
+  assert.doesNotMatch(enabled.joins.sql + enabled.where.sql + sort.order.sql, /candidateJson/u);
   const disabled = feedSql(query, range, [39], false);
   assert.doesNotMatch(disabled.joins.sql, /FixtureOdds|\bbp\.|\bop\./u);
   assert.doesNotMatch(disabled.where.sql, /\bop\./u);

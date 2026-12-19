@@ -1,7 +1,9 @@
 import { z } from "zod";
+import { feedQueryRules } from "./feed-query.ts";
 import { parseReportingDate } from "./calendar.ts";
 
 export const tipsterFeedPageSize = 20;
+export const tipsterFiltersMaximumLength = 3000;
 export const tipsterFeedSorts = ["recent", "win-rate", "price-low", "highest-odds"] as const;
 export const tipsterFeedStatuses = ["all", "won", "lost", "pending", "void", "cancelled"] as const;
 export type TipsterFeedStatus = typeof tipsterFeedStatuses[number];
@@ -25,9 +27,13 @@ export const tipsterFiltersSchema = z.strictObject({
   settledMin: z.number().int().min(0).max(100_000).optional(),
   pricing: z.enum(["free", "paid"]).optional(), priceMin: price, priceMax: price, oddsMin: odds, oddsMax: odds,
   matchesMin: matches, matchesMax: matches, probabilityMin: percent, probabilityMax: percent,
+  countries: z.array(z.string().trim().min(1).max(128)).max(feedQueryRules.maximumCountries).optional(),
+  leagues: z.array(z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u)).max(feedQueryRules.maximumLeagues).optional(),
   league: text, team: text, bookmaker: z.uuid().optional(),
   access: z.enum(["unlocked", "purchased", "not-purchased"]).optional(), codes: z.enum(["available", "unavailable"]).optional(),
 }).superRefine((filters, context) => {
+  if (JSON.stringify(filters).length > tipsterFiltersMaximumLength)
+    context.addIssue({ code: "custom", message: "Select fewer countries or leagues to apply these filters." });
   for (const [min, max] of tipsterFilterRanges) {
     const lower = filters[min], upper = filters[max];
     if (lower !== undefined && upper !== undefined && lower > upper)
@@ -36,9 +42,7 @@ export const tipsterFiltersSchema = z.strictObject({
 });
 export type TipsterFilters = z.infer<typeof tipsterFiltersSchema>;
 
-export function withinTipsterBounds(value: number | null, min?: number, max?: number) {
-  return min === undefined && max === undefined || value !== null && value >= (min ?? -Infinity) && value <= (max ?? Infinity);
-}
+export { withinBounds as withinTipsterBounds } from "./filter-bounds.ts";
 
 export function tipsterRating(won: number, lost: number): number | null {
   const settled = won + lost;

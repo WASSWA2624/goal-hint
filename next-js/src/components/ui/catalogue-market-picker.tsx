@@ -3,7 +3,7 @@
 import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import styled from "styled-components";
 import { feedMarketGroupForPick, type FeedMarketGroupId, type FeedMarketPick } from "@/domain/feed-market-picks";
-import { matchesMarketChooserPicks } from "@/domain/feed-market-chooser";
+import { matchesMarketChooserGroups, matchesMarketChooserGroupLabel, matchesMarketChooserPicks } from "@/domain/feed-market-chooser";
 import { searchMarketFilters, searchPublishedMarkets } from "@/domain/market-filter-search";
 import { marketDisplayName } from "@/domain/prediction-label";
 import { groupPredictionMarketOptions, predictionMarketFilterOptions, type PredictionMarketFilterOption } from "@/domain/prediction-market-filter-options";
@@ -15,6 +15,37 @@ import { MarketFilterCategory, MarketFilterChoice, MarketFilterChoices, MarketFi
   MarketFilterTeam, MarketFilterTeamGroups, marketFilterCategories } from "./market-filter-dialog";
 
 export const MarketPickerStatus = styled(MutedText)`padding-block: var(--gh-spacing-2); font-size: var(--gh-font-body);`;
+const PriceList = styled.div`
+  container-type: inline-size;
+  display: grid;
+  gap: var(--gh-spacing-2);
+  fieldset + fieldset {
+    padding-block-start: var(--gh-spacing-2);
+    border-block-start: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};
+  }
+  [data-price-head], > fieldset > label {
+    display: grid;
+    grid-template-columns: minmax(max-content, 1fr) minmax(calc(6 * var(--gh-measure-1)), auto) calc(5 * var(--gh-measure-1)) calc(7 * var(--gh-measure-1));
+    column-gap: var(--gh-spacing-1);
+    align-items: center;
+    white-space: nowrap;
+    font-size: var(--gh-font-secondary);
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+  }
+  [data-price-head] {
+    color: ${({ theme }) => theme.color.mutedText};
+    font-weight: ${({ theme }) => theme.typography.weight.bold};
+  }
+  [data-price-head] > :first-child { text-align: start; }
+  [data-price-name] { display: flex; align-items: center; gap: var(--gh-spacing-1); }
+  [data-price-name] > input { margin: 0; accent-color: ${({ theme }) => theme.color.brand}; inline-size: var(--gh-size-4); block-size: var(--gh-size-4); }
+  [data-short-pick] { display: none; }
+  @container (max-width: ${({ theme }) => theme.viewport[27]}) {
+    [data-short-pick] { display: inline; }
+    [data-long-pick] { display: none; }
+  }
+`;
 const CombinationChoices = styled(MarketFilterChoices)`
   column-gap: var(--gh-spacing-3);
   grid-template-columns: repeat(auto-fit,
@@ -63,21 +94,43 @@ export function CatalogueMarketPicker({ id, locale, open, selectedIds, showCatal
   const selectedOnly = view.open === open && view.selectedOnly && selectionCount > 0;
 
   function results(query: string) {
-    const categorySearch = searchMarketFilters(query, messages);
     const matches = searchPublishedMarkets(available.filter(({ id }) => !selectedOnly || selected.has(id)), query);
+    if (singleSelection) {
+      const groups = matchesMarketChooserGroups.flatMap(group => {
+        const choices = matches.filter(option => feedMarketGroupForPick(option) === group);
+        if (!choices.length) return [];
+        choices.sort((left, right) => (left.line ?? 0) - (right.line ?? 0) || left.selectionOrder - right.selectionOrder);
+        return [<MarketFilterTeam key={group} label={matchesMarketChooserGroupLabel(messages, group)}>
+          <div data-price-head aria-hidden="true"><span>Pick</span><span>{messages.text("details.odds")}</span>
+            <abbr title={messages.text("details.probability")}>Prob.</abbr><abbr title={messages.text("details.confidence")}>Conf.</abbr></div>
+          {choices.map(({ id, label, short, category, accessibleLabel }) =>
+            <MarketFilterChoice key={id} data-market-outcome={id} title={label}>
+              <span data-price-name>
+                <input type="radio" name={radioName} checked={selected.has(id)} aria-label={accessibleLabel}
+                  disabled={locked || pickDisabled?.(id)} onChange={() => onPick(id, true)} />
+                {category === null ? <><span data-long-pick>{label}</span><span data-short-pick>{short}</span></> : label}
+              </span>
+              {pickFacts?.(id)}
+            </MarketFilterChoice>)}
+        </MarketFilterTeam>];
+      });
+      return <>{status}{groups.length ? <PriceList>{groups}</PriceList> : <MarketPickerStatus role="status">
+        {messages.text("filters.noMatchingMarkets")}</MarketPickerStatus>}</>;
+    }
+    const categorySearch = searchMarketFilters(query, messages);
     const standard = matches.filter(option => option.category !== null)
       .sort((a, b) => (a.line ?? 0) - (b.line ?? 0) || a.selectionOrder - b.selectionOrder);
     const advanced = groupPredictionMarketOptions(matches.filter(option => option.category === null));
     const extra = additionalResults?.(query);
     const shown = marketFilterCategories.filter(family => standard.some(option => option.category === family) ||
-      !singleSelection && !selectedOnly && (!categorySearch || categorySearch.families.has(family)));
+      !selectedOnly && (!categorySearch || categorySearch.families.has(family)));
     const renderOption = ({ id, label, side, category, accessibleLabel }: PredictionMarketFilterOption) => {
       const unavailable = pickDisabled?.(id);
       return <MarketFilterChoice key={id} data-market-outcome={id} data-unpriced-pick={unavailable ? id : undefined}>
-        <input type={singleSelection ? "radio" : "checkbox"} name={singleSelection ? radioName : undefined} checked={selected.has(id)} disabled={locked || unavailable}
+        <input type="checkbox" checked={selected.has(id)} disabled={locked || unavailable}
           aria-label={side || category === null ? accessibleLabel : undefined}
           onChange={locked || unavailable ? undefined : event => onPick(id, event.currentTarget.checked)} />
-        {label}{pickFacts?.(id)}
+        {label}
       </MarketFilterChoice>;
     };
     const goalColumns = (scope: "total" | "home" | "away", choices: readonly PredictionMarketFilterOption[]) =>
@@ -102,7 +155,7 @@ export function CatalogueMarketPicker({ id, locale, open, selectedIds, showCatal
               const sideChoices = choices.filter(option => option.side === side);
               return <MarketFilterTeam key={side} label={label}
                 hidden={!sideChoices.length && (selectedOnly || !!query.trim() && !categorySearch?.families.has(family))}>
-                {!locked && !singleSelection && <MarketFilterModes messages={messages} label={label} {...groupModes(`${side}-team-goals`)} />}
+                {!locked && <MarketFilterModes messages={messages} label={label} {...groupModes(`${side}-team-goals`)} />}
                 {goalColumns(side, sideChoices)}
               </MarketFilterTeam>;
             })}
@@ -116,7 +169,7 @@ export function CatalogueMarketPicker({ id, locale, open, selectedIds, showCatal
           const { marketKey, definition, marketLabel } = option;
           const name = combinationNames[marketKey];
           return <MarketFilterTeam key={marketKey} label={name ? messages.text(name) : marketLabel}>
-            {!locked && !singleSelection && <MarketFilterModes messages={messages} label={definition.label} {...groupModes(feedMarketGroupForPick(option))} />}
+            {!locked && <MarketFilterModes messages={messages} label={definition.label} {...groupModes(feedMarketGroupForPick(option))} />}
             <CombinationChoices data-market-combination-options>{row.map(renderOption)}</CombinationChoices>
           </MarketFilterTeam>;
         }}

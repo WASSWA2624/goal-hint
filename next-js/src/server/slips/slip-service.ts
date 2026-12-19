@@ -54,7 +54,7 @@ export function createSlipBuildService(options: Readonly<SlipReadSource & {
       const today = interval ? getFeedToday({ zone: interval.zone }, asOf) : reportingToday;
       const dates: Record<string, string> = interval ? { start: interval.from, end: interval.to, tz: interval.zone }
         : { from: criteria.dateFrom, to: criteria.dateTo };
-      const primaryBookmakerOnly = !!(joint || options.build);
+      const primaryBookmakerOnly = !!options.build;
       const coreMarkets = criteria.markets.filter(isMarketFamily).filter((family) =>
         primaryBookmakerOnly || !options.readCohort || allowedSlipMarketOutcomes(family, criteria).some(selection => !isSlipGoalExtensionSelection(selection)));
       const parameters = new URLSearchParams({ ...dates, status: "scheduled",

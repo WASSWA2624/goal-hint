@@ -6,7 +6,7 @@ import type { MarketFamily } from "../../domain/markets.ts";
 import { feedMarketPickIdentity } from "../../domain/feed-market-picks.ts";
 import { filtersPublishedFeedOutcomes, probabilityFraction, type FeedQuery } from "../../domain/feed-query.ts";
 import { verifiedLocalFeaturedBinding } from "../../domain/local-featured-decision.ts";
-import { parseDecimalOdds, oddsDisplayHundredths } from "../../domain/odds.ts";
+import { parseDecimalOdds, oddsDisplayHundredths, withinOddsRange } from "../../domain/odds.ts";
 import { playedFinalFixtureStatuses } from "../../domain/market-settlement.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 import { goalProbabilities, localGoalDefaults, weightLocalGoalHistory } from "../intelligence/local-goals-model.ts";
@@ -132,8 +132,14 @@ function quoteRequest(marketKey: string, selection: string): RequestedManualQuot
   return binding && { marketKey, selection, binding, includeClosing: true };
 }
 
-export async function withMatchesBaselinePrices(tx: Prisma.TransactionClient, predictions: ReadonlyMap<string, Prediction>, asOf: number) {
-  if (!predictions.size) return new Map<string, Prediction>();
+type ShownPick = { key: string; selection: string; odds: string | null };
+const shownIdentity = (pick: ShownPick) => feedMarketPickIdentity(`${pick.key}~${pick.selection}`)
+  ?? feedMarketPickIdentity(`${pick.key}:${pick.selection}`);
+
+/** A projection with no price criteria only needs quotes for the visible page. */
+export async function withMatchesPickPrices<T extends { pick: ShownPick }>(tx: Prisma.TransactionClient,
+  predictions: ReadonlyMap<string, T>, asOf: number) {
+  if (!predictions.size) return new Map<string, T>();
   const now = new Date(asOf);
   const fixtures = await tx.$queryRaw<QuoteTarget[]>(Prisma.sql`
     SELECT f.id,f.kickoff,life.actualStartedAt FROM FootballFixture f
@@ -144,7 +150,7 @@ export async function withMatchesBaselinePrices(tx: Prisma.TransactionClient, pr
       OR f.kickoff<=${now} AND f.status IN (${Prisma.join(["live", ...playedFinalFixtureStatuses])}))`);
   const requested = new Map<string, RequestedManualQuote>();
   for (const { pick } of predictions.values()) {
-    const identity = feedMarketPickIdentity(`${pick.family}:${pick.selection}`);
+    const identity = shownIdentity(pick);
     const request = identity && quoteRequest(identity.marketKey, identity.selection);
     if (identity && request) requested.set(identity.id, request);
   }
@@ -152,7 +158,7 @@ export async function withMatchesBaselinePrices(tx: Prisma.TransactionClient, pr
   const withPrices = new Map(predictions);
   for (const { fixtureId, marketKey, selection, priceDecimal } of quotes) {
     const projected = withPrices.get(fixtureId)!;
-    const wanted = feedMarketPickIdentity(`${projected.pick.family}:${projected.pick.selection}`);
+    const wanted = shownIdentity(projected.pick);
     if (wanted?.marketKey === marketKey && wanted.selection === selection)
       withPrices.set(fixtureId, { ...projected, pick: { ...projected.pick, odds: priceDecimal } });
   }
@@ -217,8 +223,7 @@ export async function readMatchesBaselineChoices(tx: Prisma.TransactionClient, q
       const eligible = estimates.flatMap(({ projection, marketKey, selection }) => {
         const price = parseDecimalOdds(prices.get(`${fixtureId}:${marketKey}:${selection}`) ?? "");
         const priceHundredths = price ? oddsDisplayHundredths(price) : null;
-        if (needsPrice && priceHundredths === null || query.odds && priceHundredths !== null &&
-          (priceHundredths < query.odds.min || priceHundredths > query.odds.max)) return [];
+        if (needsPrice && !price || query.odds && (!price || !withinOddsRange(price, query.odds))) return [];
         return [{ fixtureId, marketKey, selection, priceHundredths, projection: { ...projection,
           pick: { ...projection.pick, odds: price?.text ?? null } } }];
       });

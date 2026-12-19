@@ -4,7 +4,7 @@
 
 The Next.js App Router serves the shared web interface. The root loads the local Manrope font, the styled-components provider, the theme preference bootstrap and offline initialization. The locale layout validates the locale, supplies the app download catalog and resolves indexing policy for the request. [Root layout](../next-js/src/app/layout.tsx), [locale layout](../next-js/src/app/[locale]/layout.tsx), [style provider](../next-js/src/styles/provider.tsx).
 
-Matches, Slips, Builder and Performance share a persistent layout. It keeps the header, mobile brand bar, bottom tabs, community invitation surface and skip link mounted as the selected route changes. Standalone pages use the same shell components. Desktop links and mobile tabs come from one destination list. Responsive navigation measures the available width, moves overflowing links into **More**, and keeps the current destination labelled. Account controls and the owner Dashboard entry follow the current session. [App navigation layout](../next-js/src/app/[locale]/(app-navigation)/layout.tsx), [public shell](../next-js/src/components/navigation/public-shell-chrome.tsx), [responsive navigation](../next-js/src/components/navigation/responsive-navigation.tsx), [session navigation](../next-js/src/components/navigation/session-navigation.tsx).
+Matches, Slips, Builder and Performance share a persistent layout. It keeps the header, mobile brand bar, bottom tabs, community invitation surface and skip link mounted as the selected route changes. Standalone pages use the same shell components. Desktop links and mobile tabs share a destination list and use the football icon for Matches. Responsive navigation measures the available width, moves overflowing links into **More**, and keeps the current destination labelled. Account controls and the owner Dashboard entry follow the current session. [App navigation layout](../next-js/src/app/[locale]/(app-navigation)/layout.tsx), [public shell](../next-js/src/components/navigation/public-shell-chrome.tsx), [responsive navigation](../next-js/src/components/navigation/responsive-navigation.tsx), [session navigation](../next-js/src/components/navigation/session-navigation.tsx).
 
 | Surface | User interface and route |
 | --- | --- |
@@ -39,8 +39,12 @@ The Goal Hint Slips toolbar places the five exact-odds archive ranges beside its
 
 Manual Build uses the shared Matches search, filter sheet, card and load-more
 components. Its card action replaces the status control and hides suggested
-picks and copy actions. The shared market dialog uses one radio choice across
-groups. The current slip uses the shared disclosure and numbered rows with
+picks and copy actions. The searchable market dialog uses one radio choice across
+eight groups. Each outcome occupies one row with its name, decimal odds, probability
+and confidence. Missing values use a dash. [Shared location controls](../next-js/src/components/match/location-options.tsx)
+in Matches, Manual Build and Tipster filters restrict leagues to the selected
+countries and discard incompatible choices. The outer filter dialog stages these
+changes until Apply. The current slip uses the shared disclosure and numbered rows with
 available forecast probabilities, while published Tipster rows omit them.
 `ManualWorkspace` places the review beside fixtures on desktop and before
 fixtures on phones. A shared `CriteriaDialog` reviews publication.

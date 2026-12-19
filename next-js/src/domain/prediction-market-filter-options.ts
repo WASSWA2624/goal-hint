@@ -38,7 +38,7 @@ function filterOption(messages: Messages, { definition, family, id, marketKey, s
   const label = marketDisplayPick(messages, selection, context), short = predictionLabel(messages, selection, context);
   const qualifier = rule.kind === "asian-total" ? messages.text("feed.filters.marketAsianTotal") : "";
   const code = periodShortForms[definition.period];
-  return { id, family, familyLabel, marketKey, definition, period, marketLabel: bareName, subject, scopeKey, label, qualifier, ...numericTerms(rule),
+  return { id, family, familyLabel, marketKey, definition, period, marketLabel: bareName, subject, scopeKey, label, short, qualifier, ...numericTerms(rule),
     category: feedAutomaticMarketFamily({ family, definition }),
     side: totals && rule.metric !== "total" ? rule.metric : null,
     selectionOrder: definition.selections.indexOf(choice),

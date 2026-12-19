@@ -3,7 +3,7 @@ import "server-only";
 import type { FixturePrice } from "../../domain/fixture-snapshot.ts";
 import type { DetailOddsGroup } from "../../domain/match-detail.ts";
 import { marketSelections, type MarketFamily } from "../../domain/markets.ts";
-import { marketOddsObservationSchema } from "../../domain/in-play-odds.ts";
+import { displayMarketOddsPrice, marketOddsObservationSchema } from "../../domain/in-play-odds.ts";
 import { formatOddsHundredths, oddsRules, parseDecimalOdds } from "../../domain/odds.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
 import { Prisma } from "../generated/prisma/client.ts";
@@ -18,15 +18,16 @@ export const minimumFixturePrice = Prisma.sql`CAST(${formatOddsHundredths(oddsRu
 export const oddsPriceJoin = Prisma.sql`LEFT JOIN FixtureOddsPrice op ON op.fixtureId=f.id AND op.marketKey=m.family
       AND op.selection=m.selection AND op.stale=FALSE AND op.priceDecimal>=${minimumFixturePrice}`;
 
-export type FixturePriceRow = { marketKey: string; selection: string; basis: string; displayHundredths: unknown; impliedProbability: string;
+export type FixturePriceRow = { marketKey: string; selection: string; basis: string; priceDecimal: string; impliedProbability: string;
   overround: string; method: string; snapshotId: string | null; retrievedAt: Date; providerUpdatedAt: Date | null };
-const priceFields = Prisma.sql`p.marketKey,p.selection,p.basis,p.displayHundredths,CAST(p.impliedProbability AS CHAR) AS impliedProbability,
+const priceFields = Prisma.sql`p.marketKey,p.selection,p.basis,CAST(p.priceDecimal AS CHAR) AS priceDecimal,CAST(p.impliedProbability AS CHAR) AS impliedProbability,
   CAST(p.overround AS CHAR) AS overround,p.method,p.snapshotId,p.retrievedAt,p.providerUpdatedAt`;
 async function freshRows(tx: Tx, fixtureId: string): Promise<FixturePriceRow[]> {
   return tx.$queryRaw<FixturePriceRow[]>`SELECT ${priceFields} FROM FixtureOddsPrice p
     WHERE p.fixtureId = ${fixtureId} AND p.stale = FALSE AND p.priceDecimal>=${minimumFixturePrice}
     ORDER BY p.marketKey,p.selection`;
 }
+const projectionPrice = (row: FixturePriceRow) => displayMarketOddsPrice(parseDecimalOdds(row.priceDecimal)!.text);
 const isBasis = (value: string): value is FixturePrice["basis"] => value === "bookmaker" || value === "median";
 
 /** Prices for the given published picks, by the same rule as the feed SQL join: exact family and selection,
@@ -43,7 +44,7 @@ export function fixturePricesFromRows(rows: readonly FixturePriceRow[], picks: r
     const pick = picks.find((item) => item.family === family);
     const row = pick && rows.find((item) => item.marketKey === family && item.selection === pick.selection);
     if (!pick || !row || !isBasis(row.basis)) continue;
-    prices.push({ family, selection: pick.selection, price: formatOddsHundredths(Number(row.displayHundredths)), basis: row.basis,
+    prices.push({ family, selection: pick.selection, price: projectionPrice(row), basis: row.basis,
       retrievedAt: historyTime(row.retrievedAt), providerUpdatedAt: row.providerUpdatedAt === null ? null : historyTime(row.providerUpdatedAt) });
   }
   return prices;
@@ -68,11 +69,11 @@ export async function storedFixtureOddsGroups(tx: Tx, fixtureId: string,
   return completePriceGroups(await freshRows(tx, fixtureId)).map(({ family, first, basis, members }) =>
     ({ label: "market-implied", family, basis, method: first.method, overround: first.overround,
       retrievedAt: historyTime(first.retrievedAt), providerUpdatedAt: first.providerUpdatedAt === null ? null : historyTime(first.providerUpdatedAt),
-      selections: members.map((row) => ({ selection: row.selection, price: formatOddsHundredths(Number(row.displayHundredths)),
+      selections: members.map((row) => ({ selection: row.selection, price: projectionPrice(row),
         impliedProbability: row.impliedProbability })) }));
 }
 
-type UpcomingPriceRow = FixturePriceRow & { fixtureId: string; kickoff: Date; checkedAt: Date; priceDecimal: string };
+type UpcomingPriceRow = FixturePriceRow & { fixtureId: string; kickoff: Date; checkedAt: Date };
 
 /** Read only scheduled, confirmed quotes for the current cohort. A closing price stays in history. */
 export async function storedUpcomingOddsRows(tx: Tx, ids: readonly string[], asOf: number) {
@@ -80,7 +81,7 @@ export async function storedUpcomingOddsRows(tx: Tx, ids: readonly string[], asO
   if (!ids.length) return byFixture;
   const at = new Date(asOf);
   const rows = await tx.$queryRaw<UpcomingPriceRow[]>(Prisma.sql`SELECT ${priceFields},p.fixtureId,f.kickoff,
-    s.lastRetrievedAt AS checkedAt,CAST(p.priceDecimal AS CHAR) AS priceDecimal
+    s.lastRetrievedAt AS checkedAt
     FROM FixtureOddsPrice p JOIN FixtureOddsState s ON s.fixtureId=p.fixtureId
     JOIN FootballFixture f ON f.id=p.fixtureId WHERE p.fixtureId IN (${Prisma.join(ids)})
       AND f.status='scheduled' AND f.kickoff>${at} AND p.stale=FALSE AND s.withdrawnAt IS NULL

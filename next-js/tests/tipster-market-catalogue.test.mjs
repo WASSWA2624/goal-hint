@@ -12,6 +12,7 @@ const today = parseReportingDate("2026-12-18");
 const fixtureId = "54141477-0d35-4ac1-9cd3-247a3d279858";
 
 test("manual outcomes are unique, supported by the shared chooser and valid draft inputs", () => {
+  assert.deepEqual(new Set(tipsterCatalogueByPick.keys()), new Set(matchesMarketChooserPicks));
   assert.equal(tipsterCatalogueByPick.size, tipsterMarketCatalogue.length);
   for (const { id, marketFamily, outcome, line } of tipsterMarketCatalogue) {
     assert.ok(matchesMarketChooserPicks.includes(id), id);
@@ -36,6 +37,7 @@ test("future-only browsing uses the shared all-outcome query and a read-time kic
   assert.ok(selectsIndependentFeedOutcome(query));
   assert.equal(serializeFeedQuery(query, today).get("futureOnly"), "1");
   const past = selectFeedDates(query, { kind: "date", date: parseReportingDate("2026-12-17") }, today);
+  assert.equal(past.dates.date, "2026-12-17");
   assert.equal(past.status, "scheduled");
   assert.equal(serializeFeedQuery(past, today).get("futureOnly"), "1");
   const at = Date.parse("2026-12-18T10:00:00Z");

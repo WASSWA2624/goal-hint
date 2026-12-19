@@ -1,11 +1,12 @@
 import "server-only";
 
-import { inspectExactLocalFeaturedQuote, verifiedLocalFeaturedBinding } from "../../domain/local-featured-decision.ts";
+import { verifiedLocalFeaturedBinding } from "../../domain/local-featured-decision.ts";
 import type { FeedQuery } from "../../domain/feed-query.ts";
 import { playedFinalFixtureStatuses } from "../../domain/market-settlement.ts";
 import { oddsDisplayHundredths } from "../../domain/odds.ts";
 import { Prisma } from "../generated/prisma/client.ts";
-import { storedClosingBookmakerQuoteCohort, storedCurrentBookmakerQuotes, type StoredCurrentBookmakerQuotes } from "../odds/odds-mysql-store.ts";
+import { storedClosingBookmakerQuoteCohort, storedCurrentBookmakerQuotes } from "../odds/odds-mysql-store.ts";
+import { displayQuote } from "../odds/display-quote.ts";
 import type { feedSql } from "./feed-read.ts";
 import { exactFeedPicks } from "./feed-selected-picks.ts";
 
@@ -19,21 +20,11 @@ export type FeedManualQuote = Readonly<{
 export function requestedFeedManualQuotes(query: FeedQuery, providerOdds: boolean, includeUpcoming = true, independent = false): RequestedManualQuote[] {
   const includeClosing = independent || query.pricedFixturesOnly === true;
   if (!providerOdds || !includeClosing && (!includeUpcoming || query.status !== "all" && query.status !== "scheduled")) return [];
-  return exactFeedPicks(query, independent).flatMap(({ marketKey, selection, definition, legacy }) => {
-    const binding = includeClosing || !legacy && definition.period === "full-time"
+  return exactFeedPicks(query, independent).flatMap(({ marketKey, selection, definition }) => {
+    const binding = includeClosing || definition.period === "full-time"
       ? verifiedLocalFeaturedBinding(marketKey, selection) : null;
     return binding ? [{ marketKey, selection, binding, ...(includeClosing ? { includeClosing: true as const } : {}) }] : [];
   });
-}
-
-function displayQuote(stored: StoredCurrentBookmakerQuotes, binding: Binding, asOf: number) {
-  const quotes = stored.bookmakers.flatMap((book) => {
-    const inspected = inspectExactLocalFeaturedQuote(book, binding, asOf);
-    return inspected && "quote" in inspected ? [inspected] : [];
-  });
-  return quotes.find(({ quote }) => quote.bookmakerId === stored.primaryBookmakerId) ??
-    quotes.sort((left, right) => left.price.scaled === right.price.scaled ? left.quote.bookmakerId - right.quote.bookmakerId
-      : left.price.scaled > right.price.scaled ? -1 : 1)[0];
 }
 
 /** Supplement manual picks in the same snapshot used for feed membership and pagination. */

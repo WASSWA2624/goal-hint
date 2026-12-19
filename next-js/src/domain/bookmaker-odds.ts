@@ -1,8 +1,7 @@
 import { z } from "zod";
 import { parseDecimalOdds } from "./odds.ts";
 import type { MarketFamily } from "./markets.ts";
-import { legacyForecastOutcome } from "./legacy-goal-market-identities.ts";
-import { binaryGoalTotalOddsMapping, fullTimeTeamTotalOddsMapping, launchOddsMapping } from "./odds-markets.ts";
+import { binaryGoalTotalOddsMapping, exactOddsBinding, fullTimeTeamTotalOddsMapping, launchOddsMapping, resultTotal25OddsMapping } from "./odds-markets.ts";
 import { preMatchReferenceOddsFreshMs, resolveReferenceOdds, type ReferenceBookmakerPolicy, type ReferenceOddsOffer, type ReferenceOddsSelection }
   from "./reference-odds.ts";
 import type { GoalMarketPeriod } from "./score-distribution-markets.ts";
@@ -59,7 +58,7 @@ export function bookmakerMarketQuote(odds: PreMatchBookmakerOdds | null | undefi
     requestedBookmakerId === undefined ? {} : { requestedBookmakerId }) : null;
 }
 
-const fullTimeMappings = [...launchOddsMapping, ...Object.values(fullTimeTeamTotalOddsMapping)];
+const fullTimeMappings = [...launchOddsMapping, ...Object.values(fullTimeTeamTotalOddsMapping), resultTotal25OddsMapping];
 
 /** The sealed read already enforces occurrence freshness at its own as-of time. */
 export function bookmakerReferencePrice(odds: PreMatchBookmakerOdds, mapping: { betId: number; betName: string },
@@ -101,11 +100,10 @@ function binaryGoalQuote(odds: PreMatchBookmakerOdds | null | undefined, marketK
 
 export function exactPredictionPrice(odds: PreMatchBookmakerOdds | null | undefined, marketKey: string, pickKey: string) {
   if (!odds) return null;
-  const legacy = legacyForecastOutcome(marketKey, pickKey);
-  const mapping = legacy && launchOddsMapping.find((entry) => entry.family === legacy.family);
-  const label = mapping && legacy && Object.entries(mapping.selections).find(([key]) => key === legacy.selection)?.[1];
-  const quote = mapping && label ? bookmakerReferencePrice(odds, mapping, label, "full-time", { highestPrice: true })
-    : binaryGoalQuote(odds, marketKey, pickKey, true, undefined, true);
+  const binding = exactOddsBinding(marketKey, pickKey);
+  if (!binding) return null;
+  const period = marketKey.startsWith("goal:half-time:") ? "half-time" : "full-time";
+  const quote = bookmakerReferencePrice(odds, binding, binding.label, period, { highestPrice: true });
   return quote?.state === "available" ? quote.offer.price : null;
 }
 

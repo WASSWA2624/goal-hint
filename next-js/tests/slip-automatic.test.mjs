@@ -41,7 +41,7 @@ function storedBuild(entries) {
     } });
 }
 
-test("Builder Automatic finds a non-featured outcome and its lower exact offer when whole-slip bounds require both", async () => {
+test("Builder Automatic never substitutes a lower price to satisfy combined bounds", async () => {
   const first = matchResult({ "home-win": 0.65, draw: 0.25, "away-win": 0.1 });
   const second = matchResult({ "home-win": 0.77, draw: 0.13, "away-win": 0.1 });
   const service = storedBuild([
@@ -49,31 +49,33 @@ test("Builder Automatic finds a non-featured outcome and its lower exact offer w
     [second, [bookmaker(1, [["Home", "2.00"]])]],
   ]);
   const criteria = criteriaFor(resultFamily, { probMin: "20", totalMin: "4.00", totalMax: "4.00", teamsMin: "2", teamsMax: "2" });
-  const result = await service.query(criteria);
+  assert.equal((await service.query(criteria)).state, "no-combinations");
+  const result = await service.query({ ...criteria, totalMin: 500, totalMax: 500 });
   assert.equal(result.state, "generated");
   assert.equal(result.data.qualifyingMatches, 2);
-  assert.equal(result.data.slips[0].totalOdds, "4.00");
+  assert.equal(result.data.slips[0].totalOdds, "5.00");
   assert.deepEqual(result.data.slips[0].selections.map(({ fixtureId, selection, odds, bookmaker, probability }) =>
     [fixtureId, selection, odds, bookmaker.id, probability]).sort(), [
-    [first.fixtureId, "draw", "2.00", 2, 0.25], [second.fixtureId, "home-win", "2.00", 1, 0.77],
+    [first.fixtureId, "draw", "2.50", 1, 0.25], [second.fixtureId, "home-win", "2.00", 1, 0.77],
   ].sort());
   const manual = await service.query({ ...criteria, outcomes: { [resultFamily]: ["home-win"] } });
   assert.equal(manual.state, "no-combinations");
   assert.equal(manual.data.qualifyingMatches, 2);
 });
 
-test("Builder exact one-match filters use a qualifying non-featured selection at a lower quote", async () => {
+test("Builder one-match filters use the exact displayed price of a non-featured selection", async () => {
   const record = matchResult({ "home-win": 0.65, draw: 0.25, "away-win": 0.1 });
   const service = storedBuild([[record, [
     bookmaker(1, [["Home", "1.06"], ["Draw", "2.50"]]), bookmaker(2, [["Draw", "2.00"]]),
   ]]]);
   const criteria = criteriaFor(resultFamily, { probMin: "20", probMax: "30", oddsMin: "1.90", oddsMax: "2.50",
     totalMin: "2.00", totalMax: "2.00", teamsMin: "1", teamsMax: "1" });
-  const result = await service.query(criteria);
+  assert.equal((await service.query(criteria)).state, "no-qualifying");
+  const result = await service.query({ ...criteria, totalMin: 250, totalMax: 250 });
   assert.equal(result.state, "generated");
-  assert.equal(result.data.slips[0].totalOdds, "2.00");
+  assert.equal(result.data.slips[0].totalOdds, "2.50");
   assert.deepEqual(result.data.slips[0].selections.map(({ selection, odds, bookmaker, probability }) =>
-    [selection, odds, bookmaker.id, probability]), [["draw", "2.00", 2, 0.25]]);
+    [selection, odds, bookmaker.id, probability]), [["draw", "2.50", 1, 0.25]]);
   assert.equal((await service.query({ ...criteria, outcomes: { [resultFamily]: ["home-win"] } })).state, "no-qualifying");
   assert.equal((await service.query({ ...criteria, probMin: 26 })).state, "no-qualifying");
 });

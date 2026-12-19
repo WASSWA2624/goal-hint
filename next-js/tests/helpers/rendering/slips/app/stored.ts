@@ -55,6 +55,10 @@ export function syntheticRecord(index: number, longNames = false, manualHome = f
   })));
   return { ...record, selectionPrices };
 }
+export const syntheticLeagues = [
+  { id: "synthetic-league", name: "Synthetic League", country: "Synthetic Country", logoUrl: null, fixtures: 6 },
+  { id: "second-league", name: "Second Division", country: "Other Country", logoUrl: null, fixtures: 1 },
+];
 export const records = [...Array.from({ length: 6 }, (_, index) => syntheticRecord(index)), syntheticRecord(6, false, true)];
 export function syntheticFeed(parameters: FeedParameters, asOf = now, source = records) {
   const query = parseFeedQuery(parameters, { today }), range = resolveFeedDates(query, today);

@@ -5,7 +5,7 @@ import { feedAutomaticMarketGroups, feedMarketPickIdentity, feedPicksForMarketGr
 import { isAnyProbability, probabilityFraction, type FeedQuery } from "../../domain/feed-query.ts";
 import { verifiedLocalFeaturedBinding, type LocalFeaturedQuote } from "../../domain/local-featured-decision.ts";
 import { decideOfficialBestPick, isOfficialBestPickDecision, type OfficialBestPickDecision } from "../../domain/official-best-pick.ts";
-import { oddsDisplayHundredths, parseDecimalOdds } from "../../domain/odds.ts";
+import { oddsDisplayHundredths, parseDecimalOdds, withinOddsRange } from "../../domain/odds.ts";
 import { getRuntimePolicy } from "../config/runtime-policy.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 import { storedCurrentBookmakerQuotes, storedCutoffCohortBookmakerQuotes } from "../odds/odds-mysql-store.ts";
@@ -33,9 +33,7 @@ function requestedEstimate(query: FeedQuery, probability: number, confidence: nu
 function requestedPrice(query: FeedQuery, value: string): boolean {
   if (!query.odds) return true;
   const quote = parseDecimalOdds(value);
-  if (!quote) return false;
-  const price = oddsDisplayHundredths(quote);
-  return price >= query.odds.min && price <= query.odds.max;
+  return !!quote && withinOddsRange(quote, query.odds);
 }
 
 function projectAutomaticSelection(fixtureId: string, selection: Priced): FeedAutomaticPick {
