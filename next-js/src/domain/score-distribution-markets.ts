@@ -57,6 +57,10 @@ export type GoalMarketDefinition = Readonly<z.infer<typeof goalMarketDefinitionS
 export const localPoissonRatesSchema = z.strictObject({ home: z.number().finite().min(0.05).max(6), away: z.number().finite().min(0.05).max(6),
   firstHalfShare: z.strictObject({ home: z.number().gt(0).lt(1), away: z.number().gt(0).lt(1) }).optional() });
 export type LocalPoissonRates = Readonly<z.infer<typeof localPoissonRatesSchema>>;
+// All four Dixon–Coles factors must stay positive up to the maximum supported goal rate.
+export const dixonColesRhoBounds = Object.freeze({ min: -0.999 / 6, max: 0.999 / 36 });
+export const dixonColesRhoSchema = z.number().min(dixonColesRhoBounds.min).max(dixonColesRhoBounds.max);
+export const dixonColesDelta = (home: number, away: number, rho: number) => Math.exp(-home - away) * home * away * rho;
 export type GoalGrade = ExtendedMarketGrade;
 const grades: readonly GoalGrade[] = ["win", "half-win", "push", "half-loss", "loss"];
 export type GoalSelectionProbabilities = Readonly<{
@@ -296,12 +300,32 @@ function jointScoreStates(homeMass: readonly number[], awayMass: readonly number
   return states.map((state) => ({ ...state, probability: state.probability / mass }));
 }
 
-/** Reuse the exact marginals for simple markets and the joint score model for compounds. */
-export function deriveCompleteLocalRegulationMarket(rates: LocalPoissonRates, definition: GoalMarketDefinition): GoalDerivationResult {
+/** Reuse exact marginals for simple markets and the joint score model for compounds.
+ * Omitted rho keeps the independent projections of previously sealed revisions intact. */
+export function deriveCompleteLocalRegulationMarket(rates: LocalPoissonRates, definition: GoalMarketDefinition,
+  dixonColesRho?: number): GoalDerivationResult {
   if (definition.period !== "full-time") return { available: false, reason: "missing-half-time-distribution" };
+  if (dixonColesRho !== undefined) {
+    if (definition.group === "payout") return { available: false, reason: "invalid-definition" };
+    if (!dixonColesRhoSchema.safeParse(dixonColesRho).success || !localPoissonRatesSchema.safeParse(rates).success)
+      return { available: false, reason: "invalid-distribution" };
+  }
   const marginal = deriveLocalGoalMarket(rates, definition, "outright-win");
-  return !marginal.available && marginal.reason === "invalid-definition"
+  const independent = !marginal.available && marginal.reason === "invalid-definition"
     ? deriveLocalRegulationScoreMarket(rates, definition, "joint-score") : marginal;
+  if (!independent.available || dixonColesRho === undefined || dixonColesRho === 0) return independent;
+  // Only 1–0 and 0–1 gain delta. Both draws 0–0 and 1–1 lose it. Combine
+  // integer grades first so unchanged events retain their exact original mass.
+  const delta = dixonColesDelta(rates.home, rates.away, dixonColesRho);
+  const selections = independent.market.selections.map((item) => {
+    const win = (home: number, away: number) => Number(grade(scoreState(home, away, 1), "full-time", item.rule) === "win");
+    const change = delta * (win(1, 0) + win(0, 1) - win(0, 0) - win(1, 1));
+    if (change === 0) return item;
+    const winProbability = item.winProbability + change;
+    return Object.freeze({ ...item, winProbability, outcomes: Object.freeze({ ...item.outcomes,
+      win: winProbability, loss: item.outcomes.loss - change }) });
+  });
+  return localRegulationResult(definition, selections);
 }
 
 function deriveLocalRegulationScoreMarket(rates: LocalPoissonRates, definition: GoalMarketDefinition,
@@ -324,6 +348,10 @@ function deriveLocalRegulationScoreMarket(rates: LocalPoissonRates, definition: 
   const result = scoreSelectionMass(definition, states, 0);
   if (!result.available) return result;
   const selections = result.selections.map((selection) => Object.freeze({ ...selection, winProbability: selection.outcomes.win }));
+  return localRegulationResult(definition, selections);
+}
+
+function localRegulationResult(definition: GoalMarketDefinition, selections: GoalSelectionProbabilities[]): GoalDerivationResult {
   const selected = selections.reduce((best, item) => item.winProbability > best.winProbability ||
     item.winProbability === best.winProbability && item.key < best.key ? item : best);
   return { available: true, market: Object.freeze({ ruleVersion: GOAL_MARKET_RULE_VERSION, source: "local-poisson", definition,

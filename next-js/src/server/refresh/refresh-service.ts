@@ -17,7 +17,7 @@ import type { createScheduleLifecycleService } from "../predictions/lifecycle-se
 import type { createRevisionPublicationService } from "../predictions/publication-service.ts";
 import type { PublicationResult } from "../predictions/publication-contract.ts";
 import { RevisionPublicationError } from "../predictions/publication-contract.ts";
-import { parseGoalMarketExtensionInput } from "../predictions/goal-market-store.ts";
+import { localGoalExtensionModel, parseGoalMarketExtensionInput } from "../predictions/goal-market-store.ts";
 import type { DailySelectionStore } from "../selection/selection-mysql-store.ts";
 import { PredictionRefreshError, refreshFail, type RefreshAuthority, type RefreshIntent, type RefreshMember,
   type RefreshInputReadiness, type RefreshOutcome, type RefreshPhase, type RefreshPlan } from "./refresh-contract.ts";
@@ -306,17 +306,15 @@ export function createPredictionRefreshService(options: Readonly<{
       const candidate = parseResolvedForecastCandidate(fallback.candidate);
       let goalExtension;
       if (plan.goalDefinitions !== undefined) {
-        const localMarket = Object.values(candidate.markets).find((market) => market.available && market.provenance.kind === "local-engine");
-        const localPoisson = candidate.audit.localGoalRates ?? (localMarket?.available && localMarket.provenance.kind === "local-engine"
-          ? localMarket.provenance.rates : undefined);
+        const localModel = localGoalExtensionModel(candidate);
         const scoreDistribution = ai.status === "candidate" && ai.output.scoreDistribution?.unrepresentedProbability === 0 &&
           Object.values(candidate.markets).some((market) => market.available && market.market.source === "ai")
           ? ai.output.scoreDistribution : undefined;
         if (isLocalFirstForecastCascade(plan.sourceCascade)) {
-          if (localPoisson) goalExtension = parseGoalMarketExtensionInput({ definitions: plan.goalDefinitions, localPoisson,
+          if (localModel) goalExtension = parseGoalMarketExtensionInput({ definitions: plan.goalDefinitions, ...localModel,
             evaluationProfile: goalProfileForLocalFirstCascade(plan.sourceCascade) });
-        } else if (localPoisson || scoreDistribution) goalExtension = parseGoalMarketExtensionInput({ definitions: plan.goalDefinitions,
-          ...(localPoisson ? { localPoisson } : {}), ...(scoreDistribution ? { scoreDistribution } : {}) });
+        } else if (localModel || scoreDistribution) goalExtension = parseGoalMarketExtensionInput({ definitions: plan.goalDefinitions,
+          ...localModel, ...(scoreDistribution ? { scoreDistribution } : {}) });
       }
       const generationCompletedAt = utcInstantFromEpochMilliseconds((await options.store.stage(lease.jobId, "fallback", "completed"))!.at);
       const observe = (name: "observation" | "status-retry") => phase<Observation | null>(name,

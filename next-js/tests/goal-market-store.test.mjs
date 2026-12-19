@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, goalAsianHandicapMarket, goalDefinitionsForLocalFirstProfile, goalResultMarket, goalTotalsMarket, liveGoalMarketDefinitions,
-  LOCAL_FIRST_GOAL_EVALUATION_PROFILE, localFirstGoalMarketDefinitions } from '../src/domain/goal-market-definitions.ts';
-import { deriveLocalGoalMarket, settleGoalSelection } from '../src/domain/score-distribution-markets.ts';
+  LOCAL_FIRST_GOAL_EVALUATION_PROFILE, localFirstGoalMarketDefinitions, SUPPORTED_REGULATION_GOAL_EVALUATION_PROFILE } from '../src/domain/goal-market-definitions.ts';
+import { deriveCompleteLocalRegulationMarket, deriveLocalGoalMarket, settleGoalSelection } from '../src/domain/score-distribution-markets.ts';
 import { SCORE_DISTRIBUTION_VERSION } from '../src/domain/score-distribution.ts';
 import { evidenceFingerprint } from '../src/server/evidence/evidence-input.ts';
 import { goalMarketExtensionFromRow, goalMarketSettlementFromRow, goalMarketSettlementRevisionSchema,
@@ -38,6 +38,29 @@ const cycle = (overrides = {}) => ({ fixtureId, id: cycleId, state: 'closed', lo
 const context = (overrides = {}) => ({ status: 'finished-regulation', cycleEligibility: { eligible: true },
   regulationScore: { verified: true, period: 'regulation-including-stoppage-time', home: 1, away: 0 }, halfTimeScore: null, ...overrides });
 const row = (body) => ({ ...body, body, validIntegrity: 1, recordedAt: new Date(body.recordedAt ?? at), at: new Date(body.at ?? at) });
+
+test('supported regulation stores and replays the exact fitted correction without altering legacy projections', () => {
+  const evaluationProfile = SUPPORTED_REGULATION_GOAL_EVALUATION_PROFILE;
+  const input = { evaluationProfile, definitions: goalDefinitionsForLocalFirstProfile(evaluationProfile), localPoisson: { home: 0.85, away: 0.8 } };
+  const previous = extension(input), corrected = extension({ ...input, dixonColesRho: -0.15 });
+  assert.ok(!Object.hasOwn(previous, 'dixonColesRho'));
+  assert.deepEqual(goalMarketExtensionFromRow(row(previous)), previous);
+  assert.deepEqual(goalMarketExtensionFromRow(row(corrected)), corrected);
+  assert.deepEqual(extension({ ...input, dixonColesRho: 0 }).markets, previous.markets);
+  assert.notEqual(corrected.contentHash, previous.contentHash);
+  const total = (value, line, metric) => value.markets.find(({ definition }) => definition.key === goalTotalsMarket(line, metric).key).derivation.market;
+  assert.equal(total(previous, 1.5).selection, 'under');
+  assert.equal(total(corrected, 1.5).selection, 'over');
+  assert.deepEqual(total(corrected, 1.5, 'home'), total(previous, 1.5, 'home'));
+  assert.deepEqual(total(corrected, 2.5), total(previous, 2.5));
+  assert.throws(() => goalMarketExtensionFromRow(row({ ...corrected, dixonColesRho: -0.1 })), denied('invalid-state'));
+  for (const dixonColesRho of [NaN, -0.17, 0.028]) {
+    assert.throws(() => parseGoalMarketExtensionInput({ ...input, dixonColesRho }), denied('invalid-request'));
+    assert.equal(deriveCompleteLocalRegulationMarket(input.localPoisson, goalTotalsMarket(1.5), dixonColesRho).reason, 'invalid-distribution');
+  }
+  assert.throws(() => parseGoalMarketExtensionInput({ localPoisson: input.localPoisson, dixonColesRho: 0,
+    evaluationProfile: LOCAL_FIRST_GOAL_EVALUATION_PROFILE, definitions: localFirstGoalMarketDefinitions }), denied('invalid-request'));
+});
 
 test('new local publication covers 1.5–5.5 full-match totals with separate payouts and retains old profiles', () => {
   const rates = { home: 1.7, away: 1.3, firstHalfShare: { home: 0.4, away: 0.45 } };

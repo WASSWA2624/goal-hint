@@ -6,10 +6,11 @@ import { settledExtendedStatuses as settledStatuses } from "../../domain/extende
 import { COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE, goalDefinitionsForLocalFirstProfile, legacyLiveGoalMarketDefinitions, liveGoalMarketDefinitions,
   localFirstGoalEvaluationProfiles, SUPPORTED_REGULATION_GOAL_EVALUATION_PROFILE, type LocalFirstGoalEvaluationProfile } from "../../domain/goal-market-definitions.ts";
 import { scoreDistributionSchema, type ScoreDistribution } from "../../domain/score-distribution.ts";
-import { deriveCompleteLocalRegulationMarket, deriveGoalMarket, deriveLocalGoalMarket, goalMarketDefinitionSchema, GOAL_MARKET_RULE_VERSION,
+import { deriveCompleteLocalRegulationMarket, deriveGoalMarket, deriveLocalGoalMarket, dixonColesRhoSchema, goalMarketDefinitionSchema, GOAL_MARKET_RULE_VERSION,
   localPoissonRatesSchema, settleGoalSelection,
   type GoalDerivationResult, type GoalMarketDefinition, type GoalSettlementContext } from "../../domain/score-distribution-markets.ts";
 import { evidenceFingerprint, evidenceSerialize, freezeEvidence } from "../evidence/evidence-input.ts";
+import { SUPPORTED_REGULATION_FORECAST_CASCADE, type ResolvedForecastCandidate } from "../fallback/fallback-contract.ts";
 import type { Prisma } from "../generated/prisma/client.ts";
 import { fixtureResultMatchesCanonical, resultStatus, storedFixtureResult } from "../results/result-read.ts";
 import { advanceExtendedSettlementPointer } from "../settlement/extended-settlement-pointer.ts";
@@ -35,8 +36,9 @@ const inputSchema = z.union([
   z.strictObject({ scoreDistribution: scoreDistributionSchema, definitions: definitionsSchema }),
   z.strictObject({ localPoisson: localPoissonRatesSchema, definitions: definitionsSchema }),
   z.strictObject({ scoreDistribution: scoreDistributionSchema, localPoisson: localPoissonRatesSchema, definitions: definitionsSchema }),
-  z.strictObject({ evaluationProfile: z.enum(localFirstGoalEvaluationProfiles), localPoisson: localPoissonRatesSchema,
-    definitions: definitionsSchema }),
+  z.strictObject({ evaluationProfile: z.enum(localFirstGoalEvaluationProfiles), localPoisson: localPoissonRatesSchema, definitions: definitionsSchema }),
+  z.strictObject({ evaluationProfile: z.literal(SUPPORTED_REGULATION_GOAL_EVALUATION_PROFILE),
+    localPoisson: localPoissonRatesSchema, dixonColesRho: dixonColesRhoSchema, definitions: definitionsSchema }),
 ]).superRefine((value, context) => {
   const { definitions } = value;
   const hash = "localPoisson" in value ? evidenceFingerprint(definitions) : null;
@@ -49,7 +51,7 @@ const inputSchema = z.union([
 type LocalPoisson = Readonly<z.infer<typeof localPoissonRatesSchema>>;
 type GoalMarketModel = Readonly<{ scoreDistribution: ScoreDistribution; localPoisson?: LocalPoisson; evaluationProfile?: never }> |
   Readonly<{ localPoisson: LocalPoisson; scoreDistribution?: ScoreDistribution; evaluationProfile?: never }> |
-  Readonly<{ evaluationProfile: LocalFirstGoalEvaluationProfile; localPoisson: LocalPoisson; scoreDistribution?: never }>;
+  Readonly<{ evaluationProfile: LocalFirstGoalEvaluationProfile; localPoisson: LocalPoisson; dixonColesRho?: number; scoreDistribution?: never }>;
 export type GoalMarketExtensionInput = GoalMarketModel & Readonly<{ definitions: readonly GoalMarketDefinition[] }>;
 export type PublishedGoalMarket = Readonly<{ definition: GoalMarketDefinition; derivation: GoalDerivationResult; localDerivation?: GoalDerivationResult }>;
 export type PreparedGoalMarketExtension = Readonly<{
@@ -65,6 +67,22 @@ export function goalPickProbabilityBasis(extension: Pick<PreparedGoalMarketExten
   return group === "payout" && extension.evaluationProfile === undefined ? "model-positive-payout" : "model-event";
 }
 
+/** A parsed candidate has one common, validated provenance across its local markets. */
+export function localGoalExtensionModel(candidate: ResolvedForecastCandidate) {
+  const local = Object.values(candidate.markets).find((item) => item.available && item.provenance.kind === "local-engine");
+  const provenance = local?.available && local.provenance.kind === "local-engine" ? local.provenance : undefined;
+  const localPoisson = candidate.audit.localGoalRates ?? provenance?.rates;
+  const dixonColesRho = candidate.audit.sourceCascade === SUPPORTED_REGULATION_FORECAST_CASCADE ? provenance?.dixonColes?.rho : undefined;
+  return localPoisson && { localPoisson, ...(dixonColesRho === undefined ? {} : { dixonColesRho }) };
+}
+
+export function matchesLocalGoalExtension(candidate: ResolvedForecastCandidate, extension: GoalMarketExtensionInput): boolean {
+  const expected = localGoalExtensionModel(candidate);
+  return expected !== undefined && extension.localPoisson !== undefined &&
+    evidenceFingerprint(expected.localPoisson) === evidenceFingerprint(extension.localPoisson) &&
+    expected.dixonColesRho === ("dixonColesRho" in extension ? extension.dixonColesRho : undefined);
+}
+
 /** Only reviewed provider definitions are accepted; no arbitrary finite line catalogue is manufactured. */
 export function parseGoalMarketExtensionInput(input: unknown): GoalMarketExtensionInput {
   const parsed = inputSchema.safeParse(input);
@@ -78,7 +96,7 @@ function prepareCanonicalGoalMarketExtension(input: unknown) {
       const primary = model.scoreDistribution && deriveGoalMarket(model.scoreDistribution, definition);
       const local = model.localPoisson && ((model.evaluationProfile === COMPLETE_LOCAL_FIRST_GOAL_EVALUATION_PROFILE ||
         model.evaluationProfile === SUPPORTED_REGULATION_GOAL_EVALUATION_PROFILE)
-        ? deriveCompleteLocalRegulationMarket(model.localPoisson, definition)
+        ? deriveCompleteLocalRegulationMarket(model.localPoisson, definition, model.dixonColesRho)
         : deriveLocalGoalMarket(model.localPoisson, definition, model.evaluationProfile === undefined ? "any-win" : "outright-win"));
       const derivation = primary?.available ? primary : local ?? primary!;
       return { definition, derivation, ...(primary?.available && local?.available ? { localDerivation: local } : {}) };
@@ -132,6 +150,7 @@ export function goalMarketExtensionFromRow(row: HistoryRow): StoredGoalMarketExt
   if (!identity.success || !Array.isArray(body.markets)) return historyFail("invalid-state");
   let canonical;
   try { canonical = prepareCanonicalGoalMarketExtension({ ...("localPoisson" in body ? { localPoisson: body.localPoisson } : {}),
+    ...("dixonColesRho" in body ? { dixonColesRho: body.dixonColesRho } : {}),
     ...("scoreDistribution" in body ? { scoreDistribution: body.scoreDistribution } : {}),
     ...("evaluationProfile" in body ? { evaluationProfile: body.evaluationProfile } : {}),
     definitions: body.markets.map((entry) => (entry as { definition?: unknown })?.definition) }); }

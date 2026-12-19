@@ -208,7 +208,6 @@ const environmentSchema = z.object({
   GOAL_HINT_ODDS_BOOKMAKER_SCOPE: z.enum(["primary", "all"]).default("primary")
     .describe("Use primary (default) or all for pre-match odds imports. The primary bookmaker still supplies the reviewed projection."),
   GOAL_HINT_OFFICIAL_MIN_CONFIDENCE: boundedCount(0, 100, defaultOfficialBestPickPolicy.minimumConfidence),
-  GOAL_HINT_OFFICIAL_PROBABILITY_TIE_BP: boundedCount(0, 1_000, defaultOfficialBestPickPolicy.probabilityTieTolerance * 10_000),
   GOAL_HINT_OFFICIAL_ODDS_FRESH_MINUTES: boundedCount(1, defaultOfficialBestPickPolicy.quoteFreshnessMs / 60_000,
     defaultOfficialBestPickPolicy.quoteFreshnessMs / 60_000),
   GOAL_HINT_CROSS_MARKET_CANDIDATE_ENABLED: enabled.describe("Enable the private cross-market candidate only after its independent qualification gates pass."),
@@ -451,7 +450,6 @@ function assemble(settings: z.output<typeof environmentSchema>) {
         rightsRef: settings.GOAL_HINT_FOOTBALL_ODDS_RIGHTS_REF,
       },
       officialBestPick: { ...defaultOfficialBestPickPolicy, minimumConfidence: settings.GOAL_HINT_OFFICIAL_MIN_CONFIDENCE,
-        probabilityTieTolerance: settings.GOAL_HINT_OFFICIAL_PROBABILITY_TIE_BP / 10_000,
         quoteFreshnessMs: settings.GOAL_HINT_OFFICIAL_ODDS_FRESH_MINUTES * 60_000 },
       teamCodes: { enabled: settings.GOAL_HINT_TEAM_CODES_IMPORT_ENABLED },
       liveDetails: { enabled: settings.GOAL_HINT_LIVE_DETAILS_ENABLED },
@@ -522,7 +520,7 @@ function databaseApprovalRequired(policy: RuntimePolicy, migration = false): boo
 }
 
 // Allow existing environment files to retain retired settings during rollout.
-const retiredSetting = /^GOAL_HINT_(?:ADMIN_PASSWORD_HASH|OFFICIAL_MIN_ODDS|(?:SMS|WHATSAPP)_[A-Z_]+|(?:MTN_MOMO|AIRTEL_MONEY)_(?:NUMBER|NAME|MENU_SHORTCUT))$/u;
+const retiredSetting = /^GOAL_HINT_(?:ADMIN_PASSWORD_HASH|OFFICIAL_MIN_ODDS|OFFICIAL_PROBABILITY_TIE_BP|(?:SMS|WHATSAPP)_[A-Z_]+|(?:MTN_MOMO|AIRTEL_MONEY)_(?:NUMBER|NAME|MENU_SHORTCUT))$/u;
 
 /** Pure parsing for isolated contracts/tests; never mutates env or performs I/O. */
 export function parseRuntimePolicy(env: Environment): RuntimePolicy {

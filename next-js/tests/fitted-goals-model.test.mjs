@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { goalAsianHandicapMarket, goalBothTeamsScoreMarket, goalExactScoreMarket, goalHalfFullMarket,
-  goalResultMarket, goalTotalsMarket } from "../src/domain/goal-market-definitions.ts";
-import { deriveBoundedGoalMarket, deriveGoalMarket } from "../src/domain/score-distribution-markets.ts";
+  goalResultMarket, goalTotalsMarket, supportedRegulationGoalMarkets } from "../src/domain/goal-market-definitions.ts";
+import { deriveBoundedGoalMarket, deriveCompleteLocalRegulationMarket, deriveGoalMarket } from "../src/domain/score-distribution-markets.ts";
 import { checkMarketConsistency } from "../src/domain/markets.ts";
 import { fitCompetitionGoalModel, fittedGoalModelVersion, FITTED_GOALS_TAIL_BOUND,
   parseFittedGoalModel, scoreFittedCompetitionGoals } from "../src/server/intelligence/fitted-goals-model.ts";
@@ -118,6 +118,31 @@ test("the fitted correction changes only low scores while exact launch marginals
     for (const { key, outcomes } of derived.selections) {
       assert.ok(outcomes.win <= values[key] + 1e-12);
       assert.ok(values[key] <= outcomes.win + derived.unrepresentedProbability + 1e-12);
+    }
+  }
+});
+
+test("all 62 supported selections agree with the fitted joint score distribution for either sign of rho", () => {
+  const definitions = supportedRegulationGoalMarkets.map(({ definition }) => definition);
+  assert.equal(definitions.flatMap(({ selections }) => selections).length, 62);
+  for (const sign of [-1, 1]) {
+    const rows = intelligenceHistory().map((row, index) => ({ ...row, homeGoals: index % 2,
+      awayGoals: sign < 0 ? index % 2 : 1 - index % 2 }));
+    const { expectedGoals, rho, distribution } = score(artifact(rows));
+    assert.equal(Math.sign(rho), sign);
+    for (const definition of definitions) {
+      const joint = deriveBoundedGoalMarket(distribution, definition);
+      const derived = deriveCompleteLocalRegulationMarket(expectedGoals, definition, rho);
+      assert.ok(joint.available && derived.available, definition.key);
+      const { market } = derived;
+      assert.equal(market.selectedProbability, Math.max(...market.selections.map((item) => item.winProbability)));
+      assert.equal(market.selectedProbability, market.selections.find((item) => item.key === market.selection).winProbability);
+      for (const [index, item] of market.selections.entries()) {
+        assert.equal(item.winProbability, item.outcomes.win);
+        close(item.outcomes.win + item.outcomes.loss, 1);
+        for (const outcome of ["win", "loss"])
+          close(item.outcomes[outcome], joint.selections[index].outcomes[outcome], 1e-12 + joint.unrepresentedProbability);
+      }
     }
   }
 });

@@ -1,6 +1,6 @@
 import "server-only";
 
-import { localPoissonRatesSchema } from "../../domain/score-distribution-markets.ts";
+import { dixonColesRhoSchema, localPoissonRatesSchema } from "../../domain/score-distribution-markets.ts";
 import { parseRecommendationDecision } from "../predictions/recommendation-input.ts";
 
 import { z } from "zod";
@@ -182,7 +182,7 @@ const resolvedProvenance = z.discriminatedUnion("kind", [
     rates: localPoissonRatesSchema, numericalBasis: z.literal("qualified-local-model").optional(),
     dixonColes: z.strictObject({ artifactHash: z.string().regex(/^[a-f0-9]{64}$/u), trainingHash: z.string().regex(/^[a-f0-9]{64}$/u),
       trainingMatches: z.number().int().positive().max(1500),
-      rho: z.number().min(-0.999 / 6).max(0.999 / 36), dependence: z.literal("dixon-coles"),
+      rho: dixonColesRhoSchema, dependence: z.literal("dixon-coles"),
       competitionEffectiveMatches: z.number().positive().max(100_000), homeEffectiveMatches: z.number().positive().max(100_000),
       awayEffectiveMatches: z.number().positive().max(100_000), connectedTeamHistory: z.literal(true), usesSparsePrior: z.literal(false) }).optional(),
     sparsePrior: z.strictObject({ method: z.enum(["competition", "comparable-competitions"]), qualificationRef: text,

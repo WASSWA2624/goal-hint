@@ -433,12 +433,12 @@ test('exhaustive predictions, current official pick, automatic legs and cutoff s
     await importPrices(p.now() + 1_000, '1.01', '1.10');
     const boundary = await readCurrent();
     assert.equal(boundary.status, 'priced');
-    assert.deepEqual([boundary.marketKey, boundary.selection, boundary.quote.decimal], ['goal:full-time:btts', 'no', '1.1']);
+    assert.deepEqual([boundary.selection, boundary.quote.decimal], ['over', '1.01']);
 
     await importPrices(p.now() + 1_000, '1.01', '1.09');
     const lowPrice = await readCurrent();
-    assert.deepEqual([lowPrice.version, lowPrice.status, lowPrice.quote.decimal], ['local-featured-pre-match-v9', 'priced', '1.01']);
-    assert.ok(lowPrice.probability > boundary.probability, 'The preferred 1.10 quote takes priority over a higher probability below that price.');
+    assert.deepEqual([lowPrice.version, lowPrice.status, lowPrice.quote.decimal], ['local-featured-pre-match-v10', 'priced', '1.01']);
+    assert.equal(lowPrice.probability, boundary.probability, 'A price change on another outcome must not displace the most likely one.');
     const lowPriceFixture = (await search()).records.find(({ fixtureId }) => fixtureId === id);
     const featured = lowPriceFixture.featuredPrediction;
     assert.deepEqual([featured.pricedFallback, featured.selection, featured.odds, featured.confidence], [undefined, 'over', '1.01', 77]);
@@ -593,7 +593,7 @@ test('exhaustive predictions, current official pick, automatic legs and cutoff s
     assert.deepEqual(await readFrozen(), frozen);
     const audit = await p.a.query(tx => readOfficialBestPickFixtureHistory(tx, id));
     assert.deepEqual(audit.map(({ decision }) => decision.status === 'priced' ? decision.quote.decimal : decision.code),
-      ['1.56', '1.67', '1.01', '1.1', 'NO_ELIGIBLE_BEST_PICK', 'NO_ELIGIBLE_BEST_PICK']);
+      ['1.56', '1.67', '1.01', '1.01', 'NO_ELIGIBLE_BEST_PICK', 'NO_ELIGIBLE_BEST_PICK']);
     const pending = await readPerformance();
     assert.deepEqual([pending.won, pending.lost, pending.pending, pending.provisional], [0, 0, 1, 0]);
     assert.deepEqual((await feeds.query({ ...bestQuery, result: 'pending' }, bestScope)).records.map(({ fixtureId }) => fixtureId), [id]);

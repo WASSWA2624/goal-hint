@@ -21,6 +21,7 @@ import type { OddsAuthority, OddsPolicy } from "../odds/odds-contract.ts";
 import { oddsRequestParameters } from "../odds/odds-input.ts";
 import { approvedOddsDisplay } from "../odds/public-odds-policy.ts";
 import type { CutoffAuthority, CutoffPolicy } from "../predictions/cutoff-contract.ts";
+import { matchesLocalGoalExtension } from "../predictions/goal-market-store.ts";
 import type { LifecycleAuthority, LifecyclePolicy } from "../predictions/lifecycle-contract.ts";
 import type { PublicationAuthority, PublicationPolicy } from "../predictions/publication-contract.ts";
 import type { RefreshAuthority, RefreshMember } from "../refresh/refresh-contract.ts";
@@ -201,9 +202,7 @@ export function createLiveAuthorities(options: Readonly<{
         !same(goalExtension.definitions, goalDefinitionsForLocalFirstProfile(profile)) : goalExtension.evaluationProfile !== undefined ||
         ![liveGoalMarketDefinitions, legacyLiveGoalMarketDefinitions].some((definitions) => same(goalExtension.definitions, definitions))) return false;
       const localVerified = !goalExtension.localPoisson || cascadeEnabled && (candidate.audit.sourceCascade === LIVE_FORECAST_CASCADE || localFirst) &&
-        verify(refs.retention, "football-private-use") && (same(candidate.audit.localGoalRates ?? null, goalExtension.localPoisson) ||
-          Object.values(candidate.markets).some((market) => market.available && market.provenance.kind === "local-engine" &&
-            same(market.provenance.rates, goalExtension.localPoisson)));
+        verify(refs.retention, "football-private-use") && matchesLocalGoalExtension(candidate, goalExtension);
       const aiVerified = !goalExtension.scoreDistribution || options.verifyPrimaryCandidate?.(candidate) === true &&
         options.verifyPrimaryGoals?.(candidate, goalExtension.scoreDistribution) === true;
       return localVerified && aiVerified;

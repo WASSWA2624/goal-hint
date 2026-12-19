@@ -82,7 +82,7 @@ The release smoke check allows the Matches page 15 seconds to start responding a
 
 Enable paired odds refresh in the football worker before enabling the corresponding publisher check. The football worker uses durable-job and odds grants. The publisher reads the paired job ID and state. To roll back, turn off the publisher check before disabling the football job. [Targeted refresh rollout](../next-js/docs/daily-slip-publications.md#targeted-odds-refresh).
 
-For the v9 official Best Pick release, deploy readers that accept v9 in the web app and Best Slips publisher before the football worker starts writing v9 decisions. The decision text and version use the existing schema. Existing environments can retain the retired `GOAL_HINT_OFFICIAL_MIN_ODDS` key during rollout. [Decision versions](../next-js/src/domain/official-best-pick.ts), [runtime settings](../next-js/src/server/config/runtime-policy.ts).
+Before activating the v10 football writer, update web readers and stage the compatible Best Slips publisher. Switch both jobs through their verified release pair. The decision text and optional fitted rho use existing storage. The historical v7–v9 decision and pre-rho projection readers stay available. Old settings `GOAL_HINT_OFFICIAL_MIN_ODDS` and `GOAL_HINT_OFFICIAL_PROBABILITY_TIE_BP` are accepted and ignored. Once v10 writes exist, retain compatible readers even if further writes must be paused. [Decision versions](../next-js/src/domain/official-best-pick.ts), [runtime settings](../next-js/src/server/config/runtime-policy.ts).
 
 ### Prediction trigger repair
 

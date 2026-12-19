@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { binaryFeaturedSettlement, verifiedLocalFeaturedBinding } from "../src/domain/local-featured-decision.ts";
 import { decideOfficialBestPick, defaultOfficialBestPickPolicy, officialBestPickDecisionSchema,
-  officialBestPickQuoteIsCurrent } from "../src/domain/official-best-pick.ts";
+  officialBestPickQuoteIsCurrent, v9OfficialBestPickPolicy } from "../src/domain/official-best-pick.ts";
 
 const at = Date.parse("2026-12-02T15:00:00Z"), kickoffAt = at + 3_600_000;
 const fixtureId = "fixture-a";
@@ -37,10 +37,22 @@ test("best pick considers only exact current prices and keeps materially higher 
   assert.deepEqual(officialBestPickDecisionSchema.parse(JSON.parse(JSON.stringify(result))), result);
 });
 
-test("the close-probability band is anchored to the maximum before confidence and price decide", () => {
+test("v10 selects the exact maximum across price tiers and preserves v9 replay", () => {
+  const rows = [outcome(goals, "over", 0.98, 55), outcome(btts, "yes", 0.9799999999999999, 94)];
+  const offers = quotes(book(1, [quote(goals, "over", "1.01"), quote(btts, "yes", "1.10")]));
+  const chosen = decide(rows, offers, v9OfficialBestPickPolicy);
+  assert.deepEqual([chosen.version, chosen.marketKey, chosen.eligibleOutcomes, chosen.policy.probabilityTieTolerance],
+    ["local-featured-pre-match-v10", goals, 2, 0]);
+  assert.equal(decide([rows[0], outcome(btts, "yes", 0.98, 94)], offers).marketKey, btts);
+  assert.equal(officialBestPickDecisionSchema.safeParse({ ...chosen, highestEligibleProbability: 0.99 }).success, false);
+  assert.equal(officialBestPickDecisionSchema.safeParse({ ...chosen, version: "local-featured-pre-match-v9" }).success, false);
+  assert.equal(decide(rows, offers, v9OfficialBestPickPolicy, {}, "local-featured-pre-match-v9").marketKey, btts);
+});
+
+test("the v9 close-probability band is anchored to the maximum before confidence and price decide", () => {
   const offers = quotes(book(1, [quote(goals, "over", "1.30"), quote(btts, "yes", "1.14"), quote(homeTotals, "under", "3.00")]));
   const rows = [outcome(homeTotals, "under", 0.78, 99), outcome(btts, "yes", 0.79, 87), outcome(goals, "over", 0.8, 70)];
-  const close = decide(rows, offers);
+  const close = decide(rows, offers, v9OfficialBestPickPolicy, {}, "local-featured-pre-match-v9");
   assert.equal(close.marketKey, btts);
   assert.equal(close.highestEligibleProbability, 0.8);
   assert.equal(close.confidence, 87);
@@ -68,7 +80,7 @@ test("faulty odds produce an explicit abstention without changing the model inpu
 test("v9 requires at least 50% outright-win probability before preferring odds of 1.10 or higher", () => {
   const rows = [outcome(goals, "over", 0.98), outcome(btts, "yes", 0.5), outcome(homeTotals, "under", 0.49999999)];
   const offers = quotes(book(1, [quote(goals, "over", "1.0999"), quote(btts, "yes", "1.10"), quote(homeTotals, "under", "2.50")]));
-  const decision = decide(rows, offers);
+  const decision = decide(rows, offers, v9OfficialBestPickPolicy, {}, "local-featured-pre-match-v9");
   assert.deepEqual([decision.version, decision.marketKey, decision.probability, decision.quote.decimal, decision.eligibleOutcomes],
     ["local-featured-pre-match-v9", btts, 0.5, "1.1", 1]);
   assert.deepEqual(officialBestPickDecisionSchema.parse(JSON.parse(JSON.stringify(decision))), decision);

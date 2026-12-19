@@ -1,11 +1,28 @@
+import { officialBestPickDecisionVersion, type FeaturedPickDecision } from "../../../../../domain/official-best-pick.ts";
 import { adminRoute } from "../../../../../server/admin/admin-http.ts";
 import { json } from "../../../../../server/http/private-http.ts";
+import { fittedGoalModelVersion } from "../../../../../server/intelligence/fitted-goals-model.ts";
 import { readFrozenLocalFeaturedPicks } from "../../../../../server/matches/frozen-featured-picks.ts";
 import { readOfficialBestPickFixtureHistory } from "../../../../../server/matches/official-best-pick-store.ts";
 import { historyId } from "../../../../../server/predictions/history-input.ts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+const ultraSafeThreshold = 0.95;
+const dixonColesVersion = fittedGoalModelVersion();
+
+function ultraSafeObservation(decision: FeaturedPickDecision | null) {
+  if (decision?.version !== officialBestPickDecisionVersion || decision.status !== "priced" ||
+    decision.modelVersion !== dixonColesVersion) return null;
+  return {
+    status: "awaiting-calibration" as const,
+    threshold: ultraSafeThreshold,
+    probability: decision.probability,
+    rawThresholdMet: decision.probability >= ultraSafeThreshold,
+    calibratedProbability: null,
+  };
+}
 
 export const GET = adminRoute(async ({ request, services }) => {
   const fixture = historyId.safeParse(new URL(request.url).searchParams.get("fixtureId"));
@@ -24,7 +41,10 @@ export const GET = adminRoute(async ({ request, services }) => {
       const evidence = revisionIds.length ? await tx.predictionSet.findMany({ where: { id: { in: revisionIds } }, select: {
         id: true, evidenceSnapshotId: true, evidenceHash: true, evidenceCutoffAt: true, generationCompletedAt: true,
       } }) : [];
-      return json({ fixtureId: fixture.data, frozenDecision: frozen.get(fixture.data) ?? null, frozenRevisionId, revisions, evidence });
+      const frozenDecision = frozen.get(fixture.data) ?? null;
+      return json({ fixtureId: fixture.data, frozenDecision, frozenRevisionId, evidence,
+        revisions: revisions.map(revision => ({ ...revision, ultraSafe: ultraSafeObservation(revision.decision) })),
+        frozenUltraSafe: ultraSafeObservation(frozenDecision) });
     }, { isolationLevel: "RepeatableRead", maxWait: 2000, timeout: 5000 });
   } catch { return unavailable(); }
 });

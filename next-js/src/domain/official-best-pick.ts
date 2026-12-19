@@ -5,8 +5,9 @@ import { featuredNetReturnSchema, inspectExactLocalFeaturedQuote, localFeaturedD
 import { parseDecimalOdds } from "./odds.ts";
 import { preMatchReferenceOddsFreshMs } from "./reference-odds.ts";
 
-export const officialBestPickDecisionVersion = "local-featured-pre-match-v9";
-export const officialBestPickDecisionVersions = ["local-featured-pre-match-v7", "local-featured-pre-match-v8", officialBestPickDecisionVersion] as const;
+export const officialBestPickDecisionVersion = "local-featured-pre-match-v10";
+const v9 = "local-featured-pre-match-v9";
+export const officialBestPickDecisionVersions = ["local-featured-pre-match-v7", "local-featured-pre-match-v8", v9, officialBestPickDecisionVersion] as const;
 type OfficialBestPickDecisionVersion = typeof officialBestPickDecisionVersions[number];
 const preferredOddsThreshold = parseDecimalOdds("1.10")!.scaled;
 const minimumWinProbability = 0.5;
@@ -21,8 +22,11 @@ const historicalPolicySchema = z.strictObject({
 });
 export type OfficialBestPickPolicy = Readonly<z.infer<typeof officialBestPickPolicySchema>>;
 type StoredOfficialPolicy = OfficialBestPickPolicy | Readonly<z.infer<typeof historicalPolicySchema>>;
-export const defaultOfficialBestPickPolicy: OfficialBestPickPolicy = Object.freeze({ minimumConfidence: 50,
+export const v9OfficialBestPickPolicy: OfficialBestPickPolicy = Object.freeze({ minimumConfidence: 50,
   minimumWinProbability, probabilityTieTolerance: 0.01, quoteFreshnessMs: preMatchReferenceOddsFreshMs });
+export const defaultOfficialBestPickPolicy: OfficialBestPickPolicy = Object.freeze({ ...v9OfficialBestPickPolicy, probabilityTieTolerance: 0 });
+const probabilityFirst = "highest-probability-then-evidence-then-odds";
+const historicalRanking = "probability-band-then-evidence-then-odds";
 
 const instant = z.number().int().nonnegative().max(253_402_300_799_999);
 const decisionBase = { version: z.literal(officialBestPickDecisionVersions), selectedAt: instant,
@@ -37,15 +41,18 @@ export const officialBestPickDecisionSchema = z.discriminatedUnion("status", [
   z.strictObject({ ...decisionBase, status: z.literal("priced"), marketKey: identity, selection: identity, probability,
     confidence: z.number().int().min(0).max(100), modelVersion, calibrationVersion: modelVersion.nullable(),
     quote: localFeaturedQuoteSchema, expectedNetReturn: featuredNetReturnSchema,
-    reason: z.literal("probability-band-then-evidence-then-odds"),
+    reason: z.literal([historicalRanking, probabilityFirst]),
     highestEligibleProbability: probability, eligibleOutcomes: z.number().int().positive(), supportingBookmakers: z.number().int().positive(),
   }),
   z.strictObject({ ...decisionBase, status: z.literal("abstained"), code: z.literal("NO_ELIGIBLE_BEST_PICK"), reason: z.enum(reasons) }),
 ]).refine((decision) => {
   const { policy, version } = decision;
   const current = "minimumWinProbability" in policy;
-  if (current !== (version === officialBestPickDecisionVersion)) return false;
+  const strict = version === officialBestPickDecisionVersion;
+  if (current !== (strict || version === v9) || (strict && policy.probabilityTieTolerance !== 0)) return false;
   if (decision.status === "abstained") return true;
+  if (decision.reason !== (strict ? probabilityFirst : historicalRanking) ||
+    (strict && decision.probability !== decision.highestEligibleProbability)) return false;
   const { quote } = decision, binding = verifiedLocalFeaturedBinding(decision.marketKey, decision.selection);
   return !!binding && quote.betId === binding.betId && quote.betName === binding.betName && quote.providerSelection === binding.label &&
     (!current || decision.probability >= policy.minimumWinProbability) &&
@@ -88,9 +95,11 @@ function withinProbabilityBand(probability: number, highest: number, tolerance: 
 const lexical = (left: string, right: string) => left < right ? -1 : Number(left > right);
 const comparePrice = (left: bigint, right: bigint) => left > right ? -1 : Number(left < right);
 
-/** Use one band anchored to the highest eligible estimate so near-ties cannot chain across larger gaps. */
-export function decideOfficialBestPick(input: OfficialInput, policy: StoredOfficialPolicy = defaultOfficialBestPickPolicy,
+/** V10 ranks exact win probabilities first. Archived decisions retain their price tiers and anchored bands. */
+export function decideOfficialBestPick(input: OfficialInput, requestedPolicy: StoredOfficialPolicy = defaultOfficialBestPickPolicy,
   version: OfficialBestPickDecisionVersion = officialBestPickDecisionVersion): OfficialBestPickDecision {
+  const strict = version === officialBestPickDecisionVersion;
+  const policy = strict && requestedPolicy.probabilityTieTolerance !== 0 ? { ...requestedPolicy, probabilityTieTolerance: 0 } : requestedPolicy;
   const { decisionAt, kickoffAt, quotes, outcomes, quotesPermitted } = input;
   const base = { version, selectedAt: decisionAt, policy } as const;
   const abstain = (reason: AbstentionReason) => officialBestPickDecisionSchema.parse({ ...base,
@@ -129,17 +138,18 @@ export function decideOfficialBestPick(input: OfficialInput, policy: StoredOffic
     return [{ pick, expectedNetReturn, ...best, supportingBookmakers: offers.length }];
   });
   if (!candidates.length) return abstain(quotedAboveFloor ? "unusable-modeled-outcome" : comparableQuotes ? "below-minimum-odds" : "no-comparable-quote");
-  const preferred = version === "local-featured-pre-match-v7" ? [] : candidates.filter(({ price }) =>
-    version === officialBestPickDecisionVersion ? price.scaled >= preferredOddsThreshold : price.scaled > preferredOddsThreshold);
+  const preferred = strict || version === "local-featured-pre-match-v7" ? [] : candidates.filter(({ price }) =>
+    version === v9 ? price.scaled >= preferredOddsThreshold : price.scaled > preferredOddsThreshold);
   const eligible = preferred.length ? preferred : candidates;
   const highest = Math.max(...eligible.map(({ pick }) => pick.settlementProbabilities.win));
-  const chosen = eligible.filter(({ pick }) => withinProbabilityBand(pick.settlementProbabilities.win, highest, policy.probabilityTieTolerance))
+  const chosen = eligible.filter(({ pick }) => strict ? pick.settlementProbabilities.win === highest :
+    withinProbabilityBand(pick.settlementProbabilities.win, highest, policy.probabilityTieTolerance))
     .sort((left, right) => right.pick.confidence - left.pick.confidence || comparePrice(left.price.scaled, right.price.scaled) ||
       right.supportingBookmakers - left.supportingBookmakers || right.pick.settlementProbabilities.win - left.pick.settlementProbabilities.win ||
       lexical(left.pick.marketKey, right.pick.marketKey) || lexical(left.pick.selection, right.pick.selection))[0]!;
   const { marketKey, selection, settlementProbabilities, confidence, modelVersion, calibrationVersion } = chosen.pick;
   return officialBestPickDecisionSchema.parse({ ...base, status: "priced", marketKey, selection, probability: settlementProbabilities.win,
     confidence, modelVersion, calibrationVersion, quote: chosen.quote, expectedNetReturn: chosen.expectedNetReturn,
-    reason: "probability-band-then-evidence-then-odds", highestEligibleProbability: highest, eligibleOutcomes: eligible.length,
+    reason: strict ? probabilityFirst : historicalRanking, highestEligibleProbability: highest, eligibleOutcomes: eligible.length,
     supportingBookmakers: chosen.supportingBookmakers });
 }

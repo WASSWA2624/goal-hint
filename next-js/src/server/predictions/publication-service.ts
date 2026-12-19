@@ -30,7 +30,7 @@ import { observationShowsPlay, publicationEligibility, publicationSourceIsFresh,
 import { parsePublication, parsePublicationPolicy, parsePublishRevision } from "./publication-input.ts";
 import { publicationResult, storedPublicationBarrier, storedRefreshResult } from "./publication-read.ts";
 import { recordPublicationBarrier } from "./publication-barrier.ts";
-import { appendGoalMarketExtension, type StoredGoalMarketExtension } from "./goal-market-store.ts";
+import { appendGoalMarketExtension, matchesLocalGoalExtension, type StoredGoalMarketExtension } from "./goal-market-store.ts";
 import { appendImpliedMarketExtension } from "./implied-market-store.ts";
 import type { StoredImpliedMarketExtension } from "./implied-market-contract.ts";
 import { appendPublishedExtendedPicks } from "./extended-market-picks.ts";
@@ -170,12 +170,8 @@ export function createRevisionPublicationService(options: Readonly<{
                 evidenceFingerprint(selected.candidate) !== evidenceFingerprint(candidate)) return publicationFail("invalid-request");
             }
             const goalExtension = input.goalExtension;
-            if (goalExtension?.localPoisson) {
-              const local = Object.values(candidate.markets).flatMap((item) => item.available && item.provenance.kind === "local-engine" ? [item.provenance.rates] : []);
-              if (candidate.audit.localGoalRates) local.push(candidate.audit.localGoalRates);
-              if (!local.length || local.some((rates) => evidenceFingerprint(rates) !== evidenceFingerprint(goalExtension.localPoisson)))
-                return publicationFail("invalid-request");
-            }
+            if (goalExtension?.localPoisson && !matchesLocalGoalExtension(candidate, goalExtension))
+              return publicationFail("invalid-request");
             if (goalExtension?.scoreDistribution) {
               if (!model || !usesScoreDistribution(model) || model.calibration.kind !== "none" || candidate.audit.aiStatus !== "candidate")
                 return publicationFail("invalid-request");

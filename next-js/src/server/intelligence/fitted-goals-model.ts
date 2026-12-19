@@ -2,7 +2,7 @@ import "server-only";
 
 import { z } from "zod";
 import { marketRules } from "../../domain/markets.ts";
-import { GOAL_DERIVATION_TAIL_BOUND } from "../../domain/score-distribution-markets.ts";
+import { dixonColesDelta, dixonColesRhoBounds as rhoBounds, dixonColesRhoSchema, GOAL_DERIVATION_TAIL_BOUND } from "../../domain/score-distribution-markets.ts";
 import { parseScoreDistribution, SCORE_DISTRIBUTION_VERSION, type ScoreDistribution } from "../../domain/score-distribution.ts";
 import { evidenceFingerprint, freezeEvidence } from "../evidence/evidence-input.ts";
 import type { IntelligenceFixture, IntelligenceProbabilities, LocalGoalConfiguration } from "./intelligence-contract.ts";
@@ -14,7 +14,6 @@ export const FITTED_GOALS_MODEL_VERSION = "regularized-dixon-coles-v1";
 export const FITTED_GOALS_TAIL_BOUND = GOAL_DERIVATION_TAIL_BOUND;
 const maximumRows = 100_000;
 const maximumGoals = 21;
-const rhoBounds = { min: -0.999 / 6, max: 0.999 / 36 };
 const forecastLockMs = 5 * 60_000;
 const id = z.string().min(1).max(512);
 const digest = z.string().regex(/^[a-f0-9]{64}$/u);
@@ -43,7 +42,7 @@ const teamSchema = z.strictObject({
 });
 const artifactSchema = z.strictObject({
   version: z.string(), competitionId: id, asOf: timestamp, configuration: configurationSchema,
-  baseline: z.number(), homeAdvantage: z.number(), rho: z.number().min(rhoBounds.min).max(rhoBounds.max),
+  baseline: z.number(), homeAdvantage: z.number(), rho: dixonColesRhoSchema,
   teams: z.array(teamSchema).min(2).max(2 * maximumRows),
   training: z.strictObject({
     historyHash: digest, matches: count.positive(), effectiveMatches: weight,
@@ -246,7 +245,7 @@ function correctedDistribution(home: number, away: number, rho: number): ScoreDi
 /** Launch market marginals from the same score law, including the omitted grid tail. */
 function correctedProbabilities(home: number, away: number, rho: number): IntelligenceProbabilities {
   const baseline = goalProbabilities(home, away);
-  const delta = Math.exp(-home - away) * home * away * rho;
+  const delta = dixonColesDelta(home, away, rho);
   const homeWin = baseline["match-result"]["home-win"] + delta;
   const awayWin = baseline["match-result"]["away-win"] + delta;
   const draw = baseline["match-result"].draw - 2 * delta;

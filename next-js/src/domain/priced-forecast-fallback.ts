@@ -1,7 +1,7 @@
 import { inspectExactLocalFeaturedQuote, localFeaturedQuoteScopeReason, representedSettlement, verifiedLocalFeaturedBinding,
   type FeaturedDecisionInput, type LocalFeaturedOutcome, type LocalFeaturedQuote } from "./local-featured-decision.ts";
 import type { MarketSource } from "./markets.ts";
-import { defaultOfficialBestPickPolicy, officialBestPickQuoteIsCurrent } from "./official-best-pick.ts";
+import { v9OfficialBestPickPolicy, officialBestPickQuoteIsCurrent } from "./official-best-pick.ts";
 import { parseDecimalOdds } from "./odds.ts";
 
 export type PricedFallbackOutcome = LocalFeaturedOutcome & Readonly<{ source: MarketSource; confidence?: number | undefined }>;
@@ -28,7 +28,7 @@ export function rankPricedForecastFallback(input: FallbackInput): Candidate | nu
     if (!binding || !representedSettlement(pick.settlementProbabilities, binding.terms, pick.unrepresentedProbability)) return [];
     const offers = bookmakers.flatMap((book) => {
       const offered = inspectExactLocalFeaturedQuote(book, binding, decisionAt);
-      return offered && "quote" in offered && officialBestPickQuoteIsCurrent(offered.quote, decisionAt, defaultOfficialBestPickPolicy)
+      return offered && "quote" in offered && officialBestPickQuoteIsCurrent(offered.quote, decisionAt, v9OfficialBestPickPolicy)
         ? [offered] : [];
     }).sort((left, right) => comparePrice(left.price.scaled, right.price.scaled) || left.quote.bookmakerId - right.quote.bookmakerId);
     const best = offers[0];
@@ -40,7 +40,7 @@ export function rankPricedForecastFallback(input: FallbackInput): Candidate | nu
   const tier = preferred.length ? preferred : candidates;
   const highest = Math.max(...tier.map(({ pick }) => pick.settlementProbabilities.win));
   const band = tier.filter(({ pick }) => highest - pick.settlementProbabilities.win <=
-    defaultOfficialBestPickPolicy.probabilityTieTolerance + Number.EPSILON);
+    v9OfficialBestPickPolicy.probabilityTieTolerance + Number.EPSILON);
   const strongest = Math.max(...band.map(({ pick }) => pick.confidence ?? -1));
   return band.filter(({ pick }) => pick.confidence === undefined || pick.confidence === strongest)
     .sort((left, right) => comparePrice(left.scaledPrice, right.scaledPrice) ||

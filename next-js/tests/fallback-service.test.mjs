@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { marketRules } from "../src/domain/markets.ts";
+import { goalDefinitionsForLocalFirstProfile, SUPPORTED_REGULATION_GOAL_EVALUATION_PROFILE } from "../src/domain/goal-market-definitions.ts";
+import { localGoalExtensionModel, matchesLocalGoalExtension, parseGoalMarketExtensionInput } from "../src/server/predictions/goal-market-store.ts";
 import { evidenceFingerprint, evidenceSerialize } from "../src/server/evidence/evidence-input.ts";
 import { assertProviderFallbackCandidate } from "../src/server/fallback/fallback-adapter.ts";
 import { LIVE_FORECAST_CASCADE, LOCAL_FIRST_FORECAST_CASCADE, SUPPORTED_REGULATION_FORECAST_CASCADE } from "../src/server/fallback/fallback-contract.ts";
@@ -113,6 +115,19 @@ test("enabled Dixon-Coles forecasts pass live qualification only with matching f
   assert.equal(published.status, "candidate", published.reason);
   assert.equal(published.candidate.markets["match-result"].provenance.numericalBasis, "qualified-local-model");
   assert.deepEqual(parseResolvedForecastCandidate(published.candidate), published.candidate);
+  assert.equal(localGoalExtensionModel(published.candidate).dixonColesRho, undefined);
+  const current = await service.resolve(setup.request({ sourceCascade: SUPPORTED_REGULATION_FORECAST_CASCADE, bounds: null, maxElapsedMs: 5000 }));
+  assert.equal(current.status, "candidate", current.reason);
+  const qualified = parseResolvedForecastCandidate(current.candidate);
+  const model = localGoalExtensionModel(qualified);
+  assert.equal(model.dixonColesRho, qualified.markets["match-result"].provenance.dixonColes.rho);
+  const evaluationProfile = SUPPORTED_REGULATION_GOAL_EVALUATION_PROFILE;
+  const extension = parseGoalMarketExtensionInput({ evaluationProfile, definitions: goalDefinitionsForLocalFirstProfile(evaluationProfile), ...model });
+  assert.ok(matchesLocalGoalExtension(qualified, extension));
+  for (const dixonColesRho of [undefined, model.dixonColesRho + .001])
+    assert.equal(matchesLocalGoalExtension(qualified, { ...extension, dixonColesRho }), false);
+  assert.equal(matchesLocalGoalExtension(qualified, { ...extension, localPoisson: { home: 2, away: 3 } }), false);
+  assert.equal(matchesLocalGoalExtension(published.candidate, extension), false);
 });
 
 test("authorized archive context is optional when its database read fails", async () => {
@@ -554,7 +569,8 @@ test("the supported scheduled engine scores sparse teams only under the specific
   const run = (engine, cascade) => engine(expected, ai, () => FALLBACK_NOW, () => {}, cascade);
   const reference = "qualification#sparse-regulation-poisson-v1";
   const approved = (value) => value === reference;
-  const engine = createLiveLocalEngine(database, { sparsePrior: { competitionReference: reference, comparable: [], verify: approved } });
+  const engine = createLiveLocalEngine(database, { dixonColesShadowEnabled: true,
+    sparsePrior: { competitionReference: reference, comparable: [], verify: approved } });
   assert.equal(await run(engine, LIVE_FORECAST_CASCADE), null);
   assert.deepEqual(await run(createLiveLocalEngine(database), SUPPORTED_REGULATION_FORECAST_CASCADE),
     { unavailable: "sparse-prior-unqualified" });
@@ -563,6 +579,10 @@ test("the supported scheduled engine scores sparse teams only under the specific
   assert.equal(match.provenance.sample.homeEffectiveMatches, 0);
   assert.equal(match.provenance.sample.awayEffectiveMatches, 0);
   assert.equal(match.provenance.sparsePrior.qualificationRef, reference);
+  assert.equal(match.provenance.dixonColes, undefined);
+  const mixed = { ...candidate, markets: { ...candidate.markets,
+    "match-result": { ...match, provenance: { ...match.provenance, dixonColes: { rho: 0 } } } } };
+  assert.equal(verifiesLocalGoalMarket(mixed, expected, "match-result", approved), false);
   assert.equal(verifiesLocalGoalMarket(candidate, expected, "match-result", approved), true);
   assert.equal(verifiesLocalGoalMarket(candidate, expected, "match-result"), false);
 });

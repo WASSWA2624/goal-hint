@@ -193,7 +193,7 @@ test("the complete documented environment example parses safely without approval
     "GOAL_HINT_FOOTBALL_ACTIVE_POLL_SECONDS", "GOAL_HINT_FOOTBALL_APPROACH_POLL_SECONDS", "GOAL_HINT_FOOTBALL_IDLE_POLL_SECONDS",
     "GOAL_HINT_FOOTBALL_LIVE_STATISTICS_SECONDS", "GOAL_HINT_FOOTBALL_LINEUP_LEAD_MINUTES", "GOAL_HINT_FOOTBALL_LINEUP_POLL_MINUTES",
     "GOAL_HINT_ODDS_SWEEP_HOURS", "GOAL_HINT_ODDS_RECONCILIATION_MINUTES",
-    "GOAL_HINT_OFFICIAL_MIN_CONFIDENCE", "GOAL_HINT_OFFICIAL_PROBABILITY_TIE_BP", "GOAL_HINT_OFFICIAL_ODDS_FRESH_MINUTES",
+    "GOAL_HINT_OFFICIAL_MIN_CONFIDENCE", "GOAL_HINT_OFFICIAL_ODDS_FRESH_MINUTES",
     "GOAL_HINT_CROSS_MARKET_CANDIDATE_ENABLED", "GOAL_HINT_DIXON_COLES_ENABLED", "GOAL_HINT_HIGH_PRICE_SHADOW_ENABLED",
     "GOAL_HINT_FORECAST_SOURCE_ORDER", "GOAL_HINT_API_PREDICTION_FALLBACK_ENABLED", "GOAL_HINT_RESEARCH_HOSTS",
     "GOAL_HINT_ANALYTICS_ENABLED", "GOAL_HINT_ANALYTICS_SECRET", "GOAL_HINT_ANALYTICS_RETENTION_DAYS", "GOAL_HINT_ANALYTICS_GEO_SOURCE",
@@ -223,8 +223,9 @@ test("the complete documented environment example parses safely without approval
     footballResponseArchive, coordinatedFootball, preMatchBatch, officialBestPick, footballScheduler, budgets, analytics, forecasts, football,
     ...unresolvedChoices } = policy.choices;
   assert.deepEqual(forecasts, { sourceOrder: "ai-first", apiFallbackEnabled: false, aiPromotionRef: null, sparsePriorCohorts: [] });
-  assert.deepEqual(officialBestPick, { minimumConfidence: 50, minimumWinProbability: 0.5, probabilityTieTolerance: 0.01, quoteFreshnessMs: 43_200_000 });
+  assert.deepEqual(officialBestPick, { minimumConfidence: 50, minimumWinProbability: 0.5, probabilityTieTolerance: 0, quoteFreshnessMs: 43_200_000 });
   assert.deepEqual(parseRuntimePolicy({ ...env, GOAL_HINT_OFFICIAL_MIN_ODDS: "2.00" }).choices.officialBestPick, officialBestPick);
+  assert.deepEqual(parseRuntimePolicy({ ...env, GOAL_HINT_OFFICIAL_PROBABILITY_TIE_BP: "100" }).choices.officialBestPick, officialBestPick);
   assert.deepEqual(footballScheduler, {
     secondLimit: 10, minuteLimit: 600, activePollMs: 10_000, approachPollMs: 60_000, idlePollMs: 300_000,
     liveStatisticsMs: 60_000, lineupLeadMs: 5_400_000, lineupIntervalMs: 900_000, oddsSweepMs: 10_800_000, oddsReconciliationMs: 900_000,

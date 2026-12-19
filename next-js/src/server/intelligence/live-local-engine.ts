@@ -17,7 +17,7 @@ import { fitCompetitionGoalModel, fittedGoalMarketProbabilities, fittedGoalModel
 
 const archiveContextBudgetMs = 300;
 /** Bump when live local-market qualification changes so hourly forecast jobs are reissued. */
-export const LIVE_LOCAL_GOAL_QUALIFICATION_VERSION = "local-goal-market-proof-v2";
+export const LIVE_LOCAL_GOAL_QUALIFICATION_VERSION = "local-goal-market-proof-v3";
 type SparsePriorAuthority = Readonly<{
   competitionReference: string;
   comparable: readonly Readonly<{ providerIds: readonly number[]; qualificationRef: string }>[];
@@ -55,7 +55,7 @@ export function verifiesLocalGoalMarket(candidate: ResolvedForecastCandidate, ex
   const { rates, sample, modelVersion, sparsePrior, dixonColes } = item.provenance;
   let probabilities: ReturnType<typeof goalProbabilities>[SourceGroup];
   if (sparsePrior) {
-    if (modelVersion !== SPARSE_LOCAL_GOAL_PRIOR_VERSION || !verifySparsePrior?.(sparsePrior.qualificationRef) ||
+    if (dixonColes !== undefined || modelVersion !== SPARSE_LOCAL_GOAL_PRIOR_VERSION || !verifySparsePrior?.(sparsePrior.qualificationRef) ||
       !verifiesSparseLocalGoalPrior(sparsePrior, sample.matches)) return false;
     probabilities = goalProbabilities(rates.home, rates.away)[group];
   } else if (modelVersion === fittedGoalModelVersion()) {
@@ -142,7 +142,7 @@ export function createLiveLocalEngine(database: DatabaseRuntime, options: Readon
     check();
     let dixonShadow: ReturnType<typeof scoreFittedCompetitionGoals> | null = null;
     let dixonTrainingHash: string | null = null, dixonTrainingMatches: number | null = null;
-    if (dixonColesShadowEnabled && evidence && primaryCompetitionId) {
+    if (dixonColesShadowEnabled && !prior && evidence && primaryCompetitionId) {
       const fit = fitCompetitionGoalModel({
         competitionId: primaryCompetitionId,
         asOf: context.cutoffAt,
