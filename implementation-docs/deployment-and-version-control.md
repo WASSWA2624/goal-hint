@@ -50,6 +50,12 @@ Both hosted sites share the VPS. Rehearse changes to Apache capacity, MariaDB an
 
 After a release, check `/en/matches`, `/en/slips`, `/en/builder` and any changed workflow. The old archive redirects with its query intact, and successful sign-in opens localized Matches. Keep fixture-based evidence separate from hosted account or provider verification. [Navigation](ui-implementation.md#application-shells-and-routes), [authentication](authentication.md#end-to-end-flows).
 
+## 20 December slip browsing rollout
+
+Staging and production activated web commit `8cb315169befc1e19fd5b1d825cd192895cc9488`, Next build `-zlsKIBKvE9JJUItv0EYc`, from the same verified archive, SHA-256 `6bd1efa314cee4afa0d3217246e32fa2a8afecb05bf010abc8f3a50896c1c2db`. Both receivers verified all 111 required MariaDB migrations with an unchanged inventory. No migration or worker deployment was performed. Both Chrome gates passed without page errors. Production loaded 150 Matches and 60 Goal Hint Slips after continuation; staging reported no populated fixture coverage. The Matches, Slips, Goal Hint Slips, Builder and guest account-session URLs returned 200 on both hosts; staging returned `noindex`.
+
+The local schema, theme, lint and type checks and focused slip tests passed. The full Node suite and separate Python script suite failed; sampled failures, including access, SEO and three migration tests, also reproduced on the unchanged development baseline. Browser checks used synthetic member and Tipster data; the hosted ordinary-member and combined-role workflows were not independently verified. Tipster detail still does not supply live scores. The default local archive path was not writable, so the same packaging workflow retained and verified the archive under an alternate local path before both promotions.
+
 ## Private configuration
 
 | Key names | Purpose |
