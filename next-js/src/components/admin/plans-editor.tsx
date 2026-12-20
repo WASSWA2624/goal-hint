@@ -10,7 +10,8 @@ import { useRouter } from "next/navigation";
 import styled from "styled-components";
 import { Notice } from "@/components/analytics/dashboard/dashboard-styles";
 import { ArrowDownIcon, ArrowUpIcon, LayersIcon, PlusIcon } from "@/components/ui/icons";
-import { countries, decimalAmount, formatMoney, markets, type Country } from "@/domain/payment-markets";
+import { PaymentCountrySelect, PaymentFlag } from "./payment-country";
+import { decimalAmount, formatMoney, markets, type Country } from "@/domain/payment-markets";
 import { formatPlanLength, planRules, type SubscriptionPlanView } from "@/domain/subscription-plans";
 import { media } from "@/styles/theme";
 import { useDesktopLayout } from "@/components/ui/use-desktop-layout";
@@ -63,7 +64,7 @@ export function PlansEditor({ initialPlans, initialSelectedId }: { initialPlans:
   const [filtersOpen, setFiltersOpen] = useState(false), [planStatus, setPlanStatus] = useState("all"), [draftStatus, setDraftStatus] = useState("all");
   const listedPlans = plans.filter(plan => {
     const state = plan.active ? "active" : "inactive";
-    return (planStatus === "all" || state === planStatus) && `${plan.country} ${plan.currency} ${plan.name} ${plan.durationDays} ${plan.priceUgx} ${state}`.toLowerCase().includes(search.trim().toLowerCase());
+    return (planStatus === "all" || state === planStatus) && `${plan.country} ${markets[plan.country ?? "UG"].name} ${plan.currency} ${plan.name} ${plan.durationDays} ${plan.priceUgx} ${state}`.toLowerCase().includes(search.trim().toLowerCase());
   });
   const selected = (detailOpen && !desktop ? plans : listedPlans).find(plan => plan.id === selectedId) ?? listedPlans[0];
   const savedDraft = selected && draftOf(selected);
@@ -181,7 +182,7 @@ export function PlansEditor({ initialPlans, initialSelectedId }: { initialPlans:
             }}>
             <RecordRowContent icon={<LayersIcon />} primary={<><RecordItemTitle>{plan.name}</RecordItemTitle>
               <Badge $tone={plan.active ? "good" : "muted"}>{plan.active ? "Active" : "Inactive"}</Badge></>}
-              secondary={`${formatPlanLength(plan.durationDays)} · ${plan.country} · ${formatMoney(plan.priceUgx, plan.currency)}`} />
+              secondary={<><PaymentFlag country={plan.country ?? "UG"} /> {formatMoney(plan.priceUgx, plan.currency)} · {formatPlanLength(plan.durationDays)}</>} />
           </RecordItem>
         </li>) : <li><RecordEmpty><LayersIcon /><strong>{plans.length ? "No matching plans" : "No plans yet"}</strong></RecordEmpty></li>}
       </RecordListScroll>
@@ -252,11 +253,12 @@ function PlanFields({ draft, errors, onChange, idPrefix, disabled, hints = false
   const notes = (key: keyof Draft) => <>{hintText[key] && <Hint id={`${idPrefix}-${key}-hint`}>{hintText[key]}</Hint>}
     {errors[key] && <FieldError id={`${idPrefix}-${key}-error`}>{errors[key]}</FieldError>}</>;
   return (
-    <Fields $edit={!hints}>
-      <FieldBlock label="Country and currency" description={notes("country")}><select {...field("country")}
-        onChange={event => onChange({ ...draft, country: event.target.value as Country, priceUgx: "" })}>
-        {countries.map(code => <option key={code} value={code}>{markets[code].name} ({markets[code].currency})</option>)}
-      </select></FieldBlock>
+    <Fields>
+      <div>
+        <PaymentCountrySelect id={idPrefix + "-country"} value={draft.country} disabled={disabled} invalid={!!errors.country}
+          onChange={country => onChange({ ...draft, country, priceUgx: "" })} />
+        {notes("country")}
+      </div>
       <FieldBlock label={"Name"} description={<>{notes("name")}</>}><input {...field("name")} maxLength={planRules.nameMaxLength} autoComplete="off" required /></FieldBlock>
       <FieldBlock label={"Days"} description={<>{notes("durationDays")}</>}><input {...field("durationDays")} inputMode="numeric" autoComplete="off" required /></FieldBlock>
       <FieldBlock label={`Price (${currency})`} description={<>{notes("priceUgx")}</>}><input {...field("priceUgx")} inputMode="decimal" autoComplete="off" required /></FieldBlock>
@@ -303,13 +305,14 @@ const EditForm = styled.form`
   ${media.belowDesktop} { padding: var(--gh-spacing-3) ${({ theme }) => theme.layout.sectionPadding}; }
 `;
 /** Keep the local price beside its market in the compact plan editor. */
-const Fields = styled.div<{ $edit: boolean }>`
+const Fields = styled.div`
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--gh-spacing-3) var(--gh-spacing-2_5);
   min-inline-size: 0;
-  > :first-child, > [role="alert"] { grid-column: 1 / -1; }
-  ${({ theme, $edit }) => $edit && `@container (min-width: ${theme.viewport[34]}) { grid-template-columns: repeat(3, minmax(0, 1fr)); > :first-child { grid-column: auto; } }`}
+  > :first-child, > [role="alert"] { grid-column: 1 / -1; min-inline-size: 0; }
+  @container (max-width: ${({ theme }) => theme.viewport[34]}) { > :nth-child(2) { grid-column: 1 / -1; } }
+  @container (min-width: ${({ theme }) => theme.viewport[34]}) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 `;
 const AddForm = styled.form`
   display: grid;

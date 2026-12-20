@@ -74,6 +74,7 @@ export function CheckoutFlow({ locale, plans, account, initialView, topUp = fals
   const backgroundRefresh = useRef<ReturnType<typeof createCheckoutRefresh> | null>(null);
   const foregroundRefreshes = useRef(0);
   const page = useRef("");
+  const leavingChallenge = useRef<string | null>(null);
   const scope = account.draftScope ?? account.id, kind = topUp ? "topup" : redeemDays ? "referral" : "plan";
   const plan = draft.purpose === "plan" ? plans.find(plan => plan.id === draft.planId) : undefined;
   const cash = topUp ? parseTopUp(draft.topUpUgx) : Math.max(0, (plan?.priceUgx ?? 0) - (draft.useWallet ? view.availableWalletUgx : 0));
@@ -137,7 +138,10 @@ export function CheckoutFlow({ locale, plans, account, initialView, topUp = fals
     const target = workflowStep(event.state, draft.requestKey, page.current);
     const step = restoreStep(target ?? 0, draft);
     if (target !== step) writeWorkflowStep(draft.requestKey, step, "replace");
-    if (challenge) void send({ action: "flutterwave-change-number", requestKey: draft.requestKey }).catch(() => undefined);
+    // History can move before React commits the cleared challenge.
+    if (challenge && leavingChallenge.current !== challenge.challengeId) {
+      void send({ action: "flutterwave-change-number", requestKey: draft.requestKey }).catch(() => undefined);
+    }
     setChallenge(null); setAcceptedReferralQuote(""); setError("");
     setDraft(current => ({ ...current, step }));
   });
@@ -240,8 +244,14 @@ export function CheckoutFlow({ locale, plans, account, initialView, topUp = fals
 
   async function leaveChallenge() {
     if (!challenge) return;
-    await send({ action: "flutterwave-change-number", requestKey: draft.requestKey });
-    setChallenge(null);
+    leavingChallenge.current = challenge.challengeId;
+    try {
+      await send({ action: "flutterwave-change-number", requestKey: draft.requestKey });
+      setChallenge(null);
+    } catch (error) {
+      leavingChallenge.current = null;
+      throw error;
+    }
   }
   function backToPayer() {
     if (!backToWorkflowStep(draft.requestKey, 1)) goTo(1, "replace");

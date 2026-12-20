@@ -301,14 +301,11 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
             <TextInput {...field("businessReceiptEmail")} label={settingLabels.businessReceiptEmail} type="email" autoComplete="off"
               maxLength={contactPageRules.emailMaxLength} error={errors.businessReceiptEmail}
               onBlur={event => { if (!event.currentTarget.value.trim() && view.businessReceiptEmail) update("businessReceiptEmail", view.businessReceiptEmail); }}
-              hint={view.businessReceiptEmailConfigured ? "Goal Hint sends this address to Flutterwave for receipts and notifications. Enter a new address to replace it."
-                : "Add a business email to enable checkout when Flutterwave is ready."} />
-            {view.paymentReadiness?.length > 0 && <CheckoutReadinessBox aria-labelledby="settings-payment-readiness">
-              <strong id="settings-payment-readiness">Payment availability</strong>
+              hint={view.businessReceiptEmailConfigured ? undefined : "Required for Flutterwave."} />
+            {view.paymentReadiness?.length > 0 && drawer("payments", "Provider status",
               <CheckoutReadinessList>{view.paymentReadiness.map(({ key, label, detail }) => <li key={key}>
                 <span><strong>{label}</strong> · {detail}</span>
-              </li>)}</CheckoutReadinessList>
-            </CheckoutReadinessBox>}
+              </li>)}</CheckoutReadinessList>)}
           </PanelBody>}
           {section === "support" && <><PanelBody><h2>Contact page</h2><TwoUp>
             <FieldBlock label="Public email" description={error("contactPageEmail")}><input {...field("contactPageEmail")} type="email" inputMode="email"

@@ -1,6 +1,7 @@
 "use client";
 
 import { countries, isCountry, markets, regions, type Audience } from "@/domain/payment-markets";
+import { PaymentFlag } from "./payment-country";
 import { FieldBlock } from "./admin-form";
 import { ContactOptions } from "./settings-feature-styles";
 
@@ -22,7 +23,7 @@ export function AudienceField({ value, disabled, onChange }: {
             const next = event.target.checked ? [...values, item] : values.filter(v => v !== item);
             onChange(value.kind === "countries" ? { kind: "countries", values: next.filter(isCountry) }
               : { kind: "regions", values: regions.filter(region => next.some(v => v === region)) });
-          }} />{isCountry(item) ? markets[item].name : item}</label>)}
+          }} />{isCountry(item) ? <><PaymentFlag country={item} />{markets[item].name}</> : item}</label>)}
     </ContactOptions>}
   </>;
 }

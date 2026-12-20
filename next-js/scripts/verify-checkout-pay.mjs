@@ -333,7 +333,9 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
         assert(resent.ok() && resent.request().postDataJSON().phone === "256772000001",
           "Resend targets the same phone without starting authorization.");
         const changes = posts.filter(post => post.action === "flutterwave-change-number").length;
-        await page.getByRole("button", { name: "Change number" }).click();
+        await Promise.all([page.waitForResponse(response => endpoint.test(response.url())
+          && response.request().method() === "POST" && response.request().postDataJSON().action === "flutterwave-change-number"),
+          page.getByRole("button", { name: "Change number" }).click()]);
         await payer.waitFor();
         assert(posts.filter(post => post.action === "flutterwave-change-number").length === changes + 1,
           "Changing number invalidates the prior challenge.");
@@ -418,15 +420,27 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
       await page.getByRole("textbox", { name: "Mobile Money phone" }).waitFor();
       await page.getByRole("button", { name: "Close payment" }).click();
       const methods = page.locator("#setting-paymentRoutes");
-      const country = methods.locator("select");
+      const country = methods.getByRole("combobox");
+      async function pick(trigger, name, iso) {
+        await trigger.click();
+        const option = page.getByRole("option", { name });
+        await option.click();
+        assert(await trigger.locator("[data-current] img").getAttribute("src") === "/flags/" + iso + ".svg", "Flag matches selection.");
+      }
+      await country.click();
+      const flags = page.getByRole("listbox").locator("img");
+      assert(await flags.count() === 12, "All payment markets have flags.");
+      await flags.evaluateAll(images => Promise.all(images.map(image => image.decode())));
+      await country.press("Escape");
+      if (outputDirectory) await methods.screenshot({ path: join(outputDirectory, `methods-${mode}-${width}.png`) });
       assert(await methods.getByRole("checkbox", { name: /Another number/ }).isChecked(), "Uganda mobile defaults survive.");
       await methods.getByRole("checkbox", { name: /Visa Card/ }).check();
-      await country.selectOption("KE");
+      await pick(country, /Kenya.*KES/, "ke");
       assert(await methods.getByRole("checkbox").count() === 2 && !await methods.getByRole("checkbox", { name: /Visa Card/ }).isChecked(), "Kenya is separate.");
       await methods.getByRole("checkbox", { name: /Registered number/ }).check();
-      await country.selectOption("CD");
+      await pick(country, /DR Congo.*CDF/, "cd");
       assert(await methods.getByRole("checkbox").count() === 0, "Unverified methods cannot be enabled.");
-      await country.selectOption("UG");
+      await pick(country, /Uganda.*UGX/, "ug");
       assert(await methods.getByRole("checkbox", { name: /Visa Card/ }).isChecked(), "Country changes preserve unsaved choices.");
       await methods.getByRole("checkbox", { name: /Visa Card/ }).uncheck();
       const support = page.locator("#setting-supportContacts");
@@ -441,10 +455,10 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1),
         "Market editors fit the viewport.");
       await page.locator("#add-plan-open").click();
-      await page.locator("#new-country").selectOption("KE");
+      await pick(page.locator("#new-country"), /Kenya.*KES/, "ke");
       await page.locator("#new-priceUgx").fill("120.25");
       await page.getByRole("textbox", { name: "Price (KES)", exact: true }).waitFor();
-      await page.locator("#new-country").selectOption("UG");
+      await pick(page.locator("#new-country"), /Uganda.*UGX/, "ug");
       assert(await page.locator("#new-priceUgx").inputValue() === "", "A country change clears the local price.");
       checks.push(mode + " " + width + "px local top-up, slip payment options, admin audience controls and plan editor");
     }

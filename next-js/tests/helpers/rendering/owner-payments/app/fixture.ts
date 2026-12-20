@@ -20,7 +20,7 @@ export const paymentId = "00000000-0000-4000-8000-000000000200";
 export const passwordRequestId = "00000000-0000-4000-8000-000000000601";
 export const fixtureAuditSessionHash = "f".repeat(64);
 const at = new Date("2026-10-19T09:00:00Z"), end = new Date("2026-10-26T09:00:00Z");
-export const fixturePlan = { id: planId, name: "Weekly", durationDays: 7, priceUgx: 5000, active: true, sortOrder: 0, createdAt: at, updatedAt: at };
+export const fixturePlan = { id: planId, country: "UG" as const, currency: "UGX", name: "Weekly", durationDays: 7, priceUgx: 5000, active: true, sortOrder: 0, createdAt: at, updatedAt: at };
 export const fixturePaymentPlans = [fixturePlan,
   { ...fixturePlan, id: "00000000-0000-4000-8000-000000000002", name: "Daily", durationDays: 1, priceUgx: 1000, sortOrder: 1 },
   { ...fixturePlan, id: "00000000-0000-4000-8000-000000000003", name: "Monthly", durationDays: 30, priceUgx: 15000, sortOrder: 2 }];

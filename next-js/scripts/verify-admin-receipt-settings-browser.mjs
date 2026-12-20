@@ -45,7 +45,8 @@ try {
           return response.json();
         }
         await openPayments();
-        await page.getByText(/Add a business email to enable registered-number payments/u).waitFor();
+        const missing = page.getByText("Required for Flutterwave.", { exact: true });
+        await missing.waitFor();
         assert.equal(await field.inputValue(), "");
         assert.ok((await save("invalid", 400)).errors.businessReceiptEmail);
         await page.getByText("Enter a valid business receipt email address.", { exact: true }).waitFor();
@@ -53,14 +54,13 @@ try {
         assert.equal(saved.businessReceiptEmailConfigured, true);
         assert.equal(saved.businessReceiptEmail, receipt);
         assert.equal(JSON.stringify(saved.settings).includes(receipt), false);
-        const configured = page.getByText(/Enter a new address to replace it/u);
-        await configured.waitFor();
+        await missing.waitFor({ state: "hidden" });
         assert.equal(await field.inputValue(), receipt);
         assert.equal(await page.locator("[data-settings-save]").isDisabled(), true);
         const reloaded = await page.reload();
         assert.ok((await reloaded.headers())["cache-control"]?.includes("no-store"));
         await openPayments();
-        await configured.waitFor();
+        await missing.waitFor({ state: "hidden" });
         assert.equal(await field.inputValue(), receipt);
         assert.equal((await save(replacement, 200)).businessReceiptEmail, replacement);
         await page.reload();
