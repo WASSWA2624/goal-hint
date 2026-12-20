@@ -10,6 +10,7 @@ import { publicBestSlipPath } from "@/domain/public-best-slip";
 import { SlipCard, SlipCardSummary } from "./slip-card";
 import { createSlipKickoffExpiry } from "./slip-match-observations";
 import { LockedSurface, UnlockButton } from "@/components/members/prediction-unlock";
+import { SlipMatchNumber } from "./slip-match-number";
 import { SlipShareAction } from "./slip-share-action";
 import { GoalHintCodeAction } from "./goal-hint-code-actions";
 
@@ -55,7 +56,8 @@ export function BestSlipCard({ view, day, locale, signedIn = false, codeCount = 
     headerAction={<SlipShareAction publicHref={returnTo} locale={locale} iconOnly={!desktop} />}>
     <MatchCardLayoutContext value={desktop}>
       {open && view.preview?.map(({ fixture, pick }, index) => <MatchCard key={fixture.fixtureId} fixture={fixture} locale={locale}
-        interactive={!desktop} signedIn={signedIn} accessReturnTo={returnTo} position={index + 1} headingLevel={3} lockedPrediction={pick === null} showCopyActions
+        interactive={!desktop} signedIn={signedIn} accessReturnTo={returnTo} {...(desktop ? { desktopDatePrefix: <SlipMatchNumber position={index + 1} locale={locale} /> } : { position: index + 1 })}
+        headingLevel={3} lockedPrediction={pick === null} showCopyActions
         analysisSlug={canonicalMatchSlug(fixture.homeTeam.name, fixture.awayTeam.name)} {...(pick ? { snapshotPick: pick } : {})} />)}
     </MatchCardLayoutContext>
   </SlipCardSummary></LockedSurface>;

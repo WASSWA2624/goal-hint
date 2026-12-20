@@ -13,6 +13,10 @@ export const slipLedgerStyles = css`
   [data-desktop-row] {
     --desktop-columns: var(--review-date-width) var(--gh-size-17_8) var(--review-country-width) var(--review-league-width) minmax(0, 1fr) var(--slip-market-width) var(--gh-size-21) var(--review-status-width);
   }
+  /* The slip ledger pairs probability with the pick, leaving two tracks for a locked leg. */
+  [data-row-unlock] { grid-column: span 2; }
+  [data-centre] [data-clock] { inset-block-start: calc(-1 * var(--gh-spacing-2_25)); }
+  [data-centre]:has([data-clock]) [data-score] { transform: translateY(var(--gh-spacing-0_75)); }
   [data-row-status] { justify-content: flex-end; padding-inline-start: 0; }
   [data-slip-match-number] { inline-size: var(--gh-size-4); text-align: center; color: ${({ theme }) => theme.color.accent.blue.text}; }
   [data-desktop-row][data-numbered-date] { --review-date-width: var(--gh-size-29); }
@@ -21,6 +25,9 @@ export const slipLedgerStyles = css`
     --review-league-width: var(--gh-size-21);
     --review-centre-width: var(--gh-size-12);
     --slip-market-width: clamp(var(--gh-size-36), 14vw, var(--gh-size-56));
+    [data-desktop-row] [data-row-market]:has([data-row-market-label]) {
+      display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gh-spacing-0_5);
+    }
   }
   ${media.desktop} {
     &:has([data-toggle-chevron]) {
@@ -57,6 +64,7 @@ export const BrowseHeader = styled.header`
     display: flex; align-items: center; justify-content: end; gap: var(--gh-spacing-1_5);
     > div { padding: 0; }
   }
+  && [data-slip-card-actions] { flex: none; white-space: nowrap; }
   && [data-slip-card-actions] > button, && [data-share-slip] {
     min-inline-size: var(--form-control-height); min-block-size: var(--form-control-height);
     padding-inline: var(--gh-spacing-2_25); color: ${({ theme }) => theme.color.accent.blue.text};

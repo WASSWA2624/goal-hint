@@ -83,6 +83,7 @@ export type MatchCardProps = {
   headingLevel?: 2 | 3 | 4;
   eagerLogos?: boolean;
   position?: number;
+  desktopDatePrefix?: ReactNode;
   /** The Matches feed uses compact prediction facts and its own kickoff and score layout on phones. */
   phoneFeed?: boolean;
   /** A Matches section supplies this metadata for every card within it. */
@@ -662,7 +663,7 @@ function DesktopCard(props: ComponentProps<typeof DesktopMatchRow>) {
 }
 
 function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, analysisRevision, markets, publishedMarket = false, selectedFamily, locale: requestedLocale,
-  headingLevel = 2, eagerLogos = false, position, phoneFeed = false, feedGrouping, titleNote, offline = false, snapshotPick, lockedPrediction = false,
+  headingLevel = 2, eagerLogos = false, position, desktopDatePrefix, phoneFeed = false, feedGrouping, titleNote, offline = false, snapshotPick, lockedPrediction = false,
   signedIn = false, interactive = true, accessReturnTo, kickoffPassed = false, showCopyActions = phoneFeed && interactive, statusAction,
   hideSuggestedPrediction = false, manualOdds, manualMarketLabel, manualPickLabel, manualProbability }: MatchCardProps) {
   const locale = resolveLocale(requestedLocale);
@@ -801,7 +802,8 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
       {...(hideSuggestedPrediction ? { hideSuggestion: true, hideProbability: true, oddsDescription: manualOddsDescription,
         odds: manualOdds ?? null,
         ...(manualSelectionDetail ? { manualSelectionDetail } : {}) } : {})}
-      {...(position !== undefined ? { position } : {})} {...(titleNote ? { titleNote } : {})}
+      {...(desktopDatePrefix ? { datePrefix: desktopDatePrefix, probabilityInMarket: true } : position !== undefined ? { position } : {})}
+      {...(titleNote ? { titleNote } : {})}
       {...(!offline && interactive && !gated ? { analysisHref: detailHref } : {})}
       {...(unlockAction ? { predictionAction: unlockAction } : {})}
       {...(snapshotPick ? { matchState: "snapshot", savedScore: true } : {})}
@@ -809,9 +811,10 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
       {...(marketDescription ? { marketDescription } : {})}
       market={hideSuggestedPrediction ? null : offline ? <span>Unavailable offline</span> : gated ? null : phoneFeed ? (feedPick ? feedMarket : null)
         : <>
-        {prediction && <span data-market-label aria-hidden="true">{family}:</span>}
+        {prediction && <span data-market-label data-row-market-label={desktopDatePrefix ? "" : undefined} aria-hidden="true">{family}:</span>}
         {pick ? <PickLine as="strong" data-pick-line="" data-pick-label title={publication || undefined}>
-          <span data-pick-selection>{pick}</span>{sourceMarker}{fallbackLabel}
+          {desktopDatePrefix ? <FittedCardText full={pick} probability={inlineProbability} /> : <span data-pick-selection>{pick}</span>}
+          {sourceMarker}{fallbackLabel}
         </PickLine> : abstention ?? <strong data-pick-label data-no-pick={missing ?? undefined}>{noPickLabel}</strong>}
       </>}
       pick={phoneFeed && !offline && !gated ? feedPick
