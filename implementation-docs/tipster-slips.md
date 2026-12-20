@@ -2,6 +2,8 @@
 
 ## Source implementation
 
+The [20 December live-first release](deployment-and-version-control.md#20-december-live-first-slips-rollout) deployed the current browsing, scores and sharing changes to staging and production. The earlier releases below describe coverage at the time of each rollout.
+
 This document describes repository source added by plan 314. The Tipster feature
 and `20261216150000_tipster_slips` migration were deployed to staging and
 production on 17 December 2026 in commit
@@ -11,19 +13,19 @@ The public Tipster page and feed API return HTTP 200 in production. Deployment
 does not verify an authenticated creator, purchase, webhook or payout journey;
 those remain untested in production.
 
-The follow-up performance-filter refinement is deployed to staging and
+The follow-up performance-filter refinement was deployed to staging and
 production at commit `421bfa6880a50c98985a9216b28afc5ef65c3630`, build
 `BHyz8OSolasG9gU4mGpaj`. It replaces the performance period with the shared
 date/range picker and summary cards. Staging passed the hosted Chrome gate.
 Production was activated under the owner's explicit direction while its
 published Best Slips cohort was empty; its populated-feed gate was not run.
 Manual production browser checks verified the responsive tabs and controls,
-and the API returns HTTP 200 for every odds band. Today's Tipster and Goal Hint
-feeds remain empty. The Slips source tabs fill the available width on desktop
+and the API returned HTTP 200 for every odds band. Both feeds were empty during that rollout.
+The Slips source tabs fill the available width on desktop
 and compact screens. Tipster Slips is the default at `/en/slips`; Goal Hint
 Slips is linked at the canonical `/en/slips?source=goalhint` URL.
 
-Public Tipster IDs are deployed to staging and production in commit
+Public Tipster IDs were deployed to staging and production in commit
 `b4d267cc2478e53b2359cda02a4d41cb4e0882b9`, Next build
 `ASEvV9uPJsXxbRBUqvvin`; both databases verified all 110 migrations, including
 `20261217120000_tipster_public_identity`. Staging passed the hosted Chrome
@@ -31,9 +33,9 @@ gate. Production was activated under the owner's explicit direction without
 the populated-feed Best Slips Chrome gate. Post-deploy checks verified the
 default Tipster tab, the Goal Hint tab at `?source=goalhint`, no horizontal
 overflow at 390px, HTTP 200 for all five current odds-band APIs, and the live
-`/r/AA0001` redirect to `/en/slips?source=tipster&tipster=AA0001`. Production
-has one approved Tipster identity (`AA0001`); staging has none. The Tipster
-feed and today's Best Slips archive contain no published rows. Account-bound
+`/r/AA0001` redirect to `/en/slips?source=tipster&tipster=AA0001`. At that release, production had
+one approved Tipster identity (`AA0001`) and staging had none. The Tipster
+feed and Best Slips archive had no published rows. Account-bound
 share controls and a real slip link could not be exercised without a published
 Tipster slip or authenticated creator session. Archive and publisher state
 are separate: this web release generated and published no Goal Hint slips.
