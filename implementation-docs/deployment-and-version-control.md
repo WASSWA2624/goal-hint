@@ -87,6 +87,12 @@ Billing feature availability also depends on the target's stored sales and payme
 
 ## Payment market release gates
 
+**Uganda activation and country search, 20 December 2026.** Both hosts verified commit `c852cd06`, Next build `lHcLrm43KOu-e1xu4Xd8f` and archive SHA-256 `94567656e9d7684e73f715fc394d8a5566357353435f11eea8a60fbd3f019076`. The 113-entry migration inventory was unchanged. An interrupted staging promotion rolled back automatically. The retry completed before production promotion. Both release records matched and both deployment journals cleared. Chrome acceptance, webhook rejection checks, guest checkout protection and delivery of all 12 flag assets passed on both hosts. Local owner tests covered country and currency search, keyboard and touch selection, saving settings and per-country plan pricing in the [admin controls](payments.md#country-controls).
+
+Production stores exactly `UG:registered`, `UG:alternate` and `UG:card`, with three active UGX plans. No other market is enabled. Staging retains the two default ShuleKeeper routes with paid access off and no SMS key. Enabling a live payment method does not verify authorization or settlement.
+
+**Initial rollout.**
+
 On 20 December 2026 staging and production accepted commit `47ed314a` with Next build `C4TrEODO8oHZZuqIO53MV` from the same ZIP (SHA-256 `7c87725c7d1f1d68737a6124d735d8d5340f1a9451030e6a443bed9f43da4fe8`). Both hosts applied the two migrations below and verified the 113-entry ledger. Chrome passed the Matches and Best Slips acceptance checks. The [routing matrix](payments.md#availability) and [audience controls](communications.md#external-links-and-support) are deployed. New methods default to off.
 
 Before cutover, encrypted off-host snapshots of 36 payment-related tables passed isolated MariaDB 11.4.14 restore and migration rehearsals. These are scoped recovery copies. Production comparisons preserved all 1,514 sampled records across payment requests, receipts, access codes, wallet entries, plan and support settings, including 225 pending requests among 526 submissions. Wallet balances matched ledger totals. Staging preserved 54 comparison records. No older record received a foreign currency.
