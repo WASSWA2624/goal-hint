@@ -120,7 +120,7 @@ test("public community visibility and platform links require authorization, pers
   assert.equal(saved.status, "saved");
   assert.equal(state.row.communityVisible, false);
   assert.deepEqual(state.row.communityLinks, links);
-  assert.equal(saved.settings.communityLinks.length, 6);
+  assert.equal(saved.settings.communityLinks.length, 8);
   assert.deepEqual(state.audits[0].details.changes.communityVisible, { from: true, to: false });
   assert.deepEqual(state.audits[0].details.changes.communityLinks.to, links);
   const reloaded = await createSettingsService(database, { environment: null }).current();

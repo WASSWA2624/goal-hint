@@ -17,7 +17,7 @@ import { checkoutLabels, checkoutOpenStatuses, checkoutRequestLabel, type Checko
 import type { PaymentStatus } from "@/domain/payment";
 import { startRequestDeadline } from "@/domain/request-deadline";
 import { formatSubscriptionExpiry } from "@/domain/subscription-expiry";
-import { formatUgx } from "@/domain/subscription-plans";
+import { formatMoney } from "@/domain/payment-markets";
 import { createMessages } from "@/i18n/messages";
 import { AccountFine } from "./account-overview";
 import { AccountRecords } from "./account-records";
@@ -141,15 +141,15 @@ export function AccountPayments({ locale, reports, dashboard, contact, returnTo,
         {direct && !leftDirectDetail && managed?.id === entry.id && entry.request.status === "approved"
           && entry.request.purpose !== "topup" && returnTo && accessActive && <SubscriptionReturn destination={returnTo} />}
         <WizardReview>
-          <div><dt>{entry.request.purpose === "topup" ? "Top-up" : "Package price"}</dt><dd>{formatUgx(entry.request.priceUgx)}</dd></div>
-          {entry.request.walletUgx > 0 && <div><dt>Wallet contribution</dt><dd>{formatUgx(entry.request.walletUgx)}</dd></div>}
-          {entry.request.walletUgx > 0 && entry.request.amountToSend > 0 && <div><dt>Cash due</dt><dd>{formatUgx(entry.request.amountToSend)}</dd></div>}
+          <div><dt>{entry.request.purpose === "topup" ? "Top-up" : "Package price"}</dt><dd>{formatMoney(entry.request.priceUgx, entry.request.currency)}</dd></div>
+          {entry.request.walletUgx > 0 && <div><dt>Wallet contribution</dt><dd>{formatMoney(entry.request.walletUgx, entry.request.currency)}</dd></div>}
+          {entry.request.walletUgx > 0 && entry.request.amountToSend > 0 && <div><dt>Cash due</dt><dd>{formatMoney(entry.request.amountToSend, entry.request.currency)}</dd></div>}
           {entry.request.referralDays > 0 && <div><dt>Earned days</dt><dd>{entry.request.referralDays}</dd></div>}
           {entry.request.reportedUgx > 0 && entry.request.reportedUgx !== entry.request.verifiedUgx
-            && <div><dt>Reported payment</dt><dd>{formatUgx(entry.request.reportedUgx)}</dd></div>}
-          {entry.request.verifiedUgx > 0 && <div><dt>Verified payment</dt><dd>{formatUgx(entry.request.verifiedUgx)}</dd></div>}
+            && <div><dt>Reported payment</dt><dd>{formatMoney(entry.request.reportedUgx, entry.request.currency)}</dd></div>}
+          {entry.request.verifiedUgx > 0 && <div><dt>Verified payment</dt><dd>{formatMoney(entry.request.verifiedUgx, entry.request.currency)}</dd></div>}
           {entry.request.remainingUgx > 0 && ["remaining", "correction"].includes(entry.request.status)
-            && <div><dt>Remaining</dt><dd>{formatUgx(entry.request.remainingUgx)}</dd></div>}
+            && <div><dt>Remaining</dt><dd>{formatMoney(entry.request.remainingUgx, entry.request.currency)}</dd></div>}
           {entry.request.method !== "flw" && entry.request.endsAt
             && <div><dt>Access ends</dt><dd>{formatSubscriptionExpiry(new Date(entry.request.endsAt))}</dd></div>}
         </WizardReview>
@@ -159,7 +159,7 @@ export function AccountPayments({ locale, reports, dashboard, contact, returnTo,
           : <HistoricalReceipts request={entry.request} />}
       </>}
       {!entry.request && <>
-        {entry.report && <p>{formatUgx(entry.report.priceUgx)}</p>}
+        {entry.report && <p>{formatMoney(entry.report.priceUgx, entry.report.currency)}</p>}
         {entry.report?.rejectText && <p>{entry.report.rejectText}</p>}
       </>}
       {entry.request ? <PaymentStatusSupport settings={contact} payment={entry.request} />
@@ -172,7 +172,7 @@ function HistoricalReceipts({ request }: { request: CheckoutRequest }) {
   return request.receipts.length > 0 ? <Stack $gap="sm" data-payment-receipts>
       <h3>Payment receipts</h3>
       {request.receipts.map(receipt => <p key={receipt.id}>
-        {receipt.transactionId} · {formatUgx(receipt.amountUgx)} · {receipt.withdrawn ? "Withdrawn"
+        {receipt.transactionId} · {formatMoney(receipt.amountUgx, request.currency)} · {receipt.withdrawn ? "Withdrawn"
           : receipt.disputed ? "Disputed" : receipt.verified ? "Verified" : "Unverified"}
       </p>)}
     </Stack> : null;

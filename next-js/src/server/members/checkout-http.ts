@@ -45,9 +45,7 @@ export function createCheckoutHandlers(services: MemberServicesSource = getMembe
         case "flutterwave-verify-code": result = await services.checkout.verifyFlutterwaveCode(member!, start(), { challengeId: body.challengeId, code: body.code }); break;
         case "flutterwave-change-number": result = await services.checkout.changeFlutterwaveNumber(member!, body.requestKey); break;
         case "check-flutterwave": result = await services.checkout.checkFlutterwave(member!, id); break;
-        case "start-shulekeeper": result = await services.checkout.startShulekeeper(member!, { selection: body.selection,
-          requestKey: body.requestKey, quoteKey: body.quoteKey, confirmed: body.confirmed === true,
-        }); break;
+        case "start-shulekeeper": result = await services.checkout.startShulekeeper(member!, start()); break;
         case "check-shulekeeper": result = await services.checkout.checkShulekeeper(member!, id); break;
         case "confirm":
           if (Object.hasOwn(body, "proof")) return retired();

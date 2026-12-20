@@ -493,13 +493,19 @@ To remove an optional override, preview and then apply
 `--clear KEY`. Run `npm run env:sync -- --help` for the eligible web settings.
 Keep Flutterwave settings in the private profile for the intended target. Use
 sandbox credentials in development and staging and live credentials in production.
-Flutterwave Uganda Mobile Money uses `GOAL_HINT_FLUTTERWAVE_SECRET_KEY` on the server. The
+Flutterwave v3 card and supported international mobile checkout uses `GOAL_HINT_FLUTTERWAVE_SECRET_KEY` on the server. The
 public and encryption key slots are optional. Treat every slot as
 private. Hosted sync validates the public and secret key mode and requires the
 webhook URL to be the target HTTPS origin with `/api/payments/flutterwave/webhook`.
 It checks that staging and production use different webhook secrets. Configure
 the matching URL and secret in the Flutterwave dashboard for each mode.
 [Flutterwave authentication](https://developer.flutterwave.com/docs/authentication).
+
+Follow the [payment market release gates](../../../implementation-docs/deployment-and-version-control.md#payment-market-release-gates)
+before setting `GOAL_HINT_FLUTTERWAVE_ACCOUNT_ID` and `GOAL_HINT_FLUTTERWAVE_ROUTES`.
+Use the same target-specific sync command with each selected key. A blank local
+value is skipped. Use `--clear GOAL_HINT_FLUTTERWAVE_ROUTES` to suspend all new
+Flutterwave routes while keeping verification and webhook credentials available.
 
 From `next-js/`, preview the relevant profile before applying it. Add `--apply`
 to the command after reviewing the name-only changes.

@@ -55,7 +55,7 @@ async function readState(tx: Prisma.TransactionClient) {
     tx.memberSession.count({ where: { accessCodeId: { in: codeIds } } }),
     tx.paymentNotificationOutbox.count({ where: { targetId: { in: [...paymentIds, ...codeIds] } } }),
     tx.memberNotification.count({ where: { eventKey: { in: notificationKeys(paymentIds, codeIds) } } }),
-    tx.paymentSubmission.groupBy({ by: ["accountId"], where: { accountId: { in: accountIds }, reservationActive: true }, _sum: { walletUgx: true } }),
+    tx.paymentSubmission.groupBy({ by: ["accountId"], where: { accountId: { in: accountIds }, currency: "UGX", reservationActive: true }, _sum: { walletUgx: true } }),
     tx.accessCode.count({ where: { replacedById: { in: codeIds } } }),
     tx.memberReferral.count({ where: { accessCodeId: { in: codeIds } } }),
     tx.accountMove.count({ where: { OR: [{ fromAccountId: { in: creditFixtures.map((fixture) => fixture.accountId) } },

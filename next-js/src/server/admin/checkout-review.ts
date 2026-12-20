@@ -71,7 +71,7 @@ export function createCheckoutReview(database: DatabaseRuntime, now = Date.now) 
     async detail(id: string, includeEvents = true, accountId?: string) {
       return database.query(async tx => {
         const row = await tx.paymentSubmission.findUnique({ where: accountId ? { id_accountId: { id, accountId } } : { id },
-          select: { workflowVersion: true, method: true, claimedAmountUgx: true, revision: true, walletUgx: true,
+          select: { currency: true, workflowVersion: true, method: true, claimedAmountUgx: true, revision: true, walletUgx: true,
           referralDays: true, receivingNumber: true, reservationActive: true, reservationUntil: true, priceUgx: true, status: true } });
         if (!row || row.workflowVersion !== 2) return null;
         const claims = await tx.paymentReceiptClaim.findMany({ where: { submissionId: id }, orderBy: [{ createdAt: "asc" }, { id: "asc" }],

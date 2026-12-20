@@ -1,4 +1,5 @@
 import "server-only";
+import { memberCountry } from "./payment-markets.ts";
 import { trialEndTime } from "../../domain/user-access.ts";
 
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
@@ -67,7 +68,7 @@ export type PaymentApproval = Readonly<{ network: "mtn" | "airtel"; transactionR
 export type ManualGrant = Readonly<{ planId?: string; durationDays?: number; amountReceivedUgx: number; note: string;
   network?: "mtn" | "airtel"; transactionRef?: string }>;
 type ManualGrantTarget = Readonly<{ phone: string }> | Readonly<{ accountId: string; requestId?: string; freeGrant?: { after: string | null } }>;
-type Snapshot = Readonly<{ planId?: string | null; planName: string; durationDays: number; priceUgx: number; extensionDays?: number }>;
+type Snapshot = Readonly<{ country?: string; currency?: string; planId?: string | null; planName: string; durationDays: number; priceUgx: number; extensionDays?: number }>;
 type Creation = Snapshot & Readonly<{ source: string; paymentSubmissionId?: string; amountReceivedUgx?: number; note?: string; termsVersion?: string | null }>;
 type AccessAccount = Pick<MemberAccount, "id" | "phone" | "createdAt" | "trialEligibleAt" | "trialForfeitedAt">;
 type TrialPeriod = Pick<AccessCode, "startsAt" | "endsAt" | "revokedAt">;
@@ -257,7 +258,7 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
     // Without an explicit choice, a report is approved for the plan it names.
     const planId = fields.planId ?? existing?.planId;
     const plan = planId ? await tx.subscriptionPlan.findUnique({ where: { id: planId } }) : null;
-    if (!plan) return invalid("Choose a plan.");
+    if (!plan || plan.country !== "UG") return invalid("Choose a UGX plan.");
     // Keep the offer the member actually paid for. An administrator may explicitly choose another package, but editing
     // a package's price or duration while a report waits cannot silently change the pending purchase.
     const offer = existing?.planId === plan.id ? existing : plan;
@@ -376,7 +377,7 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
           return rollback({ status: "refused", message: "The access schedule changed. Refresh the account before reviewing this grant again." });
         }
         const days = (freeGrant ? input.durationDays ?? plan?.durationDays : plan?.durationDays ?? input.durationDays) ?? 0;
-        if (!validDays(days) || input.planId && !plan) return rollback(invalid());
+        if (!validDays(days) || input.planId && plan?.country !== "UG") return rollback(invalid());
         const grant = await create(tx, account, { source: "manual", planId: plan?.id ?? null,
           planName: plan?.name ?? "Manual", durationDays: days, priceUgx: plan?.priceUgx ?? 0, amountReceivedUgx: input.amountReceivedUgx,
           ...(note ? { note } : {}) },
@@ -474,9 +475,15 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
           { status: { in: [...checkoutOpenStatuses] } }, { receiptClaims: { some: { receipt: { verifiedAt: { not: null }, allocatedSubmissionId: null } } } },
           ...accountIds.map(id => activeHostedCheckoutWhere(id, at)),
         ] } })) return rollback(invalid("Resolve open payment requests and unapplied receipts before changing the account number."));
+        if (await tx.tipsterSlipPurchase.count({ where: { accountId: { in: accountIds }, status: "pending" } }))
+          return rollback(invalid("Resolve pending slip payments before changing the account number."));
         const codes = await tx.accessCode.findMany({ where: { accountId, revokedAt: null, endsAt: { gt: at } } });
         const rewards = codes.filter(code => code.source === "referral");
         const days = remainingDays(codes.filter(code => code.source !== "referral"), at), credit = await lockedCredit(tx, accountId) ?? 0;
+        const foreign = await tx.walletEntry.groupBy({ by: ["currency"], where: { accountId, currency: { not: "UGX" } },
+          _sum: { amountUgx: true } });
+        if (foreign.some(row => row._sum.amountUgx) || credit && memberCountry(destination.phone) !== "UG")
+          return rollback(invalid("Wallet balances cannot move between currencies. Resolve the balance before changing the number."));
         // Reports never change account, so a waiting top-up would be credited to the old number: decide it first.
         if (await tx.paymentSubmission.count({ where: { accountId, purpose: "topup", status: { in: ["pending", "superseded"] } } })) {
           return rollback(invalid("Approve or reject the waiting credit top-up first, so its credit moves too."));
@@ -603,9 +610,9 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
         }
         if (replay?.accessCode) return { status: "created", grant: { ...grantOf(replay.accessCode), credit: { addedUgx: replay.amountUgx, balanceUgx: replay.balanceAfter } } };
         const settings = effectiveSubscriptionSettings(await lockSettings(tx, "member", at), account.paidAccessOverride);
-        if (!subscriptionCheckoutPublished(settings, config?.production === true)) return rollback(refused());
+        if (!subscriptionCheckoutPublished(settings, config?.production === true, "UG")) return rollback(refused());
         const plan = await tx.subscriptionPlan.findUnique({ where: { id: input.planId } });
-        if (!plan?.active) return rollback(invalid("Choose a plan."));
+        if (!plan?.active || plan.country !== "UG" || memberCountry(account.phone) !== "UG") return rollback(invalid("Choose a matching UGX plan."));
         if (!input.accepted && !await acceptedTerms(tx, member, at)) return rollback(invalid("Accept the terms to continue."));
         const balance = await spendableCredit(tx, account.id);
         if (balance === null || balance < plan.priceUgx) return rollback(insufficient());
@@ -645,7 +652,7 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
           || !renewalDue(latest.endsAt, at, walletRules.renewLeadMs, maxLapseMs) || !await salesOpen(tx, account.paidAccessOverride)) return "skipped";
         const plan = await tx.subscriptionPlan.findUnique({ where: { id: account.autoRenewPlanId } });
         const balance = await spendableCredit(tx, accountId);
-        if (!plan?.active || balance === null || balance < plan.priceUgx) return "skipped";
+        if (!plan?.active || plan.country !== "UG" || memberCountry(account.phone) !== "UG" || balance === null || balance < plan.priceUgx) return "skipped";
         // One renewal per period end. If the owner revoked it, the same end is not bought again; the member buys by hand.
         const requestKey = `renewal:${accountId}:${+latest.endsAt}`;
         if (await tx.walletEntry.findUnique({ where: { requestKey }, select: { id: true } })) return "skipped";
@@ -677,7 +684,7 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
         if (input.on) {
           const settings = effectiveSubscriptionSettings(await lockSettings(tx, "member", at), account.paidAccessOverride);
           const plan = await tx.subscriptionPlan.findUnique({ where: { id: input.planId! } });
-          if (!plan?.active || !subscriptionCheckoutPublished(settings, config?.production === true)) return rollback(invalid("Choose a plan to renew."));
+          if (!plan?.active || plan.country !== "UG" || memberCountry(account.phone) !== "UG" || !subscriptionCheckoutPublished(settings, config?.production === true, "UG")) return rollback(invalid("Choose a plan to renew."));
           if (!account.autoRenew && (await spendableCredit(tx, account.id) ?? 0) <= 0) {
             return rollback(insufficient("Add wallet credit to turn on auto-renewal."));
           }
@@ -733,7 +740,7 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
           accountId: true, authenticatedAt: true, passwordResetAt: true, expiresAt: true,
           account: { select: { blockedAt: true, erasedAt: true, createdAt: true, creditUgx: true, autoRenew: true, trialEligibleAt: true,
             trialForfeitedAt: true, trialOverrideDays: true, paidAccessOverride: true,
-            autoRenewPlan: { select: { priceUgx: true, active: true } },
+            autoRenewPlan: { select: { country: true, priceUgx: true, active: true } },
             codes: { where: { OR: [{ revokedAt: null, endsAt: { gt: at } }, { source: "trial" }] }, orderBy: [...latestTrialOrder],
               select: { startsAt: true, endsAt: true, revokedAt: true, source: true } },
             _count: { select: { codes: { where: { revokedAt: null, startsAt: { lte: at }, endsAt: { lte: at } } } } },
@@ -747,7 +754,8 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
         // Renewal also needs open sales and a period end not yet renewed (a renewal the owner revoked is not bought again);
         // those are read only when the rest would renew.
         const end = live.reduce<(typeof live)[number] | null>((latest, code) => !latest || code.endsAt > latest.endsAt ? code : latest, null);
-        const covered = autoRenew && !!autoRenewPlan?.active && creditUgx >= autoRenewPlan.priceUgx && !!end && end.source !== "trial"
+        const covered = autoRenew && !!autoRenewPlan?.active && autoRenewPlan.country === "UG" && memberCountry(member.phone) === "UG"
+          && creditUgx >= autoRenewPlan.priceUgx && !!end && end.source !== "trial"
           && !live.some(code => code.source === "referral");
         const renewsFromCredit = covered && !await tx.walletEntry.findUnique({ where: { requestKey: `renewal:${session.accountId}:${+end.endsAt}` }, select: { id: true } })
           && await salesOpen(tx, paidAccessOverride) && creditUgx - await reservedWalletCredit(tx, session.accountId) >= autoRenewPlan.priceUgx;

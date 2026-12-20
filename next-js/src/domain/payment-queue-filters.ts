@@ -14,7 +14,7 @@ export const paymentStatusLabels = {
 const legacyStatusLabels = { correction: "Correction requested", reconfirm: "Confirmation required", superseded: "Replaced report" } as const;
 export const paymentQueueStatusLabels = { ...paymentStatusLabels, ...legacyStatusLabels };
 export const paymentProviderLabels = { mtn: "MTN MoMo", airtel: "Airtel Money" } as const;
-export const paymentPayerRouteLabels = { registered: "Registered number", alternate: "Another number" } as const satisfies Record<CheckoutPayerRoute, string>;
+export const paymentPayerRouteLabels = { registered: "Registered number", alternate: "Another number", card: "Visa Card" } as const satisfies Record<CheckoutPayerRoute, string>;
 export const maximumPaymentQueuePage = 100_000;
 
 export type PaymentQueueStatus = keyof typeof paymentQueueStatusLabels;

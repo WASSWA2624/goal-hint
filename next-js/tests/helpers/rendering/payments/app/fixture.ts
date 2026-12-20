@@ -82,7 +82,7 @@ export function fixtureServices(scenario = "default"): MemberServices {
     checkout: {
       flutterwaveReady: true,
       flutterwaveMode: "sandbox",
-      async canStartFlutterwave() { return scenario !== "off"; },
+      async canStartExternal() { return scenario !== "off"; },
       async read() { return { availableWalletUgx: Math.max(0, credit?.balanceUgx ?? 0), availableReferralDays: 0,
         requests: [], lastMethod: null, flutterwaveAvailable: true, registeredPayerAvailable: true, alternatePayerAvailable: true,
         maskedRegisteredPhone: "+256 ••• ••• 101" }; },

@@ -7,6 +7,7 @@ import { BellIcon, CalendarIcon, CardIcon, ChartIcon, ChevronRightIcon, ImageIco
 import { AppLoading } from "@/components/navigation/navigation-progress";
 import { filledTableRows, sectionSurface } from "@/components/ui/filled-surfaces";
 import { desktopSectionFrame, SectionHeading } from "@/components/ui/layout";
+import { formatMoney } from "@/domain/payment-markets";
 import { formatUgx } from "@/domain/subscription-plans";
 import type { OwnerOverview } from "@/domain/owner-members";
 import type { FootballCoverage } from "@/domain/football-coverage";
@@ -85,7 +86,8 @@ function SubscriptionSummary({ summary }: { summary: OwnerOverview["subscription
         return <tr key={period}>
           <th scope="row">{label}</th>
           <td>{numberFormat.format(subscribers)}</td>
-          <td>{formatUgx(revenue)}</td>
+          <td>{formatUgx(revenue)}{Object.entries(summary[period].localRevenue ?? {}).map(([currency, units]) =>
+            <div key={currency}>{formatMoney(units, currency)}</div>)}</td>
         </tr>;
       })}</tbody>
     </SubscriptionTable>

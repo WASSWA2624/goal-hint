@@ -6,12 +6,12 @@ import { createCommunityHandler } from "../src/server/members/community-http.ts"
 
 test("new and legacy community settings show all six platforms while preserving explicit hidden links", () => {
   assert.equal(defaultSubscriptionSettings.communityVisible, true);
-  assert.equal(defaultCommunityLinks.length, 6);
-  for (const value of [undefined, null, []]) assert.deepEqual(publicCommunityLinks(value), defaultCommunityLinks);
+  assert.equal(defaultCommunityLinks.length, 8);
+  for (const value of [undefined, null, []]) assert.deepEqual(publicCommunityLinks(value), defaultCommunityLinks.filter(link => link.enabled));
   const legacy = [{ type: "whatsapp-group", url: "https://chat.whatsapp.com/TestInvite", enabled: false },
     { type: "telegram-channel", url: "https://t.me/test_channel", enabled: true }];
   const complete = communityLinksWithDefaults(legacy);
-  assert.equal(complete.length, 6);
+  assert.equal(complete.length, 8);
   assert.deepEqual(complete[0], legacy[0]);
   assert.deepEqual(complete[2], legacy[1]);
   assert.equal(publicCommunityLinks(legacy).some(link => link.type === "whatsapp-group"), false);
@@ -24,6 +24,8 @@ test("new and legacy community settings show all six platforms while preserving 
 
 test("platform fields accept copied invitation/profile links and refuse other platforms, redirects and unsafe paths", () => {
   const accepted = [
+    ["facebook", "https://www.facebook.com/groups/support"],
+    ["youtube", "https://www.youtube.com/@example"],
     ["whatsapp-group", "https://chat.whatsapp.com/TestInvite?mode=ac_t"],
     ["whatsapp-channel", "https://www.whatsapp.com/channel/TestChannel"],
     ["telegram-channel", "https://t.me/test_channel"],
@@ -55,7 +57,7 @@ test("the public community endpoint serves defaults without authentication and n
   const response = await GET();
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
-  assert.deepEqual(await response.json(), { visible: true, links: defaultCommunityLinks, reminderVersion: "12:7:3" });
+  assert.deepEqual(await response.json(), { visible: true, links: defaultCommunityLinks.filter(link => link.enabled), reminderVersion: "12:7:3" });
   state.settings.communityLinks = communityLinksWithDefaults([{ type: "x", url: "https://x.com/test_profile", enabled: false }]);
   const visible = await (await GET()).json();
   assert.equal(visible.links.length, 5);

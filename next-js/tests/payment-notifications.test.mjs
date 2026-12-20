@@ -13,7 +13,7 @@ const owner = "synthetic-owner";
 /** A transactional store for exercising production payment services without MySQL or provider credentials. */
 function fixture() {
   const account = { id: randomUUID(), phone: "256700000111", phoneVerifiedAt: new Date(instant), blockedAt: null, erasedAt: null, trialRequestedAt: new Date(instant), trialDismissedAt: null };
-  const plan = { id: randomUUID(), name: "Weekly", durationDays: 7, priceUgx: 5000, active: true };
+  const plan = { id: randomUUID(), country: "UG", currency: "UGX", name: "Weekly", durationDays: 7, priceUgx: 5000, active: true };
   let state = { memberAccount: [account], subscriptionPlan: [plan], paymentSubmission: [], paymentReceipt: [], accessCode: [], ownerAuditEvent: [], memberSession: [], paymentScreenshot: [], walletEntry: [], paymentNotificationOutbox: [],
     subscriptionSettings: [{ ...defaultSubscriptionSettings, id: 1, updatedAt: new Date(instant) }] };
   let committed = structuredClone(state), tail = Promise.resolve(), transactions = 0, abortCommit = null;

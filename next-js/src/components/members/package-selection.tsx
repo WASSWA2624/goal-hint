@@ -5,7 +5,8 @@ import { Button } from "@/components/ui/controls";
 import { controlHeight, controlRow } from "@/components/ui/control-layout";
 import { CheckIcon, ChevronRightIcon } from "@/components/ui/icons";
 import { VisuallyHidden } from "@/components/ui/visually-hidden";
-import { formatPlanLength, formatUgx, type SubscriptionPlanView } from "@/domain/subscription-plans";
+import { formatMoney } from "@/domain/payment-markets";
+import { formatPlanLength, type SubscriptionPlanView } from "@/domain/subscription-plans";
 import { media } from "@/styles/theme";
 
 const Selection = styled.div`
@@ -141,7 +142,7 @@ export function PackageSelection({ plans, selectedPlanId, disabled, onSelect, on
         const selected = plan.id === selectedPlanId;
         const content = <>
           <PackageDetails><strong>{plan.name}</strong><small>{formatPlanLength(plan.durationDays)}</small></PackageDetails>
-          <Price><small>UGX</small><span>{formatUgx(plan.priceUgx).slice(4)}</span></Price>
+          <Price><small>{plan.currency ?? "UGX"}</small><span>{formatMoney(plan.priceUgx, plan.currency).slice(4)}</span></Price>
         </>;
         return onContinue ? <Package key={plan.id} data-selected={selected}>
           <input type="radio" name="checkout-package" value={plan.id} checked={selected}
@@ -155,7 +156,7 @@ export function PackageSelection({ plans, selectedPlanId, disabled, onSelect, on
     {onContinue && <Footer>
       <Summary aria-live="polite">{selectedPlan ? <>
         <span><span>Selected package</span><strong>{selectedPlan.name} · {formatPlanLength(selectedPlan.durationDays)}</strong></span>
-        <strong>{formatUgx(selectedPlan.priceUgx)}</strong>
+        <strong>{formatMoney(selectedPlan.priceUgx, selectedPlan.currency)}</strong>
       </> : <span>Select a package to continue.</span>}</Summary>
       <Button type="button" disabled={disabled || !selectedPlan} onClick={onContinue}>Continue to Pay<ChevronRightIcon /></Button>
     </Footer>}

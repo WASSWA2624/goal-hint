@@ -6,7 +6,8 @@ import { PlusIcon } from "@/components/ui/icons";
 import { Stack } from "@/components/ui/layout";
 import { accountPaymentHref, walletTopUpHref } from "@/domain/account-navigation";
 import type { SubscriptionPlanView } from "@/domain/subscription-plans";
-import { formatCredit, type CreditView } from "@/domain/wallet";
+import { formatMoney } from "@/domain/payment-markets";
+import { type CreditView } from "@/domain/wallet";
 import { createMessages } from "@/i18n/messages";
 import { AccountFine } from "./account-overview";
 import { AccountPanel } from "./account-workspace";
@@ -31,10 +32,10 @@ export function AccountWallet({ locale, credit, topUpPaymentId, returnTo, topUpO
       </ButtonLink>}>
       <Stack $gap="sm">
         {credit ? <>
-          <Balance>{formatCredit(credit.balanceUgx)}</Balance>
+          <Balance>{formatMoney(credit.balanceUgx, credit.currency)}</Balance>
           {credit.balanceUgx < 0 && <AccountFine>{m.text("credit.negative")}</AccountFine>}
           {credit.balanceUgx > credit.availableBalanceUgx &&
-            <AccountFine>{m.text("wallet.availableBalance", { amount: formatCredit(credit.availableBalanceUgx) })}</AccountFine>}
+            <AccountFine>{m.text("wallet.availableBalance", { amount: formatMoney(credit.availableBalanceUgx, credit.currency) })}</AccountFine>}
         </> : <AccountFine role="status">{m.text("wallet.unavailable")}</AccountFine>}
         <AccountFine>{m.text("wallet.noWithdrawals")}</AccountFine>
         {!topUpOpen && <AccountFine>{m.text("wallet.topUpUnavailable")}</AccountFine>}
@@ -45,7 +46,7 @@ export function AccountWallet({ locale, credit, topUpPaymentId, returnTo, topUpO
     </div>}
     {credit && <>
       <AccountPanel title={m.text("wallet.autoRenewal")} data-wallet-auto-renewal>
-        <WalletAutoRenewal locale={locale} credit={credit} plans={plans} salesOpen={salesOpen} acceptedTerms={acceptedTerms} active={active} />
+        {credit.currency && credit.currency !== "UGX" ? <AccountFine>Automatic renewal is available for UGX plans only.</AccountFine> : <WalletAutoRenewal locale={locale} credit={credit} plans={plans} salesOpen={salesOpen} acceptedTerms={acceptedTerms} active={active} />}
       </AccountPanel>
       <WalletHistory locale={locale} credit={credit} />
     </>}

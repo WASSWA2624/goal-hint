@@ -1,5 +1,6 @@
 import "server-only";
 
+import { isCountry, markets, type Country } from "../../domain/payment-markets.ts";
 import { randomUUID } from "node:crypto";
 import { parsePlanFields, type PlanFields, type PlanUsage, type SubscriptionPlanView } from "../../domain/subscription-plans.ts";
 import { auditTextErrors, writeOwnerAudit } from "../admin/audit.ts";
@@ -23,7 +24,8 @@ export type PlanOutcome =
 export type PlanUsageOutcome = Readonly<{ status: "usage"; usage: PlanUsage }> | Readonly<{ status: "not-found" }>;
 
 export function planView(row: PlanRow): SubscriptionPlanView {
-  return Object.freeze({ id: row.id, name: row.name, durationDays: row.durationDays, priceUgx: row.priceUgx, active: row.active,
+  if (!isCountry(row.country) || markets[row.country].currency !== row.currency) throw new Error("Invalid plan currency");
+  return Object.freeze({ id: row.id, country: row.country, currency: row.currency, name: row.name, durationDays: row.durationDays, priceUgx: row.priceUgx, active: row.active,
     sortOrder: row.sortOrder, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() });
 }
 
@@ -32,6 +34,7 @@ const listOrder = [{ sortOrder: "asc" }, { createdAt: "asc" }, { id: "asc" }] as
 const isPlanId = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f-]{36}$/u.test(value);
 
 export function createPlansService(database: DatabaseRuntime, { now = Date.now }: { now?: () => number } = {}) {
+  const duplicate = { status: "invalid", errors: { name: "This plan name already exists for the country." } } as const;
   const all = async (client: Pick<Prisma.TransactionClient, "subscriptionPlan">) =>
     (await client.subscriptionPlan.findMany({ orderBy: [...listOrder] })).map(planView);
   /** Locks one plan for the rest of the transaction; null when it does not exist. */
@@ -52,6 +55,12 @@ export function createPlansService(database: DatabaseRuntime, { now = Date.now }
     /** Every plan, active or not, in the owner's order. */
     list(): Promise<readonly SubscriptionPlanView[]> {
       return database.query(all);
+    },
+
+    async activeFor(country: Country): Promise<readonly SubscriptionPlanView[]> {
+      return database.query(async tx => (await tx.subscriptionPlan.findMany({
+        where: { active: true, country, currency: markets[country].currency }, orderBy: [...listOrder],
+      })).map(planView));
     },
 
     /** Confirmation preview only; deletion rechecks these references under the plan's exclusive lock. */
@@ -77,7 +86,7 @@ export function createPlansService(database: DatabaseRuntime, { now = Date.now }
         if (usage.payments || usage.accessCodes || usage.autoRenewals) return rollback({ status: "in-use", usage });
         await tx.subscriptionPlan.delete({ where: { id } });
         await writeOwnerAudit(tx, { at, actor, action: "plan_deleted", targetType: "plan", targetId: id,
-          details: { name: plan.name, durationDays: plan.durationDays, priceUgx: plan.priceUgx, active: plan.active } });
+          details: { country: plan.country, currency: plan.currency, name: plan.name, durationDays: plan.durationDays, priceUgx: plan.priceUgx, active: plan.active } });
         return { status: "saved", plans: await all(tx) };
       });
     },
@@ -90,12 +99,14 @@ export function createPlansService(database: DatabaseRuntime, { now = Date.now }
       const unsafe = auditTextErrors(fields);
       if (unsafe) return { status: "invalid", errors: unsafe };
       const at = new Date(now());
-      return database.transaction(async (tx) => {
+      return database.transaction(async (tx): Promise<PlanOutcome> => {
+        await lockSettings(tx, actor, at);
+        if (await tx.subscriptionPlan.findFirst({ where: { country: fields.country ?? "UG", name: fields.name } })) return duplicate;
         const { _max } = await tx.subscriptionPlan.aggregate({ _max: { sortOrder: true } });
         const plan = await tx.subscriptionPlan.create({ data: { id: randomUUID(), ...fields, active: true,
           sortOrder: (_max.sortOrder ?? -1) + 1, createdAt: at, updatedAt: at } });
         await writeOwnerAudit(tx, { at, actor, action: "plan_created", targetType: "plan", targetId: plan.id,
-          details: { name: plan.name, durationDays: plan.durationDays, priceUgx: plan.priceUgx } });
+          details: { country: plan.country, currency: plan.currency, name: plan.name, durationDays: plan.durationDays, priceUgx: plan.priceUgx } });
         return { status: "saved", plans: await all(tx) };
       }, transactionOptions);
     },
@@ -109,8 +120,19 @@ export function createPlansService(database: DatabaseRuntime, { now = Date.now }
       if (unsafe) return { status: "invalid", errors: unsafe };
       const at = new Date(now());
       return database.transaction(async (tx): Promise<PlanOutcome> => {
+        await lockSettings(tx, actor, at);
         const plan = await lockPlan(tx, id);
         if (!plan) return { status: "not-found" };
+        const country = parsed.fields.country ?? plan.country, name = parsed.fields.name ?? plan.name;
+        if (plan.country !== "UG" && parsed.fields.priceUgx !== undefined && !parsed.fields.country)
+          return { status: "invalid", errors: { country: "Include the local currency and price." } };
+        if (country !== plan.country) {
+          const usage = await usageOf(tx, id);
+          if (usage.payments || usage.accessCodes || usage.autoRenewals)
+            return { status: "invalid", errors: { country: "Create a new plan for another country. This one has history." } };
+        }
+        if ((name !== plan.name || country !== plan.country) && await tx.subscriptionPlan.findFirst({ where: { country, name, id: { not: id } } }))
+          return duplicate;
         const changed = (Object.keys(parsed.fields) as (keyof PlanFields)[]).filter((key) => parsed.fields[key] !== plan[key]);
         if (changed.length === 0) return { status: "saved", plans: await all(tx) };
         await tx.subscriptionPlan.update({ where: { id }, data: { ...parsed.fields, updatedAt: at } });

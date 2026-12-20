@@ -88,7 +88,7 @@ export function createUsers(database: DatabaseRuntime, now = Date.now, config?: 
         const [access, codes, submissions, devices, wallet] = await Promise.all([
           workspace ? readUserAccessSummary(tx, account, at).catch(() => undefined) : undefined,
           workspace ? [] : createPaymentReview(database, now).codes("", "all", id),
-          workspace ? [] : tx.paymentSubmission.findMany({ where: { accountId: id }, orderBy: { submittedAt: "desc" }, take: 100, select: { id: true, reference: true, status: true, purpose: true, planName: true, claimedAmountUgx: true, amountReceivedUgx: true, submittedAt: true } }),
+          workspace ? [] : tx.paymentSubmission.findMany({ where: { accountId: id }, orderBy: { submittedAt: "desc" }, take: 100, select: { id: true, reference: true, status: true, purpose: true, planName: true, currency: true, claimedAmountUgx: true, amountReceivedUgx: true, submittedAt: true } }),
           tx.memberSession.findMany({ where: activeMemberSessionsWhere(id, at),
             select: { tokenHash: true, createdAt: true, lastSeenAt: true, expiresAt: true }, orderBy: [{ lastSeenAt: "desc" }, { tokenHash: "asc" }] }),
           workspace ? [] : walletHistory(tx, id, 100),
@@ -145,7 +145,7 @@ export function createUsers(database: DatabaseRuntime, now = Date.now, config?: 
             break;
           case "erase": {
             const pendingCheckout = await tx.paymentSubmission.findFirst({ where: activeHostedCheckoutWhere(id, at), select: { id: true } });
-            if (pendingCheckout) return rollback({ status: "refused", message: "Resolve the pending provider payment before erasing this account." });
+            if (pendingCheckout || await tx.tipsterSlipPurchase.count({ where: { accountId: id, status: "pending" } })) return rollback({ status: "refused", message: "Resolve the pending provider payment before erasing this account." });
             await tx.paymentSubmission.updateMany({ where: { accountId: id, reservationActive: true }, data: { reservationActive: false, status: "cancelled" } });
             await tx.paymentReceiptEvidence.updateMany({ where: { claim: { submission: { accountId: id } } }, data: { image: null } });
             await tx.checkoutPayerChallenge.deleteMany({ where: { OR: [{ accountId: id }, ...(account.phone ? [{ phone: account.phone }] : [])] } });
@@ -169,6 +169,10 @@ export function createUsers(database: DatabaseRuntime, now = Date.now, config?: 
             deleted = (await tx.memberSession.deleteMany({ where: { accountId: id } })).count;
             // Credit is non-refundable and an erased account can never sign in to spend it, so a positive balance is forfeited;
             // the ledger keeps its amounts for accounting (it holds no personal data). A debt stays recorded.
+            const foreign = await tx.walletEntry.groupBy({ by: ["currency"], where: { accountId: id, currency: { not: "UGX" } },
+              _sum: { amountUgx: true } });
+            if (foreign.some(row => row._sum.amountUgx))
+              return rollback({ status: "refused", message: "Resolve local wallet balances before erasing this account." });
             const credit = await lockedCredit(tx, id) ?? 0;
             if (credit > 0) {
               const entry = await appendWalletEntry(tx, id, { kind: "adjustment", amountUgx: -credit, actor: "admin", at, note: "Forfeited when the account was erased" });

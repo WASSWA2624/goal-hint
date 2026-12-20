@@ -11,7 +11,7 @@ type Receipt = { id: string; provider: string; transactionId: string; verifiedAt
   amountUgx: number | null; disputed: boolean; senderPhone: string | null; recipient: string | null;
   allocatedSubmissionId: string | null; intendedSubmissionId: string | null; receivedAt: string | null;
   claims: { submissionId: string; submission: { reference: string; accountId: string } }[] };
-export type CheckoutReviewDetail = { method?: string | null; revision: number; status: string; walletUgx: number; referralDays: number; receivingNumber: string | null;
+export type CheckoutReviewDetail = { currency?: string; method?: string | null; revision: number; status: string; walletUgx: number; referralDays: number; receivingNumber: string | null;
   reservationActive: boolean; reservationUntil: string | null; amountToSend: number; remainingUgx: number; excessUgx: number; verifiedUgx: number;
   events?: { id: string; action: string; actor: string; reason: string | null; createdAt: string }[];
   claims: { id: string; receipt: Receipt; amountUgx: number; payerPhone: string | null; paidAt: string; original: unknown; corrections: unknown; imageSha256: string | null; withdrawn: boolean; purgedAt: string | null;

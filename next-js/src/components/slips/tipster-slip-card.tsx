@@ -9,6 +9,7 @@ import { Stack } from "@/components/ui/layout";
 import { SlipShareAction } from "./slip-share-action";
 import { useDesktopLayout } from "@/components/ui/use-desktop-layout";
 import { AppLoading } from "@/components/navigation/navigation-progress";
+import { validFlutterwaveCheckoutUrl } from "@/domain/flutterwave-checkout";
 import type { SlipStatus } from "@/domain/slip-status";
 import { memberAuthPath } from "@/domain/member-navigation";
 import { bestSlipsHref } from "@/domain/navigation";
@@ -28,7 +29,7 @@ export type TipsterCardData = {
   canManageCodes: boolean; codeCount?: number | null;
 };
 type Detail = TipsterCardData & { selections: TipsterSlipSelectionView[] | null; codes: SlipBookmakerCodeView[] | null };
-type Payment = { message?: string; status?: string; checkoutUrl?: string | null };
+type Payment = { challengeId?: string; maskedPhone?: string; message?: string; status?: string; checkoutUrl?: string | null };
 const money = (value: number) => "UGX " + new Intl.NumberFormat("en-UG", { maximumFractionDigits: 0 }).format(value);
 
 export async function readTipsterSlip(code: string, signal?: AbortSignal, summary = false): Promise<Detail> {
@@ -69,6 +70,9 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
   const desktop = useDesktopLayout();
   const [detail, setDetail] = useState<Detail | null>(null), [expanded, setExpanded] = useState(restoreOpen || target);
   const [payment, setPayment] = useState(false), [codes, setCodes] = useState<"copy" | "manage" | null>(null);
+  const [resume, setResume] = useState<string | null>(null);
+  const [methods, setMethods] = useState<string[]>([]);
+  const [challenge, setChallenge] = useState<{ id: string; key: string; phone: string } | null>(null);
   const [payer, setPayer] = useState("registered"), [busy, setBusy] = useState(false), [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const request = useRef<AbortController | null>(null);
@@ -113,15 +117,39 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
     const fresh = await loadDetail();
     if (fresh && !fresh.locked && (mode === "copy" ? fresh.codes?.length : fresh.canManageCodes)) setCodes(mode);
   }
+  async function openPayment() {
+    setError(null);
+    setChallenge(null);
+    setResume(null);
+    if (card.paymentStatus === "pending") { setPayment(true); return; }
+    setBusy(true);
+    try {
+      const response = await fetch("/api/account/tipster?scope=payment-options", { cache: "no-store" });
+      if (!response.ok) throw new Error();
+      const options = await response.json();
+      const available = [options.registeredPayerAvailable && "registered", options.alternatePayerAvailable && "alternate",
+        options.cardAvailable && "card"].filter(Boolean);
+      setMethods(available);
+      setPayer(available[0] ?? "");
+      setPayment(true);
+    } catch { setError("Payment options are temporarily unavailable."); }
+    finally { setBusy(false); }
+  }
   async function buy(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
     setBusy(true); setError(null);
     const fields = new FormData(event.currentTarget);
     try {
-      const result = await postAction({ action: "buy-slip", code: slip.code, requestKey: crypto.randomUUID(), payerRoute: payer,
-        ...(payer === "alternate" ? { alternatePhone: fields.get("alternatePhone") } : {}), confirmed: fields.get("confirm") === "on" });
-      if (result.checkoutUrl) { window.location.assign(result.checkoutUrl); return; }
+      const requestKey = challenge?.key ?? crypto.randomUUID();
+      if (payer === "alternate" && !challenge) {
+        const sent = await postAction({ action: "slip-code", requestKey, code: slip.code, alternatePhone: fields.get("alternatePhone") });
+        if (sent.challengeId) setChallenge({ id: sent.challengeId, key: requestKey, phone: sent.maskedPhone ?? "" });
+        return;
+      }
+      const result = await postAction({ action: "buy-slip", code: slip.code, requestKey, payerRoute: payer,
+        ...(challenge && { challengeId: challenge.id, otp: fields.get("otp") }), confirmed: fields.get("confirm") === "on" });
+      if (result.checkoutUrl && validFlutterwaveCheckoutUrl(result.checkoutUrl)) { window.location.assign(result.checkoutUrl); return; }
       const fresh = await loadDetail();
       if (fresh && !fresh.locked) { setPayment(false); toggle(true); onRefresh(); }
     } catch (issue) { setError(issue instanceof Error ? issue.message : "Unable to begin this payment."); }
@@ -130,7 +158,9 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
   async function checkPayment() {
     setBusy(true); setError(null);
     try {
-      await postAction({ action: "check-purchase", code: slip.code });
+      const result = await postAction({ action: "check-purchase", code: slip.code });
+      setResume(result.checkoutUrl && validFlutterwaveCheckoutUrl(result.checkoutUrl) ? result.checkoutUrl : null);
+      if (result.status === "failed") { setPayment(false); onRefresh(); }
       const fresh = await loadDetail();
       if (fresh && !fresh.locked) { setPayment(false); toggle(true); onRefresh(); }
     } catch (issue) { setError(issue instanceof Error ? issue.message : "Unable to check payment status."); }
@@ -141,7 +171,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
   const review = card.paymentStatus === "pending";
   const messages = createMessages(locale);
   const action = card.locked
-    ? signedIn && (card.purchaseRequired || review) ? <Button type="button" onClick={() => { setError(null); setPayment(true); }}>
+    ? signedIn && (card.purchaseRequired || review) ? <Button type="button" disabled={busy} onClick={() => void openPayment()}>
       <LockIcon />{review ? "Payment Under Review" : "Unlock Slip – " + money(card.priceUgx)}</Button>
       : <ButtonLink href={memberAuthPath("login", shareHref)}><LockIcon />{messages.text(card.priceUgx
         ? "tipsterSlips.loginToUnlock" : "tipsterSlips.loginToViewFree")}</ButtonLink>
@@ -173,15 +203,21 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
     {payment && <CriteriaDialog id={paymentId} open locale={locale} title={review ? "Payment Under Review" : "Unlock Slip"}
       closeLabel="Close payment" onCancel={() => { if (!busy) { setPayment(false); setError(null); } }} busy={busy} hideFooter footer={null}>
       {review ? <Stack $gap="sm"><p role="status">Waiting for provider confirmation.</p>
+        {resume && <Button type="button" disabled={busy} onClick={() => window.location.assign(resume)}>Resume payment</Button>}
         <Button type="button" disabled={busy} onClick={() => void checkPayment()}>{busy ? "Checking…" : "Check payment status"}</Button>
-      </Stack> : <form onSubmit={buy}><Stack $gap="sm">
-        <PaymentRoutes><legend>Pay with</legend>
-          <label><input type="radio" name="payerRoute" checked={payer === "registered"} onChange={() => setPayer("registered")} />Registered account phone</label>
-          <label><input type="radio" name="payerRoute" checked={payer === "alternate"} onChange={() => setPayer("alternate")} />Another phone number</label>
-        </PaymentRoutes>
-        {payer === "alternate" && <TextInput name="alternatePhone" label="Mobile Money phone" type="tel" inputMode="tel" autoComplete="tel" required />}
+      </Stack> : !methods.length ? <p role="status">This UGX slip is unavailable for your registered number or payment method.</p> : <form onSubmit={buy}><Stack $gap="sm">
+        {challenge ? <>
+          <TextInput name="otp" label={`SMS code for phone ${challenge.phone}`} inputMode="numeric" autoComplete="one-time-code" required />
+          <Button type="button" variant="secondary" disabled={busy} onClick={() => setChallenge(null)}>Change number</Button>
+        </> : <>
+          <PaymentRoutes disabled={busy}><legend>Pay with</legend>
+            {methods.map(method => <label key={method}><input type="radio" name="payerRoute" checked={payer === method}
+              onChange={() => setPayer(method)} />{method === "card" ? "Visa Card" : method === "alternate" ? "Another number" : "Goal Hint registered number"}</label>)}
+          </PaymentRoutes>
+          {payer === "alternate" && <TextInput name="alternatePhone" label="Mobile Money phone" type="tel" inputMode="tel" autoComplete="tel" required />}
+        </>}
         <label><input type="checkbox" name="confirm" required /> I have reviewed the purchase and agree to the <TextLink href="/en/terms">Terms</TextLink>.</label>
-        <Button type="submit" disabled={busy}>{busy ? "Opening secure checkout…" : "Pay " + money(card.priceUgx)}</Button>
+        <Button type="submit" disabled={busy}>{payer === "alternate" && !challenge ? "Send SMS code" : "Pay " + money(card.priceUgx)}</Button>
       </Stack></form>}
       {error && <p role="alert">{error}</p>}
     </CriteriaDialog>}

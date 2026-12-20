@@ -23,6 +23,7 @@ export function createTipsterAccountHandlers(services: MemberServicesSource = ge
       try {
         const scope = new URL(request.url).searchParams.get("scope");
         const query = new URL(request.url).searchParams;
+        if (scope === "payment-options") return json(await resolved.tipsters.paymentOptions(member!));
         if (scope === "application") return json(await resolved.tipsters.readApplication(member!.accountId));
         if (scope === "purchases") return json({ purchases: await resolved.tipsters.purchasedSlips(member!) });
         if (scope === "bookmakers") return json({ items: await resolved.tipsters.searchBookmakers(member!.accountId, query.get("q") ?? "") });
@@ -46,7 +47,7 @@ export function createTipsterAccountHandlers(services: MemberServicesSource = ge
         return json({ message: error instanceof BodyDeadlineError ? "The request timed out." : "Send a valid JSON object." },
           error instanceof BodyDeadlineError ? 408 : 400);
       }
-      if (body.action === "buy-slip" && resolved.checkout && !await resolved.checkout.allow(member!, clientAddress(request.headers)))
+      if ((body.action === "buy-slip" || body.action === "slip-code") && resolved.checkout && !await resolved.checkout.allow(member!, clientAddress(request.headers)))
         return json({ message: "Too many checkout attempts. Try later." }, 429);
       try {
         switch (body.action) {
@@ -61,8 +62,14 @@ export function createTipsterAccountHandlers(services: MemberServicesSource = ge
           case "delete-draft": return json(await resolved.tipsters.deleteDraft(member!, String(body.id ?? "")));
           case "request-payout": return json(await resolved.tipsters.requestPayout(member!, body.amountUgx));
           case "check-purchase": return json(await resolved.tipsters.checkPurchase(member!, String(body.code ?? "")));
+          case "slip-code": {
+            if (!resolved.checkout || typeof body.code !== "string" || typeof body.requestKey !== "string"
+              || !(await resolved.tipsters.paymentOptions(member!)).alternatePayerAvailable) return json({ message: "Invalid request." }, 400);
+            const result = await resolved.checkout.sendSlipCode(member!, body.requestKey, body.code, body.alternatePhone);
+            return result.ok ? json(result.value) : json({ message: result.message }, 400);
+          }
           case "buy-slip": return json(await resolved.tipsters.purchaseSlip(member!, { code: body.code, requestKey: body.requestKey,
-            payerRoute: body.payerRoute, alternatePhone: body.alternatePhone, confirmed: body.confirmed === true,
+            payerRoute: body.payerRoute, challengeId: body.challengeId, otp: body.otp, confirmed: body.confirmed === true,
             origin: flutterwaveCheckoutOrigin(request, resolved.checkout?.flutterwaveMode ?? null, resolved.checkout?.flutterwaveHostedOrigin) }));
           default: return json({ message: "Unknown tipster action." }, 400);
         }

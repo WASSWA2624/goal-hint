@@ -31,7 +31,13 @@ import type { MemberIdentity } from "../members/member-sessions.ts";
 import { DatabaseBusinessError, type DatabaseRuntime } from "../database/client.ts";
 import { Prisma, type TipsterSettings as TipsterSettingsRow } from "../generated/prisma/client.ts";
 import type { AnalyticsConfig } from "../analytics/analytics-config.ts";
-import { flutterwaveReference, flutterwaveTransactionId, FlutterwaveStartRefused, validFlutterwaveCheckoutUrl, type FlutterwaveClient } from "../members/flutterwave.ts";
+import { checkoutPayerRoute } from "../../domain/checkout.ts";
+import { hasPublicPhoneSupport } from "../../domain/support-contacts.ts";
+import { settingsServiceFor } from "../members/settings.ts";
+import { memberCountry, paymentProvider, payerOptions, type MarketConfig } from "../members/payment-markets.ts";
+import { shulekeeperReceiptKey, type Checkout } from "../members/checkout.ts";
+import { shulekeeperTransactionId, type ShulekeeperClient, type ShulekeeperPayment } from "../members/shulekeeper.ts";
+import { flutterwaveSessionMinutes, matchesFlutterwaveIntent, flutterwaveReference, flutterwaveTransactionId, FlutterwaveStartRefused, validFlutterwaveCheckoutUrl, type FlutterwaveClient } from "../members/flutterwave.ts";
 import { flutterwaveReturnUrl } from "../members/flutterwave-navigation.ts";
 import { lockMemberAccount } from "../members/access-codes.ts";
 import { forecastEmbargoRunIds } from "../matches/forecast-embargo.ts";
@@ -293,8 +299,9 @@ async function profilePerformance(tx: Tx, profileIds: readonly string[], at: num
   return metrics;
 }
 
-export function createTipsterService(database: DatabaseRuntime, { now = Date.now, flutterwave, config, receiptEmail }:
-  { now?: () => number; flutterwave?: { client: FlutterwaveClient; checkoutReady: boolean; mode: FlutterwaveMode; hostedOrigin?: string | null };
+export function createTipsterService(database: DatabaseRuntime, { now = Date.now, flutterwave, shulekeeper, checkout, config, receiptEmail }:
+  { now?: () => number; checkout?: Checkout; shulekeeper?: { client: ShulekeeperClient; checkoutReady: boolean; mode?: FlutterwaveMode };
+    flutterwave?: { markets?: MarketConfig; client: FlutterwaveClient; checkoutReady: boolean; mode: FlutterwaveMode; hostedOrigin?: string | null };
     config?: Pick<AnalyticsConfig, "key" | "production">; receiptEmail?: () => Promise<string | null> } = {}) {
   async function submitApplication(member: MemberIdentity, input: unknown) {
     const details = normalizedApplication(input);
@@ -917,27 +924,49 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     }, { isolationLevel: "RepeatableRead" });
   }
 
-  async function purchaseSlip(member: MemberIdentity, input: { code: unknown; requestKey: unknown; payerRoute: unknown; alternatePhone?: unknown;
-    confirmed: boolean; origin: string | null }) {
-    if (!flutterwave?.checkoutReady || !config || !receiptEmail || !input.origin) throw new TipsterError("unavailable", "Tipster checkout is unavailable.");
+  async function slipProviders(email: string | null) {
+    const live = shulekeeper?.mode === "live" || flutterwave?.mode === "live";
+    const settings = live ? (await settingsServiceFor(database).currentFresh()).settings : null;
+    const support = !!settings && hasPublicPhoneSupport(settings, "UG");
+    return { shulekeeper: !!shulekeeper?.checkoutReady && (shulekeeper.mode !== "live" || support), sms: !!checkout?.smsReady(),
+      flutterwave: !!email && !!flutterwave?.checkoutReady && (flutterwave.mode !== "live" || support),
+      ...(flutterwave?.markets && { config: flutterwave.markets }) };
+  }
+
+  // Publication, seller balances and payout instructions are still exclusively UGX.
+  async function paymentOptions(member: MemberIdentity) {
+    const country = memberCountry(member.phone);
+    return payerOptions(country === "UG" ? country : null, await slipProviders(validBusinessReceiptEmail(await receiptEmail?.().catch(() => null))));
+  }
+
+  function resumableLink(row: { checkoutUrl: string | null; status: string; createdAt: Date; checkoutProvider: string }) {
+    return flutterwave && row.checkoutProvider === "flutterwave" && row.status === "pending" && row.checkoutUrl
+      && now() < +row.createdAt + flutterwaveSessionMinutes * 60_000 && validFlutterwaveCheckoutUrl(row.checkoutUrl, flutterwave.mode)
+      ? row.checkoutUrl : null;
+  }
+
+  async function purchaseSlip(member: MemberIdentity, input: { code: unknown; requestKey: unknown; payerRoute: unknown;
+    challengeId?: unknown; otp?: unknown; confirmed: boolean; origin: string | null }) {
     const code = typeof input.code === "string" && /^[A-Z0-9]{6,24}$/u.test(input.code) ? input.code : null;
     const requestKey = flutterwaveReference.safeParse(input.requestKey);
-    if (!code || !requestKey.success || !input.confirmed || !["registered", "alternate"].includes(String(input.payerRoute)))
+    const parsed = checkoutPayerRoute.safeParse(input.payerRoute);
+    if (!code || !requestKey.success || input.confirmed !== true || !parsed.success)
       throw new TipsterError("invalid-draft", "Review the slip, phone choice and purchase confirmation.");
-    const route = input.payerRoute as "registered" | "alternate";
-    const email = validBusinessReceiptEmail(await receiptEmail());
-    if (!email) throw new TipsterError("unavailable", "Tipster checkout is temporarily unavailable.");
-    const phone = route === "registered" ? member.phone : validUgandanMobilePhone(input.alternatePhone);
-    if (!phone) throw new TipsterError("invalid-draft", "Enter a valid Uganda phone number for the selected payment route.");
-
+    const route = parsed.data;
+    const email = route === "card" ? validBusinessReceiptEmail(await receiptEmail?.()) : null;
+    const providers = await slipProviders(email);
     const attempt = await database.transaction(async (tx) => {
       const at = await atFromDatabase(tx), account = await lockMemberAccount(tx, member.accountId);
       const session = await tx.memberSession.findUnique({ where: { tokenHash: member.tokenHash } });
       if (!account || account.blockedAt || account.erasedAt || !session || session.accountId !== account.id || !session.authenticatedAt
         || session.passwordResetAt || session.expiresAt <= at || member.administrator) throw new TipsterError("not-entitled", "Sign in again before buying this slip.");
+      const country = memberCountry(account.phone);
+      const provider = paymentProvider(country, route, providers);
+      if (!account.phone || country !== "UG" || !provider || provider === "flutterwave" && (!input.origin || !config))
+        throw new TipsterError("unavailable", "This UGX slip is unavailable for your registered number or payment method.");
       const existingKey = await tx.tipsterSlipPurchase.findUnique({ where: { requestKey: requestKey.data } });
       if (existingKey) {
-        if (existingKey.accountId !== account.id || existingKey.slipId !== (await tx.tipsterSlip.findUnique({ where: { code }, select: { id: true } }))?.id)
+        if (existingKey.accountId !== account.id || existingKey.payerRoute !== route || existingKey.slipId !== (await tx.tipsterSlip.findUnique({ where: { code }, select: { id: true } }))?.id)
           throw new TipsterError("invalid-transition", "This purchase request has already been used.");
         return { row: existingKey, reuse: true };
       }
@@ -953,22 +982,41 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       if (confirmed) return { row: await tx.tipsterSlipPurchase.findUniqueOrThrow({ where: { id: confirmed.id } }), reuse: true };
       const pending = await tx.tipsterSlipPurchase.findFirst({ where: { accountId: account.id, slipId: slip.id, status: "pending" }, orderBy: { createdAt: "desc" } });
       if (pending) return { row: pending, reuse: true };
+      const phone = route === "alternate" ? await checkout?.verifySlipCode(tx, account, member, requestKey.data, slip.id, slip.publication.priceUgx,
+        { challengeId: input.challengeId, code: input.otp }, at) : account.phone;
+      if (!phone) return null; // Commit any failed verification attempt.
       const lease = randomUUID(), id = randomUUID();
       const row = await tx.tipsterSlipPurchase.create({ data: { id, accountId: account.id, slipId: slip.id, amountUgx: slip.publication.priceUgx,
+        checkoutProvider: provider, merchantId: provider === "flutterwave" ? flutterwave!.markets!.merchantId : null,
         status: "pending", payerRoute: route, payerPhone: phone, requestKey: requestKey.data, checkoutLease: lease,
         checkoutLeaseUntil: new Date(at.getTime() + 15 * 60_000), termsVersion: termsNotice.reviewedOn, acceptedAt: at, createdAt: at } });
       return { row, reuse: false };
     }, { isolationLevel: "ReadCommitted", timeout: 10_000 });
 
+    if (!attempt) throw new TipsterError("invalid-draft", "The SMS code is invalid or expired.");
     if (attempt.row.status === "confirmed") return { id: attempt.row.id, status: "confirmed", checkoutUrl: null };
-    if (attempt.reuse) return { id: attempt.row.id, status: attempt.row.status, checkoutUrl: attempt.row.checkoutUrl };
+    if (attempt.reuse) return { id: attempt.row.id, status: attempt.row.status, checkoutUrl: resumableLink(attempt.row) };
     const lease = attempt.row.checkoutLease;
-    if (!lease) return { id: attempt.row.id, status: attempt.row.status, checkoutUrl: attempt.row.checkoutUrl };
-    let checkoutUrl: string;
+    if (!lease) return { id: attempt.row.id, status: attempt.row.status, checkoutUrl: resumableLink(attempt.row) };
+    const phone = attempt.row.payerPhone;
+    if (attempt.row.checkoutProvider === "shulekeeper") {
+      let accepted: string | null = null;
+      try {
+        const response = await shulekeeper!.client.create({ reference: attempt.row.id, amountUgx: attempt.row.amountUgx, phone });
+        if (shulekeeperTransactionId.safeParse(response).success) accepted = response;
+      } catch { /* The signed callback remains authoritative after a timeout. */ }
+      if (accepted) await database.transaction(tx => tx.tipsterSlipPurchase.updateMany({
+        where: { id: attempt.row.id, checkoutLease: lease, status: "pending", providerTransactionId: null },
+        data: { providerTransactionId: accepted, checkoutLease: null, checkoutLeaseUntil: null } }));
+      return { id: attempt.row.id, status: "pending", checkoutUrl: null };
+    }
+    if (!email || !flutterwave || !input.origin || !config) throw new TipsterError("unavailable", "Checkout is unavailable.");
+    let checkoutUrl: string | null;
     try {
-      checkoutUrl = await flutterwave.client.create({ reference: attempt.row.id, amountUgx: attempt.row.amountUgx, email, phone,
+      checkoutUrl = await flutterwave.client.create({ country: attempt.row.country, payerRoute: route,
+        reference: attempt.row.id, amountUgx: attempt.row.amountUgx, email, phone,
         redirectUrl: flutterwaveReturnUrl(input.origin, attempt.row.id, `/en/slips?source=tipster&slip=${code}`, config.key) });
-      if (!validFlutterwaveCheckoutUrl(checkoutUrl, flutterwave.mode)) throw new Error("Invalid provider checkout URL.");
+      if (!checkoutUrl || !validFlutterwaveCheckoutUrl(checkoutUrl, flutterwave.mode)) throw new Error("Invalid provider checkout URL.");
     } catch (error) {
       if (error instanceof FlutterwaveStartRefused) await database.transaction((tx) => tx.tipsterSlipPurchase.updateMany({
         where: { id: attempt.row.id, checkoutLease: lease, status: "pending" }, data: { status: "failed", checkoutLease: null, checkoutLeaseUntil: null } }));
@@ -982,14 +1030,16 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
   async function reconcileFlutterwave(reference: string, transactionId?: string) {
     if (!flutterwave || !flutterwaveReference.safeParse(reference).success) return null;
     const candidate = await database.query((tx) => tx.tipsterSlipPurchase.findUnique({ where: { id: reference }, include: { slip: { select: { code: true, profileId: true } } } }));
-    if (!candidate) return null;
+    if (!candidate || candidate.checkoutProvider !== "flutterwave") return null;
     const view = { requestId: candidate.id, status: candidate.status, tipsterSlipCode: candidate.slip.code };
     if (["refunded", "failed"].includes(candidate.status)) return view;
     const lookup = await flutterwave.client.lookup(reference, transactionId);
     if (lookup.kind !== "found") return view;
     const verified = lookup.transaction, state = verified.status.toLowerCase();
-    if (verified.reference !== candidate.id || !flutterwaveTransactionId.safeParse(verified.id).success || transactionId && verified.id !== transactionId) return view;
-    if (["failed", "cancelled", "canceled"].includes(state)) {
+    if (!matchesFlutterwaveIntent(candidate, verified) || candidate.providerTransactionId && candidate.providerTransactionId !== verified.id
+      || verified.reference !== candidate.id || !flutterwaveTransactionId.safeParse(verified.id).success || transactionId && verified.id !== transactionId) return view;
+    if (verified.amountUgx !== candidate.amountUgx) return view;
+    if (candidate.status === "pending" && ["failed", "cancelled", "canceled"].includes(state)) {
       await database.transaction(async (tx) => {
         await lockMemberAccount(tx, candidate.accountId);
         await tx.tipsterSlipPurchase.updateMany({ where: { id: candidate.id, status: "pending" }, data: { status: "failed", providerTransactionId: verified.id } });
@@ -997,7 +1047,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       return { ...view, status: "failed" };
     }
     const amountMatches = verified.currency === "UGX" && verified.amountUgx === candidate.amountUgx
-      && (verified.chargedAmountUgx === undefined || verified.chargedAmountUgx === candidate.amountUgx);
+      && (!candidate.merchantId && verified.chargedAmountUgx === undefined || verified.chargedAmountUgx === candidate.amountUgx);
     if (candidate.status === "confirmed" && ["reversed", "refunded"].includes(state) && amountMatches) {
       return database.transaction(async (tx) => {
         const at = await atFromDatabase(tx);
@@ -1033,14 +1083,34 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     }
     if (candidate.status === "confirmed") return view;
     if (state !== "successful" || !amountMatches) return view;
+    return settlePurchase(candidate, view, verified);
+  }
+
+  async function reconcileShulekeeper(payment: ShulekeeperPayment) {
+    const candidate = await database.query(tx => tx.tipsterSlipPurchase.findUnique({ where: { id: payment.reference },
+      include: { slip: { select: { code: true } } } }));
+    if (!candidate || candidate.checkoutProvider !== "shulekeeper" || payment.phone !== candidate.payerPhone
+      || payment.amountUgx !== candidate.amountUgx || payment.currency !== candidate.currency || candidate.country !== "UG"
+      || !shulekeeperTransactionId.safeParse(payment.id).success) return null;
+    return settlePurchase(candidate, { requestId: candidate.id, status: candidate.status, tipsterSlipCode: candidate.slip.code }, payment);
+  }
+
+  async function settlePurchase(candidate: { id: string; accountId: string; checkoutProvider: string },
+    view: { requestId: string; status: string; tipsterSlipCode: string }, verified: { id: string; reference: string; paidAt: Date | null }) {
     return database.transaction(async (tx) => {
       const at = await atFromDatabase(tx);
       await lockMemberAccount(tx, candidate.accountId);
       const row = await tx.tipsterSlipPurchase.findUnique({ where: { id: candidate.id }, include: { slip: { include: { profile: true } } } });
-      if (!row) return view;
+      if (!row || row.checkoutProvider !== candidate.checkoutProvider || row.providerTransactionId && row.providerTransactionId !== verified.id) return null;
       if (row.status === "confirmed") return { ...view, status: "confirmed" };
       if (row.status !== "pending") return { ...view, status: row.status };
       await tx.$queryRaw`SELECT id FROM TipsterProfile WHERE id = ${row.slip.profileId} FOR UPDATE`;
+      const identity = row.checkoutProvider === "shulekeeper" ? shulekeeperReceiptKey(verified.id) : { provider: "flw", transactionKey: verified.id };
+      const receipt = await tx.paymentReceipt.findUnique({ where: { provider_transactionKey: identity } });
+      if (receipt) return null;
+      await tx.paymentReceipt.create({ data: { id: randomUUID(), ...identity, transactionId: verified.id, country: row.country, currency: row.currency,
+        verifiedBy: row.checkoutProvider, verifiedAt: at, receivedAt: verified.paidAt ?? at, amountUgx: row.amountUgx,
+        intendedSubmissionId: row.id, allocatedSubmissionId: row.id, allocatedAt: at } });
       const settings = await policyFor(tx, true), shares = tipsterSaleShares(row.amountUgx, settings.tipsterShareBasisPoints);
       const existing = await tx.tipsterLedgerEntry.findUnique({ where: { profileId_kind_providerRef: {
         profileId: row.slip.profileId, kind: "sale", providerRef: row.id } }, select: { id: true } });
@@ -1050,7 +1120,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       if (!platformExisting) await tx.tipsterPlatformLedgerEntry.create({ data: { id: randomUUID(), purchaseId: row.id, kind: "sale",
         grossShareUgx: shares.platformGrossUgx, providerFeeUgx: null, netUgx: null, providerRef: `${row.id}:sale`, createdAt: at } });
       await tx.tipsterSlipPurchase.update({ where: { id: row.id }, data: { status: "confirmed", providerTransactionId: verified.id,
-        transactionRef: verified.reference, confirmedAt: at } });
+        transactionRef: verified.reference, checkoutUrl: null, checkoutLease: null, checkoutLeaseUntil: null, confirmedAt: at } });
       await audit(tx, row.accountId, null, "purchase-confirmed", row.id, { amountUgx: row.amountUgx, transactionId: verified.id }, at);
       return { ...view, status: "confirmed" };
     }, { isolationLevel: "ReadCommitted", timeout: 10_000 });
@@ -1061,8 +1131,9 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       orderBy: { createdAt: "desc" }, select: { id: true, status: true } }));
     if (!purchase) throw new TipsterError("not-found", "Purchase not found.");
     if (purchase.status === "pending") await reconcileFlutterwave(purchase.id);
-    const updated = await database.query((tx) => tx.tipsterSlipPurchase.findUnique({ where: { id: purchase.id }, select: { status: true } }));
-    return { status: updated?.status ?? purchase.status };
+    const updated = await database.query((tx) => tx.tipsterSlipPurchase.findUnique({ where: { id: purchase.id }, select: {
+      status: true, createdAt: true, checkoutProvider: true, checkoutUrl: true } }));
+    return { status: updated?.status ?? purchase.status, checkoutUrl: updated ? resumableLink(updated) : null };
   }
 
   async function deleteDraft(member: MemberIdentity, id: string) {
@@ -1230,6 +1301,6 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
   }
 
   return Object.freeze({ submitApplication, readApplication, readAdminApplications, reviewApplication, searchFixtures, searchBookmakers, manageBookmakerCodes,
-    saveDraft, readDraft, publishDraft, deleteDraft, dailyAllowance, publicFeed, readSlip, purchasedSlips, purchaseSlip, checkPurchase, reconcileFlutterwave, dashboard, requestPayout, reviewPayout,
+    saveDraft, readDraft, publishDraft, deleteDraft, dailyAllowance, publicFeed, readSlip, purchasedSlips, paymentOptions, purchaseSlip, checkPurchase, reconcileFlutterwave, reconcileShulekeeper, dashboard, requestPayout, reviewPayout,
     readAdminPayouts, readSettings, moderateSlip, updateSettings, hasPublicId, readAdminDetail, readAdminSlips, setProfileControl, eraseSlips, deleteProfile });
 }

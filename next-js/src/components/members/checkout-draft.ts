@@ -2,7 +2,7 @@ import type { CheckoutSelection } from "@/domain/checkout";
 import { checkoutProviderStep } from "../navigation/workflow-history.ts";
 import { decodeDraftProgress, readDraftProgress, writeDraftProgress } from "./draft-storage.ts";
 
-export type PayerRoute = "" | "registered" | "alternate";
+export type PayerRoute = "" | "registered" | "alternate" | "card";
 type CheckoutDraftKind = "plan" | "topup" | "referral";
 export type CheckoutDraft = {
   requestKey: string;
@@ -22,7 +22,7 @@ export function loadCheckoutDraft(scope: string, kind: CheckoutDraftKind, initia
   const stored = decodeDraftProgress(readDraftProgress(scope, kind));
   if (!stored || typeof stored.requestKey !== "string" || !/^[a-f0-9-]{36}$/u.test(stored.requestKey)
     || typeof stored.planId !== "string" || stored.planId.length > 64) return initial;
-  const automatic = stored.route === "" || stored.route === "alternate" || stored.route === "registered";
+  const automatic = stored.route === "" || stored.route === "card" || stored.route === "alternate" || stored.route === "registered";
   return {
     // Keep the previous key only for automatic attempts that may already have a provider request.
     requestKey: automatic || stored.method === "flw" ? stored.requestKey : initial.requestKey,
@@ -31,10 +31,10 @@ export function loadCheckoutDraft(scope: string, kind: CheckoutDraftKind, initia
     attempted: stored.attempted === true || automatic && stored.attempted === undefined && stored.step === 1,
     step: automatic && stored.step === checkoutProviderStep ? checkoutProviderStep
       : stored.step === 1 || stored.step === 2 || stored.step === 3 || stored.step === checkoutProviderStep ? 1 : 0,
-    route: stored.route === "alternate" ? "alternate" : stored.route === "registered" ? "registered" : "",
+    route: stored.route === "card" ? "card" : stored.route === "alternate" ? "alternate" : stored.route === "registered" ? "registered" : "",
     useWallet: stored.useWallet === true,
     referralDays: savedAmount(stored.referralDays),
-    topUpUgx: savedAmount(stored.topUpUgx),
+    topUpUgx: typeof stored.topUpUgx === "string" && /^\d{1,9}(?:\.\d{0,2})?$/u.test(stored.topUpUgx) ? stored.topUpUgx : "",
   };
 }
 

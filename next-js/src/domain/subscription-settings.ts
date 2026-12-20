@@ -2,6 +2,7 @@ import { authCopy } from "../i18n/messages/auth.ts";
 import { communityLinksSchema, communityReminderRanges, defaultCommunityLinks, defaultCommunityReminders, validCommunityReminder, type CommunityLink, type CommunityReminderSettings } from "./community.ts";
 import { normalizePhone, outsideUgandaHint, phoneHint } from "./phone.ts";
 import { validMobilePhone, validUgandanMobilePhone } from "./phone-mobile.ts";
+import { countries, type Country } from "./payment-markets.ts";
 import { hasPublicPhoneSupport, supportContactsOf, type SupportContact } from "./support-contacts.ts";
 import { flutterwaveCustomerEmail, type FlutterwaveMode } from "./flutterwave-checkout.ts";
 import { parseSupportContacts as parseContacts } from "./support-contacts-input.ts";
@@ -333,17 +334,19 @@ const flutterwaveSetupMessages: Readonly<Record<FlutterwaveSetupIssue, string>> 
 
 /** Owner-only details; no receiving account values or provider credentials. */
 export function paymentReadiness(settings: SubscriptionSettings, flutterwave: {
-  mode: FlutterwaveMode | null; checkoutIssues: readonly FlutterwaveSetupIssue[];
+  approved?: readonly Country[]; mode: FlutterwaveMode | null; checkoutIssues: readonly FlutterwaveSetupIssue[];
 }, businessReceiptEmailConfigured: boolean, shulekeeperMode: "sandbox" | "live" | null = null): readonly PaymentReadinessItem[] {
   const flutterwaveIssues = flutterwave.checkoutIssues.map(issue => flutterwaveSetupMessages[issue]);
   if (!businessReceiptEmailConfigured) flutterwaveIssues.push("A business receipt email is required.");
-  if (flutterwave.mode === "live" && !hasPublicPhoneSupport(settings)) flutterwaveIssues.push("A public Call or WhatsApp support contact is required.");
+  if (flutterwave.approved?.length === 0) flutterwaveIssues.push("Configure a verified merchant account and approved checkout routes.");
+  if (flutterwave.mode === "live" && !(flutterwave.approved ?? countries).some(country => hasPublicPhoneSupport(settings, country)))
+    flutterwaveIssues.push("A public Call or WhatsApp support contact is required.");
   const readiness: PaymentReadinessItem[] = [
     { key: "flutterwave", label: "Flutterwave", detail: flutterwaveIssues.join(" ") ||
       `${flutterwave.mode === "live" ? "Live" : "Sandbox"} settings are ready. Verify collection, webhook delivery and settlement in Flutterwave.` },
   ];
   if (shulekeeperMode) readiness.push({ key: "shulekeeper", label: "ShuleKeeper",
-    detail: shulekeeperMode === "live" && !hasPublicPhoneSupport(settings) ? "A public Call or WhatsApp support contact is required."
+    detail: shulekeeperMode === "live" && !hasPublicPhoneSupport(settings, "UG") ? "A public Call or WhatsApp support contact is required."
       : `${shulekeeperMode === "live" ? "Live" : "Sandbox"} checkout is enabled for eligible subscription packages.` });
   return readiness;
 }
@@ -355,7 +358,7 @@ export function checkoutReadiness(settings: SubscriptionSettings, facts: Checkou
   if (!facts.flutterwaveAvailable) {
     missing.push({ key: "payment-number", message: "Set up Flutterwave checkout" });
   }
-  if (supportContactsOf(settings).length === 0) missing.push({ key: "contact", message: "Add a support contact" });
+  if (!countries.some(country => supportContactsOf(settings, country).length > 0)) missing.push({ key: "contact", message: "Add a support contact" });
   if (!facts.privacyReleaseReady) missing.push({ key: "privacy", message: "Publish the privacy notice" });
   if (!facts.termsReleaseReady) missing.push({ key: "terms", message: "Publish the terms of use" });
   return missing;

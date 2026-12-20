@@ -254,7 +254,7 @@ test("auto-renew waits through the final reward instant, then debits credit exac
   await f.database.transaction(tx => createAccessPeriod(tx, f.accounts.get(owner.member.accountId), { source: "referral", planName: "Historical earned access", durationDays: 1, priceUgx: 0, amountReceivedUgx: 0 }, "historical", new Date(f.now()), { maximum: 2 }));
   const account = f.accounts.get(owner.member.accountId), planId = randomUUID(), entries = [];
   Object.assign(account, { creditUgx: 5000, autoRenew: true, autoRenewPlanId: planId, autoRenewTermsVersion: null });
-  f.tx.subscriptionPlan = { async findUnique() { return { id: planId, active: true, name: "Daily", priceUgx: 1000, durationDays: 1 }; } };
+  f.tx.subscriptionPlan = { async findUnique() { return { id: planId, country: "UG", currency: "UGX", active: true, name: "Daily", priceUgx: 1000, durationDays: 1 }; } };
   f.tx.walletEntry = { async findUnique({ where }) { return entries.find(row => row.requestKey === where.requestKey) ?? null; },
     async create({ data }) { entries.push(data); return data; } };
   const raw = f.tx.$queryRaw;

@@ -5,7 +5,7 @@ import type { WalletEntryView } from "./wallet.ts";
 import type { UserAccessSummary } from "./user-access.ts";
 /** purpose `topup` is a credit top-up: no plan or days, and price is the amount the member chose to add. */
 export type OwnerPayment = Readonly<{ id: string; reference: string; accountId: string; accountPhone: string | null; payerPhone: string | null;
-  workflowVersion?: number;
+  country?: string; currency?: string; workflowVersion?: number;
   method?: string | null;
   checkoutProvider?: "shulekeeper";
   payerRoute?: CheckoutPayerRoute | null;
@@ -26,7 +26,7 @@ export type OwnerCode = Readonly<{ id: string; accountId: string; reference: str
 export type OwnerNotice = Readonly<{ id: string; accountId: string; phone: string | null; kind: string; reference: string | null; state: string;
   channel?: "sms" | "whatsapp"; lastError: string | null; attempts: number; createdAt: string; attemptedAt: string | null }>;
 
-export type SubscriptionSummary = Readonly<Record<"today" | "week" | "month", Readonly<{ subscribers: number; revenue: number }>>>;
+export type SubscriptionSummary = Readonly<Record<"today" | "week" | "month", Readonly<{ subscribers: number; revenue: number; localRevenue?: Record<string, number> }>>>;
 
 /** creditHeld is all positive balances (credit members may still spend); creditOwed the negative ones after reversals. */
 export type OwnerOverview = Readonly<{ pending: number; active: number; subscriptionSummary: SubscriptionSummary; trials: number; busy: number;
@@ -34,7 +34,7 @@ export type OwnerOverview = Readonly<{ pending: number; active: number; subscrip
 export type OwnerAccount = Readonly<{ id: string; phone: string | null; status: string; lastSignInAt: string }>;
 export type OwnerUser = Readonly<{ id: string; phone: string | null; blockedAt: string | null; blockedReason: string | null; erasedAt: string | null; lastSignInAt: string;
   createdAt?: string; phoneVerifiedAt?: string | null;
-  codes: readonly OwnerCode[]; submissions: readonly Readonly<{ id: string; reference: string; status: string; purpose: "plan" | "topup"; planName: string; claimedAmountUgx: number;
+  codes: readonly OwnerCode[]; submissions: readonly Readonly<{ id: string; reference: string; status: string; purpose: "plan" | "topup"; planName: string; currency?: string; claimedAmountUgx: number;
     amountReceivedUgx: number | null; submittedAt: string }>[];
   devices: readonly Readonly<{ id: string; createdAt: string; lastSeenAt: string; expiresAt: string }>[];
   creditUgx: number; autoRenew: boolean; autoRenewPlanName: string | null; wallet: readonly WalletEntryView[]; access?: UserAccessSummary }>;

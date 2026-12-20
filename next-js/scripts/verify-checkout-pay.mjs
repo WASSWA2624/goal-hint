@@ -134,6 +134,7 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
       const saved = await route.fetch();
       const body = await saved.json();
       return route.fulfill({ json: { ...body, availableWalletUgx: Number(current.wallet ?? 0), availableReferralDays: Number(current.earnedDays ?? 0),
+        currency: current.country === "KE" ? "KES" : "UGX", cardAvailable: current.card === "yes",
         registeredPayerAvailable: current.registered !== "off", alternatePayerAvailable: current.alternate !== "off",
         blockingHostedRequestId: current.blocked === "yes" ? blockedPayment : null } });
     }
@@ -175,6 +176,16 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
   try {
     for (const mode of ["light", "dark"]) {
       for (const width of widths) {
+        for (const country of ["UG", "KE"]) {
+          await open(mode, width, { country, card: "yes", alternate: country === "KE" ? "off" : "on" });
+          await payStep("Basic");
+          await choosePayer({ name: "Visa Card", exact: true });
+          await scope.locator("[data-pay-package]").getByText(country === "KE" ? "KES 22.00" : "UGX 2,200", { exact: true }).waitFor();
+          assert(await scope.getByRole("radio", alternate).count() === (country === "KE" ? 0 : 1), "Only Uganda shows another number.");
+          assert(await scope.getByRole("radio", registered).isEnabled(), "Registered payer remains selectable.");
+          await inspect(page, mode, width, outputDirectory, "card-" + country);
+          checks.push(mode + " " + width + "px " + country + " card and local catalogue");
+        }
         await open(mode, width, { blocked: "yes", wallet: "3000" });
         const packages = page.getByRole("group", { name: "Packages", exact: true });
         const starter = packages.getByRole("radio", { name: /Starter.*24 hours.*UGX.*1,100/iu });
@@ -389,6 +400,42 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
     assert(topUp.action === "start-flutterwave" && topUp.selection.topUpUgx === 3000 && topUp.selection.purpose === "topup"
       && posts.filter(post => post.action === "flutterwave-send-code").length === sendCount, "Registered top-up goes directly to authorization.");
     checks.push("immediate wallet-only and referral, unchanged top-up pricing and direct registered authorization");
+    await page.route("**/api/account/tipster?scope=payment-options", route => route.fulfill({ json: {
+      registeredPayerAvailable: true, alternatePayerAvailable: true, cardAvailable: true,
+    } }));
+    for (const mode of ["light", "dark"]) for (const width of [390, 1440]) {
+      await open(mode, width, { country: "KE", card: "yes", alternate: "off", add: "credit" });
+      await page.getByRole("textbox", { name: "Amount (KES)" }).fill("40.25");
+      await page.getByRole("button", { name: "Next", exact: true }).click();
+      await choosePayer({ name: "Visa Card", exact: true });
+      await page.waitForFunction(() => document.querySelector('[data-pay-method="card"] input')?.checked);
+      await page.locator('[data-checkout-pay][aria-busy="false"]').waitFor();
+      assert(posts.some(post => post.action === "quote" && post.selection.topUpUgx === 4025), "Decimal top-up uses minor units.");
+      await page.goto(origin + "/en/markets");
+      await page.getByRole("button", { name: /Unlock Slip/ }).click();
+      await page.getByRole("radio", { name: "Visa Card" }).check();
+      await page.getByRole("radio", { name: "Another number" }).check();
+      await page.getByRole("textbox", { name: "Mobile Money phone" }).waitFor();
+      await page.getByRole("button", { name: "Close payment" }).click();
+      const support = page.locator("#setting-supportContacts");
+      await support.locator("select").last().selectOption("countries");
+      const kenya = support.getByRole("checkbox", { name: "Kenya", exact: true });
+      await kenya.check();
+      await support.getByRole("checkbox", { name: "Visible to customers" }).uncheck();
+      assert(await kenya.isChecked(), "Disabling preserves the audience.");
+      const destination = page.locator('[data-community-type="whatsapp-group"]');
+      await destination.locator("select").selectOption("regions");
+      await destination.getByRole("checkbox", { name: "East Africa" }).check();
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1),
+        "Market editors fit the viewport.");
+      await page.locator("#add-plan-open").click();
+      await page.locator("#new-country").selectOption("KE");
+      await page.locator("#new-priceUgx").fill("120.25");
+      await page.getByRole("textbox", { name: "Price (KES)", exact: true }).waitFor();
+      await page.locator("#new-country").selectOption("UG");
+      assert(await page.locator("#new-priceUgx").inputValue() === "", "A country change clears the local price.");
+      checks.push(mode + " " + width + "px local top-up, slip payment options, admin audience controls and plan editor");
+    }
     return checks;
   } finally {
     await page.unrouteAll({ behavior: "wait" });

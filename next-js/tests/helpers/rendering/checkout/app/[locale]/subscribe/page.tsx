@@ -24,13 +24,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
     </SubscribeLayout></main>;
   }
   const scenario = parameters.scenario?.replace(/[^a-z0-9-]/giu, "").slice(0, 80);
-  const current = { ...purchaseView(Number(parameters.wallet ?? 0), Number(parameters.earnedDays ?? 0)),
+  const market = parameters.country === "KE" ? { country: "KE" as const, currency: "KES" } : { country: "UG" as const, currency: "UGX" };
+  const current = { ...market, cardAvailable: parameters.card === "yes", ...purchaseView(Number(parameters.wallet ?? 0), Number(parameters.earnedDays ?? 0)),
     ...(parameters.shulekeeper === "yes" && { shulekeeperAvailable: true }),
     ...(parameters.blocked === "yes" && { blockingHostedRequestId: providerId }) };
   current.registeredPayerAvailable = parameters.registered !== "off";
   current.alternatePayerAvailable = parameters.alternate !== "off";
   return <main><SubscribeLayout>
-    <CheckoutFlow locale="en" plans={plans} account={{ id: "11111111-1111-4111-8111-111111111111",
+    <CheckoutFlow locale="en" plans={plans.map(plan => ({ ...plan, ...market }))} account={{ id: "11111111-1111-4111-8111-111111111111",
       ...(scenario ? { draftScope: "checkout-preview-" + scenario } : {}) }} initialView={current}
       topUp={parameters.add === "credit"} direct={parameters.direct === "yes"} salesOpen={parameters.sales !== "paused"}
       redeemDays={parameters.redeem === "days"}

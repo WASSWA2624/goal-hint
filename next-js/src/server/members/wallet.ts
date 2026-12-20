@@ -6,7 +6,7 @@ import type { WalletEntryView, WalletKind } from "../../domain/wallet.ts";
 import type { Prisma } from "../generated/prisma/client.ts";
 
 export type WalletActor = "admin" | "member" | "system";
-export type WalletWrite = Readonly<{ kind: WalletKind; amountUgx: number; actor: WalletActor; at: Date; paymentSubmissionId?: string;
+export type WalletWrite = Readonly<{ currency?: string; kind: WalletKind; amountUgx: number; actor: WalletActor; at: Date; paymentSubmissionId?: string;
   accessCodeId?: string; requestKey?: string; note?: string; allowNegative?: boolean }>;
 export type WalletResult = Readonly<{ id: string; entryNumber: number; balanceAfter: number }>;
 
@@ -20,14 +20,19 @@ export class InsufficientCredit extends Error {
  * The account's balance as of this transaction, from a locking read: a plain read after the lock may predate a spend another
  * transaction committed (REPEATABLE READ snapshots), so balances are always read FOR UPDATE.
  */
-export async function lockedCredit(tx: Prisma.TransactionClient, accountId: string): Promise<number | null> {
+export async function lockedCredit(tx: Prisma.TransactionClient, accountId: string, currency = "UGX"): Promise<number | null> {
   const [row] = await tx.$queryRaw<{ creditUgx: number | bigint }[]>`SELECT creditUgx FROM MemberAccount WHERE id = ${accountId} FOR UPDATE`;
-  return row ? Number(row.creditUgx) : null;
+  if (!row) return null;
+  if (currency === "UGX") return Number(row.creditUgx);
+  // Foreign balances are the latest append-only balance, serialized by the same account lock.
+  const [entry] = await tx.$queryRaw<{ balanceAfter: number }[]>`SELECT balanceAfter FROM WalletEntry
+    WHERE accountId = ${accountId} AND currency = ${currency} ORDER BY entryNumber DESC LIMIT 1 LOCK IN SHARE MODE`;
+  return Number(entry?.balanceAfter ?? 0);
 }
 
 /** Credit held for pending checkout requests. */
-export async function reservedWalletCredit(tx: Pick<Prisma.TransactionClient, "paymentSubmission">, accountId: string): Promise<number> {
-  const reserved = await tx.paymentSubmission.aggregate({ where: { accountId, reservationActive: true }, _sum: { walletUgx: true } });
+export async function reservedWalletCredit(tx: Pick<Prisma.TransactionClient, "paymentSubmission">, accountId: string, currency = "UGX"): Promise<number> {
+  const reserved = await tx.paymentSubmission.aggregate({ where: { accountId, currency, reservationActive: true }, _sum: { walletUgx: true } });
   return reserved._sum.walletUgx ?? 0;
 }
 
@@ -45,18 +50,19 @@ export async function spendableCredit(tx: Prisma.TransactionClient, accountId: s
  * debt); the database CHECKs enforce the same rules.
  */
 export async function appendWalletEntry(tx: Prisma.TransactionClient, accountId: string, entry: WalletWrite): Promise<WalletResult> {
-  const balance = await lockedCredit(tx, accountId);
+  const currency = entry.currency ?? "UGX";
+  const balance = await lockedCredit(tx, accountId, currency);
   if (balance === null) throw new Error("The account no longer exists.");
   const balanceAfter = balance + entry.amountUgx, entryNumber = await lastEntryNumber(tx, accountId) + 1, id = randomUUID();
   if (entry.amountUgx < 0 && ["purchase", "renewal"].includes(entry.kind)) {
-    const reserved = await reservedWalletCredit(tx, accountId);
+    const reserved = await reservedWalletCredit(tx, accountId, currency);
     if (balanceAfter < reserved) throw new InsufficientCredit(Math.max(0, balance - reserved));
   }
   if (entry.amountUgx < 0 && balanceAfter < 0 && !entry.allowNegative) throw new InsufficientCredit(balance);
-  await tx.walletEntry.create({ data: { id, accountId, entryNumber, kind: entry.kind, amountUgx: entry.amountUgx, balanceAfter,
+  await tx.walletEntry.create({ data: { id, accountId, currency, entryNumber, kind: entry.kind, amountUgx: entry.amountUgx, balanceAfter,
     paymentSubmissionId: entry.paymentSubmissionId ?? null, accessCodeId: entry.accessCodeId ?? null, requestKey: entry.requestKey ?? null,
     actor: entry.actor, note: entry.note ?? null, createdAt: entry.at } });
-  await tx.memberAccount.update({ where: { id: accountId }, data: { creditUgx: balanceAfter } });
+  if (currency === "UGX") await tx.memberAccount.update({ where: { id: accountId }, data: { creditUgx: balanceAfter } });
   return { id, entryNumber, balanceAfter };
 }
 
@@ -95,7 +101,7 @@ export async function walletHistory(tx: Pick<Prisma.TransactionClient, "walletEn
 function walletHistoryRows(tx: Pick<Prisma.TransactionClient, "walletEntry">, accountId: string, take: number, before?: number) {
   return tx.walletEntry.findMany({ where: { accountId, ...(before === undefined ? {} : { entryNumber: { lt: before } }) },
     orderBy: { entryNumber: "desc" }, take,
-    select: { id: true, entryNumber: true, kind: true, amountUgx: true, balanceAfter: true, createdAt: true, actor: true, note: true,
+    select: { id: true, currency: true, entryNumber: true, kind: true, amountUgx: true, balanceAfter: true, createdAt: true, actor: true, note: true,
       paymentSubmission: { select: { id: true, reference: true, purpose: true, status: true, checkoutProvider: true,
         network: true, transactionRef: true, amountReceivedUgx: true, submittedAt: true, decidedAt: true,
         receiptClaims: { where: { receipt: { allocatedSubmissionId: { not: null } } }, orderBy: { id: "asc" },
@@ -110,11 +116,11 @@ function walletHistoryEntry(row: Awaited<ReturnType<typeof walletHistoryRows>>[n
     ? [{ provider: receipt.provider, reference: receipt.transactionId, amountUgx: receipt.amountUgx,
       receivedAt: receipt.receivedAt?.toISOString() ?? null }] : []) ?? [];
   const singleReceipt = receipts.length === 1 ? receipts[0] : undefined;
-  return { id: row.id, kind: row.kind as WalletKind, amountUgx: row.amountUgx, balanceAfter: row.balanceAfter,
+  return { id: row.id, currency: row.currency, kind: row.kind as WalletKind, amountUgx: row.amountUgx, balanceAfter: row.balanceAfter,
     createdAt: row.createdAt.toISOString(), actor: row.actor as WalletEntryView["actor"], note: row.note,
     payment: row.paymentSubmission ? formatPaymentReference(row.paymentSubmission.reference) : null,
     period: row.accessCode ? `C-${row.accessCode.reference}` : null,
-    ...(payment && { sourcePayment: { purpose: payment.purpose, status: payment.status, currency: "UGX" as const,
+    ...(payment && { sourcePayment: { purpose: payment.purpose, status: payment.status, currency: row.currency,
       provider: payment.checkoutProvider ?? singleReceipt?.provider ?? payment.network,
       transactionRef: payment.transactionRef ?? singleReceipt?.reference ?? null, amountUgx: payment.amountReceivedUgx,
       submittedAt: payment.submittedAt.toISOString(), decidedAt: payment.decidedAt?.toISOString() ?? null,

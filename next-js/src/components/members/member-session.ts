@@ -50,7 +50,7 @@ function readOffer(value: unknown): SubscriptionOffer | null {
   if (!value || typeof value !== "object" || !("priceUgx" in value) || !("durationDays" in value)) return null;
   const { priceUgx, durationDays } = value;
   return Number.isSafeInteger(priceUgx) && Number.isSafeInteger(durationDays) && (priceUgx as number) > 0 && (durationDays as number) > 0
-    ? { priceUgx: priceUgx as number, durationDays: durationDays as number } : null;
+    ? { ...("currency" in value && typeof value.currency === "string" && { currency: value.currency }), priceUgx: priceUgx as number, durationDays: durationDays as number } : null;
 }
 
 function publish() { for (const listener of listeners) listener(); }
@@ -124,6 +124,7 @@ export function refreshMemberSession(): Promise<void> {
         && subscription?.canSubscribe === nextSubscription?.canSubscribe
         && subscription?.creditUgx === nextSubscription?.creditUgx && subscription?.autoRenew === nextSubscription?.autoRenew
         && subscription?.renewsFromCredit === nextSubscription?.renewsFromCredit
+        && subscription?.offer?.currency === nextSubscription?.offer?.currency
         && subscription?.offer?.priceUgx === nextSubscription?.offer?.priceUgx
         && subscription?.offer?.durationDays === nextSubscription?.offer?.durationDays) return;
       phone = session.phone;

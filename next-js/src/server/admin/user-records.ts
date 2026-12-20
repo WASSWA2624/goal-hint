@@ -21,11 +21,11 @@ function readPaymentPage(database: DatabaseRuntime, accountId: string, after?: {
       ] } : {}) },
       orderBy: [{ submittedAt: "desc" }, { id: "asc" }], take: paymentPageSize + 1,
       select: { id: true, reference: true, status: true, purpose: true, planName: true, submittedAt: true,
-        method: true, network: true, claimedNetwork: true, amountReceivedUgx: true, claimedAmountUgx: true },
+        currency: true, method: true, network: true, claimedNetwork: true, amountReceivedUgx: true, claimedAmountUgx: true },
     });
     const payments = rows.slice(0, paymentPageSize).map(row => ({
       id: row.id, reference: formatPaymentReference(row.reference), status: row.status, purpose: row.purpose,
-      amountUgx: row.amountReceivedUgx ?? row.claimedAmountUgx, method: row.method || row.network || row.claimedNetwork,
+      currency: row.currency, amountUgx: row.amountReceivedUgx ?? row.claimedAmountUgx, method: row.method || row.network || row.claimedNetwork,
       planName: row.planName, submittedAt: row.submittedAt.toISOString(),
     }));
     const last = rows.length > paymentPageSize ? payments.at(-1) : undefined;
@@ -47,7 +47,7 @@ function readCreditSummary(database: DatabaseRuntime, accountId: string): Promis
         SUM(CASE WHEN kind = 'reversal' THEN amountUgx ELSE 0 END) AS reversed,
         SUM(CASE WHEN kind = 'adjustment' THEN amountUgx ELSE 0 END) AS corrected,
         SUM(CASE WHEN kind = 'transfer' THEN amountUgx ELSE 0 END) AS transferred
-        FROM WalletEntry WHERE accountId = ${accountId}`,
+        FROM WalletEntry WHERE currency = 'UGX' AND accountId = ${accountId}`,
     ]);
     return { creditUgx: account.creditUgx, reservedUgx, creditedUgx: Number(totals?.credited ?? 0),
       usedUgx: Number(totals?.used ?? 0), reversedUgx: Number(totals?.reversed ?? 0),

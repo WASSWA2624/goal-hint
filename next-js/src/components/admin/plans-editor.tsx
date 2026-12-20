@@ -9,7 +9,8 @@ import { useRouter } from "next/navigation";
 import styled from "styled-components";
 import { Notice } from "@/components/analytics/dashboard/dashboard-styles";
 import { ArrowDownIcon, ArrowUpIcon, LayersIcon, PlusIcon } from "@/components/ui/icons";
-import { formatPlanLength, formatUgx, planRules, type SubscriptionPlanView } from "@/domain/subscription-plans";
+import { countries, decimalAmount, formatMoney, markets, type Country } from "@/domain/payment-markets";
+import { formatPlanLength, planRules, type SubscriptionPlanView } from "@/domain/subscription-plans";
 import { media } from "@/styles/theme";
 import { useDesktopLayout } from "@/components/ui/use-desktop-layout";
 import { ActionButton, Badge, FieldBlock, FieldError, Hint, postAdmin, replyErrors, replyMessage } from "./admin-form";
@@ -21,15 +22,15 @@ import { readAdminSnapshot, useAdminRefresh } from "./use-admin-refresh";
 import { RecordBack, RecordBody, RecordCard, RecordDetailHead, RecordDetails, RecordEmpty, RecordFeedback, RecordFooter, RecordItem,
   RecordItemTitle, RecordList, RecordListFooter, RecordListScroll, RecordRowContent, RecordScroll, RecordWorkspace, useRecordView } from "./record-workspace";
 
-type Draft = Readonly<{ name: string; durationDays: string; priceUgx: string }>;
+type Draft = Readonly<{ country: Country; name: string; durationDays: string; priceUgx: string }>;
 type Status = Readonly<{ tone: "info" | "error"; text: string }> | null;
-const emptyDraft: Draft = { name: "", durationDays: "", priceUgx: "" };
+const emptyDraft: Draft = { country: "UG", name: "", durationDays: "", priceUgx: "" };
 const presets = [{ name: "Daily", days: 1, price: 1000 }, { name: "Weekly", days: 7, price: 5000 }, { name: "Monthly", days: 30, price: 20000 }] as const;
-const draftOf = (plan: SubscriptionPlanView): Draft => ({ name: plan.name, durationDays: String(plan.durationDays), priceUgx: String(plan.priceUgx) });
+const draftOf = (plan: SubscriptionPlanView): Draft => ({ country: plan.country ?? "UG", name: plan.name, durationDays: String(plan.durationDays), priceUgx: decimalAmount(plan.priceUgx, plan.currency) });
 /** Whole numbers only; anything else is sent as-is so the server names the problem. */
 const whole = (value: string) => (/^\d+$/u.test(value.trim()) ? Number(value.trim()) : value);
-const fieldsOf = (draft: Draft) => ({ name: draft.name, durationDays: whole(draft.durationDays), priceUgx: whole(draft.priceUgx) });
-const fieldKeys = ["name", "durationDays", "priceUgx"] as const;
+const fieldsOf = (draft: Draft) => ({ name: draft.name, durationDays: whole(draft.durationDays), country: draft.country, currency: markets[draft.country].currency, localPrice: draft.priceUgx });
+const fieldKeys = ["country", "name", "durationDays", "priceUgx"] as const;
 const controlId = (key: string) => `plan-control-${key}`;
 const controlFor = (key: string) => document.getElementById(controlId(key)) as HTMLButtonElement | null;
 /** The first field a refused reply names, or null when the refusal is about the whole plan. */
@@ -61,7 +62,7 @@ export function PlansEditor({ initialPlans, initialSelectedId }: { initialPlans:
   const [filtersOpen, setFiltersOpen] = useState(false), [planStatus, setPlanStatus] = useState("all"), [draftStatus, setDraftStatus] = useState("all");
   const listedPlans = plans.filter(plan => {
     const state = plan.active ? "active" : "inactive";
-    return (planStatus === "all" || state === planStatus) && `${plan.name} ${plan.durationDays} ${plan.priceUgx} ${state}`.toLowerCase().includes(search.trim().toLowerCase());
+    return (planStatus === "all" || state === planStatus) && `${plan.country} ${plan.currency} ${plan.name} ${plan.durationDays} ${plan.priceUgx} ${state}`.toLowerCase().includes(search.trim().toLowerCase());
   });
   const selected = (detailOpen && !desktop ? plans : listedPlans).find(plan => plan.id === selectedId) ?? listedPlans[0];
   const savedDraft = selected && draftOf(selected);
@@ -179,7 +180,7 @@ export function PlansEditor({ initialPlans, initialSelectedId }: { initialPlans:
             }}>
             <RecordRowContent icon={<LayersIcon />} primary={<><RecordItemTitle>{plan.name}</RecordItemTitle>
               <Badge $tone={plan.active ? "good" : "muted"}>{plan.active ? "Active" : "Inactive"}</Badge></>}
-              secondary={`${formatPlanLength(plan.durationDays)} · ${formatUgx(plan.priceUgx)}`} />
+              secondary={`${formatPlanLength(plan.durationDays)} · ${plan.country} · ${formatMoney(plan.priceUgx, plan.currency)}`} />
           </RecordItem>
         </li>) : <li><RecordEmpty><LayersIcon /><strong>{plans.length ? "No matching plans" : "No plans yet"}</strong></RecordEmpty></li>}
       </RecordListScroll>
@@ -213,7 +214,7 @@ export function PlansEditor({ initialPlans, initialSelectedId }: { initialPlans:
       <AddForm id="new-plan-form" onSubmit={create} noValidate aria-label="Add a plan">
         <Hint as="p">Every plan unlocks every feature. A day is 24 hours from payment confirmation.</Hint>
         <Presets role="group" aria-label="Fill from a preset">{presets.map(preset =>
-          <ActionButton key={preset.name} type="button" disabled={busy} onClick={() => { setErrors({}); setDraft({ name: preset.name, durationDays: String(preset.days), priceUgx: String(preset.price) }); }}>{preset.name}</ActionButton>)}</Presets>
+          <ActionButton key={preset.name} type="button" disabled={busy} onClick={() => { setErrors({}); setDraft({ country: "UG", name: preset.name, durationDays: String(preset.days), priceUgx: String(preset.price) }); }}>{preset.name}</ActionButton>)}</Presets>
         <PlanFields draft={draft} errors={errors} onChange={setDraft} idPrefix="new" disabled={busy} hints />
         {notice}
       </AddForm>
@@ -237,9 +238,10 @@ export function PlansEditor({ initialPlans, initialSelectedId }: { initialPlans:
 function PlanFields({ draft, errors, onChange, idPrefix, disabled, hints = false }: {
   draft: Draft; errors: Record<string, string>; onChange: (draft: Draft) => void; idPrefix: string; disabled: boolean; hints?: boolean;
 }) {
+  const currency = markets[draft.country].currency;
   const hintText: Partial<Record<keyof Draft, string>> = hints ? {
-    durationDays: `${planRules.durationDays.min}â€“${planRules.durationDays.max}; 1 is 24 hours`,
-    priceUgx: `${formatUgx(planRules.priceUgx.min)} to ${formatUgx(planRules.priceUgx.max).replace(/^UGX /u, "")}`,
+    durationDays: `${planRules.durationDays.min}–${planRules.durationDays.max} days (24 hours each)`,
+    priceUgx: `${formatMoney(planRules.priceUgx.min, currency)} to ${formatMoney(planRules.priceUgx.max, currency)}`,
   } : {};
   const field = (key: keyof Draft) => {
     const described = [hintText[key] && `${idPrefix}-${key}-hint`, errors[key] && `${idPrefix}-${key}-error`].filter(Boolean).join(" ");
@@ -250,9 +252,13 @@ function PlanFields({ draft, errors, onChange, idPrefix, disabled, hints = false
     {errors[key] && <FieldError id={`${idPrefix}-${key}-error`}>{errors[key]}</FieldError>}</>;
   return (
     <Fields $edit={!hints}>
+      <FieldBlock label="Country and currency" description={notes("country")}><select {...field("country")}
+        onChange={event => onChange({ ...draft, country: event.target.value as Country, priceUgx: "" })}>
+        {countries.map(code => <option key={code} value={code}>{markets[code].name} ({markets[code].currency})</option>)}
+      </select></FieldBlock>
       <FieldBlock label={"Name"} description={<>{notes("name")}</>}><input {...field("name")} maxLength={planRules.nameMaxLength} autoComplete="off" required /></FieldBlock>
       <FieldBlock label={"Days"} description={<>{notes("durationDays")}</>}><input {...field("durationDays")} inputMode="numeric" autoComplete="off" required /></FieldBlock>
-      <FieldBlock label={"Price (UGX)"} description={<>{notes("priceUgx")}</>}><input {...field("priceUgx")} inputMode="numeric" autoComplete="off" required /></FieldBlock>
+      <FieldBlock label={`Price (${currency})`} description={<>{notes("priceUgx")}</>}><input {...field("priceUgx")} inputMode="decimal" autoComplete="off" required /></FieldBlock>
       {errors.plan && <FieldError role="alert">{errors.plan}</FieldError>}
     </Fields>
   );
@@ -295,7 +301,7 @@ const EditForm = styled.form`
   min-inline-size: 0;
   ${media.belowDesktop} { padding: var(--gh-spacing-3) ${({ theme }) => theme.layout.sectionPadding}; }
 `;
-/** Two columns with the name across both; the edit form puts all three side by side in a wide list. */
+/** Keep the local price beside its market in the compact plan editor. */
 const Fields = styled.div<{ $edit: boolean }>`
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

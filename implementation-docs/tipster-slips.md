@@ -167,16 +167,22 @@ null and never contribute to total odds.
 
 ## Individual checkout and ledger
 
-Paid slips are purchased separately from subscriptions. The authenticated
-buyer chooses their registered account phone or enters another Uganda phone;
-the form never asks for a Mobile Money network. The Flutterwave authorization
-redirect handles provider PIN/approval. The payer phone does not establish
-ownership: the pending purchase is bound to the buyer account, and selections
-unlock only after the shared webhook or signed return path verifies the
-Flutterwave transaction server-side. The reference, UGX currency, exact amount
-and optional charged amount are checked. Duplicate webhook and return reads
-cannot grant a second entitlement or sale credit. A buyer can find confirmed
-purchases under Account Overview after subscription access ends.
+New paid orders require Uganda because publication, creator balances and payouts
+are exclusively UGX. A local price and a settlement policy for each additional
+currency are prerequisites for international sales. Free slips and historical
+ownership remain accessible. The registered phone or an alternate number
+verified by checkout SMS uses ShuleKeeper. Visa Card opens hosted Flutterwave
+checkout. Neither the alternate plan fee nor subscription access applies.
+See [shared routing](payments.md#availability).
+
+A pending purchase belongs to the buyer. A signed ShuleKeeper success must
+match the expected reference, payer, transaction and amount. Flutterwave
+returns, webhooks and status checks trigger verification of the account,
+method, reference, currency, transaction ID and both amounts on new orders.
+Older Flutterwave orders retain their original verification rules.
+A shared receipt identity and transaction locks prevent duplicate unlocking
+or sale credits. Confirmed purchases appear in Account Overview.
+
 
 Confirmed gross sales create append-only tipster and platform ledger entries.
 The stored policy defaults to 60% of gross for the tipster and 40% for Goal

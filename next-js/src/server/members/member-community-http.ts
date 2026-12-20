@@ -1,4 +1,5 @@
 import "server-only";
+import { memberCountry } from "./payment-markets.ts";
 
 import { z } from "zod";
 import { communityInvitationLinks, defaultCommunityReminders, publicCommunityLinks } from "../../domain/community.ts";
@@ -12,7 +13,7 @@ const command = z.union([
   z.strictObject({ action: z.enum(["claim", "attempt", "yes", "no"]), accountKey: accountKeySchema, attemptId: z.uuidv4().toLowerCase() }),
 ]);
 
-export function createMemberCommunityHandler(services: MemberServicesSource = getMemberServices) {
+export function createMemberCommunityHandler(services: MemberServicesSource = () => getMemberServices({ freshSettings: true })) {
   return memberRoute(async ({ request, services: resolved, member }) => {
     if (!member || member.blocked) return json({ error: "forbidden", message: memberRefusal }, 403);
     if (!resolved.community) return json({ error: "unavailable", message: "Community is temporarily unavailable." }, 503);
@@ -26,7 +27,7 @@ export function createMemberCommunityHandler(services: MemberServicesSource = ge
     }
     const { settings, source } = resolved.settings;
     const reminders = source !== "last-good" && settings?.communityVisible
-      && communityInvitationLinks(publicCommunityLinks(settings.communityLinks)).length > 0
+      && communityInvitationLinks(publicCommunityLinks(settings.communityLinks, memberCountry(member.phone))).length > 0
       ? { ...defaultCommunityReminders, ...settings } : null;
     const outcome = await resolved.community.apply(member, action.data, reminders);
     if (outcome.status === "ok") {

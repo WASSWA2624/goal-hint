@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/controls";
 import { Stack } from "@/components/ui/layout";
 import type { CheckoutRequest } from "@/domain/checkout";
 import { validFlutterwaveCheckoutUrl } from "@/domain/flutterwave-checkout";
-import { formatUgx } from "@/domain/subscription-plans";
+import { formatMoney } from "@/domain/payment-markets";
 import { formatPeriodEnd } from "@/domain/subscription-period";
 import { createMessages } from "@/i18n/messages";
 import { CheckoutActions } from "./checkout-parts";
@@ -28,10 +28,10 @@ export function FlutterwavePaymentStatus({ locale, request, busy, checkoutClosed
   const resume = request.checkoutProvider !== "shulekeeper" && mayResume && !resolving && request.checkoutUrl
     && validFlutterwaveCheckoutUrl(request.checkoutUrl) ? request.checkoutUrl : null;
   return <Stack $gap="sm" data-checkout-status={request.status} aria-busy={busy || undefined}>
-    {request.maskedPayerPhone && <p data-payment-payer>{request.payerNetwork === "mtn" ? "MTN Mobile Money"
+    {request.payerRoute === "card" ? <p data-payment-payer>Visa Card</p> : request.maskedPayerPhone && <p data-payment-payer>{request.payerNetwork === "mtn" ? "MTN Mobile Money"
       : request.payerNetwork === "airtel" ? "Airtel Money" : "Mobile Money"} · {request.maskedPayerPhone}</p>}
     {(credited || request.status === "approved" && request.purpose === "topup") &&
-      <p>{formatUgx(request.verifiedUgx)} was added to your wallet.</p>}
+      <p>{formatMoney(request.verifiedUgx, request.currency)} was added to your wallet.</p>}
     {checkoutClosed && pending && <p>{m.text("checkout.flutterwave.checkoutClosed")}</p>}
     {resolving ? <p>We verified your payment and are resolving the settlement. Contact support if you need help.</p>
       : !credited && description && <p>{m.text(description)}</p>}

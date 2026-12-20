@@ -26,6 +26,7 @@ const webKeys = new Set([
   "GOAL_HINT_ANALYTICS_GEO_SOURCE",
 ]);
 const flutterwaveKeys = new Set([
+  "GOAL_HINT_FLUTTERWAVE_ACCOUNT_ID", "GOAL_HINT_FLUTTERWAVE_ROUTES",
   "GOAL_HINT_FLUTTERWAVE_PUBLIC_KEY", "GOAL_HINT_FLUTTERWAVE_SECRET_KEY", "GOAL_HINT_FLUTTERWAVE_ENCRYPTION_KEY",
   flutterwaveWebhookSecretKey, "GOAL_HINT_FLUTTERWAVE_WEBHOOK_URL",
 ]);
@@ -102,6 +103,8 @@ function validateValue(target, key, value) {
     GOAL_HINT_ANALYTICS_ENABLED: /^(?:true|false)$/u.test(value),
     GOAL_HINT_ANALYTICS_RETENTION_DAYS: /^[1-9]\d*$/u.test(value) && Number(value) <= 1095,
     GOAL_HINT_ANALYTICS_GEO_SOURCE: /^(?:timezone|cloudflare|vercel)$/u.test(value),
+    GOAL_HINT_FLUTTERWAVE_ACCOUNT_ID: /^[1-9]\d{0,19}$/u.test(value),
+    GOAL_HINT_FLUTTERWAVE_ROUTES: value.split(",").every(route => /^[A-Z]{2}:(?:registered|card)$/u.test(route.trim())),
     GOAL_HINT_FLUTTERWAVE_PUBLIC_KEY: flutterwaveKey("FLWPUBK"),
     GOAL_HINT_FLUTTERWAVE_SECRET_KEY: flutterwaveKey("FLWSECK"),
     GOAL_HINT_FLUTTERWAVE_ENCRYPTION_KEY: token.test(value),

@@ -1,13 +1,13 @@
 import { isCanonicalPhone, smsHref, telHref, waHref } from "./phone.ts";
 import { contactPageEmailHref } from "./contact-page-email.ts";
 import { flutterwaveSessionMinutes } from "./flutterwave-checkout.ts";
-import { formatUgx } from "./subscription-plans.ts";
+import { formatMoney } from "./payment-markets.ts";
 import { supportContactsOf, type SupportContactSettings } from "./support-contacts.ts";
 
 export type PaymentSupportContext = {
   purpose?: string;
   planName?: string;
-  amountUgx?: number;
+  amountUgx?: number; currency?: string | undefined;
   reference?: string;
   status?: string;
 };
@@ -54,7 +54,7 @@ export function paymentSupportMessage(context: PaymentSupportContext): string {
   const purchase = context.purpose === "topup" ? "wallet top-up" : context.purpose === "referral" ? "earned days redemption"
     : plan ? `${plan} package` : "";
   const amount = context.amountUgx && Number.isSafeInteger(context.amountUgx) && context.amountUgx > 0
-    ? formatUgx(context.amountUgx) : "";
+    ? formatMoney(context.amountUgx, context.currency) : "";
   const subject = context.reference ? `with payment request ${context.reference}` : "checking my payment";
   const details = [purchase, amount].filter(Boolean).join(", ");
   const suffix = details ? ` (${details})` : "";

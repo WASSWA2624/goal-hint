@@ -7,7 +7,7 @@ import { localDateTimeValue } from "@/domain/date-time";
 import type { OwnerPayment } from "@/domain/owner-members";
 import { paymentDateNotExtracted } from "@/domain/payment-evidence-date";
 import { formatInternationalPhone } from "@/domain/phone-countries";
-import { formatUgx } from "@/domain/subscription-plans";
+import { formatMoney } from "@/domain/payment-markets";
 import { formatPeriodEnd } from "@/domain/subscription-period";
 import { ownerPaymentApi } from "@/domain/user-records";
 import { media } from "@/styles/theme";
@@ -76,7 +76,7 @@ function ReceiptDetails({ claim, detail, paymentId, accountId, showLegacy, busy 
     <TransactionId claim={claim} busy={busy} />
     {claim.receipt.verifiedAt && <Muted>Receipt verified</Muted>}
       <PaymentFacts>
-        <div><dt>Amount deposited</dt><dd>{formatUgx(claim.receipt.amountUgx ?? claim.amountUgx)}</dd></div>
+        <div><dt>Amount deposited</dt><dd>{formatMoney(claim.receipt.amountUgx ?? claim.amountUgx, detail.currency)}</dd></div>
         {recipient && <div><dt>Receiving number</dt><dd>{phone(recipient)}</dd></div>}
         <div><dt>Sender number</dt><dd>{phone(sender) || "Unavailable"}</dd></div>
         {received && <div><dt>Payment date and time</dt><dd>{localDateTimeValue(Date.parse(received), zone).replace("T", " · ")} EAT</dd></div>}
@@ -115,13 +115,13 @@ export function CheckoutReviewView({ payment, detail, loading, error, accountId,
         <Transactions aria-label="Transaction details"><h3>Transaction details</h3>
         <PaymentFacts aria-label="Payment method, funding and days">
           <PaymentPayerFacts payment={payment} />
-          {accountId && typeof payment.final?.amount === "number" && <div><dt>Confirmed amount</dt><dd>{formatUgx(payment.final.amount)}</dd></div>}
-          {accountId && !payment.final && claims.length > 0 && <div><dt>Verified amount</dt><dd>{formatUgx(detail.verifiedUgx)}</dd></div>}
-          {!topUp && payment.planId && <div><dt>Package price</dt><dd>{formatUgx(payment.price)}</dd></div>}
-          {isProviderManaged && <div><dt>Cash total</dt><dd>{formatUgx(detail.amountToSend)}</dd></div>}
-          {detail.walletUgx > 0 && <div><dt>{detail.status === "approved" ? "Wallet used" : "Wallet contribution"}</dt><dd>{formatUgx(detail.walletUgx)}</dd></div>}
+          {accountId && typeof payment.final?.amount === "number" && <div><dt>Confirmed amount</dt><dd>{formatMoney(payment.final.amount, detail.currency)}</dd></div>}
+          {accountId && !payment.final && claims.length > 0 && <div><dt>Verified amount</dt><dd>{formatMoney(detail.verifiedUgx, detail.currency)}</dd></div>}
+          {!topUp && payment.planId && <div><dt>Package price</dt><dd>{formatMoney(payment.price, detail.currency)}</dd></div>}
+          {isProviderManaged && <div><dt>Cash total</dt><dd>{formatMoney(detail.amountToSend, detail.currency)}</dd></div>}
+          {detail.walletUgx > 0 && <div><dt>{detail.status === "approved" ? "Wallet used" : "Wallet contribution"}</dt><dd>{formatMoney(detail.walletUgx, detail.currency)}</dd></div>}
           {topUp ? <div><dt>Wallet credit</dt><dd>Full deposit</dd></div> : walletCredit > 0 && <div>
-            <dt>{detail.status === "approved" ? "Wallet credit" : "Wallet credit on approval"}</dt><dd>{formatUgx(walletCredit)}</dd>
+            <dt>{detail.status === "approved" ? "Wallet credit" : "Wallet credit on approval"}</dt><dd>{formatMoney(walletCredit, detail.currency)}</dd>
           </div>}
           {!!payment.durationDays && <div><dt>Purchased days</dt><dd>{payment.durationDays}</dd></div>}
           {detail.referralDays > 0 && <div><dt>Referral days</dt><dd>{detail.referralDays}</dd></div>}

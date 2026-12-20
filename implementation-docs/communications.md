@@ -1,5 +1,11 @@
 # In-app communications
 
+## External links and support
+
+Admin Settings keeps Community destinations and Support numbers in separate editors. Both use the [same audience rules](../next-js/src/domain/payment-markets.ts). An enabled item can be global, assigned to selected countries or assigned to selected regions. Disabled items retain their assignments. Legacy missing assignments are global. One platform has one destination. The directory accepts up to 32 support numbers with independent call and WhatsApp actions. SMS links follow the call number. Contact-page visibility remains an additional filter.
+
+The server resolves the registered phone from the session, projects eligible data before sending it, and strips audience assignments. Guests and unsupported numbers receive global items only. Public share text also uses global contacts. The no-store Community and Contact endpoints reload settings, and member-session changes invalidate the client display. Configured URLs open outside the app. Membership, moderation and onward sharing remain external. The campaign targeting and schedule below are independent.
+
 ## Owner workflow
 
 **Admin → Communications** has a searchable, paginated list, a detail panel and a dedicated editor. Use an announcement, meeting, training, maintenance, urgent alert or advertisement. The editor starts with the type’s default preset, copies settings from a custom preset when selected, and previews the public dialog at phone and desktop widths in either theme. Campaign edits and preset edits are independent.

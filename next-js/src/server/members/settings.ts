@@ -6,6 +6,8 @@ import { isDevelopmentDemo } from "../../domain/development-demo.ts";
 import { applySettingsChanges, checkoutReadiness, copyFormats, defaultSubscriptionSettings, paymentReadiness, paywallModes, parseSettingsChanges, parseSupportContacts, validBusinessReceiptEmail,
   type CheckoutReadinessFacts, type CheckoutReadinessIssue, type CopyFormat, type EditableSettingField, type PaymentReadinessItem, type PaywallMode, type ProtectedSettingField,
   type ShortcutField, type SubscriptionSettings } from "../../domain/subscription-settings.ts";
+import { countries } from "../../domain/payment-markets.ts";
+import { payerOptions } from "./payment-markets.ts";
 import { hasPublicPhoneSupport, supportContactsOf } from "../../domain/support-contacts.ts";
 import { parseContactPageEmail } from "../../domain/contact-page-email.ts";
 import { defaultMessageTemplates, parseMessageTemplates } from "../../domain/message-templates.ts";
@@ -259,11 +261,15 @@ export function createSettingsService(database: DatabaseRuntime,
       const facts = await database.query((client) => checkoutFacts(client, readiness));
       const { flutterwave, shulekeeper } = getRuntimePolicy();
       const businessReceiptEmailConfigured = !!validBusinessReceiptEmail(row?.businessReceiptEmail);
-      const flutterwaveAvailable = flutterwave.checkoutReady && businessReceiptEmailConfigured && (flutterwave.mode !== "live" || hasPublicPhoneSupport(settings));
-      const shulekeeperAvailable = shulekeeper.checkoutReady && (shulekeeper.mode !== "live" || hasPublicPhoneSupport(settings));
+      const approved = countries.filter(country => payerOptions(country, {
+        config: flutterwave.markets, flutterwave: true, shulekeeper: false, sms: false,
+      }).flutterwaveAvailable);
+      const flutterwaveAvailable = flutterwave.checkoutReady && businessReceiptEmailConfigured &&
+        approved.some(country => flutterwave.mode !== "live" || hasPublicPhoneSupport(settings, country));
+      const shulekeeperAvailable = shulekeeper.checkoutReady && (shulekeeper.mode !== "live" || hasPublicPhoneSupport(settings, "UG"));
       return { settings, source, businessReceiptEmailConfigured, environmentFields,
         checkoutReadiness: checkoutReadiness(settings, { ...facts, flutterwaveAvailable: shulekeeperAvailable || flutterwaveAvailable }),
-        paymentReadiness: paymentReadiness(settings, flutterwave, businessReceiptEmailConfigured, shulekeeper.checkoutReady ? shulekeeper.mode : null) };
+        paymentReadiness: paymentReadiness(settings, { ...flutterwave, approved }, businessReceiptEmailConfigured, shulekeeper.checkoutReady ? shulekeeper.mode : null) };
     },
 
     /**

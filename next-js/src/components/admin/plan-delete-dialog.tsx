@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import styled from "styled-components";
 import { Notice } from "@/components/analytics/dashboard/dashboard-styles";
 import { CriteriaDialog, CriteriaDialogButton } from "@/components/ui/criteria-dialog";
-import { formatPlanLength, formatUgx, type PlanUsage, type SubscriptionPlanView } from "@/domain/subscription-plans";
+import { formatMoney } from "@/domain/payment-markets";
+import { formatPlanLength, type PlanUsage, type SubscriptionPlanView } from "@/domain/subscription-plans";
 import { CheckField, DangerButton, Hint, postAdmin, replyMessage, Requirements } from "./admin-form";
 
 function readUsage(value: unknown): PlanUsage | null {
@@ -61,7 +62,7 @@ export function PlanDeleteDialog({ plan, onClose, onDeleted }: {
     footer={<><CriteriaDialogButton type="button" variant="secondary" disabled={busy} onClick={onClose}>Cancel</CriteriaDialogButton>
       <DangerButton type="button" disabled={busy || !usage || inUse || !confirmed} onClick={() => void remove()}>Delete plan</DangerButton></>}>
     <Content>
-      <div><strong>{plan.name}</strong><Hint as="p">{formatPlanLength(plan.durationDays)} · {formatUgx(plan.priceUgx)}</Hint></div>
+      <div><strong>{plan.name}</strong><Hint as="p">{formatPlanLength(plan.durationDays)} · {formatMoney(plan.priceUgx, plan.currency)}</Hint></div>
       {checking && <Hint as="p" role="status">Checking linked records…</Hint>}
       {usage && <>
         <Requirements aria-label="Linked records">

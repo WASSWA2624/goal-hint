@@ -22,7 +22,7 @@ const paymentSelect = {
   id: true, reference: true, accountId: true, payerPhone: true, claimedNetwork: true, claimedTxnRef: true, claimedTxnKey: true,
   claimedAmountUgx: true, screenshotAmountUgx: true, purpose: true, planId: true, planName: true, durationDays: true, priceUgx: true, submittedAt: true, status: true, imageSha256: true,
   transactionRef: true, network: true, amountReceivedUgx: true, account: { select: { phone: true, creditUgx: true } }, screenshot: { select: { submissionId: true } },
-  workflowVersion: true, method: true, checkoutProvider: true, payerRoute: true, payerNetwork: true, decidedAt: true, code: { select: { startsAt: true, endsAt: true } },
+  country: true, currency: true, workflowVersion: true, method: true, checkoutProvider: true, payerRoute: true, payerNetwork: true, decidedAt: true, code: { select: { startsAt: true, endsAt: true } },
   receiptClaims: {
     where: { withdrawn: false }, orderBy: [{ createdAt: "desc" }, { id: "asc" }],
     select: { amountUgx: true, payerPhone: true, paidAt: true, original: true,
@@ -78,7 +78,7 @@ function ownerPayment(r: PaymentRow, related: readonly RelatedPayment[], payerAc
   const payerNetwork = [r.payerNetwork, r.transactionRef ? r.network : null, r.claimedNetwork]
     .find(network => network === "mtn" || network === "airtel") ?? null;
   return { id: r.id, workflowVersion: r.workflowVersion, reference: formatPaymentReference(r.reference), accountId: r.accountId, accountPhone: r.account.phone,
-    method: r.method, payerRoute: payerRoute === "registered" || payerRoute === "alternate" ? payerRoute : null,
+    country: r.country, currency: r.currency, method: r.method, payerRoute: payerRoute === "registered" || payerRoute === "alternate" || payerRoute === "card" ? payerRoute : null,
     ...(r.checkoutProvider === "shulekeeper" ? { checkoutProvider: r.checkoutProvider } : {}), payerNetwork,
     payerPhone: r.method === "flw" && r.payerPhone ? maskPhone(r.payerPhone) : r.payerPhone,
     network: r.payerNetwork ?? r.claimedNetwork, transactionId: normalizeTransactionId(r.claimedTxnRef ?? ""), amount: r.claimedAmountUgx,

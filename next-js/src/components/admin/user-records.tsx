@@ -180,7 +180,7 @@ export function UserPaymentsTab({ accountId, plans, action, active, onSessionEnd
             <RowButton type="button" aria-expanded={desktop ? selectedRow : undefined} aria-haspopup={desktop ? undefined : "dialog"}
               aria-controls={desktop && selectedRow ? detailRegion : undefined} aria-disabled={busy || undefined}
               onClick={() => open(selectedRow ? null : row.id)}>
-              <RowTitle as="span">{formatCredit(shownRow.amountUgx)} <Badge $tone={shownRow.status === "approved" ? "good" : "muted"}>{status}</Badge></RowTitle>
+              <RowTitle as="span">{formatCredit(shownRow.amountUgx, shownRow.currency)} <Badge $tone={shownRow.status === "approved" ? "good" : "muted"}>{status}</Badge></RowTitle>
               <RowMeta as="span"><EatTime at={row.submittedAt} /> · {methodLabels[row.method] ?? "Payment method unavailable"} · {row.purpose === "topup" ? "Credit top-up" : row.planName || "Payment"}</RowMeta>
             </RowButton>
           </CheckableRow>
@@ -240,8 +240,8 @@ export function UserCreditTab({ account, active, revision = 0, onSessionEnded }:
       {history.data && !entries.length && <MutedText>No credit history.</MutedText>}
       {!!entries.length && <RowList aria-label="Credit history">{entries.map(entry => <li key={entry.id}>
         <RowButton type="button" aria-haspopup="dialog" onClick={() => setSelected(entry)}>
-          <RowTitle as="span">{walletKindLabels[entry.kind]} · {formatCreditChange(entry.amountUgx)}</RowTitle>
-          <RowMeta as="span"><EatTime at={entry.createdAt} /> · Balance {formatCredit(entry.balanceAfter)}</RowMeta>
+          <RowTitle as="span">{walletKindLabels[entry.kind]} · {formatCreditChange(entry.amountUgx, entry.currency)}</RowTitle>
+          <RowMeta as="span"><EatTime at={entry.createdAt} /> · Balance {formatCredit(entry.balanceAfter, entry.currency)}</RowMeta>
         </RowButton>
       </li>)}</RowList>}
       <ShowMore messages={messages} hasMore={active && open && !!continuation} onShowMore={loadMore} scope={scope}
@@ -250,16 +250,16 @@ export function UserCreditTab({ account, active, revision = 0, onSessionEnded }:
     {selected && <UserReviewDialog open title="Credit entry" onClose={() => setSelected(null)}>
       <FactList>
         <Fact label="Type">{walletKindLabels[selected.kind]}</Fact>
-        <Fact label="Amount">{formatCreditChange(selected.amountUgx)}</Fact>
-        <Fact label="Before">{formatCredit(selected.balanceAfter - selected.amountUgx)}</Fact>
-        <Fact label="After">{formatCredit(selected.balanceAfter)}</Fact>
+        <Fact label="Amount">{formatCreditChange(selected.amountUgx, selected.currency)}</Fact>
+        <Fact label="Before">{formatCredit(selected.balanceAfter - selected.amountUgx, selected.currency)}</Fact>
+        <Fact label="After">{formatCredit(selected.balanceAfter, selected.currency)}</Fact>
         <Fact label="Recorded"><EatTime at={selected.createdAt} /></Fact>
         <Fact label="Actor">{actorLabels[selected.actor]}</Fact>
         {selected.payment && <Fact label="Payment">{selected.payment}</Fact>}
         {selected.sourcePayment && <>
           <Fact label="Purpose">{selected.sourcePayment.purpose === "topup" ? "Credit top-up" : "Subscription"}</Fact>
           <Fact label="Payment status">{paymentLabels[selected.sourcePayment.status] ?? selected.sourcePayment.status}</Fact>
-          {selected.sourcePayment.amountUgx !== null && <Fact label="Confirmed amount">{formatCredit(selected.sourcePayment.amountUgx)}</Fact>}
+          {selected.sourcePayment.amountUgx !== null && <Fact label="Confirmed amount">{formatCredit(selected.sourcePayment.amountUgx, selected.currency)}</Fact>}
           {selected.sourcePayment.provider && <Fact label="Provider">{selected.sourcePayment.provider}</Fact>}
           {selected.sourcePayment.receipts.length ? selected.sourcePayment.receipts.map(({ provider, reference }) =>
             <Fact key={`${provider}:${reference}`} label="Transaction">{reference} · {provider}</Fact>)

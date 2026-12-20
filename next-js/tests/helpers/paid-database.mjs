@@ -54,6 +54,15 @@ export async function paidDatabase({ seedPlans = false, beforeCheckout, database
     await root.query(await readFile(new URL("../../prisma/migrations/20261210120000_automatic_checkout/migration.sql", import.meta.url), "utf8"));
     await root.query(await readFile(new URL("../../prisma/migrations/20261212120000_shulekeeper_checkout/migration.sql", import.meta.url), "utf8"));
     await root.query(await readFile(new URL("../../prisma/migrations/20261212130000_checkout_without_network_selection/migration.sql", import.meta.url), "utf8"));
+    // Tipster selections reference fixtures, which this focused database otherwise does not need.
+    await root.query("SET FOREIGN_KEY_CHECKS = 0");
+    try {
+      await root.query(await readFile(new URL("../../prisma/migrations/20261216150000_tipster_slips/migration.sql", import.meta.url), "utf8"));
+    } finally { await root.query("SET FOREIGN_KEY_CHECKS = 1"); }
+    await root.query(await readFile(new URL("../../prisma/migrations/20261217120000_tipster_public_identity/migration.sql", import.meta.url), "utf8"));
+    const controls = await readFile(new URL("../../prisma/migrations/20261218190000_canonical_slip_controls/migration.sql", import.meta.url), "utf8");
+    await root.query(controls.match(/ALTER TABLE `TipsterProfile`[^;]+;/u)[0]);
+    await root.query(await readFile(new URL("../../prisma/migrations/20261220120000_payment_markets/migration.sql", import.meta.url), "utf8"));
     const password = randomBytes(24).toString("hex");
     await root.query(`CREATE USER 'paid_application'@'127.0.0.1' IDENTIFIED BY '${password}'`);
     const deletable = new Set(["MemberAccount", "MemberSession", "MemberVerification", "MemberPasswordResetRequest", "SubscriptionPlan", "PaymentSubmission", "PaymentScreenshot", "AccessCode", "OwnerAuditEvent", "RateLimitBucket", "PaymentNotificationOutbox", "SlipConfiguration", "MemberNotification"]);
@@ -72,6 +81,9 @@ export async function paidDatabase({ seedPlans = false, beforeCheckout, database
     for (const table of ["CommunicationSettings", "CommunicationGuestStats"])
       await root.query(`GRANT SELECT, INSERT, UPDATE ON ${instance.databaseName}.${table} TO 'paid_application'@'127.0.0.1'`);
     await root.query(`GRANT SELECT, INSERT, DELETE ON ${instance.databaseName}.CommunicationImage TO 'paid_application'@'127.0.0.1'`);
+    for (const table of ["TipsterSlip", "TipsterSlipPublication", "TipsterProfile", "TipsterApplication", "TipsterSlipPurchase",
+      "TipsterLedgerEntry", "TipsterPlatformLedgerEntry", "TipsterSettings", "TipsterAuditEvent"])
+      await root.query(`GRANT SELECT, INSERT, UPDATE ON ${instance.databaseName}.${table} TO 'paid_application'@'127.0.0.1'`);
     const url = `mysql://paid_application:${password}@127.0.0.1:${instance.port}/${instance.databaseName}`;
     database = createDatabase(parseRuntimePolicy(costTestEnvironment(url, instance.url)));
     const secret = randomBytes(32);

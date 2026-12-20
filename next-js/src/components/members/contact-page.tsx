@@ -1,5 +1,7 @@
 "use client";
 
+import { getMemberSessionSnapshot, subscribeMemberSession } from "./member-session";
+
 import { useEffect, useRef, useState } from "react";
 import styled from "styled-components";
 import { useMobileScreenRefresh } from "@/components/navigation/mobile-refresh";
@@ -42,12 +44,13 @@ export function ContactPageContacts({ locale, initial }: { locale: string; initi
     let controller: AbortController | null = null;
     let inFlight: Promise<boolean> | null = null;
     async function read(controller: AbortController) {
+      const phone = getMemberSessionSnapshot();
       const clearDeadline = startRequestDeadline(controller);
       try {
         const response = await fetch("/api/contact", { cache: "no-store", signal: controller.signal });
         if (!response.ok) return false;
         const next = parsePublicContactPageSettings(await response.json());
-        if (active && next) setContact(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
+        if (active && next && getMemberSessionSnapshot() === phone) setContact(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
         return next !== null;
       } catch { return false; }
       finally { clearDeadline(); }
@@ -55,7 +58,7 @@ export function ContactPageContacts({ locale, initial }: { locale: string; initi
     function refresh(force = false) {
       if (inFlight) { pending ||= force; return inFlight; }
       controller = new AbortController();
-      inFlight = read(controller).finally(() => {
+      inFlight = read(controller).then(ok => { if (!ok && active) setContact(null); return ok; }).finally(() => {
         inFlight = null;
         controller = null;
         if (active && pending) { pending = false; void refresh(); }
@@ -64,6 +67,13 @@ export function ContactPageContacts({ locale, initial }: { locale: string; initi
     }
     refreshContacts.current = refresh;
     const onUpdate = () => { void refresh(true); };
+    let phone = getMemberSessionSnapshot();
+    const unsubscribe = subscribeMemberSession(() => {
+      if (phone === getMemberSessionSnapshot()) return;
+      phone = getMemberSessionSnapshot();
+      setContact(null);
+      onUpdate();
+    });
     const onFocus = () => { void refresh(); };
     const onVisible = () => { if (document.visibilityState === "visible") void refresh(); };
     const onStorage = (event: StorageEvent) => { if (event.key === updateEvent) onUpdate(); };
@@ -75,6 +85,7 @@ export function ContactPageContacts({ locale, initial }: { locale: string; initi
     void refresh();
     return () => {
       active = false;
+      unsubscribe();
       refreshContacts.current = null;
       controller?.abort();
       clearInterval(timer);

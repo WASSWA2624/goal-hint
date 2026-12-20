@@ -1,4 +1,7 @@
+import { visibleTo, type Audience, type Country } from "./payment-markets.ts";
+
 export type SupportContact = Readonly<{
+  audience?: Audience;
   id: string;
   label: string;
   network: "mtn" | "airtel" | "other";
@@ -17,10 +20,10 @@ export type SupportContactSettings = Readonly<{
   whatsappPhone: string | null;
 }>;
 
-export const supportContactRules = Object.freeze({ max: 8, labelMaxLength: 48 });
+export const supportContactRules = Object.freeze({ max: 32, labelMaxLength: 48 });
 /** An explicit empty list hides support numbers; missing migrated data keeps the existing contact routes. */
-export function supportContactsOf(settings: SupportContactSettings): readonly SupportContact[] {
-  if (settings.supportContacts != null) return settings.supportContacts.filter(contact => contact.enabled)
+export function supportContactsOf(settings: SupportContactSettings, country: Country | null = null): readonly SupportContact[] {
+  if (settings.supportContacts != null) return settings.supportContacts.filter(contact => visibleTo(contact, country))
     .sort((a, b) => Number(b.primary) - Number(a.primary));
   const contacts: SupportContact[] = [];
   if (settings.contactPhone) contacts.push({ id: "legacy-phone", label: "Support", network: "other", phone: settings.contactPhone,
@@ -30,6 +33,6 @@ export function supportContactsOf(settings: SupportContactSettings): readonly Su
   return contacts;
 }
 
-export function hasPublicPhoneSupport(settings: SupportContactSettings): boolean {
-  return supportContactsOf(settings).some(contact => contact.showOnContactPage !== false && (contact.calls || contact.whatsapp));
+export function hasPublicPhoneSupport(settings: SupportContactSettings, country: Country | null = null): boolean {
+  return supportContactsOf(settings, country).some(contact => contact.showOnContactPage !== false && (contact.calls || contact.whatsapp));
 }

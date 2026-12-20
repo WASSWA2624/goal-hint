@@ -5,7 +5,7 @@ import { parseScreenshotOcr } from "./payment-screenshot.ts";
 
 export const checkoutRules = Object.freeze({ reservationMs: 48 * 3_600_000, pageSize: 30, maximumUgx: 2_000_000_000 });
 export const alternatePayerPackageFeeUgx = 100;
-export const checkoutPayerRoute = z.enum(["registered", "alternate"]);
+export const checkoutPayerRoute = z.enum(["registered", "alternate", "card"]);
 export type CheckoutPayerRoute = z.infer<typeof checkoutPayerRoute>;
 export const checkoutOpenStatuses = ["pending", "remaining", "disputed", "correction", "reconfirm"] as const;
 export const duplicateReceiptMessage = "This transaction is already linked to a payment request. Contact support with your request ID.";
@@ -37,10 +37,10 @@ export type ReceiptInput = z.infer<typeof receiptInputSchema>;
 export const checkoutEvidenceSchema = z.object({ provider: z.enum(["mtn", "airtel"]), transactionId: z.string().trim().min(4).max(40),
   submissionId: z.uuid().nullable().default(null), imageSha256: z.string().regex(/^[a-f0-9]{64}$/u).nullable().default(null) }).strict();
 export type CheckoutEvidenceCheck = { reuse: "available" | "current" | "own" | "reported"; imageRepeated: boolean; reference?: string };
-export type CheckoutQuote = CheckoutSelection & { quoteKey: string; planName: string; priceUgx: number; totalUgx: number; durationDays: number;
+export type CheckoutQuote = CheckoutSelection & { country?: string; currency?: string; quoteKey: string; planName: string; priceUgx: number; totalUgx: number; durationDays: number;
   checkoutProvider?: "shulekeeper";
   amountToSend: number; availableWalletUgx: number; availableReferralDays: number; recipient: string | null; recipientName: string | null };
-export type CheckoutRequest = { id: string; reference: string; status: string; purpose: string; method: string; planId: string | null;
+export type CheckoutRequest = { country?: string; currency?: string; payerRoute?: string | null | undefined; id: string; reference: string; status: string; purpose: string; method: string; planId: string | null;
   checkoutProvider?: "shulekeeper";
   providerAccepted?: boolean;
   subscriptionGranted?: boolean;
@@ -52,7 +52,7 @@ export type CheckoutRequest = { id: string; reference: string; status: string; p
   canReconfirmWithClosedSales?: boolean;
   receipts: { id: string; transactionId: string; amountUgx: number; paidAt: string; verified: boolean; disputed: boolean; withdrawn: boolean;
     canWithdraw?: boolean }[] };
-type CheckoutFunding = { availableWalletUgx: number; availableReferralDays: number;
+type CheckoutFunding = { country?: string | null; currency?: string | null; cardAvailable?: boolean; availableWalletUgx: number; availableReferralDays: number;
   flutterwaveAvailable?: boolean; shulekeeperAvailable?: boolean; registeredPayerAvailable?: boolean; alternatePayerAvailable?: boolean };
 export type CheckoutPurchaseView = CheckoutFunding;
 export type CheckoutView = CheckoutFunding & { lastMethod: string | null; requests: CheckoutRequest[]; maskedRegisteredPhone?: string | null };

@@ -1,5 +1,7 @@
 "use client";
 
+import { getMemberSessionSnapshot, subscribeMemberSession } from "../members/member-session";
+
 import { useId, useSyncExternalStore } from "react";
 import styled from "styled-components";
 import { CriteriaDialog } from "@/components/ui/criteria-dialog";
@@ -25,6 +27,7 @@ function publish(next: CommunitySnapshot) {
 async function refresh(force = false) {
   if (loading) { refreshPending ||= force; return; }
   if (!force && Date.now() - checkedAt < 30_000) return;
+  const phone = getMemberSessionSnapshot();
   loading = true;
   let confirmed = false;
   const controller = new AbortController(), clearDeadline = startRequestDeadline(controller);
@@ -35,15 +38,15 @@ async function refresh(force = false) {
     if (!body || typeof body !== "object" || !("visible" in body) || typeof body.visible !== "boolean" || !("links" in body)) return;
     // The API already removed hidden destinations. Never fill them back in on the client.
     const parsed = communityLinksSchema.safeParse(body.links);
-    if (!parsed.success) return;
+    if (!parsed.success || phone !== getMemberSessionSnapshot()) return;
     confirmed = true;
     checkedAt = Date.now();
     publish({ visible: body.visible, links: body.visible ? parsed.data.filter(link => link.enabled) : [],
       invitationsAvailable: body.visible, reminderVersion: "reminderVersion" in body && typeof body.reminderVersion === "string" ? body.reminderVersion : "" });
-  } catch { /* Keep the last confirmed visibility during a temporary network failure. */ }
+  } catch { /* Fail closed until the audience is verified. */ }
   finally {
     clearDeadline();
-    if (!confirmed && snapshot.invitationsAvailable) publish({ ...snapshot, invitationsAvailable: false });
+    if (!confirmed) publish(initial);
     loading = false;
     if (refreshPending) { refreshPending = false; void refresh(true); }
   }
@@ -51,15 +54,23 @@ async function refresh(force = false) {
 const refreshOnFocus = () => { void refresh(); };
 /** A completed settings save refreshes both navigation instances without waiting for polling. */
 export function refreshCommunitySettings() { void refresh(true); }
+let unsubscribe: (() => void) | undefined;
 function subscribe(listener: () => void) {
   listeners.add(listener); void refresh();
   if (listeners.size === 1) {
+    let phone = getMemberSessionSnapshot();
+    unsubscribe = subscribeMemberSession(() => {
+      if (phone === getMemberSessionSnapshot()) return;
+      phone = getMemberSessionSnapshot();
+      publish(initial);
+      void refresh(true);
+    });
     window.addEventListener("focus", refreshOnFocus);
     timer = setInterval(() => { if (document.visibilityState === "visible") void refresh(); }, 30_000);
   }
   return () => {
     listeners.delete(listener);
-    if (!listeners.size) { window.removeEventListener("focus", refreshOnFocus); clearInterval(timer); timer = undefined; }
+    if (!listeners.size) { unsubscribe?.(); window.removeEventListener("focus", refreshOnFocus); clearInterval(timer); timer = undefined; }
   };
 }
 export function useCommunitySettings() { return useSyncExternalStore(subscribe, () => snapshot, () => initial); }

@@ -54,11 +54,12 @@ export function createShulekeeperWebhookHandler({
       const paidAt = new Date(occurredAt);
       if (!Number.isFinite(paidAt.getTime())) return empty(400);
 
-      const { checkout } = await services();
-      const result = await checkout?.reconcileShulekeeper({
+      const { checkout, tipsters } = await services();
+      const payment = {
         id: data.transactionId, reference: data.externalId, phone: data.telephoneNumber,
         amountUgx: data.amount, currency: data.currency, paidAt,
-      });
+      };
+      const result = await checkout?.reconcileShulekeeper(payment) ?? await tipsters?.reconcileShulekeeper(payment);
       // Reconciliation is durable and idempotent. Unmatched signed payments stay visible in the provider's retry log.
       return result ? json({ received: true }) : empty(503);
     } catch (error) {

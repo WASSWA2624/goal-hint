@@ -7,6 +7,7 @@ import { backToWorkflowStep, checkoutProviderStep, workflowPage, workflowStep, w
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/controls";
+import { decimalAmount, minorUnits, wholeAmount } from "@/domain/payment-markets";
 import { AmountInput } from "@/components/ui/amount-input";
 import { randomId } from "@/components/ui/random-id";
 import { accountPaymentHref, accountSectionHref } from "@/domain/account-navigation";
@@ -44,12 +45,16 @@ export function CheckoutFlow({ locale, plans, account, initialView, topUp = fals
   const router = useRouter(), m = createMessages(locale);
   const [view, setView] = useState(initialView);
   const providerAvailable = salesOpen && view.flutterwaveAvailable === true;
-  const shulekeeperAvailable = salesOpen && !topUp && view.shulekeeperAvailable === true;
+  const shulekeeperAvailable = salesOpen && view.shulekeeperAvailable === true;
   const automaticAvailable = shulekeeperAvailable || providerAvailable;
-  const registeredAvailable = automaticAvailable && view.registeredPayerAvailable === true;
   const alternateAvailable = automaticAvailable && view.alternatePayerAvailable === true;
   const canRedeem = referralsOpen && !topUp && view.availableReferralDays > 0;
-  const topUpLimits = { min: m.number(walletRules.topUpMinUgx), max: m.number(walletRules.topUpMaxUgx) };
+  const currency = view.currency ?? "UGX";
+  const cardAvailable = providerAvailable && !!view.cardAvailable;
+  const parseTopUp = (text: string) => minorUnits(text, currency) ?? 0;
+  const topUpLimits = { min: decimalAmount(walletRules.topUpMinUgx, currency), max: decimalAmount(walletRules.topUpMaxUgx, currency) };
+  const topUpHint = currency === "UGX" ? m.text("credit.amountHint", topUpLimits)
+    : `Enter ${currency} ${topUpLimits.min} to ${topUpLimits.max}.`;
   const referralMaximum = Math.min(365, view.availableReferralDays);
   const redemptionEntry = redeemDays && canRedeem;
   const initial = (): CheckoutDraft => ({ requestKey: "", attempted: false, step: redemptionEntry ? 1 : 0,
@@ -71,33 +76,35 @@ export function CheckoutFlow({ locale, plans, account, initialView, topUp = fals
   const page = useRef("");
   const scope = account.draftScope ?? account.id, kind = topUp ? "topup" : redeemDays ? "referral" : "plan";
   const plan = draft.purpose === "plan" ? plans.find(plan => plan.id === draft.planId) : undefined;
+  const cash = topUp ? parseTopUp(draft.topUpUgx) : Math.max(0, (plan?.priceUgx ?? 0) - (draft.useWallet ? view.availableWalletUgx : 0));
+  const registeredAvailable = automaticAvailable && view.registeredPayerAvailable === true && wholeAmount(cash, currency);
   const canStartDraft = salesOpen || canRedeem && draft.purpose === "referral";
-  const currentRoute = draft.route === "registered" && registeredAvailable || draft.route === "alternate" && alternateAvailable
-    ? draft.route : registeredAvailable ? "registered" : alternateAvailable ? "alternate" : "";
+  const currentRoute = draft.route === "card" && cardAvailable || draft.route === "registered" && registeredAvailable || draft.route === "alternate" && alternateAvailable
+    ? draft.route : registeredAvailable ? "registered" : alternateAvailable ? "alternate" : cardAvailable ? "card" : "";
   const selectedRoute = challenge?.selection.payerRoute ?? currentRoute;
   const walletFallback = !alternateAvailable && ordinarySalesOpen && !!plan && view.availableWalletUgx >= plan.priceUgx;
-  const currentWalletUgx = draft.useWallet && !!plan && ordinarySalesOpen && (selectedRoute === "alternate" || walletFallback)
+  const currentWalletUgx = draft.useWallet && !!plan && ordinarySalesOpen && (selectedRoute === "alternate" || selectedRoute === "card" || currency !== "UGX" || walletFallback)
     ? Math.min(view.availableWalletUgx, plan.priceUgx) : 0;
   const walletUgx = challenge?.selection.walletUgx ?? currentWalletUgx;
   const walletOnly = !!plan && walletUgx > 0 && walletUgx === plan.priceUgx;
   const method = draft.purpose === "referral" ? "referral" : walletOnly ? "wallet" : selectedRoute ? "flw" : "";
-  const selectionStep = draft.step !== 0 && draft.purpose === "plan" && !challenge;
+  const selectionStep = draft.step !== 0 && (draft.purpose === "plan" || topUp && (selectedRoute === "card" || currency !== "UGX")) && !challenge;
   const paymentStep = draft.step !== 0 && !selectionStep;
   const referralDays = draft.purpose === "referral" ? Math.min(referralMaximum, Number(draft.referralDays)) : 0;
   const selection: CheckoutSelection | null = method && (draft.purpose !== "referral" || referralDays >= 1) ? {
     purpose: draft.purpose, planId: draft.purpose === "plan" ? draft.planId : null, method,
-    walletUgx, referralDays, topUpUgx: topUp ? Number(draft.topUpUgx) : 0,
+    walletUgx, referralDays, topUpUgx: topUp ? parseTopUp(draft.topUpUgx) : 0,
     ...(method === "flw" && selectedRoute && { payerRoute: selectedRoute }),
   } : null;
   const selectionKey = JSON.stringify(selection);
-  const expectsShulekeeper = shulekeeperAvailable && selection?.purpose === "plan" && selection.method === "flw";
+  const expectsShulekeeper = shulekeeperAvailable && selectedRoute !== "card" && selection?.method === "flw";
   const quote = pricedSelection?.selectionKey === selectionKey ? pricedSelection.quote : null;
   const referralAccepted = !!quote && acceptedReferralQuote === quote.quoteKey;
   const activeQuote = loaded && draft.step !== 0 && canStartDraft && selection ? JSON.stringify([quoteEpoch, selectionKey, plan?.priceUgx, expectsShulekeeper]) : null;
   const quotePending = !!activeQuote && finishedQuote !== activeQuote;
 
   function payStepAllowed(candidate: CheckoutDraft) {
-    return topUp ? validTopUp(Number(candidate.topUpUgx)) : candidate.purpose === "referral"
+    return topUp ? validTopUp(parseTopUp(candidate.topUpUgx)) : candidate.purpose === "referral"
       ? canRedeem : plans.some(item => item.id === candidate.planId);
   }
 
@@ -181,7 +188,7 @@ export function CheckoutFlow({ locale, plans, account, initialView, topUp = fals
   }
   function beginPay(planId = draft.planId) {
     if (!payStepAllowed({ ...draft, planId })) {
-      setError(topUp ? m.text("credit.amountInvalid", topUpLimits) : "Choose an available package to continue.");
+      setError(topUp ? topUpHint : "Choose an available package to continue.");
       return;
     }
     setConfirmation("");
@@ -298,7 +305,7 @@ export function CheckoutFlow({ locale, plans, account, initialView, topUp = fals
   function handoff({ checkoutUrl, request }: ProviderStart) {
     resetCheckout();
     refreshPaymentEffects();
-    if (request.checkoutProvider === "shulekeeper") {
+    if (request.checkoutProvider === "shulekeeper" && request.purpose === "plan") {
       router.replace(localePath(locale) + "/subscribe?" + new URLSearchParams({ approval: request.id }));
     } else if (checkoutUrl && validFlutterwaveCheckoutUrl(checkoutUrl)) window.location.assign(checkoutUrl);
     else router.replace(accountPaymentHref(locale, request.id, returnTo, direct));
@@ -396,7 +403,7 @@ export function CheckoutFlow({ locale, plans, account, initialView, topUp = fals
       title={topUp ? m.text("credit.topUp") : draft.step === 0 ? "Choose your package" : draft.purpose === "referral" ? "Redeem earned days" : "Pay for your package"}
       headingRef={heading}>
       {draft.step === 0 && (topUp ? <>
-        <AmountInput label={m.text("credit.amount")} hint={m.text("credit.amountHint", topUpLimits)} value={draft.topUpUgx}
+        <AmountInput decimal={cardAvailable && topUpLimits.min.includes(".")} label={currency === "UGX" ? m.text("credit.amount") : `Amount (${currency})`} hint={topUpHint} value={draft.topUpUgx}
           disabled={busy} onValueChange={topUpUgx => update({ topUpUgx })} />
         <WizardActions><Button disabled={busy} onClick={() => beginPay()}>Next</Button></WizardActions>
       </> : <PackageSelection plans={plans} selectedPlanId={draft.planId} disabled={busy}
@@ -408,13 +415,13 @@ export function CheckoutFlow({ locale, plans, account, initialView, topUp = fals
         {immediate}
       </EarnedDaysRedemption> : <CheckoutPay locale={locale} plan={plan} selectionStep={selectionStep}
         topUp={topUp} quote={quote} quotePending={quotePending} route={selectedRoute} registeredAvailable={registeredAvailable}
-        alternateAvailable={alternateAvailable} useWallet={draft.useWallet} availableWalletUgx={ordinarySalesOpen ? view.availableWalletUgx : 0}
+        alternateAvailable={alternateAvailable} cardAvailable={cardAvailable} international={currency !== "UGX"} useWallet={draft.useWallet} availableWalletUgx={ordinarySalesOpen ? view.availableWalletUgx : 0}
         walletFallback={selectionStep && walletFallback} walletOnly={walletOnly} disabled={busy} payerLocked={!!challenge}
         phone={phone} onPhoneChange={setPhone}
         onRouteChange={route => updatePayer({ route, useWallet: false })} onWalletChange={useWallet => updatePayer({ useWallet })}
         onBack={goBack} onContinue={payerPhone => walletOnly ? confirmImmediate() : payOrSendCode(payerPhone)}
         onRetry={() => setQuoteEpoch(epoch => epoch + 1)}>
-        {topUp && selectedRoute ? <CheckoutMobileMoneyPayment key={selectedRoute} locale={locale} route={selectedRoute}
+        {topUp && !selectionStep && selectedRoute ? <CheckoutMobileMoneyPayment key={selectedRoute} locale={locale} route={selectedRoute}
           busy={busy} quote={quote} quotePending={quotePending} challenge={challenge} onRetry={() => setQuoteEpoch(epoch => epoch + 1)}
           onSend={(network, payerPhone) => payOrSendCode(payerPhone, network)} onVerify={(network, code) => verifyCode(code, network)}
           onChangeNumber={changeNumber} onBack={goBack} />

@@ -13,6 +13,7 @@ import type { AuthBinding, AuthFailure } from "./member-auth.ts";
 import { memberCookieName, memberSessionRules } from "./member-sessions.ts";
 import { adminSessionRules } from "../analytics/analytics-auth.ts";
 import { isMemberAdminPhone } from "./member-admin.ts";
+import { memberCountry } from "./payment-markets.ts";
 import { subscriptionCheckoutPublished } from "./sales-readiness.ts";
 import { allowsContentWithoutSubscription } from "./viewer-access.ts";
 
@@ -149,14 +150,14 @@ export function createMemberSessionHandler(source: MemberServicesSource = () => 
       const identity = { phone: member?.phone ?? null, administrator,
         ...(!member?.blocked && member?.referralCode ? { referralCode: member.referralCode } : {}),
         freeContentAccess: allowsContentWithoutSubscription(services.settings, !!member && !member.blocked, member?.paidAccessOverride) };
-      const salesOpen = subscriptionCheckoutPublished(settings, services.config.production)
-        || !!await services.checkout?.canStartFlutterwave?.(settings, member?.phone);
+      const salesOpen = subscriptionCheckoutPublished(settings, services.config.production, memberCountry(member?.phone))
+        || !!await services.checkout?.canStartExternal?.(settings, member?.phone);
       const subscription: SubscriptionSummary = { activeUntil: null, paymentPending: false,
         canSubscribe: salesOpen && !member?.blocked && !administrator, ...noCredit };
       // Only a visitor or member without access who can subscribe reads the cheapest plan, for the access bar's offer.
       const withOffer = async (summary: SubscriptionSummary): Promise<SubscriptionSummary> => {
         const offer = !summary.activeUntil && summary.canSubscribe && services.offer
-          ? await timedRequestPhase("member-session-offer", services.offer).catch(() => null) : null;
+          ? await timedRequestPhase("member-session-offer", () => services.offer!(member?.phone, member?.paidAccessOverride)).catch(() => null) : null;
         return offer ? { ...summary, offer } : summary;
       };
       if (!member || member.blocked || administrator) return json({ ...identity, subscription: await withOffer(subscription) });

@@ -12,7 +12,7 @@ export async function readSubscriptionSummary(tx: Prisma.TransactionClient, at: 
   const earliest = starts.week < starts.month ? starts.week : starts.month;
   const rows = await tx.$queryRaw<SummaryRow[]>`
     WITH SubscriptionActivity AS (
-      SELECT accountId, decidedAt AS occurredAt, amountReceivedUgx AS revenue,
+      SELECT accountId, decidedAt AS occurredAt, CASE WHEN currency = 'UGX' THEN amountReceivedUgx ELSE 0 END AS revenue,
         purpose = 'plan' AND priceUgx > 0 AS subscribed
       FROM PaymentSubmission
       WHERE status = 'approved' AND reversedAt IS NULL AND decidedAt BETWEEN ${earliest} AND ${at}
@@ -37,6 +37,18 @@ export async function readSubscriptionSummary(tx: Prisma.TransactionClient, at: 
   };
   for (const { period, subscribers, revenue } of rows) {
     summary[period] = { subscribers: Number(subscribers), revenue: Number(revenue ?? 0) };
+  }
+  const local = await tx.$queryRaw<{ currency: string; today: Prisma.Decimal; week: Prisma.Decimal; month: Prisma.Decimal }[]>`
+    SELECT currency,
+      SUM(IF(decidedAt >= ${starts.today}, amountReceivedUgx, 0)) AS today,
+      SUM(IF(decidedAt >= ${starts.week}, amountReceivedUgx, 0)) AS week,
+      SUM(IF(decidedAt >= ${starts.month}, amountReceivedUgx, 0)) AS month
+    FROM PaymentSubmission
+    WHERE status = 'approved' AND reversedAt IS NULL AND currency <> 'UGX' AND decidedAt BETWEEN ${earliest} AND ${at}
+    GROUP BY currency`;
+  for (const period of Object.keys(summary) as Period[]) {
+    const totals = Object.fromEntries(local.filter(row => Number(row[period]) > 0).map(row => [row.currency, Number(row[period])]));
+    if (Object.keys(totals).length) Object.assign(summary[period], { localRevenue: totals });
   }
   return summary;
 }

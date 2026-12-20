@@ -1,5 +1,7 @@
 import "server-only";
 
+import { payableCheckoutPlans } from "./sales-readiness.ts";
+import { memberCountry } from "./payment-markets.ts";
 import { createPayments, type Payments } from "./payments.ts";
 import { getAnalyticsServices, type AnalyticsServices } from "../analytics/analytics-http.ts";
 import { getAnalyticsConfig, type AnalyticsConfig } from "../analytics/analytics-config.ts";
@@ -8,7 +10,7 @@ import { cookie, isSameOrigin, json, privateHeaders, readCookie, redirect } from
 import { createMemberSessions, memberCookieName, type MemberIdentity, type MemberSessions } from "./member-sessions.ts";
 import { memberLogoutResponse, revokeLogoutSession } from "./member-logout.ts";
 import { isDevelopmentDemo } from "../../domain/development-demo.ts";
-import { effectivePaywallMode } from "../../domain/subscription-settings.ts";
+import { effectivePaywallMode, effectiveSubscriptionSettings } from "../../domain/subscription-settings.ts";
 import { settingsServiceFor, type SettingsState } from "./settings.ts";
 import { createAccessCodes, type AccessCodes } from "./access-codes.ts";
 import { createMemberAuth, type MemberAuth } from "./member-auth.ts";
@@ -42,7 +44,7 @@ export type MemberServices = Readonly<{ config: AnalyticsConfig; settings: Setti
   community?: MemberCommunity | null;
   checkout?: Checkout | null;
   tipsters?: ReturnType<typeof createTipsterService> | null;
-  offer?: (() => Promise<SubscriptionOffer | null>) | null }>;
+  offer?: ((phone?: string | null, paidAccessOverride?: boolean) => Promise<SubscriptionOffer | null>) | null }>;
 export type MemberServicesSource = () => Promise<MemberServices>;
 
 type MemberAuthServices = Pick<MemberServices, "config" | "sessions" | "auth">;
@@ -63,19 +65,30 @@ export async function getMemberAuthServices(source = getAnalyticsServices): Prom
   return memberAuthServices(config, memberKeyAvailable(config) ? database : null);
 }
 
+/** A missing, stale or blocked session can see global destinations only. */
+export async function audienceCountry(request?: Request) {
+  if (!request) return null;
+  const { sessions, config } = await getMemberAuthServices();
+  const token = readCookie(request, memberCookieName(config.production));
+  const member = token && sessions ? await sessions.verify(token) : null;
+  return member && !member.blocked ? memberCountry(member.phone) : null;
+}
+
 export async function getMemberServices({ freshSettings = false }: { freshSettings?: boolean } = {}): Promise<MemberServices> {
   const { database, config } = await getAnalyticsServices();
   const keyed = memberKeyAvailable(config);
   const policy = getRuntimePolicy();
   const { mode, checkoutReady, checkoutOrigin, secretKey } = policy.flutterwave;
   const flutterwave: Parameters<typeof createCheckout>[0]["flutterwave"] = mode && secretKey
-    ? { mode, checkoutReady, hostedOrigin: checkoutOrigin, client: createFlutterwaveClient(secretKey.read(), mode) } : undefined;
+    ? { mode, checkoutReady, markets: policy.flutterwave.markets, hostedOrigin: checkoutOrigin, client: createFlutterwaveClient(secretKey.read(), mode) } : undefined;
   const { apiKey, checkoutReady: shulekeeperReady, mode: shulekeeperMode } = policy.shulekeeper;
   const shulekeeper = apiKey && shulekeeperReady && shulekeeperMode
     ? { client: createShulekeeperClient(apiKey.read()), checkoutReady: true, mode: shulekeeperMode } : undefined;
   const settings = database ? settingsServiceFor(database) : null;
-  return { ...memberAuthServices(config, keyed ? database : null),
-    settings: await (freshSettings ? settings?.currentFresh() : settings?.current()) ?? { settings: null, source: "unavailable" },
+  const checkout = database && keyed ? createCheckout({ database, config, ...(flutterwave ? { flutterwave } : {}),
+    ...(shulekeeper ? { shulekeeper } : {}), sms: createYoolaMessaging() }) : null;
+  const state = await (freshSettings ? settings?.currentFresh() : settings?.current()) ?? { settings: null, source: "unavailable" } as const;
+  return { ...memberAuthServices(config, keyed ? database : null), settings: state,
     payments: database && keyed ? createPayments({ database, config }) : null,
     codes: database && keyed ? createAccessCodes({ database, config }) : null,
     preferences: database && keyed ? createMemberPreferences({ database }) : null,
@@ -86,24 +99,18 @@ export async function getMemberServices({ freshSettings = false }: { freshSettin
     referralReviews: database && keyed ? createReferralReviews({ database, config }) : null,
     passwordRecovery: database && keyed ? createPasswordRecovery({ database, config }) : null,
     community: database && keyed ? createMemberCommunity({ database }) : null,
-    checkout: database && keyed ? createCheckout({ database, config, ...(flutterwave ? { flutterwave } : {}),
-      ...(shulekeeper ? { shulekeeper } : {}), sms: createYoolaMessaging() }) : null,
+    checkout,
     tipsters: database && keyed ? createTipsterService(database, {
-      ...(flutterwave ? { flutterwave } : {}), config,
+      ...(flutterwave ? { flutterwave } : {}), ...(shulekeeper && { shulekeeper }), ...(checkout && { checkout }), config,
       ...(settings ? { receiptEmail: () => settings.readBusinessReceiptEmail() } : {}),
     }) : null,
-    offer: database ? () => readOffer(database) : null };
-}
-
-/** Every page view checks the session, so the cheapest plan is read at most once a minute; a failed read is retried next time. */
-let cachedOffer: Readonly<{ until: number; offer: Promise<SubscriptionOffer | null> }> | null = null;
-function readOffer(database: DatabaseRuntime): Promise<SubscriptionOffer | null> {
-  const now = Date.now();
-  if (cachedOffer && cachedOffer.until > now) return cachedOffer.offer;
-  const offer = createPlansService(database).list().then(cheapestActivePlan);
-  cachedOffer = { until: now + 60_000, offer };
-  offer.catch(() => { if (cachedOffer?.offer === offer) cachedOffer = null; });
-  return offer;
+    offer: database && checkout ? async (phone, override) => {
+      const current = effectiveSubscriptionSettings(state.settings, override);
+      const options = await checkout.availableRoutes(current, phone);
+      if (!options.country || !options.shulekeeperAvailable && !options.flutterwaveAvailable) return null;
+      const plans = await createPlansService(database).activeFor(options.country);
+      return cheapestActivePlan(payableCheckoutPlans(plans, 0, true, options.cardAvailable));
+    } : null };
 }
 
 export type MemberContext = Readonly<{ request: Request; services: MemberServices; member: MemberIdentity | null }>;

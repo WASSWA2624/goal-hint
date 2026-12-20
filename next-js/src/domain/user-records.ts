@@ -1,7 +1,7 @@
 import type { PaymentQueueCursor } from "./owner-members.ts";
 import type { WalletEntryView } from "./wallet.ts";
 
-export type UserPaymentRow = Readonly<PaymentQueueCursor & { reference: string; status: string; amountUgx: number;
+export type UserPaymentRow = Readonly<PaymentQueueCursor & { reference: string; status: string; currency?: string; amountUgx: number;
   method: string; purpose: string; planName: string }>;
 export type UserPaymentPage = Readonly<{ payments: readonly UserPaymentRow[]; continuation: PaymentQueueCursor | null }>;
 

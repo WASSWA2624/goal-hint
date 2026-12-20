@@ -45,7 +45,7 @@ function fixture({ reports = [], codes = [], accountChange = {}, sessionChange =
     memberSession: { async findUnique() { return session; } },
     accessCode: { async count({ where }) { return periods.filter(row => matches(row, where)).length; } },
     subscriptionSettings: { async findUniqueOrThrow() { return settings; } },
-    subscriptionPlan: { async findUnique() { return { id: "plan", name: "Weekly", durationDays: 7, priceUgx: 5000, active: true }; } },
+    subscriptionPlan: { async findUnique() { return { id: "plan", country: "UG", currency: "UGX", name: "Weekly", durationDays: 7, priceUgx: 5000, active: true }; } },
     paymentSubmission: {
       async findFirst({ where }) { return submissions.find(row => matches({ ...row, account }, where)) ?? null; },
       async aggregate() { return { _sum: { walletUgx: null } }; },

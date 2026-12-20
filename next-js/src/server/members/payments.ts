@@ -15,6 +15,8 @@ import { lockMemberAccount, newReference } from "./access-codes.ts";
 import type { MemberIdentity } from "./member-sessions.ts";
 import { memberAdmissionWhere } from "./member-admission.ts";
 import { acceptedTerms } from "./member-terms.ts";
+import { markets } from "../../domain/payment-markets.ts";
+import { memberCountry } from "./payment-markets.ts";
 import { reservedWalletCredit, walletHistory } from "./wallet.ts";
 import { validTopUp } from "../../domain/wallet.ts";
 import { memberRateRules, takeMemberLimit } from "./rate-limit.ts";
@@ -82,9 +84,9 @@ export function createPayments({ database, config, now = Date.now }: {
           if (!current) return rollback({ status: "refused" });
           // Shares confirmation's global lock, so a simultaneous owner approval cannot slip past this lookup.
           const settings = effectiveSubscriptionSettings(await lockSettings(tx, "system", at), current.account.paidAccessOverride);
-          if (!subscriptionCheckoutPublished(settings, config.production === true)) return rollback({ status: "refused" });
+          if (!subscriptionCheckoutPublished(settings, config.production === true, "UG")) return rollback({ status: "refused" });
           const plan = topUp === null && fields.planId ? await tx.subscriptionPlan.findUnique({ where: { id: fields.planId } }) : null;
-          if (topUp === null && !plan?.active || manualPaymentProvider(settings, fields.network).reason !== null
+          if (memberCountry(current.account.phone) !== "UG" || topUp === null && (!plan?.active || plan.country !== "UG") || manualPaymentProvider(settings, fields.network).reason !== null
             || !fields.accepted && !await acceptedTerms(tx, member, at)) return rollback({ status: "invalid" });
           if (await tx.paymentSubmission.findFirst({ where: { approvedTxnKey: `${fields.network}:${key}` }, select: { id: true } })) return rollback({ status: "duplicate" });
           const stored = await bucket(tx, "upload-stored", member.tokenHash, at), site = await bucket(tx, "upload-site", "all", at);
@@ -129,27 +131,32 @@ export function createPayments({ database, config, now = Date.now }: {
           select: { creditUgx: true, autoRenew: true, autoRenewPlanId: true } });
         if (!account) return unavailableView;
         const reportOf = { accountId: member.accountId };
-        const shown = { id: true, reference: true, status: true, method: true, rejectText: true, rejectReason: true, planName: true, priceUgx: true, submittedAt: true, purpose: true,
+        const shown = { id: true, reference: true, status: true, method: true, rejectText: true, rejectReason: true, planName: true, currency: true, priceUgx: true, submittedAt: true, purpose: true,
           decidedAt: true, reversedAt: true, code: { select: { endsAt: true } } } as const;
+        const country = memberCountry(member.phone);
+        const currency = country ? markets[country].currency : "UGX";
+        const balance = currency === "UGX" ? account.creditUgx : (await tx.walletEntry.findFirst({
+          where: { accountId: member.accountId, currency }, orderBy: { entryNumber: "desc" }, select: { balanceAfter: true },
+        }))?.balanceAfter ?? 0;
         const [terms, status, history, reserved, selected] = await Promise.all([
           acceptedTerms(tx, member, at),
           tx.paymentSubmission.findFirst({ where: reportOf, orderBy: [{ submittedAt: "desc" }, { id: "desc" }], select: shown }),
           walletHistory(tx, member.accountId),
-          reservedWalletCredit(tx, member.accountId),
+          reservedWalletCredit(tx, member.accountId, currency),
           selectedId ? tx.paymentSubmission.findFirst({ where: { ...reportOf, id: selectedId, workflowVersion: 1 }, select: shown }) : null,
         ]);
         const hidden = status ? await tx.paymentSubmission.findFirst({ where: { ...reportOf, purpose: status.purpose === "topup" ? "plan" : "topup" },
           orderBy: [{ submittedAt: "desc" }, { id: "desc" }], select: shown }) : null;
         type Shown = NonNullable<typeof status>;
         const view = (row: Shown): PaymentStatus => ({ id: row.id, reference: formatPaymentReference(row.reference), status: row.status, rejectText: row.method === "flw" ? null : row.rejectText,
-          rejectReason: row.rejectReason, planName: row.planName, priceUgx: row.priceUgx, submittedAt: row.submittedAt.toISOString(),
+          rejectReason: row.rejectReason, planName: row.planName, currency: row.currency, priceUgx: row.priceUgx, submittedAt: row.submittedAt.toISOString(),
           endsAt: row.code?.endsAt.toISOString() ?? null, purpose: row.purpose === "topup" ? "topup" : "plan" });
         // A newer report of one purpose hides the other's; the hidden one still shows while it waits or once it is decided against later.
         const decidedLater = (row: Shown) => +(row.reversedAt ?? row.decidedAt ?? 0) > +(status?.submittedAt ?? 0);
         const otherStatus = hidden && status && hidden.reference !== status.reference && (["pending", "superseded"].includes(hidden.status)
           || ["rejected", "reversed"].includes(hidden.status) && decidedLater(hidden)) ? view(hidden) : null;
         const topUp = status?.purpose === "topup" ? status : hidden?.purpose === "topup" ? hidden : null;
-        const credit = { balanceUgx: account.creditUgx, availableBalanceUgx: Math.max(0, account.creditUgx - reserved),
+        const credit = { currency, balanceUgx: balance, availableBalanceUgx: Math.max(0, balance - reserved),
           autoRenew: account.autoRenew, autoRenewPlanId: account.autoRenewPlanId, history };
         return { acceptedTerms: terms, credit, status: status ? view(status) : null, otherStatus, topUpStatus: topUp ? view(topUp) : null,
           ...(selected ? { selectedStatus: { ...view(selected), id: selected.id } } : {}) };

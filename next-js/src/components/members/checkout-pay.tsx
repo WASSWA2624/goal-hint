@@ -9,7 +9,8 @@ import type { FlutterwaveNetwork } from "@/domain/flutterwave-checkout";
 import { informationHref } from "@/domain/navigation-paths";
 import { formatPhone, normalizePhone } from "@/domain/phone";
 import { validUgandanMobilePhone } from "@/domain/phone-mobile";
-import { formatPlanLength, formatUgx, type SubscriptionPlanView } from "@/domain/subscription-plans";
+import { formatMoney } from "@/domain/payment-markets";
+import { formatPlanLength, type SubscriptionPlanView } from "@/domain/subscription-plans";
 import { parseVerificationCode } from "@/domain/verification-code";
 import { createMessages } from "@/i18n/messages";
 import type { PayerRoute } from "./checkout-draft";
@@ -38,9 +39,9 @@ export function CheckoutTerms({ locale, checked, disabled, confirmation, onChang
 
 function CheckoutQuoteTotal({ quote, pending, topUp }: { quote: CheckoutQuote | null; pending: boolean; topUp: boolean }) {
   return <PayTotal aria-live="polite" aria-atomic="true" aria-busy={pending} data-checkout-total>
-    <div><span>{topUp ? "Top-up amount" : "Total"}</span><strong data-pay-amount>{quote ? formatUgx(quote.totalUgx ?? quote.priceUgx) : "—"}</strong></div>
+    <div><span>{topUp ? "Top-up amount" : "Total"}</span><strong data-pay-amount>{quote ? formatMoney(quote.totalUgx ?? quote.priceUgx, quote.currency) : "—"}</strong></div>
     {quote && quote.walletUgx > 0 && quote.amountToSend > 0 && <PayNote data-pay-wallet-breakdown>
-      Wallet contribution {formatUgx(quote.walletUgx)} · Cash due {formatUgx(quote.amountToSend)}
+      Wallet contribution {formatMoney(quote.walletUgx, quote.currency)} · Cash due {formatMoney(quote.amountToSend, quote.currency)}
     </PayNote>}
   </PayTotal>;
 }
@@ -69,7 +70,7 @@ type CheckoutPayProps = {
   quotePending: boolean;
   route: PayerRoute;
   registeredAvailable: boolean;
-  alternateAvailable: boolean;
+  alternateAvailable: boolean; cardAvailable?: boolean; international?: boolean;
   useWallet: boolean;
   availableWalletUgx: number;
   walletFallback: boolean;
@@ -86,7 +87,7 @@ type CheckoutPayProps = {
   children: React.ReactNode;
 };
 
-export function CheckoutPay({ locale, plan, topUp, selectionStep, quote, quotePending, route, registeredAvailable, alternateAvailable,
+export function CheckoutPay({ locale, plan, topUp, selectionStep, quote, quotePending, route, registeredAvailable, alternateAvailable, cardAvailable, international,
   useWallet, availableWalletUgx, walletFallback, walletOnly, phone, onPhoneChange, disabled, payerLocked, onRouteChange,
   onWalletChange, onBack, onContinue, onRetry, children }: CheckoutPayProps) {
   const id = useId(), m = createMessages(locale);
@@ -94,7 +95,7 @@ export function CheckoutPay({ locale, plan, topUp, selectionStep, quote, quotePe
   const walletSelected = walletFallback && useWallet;
   const alternate = route === "alternate";
   const showMethods = selectionStep || topUp && !payerLocked;
-  const showWallet = alternate && !payerLocked && !!plan && availableWalletUgx > 0;
+  const showWallet = (alternate || route === "card" || international) && !walletFallback && !payerLocked && !!plan && availableWalletUgx > 0;
   const phoneRef = useRef<HTMLInputElement>(null);
   const wasLocked = useRef(false);
   useEffect(() => {
@@ -109,21 +110,21 @@ export function CheckoutPay({ locale, plan, topUp, selectionStep, quote, quotePe
     {selectionStep && plan ? <PayPackage data-pay-package>
       <div><span data-pay-package-part="name">{plan.name}</span>
         <span data-pay-package-part="duration">{formatPlanLength(plan.durationDays)}</span>
-        <strong data-pay-package-part="amount" data-pay-amount>{formatUgx(registeredPrice ?? plan.priceUgx)}</strong></div>
+        <strong data-pay-package-part="amount" data-pay-amount>{formatMoney(registeredPrice ?? plan.priceUgx, plan.currency)}</strong></div>
     </PayPackage> : <CheckoutQuoteTotal quote={quote} pending={quotePending} topUp={topUp} />}
     {showMethods && <PayMethods aria-label="Payment methods" data-pay-methods>
       <PayProviders disabled={disabled}>
         <legend data-pay-methods-heading>{m.text("checkout.payUsing")}</legend>
         <PayChoiceList>
-          <PayMethod data-pay-method="registered" data-analytics-ignore>
+          {(!international || registeredAvailable) && <PayMethod data-pay-method="registered" data-analytics-ignore>
             <input type="radio" name={id} value="registered" checked={route === "registered" && !walletSelected} disabled={!registeredAvailable}
               onChange={() => onRouteChange("registered")} />
             <strong>{m.text("checkout.flutterwave.method")}</strong>
-          </PayMethod>
+          </PayMethod>}
           {walletFallback ? <PayMethod data-pay-method="wallet">
             <input type="radio" name={id} value="wallet" checked={walletSelected} onChange={() => onWalletChange(true)} />
             <strong>Pay from wallet</strong>
-          </PayMethod> : <PayMethodFields>
+          </PayMethod> : !international && <PayMethodFields>
             <PayMethod data-pay-method="alternate">
               <input type="radio" name={id} value="alternate" checked={alternate} disabled={!alternateAvailable}
                 onChange={() => onRouteChange("alternate")} />
@@ -132,28 +133,32 @@ export function CheckoutPay({ locale, plan, topUp, selectionStep, quote, quotePe
             {selectionStep && alternate && <CheckoutPayerPhone ref={phoneRef} form={checkoutForm} phone={phone}
               disabled={disabled} onPhoneChange={onPhoneChange} />}
           </PayMethodFields>}
+          {cardAvailable && <PayMethod data-pay-method="card">
+            <input type="radio" name={id} value="card" checked={route === "card" && !walletSelected} onChange={() => onRouteChange("card")} />
+            <strong>Visa Card</strong>
+          </PayMethod>}
         </PayChoiceList>
       </PayProviders>
-      {!registeredAvailable && !alternateAvailable && !walletFallback && <PayNote role="status">Mobile Money is temporarily unavailable.</PayNote>}
+      {!cardAvailable && !registeredAvailable && !alternateAvailable && !walletFallback && <PayNote role="status">Mobile Money is temporarily unavailable.</PayNote>}
       {!registeredAvailable && alternateAvailable && <PayNote role="status">{m.text("checkout.flutterwave.registeredUnavailable")}</PayNote>}
-      {registeredAvailable && !alternateAvailable && !walletFallback && <PayNote role="status">Verification by SMS is currently unavailable for another number.</PayNote>}
+      {!international && registeredAvailable && !alternateAvailable && !walletFallback && <PayNote role="status">Verification by SMS is currently unavailable for another number.</PayNote>}
     </PayMethods>}
     {showWallet && <PayMethods aria-label="Wallet funding" data-pay-wallet>
       <div>
-        <PayWallet><CardIcon /><span><strong>Use wallet balance</strong><small>{formatUgx(availableWalletUgx)} available</small></span>
+        <PayWallet><CardIcon /><span><strong>Use wallet balance</strong><small>{formatMoney(availableWalletUgx, plan.currency)} available</small></span>
           <input type="checkbox" name="checkout-wallet" checked={useWallet} disabled={disabled}
             onChange={event => onWalletChange(event.target.checked)} />
         </PayWallet>
-        <PayNote>{availableWalletUgx >= plan.priceUgx ? "Your balance can cover the full package." : "Apply your balance and pay the rest with Mobile Money."}</PayNote>
+        <PayNote>{availableWalletUgx >= plan.priceUgx ? "Your balance can cover the full package." : route === "card" ? "Apply your balance and pay the rest by card." : "Apply your balance and pay the rest with Mobile Money."}</PayNote>
       </div>
     </PayMethods>}
-    {selectionStep && (alternate || walletOnly) && <CheckoutQuoteTotal quote={quote} pending={quotePending} topUp={false} />}
+    {selectionStep && !topUp && (alternate || walletOnly || useWallet) && <CheckoutQuoteTotal quote={quote} pending={quotePending} topUp={false} />}
     {selectionStep ? <PayDirectForm id={checkoutForm} noValidate onSubmit={event => {
       event.preventDefault();
       if (canContinue) onContinue(validPhone ?? "");
     }}>
       <CheckoutPaymentFooter locale={locale} label={label} busy={disabled} disabled={!canContinue} onBack={onBack}
-        {...(walletOnly ? { consentAction: "Pay" } : route === "registered" ? { consentAction: label } : {})} />
+        {...(walletOnly ? { consentAction: "Pay" } : !alternate ? { consentAction: label } : {})} />
       {!!route && !quote && !quotePending && <Button variant="secondary" disabled={disabled}
         onClick={onRetry}>{m.text("checkout.flutterwave.retryQuote")}</Button>}
     </PayDirectForm> : children}

@@ -1,3 +1,4 @@
+import type { Country } from "./payment-markets.ts";
 import { publicSupportContactSettings, type PublicSupportSettings } from "./public-support-settings.ts";
 import type { SubscriptionSettings } from "./subscription-settings.ts";
 import { parseContactPageEmail } from "./contact-page-email.ts";
@@ -15,10 +16,10 @@ export function publicContactPageEmail(settings: ContactPageEmailSettings | null
 }
 
 /** Select the public page's phone contacts and published email. */
-export function publicContactPageSettings(settings: ContactPageSettings | null | undefined): PublicContactPageSettings {
+export function publicContactPageSettings(settings: ContactPageSettings | null | undefined, country: Country | null = null): PublicContactPageSettings {
   // Project from the source directory before its public allowlist drops the internal visibility flag.
   const visibleSupport = settings ? publicSupportContactSettings({ ...settings,
-    supportContacts: settings.supportContacts?.filter(contact => contact.showOnContactPage !== false) ?? null }) : publicSupportContactSettings(null);
+    supportContacts: settings.supportContacts?.filter(contact => contact.showOnContactPage !== false) ?? null }, country) : publicSupportContactSettings(null);
   return { ...visibleSupport, email: publicContactPageEmail(settings) };
 }
 

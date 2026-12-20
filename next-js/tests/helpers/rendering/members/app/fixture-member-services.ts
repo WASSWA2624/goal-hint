@@ -41,7 +41,7 @@ export function fixtureServices(state: string) {
     dashboard: { async read() { if (state === "dashboard-unavailable") throw new Error("Synthetic unavailable history"); return fixtureDashboard(scenario); } },
     notifications: fixtureNotifications(state),
     checkout: { flutterwaveReady: fixtureCheckoutView(scenario).flutterwaveAvailable, flutterwaveMode: "sandbox",
-      async canStartFlutterwave() { return !scenario.startsWith("off") && fixtureCheckoutView(scenario).flutterwaveAvailable === true; },
+      async canStartExternal() { return !scenario.startsWith("off") && fixtureCheckoutView(scenario).flutterwaveAvailable === true; },
       async readPurchase() {
         const { availableWalletUgx, availableReferralDays, flutterwaveAvailable, registeredPayerAvailable, alternatePayerAvailable } = fixtureCheckoutView(scenario);
         return { availableWalletUgx, availableReferralDays, flutterwaveAvailable, registeredPayerAvailable, alternatePayerAvailable };

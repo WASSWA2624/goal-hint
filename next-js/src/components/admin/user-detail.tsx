@@ -221,7 +221,7 @@ function StudyUserDetail({ account, plans, action, onDeleted, back, network, ini
       {tab === "payments" && (account.submissions.length ? <RowList>{account.submissions.map(payment => <RecordRow key={payment.id}><div>
         <RowTitle>{action.localOnly ? payment.reference : <Link href={`/admin/payments?paymentId=${encodeURIComponent(payment.id)}`} prefetch={false}>{payment.reference}</Link>}
           <Badge $tone={paymentTones[payment.status as keyof typeof paymentTones] ?? "muted"}>{payment.status}</Badge></RowTitle>
-        <RowMeta>{payment.purpose === "topup" ? "Credit top-up" : payment.planName} · UGX {(payment.amountReceivedUgx ?? payment.claimedAmountUgx).toLocaleString("en-UG")} · {formatPeriodEnd(new Date(payment.submittedAt))}</RowMeta>
+        <RowMeta>{payment.purpose === "topup" ? "Credit top-up" : payment.planName} · {formatCredit(payment.amountReceivedUgx ?? payment.claimedAmountUgx, payment.currency)} · {formatPeriodEnd(new Date(payment.submittedAt))}</RowMeta>
       </div></RecordRow>)}</RowList> : <TabBody><MutedText>No payment submissions.</MutedText></TabBody>)}
       {tab === "credit" && <TabBody>
         <SpreadRow><Badge $tone={account.autoRenew ? "good" : "muted"}>{account.autoRenew ? `Auto-renews ${account.autoRenewPlanName ?? "a plan"}` : "Auto-renewal off"}</Badge>
@@ -231,9 +231,9 @@ function StudyUserDetail({ account, plans, action, onDeleted, back, network, ini
         {!erased && <CreditAdjust path={path} action={action} formId={`${id}-credit`} open={creditOpen} onOpenChange={setCreditOpen} />}
         <ZoneLabel as="h3">History</ZoneLabel>
         {account.wallet.length ? <History data-user-wallet>{account.wallet.map(entry => <li key={entry.id}>
-          <span><strong>{walletKindLabels[entry.kind]} · {formatCreditChange(entry.amountUgx)}</strong>
+          <span><strong>{walletKindLabels[entry.kind]} · {formatCreditChange(entry.amountUgx, entry.currency)}</strong>
             <RowMeta>{[entry.payment, entry.period, entry.note].filter(Boolean).join(" · ") || (entry.actor === "system" ? "Automatic" : entry.actor === "member" ? "By the member" : "By the owner")} · {formatPeriodEnd(new Date(entry.createdAt))}</RowMeta></span>
-          <span>{formatCredit(entry.balanceAfter)}</span></li>)}</History> : <MutedText>No credit history.</MutedText>}
+          <span>{formatCredit(entry.balanceAfter, entry.currency)}</span></li>)}</History> : <MutedText>No credit history.</MutedText>}
       </TabBody>}
       {tab === "devices" && <>
         {account.devices.length ? <RowList>{account.devices.map((device, index) => <RecordRow key={device.id}><div>

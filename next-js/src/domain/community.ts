@@ -1,3 +1,4 @@
+import { audienceSchema, visibleTo, type Audience, type Country } from "./payment-markets.ts";
 import { z } from "zod";
 
 const hourMs = 3_600_000;
@@ -57,12 +58,14 @@ export const communityDestinations = [
   { type: "tiktok", label: "TikTok", description: "Follow our videos", action: "Follow", placeholder: "https://www.tiktok.com/@…" },
   { type: "x", label: "X", description: "Follow our posts", action: "Follow", placeholder: "https://x.com/…" },
   { type: "instagram", label: "Instagram", description: "Follow our updates", action: "Follow", placeholder: "https://www.instagram.com/…" },
+  { type: "facebook", label: "Facebook", description: "Follow our updates", action: "Follow", placeholder: "https://www.facebook.com/…" },
+  { type: "youtube", label: "YouTube", description: "Watch our videos", action: "Watch", placeholder: "https://www.youtube.com/@…" },
 ] as const;
 export type CommunityType = (typeof communityDestinations)[number]["type"];
-export type CommunityLink = Readonly<{ type: CommunityType; url: string; enabled: boolean }>;
+export type CommunityLink = Readonly<{ type: CommunityType; audience?: Audience | undefined; url: string; enabled: boolean }>;
 
 export const defaultCommunityLinks: readonly CommunityLink[] = Object.freeze(communityDestinations.map(({ type }) =>
-  Object.freeze({ type, url: "", enabled: true })));
+  Object.freeze({ type, url: "", enabled: type !== "facebook" && type !== "youtube" })));
 
 /** Newly added destinations remain available; an owner's explicit visibility choices always win. */
 export function communityLinksWithDefaults(links: readonly CommunityLink[]): readonly CommunityLink[] {
@@ -73,7 +76,7 @@ export function communityLinksWithDefaults(links: readonly CommunityLink[]): rea
 const shareParameters: Readonly<Record<CommunityType, readonly string[]>> = {
   "whatsapp-group": ["mode"], "whatsapp-channel": ["mode"], "telegram-channel": [],
   tiktok: ["_t", "_r", "is_from_webapp", "sender_device", "web_id", "lang"],
-  x: ["s", "t"], instagram: ["igsh", "igshid", "ig_rid"],
+  facebook: [], youtube: [], x: ["s", "t"], instagram: ["igsh", "igshid", "ig_rid"],
 };
 const reservedProfiles = new Set(["home", "explore", "search", "share", "intent", "login", "logout", "signup", "accounts", "settings",
   "privacy", "terms", "about", "help", "i", "p", "reel", "reels", "stories", "direct", "developer", "developers"]);
@@ -98,20 +101,23 @@ export function validCommunityUrl(type: CommunityType, value: string): boolean {
       : ["vm.tiktok.com", "vt.tiktok.com"].includes(url.hostname) && /^\/[A-Za-z0-9]+\/?$/u.test(url.pathname);
     const profile = url.pathname.replace(/^\/|\/$/gu, "");
     if (reservedProfiles.has(profile.toLowerCase())) return false;
+    if (type === "facebook") return ["facebook.com", "www.facebook.com"].includes(url.hostname) && /^(?:groups\/)?[A-Za-z0-9._-]+$/u.test(profile);
+    if (type === "youtube") return ["youtube.com", "www.youtube.com"].includes(url.hostname) && /^(?:@|channel\/)[A-Za-z0-9._-]+$/u.test(profile);
     if (type === "x") return ["x.com", "www.x.com", "twitter.com", "www.twitter.com"].includes(url.hostname) && /^[A-Za-z0-9_]{1,15}$/u.test(profile);
     return ["instagram.com", "www.instagram.com"].includes(url.hostname) && /^[A-Za-z0-9_.]{1,30}$/u.test(profile);
   } catch { return false; }
 }
 
 export const communityLinksSchema = z.array(z.object({
-  type: z.enum(["whatsapp-channel", "telegram-channel", "whatsapp-group", "tiktok", "x", "instagram"]), url: z.string().trim().max(512), enabled: z.boolean(),
+  type: z.enum(["whatsapp-channel", "telegram-channel", "whatsapp-group", "tiktok", "x", "instagram", "facebook", "youtube"]), audience: audienceSchema.optional(), url: z.string().trim().max(512), enabled: z.boolean(),
 }).strict().refine(link => link.url === "" || validCommunityUrl(link.type, link.url), "Enter a valid HTTPS link for this platform."))
   .max(communityDestinations.length).refine(links => new Set(links.map(link => link.type)).size === links.length, "Each destination can appear once.");
 
 /** Missing configuration keeps channels visible as coming soon. Invalid saved configuration never becomes public. */
-export function publicCommunityLinks(value: unknown): readonly CommunityLink[] {
+export function publicCommunityLinks(value: unknown, country: Country | null = null): readonly CommunityLink[] {
   const parsed = communityLinksSchema.safeParse(value ?? []);
-  return parsed.success ? communityLinksWithDefaults(parsed.data).filter(link => link.enabled) : [];
+  return parsed.success ? communityLinksWithDefaults(parsed.data).filter(link => visibleTo(link, country))
+    .map(({ type, url, enabled }) => ({ type, url, enabled })) : [];
 }
 
 export function communityInvitationLinks(links: readonly CommunityLink[]): readonly CommunityLink[] {

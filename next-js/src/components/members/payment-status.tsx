@@ -12,14 +12,14 @@ import { refreshMemberSession } from "./member-session";
 
 export type StatusSettings = SupportContactSettings & { supportEmail: string | null };
 
-type SupportPayment = SubscriptionPaymentSupport & { planName: string; priceUgx: number; reference: string };
+type SupportPayment = SubscriptionPaymentSupport & { currency?: string; planName: string; priceUgx: number; reference: string };
 
 export function PaymentStatusSupport({ settings, payment, includeFailed = false }: {
   settings: StatusSettings; payment: SupportPayment; includeFailed?: boolean;
 }) {
   const supportAt = subscriptionPaymentSupportAt(payment, { includeFailed });
   const whatsapp = paymentSupportLinks(settings, { planName: payment.planName, reference: payment.reference,
-    status: payment.status, amountUgx: payment.amountToSend || payment.priceUgx }).whatsapp;
+    status: payment.status, currency: payment.currency, amountUgx: payment.amountToSend || payment.priceUgx }).whatsapp;
   const subscribe = useCallback((notify: () => void) => {
     if (!whatsapp || supportAt === null || supportAt <= Date.now()) return () => {};
     const timer = setTimeout(notify, Math.max(0, supportAt - Date.now()));

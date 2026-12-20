@@ -12,6 +12,7 @@ import { WalletIcon } from "@/components/ui/icons";
 import { formatShortDay } from "@/domain/subscription-expiry";
 import { formatPeriodEnd } from "@/domain/subscription-period";
 import type { SubscriptionPlanView } from "@/domain/subscription-plans";
+import { formatMoney } from "@/domain/payment-markets";
 import { formatCreditChange, type CreditView } from "@/domain/wallet";
 import { createMessages } from "@/i18n/messages";
 import { AccountAction, AccountBlock, AccountBlockActions, AccountBlockText, AccountFine } from "./account-overview";
@@ -172,11 +173,11 @@ export function WalletHistory({ locale, credit }: { locale: string; credit: Cred
     <AccountRecords locale={locale} title={m.text("wallet.activity")} items={credit.history}
       empty={<AccountFine>{m.text("credit.noHistory")}</AccountFine>}
       row={entry => <RecordRowContent icon={<WalletIcon />} primary={m.text(`credit.kind.${entry.kind}`)}
-        secondary={<><time dateTime={entry.createdAt}>{formatShortDay(new Date(entry.createdAt))}</time> · {formatCreditChange(entry.amountUgx)}</>} />}
+        secondary={<><time dateTime={entry.createdAt}>{formatShortDay(new Date(entry.createdAt))}</time> · {formatCreditChange(entry.amountUgx, entry.currency)}</>} />}
       detail={entry => <>
         <h3>{m.text(`credit.kind.${entry.kind}`)}</h3>
-        <p><CreditChange data-credit-change={entry.amountUgx < 0 ? "out" : "in"}>{formatCreditChange(entry.amountUgx)}</CreditChange>
-          {" · "}{m.text("credit.balanceAfter", { amount: m.number(entry.balanceAfter) })}</p>
+        <p><CreditChange data-credit-change={entry.amountUgx < 0 ? "out" : "in"}>{formatCreditChange(entry.amountUgx, entry.currency)}</CreditChange>
+          {" · "}{entry.currency && entry.currency !== "UGX" ? "Balance " + formatMoney(entry.balanceAfter, entry.currency) : m.text("credit.balanceAfter", { amount: m.number(entry.balanceAfter) })}</p>
         {(entry.payment || entry.note) && <p>{[entry.payment, entry.note].filter(Boolean).join(" · ")}</p>}
         {entry.sourcePayment?.purpose === "topup" && (entry.sourcePayment.receipts.length
           ? entry.sourcePayment.receipts.map(({ provider, reference }) => <p key={`${provider}:${reference}`}>{reference} · {provider}</p>)

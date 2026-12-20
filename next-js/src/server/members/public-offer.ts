@@ -1,14 +1,16 @@
 import "server-only";
 
 import { cache } from "react";
-import { cheapestActivePlan, type SubscriptionOffer } from "../../domain/subscription-offer.ts";
-import { createPlansService } from "./plans.ts";
-import { getAnalyticsServices } from "../analytics/analytics-http.ts";
+import { cookies } from "next/headers.js";
+import type { SubscriptionOffer } from "../../domain/subscription-offer.ts";
+import { getMemberServices } from "./member-http.ts";
+import { memberCookieName } from "./member-sessions.ts";
 
-/** Request-local public price. No settings or plan is seeded, including during an outage. */
+/** Never advertise an unrelated country's cheapest offer. */
 export const readSubscriptionOffer = cache(async (): Promise<SubscriptionOffer | null> => {
-  try {
-    const { database } = await getAnalyticsServices();
-    return database ? cheapestActivePlan(await createPlansService(database).list()) : null;
-  } catch { return null; }
+  const services = await getMemberServices();
+  const token = (await cookies()).get(memberCookieName(services.config.production))?.value;
+  const member = token && await services.sessions?.verify(token);
+  if (!member || member.blocked || !services.offer) return null;
+  return services.offer(member.phone, member.paidAccessOverride);
 });

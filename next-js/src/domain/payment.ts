@@ -45,7 +45,7 @@ export const paymentRules = Object.freeze({ bodyBytes: 3_200_000, imageBytes: 3_
  * A top-up (purpose "topup") has planName "Account credit" and priceUgx the amount to add.
  */
 export type PaymentStatus = Readonly<{ id?: string; reference: string; status: string; rejectText: string | null; rejectReason: string | null;
-  planName: string; priceUgx: number; submittedAt: string; endsAt: string | null; purpose?: "plan" | "topup" }>;
+  planName: string; currency?: string; priceUgx: number; submittedAt: string; endsAt: string | null; purpose?: "plan" | "topup" }>;
 /**
  * credit is the account's balance, auto-renewal and recent history; null when the session cannot see it. otherStatus is the
  * latest report of the other purpose (a plan report behind a newer top-up, or the reverse) while it still waits, or once it

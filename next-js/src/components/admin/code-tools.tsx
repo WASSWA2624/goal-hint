@@ -90,7 +90,9 @@ export type CodeAction = ReturnType<typeof useCodeAction>;
 export function ActionNotices({ action }: { action: CodeAction }) {
   return <>{action.notice && <Notice role="status">{action.notice}</Notice>}{action.message && <Notice role="alert" $tone="error">{action.message}{action.duplicateId && <> <Link href={`/admin/payments?paymentId=${encodeURIComponent(action.duplicateId)}`} prefetch={false}>Earlier payment</Link></>}</Notice>}</>;
 }
-export function PlanField({ plans, value, allowCustom = true, showPrice = true, onValueChange, disabled }: { plans: readonly SubscriptionPlanView[]; value?: string; allowCustom?: boolean; showPrice?: boolean; onValueChange?: (value: string) => void; disabled?: boolean }) {
+export function PlanField({ plans: catalogue, value, allowCustom = true, showPrice = true, onValueChange, disabled }: { plans: readonly SubscriptionPlanView[]; value?: string; allowCustom?: boolean; showPrice?: boolean; onValueChange?: (value: string) => void; disabled?: boolean }) {
+  // Manual receipts and legacy grants are denominated in UGX.
+  const plans = catalogue.filter(plan => (plan.currency ?? "UGX") === "UGX");
   return <FieldBlock label={"Plan"}><select name="planId" defaultValue={value ?? plans[0]?.id ?? ""} disabled={disabled} onChange={event => onValueChange?.(event.currentTarget.value)}>{allowCustom && <option value="">Custom days</option>}
     {plans.map(p => <option key={p.id} value={p.id}>{p.name}{showPrice ? ` · UGX ${p.priceUgx.toLocaleString("en-UG")}` : ` · ${p.durationDays} days`}{p.active ? "" : " · inactive"}</option>)}</select></FieldBlock>;
 }

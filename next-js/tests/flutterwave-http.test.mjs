@@ -23,21 +23,21 @@ function standardReturn(destination) {
   return callback;
 }
 
-test("Flutterwave Uganda charge uses the registered phone and returns the pinned authorization URL", async () => {
+test("Flutterwave Tanzania charge uses the registered phone and returns the pinned authorization URL", async () => {
   const observed = [];
   const client = createFlutterwaveClient(testKey, "sandbox", async (address, init) => {
     observed.push([address.href, init]);
     return Response.json(init.method === "POST" ? redirectsTo(authorizationLink) : { status: "success", data: successful });
   });
   const redirectUrl = flutterwaveReturnUrl(staging, reference, "/en/slips", key);
-  assert.equal(await client.create({ reference, amountUgx: 5000, email: "sandbox@example.com", phone: "256700000101", network: "mtn", redirectUrl }), authorizationLink);
+  assert.equal(await client.create({ reference, country: "TZ", payerRoute: "registered", amountUgx: 500000, email: "sandbox@example.com", phone: "255712345678", redirectUrl }), authorizationLink);
   const [createUrl, createRequest] = observed[0];
-  assert.equal(createUrl, "https://api.flutterwave.com/v3/charges?type=mobile_money_uganda");
+  assert.equal(createUrl, "https://api.flutterwave.com/v3/charges?type=mobile_money_tanzania");
   assert.equal(createRequest.redirect, "error");
   assert.equal(createRequest.headers.Authorization, `Bearer ${testKey}`);
   assert.deepEqual(JSON.parse(createRequest.body), {
-    tx_ref: reference, amount: 5000, currency: "UGX", redirect_url: redirectUrl,
-    email: "sandbox@example.com", phone_number: "+256700000101", network: "MTN",
+    tx_ref: reference, amount: 5000, currency: "TZS", redirect_url: redirectUrl,
+    email: "sandbox@example.com", phone_number: "255712345678",
   });
   assert.deepEqual(await client.verify(reference, "12345"), {
     id: "12345", reference, status: "successful", amountUgx: 5000, currency: "UGX", paidAt: new Date(successful.created_at),
@@ -53,8 +53,8 @@ test("new charges reject a Standard URL, off-site redirect, or unsupported autho
   for (const body of [redirectsTo(sandboxLink), redirectsTo(authorizationLink.replace("flutterwave.com/", "flutterwave.com.example/")),
     { status: "success", meta: { authorization: { mode: "pin" } } }]) {
     const invalid = createFlutterwaveClient(testKey, "sandbox", async () => Response.json(body));
-    await assert.rejects(invalid.create({ reference, amountUgx: 5000, phone: "256700000101", email: "sandbox@example.com", network: "airtel", redirectUrl: staging }),
-      { message: "Flutterwave checkout is temporarily unavailable." });
+    await assert.rejects(invalid.create({ reference, country: "TZ", payerRoute: "registered", amountUgx: 500000, phone: "255712345678", email: "sandbox@example.com", redirectUrl: staging }),
+      { message: "Flutterwave is temporarily unavailable." });
   }
   const error = createFlutterwaveClient(testKey, "sandbox", async () => { throw new Error(`Error containing ${testKey}`); });
   await assert.rejects(error.verify(reference), { message: "Flutterwave is temporarily unavailable." });
@@ -62,8 +62,8 @@ test("new charges reject a Standard URL, off-site redirect, or unsupported autho
 });
 
 test("only a documented provider authentication refusal proves the start was refused", async () => {
-  const start = { reference, amountUgx: 5000, email: "sandbox@example.com", phone: "256700000101",
-    network: "mtn", redirectUrl: staging };
+  const start = { reference, country: "TZ", payerRoute: "registered", amountUgx: 500000, email: "sandbox@example.com", phone: "255712345678",
+    redirectUrl: staging };
   const envelope = { status: "error", message: "Authorization required", data: null };
   const client = (body, status) => createFlutterwaveClient(testKey, "sandbox", async () => Response.json(body, { status }));
   await assert.rejects(client(envelope, 401).create(start), FlutterwaveStartRefused);
@@ -95,8 +95,8 @@ test("sandbox authorization and pre-existing hosted links are only accepted on p
   assert.equal(validFlutterwaveCheckoutUrl(authorizationLink, "live"), false);
   assert.equal(validFlutterwaveCheckoutUrl(`${authorizationLink}?next=https://example.com`), false);
   const client = createFlutterwaveClient(testKey, "live", async () => Response.json(redirectsTo(authorizationLink)));
-  await assert.rejects(client.create({ reference, amountUgx: 5000, phone: "256700000101", email: "sandbox@example.com", network: "mtn", redirectUrl: production }),
-    { message: "Flutterwave checkout is temporarily unavailable." });
+  await assert.rejects(client.create({ reference, country: "TZ", payerRoute: "registered", amountUgx: 500000, phone: "255712345678", email: "sandbox@example.com", redirectUrl: production }),
+    { message: "Flutterwave is temporarily unavailable." });
 });
 
 test("a v3 webhook authenticates the environment hash and acknowledges events only after reconciliation", async () => {

@@ -98,7 +98,7 @@ test("stored checkout progress keeps selections and retires legacy manual steps"
   globalThis.sessionStorage = store;
   globalThis.indexedDB = { deleteDatabase(name) { deleted = name; return {}; } };
   store["goal-hint-payment-draft:v2:old-user"] = "old receipt evidence";
-  const start = { step: 0, purpose: "plan", planId: "starter", route: "", requestKey: "81074821-6b32-4fee-8c26-729204c1983b",
+  const start = { attempted: false, step: 0, purpose: "plan", planId: "starter", route: "", requestKey: "81074821-6b32-4fee-8c26-729204c1983b",
     useWallet: false, referralDays: "", topUpUgx: "" };
   const legacy = { ...start, route: undefined, step: 3, method: "mtn", requestKey: "39074821-6b32-4fee-8c26-729204c1983b",
     transactionId: "TX-private", payerPhone: "private-phone", code: "123456", accepted: true, useWallet: true };

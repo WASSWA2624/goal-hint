@@ -1,5 +1,7 @@
 "use client";
 
+import { AudienceField } from "./audience-field";
+
 import { supportContactRules, type SupportContact } from "@/domain/support-contacts";
 import { PhoneInput } from "@/components/ui/phone-input";
 import { ActionButton, FieldBlock, FieldError, Hint } from "./admin-form";
@@ -35,6 +37,7 @@ export function SettingsSupportEditor({ contacts, disabled, error, onChange }: {
         </select></FieldBlock>
         <PhoneInput id={`support-${contact.id}-phone`} label="Phone number" value={contact.phone} disabled={disabled}
           onValueChange={phone => update(contact.id, { phone })} />
+        <AudienceField value={contact.audience} disabled={disabled} onChange={audience => update(contact.id, { audience })} />
       </ContactFields>
       <ContactOptions>
         <label><input type="checkbox" checked={contact.calls} disabled={disabled} onChange={event => update(contact.id, { calls: event.target.checked })} />Calls</label>

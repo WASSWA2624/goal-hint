@@ -14,7 +14,7 @@ test("community links are public configuration with exact platform validation", 
   ];
   assert.equal(communityLinksSchema.safeParse(links).success, true);
   assert.deepEqual(publicCommunityLinks(links), [links[0], ...defaultCommunityLinks.filter(link => ["tiktok", "x", "instagram"].includes(link.type))]);
-  assert.deepEqual(publicCommunityLinks(null), defaultCommunityLinks);
+  assert.deepEqual(publicCommunityLinks(null), defaultCommunityLinks.filter(link => link.enabled));
   assert.equal(parseSettingsChanges({ communityLinks: links }).ok, true);
   for (const url of ["http://t.me/test", "javascript:alert(1)", "https://t.me.evil.test/channel", "https://t.me@evil.test/test", "https://t.me:444/test", "https://t.me/test?redirect=evil", "https://t.me/test#fragment", "https://t.me\\@evil.test/test", "https://127.0.0.1/test"]) {
     assert.equal(validCommunityUrl("telegram-channel", url), false, url);

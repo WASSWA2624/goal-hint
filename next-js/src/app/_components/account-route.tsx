@@ -24,6 +24,7 @@ import { SignOutIcon } from "@/components/ui/icons";
 import { AppLoading } from "@/components/navigation/navigation-progress";
 import { logoutUnconfirmedStatus, memberLandingPath, memberNextPath, memberReturnPath, passwordResetSuccessStatus, subscriptionReturnPath } from "@/domain/member-navigation";
 import { matchesHref } from "@/domain/navigation-paths";
+import { memberCountry } from "@/server/members/payment-markets";
 import { publicSupportContactSettings } from "@/domain/public-subscription-settings";
 import { publicContactPageEmail } from "@/domain/contact-page";
 import { effectiveSubscriptionSettings } from "@/domain/subscription-settings";
@@ -48,9 +49,9 @@ import { payableCheckoutPlans, subscriptionCheckoutPublished } from "@/server/me
 import { ServerThemeUntilHydrated } from "@/styles/provider";
 import { PublicShell } from "./public-shell";
 
-async function readPlans() {
+async function readPlans(country: NonNullable<SubscriptionPlanView["country"]>) {
   const { database } = await getAnalyticsServices();
-  return database ? (await createPlansService(database).list()).filter((plan) => plan.active) : [];
+  return database ? createPlansService(database).activeFor(country) : [];
 }
 
 const identityDeadlineMs = 10_000;
@@ -71,13 +72,14 @@ async function accountIdentity(read: () => Promise<Awaited<ReturnType<MemberAuth
   finally { clearTimeout(timer); }
 }
 
-function contactFor(settings: MemberServices["settings"]["settings"] | undefined) {
-  return { ...publicSupportContactSettings(settings), reviewTime: settings?.reviewTime ?? null };
+function contactFor(settings: MemberServices["settings"]["settings"] | undefined, phone?: string | null) {
+  return { ...publicSupportContactSettings(settings, memberCountry(phone)), reviewTime: settings?.reviewTime ?? null };
 }
 
-export function createAccountRoute({ services = getMemberServices, plans = readPlans,
-  auth = services === getMemberServices ? getMemberAuthServices : services }: {
-  services?: MemberServicesSource; plans?: () => Promise<readonly SubscriptionPlanView[]>; auth?: MemberAuthServicesSource;
+const freshServices = () => getMemberServices({ freshSettings: true });
+export function createAccountRoute({ services = freshServices, plans = readPlans,
+  auth = services === freshServices ? getMemberAuthServices : services }: {
+  services?: MemberServicesSource; plans?: (country: NonNullable<SubscriptionPlanView["country"]>) => Promise<readonly SubscriptionPlanView[]>; auth?: MemberAuthServicesSource;
 } = {}) {
   return async function AccountRoute({ locale, searchParams }: {
     locale: string; searchParams: Promise<Record<string, string | string[] | undefined>>;
@@ -146,7 +148,7 @@ export function createAccountRoute({ services = getMemberServices, plans = readP
         if (!resolved) return unavailablePanel;
         const settings = effectiveSubscriptionSettings(resolved.settings.settings, member.paidAccessOverride);
         const mode = settings?.paywallMode, unavailable = mode === undefined;
-        const canReadReferrals = member.phoneVerified === true, contact = contactFor(settings);
+        const canReadReferrals = member.phoneVerified === true, contact = contactFor(settings, member.phone);
         const now = new Date();
         const notificationBefore = typeof parameters.before === "string" && notificationCursor(parameters.before) ? parameters.before : null;
         const [view, paymentView, subscription, dashboard, referrals, notifications, referralReviews, checkoutView] = await Promise.all([
@@ -171,8 +173,9 @@ export function createAccountRoute({ services = getMemberServices, plans = readP
           || (walletSection && [...checkoutOpenStatuses, "superseded"].some(state => state === topUpStatus?.status))
           || !!checkoutView?.requests.some(request => [...checkoutOpenStatuses, "provider-pending"].some(state => state === request.status));
         const salesOpen = mode === "on";
-        const checkoutPublished = subscriptionCheckoutPublished(settings, resolved.config.production);
-        const providerAvailable = (summarySection || walletSection) && !!await resolved.checkout?.canStartFlutterwave?.(settings, member.phone);
+        const country = memberCountry(member.phone);
+        const checkoutPublished = subscriptionCheckoutPublished(settings, resolved.config.production, country);
+        const providerAvailable = !!(checkoutView?.shulekeeperAvailable || checkoutView?.flutterwaveAvailable);
         const topUpOpen = providerAvailable;
         const providerTopUp = checkoutView?.requests.find(request => request.purpose === "topup" && request.method === "flw" &&
           ["provider-pending", "cancelled", "rejected", "provider-credit"].includes(request.status));
@@ -186,9 +189,9 @@ export function createAccountRoute({ services = getMemberServices, plans = readP
         const flutterwavePublished = summarySection && !!subscription && providerAvailable;
         const canReadOffers = !!member && !member.blocked && (summarySection && !!subscription && (checkoutPublished || flutterwavePublished)
           || walletSection && salesOpen && !!credit && (credit.availableBalanceUgx > 0 || credit.autoRenew));
-        const offers = canReadOffers ? await plans().catch(() => []) : [];
+        const offers = canReadOffers && country ? (await plans(country).catch(() => [])).filter(plan => (plan.country ?? "UG") === country) : [];
         const canPurchase = summarySection && (checkoutPublished || flutterwavePublished)
-          && payableCheckoutPlans(offers, checkoutPublished ? credit?.availableBalanceUgx ?? 0 : 0, flutterwavePublished).length > 0;
+          && payableCheckoutPlans(offers, checkoutPublished ? credit?.availableBalanceUgx ?? 0 : 0, flutterwavePublished, checkoutView?.cardAvailable).length > 0;
         const subscriptionAction = canPurchase ? {
           href: `${memberNextPath("subscribe", returnTo)}#plans`,
           label: messages.text(activeUntil ? "account.extend"

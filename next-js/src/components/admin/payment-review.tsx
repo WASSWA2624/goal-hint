@@ -8,7 +8,8 @@ import { CriteriaDialogButton } from "@/components/ui/criteria-dialog";
 import { useDesktopLayout } from "@/components/ui/use-desktop-layout";
 import { ownerPaymentApi } from "@/domain/user-records";
 import { formatInternationalPhone } from "@/domain/phone-countries";
-import { formatUgx, type SubscriptionPlanView } from "@/domain/subscription-plans";
+import { formatMoney } from "@/domain/payment-markets";
+import { type SubscriptionPlanView } from "@/domain/subscription-plans";
 import type { OwnerPayment } from "@/domain/owner-members";
 import { ActionButton, DangerButton, Hint } from "./admin-form";
 import { ManualCodeForm, type CodeAction } from "./code-tools";
@@ -67,17 +68,17 @@ export function PaymentReview({ payment: p, plans, action, recovery, onStart, on
           <NetworkChip network={shownNetwork} labelled={shownNetwork !== p.payerNetwork} />
           <PaymentFacts>
             <PaymentPayerFacts payment={p} />
-            <div><dt>{typeof receivedAmount === "number" ? "Amount deposited" : "Amount reported"}</dt><dd>{formatUgx(receivedAmount ?? p.amount)}</dd></div>
+            <div><dt>{typeof receivedAmount === "number" ? "Amount deposited" : "Amount reported"}</dt><dd>{formatMoney(receivedAmount ?? p.amount, p.currency)}</dd></div>
             <div><dt>{p.final ? "Confirmed transaction ID" : "Reported transaction ID"}</dt><CopyRow><span data-payment-transaction>{reportedId || "Not provided"}</span>
               <CopyTextButton value={reportedId} compact /></CopyRow></div>
             {p.payerPhone && <div><dt>Sender number</dt><dd>{phoneLabel(p.payerPhone)}</dd></div>}
-            {!topUp && <div><dt>Package price</dt><dd>{formatUgx(p.price)}</dd></div>}
+            {!topUp && <div><dt>Package price</dt><dd>{formatMoney(p.price, p.currency)}</dd></div>}
             {!topUp && p.durationDays !== null && <div><dt>Purchased days</dt><dd>{p.durationDays}</dd></div>}
             {p.status === "approved" && (topUp ? <div><dt>Wallet credit</dt><dd>Full deposit</dd></div>
-              : typeof receivedAmount === "number" && receivedAmount > p.price && <div><dt>Wallet credit</dt><dd>{formatUgx(receivedAmount - p.price)}</dd></div>)}
+              : typeof receivedAmount === "number" && receivedAmount > p.price && <div><dt>Wallet credit</dt><dd>{formatMoney(receivedAmount - p.price, p.currency)}</dd></div>)}
           </PaymentFacts>
           {recovery?.carried && <Notice $tone="warning">Other days moved with this payment. Restore any verified remaining access manually.</Notice>}
-          {recovery?.recovery && p.purpose === "topup" && <Notice $tone="warning">This was a credit top-up. Add {formatUgx(p.final?.amount ?? p.amount)} to the real payer&apos;s account
+          {recovery?.recovery && p.purpose === "topup" && <Notice $tone="warning">This was a credit top-up. Add {formatMoney(p.final?.amount ?? p.amount, p.currency)} to the real payer&apos;s account
             with Users → Credit → Correct credit, noting {p.reference}.</Notice>}
         </DecisionPanel>
       </DecisionZone>

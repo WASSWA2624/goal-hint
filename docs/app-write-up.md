@@ -8,12 +8,13 @@ Goal Hint serves football fixtures, forecasts, results, published slips and memb
 
 ### How members pay
 
-An eligible signed-in member selects a package in **Subscribe**. **Pay** shows its name and catalogue price in UGX. **Continue** opens the selected eligible method. [Checkout](../implementation-docs/payments.md).
+An eligible signed-in member selects a package in **Subscribe**. **Pay** shows its name and catalogue price in the configured currency for the registered phone's market. **Continue** opens the selected eligible method. [Checkout](../implementation-docs/payments.md).
 
 | Method | Member action and verification |
 | --- | --- |
-| **Goal Hint registered number** | Choose MTN Mobile Money or Airtel Money, accept the terms and authorize the charge for the account's registered number in Flutterwave. Goal Hint verifies the reference, payer, amount and currency before issuing access. |
-| **Pay with another number** | Choose a network and enter the paying number. The package quote adds UGX 100 and can use eligible wallet credit. Authorize in Flutterwave after verifying the number with the single-use SMS code. |
+| **Goal Hint registered number** | Authorize Uganda mobile money with ShuleKeeper or an enabled international collection through Flutterwave. |
+| **Pay with another number** | In Uganda, verify the number by checkout SMS. ShuleKeeper collects the package quote including UGX 100 less any eligible credit. |
+| **Visa Card** | Eligible members use hosted Flutterwave checkout. The server verifies the purchase. |
 | **Wallet balance** | A fully funded quote debits spendable credit and issues the access period together. A verified automatic Mobile Money top-up adds wallet credit. |
 
 An eligible member can start a new Mobile Money payment while an earlier one is pending. **Account → Payments** opens individual requests for status checks and authorization resume. **Subscribe** offers **WhatsApp admin** when configured and **Contact Us** otherwise. **Account → Referrals → Redeem days** opens earned-day redemption. [Payment follow-up](../implementation-docs/payments.md#settlement-and-status), [wallet and referrals](../implementation-docs/wallet-and-referrals.md).
@@ -48,7 +49,7 @@ Goal Hint helps football followers find upcoming and completed matches, interpre
 
 ### Join our community
 
-Guests and signed-in members can open **Community** to browse the enabled WhatsApp Group, WhatsApp Channel, Telegram, TikTok, X and Instagram destinations. Configured links open the external platform. Enabled destinations without a link show **Coming soon**. The owner manages public visibility and each destination in **Admin → Settings → Community**. [Community settings and navigation](../implementation-docs/authentication.md#community-invitations).
+Guests and signed-in members can open **Community** to browse the enabled WhatsApp Group, WhatsApp Channel, Telegram, TikTok, X, Instagram, Facebook and YouTube destinations. Support numbers and links follow the configured global, country or region audience. Guests see global items only. Configured links open the external platform. Enabled destinations without a link show **Coming soon**. The owner manages public visibility and each destination in **Admin → Settings → Community**. [Community settings and navigation](../implementation-docs/authentication.md#community-invitations).
 
 The automatic **Join our community** invitation uses configured WhatsApp Group and WhatsApp Channel links. Guests can see one invitation per visit. Registered users default to at most twice per rolling 24 hours, at least 12 hours apart. Frequent visitors and accounts that reported joining use the weekly rule. Opening a link from the invitation starts a join attempt, and **Did you join our community?** appears on return. **Yes** saves a signed-in user’s self-reported membership. The manual **Community** action remains available whenever its public visibility is enabled. [Reminder and confirmation flow](../implementation-docs/authentication.md#community-invitations).
 

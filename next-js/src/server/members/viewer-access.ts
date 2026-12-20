@@ -53,7 +53,7 @@ export function createViewerAccess({ services = getAnalyticsServices, settings, 
         const read = async (when: Date) => (await database.query((tx) => tx.$queryRaw<AccessRow[]>`
           SELECT s.accountId, s.lastSeenAt, s.adminPasswordVersion, a.phone, a.passwordHash, a.phoneVerifiedAt, a.memberAdmittedAt, a.blockedAt,
             a.paidAccessOverride,
-            (a.autoRenew AND a.creditUgx >= (SELECT p.priceUgx FROM SubscriptionPlan p WHERE p.id = a.autoRenewPlanId AND p.active)) AS canRenew,
+            (a.autoRenew AND a.creditUgx >= (SELECT p.priceUgx FROM SubscriptionPlan p WHERE p.id = a.autoRenewPlanId AND p.active AND p.currency = 'UGX' AND a.phone LIKE '256%')) AS canRenew,
             EXISTS (
               SELECT 1 FROM AccessCode c WHERE c.accountId = s.accountId AND c.revokedAt IS NULL AND c.startsAt <= ${when} AND c.endsAt > ${when}
             ) AS entitled,

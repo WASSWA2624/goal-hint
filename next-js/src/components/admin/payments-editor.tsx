@@ -13,7 +13,8 @@ import { goHistoryBack } from "@/components/navigation/context-history";
 import { formatPhone } from "@/domain/phone";
 import { defaultPaymentFilters, maximumPaymentQueuePage, paymentPayerRouteLabels, paymentProviderLabels, paymentQueueStatusLabels,
   paymentStatusLabels, type PaymentFilters } from "@/domain/payment-queue-filters";
-import { formatUgx, type SubscriptionPlanView } from "@/domain/subscription-plans";
+import { formatMoney } from "@/domain/payment-markets";
+import { type SubscriptionPlanView } from "@/domain/subscription-plans";
 import type { OwnerPayment, PaymentQueue, PaymentQueueCursor } from "@/domain/owner-members";
 import { createMessages } from "@/i18n/messages";
 import { CheckField } from "./admin-form";
@@ -306,7 +307,7 @@ export function PaymentsEditor({ queue, plans, filters, sort, initialPaymentId }
         const payer = payment.receiptSummary?.payerPhone ?? payment.payerPhone;
         const phone = payer?.startsWith("ending ") ? payer : payer ? `+${formatPhone(payer)}` : "Payer not provided";
         const amount = payment.receiptSummary ? payment.receiptSummary.amount : payment.final?.amount ?? payment.amount;
-        const amountText = amount === null ? "—" : formatUgx(amount);
+        const amountText = amount === null ? "—" : formatMoney(amount, payment.currency);
         const packageName = payment.purpose === "topup" ? "Credit top-up" : payment.planName;
         const paidAt = payment.receiptSummary?.paidAt;
         const date = `${paidAt ? "" : "Submitted "}${ticketTime(paidAt ?? payment.submittedAt)} EAT`;

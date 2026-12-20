@@ -1,7 +1,8 @@
+import { audienceSchema } from "./payment-markets.ts";
 import { isCanonicalPhone } from "./phone.ts";
 import { supportContactRules, type SupportContact } from "./support-contacts.ts";
 
-const fields = new Set(["id", "label", "network", "phone", "calls", "whatsapp", "enabled", "primary", "showOnContactPage"]);
+const fields = new Set(["audience", "id", "label", "network", "phone", "calls", "whatsapp", "enabled", "primary", "showOnContactPage"]);
 type ParsedSupportContacts = Readonly<{ ok: true; contacts: readonly SupportContact[] }> | Readonly<{ ok: false; error: string }>;
 
 /** Save only complete, canonical contacts; one number carries all of its available contact methods. */
@@ -30,8 +31,10 @@ export function parseSupportContacts(input: unknown, parsePhone: (value: unknown
     if (Object.hasOwn(contact, "showOnContactPage") && typeof contact.showOnContactPage !== "boolean") return invalid("choose whether to show this contact on the contact page.");
     if (!contact.calls && !contact.whatsapp) return invalid("enable calls, WhatsApp, or both.");
     if (contact.enabled && contact.primary && ++primaryCount > 1) return invalid("only one enabled contact can be the primary number.");
+    const audience = audienceSchema.optional().safeParse(contact.audience);
+    if (!audience.success) return invalid("choose at least one valid audience.");
     ids.add(contact.id); numbers.add(phone);
-    contacts.push(Object.freeze({ id: contact.id, label, network: contact.network, phone, calls: contact.calls as boolean,
+    contacts.push(Object.freeze({ id: contact.id, ...(audience.data && { audience: audience.data }), label, network: contact.network, phone, calls: contact.calls as boolean,
       whatsapp: contact.whatsapp as boolean, enabled: contact.enabled as boolean, primary: contact.primary as boolean,
       ...(typeof contact.showOnContactPage === "boolean" ? { showOnContactPage: contact.showOnContactPage } : {}) }));
   }

@@ -1,5 +1,7 @@
 import "server-only";
 
+import { publicSupportContactSettings } from "../../domain/public-support-settings.ts";
+import { memberCountry } from "./payment-markets.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
 import { parseMessageTemplates, resolveMessageTemplates, type MessageEvent, type MessageTemplateSettings, type MessageValues } from "../../domain/message-templates.ts";
 
@@ -7,10 +9,11 @@ export type MessagingSettings = Readonly<{ messageTemplates?: MessageTemplateSet
   whatsappPhone: string | null; trialDays: number }>;
 export type MessagingSettingsReader = () => Promise<MessagingSettings | null>;
 export function sharedMessageValues(settings: MessagingSettings | null, phone: string): MessageValues {
+  const support = publicSupportContactSettings(settings, memberCountry(phone));
   return { phone: `+${phone}`, account_url: `${publicPolicy.origin}/en/account`, access_url: `${publicPolicy.origin}/en`,
     support_url: `${publicPolicy.origin}/en/contact`,
-    ...(settings?.contactPhone ? { support_phone: `+${settings.contactPhone}` } : {}),
-    ...(settings?.whatsappPhone ? { support_whatsapp: `+${settings.whatsappPhone}` } : {}),
+    ...(support.contactPhone ? { support_phone: `+${support.contactPhone}` } : {}),
+    ...(support.whatsappPhone ? { support_whatsapp: `+${support.whatsappPhone}` } : {}),
     ...(settings ? { trial_days: String(settings.trialDays) } : {}) };
 }
 export type MessageSnapshot = { event: MessageEvent; channel: "sms" | "whatsapp"; source: string; templateName: string; parameters: string[] };

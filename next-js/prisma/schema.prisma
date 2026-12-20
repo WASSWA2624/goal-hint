@@ -2238,6 +2238,10 @@ model TipsterSlipSelection {
 }
 
 model TipsterSlipPurchase {
+  country String @default("UG") @db.Char(2)
+  currency String @default("UGX") @db.Char(3)
+  merchantId String? @db.VarChar(24)
+  checkoutProvider String @default("flutterwave") @db.VarChar(16)
   id                   String   @id @db.Char(36)
   accountId            String   @db.Char(36)
   slipId               String   @db.Char(36)
@@ -2559,6 +2563,8 @@ model MemberPasswordResetRequest {
 // Owner-defined plans, no personal data. Every plan unlocks every feature; plans differ only in length (24-hour blocks
 // from activation) and whole-UGX price. Never deleted, only deactivated, because submissions and codes reference them.
 model SubscriptionPlan {
+  country String @default("UG") @db.Char(2)
+  currency String @default("UGX") @db.Char(3)
   id           String              @id @db.Char(36)
   name         String              @db.VarChar(40)
   durationDays Int                 @db.UnsignedSmallInt
@@ -2579,6 +2585,9 @@ model SubscriptionPlan {
 // so one payment is approved at most once; the unique key allows any number of NULLs. purpose `topup` is a credit top-up:
 // no plan or days, planName "Account credit", and priceUgx = claimedAmountUgx = the amount the member chose to add.
 model PaymentSubmission {
+  country String @default("UG") @db.Char(2)
+  currency String @default("UGX") @db.Char(3)
+  merchantId String? @db.VarChar(24)
   reviewEvents PaymentReviewEvent[]
   id                   String             @id @db.Char(36)
   reference            String             @unique @db.Char(4)
@@ -2651,6 +2660,8 @@ model PaymentSubmission {
 // Provider identity is independent of screenshots and claims. Verification never allocates money.
 // Allocation is permanent, including when a later competing claim disputes an approved payment.
 model PaymentReceipt {
+  country String @default("UG") @db.Char(2)
+  currency String @default("UGX") @db.Char(3)
   id                   String   @id @db.Char(36)
   provider             String   @db.VarChar(8)
   transactionKey       String   @db.VarChar(40)
@@ -2754,6 +2765,8 @@ model PaymentScreenshot {
 // snapshots (price 0 for trial and number-change periods). replacedById points from an earlier reissued or
 // number-changed period to its successor.
 model AccessCode {
+  country String @default("UG") @db.Char(2)
+  currency String @default("UGX") @db.Char(3)
   id                  String             @id @db.Char(36)
   accountId           String             @db.Char(36)
   codeSalt            Bytes              @db.Binary(16)
@@ -2798,6 +2811,7 @@ model AccessCode {
 // counts 1, 2, … per account, so a stale balance read fails on the unique key instead of losing an update. requestKey
 // makes a purchase or renewal idempotent.
 model WalletEntry {
+  currency String @default("UGX") @db.Char(3)
   id                  String             @id @db.Char(36)
   accountId           String             @db.Char(36)
   entryNumber         Int                @db.UnsignedInt
@@ -2815,6 +2829,7 @@ model WalletEntry {
   accessCode          AccessCode?        @relation(fields: [accessCodeId, accountId], references: [id, accountId], onDelete: Cascade, onUpdate: Restrict, map: "WalletEntry_accessCode_fkey")
 
   @@unique([accountId, entryNumber])
+  @@index([accountId, currency, entryNumber])
   @@unique([paymentSubmissionId, accountId, kind])
   @@unique([accessCodeId, accountId])
   @@index([accountId, createdAt])

@@ -59,8 +59,8 @@ function apply(row, data) {
 export function memberStore({ instant, settings = {} }) {
   const account = { id: randomUUID(), phone: "256700000111", phoneVerifiedAt: new Date(instant), blockedAt: null, erasedAt: null, trialRequestedAt: new Date(instant), trialDismissedAt: null,
     creditUgx: 0, autoRenew: false, autoRenewPlanId: null, autoRenewTermsVersion: null, passwordHash: null };
-  const plan = { id: randomUUID(), name: "Weekly", durationDays: 7, priceUgx: 5000, active: true };
-  let state = { memberAccount: [account], subscriptionPlan: [plan], paymentSubmission: [], accessCode: [], ownerAuditEvent: [], memberSession: [],
+  const plan = { id: randomUUID(), country: "UG", currency: "UGX", name: "Weekly", durationDays: 7, priceUgx: 5000, active: true };
+  let state = { memberAccount: [account], subscriptionPlan: [plan], paymentSubmission: [], tipsterSlipPurchase: [], accessCode: [], ownerAuditEvent: [], memberSession: [],
     paymentScreenshot: [], walletEntry: [], accountMove: [], paymentNotificationOutbox: [], memberVerification: [], memberPasswordResetRequest: [],
     paymentReceipt: [], paymentReceiptClaim: [], paymentReceiptEvidence: [], checkoutPayerChallenge: [], referralCredit: [], paymentEvent: [],
     memberReferral: [], memberNotification: [], communicationDelivery: [], slipConfiguration: [],
@@ -81,9 +81,15 @@ export function memberStore({ instant, settings = {} }) {
         const rows = sorted(state[table].filter(row => matches(row, where)), orderBy);
         return (take === undefined ? rows : rows.slice(0, take)).map(row => withRelations(row, include ?? select));
       },
+      async groupBy({ where, by }) {
+        assert.deepEqual(by, ["currency"]);
+        const entries = state[table].filter(row => matches(row, where));
+        return Object.entries(Object.groupBy(entries, row => row.currency)).map(([currency, rows]) =>
+          ({ currency, _sum: { amountUgx: rows.reduce((total, row) => total + row.amountUgx, 0) } }));
+      },
       async count({ where = {} } = {}) { return state[table].filter(row => matches(row, where)).length; },
       async create({ data }) {
-        const row = { ...data, ...(table === "accessCode" ? { extensionDays: data.extensionDays ?? 0, revokedAt: data.revokedAt ?? null } : {}) };
+        const row = { ...(["accessCode", "paymentSubmission", "walletEntry"].includes(table) && { currency: "UGX" }), ...data, ...(table === "accessCode" ? { extensionDays: data.extensionDays ?? 0, revokedAt: data.revokedAt ?? null } : {}) };
         if (table === "paymentNotificationOutbox") {
           row.startedAt ??= null; row.finishedAt ??= null; row.attemptId ??= null;
           assert.ok(!state.paymentNotificationOutbox.some(other => other.targetType === row.targetType && other.targetId === row.targetId && other.decision === row.decision && (other.channel ?? "sms") === (row.channel ?? "sms")), "one notice per decision and channel");
