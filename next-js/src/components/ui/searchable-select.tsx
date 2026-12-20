@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
 import styled, { css } from "styled-components";
 import { searchFilterOptions } from "@/domain/filter-option-search";
 import { indexSelectOptions } from "@/domain/select-options";
@@ -14,7 +14,7 @@ import { SelectMenuRoot, SelectMenuTrigger, SelectMenuOptions, useSelectOptionRe
 import { useAnchoredPanel } from "./anchored-panel";
 import { useOutsideDismiss } from "./use-outside-dismiss";
 
-export type SearchableSelectOption = Readonly<{ value: string; label: string; detail?: string | null; icon?: ReactNode }>;
+export type SearchableSelectOption = Readonly<{ value: string; label: string; detail?: string | null; icon?: ReactNode; content?: ReactNode }>;
 type SelectionConfirmation = Readonly<{
   scope: string; applyLabel: string; cancelLabel: string; selectionLabel: (count: number) => string;
   validate?: (values: string[]) => string | undefined;
@@ -67,17 +67,17 @@ const SearchableOption = memo(function SearchableOption({ option, id, selected, 
   return <li id={id} role="option" aria-selected={selected} aria-disabled={blocked || undefined}
     data-active={active || undefined} data-select-option={option.value}
     onPointerDown={event => event.preventDefault()} onPointerMove={event => { if (event.pointerType === "mouse" && !blocked) onActive(option.value); }}
-    onClick={() => onChoose(option.value)}><Detail>{option.icon}<span>{option.label}{option.detail && <small>{option.detail}</small>}</span></Detail><CheckIcon /></li>;
+    onClick={() => onChoose(option.value)}>{option.content ?? <Detail>{option.icon}<span>{option.label}{option.detail && <small>{option.detail}</small>}</span></Detail>}<CheckIcon /></li>;
 });
 
-/** Searchable multi-selection with immediate changes or an explicit confirmation. */
-export function SearchableSelect({ label, values: appliedValues, options, onValuesChange, allLabel, searchLabel, emptyLabel, noOptionsLabel, name, confirmation,
+/** Single choices commit immediately. Multi-selection can require confirmation. */
+export function SearchableSelect({ label, values: appliedValues, options, onValuesChange, single = false, triggerProps, allLabel = "", searchLabel, emptyLabel, noOptionsLabel, name, confirmation,
   maximum = Infinity, minimum = 0, allValues = emptyValues, searchable = true, disabled = false, fitOptions = false }: {
   label: string; values: readonly string[]; options: readonly SearchableSelectOption[]; onValuesChange: (values: string[]) => void;
-  allLabel: string; searchLabel: string; emptyLabel: string; noOptionsLabel?: string; name?: string; maximum?: number; minimum?: number;
+  triggerProps?: Pick<ComponentProps<"button">, "id" | "aria-invalid" | "aria-describedby">;
+  searchLabel: string; emptyLabel: string; noOptionsLabel?: string; name?: string; maximum?: number; minimum?: number;
   allValues?: readonly string[]; searchable?: boolean; disabled?: boolean; fitOptions?: boolean;
-  confirmation?: SelectionConfirmation;
-}) {
+} & ({ single: true; allLabel?: never; confirmation?: never } | { single?: false; allLabel: string; confirmation?: SelectionConfirmation })) {
   const id = useId(), [open, setOpen] = useState(false), [search, setSearch] = useState(""), [active, setActive] = useState<string | null>(null);
   const [draft, setDraft] = useState<{ scope: string; values: string[] } | null>(null);
   if (open && confirmation && (disabled || draft?.scope !== confirmation.scope)) {
@@ -100,13 +100,26 @@ export function SearchableSelect({ label, values: appliedValues, options, onValu
   const all = useMemo(() => new Set(allValues), [allValues]);
   const isAll = (selection: readonly string[]) => selection.length === allValues.length && selection.every(value => all.has(value));
   const allSelected = isAll(values);
-  const matches = useMemo(() => searchFilterOptions(available, search), [available, search]);
-  const shown = useMemo(() => [...matches.exact, ...matches.similar], [matches]);
-  const blocked = useCallback((value: string) => value !== "" && (selectedValues.has(value) ? values.length <= minimum : values.length >= maximum),
-    [maximum, minimum, selectedValues, values.length]);
-  const enabled = useMemo(() => ["", ...shown.filter(option => !blocked(option.value)).map(option => option.value)], [blocked, shown]);
+  const shown = useMemo(() => {
+    if (single) {
+      const query = search.trim().toLowerCase();
+      const code = available.find(option => option.value.toLowerCase() === query);
+      const results = available.filter(option => option !== code && option.label.toLowerCase().includes(query));
+      return code ? [code, ...results] : results;
+    }
+    const matches = searchFilterOptions(available, search);
+    return [...matches.exact, ...matches.similar];
+  }, [available, search, single]);
+  const blocked = useCallback((value: string) => !single && value !== "" && (selectedValues.has(value) ? values.length <= minimum : values.length >= maximum),
+    [maximum, minimum, selectedValues, single, values.length]);
+  const enabled = useMemo(() => {
+    const choices = shown.filter(option => !blocked(option.value)).map(option => option.value);
+    return single ? choices : ["", ...choices];
+  }, [blocked, shown, single]);
   const enabledValues = useMemo(() => new Set(enabled), [enabled]);
-  const activeValue = active !== null && enabledValues.has(active) ? active : search ? enabled[1] ?? "" : "";
+  const selected = single && appliedValues[0] ? availableByValue.get(appliedValues[0])?.option : undefined;
+  const activeValue = active !== null && enabledValues.has(active) ? active
+    : single ? (!search && selected ? selected.value : enabled[0] ?? "") : search ? enabled[1] ?? "" : "";
   const display = isAll(appliedValues) ? allLabel : confirmation ? confirmation.selectionLabel(appliedValues.length)
     : appliedValues.map(value => availableByValue.get(value)?.option.label ?? value).join(", ");
   const validate = confirmation?.validate;
@@ -119,10 +132,17 @@ export function SearchableSelect({ label, values: appliedValues, options, onValu
   const scope = confirmation?.scope;
   const choose = useCallback((value: string) => {
     if (disabled || blocked(value)) return;
+    if (single) {
+      if (!value) return;
+      close();
+      trigger.current?.focus({ preventScroll: true });
+      if (!selectedValues.has(value)) onValuesChange([value]);
+      return;
+    }
     const next = value === "" ? [...allValues] : selectedValues.has(value) ? values.filter(item => item !== value) : [...values, value].sort();
     if (scope !== undefined) setDraft({ scope, values: next });
     else onValuesChange(next);
-  }, [allValues, blocked, disabled, onValuesChange, scope, selectedValues, values]);
+  }, [allValues, blocked, close, disabled, onValuesChange, scope, selectedValues, single, values]);
   function show() {
     if (scope !== undefined) setDraft({ scope, values: [...appliedValues] });
     setSearch(""); activate(null); setOpen(true);
@@ -141,35 +161,36 @@ export function SearchableSelect({ label, values: appliedValues, options, onValu
     if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
       if (searchable && (event.key === "Home" || event.key === "End")) return;
       event.preventDefault();
+      if (!enabled.length) return;
       const index = enabled.indexOf(activeValue);
       activate(enabled[event.key === "Home" ? 0 : event.key === "End" ? enabled.length - 1
         : Math.max(0, Math.min(enabled.length - 1, index + (event.key === "ArrowDown" ? 1 : -1)))]!);
     } else if (event.key === "Enter" || !searchable && event.key === " ") { event.preventDefault(); choose(activeValue); }
   }
-  if (!enhanced && (!confirmation || name)) return <FloatingField label={label}><select name={name} multiple required={minimum > 0} disabled={disabled}
-    value={[...appliedValues]} onChange={event => onValuesChange(Array.from(event.target.selectedOptions, option => option.value))}>
+  if (!enhanced && (!confirmation || name)) return <FloatingField label={label}><select {...triggerProps} name={name} multiple={!single} required={single || minimum > 0} disabled={disabled}
+    value={single ? appliedValues[0] : [...appliedValues]} onChange={event => onValuesChange(Array.from(event.target.selectedOptions, option => option.value))}>
     {available.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
   </select></FloatingField>;
   return <SelectMenuRoot ref={root} data-searchable-select onKeyDown={keyboard} onFocusLeave={close}>
     {name && appliedValues.map(value => <input key={value} type="hidden" name={name} value={value} />)}
-    <SelectMenuTrigger ref={trigger} type="button" data-select-trigger disabled={disabled}
+    <SelectMenuTrigger {...triggerProps} ref={trigger} type="button" data-select-trigger disabled={disabled}
       aria-label={`${label}: ${display}`} title={fitOptions ? display : undefined} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined}
       onClick={() => { if (open) close(); else show(); }}>
-      <span data-select-label aria-hidden="true">{label}</span><span aria-hidden="true"><span data-current>{display}</span></span><ChevronDownIcon />
+      <span data-select-label aria-hidden="true">{label}</span><span aria-hidden="true"><span data-current>{selected?.content ?? display}</span></span><ChevronDownIcon />
     </SelectMenuTrigger>
     <FloatingOutline label={label} />
     {open && <Popup as="div" $searchable={searchable} $confirm={!!confirmation} $fitOptions={fitOptions} ref={element => { popup.current = element; }} id={id} role="dialog" aria-label={label} data-select-popup>
       {searchable && <Search data-select-search><SearchBar label={searchLabel} value={search} role="combobox" aria-expanded="true"
-        aria-autocomplete="list" aria-controls={`${id}-list`} aria-activedescendant={optionId(activeValue)}
+        aria-autocomplete="list" aria-controls={`${id}-list`} aria-activedescendant={single && !activeValue ? undefined : optionId(activeValue)}
         onSearch={() => { activate(activeValue); popup.current?.querySelector("input")?.focus({ preventScroll: true }); }}
         onKeyDown={event => { if (event.key === "Enter") keyboard(event); }}
         onChange={event => { setSearch(event.target.value); activate(null); }} /></Search>}
-      <List $inline ref={list} id={`${id}-list`} role="listbox" aria-label={label} aria-multiselectable="true">
-        {[allOption, ...shown].map(option => <SearchableOption key={option.value} option={option} id={optionId(option.value)}
+      <List $inline ref={list} id={`${id}-list`} role="listbox" aria-label={label} aria-multiselectable={single ? undefined : true}>
+        {(single ? shown : [allOption, ...shown]).map(option => <SearchableOption key={option.value} option={option} id={optionId(option.value)}
           selected={option.value === "" ? allSelected : selectedValues.has(option.value)} blocked={blocked(option.value)}
           active={activeValue === option.value} onChoose={choose} onActive={hoverOption} />)}
         {options.length === 0 && noOptionsLabel ? <li role="presentation"><Empty>{noOptionsLabel}</Empty></li>
-          : shown.length === 0 && <li role="presentation"><Empty>{emptyLabel}</Empty></li>}
+          : shown.length === 0 && <li role="presentation"><Empty role="status">{emptyLabel}</Empty></li>}
       </List>
       {confirmation && draft && <Footer>
         <span role="status">{confirmation.selectionLabel(draft.values.length)}</span>

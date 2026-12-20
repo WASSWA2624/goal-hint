@@ -11,7 +11,7 @@ import { floatingLabel, raisedFloatingLabel, floatingOutline, floatingOutlineFoc
 import { useOutsideDismiss } from "./use-outside-dismiss";
 import { anchoredPanel, useAnchoredPanel } from "./anchored-panel";
 
-export type SelectMenuOption = Readonly<{ value: string; label: string; content?: ReactNode; disabled?: boolean }>;
+export type SelectMenuOption = Readonly<{ value: string; label: string; disabled?: boolean }>;
 export type SelectMenuProps = Readonly<{
   value: string; options: readonly SelectMenuOption[]; label: ReactNode; onValueChange: (value: string) => void;
   onOptionSelect?: (value: string, trigger: HTMLButtonElement) => void;
@@ -182,7 +182,7 @@ export function SelectMenu({ value, options, label, onValueChange, onOptionSelec
       onKeyDown={keyboard} onClick={() => { if (open) close(); else show(); }}>
       <span id={labelId} data-select-label aria-hidden="true">{label}</span>
       <span data-select-value aria-hidden="true">{options.map((option) => <span key={option.value} id={option.value === value ? valueId : undefined}
-        data-current={option.value === value || undefined}>{option.value === value ? option.content ?? option.label : option.label}</span>)}</span>
+        data-current={option.value === value || undefined}>{option.label}</span>)}</span>
       <ChevronDownIcon />
     </Trigger>
     <FloatingOutline label={label} />
@@ -193,7 +193,7 @@ export function SelectMenu({ value, options, label, onValueChange, onOptionSelec
         onPointerDown={(event) => event.preventDefault()}
         onPointerMove={(event) => { if (event.pointerType === "mouse" && !option.disabled) activate(option.value, true); }}
         onClick={() => { if (!option.disabled) { choose(option); trigger.current?.focus({ preventScroll: true }); } }}>
-        <span>{option.content ?? option.label}</span><CheckIcon />
+        <span>{option.label}</span><CheckIcon />
       </li>)}
     </Options>}
   </SelectMenuRoot>;

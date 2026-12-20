@@ -264,8 +264,11 @@ def plans_api(origin):
         assert status == 200 and len(baseline["plans"]) == 1
         original = baseline["plans"][0]
         action({"action": "create", "plan": {"name": "", "durationDays": 0, "priceUgx": -1}}, 400)
-        created = action({"action": "create", "plan": {"name": "Synthetic plan", "durationDays": 3, "priceUgx": 3000}})
+        local = {"name": original["name"], "durationDays": 3, "country": "KE", "currency": "KES", "localPrice": "120.25"}
+        created = action({"action": "create", "plan": local})
         custom = next(row for row in created["plans"] if row["id"] != original["id"])
+        assert (custom["country"], custom["currency"], custom["priceUgx"]) == ("KE", "KES", 12025)
+        action({"action": "create", "plan": local}, 400)
         assert custom["active"] and custom["sortOrder"] > original["sortOrder"]
         edited = action({"action": "edit", "id": original["id"], "plan": {"name": "Synthetic edited weekly", "durationDays": 8, "priceUgx": 6000}})
         changed = next(row for row in edited["plans"] if row["id"] == original["id"])

@@ -1,6 +1,7 @@
 import "server-only";
 import { createHmac, randomUUID } from "node:crypto";
 import { normalizePhone } from "@/domain/phone";
+import type { Country } from "@/domain/payment-markets";
 import { codeStatus } from "@/domain/subscription-period";
 import { defaultSubscriptionSettings } from "@/domain/subscription-settings";
 import type { OwnerAccount, OwnerCode } from "@/domain/owner-members";
@@ -20,7 +21,7 @@ export const paymentId = "00000000-0000-4000-8000-000000000200";
 export const passwordRequestId = "00000000-0000-4000-8000-000000000601";
 export const fixtureAuditSessionHash = "f".repeat(64);
 const at = new Date("2026-10-19T09:00:00Z"), end = new Date("2026-10-26T09:00:00Z");
-export const fixturePlan = { id: planId, country: "UG" as const, currency: "UGX", name: "Weekly", durationDays: 7, priceUgx: 5000, active: true, sortOrder: 0, createdAt: at, updatedAt: at };
+export const fixturePlan = { id: planId, country: "UG" as Country, currency: "UGX", name: "Weekly", durationDays: 7, priceUgx: 5000, active: true, sortOrder: 0, createdAt: at, updatedAt: at };
 export const fixturePaymentPlans = [fixturePlan,
   { ...fixturePlan, id: "00000000-0000-4000-8000-000000000002", name: "Daily", durationDays: 1, priceUgx: 1000, sortOrder: 1 },
   { ...fixturePlan, id: "00000000-0000-4000-8000-000000000003", name: "Monthly", durationDays: 30, priceUgx: 15000, sortOrder: 2 }];
@@ -296,10 +297,13 @@ function periodRows(rows: FixtureCode[], query: PeriodQuery = {}) {
   }
   return matching.slice(0, query.take);
 }
-type PlanQuery = { where?: { id?: string | { in?: string[]; not?: string }; active?: boolean } };
+type PlanQuery = { where?: { id?: string | { in?: string[]; not?: string }; active?: boolean; country?: string; currency?: string; name?: string } };
 function planRows(rows: FixturePlan[], query: PlanQuery = {}) {
   const where = query.where;
   return rows.filter(row => (where?.active === undefined || row.active === where.active)
+    && (!where?.country || row.country === where.country)
+    && (!where?.currency || row.currency === where.currency)
+    && (!where?.name || row.name === where.name)
     && (!where?.id || (typeof where.id === "string" ? row.id === where.id
       : (!where.id.in || where.id.in.includes(row.id)) && row.id !== where.id.not)))
     .sort((a, b) => a.sortOrder - b.sortOrder || +a.createdAt - +b.createdAt || a.id.localeCompare(b.id));
@@ -382,12 +386,17 @@ function createClient(emptyUsers: boolean) {
       },
     },
     subscriptionPlan: { findMany: async (query?: PlanQuery) => planRows(state.plans, query),
+      findFirst: async (query: PlanQuery) => planRows(state.plans, query)[0] ?? null,
       findUnique: async ({ where }: { where: { id: string } }) => state.plans.find(plan => plan.id === where.id) ?? null,
       findUniqueOrThrow: async ({ where }: { where: { id: string } }) => {
         const row = state.plans.find(plan => plan.id === where.id);if (!row) throw new Error("Synthetic plan not found.");return row;
       }, count: async (query?: PlanQuery) => planRows(state.plans, query).length,
       aggregate: async () => ({ _max: { sortOrder: state.plans.length ? Math.max(...state.plans.map(plan => plan.sortOrder)) : null } }),
-      create: async ({ data }: { data: FixturePlan }) => { state.plans.push(data);return data; },
+      create: async ({ data }: { data: FixturePlan }) => {
+        const row = { ...data, country: data.country ?? "UG", currency: data.currency ?? "UGX" };
+        state.plans.push(row);
+        return row;
+      },
       delete: async ({ where }: { where: { id: string } }) => {
         const index = state.plans.findIndex(plan => plan.id === where.id);if (index < 0) throw new Error("Synthetic plan not found.");
         return state.plans.splice(index, 1)[0]!;

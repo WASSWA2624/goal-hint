@@ -420,9 +420,11 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
       await page.getByRole("textbox", { name: "Mobile Money phone" }).waitFor();
       await page.getByRole("button", { name: "Close payment" }).click();
       const methods = page.locator("#setting-paymentRoutes");
-      const country = methods.getByRole("combobox");
+      const country = methods.locator("#payment-country");
+      const search = page.getByRole("combobox", { name: "Find country or currency" });
       async function pick(trigger, name, iso) {
         await trigger.click();
+        await search.fill(iso);
         const option = page.getByRole("option", { name });
         await option.click();
         assert(await trigger.locator("[data-current] img").getAttribute("src") === "/flags/" + iso + ".svg", "Flag matches selection.");
@@ -431,11 +433,21 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
       const flags = page.getByRole("listbox").locator("img");
       assert(await flags.count() === 12, "All payment markets have flags.");
       await flags.evaluateAll(images => Promise.all(images.map(image => image.decode())));
-      await country.press("Escape");
+      await search.fill("unknown");
+      await page.getByText("No matching countries", { exact: true }).waitFor();
+      await search.press("Enter");
+      await search.fill("  soUth af ");
+      assert(await page.getByRole("option").count() === 1, "Country names filter without case or surrounding spaces.");
+      await search.press("Escape");
+      assert(await country.locator("[data-current] img").getAttribute("src") === "/flags/ug.svg", "Escape keeps the current country.");
       if (outputDirectory) await methods.screenshot({ path: join(outputDirectory, `methods-${mode}-${width}.png`) });
       assert(await methods.getByRole("checkbox", { name: /Another number/ }).isChecked(), "Uganda mobile defaults survive.");
       await methods.getByRole("checkbox", { name: /Visa Card/ }).check();
-      await pick(country, /Kenya.*KES/, "ke");
+      await country.click();
+      assert(await search.inputValue() === "", "Reopening starts with every country.");
+      await search.fill("kes");
+      await search.press("Enter");
+      assert(await country.locator("[data-current] img").getAttribute("src") === "/flags/ke.svg", "Currency lookup selects Kenya.");
       assert(await methods.getByRole("checkbox").count() === 2 && !await methods.getByRole("checkbox", { name: /Visa Card/ }).isChecked(), "Kenya is separate.");
       await methods.getByRole("checkbox", { name: /Registered number/ }).check();
       await pick(country, /DR Congo.*CDF/, "cd");

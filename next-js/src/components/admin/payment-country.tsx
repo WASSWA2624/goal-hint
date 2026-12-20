@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import styled from "styled-components";
-import { SelectMenu } from "@/components/ui/select-menu";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { countries, isCountry, markets, type Country } from "@/domain/payment-markets";
 
 const Flag = styled(Image)`
@@ -36,7 +36,8 @@ const options = countries.map(country => {
 export function PaymentCountrySelect({ value, onChange, disabled, id, invalid }: {
   value: Country; onChange: (country: Country) => void; disabled: boolean; id: string; invalid?: boolean;
 }) {
-  return <SelectMenu id={id} label="Country and currency" value={value} options={options} disabled={disabled}
-    aria-invalid={invalid || undefined} aria-describedby={invalid ? id + "-error" : undefined}
-    onValueChange={next => { if (isCountry(next) && next !== value) onChange(next); }} />;
+  return <SearchableSelect single label="Country and currency" searchLabel="Find country or currency"
+    emptyLabel="No matching countries" values={[value]} options={options} disabled={disabled}
+    triggerProps={{ id, "aria-invalid": invalid || undefined, "aria-describedby": invalid ? id + "-error" : undefined }}
+    onValuesChange={([next]) => { if (isCountry(next) && next !== value) onChange(next); }} />;
 }
