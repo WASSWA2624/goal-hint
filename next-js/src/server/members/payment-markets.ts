@@ -1,7 +1,7 @@
 import "server-only";
 import { parsePhoneNumberFromString } from "libphonenumber-js/mobile";
 import { isCanonicalPhone } from "../../domain/phone.ts";
-import { isCountry, markets, type Country } from "../../domain/payment-markets.ts";
+import { cardCountries, directCharges, isCountry, markets, type Country } from "../../domain/payment-markets.ts";
 import type { CheckoutPayerRoute } from "../../domain/checkout.ts";
 
 export function memberCountry(phone?: string | null): Country | null {
@@ -10,21 +10,14 @@ export function memberCountry(phone?: string | null): Country | null {
   return parsed?.isValid() && parsed.number === "+" + phone && isCountry(parsed.country) ? parsed.country : null;
 }
 
-// Positive v3 capability list. Direct charges only for registered-number collections.
-// Routes needing a mandatory network selection are unavailable without an explicit network.
-export const directCharges: Partial<Record<Country, string>> = {
-  KE: "mpesa", RW: "mobile_money_rwanda", TZ: "mobile_money_tanzania",
-  CM: "mobile_money_franco", SN: "mobile_money_franco",
-};
-export const cardCountries = new Set<Country>(["UG", "ZA", "NG", "GH", "KE", "TZ", "RW", "CM", "SN", "EG"]);
-export type MarketConfig = { merchantId: string; enabled: readonly string[] };
-export type ProviderState = { shulekeeper: boolean; sms: boolean; flutterwave: boolean; config?: MarketConfig };
+export { directCharges, cardCountries };
+export type MarketConfig = { merchantId: string };
+export type ProviderState = { routes: readonly string[]; shulekeeper: boolean; sms: boolean; flutterwave: boolean; config?: MarketConfig };
 export function paymentProvider(country: Country | null, route: CheckoutPayerRoute, state: ProviderState) {
-  if (!country) return null;
+  if (!country || !state.routes.includes(country + ":" + route)) return null;
   if (country === "UG" && (route === "registered" || route === "alternate"))
     return state.shulekeeper && (route === "registered" || state.sms) ? "shulekeeper" : null;
-  if (!state.flutterwave || !state.config || !/^[1-9]\d{0,19}$/u.test(state.config.merchantId)
-    || !state.config.enabled.includes(country + ":" + route)) return null;
+  if (!state.flutterwave || !state.config || !/^[1-9]\d{0,19}$/u.test(state.config.merchantId)) return null;
   return (route === "card" ? cardCountries.has(country) : route === "registered" && directCharges[country]) ? "flutterwave" : null;
 }
 export function payerOptions(country: Country | null, state: ProviderState) {
@@ -33,5 +26,5 @@ export function payerOptions(country: Country | null, state: ProviderState) {
   const card = paymentProvider(country, "card", state);
   return { country, currency: country ? markets[country].currency : null,
     registeredPayerAvailable: !!registered, alternatePayerAvailable: !!alternate, cardAvailable: !!card,
-    shulekeeperAvailable: registered === "shulekeeper", flutterwaveAvailable: registered === "flutterwave" || !!card };
+    shulekeeperAvailable: registered === "shulekeeper" || alternate === "shulekeeper", flutterwaveAvailable: registered === "flutterwave" || !!card };
 }

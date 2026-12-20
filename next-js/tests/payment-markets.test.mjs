@@ -18,7 +18,7 @@ const fixtures = {
   ZM: ["260971234567", "ZMW"], EG: ["201001234567", "EGP"], CD: ["243812345678", "CDF"],
 };
 const state = { sms: true, shulekeeper: true, flutterwave: true,
-  config: { merchantId: "123", enabled: countries.flatMap(code => [code + ":card", code + ":registered", code + ":alternate"]) } };
+  config: { merchantId: "123" }, routes: countries.flatMap(code => [code + ":card", code + ":registered", code + ":alternate"]) };
 
 test("only the twelve markets accept valid registered mobile numbers and matching local plan prices", () => {
   assert.deepEqual([...countries].sort(), Object.keys(fixtures).sort());
@@ -50,13 +50,15 @@ test("no fallbacks for missing merchant, capability, SMS or unsupported country"
   assert.equal(paymentProvider("UG", "registered", { ...state, shulekeeper: false }), null);
   for (const route of ["registered","card","alternate"]) {
     assert.equal(paymentProvider(null, route, state), null);
-    for (const config of [undefined, { ...state.config, merchantId: "" }, { ...state.config, enabled: [] }])
+    for (const config of [undefined, { ...state.config, merchantId: "" }])
       assert.equal(paymentProvider("KE", route, { ...state, config }), null);
   }
-  const env = "GOAL_HINT_DEPLOYMENT_ENVIRONMENT=staging\nGOAL_HINT_FLUTTERWAVE_ACCOUNT_ID=123\nGOAL_HINT_FLUTTERWAVE_ROUTES=KE:registered,UG:card";
-  const keys = ["GOAL_HINT_FLUTTERWAVE_ACCOUNT_ID", "GOAL_HINT_FLUTTERWAVE_ROUTES"];
-  assert.equal(localChanges(env, "staging", keys, []).length, 2);
-  assert.throws(() => localChanges(env.replace("UG:card","KE:alternate"), "staging", keys, []));
+  const env = "GOAL_HINT_DEPLOYMENT_ENVIRONMENT=staging\nGOAL_HINT_FLUTTERWAVE_ACCOUNT_ID=123";
+  assert.equal(localChanges(env, "staging", ["GOAL_HINT_FLUTTERWAVE_ACCOUNT_ID"], []).length, 1);
+  for (const route of ["registered","alternate","card"]) assert.equal(paymentProvider("UG", route, { ...state, routes: [] }), null);
+  for (const routes of [["KE:alternate"], ["ZM:card"], ["GH:registered"], ["UG:card","UG:card"], ["UG:bank"], ["MW:card"], null])
+    assert.equal(parseSettingsChanges({ paymentRoutes: routes }).ok, false);
+  assert.equal(parseSettingsChanges({ paymentRoutes: ["UG:alternate","KE:card"] }).ok, true);
 });
 
 test("public support, contact-page and community projections share the same audience and hide assignments", () => {

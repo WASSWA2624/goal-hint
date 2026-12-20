@@ -80,10 +80,10 @@ test("automatic checkout on isolated MySQL", { timeout: 600_000 }, async t => {
       charges.push({ tx_ref: reference, amount: amountUgx, phone_number: "+" + phone });
       return "sk-" + reference;
     } } },
-    flutterwave: { client, checkoutReady: true, mode: "sandbox", markets: { merchantId: "501", enabled: ["UG:card"] } } });
+    flutterwave: { client, checkoutReady: true, mode: "sandbox", markets: { merchantId: "501" } } });
   const plans = [["Starter", 1100], ["Basic", 2200], ["Pro", 5500]].map(([name, priceUgx], index) =>
     ({ id: randomUUID(), name, priceUgx, sortOrder: index + 1, durationDays: 7, active: true, createdAt: at, updatedAt: at }));
-  await database.query(tx => tx.subscriptionSettings.create({ data: { id: 1, paywallMode: "on", updatedAt: at, updatedBy: "test" } }));
+  await database.query(tx => tx.subscriptionSettings.create({ data: { id: 1, paywallMode: "on", paymentRoutes: ["UG:registered", "UG:alternate", "UG:card"], updatedAt: at, updatedBy: "test" } }));
   await database.query(tx => tx.subscriptionPlan.createMany({ data: plans }));
   await root.query("UPDATE SubscriptionSettings SET businessReceiptEmail = 'receipts@example.test' WHERE id = 1");
 

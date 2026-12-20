@@ -63,6 +63,7 @@ export async function paidDatabase({ seedPlans = false, beforeCheckout, database
     const controls = await readFile(new URL("../../prisma/migrations/20261218190000_canonical_slip_controls/migration.sql", import.meta.url), "utf8");
     await root.query(controls.match(/ALTER TABLE `TipsterProfile`[^;]+;/u)[0]);
     await root.query(await readFile(new URL("../../prisma/migrations/20261220120000_payment_markets/migration.sql", import.meta.url), "utf8"));
+    await root.query(await readFile(new URL("../../prisma/migrations/20261220134000_country_payment_controls/migration.sql", import.meta.url), "utf8"));
     const password = randomBytes(24).toString("hex");
     await root.query(`CREATE USER 'paid_application'@'127.0.0.1' IDENTIFIED BY '${password}'`);
     const deletable = new Set(["MemberAccount", "MemberSession", "MemberVerification", "MemberPasswordResetRequest", "SubscriptionPlan", "PaymentSubmission", "PaymentScreenshot", "AccessCode", "OwnerAuditEvent", "RateLimitBucket", "PaymentNotificationOutbox", "SlipConfiguration", "MemberNotification"]);

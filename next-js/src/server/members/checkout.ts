@@ -177,7 +177,7 @@ export function createCheckout({ database, config, flutterwave, shulekeeper, sms
   const shulekeeperOpen = (settings: SubscriptionSettings | null | undefined, phone?: string | null) =>
     shulekeeperReady && (phone === undefined || !!validUgandanMobilePhone(phone)) && flutterwaveCheckoutPublished(settings, shulekeeper?.mode === "live", "UG");
   const providerState = (settings: SubscriptionSettings | null | undefined, phone?: string | null, email = true) => {
-    return { shulekeeper: shulekeeperOpen(settings, phone), sms: smsReady(), flutterwave: email && hostedOpen(settings, phone),
+    return { routes: settings?.paymentRoutes ?? [], shulekeeper: shulekeeperOpen(settings, phone), sms: smsReady(), flutterwave: email && hostedOpen(settings, phone),
       ...(flutterwave?.markets && { config: flutterwave.markets }) };
   };
   const smsReady = () => !!sms && (sms.configured?.() ?? true);
@@ -664,7 +664,9 @@ export function createCheckout({ database, config, flutterwave, shulekeeper, sms
     async sendSlipCode(member: MemberIdentity, requestKey: string, code: string, payerPhone: unknown) {
       const phone = validUgandanMobilePhone(payerPhone);
       if (!phone || !flutterwaveReference.safeParse(requestKey).success) return verificationFailed();
-      return issueCode(member, requestKey, phone, null, async (tx, _at, account) => {
+      return issueCode(member, requestKey, phone, null, async (tx, at, account) => {
+        const settings = await lockSettings(tx, "checkout", at);
+        if (!settings.paymentRoutes.includes("UG:alternate")) return shulekeeperUnavailable();
         const slip = await tx.tipsterSlip.findUnique({ where: { code }, include: { publication: true, profile: true } });
         if (slip?.status !== "published" || !slip.publication?.priceUgx || slip.profile.accountId === account.id
           || await tx.tipsterSlipPurchase.findFirst({ where: { accountId: account.id, slipId: slip.id, status: { in: ["pending", "confirmed"] } } }))

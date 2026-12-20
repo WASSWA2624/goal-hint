@@ -417,6 +417,18 @@ export async function verifyCheckoutPay(page, { origin, outputDirectory, widths 
       await page.getByRole("radio", { name: "Another number" }).check();
       await page.getByRole("textbox", { name: "Mobile Money phone" }).waitFor();
       await page.getByRole("button", { name: "Close payment" }).click();
+      const methods = page.locator("#setting-paymentRoutes");
+      const country = methods.locator("select");
+      assert(await methods.getByRole("checkbox", { name: /Another number/ }).isChecked(), "Uganda mobile defaults survive.");
+      await methods.getByRole("checkbox", { name: /Visa Card/ }).check();
+      await country.selectOption("KE");
+      assert(await methods.getByRole("checkbox").count() === 2 && !await methods.getByRole("checkbox", { name: /Visa Card/ }).isChecked(), "Kenya is separate.");
+      await methods.getByRole("checkbox", { name: /Registered number/ }).check();
+      await country.selectOption("CD");
+      assert(await methods.getByRole("checkbox").count() === 0, "Unverified methods cannot be enabled.");
+      await country.selectOption("UG");
+      assert(await methods.getByRole("checkbox", { name: /Visa Card/ }).isChecked(), "Country changes preserve unsaved choices.");
+      await methods.getByRole("checkbox", { name: /Visa Card/ }).uncheck();
       const support = page.locator("#setting-supportContacts");
       await support.locator("select").last().selectOption("countries");
       const kenya = support.getByRole("checkbox", { name: "Kenya", exact: true });

@@ -15,6 +15,8 @@ import { CardIcon, ChatIcon, CheckIcon, ChevronDownIcon, Icon, ShieldIcon, type 
 import { formatPhone, normalizePhone } from "@/domain/phone";
 import { publicPolicy } from "@/domain/public-policy";
 import { contactPageRules } from "@/domain/contact-page";
+import { SettingsPaymentMethods } from "./settings-payment-methods";
+import { defaultPaymentRoutes } from "@/domain/payment-markets";
 import { supportContactsOf, type SupportContact } from "@/domain/support-contacts";
 import { defaultMessageTemplates, type MessageTemplateSettings } from "@/domain/message-templates";
 import { editableSettingFields, isProtectedSettingField, paywallModes, retiredManualPaymentSettings, settingLabels, settingsRules, type EditableSettingField,
@@ -33,13 +35,13 @@ import { CheckoutReadinessBox, CheckoutReadinessList, ConfirmBox, ModeTile, Mode
 
 type RetiredSettingField = typeof retiredManualPaymentSettings[number];
 type CurrentSettingField = Exclude<EditableSettingField, RetiredSettingField>;
-type ScalarSettingField = Exclude<CurrentSettingField, "supportContacts" | "messageTemplates" | "communityLinks">;
+type ScalarSettingField = Exclude<CurrentSettingField, "paymentRoutes" | "supportContacts" | "messageTemplates" | "communityLinks">;
 type CurrentProtectedSettingField = Extract<CurrentSettingField, ProtectedSettingField>;
 type ReadableScalarSettingField = Exclude<ScalarSettingField, "businessReceiptEmail">;
 type Draft = Record<ScalarSettingField, string>;
 const retiredSettings = new Set<EditableSettingField>(retiredManualPaymentSettings);
 const currentFields = editableSettingFields.filter((field): field is CurrentSettingField => !retiredSettings.has(field));
-const scalarFields = currentFields.filter((field): field is ScalarSettingField => field !== "supportContacts" && field !== "messageTemplates" && field !== "communityLinks");
+const scalarFields = currentFields.filter((field): field is ScalarSettingField => field !== "paymentRoutes" && field !== "supportContacts" && field !== "messageTemplates" && field !== "communityLinks");
 type Section = "payments" | "support" | "community" | "access" | "messages";
 type Status = Readonly<{ tone: "info" | "error" | "warning"; text: string }> | null;
 /** A successful save may omit refreshed availability when that subsequent read fails. */
@@ -53,7 +55,7 @@ const sections = [
   { key: "messages", label: "Messages", Icon: ChatIcon },
 ] as const;
 const sectionOf: Record<CurrentSettingField, Section> = {
-  businessReceiptEmail: "payments",
+  businessReceiptEmail: "payments", paymentRoutes: "payments",
   contactPhone: "support", whatsappPhone: "support", contactPageEmail: "support", contactPageEmailVisible: "support",
   trialDays: "access", screenshotRetentionDays: "access",
   supportContacts: "support", messageTemplates: "messages",
@@ -69,7 +71,7 @@ const modeExplanations: Record<PaywallMode, string> = {
 };
 /** Short names for the password reason line under the field. */
 const protectedNames: Record<CurrentProtectedSettingField, string> = {
-  businessReceiptEmail: "business receipt email",
+  businessReceiptEmail: "business receipt email", paymentRoutes: "payment methods",
   contactPhone: "support number", whatsappPhone: "WhatsApp number", contactPageEmail: "public email", contactPageEmailVisible: "public email visibility",
   supportContacts: "support contacts", messageTemplates: "message templates",
   communityLinks: "community links", communityVisible: "community visibility", communityStandardReminderHours: "standard community interval",
@@ -116,6 +118,7 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
   const mutationVersion = useRef(0);
   const [view, setView] = useState(initial);
   const [draft, setDraft] = useState<Draft>(() => draftOf(initial));
+  const [paymentRoutes, setPaymentRoutes] = useState<readonly string[]>(initial.settings.paymentRoutes ?? defaultPaymentRoutes);
   const [contacts, setContacts] = useState<readonly SupportContact[]>(() => initial.settings.supportContacts ?? supportContactsOf(initial.settings));
   const [messages, setMessages] = useState<MessageTemplateSettings>(() => initial.settings.messageTemplates ?? structuredClone(defaultMessageTemplates));
   const [community, setCommunity] = useState<readonly CommunityLink[]>(() => communityLinksWithDefaults(initial.settings.communityLinks ?? []));
@@ -135,6 +138,7 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
   const managed: readonly string[] = view.environmentFields ?? [];
   const savedContacts = settings.supportContacts ?? supportContactsOf(settings);
   const changes = { ...changesOf(draft, view, managed),
+    ...(JSON.stringify(paymentRoutes) === JSON.stringify(settings.paymentRoutes ?? defaultPaymentRoutes) ? {} : { paymentRoutes }),
     ...(JSON.stringify(contacts) === JSON.stringify(savedContacts) ? {} : { supportContacts: contacts }),
     ...(JSON.stringify(messages) === JSON.stringify(settings.messageTemplates ?? defaultMessageTemplates) ? {} : { messageTemplates: messages }),
     ...(JSON.stringify(community) === JSON.stringify(communityLinksWithDefaults(settings.communityLinks ?? [])) ? {} : { communityLinks: community }),
@@ -193,6 +197,7 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
   function cancelMode() { pendingFocus.current = `setting-mode-${settings.paywallMode}`; setArmed(null); }
   function resetFields(next: Pick<SettingsPageData, "settings" | "businessReceiptEmail">) {
     setDraft(draftOf(next));
+    setPaymentRoutes(next.settings.paymentRoutes ?? defaultPaymentRoutes);
     setContacts(next.settings.supportContacts ?? supportContactsOf(next.settings));
     setCommunity(communityLinksWithDefaults(next.settings.communityLinks ?? []));
     setMessages(next.settings.messageTemplates ?? structuredClone(defaultMessageTemplates));
@@ -292,6 +297,7 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
         <RecordDetailHead><h2 id="settings-section-heading">{sectionTitle}</h2></RecordDetailHead>
         <SectionPanel id="settings-section" tabIndex={-1} aria-labelledby="settings-section-heading" data-settings-section={section}>
           {section === "payments" && <PanelBody>
+            <SettingsPaymentMethods value={paymentRoutes} onChange={setPaymentRoutes} disabled={busy} error={errors.paymentRoutes} />
             <TextInput {...field("businessReceiptEmail")} label={settingLabels.businessReceiptEmail} type="email" autoComplete="off"
               maxLength={contactPageRules.emailMaxLength} error={errors.businessReceiptEmail}
               onBlur={event => { if (!event.currentTarget.value.trim() && view.businessReceiptEmail) update("businessReceiptEmail", view.businessReceiptEmail); }}

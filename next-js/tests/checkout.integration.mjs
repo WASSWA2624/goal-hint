@@ -24,7 +24,7 @@ test("checkout accounting and concurrent receipt reconciliation on real MySQL", 
   const { database, config } = fixture;
   let instant = Date.parse("2026-11-01T09:00:00Z"), phone = 100;
   const now = () => instant, at = new Date(instant), planId = randomUUID();
-  await database.query(tx => tx.subscriptionSettings.create({ data: { id: 1, paywallMode: "on",
+  await database.query(tx => tx.subscriptionSettings.create({ data: { id: 1, paywallMode: "on", paymentRoutes: ["UG:registered", "UG:alternate", "UG:card"],
     mtnEnabled: true, mtnNumber: "256700000901", mtnName: "TEST MTN",
     airtelEnabled: true, airtelNumber: "256700000902", airtelName: "TEST AIRTEL", updatedAt: at, updatedBy: "test" } }));
   await database.query(tx => tx.subscriptionPlan.create({ data: { id: planId, name: "Weekly", durationDays: 7, priceUgx: 5000, active: true, sortOrder: 1, createdAt: at, updatedAt: at } }));
@@ -120,7 +120,7 @@ test("checkout accounting and concurrent receipt reconciliation on real MySQL", 
         payment_type: "card", account_id: 501, status: verified.status, amount: verified.amountUgx, charged_amount: verified.status === "successful" ? verified.amountUgx : 0,
         currency: verified.currency, created_at: verified.paidAt.toISOString() } });
     });
-    const service = createCheckout({ database, config, now, flutterwave: { client: provider, checkoutReady: true, mode: "sandbox", markets: { merchantId: "501", enabled: ["UG:card"] } } });
+    const service = createCheckout({ database, config, now, flutterwave: { client: provider, checkoutReady: true, mode: "sandbox", markets: { merchantId: "501" } } });
     assert.equal((await service.read(who)).flutterwaveAvailable, false);
     assert.equal((await service.quote(who, selection)).code, "provider-unavailable", "Public support email cannot enable a charge");
     assert.equal((await service.quote(who, select())).code, "payment-retired");
@@ -459,7 +459,7 @@ test("checkout accounting and concurrent receipt reconciliation on real MySQL", 
         providerCharges.push(JSON.parse(init.body));
         return Response.json({ status: "success", data: { link: checkoutUrl } });
       });
-      const hosted = createCheckout({ database, config, now, flutterwave: { client, checkoutReady: true, mode: "sandbox", markets: { merchantId: "501", enabled: ["UG:card"] } } });
+      const hosted = createCheckout({ database, config, now, flutterwave: { client, checkoutReady: true, mode: "sandbox", markets: { merchantId: "501" } } });
       const hostedSelection = select({ method: "flw", payerRoute: "card" });
       const settings = createSettingsService(database, { now, environment: null });
       const authorized = { password: null, sessionAuthorized: true, confirm: async () => assert.fail() };

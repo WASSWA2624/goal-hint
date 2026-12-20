@@ -2,7 +2,7 @@ import { authCopy } from "../i18n/messages/auth.ts";
 import { communityLinksSchema, communityReminderRanges, defaultCommunityLinks, defaultCommunityReminders, validCommunityReminder, type CommunityLink, type CommunityReminderSettings } from "./community.ts";
 import { normalizePhone, outsideUgandaHint, phoneHint } from "./phone.ts";
 import { validMobilePhone, validUgandanMobilePhone } from "./phone-mobile.ts";
-import { countries, type Country } from "./payment-markets.ts";
+import { countries, defaultPaymentRoutes, paymentRoutesSchema, type Country } from "./payment-markets.ts";
 import { hasPublicPhoneSupport, supportContactsOf, type SupportContact } from "./support-contacts.ts";
 import { flutterwaveCustomerEmail, type FlutterwaveMode } from "./flutterwave-checkout.ts";
 import { parseSupportContacts as parseContacts } from "./support-contacts-input.ts";
@@ -61,6 +61,7 @@ export type SubscriptionSettings = Readonly<{
   contactPageEmail: string | null;
   contactPageEmailVisible: boolean;
   /** Null keeps the legacy/configured support numbers until the owner saves a contact list. */
+  paymentRoutes: readonly string[];
   supportContacts: readonly SupportContact[] | null;
   messageTemplates: MessageTemplateSettings;
   communityVisible: boolean;
@@ -93,7 +94,7 @@ export const defaultSubscriptionSettings: SubscriptionSettings = Object.freeze({
   copyFormat: "international",
   contactPhone: null, whatsappPhone: null,
   contactPageEmail: contactNotice.email, contactPageEmailVisible: true,
-  supportContacts: null, messageTemplates: defaultMessageTemplates,
+  paymentRoutes: defaultPaymentRoutes, supportContacts: null, messageTemplates: defaultMessageTemplates,
   communityVisible: true, communityLinks: defaultCommunityLinks, ...defaultCommunityReminders, paymentAlertsEnabled: false, paymentAlertRepeats: 1,
   paymentNote: null, reviewTime: null,
   trialDays: settingsRules.trialDays.default,
@@ -104,7 +105,7 @@ export const defaultSubscriptionSettings: SubscriptionSettings = Object.freeze({
 /** The fields the Settings form saves; the mode has its own two-tap control. */
 const subscriptionSettingFields = Object.freeze(["mtnEnabled", "mtnNumber", "mtnName", "mtnMenuShortcut", "airtelEnabled", "airtelNumber", "airtelName",
   "airtelMenuShortcut", "copyFormat", "contactPhone", "whatsappPhone", "paymentNote", "reviewTime", "trialDays",
-  "screenshotRetentionDays", "supportContacts", "messageTemplates", "communityVisible", "communityLinks", "communityStandardReminderHours", "communityWeeklyReminderDays", "communityFrequentVisitDays", "paymentAlertsEnabled", "paymentAlertRepeats", "contactPageEmail", "contactPageEmailVisible"] as const);
+  "screenshotRetentionDays", "paymentRoutes", "supportContacts", "messageTemplates", "communityVisible", "communityLinks", "communityStandardReminderHours", "communityWeeklyReminderDays", "communityFrequentVisitDays", "paymentAlertsEnabled", "paymentAlertRepeats", "contactPageEmail", "contactPageEmailVisible"] as const);
 export const editableSettingFields = Object.freeze([...subscriptionSettingFields, "businessReceiptEmail"] as const);
 export type EditableSettingField = (typeof editableSettingFields)[number];
 type SubscriptionSettingField = (typeof subscriptionSettingFields)[number];
@@ -116,7 +117,7 @@ export type SettingsChanges = Partial<Pick<SubscriptionSettings, SubscriptionSet
  */
 export const identitySettingFields = Object.freeze(["mtnNumber", "mtnName", "mtnMenuShortcut", "airtelNumber", "airtelName",
   "airtelMenuShortcut", "contactPhone", "whatsappPhone"] as const);
-export const protectedSettingFields = Object.freeze([...identitySettingFields, "mtnEnabled", "airtelEnabled", "supportContacts", "messageTemplates", "communityVisible", "communityLinks", "communityStandardReminderHours", "communityWeeklyReminderDays", "communityFrequentVisitDays", "paymentAlertsEnabled", "contactPageEmail", "contactPageEmailVisible", "businessReceiptEmail"] as const);
+export const protectedSettingFields = Object.freeze([...identitySettingFields, "mtnEnabled", "airtelEnabled", "paymentRoutes", "supportContacts", "messageTemplates", "communityVisible", "communityLinks", "communityStandardReminderHours", "communityWeeklyReminderDays", "communityFrequentVisitDays", "paymentAlertsEnabled", "contactPageEmail", "contactPageEmailVisible", "businessReceiptEmail"] as const);
 export type ProtectedSettingField = (typeof protectedSettingFields)[number];
 export const isProtectedSettingField = <Field extends string>(field: Field): field is Field & ProtectedSettingField =>
   (protectedSettingFields as readonly string[]).includes(field);
@@ -136,6 +137,7 @@ export const settingLabels: Readonly<Record<EditableSettingField, string>> = Obj
   whatsappPhone: "WhatsApp number",
   contactPageEmail: "Contact page email",
   contactPageEmailVisible: "Show email on contact page",
+  paymentRoutes: "Payment methods",
   supportContacts: "Support contacts",
   messageTemplates: "Message templates",
   communityVisible: "Show Community to the public",
@@ -222,6 +224,10 @@ export function parseSettingsChanges(input: unknown): ParsedChanges {
     } else if (key === "contactPageEmailVisible") {
       if (typeof value === "boolean") changes[key] = value;
       else errors[key] = "Choose whether to show email on the contact page.";
+    } else if (key === "paymentRoutes") {
+      const parsed = paymentRoutesSchema.safeParse(value);
+      if (parsed.success) changes[key] = parsed.data;
+      else errors[key] = "Choose supported payment methods for each country.";
     } else if (key === "communityLinks") {
       const parsed = communityLinksSchema.safeParse(value);
       if (parsed.success) changes[key] = parsed.data;
@@ -309,7 +315,7 @@ export function applySettingsChanges(current: SubscriptionSettings, changes: Set
     if (next[shortcut] !== null && next[number] === null) errors[shortcut] = "Add the payment number first: a menu shortcut works only beside it.";
   }
   if (Object.keys(errors).length > 0) return { ok: false, errors };
-  const changed = subscriptionSettingFields.filter((field) => field === "supportContacts" || field === "messageTemplates" || field === "communityLinks"
+  const changed = subscriptionSettingFields.filter((field) => field === "paymentRoutes" || field === "supportContacts" || field === "messageTemplates" || field === "communityLinks"
     ? JSON.stringify(next[field]) !== JSON.stringify(current[field]) : next[field] !== current[field]);
   return { ok: true, change: {
     next: Object.freeze({ ...next }),

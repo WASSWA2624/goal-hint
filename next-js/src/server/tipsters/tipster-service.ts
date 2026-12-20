@@ -33,7 +33,7 @@ import { Prisma, type TipsterSettings as TipsterSettingsRow } from "../generated
 import type { AnalyticsConfig } from "../analytics/analytics-config.ts";
 import { checkoutPayerRoute } from "../../domain/checkout.ts";
 import { hasPublicPhoneSupport } from "../../domain/support-contacts.ts";
-import { settingsServiceFor } from "../members/settings.ts";
+import { settingsServiceFor, lockSettings } from "../members/settings.ts";
 import { memberCountry, paymentProvider, payerOptions, type MarketConfig } from "../members/payment-markets.ts";
 import { shulekeeperReceiptKey, type Checkout } from "../members/checkout.ts";
 import { shulekeeperTransactionId, type ShulekeeperClient, type ShulekeeperPayment } from "../members/shulekeeper.ts";
@@ -925,10 +925,9 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
   }
 
   async function slipProviders(email: string | null) {
-    const live = shulekeeper?.mode === "live" || flutterwave?.mode === "live";
-    const settings = live ? (await settingsServiceFor(database).currentFresh()).settings : null;
+    const settings = (await settingsServiceFor(database).currentFresh()).settings;
     const support = !!settings && hasPublicPhoneSupport(settings, "UG");
-    return { shulekeeper: !!shulekeeper?.checkoutReady && (shulekeeper.mode !== "live" || support), sms: !!checkout?.smsReady(),
+    return { routes: settings?.paymentRoutes ?? [], shulekeeper: !!shulekeeper?.checkoutReady && (shulekeeper.mode !== "live" || support), sms: !!checkout?.smsReady(),
       flutterwave: !!email && !!flutterwave?.checkoutReady && (flutterwave.mode !== "live" || support),
       ...(flutterwave?.markets && { config: flutterwave.markets }) };
   }
@@ -961,7 +960,8 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       if (!account || account.blockedAt || account.erasedAt || !session || session.accountId !== account.id || !session.authenticatedAt
         || session.passwordResetAt || session.expiresAt <= at || member.administrator) throw new TipsterError("not-entitled", "Sign in again before buying this slip.");
       const country = memberCountry(account.phone);
-      const provider = paymentProvider(country, route, providers);
+      const locked = await lockSettings(tx, "checkout", at);
+      const provider = paymentProvider(country, route, { ...providers, routes: locked.paymentRoutes });
       if (!account.phone || country !== "UG" || !provider || provider === "flutterwave" && (!input.origin || !config))
         throw new TipsterError("unavailable", "This UGX slip is unavailable for your registered number or payment method.");
       const existingKey = await tx.tipsterSlipPurchase.findUnique({ where: { requestKey: requestKey.data } });

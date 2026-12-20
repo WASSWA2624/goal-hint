@@ -158,7 +158,6 @@ const environmentSchema = z.object({
   GOAL_HINT_CUSTOMER_SUPPORT_NUMBER: subscriptionPhone.describe("Supply the customer support call/SMS number separately from receiving wallets."),
   GOAL_HINT_CUSTOMER_SUPPORT_WHATSAPP_NUMBER: subscriptionPhone.describe("Supply the customer support WhatsApp number independently, even when it matches the call number."),
   GOAL_HINT_FLUTTERWAVE_ACCOUNT_ID: paymentSetting.describe("Verified v3 merchant account ID."),
-  GOAL_HINT_FLUTTERWAVE_ROUTES: paymentSetting.describe("Approved ISO country and method pairs, comma separated."),
   GOAL_HINT_FLUTTERWAVE_PUBLIC_KEY: paymentSetting.describe("Optional private Flutterwave public key for this environment."),
   GOAL_HINT_FLUTTERWAVE_SECRET_KEY: paymentSetting.describe("Private Flutterwave v3 secret key for this environment."),
   GOAL_HINT_FLUTTERWAVE_ENCRYPTION_KEY: paymentSetting.describe("Optional private Flutterwave encryption key for this environment."),
@@ -362,8 +361,7 @@ function flutterwaveConfig(settings: z.output<typeof environmentSchema>, environ
 
   return {
     mode,
-    markets: { merchantId: settings.GOAL_HINT_FLUTTERWAVE_ACCOUNT_ID?.trim() ?? "",
-      enabled: (settings.GOAL_HINT_FLUTTERWAVE_ROUTES ?? "").split(",").map(value => value.trim()).filter(Boolean) },
+    markets: { merchantId: settings.GOAL_HINT_FLUTTERWAVE_ACCOUNT_ID?.trim() ?? "" },
     checkoutOrigin: hostedOrigin,
     secretKey: secret(usableSecretKey),
     webhookSecret: secret(webhookSecret),

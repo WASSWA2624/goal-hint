@@ -6,7 +6,7 @@ import { isDevelopmentDemo } from "../../domain/development-demo.ts";
 import { applySettingsChanges, checkoutReadiness, copyFormats, defaultSubscriptionSettings, paymentReadiness, paywallModes, parseSettingsChanges, parseSupportContacts, validBusinessReceiptEmail,
   type CheckoutReadinessFacts, type CheckoutReadinessIssue, type CopyFormat, type EditableSettingField, type PaymentReadinessItem, type PaywallMode, type ProtectedSettingField,
   type ShortcutField, type SubscriptionSettings } from "../../domain/subscription-settings.ts";
-import { countries } from "../../domain/payment-markets.ts";
+import { countries, defaultPaymentRoutes, paymentRoutesSchema, markets, type Country } from "../../domain/payment-markets.ts";
 import { payerOptions } from "./payment-markets.ts";
 import { hasPublicPhoneSupport, supportContactsOf } from "../../domain/support-contacts.ts";
 import { parseContactPageEmail } from "../../domain/contact-page-email.ts";
@@ -45,6 +45,7 @@ export function settingsFromRow(row: Omit<SettingsRow, "businessReceiptEmail">):
     throw new RangeError("Stored subscription settings are outside the reviewed shape.");
   }
   const instant = (value: Date | null) => value?.toISOString() ?? null;
+  const routes = paymentRoutesSchema.safeParse(row.paymentRoutes ?? defaultPaymentRoutes);
   const contacts = row.supportContacts == null ? null : parseSupportContacts(row.supportContacts);
   const email = parseContactPageEmail(row.contactPageEmail);
   const messages = row.messageTemplates == null ? null : parseMessageTemplates(row.messageTemplates);
@@ -65,6 +66,7 @@ export function settingsFromRow(row: Omit<SettingsRow, "businessReceiptEmail">):
     copyFormat: row.copyFormat as CopyFormat,
     contactPhone: row.contactPhone, whatsappPhone: row.whatsappPhone,
     contactPageEmail: email.email, contactPageEmailVisible: row.contactPageEmailVisible,
+    paymentRoutes: routes.success ? routes.data : [],
     supportContacts: contacts?.ok ? contacts.contacts : null,
     messageTemplates: messages?.ok ? messages.settings : defaultMessageTemplates,
     communityVisible: row.communityVisible, communityLinks: communityLinksWithDefaults(community.data), ...communityReminders,
@@ -262,14 +264,15 @@ export function createSettingsService(database: DatabaseRuntime,
       const { flutterwave, shulekeeper } = getRuntimePolicy();
       const businessReceiptEmailConfigured = !!validBusinessReceiptEmail(row?.businessReceiptEmail);
       const approved = countries.filter(country => payerOptions(country, {
-        config: flutterwave.markets, flutterwave: true, shulekeeper: false, sms: false,
+        routes: settings.paymentRoutes, config: flutterwave.markets, flutterwave: true, shulekeeper: false, sms: false,
       }).flutterwaveAvailable);
       const flutterwaveAvailable = flutterwave.checkoutReady && businessReceiptEmailConfigured &&
         approved.some(country => flutterwave.mode !== "live" || hasPublicPhoneSupport(settings, country));
-      const shulekeeperAvailable = shulekeeper.checkoutReady && (shulekeeper.mode !== "live" || hasPublicPhoneSupport(settings, "UG"));
+      const mobileEnabled = defaultPaymentRoutes.some(route => settings.paymentRoutes.includes(route));
+      const shulekeeperAvailable = mobileEnabled && shulekeeper.checkoutReady && (shulekeeper.mode !== "live" || hasPublicPhoneSupport(settings, "UG"));
       return { settings, source, businessReceiptEmailConfigured, environmentFields,
         checkoutReadiness: checkoutReadiness(settings, { ...facts, flutterwaveAvailable: shulekeeperAvailable || flutterwaveAvailable }),
-        paymentReadiness: paymentReadiness(settings, { ...flutterwave, approved }, businessReceiptEmailConfigured, shulekeeper.checkoutReady ? shulekeeper.mode : null) };
+        paymentReadiness: paymentReadiness(settings, { ...flutterwave, approved }, businessReceiptEmailConfigured, mobileEnabled && shulekeeper.checkoutReady ? shulekeeper.mode : null) };
     },
 
     /**
@@ -321,6 +324,24 @@ export function createSettingsService(database: DatabaseRuntime,
         const { change, current, changed, protectedChanged, receiptChanged } = applied;
         if (changed.length === 0) return rollback(saved(locked));
         if (protectedChanged.length > 0 && !confirmed) return rollback({ status: "password-required", fields: protectedChanged });
+        if (changed.includes("paymentRoutes")) {
+          const { flutterwave, shulekeeper } = getRuntimePolicy();
+          for (const route of change.next.paymentRoutes) {
+            if (current.paymentRoutes.includes(route)) continue;
+            const country = route.slice(0, 2) as Country;
+            const invalid = (message: string) => rollback({ status: "invalid" as const, errors: { paymentRoutes: markets[country].name + " — " + message } });
+            if (defaultPaymentRoutes.includes(route)) {
+              if (shulekeeper.mode === "live" && !shulekeeper.checkoutReady) return invalid("Check the ShuleKeeper configuration.");
+              continue;
+            }
+            if (flutterwave.mode !== "live") continue;
+            if (!flutterwave.checkoutReady || !/^[1-9]\d{0,19}$/u.test(flutterwave.markets.merchantId)
+              || !validBusinessReceiptEmail(businessReceiptEmail ?? locked.businessReceiptEmail)) return invalid("Verify the merchant, webhook and receipt email first.");
+            if (!hasPublicPhoneSupport(change.next, country)) return invalid("Add a public support contact first.");
+            const active = await tx.subscriptionPlan.findFirst({ where: { country, currency: markets[country].currency, active: true }, select: { id: true } });
+            if (!active) return invalid("Activate a local plan first.");
+          }
+        }
         const receiptWasConfigured = !!locked.businessReceiptEmail;
         const row = await tx.subscriptionSettings.update({ where: { id: settingsId }, data: {
           ...Object.fromEntries(change.changed.map((field) => [field, change.next[field]])),

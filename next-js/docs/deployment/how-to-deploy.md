@@ -502,10 +502,12 @@ the matching URL and secret in the Flutterwave dashboard for each mode.
 [Flutterwave authentication](https://developer.flutterwave.com/docs/authentication).
 
 Follow the [payment market release gates](../../../implementation-docs/deployment-and-version-control.md#payment-market-release-gates)
-before setting `GOAL_HINT_FLUTTERWAVE_ACCOUNT_ID` and `GOAL_HINT_FLUTTERWAVE_ROUTES`.
-Use the same target-specific sync command with each selected key. A blank local
-value is skipped. Use `--clear GOAL_HINT_FLUTTERWAVE_ROUTES` to suspend all new
-Flutterwave routes while keeping verification and webhook credentials available.
+before syncing `GOAL_HINT_FLUTTERWAVE_ACCOUNT_ID` for the target. Activate the
+compatible application first. Check the release receipt before syncing the ID
+because earlier builds reject unknown settings. Confirm HTTPS readiness again
+after Passenger has restarted. One account per environment covers all countries.
+Enable or suspend methods by country in **Admin → Settings → Payments**.
+Leave credentials and callbacks in place for pending requests.
 
 From `next-js/`, preview the relevant profile before applying it. Add `--apply`
 to the command after reviewing the name-only changes.

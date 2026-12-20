@@ -18,6 +18,23 @@ export type Country = keyof typeof markets;
 export const countries = Object.keys(markets) as Country[];
 export const regions = [...new Set(countries.map(country => markets[country].region))];
 export const isCountry = (value: unknown): value is Country => typeof value === "string" && Object.hasOwn(markets, value);
+// Positive v3 capability list. Direct charges only for registered-number collections.
+// Routes needing a mandatory network selection are unavailable without an explicit network.
+export const directCharges: Partial<Record<Country, string>> = {
+  KE: "mpesa", RW: "mobile_money_rwanda", TZ: "mobile_money_tanzania",
+  CM: "mobile_money_franco", SN: "mobile_money_franco",
+};
+export const cardCountries = new Set<Country>(["UG", "ZA", "NG", "GH", "KE", "TZ", "RW", "CM", "SN", "EG"]);
+
+export const defaultPaymentRoutes: readonly string[] = Object.freeze(["UG:registered", "UG:alternate"]);
+export const supportedPaymentRoutes = countries.flatMap(country => [
+  ...(country === "UG" ? defaultPaymentRoutes : directCharges[country] ? [country + ":registered"] : []),
+  ...(cardCountries.has(country) ? [country + ":card"] : []),
+]);
+export const paymentRoutesSchema = z.array(z.string()).max(supportedPaymentRoutes.length)
+  .refine(routes => new Set(routes).size === routes.length && routes.every(route => supportedPaymentRoutes.includes(route)))
+  .transform(routes => supportedPaymentRoutes.filter(route => routes.includes(route)));
+
 export const audienceSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("global") }).strict(),
   z.object({ kind: z.literal("countries"), values: z.array(z.enum(countries)).min(1).max(countries.length) }).strict(),

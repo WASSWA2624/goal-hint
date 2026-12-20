@@ -5,6 +5,7 @@ import { paidDatabase } from "./helpers/paid-database.mjs";
 import { MysqlServerUnavailableError } from "./helpers/mysql-instance.mjs";
 import { createAuthenticatedTestSessions } from "./helpers/member-fixtures.mjs";
 import { createCheckout } from "../src/server/members/checkout.ts";
+import { createSettingsService } from "../src/server/members/settings.ts";
 import { createPlansService } from "../src/server/members/plans.ts";
 import { createTipsterService } from "../src/server/tipsters/tipster-service.ts";
 import { readSubscriptionSummary } from "../src/server/admin/revenue.ts";
@@ -23,7 +24,7 @@ test("market quotes, immutable local receipts, wallet holds and signed slip sett
     started.push(body); return "sk-" + started.length;
   } } };
   let transaction;
-  const flutterwave = { mode: "sandbox", checkoutReady: true, markets: { merchantId: "123", enabled: ["UG:card", "KE:registered", "KE:card"] },
+  const flutterwave = { mode: "sandbox", checkoutReady: true, markets: { merchantId: "123" },
     client: { async create(body) { started.push(body); return "https://checkout.flutterwave.com/v3/hosted/pay/example"; },
       async lookup() { return { kind: "found", transaction }; } } };
   const checkout = createCheckout({ database, config, sms, shulekeeper, flutterwave });
@@ -37,6 +38,15 @@ test("market quotes, immutable local receipts, wallet holds and signed slip sett
   assert.equal((await catalogue.create("test", fields)).status, "invalid");
   const plan = { purpose: "plan", method: "flw", payerRoute: "card", planId, walletUgx: 0, referralDays: 0, topUpUgx: 0 };
   const topup = { ...plan, purpose: "topup", planId: null, topUpUgx: 10000 };
+  const settings = createSettingsService(database);
+  const owner = { sessionAuthorized: true, password: null };
+  const enabled = ["UG:registered", "UG:alternate", "UG:card", "KE:registered", "KE:card"];
+  assert.equal((await checkout.quote(local, plan)).ok, false);
+  assert.equal((await settings.save("owner", { paymentRoutes: enabled }, { password: null })).status, "password-required");
+  assert.equal((await settings.save("owner", { paymentRoutes: ["KE:alternate"] }, owner)).status, "invalid");
+  assert.equal((await settings.save("owner", { paymentRoutes: [] }, owner)).status, "saved");
+  assert.equal((await checkout.quote(ug, { ...topup, payerRoute: "registered" })).ok, false);
+  assert.equal((await settings.save("owner", { paymentRoutes: enabled }, owner)).status, "saved");
   const ready = async (member, selection) => {
     const quote = await checkout.quote(member, selection);
     assert.ok(quote.ok, quote.message);
@@ -62,7 +72,10 @@ test("market quotes, immutable local receipts, wallet holds and signed slip sett
     for (const response of await Promise.all([checkout.reconcileFlutterwave(reference, id), checkout.reconcileFlutterwave(reference)]))
       assert.equal(response.status, "approved");
   };
+  assert.equal((await settings.save("owner", { paymentRoutes: ["UG:registered"] }, owner)).status, "saved");
+  assert.equal((await checkout.quote(local, topup)).ok, false);
   await settle(first.value.request.id, 10000, "101");
+  assert.equal((await settings.save("owner", { paymentRoutes: enabled }, owner)).status, "saved");
   assert.equal((await checkout.readPurchase(local)).availableWalletUgx, 10000);
   const split = await ready(local, { ...plan, walletUgx: 10000 });
   const purchase = await checkout.startFlutterwave(local, split);

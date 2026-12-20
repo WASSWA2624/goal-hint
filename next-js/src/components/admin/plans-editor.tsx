@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { AdvancedFilterDialog } from "@/components/ui/advanced-filter-dialog";
 import { SearchBar } from "@/components/ui/search-bar";
 import { useMobileScreenRefresh } from "@/components/navigation/mobile-refresh";
@@ -184,7 +185,7 @@ export function PlansEditor({ initialPlans, initialSelectedId }: { initialPlans:
           </RecordItem>
         </li>) : <li><RecordEmpty><LayersIcon /><strong>{plans.length ? "No matching plans" : "No plans yet"}</strong></RecordEmpty></li>}
       </RecordListScroll>
-      <RecordListFooter>{listedPlans.length} plan{listedPlans.length === 1 ? "" : "s"}</RecordListFooter>
+      <RecordListFooter>{listedPlans.length} plan{listedPlans.length === 1 ? "" : "s"} · <Link href="/admin/settings">Payment methods</Link></RecordListFooter>
     </RecordList>
     <RecordDetails id="plan-record-detail" aria-label="Plan details">
       <RecordBack onClick={closeEdit} disabled={busy}>Back to plans</RecordBack>

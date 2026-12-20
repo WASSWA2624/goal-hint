@@ -21,6 +21,12 @@ Package rows show the name, duration, configured price and visible selection. **
 
 A package at UGX 1,100, UGX 2,200 or UGX 5,500 totals UGX 1,200, UGX 2,300 or UGX 5,600 when paid from another number before wallet credit. The initial method picker shows the catalogue price. The selected method shows the live quote, including any wallet contribution and cash due on the alternate-number form and during SMS code entry. **Account → Wallet → Top up** uses the **Top-up amount** label. **Account → Referrals → Redeem days** opens separate earned-day redemption. [Pay controls](../next-js/src/components/members/checkout-pay.tsx), [checkout quote](../next-js/src/server/members/checkout.ts), [wallet and referral workflows](wallet-and-referrals.md).
 
+### Country controls
+
+**Admin → Settings → Payments** lists supported choices for each country and currency. **Admin → Plans** links to these controls and manages each local plan's availability independently. The [editor](../next-js/src/components/admin/settings-payment-methods.tsx) saves the selected routes through the protected, audited [settings service](../next-js/src/server/members/settings.ts). A null `SubscriptionSettings.paymentRoutes` preserves both Ugandan ShuleKeeper methods. An empty list disables all new external payments. Existing requests can still reconcile. The same environment-specific Flutterwave merchant and secret cover all approved countries.
+
+Enable only methods confirmed by the merchant for that currency and settlement account. Live Flutterwave activation checks the account, checkout configuration, receipt email, public phone support and an active local plan. Verify the hosted card page actually offers card-only payment. No admin control can grant a merchant permission at the provider.
+
 ### Availability
 
 New purchases require an eligible member session and effective Paid Access On. Production readiness also checks published Privacy and Terms and configured support. A package appears when an external method is available or the member can cover its price with spendable wallet credit. [Subscribe route](../next-js/src/app/_components/subscribe-route.tsx), [sales rules](../next-js/src/server/members/sales-readiness.ts).
