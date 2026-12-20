@@ -37,6 +37,9 @@ const OddsBandSelector = styled.div`
       padding-inline-start: var(--gh-spacing-1_5); padding-inline-end: var(--gh-spacing-1_5); gap: var(--gh-spacing-1);
     }
     [data-mobile-odds-band] [data-select-label] { white-space: nowrap; }
+    &[data-flex-odds] [data-mobile-odds-band] { inline-size: 100%; }
+    &[data-flex-odds] [data-select-trigger] > [data-select-label] { max-inline-size: calc(100% - var(--gh-size-3)); }
+    &[data-flex-odds] [data-select-options] > li > span { white-space: nowrap; }
   }
 `;
 
@@ -89,11 +92,12 @@ function rangeLabel(minimum: number | undefined, maximum: number | undefined, fo
 }
 
 /** A single local draft and shared controls serve both layouts. */
-export function BestSlipsFilters({ query, appliedQuery = query, today, locale, busy = false, wonFirst = false, statistics, scannedDates, countSummary, onChange }: {
+export function BestSlipsFilters({ query, appliedQuery = query, today, locale, busy = false, wonFirst = false, statistics, scannedDates, countSummary, onChange, ordinary = false }: {
   query: BestSlipsQuery; today: ReportingDate; locale: string; entitled?: boolean; busy?: boolean; wonFirst?: boolean; onChange: (query: BestSlipsQuery) => void;
   appliedQuery?: BestSlipsQuery;
   statistics?: PerformanceSummaryCounts | null | undefined; countSummary?: ReactNode;
   scannedDates?: BestSlipsDates | undefined;
+  ordinary?: boolean;
 }) {
   const m = createMessages(locale), prefix = useId();
   const [open, setOpen] = useState(false), [draft, setDraft] = useState(() => filterDraft(appliedQuery, today, wonFirst));
@@ -151,19 +155,19 @@ export function BestSlipsFilters({ query, appliedQuery = query, today, locale, b
   };
   const selectDates = (from: ReportingDate, to: ReportingDate = from) => selectBestSlipsDates(appliedQuery, from, to, today, wonFirst);
   return <FiltersPanel aria-label={m.text("bestSlips.filters.title")} aria-busy={busy} data-best-slips-filters>
-    <PerformanceSummary locale={locale} kind="slips" counts={statistics ?? null}
+    <PerformanceSummary locale={locale} kind="slips" counts={statistics ?? null} slipBrowseRates={ordinary}
       compactHeader showHeader={false} showPricedFallbacks={false} showCoverage={false} activeResult={appliedQuery.status === "all" ? undefined : appliedQuery.status}
       onResult={(result) => onChange(selectSlipSummaryResult(appliedQuery, result ?? "all"))}
       disabled={busy}
       resultAttributes={(result) => ({ "data-slip-result": result ?? "all" })} />
-    <DateStrip locale={locale} today={today} {...bounds} label={m.text("bestSlips.filters.dateLabel")} compactControls
-      leadingControl={<OddsBandSelector>
+    <DateStrip locale={locale} today={today} {...bounds} label={m.text("bestSlips.filters.dateLabel")} compactControls flexLeading={ordinary}
+      leadingControl={<OddsBandSelector data-flex-odds={ordinary ? "" : undefined}>
         <OddsBandButtons role="group" aria-label={m.text("bestSlips.filters.oddsRange")} data-best-slips-odds-bands data-desktop-odds-bands>
           {browsableBestSlipOddsBands.map(({ id, label }) => <FilterButton key={id} type="button" disabled={busy}
             aria-pressed={(appliedQuery.oddsBand ?? defaultBestSlipsBrowseBand) === id} onClick={() => selectBand(id)}>{label}</FilterButton>)}
         </OddsBandButtons>
         <div data-mobile-odds-band>
-          <SelectInput label={m.text("bestSlips.filters.oddsRange")} aria-label={m.text("bestSlips.filters.oddsRange")} name="oddsBand"
+          <SelectInput label={ordinary ? m.text("bestSlips.filters.mobileOddsRange") : m.text("bestSlips.filters.oddsRange")} aria-label={ordinary ? m.text("bestSlips.filters.mobileOddsRange") : m.text("bestSlips.filters.oddsRange")} fitOptions={ordinary} name="oddsBand"
             value={appliedQuery.oddsBand ?? defaultBestSlipsBrowseBand} disabled={busy}
             onChange={event => selectBand(event.currentTarget.value as BestSlipsBrowseBand)}>
             {browsableBestSlipOddsBands.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}

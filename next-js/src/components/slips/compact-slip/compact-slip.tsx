@@ -83,12 +83,13 @@ function SelectionRow({ selection, position, locale, result, matchStates, analys
 export function CompactSlipDisclosure({ totalOdds, averageProbability, estimatedProbability, selectionCount, index, locale, variant = "clean-ledger", statusLabel,
   initiallyOpen = false, collapsible = true, showRank = true, slipId, headingId, outcome = "pending", status = outcome, publicationDay, publishedAt, updatedAt,
   fullProbabilityLabel = false, showProbability = true, showNumber = true, hasHeaderAction = false, action, children,
-  leadingContent, afterMetadata, expanded, onExpandedChange }: {
+  leadingContent, afterMetadata, expanded, onExpandedChange, ordinaryTipster = false }: {
   totalOdds: string; averageProbability: number | null; estimatedProbability?: number | undefined; selectionCount: number; index: number; locale: string;
   statusLabel?: string;
   variant?: CompactSlipVariant; initiallyOpen?: boolean; collapsible?: boolean; showRank?: boolean; slipId?: string; headingId?: string; showProbability?: boolean;
   outcome?: SlipResultView["outcome"]; status?: SlipStatus; fullProbabilityLabel?: boolean; hasHeaderAction?: boolean; action?: ReactNode; children: ReactNode;
   showNumber?: boolean; leadingContent?: ReactNode; afterMetadata?: ReactNode; expanded?: boolean; onExpandedChange?: (open: boolean) => void;
+  ordinaryTipster?: boolean;
 } & SlipHeaderPublication) {
   const messages = createMessages(locale), id = useId();
   const hasWholeSlipEstimate = estimatedProbability !== undefined;
@@ -99,7 +100,7 @@ export function CompactSlipDisclosure({ totalOdds, averageProbability, estimated
   const controlledAction = onExpandedChange && collapsible ? <span data-slip-card-actions>
     {action}<Button variant="quiet" type="button" aria-label={expanded ? "Collapse slip" : "Expand slip"}
       aria-controls={`${id}-content`} aria-expanded={expanded === true} onClick={() => onExpandedChange(!expanded)}>
-      <ChevronDownIcon style={expanded ? { transform: "rotate(180deg)" } : undefined} />
+      <ChevronDownIcon style={expanded ? { transform: "rotate(180deg)" } : ordinaryTipster ? { transform: "rotate(-90deg)" } : undefined} />
     </Button>
   </span> : action;
   const inlineAction = variant === "inline-ledger" && !nativeDisclosure ? controlledAction : null;
@@ -123,6 +124,7 @@ export function CompactSlipDisclosure({ totalOdds, averageProbability, estimated
       distinguishAverage={distinguishAverage} showProbability={showProbability} showNumber={showNumber}
       index={index} locale={locale} outcome={outcome} status={status} headingId={headingId ?? `${id}-heading`} headerOnly={!nativeDisclosure}
       showRank={showRank} hasAction={!!controlledAction} {...(!nativeDisclosure && controlledAction ? { action: controlledAction } : {})}
+      {...(ordinaryTipster && leadingContent ? { leadingContent } : {})}
       {...(publicationDay ? { publicationDay } : {})} {...(publishedAt !== undefined ? { publishedAt } : {})}
       {...(updatedAt !== undefined ? { updatedAt } : {})} />
     : nativeDisclosure ? <summary data-slip-toggle data-slip-summary aria-describedby={showProbability ? `${id}-average-note` : undefined}>{summary}</summary>
@@ -132,9 +134,10 @@ export function CompactSlipDisclosure({ totalOdds, averageProbability, estimated
     {children}
   </div>;
   return <CompactCard data-compact-slip={variant} data-slip-id={slipId} data-show-probability={showProbability ? "true" : "false"}
+    data-ordinary-tipster={ordinaryTipster && variant === "clean-ledger" ? "" : undefined}
     data-phone-shareable={nativeDisclosure && action && !inlineAction ? "" : undefined}>
     {showProbability && variant !== "clean-ledger" && <VisuallyHidden id={`${id}-average-note`}>{messages.text("slips.averageHint")}</VisuallyHidden>}
-    {leadingContent}
+    {!(ordinaryTipster && variant === "clean-ledger") && leadingContent}
     {nativeDisclosure ? <details data-slip-disclosure open={initiallyOpen}>
       {header}
       {content}

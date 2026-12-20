@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import styled from "styled-components";
 import { AdvancedFilterDialog, FilterDialogContent, FilterDialogSection, FilterFieldRow, FilterSection } from "@/components/ui/advanced-filter-dialog";
 import { SelectInput, TextInput } from "@/components/ui/controls";
 import { LocationFilters, useLocationOptions } from "@/components/match/location-options";
@@ -20,6 +21,16 @@ const numbers = { ratingMin: "Minimum rating", ratingMax: "Maximum rating", winR
   priceMin: "Minimum price (UGX)", priceMax: "Maximum price (UGX)", oddsMin: "Minimum combined odds", oddsMax: "Maximum combined odds",
   matchesMin: "Minimum matches", matchesMax: "Maximum matches", probabilityMin: "Minimum average probability (%)",
   probabilityMax: "Maximum average probability (%)" };
+const shortNumbers: Record<Numeric, string> = {
+  ratingMin: "Min rating", ratingMax: "Max rating", winRateMin: "Min win %", winRateMax: "Max win %",
+  membershipDays: "Member days", settledMin: "Min settled", priceMin: "Min price (UGX)", priceMax: "Max price (UGX)",
+  oddsMin: "Min odds", oddsMax: "Max odds", matchesMin: "Min matches", matchesMax: "Max matches",
+  probabilityMin: "Min avg. %", probabilityMax: "Max avg. %",
+};
+const TipsterFilterContent = styled(FilterDialogContent)`
+  [data-floating-filled="false"]:not(:focus-within) > label,
+  [data-select-trigger][data-select-empty]:not(:focus-within):not([aria-expanded="true"]) > [data-select-label] { font-size: var(--gh-font-secondary); }
+`;
 const max = { ratingMin: 10, ratingMax: 10, winRateMin: 100, winRateMax: 100, membershipDays: 36600, settledMin: 100000,
   priceMin: 100000, priceMax: 100000, oddsMin: 999999, oddsMax: 999999, matchesMin: 30, matchesMax: 30, probabilityMin: 100, probabilityMax: 100 };
 const statusNames = { all: "All", won: "Won", lost: "Lost", pending: "Pending", void: "Void", cancelled: "Cancelled" };
@@ -38,7 +49,7 @@ export function TipsterFeedFilters({ id, locale, value, status, leagues, onClose
   const books = useBookmakerOptions(search, bookmakersOpen);
   const field = (name: string) => ({ value: draft[name] ?? "", onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setDraft(current => ({ ...current, [name]: event.target.value })) });
-  const number = (name: Numeric) => <TextInput label={numbers[name]} type="number" step="any"
+  const number = (name: Numeric) => <TextInput label={shortNumbers[name]} aria-label={numbers[name]} type="number" step="any"
     min={name.startsWith("matches") || name.startsWith("odds") ? 1 : 0} max={max[name]} {...field(name)} />;
   const parsed = tipsterFiltersSchema.safeParse({
     ...(countries.length && { countries }), ...(selectedLeagues.length && { leagues: selectedLeagues }),
@@ -49,9 +60,9 @@ export function TipsterFeedFilters({ id, locale, value, status, leagues, onClose
     onReset={() => { setDraft({}); setCountries([]); setLeagues([]); setOutcome("all"); setSearch(""); }} applyDisabled={!parsed.success}
     applyError={parsed.success ? undefined : parsed.error.issues[0]?.message}
     onApply={() => { if (parsed.success) onApply(parsed.data, outcome); }}>
-    <FilterDialogContent>
+    <TipsterFilterContent>
       <FilterDialogSection><FilterSection><legend>Tipster information</legend><Stack $gap="sm">
-        <TextInput label="Tipster code or nickname" {...field("identity")} />
+        <TextInput label="Tipster ID or name" aria-label="Tipster code or nickname" {...field("identity")} />
         <FilterFieldRow>{number("ratingMin")}{number("ratingMax")}{number("winRateMin")}{number("winRateMax")}
           {number("membershipDays")}{number("settledMin")}</FilterFieldRow>
         <TextInput label="Joined since" type="date" {...field("joinedSince")} />
@@ -89,6 +100,6 @@ export function TipsterFeedFilters({ id, locale, value, status, leagues, onClose
           {option("not-purchased", "Not purchased")}</SelectInput>
         <SelectInput label="Bookmaker codes" {...field("codes")}>{option("", "Any")}{option("available", "Available")}{option("unavailable", "Unavailable")}</SelectInput>
       </FilterFieldRow></details></FilterDialogSection>
-    </FilterDialogContent>
+    </TipsterFilterContent>
   </AdvancedFilterDialog>;
 }

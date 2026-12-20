@@ -172,8 +172,10 @@ toggles, followed by a date-preset select, Custom range, and Reset. Result toggl
 whole-date-range counts before result filtering or pagination. Pending groups
 Not started, In progress and unknown Pending slips; Void excludes Cancelled so
 the five categories add up to All. Unavailable counts use a dash rather than
-inventing zeros. Each result category also shows its percentage of that full
-date-range total, rounded to at most one decimal place. A known empty range
+inventing zeros. Confirmed ordinary members see Won and Lost as percentages of
+settled slips, with other outcomes measured against the filtered total. Other
+views use the full date-range total for each outcome. Percentages are rounded to
+at most one decimal place. A known empty ordinary-member range
 shows 0%; unavailable percentages use a dash. All retains only its total count.
 Counts and percentages are included in accessible button names.
 Below 1280px the six result buttons occupy a full row, followed by dates and

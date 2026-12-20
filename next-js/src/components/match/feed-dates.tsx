@@ -101,6 +101,10 @@ const DateNavigation = styled.nav`
       > [data-date-strip-leading] { margin-block-start: 0; }
     }
   }
+  &[data-flex-leading] {
+    > [data-date-strip-leading] { flex: 1 1 0; min-inline-size: 0; }
+    ${media.belowDesktop} { grid-template-columns: minmax(0, 1fr) auto auto; }
+  }
   &[data-compact-date-controls]:not(:has(> [data-date-strip-leading])) {
     display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center;
   }
@@ -277,10 +281,10 @@ export function FeedToolbar({ query, today, onApply, leaguePicker, filters }: {
 
 /** Without link targets, dates edit an enclosing Filters draft and the child calendar uses its native dialog layer. */
 export function DateStrip({ locale, today, from, to, hrefForDay, onDatesChange, label, filters, leaguePicker,
-  leadingControl, compactControls = false }: {
+  leadingControl, compactControls = false, flexLeading = false }: {
   locale: string; today: ReportingDate; from: ReportingDate | null; to: ReportingDate | null;
   hrefForDay?: (date: ReportingDate) => string; onDatesChange: (from: ReportingDate, to: ReportingDate) => void;
-  label?: string; filters?: ReactNode; leaguePicker?: ReactNode; leadingControl?: ReactNode; compactControls?: boolean;
+  label?: string; filters?: ReactNode; leaguePicker?: ReactNode; leadingControl?: ReactNode; compactControls?: boolean; flexLeading?: boolean;
 }) {
   const messages = createMessages(locale), draft = hrefForDay === undefined;
   const startDate = from ?? today, endDate = to ?? startDate;
@@ -397,6 +401,7 @@ export function DateStrip({ locale, today, from, to, hrefForDay, onDatesChange, 
   const compactDate = startDate === endDate ? `${compactStart} ${startDate.slice(0, 4)}` : `${compactStart} - ${compactEnd}`;
   return <><DateNavigation data-feed-toolbar={toolbar ? "" : undefined} data-date-navigation-row={showDay ? "" : undefined}
     data-compact-date-controls={compactControls ? "" : undefined}
+    data-flex-leading={flexLeading ? "" : undefined}
     aria-label={label ?? messages.text("feed.date.days")}>
     {leaguePicker}
     {leadingControl && <div data-date-strip-leading>{leadingControl}</div>}

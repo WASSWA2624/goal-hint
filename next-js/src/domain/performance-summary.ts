@@ -22,6 +22,12 @@ export type PerformanceSummaryCounts = Readonly<{
   filteredOut?: number;
 }>;
 
+/** Slip browsing compares settled results with each other and other outcomes with all slips. */
+export function slipBrowsePercentage(counts: PerformanceSummaryCounts, result: PredictionResult): number {
+  const denominator = result === "won" || result === "lost" ? counts.won + counts.lost : counts.total;
+  return denominator ? (counts[result] ?? 0) / denominator : 0;
+}
+
 /** Predictions retain void outcomes; fixtures without a qualifying prediction are outside this denominator. */
 export function predictedPerformanceSummary(counts: PerformanceSummaryCounts) {
   const total = counts.won + counts.lost + counts.pending + (counts.void ?? 0) + (counts.cancelled ?? 0);

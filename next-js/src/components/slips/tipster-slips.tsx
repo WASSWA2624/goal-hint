@@ -21,11 +21,13 @@ import { BestSlipsPagination } from "./best-slips-browse-presentation";
 import { TipsterFeedFilters } from "./tipster-feed-filters";
 import { TipsterSlipCard, readTipsterSlip, type TipsterCardData } from "./tipster-slip-card";
 import { getMemberSessionSnapshot, getServerMemberSessionSnapshot, subscribeMemberSession } from "@/components/members/member-session";
+import { useOrdinarySlipView } from "./use-ordinary-slip-view";
 
 type Result = { leagues: MatchFeedResponse["leagues"]; slips: TipsterCardData[]; statistics: PerformanceSummaryCounts; nextCursor: string | null; signedIn: boolean };
 
 const SortControl = styled.div`
   inline-size: min(100%, var(--gh-size-48)); min-inline-size: 0;
+  &[data-flex-sort] { inline-size: 100%; }
   select, option { white-space: nowrap; }
 `;
 
@@ -52,6 +54,7 @@ export function TipsterSlips({ initialCode, initialTipsterId, locale, today }: {
   const dialogId = useId(), request = useRef<AbortController | null>(null);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
   const identity = useSyncExternalStore(subscribeMemberSession, getMemberSessionSnapshot, getServerMemberSessionSnapshot) ?? "";
+  const ordinary = useOrdinarySlipView();
   const page = result?.identity === identity ? result.data : null;
   const shared = sharedResult?.identity === identity && sharedResult.code === initialCode ? sharedResult.data : null;
   const filterCount = Object.values(filters).filter(value => value !== undefined).length + Number(status !== "all");
@@ -112,15 +115,18 @@ export function TipsterSlips({ initialCode, initialTipsterId, locale, today }: {
     <AppBrandBar locale={locale} />
     <AppLoading active={pending || appending} />
     <FiltersPanel aria-label="Tipster slips filters">
-      <PerformanceSummary locale={locale} kind="slips" counts={page?.statistics ?? null} compactHeader showHeader={false}
+      <PerformanceSummary locale={locale} kind="slips" counts={page?.statistics ?? null} compactHeader showHeader={false} slipBrowseRates={ordinary}
         showPricedFallbacks={false} showCoverage={false} activeResult={status === "all" ? undefined : status}
         onResult={result => setStatus(result ?? "all")} />
-      <DateStrip locale={locale} today={today} from={dates.from} to={dates.to} compactControls label="Slip publication dates"
+      <DateStrip locale={locale} today={today} from={dates.from} to={dates.to} compactControls flexLeading={ordinary} label="Slip publication dates"
         onDatesChange={(from, to) => setDates({ from, to })}
-        filters={<SortControl><SelectInput label="Sort slips" fitOptions value={sort} onChange={event => setSort(event.target.value)}>
+        {...(ordinary ? { leadingControl: <SortControl data-flex-sort><SelectInput label="Sort slips" fitOptions value={sort} onChange={event => setSort(event.target.value)}>
           <option value="recent">Most recent</option><option value="win-rate">Tipster win rate</option>
           <option value="price-low">Price: low to high</option><option value="highest-odds">Highest odds</option>
-        </SelectInput></SortControl>} />
+        </SelectInput></SortControl> } : { filters: <SortControl><SelectInput label="Sort slips" fitOptions value={sort} onChange={event => setSort(event.target.value)}>
+          <option value="recent">Most recent</option><option value="win-rate">Tipster win rate</option>
+          <option value="price-low">Price: low to high</option><option value="highest-odds">Highest odds</option>
+        </SelectInput></SortControl> })} />
       <SearchBar label="Search tipster or slip" value={query} onChange={event => setQuery(event.target.value)}
         submitLabel="Search" onSearch={() => { if (query === search) refresh(); else setSearch(query); }}
         filters={{ label: "Filters", dialogId, open: filterOpen, onOpen: () => setFilterOpen(true), count: filterCount, showLabel: true }} />
@@ -129,7 +135,7 @@ export function TipsterSlips({ initialCode, initialTipsterId, locale, today }: {
       onApply={(value, nextStatus) => { setFilters(value); setStatus(nextStatus); setFilterOpen(false); }} />}
     {error && <CriteriaPanel role="alert"><p>{error}</p><Button type="button" variant="secondary" onClick={refresh}>Retry</Button></CriteriaPanel>}
     {visible.length > 0 && <SlipList data-slip-list>{visible.map(slip =>
-      <TipsterSlipCard key={identity + "/" + slip.code} slip={slip} locale={locale} signedIn={page?.signedIn ?? !!identity} onRefresh={refresh} />)}</SlipList>}
+      <TipsterSlipCard key={identity + "/" + slip.code} slip={slip} locale={locale} ordinary={ordinary} signedIn={page?.signedIn ?? !!identity} onRefresh={refresh} />)}</SlipList>}
     {!pending && !error && !visible.length && <CriteriaPanel role="status"><p>No Tipster Slips match these filters.</p></CriteriaPanel>}
     <BestSlipsPagination onShowMore={() => void loadMore()} hasMore={!!page?.nextCursor} loading={appending} failed={appendFailed}
       disabled={pending} locale={locale} scope={parameters} retryable retryAfter={undefined} />

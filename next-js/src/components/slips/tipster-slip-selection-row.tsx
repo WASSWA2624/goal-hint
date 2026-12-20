@@ -13,8 +13,8 @@ import type { ReactNode } from "react";
 
 export type { TipsterSlipSelectionView } from "@/domain/tipster-slips";
 
-export function TipsterSlipSelectionRow({ selection, position, locale, selectionAction, compact = false, showForecastProbability = false }: {
-  selection: TipsterSlipSelectionView; position: number; locale: string; selectionAction?: ReactNode; compact?: boolean; showForecastProbability?: boolean;
+export function TipsterSlipSelectionRow({ selection, position, locale, selectionAction, compact = false, showForecastProbability = false, hideCopy = false }: {
+  selection: TipsterSlipSelectionView; position: number; locale: string; selectionAction?: ReactNode; compact?: boolean; showForecastProbability?: boolean; hideCopy?: boolean;
 }) {
   const desktop = useDesktopLayout();
   const market = tipsterMarketLabels[selection.marketFamily], pick = tipsterSelectionPick(selection);
@@ -27,8 +27,8 @@ export function TipsterSlipSelectionRow({ selection, position, locale, selection
     </Button>
     {status && <VisuallyHidden role="status" aria-atomic="true">{status === "copied" ? "Selection copied." : "Could not copy selection."}</VisuallyHidden>}
   </>;
-  const action = selectionAction ?? copyAction;
+  const action = hideCopy ? undefined : selectionAction ?? copyAction;
 
-  return desktop && !compact ? <DesktopSlipRow tipsterSelection={selection} position={position} locale={locale} selectionAction={action} showForecastProbability={showForecastProbability} />
-    : <CleanLedgerSelection tipsterSelection={selection} position={position} locale={locale} selectionAction={action} showForecastProbability={showForecastProbability} />;
+  return desktop && !compact ? <DesktopSlipRow tipsterSelection={selection} position={position} locale={locale} hideOuterNumber={hideCopy} {...(action ? { selectionAction: action } : {})} showForecastProbability={showForecastProbability} />
+    : <CleanLedgerSelection tipsterSelection={selection} position={position} locale={locale} {...(action ? { selectionAction: action } : {})} showForecastProbability={showForecastProbability} />;
 }

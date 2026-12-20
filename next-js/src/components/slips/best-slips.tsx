@@ -21,6 +21,7 @@ import { slipViewKey } from "@/domain/slip-browse-window";
 import { FilterButton } from "./best-slips-filter-styles";
 import { useBestSlipsBrowse } from "./use-best-slips-browse";
 import { useGoalHintCodeCounts } from "./goal-hint-code-actions";
+import { useOrdinarySlipView } from "./use-ordinary-slip-view";
 
 const MemoBestSlipCard = memo(BestSlipCard);
 const MemoBestSlipsFilters = memo(BestSlipsFilters);
@@ -31,6 +32,7 @@ export function BestSlips({ result, locale, signedIn = false, initialRead = fals
 }) {
   const m = createMessages(locale), router = useRouter();
   const desktop = useDesktopLayout();
+  const ordinary = useOrdinarySlipView();
   const [, startRefresh] = useTransition();
   const recheckAccess = useCallback(() => { startRefresh(() => router.refresh()); }, [router]);
   const browse = useBestSlipsBrowse(result, recheckAccess, "/api/best-slips", initialRead);
@@ -53,7 +55,7 @@ export function BestSlips({ result, locale, signedIn = false, initialRead = fals
   const page = <SlipStack data-best-slips-page data-best-slips-initial-loading={browse.initialLoading ? "" : undefined}
     aria-busy={browse.initialLoading || undefined}>
     <AppBrandBar locale={locale} />
-    <MemoBestSlipsFilters query={browse.displayQuery} today={content.day} locale={locale} busy={browse.updating}
+    <MemoBestSlipsFilters query={browse.displayQuery} today={content.day} locale={locale} busy={browse.updating} ordinary={ordinary}
       wonFirst={listWindow?.wonFirst === true || content.access?.tier === "free"}
       scannedDates={listWindow?.total === null ? listWindow : undefined}
       statistics={content.summary ? content.summary.statistics : content.statistics} countSummary={countSummary} onChange={browse.change} />

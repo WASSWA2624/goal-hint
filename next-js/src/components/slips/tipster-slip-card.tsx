@@ -67,8 +67,8 @@ function OwnerShare({ href }: { href: string }) {
   </Button>;
 }
 
-export function TipsterSlipCard({ slip, locale, signedIn, onRefresh }: {
-  slip: TipsterCardData; locale: string; signedIn: boolean; onRefresh: () => void;
+export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = false }: {
+  slip: TipsterCardData; locale: string; signedIn: boolean; onRefresh: () => void; ordinary?: boolean;
 }) {
   const [detail, setDetail] = useState<Detail | null>(null), [expanded, setExpanded] = useState(false);
   const [payment, setPayment] = useState(false), [codes, setCodes] = useState<"copy" | "manage" | null>(null);
@@ -147,6 +147,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh }: {
     <SlipCardSummary totalOdds={card.totalOdds === null ? "Unavailable" : displayMarketOddsPrice(String(card.totalOdds))} averageProbability={average}
       selectionCount={card.selectionCount} index={0} locale={locale} publishedAt={Date.parse(card.publishedAt)}
       status={status} outcome={outcome} showRank={false} showNumber={false} collapsible={!card.locked} expanded={expanded}
+      ordinaryTipster={ordinary}
       onExpandedChange={toggle} headerAction={card.own && card.shareable ? <OwnerShare href={shareHref} /> : null}
       leadingContent={<Header><strong>{card.tipsterCode} - {card.tipsterNickname}</strong>
         <Performance aria-label="Tipster performance over the last 30 days">
@@ -160,7 +161,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh }: {
       afterMetadata={action || error && !payment ? <Actions>{action}{error && !payment && <small role="alert">{error}</small>}</Actions> : null}>
       {expanded && loading && <p role="status">Loading selections…</p>}
       {expanded && !card.locked && detail?.selections && <ol data-slip-selections aria-label="Slip selections">
-        {detail.selections.map((selection, index) => <TipsterSlipSelectionRow key={selection.fixtureId} selection={selection} position={index + 1}
+        {detail.selections.map((selection, index) => <TipsterSlipSelectionRow key={selection.fixtureId} selection={selection} position={index + 1} hideCopy={ordinary}
           locale={locale} showForecastProbability />)}</ol>}
     </SlipCardSummary>
     {payment && <CriteriaDialog id={paymentId} open locale={locale} title={review ? "Payment Under Review" : "Unlock Slip"}

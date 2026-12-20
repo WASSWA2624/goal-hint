@@ -5,7 +5,7 @@ import { desktopSectionFrame } from "@/components/ui/layout";
 import { controlHeight } from "@/components/ui/control-layout";
 import { SectionHeader, sectionHeaderMetadata } from "@/components/ui/section-header";
 import { CheckIcon, ClockIcon, CloseIcon } from "@/components/ui/icons";
-import { predictedPerformanceSummary, type PerformanceSummaryCounts, type PredictionResult, type PredictionResultFilter } from "@/domain/performance-summary";
+import { predictedPerformanceSummary, slipBrowsePercentage, type PerformanceSummaryCounts, type PredictionResult, type PredictionResultFilter } from "@/domain/performance-summary";
 import { createMessages } from "@/i18n/messages";
 import { performanceResultColors } from "@/styles/performance-result-colors";
 import { media } from "@/styles/theme";
@@ -107,11 +107,12 @@ const outcomes = [
 /** Shared period outcomes including optional compact browsing filters. */
 export function PerformanceSummary({ counts: suppliedCounts, locale, kind, title, period, headingLevel = 2,
   showCoverage = true, showAll = true, showHeader = true, activeResult, onResult, disabled = false, loading = false, resultAttributes, compactHeader = false,
-  settledRate = false, showPricedFallbacks = true }: {
+  settledRate = false, slipBrowseRates = false, showPricedFallbacks = true }: {
   counts: PerformanceSummaryCounts | null; locale: string; kind: "matches" | "slips" | "predictions";
   title?: string | undefined; period?: string | undefined; headingLevel?: 2 | 3 | undefined;
   compactHeader?: boolean; showHeader?: boolean;
   settledRate?: boolean;
+  slipBrowseRates?: boolean;
   loading?: boolean | "background";
   showCoverage?: boolean | undefined; showPricedFallbacks?: boolean; showAll?: boolean;
   activeResult?: PredictionResultFilter | undefined; onResult?: ((result: PredictionResult | undefined) => void) | undefined; disabled?: boolean;
@@ -136,7 +137,7 @@ export function PerformanceSummary({ counts: suppliedCounts, locale, kind, title
           const label = m.text(key === "all" && !showAll ? `performance.summary.${kind}` : outcome.message);
           const count = key === "all" ? (showAll && predicted ? predicted.total : counts.total) : counts[key] ?? 0;
           const denominator = settledRate && (key === "won" || key === "lost") ? counts.won + counts.lost : predicted?.total ?? counts.total;
-          const fraction = key === "all" || denominator === 0 ? null : count / denominator;
+          const fraction = key === "all" ? null : slipBrowseRates ? slipBrowsePercentage(counts, key) : denominator === 0 ? null : count / denominator;
           const percentage = !unknown && fraction !== null && fraction !== undefined
             ? m.number(fraction, { style: "percent", maximumFractionDigits: 1 }) : null;
           const Icon = "icon" in outcome ? outcome.icon : null;
