@@ -78,6 +78,10 @@ export const feedMatchColumns = css`
   --desktop-columns: var(--feed-context-columns) minmax(var(--gh-size-52), 2fr) minmax(var(--gh-size-34), 0.7fr)
     minmax(var(--gh-size-45), 1fr) ${statusCardWidth};
 
+  &[data-feed-grouping] {
+    column-gap: var(--gh-spacing-1_5); padding-block: var(--gh-spacing-0_75);
+    [data-row-status] { justify-content: flex-end; padding-inline-start: 0; }
+  }
   &[data-feed-grouping="kickoff"] { --feed-context-columns: var(--feed-competition-columns); }
   &[data-feed-grouping="league"] {
     --feed-context-columns: var(--gh-size-23) var(--gh-size-20);

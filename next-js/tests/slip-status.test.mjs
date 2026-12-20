@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { compareSlipProgress, slipProgress } from '../src/domain/slip-kickoff-order.ts';
 import { slipSnapshotOutcome, slipSnapshotStatus, slipResultView } from '../src/domain/slip-snapshot.ts';
 import { slipStatus, slipStatusCategory } from '../src/domain/slip-status.ts';
+import { slipHeaderState } from '../src/components/slips/slip-header-outcome.ts';
 import { slipForecastFixture } from './helpers/slip-forecast-fixtures.mjs';
 
 const original = slipForecastFixture().slip;
@@ -24,6 +26,13 @@ test('progress uses recorded original states rather than kickoff time or display
   assert.equal(slipStatus(slip, [state(0, 'scheduled')]), 'pending');
   assert.equal(slipStatus(slip, [state(0, 'unknown'), state(1, 'scheduled')]), 'pending');
   assert.equal(slipStatus(slip), 'pending');
+});
+
+test('published headers follow the ranked progress for a mixed slip and preserve a confirmed loss', () => {
+  const mixed = [state(0, 'finished-regulation', 'correct'), state(1, 'scheduled')];
+  assert.equal(slipHeaderState(slip, undefined, mixed, 'pending', 'not-started', false, true).status, 'not-started');
+  assert.equal(slipHeaderState(slip, undefined, mixed, 'pending', 'not-started', true, true).status, 'pending');
+  assert.equal(slipHeaderState(slip, undefined, [state(0, 'live')], 'lost', 'lost', false, true).status, 'lost');
 });
 
 test('replacement cycles and wrong selections cannot establish progress for original slips', () => {
@@ -67,4 +76,22 @@ test('legacy saved cancellation status uses recorded terminal fixtures and pendi
   assert.equal(slipSnapshotOutcome(legacy, raw), 'void');
   for (const status of ['not-started', 'in-progress', 'pending']) assert.equal(slipStatusCategory(status), 'pending');
   for (const status of ['won', 'lost', 'void', 'cancelled']) assert.equal(slipStatusCategory(status), status);
+});
+
+test('browse priority uses fixture evidence, ordered settlement times and a stable ID before paging', () => {
+  const live = { status: 'live', kickoff: 1 }, future = { status: 'scheduled', kickoff: 200 };
+  const row = (id, fixtures, result = 'pending') => ({ id, ...slipProgress(result, fixtures, 100) });
+  const rows = [
+    row('lost', [{ status: 'finished-regulation', finalAt: 40 }, live], 'lost'),
+    row('delayed', [{ status: 'scheduled', kickoff: 25 }]),
+    row('unknown', [{ status: 'postponed', kickoff: null }]),
+    row('later', [future]), row('earlier', [{ status: 'finished-regulation', kickoff: 5 }, { ...future, kickoff: 150 }]),
+    row('won', [{ status: 'finished-regulation', finalAt: 99 }], 'won'),
+    row('live-b', [live]), row('live-a', [live, future]),
+  ];
+  rows.sort(compareSlipProgress);
+  assert.deepEqual(rows.map(item => item.id), ['live-a','live-b','earlier','later','delayed','unknown','won','lost']);
+  assert.deepEqual(rows.map(item => slipStatusCategory(item.status)), [...Array(6).fill('pending'),'won','lost']);
+  const updated = [row('live-a', [live, { status: 'finished-regulation', finalAt: 100 }], 'lost'), ...rows.slice(1)].sort(compareSlipProgress);
+  assert.deepEqual(updated.slice(4).map(item => item.id), ['unknown','live-a','won','lost']);
 });

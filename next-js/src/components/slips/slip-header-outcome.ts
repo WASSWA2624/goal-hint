@@ -18,8 +18,10 @@ export function slipHeaderOutcome(slip: BuiltSlip, results?: SlipResultView["res
 
 /** Presentation progress follows the same observations and original-selection binding as the settled result. */
 export function slipHeaderState(slip: BuiltSlip, results?: SlipResultView["results"], states?: readonly SlipMatchState[],
-  fallbackOutcome: SlipResultView["outcome"] = "pending", fallbackStatus?: SlipStatus, preMatchExpired = false) {
-  const outcome = slipHeaderOutcome(slip, results, states, fallbackOutcome);
-  const status = slipStatus(slip, states, outcome, fallbackStatus);
+  fallbackOutcome: SlipResultView["outcome"] = "pending", fallbackStatus?: SlipStatus, preMatchExpired = false, published = false) {
+  const outcome = fallbackOutcome !== "pending" ? fallbackOutcome : slipHeaderOutcome(slip, results, states, fallbackOutcome);
+  // Published cards use the same progress that ranked the feed, including finished + upcoming legs.
+  const status = published && fallbackStatus && outcome === fallbackOutcome
+    ? fallbackStatus : slipStatus(slip, states, outcome, fallbackStatus);
   return { outcome, status: preMatchExpired && status === "not-started" ? "pending" as const : status };
 }

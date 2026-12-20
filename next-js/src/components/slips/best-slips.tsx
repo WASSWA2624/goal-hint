@@ -1,11 +1,10 @@
 "use client";
 
-import { memo, useCallback, useMemo, useTransition, type ReactNode } from "react";
+import { memo, useCallback, useMemo, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { AppBrandBar } from "@/components/navigation/app-brand-bar";
 import { SubscriptionListOrigin } from "@/components/members/prediction-unlock";
 import { Stack } from "@/components/ui/layout";
-import { useDesktopLayout } from "@/components/ui/use-desktop-layout";
 import { bestSlipsHref } from "@/domain/navigation";
 import type { SlipsBrowseResult } from "@/domain/best-slips";
 import { bestSlipsPageSearch } from "@/domain/best-slips-query";
@@ -31,8 +30,9 @@ export function BestSlips({ result, locale, signedIn = false, initialRead = fals
   emptyNavigation?: ReactNode;
 }) {
   const m = createMessages(locale), router = useRouter();
-  const desktop = useDesktopLayout();
   const ordinary = useOrdinarySlipView();
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const onToggle = useCallback((id: string, open: boolean) => setExpanded(current => ({ ...current, [id]: open })), []);
   const [, startRefresh] = useTransition();
   const recheckAccess = useCallback(() => { startRefresh(() => router.refresh()); }, [router]);
   const browse = useBestSlipsBrowse(result, recheckAccess, "/api/best-slips", initialRead);
@@ -80,11 +80,11 @@ export function BestSlips({ result, locale, signedIn = false, initialRead = fals
         ? "bestSlips.modelUnavailable" : content.state === "awaiting-publication" || content.state === "generated" ? "bestSlips.awaitingPublication"
         : content.state === "rate-limited" ? "slips.state.rate-limited.description" : "bestSlips.insufficient", { oddsRange })}</p>
     </Stack></CriteriaPanel> :
-      <SlipMatchRefreshProvider slips={watchedSlips} initialStates={initialStates} enabled={desktop && browse.entitled} editorial onAccessRevoked={browse.revokeAccess}
+      <SlipMatchRefreshProvider slips={watchedSlips} initialStates={initialStates} enabled={browse.entitled} editorial onAccessRevoked={browse.revokeAccess}
         {...(content.summary?.asOf !== undefined ? { initialAsOf: content.summary.asOf } : {})}>
         <SubscriptionListOrigin signedIn={content.access?.signedIn ?? signedIn} returnTo={bestSlipsHref(locale) + bestSlipsPageSearch(browse.displayQuery)}>
           <div tabIndex={-1} aria-busy={browse.updating}><SlipList data-slip-list>{content.slips.map(view => <div key={slipViewKey(view)} data-slip-key={slipViewKey(view)}>
-            <MemoBestSlipCard view={view} day={content.day} locale={locale} signedIn={content.access?.signedIn ?? signedIn}
+            <MemoBestSlipCard view={view} onToggle={onToggle} expanded={expanded[slipViewKey(view)]} day={content.day} locale={locale} signedIn={content.access?.signedIn ?? signedIn}
               codeCount={view.id ? booking?.counts[view.id] ?? 0 : 0} codeAdmin={booking?.admin ?? false} />
           </div>)}</SlipList></div>
         </SubscriptionListOrigin>

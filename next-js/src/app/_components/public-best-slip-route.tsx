@@ -1,6 +1,7 @@
 import "server-only";
 
 import { notFound } from "next/navigation";
+import { SlipSourceSwitch } from "@/components/slips/tipster-slips";
 import { BestSlipCard } from "@/components/slips/best-slip-card";
 import { TextLink } from "@/components/ui/controls";
 import { Stack } from "@/components/ui/layout";
@@ -28,7 +29,8 @@ export function createPublicBestSlipRoute({ read = readPublicBestSlipDay, access
     const view = gateBestSlips(result, viewer).slips.find((slip) => slip.rank === publicRank);
     if (!view) notFound();
     return <PublicShell locale={locale} current="best-slips" app compact><Stack $gap="md">
-      <BestSlipCard view={view} day={day} locale={locale} signedIn={viewer.signedIn} />
+      <SlipSourceSwitch locale={locale} tipsterSelected={false} />
+      <BestSlipCard target view={view} day={day} locale={locale} signedIn={viewer.signedIn} />
       <TextLink href={`${bestSlipsHref(locale)}?source=goalhint`} contextBack prefetch={false}>{createMessages(locale).text("navigation.back")}</TextLink>
     </Stack></PublicShell>;
   };

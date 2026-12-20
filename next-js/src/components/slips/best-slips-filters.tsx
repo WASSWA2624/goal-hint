@@ -178,6 +178,11 @@ export function BestSlipsFilters({ query, appliedQuery = query, today, locale, b
         count={bestSlipsRangeFields.filter(field => appliedQuery[field] !== undefined).length}
         dialogId={dialogId} open={open} onClick={() => { if (!busy) openFilters(); }}>{m.text("filters.title")}</SlipFilterTrigger>}
       hrefForDay={date => `${bestSlipsHref(locale)}${bestSlipsPageSearch(selectDates(date))}`}
+      onClearDates={() => {
+        const cleared = { ...appliedQuery };
+        delete cleared.cursor; delete cleared.from; delete cleared.to;
+        onChange({ ...cleared, period: "all", page: 1 });
+      }}
       onDatesChange={(from, to) => onChange(selectDates(from, to))} />
     <AppliedSummary data-best-slips-applied aria-live="polite" aria-atomic="true">
       <AppliedSelection data-applied-selection>

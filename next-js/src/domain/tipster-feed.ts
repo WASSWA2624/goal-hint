@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { feedQueryRules } from "./feed-query.ts";
-import { parseReportingDate } from "./calendar.ts";
+import { parseReportingDate, validateReportingDateRange } from "./calendar.ts";
+import { tipsterPerformanceRangeDays } from "./tipster-performance-window.ts";
 
 export const tipsterFeedPageSize = 20;
 export const tipsterFiltersMaximumLength = 3000;
-export const tipsterFeedSorts = ["recent", "win-rate", "price-low", "highest-odds"] as const;
+export const tipsterFeedSorts = ["live-first", "recent", "win-rate", "price-low", "highest-odds"] as const;
 export const tipsterFeedStatuses = ["all", "won", "lost", "pending", "void", "cancelled"] as const;
 export type TipsterFeedStatus = typeof tipsterFeedStatuses[number];
 
@@ -43,6 +44,26 @@ export const tipsterFiltersSchema = z.strictObject({
 export type TipsterFilters = z.infer<typeof tipsterFiltersSchema>;
 
 export { withinBounds as withinTipsterBounds } from "./filter-bounds.ts";
+
+/** Restore only valid public feed criteria. A shared target has its own server-checked lookup. */
+export function tipsterFeedCriteria(values: Record<string, string | string[] | undefined>) {
+  const query = typeof values.q === "string" ? values.q.slice(0, 100) : "";
+  const sort = tipsterFeedSorts.find(value => value === values.sort) ?? "live-first";
+  const status = tipsterFeedStatuses.find(value => value === values.status) ?? "all";
+  let filters: TipsterFilters = {};
+  if (typeof values.filters === "string" && values.filters.length <= tipsterFiltersMaximumLength) {
+    try { filters = tipsterFiltersSchema.parse(JSON.parse(values.filters)); }
+    catch { /* Ignore an invalid saved filter without discarding other criteria. */ }
+  }
+  let dates = null;
+  if (typeof values.from === "string") {
+    try {
+      const range = validateReportingDateRange(values.from, values.to ?? values.from, tipsterPerformanceRangeDays);
+      dates = { from: range.startDate, to: range.endDate };
+    } catch { /* An invalid date never implies today. */ }
+  }
+  return { query, sort, status, filters, dates };
+}
 
 export function tipsterRating(won: number, lost: number): number | null {
   const settled = won + lost;

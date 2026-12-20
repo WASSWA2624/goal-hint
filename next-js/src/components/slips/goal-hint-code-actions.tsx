@@ -3,10 +3,11 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import styled from "styled-components";
 import { getAdminSessionSnapshot, getServerAdminSessionSnapshot, subscribeMemberSession } from "@/components/members/member-session";
+import { AppLoading } from "@/components/navigation/navigation-progress";
 import { Button } from "@/components/ui/controls";
 import type { SlipBookmakerCodeView } from "@/domain/bookmaker-codes";
 import { media } from "@/styles/theme";
-import { SlipBookmakerCodesDialog } from "./slip-bookmaker-codes";
+import { manageCodesLabel, SlipBookmakerCodesDialog } from "./slip-bookmaker-codes";
 
 const Actions = styled.div`
   display: flex; padding: var(--gh-spacing-1) var(--gh-spacing-1_5); gap: var(--gh-spacing-1);
@@ -43,8 +44,8 @@ export function GoalHintCodeAction({ id, locale, admin }: { id: string; locale: 
     } catch (issue) { setError(issue instanceof Error ? issue.message : "Slip codes are unavailable."); }
     finally { setLoading(false); }
   }
-  return <Actions><Button variant="secondary" type="button" disabled={loading} onClick={() => void open()}>
-    {admin ? "Manage Bookmaker Codes" : "Copy Slip Codes"}</Button>{error && <small role="alert">{error}</small>}
+  return <Actions aria-busy={loading || undefined}><AppLoading active={loading} /><Button variant="secondary" type="button" aria-label={admin ? manageCodesLabel : undefined} disabled={loading} onClick={() => void open()}>
+    {admin ? "Betting Company Codes" : "Copy Slip Codes"}</Button>{error && <small role="alert">{error}</small>}
     {codes && <SlipBookmakerCodesDialog initial={codes} locale={locale} onClose={() => setCodes(null)}
       {...(admin && { onSave: async (entries: SlipBookmakerCodeView[]) => {
         const response = await fetch("/api/admin/bookmakers", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" },

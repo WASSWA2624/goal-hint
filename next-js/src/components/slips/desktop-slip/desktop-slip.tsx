@@ -20,7 +20,7 @@ export type DesktopSlipDisclosureProps = {
   initiallyOpen?: boolean; collapsible?: boolean; showRank?: boolean; showProbability?: boolean; slipId?: string; headingId?: string; children: ReactNode; headerAction?: ReactNode;
   outcome?: SlipResultView["outcome"]; status?: SlipStatus; showNumber?: boolean;
   leadingContent?: ReactNode; afterMetadata?: ReactNode; expanded?: boolean; onExpandedChange?: (open: boolean) => void;
-  ordinaryTipster?: boolean;
+  ordinaryTipster?: boolean; browseHeader?: boolean;
 } & SlipHeaderPublication;
 
 /** Public aggregate previews and full desktop slips use the same selected native disclosure. */
@@ -43,8 +43,8 @@ export function DesktopSlip({ slip, index, locale, estimatedProbability, results
 } & SlipHeaderPublication) {
   const headingId = useId();
   const currentStates = useRefreshedSlipMatchStates() ?? matchStates;
-  const { outcome, status } = slipHeaderState(slip, results, currentStates, suppliedOutcome, suppliedStatus, preMatchExpired);
-  return <DesktopSlipDisclosure index={index} locale={locale} initiallyOpen={initiallyOpen} headingId={headingId} showRank={!sharedSlip} {...controls}
+  const { outcome, status } = slipHeaderState(slip, results, currentStates, suppliedOutcome, suppliedStatus, preMatchExpired, publicationDay !== undefined);
+  return <DesktopSlipDisclosure index={index} locale={locale} initiallyOpen={initiallyOpen} headingId={headingId} browseHeader={shareSource?.source === "best"} showRank={!sharedSlip} {...controls}
     totalOdds={slip.totalOdds} averageProbability={slip.averageProbability} estimatedProbability={estimatedProbability}
     selectionCount={slip.selections.length} slipId={slip.id} outcome={outcome} status={status}
     {...(publicationDay ? { publicationDay } : {})} {...(publishedAt !== undefined ? { publishedAt } : {})}

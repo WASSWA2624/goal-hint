@@ -135,10 +135,10 @@ function TipsterCleanLedgerSelection({ selection, locale, position, selectionAct
   const odds = selection.oddsDecimal ?? "Unavailable";
   const description = `${market}: ${pick}; odds: ${odds}`;
   const homeName = selection.homeTeam.trim(), awayName = selection.awayTeam.trim();
-  const rowId = `tipster-slip-${selection.fixtureId}-${position ?? 0}`;
+  const rowId = useId();
   return <li data-compact-selection={selection.fixtureId} data-slip-selection={selection.fixtureId}>
     <CleanLedgerRow role="group" data-ledger-row data-mobile-row data-mobile-design="fixture" data-mobile-match-card data-fixture-id={selection.fixtureId}
-      data-market={selection.marketFamily} data-outcome={selection.selectionResult} data-status={status} data-match-state="snapshot"
+      data-market={selection.marketFamily} data-outcome={selection.selectionResult} data-status={status} data-match-state={status}
       aria-labelledby={`${rowId}-teams`} aria-describedby={`${rowId}-pick`}>
       <div data-ledger-meta data-mobile-meta>
         <MobileMatchKickoff kickoff={kickoffAt} messages={m} prefix={position !== undefined && <SlipMatchNumber position={position} locale={locale} />} />
@@ -164,7 +164,7 @@ function TipsterCleanLedgerSelection({ selection, locale, position, selectionAct
       <MobileMatchPrediction id={`${rowId}-pick`} title={description} description={description} market={market} pick={pick}
         odds={<span data-ledger-field="odds" data-leg-odds><span data-number-label>Odds: </span><strong>{odds}</strong></span>} />
       <span data-result data-stack-result data-mobile-result><MatchStatus status={status} outcome={selection.selectionResult as "correct" | "incorrect" | "pending" | "void"}
-        messages={m} snapshot /></span>
+        messages={m} /></span>
     </CleanLedgerRow>
     {selectionAction && <div data-selection-copy>{selectionAction}</div>}
   </li>;

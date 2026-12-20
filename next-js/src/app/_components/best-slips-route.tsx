@@ -21,6 +21,7 @@ import { gateBestSlips } from "@/server/slips/slip-preview";
 import { bestSlipsMetadata } from "@/server/seo/metadata";
 import { getDiscoveryPolicy } from "@/server/seo/policy";
 import { isDocumentRequest } from "@/server/seo/read-status";
+import { tipsterFeedCriteria } from "@/domain/tipster-feed";
 import { tipsterIdSchema } from "@/domain/tipster-id";
 import { getShellInstant, PublicShell } from "./public-shell";
 import { SlipSourceSwitch, TipsterSlips } from "@/components/slips/tipster-slips";
@@ -55,9 +56,10 @@ export function createBestSlipsRoute({ read = readBestSlipsBrowseSnapshot, acces
       if (values.source === "tipster" || values.source === undefined && !hasGoalHintFilters) {
         const code = typeof values.slip === "string" && /^TS[A-F0-9]{16}$/u.test(values.slip) ? values.slip : undefined;
         const tipsterId = typeof values.tipster === "string" && tipsterIdSchema.safeParse(values.tipster).success ? values.tipster : undefined;
+        const criteria = tipsterFeedCriteria(code ? {} : values);
         return <PublicShell locale={locale} today={civilToday} current="best-slips" app compact>
           <SlipSourceSwitch tipsterSelected locale={locale} />
-          <TipsterSlips locale={locale} today={civilToday} {...(code ? { initialCode: code } : {})}
+          <TipsterSlips key={JSON.stringify([criteria, tipsterId, code])} initial={criteria} locale={locale} today={civilToday} {...(code ? { initialCode: code } : {})}
             {...(tipsterId ? { initialTipsterId: tipsterId } : {})} />
         </PublicShell>;
       }

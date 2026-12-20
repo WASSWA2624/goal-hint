@@ -29,7 +29,7 @@ type SharedSlipSelectionProps = { locale: string; result?: SlipResultView["resul
 type SlipRowSelection = ({ selection: SlipSelection; tipsterSelection?: never } | { selection?: never; tipsterSelection: TipsterSlipSelectionView }) & SharedSlipSelectionProps;
 
 export function DesktopSlipRow({ selection, tipsterSelection, locale, result, matchStates, analysisLinks = false, preview = false, position, clockInBadge = false,
-  selectionAction, showForecastProbability = false, hideOuterNumber = false }: SlipRowSelection) {
+  selectionAction, showForecastProbability = false }: SlipRowSelection) {
   if (tipsterSelection) {
     const kickoff = Date.parse(tipsterSelection.kickoffAt), market = tipsterMarketLabels[tipsterSelection.marketFamily];
     const status = settlementStatuses.includes(tipsterSelection.fixtureStatus as typeof settlementStatuses[number])
@@ -53,7 +53,7 @@ export function DesktopSlipRow({ selection, tipsterSelection, locale, result, ma
         copyActions {...(analysisLinks ? { analysisHref: matchHref(tipsterSelection.fixtureId, slug, locale) } : {})}
         {...(selectionAction ? { details: selectionAction } : {})}
         {...(position !== undefined ? { datePrefix: <SlipMatchNumber position={position} locale={locale} /> } : {})}
-        {...(position !== undefined && !hideOuterNumber ? { position } : {})} matchState="snapshot" savedScore={tipsterSelection.score !== null} />
+        savedScore={status !== "live" && tipsterSelection.score !== null} />
     </li>;
   }
   const m = createMessages(locale);

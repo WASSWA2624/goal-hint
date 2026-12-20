@@ -281,10 +281,10 @@ export function FeedToolbar({ query, today, onApply, leaguePicker, filters }: {
 
 /** Without link targets, dates edit an enclosing Filters draft and the child calendar uses its native dialog layer. */
 export function DateStrip({ locale, today, from, to, hrefForDay, onDatesChange, label, filters, leaguePicker,
-  leadingControl, compactControls = false, flexLeading = false }: {
+  leadingControl, compactControls = false, flexLeading = false, onClearDates }: {
   locale: string; today: ReportingDate; from: ReportingDate | null; to: ReportingDate | null;
   hrefForDay?: (date: ReportingDate) => string; onDatesChange: (from: ReportingDate, to: ReportingDate) => void;
-  label?: string; filters?: ReactNode; leaguePicker?: ReactNode; leadingControl?: ReactNode; compactControls?: boolean; flexLeading?: boolean;
+  label?: string; filters?: ReactNode; leaguePicker?: ReactNode; leadingControl?: ReactNode; compactControls?: boolean; flexLeading?: boolean; onClearDates?: () => void;
 }) {
   const messages = createMessages(locale), draft = hrefForDay === undefined;
   const startDate = from ?? today, endDate = to ?? startDate;
@@ -398,7 +398,8 @@ export function DateStrip({ locale, today, from, to, hrefForDay, onDatesChange, 
   const startParts = messages.reportingDayParts(startDate), endParts = messages.reportingDayParts(endDate);
   const compactStart = `${startDate.slice(-2)} ${startParts.month.slice(0, 3)}`;
   const compactEnd = `${endDate.slice(-2)} ${endParts.month.slice(0, 3)}`;
-  const compactDate = startDate === endDate ? `${compactStart} ${startDate.slice(0, 4)}` : `${compactStart} - ${compactEnd}`;
+  const allDates = !from && !to && onClearDates ? messages.text("bestSlips.filters.allDates") : null;
+  const compactDate = allDates ?? (startDate === endDate ? `${compactStart} ${startDate.slice(0, 4)}` : `${compactStart} - ${compactEnd}`);
   return <><DateNavigation data-feed-toolbar={toolbar ? "" : undefined} data-date-navigation-row={showDay ? "" : undefined}
     data-compact-date-controls={compactControls ? "" : undefined}
     data-flex-leading={flexLeading ? "" : undefined}
@@ -429,8 +430,8 @@ export function DateStrip({ locale, today, from, to, hrefForDay, onDatesChange, 
       aria-haspopup="dialog" aria-expanded={calendarOpen} aria-controls={calendarOpen ? calendarId : undefined}
       onClick={event => { event.currentTarget.focus({ preventScroll: true }); setCalendarOpen(true); }}
       aria-description={!toolbar && filters && selected ? messages.reportingDate(selected) : undefined}
-      aria-label={compactControls ? `${label ?? messages.text("feed.date.rangeOpen")} · ${selected ? messages.reportingDate(selected)
-        : `${messages.reportingDate(startDate)} - ${messages.reportingDate(endDate)}`}` : calendarLabel}
+      aria-label={compactControls ? `${label ?? messages.text("feed.date.rangeOpen")} · ${allDates ?? (selected ? messages.reportingDate(selected)
+        : `${messages.reportingDate(startDate)} - ${messages.reportingDate(endDate)}`)}` : calendarLabel}
       title={toolbar ? calendarLabel : undefined}>
       {compactControls ? <CalendarIcon strokeWidth={1.5} /> : showDay ? <Icon strokeWidth={1.5}>
         <rect x="3" y="5" width="18" height="17" />
@@ -447,6 +448,7 @@ export function DateStrip({ locale, today, from, to, hrefForDay, onDatesChange, 
     {calendarOpen && <Suspense fallback={null}>
       <DateCalendar id={calendarId} presentation={draft ? "dialog" : "responsive"} locale={locale}
         today={today} from={startDate} to={endDate} onClose={closeCalendar}
+        {...(onClearDates && { onClear: () => { closeCalendar(); onClearDates(); } })}
         onApply={(from, to) => {
           closeCalendar();
           onDatesChange(from, to);

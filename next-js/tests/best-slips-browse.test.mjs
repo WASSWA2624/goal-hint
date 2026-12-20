@@ -668,31 +668,34 @@ test('a historical early-lost slip with another live leg is excluded in its enti
   assert.ok(!JSON.stringify(publicResult).includes(extra.fixtureId));
 });
 
-test('kickoff ordering and public wins apply before slicing the published window', async () => {
+test('open slips precede results for every viewer before slicing the published window', async () => {
   const f = fixture(1, 24, false, () => ({ averageProbability: 0.7, totalOdds: '6.00' }));
   const read = query({ oddsBand: '5-10' });
+  f.outcomes.set(uuid(23), "in-progress");
   const publicWindow = await f.store.browseWindow(read, today, false, { through: 2 }, true);
   const publicSlips = publicWindow.pages.flatMap(page => page.slips);
   assert.equal(publicSlips.length, 24);
   assert.equal(new Set(publicSlips.map(view => view.id)).size, 24);
-  assert.ok(publicSlips.slice(0, 6).every(view => view.outcome === 'won'));
-  assert.ok(publicSlips.slice(6).every(view => view.outcome !== 'won'));
+  assert.equal(publicSlips[0].status, 'in-progress');
+  assert.ok(publicSlips.slice(0, 6).every(view => view.outcome === 'pending'));
+  assert.ok(publicSlips.slice(6).every(view => view.outcome !== 'pending'));
   const subscriber = await f.store.browse(read, today, false, false);
-  assert.notEqual(subscriber.slips[0].outcome, 'won');
+  assert.deepEqual(subscriber.slips.map(view => view.id), publicSlips.slice(0, 20).map(view => view.id));
 });
 
-test('the public all-dates continuation finishes winners before entering the remaining archive', async () => {
+test('the public all-dates continuation retains ordering across publication dates', async () => {
   const f = fixture(2, 24, false, () => ({ averageProbability: 0.7, totalOdds: '6.00' }));
   const firstQuery = query({ period: 'all', oddsBand: '5-10' });
   const first = await f.store.browse(firstQuery, today, false, true);
-  assert.equal(first.slips.length, 12);
-  assert.ok(first.slips.every(view => view.outcome === 'won'));
-  assert.match(first.browse.nextCursor, /:rest$/);
+  assert.equal(first.slips.length, 20);
+  assert.ok(first.slips.slice(0, 12).every(view => view.outcome === 'pending'));
+  assert.match(first.browse.nextCursor, /:ordered:\d{4}-\d{2}-\d{2}$/);
+  assert.equal(first.statistics.total, 48);
   const next = await f.store.browse({ ...firstQuery, page: 2, cursor: first.browse.nextCursor }, today, false, true);
   assert.equal(next.slips.length, 20);
-  assert.ok(next.slips.every(view => view.outcome !== 'won'));
+  assert.ok(next.slips.every(view => view.outcome !== 'pending'));
   const last = await f.store.browse({ ...firstQuery, page: 3, cursor: next.browse.nextCursor }, today, false, true);
-  assert.equal(last.slips.length, 16);
+  assert.equal(last.slips.length, 8);
   assert.equal(last.browse.nextCursor, null);
   assert.equal(new Set([...first.slips, ...next.slips, ...last.slips].map(view => view.id)).size, 48);
 });

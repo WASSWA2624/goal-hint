@@ -341,6 +341,12 @@ async function prefetchForecasts(tx: Tx, cycleIds: readonly string[], revisionId
   }
 }
 
+export async function readFixtureResults(tx: Tx, resultIds: string[]) {
+  const resultRows = resultIds.length ? await tx.$queryRaw<HistoryRow[]>(Prisma.sql`SELECT *, integrity=SHA2(CAST(body AS CHAR),256) AS validIntegrity
+    FROM FixtureResult WHERE id IN (${Prisma.join(resultIds)})`) : [];
+  return new Map(resultRows.map((row) => { const result = fixtureResultFromRow(row); return [result.id, result]; }));
+}
+
 /** Batch current result reads; per-original-cycle caches prevent one query per repeated slip leg. */
 export async function readSlipForecastResults(tx: Tx, selections: readonly SlipMatchWatch[], asOf: number,
   { editorial = false }: { editorial?: boolean } = {}): Promise<readonly SlipResult[]> {
@@ -350,9 +356,7 @@ export async function readSlipForecastResults(tx: Tx, selections: readonly SlipM
   if (!fixtureIds.length) return [];
   const fixtures = new Map((await tx.footballFixture.findMany({ where: { id: { in: fixtureIds } }, select: fixtureSelect })).map((row) => [row.id, row]));
   const resultIds = [...new Set([...fixtures.values()].flatMap((row) => row.resultState?.resultId ? [row.resultState.resultId] : []))];
-  const resultRows = resultIds.length ? await tx.$queryRaw<HistoryRow[]>(Prisma.sql`SELECT *, integrity=SHA2(CAST(body AS CHAR),256) AS validIntegrity
-    FROM FixtureResult WHERE id IN (${Prisma.join(resultIds)})`) : [];
-  const results = new Map(resultRows.map((row) => { const result = fixtureResultFromRow(row); return [result.id, result]; }));
+  const results = await readFixtureResults(tx, resultIds);
   const cycles = new Map<string, StoredCycle | null>(), revisions = new Map<string, StoredRevision | null>(), schedules = new Map<string, CutoffSchedule[]>();
   const references = selections.flatMap((selection) => selection.forecast ? [selection.forecast] : []);
   const cycleIds = [...new Set(references.map((reference) => reference.cycleId))], revisionIds = [...new Set(references.map((reference) => reference.revisionId))];

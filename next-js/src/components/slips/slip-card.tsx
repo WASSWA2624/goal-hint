@@ -29,15 +29,16 @@ export type SlipCardProps = {
   results?: SlipResultView["results"]; matchStates?: readonly SlipMatchState[];
   publicShareHref?: string; shareSource?: ShareSlipSource; sharedSlip?: SharedSlip; initiallyOpen?: boolean; outcome?: SlipResultView["outcome"]; status?: SlipStatus;
   preMatchExpired?: boolean;
-  afterMetadata?: ReactNode;
+  afterMetadata?: ReactNode; expanded?: boolean; onExpandedChange?: (open: boolean) => void;
 } & SlipHeaderPublication;
 
 /** The shared production slip card for Best Slips, the builder, history and shared snapshots. */
 export const SlipCard = memo(function SlipCard({ slip, index, locale, wholeSlipProbability, results, matchStates, shareSource, sharedSlip, initiallyOpen = true, publicShareHref,
-  publicationDay, publishedAt, outcome, status, preMatchExpired, afterMetadata }: SlipCardProps) {
+  publicationDay, publishedAt, outcome, status, preMatchExpired, afterMetadata, expanded: controlledOpen, onExpandedChange }: SlipCardProps) {
   const desktop = useDesktopLayout();
   const [expanded, setExpanded] = useState(initiallyOpen);
-  const controls = afterMetadata ? { afterMetadata, expanded, onExpandedChange: setExpanded } : {};
+  const controls = afterMetadata || shareSource?.source === "best"
+    ? { afterMetadata, expanded: controlledOpen ?? expanded, onExpandedChange: onExpandedChange ?? setExpanded } : {};
   const publication = { ...(publicationDay ? { publicationDay } : {}), ...(publishedAt !== undefined ? { publishedAt } : {}),
     ...(outcome ? { outcome } : {}), ...(status ? { status } : {}), ...(preMatchExpired ? { preMatchExpired } : {}) };
   if (desktop) return <DesktopSlip slip={slip} index={index} locale={locale} initiallyOpen={initiallyOpen} estimatedProbability={wholeSlipProbability}

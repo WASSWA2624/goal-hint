@@ -60,6 +60,8 @@ function CopyBookmakerCode({ entry }: { entry: SlipBookmakerCodeView }) {
   </Button>;
 }
 
+export const manageCodesLabel = "Manage Betting Company Codes";
+
 export function SlipBookmakerCodesDialog({ initial, locale, onClose, onSave }: {
   initial: readonly SlipBookmakerCodeView[]; locale: string; onClose: () => void;
   onSave?: (values: SlipBookmakerCodeView[]) => Promise<void> | void;
@@ -76,7 +78,7 @@ export function SlipBookmakerCodesDialog({ initial, locale, onClose, onSave }: {
   }
   function submitCode(event: FormEvent) {
     event.preventDefault();
-    if (!selected || !bookmakerBookingCode.safeParse(code).success) { setError("Enter a valid external booking code."); return; }
+    if (!selected || !bookmakerBookingCode.safeParse(code).success) { setError("Enter a valid slip code."); return; }
     setValues(current => [...current.filter(entry => entry.id !== selected.id), { ...selected, code }]);
     reset();
   }
@@ -87,19 +89,19 @@ export function SlipBookmakerCodesDialog({ initial, locale, onClose, onSave }: {
     catch (issue) { setError(issue instanceof Error ? issue.message : "Unable to save codes."); }
     finally { setSaving(false); }
   }
-  return <CriteriaDialog id={id} open locale={locale} title={editing ? selected ? "Bookmaker Code" : "Select Bookmaker"
-    : onSave ? "Manage Bookmaker Codes" : "Copy Slip Codes"} closeLabel="Close" onCancel={onClose}
+  return <CriteriaDialog id={id} open locale={locale} title={editing ? selected && values.some(item => item.id === selected.id) ? "Edit Slip Code" : "Add Slip Code"
+    : onSave ? manageCodesLabel : "Copy Slip Codes"} closeLabel="Close" onCancel={onClose}
     footer={editing ? <Button type="button" variant="quiet" onClick={reset}>Cancel</Button>
       : <><Button type="button" variant="quiet" onClick={onClose}>{onSave ? "Cancel" : "Close"}</Button>
         {onSave && <Button type="button" disabled={saving} onClick={() => void save()}>{saving ? "Saving…" : "Done"}</Button>}</>}>
     <Stack $gap="sm">
       {editing && selected ? <form onSubmit={submitCode}><Stack $gap="sm">
-        <Inline><BookmakerLogo bookmaker={selected} /><strong>{selected.name}</strong></Inline>
-        <TextInput label="Booking code" value={code} maxLength={128} autoComplete="off" onChange={event => setCode(event.target.value)} />
+        <Inline>Betting company <BookmakerLogo bookmaker={selected} /><strong>{selected.name}</strong></Inline>
+        <TextInput label="Slip code" value={code} maxLength={128} autoComplete="off" onChange={event => setCode(event.target.value)} />
         <small>Manually supplied code. Odds and selections have not been independently verified.</small>
-        <Button type="submit">{values.some(item => item.id === selected.id) ? "Update code" : "Add code"}</Button>
+        <Button type="submit">{values.some(item => item.id === selected.id) ? "Update code" : "Add Slip Code"}</Button>
       </Stack></form> : editing ? <>
-        <SearchBar label="Search bookmakers" value={search} onChange={event => setSearch(event.target.value)} />
+        <SearchBar label="Betting company" value={search} onChange={event => setSearch(event.target.value)} />
         <List aria-busy={options.busy}>{options.items.filter(item => !values.some(value => value.id === item.id)).map(item =>
           <Row key={item.id}><BookmakerLogo bookmaker={item} /><div>{item.name}{item.shortName && <small> · {item.shortName}</small>}</div>
             <Button type="button" variant="secondary" onClick={() => choose(item)}>Select</Button></Row>)}</List>
@@ -111,9 +113,11 @@ export function SlipBookmakerCodesDialog({ initial, locale, onClose, onSave }: {
           <div><strong>{entry.name}</strong><br /><code>{entry.code}</code></div>
           {onSave ? <><Button variant="secondary" type="button" onClick={() => choose(entry, entry.code)}>Edit</Button>
             <Button variant="quiet" type="button" aria-label={`Remove ${entry.name} code`}
-              onClick={() => setValues(current => current.filter(value => value.id !== entry.id))}>Remove</Button></>
+              onClick={() => {
+                if (window.confirm(`Remove the slip code for ${entry.name}?`)) setValues(current => current.filter(value => value.id !== entry.id));
+              }}>Remove</Button></>
             : <CopyBookmakerCode entry={entry} />}</Row>)}</List>
-        {onSave && <Button type="button" variant="secondary" disabled={values.length >= 50} onClick={() => setEditing(true)}>Add Bookmaker Code</Button>}
+        {onSave && <Button type="button" variant="secondary" disabled={values.length >= 50} onClick={() => setEditing(true)}>Add Slip Code</Button>}
       </>}
       {error && <p role="alert">{error}</p>}
     </Stack>

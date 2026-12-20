@@ -151,9 +151,9 @@ const Footer = styled.div`
  * Month calendar shared by the date strip and Filters. The first tap picks a day; a later tap within a year ends a
  * range, and any other tap starts again. Apply with one day picked selects that day.
  */
-export function DateCalendar({ id, presentation = "sheet", locale, today, from, to, onApply, onClose }: {
+export function DateCalendar({ id, presentation = "sheet", locale, today, from, to, onApply, onClose, onClear }: {
   id?: string; presentation?: "sheet" | "dialog" | "responsive"; locale: string; today: ReportingDate; from: ReportingDate; to: ReportingDate;
-  onApply: (from: ReportingDate, to: ReportingDate) => void; onClose: () => void;
+  onApply: (from: ReportingDate, to: ReportingDate) => void; onClose: () => void; onClear?: () => void;
 }) {
   const messages = createMessages(locale), sheet = useRef<HTMLDivElement>(null), titleId = useId();
   const [month, setMonth] = useState(() => monthOf(from));
@@ -170,6 +170,7 @@ export function DateCalendar({ id, presentation = "sheet", locale, today, from, 
     : start === end ? <>{messages.reportingDate(start)}<small>{messages.text("feed.calendar.limit")}</small></>
     : <>{messages.reportingDateSpan(start, end)} · {messages.plural("feed.calendar.days", spanDays(start, end))}<small>{messages.text("feed.calendar.limit")}</small></>;
   const fields = <>
+        {onClear && <BarButton type="button" onClick={onClear}>Clear dates</BarButton>}
         <MonthBar>
           <h3 aria-live="polite">{messages.reportingMonth(month)}</h3>
           <BarButton type="button" aria-label={messages.text("feed.calendar.thisMonthLabel")} onClick={() => setMonth(monthOf(today))}>

@@ -1,6 +1,8 @@
+import { tipsterFeedCriteria } from "../src/domain/tipster-feed.ts";
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { createTipsterService } from '../src/server/tipsters/tipster-service.ts';
 import { canTransitionTipsterPayout, eligiblePrice, projectTipsterSlip, settleTipsterSlip, tipsterSaleShares,
   tipsterSlipVisible, tipsterWinRate, totalTipsterOdds } from '../src/domain/tipster-slips.ts';
 
@@ -53,7 +55,7 @@ test('locked detail resolves access before selecting private pick snapshots or m
   assert.match(readSlip.slice(selectionQuery), /visible && !summary \? slipBookmakerCodes/u);
 });
 
-test('authorized Tipster details use the original numbered slip-row components without buyer sharing', async () => {
+test('authorized Tipster details use the original numbered slip-row components with a single public share action', async () => {
   const row = await readFile(new URL('../src/components/slips/tipster-slip-selection-row.tsx', import.meta.url), 'utf8');
   const desktop = await readFile(new URL('../src/components/slips/desktop-slip/desktop-slip-row.tsx', import.meta.url), 'utf8');
   const mobile = await readFile(new URL('../src/components/slips/compact-slip/clean-ledger-selection.tsx', import.meta.url), 'utf8');
@@ -62,7 +64,7 @@ test('authorized Tipster details use the original numbered slip-row components w
   assert.match(row, /<CleanLedgerSelection tipsterSelection=/u);
   assert.match(desktop, /<SlipMatchNumber position=\{position\}/u);
   assert.match(mobile, /<SlipMatchNumber position=\{position\}/u);
-  assert.match(row, /Copy selection/u);
+  assert.doesNotMatch(row, /Copy selection|data-tipster-selection-copy/u);
   const desktopTipster = desktop.slice(desktop.indexOf('if (tipsterSelection)'), desktop.indexOf('const probability = formatSlipProbability'));
   const mobileTipster = mobile.slice(mobile.indexOf('function TipsterCleanLedgerSelection'));
   assert.match(desktopTipster, /showForecastProbability && tipsterSelection\.probability/u);
@@ -72,7 +74,7 @@ test('authorized Tipster details use the original numbered slip-row components w
   assert.match(desktopTipster, /odds=/u, 'desktop Tipster selections continue to show their stored odds');
   assert.match(mobileTipster, /data-leg-odds/u, 'mobile Tipster selections continue to show their stored odds');
   assert.match(detail, /<SlipCardSummary[^>]*averageProbability=\{average\}/u);
-  assert.match(detail, /headerAction=\{card\.own && card\.shareable \?/u);
+  assert.match(detail, /headerAction=\{card\.shareable \? <SlipShareAction publicHref=\{shareHref\}/u);
   assert.match(detail, /expanded && !card\.locked && detail\?\.selections/u);
   assert.doesNotMatch(row, /SlipShareAction|Share this slip/u);
 });
@@ -125,4 +127,61 @@ test('MariaDB migration uses unique one-statement immutable guards', async () =>
   const names = definitions.map(([, name]) => name);
   assert.equal(names.length, 14);
   assert.equal(new Set(names).size, names.length);
+});
+
+test('Tipster feed ranks older live slips before slicing, counts the cohort and applies exact kickoff bounds', async () => {
+  const now = Date.parse('2026-12-20T20:00:00Z');
+  let where;
+  const rows = Array.from({ length: 22 }, (_, id) => ({
+    id: String(id), code: 'TS' + String(id).padStart(16, '0'), profileId: 'tipster', purchases: [],
+    profile: { accountId: 'owner', publicIdentity: { publicId: 'AA0001' }, createdAt: new Date(now - 864000000),
+      application: { nickname: 'One' } },
+    publication: { publishedAt: new Date(now - (id + 1) * 86400000), totalOdds: 3, priceUgx: 500, selectionCount: id === 21 ? 2 : 1 },
+  }));
+  const legs = rows.map(({ id }) => ({ slipId: id, fixtureId: id, marketFamily: 'match-result', outcome: 'home-win',
+    probability: 0.72, fixture: { status: 'scheduled', kickoff: new Date(now + 3600000) } }));
+  legs.push({ ...legs[21], fixtureId: 'live', fixture: { status: 'live', kickoff: new Date(now - 120000) } });
+  const tx = {
+    tipsterSettings: { findUnique: async () => ({ freeAccessPolicy: 'public' }) },
+    tipsterSlip: { findMany: async input => {
+      if (input.where.profileId) return [];
+      where = input.where.publication.is;
+      return rows;
+    } },
+    tipsterSlipSelection: { findMany: async () => legs },
+  };
+  const service = createTipsterService({ transaction: run => run(tx) }, { now: () => now });
+  const first = await service.publicFeed();
+  assert.deepEqual(where.publishedAt, { lte: new Date(now) });
+  assert.equal(first.statistics.pending, 22);
+  assert.equal(first.slips[0].code, rows[21].code);
+  assert.equal(first.slips[0].displayStatus, 'in-progress');
+  assert.equal(first.slips[0].locked, true);
+  assert.equal(first.slips[0].shareable, true);
+  assert.equal(first.slips[0].canManageCodes, false);
+  assert.ok(!('selections' in first.slips[0]));
+  const more = await service.publicFeed({ cursor: first.nextCursor });
+  assert.equal(new Set([...first.slips, ...more.slips].map(item => item.code)).size, 22);
+  assert.equal((await service.publicFeed({ sort: 'recent' })).slips[0].code, rows[0].code);
+  legs[21].fixture = { status: 'finished-regulation', regulationHome: 0, regulationAway: 1, regulationVerifiedAt: new Date(now) };
+  const refreshed = await service.publicFeed({ limit: 40 });
+  assert.equal(refreshed.slips.at(-1).status, 'lost');
+  assert.equal(refreshed.statistics.lost, 1);
+  assert.equal(refreshed.statistics.pending, 21);
+  await assert.rejects(service.publicFeed({ cursor: first.nextCursor }), /list changed/);
+  const filtered = await service.publicFeed({ from: '2026-12-19', to: '2026-12-20', status: 'lost' });
+  assert.deepEqual(where.selections.some.fixture.kickoff, {
+    gte: new Date('2026-12-18T21:00Z'), lt: new Date('2026-12-20T21:00Z'),
+  });
+  assert.equal(filtered.statistics.total, 22);
+  assert.equal(filtered.slips.length, 1);
+});
+
+test("saved Tipster links restore explicit dates and criteria without a creation-day default", () => {
+  const criteria = tipsterFeedCriteria({ from: "2026-11-02", sort: "price-low", status: "won", q: "AA0001",
+    filters: JSON.stringify({ oddsMin: 5 }) });
+  assert.deepEqual(criteria, { dates: { from: "2026-11-02", to: "2026-11-02" }, sort: "price-low",
+    status: "won", query: "AA0001", filters: { oddsMin: 5 } });
+  assert.deepEqual(tipsterFeedCriteria({ from: "broken", sort: "invalid", filters: "{" }),
+    { dates: null, status: "all", sort: "live-first", query: "", filters: {} });
 });

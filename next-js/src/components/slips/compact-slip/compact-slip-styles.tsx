@@ -44,19 +44,15 @@ export const CompactCard = styled.article`
   min-inline-size: 0; color: ${({ theme }) => theme.color.text}; background: ${({ theme }) => theme.phoneCardFrame.inset};
   border: var(--slip-frame) solid var(--slip-edge);
   border-radius: ${({ theme }) => theme.radius.surface};
-  outline: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};
+  outline: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.mutedText};
   container: compact-slip / inline-size;
   &&&[data-ordinary-tipster] {
-    position: relative;
-    [data-tipster-leading] { grid-column: 1 / -1; grid-row: 1; min-inline-size: 0; }
-    [data-tipster-leading] > div { padding: 0; }
-    [data-tipster-leading] strong { display: block; padding-inline-end: var(--gh-size-36); }
-    [data-mobile-slip-header] [data-header-status] { position: absolute; inset-block-start: var(--gh-spacing-2); inset-inline-end: var(--gh-size-10); }
-    [data-mobile-slip-header] [data-header-actions] { position: absolute; inset-block-start: var(--gh-spacing-1_5); inset-inline-end: 0; }
-    [data-mobile-slip-header] { grid-template-columns: minmax(0, 1fr); }
-    [data-mobile-slip-header] > h3 { grid-column: 1 / -1; grid-row: 2; }
-    [data-mobile-slip-header] [data-header-metrics] { grid-row: 3; }
-    [data-slip-selections] { list-style: none; margin: 0; }
+    [data-tipster-leading], [data-tipster-leading] > div { display: contents; }
+    [data-tipster-leading] strong { grid-column: 1; grid-row: 1; min-inline-size: 0; }
+    [data-tipster-leading] strong + div { grid-column: 1 / -1; grid-row: 2; }
+    [data-mobile-slip-header] { grid-template-columns: minmax(0, 1fr) auto auto; }
+    [data-mobile-slip-header] > h3 { grid-column: 1 / -1; grid-row: 3; }
+    [data-mobile-slip-header] [data-header-metrics] { grid-row: 4; }
     [data-slip-selections] > [data-slip-selection]:has(+ [data-slip-selection]) > [data-mobile-match-card] { padding-block-end: var(--gh-spacing-1); }
   }
   /* Paint joined headers inside the outer curve without clipping focus or tooltips. */
@@ -108,7 +104,7 @@ export const CompactCard = styled.article`
   }
   details[open] > summary { border-block-end: 0; }
   details[open] [data-toggle-chevron] { --slip-chevron-rotation: 45deg; }
-  ul { list-style: none; display: grid; margin: 0; padding: 0; min-inline-size: 0; }
+  ul, ol[data-slip-selections] { list-style: none; display: grid; margin: 0; padding: 0; min-inline-size: 0; }
   li { min-inline-size: 0; }
   li + li { border-block-start: 0; }
 

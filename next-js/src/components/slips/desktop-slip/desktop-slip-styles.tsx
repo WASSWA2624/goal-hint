@@ -14,6 +14,8 @@ export const slipLedgerStyles = css`
     --desktop-columns: var(--review-date-width) var(--gh-size-17_8) var(--review-country-width) var(--review-league-width) minmax(0, 1fr) var(--slip-market-width) var(--gh-size-21) var(--review-status-width);
   }
   [data-row-status] { justify-content: flex-end; padding-inline-start: 0; }
+  [data-slip-match-number] { inline-size: var(--gh-size-4); text-align: center; color: ${({ theme }) => theme.color.accent.blue.text}; }
+  [data-desktop-row][data-numbered-date] { --review-date-width: var(--gh-size-29); }
   @media (max-width: ${({ theme }) => theme.viewport[79.99]}) {
     --review-country-width: var(--gh-size-18);
     --review-league-width: var(--gh-size-21);
@@ -34,6 +36,40 @@ export const slipLedgerStyles = css`
       inset-block-start: var(--slip-header-action-inset); transform: none;
     }
     &&& [data-slip-disclosure][open] > [data-slip-summary] [data-toggle-chevron] { --slip-chevron-rotation: 45deg; }
+  }
+`;
+
+/** Shared desktop browse header. The final column stays anchored for both sources. */
+export const BrowseHeader = styled.header`
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(max-content, 1fr);
+  align-items: center; gap: var(--gh-spacing-3); padding: var(--gh-spacing-1_5) var(--gh-spacing-2);
+  background: var(--slip-edge); color: ${({ theme }) => theme.color.text};
+  [data-browse-profile] { min-inline-size: 0; overflow-wrap: anywhere; }
+  h3 { margin: 0; font-size: var(--gh-font-reading); }
+  [data-browse-facts] { display: grid; justify-items: start; gap: var(--gh-spacing-1_5); min-inline-size: 0; }
+  [data-browse-metrics] {
+    display: flex; flex-wrap: wrap; gap: var(--gh-spacing-1) var(--gh-spacing-4);
+    color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-body);
+    font-variant-numeric: tabular-nums;
+    strong { font-size: var(--gh-font-reading); color: ${({ theme }) => theme.color.accent.blue.text}; }
+  }
+  [data-browse-actions], && [data-slip-card-actions] {
+    display: flex; align-items: center; justify-content: end; gap: var(--gh-spacing-1_5);
+    > div { padding: 0; }
+  }
+  && [data-slip-card-actions] > button, && [data-share-slip] {
+    min-inline-size: var(--form-control-height); min-block-size: var(--form-control-height);
+    padding-inline: var(--gh-spacing-2_25); color: ${({ theme }) => theme.color.accent.blue.text};
+    background: ${({ theme }) => theme.color.accent.blue.soft};
+  }
+  && [aria-expanded][aria-controls]:not([data-share-slip]) {
+    background: ${({ theme }) => theme.color.rowHover};
+    svg { inline-size: var(--gh-size-5); block-size: var(--gh-size-5); }
+  }
+  @media (max-width: ${({ theme }) => theme.viewport[79.99]}) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) var(--gh-size-80);
+    [data-browse-metrics] { gap: var(--gh-spacing-1_5); font-size: var(--gh-font-secondary); }
+    [data-browse-actions] { max-inline-size: var(--gh-size-80); }
   }
 `;
 
@@ -91,7 +127,6 @@ export const DesktopSlipBase = styled.div`
   ${desktopMatchBaseStyles}
   [data-row-market] > [data-row-market-label] { ${singleLineCardText} }
   [data-row-market] > [data-pick-label] { flex: 0 1 auto; min-inline-size: 0; }
-  [data-desktop-row][data-numbered-date] { --review-date-width: var(--gh-size-29); }
   [data-numbered-date] [data-row-date] { display: flex; align-items: center; gap: var(--gh-spacing-1_25); }
   @media (max-width: ${({ theme }) => theme.viewport[79.99]}) {
     --slip-header-separator-offset: calc(-1 * var(--gh-size-1_25));

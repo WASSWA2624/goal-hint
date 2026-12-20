@@ -68,9 +68,7 @@ on the new table and no update/delete rights; see
 
 Each approved Tipster can copy a public `/r/{tipsterId}` link from Account. It
 redirects to the Tipster feed filtered by that ID and does not create member
-referral rewards or change registration attribution. A slip share includes the
-Tipster ID in the share text and in `/r/{tipsterId}?slip={slipCode}`; opening it
-filters the feed and opens that slip under its existing access rules.
+referral rewards or change registration attribution. Legacy `/r/{tipsterId}?slip={slipCode}` links still filter the feed. The card shares `/en/slips?source=tipster&slip={slipCode}`, which also survives sign-in.
 
 An approved creator can edit the nickname and payout details. Changing payout
 provider, phone or account-holder name clears verification. Payout details are
@@ -122,23 +120,17 @@ account API and publication rules. [Builder](slip-builder.md).
 ## Discovery, privacy and settlement
 
 `/en/slips` retains its existing Goal Hint Slips source. Tipster Slips is the
-left tab and remains the default. The Tipster source adds search by nickname,
-Tipster ID or slip code; the shared six-card settlement summary; settled
-performance selected with the shared single-date/range calendar; and recent,
-win-rate or low-price ordering. Performance defaults to the previous 30
-reporting dates through today. Choosing a date range filters performance by
-settlement time in the reporting-day window; it does not filter published slips.
+left tab and remains the default. The Tipster calendar filters the feed by
+fixture kickoff, independently of the rolling 30-day performance figures.
 The public API accepts inclusive `from` and `to` reporting dates up to 366 days.
-Requests without those parameters retain the legacy `period` day filter for
-API compatibility. The list returns published metadata only.
+Omitting them includes all dates. Saved Tipster links can restore search, sort,
+status, dates and validated filters. A direct slip link overrides conflicting criteria.
+The list returns published metadata only.
 `GET /api/tipster-slips/{code}` returns selections only for the creator, a
 confirmed buyer account, a free slip allowed by policy, or a signed-in member
 under the default free audience. Otherwise the response contains
 `selections: null`; metadata does not include fixture names or picks. API
-responses are private no-store. A copied URL never grants paid access. The six
-status totals in this feed describe slips currently loaded for its search.
-Non-recent sorting is limited to the first
-40-result response.
+responses are private no-store. A copied URL never grants paid access. All six totals use the full filtered cohort before status selection and pagination. The server applies the requested sort before returning each page.
 
 In the current UI, locked slip details show the shared slip summary, public
 metadata, a neutral locked state and purchase controls. The client renders the
@@ -149,13 +141,12 @@ query selects only the publication summary, and locked DTOs contain
 `selections: null`; fixture IDs and selection fields do not reach the public
 detail response. Paid and accessible free details render `SlipCardSummary`
 with the shared `DesktopSlipRow` or `CleanLedgerSelection` numbered row
-template. They keep immutable selection values and exact odds, show unavailable
-probability because publications do not store per-pick probabilities, and
-retain a per-selection copy action. Public list and detail pages do not expose
-a buyer Share action. Creator sale-link copying remains on the approved
-Tipster's Manual Build screen. Current fixture status, verified regulation
-score and crest metadata are read only after the access decision and are not
-immutable Tipster publication fields.
+template. They retain immutable selections, quoted odds and available pick
+probabilities. Team and league copy actions are independent of link sharing.
+Visible published cards offer Share to every viewer. The recipient must
+independently qualify to view selections. The detail service adds current
+fixture status, available live or verified regulation scores and crest metadata
+only to authorised selections.
 
 Slip and creator performance comes from the existing result settlement
 function and the immutable published selections. A definitive losing leg loses
@@ -268,10 +259,8 @@ selection query; only an owner, confirmed buyer, or permitted free viewer gets
 numbered rows with authorized media and verified score/status data. The shared
 `DesktopSlipRow` and `CleanLedgerSelection` have a Tipster snapshot variant;
 no fabricated probability is passed through Builder's numeric selection
-model. Tipster summaries and selection rows omit Goal Hint combined and
-per-pick AI probabilities while preserving source odds, team and fixture copy
-actions, and the absence of buyer Share controls. The focused privacy and row-rendering evidence
-is recorded with the implementation commit.
+model. The summary shows average pick probability when available.
+Details retain recorded probabilities, odds and the team and league copy actions.
 
 ## Manual Build shared feed refinement
 
@@ -279,12 +268,12 @@ The fixture endpoint accepts an exact fixture ID and returns supported outcome q
 
 ## Canonical feed, management and bookmaker codes
 
-The feed filters publication dates by Kampala civil days. Its statistics count the filtered cohort before the outcome drilldown and pagination. Results arrive in batches of 20 through a cursor bound to the viewer, filters, sort and result version. The four sorts put unknown values last where relevant. The menu and filters distinguish missing metrics and validate lower and upper bounds. Match and bookmaker filters use only rows the viewer is authorised to inspect. The feed supplies searchable countries and leagues from these accessible selections. Changing countries clears incompatible leagues. Country, league and team constraints must match the same leg. The filter payload accepts `countries` and `leagues` arrays and retains the earlier `league` text field for existing clients. Search includes the slip code, tipster, displayed total, status and accessible team, competition and country names.
+The unfiltered feed uses **All**, **All dates** and **Live first**. A date range selects a slip once if any current fixture kickoff falls between Kampala midnight on the first day and the exclusive midnight after the last day. All authorised legs remain visible. The server checks publication time, moderation and the tipster’s profile before projection. Its statistics count the filtered cohort before the outcome drilldown and pagination. Results arrive in batches of 20 through a cursor bound to the viewer, filters, sort and result version. Live fixtures sort by earliest live kickoff, upcoming fixtures by next kickoff, other unresolved slips by available future time and settled slips by latest available result time. A confirmed loss takes precedence over live legs. Stable slip codes break ties. The previous four explicit sorts remain available. Visible lists and expanded details refresh quietly each minute. The feed accepts `limit` from 1 to 120 for refreshing loaded pages. The menu and filters distinguish missing metrics and validate lower and upper bounds. Match and bookmaker filters use only rows the viewer is authorised to inspect. The feed supplies searchable countries and leagues from these accessible selections. Changing countries clears incompatible leagues. Country, league and team constraints must match the same leg. The filter payload accepts `countries` and `leagues` arrays and retains the earlier `league` text field for existing clients. Search includes the slip code, tipster, displayed total, status and accessible team, competition and country names.
 
-For confirmed ordinary members, the slip summary uses settled slips as the denominator for Won and Lost and the full filtered cohort for the other outcomes; zero denominators show 0%. The mobile feed places the sort control before the date and keeps the tipster identity, status and disclosure together. Selection rows retain their inline copy icons but omit the separate Copy selection action. The filter dialog uses shorter visible field labels and retains descriptive accessible names. If the member's Tipster role cannot be confirmed, the existing presentation remains in use. Detail scores currently come from verified regulation results; this source does not provide live scores.
+For confirmed ordinary members, the slip summary uses settled slips as the denominator for Won and Lost and the full filtered cohort for the other outcomes; zero denominators show 0%. The mobile feed places the sort control before the date and keeps the tipster identity, status and disclosure together. Selection rows retain their inline copy icons but omit the separate Copy selection action. The filter dialog uses shorter visible field labels and retains descriptive accessible names. If the member's Tipster role cannot be confirmed, the existing presentation remains in use. Detail uses verified regulation scores for finals. A live score requires both reported goals from a sealed current result matching the fixture. Upcoming matches and missing scores stay blank.
 
-The rolling 30-day card shows publications by publication time and wins and losses by settlement time. Win rate is wins divided by wins plus losses. The rating is ten times the 95% Wilson lower confidence bound, rounded to one decimal. A tipster with no settled wins or losses has no rating. Shared links load a summary first. Expanding an authorised card requests its selections separately. Codes, match data and sharing are subject to the same server decisions as direct requests.
+The rolling 30-day card shows publications by publication time and wins and losses by settlement time. Win rate is wins divided by wins plus losses. The rating is ten times the 95% Wilson lower confidence bound, rounded to one decimal. A tipster with no settled wins or losses has no rating. Any viewer can share a visible published card as a link. A shared link loads the summary independently of the list, focuses the card and expands authorised content. A hidden public target is unavailable. Expanding an authorised card requests its selections separately. Codes, match data and sharing are subject to the same server decisions as direct requests.
 
 Admin Tipsters uses the Users record workspace and its list, detail and action patterns. Publication controls can block new publication and public discovery at the profile level. Slip moderation can hide or restore an existing record. The profile payout restriction gates payout actions under the existing ledger and policy. Eligible published slips can be erased before kickoff when there are no linked purchase records. Started or settled slips and slips tied to buyers or financial records retain their protected history. Permanent eligible profile deletion retires the public ID and leaves the ordinary member account and application audit in place. Actions record scope, actor and reason and return per-record outcomes for bulk moderation.
 
-Owner-managed bookmakers use unique normalised full and short names. Logos are validated and stored in the existing persistent media root. Referenced bookmaker records can be deactivated. Drafts and authorised published slips can hold one manually supplied code per bookmaker. Code changes leave the published selections, prices, timestamps and settlement intact. On accessible cards with codes, the same dialog supports individual copy actions. Owners and authorised staff can manage codes before the relevant cutoff. The Goal Hint code endpoint independently rechecks the existing Goal Hint entitlement.
+Owner-managed bookmakers use unique normalised full and short names. Logos are validated and stored in the existing persistent media root. Referenced bookmaker records can be deactivated. Drafts and authorised published slips can hold one manually supplied code per bookmaker. Code changes leave the published selections, prices, timestamps and settlement intact. On accessible cards with codes, the same dialog supports individual copy actions. **Manage Betting Company Codes** supports adding, updating and confirming removal of a slip code before saving the list with **Done**. Owners and authorised staff can manage codes before the relevant cutoff. The Goal Hint code endpoint independently rechecks the existing Goal Hint entitlement.

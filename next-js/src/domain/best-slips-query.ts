@@ -76,13 +76,18 @@ export function resolveBestSlipsDates(query: BestSlipsQuery, today: ReportingDat
 }
 
 /** Archive continuation keeps the original address and the active ordering pass. */
-export function parseBestSlipsCursor(value: string): Readonly<{ day: ReportingDate; rank: number; phase?: "won" | "rest" | "ordered" }> {
-  const match = /^(\d{4}-\d{2}-\d{2}):([1-9]\d{0,10})(?::(won|rest|ordered))?$/u.exec(value);
+export function parseBestSlipsCursor(value: string): Readonly<{ day: ReportingDate; rank: number; phase?: "won" | "rest" | "ordered"; anchor?: ReportingDate }> {
+  const match = /^(\d{4}-\d{2}-\d{2}):([1-9]\d{0,10})(?::(won|rest|ordered))?(?::(\d{4}-\d{2}-\d{2}))?$/u.exec(value);
   if (!match) return fail("invalid-query");
   let day: ReportingDate;
   try { day = parseReportingDate(match[1]); } catch { return fail("invalid-query"); }
   const rank = parseBestSlipPublicRank(match[2]!);
   if (rank === null) return fail("invalid-query");
+  if (match[4]) {
+    if (match[3] !== "ordered" || match[4] < day) return fail("invalid-query");
+    try { return { day, rank, phase: "ordered", anchor: parseReportingDate(match[4]) }; }
+    catch { return fail("invalid-query"); }
+  }
   return { day, rank, ...(match[3] && { phase: match[3] as "won" | "rest" | "ordered" }) };
 }
 
@@ -172,8 +177,7 @@ export function selectBestSlipsDates(applied: BestSlipsQuery, from: ReportingDat
   delete scope.cursor;
   delete scope.from;
   delete scope.to;
-  const dates = from === today && to === today ? { period: "today" as const }
-    : { period: "custom" as const, from, to };
+  const dates = { period: "custom" as const, from, to };
   const status = applied.status === defaultBestSlipsStatus(applied, today, wonFirst) ? defaultBestSlipsStatus(dates, today, wonFirst) : applied.status;
   return { ...scope, ...dates, status, page: 1 };
 }

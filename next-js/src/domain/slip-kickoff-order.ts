@@ -1,47 +1,37 @@
-import { kickoffPriority } from "./kickoff-priority.ts";
-import { isPlayedFinalStatus } from "./market-settlement.ts";
 import type { BuiltSlip } from "./slip-builder.ts";
 import { matchingSlipResult, type SlipResult } from "./slip-snapshot.ts";
+import type { SlipStatus } from "./slip-status.ts";
 
-export function slipKickoffPriority(slip: BuiltSlip, results: readonly SlipResult[], asOf: number) {
-  let priority: number = kickoffPriority.other, progress = -1, finalAt = -1;
-  for (const selection of slip.selections) {
-    const result = matchingSlipResult(selection, results);
-    const status = result?.status ?? "unknown";
-    if (status === "live") {
-      priority = kickoffPriority.live;
-      const clock = result?.progress?.liveClock;
-      const phase = clock?.phase === "penalties" ? 7 : clock?.phase === "extra-time" ? 6
-        : clock?.phase === "break" ? 5 : clock?.phase === "second-half" ? 4
-          : clock?.phase === "half-time" ? 3 : clock?.phase === "first-half" ? 2
-            : clock?.phase === "interrupted" || clock?.phase === "suspended" ? 0 : 1;
-      progress = Math.max(progress, phase * 1_000_000 + (clock?.minute ?? 0) * 1_000 + (clock?.stoppageMinutes ?? 0));
-    } else if (!result?.completed && (status === "scheduled" || status === "unknown")) {
-      priority = Math.min(priority, selection.kickoffAt <= asOf ? kickoffPriority.delayed : kickoffPriority.upcoming);
-    } else if (isPlayedFinalStatus(status)) {
-      priority = Math.min(priority, kickoffPriority.finished);
-      finalAt = Math.max(finalAt, result?.firstFinalAt ?? -1);
+type Leg = { status: string; kickoff: number | null; finalAt?: number | undefined };
+type Result = Exclude<SlipStatus, "in-progress" | "not-started">;
+
+/** Settlement takes precedence. A passed kickoff is never evidence of play. */
+export function slipProgress(outcome: Result, fixtures: readonly Leg[], asOf: number) {
+  let live = Infinity, upcoming = Infinity, next = Infinity, settled = 0;
+  for (const { status, kickoff, finalAt } of fixtures) {
+    settled = Math.max(settled, finalAt ?? 0);
+    if (status === "live") live = Math.min(live, kickoff ?? Number.MAX_SAFE_INTEGER);
+    else if (kickoff !== null && kickoff > asOf) {
+      if (status === "scheduled") upcoming = Math.min(upcoming, kickoff);
+      else if (status === "postponed" || status === "unknown") next = Math.min(next, kickoff);
     }
   }
-  return { kickoff: Math.min(...slip.selections.map(({ kickoffAt }) => kickoffAt)), priority, progress, finalAt };
+  if (outcome !== "pending") return { priority: 3, time: -settled, status: outcome };
+  if (live < Infinity) return { priority: 0, time: live, status: "in-progress" as const };
+  if (upcoming < Infinity) return { priority: 1, time: upcoming, status: "not-started" as const };
+  return { priority: 2, time: next, status: "pending" as const };
 }
 
-export type SlipKickoffRank = ReturnType<typeof slipKickoffPriority> & { rank: number; day: string; won: boolean };
-export function orderSlipKickoffGroups<T extends SlipKickoffRank>(rows: readonly T[], wonFirst: boolean): T[] {
-  const groups = new Map<string, { priority: number; finalAt: number }>();
-  const key = (row: T) => `${wonFirst && row.won}:${row.kickoff}`;
-  for (const row of rows) {
-    const group = groups.get(key(row));
-    if (group) {
-      group.priority = Math.min(group.priority, row.priority);
-      group.finalAt = Math.max(group.finalAt, row.finalAt);
-    } else groups.set(key(row), { priority: row.priority, finalAt: row.finalAt });
-  }
-  return [...rows].sort((left, right) => {
-    const a = groups.get(key(left))!, b = groups.get(key(right))!;
-    return (wonFirst ? Number(right.won) - Number(left.won) : 0) || a.priority - b.priority
-      || (a.priority === kickoffPriority.finished ? b.finalAt - a.finalAt || right.kickoff - left.kickoff : left.kickoff - right.kickoff)
-      || left.priority - right.priority || right.progress - left.progress || right.finalAt - left.finalAt
-      || right.day.localeCompare(left.day) || left.rank - right.rank;
+export type SlipKickoffRank = ReturnType<typeof slipProgress> & { id: string };
+
+export function compareSlipProgress(a: SlipKickoffRank, b: SlipKickoffRank) {
+  return a.priority - b.priority || a.time - b.time || a.id.localeCompare(b.id);
+}
+
+export function slipKickoffPriority(slip: BuiltSlip, results: readonly SlipResult[], asOf: number, outcome: Result): SlipKickoffRank {
+  const fixtures = slip.selections.map(selection => {
+    const result = matchingSlipResult(selection, results);
+    return { status: result?.status ?? "unknown", kickoff: selection.kickoffAt, finalAt: result?.firstFinalAt };
   });
+  return { id: slip.id, ...slipProgress(outcome, fixtures, asOf) };
 }
