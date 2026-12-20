@@ -14,7 +14,7 @@ An eligible signed-in member selects a package in **Subscribe**. **Pay** shows i
 | --- | --- |
 | **Goal Hint registered number** | Authorize Uganda mobile money with ShuleKeeper or an enabled international collection through Flutterwave. |
 | **Pay with another number** | In Uganda, verify the number by checkout SMS. ShuleKeeper collects the package quote including UGX 100 less any eligible credit. |
-| **Visa Card** | Eligible members use hosted Flutterwave checkout. The server verifies the purchase. |
+| **Visa Card** | When enabled for the country, eligible members use hosted Flutterwave checkout. The server verifies the purchase. |
 | **Wallet balance** | A fully funded quote debits spendable credit and issues the access period together. A verified automatic Mobile Money top-up adds wallet credit. |
 
 An eligible member can start a new Mobile Money payment while an earlier one is pending. **Account → Payments** opens individual requests for status checks and authorization resume. **Subscribe** offers **WhatsApp admin** when configured and **Contact Us** otherwise. **Account → Referrals → Redeem days** opens earned-day redemption. [Payment follow-up](../implementation-docs/payments.md#settlement-and-status), [wallet and referrals](../implementation-docs/wallet-and-referrals.md).
