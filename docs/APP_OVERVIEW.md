@@ -6,7 +6,7 @@ Goal Hint serves a global audience with an English interface for football inform
 
 | Surface | Last verified deployment |
 | --- | --- |
-| Web | Staging and production run commit `7f0b473ad36c3fe9e2b9f95ba51603edc45dc33e` and Next build `0p5mDY04N1PE0nAoQOe17`. Both verified the unchanged 113-migration inventory and passed the hosted Chrome gate. Production loaded 91 Matches and four Goal Hint Slips; staging had no populated fixture coverage or approved odds. [Release evidence](../implementation-docs/deployment-and-version-control.md#21-december-tipster-builder-footer-release). |
+| Web | Staging and production run commit `b4de7edf26877145eefde2f3f677f2aa73343869` and Next build `O5rpk4yv9MfeMeSZu5oJ-`. Both verified the unchanged 113-migration inventory and passed the hosted Chrome gate. Production loaded 94 Matches and four Goal Hint Slips; staging had no populated fixture coverage or approved odds. [Release evidence](../implementation-docs/deployment-and-version-control.md#21-december-tipster-builder-footer-refinement). |
 | Android | Production offers the signed universal APK `1.0.0+8`. The public download matched the signed artifact, and a clean API 36 emulator opened live Matches. Staging showed an empty release catalog. [Download](https://goalhint.com/en/download), [native rollout](../implementation-docs/deployment-and-version-control.md#native-app-downloads). |
 | Scheduled jobs | Production pairs the football worker and Best Slips publisher at `af805963695cb3254a3309368b19c949ef6c9267`. The publisher checks all five bands at each half hour following the targeted odds refresh. [Publication and archive](../implementation-docs/automatic-slips.md), [rollout](../implementation-docs/deployment-and-version-control.md#19-december-filters-and-odds-rollout). |
 
@@ -62,10 +62,9 @@ publication count on one row. Price, **Manage booking codes**, **Save draft** an
 **Publish slip** share a desktop row that fits in wider slip panels and scrolls
 in narrower desktop panels. The controls wrap on smaller screens. Existing code
 editing, price validation and publication review remain in place. This footer
-refinement is deployed to staging and production in web commit `7f0b473a`.
-The current source removes the selection and total-odds line and the free-price
-hint from the footer, and uses less footer padding. This follow-up is awaiting
-deployment.
+refinement is deployed to staging and production in web commit `b4de7edf`. The
+footer omits the selection/total-odds line and the free-price hint and uses less
+padding.
 
 ### How members pay
 

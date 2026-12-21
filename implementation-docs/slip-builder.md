@@ -6,7 +6,7 @@ row above search and Filters. Country selections narrow the available leagues an
 clear incompatible selections. Fixture cards place competition details and actions
 above the teams, with selected markets below. The slip presents selections and
 publishing controls in one column. The current layout is deployed to staging and
-production in web commit `7f0b473a`.
+production in web commit `b4de7edf`.
 
 Manual Build and each eligible Auto Build result share a slip footer showing the
 Tipster ID and daily publication count on one row, followed by price,
@@ -14,10 +14,8 @@ Tipster ID and daily publication count on one row, followed by price,
 The controls fit in wider slip panels and scroll horizontally when the desktop
 panel is too narrow. On smaller screens they wrap. The footer retains the
 existing code editing, price validation and publication review. This refinement
-is deployed to staging and production in web commit `7f0b473a`.
-The current source also removes the selection and total-odds line and free-price
-hint from the footer, and reduces its padding. This follow-up is awaiting
-deployment.
+is deployed to staging and production in web commit `b4de7edf`. The footer omits
+the selection/total-odds line and the free-price hint and uses less padding.
 
 Automatic results use the earliest qualifying half-hour kickoff pool, extending through successive windows with unused fixtures. Within a pool the selector ranks by combined probability, exact odds, fewer matches and kickoff proximity. Applied markets, probabilities, dates, prices and reuse still govern the Builder. Manual Tipster drafts can include one optional booking code per active registered bookmaker. [Shared ordering](../next-js/src/domain/slip-kickoff-flow.ts), [Builder selection](../next-js/src/domain/slip-builder.ts).
 

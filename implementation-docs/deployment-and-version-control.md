@@ -1,5 +1,29 @@
 # Deployment and version control
 
+## 21 December Tipster builder footer refinement
+
+Staging and production activated web commit
+`b4de7edf26877145eefde2f3f677f2aa73343869`, Next build
+`O5rpk4yv9MfeMeSZu5oJ-`, from the same 53,346,626-byte archive. Its SHA-256 is
+`3ba98361bba9301002be991c461c19e2c082642fb712354e409d8aca5a369a7e`. Both
+previews showed 30 added, 248 changed and 30 obsolete files. Each receiver
+transferred 8,016,167 bytes across 278 files, verified all 113 required
+migrations and reported no migration inventory change. No migration or worker
+release was applied.
+
+Staging passed the hosted Chrome gate at 1440×900 with zero page errors. Its
+expected fixture coverage was empty and Best Slips odds were not approved.
+Production passed the same gate with zero page errors, loading 50 of 94 Matches
+and four pending Goal Hint Slips. The Manual Build, Auto Build and Tipster Slips
+routes returned HTTP 200 on both hosts. Post-deployment previews found zero
+added, changed or obsolete files on both targets.
+
+The local browser check verified removal of the selection/total-odds and
+free-price footer text and the reduced padding in both themes at 320–1440px.
+Desktop controls fit at 1440px and remain scrollable at 1024px. ESLint and
+TypeScript passed. Hosted creator, draft-save and publication flows were not
+tested with member accounts.
+
 ## 21 December Tipster builder footer release
 
 Staging and production activated web commit

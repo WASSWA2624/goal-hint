@@ -289,9 +289,9 @@ The fixture endpoint accepts an exact fixture ID and returns supported outcome q
 
 Manual Build and Auto Build use a shared draft footer with the Tipster ID,
 publication count, price and booking-code and publishing controls. The footer
-refinement is deployed to staging and production in web commit `7f0b473a`.
-The current source removes the selection and total-odds line and free-price hint
-from the footer, and reduces its padding. This follow-up is awaiting deployment.
+refinement is deployed to staging and production in web commit `b4de7edf`. The
+footer omits the selection/total-odds line and free-price hint and uses less
+padding.
 
 ## Canonical feed, management and bookmaker codes
 
