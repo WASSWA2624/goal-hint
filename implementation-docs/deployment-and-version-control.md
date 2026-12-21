@@ -50,6 +50,14 @@ Both hosted sites share the VPS. Rehearse changes to Apache capacity, MariaDB an
 
 After a release, check `/en/matches`, `/en/slips`, `/en/builder` and any changed workflow. The old archive redirects with its query intact, and successful sign-in opens localized Matches. Keep fixture-based evidence separate from hosted account or provider verification. [Navigation](ui-implementation.md#application-shells-and-routes), [authentication](authentication.md#end-to-end-flows).
 
+## 21 December Builder and Slips tabs
+
+Staging and production activated web commit `ca7821ecb1605c85416561be49d5969543e12f22`, Next build `DHmXMn77j9IvOKq2Z7KkU`. Both receipts matched the verified archive with SHA-256 `043278fd9a3c4ad12673aaaa50998439ad944a777a88d65c7a886f5fb23054da`. Both hosts verified the unchanged 113-migration inventory. No migrations or worker changes were applied.
+
+Chrome verified the two [Builder tabs](slip-builder.md#manual-tipster-build) in the server HTML, Auto Build selected initially and the signed-out access notice on Manual Build. The [Slips route](automatic-slips.md#filters-order-and-layout) opened Goal Hint Slips by default. Both pairs of tabs switched in both directions at 320, 390, 1280 and 1366 pixels across light and dark themes. The header and shell stayed mounted without hydration warnings or page errors. The hosted navigation check returned from Slips to Matches with one Back action. Production showed 91 Matches after continuation and six Goal Hint Slips. Staging had no populated fixtures or approved odds.
+
+TypeScript, lint on changed files and 903 focused tests passed. Local browser fixtures verified saved Auto Build criteria, non-Tipster restrictions, draft recovery and a simulated publish. Hosted checks were signed out.
+
 ## 21 December web rollout
 
 Staging and production activated web commit `a5f459c6e75e8e80358f44fa9c37cf56f5ea7c3c`, Next build `2Ncygxw9XogVOfZ0ttZ7-`. Both release receipts matched the verified ZIP with SHA-256 `1bf6a295af7b8e19ec32badfe68307e851d63220e8825ca5ec951942591d395d`. Both hosts verified all 113 required MariaDB migrations. The rollout applied no migrations and left scheduled workers unchanged.
