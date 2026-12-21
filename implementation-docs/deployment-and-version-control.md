@@ -1,5 +1,16 @@
 # Deployment and version control
 
+## Desktop Manual Build layout release
+
+Staging and production activated commit
+`82f96f6bb76439c4c1178d923e7189af9b2cbaba`, Next build
+`uszNRxkDgs3Uek4AspRtQ`, from archive SHA-256
+`2b45b184521e09c4d8f0fd84052dd2994105e1bfd08f61893d47a6e441e9d8bc`.
+Both verified the existing 113 migrations without applying migrations. Both
+Manual Build routes returned HTTP 200 and the Chrome release checks reported zero
+page errors. Production verified populated Matches and Slips lists. The hosted
+authenticated Tipster editing and publishing flow was not exercised.
+
 ## Purpose and scope
 
 Use the [hosted release runbook](../next-js/docs/deployment/how-to-deploy.md#vps-staging-and-release-promotion) to promote or restore a web build. Identify the running web app by its active receipt, football by its selector and ready event, and Best Slips publication by its own launcher and slot result. Dated rollout entries below record verification at the time of each release. [Server and worker operations](server-management-and-worker-optimization.md).
