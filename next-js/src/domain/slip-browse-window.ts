@@ -21,7 +21,7 @@ export function nextSlipPageQuery({ browse }: SlipBrowsePage): BestSlipsQuery | 
 }
 
 export function sameSlipBrowseAccess(left: SlipsBrowseResult, right: SlipsBrowseResult) {
-  return left.entitled === right.entitled && left.access?.tier === right.access?.tier && left.access?.signedIn === right.access?.signedIn;
+  return left.browse?.wonFirst === right.browse?.wonFirst && left.entitled === right.entitled && left.access?.tier === right.access?.tier && left.access?.signedIn === right.access?.signedIn;
 }
 
 export function isSlipBrowseUnavailable({ state }: SlipsBrowseResult) {

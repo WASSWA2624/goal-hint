@@ -28,13 +28,13 @@ export type SlipCardProps = {
   slip: BuiltSlip; index: number; locale: string; estimatedProbability?: number; wholeSlipProbability?: number | undefined;
   results?: SlipResultView["results"]; matchStates?: readonly SlipMatchState[];
   publicShareHref?: string; shareSource?: ShareSlipSource; sharedSlip?: SharedSlip; initiallyOpen?: boolean; outcome?: SlipResultView["outcome"]; status?: SlipStatus;
-  preMatchExpired?: boolean;
+  preMatchExpired?: boolean; footer?: ReactNode;
   afterMetadata?: ReactNode; expanded?: boolean; onExpandedChange?: (open: boolean) => void;
 } & SlipHeaderPublication;
 
 /** The shared production slip card for Best Slips, the builder, history and shared snapshots. */
 export const SlipCard = memo(function SlipCard({ slip, index, locale, wholeSlipProbability, results, matchStates, shareSource, sharedSlip, initiallyOpen = true, publicShareHref,
-  publicationDay, publishedAt, outcome, status, preMatchExpired, afterMetadata, expanded: controlledOpen, onExpandedChange }: SlipCardProps) {
+  publicationDay, publishedAt, outcome, status, preMatchExpired, footer, afterMetadata, expanded: controlledOpen, onExpandedChange }: SlipCardProps) {
   const desktop = useDesktopLayout();
   const [expanded, setExpanded] = useState(initiallyOpen);
   const controls = afterMetadata || shareSource?.source === "best"
@@ -42,12 +42,12 @@ export const SlipCard = memo(function SlipCard({ slip, index, locale, wholeSlipP
   const publication = { ...(publicationDay ? { publicationDay } : {}), ...(publishedAt !== undefined ? { publishedAt } : {}),
     ...(outcome ? { outcome } : {}), ...(status ? { status } : {}), ...(preMatchExpired ? { preMatchExpired } : {}) };
   if (desktop) return <DesktopSlip slip={slip} index={index} locale={locale} initiallyOpen={initiallyOpen} estimatedProbability={wholeSlipProbability}
-    {...publication} {...controls} {...(publicShareHref ? { publicShareHref } : {})}
+    footer={footer} {...publication} {...controls} {...(publicShareHref ? { publicShareHref } : {})}
     {...(shareSource ? { shareSource } : {})} {...(sharedSlip ? { sharedSlip } : {})} {...(results ? { results } : {})}
     {...(matchStates ? { matchStates } : {})} />;
   return <PhoneSlipFallback><CompactSlip slip={slip} index={index} locale={locale} variant="clean-ledger" initiallyOpen={initiallyOpen} showRank={!sharedSlip}
     estimatedProbability={wholeSlipProbability}
-    {...publication} {...controls}
+    footer={footer} {...publication} {...controls}
     {...(results ? { results } : {})} {...(matchStates ? { matchStates } : {})}
     action={shareSource || sharedSlip ? <SlipShareAction key={sharedSlip?.id ?? slip.id} localSlip={slip} locale={locale} iconOnly {...publication}
       {...(matchStates ? { matchStates } : {})} {...(results ? { results } : {})} {...(publicShareHref ? { publicHref: publicShareHref } : {})}

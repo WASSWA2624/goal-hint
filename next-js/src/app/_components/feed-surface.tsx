@@ -32,7 +32,7 @@ import { LoadingTheme } from "@/styles/loading-theme";
 import type { ReportingDate } from "@/domain/calendar";
 import { feedQueryHref, isFeedDatePreset, resolveFeedDates, type FeedQuery } from "@/domain/feed-query";
 import { synchronizeFeedStatusDates } from "@/domain/feed-controls";
-import { groupFeedMatches, groupFeedMatchesByPhase, type FeedMatchGroup } from "@/domain/feed-grouping";
+import { feedDisplaySections, groupFeedMatches, groupFeedMatchesByPhase, type FeedMatchGroup } from "@/domain/feed-grouping";
 import type { FeedLifecyclePhase } from "@/domain/feed-lifecycle-phase";
 import { defaultFeedGrouping } from "@/domain/feed-grouping-preference";
 import { publicPolicy } from "@/domain/public-policy";
@@ -142,28 +142,18 @@ const FeedResults = memo(function FeedResults({ data: initial, query, today, ena
   const grouping = query.grouping ?? defaultFeedGrouping;
   const groups = useMemo(() => {
     const options = { ...grouping, locale: query.locale, markets: query.markets, gated, signedIn };
-    const relevance = exactCount === records.length ? [records] : [records.slice(0, exactCount), records.slice(exactCount)];
     let position = first;
-    return relevance.flatMap<FeedGroupEntry>((rows, index) => {
-      if (query.sort.by === "live-first") {
-        return groupFeedMatchesByPhase(rows, options).map(({ group, phase, showPhase }, groupIndex) => {
-          const entry = { group, position, phase, showPhase, won: undefined, similar: index === 1, showDivider: index === 1 && groupIndex === 0 };
-          position += group.records.length;
-          return entry;
-        });
-      }
-      const winners = rows.filter(row => row.wonPriority);
-      const remaining = winners.length ? rows.filter(row => !row.wonPriority) : rows;
-      const sections = [
-        ...groupFeedMatches(winners, options).map(group => ({ group, won: true })),
-        ...groupFeedMatches(remaining, options).map(group => ({ group, won: false })),
-      ];
-      return sections.map(({ group, won }, groupIndex) => {
-        const entry = { group, position, phase: undefined, showPhase: false, similar: index === 1, showDivider: index === 1 && groupIndex === 0, won };
+    const entries: FeedGroupEntry[] = [];
+    for (const { rows, won, similar } of feedDisplaySections(records, exactCount)) {
+      const phased = query.sort.by === "live-first" && !won;
+      const sections = phased ? groupFeedMatchesByPhase(rows, options)
+        : groupFeedMatches(rows, options).map(group => ({ group, phase: undefined, showPhase: false }));
+      for (const [index, { group, phase, showPhase }] of sections.entries()) {
+        entries.push({ group, position, phase, showPhase, won, similar, showDivider: similar && index === 0 });
         position += group.records.length;
-        return entry;
-      });
-    });
+      }
+    }
+    return entries;
   }, [exactCount, first, gated, grouping, query.locale, query.markets, query.sort.by, records, signedIn]);
   return <FeedStack $gap="sm" ref={root} tabIndex={-1} role="region" aria-label={messages.text("feed.matchList")}
     aria-busy={foreground} data-feed-pages data-first-page={view.firstPage} data-last-page={view.lastPage}>
@@ -174,6 +164,7 @@ const FeedResults = memo(function FeedResults({ data: initial, query, today, ena
         {groups.map(({ group, won, position, phase, showPhase, similar, showDivider }) => <Fragment key={`${similar}:${phase ?? won}:${group.key}`}>
           {showDivider && <MatchListDivider as="div" title={messages.text("feed.search.similar")}
             note={data.search?.exact === 0 ? messages.text("feed.search.noExact", { query: query.search }) : null} />}
+          {won && query.sort.by === "live-first" && (position === first || showDivider) && <MatchListDivider as="div" title={messages.text("slips.result.won")} />}
           {phase && showPhase && <MatchListDivider as="div" title={messages.text(`feed.phase.${phase}`)} />}
           <MatchFeedGroup group={group} locale={query.locale} phase={phase}>
             {group.records.map((fixture, index) => <li key={fixture.fixtureId}>
@@ -201,6 +192,7 @@ function searchAnnouncement(data: MatchFeedResponse, query: FeedQuery): string {
   if (data.state !== "ready" && data.state !== "insufficient-data") return messages.text(`feed.state.${data.state}`);
   const count = messages.plural("feed.matchCount", data.total);
   if (!search || search.similar === 0) return count;
+  if (data.wonFirst && search.exact > 0) return count;
   return search.exact === 0 ? `${messages.text("feed.search.noExact", { query: query.search })} ${count}`
     : `${count}. ${messages.text("feed.search.similarFrom", { position: messages.number(search.exact + 1) })}`;
 }

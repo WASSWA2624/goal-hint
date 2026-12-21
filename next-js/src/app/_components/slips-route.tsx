@@ -19,7 +19,8 @@ import { pageMetadata } from "@/server/seo/metadata";
 import { ServerThemeUntilHydrated } from "@/styles/provider";
 import { getShellInstant, PublicShell } from "./public-shell";
 import { slipConfigurationIdSchema } from "@/domain/slip-configurations";
-import { BuilderModeSwitch, TipsterManualBuilder } from "@/components/slips/tipster-manual-builder";
+import { BuilderAccess } from "@/components/slips/tipster-builder-actions";
+import { TipsterManualBuilder } from "@/components/slips/tipster-manual-builder";
 import { applyFeedPageDefaults } from "@/domain/feed-query";
 import { parseMatchFeedQuery } from "@/server/matches/feed-service";
 
@@ -73,8 +74,9 @@ export function createSlipsRoute({ read = readPublicSlipBuild, instant = getShel
         // The embedded shared feed loads after the controls mount, so search remains usable during the first read.
         const initialFeed = { data: null, error: null };
         return <PublicShell locale={locale} today={today} current="slips" app compact>
-          <BuilderModeSwitch manualSelected />
-          <TipsterManualBuilder providerOdds={providerOdds} {...(draftId ? { draftId } : {})} locale={locale} today={today} initialQuery={initialQuery} initialFeed={initialFeed} />
+          <BuilderAccess manualSelected>
+            <TipsterManualBuilder key={draftId} providerOdds={providerOdds} {...(draftId ? { draftId } : {})} locale={locale} today={today} initialQuery={initialQuery} initialFeed={initialFeed} />
+          </BuilderAccess>
         </PublicShell>;
       }
       const configurationId = slipConfigurationIdSchema.safeParse(configuration).success ? configuration as string : null;
@@ -134,11 +136,12 @@ export function createSlipsRoute({ read = readPublicSlipBuild, instant = getShel
         ...(initialMarkets ? { initialMarkets } : {}) };
       return <PublicShell showAccount locale={locale} today={today} current="slips" app compact>
         <SlipStack $builderFrame>
-          <BuilderModeSwitch manualSelected={false} />
-          <SlipBuilderChrome locale={locale} showAccount />
-          <Suspense fallback={<SlipBuilderLoading locale={locale} criteria={criteria} jointEstimates={jointEstimates} />}>
-            <ServerThemeUntilHydrated><Content draft={draft} at={at} build={!error && query.build === "1"} /></ServerThemeUntilHydrated>
-          </Suspense>
+          <BuilderAccess manualSelected={false}>
+            <SlipBuilderChrome locale={locale} showAccount />
+            <Suspense fallback={<SlipBuilderLoading locale={locale} criteria={criteria} jointEstimates={jointEstimates} />}>
+              <ServerThemeUntilHydrated><Content draft={draft} at={at} build={!error && query.build === "1"} /></ServerThemeUntilHydrated>
+            </Suspense>
+          </BuilderAccess>
         </SlipStack>
       </PublicShell>;
     },

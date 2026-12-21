@@ -39,5 +39,10 @@ export function liveClockLabel(clock: FixtureSnapshot["liveClock"], messages: Me
   const extra = phase === "extra-time" ? messages.text("match.clock.extra-timeShort") : null;
   const badgeTime = minute === null ? null : !showStoppageSeconds && stoppage ? `${digits(minute)}+${digits(stoppage)}` : visible;
   const badge = extra ? [extra, badgeTime].filter(Boolean).join(" ") : badgeTime ?? (running ? messages.text("match.status.live") : phaseLabel);
-  return { minute, visible, spoken, phaseLabel, badge, badgeTicks: minute !== null && (showStoppageSeconds || !stoppage) };
+  const slipMinute = () => reportedMinute === null ? badge : [
+    messages.text("match.status.live"), [extra, messages.text("match.clock.slipMinute", {
+      minute: messages.number(reportedMinute) + (reportedStoppage ? "+" + messages.number(reportedStoppage) : ""),
+    })].filter(Boolean).join(" "),
+  ].join(" \u00b7 ");
+  return { minute, visible, spoken, phaseLabel, badge, slipMinute, badgeTicks: minute !== null && (showStoppageSeconds || !stoppage) };
 }

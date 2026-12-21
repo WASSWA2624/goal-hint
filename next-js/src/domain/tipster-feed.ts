@@ -62,7 +62,7 @@ export function tipsterFeedCriteria(values: Record<string, string | string[] | u
       dates = { from: range.startDate, to: range.endDate };
     } catch { /* An invalid date never implies today. */ }
   }
-  return { query, sort, status, filters, dates };
+  return { query, sort, status, filters, dates: values.period === "all" || values.from !== undefined ? dates : undefined };
 }
 
 export function tipsterRating(won: number, lost: number): number | null {

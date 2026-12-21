@@ -30,10 +30,10 @@ export class BestSlipsQueryError extends Error {
 }
 const fail = (code: BestSlipsQueryError["code"]): never => { throw new BestSlipsQueryError(code); };
 const todayDefaultStatus = "pending";
-export const defaultBestSlipsQuery = (wonFirst = false): BestSlipsQuery => ({ period: "today", status: wonFirst ? "all" : todayDefaultStatus, oddsBand: defaultBestSlipsBrowseBand, page: 1 });
+export const defaultBestSlipsQuery = (): BestSlipsQuery => ({ period: "today", status: "all", oddsBand: defaultBestSlipsBrowseBand, page: 1 });
 
 export function defaultBestSlipsStatus({ period, from }: { period: BestSlipsPeriod; from?: string }, today: ReportingDate, wonFirst = false): BestSlipsStatus {
-  return wonFirst || period === "yesterday" || period === "all" || period.startsWith("last") || period === "custom" && !!from && from < today
+  return wonFirst || period === "today" || period === "yesterday" || period === "all" || period.startsWith("last") || period === "custom" && !!from && from < today
     ? "all" : todayDefaultStatus;
 }
 
@@ -84,8 +84,8 @@ export function parseBestSlipsCursor(value: string): Readonly<{ day: ReportingDa
   const rank = parseBestSlipPublicRank(match[2]!);
   if (rank === null) return fail("invalid-query");
   if (match[4]) {
-    if (match[3] !== "ordered" || match[4] < day) return fail("invalid-query");
-    try { return { day, rank, phase: "ordered", anchor: parseReportingDate(match[4]) }; }
+    if (!match[3] || match[4] < day) return fail("invalid-query");
+    try { return { day, rank, phase: match[3] as "ordered" | "won" | "rest", anchor: parseReportingDate(match[4]) }; }
     catch { return fail("invalid-query"); }
   }
   return { day, rank, ...(match[3] && { phase: match[3] as "won" | "rest" | "ordered" }) };

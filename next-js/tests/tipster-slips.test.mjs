@@ -92,7 +92,7 @@ test('Manual Build selected rows use the shared numbered slip templates', async 
   assert.match(currentSlip, /Change/u);
   assert.match(currentSlip, /Remove/u);
   assert.match(currentSlip, /showProbability=\{false\}/u);
-  assert.ok(currentSlip.indexOf('data-slip-selections') < currentSlip.indexOf('<DraftActionRow>'),
+  assert.ok(currentSlip.indexOf('data-slip-selections') < currentSlip.indexOf('{actions}'),
     'Save draft and Publish remain after the expanded selection rows');
   assert.match(builder, /\{picks\.length > 0 && <div data-manual-current-slip>/u,
     'the current-slip card is absent until at least one selection exists');
@@ -133,7 +133,7 @@ test('Tipster feed ranks older live slips before slicing, counts the cohort and 
   const now = Date.parse('2026-12-20T20:00:00Z');
   let where;
   const rows = Array.from({ length: 22 }, (_, id) => ({
-    id: String(id), code: 'TS' + String(id).padStart(16, '0'), profileId: 'tipster', purchases: [],
+    id: String(id), code: 'TS' + String(id).padStart(16, '0'), profileId: 'tipster', purchases: [], createdAt: new Date(now - (id + 1) * 86400000),
     profile: { accountId: 'owner', publicIdentity: { publicId: 'AA0001' }, createdAt: new Date(now - 864000000),
       application: { nickname: 'One' } },
     publication: { publishedAt: new Date(now - (id + 1) * 86400000), totalOdds: 3, priceUgx: 500, selectionCount: id === 21 ? 2 : 1 },
@@ -164,7 +164,10 @@ test('Tipster feed ranks older live slips before slicing, counts the cohort and 
   assert.equal(new Set([...first.slips, ...more.slips].map(item => item.code)).size, 22);
   assert.equal((await service.publicFeed({ sort: 'recent' })).slips[0].code, rows[0].code);
   legs[21].fixture = { status: 'finished-regulation', regulationHome: 0, regulationAway: 1, regulationVerifiedAt: new Date(now) };
-  const refreshed = await service.publicFeed({ limit: 40 });
+  const today = await service.publicFeed({ limit: 40 });
+  assert.equal(today.statistics.total, 21);
+  assert.equal(today.statistics.lost, 0);
+  const refreshed = await service.publicFeed({ limit: 40, allDates: true });
   assert.equal(refreshed.slips.at(-1).status, 'lost');
   assert.equal(refreshed.statistics.lost, 1);
   assert.equal(refreshed.statistics.pending, 21);
@@ -175,6 +178,16 @@ test('Tipster feed ranks older live slips before slicing, counts the cohort and 
   });
   assert.equal(filtered.statistics.total, 22);
   assert.equal(filtered.slips.length, 1);
+  rows[20].createdAt = new Date('2026-12-19T21:00Z');
+  legs[20].fixture = { ...legs[21].fixture, regulationHome: 2 };
+  for (const sort of ['live-first', 'recent', 'highest-odds', 'price-low', 'win-rate']) {
+    const ordered = await service.publicFeed({ sort, limit: 40 });
+    const priority = await service.publicFeed({ sort, wonFirst: true, limit: 40 });
+    assert.equal(priority.statistics.won, 1);
+    assert.equal(priority.slips[0].code, rows[20].code);
+    assert.deepEqual(priority.slips.slice(1), ordered.slips.filter(card => card.status !== 'won'));
+    assert.deepEqual((await service.publicFeed({ sort, wonFirst: true, status: 'pending', limit: 40 })).slips, priority.slips.slice(1));
+  }
 });
 
 test("saved Tipster links restore explicit dates and criteria without a creation-day default", () => {

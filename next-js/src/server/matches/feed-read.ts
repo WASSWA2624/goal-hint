@@ -158,7 +158,7 @@ type FeedSearchTerms = readonly [exact: Prisma.Sql, coveredWords: Prisma.Sql, re
 
 export function feedFixtureOrder(query: FeedQuery, kickoff: Prisma.Sql, status: Prisma.Sql, probability: Prisma.Sql,
   search: FeedSearchTerms | null, kickoffInMilliseconds = false, won?: Prisma.Sql) {
-  const priority = won ? Prisma.sql`${won} DESC,` : Prisma.empty;
+  const priority = won ? Prisma.sql`${won} DESC, ` : Prisma.empty;
   const descending = query.sort.direction === "desc";
   if (query.sort.by !== "live-first") {
     const direction = descending ? Prisma.sql`DESC` : Prisma.sql`ASC`;
@@ -167,7 +167,7 @@ export function feedFixtureOrder(query: FeedQuery, kickoff: Prisma.Sql, status: 
       : Prisma.sql`${kickoff} ${direction}, f.id ${direction}`;
     const exact = search ? Prisma.sql`${search[0]} DESC,` : Prisma.empty;
     const relevance = search ? Prisma.sql`${search[1]} DESC,${search[2]} DESC,` : Prisma.empty;
-    return { columns: Prisma.empty, joins: Prisma.empty, order: Prisma.sql`${exact} ${priority} ${relevance} ${order}` };
+    return { columns: Prisma.empty, joins: Prisma.empty, order: Prisma.sql`${priority}${exact} ${relevance} ${order}` };
   }
 
   const phase = Prisma.sql`CASE
@@ -177,15 +177,14 @@ export function feedFixtureOrder(query: FeedQuery, kickoff: Prisma.Sql, status: 
   const kickoffMs = kickoffInMilliseconds ? kickoff : Prisma.sql`TIMESTAMPDIFF(MICROSECOND,'1970-01-01',${kickoff})/1000`;
   const finalAt = Prisma.sql`CASE WHEN ${status} IN (${Prisma.join(completedFixtureStatuses)})
     THEN TIMESTAMPDIFF(MICROSECOND,'1970-01-01',feedResultState.firstFinalAt)/1000 END`;
-  // Search keeps exact and similar results apart. Neither relevance nor a
-  // shared kickoff can move a terminal fixture ahead of the active phase.
+  // Exact search and phase ordering are retained inside each result partition.
   const exact = search?.[0];
   const exactOrder = exact ? Prisma.sql`${exact} DESC,` : Prisma.empty;
   const relevance = search ? Prisma.sql`${search[1]} DESC,${search[2]} DESC,` : Prisma.empty;
   return {
     columns: Prisma.sql`,${phase} AS feedGroupCategory`,
     joins: Prisma.sql`LEFT JOIN FixtureResultState feedResultState ON feedResultState.fixtureId=f.id`,
-    order: Prisma.sql`${exactOrder} feedGroupCategory ASC,
+    order: Prisma.sql`${priority}${exactOrder} feedGroupCategory ASC,
       CASE WHEN feedGroupCategory=2 THEN COALESCE(${finalAt},${kickoffMs}) END DESC,
       ${kickoff} IS NULL ASC, ${kickoff} ASC, ${relevance}
       CASE WHEN (${status}='live' AND f.providerStatus IN ('INT','SUSP'))

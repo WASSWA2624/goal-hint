@@ -32,14 +32,13 @@ const OddsBandSelector = styled.div`
   [data-mobile-odds-band] [data-control-field] > [data-select-trigger] > [data-select-label] { padding-inline: 0; }
   ${media.belowDesktop} {
     [data-desktop-odds-bands] { display: none; }
-    [data-mobile-odds-band] { display: block; inline-size: var(--gh-size-22); }
+    [data-mobile-odds-band] { display: block; inline-size: 100%; }
     [data-mobile-odds-band] select, [data-mobile-odds-band] [data-select-trigger] {
       padding-inline-start: var(--gh-spacing-1_5); padding-inline-end: var(--gh-spacing-1_5); gap: var(--gh-spacing-1);
     }
     [data-mobile-odds-band] [data-select-label] { white-space: nowrap; }
-    &[data-flex-odds] [data-mobile-odds-band] { inline-size: 100%; }
-    &[data-flex-odds] [data-select-trigger] > [data-select-label] { max-inline-size: calc(100% - var(--gh-size-3)); }
-    &[data-flex-odds] [data-select-options] > li > span { white-space: nowrap; }
+    [data-select-trigger] > [data-select-label] { inset-inline-start: var(--gh-spacing-1); max-inline-size: calc(100% - var(--gh-spacing-2)); }
+    [data-select-options] > li > span { white-space: nowrap; }
   }
 `;
 
@@ -160,14 +159,14 @@ export function BestSlipsFilters({ query, appliedQuery = query, today, locale, b
       onResult={(result) => onChange(selectSlipSummaryResult(appliedQuery, result ?? "all"))}
       disabled={busy}
       resultAttributes={(result) => ({ "data-slip-result": result ?? "all" })} />
-    <DateStrip locale={locale} today={today} {...bounds} label={m.text("bestSlips.filters.dateLabel")} compactControls flexLeading={ordinary}
-      leadingControl={<OddsBandSelector data-flex-odds={ordinary ? "" : undefined}>
+    <DateStrip locale={locale} today={today} {...bounds} label={m.text("bestSlips.filters.dateLabel")} compactControls flexLeading
+      leadingControl={<OddsBandSelector>
         <OddsBandButtons role="group" aria-label={m.text("bestSlips.filters.oddsRange")} data-best-slips-odds-bands data-desktop-odds-bands>
           {browsableBestSlipOddsBands.map(({ id, label }) => <FilterButton key={id} type="button" disabled={busy}
             aria-pressed={(appliedQuery.oddsBand ?? defaultBestSlipsBrowseBand) === id} onClick={() => selectBand(id)}>{label}</FilterButton>)}
         </OddsBandButtons>
         <div data-mobile-odds-band>
-          <SelectInput label={ordinary ? m.text("bestSlips.filters.mobileOddsRange") : m.text("bestSlips.filters.oddsRange")} aria-label={ordinary ? m.text("bestSlips.filters.mobileOddsRange") : m.text("bestSlips.filters.oddsRange")} fitOptions={ordinary} name="oddsBand"
+          <SelectInput label={ordinary ? m.text("bestSlips.filters.mobileOddsRange") : m.text("bestSlips.filters.oddsRange")} aria-label={ordinary ? m.text("bestSlips.filters.mobileOddsRange") : m.text("bestSlips.filters.oddsRange")} fitOptions name="oddsBand"
             value={appliedQuery.oddsBand ?? defaultBestSlipsBrowseBand} disabled={busy}
             onChange={event => selectBand(event.currentTarget.value as BestSlipsBrowseBand)}>
             {browsableBestSlipOddsBands.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
@@ -198,7 +197,7 @@ export function BestSlipsFilters({ query, appliedQuery = query, today, locale, b
     </AppliedSummary>
     {open && <FiltersDialog id={dialogId} open={open} locale={locale}
       onApply={applyFilters} onCancel={closeFilters} applyDisabled={busy || !compiled} applyError={applyError}
-      onReset={() => { setDraft(filterDraft(defaultBestSlipsQuery(wonFirst), today, wonFirst)); setResetKey(key => key + 1); }}
+      onReset={() => { setDraft(filterDraft(defaultBestSlipsQuery(), today, wonFirst)); setResetKey(key => key + 1); }}
       closeLabel={m.text("filters.close")}>
       <FilterDialogContent data-best-slips-dialog-fields>
         <FilterDialogSection><FilterFieldRow>

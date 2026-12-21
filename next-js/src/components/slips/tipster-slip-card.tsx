@@ -56,6 +56,7 @@ const Performance = styled.div`
   > span { display: inline-flex; gap: var(--gh-spacing-0_5); align-items: center; }
 `;
 const Actions = styled.div`
+  > [data-slip-login] { inline-size: 100%; text-align: center; justify-content: center; white-space: normal; }
   display: flex; justify-content: flex-end; gap: var(--gh-spacing-1); padding: var(--gh-spacing-1) var(--gh-spacing-1_5);
   @media (max-width: ${({ theme }) => theme.viewport[40]}) { > :is(button, a) { flex: 1; } }
 `;
@@ -173,8 +174,8 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
   const action = card.locked
     ? signedIn && (card.purchaseRequired || review) ? <Button type="button" disabled={busy} onClick={() => void openPayment()}>
       <LockIcon />{review ? "Payment Under Review" : "Unlock Slip – " + money(card.priceUgx)}</Button>
-      : <ButtonLink href={memberAuthPath("login", shareHref)}><LockIcon />{messages.text(card.priceUgx
-        ? "tipsterSlips.loginToUnlock" : "tipsterSlips.loginToViewFree")}</ButtonLink>
+      : <ButtonLink data-slip-login={card.priceUgx ? "" : undefined} href={memberAuthPath("login", shareHref)}><LockIcon />{messages.text(card.priceUgx
+        ? "paywall.signInToUnlock.slip" : "tipsterSlips.loginToViewFree")}</ButtonLink>
     : card.canManageCodes ? <Button type="button" variant="secondary" aria-label={manageCodesLabel} disabled={loading} onClick={() => void openCodes("manage")}>Betting Company Codes</Button>
       : bookingCount > 0 ? <Button type="button" variant="secondary" disabled={loading} onClick={() => void openCodes("copy")}>Copy Slip Codes</Button> : null;
   const { performance } = card;

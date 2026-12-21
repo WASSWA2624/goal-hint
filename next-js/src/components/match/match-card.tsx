@@ -794,7 +794,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
       awayTeam={{ name: fixture.awayTeam.name, logoUrl: isSafeRemoteImageUrl(fixture.awayTeam.logoUrl) ? fixture.awayTeam.logoUrl : null }}
       competition={{ name: fixture.competition.name, country: fixture.competition.country,
         logoUrl: fixture.competition.logoUrl, countryFlagUrl: flagUrl }}
-      status={fixture.status} score={showScore || snapshotPick ? score : null} shootout={shootout} liveClock={offline ? null : fixture.liveClock ?? null}
+      slipClock={!!accessReturnTo} status={fixture.status} score={showScore || snapshotPick ? score : null} shootout={shootout} liveClock={offline ? null : fixture.liveClock ?? null}
       regulationOnly={regulationOnly} compactMatch={phoneFeed} {...(scoreDescription ? { scoreDescription } : {})}
       outcome={offline ? "unavailable" : outcome} awaitingResult={awaitingResult} kickoffPassed={kickoffPassed} headingLevel={headingLevel} pickState={pickState}
       exactSettlement={exactSettlement}
@@ -919,7 +919,7 @@ function MatchCardView({ fixture, gated: requiresAccess = false, analysisSlug, a
     {unlockAction && <MobileUnlockArea data-mobile-unlock-area>{unlockAction}</MobileUnlockArea>}
     <Result data-result-badge={offline ? "saved" : result} data-stack-result
       data-live-minute={clock ? clock.minute ?? "" : undefined}>
-      {statusAction ? <StatusAction data-match-status-action>{statusAction}</StatusAction> : <MatchStatus status={fixture.status} outcome={outcome} messages={messages} snapshot={snapshotPick !== undefined} offline={offline}
+      {statusAction ? <StatusAction data-match-status-action>{statusAction}</StatusAction> : <MatchStatus slipClock={!!accessReturnTo} status={fixture.status} outcome={outcome} messages={messages} snapshot={snapshotPick !== undefined} offline={offline}
         liveClock={fixture.liveClock ?? null} awaitingResult={awaitingResult} kickoffPassed={kickoffPassed} compactMatch={phoneFeed}
         regulationOnly={regulationOnly} exactSettlement={exactSettlement} fullExtraTimeLabel={groupedFeed} />}
     </Result>

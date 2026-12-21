@@ -12,7 +12,7 @@ const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const at = z.number().int();
 const page = count.min(1).max(feedQueryRules.maximumPage);
 const pageLink = z.string().max(4096).startsWith("/api/matches?").nullable();
-const recordFields = { wonPriority: z.literal(true).optional(), cycle: fixtureCycleSchema.nullable(),
+const recordFields = { similarMatch: z.boolean().optional(), wonPriority: z.literal(true).optional(), cycle: fixtureCycleSchema.nullable(),
   unavailableMarkets: z.array(unavailableMarketSchema).max(4), update: fixtureUpdateSchema,
   availabilityMessage: z.string().max(256).nullable(), scorePeriod: z.enum(["regulation", "live"]).nullable(),
   /** Prices for the published picks (052); empty while odds display rights are not recorded. */

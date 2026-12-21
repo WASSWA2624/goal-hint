@@ -5,6 +5,18 @@ import { createMessages } from "../src/i18n/messages.ts";
 
 const messages = createMessages("en");
 
+test("slip badges use reported minutes only, normalize added time and respect interruptions", () => {
+  const label = (phase, minute, stoppageMinutes = null) =>
+    liveClockLabel({ phase, minute, stoppageMinutes, observedAt: 0 }, messages, 180000, true).slipMinute();
+  assert.equal(label("second-half", 63), "Live · 63 min");
+  assert.equal(label("first-half", 47), "Live · 45+2 min");
+  assert.equal(label("second-half", 90, 4), "Live · 90+4 min");
+  assert.equal(label("in-play", null), "Live");
+  for (const phase of ["half-time", "break", "interrupted", "suspended", "penalties"]) {
+    assert.equal(label(phase, 63), messages.text("match.clock." + phase));
+  }
+});
+
 test("football clocks retain minute zero, both stoppage periods and extra time", () => {
   for (const [phase, minute, stoppageMinutes, badge] of [
     ["first-half", 0, null, "00:00"], ["first-half", 45, 2, "47:00"],

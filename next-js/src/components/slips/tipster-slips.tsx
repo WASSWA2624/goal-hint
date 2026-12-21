@@ -6,8 +6,7 @@ import { Button, SelectInput } from "@/components/ui/controls";
 import { DateStrip } from "@/components/match/feed-dates";
 import { AppBrandBar } from "@/components/navigation/app-brand-bar";
 import { AppLoading } from "@/components/navigation/navigation-progress";
-import { FilterDialogTrigger } from "@/components/ui/filter-dialog-trigger";
-import { useDesktopLayout } from "@/components/ui/use-desktop-layout";
+import { overnightRefreshInterval } from "@/domain/best-slip-publication-hour";
 import { media } from "@/styles/theme";
 import { useMobileScreenRefresh } from "@/components/navigation/mobile-refresh";
 import { SearchBar } from "@/components/ui/search-bar";
@@ -27,16 +26,15 @@ import { TipsterSlipCard, readTipsterSlip, type TipsterCardData } from "./tipste
 import { getMemberSessionSnapshot, getServerMemberSessionSnapshot, subscribeMemberSession } from "@/components/members/member-session";
 import { useOrdinarySlipView } from "./use-ordinary-slip-view";
 
-type Result = { leagues: MatchFeedResponse["leagues"]; slips: TipsterCardData[]; statistics: PerformanceSummaryCounts; nextCursor: string | null; signedIn: boolean };
+type Result = { today: ReportingDate; leagues: MatchFeedResponse["leagues"]; slips: TipsterCardData[]; statistics: PerformanceSummaryCounts; nextCursor: string | null; signedIn: boolean };
 
 const SortControl = styled.div`
-  inline-size: min(100%, var(--gh-size-48)); min-inline-size: 0;
-  &[data-flex-sort] { inline-size: 100%; }
-  ${media.desktop} { flex: none; inline-size: var(--gh-size-48); }
+  min-inline-size: 0;
   select, option { white-space: nowrap; }
 `;
 
 const TipsterControls = styled(FiltersPanel)`
+  && [data-compact-date-controls] { grid-template-columns: minmax(0, 1fr) auto; }
   ${media.desktop} {
     [data-compact-date-controls] { gap: var(--gh-spacing-1_5); }
     && [data-compact-date-controls] > [data-date-strip-leading] { margin-block-start: 0; }
@@ -46,8 +44,8 @@ const TipsterControls = styled(FiltersPanel)`
 export function SlipSourceSwitch({ tipsterSelected, locale = "en" }: { tipsterSelected: boolean; locale?: string }) {
   const root = bestSlipsHref(locale);
   return <UnderlinedTabs label="Slip source" tabs={[
-    { href: root + "?source=tipster", label: "Tipster Slips", active: tipsterSelected },
     { href: root + "?source=goalhint", label: "Goal Hint Slips", active: !tipsterSelected },
+    { href: root + "?source=tipster", label: "Tipster Slips", active: tipsterSelected },
   ]} />;
 }
 
@@ -56,7 +54,6 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, locale, t
   initialCode?: string; initialTipsterId?: TipsterId; locale: string; today: ReportingDate;
 }) {
   const [query, setQuery] = useState(initialTipsterId ?? initial.query), [search, setSearch] = useState(initialTipsterId ?? initial.query);
-  const desktop = useDesktopLayout();
   const [dates, setDates] = useState(initial.dates);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [unavailable, setUnavailable] = useState<string | null>(null);
@@ -81,32 +78,48 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, locale, t
     return () => clearTimeout(timer);
   }, [query]);
 
-  const parameters = new URLSearchParams({ q: search, ...dates, sort, status, filters: JSON.stringify(filters) }).toString();
+  const parameters = new URLSearchParams({ q: search, ...dates, ...(dates === null && { period: "all" }), sort, status, filters: JSON.stringify(filters) }).toString();
   useEffect(() => {
     const active = new AbortController();
     request.current?.abort(); request.current = active;
+    let reading = false;
     async function read(quiet: boolean) {
+      if (reading || request.current !== active) return;
+      reading = true;
       if (!quiet) { setPending(true); setAppending(false); setError(null); setAppendFailed(false); }
       try {
         const params = new URLSearchParams(parameters);
-        const count = loaded.current.parameters === parameters ? Math.min(120, loaded.current.count) : 0;
-        if (count > tipsterFeedPageSize) params.set("limit", String(count));
-        const response = await fetch("/api/tipster-slips?" + params, { cache: "no-store", signal: active.signal });
-        if (!response.ok) throw new Error("Tipster slips are temporarily unavailable.");
-        const data = await response.json() as Result;
+        const count = loaded.current.parameters === parameters ? loaded.current.count : 0;
+        const slips: TipsterCardData[] = [];
+        let data: Result;
+        do {
+          params.set("limit", String(Math.min(120, Math.max(tipsterFeedPageSize, count - slips.length))));
+          const response = await fetch("/api/tipster-slips?" + params, { cache: "no-store", signal: active.signal });
+          if (!response.ok) throw new Error("Tipster slips are temporarily unavailable.");
+          data = await response.json() as Result;
+          slips.push(...data.slips);
+          if (data.nextCursor) params.set("before", data.nextCursor);
+        } while (data.nextCursor && data.slips.length && slips.length < count);
         if (!active.signal.aborted && request.current === active) {
-          loaded.current = { parameters, count: data.slips.length };
-          setResult({ identity, data });
+          loaded.current = { parameters, count: slips.length };
+          setResult({ identity, data: { ...data, slips } });
         }
       } catch (issue) {
         if (!quiet && !active.signal.aborted) setError(issue instanceof Error ? issue.message : "Unable to load Tipster slips.");
-      } finally { if (!quiet && !active.signal.aborted) setPending(false); }
+      } finally { reading = false; if (!quiet && !active.signal.aborted) setPending(false); }
     }
     const timer = setTimeout(() => void read(false), 0);
-    const poll = setInterval(() => {
-      if (!document.hidden && request.current === active && loaded.current.count <= 120) void read(true);
-    }, 60_000);
-    return () => { clearTimeout(timer); clearInterval(poll); request.current?.abort(); active.abort(); };
+    const resume = () => { if (!document.hidden) void read(true); };
+    let poll: ReturnType<typeof setTimeout>;
+    const schedule = () => { poll = setTimeout(() => { resume(); schedule(); }, overnightRefreshInterval(Date.now(), 60_000)); };
+    schedule();
+    window.addEventListener("focus", resume);
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      window.removeEventListener("focus", resume);
+      document.removeEventListener("visibilitychange", resume);
+      clearTimeout(timer); clearTimeout(poll); request.current?.abort(); active.abort();
+    };
   }, [parameters, revision, identity]);
 
   useEffect(() => {
@@ -142,7 +155,7 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, locale, t
   }
 
   const cards = page?.slips ?? [];
-  const showShared = filterCount === 0 && search === (initialTipsterId ?? "") && !dates;
+  const showShared = filterCount === 0 && search === (initialTipsterId ?? "") && dates === undefined;
   const normal = initialCode && showShared ? cards.filter(card => card.code !== initialCode) : cards;
   const visible = shared && showShared ? [shared, ...normal] : normal;
   const target = showShared ? shared?.code : undefined;
@@ -153,7 +166,8 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, locale, t
     focusTarget.current?.scrollIntoView({ block: "center" });
   }, [target]);
   useMobileScreenRefresh({ refresh, blocked: pending || appending });
-  const sortControl = <SortControl data-flex-sort={!desktop && ordinary ? "" : undefined}>
+  const day = page?.today ?? today;
+  const sortControl = <SortControl>
     <SelectInput label="Sort slips" fitOptions value={sort} onChange={event => setSort(event.target.value)}>
       <option value="live-first">Live first</option><option value="recent">Most recent</option>
       <option value="win-rate">Tipster win rate</option><option value="price-low">Price: low to high</option>
@@ -162,7 +176,7 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, locale, t
   </SortControl>;
   const searchBar = <SearchBar label="Search tipster or slip" value={query} onChange={event => setQuery(event.target.value)}
     submitLabel="Search" onSearch={() => { if (query === search) refresh(); else setSearch(query); }}
-    {...(!desktop && { filters: { label: "Filters", dialogId, open: filterOpen, onOpen: () => setFilterOpen(true), count: filterCount, showLabel: true } })} />;
+    filters={{ label: "Filters", dialogId, open: filterOpen, onOpen: () => setFilterOpen(true), count: filterCount, showLabel: true }} />;
   return <SlipStack data-tipster-slips data-best-slips-page aria-busy={pending || appending || undefined}>
     <AppBrandBar locale={locale} />
     <AppLoading active={pending || appending} />
@@ -170,12 +184,11 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, locale, t
       <PerformanceSummary locale={locale} kind="slips" counts={page?.statistics ?? null} compactHeader showHeader={false} slipBrowseRates={ordinary}
         showPricedFallbacks={false} showCoverage={false} activeResult={status === "all" ? undefined : status}
         onResult={result => setStatus(result ?? "all")} />
-      <DateStrip locale={locale} today={today} from={dates?.from ?? null} to={dates?.to ?? null} compactControls flexLeading={ordinary}
+      <DateStrip locale={locale} today={day} from={dates === undefined ? day : dates?.from ?? null}
+        to={dates === undefined ? day : dates?.to ?? null} compactControls flexLeading
         label="Match kick-off dates" onDatesChange={(from, to) => setDates({ from, to })} onClearDates={() => setDates(null)}
-        leadingControl={desktop ? searchBar : ordinary ? sortControl : null}
-        filters={desktop ? <>{sortControl}<FilterDialogTrigger dialogId={dialogId} open={filterOpen} count={filterCount}
-          onClick={() => setFilterOpen(true)}>Filters</FilterDialogTrigger></> : ordinary ? null : sortControl} />
-      {!desktop && searchBar}
+        leadingControl={sortControl} filters={null} />
+      {searchBar}
     </TipsterControls>
     {filterOpen && <TipsterFeedFilters id={dialogId} leagues={page?.leagues ?? []} locale={locale} value={filters} status={status} onClose={() => setFilterOpen(false)}
       onApply={(value, nextStatus) => { setFilters(value); setStatus(nextStatus); setFilterOpen(false); }} />}

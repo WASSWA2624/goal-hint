@@ -1,3 +1,4 @@
+import type { InstantWindow } from "./calendar.ts";
 import { isPlayedFinalStatus } from "./market-settlement.ts";
 import type { SlipResultView } from "./slip-snapshot.ts";
 import type { BuiltSlip } from "./slip-builder.ts";
@@ -24,4 +25,13 @@ export function slipStatus(slip: BuiltSlip, states: readonly SlipMatchState[] = 
 /** Pending is the filter/count umbrella for every unsettled progress state. */
 export function slipStatusCategory(status: SlipStatus): "won" | "lost" | "pending" | "void" | "cancelled" {
   return status === "not-started" || status === "in-progress" ? "pending" : status;
+}
+
+/** Today follows creation, while unfinished older slips remain visible until settlement. */
+export function inTodaySlips(createdAt: number, status: SlipStatus, day: InstantWindow) {
+  return createdAt < day.endExclusive && (createdAt >= day.startInclusive || slipStatusCategory(status) === "pending");
+}
+
+export function compareSlipWins(left: SlipStatus, right: SlipStatus) {
+  return Number(right === "won") - Number(left === "won");
 }

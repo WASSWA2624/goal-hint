@@ -10,7 +10,6 @@ import { redirect } from "next/navigation";
 import { BestSlipsQueryError, parseBestSlipsQuery, type BestSlipsQuery } from "@/domain/best-slips-query";
 import { prefersWonFirst } from "@/domain/paywall";
 import { getReportingDate, type ReportingDate } from "@/domain/calendar";
-import { goalHintBusinessDay } from "@/domain/best-slip-publication-hour";
 import { bestSlipsHref } from "@/domain/navigation";
 import { emptySlipBrowsePage } from "@/domain/slip-browse-window";
 import { createMessages } from "@/i18n/messages";
@@ -63,7 +62,7 @@ export function createBestSlipsRoute({ read = readBestSlipsBrowseSnapshot, acces
             {...(tipsterId ? { initialTipsterId: tipsterId } : {})} />
         </PublicShell>;
       }
-      const today = goalHintBusinessDay(instant);
+      const today = civilToday;
       const viewer = await timedRequestPhase("access", access).catch(() => ({ tier: "free", signedIn: false, mode: "free" } as const));
       let query: BestSlipsQuery;
       try {

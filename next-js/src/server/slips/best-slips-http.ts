@@ -5,7 +5,7 @@ import { timedRequestPhase } from "../http/request-timing.ts";
 import { privateMatchHeaders } from "../matches/public-http.ts";
 import { viewerContentAccessFromRequest } from "../members/viewer-access.ts";
 import { BestSlipsQueryError, parseBestSlipsQuery, parseBestSlipsWindow } from "../../domain/best-slips-query.ts";
-import { goalHintBusinessDay } from "../../domain/best-slip-publication-hour.ts";
+import { getReportingDate, utcInstantFromEpochMilliseconds } from "../../domain/calendar.ts";
 import { matchFeedRules } from "../../domain/match-feed-rules.ts";
 import { readBestSlipsBrowseSnapshot, readBestSlipsBrowseWindowSnapshot } from "./best-slips-browse.ts";
 import { gateBestSlips } from "./slip-preview.ts";
@@ -15,7 +15,7 @@ export function createBestSlipsHandler({ snapshot = readBestSlipsBrowseSnapshot,
   return async (request: Request) => {
     try {
       const parameters = new URL(request.url).searchParams;
-      const query = parseBestSlipsQuery(parameters, goalHintBusinessDay(now()), "all");
+      const query = parseBestSlipsQuery(parameters, getReportingDate(utcInstantFromEpochMilliseconds(now())), "all");
       const through = parameters.getAll("through"), known = parameters.getAll("knownVersion");
       if (through.length > 1 || known.length > 1 || known.length && !through.length) throw new BestSlipsQueryError("invalid-query");
       const window = through.length ? parseBestSlipsWindow(query, through[0]!, known[0]) : undefined;

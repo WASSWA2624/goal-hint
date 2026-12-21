@@ -15,12 +15,13 @@ import { bestSlipsQueryRules, matchesBestSlipsRanges, matchesBestSlipsStatus, pa
   resolveBestSlipsDates, serializeBestSlipsQuery, type BestSlipsQuery, type BestSlipsWindow } from "../../domain/best-slips-query.ts";
 import type { ReportingDate } from "../../domain/calendar.ts";
 import { bestSlipActivePublicationDays, bestSlipAppendBatchSize, bestSlipFixtureInterval, bestSlipFixtureWindow, bestSlipKickoffBufferMs,
-  bestSlipPublicationHour, bestSlipPublicationIntervalMs, goalHintBusinessDay, rollingStagedSlipKickoffAnchor, rollingStagedSlipPlanVersion,
+  bestSlipPublicationHour, bestSlipPublicationIntervalMs, rollingStagedSlipKickoffAnchor, rollingStagedSlipPlanVersion,
   scheduledBestSlipDays, stagedBestSlipBandCapacity, stagedSlipKickoffAnchor } from "../../domain/best-slip-publication-hour.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
 import { publishedSlipRules, type PublishedSlipHistory, type PublishedSlipHistoryQuery } from "../../domain/published-slips.ts";
 import { completedSlipFixtureIds, indexSlipResults, slipCompleted, slipSnapshotOutcome, slipSnapshotStatus, slipSnapshotSchema, slipResultView, type SlipResult } from "../../domain/slip-snapshot.ts";
-import { slipStatusCategory } from "../../domain/slip-status.ts";
+import { playedFinalFixtureStatuses } from "../../domain/market-settlement.ts";
+import { compareSlipWins, inTodaySlips, slipStatusCategory } from "../../domain/slip-status.ts";
 import { predictionResults } from "../../domain/performance-summary.ts";
 import { summarizeSlipPerformance } from "../../domain/slip-performance.ts";
 import { slipMatchStatesFromResults } from "../../domain/slip-match-state.ts";
@@ -644,7 +645,20 @@ export function createPublishedSlips(database: DatabaseRuntime, {
       });
     },
     async browse(input: BestSlipsQuery, today: ReportingDate, completedOnly = false, wonFirst?: boolean): Promise<BestSlipsResult> {
-      return (await store.browseWindow(input, today, completedOnly, undefined, wonFirst)).pages[0]!;
+      const page = async (query: BestSlipsQuery) => (await store.browseWindow(query, today, completedOnly, undefined, wonFirst)).pages[0]!;
+      const first = await page(input);
+      if (!wonFirst || input.period !== "all" || input.status !== "all" || first.slips.length || !first.browse?.nextCursor) return first;
+
+      // An empty winning pass is an internal archive boundary, not an empty result for the viewer.
+      let result = first;
+      const visited = new Set<string>();
+      while (!result.slips.length && result.browse?.nextCursor) {
+        const cursor = result.browse.nextCursor;
+        if (visited.has(cursor)) return fail("unavailable");
+        visited.add(cursor);
+        result = await page({ ...input, cursor });
+      }
+      return result.browse ? { ...result, browse: { ...result.browse, query: first.browse.query } } : result;
     },
     /** Apply the same original-cycle adjudication to every requested page in one snapshot. */
     async browseWindow(input: BestSlipsQuery, today: ReportingDate, completedOnly = false,
@@ -654,42 +668,39 @@ export function createPublishedSlips(database: DatabaseRuntime, {
       const through = requested?.through ?? query.page;
       const cursor = query.cursor === undefined ? null : parseBestSlipsCursor(query.cursor), allDates = query.period === "all";
       const kickoffOrder = wonFirst !== undefined;
-      // Only legacy links finish the old two-pass archive. All viewers now see open slips first.
-      const archivePhase = wonFirst && query.status === "all" && (cursor?.phase === "won" || cursor?.phase === "rest")
-        ? cursor.phase : "ordered";
-      const orderedCursor = kickoffOrder && cursor?.phase === archivePhase ? cursor : null;
+      const prioritize = wonFirst && query.status === "all";
+      const orderedCursor = kickoffOrder ? cursor : null;
       const dailyView = dates.from !== null && dates.from === dates.to;
       const fixtureWindow = dates.from && dates.to && query.period !== "today" && kickoffOrder
         ? validateReportingDateRange(dates.from, dates.to, bestSlipsQueryRules.maximumDays).window : null;
-      const previousDay = query.period === "today" && !completedOnly ? addReportingDays(today, -1) : undefined;
+      const rolling = query.period === "today" && !completedOnly ? getReportingDayBounds(today) : null;
       return database.transaction((tx) => timedRequestPhase("archive-snapshot", async () => {
-        const archiveDay = orderedCursor?.rank === maximumBestSlipPublicRank && !(orderedCursor.phase === "rest" && orderedCursor.day === today)
-          ? Prisma.sql`AND eatDate<${publicationDate(orderedCursor.day)}`
+        const archiveDay = orderedCursor?.rank === maximumBestSlipPublicRank
+          ? orderedCursor.phase === "rest" && orderedCursor.day === today ? Prisma.empty
+            : Prisma.sql`AND eatDate<${publicationDate(orderedCursor.day)}`
           : cursor ? Prisma.sql`AND eatDate<=${publicationDate(cursor.anchor ?? cursor.day)}` : Prisma.empty;
-        const scope = allDates ? archiveDay
-          : Prisma.sql`AND eatDate>=${publicationDate(fixtureWindow ? addReportingDays(dates.from!, -1) : previousDay ?? dates.from!)} AND eatDate<=${publicationDate(dates.to!)}`;
+        const scope = allDates ? archiveDay : rolling ? todayPublicationCandidates(rolling.startInclusive)
+          : Prisma.sql`AND eatDate>=${publicationDate(fixtureWindow ? addReportingDays(dates.from!, -1) : dates.from!)} AND eatDate<=${publicationDate(dates.to!)}`;
         const sourceBands = bestSlipBrowsePublicationBands(query.oddsBand ?? defaultBestSlipsBrowseBand);
         const publicationLimit = (allDates ? bestSlipsQueryRules.scanDays : bestSlipsQueryRules.maximumDays + 1) * (sourceBands.length + 1);
         // Read a table before sampling the clock. A clock-only SELECT does not establish an InnoDB snapshot.
         const headers = await timedRequestPhase("archive-headers", () => tx.$queryRaw<PublicationRow[]>(Prisma.sql`SELECT *,integrity=SHA2(CAST(bodyJson AS CHAR),256) AS validIntegrity
           FROM DailySlipPublication WHERE oddsBand IN ('legacy',${Prisma.join([...sourceBands])}) ${scope}
-          ORDER BY eatDate DESC, FIELD(oddsBand,'legacy',${Prisma.join([...sourceBands])}) LIMIT ${publicationLimit + 1}`));
+          ORDER BY eatDate DESC, FIELD(oddsBand,'legacy',${Prisma.join([...sourceBands])}) ${rolling ? Prisma.empty : Prisma.sql`LIMIT ${publicationLimit + 1}`}`));
         const asOf = await databaseTime(tx);
-        const activeDays = previousDay ? bestSlipActivePublicationDays(asOf) : [];
-        // Public lookups pass the 03:00 business day. Legacy callers can still request the former civil-today overlap.
-        const overlapDay = activeDays.length === 2 && activeDays[1] === today && today !== goalHintBusinessDay(asOf) ? activeDays[0] : undefined;
-        const overlapEnd = overlapDay ? bestSlipFixtureWindow(overlapDay).endExclusive : asOf;
-        const todayStart = previousDay && !overlapDay ? publicationDate(today) : null;
-        const publications = headers.filter(({ publishedAt, eatDate }) => publishedAt.getTime() <= asOf && (!todayStart || eatDate >= todayStart));
-        if (!allDates && publications.length > publicationLimit) fail("unavailable");
+        const publications = headers.filter(({ publishedAt }) => publishedAt.getTime() <= asOf);
+        if (!allDates && !rolling && publications.length > publicationLimit) fail("unavailable");
         const scannedDays = new Set<number>();
-        let selected = publications.slice(0, publicationLimit).filter(row => {
+        let selected = publications.slice(0, rolling ? undefined : publicationLimit).filter(row => {
           if (!allDates) return true;
           const date = row.eatDate.getTime();
           if (!scannedDays.has(date) && scannedDays.size >= bestSlipsQueryRules.scanDays) return false;
           scannedDays.add(date); return true;
         });
         const hasOlder = allDates && publications.length > selected.length;
+        // For multi-block archives consume the winning pass across every block before resuming the original order.
+        const archivePhase = allDates && prioritize && (cursor?.phase === "won" || cursor?.phase === "rest")
+          ? cursor.phase : allDates && prioritize && hasOlder ? "won" : "ordered";
         // Never skip the rest of a civil day when a bounded scan ends between adjacent bands.
         if (hasOlder && selected.at(-1)?.eatDate.getTime() === publications[publicationLimit]?.eatDate.getTime()) {
           const incompleteDay = selected.at(-1)!.eatDate.getTime();
@@ -704,21 +715,21 @@ export function createPublishedSlips(database: DatabaseRuntime, {
         const legacyDailyOrder = dailyView && dates.from >= today && !dailyPublication;
         const statistics = { total: 0, won: 0, lost: 0, pending: 0, void: 0, cancelled: 0 };
         const views: BestSlipView[] = [];
-        let total = 0, bandTotal = 0, hasOverlap = false;
+        let total = 0, bandTotal = 0;
         let scannedThrough: ReportingDate | null = null;
         const membership: string[] = [];
         const seen = new Set<string>();
         const ranked: (SlipKickoffRank & { day: string; rank: number; entry: PublishedSlipEntry; results: readonly SlipResult[];
           outcome: ReturnType<typeof slipSnapshotOutcome>; status: ReturnType<typeof slipSnapshotStatus>; completed: boolean })[] = [];
         const { pageSize } = bestSlipsQueryRules, offset = (query.page - 1) * pageSize;
-        for await (const entries of readOrderedBrowseBandPages(tx, parents, batches, requestedBand, legacyDailyOrder && !kickoffOrder, overlapDay)) {
+        for await (const entries of readOrderedBrowseBandPages(tx, parents, batches, requestedBand, legacyDailyOrder && !kickoffOrder)) {
           if (allDates) scannedThrough = parseReportingDate(entries.at(-1)!.parent.day);
-          const ordered = entries.filter(({ row, parent, snapshot }) => {
+          const ordered = entries.filter(({ row, snapshot }) => {
             if (seen.has(row.id)) return false;
             seen.add(row.id);
             if (fixtureWindow) return snapshot.slip.selections.some(({ kickoffAt }) =>
               kickoffAt >= fixtureWindow.startInclusive && kickoffAt < fixtureWindow.endExclusive);
-            return parent.day !== overlapDay || snapshot.slip.selections.every(({ kickoffAt }) => kickoffAt > asOf && kickoffAt < overlapEnd);
+            return true;
           });
           const matching = ordered.filter(({ snapshot, parent, row }) => (kickoffOrder || !cursor || parent.day < cursor.day
             || parent.day === cursor.day && publicRank(parent, row.rank) > cursor.rank) && matchesBestSlipsRanges(query, {
@@ -726,17 +737,13 @@ export function createPublishedSlips(database: DatabaseRuntime, {
             }));
           // The archive makes no all-history count claim. With no outcome filter, only the page and one lookahead need result evidence.
           const candidates = !kickoffOrder && allDates && query.status === "all" && !completedOnly ? matching.slice(0, pageSize + 1 - views.length) : matching;
-          const needsAll = !allDates && (completedOnly || overlapDay !== undefined && ordered[0]?.parent.day === overlapDay);
+          const needsAll = !!rolling || completedOnly;
           const results = await resolveResults(tx, (needsAll ? ordered : candidates).flatMap(({ snapshot }) => snapshot.slip.selections), asOf, { editorial: true });
           const resultsFor = indexSlipResults(results);
           if (!needsAll) bandTotal += ordered.length;
-          else for (const { parent, snapshot } of ordered) {
+          else for (const { snapshot, publishedAt } of ordered) {
             const slip = snapshot.slip, observed = resultsFor(slip);
-            if (parent.day === overlapDay) {
-              if (slipSnapshotStatus(slip, observed) !== "not-started") continue;
-              hasOverlap = true;
-            } else if (!slipCompleted(slip, observed)) continue;
-            bandTotal++;
+            if (rolling ? inTodaySlips(publishedAt, slipSnapshotOutcome(slip, observed), rolling) : slipCompleted(slip, observed)) bandTotal++;
           }
           for (const entry of candidates) {
             const { row, snapshot, parent } = entry;
@@ -744,12 +751,12 @@ export function createPublishedSlips(database: DatabaseRuntime, {
             const completed = slipCompleted(snapshot.slip, slipResults);
             if (completedOnly && !completed) continue;
             const outcome = slipSnapshotOutcome(snapshot.slip, slipResults), status = slipSnapshotStatus(snapshot.slip, slipResults, outcome);
-            if (parent.day === overlapDay && status !== "not-started") continue;
+            if (rolling && !inTodaySlips(entry.publishedAt, status, rolling)) continue;
             const category = slipStatusCategory(status);
             statistics.total++; statistics[category]++;
             if (!matchesBestSlipsStatus(category, query.status)) continue;
             if (kickoffOrder) {
-              const won = category === "won" && completed;
+              const won = category === "won";
               if (allDates && (archivePhase === "won" && !won || archivePhase === "rest" && won)) continue;
               ranked.push({ ...slipKickoffPriority(snapshot.slip, slipResults, asOf, category), id: row.id,
                 rank: publicRank(parent, row.rank), day: parent.day, entry, results: slipResults, outcome, completed });
@@ -764,10 +771,9 @@ export function createPublishedSlips(database: DatabaseRuntime, {
           if (allDates && views.length > pageSize) break;
         }
         if (kickoffOrder) {
-          let ordered = ranked.sort(compareSlipProgress);
+          let ordered = ranked.sort((a, b) => (prioritize && compareSlipWins(a.status, b.status)) || compareSlipProgress(a, b));
           if (allDates) {
             // Reuse the same audited block until the cursor has consumed all of its ranks.
-            if (archivePhase !== "ordered") ordered.sort((left, right) => right.day.localeCompare(left.day));
             if (cursor && cursor.rank !== maximumBestSlipPublicRank) {
               const from = ordered.findIndex(row => row.day === cursor.day && row.rank === cursor.rank);
               ordered = from >= 0 ? ordered.slice(from + 1) : ordered.filter(row => row.day < cursor.day
@@ -784,19 +790,14 @@ export function createPublishedSlips(database: DatabaseRuntime, {
         const retained = views.slice(0, pageSize), overflow = views.length > retained.length;
         const last = retained.at(-1), oldest = selected.at(-1);
         const phaseSuffix = kickoffOrder ? `:${archivePhase}` : "";
-        const block = kickoffOrder && archivePhase === "ordered" && selected[0] ? `:${parents.get(selected[0].id)!.day}` : "";
+        const block = kickoffOrder && selected[0] ? `:${parents.get(selected[0].id)!.day}` : "";
         const nextCursor = allDates && overflow && last ? `${last.publicationDay}:${last.rank}${phaseSuffix}${block}`
           : allDates && hasOlder && oldest ? `${parents.get(oldest.id)!.day}:${maximumBestSlipPublicRank}${phaseSuffix}`
             : allDates && kickoffOrder && archivePhase === "won" ? `${today}:${maximumBestSlipPublicRank}:rest` : null;
         const dailyCount = dailyPublication ? publicationCount(dailyPublication[1], batches.get(dailyPublication[0])) : undefined;
         const dailyBandLimit = !completedOnly && dates.from !== today && dailyCount === bandTotal && dailyPublication
           && dailyPublication[1].version < 5 && !batches.get(dailyPublication[0])?.some(({ version }) => version === 2) ? dailyBestSlipBandLimit : undefined;
-        const periodStatistics = allDates && (!kickoffOrder || hasOlder || cursor && !cursor.anchor) ? null : statistics;
-        if (overlapDay && !hasOverlap) for (const [id, parent] of parents) {
-          if (parent.day !== overlapDay) continue;
-          parents.delete(id);
-          batches.delete(id);
-        }
+        const periodStatistics = allDates && (!kickoffOrder || hasOlder || archivePhase !== "ordered" || cursor && !cursor.anchor) ? null : statistics;
         const version = allDates ? null : evidenceFingerprint({ bandTotal, membership });
         const coverage = publicationCoverage(parents, batches);
         const lastPage = Math.max(query.page, Math.min(through, Math.ceil(total / pageSize)));
@@ -806,7 +807,7 @@ export function createPublishedSlips(database: DatabaseRuntime, {
           const page = firstPage + index, start = (page - query.page) * pageSize;
           return { day: today, state: "generated", slips: allDates ? retained : views.slice(start, start + pageSize),
             ...coverage, statistics: periodStatistics, summary: { ...dates, asOf, statistics: periodStatistics },
-            browse: { query: { ...query, page }, ...(archivePhase !== "ordered" && { wonFirst: true as const }), version, total: allDates ? null : total, bandTotal: allDates ? null : bandTotal,
+            browse: { query: { ...query, page }, ...(wonFirst && { wonFirst: true as const }), version, total: allDates ? null : total, bandTotal: allDates ? null : bandTotal,
               ...(dailyBandLimit === undefined ? {} : { dailyBandLimit }), pageSize, nextCursor,
               hasMore: allDates ? nextCursor !== null : page * pageSize < total,
               from: allDates ? overflow ? scannedThrough : oldest ? parseReportingDate(parents.get(oldest.id)!.day) : null : dates.from,
@@ -860,6 +861,26 @@ export function createPublishedSlips(database: DatabaseRuntime, {
   return store;
 }
 
+/** Skip historical publications only when all legs have final evidence on their original cycles.
+ * The audited snapshot below remains authoritative for aggregate settlement and eligibility. */
+function todayPublicationCandidates(start: number) {
+  const since = new Date(start);
+  return Prisma.sql`AND (publishedAt>=${since}
+    OR EXISTS (SELECT 1 FROM PublishedSlip s
+      LEFT JOIN DailyBestSlipAppendBatch b ON b.id=s.appendBatchId
+      JOIN PublishedSlipLeg l ON l.slipId=s.id
+      JOIN FootballFixture f ON f.id=l.fixtureId
+      JOIN PredictionCycle c ON c.id=l.cycleId
+      LEFT JOIN FixtureLifecycleState life ON life.fixtureId=f.id
+      LEFT JOIN FixtureResultState state ON state.fixtureId=f.id
+      LEFT JOIN FixtureResult r ON r.id=state.resultId
+      WHERE s.publicationId=DailySlipPublication.id AND
+        (b.publishedAt>=${since} OR c.state<>'closed' OR NOT (f.activeCycleId <=> l.cycleId) OR life.issue IS NOT NULL
+          OR f.status NOT IN (${Prisma.join(playedFinalFixtureStatuses)}) OR f.regulationVerifiedAt IS NULL
+          OR r.id IS NULL OR r.status<>f.status OR r.regulationVerified=0 OR r.observedAt>UTC_TIMESTAMP(3)
+          OR NOT (r.regulationHome <=> f.regulationHome) OR NOT (r.regulationAway <=> f.regulationAway))))`;
+}
+
 type PublishedSlipEntry = Readonly<{ row: SlipRow; parent: Publication; snapshot: z.infer<typeof snapshotSchema>;
   publishedAt: number; appendBatch?: AppendBatch }>;
 
@@ -902,7 +923,7 @@ async function* readOrderedBandPages(tx: Prisma.TransactionClient, parents: Read
 
 /** Browse buckets classify persisted slips by their quoted total, without changing publication IDs or ranks. */
 async function* readOrderedBrowseBandPages(tx: Prisma.TransactionClient, parents: ReadonlyMap<string, Publication>,
-  batches: ReadonlyMap<string, readonly AppendBatch[]>, band: BestSlipsBrowseBand, sortByProbability: boolean, overlapDay?: ReportingDate) {
+  batches: ReadonlyMap<string, readonly AppendBatch[]>, band: BestSlipsBrowseBand, sortByProbability: boolean) {
   const sourceBands = bestSlipBrowsePublicationBands(band);
   const days = new Map<string, Map<string, Publication>>();
   for (const [id, parent] of parents) {
@@ -911,16 +932,13 @@ async function* readOrderedBrowseBandPages(tx: Prisma.TransactionClient, parents
     group.set(id, parent);
     days.set(parent.day, group);
   }
-  const overlap = overlapDay ? days.get(overlapDay) : undefined;
-  if (overlapDay) days.delete(overlapDay);
-  const selectedDays = overlap ? [overlap, ...days.values()] : [...days.values()];
   let chunk: PublishedSlipEntry[] = [];
-  const append = (day: Map<string, Publication>, entries: readonly PublishedSlipEntry[]) => {
-    if (chunk.length && (chunk.length + entries.length > 128 || day !== overlap && chunk[0]?.parent.day === overlapDay)) return false;
+  const append = (entries: readonly PublishedSlipEntry[]) => {
+    if (chunk.length && chunk.length + entries.length > 128) return false;
     chunk.push(...entries);
     return true;
   };
-  for (const day of selectedDays) {
+  for (const day of days.values()) {
     if (band === "above-50") {
       const entries: PublishedSlipEntry[] = [];
       for await (const page of readAuditedPublicationPages(tx, day, batches)) {
@@ -931,7 +949,7 @@ async function* readOrderedBrowseBandPages(tx: Prisma.TransactionClient, parents
         || publicRank(left.parent, left.row.rank) - publicRank(right.parent, right.row.rank));
       for (let start = 0; start < entries.length; start += 128) {
         const page = entries.slice(start, start + 128);
-        if (!append(day, page)) { yield chunk; chunk = []; chunk.push(...page); }
+        if (!append(page)) { yield chunk; chunk = []; chunk.push(...page); }
       }
       continue;
     }
@@ -940,7 +958,7 @@ async function* readOrderedBrowseBandPages(tx: Prisma.TransactionClient, parents
       const entries = page.filter(({ parent, snapshot, publishedAt, appendBatch }) =>
         belongsToBrowseBand(parent, snapshot.slip, band, publishedAt, appendBatch));
       if (!entries.length) continue;
-      if (!append(day, entries)) { yield chunk; chunk = [...entries]; }
+      if (!append(entries)) { yield chunk; chunk = [...entries]; }
     }
   }
   if (chunk.length) yield chunk;

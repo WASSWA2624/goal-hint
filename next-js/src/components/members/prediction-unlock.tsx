@@ -70,6 +70,7 @@ const AccessButton = styled(ButtonLink)<{ $embedded: boolean }>`
   white-space: normal; text-align: start; line-height: var(--gh-leading-normal);
   > svg { flex: none; inline-size: var(--gh-size-3_5); block-size: var(--gh-size-3_5); }
   ${({ $embedded }) => $embedded && `&& { min-block-size: var(--slip-header-action-size); padding: var(--gh-spacing-0_75) var(--gh-spacing-1_5); font-size: var(--gh-font-secondary); }`}
+  &&[data-slip-login] { inline-size: 100%; justify-content: center; text-align: center; }
   &&[data-unlock-card] {
     /* The stretched hit area sits below independent controls, including in flex containers. */
     position: static; z-index: auto;
@@ -86,7 +87,8 @@ export function UnlockButton({ locale = "en", signedIn = false, returnTo = "/en"
   UnlockActionProps & { compact?: boolean; cardTitle?: string }) {
   const text = unlockLabel(createMessages(locale), target, signedIn);
   const origin = useSubscriptionListOrigin();
-  return <AccessButton href={origin?.href ?? subscriptionHref(signedIn, returnTo)} {...(origin ? { onClick: origin.onClick } : {})} prefetch={false} variant="secondary" $embedded={compact}
+  return <AccessButton href={origin?.href ?? subscriptionHref(signedIn, returnTo)} {...(origin ? { onClick: origin.onClick } : {})} prefetch={false} variant={compact && target === "slip" && !signedIn ? "primary" : "secondary"} $embedded={compact && signedIn}
+    data-slip-login={target === "slip" && !signedIn ? "" : undefined}
     data-unlock-button data-unlock-card={cardTitle ? "" : undefined} aria-label={cardTitle ? `${text}: ${cardTitle}` : undefined}>
     <LockIcon aria-hidden="true" /><span>{text}</span>
   </AccessButton>;

@@ -4,7 +4,7 @@ import type { InstantWindow, UtcInstant } from "../../domain/calendar.ts";
 import type { FeedQuery } from "../../domain/feed-query.ts";
 import { resolveMatchCardPrediction } from "../../domain/match-card.ts";
 import type { StoredMatchFeedRecord } from "../../domain/match-feed.ts";
-import { isCompletedFixtureStatus, type SettlementStatus } from "../../domain/market-settlement.ts";
+import { completedFixtureStatuses, isCompletedFixtureStatus, type SettlementStatus } from "../../domain/market-settlement.ts";
 import { matchesPredictionResult, type PredictionResultFilter } from "../../domain/performance-summary.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 import type { feedSql } from "./feed-read.ts";
@@ -17,7 +17,7 @@ import { matchesBaselinePick, readMatchesBaselineForecasts, withMatchesPickPrice
 import { readPricedForecastFallbacks } from "./priced-forecast-fallback.ts";
 
 type DisplayOptions = Readonly<{ query: FeedQuery; asOf: UtcInstant; providerOdds: boolean }>;
-type AuditOptions = DisplayOptions & Readonly<{ window: InstantWindow; embargoRunIds: readonly string[]; result?: PredictionResultFilter | undefined }>;
+type AuditOptions = DisplayOptions & Readonly<{ winnersOnly?: boolean; window: InstantWindow; embargoRunIds: readonly string[]; result?: PredictionResultFilter | undefined }>;
 type BaselineTarget = Parameters<typeof readMatchesBaselineForecasts>[1][number];
 const batchSize = 100;
 
@@ -98,13 +98,14 @@ export async function readMatchesForecastAudit(tx: Prisma.TransactionClient, sql
   type History = NonNullable<Parameters<typeof readMatchesBaselineForecasts>[3]>;
   const history: History = new Map();
   const performance = { total: 0, won: 0, lost: 0, pending: 0, void: 0, cancelled: 0, unavailable: 0 };
-  const matching: string[] = [];
+  const matching: string[] = [], winners: string[] = [];
   let after: AuditRow | undefined;
   for (;;) {
     // Read catalog identities cheaply, then rank selected odds/picks only for this page.
     const cohort: AuditRow[] = await tx.$queryRaw(Prisma.sql`SELECT STRAIGHT_JOIN f.id AS fixtureId,f.kickoff,f.status,
       s.competitionId,f.homeTeamId,f.awayTeamId,(${sql.displayedSet} IS NOT NULL) AS hasRevision
       ${sql.cohortJoins} ${sql.searchJoin} WHERE ${sql.exactOutcome ? sql.cohortWhere : sql.where}
+      ${options.winnersOnly ? Prisma.sql`AND f.status IN (${Prisma.join(completedFixtureStatuses)})` : Prisma.empty}
       ${keyset(after)} ORDER BY f.kickoff,f.id LIMIT ${batchSize}`);
     if (!cohort.length) break;
     const terminal = cohort.filter(({ status }) => isCompletedFixtureStatus(status));
@@ -119,6 +120,7 @@ export async function readMatchesForecastAudit(tx: Prisma.TransactionClient, sql
       if (sql.exactOutcome && !picks.has(fixtureId)) continue;
       const result = isCompletedFixtureStatus(status) ? displayedFeedResult(grades.get(fixtureId), status === "canceled") : "pending";
       if (options.result && !matchesPredictionResult(result, options.result)) continue;
+      if (result === "won") winners.push(fixtureId);
       performance.total++;
       performance[result]++;
       if (options.result) matching.push(fixtureId);
@@ -126,7 +128,7 @@ export async function readMatchesForecastAudit(tx: Prisma.TransactionClient, sql
     if (cohort.length < batchSize) break;
     after = cohort.at(-1);
   }
-  return { performance, matching };
+  return { performance, matching, winners };
 }
 
 /** Add the same derived outcome to the loaded cards without changing their stored settlement. */

@@ -6,7 +6,8 @@ const source = new URL('../src/', import.meta.url).href;
 const at = Date.parse('2026-11-28T09:00:00Z');
 registerServerRouteTestLoader({ source, modules: {
   '@/components/slips/slip-builder': stubRouteComponents(['SlipBuilder', 'SlipBuilderChrome', 'SlipBuilderLoading']),
-  '@/components/slips/tipster-manual-builder': stubRouteComponents(['BuilderModeSwitch', 'TipsterManualBuilder']),
+  '@/components/slips/tipster-builder-actions': stubRouteComponents(['BuilderAccess']),
+  '@/components/slips/tipster-manual-builder': stubRouteComponents(['TipsterManualBuilder']),
   '@/components/slips/slip-styles': stubRouteComponents(['SlipStack']),
   '@/styles/provider': stubRouteComponents(['ServerThemeUntilHydrated']),
   './public-shell': `export const getShellInstant = async () => ${at}; export function PublicShell() { return null; }`,
@@ -20,7 +21,8 @@ const deferred = () => Promise.withResolvers();
 
 async function shell(route, query) {
   const page = await route.Page(props(query));
-  const [mode, chrome, boundary] = page.props.children.props.children;
+  const mode = page.props.children.props.children;
+  const [chrome, boundary] = mode.props.children;
   assert.equal(mode.props.manualSelected, false);
   assert.equal(chrome.type.name, 'SlipBuilderChrome');
   assert.equal(boundary.type, Symbol.for('react.suspense'));

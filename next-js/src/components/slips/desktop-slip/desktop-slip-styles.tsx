@@ -63,6 +63,7 @@ export const BrowseHeader = styled.header`
   [data-browse-actions], && [data-slip-card-actions] {
     display: flex; align-items: center; justify-content: end; gap: var(--gh-spacing-1_5);
     > div { padding: 0; }
+    > div:has([data-slip-login]) { flex: 1; }
   }
   && [data-slip-card-actions] { flex: none; white-space: nowrap; }
   && [data-slip-card-actions] > button, && [data-share-slip] {

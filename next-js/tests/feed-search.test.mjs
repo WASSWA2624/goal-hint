@@ -7,6 +7,15 @@ import { feedFixtureOrder, feedSql } from '../src/server/matches/feed-read.ts';
 import { feedSearchRules, storedFeedSearch } from '../src/server/matches/feed-search.ts';
 
 const range = validateReportingDateRange('2026-10-09', '2026-10-09', 31);
+test('won priority precedes the complete chosen order and its search tie-breakers', () => {
+  for (const by of ['kickoff', 'probability', 'live-first']) {
+    const input = parseFeedQuery({ date: '2026-10-09', sort: by }, { today: '2026-10-09' });
+    const order = priority => feedFixtureOrder(input, Prisma.sql`kickoff`, Prisma.sql`status`, Prisma.sql`probability`,
+      [Prisma.sql`exact`, Prisma.sql`coverage`, Prisma.sql`relevance`], false, priority).order.sql.trim();
+    assert.equal(order(Prisma.sql`won`), 'won DESC, ' + order());
+  }
+});
+
 const row = (id, name, extra = {}) => ({ kind: 'team', id, name, country: null, alias: null, ...extra });
 const resolve = (search, rows, statements = []) => storedFeedSearch({ $queryRaw: async (sql) => {
   statements.push(sql); return rows;

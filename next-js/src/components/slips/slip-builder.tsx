@@ -26,6 +26,7 @@ import { createMessages } from "@/i18n/messages";
 import { useDeviceTimeZone } from "@/i18n/use-messages";
 import type { SlipBuildPageResult } from "@/domain/slip-page";
 import { slipPageSize } from "@/domain/slip-pagination";
+import { GeneratedSlipActions } from "./tipster-builder-actions";
 import { SlipCard } from "./slip-card";
 import { SlipMatchRefreshProvider } from "./slip-match-refresh";
 import { useDesktopLayout } from "@/components/ui/use-desktop-layout";
@@ -46,7 +47,7 @@ export type { SlipCriteriaIssue } from "./slip-criteria-fields";
 const BuilderResultCard = memo(function BuilderResultCard({ shareCriteria, ...card }: Omit<ComponentProps<typeof SlipCard>, "shareSource"> & {
   shareCriteria: string;
 }) {
-  return <SlipCard {...card} shareSource={{ source: "builder", criteria: shareCriteria, slipId: card.slip.id }} />;
+  return <SlipCard {...card} footer={<GeneratedSlipActions slip={card.slip} locale={card.locale} />} shareSource={{ source: "builder", criteria: shareCriteria, slipId: card.slip.id }} />;
 });
 
 export function SlipAccessRequired({ locale, showAccount = false, signedIn = false }: { locale: string; showAccount?: boolean; signedIn?: boolean }) {

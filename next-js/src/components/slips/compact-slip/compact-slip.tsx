@@ -169,12 +169,12 @@ export function CompactSlipDisclosure({ totalOdds, averageProbability, estimated
 
 /** Original selection snapshots are reused by Best slips, generated slips and completed history. */
 export function CompactSlip({ slip, index, locale, estimatedProbability, variant = "clean-ledger", initiallyOpen = false, results, matchStates, analysisLinks = true, collapsible = true, showLogos = false, showRank = true,
-  publicationDay, publishedAt, outcome: suppliedOutcome, status: suppliedStatus, preMatchExpired, action, ...controls }: {
+  publicationDay, publishedAt, outcome: suppliedOutcome, status: suppliedStatus, preMatchExpired, action, footer, ...controls }: {
   slip: BuiltSlip; index: number; locale: string; estimatedProbability?: number | undefined; variant?: CompactSlipVariant; initiallyOpen?: boolean; results?: SlipResultView["results"];
   matchStates?: readonly SlipMatchState[]; analysisLinks?: boolean; collapsible?: boolean; showLogos?: boolean; showRank?: boolean;
   afterMetadata?: ReactNode; expanded?: boolean; onExpandedChange?: (open: boolean) => void;
   outcome?: SlipResultView["outcome"]; status?: SlipStatus; action?: ReactNode;
-  preMatchExpired?: boolean;
+  preMatchExpired?: boolean; footer?: ReactNode;
 } & SlipHeaderPublication) {
   const headingId = useId();
   const currentStates = useRefreshedSlipMatchStates() ?? matchStates;
@@ -189,5 +189,6 @@ export function CompactSlip({ slip, index, locale, estimatedProbability, variant
             : <SelectionRow key={selection.fixtureId} selection={selection} position={selectionIndex + 1} locale={locale} analysisLinks={analysisLinks} showLogos={showLogos} result={result} matchStates={currentStates} />;
         })}
       </ul>
+    {footer}
   </CompactSlipDisclosure>;
 }

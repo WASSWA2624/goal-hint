@@ -70,6 +70,12 @@ Local kickoff-flow tests covered a stronger three-hour slip, disjoint tied batch
 
 The verified-price cohort passed 202 focused tests, including exact odds, probability, kickoff, manual outcome, match-count and reuse constraints. In the isolated Chrome fixture, desktop light applied every visible criteria group and serialized the build. At 390px in dark mode, a one-match Under 3.5 slip qualified at 1.32 and 85.7%. Raising the individual minimum to 1.33 returned no qualifying match. Reset restored the default values and Automatic markets. [Cohort tests](../next-js/tests/slip-cohort.test.mjs), [Builder tests](../next-js/tests/slip-builder.test.mjs), [isolated rendering check](../next-js/scripts/verify-slip-configurations-rendering.py).
 
+## Tipster actions in both modes
+
+Approved tipsters can manage betting company codes, set the price, save a private draft or review publication on each expanded Auto Build result. Each combination owns its edits. The selected fixture IDs, market families, outcomes and lines go to the Manual draft service, which refreshes the prices and checks eligibility. Opening a saved draft in Manual Build leaves the separate unfinished session slip intact. The server checks current approval and ownership on submission.
+
+The [shared actions](../next-js/src/components/slips/tipster-builder-actions.tsx) save before confirmed publication and retain the saved ID if publication fails. The [publication transaction](../next-js/src/server/tipsters/tipster-service.ts) locks the tipster profile and counts publication rows by publication time from Kampala midnight up to the next midnight. Both modes share the configured daily limit, normally three. Drafts and generation do not count. Auto Build keeps its existing request limit of 100 generated slips and its default of five.
+
 ## Manual Tipster Build
 
 The ordinary `/en/builder` URL retains Auto Build. Approved Tipsters can open

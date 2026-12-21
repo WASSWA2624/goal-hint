@@ -1,10 +1,9 @@
 "use client";
 
-import { goalHintRefreshInterval } from "@/domain/best-slip-publication-hour";
+import { overnightRefreshInterval } from "@/domain/best-slip-publication-hour";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SlipsBrowseResult } from "@/domain/best-slips";
 import { bestSlipsPageSearch, bestSlipsQueryRules, parseBestSlipsQuery, serializeBestSlipsQuery, type BestSlipsQuery } from "@/domain/best-slips-query";
-import { nextLoadedPage } from "@/domain/browse-period";
 import { startRequestDeadline } from "@/domain/request-deadline";
 import { acceptsSlipBrowseAccess, appendSlipPage, canRetainSlipBrowseSeed, checkedSlipBrowseWindow, isSlipBrowseUnavailable, isUnverifiedSlipBrowseSeed,
   nextSlipPageQuery, observeSlipPage, sameSlipBrowseQuery, slipBrowseWindow, slipViewKey, type SlipBrowsePage } from "@/domain/slip-browse-window";
@@ -48,7 +47,6 @@ export function useBestSlipsBrowse(input: SlipsBrowseResult, onAccessChanged: ()
   const [busy, setBusy] = useState(false), [failed, setFailed] = useState<Failure | null>(null);
   const latest = useRef(pages), lock = useRef<Mode | null>(null);
   const pending = useRef<AbortController | null>(null);
-  const backgroundPage = useRef<number | null>(null);
   const restoreScroll = useRef<number | undefined>(undefined);
   const scrollAnchor = useRef<{ key: string; top: number } | null>(null);
   const retryAfter = useRef(0);
@@ -154,20 +152,6 @@ export function useBestSlipsBrowse(input: SlipsBrowseResult, onAccessChanged: ()
           && intent.query.page - firstQuery.page < bestSlipsQueryRules.maximumWindowPages
           ? await readWindow(firstQuery, intent.query.page, prefix)
           : appendSlipPage(prefix, await read(intent.query));
-      } else if (intent.mode === "background") {
-        const current = latest.current, first = current[0]!, through = current.at(-1)!.browse.query.page;
-        const canRebase = first.browse.query.period !== "all" && current.length > 1 && current.length <= bestSlipsQueryRules.maximumWindowPages
-          && !!first.browse.version;
-        if (canRebase) next = await readWindow(first.browse.query, through);
-        else if (first.browse.query.period === "today") {
-          const page = await read(first.browse.query);
-          next = [page];
-          let query: BestSlipsQuery | null;
-          while (next.length < current.length && (query = nextSlipPageQuery(next.at(-1)!))) {
-            next = appendSlipPage(next, await read(query));
-          }
-        } else next = observeSlipPage(current, await read(intent.query));
-        if ((next.at(-1)?.summary?.asOf ?? -Infinity) < (current.at(-1)?.summary?.asOf ?? -Infinity)) return;
       } else if (intent.depth > 1 && intent.depth <= bestSlipsQueryRules.maximumWindowPages && intent.query.period !== "all"
         && latest.current[0]!.browse.version && /^[a-f0-9]{64}$/u.test(latest.current[0]!.browse.version!)) {
         next = await readWindow(intent.query, intent.query.page + intent.depth - 1);
@@ -179,6 +163,7 @@ export function useBestSlipsBrowse(input: SlipsBrowseResult, onAccessChanged: ()
         }
       }
       if (!active || controller.signal.aborted) return;
+      if (intent.mode === "background" && (next.at(-1)?.summary?.asOf ?? -Infinity) < (latest.current.at(-1)?.summary?.asOf ?? -Infinity)) return;
       if (intent.pushHistory) {
         const search = bestSlipsPageSearch(intent.query);
         if (search !== window.location.search) window.history.pushState(null, "", `${window.location.pathname}${search}${window.location.hash}`);
@@ -232,7 +217,7 @@ export function useBestSlipsBrowse(input: SlipsBrowseResult, onAccessChanged: ()
     // A route render that couldn't read an archive gets one quiet client attempt.
     const timer = window.setTimeout(() => {
       if (document.visibilityState === "visible" && navigator.onLine && sameSlipBrowseQuery(latest.current[0]!.browse.query, initial.browse.query)) {
-        request(initial.browse.query, "background", { depth: 1, pushHistory: false });
+        request(initial.browse.query, "background", { depth: latest.current.length, pushHistory: false });
       }
     }, 1_000 + Math.random() * 1_000);
     return () => window.clearTimeout(timer);
@@ -244,23 +229,19 @@ export function useBestSlipsBrowse(input: SlipsBrowseResult, onAccessChanged: ()
       if (!available()) { if (lock.current === "background") cancel(); return; }
       if (failed && (failed.mode !== "background" || !failed.retryable)) return;
       const first = latest.current[0]!;
-      if (first.state !== "rate-limited" && (first.entitled || first.browse.query.period !== "all" || failed || first.state === "data-unavailable")) {
-        request(first.browse.query, "background", { depth: 1, pushHistory: false });
+      if (first.state !== "rate-limited") {
+        request(first.browse.query, "background", { depth: latest.current.length, pushHistory: false });
       }
     };
     const restored = (event: PageTransitionEvent) => { if (event.persisted) resume(); };
     let timer: ReturnType<typeof setTimeout>;
     const tick = () => {
-      const pages = latest.current, first = pages[0]!.browse.query;
-      if (!failed && first.period !== "all" && !lock.current && available()) {
-        const page = nextLoadedPage(backgroundPage.current, first.page, pages.at(-1)!.browse.query.page);
-        backgroundPage.current = page;
-        request(pages[page - first.page]!.browse.query, "background", { depth: 1, pushHistory: false });
-      }
+      const first = latest.current[0]!.browse.query;
+      if (!failed && !lock.current && available()) request(first, "background", { depth: latest.current.length, pushHistory: false });
       arm();
     };
     const arm = () => {
-      const interval = latest.current[0]!.browse.query.period === "today" ? goalHintRefreshInterval(Date.now(), 60_000) : 60_000;
+      const interval = latest.current[0]!.browse.query.period === "today" ? overnightRefreshInterval(Date.now(), 60_000) : 60_000;
       timer = setTimeout(tick, interval);
     };
     arm();
@@ -280,7 +261,6 @@ export function useBestSlipsBrowse(input: SlipsBrowseResult, onAccessChanged: ()
     if (sameSlipBrowseQuery(query, latest.current[0]!.browse.query)) return;
     savePosition(latest.current.length);
     cancel();
-    backgroundPage.current = null;
     request(query, "replace", { depth: 1, pushHistory: true });
   }, [cancel, request]);
   useEffect(() => {
@@ -291,7 +271,7 @@ export function useBestSlipsBrowse(input: SlipsBrowseResult, onAccessChanged: ()
       try { query = parseBestSlipsQuery(new URLSearchParams(window.location.search), initial.day); }
       catch { onAccessChanged(); return; }
       const position = historyPosition(state);
-      cancel(); backgroundPage.current = null; request(query, "replace", { depth: 1, pushHistory: false, ...position });
+      cancel(); request(query, "replace", { depth: 1, pushHistory: false, ...position });
     }
     function onPopState(event: PopStateEvent) { if (window.location.pathname === pathname) restore(event.state); }
     const restoresWindow = historyPosition(window.history.state) && latest.current.length === 1;

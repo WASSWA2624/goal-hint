@@ -124,7 +124,7 @@ export function replaceFeedPages(previous: LoadedFeed, pages: readonly MatchFeed
     if (!old) return record;
     const order = fixtureAdvance(old, record);
     if (order < 0) throw new FeedPaginationError("stale-data");
-    return order === 0 ? { ...mergeFixtureObservation(old, record), wonPriority: record.wonPriority } : record;
+    return order === 0 ? { ...mergeFixtureObservation(old, record), wonPriority: record.wonPriority, similarMatch: record.similarMatch } : record;
   });
   return { ...next, records };
 }
@@ -184,7 +184,7 @@ export function observeFeedPage(previous: LoadedFeed, page: MatchFeedResponse): 
     const next = observed.get(record.fixtureId);
     if (!next) return record;
     const order = fixtureAdvance(record, next);
-    return order > 0 ? next : order === 0 ? { ...mergeFixtureObservation(record, next), wonPriority: next.wonPriority } : record;
+    return order > 0 ? next : order === 0 ? { ...mergeFixtureObservation(record, next), wonPriority: next.wonPriority, similarMatch: next.similarMatch } : record;
   });
   const performanceVersion = page.state !== "data-unavailable" && page.performanceScope && page.performanceScope === previous.data.performanceScope
     ? page.performanceVersion ?? previous.data.performanceVersion : previous.data.performanceVersion;

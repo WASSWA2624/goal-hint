@@ -8,7 +8,7 @@ import { PhoneInput } from "@/components/ui/phone-input";
 import { InfoIcon, UserIcon } from "@/components/ui/icons";
 import { createMessages } from "@/i18n/messages";
 import { resolveLocale } from "@/i18n/locales";
-import { memberAuthPath } from "@/domain/member-navigation";
+import { memberAuthPath, publishedSlipReturnPath } from "@/domain/member-navigation";
 import { formatPhone } from "@/domain/phone";
 import { validMobilePhone } from "@/domain/phone-mobile";
 import type { AdminContact } from "./admin-contact";
@@ -54,7 +54,7 @@ export function AccountAuthForm({ locale, view = "login", returnTo, checkout = f
     setBusy(true); setError("");
     try {
       const result = await accountRequest<{ next: string; requiresPasswordChange?: boolean; requiresVerification?: boolean }>(action, {
-        ...credentials, ...(action === "login" ? { locale } : {}),
+        ...credentials, ...(action === "login" ? { locale } : {}), ...(publishedSlipReturnPath(returnTo) && { return: returnTo }),
       });
       const resumePayment = action === "login" && !result.requiresPasswordChange && !result.requiresVerification && paymentHref;
       location.replace(resumePayment || result.next);

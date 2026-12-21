@@ -35,10 +35,10 @@ export function DesktopSlipDisclosure({ children, headerAction, collapsible = tr
 
 /** Original snapshot facts and any supplied regulation results remain unchanged by desktop presentation. */
 export function DesktopSlip({ slip, index, locale, estimatedProbability, results, matchStates, initiallyOpen = false, shareSource, sharedSlip, publicShareHref,
-  publicationDay, publishedAt, outcome: suppliedOutcome, status: suppliedStatus, preMatchExpired, ...controls }: {
+  publicationDay, publishedAt, outcome: suppliedOutcome, status: suppliedStatus, preMatchExpired, footer, ...controls }: {
   slip: BuiltSlip; index: number; locale: string; estimatedProbability?: number | undefined; results?: SlipResultView["results"]; matchStates?: readonly SlipMatchState[]; initiallyOpen?: boolean;
   publicShareHref?: string; shareSource?: ShareSlipSource; sharedSlip?: SharedSlip; outcome?: SlipResultView["outcome"]; status?: SlipStatus;
-  preMatchExpired?: boolean;
+  preMatchExpired?: boolean; footer?: ReactNode;
   afterMetadata?: ReactNode; expanded?: boolean; onExpandedChange?: (open: boolean) => void;
 } & SlipHeaderPublication) {
   const headingId = useId();
@@ -58,5 +58,6 @@ export function DesktopSlip({ slip, index, locale, estimatedProbability, results
         clockInBadge={shareSource?.source === "best"} {...(result ? { result } : {})}
         {...(currentStates ? { matchStates: currentStates } : {})} />;
     })}</ul>
+    {footer}
   </DesktopSlipDisclosure>;
 }

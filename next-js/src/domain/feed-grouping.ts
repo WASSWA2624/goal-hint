@@ -51,6 +51,20 @@ function sortValue(record: FixtureSnapshot, sortBy: FeedSectionSort, options: Gr
   });
 }
 
+/** Keep the server's win and search partitions intact when a league or kickoff recurs. */
+export function feedDisplaySections<T extends { wonPriority?: boolean | undefined; similarMatch?: boolean | undefined }>(
+  records: readonly T[], exactCount: number,
+) {
+  const sections: { rows: T[]; won: boolean; similar: boolean }[] = [];
+  records.forEach((record, index) => {
+    const won = !!record.wonPriority, similar = record.similarMatch ?? index >= exactCount;
+    const previous = sections.at(-1);
+    if (previous && previous.won === won && previous.similar === similar) previous.rows.push(record);
+    else sections.push({ rows: [record], won, similar });
+  });
+  return sections;
+}
+
 /** Project already-visible rows into sections without changing feed membership, pagination or tie order. */
 export function groupFeedMatches<T extends FixtureSnapshot>(records: readonly T[], options: GroupOptions): FeedMatchGroup<T>[] {
   const { groupBy } = options;

@@ -56,6 +56,12 @@ export function subscriptionReturnPath(value: unknown): string | null {
   try { return publicBestSlipPath("en", parseReportingDate(published[1]), rank); } catch { return null; }
 }
 
+/** Only exact public slip identities resume on sign-in. The destination rechecks access. */
+export function publishedSlipReturnPath(value: unknown): string | null {
+  const path = subscriptionReturnPath(value);
+  return path?.startsWith("/en/slips/") || path?.startsWith("/en/slips?source=tipster&slip=") ? path : null;
+}
+
 const slipQueryKeys = new Set(["period", "status", "oddsBand", "from", "to", "page", "cursor", "summary", ...bestSlipsRangeFields]);
 
 /** Carry only actual Matches and Slips filters on known list routes. */

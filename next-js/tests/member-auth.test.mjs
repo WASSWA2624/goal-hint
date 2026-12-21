@@ -800,10 +800,24 @@ test("HTTP registers a usable member immediately and preserves a restricted Http
   assert.match(completed.headers.getSetCookie()[0], /HttpOnly; SameSite=Lax/u);
 });
 
+test("published slip returns survive sign-in and required verification without accepting extra parameters", async () => {
+  for (const target of ["/en/slips/2026-11-30/1234", "/en/slips?source=tipster&slip=TS1234567890ABCDEF"]) {
+    for (const [action, method] of [["login", "login"], ["register", "register"], ["verify", "verifyAccount"]]) {
+      const source = async () => ({ config: { production: false, cookies: { session: "goal-hint-analytics" } },
+        sessions: { async verify() { return null; } },
+        auth: { async [method]() { return { status: "authenticated", token: "s".repeat(43), phone }; } } });
+      const send = async value => (await createMemberAuthHandler(action, source)(authRequest(action,
+        { ...(action === "verify" ? { code: "123456" } : { phone, password }), return: value }))).json();
+      assert.equal((await send(target)).next, target);
+      assert.equal((await send(target + "&extra=1")).next, "/en/matches");
+    }
+  }
+});
+
 test("signup completion goes home while keeping pending accounts restricted", async () => {
   const token = "s".repeat(43);
   for (const journey of [{}, { return: "/en/matches/example/home-away" }, { return: "/en/matches/example/home-away", checkout: "1" },
-    { return: "/en/slips/2026-11-30/1234", checkout: "1" }, { return: "https://evil.test" }, { return: "/en?phone=256700000001" }]) {
+    { return: "/en/slips/2026-11-30/01234", checkout: "1" }, { return: "https://evil.test" }, { return: "/en?phone=256700000001" }]) {
     for (const requiresVerification of [false, true]) {
       const source = async () => ({ config: { production: false, cookies: { secure: false, session: "goal-hint-analytics", exclude: "goal-hint-analytics-exclude" } }, sessions: { async verify() { return null; } },
         auth: { async register() { return { status: "authenticated", token, phone, ...(requiresVerification ? { requiresVerification: true } : {}) }; } } });

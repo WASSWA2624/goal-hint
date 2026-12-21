@@ -12,6 +12,8 @@ import { averageTipsterProbability, tipsterFeedPageSize, tipsterFeedSorts, tipst
 import { slipBookmakerCodesSchema } from "../../domain/bookmaker-codes.ts";
 import { saveSlipBookmakerCodes, slipBookmakerCodes } from "../slips/bookmaker-codes.ts";
 import { BookmakerError, bookmakerOptions } from "../slips/bookmakers.ts";
+import { compareSlipWins, inTodaySlips } from "../../domain/slip-status.ts";
+import { liveClockFromProvider } from "../../domain/match-card.ts";
 import { slipProgress, compareSlipProgress } from "../../domain/slip-kickoff-order.ts";
 import { fixtureResultMatchesCanonical, resultStatus } from "../results/result-read.ts";
 import { readFixtureResults } from "../slips/slip-forecast.ts";
@@ -628,17 +630,22 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     });
   }
 
+  async function countPublishedToday(tx: Tx, profileId: string, at: Date) {
+    const day = getReportingDayBounds(getReportingDate(utcInstantFromEpochMilliseconds(at.getTime())));
+    const [row] = await tx.$queryRaw<{ count: bigint }[]>`SELECT COUNT(*) AS count FROM TipsterSlip s
+      JOIN TipsterSlipPublication p ON p.slipId=s.id WHERE s.profileId=${profileId} AND p.publishedAt>=${new Date(day.startInclusive)}
+      AND p.publishedAt<${new Date(day.endExclusive)}`;
+    return Number(row?.count ?? 0n);
+  }
+
   async function publishDraft(member: MemberIdentity, id: string, confirmed: boolean, includeForecasts = false) {
     if (!confirmed) throw new TipsterError("invalid-draft", "Confirm the original picks and price before publishing.");
     return database.transaction(async (tx) => {
-      const at = await atFromDatabase(tx), profile = await approvedProfile(tx, member.accountId, true), settings = await policyFor(tx, true);
+      const profile = await approvedProfile(tx, member.accountId, true), settings = await policyFor(tx, true), at = await atFromDatabase(tx);
       if (profile.publishingDisabledAt) throw new TipsterError("not-approved", "New publication is disabled for this tipster.");
       await tx.$queryRaw`SELECT id FROM TipsterSlip WHERE id=${id} AND profileId=${profile.id} FOR UPDATE`;
-      const day = getReportingDayBounds(getReportingDate(utcInstantFromEpochMilliseconds(at.getTime())));
-      const count = await tx.$queryRaw<{ count: bigint }[]>`SELECT COUNT(*) AS count FROM TipsterSlip s
-        JOIN TipsterSlipPublication p ON p.slipId=s.id WHERE s.profileId=${profile.id} AND p.publishedAt>=${new Date(day.startInclusive)}
-        AND p.publishedAt<${new Date(day.endExclusive)}`;
-      if (Number(count[0]?.count ?? 0n) >= settings.dailyPublishLimit) throw new TipsterError("daily-limit", "The daily publication limit has been reached.");
+      const publishedToday = await countPublishedToday(tx, profile.id, at);
+      if (publishedToday >= settings.dailyPublishLimit) throw new TipsterError("daily-limit", "The daily publication limit has been reached.");
       const slip = await tx.tipsterSlip.findFirst({ where: { id, profileId: profile.id, status: "draft", publication: null } });
       if (!slip || !record(slip.draftJson)) throw new TipsterError("not-found", "Draft not found.");
       const parsed = tipsterDraftSchema.safeParse(slip.draftJson);
@@ -664,19 +671,20 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       await tx.tipsterSlip.update({ where: { id: slip.id }, data: { status: "published", updatedAt: at } });
       await audit(tx, member.accountId, member.accountId, "slip-published", slip.id, { count: selections.length, priceUgx: parsed.data.priceUgx }, at);
       return { code: slip.code, publishedAt: at.toISOString(), totalOdds: odds, selectionCount: selections.length,
-        dailyLimit: settings.dailyPublishLimit, publishedToday: Number(count[0]?.count ?? 0n) + 1 };
+        dailyLimit: settings.dailyPublishLimit, publishedToday: publishedToday + 1 };
     }, { isolationLevel: "ReadCommitted", timeout: 15_000 });
   }
 
-  async function dailyAllowance(accountId: string) {
+  async function builderAccess(accountId: string) {
     return database.query(async (tx) => {
-      const profile = await tx.tipsterProfile.findUnique({ where: { accountId } });
-      if (!profile) return null;
-      const settings = await policyFor(tx), at = new Date(now());
-      const day = getReportingDayBounds(getReportingDate(utcInstantFromEpochMilliseconds(at.getTime())));
-      const count = await tx.$queryRaw<{ count: bigint }[]>`SELECT COUNT(*) AS count FROM TipsterSlip s JOIN TipsterSlipPublication p ON p.slipId=s.id
-        WHERE s.profileId=${profile.id} AND p.publishedAt>=${new Date(day.startInclusive)} AND p.publishedAt<${new Date(day.endExclusive)}`;
-      return { publishedToday: Number(count[0]?.count ?? 0n), dailyLimit: settings.dailyPublishLimit };
+      const profile = await tx.tipsterProfile.findUnique({ where: { accountId },
+        include: { application: { select: { status: true } }, publicIdentity: true } });
+      if (!profile?.publicIdentity || profile.application.status !== "approved") return { profile: null };
+      const settings = await policyFor(tx), at = await atFromDatabase(tx);
+      const publishedToday = await countPublishedToday(tx, profile.id, at);
+      return { profile: { id: publicTipsterId(profile.publicIdentity), publishingDisabled: !!profile.publishingDisabledAt },
+        pricing: { minimumPriceUgx: settings.minimumPriceUgx, maximumPriceUgx: settings.maximumPriceUgx, priceIncrementUgx: settings.priceIncrementUgx },
+        allowance: { publishedToday, dailyLimit: settings.dailyPublishLimit } };
     });
   }
 
@@ -703,6 +711,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
   async function manageBookmakerCodes(actorId: string, code: string, input: unknown, admin = false) {
     const codes = validatedBookingCodes(input);
     return database.transaction(async tx => {
+      if (!admin) await approvedProfile(tx, actorId, true);
       await tx.$queryRaw`SELECT id FROM TipsterSlip WHERE code=${code} FOR UPDATE`;
       const slip = await tx.tipsterSlip.findUnique({ where: { code }, select: { id: true, status: true,
         profile: { select: { accountId: true } }, publication: { select: { slipId: true } } } });
@@ -719,8 +728,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
 
   async function searchBookmakers(accountId: string, search: string) {
     return database.query(async tx => {
-      const profile = await tx.tipsterProfile.findUnique({ where: { accountId }, select: { id: true } });
-      if (!profile) throw new TipsterError("not-approved", "Bookmakers are available to tipsters.");
+      await approvedProfile(tx, accountId);
       return bookmakerOptions(tx, search);
     });
   }
@@ -734,10 +742,12 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
   }
 
   async function publicFeed({ search = "", sort = "live-first", limit = tipsterFeedPageSize, cursor, from, to, status = "all", filters: input = {},
-    accountId = null, signedIn = false, admin = false }:
+    accountId = null, signedIn = false, admin = false, allDates = false, wonFirst = false }:
     { search?: string; sort?: string; limit?: number; cursor?: string; from?: string; to?: string; status?: string; filters?: unknown;
-      accountId?: string | null; signedIn?: boolean; admin?: boolean } = {}) {
+      accountId?: string | null; signedIn?: boolean; admin?: boolean; allDates?: boolean; wonFirst?: boolean } = {}) {
     const at = now(), window = performanceWindow(from, to);
+    const today = getReportingDate(utcInstantFromEpochMilliseconds(at));
+    const rolling = !window && !allDates ? getReportingDayBounds(today) : null;
     const parsed = tipsterFiltersSchema.safeParse(input);
     if (!Number.isInteger(limit) || limit < 1 || limit > 120 || !parsed.success || !tipsterFeedSorts.some(value => value === sort) || !tipsterFeedStatuses.some(value => value === status)
       || cursor && !/^TS[A-F0-9]{16}\.[a-f0-9]{64}$/u.test(cursor))
@@ -765,7 +775,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       const rows = await tx.tipsterSlip.findMany({ where: { status: "published", publication: { is: publication },
         profile: { is: { publishingDisabledAt: null, application: { is: { status: "approved" } },
           createdAt: { ...(joinedSince && { gte: joinedSince }), ...(membershipCutoff && { lte: membershipCutoff }) } } } },
-        orderBy: [{ publication: { publishedAt: "desc" } }, { code: "desc" }], select: { id: true, code: true, profileId: true,
+        orderBy: [{ publication: { publishedAt: "desc" } }, { code: "desc" }], select: { id: true, code: true, createdAt: true, profileId: true,
           profile: { select: { accountId: true, createdAt: true, publicIdentity: { select: { publicId: true } },
             application: { select: { nickname: true } } } },
           publication: { select: { priceUgx: true, totalOdds: true, selectionCount: true, publishedAt: true } },
@@ -803,17 +813,20 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
           }) : [],
           entitledIds.length ? tx.tipsterSlipBookmakerCode.findMany({ where: { slipId: { in: entitledIds } }, select: { slipId: true, bookmakerId: true } }) : [],
         ]);
+        const eligible = batch.filter(({ row }) => !rolling || inTodaySlips(row.createdAt.getTime(), settlement.get(row.id)!.status, rolling));
+        const eligibleIds = new Set(eligible.map(({ row }) => row.id));
         const probabilities = groupBySlip(probabilityRows);
         const matches = groupBySlip(matchRows);
         const odds = await resolvedTipsterOdds(tx, matchRows, at);
         for (const match of matchRows) {
+          if (!eligibleIds.has(match.slipId)) continue;
           const { id, country } = match.fixture.season.competition;
           const league = leagues.get(id);
           if (league) league.fixtures++;
           else leagues.set(id, { id, country, name: match.competition, logoUrl: null, fixtures: 1 });
         }
         const codes = groupBySlip(codeRows);
-        for (const { row, publication: pub, tipsterCode, tipsterNickname, own, purchased, paymentStatus, visible } of batch) {
+        for (const { row, publication: pub, tipsterCode, tipsterNickname, own, purchased, paymentStatus, visible } of eligible) {
           const person = performance.get(row.profileId)!;
           const averageProbability = averageTipsterProbability((probabilities.get(row.id) ?? []).map(({ probability }) => probability === null ? null : Number(probability)));
           if (!withinTipsterBounds(person.rating, filters.ratingMin, filters.ratingMax)
@@ -845,17 +858,17 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
             paymentStatus, own, shareable: true, displayStatus: progress.status, canManageCodes: own || admin, codeCount: visible ? slipCodes.length : null });
         }
       }
-      cards.sort((left, right) => sort === "live-first" ? compareSlipProgress(ranks.get(left.code)!, ranks.get(right.code)!)
+      cards.sort((left, right) => (wonFirst && compareSlipWins(left.status, right.status)) || (sort === "live-first" ? compareSlipProgress(ranks.get(left.code)!, ranks.get(right.code)!)
         : (sort === "price-low" ? left.priceUgx - right.priceUgx
         : sort === "highest-odds" ? (right.totalOdds ?? -1) - (left.totalOdds ?? -1)
           : sort === "win-rate" ? (right.performance.winRate ?? -1) - (left.performance.winRate ?? -1) : 0)
-        || right.publishedAt.localeCompare(left.publishedAt) || right.code.localeCompare(left.code));
+        || right.publishedAt.localeCompare(left.publishedAt) || right.code.localeCompare(left.code)));
       const version = hashSnapshot({ sort, status, filters, from: window?.startInclusive ?? null, to: window?.endExclusive ?? null, searchTerm,
-        viewer: accountId, codes: cards.map(({ code }) => code) });
+        viewer: accountId, wonFirst, rolling: rolling?.startInclusive, codes: cards.map(({ code, status }) => [code, status]) });
       const position = cursor ? cards.findIndex(({ code }) => code + "." + version === cursor) : -1;
       if (cursor && position < 0) throw new TipsterError("invalid-transition", "The slip list changed. Reload the first page.");
       const slips = cards.slice(position + 1, position + 1 + limit);
-      return { slips, leagues: [...leagues.values()], statistics: totals, nextCursor: position + 1 + slips.length < cards.length ? slips.at(-1)!.code + "." + version : null };
+      return { slips, today, leagues: [...leagues.values()], statistics: totals, nextCursor: position + 1 + slips.length < cards.length ? slips.at(-1)!.code + "." + version : null };
     }, { isolationLevel: "RepeatableRead", timeout: 20_000 });
   }
 
@@ -916,6 +929,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
           homeTeamLogoUrl: fixture.homeTeam.logoUrl, awayTeamLogoUrl: fixture.awayTeam.logoUrl,
           competitionLogoUrl: fixture.season.competition.logoUrl, competitionCountry: fixture.season.competition.country,
           competitionCountryFlagUrl: fixture.season.competition.countryFlagUrl, fixtureStatus: fixture.status,
+          liveClock: goals && result ? liveClockFromProvider(result.providerStatus, result.elapsedMinutes, result.stoppageMinutes, result.observedAt) : null,
           score: goals && goals.home !== null && goals.away !== null ? { home: goals.home, away: goals.away }
             : isPlayedFinalStatus(resultStatus.parse(fixture.status)) && fixture.regulationVerifiedAt && fixture.regulationHome !== null && fixture.regulationAway !== null
               ? { home: fixture.regulationHome, away: fixture.regulationAway } : null,
@@ -1184,9 +1198,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       ]);
       const sums = Object.fromEntries(ledger.map(({ bucket, _sum }) => [bucket, _sum.amountUgx ?? 0])) as Record<string, number>;
       const reserved = payouts.filter(({ status }) => ["requested", "approved", "processing"].includes(status)).reduce((sum, payout) => sum + payout.amountUgx, 0);
-      const allowanceDay = getReportingDayBounds(getReportingDate(utcInstantFromEpochMilliseconds(at.getTime())));
-      const todayCount = await tx.$queryRaw<{ count: bigint }[]>`SELECT COUNT(*) AS count FROM TipsterSlip s JOIN TipsterSlipPublication p ON p.slipId=s.id
-        WHERE s.profileId=${profile.id} AND p.publishedAt>=${new Date(allowanceDay.startInclusive)} AND p.publishedAt<${new Date(allowanceDay.endExclusive)}`;
+      const publishedToday = await countPublishedToday(tx, profile.id, at);
       return { application: { status: profile.application.status, nickname: profile.application.nickname, payoutProvider: profile.application.payoutProvider,
           payoutPhone: profile.application.payoutPhone, payoutAccountHolder: profile.application.payoutAccountHolder,
           payoutVerifiedAt: profile.application.payoutVerifiedAt?.toISOString() ?? null },
@@ -1198,7 +1210,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
         earnings: { pendingUgx: sums.pending ?? 0, availableUgx: Math.max(0, (sums.available ?? 0) - reserved), paidOutUgx: sums["paid-out"] ?? 0,
           reservedUgx: reserved }, payouts: payouts.map((item) => ({ ...item, requestedAt: item.requestedAt.toISOString(), decidedAt: item.decidedAt?.toISOString() ?? null })),
         ledgerEntries: ledgerEntries.map((item) => ({ ...item, createdAt: item.createdAt.toISOString() })),
-        allowance: { publishedToday: Number(todayCount[0]?.count ?? 0n), dailyLimit: settings.dailyPublishLimit },
+        allowance: { publishedToday, dailyLimit: settings.dailyPublishLimit },
         pricing: { minimumPriceUgx: settings.minimumPriceUgx, maximumPriceUgx: settings.maximumPriceUgx, priceIncrementUgx: settings.priceIncrementUgx } };
     }, { isolationLevel: "ReadCommitted", timeout: 15_000 });
   }
@@ -1301,6 +1313,6 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
   }
 
   return Object.freeze({ submitApplication, readApplication, readAdminApplications, reviewApplication, searchFixtures, searchBookmakers, manageBookmakerCodes,
-    saveDraft, readDraft, publishDraft, deleteDraft, dailyAllowance, publicFeed, readSlip, purchasedSlips, paymentOptions, purchaseSlip, checkPurchase, reconcileFlutterwave, reconcileShulekeeper, dashboard, requestPayout, reviewPayout,
+    saveDraft, readDraft, publishDraft, deleteDraft, builderAccess, publicFeed, readSlip, purchasedSlips, paymentOptions, purchaseSlip, checkPurchase, reconcileFlutterwave, reconcileShulekeeper, dashboard, requestPayout, reviewPayout,
     readAdminPayouts, readSettings, moderateSlip, updateSettings, hasPublicId, readAdminDetail, readAdminSlips, setProfileControl, eraseSlips, deleteProfile });
 }

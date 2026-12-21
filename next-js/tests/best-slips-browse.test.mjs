@@ -64,7 +64,7 @@ function fixture(days = 1, daily = 4, replacementCycles = false, valuesForRank =
         else if (sql.text.includes('eatDate<?')) rows = rows.filter((row) => +row.eatDate < +dates[dateOffset]);
         else if (sql.text.includes('eatDate<=')) rows = rows.filter((row) => +row.eatDate <= +dates[dateOffset]);
         rows = rows.filter(row => sql.values.includes(row.oddsBand ?? 'legacy') || row.oddsBand === undefined);
-        return rows.sort((a, b) => +b.eatDate - +a.eatDate).slice(0, sql.values.at(-1)).map((row) => ({ ...row, validIntegrity: corrupt ? 0 : 1 }));
+        return rows.sort((a, b) => +b.eatDate - +a.eatDate).slice(0, sql.text.includes('LIMIT') ? sql.values.at(-1) : undefined).map((row) => ({ ...row, validIntegrity: corrupt ? 0 : 1 }));
       }
       if (sql.text.includes('FROM PublishedSlip')) {
         return slips.filter((row) => sql.values.includes(row.publicationId)
@@ -245,7 +245,7 @@ test('extended publications page every sealed slot and keep canonical links acro
   assert.equal(history.statistics.won, 67);
 });
 
-test('Today includes only actionable previous-set legs during the midnight handoff', async () => {
+test('Today keeps all unresolved older slips past midnight and drops only older settlements', async () => {
   const f = fixture(2, 4), previous = addReportingDays(today, -1);
   const at = (time) => Date.parse(`${today}T${time}:00+03:00`);
   const update = (row, kickoffAt, outcome) => {
@@ -263,21 +263,27 @@ test('Today includes only actionable previous-set legs during the midnight hando
   f.advance(at('00:15'));
   const request = query({ period: 'today', status: 'pending' });
   const active = await f.store.browse(request, today);
-  assert.equal(active.browse.total, 5);
-  assert.equal(active.browse.bandTotal, 5);
-  assert.equal(active.statistics.pending, 5);
-  assert.deepEqual(active.slips.map(({ publicationDay }) => publicationDay), [previous, today, today, today, today]);
-  const [overlap] = active.slips;
-  assert.equal(overlap.id, previousRows[0].id);
+  assert.equal(active.browse.total, 8);
+  assert.equal(active.browse.bandTotal, 8);
+  assert.equal(active.statistics.pending, 8);
+  const overlap = active.slips.find(view => view.id === previousRows[0].id);
   assert.deepEqual((await f.store.byRank(previous, overlap.rank)).slips, [overlap]);
   assert.deepEqual((await f.store.browse(query({ period: 'yesterday' }), today)).slips.map(({ publicationDay }) => publicationDay),
     [previous, previous, previous, previous]);
   assert.equal((await f.store.browse(query({ period: 'custom', from: today, to: today }), today)).browse.total, 4);
-  const [protectedPrior] = gateBestSlips(active, free).slips;
+  const protectedPrior = gateBestSlips(active, free).slips.find(view => view.id === overlap.id);
   assert.equal(protectedPrior.slip, undefined);
   assert.equal(protectedPrior.preview[0].pick, null);
   f.advance(at('03:00'));
-  assert.ok((await f.store.browse(request, today)).slips.every(({ publicationDay }) => publicationDay === today));
+  assert.equal((await f.store.browse(request, today)).browse.total, 8);
+  f.outcomes.set(uuid(101), 'won');
+  f.outcomes.set(uuid(1), 'won');
+  const settled = await f.store.browse(query({ period: 'today' }), today, false, true);
+  assert.equal(settled.statistics.total, 7);
+  assert.equal(settled.browse.bandTotal, 7);
+  assert.equal(settled.statistics.won, 1);
+  assert.equal(settled.slips[0].id, currentRows[0].id);
+  assert.ok(!settled.slips.some(view => view.id === overlap.id));
 });
 
 test('browse keeps publications dated after the snapshot clock out of the rows and counts', async () => {
@@ -357,7 +363,7 @@ test('void, cancelled and pending progress categories filter before pagination w
   assert.equal(response.status, 200); assert.equal(expired.entitled, false);
   assert.deepEqual(expired.slips.map(view => view.status), current.slips.map(view => view.status));
   assert.ok(expired.slips.every(view => view.completed ? view.slip : view.preview.every(leg => leg.pick === null)));
-  assert.equal(expired.statistics.total, 28); assert.equal(accessChecks, 2);
+  assert.equal(expired.statistics.total, 28 + 6 * 12); assert.equal(accessChecks, 2);
 });
 
 test('exact custom ranges resolve forecast results in bounded batches without truncating older publications', async () => {
@@ -668,7 +674,7 @@ test('a historical early-lost slip with another live leg is excluded in its enti
   assert.ok(!JSON.stringify(publicResult).includes(extra.fixtureId));
 });
 
-test('open slips precede results for every viewer before slicing the published window', async () => {
+test('won-first partitions the subscriber sequence across pages and retains Live first within the remainder', async () => {
   const f = fixture(1, 24, false, () => ({ averageProbability: 0.7, totalOdds: '6.00' }));
   const read = query({ oddsBand: '5-10' });
   f.outcomes.set(uuid(23), "in-progress");
@@ -676,11 +682,13 @@ test('open slips precede results for every viewer before slicing the published w
   const publicSlips = publicWindow.pages.flatMap(page => page.slips);
   assert.equal(publicSlips.length, 24);
   assert.equal(new Set(publicSlips.map(view => view.id)).size, 24);
-  assert.equal(publicSlips[0].status, 'in-progress');
-  assert.ok(publicSlips.slice(0, 6).every(view => view.outcome === 'pending'));
-  assert.ok(publicSlips.slice(6).every(view => view.outcome !== 'pending'));
-  const subscriber = await f.store.browse(read, today, false, false);
-  assert.deepEqual(subscriber.slips.map(view => view.id), publicSlips.slice(0, 20).map(view => view.id));
+  const subscriber = (await f.store.browseWindow(read, today, false, { through: 2 }, false)).pages.flatMap(page => page.slips);
+  assert.equal(subscriber[0].status, 'in-progress');
+  assert.deepEqual(publicSlips, [...subscriber.filter(view => view.outcome === 'won'), ...subscriber.filter(view => view.outcome !== 'won')]);
+  const pending = { ...read, status: 'pending' };
+  assert.deepEqual((await f.store.browse(pending, today, false, true)).slips, subscriber.filter(view => view.outcome === 'pending'));
+  for (const [id, result] of f.outcomes) if (result === 'won') f.outcomes.set(id, 'lost');
+  assert.deepEqual((await f.store.browse(read, today, false, true)).slips, (await f.store.browse(read, today, false, false)).slips);
 });
 
 test('the public all-dates continuation retains ordering across publication dates', async () => {
@@ -688,14 +696,40 @@ test('the public all-dates continuation retains ordering across publication date
   const firstQuery = query({ period: 'all', oddsBand: '5-10' });
   const first = await f.store.browse(firstQuery, today, false, true);
   assert.equal(first.slips.length, 20);
-  assert.ok(first.slips.slice(0, 12).every(view => view.outcome === 'pending'));
+  assert.ok(first.slips.slice(0, 12).every(view => view.outcome === 'won'));
   assert.match(first.browse.nextCursor, /:ordered:\d{4}-\d{2}-\d{2}$/);
   assert.equal(first.statistics.total, 48);
   const next = await f.store.browse({ ...firstQuery, page: 2, cursor: first.browse.nextCursor }, today, false, true);
   assert.equal(next.slips.length, 20);
-  assert.ok(next.slips.every(view => view.outcome !== 'pending'));
+  assert.ok(next.slips.every(view => view.outcome !== 'won'));
   const last = await f.store.browse({ ...firstQuery, page: 3, cursor: next.browse.nextCursor }, today, false, true);
   assert.equal(last.slips.length, 8);
   assert.equal(last.browse.nextCursor, null);
   assert.equal(new Set([...first.slips, ...next.slips, ...last.slips].map(view => view.id)).size, 48);
+});
+
+test('All dates visits older winners before returning to newer non-winners across archive blocks', async () => {
+  const days = bestSlipsQueryRules.scanDays + 2;
+  const f = fixture(days, 4);
+  const read = query({ period: 'all' });
+  const collect = async wonFirst => {
+    const slips = [];
+    let cursor;
+    for (let page = 1; page <= days; page++) {
+      const result = await f.store.browse({ ...read, page, cursor }, today, false, wonFirst);
+      slips.push(...result.slips);
+      cursor = result.browse.nextCursor;
+      if (!cursor) break;
+    }
+    assert.equal(new Set(slips.map(view => view.id)).size, days * 4);
+    assert.equal(slips.length, days * 4);
+    return slips;
+  };
+  const original = await collect(false);
+  assert.deepEqual(await collect(true), [...original.filter(view => view.outcome === 'won'), ...original.filter(view => view.outcome !== 'won')]);
+  for (const [id, result] of f.outcomes) if (result === 'won') f.outcomes.set(id, 'lost');
+  const none = await f.store.browse(read, today, false, true);
+  assert.equal(none.slips.length, bestSlipsQueryRules.pageSize);
+  assert.deepEqual(none.browse.query, read);
+  assert.deepEqual(await collect(true), await collect(false));
 });

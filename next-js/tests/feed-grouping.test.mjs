@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { defaultFeedSectionSort, feedSectionSortOptions, groupFeedMatches, groupFeedMatchesByPhase } from "../src/domain/feed-grouping.ts";
+import { feedDisplaySections, defaultFeedSectionSort, feedSectionSortOptions, groupFeedMatches, groupFeedMatchesByPhase } from "../src/domain/feed-grouping.ts";
 import { resolveMatchCardPrediction } from "../src/domain/match-card.ts";
 import { cardFixture } from "./helpers/match-card-fixtures.mjs";
 
 const early = Date.parse("2026-12-03T18:30:00Z");
+test("exact and similar groups preserve the ordered winning prefix across search buckets", () => {
+  const rows = ["B", "D", "A", "C", "E"].map((id, i) => ({ id, wonPriority: i < 2, similarMatch: i === 1 || i >= 3 }));
+  const sections = feedDisplaySections(rows, 2);
+  assert.deepEqual(sections.map(section => section.rows.map(row => row.id).join("")), ["B", "D", "A", "CE"]);
+  assert.deepEqual(feedDisplaySections([], 0), []);
+});
+
 const late = Date.parse("2026-12-04T18:30:00Z");
 const england = { id: "england-premier", country: "ENG", name: "Premier League" };
 const germany = { id: "germany-bundesliga", country: "Germany", name: "Bundesliga" };

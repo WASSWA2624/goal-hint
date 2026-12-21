@@ -13,7 +13,7 @@ test('slip presets resolve inclusive EAT publication dates across month and year
     next3: ['2026-10-30', '2026-11-01'], next7: ['2026-10-30', '2026-11-05'], next30: ['2026-10-30', '2026-11-28'], all: [null, null],
   };
   assert.deepEqual(parseBestSlipsQuery({}, today), defaultBestSlipsQuery());
-  assert.deepEqual(defaultBestSlipsQuery(), { period: 'today', status: 'pending', page: 1, oddsBand: '2-5' });
+  assert.deepEqual(defaultBestSlipsQuery(), { period: 'today', status: 'all', page: 1, oddsBand: '2-5' });
   assert.equal(parseBestSlipsQuery({ oddsBand: '1.5-5' }, today).oddsBand, '2-5');
   assert.equal(parseBestSlipsQuery({ oddsBand: '100-200' }, today).oddsBand, 'above-50');
   for (const [period, [from, to]] of Object.entries(expected)) {
@@ -63,7 +63,7 @@ test('inclusive average probability and match ranges survive deep links and outc
   const selected = parseBestSlipsQuery(new URLSearchParams('period=yesterday&probMin=75.125&probMax=90&matchesMin=2&matchesMax=5&status=cancelled&page=3'), today);
   assert.equal(bestSlipsPageSearch(defaultBestSlipsQuery()), '?source=goalhint');
   const all = selectSlipSummaryResult(defaultBestSlipsQuery(), 'all');
-  assert.equal(new URLSearchParams(bestSlipsPageSearch(all)).get('status'), 'all');
+  assert.equal(bestSlipsPageSearch(all), '?source=goalhint');
   assert.deepEqual(parseBestSlipsQuery(new URLSearchParams(bestSlipsPageSearch(all)), today), all);
   assert.deepEqual(parseBestSlipsQuery(new URLSearchParams(bestSlipsPageSearch(selected)), today), selected);
   assert.deepEqual(selectSlipSummaryResult(selected, 'won'), { ...selected, status: 'won', page: 1 });
@@ -118,12 +118,12 @@ test('the date picker keeps the filters, clears the archive cursor and links to 
   assert.equal(selectBestSlipsDates(defaultBestSlipsQuery(), today, today, today).period, 'custom');
 });
 
-test('historical periods default to every outcome while Today and future dates still default to Pending', () => {
+test('Today and historical periods default to every outcome while future dates default to Pending', () => {
   const yesterday = parseReportingDate('2026-10-28');
-  for (const period of ['yesterday', 'last3', 'last7', 'last30', 'all']) {
+  for (const period of ['today', 'yesterday', 'last3', 'last7', 'last30', 'all']) {
     assert.equal(parseBestSlipsQuery({ period }, today).status, 'all');
   }
-  for (const period of ['today', 'tomorrow', 'next3', 'next7', 'next30']) {
+  for (const period of ['tomorrow', 'next3', 'next7', 'next30']) {
     assert.equal(parseBestSlipsQuery({ period }, today).status, 'pending');
   }
   assert.equal(parseBestSlipsQuery({ period: 'custom', from: yesterday, to: today }, today).status, 'all');
@@ -133,7 +133,7 @@ test('historical periods default to every outcome while Today and future dates s
   const past = selectBestSlipsDates(defaultBestSlipsQuery(), yesterday, yesterday, today);
   assert.equal(past.status, 'all');
   assert.equal(new URLSearchParams(bestSlipsPageSearch(past)).get('status'), 'all');
-  assert.deepEqual(selectBestSlipsDates(past, today, today, today), { ...defaultBestSlipsQuery(), period: "custom", from: today, to: today });
+  assert.deepEqual(selectBestSlipsDates(past, today, today, today), { ...defaultBestSlipsQuery(), status: "pending", period: "custom", from: today, to: today });
   const pendingPast = selectSlipSummaryResult(past, 'pending');
   assert.equal(selectBestSlipsDates(pendingPast, parseReportingDate('2026-10-27'), yesterday, today).status, 'pending');
 });

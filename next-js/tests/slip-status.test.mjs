@@ -2,11 +2,30 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { compareSlipProgress, slipProgress } from '../src/domain/slip-kickoff-order.ts';
 import { slipSnapshotOutcome, slipSnapshotStatus, slipResultView } from '../src/domain/slip-snapshot.ts';
-import { slipStatus, slipStatusCategory } from '../src/domain/slip-status.ts';
+import { getReportingDate, getReportingDayBounds, utcInstantFromEpochMilliseconds } from '../src/domain/calendar.ts';
+import { inTodaySlips, compareSlipWins, slipStatus, slipStatusCategory } from '../src/domain/slip-status.ts';
 import { slipHeaderState } from '../src/components/slips/slip-header-outcome.ts';
 import { slipForecastFixture } from './helpers/slip-forecast-fixtures.mjs';
 
 const original = slipForecastFixture().slip;
+test('Kampala midnight admits current creations and keeps only pending older slips', () => {
+  const midnight = Date.parse('2026-12-20T21:00:00Z');
+  const bounds = getReportingDayBounds(getReportingDate(utcInstantFromEpochMilliseconds(midnight)));
+  assert.equal(bounds.startInclusive, midnight);
+  for (const status of ['not-started', 'in-progress', 'pending', 'won', 'lost', 'void', 'cancelled']) {
+    assert.equal(inTodaySlips(midnight - 1, status, bounds), ['pending', 'in-progress', 'not-started'].includes(status));
+    assert.equal(inTodaySlips(midnight, status, bounds), true);
+    assert.equal(inTodaySlips(bounds.endExclusive, status, bounds), false);
+  }
+});
+
+test('wins are a stable partition before slicing, regardless of progress', () => {
+  const source = ['pending', 'won', 'lost', 'won', 'void'].map((status, i) => ({ id: 'ABCDE'[i], status }));
+  const ordered = source.toSorted((a, b) => compareSlipWins(a.status, b.status));
+  assert.equal(ordered.map(item => item.id).join(''), 'BDACE');
+  assert.equal(source.map(item => item.id).join(''), 'ABCDE');
+});
+
 const slip = { ...original, selections: [1, 2].map((number) => ({ ...original.selections[0],
   fixtureId: `10000000-0000-4000-8000-00000000000${number}`,
   forecast: { cycleId: `20000000-0000-4000-8000-00000000000${number}`,

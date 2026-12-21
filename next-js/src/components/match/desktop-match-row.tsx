@@ -47,7 +47,7 @@ export type DesktopMatchRowProps = Readonly<{
   statusAction?: ReactNode;
   headingLevel?: 2 | 3 | 4; titleNote?: string; position?: number;
   matchState?: string; savedScore?: boolean; scoreDescription?: string; regulationOnly?: boolean;
-  details?: ReactNode; pickState?: string; interactive?: boolean; clockInBadge?: boolean; compactMatch?: boolean;
+  details?: ReactNode; pickState?: string; interactive?: boolean; clockInBadge?: boolean; slipClock?: boolean; compactMatch?: boolean;
   eagerLogos?: boolean; offline?: boolean; preview?: boolean;
   /** Feed timestamps follow the device; slips retain their reporting-zone default. */
   messages?: Messages;
@@ -59,7 +59,7 @@ export type DesktopMatchRowProps = Readonly<{
 export function DesktopMatchRow({ fixtureId, locale, kickoffAt, homeTeam, awayTeam, competition, status, score, shootout, liveClock,
   outcome, awaitingResult = false, market, pick, pickOdd, marketFamily, marketDescription, odds, probability, predictionAction, hideSuggestion = false, manualSelectionDetail, hideProbability = false, oddsDescription, statusAction, analysisHref, analysisLabel, headingLevel = 4, titleNote, position,
   matchState: suppliedMatchState, savedScore = false, scoreDescription: suppliedScoreDescription, regulationOnly = false, details,
-  pickState, eagerLogos = false, offline = false, preview = false, messages, datePrefix, interactive = true, clockInBadge = false, compactMatch = false,
+  pickState, eagerLogos = false, offline = false, preview = false, messages, datePrefix, interactive = true, clockInBadge = false, slipClock = false, compactMatch = false,
   exactSettlement, probabilityInMarket = false, hideMetrics = false, kickoffPassed = false, feedGrouping, copyActions = false }: DesktopMatchRowProps) {
   const m = messages ?? createMessages(locale), id = useId();
   const showKickoff = feedGrouping !== "kickoff", showCompetition = feedGrouping !== "league";
@@ -154,7 +154,7 @@ export function DesktopMatchRow({ fixtureId, locale, kickoffAt, homeTeam, awayTe
       {!probabilityInMarket && !hideProbability && <span data-row-probability id={`${id}-probability`}><span data-number-label data-row-number-label aria-hidden="true">{m.text("match.columns.probabilityCompact")}:</span><VisuallyHidden>{m.text("slips.probability")}: </VisuallyHidden><strong>{probability}</strong></span>}
     </>}
     </>}
-    <span data-row-status id={`${id}-status`}>{statusAction ?? <MatchStatus status={status} outcome={outcome} messages={m} awaitingResult={awaitingResult} kickoffPassed={kickoffPassed} exactSettlement={exactSettlement}
+    <span data-row-status id={`${id}-status`}>{statusAction ?? <MatchStatus slipClock={slipClock} status={status} outcome={outcome} messages={m} awaitingResult={awaitingResult} kickoffPassed={kickoffPassed} exactSettlement={exactSettlement}
       snapshot={matchState === "snapshot"} offline={offline} compactMatch={compactMatch} fullExtraTimeLabel={feedGrouping !== undefined}
       {...(clockInBadge ? { liveClock: clock, desktopClock: true } : {})} />}</span>
     {details && <div data-row-details id={`${id}-details`}>{details}</div>}

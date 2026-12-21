@@ -40,7 +40,7 @@ function fixture(overrides = {}) {
       async findMany({ where }) { return legs.filter(leg => where.slipId.in.includes(leg.slipId)); } },
     async $queryRaw(query, ...values) {
       const sql = statement(query, values);
-      if (sql.text.includes('UTC_TIMESTAMP')) return [{ at: new Date(at) }];
+      if (sql.text.startsWith('SELECT UTC_TIMESTAMP')) return [{ at: new Date(at) }];
       if (sql.text.includes('SELECT JSON_EXTRACT')) return [{ snapshot: databaseSnapshot(sql.values[0]) }];
       if (sql.text.includes('FROM FootballFixture')) return sql.values.map(id => ({ id }));
       if (sql.text.includes('FROM FixtureOddsState')) return sql.values.map(fixtureId => ({ fixtureId }));

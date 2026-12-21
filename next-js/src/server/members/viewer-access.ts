@@ -86,7 +86,7 @@ export function createViewerAccess({ services = getAnalyticsServices, settings, 
       if (failOnUnavailable && activeMember && !administrator && !state.settings) throw new ViewerAccessUnavailable();
       const complimentary = allowsContentWithoutSubscription(state, !!activeMember, paidAccessOverride);
       return { tier: administrator || complimentary || state.settings && entitled ? "full" : "free",
-        signedIn: !!row, ...(!administrator && complimentary && !entitled && { subscribed: false }), mode: effectivePaywallMode(mode, paidAccessOverride) };
+        signedIn: !!row, ...((administrator || complimentary) && !entitled && { subscribed: false }), mode: effectivePaywallMode(mode, paidAccessOverride) };
     } catch {
       if (failOnUnavailable) throw new ViewerAccessUnavailable();
       return { tier: "free", signedIn: false, mode };

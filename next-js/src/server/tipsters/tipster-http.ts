@@ -1,5 +1,6 @@
 import "server-only";
 
+import { prefersWonFirst } from "../../domain/paywall.ts";
 import { tipsterFiltersMaximumLength } from "../../domain/tipster-feed.ts";
 import { BodyDeadlineError, clientAddress, json, readCookie, readLimitedBody } from "../http/private-http.ts";
 import { memberRoute, getMemberServices, type MemberServicesSource } from "../members/member-http.ts";
@@ -24,6 +25,7 @@ export function createTipsterAccountHandlers(services: MemberServicesSource = ge
         const scope = new URL(request.url).searchParams.get("scope");
         const query = new URL(request.url).searchParams;
         if (scope === "payment-options") return json(await resolved.tipsters.paymentOptions(member!));
+        if (scope === "builder") return json(await resolved.tipsters.builderAccess(member!.accountId));
         if (scope === "application") return json(await resolved.tipsters.readApplication(member!.accountId));
         if (scope === "purchases") return json({ purchases: await resolved.tipsters.purchasedSlips(member!) });
         if (scope === "bookmakers") return json({ items: await resolved.tipsters.searchBookmakers(member!.accountId, query.get("q") ?? "") });
@@ -78,7 +80,7 @@ export function createTipsterAccountHandlers(services: MemberServicesSource = ge
   };
 }
 
-export function createTipsterSlipFeedHandler(services: MemberServicesSource = getMemberServices) {
+export function createTipsterSlipFeedHandler(services: MemberServicesSource = getMemberServices, access = viewerContentAccessFromRequest) {
   return async (request: Request): Promise<Response> => {
     try {
       const { tipsters, sessions, config } = await services();
@@ -91,7 +93,8 @@ export function createTipsterSlipFeedHandler(services: MemberServicesSource = ge
       catch { return json({ message: "Invalid tipster filters." }, 400); }
       const member = await sessions?.verify(readCookie(request, memberCookieName(config.production)), { touch: false });
       const viewer = member && !member.blocked ? member : null;
-      const page = await tipsters.publicFeed({ search: query.get("q") ?? "", status: query.get("status") ?? "all", filters,
+      const wonFirst = prefersWonFirst(await access(request));
+      const page = await tipsters.publicFeed({ wonFirst, allDates: query.get("period") === "all", search: query.get("q") ?? "", status: query.get("status") ?? "all", filters,
         accountId: viewer?.accountId ?? null, signedIn: viewer !== null, admin: !!viewer?.administrator && isMemberAdminPhone(viewer.phone),
         sort: query.get("sort") ?? "live-first", ...(query.has("limit") && { limit: Number(query.get("limit")) }), ...(before ? { cursor: before } : {}),
         ...(query.has("from") ? { from: query.get("from")! } : {}), ...(query.has("to") ? { to: query.get("to")! } : {}) });
@@ -103,8 +106,11 @@ export function createTipsterSlipFeedHandler(services: MemberServicesSource = ge
 export function createTipsterFixtureSearchHandler(services: MemberServicesSource = getMemberServices) {
   return async (request: Request): Promise<Response> => {
     try {
-      const { tipsters } = await services();
+      const { tipsters, sessions, config } = await services();
       if (!tipsters) return json({ message: "Fixture search is unavailable." }, 503);
+      const member = await sessions?.verify(readCookie(request, memberCookieName(config.production)), { touch: false });
+      if (!member || member.blocked || !(await tipsters.builderAccess(member.accountId)).profile)
+        return json({ message: "Manual Build is for approved Tipsters." }, 403);
       const query = new URL(request.url).searchParams;
       const id = query.get("id"), revisionId = query.get("revision"), cycleId = query.get("cycle");
       const uuid = /^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/iu;

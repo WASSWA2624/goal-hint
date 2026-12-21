@@ -1,3 +1,4 @@
+import type { FixtureSnapshot } from "./fixture-snapshot.ts";
 import { z } from "zod";
 import { isSlipMarketSelection, slipMarketFamilies, type SlipMarketFamily } from "./slip-markets.ts";
 import { totalDecimalOdds } from "./odds.ts";
@@ -27,6 +28,7 @@ export type TipsterSlipSelectionView = Readonly<{
   competitionCountry: string | null;
   competitionCountryFlagUrl: string | null;
   fixtureStatus: string;
+  liveClock?: FixtureSnapshot["liveClock"];
   score: Readonly<{ home: number; away: number }> | null;
   selectionResult: "correct" | "incorrect" | "pending" | "void" | "unavailable";
 }>;

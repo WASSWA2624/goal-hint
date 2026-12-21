@@ -1,7 +1,6 @@
 import { authVerbs, authLabels } from "./auth.ts";
 
 export const slipsMessages = {
-  "tipsterSlips.loginToUnlock": `${authLabels.signIn} to unlock`,
   "tipsterSlips.loginToViewFree": `${authLabels.signIn} to view free slip`,
   "tipsterSlips.loginToBrowseBookmakers": `${authLabels.signIn} to browse bookmakers.`,
   "slips.emptyPrompt": "Open Filters to adjust your settings, then select Build slips.",

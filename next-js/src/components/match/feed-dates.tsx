@@ -215,17 +215,12 @@ const CalendarButton = styled.button`
     }
   }
   [data-compact-date-controls] & {
-    display: flex; align-items: center; justify-content: flex-start; gap: var(--gh-spacing-1_5); inline-size: var(--gh-size-32); min-inline-size: var(--gh-size-32);
+    display: flex; align-items: center; justify-content: flex-start; gap: var(--gh-spacing-1_5); inline-size: max-content; min-inline-size: 0;
     padding-inline: var(--gh-spacing-1_5); text-align: start;
     > svg { flex: none; font-size: var(--gh-size-4); }
     > [data-date-control-copy] {
       align-self: center; min-inline-size: 0; white-space: nowrap; line-height: var(--gh-leading-label);
       font-size: var(--gh-font-secondary); font-variant-numeric: tabular-nums;
-    }
-  }
-  ${media.belowDesktop} {
-    [data-compact-date-controls] & {
-        inline-size: var(--gh-size-32); min-inline-size: var(--gh-size-32); padding-inline: var(--gh-spacing-1_5);
     }
   }
   ${media.hover} { &:hover:not([aria-expanded="true"]) { background: ${({ theme }) => theme.color.fieldHover}; } }
