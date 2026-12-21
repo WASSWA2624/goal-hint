@@ -52,9 +52,10 @@ Viewers without an active subscription see won slips first on both tabs. Other r
 - **Payment tracking.** In the current source, Admin Payments shows the recorded paying-number category and Mobile Money network on payment rows and details. The owner can filter by registered or another number together with MTN or Airtel. Historical records show available facts and identify missing values. Hosted verification is pending. [Owner payment tracking](../implementation-docs/payments.md#owner-payment-tracking).
 - **Subscriptions and revenue.** In the current source, Admin Overview pairs distinct paid subscriber counts with cash revenue for Today, This week and This month in Kampala time. Hosted verification is pending. [Admin reporting](../implementation-docs/subscriptions.md#admin-reporting), [owner revenue reporting](../implementation-docs/payments.md#owner-revenue-reporting).
 
-In current source, desktop Manual Build has independently scrollable fixture and
+Desktop Manual Build has independently scrollable fixture and
 slip sections. Country and league controls are linked, and a compact date picker
-and Filters button sit above the fixture list. This refinement is not yet deployed.
+and Filters button sit above the fixture list. This refinement is deployed to staging
+and production.
 
 ### How members pay
 

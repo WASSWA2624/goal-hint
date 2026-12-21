@@ -5,8 +5,8 @@ independent scrolling for each section. Country, league and date controls share 
 row above search and Filters. Country selections narrow the available leagues and
 clear incompatible selections. Fixture cards place competition details and actions
 above the teams, with selected markets below. The slip presents selections and
-publishing controls in one column. This refinement is in source; deployment remains
-at the earlier desktop layout in web commit `82f96f6b`.
+publishing controls in one column. This refinement is deployed to staging and
+production in web commit `5bef9846`.
 
 Automatic results use the earliest qualifying half-hour kickoff pool, extending through successive windows with unused fixtures. Within a pool the selector ranks by combined probability, exact odds, fewer matches and kickoff proximity. Applied markets, probabilities, dates, prices and reuse still govern the Builder. Manual Tipster drafts can include one optional booking code per active registered bookmaker. [Shared ordering](../next-js/src/domain/slip-kickoff-flow.ts), [Builder selection](../next-js/src/domain/slip-builder.ts).
 

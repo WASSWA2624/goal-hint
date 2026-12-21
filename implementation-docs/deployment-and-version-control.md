@@ -1,5 +1,16 @@
 # Deployment and version control
 
+## Manual Build filters and scrolling release
+
+Staging and production activated web commit
+`5bef98461f18f14ae3198bd2e4b1ab53d59c609d`, Next build
+`1IjfLIalE3GZc9vCo3VrJ`, from archive SHA-256
+`cac19e15a6797cdf53f076afc97560ce8dd0efd9e85d06e795e7b975ceef598a`.
+Both verified the existing 113 migrations without applying migrations. Both
+Manual Build routes returned HTTP 200, and the hosted Chrome checks reported zero
+page errors. The authenticated Tipster workflow was tested locally using mocked
+services; it was not exercised against hosted accounts.
+
 ## Desktop Manual Build layout release
 
 Staging and production activated commit
