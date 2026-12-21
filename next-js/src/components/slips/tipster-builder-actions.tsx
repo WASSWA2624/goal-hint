@@ -33,7 +33,7 @@ const Access = createContext<{ account: Account; published: (count: number) => v
 const money = (value: number) => `UGX ${new Intl.NumberFormat("en-UG", { maximumFractionDigits: 0 }).format(value)}`;
 const DraftFooter = styled.footer`
   display: grid; gap: var(--gh-spacing-2); min-inline-size: 0;
-  padding: var(--gh-spacing-2_5);
+  padding: var(--gh-spacing-1_5);
   border-block-start: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};
   background: ${({ theme }) => theme.color.surfaceMuted};
   container: tipster-draft-footer / inline-size;
@@ -226,12 +226,10 @@ export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], ini
         <Button type="button" variant="secondary" disabled={busy || !picks.length} onClick={() => void submit()}>Save draft</Button>
         <Button type="button" disabled={publishDisabled} onClick={() => { setError(null); setPublishReviewOpen(true); }}>Publish slip</Button>
       </FooterControls>
-      <FooterDetails>
+      {(bookmakerCodes.length > 0 || !priceIsValid) && <FooterDetails>
         {bookmakerCodes.map(item => <Inline key={item.id}><BookmakerLogo bookmaker={item} /><strong>{item.name}</strong><code>{item.code}</code></Inline>)}
-        <p>{countLabel} · {totalOdds === null ? totalOddsLabel === "Partial odds" ? "Partial odds" : "Total odds unavailable" : `Total odds ${totalOddsLabel}`}</p>
-        <p>Price is in UGX; enter 0 for free.</p>
         {!priceIsValid && <p role="alert">Enter a price allowed by the current Tipster price settings.</p>}
-      </FooterDetails>
+      </FooterDetails>}
     </DraftFooter>
     {codesOpen && <SlipBookmakerCodesDialog initial={bookmakerCodes} locale={locale} onClose={() => setCodesOpen(false)}
       onSave={value => { setBookmakerCodes(value); setCodesDirty(true); }} />}

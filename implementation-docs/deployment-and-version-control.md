@@ -1,5 +1,33 @@
 # Deployment and version control
 
+## 21 December Tipster builder footer release
+
+Staging and production activated web commit
+`7f0b473ad36c3fe9e2b9f95ba51603edc45dc33e`, Next build
+`0p5mDY04N1PE0nAoQOe17`, from the same 53,346,677-byte archive. Its SHA-256 is
+`0cca52ba88de30e00db826c219a1168fd8d269085c2b43aa619b7e41d3a8d8ed`. Both
+previews showed 31 added, 249 changed and 30 obsolete files. Each receiver
+transferred 8,026,140 bytes across 280 files, verified all 113 required
+migrations and reported no migration inventory change. No migration or worker
+release was applied.
+
+Staging passed the hosted Chrome gate at 1440×900 with zero page errors. Its
+expected fixture coverage was empty and Best Slips odds were not approved.
+Production passed the same gate with zero page errors, loading 50 of 91 Matches
+and four pending Goal Hint Slips. The Manual Build, Auto Build and Tipster Slips
+routes returned HTTP 200 on both hosts. Post-deployment previews found zero
+added, changed or obsolete files on staging and production.
+
+Local browser acceptance checked the Auto Build and Manual Build footers in
+both themes from 320px through 1440px. At 1440px the desktop actions fit on one
+row; the narrower 1024px slip panel keeps them reachable in a horizontal row.
+ESLint and TypeScript passed. Hosted creator, draft-save and publication flows
+were not exercised with member accounts.
+
+The default Windows archive destination denied atomic replacement of its
+existing generated ZIP. The completed archive was retained under a
+commit-specific filename, checksum-verified and used for both promotions.
+
 ## Manual Build filters and scrolling release
 
 Staging and production activated web commit

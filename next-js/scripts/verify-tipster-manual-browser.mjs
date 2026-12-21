@@ -23,8 +23,15 @@ async function checkDraftFooter(footer, width) {
   const publish = footer.getByRole("button", { name: "Publish slip", exact: true });
   const controls = footer.locator("[data-tipster-footer-controls]");
   assert.equal(await footer.getByRole("button", { name: "Manage betting company codes" }).count(), 0);
+  assert.equal(await footer.getByText(/^\d+ selections? · Total odds/u).count(), 0);
+  assert.equal(await footer.getByText("Price is in UGX; enter 0 for free.", { exact: true }).count(), 0);
   assert.equal(await identity.count(), 1);
   assert.equal(await published.count(), 1);
+  const padding = await footer.evaluate(node => {
+    const style = getComputedStyle(node);
+    return [Number.parseFloat(style.paddingTop), Number.parseFloat(style.paddingInlineStart)];
+  });
+  assert.ok(padding.every(value => value <= 6.1), `${width}px footer uses reduced padding: ${padding}`);
   if (width >= 1024) {
     const [idBox, publishedBox, ...boxes] = await Promise.all([identity, published, price, codes, save, publish].map(element => element.boundingBox()));
     assert.ok(Math.abs(idBox.y - publishedBox.y) < 3, `${width}px footer account details share one row`);
