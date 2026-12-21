@@ -1,5 +1,12 @@
 # Slip Builder
 
+On desktop, Manual Build places the fixture browser beside a sticky, scrollable
+current slip. Filters occupy a separate panel, and fixture cards place competition
+details and actions above the teams. Selected fixtures show their chosen market
+below the teams. The slip presents selections and publishing controls in a single
+column. The same controls, selection rules and draft workflow apply at all sizes.
+These layout changes are in source and have no deployment implication.
+
 Automatic results use the earliest qualifying half-hour kickoff pool, extending through successive windows with unused fixtures. Within a pool the selector ranks by combined probability, exact odds, fewer matches and kickoff proximity. Applied markets, probabilities, dates, prices and reuse still govern the Builder. Manual Tipster drafts can include one optional booking code per active registered bookmaker. [Shared ordering](../next-js/src/domain/slip-kickoff-flow.ts), [Builder selection](../next-js/src/domain/slip-builder.ts).
 
 ## Purpose and scope

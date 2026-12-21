@@ -52,6 +52,10 @@ Viewers without an active subscription see won slips first on both tabs. Other r
 - **Payment tracking.** In the current source, Admin Payments shows the recorded paying-number category and Mobile Money network on payment rows and details. The owner can filter by registered or another number together with MTN or Airtel. Historical records show available facts and identify missing values. Hosted verification is pending. [Owner payment tracking](../implementation-docs/payments.md#owner-payment-tracking).
 - **Subscriptions and revenue.** In the current source, Admin Overview pairs distinct paid subscriber counts with cash revenue for Today, This week and This month in Kampala time. Hosted verification is pending. [Admin reporting](../implementation-docs/subscriptions.md#admin-reporting), [owner revenue reporting](../implementation-docs/payments.md#owner-revenue-reporting).
 
+Desktop Manual Build places filters and fixture cards beside the current slip.
+The slip stays available while scrolling and can scroll independently when long.
+Selection and publication controls retain the existing workflow.
+
 ### How members pay
 
 An eligible member selects a package in **Subscribe**. **Pay Using** shows the package name, duration and catalogue price in one row. The registered mobile number determines the market. Admin Plans stores explicit local prices. **Back** returns to the package picker. All packages unlock the same features for their own term. [Payment eligibility and flow](../implementation-docs/payments.md).

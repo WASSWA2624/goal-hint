@@ -55,8 +55,13 @@ const ManualWorkspace = styled.div`
     > [data-manual-current-slip] { order: -1; }
   }
   ${media.desktop} {
-    grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.85fr); align-items: start;
-    > [data-manual-current-slip] { position: sticky; inset-block-start: calc(var(--app-header-height, var(--gh-size-12)) + var(--gh-spacing-3)); }
+    grid-template-columns: minmax(0, 1.9fr) minmax(var(--gh-size-80), 1fr); align-items: start;
+    gap: var(--gh-spacing-4);
+    > [data-manual-current-slip] {
+      position: sticky; inset-block-start: calc(var(--app-header-height, var(--gh-size-12)) + var(--gh-spacing-3));
+      max-block-size: calc(100dvh - var(--app-header-height, var(--gh-size-12)) - var(--gh-spacing-6));
+      overflow-y: auto; scrollbar-gutter: stable;
+    }
     && > [data-manual-current-slip] [data-slip-disclosure] > [data-slip-summary] {
       grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
       grid-template-areas: "identity status" "odds count";
@@ -75,6 +80,84 @@ const ManualFeedTools = styled.div`display: grid; gap: var(--gh-spacing-2);`;
 const ManualFeedList = styled(FixtureResults)`
   > [data-match-card-board] > li[data-manual-builder-card] [data-mobile-meta] { padding-block: var(--gh-spacing-0_5); }
   [data-match-status-action] > button { min-block-size: var(--form-control-height); padding-inline: var(--gh-spacing-1_5); }
+`;
+
+const ManualBrowser = styled.div`
+  min-inline-size: 0;
+  ${media.desktop} {
+    container: manual-browser / inline-size;
+    && > [data-manual-browser-panel] {
+      display: grid; gap: var(--gh-spacing-3); padding: 0; border: 0; background: transparent;
+    }
+    && [data-feed-filters] {
+      padding: var(--gh-spacing-3); gap: var(--gh-spacing-2);
+      background: ${({ theme }) => theme.color.surface};
+      border: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};
+      border-radius: ${({ theme }) => theme.radius.surface};
+    }
+    && [data-feed-toolbar] {
+      display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto;
+      align-items: center; gap: var(--gh-spacing-1);
+      > [data-searchable-select] { grid-column: 1 / 4; grid-row: 1; max-inline-size: none; }
+      > [data-search-filters] { grid-column: 4; grid-row: 1; }
+      > [data-date-strip-arrow]:first-of-type { grid-column: 1; grid-row: 2; }
+      > [data-date-strip-arrow]:not(:first-of-type) { grid-column: 3; grid-row: 2; }
+      > [data-date-strip-days] { grid-column: 2; grid-row: 2; margin: 0; }
+      > [data-date-strip-calendar] { grid-column: 4; grid-row: 2; margin: 0; }
+    }
+    && [data-manual-builder-card] > [data-desktop-row] {
+      display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+      grid-template-areas: "country league action" "teams teams teams";
+      gap: var(--gh-spacing-1_5) var(--gh-spacing-2);
+      padding: var(--gh-spacing-2) var(--gh-spacing-3); white-space: normal;
+      background: ${({ theme }) => theme.color.surface};
+      [data-row-country] { grid-area: country; padding: 0; }
+      [data-row-league] { grid-area: league; padding: 0; }
+      [data-row-status] { grid-area: action; padding: 0; justify-content: end; }
+      [data-row-teams] {
+        grid-area: teams; --review-centre-width: var(--gh-size-10);
+        font-size: var(--gh-font-reading); font-weight: var(--gh-weight-semibold);
+      }
+      [data-row-teams] [data-team-logo] { --gh-logo-size: var(--gh-size-4); }
+      [data-row-pick], [data-row-odds] {
+        grid-area: pick; padding: var(--gh-spacing-1) 0 0;
+        border-block-start: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};
+        color: ${({ theme }) => theme.color.link}; font-size: var(--gh-font-secondary);
+        font-weight: var(--gh-weight-semibold);
+      }
+      [data-home], [data-away] { min-inline-size: 0; }
+      &:has([data-row-pick], [data-row-odds]) { grid-template-areas: "country league action" "teams teams teams" "pick pick pick"; }
+    }
+    && [data-feed-group-header] {
+      padding-inline: var(--gh-spacing-3);
+      background: ${({ theme }) => theme.color.brandSoft};
+      border-radius: ${({ theme }) => theme.radius.control} ${({ theme }) => theme.radius.control} 0 0;
+    }
+    && [data-match-list] { border: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border}; border-block-start: 0; }
+  }
+`;
+
+const ManualSlip = styled.div`
+  min-inline-size: 0;
+  ${media.desktop} {
+    display: grid; gap: var(--gh-spacing-2);
+    > h2 { font-size: var(--gh-font-reading); font-weight: var(--gh-weight-bold); }
+    && [data-slip-content] { background: ${({ theme }) => theme.color.surface}; }
+    && [data-summary-status] { white-space: nowrap; }
+    && [data-slip-selection] { border-block-end: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border}; }
+    && [data-slip-selection] [data-mobile-match-card] {
+      grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "meta status" "teams teams" "facts facts";
+      gap: var(--gh-spacing-2); padding: var(--gh-spacing-2_5);
+      [data-mobile-competition] { flex-wrap: wrap; }
+      [data-mobile-prediction-row] { flex-wrap: wrap; padding-block-start: var(--gh-spacing-1); }
+      [data-mobile-prediction-row] > * { white-space: normal; }
+    }
+    && [data-selection-copy] { padding: 0 var(--gh-spacing-2_5) var(--gh-spacing-2); }
+    && [data-slip-content] > section, && [data-slip-content] > div:not([data-slip-selections]) {
+      border: 0; border-radius: ${({ theme }) => theme.radius.none}; background: transparent;
+      padding: var(--gh-spacing-2_5);
+    }
+  }
 `;
 
 function displayPick(pick: Pick) {
@@ -366,13 +449,13 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
     <BuilderGrid>
       {feedback}
       <ManualWorkspace inert={busy}>
-      <div data-manual-fixture-browser><CriteriaPanel>
+      <ManualBrowser data-manual-fixture-browser><CriteriaPanel data-manual-browser-panel>
         <FeedStateProvider initial={{ query: initialQuery, today, data: initialFeed.data }}>
           <ManualFixtureBrowser providerOdds={providerOdds} initialQuery={initialQuery} initialFeed={initialFeed} today={today} locale={locale} picks={picks}
             onOpen={openMarketPicker} onRemove={removePick} onRecords={onFixtureRecords} onAccess={setFullAccess} />
         </FeedStateProvider>
-      </CriteriaPanel></div>
-      {picks.length > 0 && <div data-manual-current-slip><h2>Current slip</h2><SlipCardSummary totalOdds={totalOddsLabel} averageProbability={null} showProbability={false}
+      </CriteriaPanel></ManualBrowser>
+      {picks.length > 0 && <ManualSlip data-manual-current-slip><h2>Current slip</h2><SlipCardSummary totalOdds={totalOddsLabel} averageProbability={null} showProbability={false}
         selectionCount={picks.length} index={0} locale={locale} status="pending" outcome="pending" statusLabel={draftId ? "Saved draft" : "Unsaved draft"}
         showRank={false} collapsible {...(draftId ? { slipId: draftId } : {})}
         {...(draftUpdatedAt !== null ? { updatedAt: draftUpdatedAt, codes: codesDirty ? bookmakerCodes : undefined } : {})} initiallyOpen={false}>
@@ -389,7 +472,7 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
             })}
           </ol>
           {actions}
-      </SlipCardSummary></div>}
+      </SlipCardSummary></ManualSlip>}
       </ManualWorkspace>
     </BuilderGrid>
     <CatalogueMarketPicker id={marketDialogId} locale={locale} open={!!editor} singleSelection allowedIds={catalogueIds} resultsBusy={loadingMarkets}
