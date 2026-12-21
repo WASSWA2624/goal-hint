@@ -33,6 +33,7 @@ const AccountSummary = styled.div`display: flex; align-items: center; justify-co
   > :first-child { min-inline-size: 0; }
   > :first-child, > :last-child { white-space: nowrap; }
   > :last-child { flex: none; text-align: end; }
+  > :only-child { margin-inline-start: auto; }
   @media (max-width: ${({ theme }) => theme.viewport[20]}) { font-size: var(--gh-font-secondary); }`;
 const DraftActionRow = styled.div`display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gh-spacing-2);
   > button { inline-size: 100%; min-inline-size: 0; }`;
@@ -110,7 +111,7 @@ async function post(body: Record<string, unknown>) {
 
 
 /** Each generated combination and the editable Manual slip own independent draft state. */
-export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], initialDraftId?: string) {
+export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], initialDraftId?: string, showTipsterId = true) {
   const access = useContext(Access);
   const marketDialogId = useId();
   const submitting = useRef(false);
@@ -176,7 +177,7 @@ export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], ini
   }
 
   const feedback = <>
-    <CriteriaPanel><AccountSummary><strong>{`Tipster ID ${account.profile.id}`}</strong>
+    <CriteriaPanel><AccountSummary>{showTipsterId && <strong>{`Tipster ID ${account.profile.id}`}</strong>}
       <span>{`Published today: ${publishedToday} of ${dailyLimit}`}</span>
     </AccountSummary>
     {publishedToday >= dailyLimit && <p role="status">Daily publish limit reached. You can save a draft and publish again after the Kampala day resets.</p>}</CriteriaPanel>

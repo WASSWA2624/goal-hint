@@ -129,7 +129,11 @@ try {
     const search = page.getByLabel("Search matches");
     await page.setViewportSize({ width: 1440, height: 900 });
     await search.fill("Synthetic Home 80");
-    await page.locator("[data-date-strip-days] a:has([data-today])").click();
+    await page.locator("[data-date-strip-calendar]").click();
+    const calendar = page.getByRole("dialog").last();
+    await calendar.waitFor();
+    await calendar.locator('button[aria-current="date"]').click();
+    await calendar.getByRole("button", { name: "Apply dates", exact: true }).click();
     await page.waitForFunction(() => new URLSearchParams(history.state?.goalHintManualFeed?.parameters).get("q") === "Synthetic Home 80");
     await page.locator(`[data-manual-fixture-browser] [data-fixture-id='${fixtureId(80)}']`).waitFor();
     await search.fill("");
@@ -176,6 +180,36 @@ try {
     console.log("Initial retry, shared filters, cancel, back/reload persistence and mocked draft restore/publish flow passed.");
     await page.close();
   }
+  {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await page.goto(new URL("/manual-builder", values.origin).href);
+    await page.locator("[data-manual-builder-card]").first().waitFor();
+    const country = page.getByRole("button", { name: /^Countries: All countries$/u });
+    const league = page.getByRole("button", { name: /^League: All leagues$/u });
+    const date = page.locator("[data-date-strip-calendar]");
+    const search = page.getByLabel("Search matches");
+    const filters = page.getByRole("button", { name: "Filters", exact: true });
+    const boxes = await Promise.all([country, league, date, search, filters].map(control => control.boundingBox()));
+    assert.ok(boxes.every(Boolean), "The five manual filter controls are visible.");
+    const [countryBox, leagueBox, dateBox, searchBox, filtersBox] = boxes;
+    assert.ok(countryBox.x < leagueBox.x && leagueBox.x < dateBox.x &&
+      Math.abs(countryBox.y - leagueBox.y) < 10 && Math.abs(leagueBox.y - dateBox.y) < 10,
+      "Country, league and date share the first row.");
+    assert.ok(searchBox.x < filtersBox.x && Math.abs(searchBox.y - filtersBox.y) < 10 && searchBox.y > countryBox.y,
+      "Filters appear to the right of search on the second row.");
+    await country.click();
+    const popup = page.locator("[data-select-popup]:visible");
+    await popup.getByRole("combobox").fill("Synthetic Country");
+    await popup.getByRole("option", { name: /Synthetic Country/u }).click();
+    await popup.getByRole("button", { name: /^Apply/u }).click();
+    await popup.waitFor({ state: "hidden" });
+    await page.waitForFunction(() => new URLSearchParams(history.state?.goalHintManualFeed?.parameters).get("country") === "Synthetic Country");
+    await league.click();
+    const options = await popup.getByRole("option").allInnerTexts();
+    assert.ok(options.some(text => text.includes("Synthetic League")));
+    assert.ok(!options.some(text => text.includes("Second Division")), "Country selection narrows the league options.");
+    await page.close();
+  }
   for (const width of [320, 360, 390, 430, 768, 1024, 1440]) {
     const layout = width >= 1024 ? "desktop" : `mobile-${width}`;
     const page = await browser.newPage({ colorScheme: [320, 390, 1024].includes(width) ? "dark" : "light", viewport: { width, height: width < 500 ? 844 : 1000 } });
@@ -183,7 +217,9 @@ try {
     page.on("pageerror", (error) => pageErrors.push(error.message));
     await page.goto(new URL("/manual-builder", values.origin).href, { waitUntil: "domcontentloaded" });
     await page.getByRole("heading", { name: "Builder · Manual Build" }).waitFor();
-    await page.getByText("Tipster ID AA0001", { exact: true }).waitFor();
+    await page.getByText("Published today: 0 of 3", { exact: true }).waitFor();
+    assert.equal(await page.getByText("Tipster ID AA0001", { exact: true }).count(), 0);
+    assert.equal(await page.locator("[data-date-strip-days]").count(), 0, "Manual Build has no date carousel.");
     await page.getByRole("heading", { name: "Upcoming", exact: true }).waitFor();
     assert.equal(await page.locator("[data-manual-current-slip]").count(), 0,
       "An empty Current slip summary is hidden before the first pick.");
@@ -250,6 +286,24 @@ try {
     assert.ok(await row.getByRole("button", { name: "Change", exact: true }).isVisible(), `${width}px shared row is visible`);
     assert.ok(await row.getByRole("button", { name: /Remove/u }).isVisible(), `${width}px Remove control is visible`);
     assert.match(await row.innerText(), /1\.7001/u, "four decimal places are preserved in the selected shared slip row");
+    if (width === 1440) {
+      await page.setViewportSize({ width, height: 500 });
+      const scrolling = await page.evaluate(() => {
+        const left = document.querySelector("[data-manual-fixture-browser]");
+        const right = document.querySelector("[data-manual-current-slip]");
+        left.scrollTop = 0;
+        right.scrollTop = 0;
+        left.scrollTop = 100;
+        const leftMoved = left.scrollTop > 0;
+        const rightStayed = right.scrollTop === 0;
+        const leftPosition = left.scrollTop;
+        right.scrollTop = 100;
+        return { leftMoved, rightStayed, rightMoved: right.scrollTop > 0, leftStayed: left.scrollTop === leftPosition };
+      });
+      assert.deepEqual(scrolling, { leftMoved: true, rightStayed: true, rightMoved: true, leftStayed: true },
+        "Desktop fixture list and current slip scroll independently.");
+      await page.setViewportSize({ width, height: 1000 });
+    }
     assert.equal(await page.locator("[data-manual-fixture-browser] button[aria-label*='Copy']").count(), 0,
       "Manual fixture cards hide Matches copy controls.");
     assert.equal(await currentSlip.getByRole("button", { name: "Copy selection", exact: true }).count(), 0,

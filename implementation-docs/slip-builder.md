@@ -1,12 +1,12 @@
 # Slip Builder
 
-On desktop, Manual Build places the fixture browser beside a sticky, scrollable
-current slip. Filters occupy a separate panel, and fixture cards place competition
-details and actions above the teams. Selected fixtures show their chosen market
-below the teams. The slip presents selections and publishing controls in a single
-column. The same controls, selection rules and draft workflow apply at all sizes.
-The desktop layout was verified in isolated light and dark browser checks and
-deployed to staging and production in web commit `82f96f6b`.
+On desktop, Manual Build places the fixture browser beside the current slip, with
+independent scrolling for each section. Country, league and date controls share a
+row above search and Filters. Country selections narrow the available leagues and
+clear incompatible selections. Fixture cards place competition details and actions
+above the teams, with selected markets below. The slip presents selections and
+publishing controls in one column. This refinement is in source; deployment remains
+at the earlier desktop layout in web commit `82f96f6b`.
 
 Automatic results use the earliest qualifying half-hour kickoff pool, extending through successive windows with unused fixtures. Within a pool the selector ranks by combined probability, exact odds, fewer matches and kickoff proximity. Applied markets, probabilities, dates, prices and reuse still govern the Builder. Manual Tipster drafts can include one optional booking code per active registered bookmaker. [Shared ordering](../next-js/src/domain/slip-kickoff-flow.ts), [Builder selection](../next-js/src/domain/slip-builder.ts).
 
@@ -118,8 +118,9 @@ limit checks. The [Tipster service](../next-js/src/server/tipsters/tipster-servi
 uses existing quote and forecast projections. No database migration is required.
 
 When a date is changed while a search is pending, Manual Build retains the
-current search text in the applied shared feed query. The ordinary Matches
-date-control behavior remains the default.
+current search text in the applied shared feed query. Manual Build uses the compact
+date picker shared with Slips. The ordinary Matches date-control behavior remains
+the default.
 
 Builder keeps editable Auto Build criteria and the last submitted build URL in
 browser session storage. Returning to the default Auto Build route restores that
