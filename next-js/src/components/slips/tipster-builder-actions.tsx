@@ -222,7 +222,7 @@ export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], ini
       <FooterControls data-tipster-footer-controls role="region" aria-label="Slip publishing controls" tabIndex={0}>
         <TextInput label="Price (UGX)" type="number" min="0" max={account.pricing.maximumPriceUgx}
           step={account.pricing.priceIncrementUgx} value={price} disabled={busy} onChange={event => setPrice(Number(event.target.value) || 0)} required />
-        <Button type="button" variant="secondary" disabled={busy} onClick={() => setCodesOpen(true)}>Manage booking codes</Button>
+        <Button type="button" variant="secondary" disabled={busy} onClick={() => setCodesOpen(true)}>Booking codes</Button>
         <Button type="button" variant="secondary" disabled={busy || !picks.length} onClick={() => void submit()}>Save draft</Button>
         <Button type="button" disabled={publishDisabled} onClick={() => { setError(null); setPublishReviewOpen(true); }}>Publish slip</Button>
       </FooterControls>

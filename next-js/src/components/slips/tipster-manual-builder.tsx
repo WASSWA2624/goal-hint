@@ -12,6 +12,7 @@ import { useFeedPagination } from "@/components/match/use-feed-pagination";
 import { useLiveFeedSearch } from "@/components/match/use-live-feed-search";
 import { usePublishedFeedMarkets } from "@/components/match/use-published-feed-markets";
 import { Button } from "@/components/ui/controls";
+import { CloseIcon, PencilIcon } from "@/components/ui/icons";
 import { CatalogueMarketPicker } from "@/components/ui/catalogue-market-picker";
 import { SlipCardSummary } from "@/components/slips/slip-card";
 import type { ReportingDate } from "@/domain/calendar";
@@ -58,24 +59,33 @@ const ManualWorkspace = styled.div`
     grid-template-columns: minmax(0, 1.9fr) minmax(var(--gh-size-80), 1fr); align-items: stretch;
     gap: var(--gh-spacing-4);
     block-size: calc(100dvh - var(--app-header-height, var(--gh-size-12)) - var(--gh-size-24));
-    > :is([data-manual-fixture-browser], [data-manual-current-slip]) {
+    > [data-manual-fixture-browser] {
       min-block-size: 0; overflow-y: auto; scrollbar-gutter: stable;
       overscroll-behavior-y: contain;
     }
-    && > [data-manual-current-slip] [data-slip-disclosure] > [data-slip-summary] {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-      grid-template-areas: "identity status" "odds count";
-      grid-template-rows: auto auto; row-gap: var(--gh-spacing-1); padding-block: var(--gh-spacing-1);
-    }
-    && > [data-manual-current-slip] [data-slip-disclosure] > [data-slip-summary] [data-summary-identity] { grid-area: identity; }
-    && > [data-manual-current-slip] [data-slip-disclosure] > [data-slip-summary] [data-summary-odds] { grid-area: odds; justify-self: stretch; min-inline-size: 0; flex-wrap: wrap; }
-    && > [data-manual-current-slip] [data-slip-disclosure] > [data-slip-summary] [data-summary-count] { grid-area: count; justify-self: start; }
-    && > [data-manual-current-slip] [data-slip-disclosure] > [data-slip-summary] [data-summary-status] { grid-area: status; grid-column: auto; }
+    > [data-manual-current-slip] { min-block-size: 0; overflow: hidden; }
   }
 `;
 const FixtureResults = styled.div`display: grid; gap: var(--gh-spacing-2); min-inline-size: 0;`;
-const PickActions = styled.div.attrs<{ "data-manual-pick-actions"?: string }>({ "data-manual-pick-actions": "" })`display: flex; flex-wrap: nowrap; justify-content: flex-end; gap: var(--gh-spacing-1); position: relative; z-index: var(--gh-layer-raised);
-  button { min-block-size: var(--form-control-height); padding-inline: var(--gh-spacing-1_5); }`;
+const PickActions = styled.div.attrs<{ "data-manual-pick-actions"?: string }>({ "data-manual-pick-actions": "" })`
+  display: flex; flex-wrap: nowrap; justify-content: flex-end; align-items: center;
+  gap: var(--gh-spacing-0_5); position: relative; z-index: var(--gh-layer-raised);
+`;
+const PickActionButton = styled(Button)`
+  inline-size: var(--form-control-height); min-inline-size: var(--form-control-height);
+  block-size: var(--form-control-height); padding: var(--gh-spacing-1);
+  svg { inline-size: var(--gh-size-4); block-size: var(--gh-size-4); }
+`;
+function ManualPickActions({ homeTeam, awayTeam, onChange, onRemove }: {
+  homeTeam: string; awayTeam: string; onChange: () => void; onRemove: () => void;
+}) {
+  return <PickActions>
+    <PickActionButton type="button" variant="secondary" title="Edit selection"
+      aria-label={`Change selection for ${homeTeam} versus ${awayTeam}`} onClick={onChange}><PencilIcon /></PickActionButton>
+    <PickActionButton type="button" variant="quiet" title="Remove selection"
+      aria-label={`Remove ${homeTeam} versus ${awayTeam} from slip`} onClick={onRemove}><CloseIcon /></PickActionButton>
+  </PickActions>;
+}
 const ManualFeedTools = styled.div`display: grid; gap: var(--gh-spacing-2);`;
 const ManualFeedList = styled(FixtureResults)`
   > [data-match-card-board] > li[data-manual-builder-card] [data-mobile-meta] { padding-block: var(--gh-spacing-0_5); }
@@ -87,13 +97,13 @@ const ManualBrowser = styled.div`
   ${media.desktop} {
     container: manual-browser / inline-size;
     && > [data-manual-browser-panel] {
-      display: grid; gap: var(--gh-spacing-3); padding: 0; border: 0; background: transparent;
+      display: grid; gap: var(--gh-spacing-2_5); padding: 0; border: 0; background: transparent;
     }
     && [data-manual-builder-card] > [data-desktop-row] {
       display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
       grid-template-areas: "country league action" "teams teams teams";
-      gap: var(--gh-spacing-1_5) var(--gh-spacing-2);
-      padding: var(--gh-spacing-2) var(--gh-spacing-3); white-space: normal;
+      gap: var(--gh-spacing-1) var(--gh-spacing-2);
+      padding: var(--gh-spacing-1_5) var(--gh-spacing-2_5); white-space: normal;
       background: ${({ theme }) => theme.color.surface};
       [data-row-country] { grid-area: country; padding: 0; }
       [data-row-league] { grid-area: league; padding: 0; }
@@ -118,15 +128,50 @@ const ManualBrowser = styled.div`
       border-radius: ${({ theme }) => theme.radius.control} ${({ theme }) => theme.radius.control} 0 0;
     }
     && [data-match-list] { border: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border}; border-block-start: 0; }
+    @container manual-browser (min-width: ${({ theme }) => theme.viewport[50]}) {
+      && [data-manual-builder-card] > [data-desktop-row] {
+        grid-template-columns: max-content minmax(0, 0.8fr) minmax(0, 2.5fr) minmax(0, 0.7fr) auto;
+        grid-template-areas: "country league teams pick action";
+        column-gap: var(--gh-spacing-2_5); padding-block: var(--gh-spacing-2);
+        [data-row-teams] { grid-area: teams; justify-content: center; }
+        [data-row-pick], [data-row-odds] {
+          grid-area: pick; padding: 0; border-block-start: 0; white-space: normal;
+        }
+        [data-row-status] { justify-content: end; }
+        &:has([data-row-pick], [data-row-odds]) { grid-template-areas: "country league teams pick action"; }
+      }
+    }
   }
 `;
 
 const ManualSlip = styled.div`
-  min-inline-size: 0;
+  min-inline-size: 0; min-block-size: 0;
   ${media.desktop} {
-    display: grid; align-content: start; gap: var(--gh-spacing-2);
-    > h2 { font-size: var(--gh-font-reading); font-weight: var(--gh-weight-bold); }
-    && [data-slip-content] { background: ${({ theme }) => theme.color.surface}; }
+    display: grid; grid-template-rows: minmax(0, 1fr); overflow: hidden;
+    && [data-compact-slip] {
+      display: grid; grid-template-rows: auto minmax(0, 1fr); min-block-size: 0; block-size: 100%;
+      border: 0; border-radius: ${({ theme }) => theme.radius.none}; outline: 0; background: transparent;
+    }
+    && [data-compact-slip] > details {
+      display: grid; grid-template-rows: auto minmax(0, 1fr); min-block-size: 0; block-size: 100%;
+    }
+    && [data-slip-summary] {
+      grid-template-columns: minmax(0, 1fr) auto auto auto;
+      grid-template-areas: "identity odds count status";
+      column-gap: var(--gh-spacing-2); row-gap: 0; padding: var(--gh-spacing-2) 0;
+      border-block-end: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};
+      background: transparent; cursor: default;
+      [data-summary-identity] { min-inline-size: 0; padding: 0; }
+      [data-summary-odds] { max-inline-size: none; }
+      [data-summary-count], [data-summary-status] { justify-self: end; }
+    }
+    && [data-slip-content] {
+      display: grid; grid-template-rows: minmax(0, 1fr) auto; min-block-size: 0; overflow: hidden;
+      background: transparent;
+    }
+    && [data-manual-slip-scroll] {
+      min-block-size: 0; overflow-y: auto; overscroll-behavior-y: contain; scrollbar-gutter: stable;
+    }
     && [data-summary-status] { white-space: nowrap; }
     && [data-slip-selection] { border-block-end: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border}; }
     && [data-slip-selection] [data-mobile-match-card] {
@@ -136,11 +181,13 @@ const ManualSlip = styled.div`
       [data-mobile-prediction-row] { flex-wrap: wrap; padding-block-start: var(--gh-spacing-1); }
       [data-mobile-prediction-row] > * { white-space: normal; }
     }
-    && [data-selection-copy] { padding: 0 var(--gh-spacing-2_5) var(--gh-spacing-2); }
+    && [data-selection-copy] { padding: 0 var(--gh-spacing-2) var(--gh-spacing-1_5); }
+    && [data-manual-slip-scroll] [data-slip-selections] { padding-block-end: var(--gh-spacing-1); }
     && [data-slip-content] > section, && [data-slip-content] > div:not([data-slip-selections]) {
       border: 0; border-radius: ${({ theme }) => theme.radius.none}; background: transparent;
-      padding: var(--gh-spacing-2_5);
+      padding: var(--gh-spacing-1_5) 0;
     }
+    && [data-slip-content] > [data-tipster-footer] { padding: var(--gh-spacing-1_5) 0 0; }
   }
 `;
 
@@ -189,12 +236,8 @@ function ManualFeedResults({ data, query, today, locale, picks, onOpen, onRemove
         {group.records.map(fixture => {
           const selected = picks.find(pick => pick.fixtureId === fixture.fixtureId);
           const probability = selected && data.access.tier === "full" ? selected.probability === undefined ? forecastProbability(fixture, selected.marketFamily, selected.outcome) : selected.probability : null;
-          const action: ReactNode = selected ? <PickActions>
-            <Button type="button" variant="secondary" aria-label={`Change ${displayPick(selected)} selection for ${fixture.homeTeam.name} versus ${fixture.awayTeam.name}`}
-              onClick={event => { event.preventDefault(); event.stopPropagation(); onOpen(fixture); }}>Change</Button>
-            <Button type="button" variant="quiet" aria-label={`Remove ${fixture.homeTeam.name} versus ${fixture.awayTeam.name} from slip`}
-              onClick={event => { event.preventDefault(); event.stopPropagation(); onRemove(fixture.fixtureId); }}>Remove</Button>
-          </PickActions> : <Button type="button" variant="secondary" aria-label={`Add ${fixture.homeTeam.name} versus ${fixture.awayTeam.name} to slip`}
+          const action: ReactNode = selected ? <ManualPickActions homeTeam={fixture.homeTeam.name ?? "Home team"} awayTeam={fixture.awayTeam.name ?? "Away team"}
+            onChange={() => onOpen(fixture)} onRemove={() => onRemove(fixture.fixtureId)} /> : <Button type="button" variant="secondary" aria-label={`Add ${fixture.homeTeam.name} versus ${fixture.awayTeam.name} to slip`}
             onClick={event => { event.preventDefault(); event.stopPropagation(); onOpen(fixture); }}>+ Add to slip</Button>;
           return <li key={fixture.fixtureId} data-manual-builder-card><MatchCard fixture={fixture}
             analysisSlug={canonicalMatchSlug(fixture.homeTeam.name, fixture.awayTeam.name)} locale={locale} phoneFeed feedGrouping={grouping.groupBy}
@@ -439,22 +482,21 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
             onOpen={openMarketPicker} onRemove={removePick} onRecords={onFixtureRecords} onAccess={setFullAccess} />
         </FeedStateProvider>
       </CriteriaPanel></ManualBrowser>
-      {picks.length > 0 && <ManualSlip data-manual-current-slip role="region" aria-label="Current slip" tabIndex={0}><h2>Current slip</h2><SlipCardSummary totalOdds={totalOddsLabel} averageProbability={null} showProbability={false}
+      {picks.length > 0 && <ManualSlip data-manual-current-slip role="region" aria-label="Slip editor"><SlipCardSummary totalOdds={totalOddsLabel} averageProbability={null} showProbability={false}
         selectionCount={picks.length} index={0} locale={locale} status="pending" outcome="pending" statusLabel={draftId ? "Saved draft" : "Unsaved draft"}
-        showRank={false} collapsible {...(draftId ? { slipId: draftId } : {})}
+        showRank={false} collapsible={false} {...(draftId ? { slipId: draftId } : {})}
         {...(draftUpdatedAt !== null ? { updatedAt: draftUpdatedAt, codes: codesDirty ? bookmakerCodes : undefined } : {})} initiallyOpen={false}>
-          <ol data-slip-selections aria-label="Current slip selections">
+          <div data-manual-slip-scroll role="region" aria-label="Slip selections" tabIndex={0}>
+          <ol data-slip-selections aria-label="Slip selections">
             {picks.map((pick, index) => {
               const fixture = fixturesById.get(pick.fixtureId);
-              const action: ReactNode = <PickActions>
-                <Button type="button" variant="quiet" onClick={() => openChange(pick)}>Change</Button>
-                <Button type="button" variant="quiet" aria-label={`Remove ${pick.homeTeam} versus ${pick.awayTeam} from slip`}
-                  onClick={() => removePick(pick.fixtureId)}>Remove</Button>
-              </PickActions>;
+              const action: ReactNode = <ManualPickActions homeTeam={pick.homeTeam} awayTeam={pick.awayTeam}
+                onChange={() => openChange(pick)} onRemove={() => removePick(pick.fixtureId)} />;
               return <TipsterSlipSelectionRow key={pick.fixtureId} selection={manualSlipSelection(pick, fixture)} compact showForecastProbability={fullAccess}
                 position={index + 1} locale={locale} selectionAction={action} />;
             })}
           </ol>
+          </div>
           {actions}
       </SlipCardSummary></ManualSlip>}
       </ManualWorkspace>

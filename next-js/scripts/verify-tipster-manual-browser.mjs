@@ -18,11 +18,11 @@ async function checkDraftFooter(footer, width) {
   const identity = footer.getByText("Tipster ID AA0001", { exact: true });
   const published = footer.getByText("Published today: 0 of 3", { exact: true });
   const price = footer.getByLabel("Price (UGX)");
-  const codes = footer.getByRole("button", { name: "Manage booking codes", exact: true });
+  const codes = footer.getByRole("button", { name: "Booking codes", exact: true });
   const save = footer.getByRole("button", { name: "Save draft", exact: true });
   const publish = footer.getByRole("button", { name: "Publish slip", exact: true });
   const controls = footer.locator("[data-tipster-footer-controls]");
-  assert.equal(await footer.getByRole("button", { name: "Manage betting company codes" }).count(), 0);
+  assert.equal(await footer.getByRole("button", { name: /Manage booking codes|Manage betting company codes/u }).count(), 0);
   assert.equal(await footer.getByText(/^\d+ selections? · Total odds/u).count(), 0);
   assert.equal(await footer.getByText("Price is in UGX; enter 0 for free.", { exact: true }).count(), 0);
   assert.equal(await identity.count(), 1);
@@ -204,8 +204,7 @@ try {
     await page.reload();
     await first.getByRole("button", { name: /Change/u }).waitFor();
     const slip = page.locator("[data-manual-current-slip]");
-    const disclosure = slip.locator("[data-slip-disclosure]");
-    if (!await disclosure.evaluate(node => node.open)) await disclosure.locator("summary").click();
+    assert.equal(await slip.locator("[data-slip-disclosure]").count(), 0);
     await slip.getByRole("button", { name: "Save draft", exact: true }).click();
     await page.getByText(/Draft saved/u).waitFor();
     await slip.getByRole("button", { name: "Publish slip", exact: true }).click();
@@ -215,8 +214,8 @@ try {
     assert.equal(await slip.count(), 0);
     await page.goto(new URL("/manual-builder?draft=test-draft", values.origin).href);
     await slip.waitFor();
-    const restoredDisclosure = slip.locator("[data-slip-disclosure]");
-    if (!await restoredDisclosure.evaluate(node => node.open)) await restoredDisclosure.locator("summary").click();
+    assert.equal(await slip.locator("[data-slip-disclosure]").count(), 0);
+    await page.waitForFunction(id => document.querySelector(`[data-manual-current-slip] [data-slip-selection='${id}']`)?.textContent?.includes("70%"), fixtureId(1));
     assert.match(await slip.locator(`[data-slip-selection='${fixtureId(1)}']`).innerText(), /70%/u);
     console.log("Initial retry, shared filters, cancel, back/reload persistence and mocked draft restore/publish flow passed.");
     await page.close();
@@ -256,7 +255,7 @@ try {
     await page.goto(new URL("/auto-tipster-footer", values.origin).href);
     const footer = page.locator("[data-tipster-footer]");
     await checkDraftFooter(footer, 1440);
-    await footer.getByRole("button", { name: "Manage booking codes" }).click();
+    await footer.getByRole("button", { name: "Booking codes", exact: true }).click();
     await page.getByRole("dialog").waitFor();
     await page.keyboard.press("Escape");
     await page.close();
@@ -320,13 +319,10 @@ try {
     await marketDialog.waitFor();
     await choices.first().check();
     await marketDialog.getByRole("button", { name: "Apply", exact: true }).click();
-    const disclosure = currentSlip.locator("[data-slip-disclosure]");
-    await disclosure.waitFor();
-    const openDisclosure = async () => {
-      if (!await disclosure.evaluate((node) => node.open)) await disclosure.locator("summary").click();
-      await page.waitForFunction(() => document.querySelector("[data-manual-current-slip] [data-slip-disclosure]")?.open);
-    };
-    await openDisclosure();
+    assert.equal(await currentSlip.locator("[data-slip-disclosure]").count(), 0,
+      "The manual slip stays expanded without a card disclosure control.");
+    assert.equal(await currentSlip.getByRole("heading", { name: "Current slip", exact: true }).count(), 0,
+      "The redundant Current slip title is removed.");
     await checkDraftFooter(currentSlip.locator("[data-tipster-footer]"), width);
     const row = currentSlip.locator(`[data-slip-selection='${fixtureId(1)}']`);
     await row.waitFor();
@@ -334,44 +330,48 @@ try {
       "One fixture produces one current-slip row.");
     assert.match(await row.innerText(), /70%/u, "The editable row shows the selected forecast probability.");
     assert.equal(await currentSlip.locator("[data-summary-average]").count(), 0, "The shared summary omits average probability.");
-    assert.ok(await row.getByRole("button", { name: "Change", exact: true }).isVisible(), `${width}px shared row is visible`);
+    assert.ok(await row.getByRole("button", { name: /^Change selection/u }).isVisible(), `${width}px edit icon is visible`);
     assert.ok(await row.getByRole("button", { name: /Remove/u }).isVisible(), `${width}px Remove control is visible`);
     assert.match(await row.innerText(), /1\.7001/u, "four decimal places are preserved in the selected shared slip row");
     if (width === 1440) {
-      await page.setViewportSize({ width, height: 500 });
+      await page.setViewportSize({ width, height: 420 });
       const scrolling = await page.evaluate(() => {
         const left = document.querySelector("[data-manual-fixture-browser]");
         const right = document.querySelector("[data-manual-current-slip]");
+        const picks = document.querySelector("[data-manual-slip-scroll]");
         left.scrollTop = 0;
         right.scrollTop = 0;
+        picks.scrollTop = 0;
         left.scrollTop = 100;
         const leftMoved = left.scrollTop > 0;
         const rightStayed = right.scrollTop === 0;
         const leftPosition = left.scrollTop;
         right.scrollTop = 100;
-        return { leftMoved, rightStayed, rightMoved: right.scrollTop > 0, leftStayed: left.scrollTop === leftPosition };
+        picks.scrollTop = 100;
+        return { leftMoved, rightStayed, rightMoved: right.scrollTop > 0, picksMoved: picks.scrollTop > 0,
+          picksScrollable: picks.scrollHeight > picks.clientHeight, leftStayed: left.scrollTop === leftPosition };
       });
-      assert.deepEqual(scrolling, { leftMoved: true, rightStayed: true, rightMoved: true, leftStayed: true },
-        "Desktop fixture list and current slip scroll independently.");
+      assert.deepEqual(scrolling, { leftMoved: true, rightStayed: true, rightMoved: false, picksMoved: true,
+        picksScrollable: true, leftStayed: true }, "Only the fixture list and slip selections scroll independently.");
       await page.setViewportSize({ width, height: 1000 });
     }
     assert.equal(await page.locator("[data-manual-fixture-browser] button[aria-label*='Copy']").count(), 0,
       "Manual fixture cards hide Matches copy controls.");
     assert.equal(await currentSlip.getByRole("button", { name: "Copy selection", exact: true }).count(), 0,
       "Draft rows keep their existing team copy controls without adding a selection-copy action.");
-    assert.ok(await firstFixture.getByRole("button", { name: /^Change\b/u }).isVisible(),
-      "The selected fixture replaces its status control with Change.");
+    assert.ok(await firstFixture.getByRole("button", { name: /^Change selection\b/u }).isVisible(),
+      "The selected fixture replaces its status control with an edit icon.");
     assert.ok(await firstFixture.getByRole("button", { name: /Remove/u }).isVisible(),
-      "The selected fixture offers Remove beside Change.");
+      "The selected fixture offers remove beside edit.");
     if (width >= 1024) {
       const actions = firstFixture.locator("[data-row-status] [data-manual-pick-actions] button");
       const geometry = await actions.evaluateAll(buttons => buttons.map(button => {
         const { x, y, width: buttonWidth } = button.getBoundingClientRect();
         return { x, y, width: buttonWidth, scrollWidth: button.scrollWidth, clientWidth: button.clientWidth };
       }));
-      assert.equal(geometry.length, 2, "Desktop Change and Remove controls stay beside each other.");
+      assert.equal(geometry.length, 2, "Desktop edit and remove icon controls stay beside each other.");
       assert.ok(Math.abs(geometry[0].y - geometry[1].y) <= 1 && geometry.every(button => button.scrollWidth <= button.clientWidth + 1),
-        `${width}px Change and Remove labels stay on one line: ${JSON.stringify(geometry)}.`);
+        `${width}px icon controls stay aligned and fit: ${JSON.stringify(geometry)}.`);
     }
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(overflow <= 1, `${width}px Manual Build has no horizontal page overflow (got ${overflow}px).`);
@@ -401,9 +401,8 @@ try {
       if (previousFixtureSurface !== null) assert.notEqual(fixtureSurface, previousFixtureSurface,
         "Manual Build fixture surfaces update when the visible theme toggle changes light and dark modes.");
       previousFixtureSurface = fixtureSurface;
-      await openDisclosure();
       await row.waitFor({ state: "visible" });
-      assert.ok(await row.getByRole("button", { name: "Change", exact: true }).isVisible(), `${width}px expanded row remains visible in ${theme} theme`);
+      assert.ok(await row.getByRole("button", { name: /^Change selection/u }).isVisible(), `${width}px expanded row remains visible in ${theme} theme`);
       if (width === 390 || width === 1440) {
         const screenshotLayout = width === 390 ? "mobile" : "desktop";
         await page.screenshot({ path: resolve(output, `tipster-manual-builder-${screenshotLayout}-${theme}.png`), fullPage: true, animations: "disabled" });
@@ -415,7 +414,7 @@ try {
     assert.ok(await firstFixture.getByRole("button", { name: /Add .* to slip/u }).isVisible(),
       "A removed fixture returns to Add to slip.");
     assert.deepEqual(pageErrors, [], `${layout} manual builder has no uncaught browser errors.`);
-    console.log(`${layout}: exact price, compact shared numbered draft row, Change/Remove controls, hidden fixture copy controls, no horizontal overflow.`);
+    console.log(`${layout}: exact price, compact shared draft row, edit/remove icons, hidden fixture copy controls, no horizontal overflow.`);
     await page.close();
   }
 } finally {

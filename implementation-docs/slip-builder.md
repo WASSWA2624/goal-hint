@@ -4,18 +4,22 @@ On desktop, Manual Build places the fixture browser beside the current slip, wit
 independent scrolling for each section. Country, league and date controls share a
 row above search and Filters. Country selections narrow the available leagues and
 clear incompatible selections. Fixture cards place competition details and actions
-above the teams, with selected markets below. The slip presents selections and
-publishing controls in one column. The current layout is deployed to staging and
-production in web commit `b4de7edf`.
+above the teams, with selected markets below. The current source uses a flat slip
+editor with a compact summary header, a picks-only scroll region and a fixed
+publishing footer. Edit and remove actions use icon buttons with accessible names.
+The latest editor layout is source-only; staging and production remain on web
+commit `b4de7edf` pending hosted verification.
 
 Manual Build and each eligible Auto Build result share a slip footer showing the
 Tipster ID and daily publication count on one row, followed by price,
-**Manage booking codes**, **Save draft** and **Publish slip** on a desktop row.
+**Booking codes**, **Save draft** and **Publish slip** on a desktop row.
 The controls fit in wider slip panels and scroll horizontally when the desktop
 panel is too narrow. On smaller screens they wrap. The footer retains the
-existing code editing, price validation and publication review. This refinement
-is deployed to staging and production in web commit `b4de7edf`. The footer omits
-the selection/total-odds line and the free-price hint and uses less padding.
+existing code editing, price validation and publication review. The shared footer
+omits the selection/total-odds line and the free-price hint and uses less padding.
+Its button opens the existing booking-code editor. This footer change is deployed
+in web commit `b4de7edf`; the flat Manual slip layout described above is not yet
+deployed.
 
 Automatic results use the earliest qualifying half-hour kickoff pool, extending through successive windows with unused fixtures. Within a pool the selector ranks by combined probability, exact odds, fewer matches and kickoff proximity. Applied markets, probabilities, dates, prices and reuse still govern the Builder. Manual Tipster drafts can include one optional booking code per active registered bookmaker. [Shared ordering](../next-js/src/domain/slip-kickoff-flow.ts), [Builder selection](../next-js/src/domain/slip-builder.ts).
 
