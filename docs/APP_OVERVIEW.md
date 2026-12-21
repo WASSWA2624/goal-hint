@@ -57,6 +57,11 @@ slip sections. Country and league controls are linked, and a compact date picker
 and Filters button sit above the fixture list. This refinement is deployed to staging
 and production.
 
+In current source, the Manual Build and Auto Build slip footers group the Tipster
+ID, daily publication count, price, booking-code management and draft and
+publication actions. Narrow desktop footers scroll horizontally to keep the
+controls on one row. This footer refinement has not yet been deployed.
+
 ### How members pay
 
 An eligible member selects a package in **Subscribe**. **Pay Using** shows the package name, duration and catalogue price in one row. The registered mobile number determines the market. Admin Plans stores explicit local prices. **Back** returns to the package picker. All packages unlock the same features for their own term. [Payment eligibility and flow](../implementation-docs/payments.md).

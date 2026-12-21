@@ -289,7 +289,7 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
 }) {
   const { account, picks, setPicks, price, setPrice, draftId, setDraftId, draftUpdatedAt, setDraftUpdatedAt, draftCode,
     setDraftCode, bookmakerCodes, setBookmakerCodes, codesDirty, setCodesDirty, setError, setNotice, busy, totalOddsLabel,
-    feedback, actions } = useTipsterDraft(locale, [], initialDraftId, false);
+    feedback, actions } = useTipsterDraft(locale, [], initialDraftId);
   const [fixtureCache, setFixtureCache] = useState<Record<string, MatchFeedRecord>>({});
   const [fullAccess, setFullAccess] = useState(false);
   const [sessionKey, setSessionKey] = useState<string | null>(null);

@@ -13,6 +13,40 @@ const output = resolve("output/playwright");
 const fixtureId = number => `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
 await mkdir(output, { recursive: true });
 
+async function checkDraftFooter(footer, width) {
+  await footer.waitFor({ state: "visible" });
+  const identity = footer.getByText("Tipster ID AA0001", { exact: true });
+  const published = footer.getByText("Published today: 0 of 3", { exact: true });
+  const price = footer.getByLabel("Price (UGX)");
+  const codes = footer.getByRole("button", { name: "Manage booking codes", exact: true });
+  const save = footer.getByRole("button", { name: "Save draft", exact: true });
+  const publish = footer.getByRole("button", { name: "Publish slip", exact: true });
+  const controls = footer.locator("[data-tipster-footer-controls]");
+  assert.equal(await footer.getByRole("button", { name: "Manage betting company codes" }).count(), 0);
+  assert.equal(await identity.count(), 1);
+  assert.equal(await published.count(), 1);
+  if (width >= 1024) {
+    const [idBox, publishedBox, ...boxes] = await Promise.all([identity, published, price, codes, save, publish].map(element => element.boundingBox()));
+    assert.ok(Math.abs(idBox.y - publishedBox.y) < 3, `${width}px footer account details share one row`);
+    assert.ok(boxes.every(box => Math.abs(box.y - boxes[0].y) < 4), `${width}px footer controls share one row`);
+    assert.ok(boxes.every((box, index) => index === 0 || box.x >= boxes[index - 1].x + boxes[index - 1].width - 1),
+      `${width}px footer controls do not overlap`);
+    await publish.scrollIntoViewIfNeeded();
+    assert.ok(await publish.isVisible());
+    const scrollState = await controls.evaluate(node => ({ fits: node.scrollWidth <= node.clientWidth + 1, scrollLeft: node.scrollLeft,
+      scrollWidth: node.scrollWidth, clientWidth: node.clientWidth }));
+    assert.ok(scrollState.fits || scrollState.scrollLeft > 0,
+      `${width}px overflowed publishing controls remain reachable`);
+    if (width >= 1440) assert.ok(scrollState.fits,
+      `${width}px footer controls fit together in the desktop slip panel: ${JSON.stringify(scrollState)}`);
+    await controls.evaluate(node => { node.scrollLeft = 0; });
+  } else {
+    assert.ok(await codes.isVisible());
+    assert.ok(await save.isVisible());
+    assert.ok(await publish.isVisible());
+  }
+}
+
 try {
   {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -210,6 +244,16 @@ try {
     assert.ok(!options.some(text => text.includes("Second Division")), "Country selection narrows the league options.");
     await page.close();
   }
+  for (const theme of ["light", "dark"]) {
+    const page = await browser.newPage({ colorScheme: theme, viewport: { width: 1440, height: 900 } });
+    await page.goto(new URL("/auto-tipster-footer", values.origin).href);
+    const footer = page.locator("[data-tipster-footer]");
+    await checkDraftFooter(footer, 1440);
+    await footer.getByRole("button", { name: "Manage booking codes" }).click();
+    await page.getByRole("dialog").waitFor();
+    await page.keyboard.press("Escape");
+    await page.close();
+  }
   for (const width of [320, 360, 390, 430, 768, 1024, 1440]) {
     const layout = width >= 1024 ? "desktop" : `mobile-${width}`;
     const page = await browser.newPage({ colorScheme: [320, 390, 1024].includes(width) ? "dark" : "light", viewport: { width, height: width < 500 ? 844 : 1000 } });
@@ -217,7 +261,6 @@ try {
     page.on("pageerror", (error) => pageErrors.push(error.message));
     await page.goto(new URL("/manual-builder", values.origin).href, { waitUntil: "domcontentloaded" });
     await page.getByRole("heading", { name: "Builder · Manual Build" }).waitFor();
-    await page.getByText("Published today: 0 of 3", { exact: true }).waitFor();
     assert.equal(await page.getByText("Tipster ID AA0001", { exact: true }).count(), 0);
     assert.equal(await page.locator("[data-date-strip-days]").count(), 0, "Manual Build has no date carousel.");
     await page.getByRole("heading", { name: "Upcoming", exact: true }).waitFor();
@@ -277,6 +320,7 @@ try {
       await page.waitForFunction(() => document.querySelector("[data-manual-current-slip] [data-slip-disclosure]")?.open);
     };
     await openDisclosure();
+    await checkDraftFooter(currentSlip.locator("[data-tipster-footer]"), width);
     const row = currentSlip.locator(`[data-slip-selection='${fixtureId(1)}']`);
     await row.waitFor();
     assert.equal(await currentSlip.locator(`[data-slip-selection='${fixtureId(1)}']`).count(), 1,

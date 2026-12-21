@@ -8,6 +8,13 @@ above the teams, with selected markets below. The slip presents selections and
 publishing controls in one column. This refinement is deployed to staging and
 production in web commit `5bef9846`.
 
+In current source, Manual Build and each eligible Auto Build result share a slip
+footer showing the Tipster ID and daily publication count, followed by price,
+**Manage booking codes**, **Save draft** and **Publish slip**. On desktop the
+controls share one row, which scrolls horizontally when the slip is too narrow.
+On smaller screens they wrap. The footer retains the existing code editing,
+price validation and publication review. This footer refinement is not deployed.
+
 Automatic results use the earliest qualifying half-hour kickoff pool, extending through successive windows with unused fixtures. Within a pool the selector ranks by combined probability, exact odds, fewer matches and kickoff proximity. Applied markets, probabilities, dates, prices and reuse still govern the Builder. Manual Tipster drafts can include one optional booking code per active registered bookmaker. [Shared ordering](../next-js/src/domain/slip-kickoff-flow.ts), [Builder selection](../next-js/src/domain/slip-builder.ts).
 
 ## Purpose and scope

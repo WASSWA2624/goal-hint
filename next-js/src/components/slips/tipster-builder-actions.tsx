@@ -8,6 +8,8 @@ import { AppLoading } from "@/components/navigation/navigation-progress";
 import { Button, ButtonLink, TextInput } from "@/components/ui/controls";
 import { CriteriaDialog, CriteriaDialogTitle } from "@/components/ui/criteria-dialog";
 import { Inline } from "@/components/ui/layout";
+import { controlRow } from "@/components/ui/control-layout";
+import { media } from "@/styles/theme";
 import { UnderlinedTabs } from "@/components/ui/underlined-tabs";
 import { builderHref } from "@/domain/navigation";
 import { displayMarketOddsPrice } from "@/domain/in-play-odds";
@@ -29,15 +31,42 @@ type Account = {
 };
 const Access = createContext<{ account: Account; published: (count: number) => void } | null>(null);
 const money = (value: number) => `UGX ${new Intl.NumberFormat("en-UG", { maximumFractionDigits: 0 }).format(value)}`;
-const AccountSummary = styled.div`display: flex; align-items: center; justify-content: space-between; gap: var(--gh-spacing-2); min-inline-size: 0;
-  > :first-child { min-inline-size: 0; }
-  > :first-child, > :last-child { white-space: nowrap; }
-  > :last-child { flex: none; text-align: end; }
-  > :only-child { margin-inline-start: auto; }
-  @media (max-width: ${({ theme }) => theme.viewport[20]}) { font-size: var(--gh-font-secondary); }`;
-const DraftActionRow = styled.div`display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gh-spacing-2);
-  > button { inline-size: 100%; min-inline-size: 0; }`;
-const FooterActions = styled.div`display: grid; gap: var(--gh-spacing-2); padding-block-start: var(--gh-spacing-2); border-block-start: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};`;
+const DraftFooter = styled.footer`
+  display: grid; gap: var(--gh-spacing-2); min-inline-size: 0;
+  padding: var(--gh-spacing-2_5);
+  border-block-start: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};
+  background: ${({ theme }) => theme.color.surfaceMuted};
+  container: tipster-draft-footer / inline-size;
+`;
+const AccountSummary = styled.div`
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+  gap: var(--gh-spacing-1) var(--gh-spacing-2); min-inline-size: 0;
+  > span { color: ${({ theme }) => theme.color.mutedText}; }
+  ${media.desktop} {
+    flex-wrap: nowrap;
+    > * { white-space: nowrap; }
+  }
+`;
+const FooterControls = styled.div`
+  ${controlRow}
+  display: flex; flex-wrap: wrap; gap: var(--gh-spacing-1_5); min-inline-size: 0;
+  > [data-control-field] { flex: 1 1 var(--gh-size-40); min-inline-size: 0; }
+  > button { flex: 1 0 auto; white-space: nowrap; }
+  ${media.desktop} {
+    flex-wrap: nowrap; overflow-x: auto; padding-block-end: var(--gh-spacing-1);
+    > [data-control-field] { min-inline-size: var(--gh-size-40); }
+    > button { flex: 0 0 auto; }
+    @container tipster-draft-footer (max-width: ${({ theme }) => theme.viewport[36]}) {
+      gap: var(--gh-spacing-1);
+      > [data-control-field] { flex: 0 0 var(--gh-size-28); min-inline-size: var(--gh-size-28); }
+      && > button { padding-inline: var(--gh-spacing-1); font-size: var(--gh-font-body); }
+    }
+  }
+`;
+const FooterDetails = styled.div`
+  display: grid; gap: var(--gh-spacing-1); min-inline-size: 0;
+  color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-secondary);
+`;
 
 export function BuilderAccess({ manualSelected, children }: { manualSelected: boolean; children: ReactNode }) {
   const [account, setAccount] = useState<Account | null>(null);
@@ -111,7 +140,7 @@ async function post(body: Record<string, unknown>) {
 
 
 /** Each generated combination and the editable Manual slip own independent draft state. */
-export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], initialDraftId?: string, showTipsterId = true) {
+export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], initialDraftId?: string) {
   const access = useContext(Access);
   const marketDialogId = useId();
   const submitting = useRef(false);
@@ -177,10 +206,7 @@ export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], ini
   }
 
   const feedback = <>
-    <CriteriaPanel><AccountSummary>{showTipsterId && <strong>{`Tipster ID ${account.profile.id}`}</strong>}
-      <span>{`Published today: ${publishedToday} of ${dailyLimit}`}</span>
-    </AccountSummary>
-    {publishedToday >= dailyLimit && <p role="status">Daily publish limit reached. You can save a draft and publish again after the Kampala day resets.</p>}</CriteriaPanel>
+    {publishedToday >= dailyLimit && <CriteriaPanel><p role="status">Daily publish limit reached. You can save a draft and publish again after the Kampala day resets.</p></CriteriaPanel>}
     {account.profile.publishingDisabled && <p role="status">New publication is disabled for this tipster.</p>}
     {error && !publishReviewOpen && <CriteriaPanel role="alert"><p>{error}</p></CriteriaPanel>}
     {notice && <CriteriaPanel role="status"><p>{notice}</p>
@@ -189,23 +215,24 @@ export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], ini
     </CriteriaPanel>}
   </>;
   const actions = <>
-    <CriteriaPanel as="section" aria-label="Optional bookmaker codes">
-      <h3>Bookmaker Codes (optional)</h3>
-      {bookmakerCodes.map(item => <Inline key={item.id}><BookmakerLogo bookmaker={item} /><strong>{item.name}</strong><code>{item.code}</code></Inline>)}
-      <Button type="button" variant="secondary" disabled={busy} onClick={() => setCodesOpen(true)}>
-        Manage betting company codes
-      </Button>
-    </CriteriaPanel>
-    <FooterActions>
-      <TextInput label="Price in UGX (enter 0 for Free)" type="number" min="0" max={account.pricing.maximumPriceUgx}
-        step={account.pricing.priceIncrementUgx} value={price} disabled={busy} onChange={event => setPrice(Number(event.target.value) || 0)} required />
-      <p>{countLabel} · {totalOdds === null ? totalOddsLabel === "Partial odds" ? "Partial odds" : "Total odds unavailable" : `Total odds ${totalOddsLabel}`}</p>
-      {!priceIsValid && <p role="alert">Enter a price allowed by the current Tipster price settings.</p>}
-      <DraftActionRow>
+    <DraftFooter data-tipster-footer>
+      <AccountSummary data-tipster-account-summary><strong>{`Tipster ID ${account.profile.id}`}</strong>
+        <span>{`Published today: ${publishedToday} of ${dailyLimit}`}</span>
+      </AccountSummary>
+      <FooterControls data-tipster-footer-controls role="region" aria-label="Slip publishing controls" tabIndex={0}>
+        <TextInput label="Price (UGX)" type="number" min="0" max={account.pricing.maximumPriceUgx}
+          step={account.pricing.priceIncrementUgx} value={price} disabled={busy} onChange={event => setPrice(Number(event.target.value) || 0)} required />
+        <Button type="button" variant="secondary" disabled={busy} onClick={() => setCodesOpen(true)}>Manage booking codes</Button>
         <Button type="button" variant="secondary" disabled={busy || !picks.length} onClick={() => void submit()}>Save draft</Button>
         <Button type="button" disabled={publishDisabled} onClick={() => { setError(null); setPublishReviewOpen(true); }}>Publish slip</Button>
-      </DraftActionRow>
-    </FooterActions>
+      </FooterControls>
+      <FooterDetails>
+        {bookmakerCodes.map(item => <Inline key={item.id}><BookmakerLogo bookmaker={item} /><strong>{item.name}</strong><code>{item.code}</code></Inline>)}
+        <p>{countLabel} · {totalOdds === null ? totalOddsLabel === "Partial odds" ? "Partial odds" : "Total odds unavailable" : `Total odds ${totalOddsLabel}`}</p>
+        <p>Price is in UGX; enter 0 for free.</p>
+        {!priceIsValid && <p role="alert">Enter a price allowed by the current Tipster price settings.</p>}
+      </FooterDetails>
+    </DraftFooter>
     {codesOpen && <SlipBookmakerCodesDialog initial={bookmakerCodes} locale={locale} onClose={() => setCodesOpen(false)}
       onSave={value => { setBookmakerCodes(value); setCodesDirty(true); }} />}
     <CriteriaDialog id={`${marketDialogId}-publish`} locale={locale} open={publishReviewOpen} onCancel={() => setPublishReviewOpen(false)}
