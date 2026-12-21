@@ -2070,7 +2070,7 @@ model TipsterApplication {
   decidedAt             DateTime? @db.DateTime(3)
   decidedBy             String?  @db.Char(36)
   decisionReason        String?  @db.VarChar(500)
-  account               MemberAccount @relation(fields: [accountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  account               MemberAccount @relation(fields: [accountId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "TipsterApplication_account_fkey")
   profile               TipsterProfile?
   events                TipsterApplicationEvent[]
 
@@ -2084,7 +2084,7 @@ model TipsterApplicationEvent {
   actorId       String?  @db.Char(36)
   reason        String?  @db.VarChar(500)
   createdAt     DateTime @db.DateTime(3)
-  application  TipsterApplication @relation(fields: [applicationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  application  TipsterApplication @relation(fields: [applicationId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "TipsterApplicationEvent_application_fkey")
 
   @@index([applicationId, createdAt])
 }
@@ -2111,21 +2111,19 @@ model TipsterProfile {
   createdAt     DateTime @db.DateTime(3)
   publishingDisabledAt DateTime? @db.DateTime(3)
   payoutsRestrictedAt DateTime? @db.DateTime(3)
-  application   TipsterApplication @relation(fields: [applicationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  account       MemberAccount @relation(fields: [accountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  application   TipsterApplication @relation(fields: [applicationId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "TipsterProfile_application_fkey")
+  account       MemberAccount @relation(fields: [accountId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "TipsterProfile_account_fkey")
   publicIdentity TipsterPublicIdentity?
   slips         TipsterSlip[]
   ledger        TipsterLedgerEntry[]
   payouts       TipsterPayoutRequest[]
-
-  @@index([code])
 }
 
 model TipsterPublicIdentity {
   profileId String @id @db.Char(36)
   publicId  String @unique @db.Char(6)
   createdAt DateTime @db.DateTime(3)
-  profile   TipsterProfile @relation(fields: [profileId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  profile   TipsterProfile @relation(fields: [profileId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "TipsterPublicIdentity_profile_fkey")
 }
 
 model RetiredTipsterIdentity {
@@ -2146,7 +2144,7 @@ model TipsterSlip {
   moderationReason String? @db.VarChar(500)
   createdAt  DateTime @db.DateTime(3)
   updatedAt  DateTime @db.DateTime(3)
-  profile    TipsterProfile @relation(fields: [profileId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  profile    TipsterProfile @relation(fields: [profileId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "TipsterSlip_profile_fkey")
   publication TipsterSlipPublication?
   purchases  TipsterSlipPurchase[]
   bookmakerCodes TipsterSlipBookmakerCode[]
@@ -2210,7 +2208,7 @@ model TipsterSlipPublication {
   snapshotJson    Json
   integrity       String   @db.Char(64)
   publishedAt     DateTime @db.DateTime(3)
-  slip            TipsterSlip @relation(fields: [slipId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  slip            TipsterSlip @relation(fields: [slipId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "TipsterSlipPublication_slip_fkey")
   selections      TipsterSlipSelection[]
 
   @@index([publishedAt])
@@ -2230,8 +2228,8 @@ model TipsterSlipSelection {
   line            Decimal? @db.Decimal(6, 2)
   oddsDecimal     Decimal? @db.Decimal(10, 4)
   probability     Decimal? @db.Decimal(7, 6)
-  publication     TipsterSlipPublication @relation(fields: [slipId], references: [slipId], onDelete: Restrict, onUpdate: Restrict)
-  fixture         FootballFixture @relation(fields: [fixtureId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  publication     TipsterSlipPublication @relation(fields: [slipId], references: [slipId], onDelete: Restrict, onUpdate: Restrict, map: "TipsterSlipSelection_publication_fkey")
+  fixture         FootballFixture @relation(fields: [fixtureId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "TipsterSlipSelection_fixture_fkey")
 
   @@unique([slipId, position])
   @@index([fixtureId])
@@ -2259,8 +2257,8 @@ model TipsterSlipPurchase {
   acceptedAt           DateTime @db.DateTime(3)
   createdAt            DateTime @db.DateTime(3)
   confirmedAt          DateTime? @db.DateTime(3)
-  account              MemberAccount @relation("TipsterBuyer", fields: [accountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  slip                 TipsterSlip @relation(fields: [slipId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  account              MemberAccount @relation("TipsterBuyer", fields: [accountId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "TipsterSlipPurchase_account_fkey")
+  slip                 TipsterSlip @relation(fields: [slipId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "TipsterSlipPurchase_slip_fkey")
   ledgerEntries        TipsterLedgerEntry[]
   platformLedger       TipsterPlatformLedgerEntry[]
 
@@ -2280,9 +2278,9 @@ model TipsterLedgerEntry {
   feeUgx      Int      @default(0) @db.UnsignedInt
   providerRef String?  @db.VarChar(64)
   createdAt   DateTime @db.DateTime(3)
-  profile     TipsterProfile @relation(fields: [profileId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  purchase    TipsterSlipPurchase? @relation(fields: [purchaseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  payout      TipsterPayoutRequest? @relation(fields: [payoutId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  profile     TipsterProfile @relation(fields: [profileId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "TipsterLedgerEntry_profile_fkey")
+  purchase    TipsterSlipPurchase? @relation(fields: [purchaseId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "TipsterLedgerEntry_purchase_fkey")
+  payout      TipsterPayoutRequest? @relation(fields: [payoutId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "TipsterLedgerEntry_payout_fkey")
 
   @@unique([profileId, kind, providerRef])
   @@index([profileId, bucket, createdAt])
@@ -2300,7 +2298,7 @@ model TipsterPlatformLedgerEntry {
   netUgx                Int?
   providerRef           String   @unique @db.VarChar(64)
   createdAt             DateTime @db.DateTime(3)
-  purchase              TipsterSlipPurchase @relation(fields: [purchaseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  purchase              TipsterSlipPurchase @relation(fields: [purchaseId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "TipsterPlatformLedgerEntry_purchase_fkey")
 
   @@index([purchaseId, createdAt])
   @@index([createdAt])
@@ -2318,7 +2316,7 @@ model TipsterPayoutRequest {
   decidedBy      String?  @db.Char(36)
   transactionRef String?  @db.VarChar(64)
   reason         String?  @db.VarChar(500)
-  profile        TipsterProfile @relation(fields: [profileId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  profile        TipsterProfile @relation(fields: [profileId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "TipsterPayoutRequest_profile_fkey")
   ledgerEntries  TipsterLedgerEntry[]
 
   @@index([status, requestedAt])

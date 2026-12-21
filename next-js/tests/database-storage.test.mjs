@@ -7,17 +7,19 @@ import { evaluateMonitoring } from "../src/server/monitoring/monitoring-rules.ts
 import { monitoringPolicy, monitoringSnapshot, MONITOR_NOW, memoryMonitoring } from "./helpers/monitoring-fixtures.mjs";
 
 const databaseKey = "a".repeat(64);
-function fixture({ rows, sample, metadataError = false, sampleError = false } = {}) {
+function fixture({ rows, sample, maria = false, metadataError = false, sampleError = false } = {}) {
   const queries = [], executions = [];
   const database = { async transaction(run, options) {
     assert.deepEqual(options, { isolationLevel: "ReadCommitted", maxWait: 1000, timeout: 30_000 });
     return run({ async $queryRaw(query) {
       const sql = query.sql ?? query.join("?"); queries.push({ sql, values: query.values ?? [] });
-      if (sql.includes("UTC_TIMESTAMP")) return [{ at: new Date(MONITOR_NOW), databaseKey, cacheSeconds: 86400n }];
+      if (sql.includes("UTC_TIMESTAMP")) return [{ at: new Date(MONITOR_NOW), version: maria ? "11.4.4-MariaDB" : "8.4.1" }];
+      if (sql.includes("databaseKey")) return [maria ? { databaseKey } : { databaseKey, cacheSeconds: 86400n }];
+      if (sql.includes("@@SESSION.max_statement_time")) return [{ value: 1.25 }];
       if (sql.includes("information_schema.TABLES")) {
         if (metadataError) throw new Error("private mysql://credential diagnostic");
-        return rows ?? [{ tableName: "PredictionSet", engine: "InnoDB", dataBytes: 16_384n, indexBytes: 32_768n, estimatedRows: 99n, estimatedAverageRowBytes: 180n },
-          { tableName: "MemberAccount", engine: "InnoDB", dataBytes: 16_384n, indexBytes: 16_384n, estimatedRows: 4n, estimatedAverageRowBytes: 400n }];
+        return (rows ?? [{ tableName: "PredictionSet", engine: "InnoDB", dataBytes: 16_384n, indexBytes: 32_768n, estimatedRows: 99n, estimatedAverageRowBytes: 180n },
+          { tableName: "MemberAccount", engine: "InnoDB", dataBytes: 16_384n, indexBytes: 16_384n, estimatedRows: 4n, estimatedAverageRowBytes: 400n }]).map(row => ({ internalFreeBytes: 1024n, ...row }));
       }
       if (sampleError) throw new Error("private JSON body and SQL diagnostic");
       return sample ?? [{ rowCount: 2n, jsonBytes: 150n, maximumJsonBytes: 100n }];
@@ -34,21 +36,56 @@ test("storage inspection reads current-schema allocation and bounded aggregate p
   assert.deepEqual(prediction.sample, { state: "measured", rows: 2, jsonBytes: 150, maximumJsonBytes: 100, averageJsonBytes: 75 });
   assert.equal(result.tables[1].sample, null, "member rows are never sampled");
   assert.equal(result.statsCacheSeconds, 0); assert.equal(result.databaseKey, databaseKey);
-  assert.ok(f.queries[1].sql.includes("TABLE_SCHEMA = DATABASE()"));
-  assert.ok(f.queries[1].sql.includes("TABLE_TYPE = 'BASE TABLE'"));
-  assert.match(f.queries[1].sql, /LIMIT 513/u);
-  assert.match(f.queries[2].sql, /JSON_STORAGE_SIZE\(`candidateJson`\).*FROM `PredictionSet`/su);
-  assert.deepEqual(f.queries[2].values, [25]);
-  assert.equal(f.queries.length, 3); assert.equal(f.executions.length, 2);
+  assert.ok(f.queries[2].sql.includes("TABLE_SCHEMA = DATABASE()"));
+  assert.ok(f.queries[2].sql.includes("TABLE_TYPE = 'BASE TABLE'"));
+  assert.match(f.queries[2].sql, /LIMIT 513/u);
+  assert.match(f.queries[3].sql, /JSON_STORAGE_SIZE\(`candidateJson`\).*FROM `PredictionSet`/su);
+  assert.deepEqual(f.queries[3].values, [25]);
+  assert.equal(f.queries.length, 4); assert.equal(f.executions.length, 2);
   assert.match(f.executions[0].sql, /SET SESSION information_schema_stats_expiry = 0/u);
   assert.deepEqual(f.executions[1].values, [86400]);
   assert.ok(!JSON.stringify(result).includes("credential"));
 });
 
+test("MariaDB defaults to metadata, keeps free bytes separate and bounds serialized byte sampling", async () => {
+  const f = fixture({ maria: true });
+  const base = await measureDatabaseStorage(f.database);
+  assert.equal(base.engine, "mariadb");
+  assert.equal(base.sampleRows, 0);
+  assert.equal(base.statsCacheSeconds, null);
+  assert.equal(base.tables[0].sample, null);
+  assert.equal(base.tables[0].internalFreeBytes, 1024);
+  assert.equal(base.allocatedBytes, 81920);
+  assert.ok(!f.queries.some(({ sql }) => /OCTET_LENGTH|JSON_STORAGE_SIZE/u.test(sql)));
+  const sampled = await measureDatabaseStorage(f.database, 2);
+  assert.equal(sampled.sampleMethod, "serialized-octets");
+  assert.equal(sampled.tables[0].sample.jsonBytes, 150);
+  assert.match(f.queries.at(-1).sql, /OCTET_LENGTH\(.candidateJson.\)/u);
+  assert.ok(f.queries.every(({ sql }) => !/server_uuid|information_schema_stats_expiry|JSON_STORAGE_SIZE/u.test(sql)));
+  assert.deepEqual(f.executions.map(({ values }) => values), [[5], [1.25], [5], [1.25]]);
+  assert.equal(storageMeasurementSchema.safeParse({ ...base, sampleMethod: "binary-json-storage" }).success, false);
+  const broken = fixture({ maria: true, metadataError: true });
+  await assert.rejects(measureDatabaseStorage(broken.database), StorageMeasurementError);
+  assert.deepEqual(broken.executions.at(-1).values, [1.25]);
+});
+
+test("v1 MySQL baselines remain readable and cannot be compared to MariaDB", async () => {
+  const previous = await measureDatabaseStorage(fixture().database);
+  previous.version = 1;
+  delete previous.engine;
+  delete previous.sampleMethod;
+  previous.measuredAt--;
+  for (const table of previous.tables) delete table.internalFreeBytes;
+  for (const maria of [false, true]) {
+    const next = await measureDatabaseStorage(fixture({ maria }).database);
+    assert.equal(databaseStorageReport(next, previous).comparison.state, maria ? "not-comparable" : "compared");
+  }
+});
+
 test("empty JSON samples, unavailable sampling and unknown allocation remain distinct", async () => {
-  const empty = await measureDatabaseStorage(fixture({ sample: [{ rowCount: 0n, jsonBytes: 0n, maximumJsonBytes: 0n }] }).database);
+  const empty = await measureDatabaseStorage(fixture({ sample: [{ rowCount: 0n, jsonBytes: 0n, maximumJsonBytes: 0n }] }).database, 100);
   assert.deepEqual(empty.tables[0].sample, { state: "measured", rows: 0, jsonBytes: 0, maximumJsonBytes: 0, averageJsonBytes: null });
-  const unavailable = await measureDatabaseStorage(fixture({ sampleError: true }).database);
+  const unavailable = await measureDatabaseStorage(fixture({ sampleError: true }).database, 100);
   assert.deepEqual(unavailable.tables[0].sample, { state: "unavailable", rows: null, jsonBytes: null, maximumJsonBytes: null, averageJsonBytes: null });
   const unknown = await measureDatabaseStorage(fixture({ rows: [{ tableName: "FixtureResult", engine: "InnoDB", dataBytes: null, indexBytes: 16_384n,
     estimatedRows: null, estimatedAverageRowBytes: null }] }).database, 0);
@@ -130,4 +167,16 @@ test("storage monitoring requires current verified evidence and never clears inc
   await monitor.monitor.observe(snapshot);
   const resolved = monitor.state().slots.find((slot) => slot.message.rule === "storage-growth").message;
   assert.equal(resolved.status, "resolved"); assert.equal(resolved.value, 0, "nonnegative alert values preserve existing outbox contract");
+});
+
+test("storage trends require complete 1, 7 and 30 day windows with comparable table visibility", async () => {
+  const now = await measureDatabaseStorage(fixture({ maria: true }).database);
+  const prior = days => ({ ...now, measuredAt: now.measuredAt - days * 86_400_000 });
+  const wrongScope = { ...prior(7), tables: [now.tables[0]], allocatedBytes: now.tables[0].allocatedBytes,
+    dataBytes: now.tables[0].dataBytes, indexBytes: now.tables[0].indexBytes };
+  const history = [prior(30.25), prior(7.26), wrongScope, { ...prior(7), databaseKey: "b".repeat(64) }, prior(0.99)];
+  const report = databaseStorageReport(now, prior(1), undefined, history);
+  assert.deepEqual(report.windows.map(x => x.growthBytesPerDay), [0, null, 0]);
+  assert.equal(report.windows[2].elapsedMs, 30.25 * 86_400_000);
+  assert.ok(databaseStorageReport(now, prior(0.99)).windows.every(x => x.growthBytesPerDay === null));
 });

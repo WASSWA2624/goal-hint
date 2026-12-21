@@ -1050,6 +1050,25 @@ empty. Provider jobs stayed disabled, so the complete live prediction pipeline
 was not qualified and production was not promoted. [Database optimization
 progress](database-optimization-progress.md), [hosted release runbook](../next-js/docs/deployment/how-to-deploy.md#vps-staging-and-release-promotion).
 
+## Retention inspection in source, 20 December 2026
+
+The [hosted rehearsal](database-optimization-progress.md#hosted-rehearsal-and-recovery-gate)
+loaded the inspection service in memory. Both hosted migration ledgers matched
+all 113 required entries. The launcher, release pin and scheduled execution
+remain unqualified. Staging lacks the launcher's explicit disabled history
+import setting. The production football role lacks Tipster visibility.
+No hosted release, profile or schedule changed.
+
+The [retention helper](../next-js/scripts/deploy-worker-cpanel.py) now requires
+a complete, previously staged release. It verifies local contract hashes,
+takes the release and retention locks, and supports preflight, a private
+fingerprint pin and explicit preview. It has no initial cleanup, schedule
+modification or selector change. The [pruner](../next-js/scripts/prune-hosted-workers.py)
+protects preview pins and legacy linked packages and requires both original
+cron entries. Do not use the old deploy command or change the shared profile
+to satisfy the stale worker. Qualification against the hosted package and
+separate activation remain pending. [Inspection runbook](../next-js/docs/deployment/how-to-deploy.md#vps-football-history-retention).
+
 ## Rolling football retention staging rollout
 
 Later on 14 December, `development` and `staging` fast-forwarded to commit

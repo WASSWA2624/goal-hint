@@ -1,7 +1,7 @@
 # GoalHint database optimization progress
 
-- **Updated:** 16 December 2026
-- **Current stage:** The production compact v2 result/lifecycle writer and reader are deployed after both MariaDB shape checks were restored and migration `20261214115300_compact_result_observation_bodies` was verified complete. Football and retention schedules resumed after the copy operations. No historical receipt backfill or physical observation-table compaction was performed; large live prediction, settlement and observation tables remain protected.
+- **Updated:** 21 December 2026
+- **Current stage:** The production compact v2 result/lifecycle writer and reader are deployed after both MariaDB shape checks were restored and migration `20261214115300_compact_result_observation_bodies` was verified complete. Retention schedules resumed after the copy operations but failed startup checks on 20 December. No historical receipt backfill or physical observation-table compaction was performed; large live prediction, settlement and observation tables remain protected.
 - **Production target:** `server2.goalhint.com` (`104.207.86.22:21098`), database `ghprod_prod`
 - **Production approval:** Owner authorization for the scoped cleanup was provided 14 December 2026
 - **Scope:** Enforce the rolling football-history cutoff, retain essential user/financial/published/settlement data, and reclaim safe physical storage without a fixed database-size target
@@ -12,23 +12,217 @@ the historical baseline. Earlier sections below preserve point-in-time
 investigations; the current production measurements and unresolved work are
 recorded first. The encrypted off-server snapshot of essential account,
 financial, configuration and migration data was integrity-verified before the
-cleanup. No disposable football-history backup was required.
+December 14 cleanup. That earlier approval and snapshot do not establish
+recovery coverage or permission for Plan 316.
 
-## Current production state and physical recovery
+## Cache and schema verification
+
+**21 December 2026.** The cleanup rehearsal used disposable databases only.
+No new cleanup ran on a hosted database. A subsequent SSH authentication
+failure prevented a fresh check of the production backlog.
+
+| Production check on 20 December, UTC | Result |
+| --- | --- |
+| Football history at 19:54:38 | 543 known kickoffs strictly older than 730 days. The earlier preview examined 523 at its own cutoff. The later count is not an eligibility review. |
+| Cache at 19:55:33 and 20:04:12 | Expired responses rose from 2,977 to 3,644. Of the later rows, 2,702 had expired by the earlier time. Refreshes can replace entries, so the difference cannot be credited to deletion. |
+| Live worker | Four recent heartbeats showed maintenance passes lasting 555–577 seconds. The last observed journal acknowledgement was at 19:53:49. The recent 64 KiB of the football log contained no cache reconciliation failure. Clearing the backlog remains unverified. |
+| Refresh work at 20:02:14 | For the first 25 intents in primary-key order, all intent and outcome seals, identities and 156 stage seals matched. All 25 had a completed fallback. Only 16 jobs met the narrower succeeded, past-expiry and inactive checks. The worker could not see the recovery audit table. All records remain on hold. |
+
+The deployed cache store, policy, maintenance and runner matched local source.
+[MySQL integration checks](../next-js/tests/public-cache.integration.mjs)
+verified bounded expiry, idempotent retry, preservation of a fresh response,
+unchanged journal and generations, and identical feed, detail, revision and
+performance responses after refill. Forecasts and settlement revisions matched
+after a score correction. The test checks the live observation clock separately
+from cached source clocks. The [encrypted MariaDB rehearsal](../next-js/tests/retention-recovery.integration.mjs)
+also verified rollback after both cache writes, retry, generation checks,
+preservation of the journal and the same two fitted forecast results.
+
+The Prisma schema now uses the 16 existing Tipster foreign-key names and only
+the existing unique profile code index. The snapshot also includes the already
+migrated payment fields. No migration SQL changed. The MySQL schema verification
+and all 56 retention and cache tests passed. Three of 45 Python migration
+checks still failed on Tipster trigger form and two checkout overlay checksums.
+The [recovery requirements](#recovery-evidence-and-remaining-requirements)
+remain open. The new tests do not establish production recovery or disk savings.
+
+## Hosted rehearsal and recovery gate
+
+**Decision on 20 December 2026 — keep all data.** The read-only preview
+reviewed 523 fixtures older than 730 days. All 523 were deferred. No writes
+were enabled and **0 GB was reclaimed**. No hosted package, selector, grant,
+setting, schedule, backup or schema was changed. The legacy schedules remain
+installed and their startup failure remains unresolved in production.
+
+### Read-only checks
+
+Staging and production served the same web build (`lHcLrm43KOu-e1xu4Xd8f`).
+The production football worker was `af805963695cb3254a3309368b19c949ef6c9267-production`
+and the legacy retention selector still pointed to `20261215033607-f5a068d777e6`.
+Both MariaDB 11.4.14 ledgers matched all 113 required migration names and
+checksums, allowing the repository's line-ending equivalents. No outstanding
+failures or unexpected active migrations were found through the app role.
+
+The [inspection service](../next-js/src/server/football/retention-inspection.ts)
+ran from memory using hosted dependencies and existing profiles, verified
+TLS, schema, effective account, UTC clock and read-only sessions. Production
+used the selected football worker and nonblocking release and retention locks.
+The time limit for inspection statements was five seconds. This tested the
+service independently of release installation and CLI qualification. Staging
+had history import effectively off but lacked the explicit false value required
+by the launcher. No full package qualification or 24-hour observation ran.
+
+| Check in UTC | Observation | Limit |
+| --- | --- | --- |
+| Staging, 19:34:55 | Service preflight, minute preview and two daily previews passed. Zero expired fixtures and zero finished jobs. | Empty results were repeatable. Staging did not exercise populated branches. |
+| Production, 19:35:13.021 | Both schedules deferred the same first 25 fixtures. The daily sample's first 25 finished jobs had no remaining intents. | Count the fixture page once. The job sample cannot establish the size of the backlog. |
+| Production follow-up, 19:36:24 | The sweep covered 523 fixtures in 21 pages of up to 25 parents plus a lookahead. An independent app-role query matched the ordered fixture fingerprint and found zero Tipster links at the reference cutoff. | Each worker page has its own database clock. The comparison used kickoff strictly before `2024-12-20T19:35:13.021Z`. Repeat from the start for late arrivals. |
+| Separate intent sample | The first 25 intents by primary key occupied 609,653 serialized bytes. Each matched a terminal job and outcome with no active fields. | Different sample from the daily jobs. No full verification of seals, stages or dependent readers. Do not extrapolate. |
+
+The first attempt stopped because the football role could not see
+`TipsterSlipSelection` or its index. The football role sees 97 tables and
+cannot read the migration ledger. The app role sees 172 tables. Version
+`730-inspection-v2` now
+reports `fixtures.missingChecks` containing `tipster-selections` if the
+expected index is hidden or absent. Otherwise unclassified fixtures receive
+`defer:tipster-unverified`. Positive holds still apply and query errors abort.
+The independent comparison did not change worker privileges or remove any
+holds. Plans showed index ranges for kickoff and finished time and indexed
+dependency probes. Replay, audit, correction, backfill, indirect and external
+dependencies remain open. Source pages and result batches stay excluded.
+
+At 19:35:44 the app role measured **251.92 GB** of estimated table allocation
+(165.76 GB data and 86.16 GB indexes). Extended settlement revisions and
+fixture pick predictions accounted for 52.43 GB and 52.03 GB within that total.
+The earlier 270.59 GB filesystem observation used a different measure.
+There is no measured disk saving or growth rate from this comparison.
+
+### Prediction and app checks
+
+- The [archived Dixon–Coles replay](../next-js/docs/reports/dixon-coles-backtest-2026-12-19.md)
+  reproduced the complete saved result and both fingerprints. For 12–18
+  December, the highest-probability policy won 230 of 248 exact-history
+  fixtures (92.74%, Brier 0.0674556491, log loss 0.2550175560). The recorded
+  official picks were a different policy at 197 of 248. The 814-fixture
+  inclusive group includes reconstructions. Across the wider archive, 489
+  training exports were missing and 776 histories had less than 90% of the
+  original training rows. The replay is repeatable on unchanged inputs. Accuracy
+  after removing data and performance on future matches remain unverified.
+- Staging Chrome passed desktop light and mobile dark with zero page errors.
+  Checked Matches, Best Slips, history navigation, cold loading and recovery
+  after a simulated 503. Matches had no coverage and slip odds were unapproved.
+  Anonymous Builder, Performance, Account and session reads returned 200.
+  Subscribe and admin users redirected to login. GET on the POST-only admin
+  users API returned 405. Populated feeds, signed-in member and owner workflows,
+  payments, live provider calls and the Flutter host were not exercised.
+- Local retention checks passed 16/16 with both engines enabled. Selected job,
+  forecast, result, settlement, publication, slip and Tipster tests passed
+  244/244. Typecheck and changed-file ESLint passed. The earlier broad suite
+  failures recorded below remain open.
+
+### Recovery evidence and remaining requirements
+
+1. SHA-256 sidecars matched three off-host encrypted payment snapshots
+   (two production and one staging). These were file integrity checks only.
+   Their scope does not establish recovery of football, refresh or dependent
+   records. Binary logging was off on both hosts.
+2. The [isolated MariaDB test](../next-js/tests/retention-recovery.integration.mjs)
+   restored an encrypted synthetic snapshot into a fresh second instance.
+   All 760 records and estimates for the current and 30-day-earlier forecast
+   matched. A later correction remained on the source. The synthetic ledger,
+   foreign key, receipt guard and 13 simple Tipster guards on stand-in tables
+   passed. This does not establish a full production restore or replay of
+   intervening transactions.
+3. A separate fresh MariaDB bootstrap with the repository migration SQL and
+   overlays stopped at `20261009131134_daily_selection` with error 1901 on
+   `DATE_FORMAT` in `DailyRunImport_shape`. Substituting a date cast in memory
+   on a disposable instance exposed error 1064 on `CAST('null' AS JSON)` in
+   `20261009134454_revision_publication`. No migrations were edited. Matching
+   hosted ledgers alone do not prove a clean rebuild.
+4. The unchanged MySQL 8.4.11 `npm run test:backup` reported seven passes and
+   three failures including the parent. Base and point-in-time restore repeatedly
+   failed at line 6292 with SQL error 1064. Tamper rejection passed. On a fresh
+   diagnostic copy only, wrapping the 13 simple Tipster signal bodies in
+   compound blocks before capture made all four integration checks pass,
+   including multi-log replay. Five conditional guards remained intact.
+   Hosted MariaDB metadata showed 13 simple guards without the extra trailing
+   terminator and five compound guards. A MySQL failure cannot establish how a
+   real hosted MariaDB dump would restore. The diagnostic did not repair the
+   original chain.
+
+**Before considering writes**, obtain a verified independent encrypted copy
+of the intended scope, dependencies, schema, ledger and triggers. Agree
+recovery time and maximum loss, prove preservation of later writes through a
+tested capture mechanism or controlled write pause, and rehearse a realistic
+restore and targeted rollback. Compare the same forecasts, input fingerprints,
+coverage, publications and settlements before and after simulated cleanup on
+that isolated copy. Qualify the complete package, profile and permissions,
+exercise populated and authenticated staging workflows, finish the dependency
+review and observe both preview schedules through at least one daily cycle. Keep the
+[Plan 316](../next-js/dev-plan/316-production-database-optimization-and-retention.md)
+approval and monitoring gates in place.
+
+## Initial Plan 316 inspection phase, 20 December 2026
+
+The [audit](../docs/production-database-and-retention-review-2026-12-20.md)
+reported 270.59 GB on disk and 492 fixtures before the cutoff. Neither figure
+measures eligible deletions. A follow-up read-only check observed 37 policy
+exceptions in the last 64 KiB of the private retention log. The deployed
+retention parser rejected each of three synthetic disabled forecast settings
+that the live worker parser accepted. No configuration values were disclosed.
+Production schedules and releases are unchanged.
+
+[Plan 316](../next-js/dev-plan/316-production-database-optimization-and-retention.md)
+preserves the 730-day forecast contract. Source now supports
+[metadata-first storage measurement](../next-js/docs/database-storage.md),
+read-only retention preflight and [bounded previews](../next-js/docs/deployment/how-to-deploy.md#vps-football-history-retention).
+Each candidate is retained or deferred. The worker cannot invoke the old purge,
+age-blind source-page drain or job compactor. These legacy service functions
+remain in source and must not be used independently. Finished-job intent bytes
+and internal free pages are diagnostic measurements only.
+
+Isolated SELECT-only tests used MariaDB 11.4.14 and MySQL 8.4.11.
+They exercised read-only sessions, keyset continuation, protected records,
+aggregate intent lengths and restored session settings. Both engines ran the
+worker entry point. On synthetic data with mixed dates, the initial and resumed
+parent pages used range access on the kickoff and finished-at indexes without
+a temporary table or filesort. This does not guarantee an identical plan on
+the production distribution. Synthetic replay
+preserved the full estimate at the original cutoff and detected lost history
+for an older replay. Production equivalence, real-volume plans, a verified
+restore, indirect dependencies, scoped approval and independent success
+heartbeats remain open. No hosted installation, cleanup, backup, migration or
+physical change was performed. **Disk recovered in this phase is 0 GB.**
+
+### Local verification of the inspection changes
+
+| Check | Outcome |
+| --- | --- |
+| Retention, storage, compaction and monitoring suites | 15, 11, 17 and 18 passed respectively, including the isolated database cases |
+| Intelligence and runtime policy | 143 and 42 passed respectively |
+| Private history, watcher and release tests | 13 Python tests passed. All three generated remote scripts passed Bash syntax checks without execution. |
+| Static checks and local production build | Typecheck and ESLint passed. The build generated all 44 static pages and reported two dynamic filesystem tracing warnings. |
+| Broad regression runs | The app suite reported 4,004 passes, 24 failures and one skip. The Python suite reported 242 tests and eight failures. Reruns of affected files on the original `f2460aec` source reproduced every failing test name, including migration checks. The suites remain unresolved. |
+
+The broad runs overlapped final test additions. The focused suites above cover
+the final inspection changes. The baseline comparisons used the same installed
+dependencies and synthetic data. They do not certify the hosted application or
+measure accuracy on new matches. No UI, prediction model, production setting,
+business rule or Prisma schema was changed.
+
+## Earlier production state and physical recovery
 
 The standalone retention worker is selected at
-`/home/ghprod/goal-hint-worker/retention/current`. Its full cleanup runs daily
+`/home/ghprod/goal-hint-worker/retention/current`. Its legacy full cleanup was scheduled daily
 at `21:00 UTC` (`00:00 Africa/Kampala`) under a lock; a separate
-`--fixtures-only` pass runs every minute with the same lock. Historical import
+`--fixtures-only` pass was scheduled every minute with the same lock. Historical import
 switches remain false, and historical fixture ingestion rejects kickoffs
 outside the exact rolling 730-day window. The 15 December 03:28 catch-up
 deleted 18 eligible expired fixtures and 72 dependent rows; the 03:36
 deployment pass deleted one more fixture and four dependent rows. The latter
 also removed six `FootballHistorySourcePage` rows and 43 unreferenced
 `ResultSyncBatch` rows. At 03:57 UTC, the indexed expired-fixture count was
-zero; both public Matches and Slips pages returned HTTP 200 at 03:44 UTC. The
-minute cadence bounds cleanup lag to the next tick; it cannot make a time-based cron
-instantaneous.
+zero; both public Matches and Slips pages returned HTTP 200 at 03:44 UTC. These observations preceded the later startup failures.
 
 The compact refresh-intent reader/writer is active in the production worker.
 Before rebuilding, `PredictionRefreshIntent.ibd` occupied

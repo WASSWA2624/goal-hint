@@ -1,5 +1,6 @@
 import "server-only";
 
+import { inspectionEngine, withInspectionLimit } from "./inspection.ts";
 import type { DatabaseRuntime } from "./client.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 import { historyHash, historyId } from "../predictions/history-input.ts";
@@ -14,7 +15,6 @@ export class HistoryCompactionError extends Error {
 }
 
 type Tx = Prisma.TransactionClient;
-type Engine = "mysql" | "mariadb";
 type References = Readonly<{ implied: boolean; extended: boolean }>;
 type Tally = Map<string, { rows: number; jsonBytes: number }>;
 const CORE_TABLES = ["FootballFixture", "FixtureResultState", "FixtureLifecycleState", "FixtureResult", "ResultSyncBatch",
@@ -22,7 +22,7 @@ const CORE_TABLES = ["FootballFixture", "FixtureResultState", "FixtureLifecycleS
   "MarketSettlementRevision", "PredictionCycle", "MarketSettlement"];
 const IMPLIED_TABLES = ["ImpliedMarketResultEvidence"];
 const EXTENDED_TABLES = ["GoalMarketExtension", "ImpliedMarketExtension", "ExtendedMarketSettlement", "ExtendedMarketSettlementRevision"];
-const STATEMENT_LIMIT_MS = 5000, BUDGET_MS = 300_000;
+const BUDGET_MS = 300_000;
 
 function numeric(value: unknown): number {
   const result = typeof value === "bigint" ? Number(value) : value;
@@ -30,20 +30,6 @@ function numeric(value: unknown): number {
   return result;
 }
 const add = (left: number, right: unknown) => numeric(left + numeric(right));
-
-/** Each transaction may run on a different pooled connection, so each one sets and restores its own statement limit.
- * MariaDB's max_statement_time is a DOUBLE in seconds; it is restored exactly, not through the integer helper. */
-async function limited<T>(tx: Tx, engine: Engine, run: () => Promise<T>): Promise<T> {
-  if (engine === "mysql") {
-    const original = numeric((await tx.$queryRaw<{ value: unknown }[]>`SELECT @@SESSION.max_execution_time AS value`)[0]?.value);
-    await tx.$executeRaw`SET SESSION max_execution_time = ${STATEMENT_LIMIT_MS}`;
-    try { return await run(); } finally { await tx.$executeRaw`SET SESSION max_execution_time = ${original}`; }
-  }
-  const original = (await tx.$queryRaw<{ value: unknown }[]>`SELECT @@SESSION.max_statement_time AS value`)[0]?.value;
-  if (typeof original !== "number" || !Number.isFinite(original) || original < 0) throw new HistoryCompactionError();
-  await tx.$executeRaw`SET SESSION max_statement_time = ${STATEMENT_LIMIT_MS / 1000}`;
-  try { return await run(); } finally { await tx.$executeRaw`SET SESSION max_statement_time = ${original}`; }
-}
 
 /** One row per scoped fixture: horizon exhaustion, every arm of settlement pending(), and implied evidence. */
 function fixtureFlags(scope: Prisma.Sql, references: References) {
@@ -137,8 +123,8 @@ export async function inspectHistoryCompaction(database: Pick<DatabaseRuntime, "
     const context = await database.transaction(async (tx) => {
       const row = (await tx.$queryRaw<{ at: Date; version: unknown }[]>`SELECT UTC_TIMESTAMP(3) AS at, VERSION() AS version`)[0];
       if (!row || !(row.at instanceof Date) || typeof row.version !== "string") throw new HistoryCompactionError();
-      const engine: Engine = /mariadb/iu.test(row.version) ? "mariadb" : "mysql";
-      return limited(tx, engine, async () => {
+      const engine = inspectionEngine(row.version);
+      return withInspectionLimit(tx, engine, async () => {
         const tables = await tx.$queryRaw<{ tableName: unknown }[]>`SELECT TABLE_NAME AS tableName FROM information_schema.TABLES
           WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME LIMIT 1025`;
         // Windows MySQL normally reports lowercase names (lower_case_table_names=1).
@@ -163,7 +149,7 @@ export async function inspectHistoryCompaction(database: Pick<DatabaseRuntime, "
       let inspected = 0;
       while (withinBudget()) {
         const take = Math.min(options.pageSize, maximum - inspected), cursor = after;
-        const page = await database.transaction((tx) => limited(tx, engine, async () => {
+        const page = await database.transaction((tx) => withInspectionLimit(tx, engine, async () => {
           const found = await keys(tx, cursor, take + 1), members = found.slice(0, take);
           if (members.length) await inspect(tx, cursor, members.at(-1)!);
           return { more: found.length > take, last: members.at(-1) ?? null, count: members.length };

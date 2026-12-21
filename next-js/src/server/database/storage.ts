@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { z } from "zod";
+import { inspectionEngine, withInspectionLimit } from "./inspection.ts";
 import type { DatabaseRuntime } from "./client.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 import { storageMeasurementSchema, storageLimitsSchema, storageHealthSchema, storageTableName, storageSampleSchema, type StorageMeasurement } from "./storage-contract.ts";
@@ -29,24 +30,31 @@ function numeric(value: unknown): number | null {
 }
 const sum = (values: readonly (number | null)[]) => values.some((value) => value === null) ? null : numeric(values.reduce<number>((total, value) => total + value!, 0));
 
-/** Private operator inspection. Only sizes/metadata leave MySQL; no JSON body or member record is selected.
+/** Private operator inspection. Only sizes/metadata leave the server; no JSON body or member record is selected.
  * The caller owns this runtime and must close it after inspection, including on failed session restoration. */
-export async function measureDatabaseStorage(database: Pick<DatabaseRuntime, "transaction">, sampleRows = 100): Promise<StorageMeasurement> {
+export async function measureDatabaseStorage(database: Pick<DatabaseRuntime, "transaction">, sampleRows = 0): Promise<StorageMeasurement> {
   if (!Number.isSafeInteger(sampleRows) || sampleRows < 0 || sampleRows > 1000) throw new StorageMeasurementError();
   try {
     return await database.transaction(async (tx) => {
-      const context = (await tx.$queryRaw<{ at: Date; databaseKey: string; cacheSeconds: bigint }[]>`SELECT UTC_TIMESTAMP(3) AS at,
-        SHA2(CONCAT(@@server_uuid, ':', DATABASE()), 256) AS databaseKey, @@SESSION.information_schema_stats_expiry AS cacheSeconds`)[0];
-      if (!context || !(context.at instanceof Date)) throw new StorageMeasurementError();
-      const cacheSeconds = numeric(context.cacheSeconds);
-      if (cacheSeconds === null) throw new StorageMeasurementError();
-      // Session-only: bypass MySQL's normally 24-hour metadata cache without ANALYZE or persistent writes.
-      await tx.$executeRaw`SET SESSION information_schema_stats_expiry = 0`;
-      try {
+      const clock = (await tx.$queryRaw<{ at: Date; version: string }[]>`SELECT UTC_TIMESTAMP(3) AS at, VERSION() AS version`)[0];
+      if (!(clock?.at instanceof Date)) throw new StorageMeasurementError();
+      const engine = inspectionEngine(clock.version);
+      const maria = engine === "mariadb";
+      // MariaDB does not expose MySQL's UUID or metadata cache. Scope its fingerprint to the reader as well.
+      const context = maria
+        ? (await tx.$queryRaw<{ databaseKey: string }[]>`SELECT SHA2(JSON_ARRAY('mariadb', @@hostname, @@port,
+            @@server_id, DATABASE(), CURRENT_USER()), 256) AS databaseKey`)[0]
+        : (await tx.$queryRaw<{ databaseKey: string; cacheSeconds: bigint }[]>`SELECT
+            SHA2(CONCAT(@@server_uuid, ':', DATABASE()), 256) AS databaseKey, @@SESSION.information_schema_stats_expiry AS cacheSeconds`)[0];
+      if (!context) throw new StorageMeasurementError();
+      const cacheSeconds = "cacheSeconds" in context ? numeric(context.cacheSeconds) : null;
+      if (!maria && cacheSeconds === null) throw new StorageMeasurementError();
+      if (!maria) await tx.$executeRaw`SET SESSION information_schema_stats_expiry = 0`;
+      const collect = async () => {
         const rows = await tx.$queryRaw<{ tableName: string; engine: string | null; dataBytes: bigint | null; indexBytes: bigint | null;
-          estimatedRows: bigint | null; estimatedAverageRowBytes: bigint | null }[]>`SELECT /*+ MAX_EXECUTION_TIME(5000) */
+          internalFreeBytes: bigint | null; estimatedRows: bigint | null; estimatedAverageRowBytes: bigint | null }[]>`SELECT /*+ MAX_EXECUTION_TIME(5000) */
           TABLE_NAME AS tableName, ENGINE AS engine, DATA_LENGTH AS dataBytes, INDEX_LENGTH AS indexBytes,
-          TABLE_ROWS AS estimatedRows, AVG_ROW_LENGTH AS estimatedAverageRowBytes
+          DATA_FREE AS internalFreeBytes, TABLE_ROWS AS estimatedRows, AVG_ROW_LENGTH AS estimatedAverageRowBytes
           FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'
           ORDER BY TABLE_NAME LIMIT 513`;
         if (rows.length === 0 || rows.length > 512) throw new StorageMeasurementError();
@@ -57,10 +65,12 @@ export async function measureDatabaseStorage(database: Pick<DatabaseRuntime, "tr
           const source = sampleSources.get(name.toLowerCase());
           if (sampleRows > 0 && source) {
             try {
+              const column = identifier(source.column);
+              const size = maria ? Prisma.sql`OCTET_LENGTH(${column})` : Prisma.sql`JSON_STORAGE_SIZE(${column})`;
               const record = (await tx.$queryRaw<{ rowCount: bigint; jsonBytes: bigint | null; maximumJsonBytes: bigint | null }[]>(Prisma.sql`
                 SELECT /*+ MAX_EXECUTION_TIME(5000) */ COUNT(*) AS rowCount, CAST(COALESCE(SUM(sizeBytes), 0) AS UNSIGNED) AS jsonBytes,
                   COALESCE(MAX(sizeBytes), 0) AS maximumJsonBytes FROM (
-                  SELECT JSON_STORAGE_SIZE(${identifier(source.column)}) AS sizeBytes FROM ${identifier(name)}
+                  SELECT ${size} AS sizeBytes FROM ${identifier(name)}
                   ORDER BY ${identifier(source.key)} LIMIT ${sampleRows}) AS sampled`))[0];
               if (!record) throw new StorageMeasurementError();
               const count = numeric(record.rowCount), total = numeric(record.jsonBytes), maximum = numeric(record.maximumJsonBytes);
@@ -70,21 +80,49 @@ export async function measureDatabaseStorage(database: Pick<DatabaseRuntime, "tr
             } catch { sample = { state: "unavailable", rows: null, jsonBytes: null, maximumJsonBytes: null, averageJsonBytes: null }; }
           }
           tables.push({ table: name, engine: row.engine, dataBytes, indexBytes, allocatedBytes: sum([dataBytes, indexBytes]),
-            estimatedRows: numeric(row.estimatedRows), estimatedAverageRowBytes: numeric(row.estimatedAverageRowBytes), sample });
+            internalFreeBytes: numeric(row.internalFreeBytes), estimatedRows: numeric(row.estimatedRows), estimatedAverageRowBytes: numeric(row.estimatedAverageRowBytes), sample });
         }
-        return storageMeasurementSchema.parse({ version: 1, measuredAt: context.at.getTime(), databaseKey: context.databaseKey,
-          statsCacheSeconds: 0, sampleRows, tables, dataBytes: sum(tables.map((table) => table.dataBytes)),
+        return storageMeasurementSchema.parse({ version: 2, engine, measuredAt: clock.at.getTime(), databaseKey: context.databaseKey,
+          sampleMethod: maria ? "serialized-octets" : "binary-json-storage",
+          statsCacheSeconds: maria ? null : 0, sampleRows, tables, dataBytes: sum(tables.map((table) => table.dataBytes)),
           indexBytes: sum(tables.map((table) => table.indexBytes)), allocatedBytes: sum(tables.map((table) => table.allocatedBytes)) });
-      } finally { await tx.$executeRaw`SET SESSION information_schema_stats_expiry = ${cacheSeconds}`; }
+      };
+      try { return maria ? await withInspectionLimit(tx, engine, collect) : await collect(); }
+      finally { if (cacheSeconds !== null) await tx.$executeRaw`SET SESSION information_schema_stats_expiry = ${cacheSeconds}`; }
     }, { isolationLevel: "ReadCommitted", maxWait: 1000, timeout: 30_000 });
   } catch { throw new StorageMeasurementError(); }
 }
 
+const dayMs = 86_400_000;
+const engineOf = (snapshot: StorageMeasurement) => snapshot.version === 1 ? "mysql" : snapshot.engine;
+const sameTarget = (a: StorageMeasurement, b: StorageMeasurement) =>
+  engineOf(a) === engineOf(b) && a.databaseKey === b.databaseKey;
+
+function growthWindows(measurement: StorageMeasurement, history: readonly StorageMeasurement[]) {
+  const names = new Set(measurement.tables.map(row => row.table));
+  const matching = history.filter(old => sameTarget(old, measurement) && old.allocatedBytes !== null &&
+    old.tables.length === names.size && old.tables.every(row => names.has(row.table)));
+  return [1, 7, 30].map(days => {
+    const boundary = measurement.measuredAt - days * dayMs;
+    // Allow six hours of scheduling drift after the full window, never extrapolate a shorter sample.
+    const start = matching.filter(old => old.measuredAt <= boundary && old.measuredAt >= boundary - dayMs / 4)
+      .sort((a, b) => b.measuredAt - a.measuredAt)[0];
+    if (start?.allocatedBytes == null || measurement.allocatedBytes === null) {
+      return { days, elapsedMs: null, allocatedDeltaBytes: null, growthBytesPerDay: null };
+    }
+    const elapsedMs = measurement.measuredAt - start.measuredAt;
+    const allocatedDeltaBytes = measurement.allocatedBytes - start.allocatedBytes;
+    return { days, elapsedMs, allocatedDeltaBytes, growthBytesPerDay: allocatedDeltaBytes * dayMs / elapsedMs };
+  });
+}
+
 /** Only comparable, increasing-time snapshots establish growth; unavailable statistics never become zero. */
-export function databaseStorageReport(input: unknown, prior: unknown = null, settings: unknown = { maximumAllocatedBytes: null, maximumGrowthBytesPerDay: null }) {
+export function databaseStorageReport(input: unknown, prior: unknown = null, settings: unknown = { maximumAllocatedBytes: null, maximumGrowthBytesPerDay: null },
+  older: readonly StorageMeasurement[] = []) {
   const measurement = storageMeasurementSchema.parse(input), previous = prior === null ? null : storageMeasurementSchema.parse(prior);
   const limits = storageLimitsSchema.parse(settings);
-  const comparable = previous !== null && previous.databaseKey === measurement.databaseKey && previous.measuredAt < measurement.measuredAt;
+  const comparable = previous !== null && sameTarget(previous, measurement) && previous.measuredAt < measurement.measuredAt;
+  const windows = growthWindows(measurement, previous ? [...older, previous] : older);
   const elapsedMs = comparable ? measurement.measuredAt - previous.measuredAt : null;
   const allocatedDeltaBytes = comparable && previous.allocatedBytes !== null && measurement.allocatedBytes !== null
     ? measurement.allocatedBytes - previous.allocatedBytes : null;
@@ -93,7 +131,7 @@ export function databaseStorageReport(input: unknown, prior: unknown = null, set
   const tableChanges = comparable ? measurement.tables.map((table) => ({ table: table.table, added: !before.has(table.table),
     allocatedDeltaBytes: table.allocatedBytes !== null && before.get(table.table)?.allocatedBytes !== null && before.has(table.table)
       ? table.allocatedBytes - before.get(table.table)!.allocatedBytes! : null })) : [];
-  return { measurement, comparison: { state: previous === null ? "baseline-missing" : !comparable ? "not-comparable" : "compared",
+  return { measurement, windows, comparison: { state: previous === null ? "baseline-missing" : !comparable ? "not-comparable" : "compared",
     previousAt: comparable ? previous.measuredAt : null, elapsedMs, allocatedDeltaBytes, growthBytesPerDay, tableChanges,
     removedTables: comparable ? previous.tables.filter((table) => !measurement.tables.some((current) => current.table === table.table)).map((table) => table.table) : [] }, limits,
     alerts: { allocation: limits.maximumAllocatedBytes === null || measurement.allocatedBytes === null ? null : measurement.allocatedBytes >= limits.maximumAllocatedBytes,

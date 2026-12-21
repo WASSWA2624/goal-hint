@@ -75,6 +75,7 @@ def run(args):
     try:
         history = load_history(path)
         report = service("database-storage", {"sampleRows": args.sample_rows, "previous": history[-1] if history else None,
+            "older": history[:-1],
             "limits": {"maximumAllocatedBytes": args.max_allocated_bytes, "maximumGrowthBytesPerDay": args.max_growth_bytes_per_day}})
         if report.get("status") != "measured":
             print(json.dumps(report))
@@ -98,7 +99,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--record", action="store_true", help="Retain this measurement as the next private growth baseline (last 30 only).")
     parser.add_argument("--target", default="application", help="Coded private history namespace; use a separate name per database target.")
-    parser.add_argument("--sample-rows", type=int, default=100, choices=range(0, 1001), metavar="0..1000", help="Bounded primary-key-ordered JSON samples per supported football/audit table; zero disables sampling.")
+    parser.add_argument("--sample-rows", type=int, default=0, choices=range(0, 1001), metavar="0..1000", help="Bounded primary-key-ordered JSON samples per supported football/audit table; zero disables sampling.")
     parser.add_argument("--max-allocated-bytes", type=positive)
     parser.add_argument("--max-growth-bytes-per-day", type=positive)
     return run(parser.parse_args())

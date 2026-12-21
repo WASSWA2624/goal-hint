@@ -7,6 +7,8 @@ import math
 import os
 from pathlib import Path
 import runpy
+import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -24,7 +26,14 @@ HISTORY_SECONDS = 24 * 60 * 60
 LOG_WINDOW_SECONDS = 300
 SLOW_HTTP_MS = 2_000
 WORKER_ALERTS = {"worker-deadlines-at-risk", "worker-attempt-failures"}
+RETENTION_ROOT = Path("/home/ghprod/goal-hint-worker")
+DISK_ALERTS = {"worker-disk-warning", "worker-disk-critical"}
 ALERT_ACTIONS = {
+    "retention-startup-failed": "Check retention release compatibility with the shared profile. Keep cleanup on hold.",
+    "retention-log-unavailable": "Verify access to the private retention log and the deployed launcher.",
+    "worker-disk-warning": "Verify shared-volume growth and recovery headroom before maintenance.",
+    "worker-disk-critical": "Escalate shared-volume pressure. Defer operations that require additional space.",
+    "worker-disk-unavailable": "Check filesystem measurement access before clearing capacity alerts.",
     "matches-read-unavailable": "Check the Matches response, Passenger group and recent Apache errors.",
     "matches-read-slow": "Compare the Matches transaction and membership timings.",
     "guest-session-unavailable": "Check the account session route and MariaDB availability.",
@@ -33,6 +42,44 @@ ALERT_ACTIONS = {
     "worker-deadlines-at-risk": "Inspect the existing job leases and cutoff schedule before intervening.",
     "worker-attempt-failures": "Review recent durable attempts and the private football worker log.",
 }
+
+
+def maintenance_health(root, previous):
+    """Observe the legacy launcher independently. Silence and previews cannot establish apply success."""
+    alerts = set()
+    health = {"startupFailureSeen": None, "workerVolume": None}
+    log = root / "logs/retention.log"
+    try:
+        with os.fdopen(os.open(log, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)), "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError()
+            handle.seek(max(0, info.st_size - 65536))
+            tail = handle.read(65536)
+        health["startupFailureSeen"] = any(marker in tail for marker in (
+            b"RuntimePolicyError:", b"ERR_MODULE_NOT_FOUND", b'"retention-inspection-failed"',
+        ))
+        if health["startupFailureSeen"]:
+            alerts.add("retention-startup-failed")
+    except (OSError, ValueError):
+        alerts.add("retention-log-unavailable")
+    # There is no reliable legacy completion event. Keep failure open until a verified
+    # replacement heartbeat is available or an operator reconciles the incident.
+    alerts.update(previous & {"retention-startup-failed"})
+    try:
+        usage = shutil.disk_usage(root)
+        if not 0 <= usage.free <= usage.total or usage.total <= 0:
+            raise ValueError()
+        percent = 100 * (usage.total - usage.free) / usage.total
+        health["workerVolume"] = {"freeBytes": usage.free, "totalBytes": usage.total, "usedPercent": round(percent, 2)}
+        if percent >= 80:
+            alerts.add("worker-disk-critical")
+        elif percent >= 70:
+            alerts.add("worker-disk-warning")
+    except (OSError, ValueError):
+        alerts.add("worker-disk-unavailable")
+        alerts.update(previous & DISK_ALERTS)
+    return health, alerts
 
 
 def probe_http(host, path):
@@ -173,13 +220,17 @@ def main():
     alerts = active_alerts(samples, database)
     if database.get("scheduler_expected_active") and database.get("ready") is not True:
         alerts = sorted(set(alerts) | (previous & WORKER_ALERTS))
+    maintenance = None
+    if args.environment == "production":
+        maintenance, extra = maintenance_health(RETENTION_ROOT, previous)
+        alerts = sorted(set(alerts) | extra)
     sample["alerts"] = alerts
     save_samples(args.state, samples)
     opened = sorted(set(alerts) - previous)
     result = {
         "event": "goalhint-vps-watch", "environment": args.environment,
         "at": datetime.fromtimestamp(now, timezone.utc).isoformat(),
-        "http": probes, "past24h": summarize(samples), "database": database,
+        "http": probes, "past24h": summarize(samples), "database": database, "maintenance": maintenance,
         "host": observe["collect_host"](1, "eth0", "sda") if args.environment == "production" else None,
         "accessLog": log_window(observe, host, now),
         "alerts": {"active": alerts, "opened": opened, "resolved": sorted(previous - set(alerts)),

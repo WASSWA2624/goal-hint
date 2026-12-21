@@ -95,6 +95,40 @@ def cron_launchers(roots):
     return expected
 
 
+def retention_dependencies(root):
+    """Keep complete pinned packages and every legacy overlay's backing release, including rollback copies."""
+    retention = root / "retention"
+    releases = retention / "releases"
+    previews = retention / "previews"
+    if any(path.is_symlink() for path in (retention, releases, previews, root / "releases")):
+        raise PruneError("Unexpected retention directory link.")
+    protected = set()
+    if previews.exists():
+        for pin in previews.iterdir():
+            if (not COMMIT.fullmatch(pin.stem) or pin.suffix != ".sha256" or pin.is_symlink()
+                    or not pin.is_file() or pin.stat().st_size > 66
+                    or not re.fullmatch(r"[a-f0-9]{64}", pin.read_text(encoding="ascii").strip())):
+                raise PruneError("Unexpected retention preview pin.")
+            protected.add(pin.stem)
+    if retention.exists():
+        for link in retention.iterdir():
+            if link.is_symlink() and link.resolve(strict=True).parent != releases:
+                raise PruneError("Unexpected retention selector.")
+    if releases.exists():
+        for package in releases.iterdir():
+            if not package.is_dir() or package.is_symlink():
+                raise PruneError("Unexpected retention package.")
+            for entry in package.iterdir():
+                if not entry.is_symlink():
+                    continue
+                target = entry.resolve(strict=True)
+                match = re.fullmatch(r"([0-9a-f]{40})-production", target.parent.name)
+                if target.parent.parent != root / "releases" or not match or target.name != entry.name:
+                    raise PruneError("Unverified retention dependency.")
+                protected.add(match[1])
+    return protected
+
+
 def protected_commits(home, roots):
     launchers = cron_launchers(roots)
     for root in roots.values():
@@ -109,7 +143,7 @@ def protected_commits(home, roots):
             if item.is_file() and item.name.startswith(("football.", "publisher.", "publisher-"))
             and (item.suffix in {".before", ".after", ".deferred", ".check", ".sh", ".py"})
         )
-    protected = set()
+    protected = retention_dependencies(roots["football"])
     for path in launchers:
         if path.is_symlink() or path.stat().st_size > 256 * 1024:
             raise PruneError("Review unexpected worker launcher files before pruning.")
@@ -179,6 +213,7 @@ def main():
             with ExitStack() as locks:
                 for lock in (home / "goal-hint-private/.release.lock",
                              roots["football"] / "worker.lock",
+                             roots["football"] / "retention/worker.lock",
                              roots["publisher"] / "private/publisher.lock"):
                     locks.enter_context(exclusive_lock(lock))
                 for path in plan(home, roots, requested):

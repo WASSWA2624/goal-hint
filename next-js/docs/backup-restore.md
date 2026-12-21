@@ -1,5 +1,15 @@
 # Backup and restore runbook
 
+**Recovery gate, 20 December 2026.** The October results below apply to an
+earlier schema. The current MySQL full restore and point-in-time replay fail
+with error 1064. A disposable trigger experiment passed, leaving the original
+failure open. The synthetic MariaDB recovery check passed, but a clean
+MariaDB rebuild stopped on older migration SQL. The three verified payment
+file checksums cannot establish coverage of football history or refresh jobs.
+Binary logging was off on both hosts. Keep Plan 316 writes disabled pending
+a verified independent restore and protection of later transactions.
+[Detailed findings](../../implementation-docs/database-optimization-progress.md#recovery-evidence-and-remaining-requirements).
+
 The 20 October 2026 owner-authorized repair resolves the historical 058 local
 restore failure: two forward migrations adopt existing match facts and recreate
 ten malformed append-only triggers, leaving original migrations unchanged.

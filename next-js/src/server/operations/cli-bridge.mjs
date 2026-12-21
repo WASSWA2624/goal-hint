@@ -64,13 +64,15 @@ async function dispatch(action, payload) {
       const { z } = await import('zod');
       const { measureDatabaseStorage, databaseStorageReport, storageMeasurementSchema, storageLimitsSchema } = await import('../database/storage.ts');
       const options = z.strictObject({ sampleRows: z.number().int().min(0).max(1000),
-        previous: storageMeasurementSchema.nullable(), limits: storageLimitsSchema }).parse(payload);
-      const { getDatabase, disconnectDatabase } = await import('../database/client.ts');
+        previous: storageMeasurementSchema.nullable(), older: z.array(storageMeasurementSchema).max(29).optional(), limits: storageLimitsSchema }).parse(payload);
+      const { createReadOnlyDatabase } = await import('../database/client.ts');
+      const policy = getRuntimePolicy();
+      if (!policy.capabilities.database) return { status: 'disabled' };
+      const database = createReadOnlyDatabase(policy);
       try {
-        if (!getRuntimePolicy().capabilities.database) return { status: 'disabled' };
-        const measurement = await measureDatabaseStorage(getDatabase(), options.sampleRows);
-        return { status: 'measured', ...databaseStorageReport(measurement, options.previous, options.limits) };
-      } finally { await disconnectDatabase(); }
+        const measurement = await measureDatabaseStorage(database, options.sampleRows);
+        return { status: 'measured', ...databaseStorageReport(measurement, options.previous, options.limits, options.older) };
+      } finally { await database.disconnect(); }
     }
     case 'database-compaction-report': {
       // Read-only dry-run census; there is no apply path.
@@ -156,7 +158,7 @@ try {
     || error?.message === 'MIGRATION_DATABASE_URL is required; application credentials are never substituted.';
   const fallback = {
     'database-health': 'Database readiness: unavailable. Check private configuration and approved access.',
-    'database-storage': 'Database storage measurement unavailable. Check private configuration, MySQL version and approved access.',
+    'database-storage': 'Database storage measurement unavailable. Check private configuration, database version and approved access.',
     'database-compaction-report': 'History compaction report unavailable. Check private configuration, schema visibility and approved SELECT access.',
     'football-trial': 'Provider trial unavailable; private input and storage diagnostics are withheld.',
     'discover-competitions': 'Competition discovery needs the approved shared football quota profile and verified provider access.',

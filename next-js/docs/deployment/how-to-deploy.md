@@ -324,35 +324,73 @@ The live football process remains under
 In the current source, `GOAL_HINT_HISTORY_IMPORT_ENABLED=false` disables both
 historical archive imports and forecast-history supplementation while preserving
 current/upcoming fixture discovery, live results and enabled detail polling.
-Production's active release had this switch false but still ran
-`football.forecast-history` jobs, recording 75 provider requests on 15 December;
-verify a compatible worker handoff before assuming the historical fetch has
-stopped. A
-fixture-only retention pass runs every minute to remove eligible rows that
-cross the rolling 730-day cutoff; it shares a non-overlap lock with the full
-cleanup and does not touch payload or operational-retention tables. The full
-bounded cleanup still runs daily at 21:00 UTC, midnight in Kampala
-(`Africa/Kampala`). The minute pass has a four-minute timeout; the daily pass
-waits up to five minutes for the shared lock and has a six-hour timeout. The
-tagged production crons are `* * * * *` and `0 21 * * *`; fixture and
-dependent-row counts, plus the separate terminal refresh-intent retention
-results, are appended to the private retention log when work is performed.
 
-Deploy the retention source from `next-js/` with the fixed GoalHint VPS target:
+#### VPS football history retention
+
+On 20 December 2026 the older standalone production release rejected three
+settings in the shared worker profile. The minute and 21:00 UTC schedules
+share a lock and an incompatible entry point. A cron entry alone cannot
+establish cleanup success. Keep the three forecast switches intact. Do not
+repair the profile in place to restart the old age-blind payload sweep.
+
+The Plan 316 source implements **inspection only**. Running without arguments,
+with the old fixture flag or with an apply flag fails closed. The production
+helper no longer uploads files, switches the selector, runs initial cleanup or
+edits cron. It requires a separately approved, complete football worker package
+already staged under `releases/<commit>-production`. Use the matching checkout,
+including the generated client, runtime policy, schema and dependency lock.
+Verify the release and migration ledger independently before qualification.
+The helper checks critical file hashes, the pinned SSH host, profile ownership
+and locks. It fingerprints source, Prisma files and package manifests.
+`--install-preview` runs preflight and records the fingerprint in a new private
+pin. It cannot activate a schedule. Preview requires a matching pin.
+
+After separate release authorization, the production command sequence from
+`next-js/` is
 
 ```powershell
-python scripts/deploy-worker-cpanel.py --apply
+python scripts/deploy-worker-cpanel.py --preflight --release $commit --schedule minute
+python scripts/deploy-worker-cpanel.py --install-preview --release $commit --schedule daily
+python scripts/deploy-worker-cpanel.py --preview --release $commit --schedule minute
+python scripts/deploy-worker-cpanel.py --preview --release $commit --schedule daily
 ```
 
-The deployer uses the `ghprod` SSH identity and pinned
-`~/.ssh/goalhint_hypernova_known_hosts`, retains the server's private
-configuration, and does not upload local secrets. It verifies `ghprod_prod`,
-runs the initial cleanup, then installs both tagged crons while preserving
-other entries. The standalone release is selected by
-`/home/ghprod/goal-hint-worker/retention/current`; sanitized cleanup counts are
-appended to `/home/ghprod/goal-hint-worker/logs/retention.log`. The five-minute
-live-worker cron is not replaced. See the [retention grants](./football-history-retention-grants.sql)
-and [production cleanup measurements](../../../implementation-docs/database-optimization-progress.md).
+For isolated testing, run `npm run test:retention`. Set
+`MARIADB_TEST_SERVER_BINARY` to portable Windows MariaDB 11.4 `mariadbd.exe`
+and `MYSQL_TEST_SERVER_BINARY` to the MySQL server binary. Inspection uses
+fresh loopback instances and SELECT-only readers. The synthetic MariaDB
+recovery test also needs the distribution's dump and client binaries. It
+uses two disposable instances, independent of hosted snapshots. Missing
+server binaries leave the corresponding acceptance tests pending.
+
+The worker accepts `--preflight|--preview production|staging|isolated minute|daily`
+as three positional arguments. Preflight verifies policy, explicit disabled
+history imports, release directory, expected account and schema, UTC clock
+within one minute of the host and a read-only database session. It does not
+verify the recovery copy, all migrations, every grant or dependency safety.
+Preview requires access to the indexed tables. Under the release and retention
+locks, the operator may resume a direct preview using `--after-fixture` and
+for daily runs `--after-job` followed by the corresponding private `next`
+cursor. Each call freezes its own clock. Start over from the beginning for a
+new sweep and to catch late inserts. Never use cursors as removal authority.
+
+Both paths inspect at most 25 expired fixture parents plus one lookahead.
+Daily also samples up to 25 finished jobs of any type plus one lookahead.
+Reports include first protection or deferral reasons, range coverage and
+serialized intent bytes. A resumed range ending does not prove full coverage.
+In `730-inspection-v2`, check `fixtures.missingChecks` on every page. If the
+Tipster fixture index is absent or invisible, the report lists
+`tipster-selections` and marks otherwise unclassified fixtures
+`defer:tipster-unverified`. A failed query aborts the run. Preserve existing
+grants and use an authorized independent read for reconciliation. Even an
+empty list cannot prove replay and external dependencies are clear.
+Source pages, completed batches and cache maintenance remain outside this
+preview. Unknown dependencies stay on hold. Nothing is eligible for deletion.
+No profile, grant, shared selector or cron changes are part of this release.
+Keep the existing package and pins during review. If qualification fails,
+stop inspection and leave the live and retention selectors untouched. See
+[Plan 316](../../dev-plan/316-production-database-optimization-and-retention.md)
+for the independent recovery, reconciliation and activation gates.
 
 Each hosted environment has its own approval register and MariaDB migration
 credentials. Application and migration accounts use verified TLS on loopback.
@@ -591,9 +629,9 @@ launcher starts the worker only when it can take the lock. An active worker
 continues across checks with a 24-hour runtime cap and graceful shutdown.
 It reads the private `worker.env` and the active worker release's
 approval register. The dedicated database user has football and job permissions
-and requires TLS. Before enabling rolling football-history retention, apply and
-verify the table-scoped reads, dependent-row deletes and shadow-state update in
-[football-history-retention-grants.sql](./football-history-retention-grants.sql).
+and requires TLS. The inspection release needs only approved reads. The
+[historical grants](./football-history-retention-grants.sql) include changes
+that are outside the inspection scope. Do not grant them for preview.
 Before switching hosts, run the launcher with `--check` to
 verify policy and the database connection without calling the provider. Disable
 the former production worker before starting the new one. Staging provider jobs
@@ -691,9 +729,10 @@ For confirmed obsolete worker packages, run
 [`prune-hosted-workers.py`](../../scripts/prune-hosted-workers.py) as the hosted
 production account. Pass `--football FULL_COMMIT` or `--publisher FULL_COMMIT`
 once per candidate. The default previews the selection. `--apply` rechecks
-launcher references, package ownership and both worker locks before deletion.
-The exact tagged `goalhint-history-retention` cron is recognized; other
-unexpected schedule changes still stop pruning. Keep any package used by the
+launcher references, package ownership and the worker and retention locks.
+Both exact legacy tagged crons are required. Preview pins and legacy retention
+release links protect their backing football packages. Unexpected cron entries,
+malformed pins and unverified retention dependencies stop pruning. Keep any package used by the
 current, shadow or fallback launchers.
 
 The owner confirmed publication rights and authorized quota use on production.

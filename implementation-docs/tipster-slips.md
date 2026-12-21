@@ -2,6 +2,18 @@
 
 ## Source implementation
 
+The football worker cannot inspect Tipster selections in production. The
+[Plan 316 preview](database-optimization-progress.md#hosted-rehearsal-and-recovery-gate)
+reports this gap and keeps fixtures on hold. A separate read-only app check
+found no Tipster selection links in the 523 older fixtures reviewed on 20
+December. Permissions, immutable guards and the Tipster workflow are unchanged.
+
+The [Prisma schema](../next-js/prisma/schema.prisma) maps 16 Tipster foreign
+keys to their existing migration names. The unique profile code index already
+supports code lookup. Removing the duplicate index declaration and updating
+the schema snapshot resolved the isolated MySQL drift check. No database
+constraint or index was modified in production.
+
 The [20 December live-first release](deployment-and-version-control.md#20-december-live-first-slips-rollout) deployed the current browsing, scores and sharing changes to staging and production. The earlier releases below describe coverage at the time of each rollout.
 
 This document describes repository source added by plan 314. The Tipster feature

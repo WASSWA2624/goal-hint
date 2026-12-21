@@ -1,12 +1,12 @@
 # Database storage measurements
 
-`npm run db:storage` inspects the configured MySQL 8.4 database through the same
+`npm run db:storage` inspects the configured MySQL 8.4 or MariaDB 11.4 database through the same
 private runtime, credentials, TLS and approval gates as existing database tools.
 It makes no provider calls, selects no member records and returns no JSON bodies.
 No schema migration, scheduler or external notification is enabled.
 
 ```powershell
-# Inspect current engine metadata and up to 100 JSON records per supported table.
+# Inspect metadata only using a read-only connection.
 npm run db:storage
 
 # Keep a private baseline; run again later to measure growth over the elapsed period.
@@ -15,8 +15,8 @@ npm run db:storage -- --record --target development
 # Explicit operator-selected limits, in bytes and bytes/day. No default limits are invented.
 npm run db:storage -- --record --target production --max-allocated-bytes <approved-cap> --max-growth-bytes-per-day <approved-rate>
 
-# Allocation-only inspection, with payload sampling disabled.
-npm run db:storage -- --sample-rows 0
+# Opt in to aggregate sampling of up to 100 JSON records per supported table.
+npm run db:storage -- --sample-rows 100
 ```
 
 Every report includes the database UTC measurement time, a hashed server/schema
@@ -27,7 +27,15 @@ the current schema are included, including indexes, migrations and new publicati
 tables; at most 512 tables are accepted. Missing or unsafe metadata is unavailable,
 never silently changed to zero.
 
-MySQL metadata follows the inspection account's object visibility. Use an account
+Version 2 adds the database engine, sample method and per-table
+`internalFreeBytes` from `DATA_FREE`. Internal free pages may be shared.
+Never sum them across tables or report them as recovered disk. Version 1
+MySQL baselines remain readable. MariaDB hashes hostname, port, server ID,
+schema and current account. A cloned or replaced host can reuse that
+combination. Start a fresh private history namespace after a restore or
+identity change. MySQL continues to use the server UUID and schema.
+
+Metadata follows the inspection account's object visibility. Use an account
 with SELECT visibility across the complete application schema before treating
 the totals as a database-wide capacity baseline. Restricted-role totals can omit
 tables that account cannot see; changing grants can also look like added/removed
@@ -40,13 +48,18 @@ still receives the same samples as case-preserving Unix deployments.
 MySQL's [TABLES documentation](https://dev.mysql.com/doc/refman/8.4/en/information-schema-tables-table.html)
 describes InnoDB row counts and average lengths as estimates, and data/index
 lengths as engine-reported page allocation. These are not exact filesystem usage
-or a full-row byte count. Free tablespace, redo/undo logs, temporary data, backups,
-replicas and unrelated schemas are outside this report. The command temporarily
+or a full-row byte count. Physical file blocks, redo/undo logs, temporary data, backups,
+replicas and unrelated schemas are outside this report. On MySQL the command temporarily
 sets its session's `information_schema_stats_expiry` to zero to avoid stale cached
 metadata, restores the original value in `finally`, and closes its owned runtime.
 It does not run `ANALYZE TABLE`, change global settings or alter stored records.
 
-For prediction, result, live-observation, evidence, odds and publication JSON,
+MariaDB skips the MySQL metadata-cache setting. It bounds inspection
+statements via session `max_statement_time` and restores its prior value on
+success and error. MariaDB measures serialized JSON octets using
+`OCTET_LENGTH`. Do not compare that figure to MySQL binary JSON storage.
+
+For prediction, result, live-observation, evidence, odds and publication JSON on MySQL,
 the database computes a bounded primary-key-ordered sample's count, sum, maximum
 and mean of `JSON_STORAGE_SIZE`. Raw contents and record IDs never leave the
 database. This is a real size measurement of the stored binary JSON payload,
@@ -68,7 +81,13 @@ the history before manually removing a stale lock. Target labels accept coded
 names only. Keep the directory's operating-system permissions private; it is not
 a public artifact or a replacement for a database backup.
 
-Growth compares only increasing-time measurements of the same database identity.
+The `windows` array reports 1, 7 and 30 day changes where comparable snapshots
+exist. It uses the nearest observation covering the full period plus at most
+six hours, with matching database identity, engine and visible table names.
+Missing coverage returns null. Recording more often than daily can evict the
+oldest baseline before a 30-day comparison becomes possible.
+
+The separate latest-pair comparison uses increasing clocks and the same database identity.
 Reports include elapsed time, total and per-table allocation changes, added and
 removed tables, and a normalized bytes/day rate. Shrinkage remains negative.
 This is a two-observation rate, not a forecast; page allocation and short intervals

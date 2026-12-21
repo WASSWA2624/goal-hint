@@ -11,6 +11,22 @@ journalctl --disk-usage
 
 Keep the MariaDB client profiles in `/etc/goalhint-watch`, owned by `root:ghprod` with mode `0640`. Use certificate-verified TLS to the existing loopback endpoint. Each profile needs a read-only account for its own schema and `SELECT` on `DurableJob` and `DurableJobAttempt`. Transfer the profile separately using the private credential workflow. Check grants and TLS under `ghprod` before starting the collector.
 
+## Retention and capacity checks in source
+
+Plan 316 adds a production-only check of the last 64 KiB of the private
+retention log. It reports a boolean for policy, module startup or inspection
+failure and never copies log text to the journal. A missing log has a separate
+alert. The failure stays open across subsequent samples in the available
+history, including successful previews. A rotated log, lost history or a long
+monitor outage limits detection. Legacy quiet passes cannot establish either
+schedule's last successful cleanup. Independent completion heartbeats and a
+verified incident destination are required before activation.
+
+The worker volume reports total and available bytes. Usage at or above 70%
+warns and 80% escalates. Unavailable readings preserve prior pressure alerts.
+Verify the database and temporary volume mount points separately. These
+source changes have not been deployed.
+
 ## Qualify staging
 
 Run the following on the VPS from the private source directory containing `next-js/`. Install the scripts in a root-owned directory and install only the staging database profile by this step. The staging profile targets `ghprod_test`.

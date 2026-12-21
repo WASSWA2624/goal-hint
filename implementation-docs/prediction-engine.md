@@ -46,9 +46,18 @@ The current production profile uses the complete Local Engine-first cascade.
 It does not dispatch provider prediction requests. Historical archive imports
 and forecast-history supplementation are disabled by
 `GOAL_HINT_HISTORY_IMPORT_ENABLED=false`, while fixture discovery, results and
-enabled detail polling continue. The 730-day retention worker is separate from
-the forecast model and removes expired fixture data without deleting published
-predictions or settlements.
+enabled detail polling continue. The 730-day model lookback is relative to each
+forecast cutoff. The separate legacy retention worker failed startup checks on
+20 December. Its replacement in source is inspection-only. A synthetic regression
+checks the exact ingestion and forecast boundary and shows why older replays
+can require additional history. No model parameters, input readers or forecast
+settings changed. Production accuracy was not remeasured.
+
+The [20 December rehearsal](database-optimization-progress.md#prediction-and-app-checks)
+reproduced the saved Dixon–Coles replay, including both fingerprints. A
+synthetic encrypted restore preserved estimates for two cutoffs 30 days apart
+using 760 history rows. Retain the full input window for earlier forecasts
+until the same fixtures can be compared before and after simulated cleanup.
 
 ## Current implementation
 

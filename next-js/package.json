@@ -37,6 +37,7 @@
     "db:verify": "python scripts/database.py verify",
     "db:health": "python scripts/database-health.py",
     "db:storage": "python scripts/database-storage.py",
+    "test:retention": "node --conditions=react-server --test tests/football-history-retention.test.mjs tests/retention-inspection.test.mjs tests/retention-inspection.integration.mjs tests/retention-recovery.integration.mjs",
     "test:storage": "node --conditions=react-server --test tests/database-storage.test.mjs tests/database-storage.integration.mjs",
     "db:compaction-report": "python scripts/database-compaction-report.py",
     "test:compaction": "node --conditions=react-server --test tests/history-compaction.test.mjs tests/history-compaction.integration.mjs",

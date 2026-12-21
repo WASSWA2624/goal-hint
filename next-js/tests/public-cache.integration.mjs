@@ -125,7 +125,7 @@ test('shared public cache, transactional invalidation and recovery on genuine My
           try { await resultStore.save(lease, batch); await resultStore.apply(lease, batch); } finally { await resultStore.release(lease); }
         }
         const warm = await detailRead(), immutableBefore = await p.a.query(tx => tx.publicResponseCache.findMany({ where: {
-          expiresAt: { gt: new Date(p.now() + 60_000) } }, select: { key: true, createdAt: true } }));
+          expiresAt: { gt: new Date(p.now() + 60_000) } }, orderBy: { key: 'asc' }, select: { key: true, createdAt: true } }));
         assert.ok(immutableBefore.length > 0);
         await result(2, 0); await settlement.settleFixture(state.fixture.id);
         const won = await detailRead(), report = await performanceRead();
@@ -140,7 +140,7 @@ test('shared public cache, transactional invalidation and recovery on genuine My
         assert.ok(corrected.snapshot.outcomes[0].correctedAt !== null);
         assert.deepEqual(corrected.snapshot.markets, warm.snapshot.markets);
         assert.notEqual((await performanceRead()).freshness.snapshotKey, report.freshness.snapshotKey);
-        const immutableAfter = await p.a.query(tx => tx.publicResponseCache.findMany({ where: { key: { in: immutableBefore.map(row => row.key) } }, select: { key: true, createdAt: true } }));
+        const immutableAfter = await p.a.query(tx => tx.publicResponseCache.findMany({ where: { key: { in: immutableBefore.map(row => row.key) } }, orderBy: { key: 'asc' }, select: { key: true, createdAt: true } }));
         assert.deepEqual(immutableAfter, immutableBefore);
       });
       await t.test('cached performance never bypasses current policy verification or retains revoked metrics', async () => {
@@ -235,6 +235,38 @@ test('shared public cache, transactional invalidation and recovery on genuine My
           assert.equal((await storeB.reconcile(1000)).acknowledged, 1);
         } finally { await admin.disconnect(); }
       });
+      await t.test('expired response cleanup preserves locked forecasts, corrections and public reads on refill', async () => {
+        const read = async () => ({
+          feed: await feedRead(), detail: await detailRead(), performance: await performanceRead(),
+          revision: await replicaDetail.query(state.fixture.id, params(`revision=${state.revision.id}`)),
+        });
+        const protectedRows = () => p.a.query(async tx => ({
+          generations: await tx.publicCacheTag.findMany({ orderBy: { tag: 'asc' } }),
+          journal: await tx.publicCacheInvalidation.findMany({ orderBy: { id: 'asc' } }),
+          forecasts: await tx.predictionSet.findMany({ orderBy: { id: 'asc' } }),
+          settlements: await tx.marketSettlementRevision.findMany({ orderBy: { id: 'asc' } }),
+        }));
+        const before = await read(), durable = await protectedRows();
+        assert.equal(before.detail.snapshot.revisionId, state.revision.id);
+        assert.ok(before.detail.snapshot.outcomes.some(outcome => outcome.correctedAt !== null));
+        assert.ok(durable.forecasts.length && durable.settlements.length && durable.journal.length);
+        const fresh = resultHash('fresh-response');
+        const now = p.now();
+        assert.equal(await storeA.fill(fresh, [], {}, { fresh: true }, now, now + 60_000), true);
+        // Make expiry independent of the host date and the synthetic match clock.
+        const expired = await p.a.query(tx => tx.publicResponseCache.updateMany({
+          where: { key: { not: fresh } }, data: { createdAt: new Date(now - 1), expiresAt: new Date(now) },
+        }));
+        assert.ok(expired.count > 1);
+        assert.deepEqual(await storeA.reconcile(1), { acknowledged: 0, removed: 1 });
+        assert.deepEqual(await storeB.reconcile(), { acknowledged: 0, removed: expired.count - 1 });
+        assert.deepEqual(await storeA.reconcile(), { acknowledged: 0, removed: 0 });
+        assert.deepEqual((await storeB.lookup(fresh, [])).value, { fresh: true });
+        assert.equal(await p.a.query(tx => tx.publicResponseCache.count()), 1);
+        assert.deepEqual(await read(), before);
+        assert.deepEqual(await protectedRows(), durable);
+        assert.equal(network, 0);
+      });
       await t.test('source rollback leaves its generation unchanged and visitors only mutate cache storage', async () => {
         const d = publicCacheDescriptor({ kind: 'detail', locale: 'en', now: p.now(), fixtureId: state.fixture.id,
           query: { rollback: true }, parse: value => value });
@@ -263,10 +295,22 @@ test('shared public cache, transactional invalidation and recovery on genuine My
         await assert.rejects(failed.query(state.fixture.id), e => e.code === 'unavailable');
       });
       await t.test('measured active lifetime, EAT rollover and source permission expiry', async () => {
+        // The live overlay has its own observation clock. Assert both it and the cached clocks.
+        const details = [false, true].map(allowLiveMatch => createMatchDetailService({
+          database: counted(p.a), cache: cacheA, clock, providerOdds: false, allowLiveMatch,
+        }));
+        const cached = () => details[0].query(state.fixture.id);
         p.setTime(p.now() + 10_000);
-        const first = await detailRead(); p.setTime(p.now() + 4999);
-        assert.deepEqual(await detailRead(), first); p.setTime(p.now() + 1);
-        assert.notEqual((await detailRead()).asOf, first.asOf);
+        const first = await cached(), beforeHit = reads;
+        p.setTime(p.now() + 4999);
+        assert.deepEqual(await cached(), first);
+        const live = await details[1].query(state.fixture.id);
+        assert.equal(live.asOf, p.now());
+        assert.deepEqual(live.snapshot, first.snapshot);
+        assert.equal(reads, beforeHit);
+        p.setTime(p.now() + 1);
+        assert.notEqual((await cached()).asOf, first.asOf);
+        assert.ok(reads > beforeHit);
         const expiry = Math.min(...state.snapshot.sources.map(source => source.reuse.retainUntil));
         p.setTime(expiry - 1); const permitted = await detailRead(); assert.equal(permitted.snapshot.analysis.state, 'available');
         p.setTime(expiry + 1); assert.equal((await detailRead()).snapshot.analysis.state, 'withheld');
