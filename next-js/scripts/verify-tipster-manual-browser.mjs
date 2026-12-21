@@ -16,12 +16,16 @@ await mkdir(output, { recursive: true });
 try {
   {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await page.route("**/api/account/tipster?scope=builder", route => route.fulfill({ json: { profile: null } }));
     await page.goto(new URL("/en/builder", values.origin).href);
+    await page.getByRole("tab", { name: "Auto Build", selected: true }).waitFor();
     await page.getByRole("button", { name: "Filters", exact: true }).click();
     await page.locator("input[name=slips]").fill("8");
     await page.getByRole("button", { name: "Apply Filters" }).click();
     await page.getByRole("tab", { name: "Manual Build" }).click();
     await page.waitForURL(/mode=manual/u);
+    await page.getByRole("tab", { name: "Manual Build", selected: true }).waitFor();
+    await page.getByRole("heading", { name: "Manual Build is for approved Tipsters" }).waitFor();
     await page.getByRole("tab", { name: "Auto Build" }).click();
     await page.waitForURL(/\/en\/builder$/u);
     await page.waitForFunction(() => document.querySelector("main")?.innerText.includes("Total slips\n8"));

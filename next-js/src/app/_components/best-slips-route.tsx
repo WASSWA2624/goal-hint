@@ -52,7 +52,8 @@ export function createBestSlipsRoute({ read = readBestSlipsBrowseSnapshot, acces
       const civilToday = getReportingDate(instant);
       const hasGoalHintFilters = ["period", "status", "oddsBand", "from", "to", "page", "cursor", "summary",
         "probMin", "probMax", "matchesMin", "matchesMax"].some(key => values[key] !== undefined);
-      if (values.source === "tipster" || values.source === undefined && !hasGoalHintFilters) {
+      const hasTipsterFilters = ["slip", "tipster", "q", "sort", "filters"].some(key => values[key] !== undefined);
+      if (values.source === "tipster" || values.source === undefined && hasTipsterFilters && !hasGoalHintFilters) {
         const code = typeof values.slip === "string" && /^TS[A-F0-9]{16}$/u.test(values.slip) ? values.slip : undefined;
         const tipsterId = typeof values.tipster === "string" && tipsterIdSchema.safeParse(values.tipster).success ? values.tipster : undefined;
         const criteria = tipsterFeedCriteria(code ? {} : values);

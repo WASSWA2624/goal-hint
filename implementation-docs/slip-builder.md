@@ -78,7 +78,9 @@ The [shared actions](../next-js/src/components/slips/tipster-builder-actions.tsx
 
 ## Manual Tipster Build
 
-The ordinary `/en/builder` URL retains Auto Build. Approved Tipsters can open
+Everyone sees the Auto Build and Manual Build tabs while access loads and after it resolves.
+`/en/builder` starts on Auto Build. Manual Build shows an access notice for visitors
+without approval. Approved Tipsters can open
 `/en/builder?mode=manual` for one editable slip. Manual Build uses the shared
 [Matches search](../next-js/src/components/match/use-live-feed-search.ts),
 [pagination](../next-js/src/components/match/use-feed-pagination.ts),

@@ -82,10 +82,10 @@ export function BuilderAccess({ manualSelected, children }: { manualSelected: bo
     setAccount(current => current && ({ ...current, allowance: { ...current.allowance, publishedToday: Math.max(count, current.allowance.publishedToday) } }));
   }
   return <Access.Provider value={account && { account, published }}>
-    {(manualSelected || account) && <UnderlinedTabs label="Builder mode" tabs={[
+    <UnderlinedTabs label="Builder mode" tabs={[
       { href: builderHref(), label: "Auto Build", active: !manualSelected },
       { href: `${builderHref()}?mode=manual`, label: "Manual Build", active: manualSelected },
-    ]} />}
+    ]} />
     {failed && <CriteriaPanel role="alert">Unable to load Tipster access.
       <Button type="button" variant="quiet" onClick={() => retry(value => value + 1)}>Retry</Button></CriteriaPanel>}
     {!manualSelected || account ? children : loading ? <AppLoading /> : !failed && <CriteriaPanel>

@@ -142,10 +142,8 @@ async function openBestSlips(page, origin) {
   diagnostic.phase = "best-slips-route-commit";
   // The app keeps its foreground progress indicator visible for 30 seconds
   // during client-side route changes. Match that window for the URL commit.
-  await page.waitForURL(url => url.origin === origin && url.pathname === bestSlips, { waitUntil: "commit", timeout: phaseTimeout });
-  await page.getByRole("tab", { name: "Goal Hint Slips", exact: true }).click({ timeout: navigationTimeout });
-  await page.waitForURL(url => url.origin === origin && url.pathname === bestSlips
-    && url.searchParams.get("source") === "goalhint", { waitUntil: "commit", timeout: phaseTimeout });
+  await page.waitForURL(new URL(bestSlips, origin).href, { waitUntil: "commit", timeout: phaseTimeout });
+  await page.getByRole("tab", { name: "Goal Hint Slips", exact: true, selected: true }).waitFor({ timeout: navigationTimeout });
 }
 
 async function verifyStagingCoverage(page, origin, start) {
@@ -373,9 +371,6 @@ async function run() {
       await page.unroute(communitySettings);
     }
     const back = await qualify(page, origin, observations, diagnostic, "matches-history-return", matches, async () => {
-      await page.goBack({ waitUntil: "commit", timeout: phaseTimeout });
-      await page.waitForURL(url => url.origin === origin && url.pathname === bestSlips
-        && url.searchParams.get("source") !== "goalhint", { waitUntil: "commit", timeout: phaseTimeout });
       await page.goBack({ waitUntil: "commit", timeout: phaseTimeout });
       await page.waitForURL(url => url.origin === origin && url.pathname === matches, { waitUntil: "commit", timeout: phaseTimeout });
     });

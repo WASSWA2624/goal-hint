@@ -34,8 +34,8 @@ published Best Slips cohort was empty; its populated-feed gate was not run.
 Manual production browser checks verified the responsive tabs and controls,
 and the API returned HTTP 200 for every odds band. Both feeds were empty during that rollout.
 The Slips source tabs fill the available width on desktop
-and compact screens. Tipster Slips is the default at `/en/slips`; Goal Hint
-Slips is linked at the canonical `/en/slips?source=goalhint` URL.
+and compact screens. Goal Hint Slips opens by default at `/en/slips`.
+Tipster Slips opens at `/en/slips?source=tipster`.
 
 Public Tipster IDs were deployed to staging and production in commit
 `b4d267cc2478e53b2359cda02a4d41cb4e0882b9`, Next build
@@ -92,8 +92,8 @@ save or publish through the approved-owner service.
 
 ## Manual publication
 
-`/en/builder` keeps Auto Build as its default. `/en/builder?mode=manual` adds
-Manual Build for approved tipsters. Approved tipsters can also save or publish one generated Auto Build slip through the same draft, code and confirmation controls. `GET /api/account/tipster?scope=builder` returns the public profile ID, publication availability, shared daily allowance and pricing for an approved account. Other eligible accounts receive a null profile. Manual fixture search, draft operations and owner code changes require current approval. Fixture browsing uses the shared Matches
+`/en/builder` shows both tabs and opens Auto Build by default. Only approved tipsters
+can edit a slip at `/en/builder?mode=manual`. Approved tipsters can also save or publish one generated Auto Build slip through the same draft, code and confirmation controls. `GET /api/account/tipster?scope=builder` returns the public profile ID, publication availability, shared daily allowance and pricing for an approved account. Other eligible accounts receive a null profile. Manual fixture search, draft operations and owner code changes require current approval. Fixture browsing uses the shared Matches
 feed for scheduled future fixtures. Supported picks use the existing regulation
 settlement definitions for result, double chance, match and team goals, BTTS and
 the supported result/total and double-chance/total combinations. One outcome
@@ -133,8 +133,9 @@ account API and publication rules. [Builder](slip-builder.md).
 
 ## Discovery, privacy and settlement
 
-`/en/slips` retains its existing Goal Hint Slips source. Tipster Slips is the
-right tab and remains the default. The Tipster calendar filters the feed by
+`/en/slips` opens Goal Hint Slips. Tipster Slips is the right tab.
+Existing links with Tipster parameters such as `slip` or `tipster` still select
+that feed when no source or Goal Hint filters are supplied. The Tipster calendar filters the feed by
 fixture kickoff, independently of the rolling 30-day performance figures.
 The public API accepts inclusive `from` and `to` reporting dates up to 366 days.
 Omitting dates selects Today. Explicit `period=all` includes all dates. Saved Tipster links can restore search, sort,

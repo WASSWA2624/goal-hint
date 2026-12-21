@@ -79,18 +79,20 @@ test('Best Slips reads the published cohort once and projects it after the lates
   assert.equal(rendered.props.emptyNavigation, undefined);
 });
 
-test('the clean Slips route defaults to Tipster Slips and keeps the Goal Hint archive selectable', async () => {
-  const route = createBestSlipsRoute({ document, access: async () => ({ tier: 'free', signedIn: false }),
-    read: async () => { throw new Error('Goal Hint was not selected'); } });
-  const shell = await route.Page(props());
-  const [sourceSwitch, content] = shell.props.children;
-  assert.equal(sourceSwitch.type.name, 'SlipSourceSwitch');
-  assert.equal(sourceSwitch.props.tipsterSelected, true);
-  assert.equal(content.type.name, 'TipsterSlips');
-  for (const source of ['goalhint', 'goal']) {
-    const goalShell = await route.Page(props({ source }));
-    const [goalSwitch] = goalShell.props.children;
-    assert.equal(goalSwitch.props.tipsterSelected, false, `${source} keeps the Goal Hint archive selected`);
+test('Slips opens Goal Hint by default and respects explicit sources and existing Tipster links', async () => {
+  const route = createBestSlipsRoute({ document, access: async () => ({ tier: 'free', signedIn: false }) });
+  const slip = 'TS1234567890ABCDEF';
+  for (const query of [{}, { source: 'goalhint' }, { source: 'goal' }, { source: 'goalhint', slip }, { utm_source: 'share' }]) {
+    const { children } = (await route.Page(props(query))).props;
+    assert.equal(children[0].props.tipsterSelected, false);
+    assert.equal(children.at(-1).props.fallback.type.name, 'BestSlipsLoading');
+  }
+  for (const query of [{ source: 'tipster' }, { source: 'tipster', slip }, { slip }, { tipster: 'AA0001' }, { q: 'sample' }]) {
+    const [tabs, content] = (await route.Page(props(query))).props.children;
+    assert.equal(tabs.props.tipsterSelected, true);
+    assert.equal(content.type.name, 'TipsterSlips');
+    assert.equal(content.props.initialCode, query.slip);
+    assert.equal(content.props.initialTipsterId, query.tipster);
   }
 });
 
