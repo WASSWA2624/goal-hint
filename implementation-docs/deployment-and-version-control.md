@@ -50,6 +50,18 @@ Both hosted sites share the VPS. Rehearse changes to Apache capacity, MariaDB an
 
 After a release, check `/en/matches`, `/en/slips`, `/en/builder` and any changed workflow. The old archive redirects with its query intact, and successful sign-in opens localized Matches. Keep fixture-based evidence separate from hosted account or provider verification. [Navigation](ui-implementation.md#application-shells-and-routes), [authentication](authentication.md#end-to-end-flows).
 
+## 21 December web rollout
+
+Staging and production activated web commit `a5f459c6e75e8e80358f44fa9c37cf56f5ea7c3c`, Next build `2Ncygxw9XogVOfZ0ttZ7-`. Both release receipts matched the verified ZIP with SHA-256 `1bf6a295af7b8e19ec32badfe68307e851d63220e8825ca5ec951942591d395d`. Both hosts verified all 113 required MariaDB migrations. The rollout applied no migrations and left scheduled workers unchanged.
+
+The release includes the [viewer ordering and Slips changes](markets-and-display.md), [shared Tipster actions](slip-builder.md) and [shell hydration fix](ui-implementation.md#application-shells-and-routes). A local replay of an unclaimed Next metadata wrapper reproduced the hydration warning and shell replacement before the fix. The replay preserved the original shell in both themes locally and on staging after the fix. The original timing remained intermittent. Local checks passed for TypeScript, lint on the changed code, theme tokens and 903 focused tests plus the isolated MySQL publication test. Hosted checks used public pages. Member and Tipster workflows used local test data.
+
+The earlier candidate `5d3fd1a3` passed staging but rolled back twice on production when the Goal Hint Slips list missed its readiness deadline. An independent Today request returned HTTP 503 after about 38 seconds. A read-only count identified 82 candidate slips among 510 historical slips in the two relevant storage bands. The [updated reader](automatic-slips.md#filters-order-and-layout) retains individual candidate IDs before resolving forecasts. The original Chrome checks and deadlines were kept.
+
+Both Chrome deployment checks passed with zero page errors. Staging returned `noindex` and had no populated fixtures or approved odds. Production loaded 50 Matches initially and 92 after continuation. Goal Hint Slips showed six pending slips with matching summary counts on navigation and a cold load. A separate public Today API check returned HTTP 200 with six slips in 3.6 seconds. That timing is a single observation.
+
+On each host, Chrome also loaded Matches, Goal Hint Slips, Tipster Slips and Builder in a light desktop viewport and a dark mobile viewport. All 16 documents returned HTTP 200 for the approved build. The original shell and header remained mounted, with no hydration warnings, page errors or horizontal overflow.
+
 ## 20 December live-first Slips rollout
 
 Staging and production activated web commit `b5dc53d9f6be0bfde2366206a5ab038e45e3cc16`, Next build `2FErvdvDME9KWG4alYULm`, using the same ZIP with SHA-256 `ffb980569265a4b3c5e6239d2fb08d90bfa75aa9d7585e8d152542c056837933`. The default local archive publish step failed. The completed ZIP was retained under a commit-specific filename, checked for integrity and matched against the source commit, Next build and adjacent checksum. Both receivers verified the unchanged 111-migration inventory. There were no database migrations or worker changes.

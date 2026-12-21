@@ -6,7 +6,7 @@ Goal Hint serves a global audience with an English interface for football inform
 
 | Surface | Last verified deployment |
 | --- | --- |
-| Web | Staging and production run commit `b5dc53d9f6be0bfde2366206a5ab038e45e3cc16` and Next build `2FErvdvDME9KWG4alYULm`. Both verified 111 migrations and passed Chrome checks. Production loaded 150 Matches rows and 60 Goal Hint Slips after continuation. Hosted staging has provider jobs disabled and its checks had no populated fixture coverage. [Release evidence](../implementation-docs/deployment-and-version-control.md#20-december-live-first-slips-rollout). |
+| Web | Staging and production run commit `a5f459c6e75e8e80358f44fa9c37cf56f5ea7c3c` and Next build `2Ncygxw9XogVOfZ0ttZ7-`. Both verified 113 migrations and passed Chrome checks in both themes. Production loaded 92 Matches after continuation and six Goal Hint Slips. Staging had no populated fixture coverage. [Release evidence](../implementation-docs/deployment-and-version-control.md#21-december-web-rollout). |
 | Android | Production offers the signed universal APK `1.0.0+8`. The public download matched the signed artifact, and a clean API 36 emulator opened live Matches. Staging showed an empty release catalog. [Download](https://goalhint.com/en/download), [native rollout](../implementation-docs/deployment-and-version-control.md#native-app-downloads). |
 | Scheduled jobs | Production pairs the football worker and Best Slips publisher at `af805963695cb3254a3309368b19c949ef6c9267`. The publisher checks all five bands at each half hour following the targeted odds refresh. [Publication and archive](../implementation-docs/automatic-slips.md), [rollout](../implementation-docs/deployment-and-version-control.md#19-december-filters-and-odds-rollout). |
 
@@ -37,7 +37,7 @@ Matches cards, the Match Details banner and visible matches in slips have separa
 
 Slip cards and exports use compact pick labels. A saved leg can retain its original forecast confidence, and the average pick probability is the mean of the leg probabilities. New Best Slips omit the whole-slip win probability while the joint model awaits qualification. Older publications can retain an approved estimate. [Saved slip display](../implementation-docs/markets-and-display.md#slip-cards-on-desktop-and-mobile), [model limits](../implementation-docs/automatic-slips.md#verification-and-limits).
 
-In the current source, viewers without an active subscription see won slips first on both tabs. Other results keep their selected order, including Live first. Today rolls over at Kampala midnight for slips. An earlier slip leaves when it settles. Matches retains its 03:00 kickoff handoff. These changes have been checked locally. The [previous rollout](../implementation-docs/deployment-and-version-control.md#overnight-matches-and-slips-rollout) describes the deployed behavior.
+Viewers without an active subscription see won slips first on both tabs. Other results keep their selected order, including Live first. Today rolls over at Kampala midnight for slips. An earlier slip leaves when it settles. Matches retains its 03:00 kickoff handoff. [Browsing and settlement](../implementation-docs/automatic-slips.md#filters-order-and-layout).
 
 ## Accounts, access and payments
 
