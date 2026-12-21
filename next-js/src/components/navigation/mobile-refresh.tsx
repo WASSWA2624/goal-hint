@@ -108,8 +108,9 @@ export function MobileRefreshProvider({ children }: { children: ReactNode }) {
   useEffect(() => { updateOwnership.current?.(); }, [pathname]);
 
   return <MobileRefreshContext.Provider value={register}>
+    {/* Start with the persistent status span so hydration skips any unclaimed Next metadata div before the shell div. */}
+    <VisuallyHidden role="status">{failed === pathname ? en["navigation.refreshFailed"] : ""}</VisuallyHidden>
     {children}
     <AppLoading active={pending} />
-    <VisuallyHidden role="status">{failed === pathname ? en["navigation.refreshFailed"] : ""}</VisuallyHidden>
   </MobileRefreshContext.Provider>;
 }

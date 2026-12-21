@@ -355,6 +355,42 @@ export async function verifyEarlyMatchesCounts(page, origin) {
   } finally { await page.context().clearCookies({ name: cookie }); }
 }
 
+/** Replay a streamed metadata wrapper left unclaimed at the start of the body. */
+export async function verifyShellHydration(browser, origin) {
+  const page = await browser.newPage({ serviceWorkers: 'block' });
+  const errors = [], results = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => {
+    if (message.type() === 'error' && /hydrat|react error|did not match/i.test(message.text())) errors.push(message.text());
+  });
+  try {
+    await page.addInitScript(() => {
+      const observer = new MutationObserver(() => {
+        const shell = document.querySelector('[data-app-shell]');
+        if (!shell) return;
+        observer.disconnect();
+        const metadata = document.querySelector('body > div[hidden]:not([id])');
+        if (!metadata) return;
+        window.fixtureServerShell = shell;
+        metadata.after(metadata.cloneNode(true));
+      });
+      observer.observe(document, { childList: true, subtree: true });
+    });
+    for (const [theme, width] of [['light', 430], ['dark', 320]]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme });
+      await page.goto(`${origin}/en/slips?source=goalhint`);
+      await page.waitForFunction(mode => document.querySelector('meta[name="color-scheme"]')?.content === mode, theme);
+      await page.locator('[data-best-slips-page]').waitFor();
+      const retained = await page.evaluate(() => window.fixtureServerShell === document.querySelector('[data-app-shell]')
+        && document.querySelectorAll('[data-app-shell]').length === 1);
+      if (!retained || errors.length) throw new Error(`${theme}: server shell was not hydrated intact. ${errors.join('\n')}`);
+      results.push({ screen: 'slips-hydration', theme, width, retained });
+    }
+    return results;
+  } finally { await page.close(); }
+}
+
 /** Drive real Next navigation while the authorized archive endpoint cannot finish. */
 export async function verifyBestSlipsNavigation(page, origin) {
   const assert = (condition, message) => { if (!condition) throw new Error(message); };
@@ -886,6 +922,7 @@ export async function verifyAppLoading(page, origin) {
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Homepage viewport overflow');
       results.push({ screen: 'home', theme, width: 390, immediateFilters: true });
     }
+    results.push(...await verifyShellHydration(page.context().browser(), origin));
     results.push(...await verifyBestSlipsNavigation(page, origin));
     results.push(...await verifyMatchesContinuation(page, origin));
     results.push(...await verifyColdBestSlipsRetry(page, origin));
