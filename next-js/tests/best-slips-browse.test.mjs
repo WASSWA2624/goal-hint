@@ -44,6 +44,12 @@ function fixture(days = 1, daily = 4, replacementCycles = false, valuesForRank =
       const sql = Array.isArray(query) ? { text: query.join('?'), values: arguments_ } : { text: query.sql, values: query.values };
       reads.push(sql);
       if (sql.text === 'SELECT UTC_TIMESTAMP(3) AS at') return [{ at: new Date(asOf) }];
+      if (sql.text.includes('SELECT DISTINCT s.publicationId, s.id')) {
+        const since = sql.values.find(value => value instanceof Date);
+        const older = new Set(publications.filter(row => row.publishedAt < since).map(row => row.id));
+        return slips.filter(row => older.has(row.publicationId) && row.snapshotJson.slip.selections.some(
+          selection => !['won', 'lost'].includes(outcomes.get(selection.fixtureId))));
+      }
       if (sql.text.includes('FROM DailyBestSlipAppendBatch')) return batches.filter(row => sql.values.includes(row.publicationId))
         .sort((left, right) => left.publicationId.localeCompare(right.publicationId) || left.firstRank - right.firstRank)
         .map(row => ({ ...row, validIntegrity: corrupt ? 0 : 1 }));
@@ -243,6 +249,21 @@ test('extended publications page every sealed slot and keep canonical links acro
   assert.equal(history.total, 67);
   assert.equal(history.records.length, 7);
   assert.equal(history.statistics.won, 67);
+});
+
+test('Today resolves only candidate slips from a mixed historical publication and keeps the original ranks', async () => {
+  const f = fixture(2, 80);
+  for (let rank = 101; rank <= 180; rank++) f.outcomes.set(uuid(rank), rank === 179 ? 'pending' : 'won');
+  const request = query({ period: 'today', status: 'pending' });
+  const { pages: [result, next] } = await f.store.browseWindow(request, today, false, { through: 2 }, true);
+  assert.equal(f.resultBatches.reduce((sum, size) => sum + size, 0), 81);
+  assert.equal(result.statistics.total, 81);
+  assert.equal(result.statistics.pending, 21);
+  assert.equal(result.browse.total, 21);
+  assert.equal(next.slips.length, 1);
+  const previous = [...result.slips, ...next.slips].filter(row => row.publicationDay !== today);
+  assert.deepEqual(previous.map(row => row.rank), [79]);
+  assert.equal(previous[0].id, f.slips.at(-2).id);
 });
 
 test('Today keeps all unresolved older slips past midnight and drops only older settlements', async () => {

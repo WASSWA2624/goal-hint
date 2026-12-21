@@ -22,7 +22,13 @@ test('MySQL preserves legacy slips and seals independent staged bands before cut
   catch (error) { if (!(error instanceof MysqlServerUnavailableError)) throw error; t.skip(error.message); return; }
   t.after(() => f.close());
   const { root, database } = f;
-  await root.query(`CREATE TABLE FootballFixture (id CHAR(36) PRIMARY KEY) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+  await root.query(`CREATE TABLE FootballFixture (id CHAR(36) PRIMARY KEY, activeCycleId CHAR(36), status VARCHAR(32),
+      regulationVerifiedAt DATETIME(3), regulationHome INT, regulationAway INT) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+    CREATE TABLE PredictionCycle (id CHAR(36) PRIMARY KEY, state VARCHAR(16)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+    CREATE TABLE FixtureLifecycleState (fixtureId CHAR(36) PRIMARY KEY, issue VARCHAR(32)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+    CREATE TABLE FixtureResultState (fixtureId CHAR(36) PRIMARY KEY, resultId CHAR(36)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+    CREATE TABLE FixtureResult (id CHAR(36) PRIMARY KEY, status VARCHAR(32), regulationVerified BOOLEAN,
+      observedAt DATETIME(3), regulationHome INT, regulationAway INT) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
     CREATE TABLE FixtureOddsState (fixtureId CHAR(36) PRIMARY KEY) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
     CREATE TABLE PredictionSet (id CHAR(36) NOT NULL, cycleId CHAR(36) NOT NULL, fixtureId CHAR(36) NOT NULL,
       PRIMARY KEY(id), UNIQUE KEY(id,cycleId,fixtureId)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;`);
@@ -67,8 +73,8 @@ test('MySQL preserves legacy slips and seals independent staged bands before cut
   const publicLinks=await root.query('SELECT id,snapshotJson FROM SharedSlip'); assert.equal(publicLinks.length,2);
   assert.equal(publicLinks[0].snapshotJson.id,slip.id);
   for (const table of ['DailySlipPublication','PublishedSlip','PublishedSlipLeg','DailyBestSlipCombination','DailyBestSlipAppendBatch','SharedSlip']) await root.query(`GRANT SELECT, INSERT ON goal_hint_test.${table} TO 'paid_application'@'127.0.0.1'`);
-  await root.query("GRANT SELECT ON goal_hint_test.FootballFixture TO 'paid_application'@'127.0.0.1'");
-  await root.query("GRANT SELECT ON goal_hint_test.FixtureOddsState TO 'paid_application'@'127.0.0.1'");
+  for (const table of ['FootballFixture','FixtureOddsState','PredictionCycle','FixtureLifecycleState','FixtureResultState','FixtureResult'])
+    await root.query(`GRANT SELECT ON goal_hint_test.${table} TO 'paid_application'@'127.0.0.1'`);
   // Keep the genuine transactions and role, with a deterministic database clock inside a :30 slot.
   let decisionAt = at;
   const clockedDatabase = { transaction: (run, options) => database.transaction(tx => run(new Proxy(tx, {
@@ -81,6 +87,16 @@ test('MySQL preserves legacy slips and seals independent staged bands before cut
   const store=createPublishedSlips(clockedDatabase,{bindForecasts:async(_tx,value)=>value, verifyOffers:async()=>true,
     resolveResults:async(_tx,selections)=>selections.map(selection=>({...selection,completed:true,status:'finished-regulation',regulationVerified:true,regulationHome:0,regulationAway:1}))});
   assert.equal((await store.day(yesterday)).slips[0].id,rowId); assert.deepEqual(await store.publishedBands(yesterday),['legacy']);
+  await root.query("INSERT INTO PredictionCycle VALUES (?, 'open')", [cycleId]);
+  const pendingStore = createPublishedSlips(clockedDatabase, { resolveResults: async () => [] });
+  const todayQuery = { ...defaultBestSlipsQuery(), status: 'all' };
+  assert.deepEqual((await pendingStore.browse(todayQuery, day)).slips.map(row => row.id), [rowId]);
+  await root.query("UPDATE PredictionCycle SET state='closed' WHERE id=?", [cycleId]);
+  await root.query("UPDATE FootballFixture SET activeCycleId=?,status='finished-regulation',regulationVerifiedAt=UTC_TIMESTAMP(3),regulationHome=0,regulationAway=1 WHERE id=?", [cycleId, fixtureId]);
+  const resultId = randomUUID();
+  await root.query("INSERT INTO FixtureResultState VALUES (?,?)", [fixtureId, resultId]);
+  await root.query("INSERT INTO FixtureResult VALUES (?,'finished-regulation',1,UTC_TIMESTAMP(3),0,1)", [resultId]);
+  assert.equal((await pendingStore.browse(todayQuery, day)).slips.length, 0);
   for(const table of ['DailySlipPublication','PublishedSlip','PublishedSlipLeg','SharedSlip']) await assert.rejects(root.query(`DELETE FROM ${table}`),/append-only|permanent/);
   const kickoffAt=Date.parse(`${day}T20:59:00Z`);
   const probability = 0.68;

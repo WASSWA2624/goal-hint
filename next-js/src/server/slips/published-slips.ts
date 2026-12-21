@@ -679,9 +679,10 @@ export function createPublishedSlips(database: DatabaseRuntime, {
           ? orderedCursor.phase === "rest" && orderedCursor.day === today ? Prisma.empty
             : Prisma.sql`AND eatDate<${publicationDate(orderedCursor.day)}`
           : cursor ? Prisma.sql`AND eatDate<=${publicationDate(cursor.anchor ?? cursor.day)}` : Prisma.empty;
-        const scope = allDates ? archiveDay : rolling ? todayPublicationCandidates(rolling.startInclusive)
-          : Prisma.sql`AND eatDate>=${publicationDate(fixtureWindow ? addReportingDays(dates.from!, -1) : dates.from!)} AND eatDate<=${publicationDate(dates.to!)}`;
         const sourceBands = bestSlipBrowsePublicationBands(query.oddsBand ?? defaultBestSlipsBrowseBand);
+        const earlier = rolling ? await earlierSlipCandidates(tx, sourceBands, rolling.startInclusive) : null;
+        const scope = allDates ? archiveDay : earlier ? earlier.scope
+          : Prisma.sql`AND eatDate>=${publicationDate(fixtureWindow ? addReportingDays(dates.from!, -1) : dates.from!)} AND eatDate<=${publicationDate(dates.to!)}`;
         const publicationLimit = (allDates ? bestSlipsQueryRules.scanDays : bestSlipsQueryRules.maximumDays + 1) * (sourceBands.length + 1);
         // Read a table before sampling the clock. A clock-only SELECT does not establish an InnoDB snapshot.
         const headers = await timedRequestPhase("archive-headers", () => tx.$queryRaw<PublicationRow[]>(Prisma.sql`SELECT *,integrity=SHA2(CAST(bodyJson AS CHAR),256) AS validIntegrity
@@ -724,7 +725,8 @@ export function createPublishedSlips(database: DatabaseRuntime, {
         const { pageSize } = bestSlipsQueryRules, offset = (query.page - 1) * pageSize;
         for await (const entries of readOrderedBrowseBandPages(tx, parents, batches, requestedBand, legacyDailyOrder && !kickoffOrder)) {
           if (allDates) scannedThrough = parseReportingDate(entries.at(-1)!.parent.day);
-          const ordered = entries.filter(({ row, snapshot }) => {
+          const ordered = entries.filter(({ row, snapshot, publishedAt }) => {
+            if (earlier && publishedAt < earlier.start && !earlier.ids.has(row.id)) return false;
             if (seen.has(row.id)) return false;
             seen.add(row.id);
             if (fixtureWindow) return snapshot.slip.selections.some(({ kickoffAt }) =>
@@ -861,12 +863,13 @@ export function createPublishedSlips(database: DatabaseRuntime, {
   return store;
 }
 
-/** Skip historical publications only when all legs have final evidence on their original cycles.
- * The audited snapshot below remains authoritative for aggregate settlement and eligibility. */
-function todayPublicationCandidates(start: number) {
+/** Keep the individual slip IDs so one unresolved leg does not trigger forecast reads for
+ * every settled slip in its publication. The audited snapshots still determine settlement. */
+async function earlierSlipCandidates(tx: Prisma.TransactionClient, bands: readonly BestSlipOddsBand[], start: number) {
   const since = new Date(start);
-  return Prisma.sql`AND (publishedAt>=${since}
-    OR EXISTS (SELECT 1 FROM PublishedSlip s
+  const rows = await tx.$queryRaw<{ publicationId: string; id: string }[]>(Prisma.sql`SELECT DISTINCT s.publicationId, s.id
+      FROM PublishedSlip s
+      JOIN DailySlipPublication p ON p.id=s.publicationId
       LEFT JOIN DailyBestSlipAppendBatch b ON b.id=s.appendBatchId
       JOIN PublishedSlipLeg l ON l.slipId=s.id
       JOIN FootballFixture f ON f.id=l.fixtureId
@@ -874,11 +877,14 @@ function todayPublicationCandidates(start: number) {
       LEFT JOIN FixtureLifecycleState life ON life.fixtureId=f.id
       LEFT JOIN FixtureResultState state ON state.fixtureId=f.id
       LEFT JOIN FixtureResult r ON r.id=state.resultId
-      WHERE s.publicationId=DailySlipPublication.id AND
+      WHERE p.oddsBand IN ('legacy',${Prisma.join([...bands])}) AND p.publishedAt<${since} AND
         (b.publishedAt>=${since} OR c.state<>'closed' OR NOT (f.activeCycleId <=> l.cycleId) OR life.issue IS NOT NULL
           OR f.status NOT IN (${Prisma.join(playedFinalFixtureStatuses)}) OR f.regulationVerifiedAt IS NULL
           OR r.id IS NULL OR r.status<>f.status OR r.regulationVerified=0 OR r.observedAt>UTC_TIMESTAMP(3)
-          OR NOT (r.regulationHome <=> f.regulationHome) OR NOT (r.regulationAway <=> f.regulationAway))))`;
+          OR NOT (r.regulationHome <=> f.regulationHome) OR NOT (r.regulationAway <=> f.regulationAway))`);
+  const parents = [...new Set(rows.map(row => row.publicationId))];
+  const older = parents.length ? Prisma.sql`OR id IN (${Prisma.join(parents)})` : Prisma.empty;
+  return { start, ids: new Set(rows.map(row => row.id)), scope: Prisma.sql`AND (publishedAt>=${since} ${older})` };
 }
 
 type PublishedSlipEntry = Readonly<{ row: SlipRow; parent: Publication; snapshot: z.infer<typeof snapshotSchema>;
