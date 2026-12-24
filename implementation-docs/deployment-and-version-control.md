@@ -1,5 +1,31 @@
 # Deployment and version control
 
+## 24 December Slips UI and payment transaction release
+
+Staging and production activated web commit
+`db61a125cdb19ba68851673da5e94d591fbdce3a`, Next build
+`GAncta6TUib-Z6KMNPdJj`, from the same 53,258,374-byte archive. Its SHA-256 is
+`0b700e0c61ae0e6a47a925d10a7c106326b4d26f7fc307df1d4b0292a8258b80`. Both
+previews showed 62 added, 393 changed and 71 obsolete files. Each receiver
+transferred 9,278,374 bytes across 455 files, verified all 113 required
+migrations and reported no migration inventory change. No migration or worker
+release was applied.
+
+Both hosted Chrome gates passed at 1440×900 with zero page errors. Staging had
+no populated fixture coverage or approved odds; Matches and Slips were empty.
+Production reported 71 Matches (24 won, two lost, 45 pending), loaded all 71,
+and showed five Slips (one won, two lost, two pending). Post-deployment previews
+found zero added, changed or obsolete files on either host.
+
+Windows denied replacement of the existing default generated ZIP. The verified
+archive was kept under the commit-specific name and used for both promotions.
+
+Pinned Node 24 type checking and ESLint passed. Three focused Slips feed tests
+passed. The Python script suite completed 242 tests with three failures in
+migration assertions; the combined checkout and Tipster unit run completed 31
+tests with one failing legacy Manual Build row-template assertion. These test
+failures did not affect the hosted migration or browser gates.
+
 ## 24 December Unified Slips homepage release
 
 Staging and production activated web commit
