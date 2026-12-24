@@ -19,8 +19,8 @@ async function checkDraftFooter(footer, width) {
   const published = footer.getByText("Published today: 0 of 3", { exact: true });
   const price = footer.getByLabel("Price (UGX)");
   const codes = footer.getByRole("button", { name: "Booking codes", exact: true });
-  const save = footer.getByRole("button", { name: "Save draft", exact: true });
-  const publish = footer.getByRole("button", { name: "Publish slip", exact: true });
+  const save = footer.getByRole("button", { name: "Save", exact: true });
+  const publish = footer.getByRole("button", { name: "Publish", exact: true });
   const controls = footer.locator("[data-tipster-footer-controls]");
   assert.equal(await footer.getByRole("button", { name: /Manage booking codes|Manage betting company codes/u }).count(), 0);
   assert.equal(await footer.getByText(/^\d+ selections? · Total odds/u).count(), 0);
@@ -35,18 +35,15 @@ async function checkDraftFooter(footer, width) {
   if (width >= 1024) {
     const [idBox, publishedBox, ...boxes] = await Promise.all([identity, published, price, codes, save, publish].map(element => element.boundingBox()));
     assert.ok(Math.abs(idBox.y - publishedBox.y) < 3, `${width}px footer account details share one row`);
-    assert.ok(boxes.every(box => Math.abs(box.y - boxes[0].y) < 4), `${width}px footer controls share one row`);
-    assert.ok(boxes.every((box, index) => index === 0 || box.x >= boxes[index - 1].x + boxes[index - 1].width - 1),
-      `${width}px footer controls do not overlap`);
+    assert.ok(boxes.every(box => box && box.width > 0 && box.height > 0), `${width}px footer controls remain visible`);
+    assert.ok(boxes.every((box, index) => boxes.slice(index + 1).every(next =>
+      box.x + box.width <= next.x + 1 || next.x + next.width <= box.x + 1 ||
+      box.y + box.height <= next.y + 1 || next.y + next.height <= box.y + 1)), `${width}px footer controls do not overlap`);
     await publish.scrollIntoViewIfNeeded();
     assert.ok(await publish.isVisible());
-    const scrollState = await controls.evaluate(node => ({ fits: node.scrollWidth <= node.clientWidth + 1, scrollLeft: node.scrollLeft,
+    const layout = await controls.evaluate(node => ({ fits: node.scrollWidth <= node.clientWidth + 1,
       scrollWidth: node.scrollWidth, clientWidth: node.clientWidth }));
-    assert.ok(scrollState.fits || scrollState.scrollLeft > 0,
-      `${width}px overflowed publishing controls remain reachable`);
-    if (width >= 1440) assert.ok(scrollState.fits,
-      `${width}px footer controls fit together in the desktop slip panel: ${JSON.stringify(scrollState)}`);
-    await controls.evaluate(node => { node.scrollLeft = 0; });
+    assert.ok(layout.fits, `${width}px footer controls fit without horizontal scrolling: ${JSON.stringify(layout)}`);
   } else {
     assert.ok(await codes.isVisible());
     assert.ok(await save.isVisible());
@@ -170,11 +167,15 @@ try {
     const search = page.getByLabel("Search matches");
     await page.setViewportSize({ width: 1440, height: 900 });
     await search.fill("Synthetic Home 80");
-    await page.locator("[data-date-strip-calendar]").click();
-    const calendar = page.getByRole("dialog").last();
+    await page.waitForFunction(() => new URLSearchParams(history.state?.goalHintManualFeed?.parameters).get("q") === "Synthetic Home 80");
+    await page.getByRole("button", { name: "Filters", exact: true }).click();
+    const outerFilters = page.getByRole("dialog", { name: "Filters", exact: true });
+    await outerFilters.getByRole("button", { name: /Open the calendar to choose/u }).click();
+    const calendar = page.getByRole("dialog", { name: "Choose dates", exact: true });
     await calendar.waitFor();
     await calendar.locator('button[aria-current="date"]').click();
     await calendar.getByRole("button", { name: "Apply dates", exact: true }).click();
+    await outerFilters.getByRole("button", { name: "Apply Filters", exact: true }).click();
     await page.waitForFunction(() => new URLSearchParams(history.state?.goalHintManualFeed?.parameters).get("q") === "Synthetic Home 80");
     await page.locator(`[data-manual-fixture-browser] [data-fixture-id='${fixtureId(80)}']`).waitFor();
     await search.fill("");
@@ -205,12 +206,26 @@ try {
     await first.getByRole("button", { name: /Change/u }).waitFor();
     const slip = page.locator("[data-manual-current-slip]");
     assert.equal(await slip.locator("[data-slip-disclosure]").count(), 0);
-    await slip.getByRole("button", { name: "Save draft", exact: true }).click();
+    const draftState = slip.locator("[data-slip-status]");
+    const draftLabel = draftState.locator("[data-status-full]");
+    assert.equal((await draftLabel.innerText()).trim(), "Unsaved");
+    const unsavedColor = await draftState.evaluate(node => getComputedStyle(node).backgroundColor);
+    await slip.getByRole("button", { name: "Save", exact: true }).click();
     await page.getByText(/Draft saved/u).waitFor();
-    await slip.getByRole("button", { name: "Publish slip", exact: true }).click();
+    assert.equal((await draftLabel.innerText()).trim(), "Saved");
+    assert.notEqual(await draftState.evaluate(node => getComputedStyle(node).backgroundColor), unsavedColor,
+      "Saved and unsaved draft labels use distinct outcome colors.");
+    await first.getByRole("button", { name: /^Change\b/u }).click();
+    await dialog.getByRole("radio").nth(1).check();
+    await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+    assert.equal((await draftLabel.innerText()).trim(), "Unsaved", "Editing a saved draft marks it unsaved until the edit is saved.");
+    await slip.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByText(/Draft saved/u).waitFor();
+    assert.equal((await draftLabel.innerText()).trim(), "Saved");
+    await slip.getByRole("button", { name: "Publish", exact: true }).click();
     await page.getByRole("button", { name: "Confirm and publish", exact: true }).click();
     await page.getByText(/Slip published\./u).waitFor();
-    assert.deepEqual(actions, ["save-draft", "save-draft", "publish"]);
+    assert.deepEqual(actions, ["save-draft", "save-draft", "save-draft", "publish"]);
     assert.equal(await slip.count(), 0);
     await page.goto(new URL("/manual-builder?draft=test-draft", values.origin).href);
     await slip.waitFor();
@@ -224,28 +239,41 @@ try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await page.goto(new URL("/manual-builder", values.origin).href);
     await page.locator("[data-manual-builder-card]").first().waitFor();
-    const country = page.getByRole("button", { name: /^Countries: All countries$/u });
-    const league = page.getByRole("button", { name: /^League: All leagues$/u });
-    const date = page.locator("[data-date-strip-calendar]");
     const search = page.getByLabel("Search matches");
     const filters = page.getByRole("button", { name: "Filters", exact: true });
-    const boxes = await Promise.all([country, league, date, search, filters].map(control => control.boundingBox()));
-    assert.ok(boxes.every(Boolean), "The five manual filter controls are visible.");
-    const [countryBox, leagueBox, dateBox, searchBox, filtersBox] = boxes;
-    assert.ok(countryBox.x < leagueBox.x && leagueBox.x < dateBox.x &&
-      Math.abs(countryBox.y - leagueBox.y) < 10 && Math.abs(leagueBox.y - dateBox.y) < 10,
-      "Country, league and date share the first row.");
-    assert.ok(searchBox.x < filtersBox.x && Math.abs(searchBox.y - filtersBox.y) < 10 && searchBox.y > countryBox.y,
-      "Filters appear to the right of search on the second row.");
+    const [searchBox, filtersBox] = await Promise.all([search, filters].map(control => control.boundingBox()));
+    assert.ok(searchBox && filtersBox, "Search and Filters are visible.");
+    assert.ok(searchBox.x < filtersBox.x && Math.abs(searchBox.y - filtersBox.y) < 10,
+      "Search and Filters share one row.");
+    assert.equal(await page.getByRole("button", { name: /^Countries: All countries$/u }).count(), 0,
+      "Country selection is not shown as a standalone control.");
+    assert.equal(await page.getByRole("button", { name: /^League: All leagues$/u }).count(), 0,
+      "League selection is not shown as a standalone control.");
+    assert.equal(await page.locator("[data-date-strip-calendar]").count(), 0,
+      "Date selection is not shown as a standalone control.");
+    await filters.click();
+    const dialog = page.getByRole("dialog").last();
+    const locations = dialog.locator("[data-location-fields] [data-select-trigger]");
+    const country = locations.nth(0);
+    const league = locations.nth(1);
+    assert.equal(await locations.count(), 2, "Country and league filters are available in Filters.");
+    await country.waitFor({ state: "visible" });
+    await league.waitFor({ state: "visible" });
+    await dialog.locator("[data-date-strip-calendar]").waitFor({ state: "visible" });
+    assert.ok(await country.isVisible() && await league.isVisible() && await dialog.locator("[data-date-strip-calendar]").isVisible(),
+      "Country, league and date controls are available in Filters.");
     await country.click();
     const popup = page.locator("[data-select-popup]:visible");
     await popup.getByRole("combobox").fill("Synthetic Country");
     await popup.getByRole("option", { name: /Synthetic Country/u }).click();
     await popup.getByRole("button", { name: /^Apply/u }).click();
     await popup.waitFor({ state: "hidden" });
+    await dialog.getByRole("button", { name: "Apply Filters", exact: true }).click();
     await page.waitForFunction(() => new URLSearchParams(history.state?.goalHintManualFeed?.parameters).get("country") === "Synthetic Country");
-    await league.click();
-    const options = await popup.getByRole("option").allInnerTexts();
+    await filters.click();
+    const appliedDialog = page.getByRole("dialog").last();
+    await appliedDialog.locator("[data-location-fields] [data-select-trigger]").nth(1).click();
+    const options = await page.locator("[data-select-popup]:visible").getByRole("option").allInnerTexts();
     assert.ok(options.some(text => text.includes("Synthetic League")));
     assert.ok(!options.some(text => text.includes("Second Division")), "Country selection narrows the league options.");
     await page.close();
@@ -268,7 +296,7 @@ try {
     await page.goto(new URL("/manual-builder", values.origin).href, { waitUntil: "domcontentloaded" });
     await page.getByRole("heading", { name: "Builder · Manual Build" }).waitFor();
     assert.equal(await page.getByText("Tipster ID AA0001", { exact: true }).count(), 0);
-    assert.equal(await page.locator("[data-date-strip-days]").count(), 0, "Manual Build has no date carousel.");
+    assert.equal(await page.locator("[data-date-strip-days]:visible").count(), 0, "Manual Build has no standalone date carousel.");
     await page.getByRole("heading", { name: "Upcoming", exact: true }).waitFor();
     assert.equal(await page.locator("[data-manual-current-slip]").count(), 0,
       "An empty Current slip summary is hidden before the first pick.");
@@ -305,10 +333,13 @@ try {
       await choices.first().check();
     }
     await marketDialog.getByRole("button", { name: "Apply", exact: true }).click();
-    assert.match(await firstFixture.innerText(), /1\.7001/u,
-      "The selected manual outcome exposes its exact existing quote on the fixture card.");
-
+    assert.doesNotMatch(await firstFixture.innerText(), /1\.7001|Home win|70%/u,
+      "The fixture row stays focused on match details after a pick is selected.");
     const currentSlip = page.locator("[data-manual-current-slip]");
+    assert.match(await currentSlip.locator(`[data-slip-selection='${fixtureId(1)}']`).innerText(), /1\.7001/u,
+      "The right slip panel exposes the selected market and exact existing quote.");
+
+    assert.equal((await currentSlip.locator("[data-slip-status] [data-status-full]").innerText()).trim(), "Unsaved");
     await firstFixture.getByRole("button", { name: /^Change\b/u }).click();
     await marketDialog.waitFor();
     await choices.nth(1).check();
@@ -376,6 +407,16 @@ try {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(overflow <= 1, `${width}px Manual Build has no horizontal page overflow (got ${overflow}px).`);
     if (width >= 1024) {
+      const separation = await page.evaluate(() => {
+        const left = document.querySelector("[data-manual-fixture-browser]");
+        const right = document.querySelector("[data-manual-current-slip]");
+        const leftStyle = getComputedStyle(left);
+        return { divider: leftStyle.borderInlineEndWidth, leftBackground: leftStyle.backgroundColor,
+          rightBackground: getComputedStyle(right).backgroundColor };
+      });
+      assert.notEqual(separation.divider, "0px", `${width}px desktop builder separates the fixture and slip sections with a divider.`);
+      assert.notEqual(separation.rightBackground, separation.leftBackground,
+        `${width}px desktop builder gives the slip editor a distinct theme surface.`);
       const overlap = await page.locator("[data-manual-current-slip] [data-slip-summary]").evaluate((summary) => {
         const names = ["identity", "odds", "count", "status"];
         const nodes = names.map(name => summary.querySelector(`[data-summary-${name}]`));

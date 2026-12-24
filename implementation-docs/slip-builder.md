@@ -1,25 +1,26 @@
 # Slip Builder
 
 On desktop, Manual Build places the fixture browser beside the current slip, with
-independent scrolling for each section. Country, league and date controls share a
-row above search and Filters. Country selections narrow the available leagues and
-clear incompatible selections. Fixture cards place competition details and actions
-above the teams, with selected markets below. The current source uses a flat slip
-editor with a compact summary header, a picks-only scroll region and a fixed
-publishing footer. Edit and remove actions use icon buttons with accessible names.
-The latest editor layout is source-only; staging and production remain on web
-commit `b4de7edf` pending hosted verification.
+independent scrolling for each section. A theme-aware divider, inline spacing and
+a muted slip-panel surface make the two work areas distinct. Search and Filters share one row; date,
+country and league choices are in the shared filter dialog. Country selections
+narrow the available leagues and clear incompatible selections. Fixture rows keep
+competition, teams and actions on one line when the browser has room. Add, edit
+and remove buttons use compact padding; selected market, odds and available
+probability appear only in the right slip panel. The slip
+summary reports **Unsaved** until the draft is saved, then **Saved**; each label
+uses the shared status colors. The publishing footer stays fixed around the independently scrollable
+selections. Edit, remove and add actions retain accessible names.
 
 Manual Build and each eligible Auto Build result share a slip footer showing the
 Tipster ID and daily publication count on one row, followed by price,
-**Booking codes**, **Save draft** and **Publish slip** on a desktop row.
-The controls fit in wider slip panels and scroll horizontally when the desktop
-panel is too narrow. On smaller screens they wrap. The footer retains the
-existing code editing, price validation and publication review. The shared footer
-omits the selection/total-odds line and the free-price hint and uses less padding.
-Its button opens the existing booking-code editor. This footer change is deployed
-in web commit `b4de7edf`; the flat Manual slip layout described above is not yet
-deployed.
+**Booking codes**, **Save** and **Publish**. Desktop controls use one aligned row
+when the panel is wide and a compact grid in narrower panels. On smaller screens
+they keep the existing wrapping layout. The footer retains code editing, price
+validation and publication review. The shared footer omits the selection/total-odds
+line and the free-price hint and uses less padding. Its button opens the existing
+booking-code editor. This UI refinement is in source and has not yet been verified
+on staging or production.
 
 Automatic results use the earliest qualifying half-hour kickoff pool, extending through successive windows with unused fixtures. Within a pool the selector ranks by combined probability, exact odds, fewer matches and kickoff proximity. Applied markets, probabilities, dates, prices and reuse still govern the Builder. Manual Tipster drafts can include one optional booking code per active registered bookmaker. [Shared ordering](../next-js/src/domain/slip-kickoff-flow.ts), [Builder selection](../next-js/src/domain/slip-builder.ts).
 
@@ -131,9 +132,10 @@ limit checks. The [Tipster service](../next-js/src/server/tipsters/tipster-servi
 uses existing quote and forecast projections. No database migration is required.
 
 When a date is changed while a search is pending, Manual Build retains the
-current search text in the applied shared feed query. Manual Build uses the compact
-date picker shared with Slips. The ordinary Matches date-control behavior remains
-the default.
+current search text in the applied shared feed query. Manual Build's date
+selection and date-time fields are grouped with location and sorting controls in
+the shared Filters dialog. The ordinary Matches date-control behavior remains the
+default.
 
 Builder keeps editable Auto Build criteria and the last submitted build URL in
 browser session storage. Returning to the default Auto Build route restores that

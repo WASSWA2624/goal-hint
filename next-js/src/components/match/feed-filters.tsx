@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import styled from "styled-components";
 import { FilterDateTimeRow, FilterDialogSection, FilterFieldRow, FiltersDialog, FilterSection } from "@/components/ui/advanced-filter-dialog";
 import { DateTimeField } from "@/components/ui/date-time-field";
 import { FloatingField } from "@/components/ui/floating-field";
@@ -10,13 +9,13 @@ import { SearchBar } from "@/components/ui/search-bar";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { UnavailableField } from "@/components/ui/unavailable-field";
 import type { ReportingDate } from "@/domain/calendar";
-import { resetFeedFilterSection, resetFeedFilters, selectFeedDates, selectFeedStatus } from "@/domain/feed-controls";
+import { resetFeedFilterSection, resetFeedFilters, selectFeedStatus } from "@/domain/feed-controls";
 import { createFeedMarketEditor, feedMarketDraftKey, type FeedMarketEditor } from "@/domain/feed-market-filter-draft";
 import type { FeedMarketPick } from "@/domain/feed-market-picks";
 import { compileFeedFilterDraft, feedFilterDraft, feedFilterDraftDays, feedFilterDraftIssues, feedFilterQueryTooLong, selectFeedFilterDraftDays, type FeedFilterDraft } from "@/domain/feed-filter-draft";
 import { defaultFeedGrouping } from "@/domain/feed-grouping-preference";
 import { compatibleLeagueIds } from "@/domain/feed-presentation";
-import { defaultMarkets, FeedQueryError, feedQueryRules, getFeedToday, matchFeedPageDefaults, matchesOddsScope, panelFilterCount, resolveFeedDates, serializeFeedQuery, type FeedQuery } from "@/domain/feed-query";
+import { defaultMarkets, FeedQueryError, feedQueryRules, getFeedToday, matchFeedPageDefaults, matchesOddsScope, panelFilterCount, serializeFeedQuery, type FeedQuery } from "@/domain/feed-query";
 import type { MatchFeedResponse } from "@/domain/match-feed";
 import { matchesHref } from "@/domain/navigation";
 import { formatOddsHundredths, oddsRules } from "@/domain/odds";
@@ -32,16 +31,6 @@ import { FeedMarketPickerDialog, feedMarketLabels } from "./feed-market-filters"
 import { FeedStatusSelect } from "./feed-query-selects";
 import { LocationFilters, useLocationOptions } from "./location-options";
 import { DialogContent, DraftDateFields, Muted, Panel, StatusGroupingFields } from "./feed-filter-styles";
-
-const ManualLocations = styled.div`
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--gh-spacing-1_5); min-inline-size: 0;
-`;
-const ManualDateRow = styled.div`
-  min-inline-size: 0;
-  && [data-compact-date-controls] { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
-  [data-date-strip-leading] { min-inline-size: 0; }
-`;
 
 /** One applied draft and shared field tree serve every viewport. */
 export function FeedFilters({ query, today, dateQuery, dateToday, scope, performance, leagues, onApply, onApplyLeagues, searchText, onSearchChange, onSearchSubmit, publishedMarkets, marketsUnavailable,
@@ -93,7 +82,6 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
     probability: draft.probability, confidence: draft.confidence, odds: draft.odds });
   const { countryList, leagueList, appliedLeagueList } = useLocationOptions(leagues, draft.query.countries, query.locale, query.countries);
   const appliedLeagues = compatibleLeagueIds(leagues, query.countries, query.leagues);
-  const { startDate: manualFrom, endDate: manualTo } = resolveFeedDates(dateQuery, dateToday);
   function updateLocation(base: FeedQuery, kind: "countries" | "leagues", values: string[]) {
     const countries = kind === "countries" ? values : base.countries;
     return { ...base, countries, leagues: compatibleLeagueIds(leagues, countries, kind === "leagues" ? values : base.leagues) };
@@ -222,25 +210,7 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
     {native.map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
     {!fixedNativeWindow && <input type="hidden" name="tz" value={draft.zone} />}
     {performance}
-    {manualUpcomingOnly ? <ManualDateRow data-manual-date-row><DateStrip locale={query.locale} today={dateToday}
-      from={manualFrom} to={manualTo}
-      compactControls flexLeading label={messages.text("bestSlips.filters.dateLabel")}
-      leadingControl={<ManualLocations>
-        <SearchableSelect label={messages.text("feed.filters.countries")} values={query.countries} options={countryList}
-          maximum={feedQueryRules.maximumCountries} allLabel={messages.text("feed.filters.allCountries")}
-          searchLabel={messages.text("feed.filters.findOption", { label: messages.text("feed.filters.countries") })}
-          emptyLabel={messages.text("feed.filters.noOptionMatches")} disabled={pending}
-          confirmation={locationConfirmation("countries", query, scope)}
-          onValuesChange={values => onApply({ ...updateLocation(query, "countries", values), search: searchText, page: 1 })} />
-        <SearchableSelect label={messages.text("feed.filters.league")} values={appliedLeagues} options={appliedLeagueList}
-          maximum={feedQueryRules.maximumLeagues} allLabel={messages.text("feed.filters.allLeagues")}
-          searchLabel={messages.text("feed.filters.searchLeagues")} emptyLabel={messages.text("feed.filters.noOptionMatches")}
-          noOptionsLabel={messages.text("feed.filters.noLeaguesForDates")} disabled={pending} onValuesChange={onApplyLeagues}
-          confirmation={locationConfirmation("leagues", query, scope)} />
-      </ManualLocations>}
-      onDatesChange={(from, to) => (onApplyDate ?? onApply)(selectFeedDates(dateQuery,
-        from !== to ? { kind: "range", from, to } : from === dateToday ? { kind: "today" } : { kind: "date", date: from }, dateToday))} />
-    </ManualDateRow> : <FeedToolbar query={dateQuery} today={dateToday} onApply={onApplyDate ?? onApply} leaguePicker={
+    {!manualUpcomingOnly && <FeedToolbar query={dateQuery} today={dateToday} onApply={onApplyDate ?? onApply} leaguePicker={
       <SearchableSelect label={messages.text("feed.filters.league")} values={appliedLeagues} options={appliedLeagueList}
         maximum={feedQueryRules.maximumLeagues} allLabel={messages.text("feed.filters.allLeagues")} searchLabel={messages.text("feed.filters.searchLeagues")}
         emptyLabel={messages.text("feed.filters.noOptionMatches")} noOptionsLabel={messages.text("feed.filters.noLeaguesForDates")}

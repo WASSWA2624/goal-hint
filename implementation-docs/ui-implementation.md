@@ -37,19 +37,26 @@ The owner-only Admin Overview places **Paid subscribers** and **Cash revenue** s
 - Foreground navigation and pending content use the shared progress track below the active header. Next.js links mark real pending navigation, and content uses `aria-busy` or an `AppLoading` marker. The track stays visible while any foreground content is busy, including when it outlasts the router marker's visibility deadline. Passive reads and picker-only feedback use `data-navigation-passive`. Logout progress belongs to the bounded request, so it clears as soon as that request settles. The track respects reduced-motion preferences. Individual panels supply validation, empty states and retries. [Navigation link](../next-js/src/components/navigation/navigation-link.tsx), [progress indicator](../next-js/src/components/navigation/navigation-progress.tsx), [logout](authentication.md#end-to-end-flows).
 - Account and owner record screens share a list and detail workspace. Desktop can show both panes with a resizable list. On compact layouts, selecting a record opens its detail view. The detail's return control restores the list context. Detail actions have a separate footer. Account section links use the same control style and provide a phone menu with section and member identity. [Record workspace](../next-js/src/components/admin/record-workspace.tsx), [account records](../next-js/src/components/members/account-records.tsx), [account workspace](../next-js/src/components/members/account-workspace.tsx).
 
-The unified Slips toolbar keeps the date strip, Today/yesterday/tomorrow and rolling date presets, custom range, sorting, Goal Hint odds band and search/filter controls in the shared control layout. Goal Hint odds bands use inclusive lower and exclusive upper bounds, with Above 50 starting at 50.00. Both sources use the same summary and card list. `?source=goalhint`, `?source=goal` and `?source=tipster` remain accepted legacy addresses without switching the view. [Combined feed](../next-js/src/components/slips/tipster-slips.tsx), [Goal Hint browse bands](../next-js/src/domain/best-slip-odds-bands.ts), [date toolbar](../next-js/src/components/match/feed-dates.tsx).
+The unified Slips feed keeps its six summary cards above a row with search and Filters. Date presets and custom range, sorting and Goal Hint odds bands are in the Filters dialog; it opens on Today & upcoming and All odds bands. Goal Hint odds bands use inclusive lower and exclusive upper bounds, with Above 50 starting at 50.00. Both sources use the same summary and card list. `?source=goalhint`, `?source=goal` and `?source=tipster` remain accepted legacy addresses without switching the view. [Combined feed](../next-js/src/components/slips/tipster-slips.tsx), [Goal Hint browse bands](../next-js/src/domain/best-slip-odds-bands.ts), [date toolbar](../next-js/src/components/match/feed-dates.tsx).
 
 Manual Build uses the shared Matches search, filter sheet, card and load-more
-components. Its card action replaces the status control and hides suggested
-picks and copy actions. The searchable market dialog uses one radio choice across
-eight groups. Each outcome occupies one row with its name, decimal odds, probability
-and confidence. Missing values use a dash. [Shared location controls](../next-js/src/components/match/location-options.tsx)
-in Matches, Manual Build and Tipster filters restrict leagues to the selected
-countries and discard incompatible choices. The outer filter dialog stages these
-changes until Apply. The current slip uses the shared disclosure and numbered rows with
-available forecast probabilities, while published Tipster rows omit them.
-`ManualWorkspace` places the review beside fixtures on desktop and before
-fixtures on phones. A shared `CriteriaDialog` reviews publication.
+components. Search and Filters share one row; date, country and league choices
+are in the shared filter dialog. Its card action replaces the status control and
+hides suggested picks and copy actions. Desktop fixture rows align competition,
+teams and add/edit/remove actions horizontally when space allows. Selected market,
+odds and available probability appear in the right slip panel. The searchable
+market dialog uses one radio choice across eight groups.
+Each outcome occupies one row with its name, decimal odds, probability and
+confidence. Missing values use a dash. [Shared location controls](../next-js/src/components/match/location-options.tsx)
+restrict leagues to selected countries and discard incompatible choices. The
+outer filter dialog stages changes until Apply. The current slip uses the shared
+disclosure and numbered rows with available forecast probabilities, while
+published Tipster rows omit them. `ManualWorkspace` places the review beside
+fixtures on desktop and before fixtures on phones. A theme-aware divider and
+muted right panel make the desktop sections distinct. The desktop slip keeps its
+summary and publishing footer fixed around the selection scroll area. The footer
+shows Tipster ID and daily publication count, with Price, **Booking codes**,
+**Save** and **Publish** controls. A shared `CriteriaDialog` reviews publication.
 [Manual builder](../next-js/src/components/slips/tipster-manual-builder.tsx).
 
 ## How UI updates and refreshes

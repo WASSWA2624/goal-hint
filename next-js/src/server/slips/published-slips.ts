@@ -9,7 +9,7 @@ import { bestSlipCombinationIdentity, bestSlipDailyCriteria, bestSlipExactTotal,
 import { bestSlipBandRank, bestSlipExactRange, bestSlipOddsBands, bestSlipBandLimit, bestSlipOddsBandFor,
   bestSlipBrowseBandFor, bestSlipBrowseBandForExactTotal, bestSlipBrowsePublicationBands, bestSlipBrowseStorageBands, bestSlipsBrowseBands,
   bestSlipPublicationBands, bestSlipPublicRank,
-  dailyBestSlipBandLimit, defaultBestSlipOddsBand, defaultBestSlipsBrowseBand, maximumBestSlipLocalRank, maximumBestSlipPublicRank, scheduledBestSlipRange,
+  dailyBestSlipBandLimit, defaultBestSlipOddsBand, defaultBestSlipsBrowseFilterBand, maximumBestSlipLocalRank, maximumBestSlipPublicRank, scheduledBestSlipRange,
   type BestSlipOddsBand, type BestSlipsBrowseFilterBand, type BestSlipsBrowseBand } from "../../domain/best-slip-odds-bands.ts";
 import { bestSlipsQueryRules, matchesBestSlipsRanges, matchesBestSlipsStatus, parseBestSlipsCursor, parseBestSlipsQuery, parseBestSlipsWindow,
   resolveBestSlipsDates, serializeBestSlipsQuery, type BestSlipsQuery, type BestSlipsWindow } from "../../domain/best-slips-query.ts";
@@ -679,7 +679,7 @@ export function createPublishedSlips(database: DatabaseRuntime, {
           ? orderedCursor.phase === "rest" && orderedCursor.day === today ? Prisma.empty
             : Prisma.sql`AND eatDate<${publicationDate(orderedCursor.day)}`
           : cursor ? Prisma.sql`AND eatDate<=${publicationDate(cursor.anchor ?? cursor.day)}` : Prisma.empty;
-        const sourceBands = bestSlipBrowsePublicationBands(query.oddsBand ?? defaultBestSlipsBrowseBand);
+        const sourceBands = bestSlipBrowsePublicationBands(query.oddsBand ?? defaultBestSlipsBrowseFilterBand);
         const earlier = rolling ? await earlierSlipCandidates(tx, sourceBands, rolling.startInclusive) : null;
         const scope = allDates ? archiveDay : earlier ? earlier.scope
           : Prisma.sql`AND eatDate>=${publicationDate(fixtureWindow ? addReportingDays(dates.from!, -1) : dates.from!)} AND eatDate<=${publicationDate(dates.to!)}`;
@@ -708,7 +708,7 @@ export function createPublishedSlips(database: DatabaseRuntime, {
           selected = selected.filter(row => row.eatDate.getTime() !== incompleteDay);
         }
         const parents = new Map(selected.map((row) => [row.id, publication(row)]));
-        const requestedBand = query.oddsBand ?? defaultBestSlipsBrowseBand;
+        const requestedBand = query.oddsBand ?? defaultBestSlipsBrowseFilterBand;
         const batches = await timedRequestPhase("archive-append-batches", () => readAppendBatches(tx, parents, asOf));
         const dailyPublication = dailyView ? [...parents].find(([, parent]) => parent.day === dates.from && parent.version >= 3
           && bestSlipBrowseStorageBands(requestedBand).includes(parent.oddsBand!)) : undefined;

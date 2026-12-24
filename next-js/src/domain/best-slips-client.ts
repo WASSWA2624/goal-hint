@@ -1,7 +1,7 @@
 import type { SlipsBrowseResult } from "./best-slips.ts";
-import { bestSlipsQueryRules, bestSlipsRangeFields, matchesBestSlipsStatus, resolveBestSlipsDates, serializeBestSlipsQuery, type BestSlipsQuery } from "./best-slips-query.ts";
+import { bestSlipsQueryRules, bestSlipsRangeFields, defaultBestSlipsQuery, matchesBestSlipsStatus, resolveBestSlipsDates, serializeBestSlipsQuery, type BestSlipsQuery } from "./best-slips-query.ts";
 import { slipStatusCategory } from "./slip-status.ts";
-import { defaultBestSlipsBrowseBand } from "./best-slip-odds-bands.ts";
+import { defaultBestSlipsBrowseFilterBand } from "./best-slip-odds-bands.ts";
 import { bestSlipActivePublicationDays } from "./best-slip-publication-hour.ts";
 
 export type BestSlipsSnapshot = Readonly<{ query: BestSlipsQuery; data: SlipsBrowseResult }>;
@@ -20,7 +20,7 @@ export function bestSlipsStatisticsMatch(left: SlipsBrowseResult, right: SlipsBr
 export function bestSlipsRangeKey(query: BestSlipsQuery, day: SlipsBrowseResult["day"], asOf?: number): string {
   const dates = resolveBestSlipsDates(query, day);
   const active = query.period === "today" && asOf !== undefined ? bestSlipActivePublicationDays(asOf) : [];
-  return [active.length === 2 && active[1] === day ? "overlap" : "", dates.from ?? "all", dates.to ?? "all", query.oddsBand ?? defaultBestSlipsBrowseBand,
+  return [active.length === 2 && active[1] === day ? "overlap" : "", dates.from ?? "all", dates.to ?? "all", query.oddsBand ?? defaultBestSlipsBrowseFilterBand,
     ...bestSlipsRangeFields.map((field) => query[field] ?? "")].join(":");
 }
 
@@ -55,7 +55,7 @@ export function findBestSlipsSnapshot(cache: BestSlipsBrowseCache, source: Slips
   query: BestSlipsQuery): (BestSlipsSnapshot & Readonly<{ retained: boolean }>) | null {
   const snapshots = cache.source === source && cache.entitled === entitled ? cache.snapshots : [];
   const seed = source.entitled === entitled && source.state === "generated" ? [{
-    query: source.browse?.query ?? { period: "today" as const, status: "all" as const, page: 1 }, data: source,
+    query: source.browse?.query ?? defaultBestSlipsQuery(), data: source,
   }] : [];
   const asOf = [source, ...snapshots.map(({ data }) => data)].reduce<number | undefined>((latest, data) =>
     data.summary?.asOf === undefined ? latest : Math.max(latest ?? data.summary.asOf, data.summary.asOf), undefined);

@@ -98,7 +98,7 @@ function compareUnifiedSlips(left: TipsterCardData, right: TipsterCardData, wonF
     || right.publishedAt.localeCompare(left.publishedAt) || left.code.localeCompare(right.code);
 }
 
-export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBestPage = 1, initialBand = defaultBand, initialPeriod = "today", locale, today }: {
+export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBestPage = 1, initialBand = defaultBand, initialPeriod = "upcoming", locale, today }: {
   initial: ReturnType<typeof tipsterFeedCriteria>;
   initialCode?: string; initialTipsterId?: TipsterId; initialBestPage?: number; initialBand?: BestSlipsBrowseFilterBand;
   initialPeriod?: BestSlipsPeriod; locale: string; today: ReportingDate;
@@ -124,7 +124,7 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
   const page = result?.identity === identity ? result.data : null;
   const shared = sharedResult?.identity === identity && sharedResult.code === initialCode ? sharedResult.data : null;
   const filterCount = Object.values(filters).filter(value => value !== undefined).length + Number(status !== "all")
-    + Number(period !== "today") + Number(sort !== "live-first") + Number(oddsBand !== "all");
+    + Number(period !== "upcoming") + Number(sort !== "live-first") + Number(oddsBand !== "all");
   const activeDates = useMemo((): { from: ReportingDate; to: ReportingDate } | null | undefined => {
     if (period === "today") return undefined;
     if (period === "all") return null;
@@ -272,7 +272,7 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
     codeCount: card.goalHintId ? codeCounts?.counts[card.goalHintId] ?? 0 : 0, codeAdmin: codeCounts?.admin ?? false } : card), [page?.slips, codeCounts]);
   const watchedSlips = useMemo(() => cards.flatMap(card => card.source === "goalhint" && card.goalHintSlip ? [card.goalHintSlip] : []), [cards]);
   const initialStates = useMemo(() => cards.flatMap(card => card.source === "goalhint" ? card.matchStates ?? [] : []), [cards]);
-  const showShared = filterCount === 0 && search === (initialTipsterId ?? "") && period === "today";
+  const showShared = filterCount === 0 && search === (initialTipsterId ?? "") && (period === "upcoming" || period === "today");
   const normal = initialCode && showShared ? cards.filter(card => card.code !== initialCode) : cards;
   const text = search.trim().toLocaleLowerCase("en");
   const visible = (shared && showShared ? [shared, ...normal] : normal).filter(card => card.source !== "goalhint" ||

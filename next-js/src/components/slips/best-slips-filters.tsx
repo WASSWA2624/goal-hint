@@ -18,7 +18,7 @@ import type { PerformanceSummaryCounts } from "@/domain/performance-summary";
 import { publicPolicy } from "@/domain/public-policy";
 import { commitSlipNumber, type SlipNumericField } from "@/domain/slip-input-guards";
 import { createMessages, type Messages } from "@/i18n/messages";
-import { bestSlipsBrowseBand, browsableBestSlipOddsBands, defaultBestSlipsBrowseBand, type BestSlipsBrowseFilterBand } from "@/domain/best-slip-odds-bands";
+import { bestSlipsBrowseBand, browsableBestSlipOddsBands, defaultBestSlipsBrowseFilterBand, type BestSlipsBrowseFilterBand } from "@/domain/best-slip-odds-bands";
 import { AppliedSelection, AppliedSummary, FilterButton, FiltersPanel, OddsBandButtons } from "./best-slips-filter-styles";
 import { SlipNumericInput } from "./slip-numeric-input";
 import { media } from "@/styles/theme";
@@ -54,6 +54,7 @@ const SlipFilterTrigger = styled(FilterDialogTrigger)`
 `;
 
 const periodLabels = {
+  upcoming: "bestSlips.filters.todayUpcoming",
   today: "feed.date.today", yesterday: "feed.date.yesterday", tomorrow: "feed.date.tomorrow",
   last3: "feed.date.last-3-days", last7: "feed.date.last-7-days", last30: "feed.date.last-30-days",
   next3: "feed.date.next-3-days", next7: "feed.date.next-7-days", next30: "feed.date.next-30-days",
@@ -67,7 +68,7 @@ type Draft = { period: BestSlipsPeriod; status: BestSlipsStatus | undefined; odd
 function filterDraft(query: BestSlipsQuery, today: ReportingDate, wonFirst: boolean): Draft {
   const { from, to } = resolveBestSlipsDates(query, today);
   const status = query.status === defaultBestSlipsStatus(query, today, wonFirst) ? undefined : query.status;
-  return { period: query.period, status, oddsBand: query.oddsBand ?? defaultBestSlipsBrowseBand,
+  return { period: query.period, status, oddsBand: query.oddsBand ?? defaultBestSlipsBrowseFilterBand,
     from: from ?? today, to: to ?? today, probMin: query.probMin === undefined ? "" : formatProbabilityValue(query.probMin),
     probMax: query.probMax === undefined ? "" : formatProbabilityValue(query.probMax),
     matchesMin: String(query.matchesMin ?? ""), matchesMax: String(query.matchesMax ?? "") };
@@ -147,7 +148,7 @@ export function BestSlipsFilters({ query, appliedQuery = query, today, locale, b
     (value) => m.number(value / 100, { style: "percent", maximumFractionDigits: 3 }));
   const matchCountRange = rangeLabel(appliedQuery.matchesMin, appliedQuery.matchesMax, (value) => m.number(value));
   const selectBand = (oddsBand: BestSlipsBrowseFilterBand) => {
-    if ((appliedQuery.oddsBand ?? defaultBestSlipsBrowseBand) === oddsBand) return;
+    if ((appliedQuery.oddsBand ?? defaultBestSlipsBrowseFilterBand) === oddsBand) return;
     const { cursor, ...filters } = appliedQuery;
     void cursor;
     onChange({ ...filters, oddsBand, page: 1 });
@@ -165,11 +166,11 @@ export function BestSlipsFilters({ query, appliedQuery = query, today, locale, b
           <FilterButton type="button" disabled={busy} aria-pressed={appliedQuery.oddsBand === "all"}
             onClick={() => selectBand("all")}>All odds bands</FilterButton>
           {browsableBestSlipOddsBands.map(({ id, label }) => <FilterButton key={id} type="button" disabled={busy}
-            aria-pressed={(appliedQuery.oddsBand ?? defaultBestSlipsBrowseBand) === id} onClick={() => selectBand(id)}>{label}</FilterButton>)}
+            aria-pressed={(appliedQuery.oddsBand ?? defaultBestSlipsBrowseFilterBand) === id} onClick={() => selectBand(id)}>{label}</FilterButton>)}
         </OddsBandButtons>
         <div data-mobile-odds-band>
           <SelectInput label={ordinary ? m.text("bestSlips.filters.mobileOddsRange") : m.text("bestSlips.filters.oddsRange")} aria-label={ordinary ? m.text("bestSlips.filters.mobileOddsRange") : m.text("bestSlips.filters.oddsRange")} fitOptions name="oddsBand"
-            value={appliedQuery.oddsBand ?? defaultBestSlipsBrowseBand} disabled={busy}
+            value={appliedQuery.oddsBand ?? defaultBestSlipsBrowseFilterBand} disabled={busy}
             onChange={event => selectBand(event.currentTarget.value as BestSlipsBrowseFilterBand)}>
             <option value="all">All odds bands</option>
             {browsableBestSlipOddsBands.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}

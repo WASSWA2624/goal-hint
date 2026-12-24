@@ -43,8 +43,10 @@ const AccountSummary = styled.div`
   gap: var(--gh-spacing-1) var(--gh-spacing-2); min-inline-size: 0;
   > span { color: ${({ theme }) => theme.color.mutedText}; }
   ${media.desktop} {
-    flex-wrap: nowrap;
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+    font-size: var(--gh-font-secondary);
     > * { white-space: nowrap; }
+    > strong { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
   }
 `;
 const FooterControls = styled.div`
@@ -53,13 +55,18 @@ const FooterControls = styled.div`
   > [data-control-field] { flex: 1 1 var(--gh-size-40); min-inline-size: 0; }
   > button { flex: 1 0 auto; white-space: nowrap; }
   ${media.desktop} {
-    flex-wrap: nowrap; overflow-x: auto; padding-block-end: var(--gh-spacing-1);
-    > [data-control-field] { min-inline-size: var(--gh-size-40); }
-    > button { flex: 0 0 auto; }
+    display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto;
+    gap: var(--gh-spacing-1);
+    > [data-control-field] { min-inline-size: 0; }
+    > button { min-inline-size: 0; }
     @container tipster-draft-footer (max-width: ${({ theme }) => theme.viewport[36]}) {
-      gap: var(--gh-spacing-1);
-      > [data-control-field] { flex: 0 0 var(--gh-size-28); min-inline-size: var(--gh-size-28); }
-      && > button { padding-inline: var(--gh-spacing-1); font-size: var(--gh-font-body); }
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      > [data-control-field] { grid-column: 1 / -1; }
+      && > button { inline-size: 100%; justify-content: center; padding-inline: var(--gh-spacing-1); font-size: var(--gh-font-body); }
+    }
+    @container tipster-draft-footer (min-width: ${({ theme }) => theme.viewport[28]}) and (max-width: ${({ theme }) => theme.viewport[36]}) {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      > [data-control-field] { grid-column: 1 / -1; }
     }
   }
 `;
@@ -148,6 +155,7 @@ export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], ini
   const [picks, setPicks] = useState(initialPicks);
   const [price, setPrice] = useState(0);
   const [draftId, setDraftId] = useState(initialDraftId ?? null);
+  const [draftDirty, setDraftDirty] = useState(!initialDraftId);
   const [draftUpdatedAt, setDraftUpdatedAt] = useState<number | null>(null);
   const [draftCode, setDraftCode] = useState<string | null>(null);
   const [bookmakerCodes, setBookmakerCodes] = useState<SlipBookmakerCodeView[]>([]);
@@ -178,6 +186,7 @@ export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], ini
       const saved = await post({ action: "save-draft", ...(draftId ? { id: draftId } : {}), draft: draftPayload(), ...codesPayload() });
       setCodesDirty(false);
       setDraftId(String(saved.id)); setDraftCode(String(saved.code));
+      setDraftDirty(false);
       const savedAt = typeof saved.updatedAt === "string" ? Date.parse(saved.updatedAt) : NaN;
       setDraftUpdatedAt(Number.isFinite(savedAt) ? savedAt : null);
       if (Array.isArray(saved.selections)) setPicks((saved.selections as BuilderPick[]).map(selection => ({ ...selection,
@@ -221,10 +230,10 @@ export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], ini
       </AccountSummary>
       <FooterControls data-tipster-footer-controls role="region" aria-label="Slip publishing controls" tabIndex={0}>
         <TextInput label="Price (UGX)" type="number" min="0" max={account.pricing.maximumPriceUgx}
-          step={account.pricing.priceIncrementUgx} value={price} disabled={busy} onChange={event => setPrice(Number(event.target.value) || 0)} required />
+          step={account.pricing.priceIncrementUgx} value={price} disabled={busy} onChange={event => { setPrice(Number(event.target.value) || 0); setDraftDirty(true); }} required />
         <Button type="button" variant="secondary" disabled={busy} onClick={() => setCodesOpen(true)}>Booking codes</Button>
-        <Button type="button" variant="secondary" disabled={busy || !picks.length} onClick={() => void submit()}>Save draft</Button>
-        <Button type="button" disabled={publishDisabled} onClick={() => { setError(null); setPublishReviewOpen(true); }}>Publish slip</Button>
+        <Button type="button" variant="secondary" disabled={busy || !picks.length} onClick={() => void submit()}>Save</Button>
+        <Button type="button" disabled={publishDisabled} onClick={() => { setError(null); setPublishReviewOpen(true); }}>Publish</Button>
       </FooterControls>
       {(bookmakerCodes.length > 0 || !priceIsValid) && <FooterDetails>
         {bookmakerCodes.map(item => <Inline key={item.id}><BookmakerLogo bookmaker={item} /><strong>{item.name}</strong><code>{item.code}</code></Inline>)}
@@ -232,7 +241,7 @@ export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], ini
       </FooterDetails>}
     </DraftFooter>
     {codesOpen && <SlipBookmakerCodesDialog initial={bookmakerCodes} locale={locale} onClose={() => setCodesOpen(false)}
-      onSave={value => { setBookmakerCodes(value); setCodesDirty(true); }} />}
+      onSave={value => { setBookmakerCodes(value); setCodesDirty(true); setDraftDirty(true); }} />}
     <CriteriaDialog id={`${marketDialogId}-publish`} locale={locale} open={publishReviewOpen} onCancel={() => setPublishReviewOpen(false)}
       closeLabel="Close publication review" title={<CriteriaDialogTitle>Confirm publication</CriteriaDialogTitle>}
       onApply={() => void submit(true)} cancelLabel="Back to slip" applyLabel="Confirm and publish" applyDisabled={publishDisabled} busy={busy}>
@@ -250,7 +259,7 @@ export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], ini
       </div>
     </CriteriaDialog>
   </>;
-  return { account, picks, setPicks, price, setPrice, draftId, setDraftId, draftUpdatedAt, setDraftUpdatedAt, draftCode,
+  return { account, picks, setPicks, price, setPrice, draftId, setDraftId, draftDirty, setDraftDirty, draftUpdatedAt, setDraftUpdatedAt, draftCode,
     setDraftCode, bookmakerCodes, setBookmakerCodes, codesDirty, setCodesDirty, setError, setNotice, busy, totalOddsLabel, feedback, actions };
 }
 

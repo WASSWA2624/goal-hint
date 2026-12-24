@@ -26,13 +26,13 @@ export function createBestSlipsRoute({ policy = getDiscoveryPolicy } = {}) {
       const code = typeof values.slip === "string" && /^TS[A-F0-9]{16}$/u.test(values.slip) ? values.slip : undefined;
       const tipsterId = typeof values.tipster === "string" && tipsterIdSchema.safeParse(values.tipster).success ? values.tipster : undefined;
       let initial = tipsterFeedCriteria(code ? {} : values), initialBestPage = 1, initialBand: BestSlipsBrowseFilterBand = "all";
-      let initialPeriod: BestSlipsPeriod = "today";
+      let initialPeriod: BestSlipsPeriod = "upcoming";
       try {
         const query = parseBestSlipsQuery(values, today, "all"), range = resolveBestSlipsDates(query, today);
         if (values.period !== undefined) initialPeriod = query.period;
         else if (values.from !== undefined || values.to !== undefined) initialPeriod = "custom";
         if (values.period !== undefined || values.from !== undefined || values.to !== undefined) {
-          initial = { ...initial, dates: initialPeriod === "today" && values.from === undefined ? undefined
+          initial = { ...initial, dates: initialPeriod === "upcoming" && values.from === undefined ? undefined
             : range.from && range.to ? { from: range.from, to: range.to } : null };
         }
         initialBestPage = query.page;

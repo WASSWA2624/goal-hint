@@ -39,7 +39,7 @@ const TipsterFilterContent = styled(FilterDialogContent)`
 const max = { ratingMin: 10, ratingMax: 10, winRateMin: 100, winRateMax: 100, membershipDays: 36600, settledMin: 100000,
   priceMin: 100000, priceMax: 100000, oddsMin: 999999, oddsMax: 999999, matchesMin: 30, matchesMax: 30, probabilityMin: 100, probabilityMax: 100 };
 const statusNames = { all: "All", won: "Won", lost: "Lost", pending: "Pending", void: "Void", cancelled: "Cancelled" };
-const periodNames: Record<BestSlipsPeriod, string> = { today: "Today", yesterday: "Yesterday", tomorrow: "Tomorrow", last3: "Last 3 days",
+const periodNames: Record<BestSlipsPeriod, string> = { upcoming: "Today & upcoming", today: "Today", yesterday: "Yesterday", tomorrow: "Tomorrow", last3: "Last 3 days",
   last7: "Last 7 days", last30: "Last 30 days", next3: "Next 3 days", next7: "Next 7 days", next30: "Next 30 days", all: "All dates", custom: "Custom range" };
 const sortNames: Record<TipsterFeedSort, string> = { "live-first": "Status and tipster rank", recent: "Most recent", "win-rate": "Tipster win rate",
   "price-low": "Price: low to high", "highest-odds": "Highest odds" };
@@ -80,7 +80,7 @@ export function TipsterFeedFilters({ id, locale, today, value, status, period, d
     } catch { dateError = "Choose a valid start and end date."; }
   }
   return <AdvancedFilterDialog id={id} open locale={locale} closeLabel="Close filters" onCancel={onClose}
-    onReset={() => { setDraft({}); setCountries([]); setLeagues([]); setOutcome("all"); setSearch(""); setBrowsePeriod("today");
+    onReset={() => { setDraft({}); setCountries([]); setLeagues([]); setOutcome("all"); setSearch(""); setBrowsePeriod("upcoming");
       setRangeFrom(today); setRangeTo(today); setBrowseSort("live-first"); setBrowseOddsBand("all"); }} applyDisabled={!parsed.success || !!dateError}
     applyError={!parsed.success ? parsed.error.issues[0]?.message : dateError}
     onApply={() => { if (parsed.success && !dateError) onApply(parsed.data, outcome, { period: browsePeriod,

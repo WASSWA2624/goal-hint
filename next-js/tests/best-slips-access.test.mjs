@@ -37,7 +37,7 @@ test('canonical links read the complete original day, including higher bands and
   assert.equal(view.slips[1].slip, undefined);
 });
 
-test('all viewers start today with public previews and predictions for users with access', async () => {
+test('all viewers start on today and upcoming slips with public previews and predictions for users with access', async () => {
   const dates = [];
   const read = createPublishedBestSlipsService({ providerOdds: true, now: () => at,
     read: async (day) => { dates.push(day); return { ...result([publication(day)]), day }; } });
@@ -47,7 +47,7 @@ test('all viewers start today with public previews and predictions for users wit
     assert.equal(data.slips[0].publicationDay, today);
     assert.equal(!!data.slips[0].slip, entitled);
     assert.equal(data.slips[0].preview?.[0].pick ?? null, null);
-    assert.equal(defaultBestSlipsQuery().period, 'today');
+    assert.equal(defaultBestSlipsQuery().period, 'upcoming');
   }
   assert.deepEqual(dates, [today, today, today]);
 });
@@ -93,20 +93,20 @@ test('API filters without a date use the viewer default, and unavailable default
       snapshot: async (query) => { received = query; return result([]); } });
     const response = await handler(new Request('https://goalhint.com/api/best-slips?status=won'));
     assert.equal(response.status, 200); assert.equal(received.status, 'won');
-    assert.equal(received.period, 'today'); assert.equal(received.summary, undefined);
+    assert.equal(received.period, 'upcoming'); assert.equal(received.summary, undefined);
     const read = createPublishedBestSlipsService({ providerOdds: true, now: () => at, read: async () => { throw new Error('private'); } });
     const data = await read(viewer);
     assert.equal(data.entitled, viewer.tier === 'full'); assert.equal(data.state, 'data-unavailable'); assert.deepEqual(data.slips, []);
   }
 });
 
-test('implicit default uses today and applies the access confirmed after the archive read', async () => {
+test('implicit default uses today and upcoming and applies the access confirmed after the archive read', async () => {
   for (const [suffix, status] of [['', 'all'], ['?status=won', 'won']]) {
     for (const [initial, final] of [[user, expired], [guest, user]]) {
       let viewer = initial, checks = 0, reads = 0;
       const handler = createBestSlipsHandler({ now: () => at, access: async () => { checks++; return viewer; },
         snapshot: async (query) => {
-          assert.equal(query.period, 'today'); assert.equal(query.status, status);
+          assert.equal(query.period, 'upcoming'); assert.equal(query.status, status);
           reads++; viewer = final;
           return result([publication(today)]);
         } });

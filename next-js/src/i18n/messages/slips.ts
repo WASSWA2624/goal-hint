@@ -116,6 +116,7 @@ export const slipsMessages = {
   "bestSlips.filters.cancelled": "Cancelled",
   "performance.cancelled": "Cancelled",
   "bestSlips.filters.allDates": "All dates",
+  "bestSlips.filters.todayUpcoming": "Today & upcoming",
   "bestSlips.filters.customRange": "Custom range",
   "bestSlips.filters.applyRange": "Apply range",
   "bestSlips.filters.editDates": "Date range: {range}. Change dates",

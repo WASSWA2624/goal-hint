@@ -6,7 +6,7 @@ import { AppBrandBar } from "@/components/navigation/app-brand-bar";
 import { Stack } from "@/components/ui/layout";
 import type { SlipsBrowseResult } from "@/domain/best-slips";
 import { bestSlipsPageSearch } from "@/domain/best-slips-query";
-import { bestSlipsBrowseBand, defaultBestSlipsBrowseBand } from "@/domain/best-slip-odds-bands";
+import { bestSlipsBrowseBand, defaultBestSlipsBrowseFilterBand } from "@/domain/best-slip-odds-bands";
 import { createMessages } from "@/i18n/messages";
 import { CriteriaPanel, SlipList, SlipStack } from "./slip-styles";
 import { BestSlipCard } from "./best-slip-card";
@@ -42,8 +42,8 @@ export function BestSlips({ result, locale, signedIn = false, initialRead = fals
     return params.toString();
   }, [content.slips]);
   const booking = useGoalHintCodeCounts(codeIds, browse.entitled);
-  const oddsRange = browse.displayQuery.oddsBand === "all" ? "All odds bands"
-    : bestSlipsBrowseBand(browse.displayQuery.oddsBand ?? defaultBestSlipsBrowseBand).label, listWindow = content.browse;
+  const activeOddsBand = browse.displayQuery.oddsBand ?? defaultBestSlipsBrowseFilterBand;
+  const oddsRange = activeOddsBand === "all" ? "All odds bands" : bestSlipsBrowseBand(activeOddsBand).label, listWindow = content.browse;
   const searchContinues = listWindow?.total === null && browse.hasMore;
   const pageOutOfBounds = listWindow?.total != null && listWindow.query.page > 1
     && (listWindow.query.page - 1) * listWindow.pageSize >= listWindow.total;

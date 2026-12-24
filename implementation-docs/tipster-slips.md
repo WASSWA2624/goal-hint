@@ -146,7 +146,9 @@ as `slip` and `tipster` still target the corresponding shared card. The common
 calendar filters both feeds by fixture kickoff; Tipster performance remains a
 separate rolling 30-day measure.
 The public API accepts inclusive `from` and `to` reporting dates up to 366 days.
-Omitting dates selects Today. Explicit `period=all` includes all dates. Saved
+Omitting dates selects Today. The combined feed's default sends an inclusive
+today-through-365-days range so it includes today's and upcoming fixtures.
+Explicit `period=all` includes all dates. Saved
 Tipster links can restore search, sort, status, dates and validated filters. A
 direct slip link overrides conflicting criteria. Tipster cards in the combined
 list still return published metadata only.
@@ -270,19 +272,21 @@ ownership, settlement and payout recovery also remain release work.
 ## Manual Builder and Tipster detail refinement
 
 Manual Build requests scheduled fixtures across the next 30 reporting days
-before the user searches, then reuses the Matches `SearchableSelect`, shared
-date picker, Filters trigger and `SearchBar`. The existing matches endpoint
+before the user searches, then reuses the Matches `SearchBar` and Filters dialog.
+Date, country and league choices are grouped inside that dialog. The existing matches endpoint
 receives search, date-window, league and country values; no fixture service
 was added. Its MatchCard keeps the original team and competition presentation
-and exact odds for the explicitly selected manual outcome while hiding
-suggested picks and copy controls only in this builder. The searchable **Add to Slip** dialog lists each settlement-supported pick alongside
+while hiding suggested picks and copy controls only in this builder. The searchable **Add to Slip** dialog lists each settlement-supported pick alongside
 its odds, probability and confidence. An indexed estimate belongs to the requested
 released revision and exact selection. Older forecasts supply probabilities
 where eligible. Forecast visibility follows the viewer's access. Unselected
-fixtures omit suggested prices. The card's status area holds Add, or side-by-side Change and Remove
+fixtures omit suggested prices. Fixture cards in the left browser omit selected
+market details; editable slip rows on the right show the chosen market, odds and
+available forecast probability. The card's status area holds Add, or side-by-side Change and Remove
 actions. The current `SlipCardSummary` stays hidden at zero picks and is placed
 above fixtures on phones. Expanding it shows the shared numbered selection
-rows and the Save draft / Publish slip row after them. Publication uses the
+rows and the **Save** / **Publish** row after them. Unsaved and saved drafts show
+color-coded **Unsaved** and **Saved** status labels. Publication uses the
 existing `CriteriaDialog` review with price, odds, server-reported daily count
 and the immutable-publication notice. A successful publication links to its
 public Tipster slip. Saved drafts return their persisted `updatedAt`, displayed
@@ -308,12 +312,13 @@ publication count, price and booking-code and publishing controls. The footer's
 short **Booking codes** label opens the existing code editor. The shared footer
 refinement is deployed to staging and production in web commit `b4de7edf`. The
 footer omits the selection/total-odds line and free-price hint and uses less
-padding. The new flat Manual slip layout is source-only pending hosted verification;
-its summary and footer stay fixed while its picks scroll.
+padding. The current Manual Build panel separation, draft-state labels and compact
+left-side action padding are source changes pending hosted verification; its
+summary and footer stay fixed while its picks scroll.
 
 ## Canonical feed, management and bookmaker codes
 
-The unfiltered feed uses **All**, **Today** and **Live first**. Today includes visible publications whose TipsterSlip creation timestamp is on the current Kampala civil day and older slips whose overall status is pending, including not-started and live slips. Settlement removes older slips from Today and retains current-day slips. In the default All status view, a pending slip is omitted only when at least one leg is settled and all remaining legs are postponed or delayed. The explicit Pending filter includes it without changing its status. Settled public slips are freely accessible, including their selection details; unsettled paid slips retain existing access checks. Viewers without an active subscription see all wins before other outcomes, preserving the selected sort and its tie-breakers in each group. Tipster approval, ownership and purchases do not determine ordering. A date range selects a slip once if any current fixture kickoff falls between Kampala midnight on the first day and the exclusive midnight after the last day. All authorised legs remain visible. The server checks publication time, moderation and the tipster’s profile before projection. Its statistics count the filtered cohort before the outcome drilldown and pagination. Results arrive in batches of 20 through a cursor bound to the viewer, filters, sort and result version. Live fixtures sort by earliest live kickoff, upcoming fixtures by next kickoff, other unresolved slips by available future time and settled slips by latest available result time. A confirmed loss takes precedence over live legs. Stable slip codes break ties. The previous four explicit sorts remain available. Visible lists and expanded details refresh quietly each minute. The feed accepts `limit` from 1 to 120 for refreshing loaded pages. The menu and filters distinguish missing metrics and validate lower and upper bounds. Match and bookmaker filters use only rows the viewer is authorised to inspect. The feed supplies searchable countries and leagues from these accessible selections. Changing countries clears incompatible leagues. Country, league and team constraints must match the same leg. The filter payload accepts `countries` and `leagues` arrays and retains the earlier `league` text field for existing clients. Search includes the slip code, tipster, displayed total, status and accessible team, competition and country names.
+The unfiltered feed uses **All**, **Today & upcoming** and **Live first**. The combined feed's default date range includes fixture kickoffs from today through 365 days after today; an explicit Today selection retains the publication-day behavior. In the standalone Tipster API, omitting `from` and `to` selects Today. In the default All status view, a pending slip is omitted only when at least one leg is settled and all remaining legs are postponed or delayed. The explicit Pending filter includes it without changing its status. Settled public slips are freely accessible, including their selection details; unsettled paid slips retain existing access checks. Viewers without an active subscription see all wins before other outcomes, preserving the selected sort and its tie-breakers in each group. Tipster approval, ownership and purchases do not determine ordering. A date range selects a slip once if any current fixture kickoff falls between Kampala midnight on the first day and the exclusive midnight after the last day. All authorised legs remain visible. The server checks publication time, moderation and the tipster’s profile before projection. Its statistics count the filtered cohort before the outcome drilldown and pagination. Results arrive in batches of 20 through a cursor bound to the viewer, filters, sort and result version. Live fixtures sort by earliest live kickoff, upcoming fixtures by next kickoff, other unresolved slips by available future time and settled slips by latest available result time. A confirmed loss takes precedence over live legs. Stable slip codes break ties. The previous four explicit sorts remain available. Visible lists and expanded details refresh quietly each minute. The feed accepts `limit` from 1 to 120 for refreshing loaded pages. The menu and filters distinguish missing metrics and validate lower and upper bounds. Match and bookmaker filters use only rows the viewer is authorised to inspect. The feed supplies searchable countries and leagues from these accessible selections. Changing countries clears incompatible leagues. Country, league and team constraints must match the same leg. The filter payload accepts `countries` and `leagues` arrays and retains the earlier `league` text field for existing clients. Search includes the slip code, tipster, displayed total, status and accessible team, competition and country names.
 
 For confirmed ordinary members, the slip summary uses settled slips as the denominator for Won and Lost and the full filtered cohort for the other outcomes; zero denominators show 0%. The mobile feed places the sort control before the date and keeps the tipster identity, status and disclosure together for all viewers. Selection rows retain their inline copy icons but omit the separate Copy selection action. The filter dialog uses shorter visible field labels and retains descriptive accessible names. Detail uses verified regulation scores for finals. A live score requires both reported goals from a sealed current result matching the fixture. The same observation supplies the live badge minute and added time using the compact Matches badge format on slips at both widths. Breaks and interruptions show the phase alone. Upcoming matches and missing scores stay blank. System-generated cards show the adaptive Goal Hint app mark beside the Goal Hint tipster name.
 

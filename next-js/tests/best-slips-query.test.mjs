@@ -8,12 +8,13 @@ import { BestSlipsQueryError, bestSlipsPageSearch, bestSlipsQueryRules, defaultB
 const today = parseReportingDate('2026-10-29');
 test('slip presets resolve inclusive EAT publication dates across month and year boundaries', () => {
   const expected = {
+    upcoming: ['2026-10-29', '2027-10-29'],
     today: ['2026-10-29', '2026-10-29'], yesterday: ['2026-10-28', '2026-10-28'], tomorrow: ['2026-10-30', '2026-10-30'],
     last3: ['2026-10-27', '2026-10-29'], last7: ['2026-10-23', '2026-10-29'], last30: ['2026-09-30', '2026-10-29'],
     next3: ['2026-10-30', '2026-11-01'], next7: ['2026-10-30', '2026-11-05'], next30: ['2026-10-30', '2026-11-28'], all: [null, null],
   };
   assert.deepEqual(parseBestSlipsQuery({}, today), defaultBestSlipsQuery());
-  assert.deepEqual(defaultBestSlipsQuery(), { period: 'today', status: 'all', page: 1, oddsBand: '2-5' });
+  assert.deepEqual(defaultBestSlipsQuery(), { period: 'upcoming', status: 'all', page: 1, oddsBand: 'all' });
   assert.equal(parseBestSlipsQuery({ oddsBand: '1.5-5' }, today).oddsBand, '2-5');
   assert.equal(parseBestSlipsQuery({ oddsBand: '100-200' }, today).oddsBand, 'above-50');
   for (const [period, [from, to]] of Object.entries(expected)) {
@@ -25,7 +26,7 @@ test('slip presets resolve inclusive EAT publication dates across month and year
     assert.deepEqual(resolveBestSlipsDates({ ...defaultBestSlipsQuery(), period: 'next3' }, parseReportingDate(day)), { from, to });
   }
   const nextThree = parseBestSlipsQuery(new URLSearchParams('period=next3&status=won&page=2'), today);
-  assert.deepEqual(nextThree, { period: 'next3', status: 'won', page: 2, oddsBand: '2-5', });
+  assert.deepEqual(nextThree, { period: 'next3', status: 'won', page: 2, oddsBand: 'all', });
   assert.deepEqual(parseBestSlipsQuery(serializeBestSlipsQuery(nextThree), today), nextThree);
 });
 
@@ -35,7 +36,7 @@ test('custom ranges accept same-day and a full leap year, while serialization re
   assert.deepEqual(resolveBestSlipsDates(query, today), { from: '2024-01-01', to: '2024-12-31' });
   assert.deepEqual(parseBestSlipsQuery(serializeBestSlipsQuery(query), today), query);
   assert.deepEqual(parseBestSlipsQuery({ period: 'custom', from: today, to: today }, today),
-    { period: 'custom', status: 'pending', page: 1, oddsBand: '2-5', from: today, to: today });
+    { period: 'custom', status: 'pending', page: 1, oddsBand: 'all', from: today, to: today });
 });
 
 test('invalid or repeated values fail before reading publications', () => {
@@ -118,9 +119,9 @@ test('the date picker keeps the filters, clears the archive cursor and links to 
   assert.equal(selectBestSlipsDates(defaultBestSlipsQuery(), today, today, today).period, 'custom');
 });
 
-test('Today and historical periods default to every outcome while future dates default to Pending', () => {
+test('Today, today-forward and historical periods default to every outcome while future-only dates default to Pending', () => {
   const yesterday = parseReportingDate('2026-10-28');
-  for (const period of ['today', 'yesterday', 'last3', 'last7', 'last30', 'all']) {
+  for (const period of ['upcoming', 'today', 'yesterday', 'last3', 'last7', 'last30', 'all']) {
     assert.equal(parseBestSlipsQuery({ period }, today).status, 'all');
   }
   for (const period of ['tomorrow', 'next3', 'next7', 'next30']) {

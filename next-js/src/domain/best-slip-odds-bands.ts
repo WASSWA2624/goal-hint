@@ -24,6 +24,7 @@ export type BestSlipsBrowseBand = typeof bestSlipsBrowseBands[number]["id"];
 export type BestSlipsBrowseFilterBand = BestSlipsBrowseBand | "all";
 export const browsableBestSlipOddsBands = bestSlipsBrowseBands;
 export const defaultBestSlipsBrowseBand: BestSlipsBrowseBand = "2-5";
+export const defaultBestSlipsBrowseFilterBand: BestSlipsBrowseFilterBand = "all";
 export const scheduledBestSlipBands = bestSlipsBrowseBands.map(band => ({
   ...band,
   storageId: bestSlipBrowseStorageBands(band.id)[0]!,
