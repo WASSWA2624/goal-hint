@@ -90,7 +90,7 @@ export function SlipBookmakerCodesDialog({ initial, locale, onClose, onSave }: {
     finally { setSaving(false); }
   }
   return <CriteriaDialog id={id} open locale={locale} title={editing ? selected && values.some(item => item.id === selected.id) ? "Edit Booking Code" : "Add Booking Code"
-    : onSave ? manageCodesLabel : "Copy Booking Codes"} closeLabel="Close" onCancel={onClose}
+    : onSave ? manageCodesLabel : "Booking Codes"} closeLabel="Close" onCancel={onClose}
     footer={editing ? <Button type="button" variant="quiet" onClick={reset}>Cancel</Button>
       : <><Button type="button" variant="quiet" onClick={onClose}>{onSave ? "Cancel" : "Close"}</Button>
         {onSave && <Button type="button" disabled={saving} onClick={() => void save()}>{saving ? "Saving…" : "Done"}</Button>}</>}>

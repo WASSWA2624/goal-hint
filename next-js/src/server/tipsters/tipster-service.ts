@@ -274,17 +274,20 @@ async function profilePerformance(tx: Tx, profileIds: readonly string[], at: num
   const metrics = new Map(profileIds.map(id => [id, { published: 0, won: 0, lost: 0, settledCount: 0, winRate: null as number | null,
     rating: null as number | null, averageTotalOdds: null as number | null, oddsSampleSize: 0 }]));
   if (!profileIds.length) return metrics;
-  const rows = await tx.tipsterSlip.findMany({ where: { profileId: { in: [...profileIds] }, status: "published",
-    publication: { is: { OR: [{ publishedAt: { gte: cutoff } }, { selections: { some: { fixture: {
-      resultState: { is: { lastVerifiedAt: { gte: cutoff } } },
-    } } } }] } } }, select: { id: true, profileId: true, publication: { select: { publishedAt: true, totalOdds: true } } } });
+  const [rows, published] = await Promise.all([
+    tx.tipsterSlip.findMany({ where: { profileId: { in: [...profileIds] }, status: "published",
+      publication: { is: { OR: [{ publishedAt: { gte: cutoff } }, { selections: { some: { fixture: {
+        resultState: { is: { lastVerifiedAt: { gte: cutoff } } },
+      } } } }] } } }, select: { id: true, profileId: true, publication: { select: { publishedAt: true, totalOdds: true } } } }),
+    tx.tipsterSlip.groupBy({ by: ["profileId"], where: { profileId: { in: [...profileIds] }, status: "published" }, _count: { _all: true } }),
+  ]);
+  for (const row of published) metrics.get(row.profileId)!.published = row._count._all;
   const totals = new Map<string, number>();
   for (let offset = 0; offset < rows.length; offset += 200) {
     const batch = rows.slice(offset, offset + 200);
     const outcomes = await pendingAndSettled(tx, batch.map(({ id }) => id));
     for (const row of batch) {
       const summary = metrics.get(row.profileId)!;
-      if (row.publication?.publishedAt && row.publication.publishedAt >= cutoff && +row.publication.publishedAt <= at) summary.published++;
       const result = outcomes.get(row.id);
       if (!result?.settledAt || result.settledAt < cutoff || +result.settledAt > at || result.status !== "won" && result.status !== "lost") continue;
       if (result.status === "won") summary.won++; else summary.lost++;

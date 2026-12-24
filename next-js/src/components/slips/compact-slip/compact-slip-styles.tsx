@@ -47,13 +47,15 @@ export const CompactCard = styled.article`
   outline: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.mutedText};
   container: compact-slip / inline-size;
   &&&[data-ordinary-tipster] {
+    [data-slip-selections] > [data-slip-selection]:has(+ [data-slip-selection]) > [data-mobile-match-card] { padding-block-end: var(--gh-spacing-1); }
+  }
+  &&&[data-browse-header] {
     [data-tipster-leading], [data-tipster-leading] > div { display: contents; }
-    [data-tipster-leading] strong { grid-column: 1; grid-row: 1; min-inline-size: 0; }
-    [data-tipster-leading] strong + div { grid-column: 1 / -1; grid-row: 2; }
+    [data-slip-source-identity] { grid-column: 1; grid-row: 1; min-inline-size: 0; }
+    [data-slip-source-identity] + div { grid-column: 1 / -1; grid-row: 2; }
     [data-mobile-slip-header] { grid-template-columns: minmax(0, 1fr) auto auto; }
     [data-mobile-slip-header] > h3 { grid-column: 1 / -1; grid-row: 3; }
     [data-mobile-slip-header] [data-header-metrics] { grid-row: 4; }
-    [data-slip-selections] > [data-slip-selection]:has(+ [data-slip-selection]) > [data-mobile-match-card] { padding-block-end: var(--gh-spacing-1); }
   }
   /* Paint joined headers inside the outer curve without clipping focus or tooltips. */
   > details { border-radius: var(--slip-inner-radius); }

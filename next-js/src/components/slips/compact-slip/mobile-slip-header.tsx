@@ -10,9 +10,9 @@ import { MobileHeaderRow } from "./mobile-slip-header-styles";
 import { SlipHeaderDate, SlipStatusBadge, type SlipHeaderPublication } from "../slip-header-meta";
 
 /** Shared by full slips, aggregate-only summaries and the design comparison. */
-export function MobileSlipHeader({ totalOdds, averageProbability, distinguishAverage = false, selectionCount, index, locale, outcome = "pending", status = outcome, statusLabel,
+export function MobileSlipHeader({ totalOdds, averageProbability, averageProbabilityText, distinguishAverage = false, selectionCount, index, locale, outcome = "pending", status = outcome, statusLabel,
   headingId, headerOnly = false, showRank = false, showProbability = true, showNumber = true, className, variant, publicationDay, publishedAt, updatedAt, hasAction = false, action, leadingContent }: {
-  totalOdds: string; averageProbability: number | null; distinguishAverage?: boolean; selectionCount: number; index: number; locale: string;
+  totalOdds: string; averageProbability: number | null; averageProbabilityText?: string; distinguishAverage?: boolean; selectionCount: number; index: number; locale: string;
   showProbability?: boolean; showNumber?: boolean;
   statusLabel?: string;
   outcome?: SlipResultView["outcome"]; status?: SlipStatus; headingId?: string; headerOnly?: boolean; showRank?: boolean; className?: string; variant?: string; hasAction?: boolean; action?: ReactNode;
@@ -32,7 +32,8 @@ export function MobileSlipHeader({ totalOdds, averageProbability, distinguishAve
     {showProbability && <span data-header-field="probability" title={m.text("slips.averageHint")}>
       <span data-header-label aria-hidden="true"><span data-label-full>{m.text(distinguishAverage ? "slips.averagePickShort" : "slips.probability")}</span>
         <span data-label-compact>{m.text(distinguishAverage ? "slips.averagePickMobile" : "slips.header.probabilityShort")}</span></span>
-      <VisuallyHidden>{m.text(distinguishAverage ? "slips.averagePick" : "slips.probability")}: </VisuallyHidden><strong>{averageProbability === null ? "Unavailable" : formatSlipProbability(averageProbability, m)}</strong>
+      <VisuallyHidden>{m.text(distinguishAverage ? "slips.averagePick" : "slips.probability")}: </VisuallyHidden>
+      <strong>{averageProbabilityText ?? (averageProbability === null ? "Unavailable" : formatSlipProbability(averageProbability, m))}</strong>
     </span>}
     <span data-header-field="count" title={m.plural("slips.header.matchCount", selectionCount)}>
       <strong>{m.number(selectionCount)}</strong><span data-header-label aria-hidden="true">{m.text("slips.header.matches")}</span>

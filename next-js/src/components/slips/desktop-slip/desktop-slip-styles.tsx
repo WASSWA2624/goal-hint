@@ -49,13 +49,16 @@ export const slipLedgerStyles = css`
 /** Shared desktop browse header. The final column stays anchored for both sources. */
 export const BrowseHeader = styled.header`
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(max-content, 1fr);
-  align-items: center; gap: var(--gh-spacing-3); padding: var(--gh-spacing-1_5) var(--gh-spacing-2);
+  align-items: center; gap: var(--gh-spacing-2); padding: var(--gh-spacing-1_25) var(--gh-spacing-2);
   background: var(--slip-edge); color: ${({ theme }) => theme.color.text};
   [data-browse-profile] { min-inline-size: 0; overflow-wrap: anywhere; }
   h3 { margin: 0; font-size: var(--gh-font-reading); }
-  [data-browse-facts] { display: grid; justify-items: start; gap: var(--gh-spacing-1_5); min-inline-size: 0; }
+  [data-browse-date] { display: flex; align-items: center; gap: var(--gh-spacing-0_75); margin-block-start: var(--gh-spacing-0_75); }
+  [data-browse-date] > svg { flex: none; inline-size: 1em; block-size: 1em; color: ${({ theme }) => theme.color.mutedText}; }
+  [data-browse-date] [data-slip-publication-date] { white-space: normal; }
+  [data-browse-facts] { display: grid; justify-items: start; gap: var(--gh-spacing-1); min-inline-size: 0; }
   [data-browse-metrics] {
-    display: flex; flex-wrap: wrap; gap: var(--gh-spacing-1) var(--gh-spacing-4);
+    display: flex; flex-wrap: wrap; gap: var(--gh-spacing-1) var(--gh-spacing-2_5);
     color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-body);
     font-variant-numeric: tabular-nums;
     strong { font-size: var(--gh-font-reading); color: ${({ theme }) => theme.color.accent.blue.text}; }

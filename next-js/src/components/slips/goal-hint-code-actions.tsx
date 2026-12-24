@@ -45,7 +45,7 @@ export function GoalHintCodeAction({ id, locale, admin }: { id: string; locale: 
     finally { setLoading(false); }
   }
   return <Actions aria-busy={loading || undefined}><AppLoading active={loading} /><Button variant="secondary" type="button" aria-label={admin ? manageCodesLabel : undefined} disabled={loading} onClick={() => void open()}>
-    {admin ? "Booking Codes" : "Copy Booking Codes"}</Button>{error && <small role="alert">{error}</small>}
+    Booking Codes</Button>{error && <small role="alert">{error}</small>}
     {codes && <SlipBookmakerCodesDialog initial={codes} locale={locale} onClose={() => setCodes(null)}
       {...(admin && { onSave: async (entries: SlipBookmakerCodeView[]) => {
         const response = await fetch("/api/admin/bookmakers", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" },

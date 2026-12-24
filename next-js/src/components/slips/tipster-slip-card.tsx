@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 
 import styled from "styled-components";
 import { Button, ButtonLink, TextInput, TextLink } from "@/components/ui/controls";
 import { CriteriaDialog } from "@/components/ui/criteria-dialog";
-import { CalendarIcon, LockIcon, StarIcon } from "@/components/ui/icons";
+import { LockIcon, StarIcon, UserIcon } from "@/components/ui/icons";
 import { Stack } from "@/components/ui/layout";
 import { SlipShareAction } from "./slip-share-action";
 import { useDesktopLayout } from "@/components/ui/use-desktop-layout";
@@ -18,7 +18,6 @@ import type { TipsterFeedStatus } from "@/domain/tipster-feed";
 import { SlipCardSummary } from "./slip-card";
 import { manageCodesLabel, SlipBookmakerCodesDialog } from "./slip-bookmaker-codes";
 import { TipsterSlipSelectionRow, type TipsterSlipSelectionView } from "./tipster-slip-selection-row";
-import { displayMarketOddsPrice } from "@/domain/in-play-odds";
 import { createMessages } from "@/i18n/messages";
 import { MatchCard } from "@/components/match/match-card";
 import { MatchCardLayoutContext } from "@/components/match/match-card-layout";
@@ -63,18 +62,24 @@ async function postAction(body: Record<string, unknown>) {
 }
 
 const Header = styled.div`
-  display: grid; min-inline-size: 0; gap: var(--gh-spacing-0_5); padding: var(--gh-spacing-1_5);
+  display: grid; min-inline-size: 0; gap: var(--gh-spacing-0_25); padding: var(--gh-spacing-1_25) var(--gh-spacing-1_5);
   strong { overflow-wrap: anywhere; }
 `;
 const SystemIdentity = styled.div`
-  display: flex; align-items: center; gap: var(--gh-spacing-1); min-inline-size: 0;
+  display: flex; align-items: center; gap: var(--gh-spacing-1); min-inline-size: 0; font-size: var(--gh-font-emphasis); white-space: normal;
   > span { padding: 0; }
-  img { inline-size: var(--gh-size-6); block-size: var(--gh-size-6); }
+  img { inline-size: 1em; block-size: 1em; }
+`;
+const TipsterIdentity = styled.strong`
+  display: inline-flex; align-items: center; gap: var(--gh-spacing-1); min-inline-size: 0; font-size: var(--gh-font-emphasis);
+  white-space: normal; overflow-wrap: anywhere; line-height: var(--gh-leading-label);
+  svg { flex: none; }
 `;
 const Performance = styled.div`
-  display: flex; flex-wrap: wrap; align-items: center; gap: var(--gh-spacing-0_5) var(--gh-spacing-2);
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--gh-spacing-0_5) var(--gh-spacing-1_5);
   color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-caption);
   > span { display: inline-flex; gap: var(--gh-spacing-0_5); align-items: center; }
+  svg { inline-size: 1em; block-size: 1em; }
 `;
 const Actions = styled.div`
   > [data-slip-login] { inline-size: 100%; text-align: center; justify-content: center; white-space: normal; }
@@ -105,6 +110,9 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
   const refreshedStates = useRefreshedSlipMatchStates();
   const shareHref = slip.publicHref ?? bestSlipsHref(locale) + "?source=tipster&slip=" + slip.code;
   const average = card.averageProbability;
+  const validAverage = average !== null && Number.isFinite(average) && average >= 0 && average <= 1 ? average : null;
+  const odds = card.totalOdds !== null && Number.isFinite(card.totalOdds) && card.totalOdds >= 1.01 && card.totalOdds <= 999_999
+    ? card.totalOdds.toFixed(2) : "-";
   const status = card.status === "pending" ? card.displayStatus ?? card.status : card.status;
   const outcome = status === "won" || status === "lost" ? status : status === "void" || status === "cancelled" ? "void" : "pending";
   useEffect(() => () => request.current?.abort(), []);
@@ -201,6 +209,9 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
 
   const bookingCount = card.locked ? 0 : card.codeCount ?? detail?.codes?.length ?? 0;
   const review = card.paymentStatus === "pending" && !startingNewPayment;
+  const { performance } = card;
+  const rating = performance.rating !== null && Number.isFinite(performance.rating) ? performance.rating.toFixed(1) + "/10" : "-";
+  const winRate = performance.winRate !== null && Number.isFinite(performance.winRate) ? `${Math.round(performance.winRate)}%` : "-";
   const messages = createMessages(locale);
   const action = systemGenerated && card.locked
     ? <UnlockButton locale={locale} signedIn={signedIn} returnTo={shareHref} target="slip" compact />
@@ -210,27 +221,23 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
       : <ButtonLink data-slip-login={card.priceUgx ? "" : undefined} href={memberAuthPath("login", shareHref)}><LockIcon />{messages.text(card.priceUgx
         ? "paywall.signInToUnlock.slip" : "tipsterSlips.loginToViewFree")}</ButtonLink>
     : card.canManageCodes ? <Button type="button" variant="secondary" aria-label={manageCodesLabel} disabled={loading} onClick={() => void openCodes("manage")}>Booking Codes</Button>
-      : bookingCount > 0 ? <Button type="button" variant="secondary" disabled={loading} onClick={() => void openCodes("copy")}>Copy Booking Codes</Button> : null;
-  const { performance } = card;
+    : bookingCount > 0 ? <Button type="button" variant="secondary" disabled={loading} onClick={() => void openCodes("copy")}>Booking Codes</Button> : null;
   const codeAction = systemGenerated && !card.locked && card.goalHintId && ((card.codeCount || 0) > 0 || card.codeAdmin)
     ? <GoalHintCodeAction id={card.goalHintId} locale={locale} admin={card.codeAdmin === true} /> : null;
-  const time = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Kampala", day: "2-digit", month: "short", year: "numeric" });
   return <>
     <AppLoading active={loading || busy} />
-    <SlipCardSummary browseHeader totalOdds={card.totalOdds === null ? "Unavailable" : displayMarketOddsPrice(String(card.totalOdds))} averageProbability={average}
+    <SlipCardSummary browseHeader totalOdds={odds} averageProbability={validAverage} averageProbabilityText={validAverage === null ? "-" : `${Math.round(validAverage * 100)}%`}
       selectionCount={card.selectionCount} index={0} locale={locale} publishedAt={Date.parse(card.publishedAt)}
       status={status} outcome={outcome} showRank={false} showNumber={false}
       collapsible={!card.locked || systemGenerated && !!card.preview?.length} expanded={expanded}
       ordinaryTipster={ordinary}
       onExpandedChange={toggle} headerAction={card.shareable ? <SlipShareAction publicHref={shareHref} locale={locale} iconOnly={!desktop} /> : null}
-      leadingContent={<Header>{systemGenerated ? <SystemIdentity><BrandMark alt="" /><strong>Goal Hint</strong></SystemIdentity>
-        : <strong>{`${card.tipsterCode} - ${card.tipsterNickname}`}</strong>}
-        <Performance aria-label={systemGenerated ? "Goal Hint slip performance" : "Tipster performance over the last 30 days"}>
-          {!systemGenerated && <span><CalendarIcon /><time dateTime={card.joinedAt}>{time.format(new Date(card.joinedAt))}</time></span>}
-          <span><StarIcon />{performance.rating === null ? "No rating" : performance.rating.toFixed(1) + "/10"}</span>
-          <span>{performance.published} slips{systemGenerated ? "" : " · 30d"}</span><span>{performance.won} won</span>
-          {performance.winRate !== null && <span>{performance.winRate}% · {performance.settledCount} settled</span>}
-          {performance.winRate === null && <span>0 settled</span>}
+      leadingContent={<Header>{systemGenerated ? <SystemIdentity data-slip-source-identity><BrandMark alt="" /><strong>Goal Hint</strong></SystemIdentity>
+        : <TipsterIdentity data-slip-source-identity><UserIcon aria-hidden="true" />{`${card.tipsterCode} – ${card.tipsterNickname}`}</TipsterIdentity>}
+        <Performance aria-label={systemGenerated ? "Goal Hint slip performance" : "Tipster performance"}>
+          <span aria-label={`Rating ${rating === "-" ? "unavailable" : rating}`}><StarIcon />{rating}</span>
+          <span>{performance.published} slips</span>
+          <span>Win rate: {winRate}</span>
         </Performance>
       </Header>}
       afterMetadata={action || codeAction || error && !payment ? <Actions>{action}{codeAction}{error && !payment && <small role="alert">{error}</small>}</Actions> : null}>
