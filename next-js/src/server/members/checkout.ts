@@ -669,7 +669,7 @@ export function createCheckout({ database, config, flutterwave, shulekeeper, sms
         if (!settings.paymentRoutes.includes("UG:alternate")) return shulekeeperUnavailable();
         const slip = await tx.tipsterSlip.findUnique({ where: { code }, include: { publication: true, profile: true } });
         if (slip?.status !== "published" || !slip.publication?.priceUgx || slip.profile.accountId === account.id
-          || await tx.tipsterSlipPurchase.findFirst({ where: { accountId: account.id, slipId: slip.id, status: { in: ["pending", "confirmed"] } } }))
+          || await tx.tipsterSlipPurchase.findFirst({ where: { accountId: account.id, slipId: slip.id, status: "confirmed" } }))
           return fail("This slip is unavailable for purchase.");
         return { ok: true, value: { quoteKey: slipQuote(account.id, slip.id, slip.publication.priceUgx) } };
       });

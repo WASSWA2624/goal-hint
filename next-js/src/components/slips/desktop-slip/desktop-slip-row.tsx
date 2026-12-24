@@ -46,7 +46,7 @@ export function DesktopSlipRow({ selection, tipsterSelection, locale, result, ma
         awayTeam={{ name: tipsterSelection.awayTeam, logoUrl: tipsterSelection.awayTeamLogoUrl }}
         competition={{ name: tipsterSelection.competition, country: tipsterSelection.competitionCountry,
           logoUrl: tipsterSelection.competitionLogoUrl, countryFlagUrl: tipsterSelection.competitionCountryFlagUrl }}
-        status={status} score={tipsterSelection.score} liveClock={tipsterSelection.liveClock ?? null} clockInBadge slipClock outcome={tipsterSelection.selectionResult as "correct" | "incorrect" | "pending" | "void"}
+        status={status} score={tipsterSelection.score} liveClock={tipsterSelection.liveClock ?? null} clockInBadge compactMatch={status === "live"} outcome={tipsterSelection.selectionResult as "correct" | "incorrect" | "pending" | "void"}
         market={<><span data-market-label data-row-market-label aria-hidden="true">{market}</span>
           <strong data-pick-label aria-hidden="true"><FittedCardText full={probability ? `${pick} (${probability})` : pick} /></strong></>}
         marketFamily={tipsterSelection.marketFamily} marketDescription={description} odds={odds} probabilityInMarket
@@ -74,7 +74,7 @@ export function DesktopSlipRow({ selection, tipsterSelection, locale, result, ma
       {...(position !== undefined ? { datePrefix: <SlipMatchNumber position={position} locale={locale} /> } : {})}
       homeTeam={selection.homeTeam} awayTeam={selection.awayTeam} competition={selection.competition}
       status={status} score={score} liveClock={state?.liveClock ?? null} outcome={state?.outcome ?? prediction.status}
-      clockInBadge={showLiveBadge} slipClock compactMatch={showLiveBadge}
+      clockInBadge={showLiveBadge} compactMatch={showLiveBadge}
       {...(status === "unknown" && !state && hasResult ? { matchState: "snapshot" } : {})}
       savedScore={hasResult && score !== null} preview={preview} marketFamily={selection.family} copyActions
       marketDescription={description}

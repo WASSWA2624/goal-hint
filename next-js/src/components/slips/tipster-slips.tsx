@@ -1,23 +1,20 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import styled from "styled-components";
-import { Button, SelectInput } from "@/components/ui/controls";
-import { DateStrip } from "@/components/match/feed-dates";
+import { Button } from "@/components/ui/controls";
 import { AppBrandBar } from "@/components/navigation/app-brand-bar";
 import { AppLoading } from "@/components/navigation/navigation-progress";
 import { overnightRefreshInterval } from "@/domain/best-slip-publication-hour";
-import { media } from "@/styles/theme";
 import { useMobileScreenRefresh } from "@/components/navigation/mobile-refresh";
 import { SearchBar } from "@/components/ui/search-bar";
 import { PerformanceSummary } from "@/components/performance/performance-summary";
 import { type ReportingDate } from "@/domain/calendar";
 import type { MatchFeedResponse } from "@/domain/match-feed";
 import type { TipsterId } from "@/domain/tipster-id";
-import { tipsterFeedCriteria, tipsterFeedPageSize, tipsterRating, type TipsterFeedStatus, type TipsterFilters } from "@/domain/tipster-feed";
+import { tipsterFeedCriteria, tipsterFeedPageSize, tipsterRating, type TipsterFeedSort, type TipsterFeedStatus, type TipsterFilters } from "@/domain/tipster-feed";
 import type { PerformanceSummaryCounts } from "@/domain/performance-summary";
 import type { BestSlipsResult } from "@/domain/best-slips";
-import type { BuiltSlip, SlipSelection } from "@/domain/slip-builder";
+import type { SlipSelection } from "@/domain/slip-builder";
 import type { SlipMatchState } from "@/domain/slip-match-state";
 import { publicBestSlipPath } from "@/domain/public-best-slip";
 import { CriteriaPanel, SlipList, SlipStack } from "./slip-styles";
@@ -29,7 +26,7 @@ import { getMemberSessionSnapshot, getServerMemberSessionSnapshot, subscribeMemb
 import { useOrdinarySlipView } from "./use-ordinary-slip-view";
 import { useGoalHintCodeCounts } from "./goal-hint-code-actions";
 import { SlipMatchRefreshProvider } from "./slip-match-refresh";
-import type { BestSlipsBrowseBand } from "@/domain/best-slip-odds-bands";
+import type { BestSlipsBrowseFilterBand } from "@/domain/best-slip-odds-bands";
 import { resolveBestSlipsDates, type BestSlipsPeriod } from "@/domain/best-slips-query";
 import type { TipsterSlipSelectionView } from "@/domain/tipster-slips";
 
@@ -37,7 +34,7 @@ type TipsterResult = { today: ReportingDate; leagues: MatchFeedResponse["leagues
 type Result = { today: ReportingDate; leagues: MatchFeedResponse["leagues"]; slips: TipsterCardData[]; statistics: PerformanceSummaryCounts;
   nextCursor: string | null; signedIn: boolean; bestPage: number; bestHasMore: boolean; bestEntitled: boolean; wonFirst: boolean };
 
-const defaultBand: BestSlipsBrowseBand = "2-5";
+const defaultBand: BestSlipsBrowseFilterBand = "all";
 
 function tipsterSelection(selection: SlipSelection, states: readonly SlipMatchState[] = []): TipsterSlipSelectionView {
   const state = states.find(item => item.fixtureId === selection.fixtureId && item.family === selection.family && item.selection === selection.selection);
@@ -73,7 +70,7 @@ function goalHintCards(result: BestSlipsResult, locale: string): TipsterCardData
 }
 
 function bestSlipsParameters(period: BestSlipsPeriod, dates: { from: ReportingDate; to: ReportingDate } | null | undefined, status: TipsterFeedStatus,
-  filters: TipsterFilters, oddsBand: BestSlipsBrowseBand, page = 1) {
+  filters: TipsterFilters, oddsBand: BestSlipsBrowseFilterBand, page = 1) {
   const params = new URLSearchParams({ period, status, oddsBand, page: String(page) });
   if (period === "custom" && dates) { params.set("from", dates.from); params.set("to", dates.to); }
   if (filters.probabilityMin !== undefined) params.set("probMin", String(filters.probabilityMin));
@@ -101,35 +98,18 @@ function compareUnifiedSlips(left: TipsterCardData, right: TipsterCardData, wonF
     || right.publishedAt.localeCompare(left.publishedAt) || left.code.localeCompare(right.code);
 }
 
-const SortControl = styled.div`
-  min-inline-size: 0;
-  select, option { white-space: nowrap; }
-`;
-const BrowseControls = styled.div`
-  display: flex; flex-wrap: wrap; min-inline-size: 0; gap: var(--gh-spacing-1_5);
-  > * { min-inline-size: 0; flex: 1 1 9rem; }
-`;
-
-const TipsterControls = styled(FiltersPanel)`
-  && [data-compact-date-controls] { grid-template-columns: minmax(0, 1fr) auto; }
-  ${media.desktop} {
-    [data-compact-date-controls] { gap: var(--gh-spacing-1_5); }
-    && [data-compact-date-controls] > [data-date-strip-leading] { margin-block-start: 0; }
-  }
-`;
-
 export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBestPage = 1, initialBand = defaultBand, initialPeriod = "today", locale, today }: {
   initial: ReturnType<typeof tipsterFeedCriteria>;
-  initialCode?: string; initialTipsterId?: TipsterId; initialBestPage?: number; initialBand?: BestSlipsBrowseBand;
+  initialCode?: string; initialTipsterId?: TipsterId; initialBestPage?: number; initialBand?: BestSlipsBrowseFilterBand;
   initialPeriod?: BestSlipsPeriod; locale: string; today: ReportingDate;
 }) {
   const [query, setQuery] = useState(initialTipsterId ?? initial.query), [search, setSearch] = useState(initialTipsterId ?? initial.query);
   const [period, setPeriod] = useState<BestSlipsPeriod>(initialPeriod), [dates, setDates] = useState(initial.dates);
-  const [oddsBand, setOddsBand] = useState<BestSlipsBrowseBand>(initialBand);
+  const [oddsBand, setOddsBand] = useState<BestSlipsBrowseFilterBand>(initialBand);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [unavailable, setUnavailable] = useState<string | null>(null);
   const loaded = useRef({ parameters: "", tipsterCount: 0, bestPage: 0 });
-  const [sort, setSort] = useState<string>(initial.sort), [status, setStatus] = useState<TipsterFeedStatus>(initial.status);
+  const [sort, setSort] = useState<TipsterFeedSort>(initial.sort), [status, setStatus] = useState<TipsterFeedStatus>(initial.status);
   const [filters, setFilters] = useState<TipsterFilters>(initial.filters), [filterOpen, setFilterOpen] = useState(false);
   const [result, setResult] = useState<{ identity: string; data: Result } | null>(null);
   const [sharedResult, setShared] = useState<{ identity: string; code: string; data: TipsterCardData } | null>(null);
@@ -143,7 +123,8 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
   const ordinary = useOrdinarySlipView();
   const page = result?.identity === identity ? result.data : null;
   const shared = sharedResult?.identity === identity && sharedResult.code === initialCode ? sharedResult.data : null;
-  const filterCount = Object.values(filters).filter(value => value !== undefined).length + Number(status !== "all");
+  const filterCount = Object.values(filters).filter(value => value !== undefined).length + Number(status !== "all")
+    + Number(period !== "today") + Number(sort !== "live-first") + Number(oddsBand !== "all");
   const activeDates = useMemo((): { from: ReportingDate; to: ReportingDate } | null | undefined => {
     if (period === "today") return undefined;
     if (period === "all") return null;
@@ -314,46 +295,22 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
     focusTarget.current?.scrollIntoView({ block: "center" });
   }, [target]);
   useMobileScreenRefresh({ refresh, blocked: pending || appending });
-  const day = page?.today ?? today;
-  const browseControls = <BrowseControls>
-    <SortControl><SelectInput label="Slip dates" fitOptions value={period} onChange={event => {
-      const next = event.target.value as BestSlipsPeriod;
-      if (next === "custom" && (!dates || dates === null)) setDates({ from: day, to: day });
-      setPeriod(next);
-    }}>
-      <option value="today">Today</option><option value="yesterday">Yesterday</option><option value="tomorrow">Tomorrow</option>
-      <option value="last3">Last 3 days</option><option value="last7">Last 7 days</option><option value="last30">Last 30 days</option>
-      <option value="next3">Next 3 days</option><option value="next7">Next 7 days</option><option value="next30">Next 30 days</option>
-      <option value="all">All dates</option><option value="custom">Custom range</option>
-    </SelectInput></SortControl>
-    <SortControl><SelectInput label="Sort slips" fitOptions value={sort} onChange={event => setSort(event.target.value)}>
-      <option value="live-first">Status and tipster rank</option><option value="recent">Most recent</option>
-      <option value="win-rate">Tipster win rate</option><option value="price-low">Price: low to high</option>
-      <option value="highest-odds">Highest odds</option>
-    </SelectInput></SortControl>
-    <SortControl><SelectInput label="Goal Hint odds" fitOptions value={oddsBand} onChange={event => setOddsBand(event.target.value as BestSlipsBrowseBand)}>
-      <option value="2-5">2–5</option><option value="5-10">5–10</option><option value="10-20">10–20</option>
-      <option value="20-50">20–50</option><option value="above-50">Above 50</option>
-    </SelectInput></SortControl>
-  </BrowseControls>;
   const searchBar = <SearchBar label="Search tipster or slip" value={query} onChange={event => setQuery(event.target.value)}
     submitLabel="Search" onSearch={() => { if (query === search) refresh(); else setSearch(query); }}
     filters={{ label: "Filters", dialogId, open: filterOpen, onOpen: () => setFilterOpen(true), count: filterCount, showLabel: true }} />;
   return <SlipStack data-unified-slips data-best-slips-page aria-busy={pending || appending || undefined}>
     <AppBrandBar locale={locale} />
     <AppLoading active={pending || appending} />
-    <TipsterControls aria-label="Tipster slips filters">
+    <FiltersPanel aria-label="Tipster slips filters">
       <PerformanceSummary locale={locale} kind="slips" counts={page?.statistics ?? null} compactHeader showHeader={false} slipBrowseRates={ordinary}
         showPricedFallbacks={false} showCoverage={false} activeResult={status === "all" ? undefined : status}
         onResult={result => setStatus(result ?? "all")} />
-      <DateStrip locale={locale} today={day} from={activeDates === undefined ? day : activeDates?.from ?? null}
-        to={activeDates === undefined ? day : activeDates?.to ?? null} compactControls flexLeading
-        label="Match kick-off dates" onDatesChange={(from, to) => { setDates({ from, to }); setPeriod("custom"); }} onClearDates={() => setPeriod("all")}
-        leadingControl={browseControls} filters={null} />
       {searchBar}
-    </TipsterControls>
-    {filterOpen && <TipsterFeedFilters id={dialogId} leagues={page?.leagues ?? []} locale={locale} value={filters} status={status} onClose={() => setFilterOpen(false)}
-      onApply={(value, nextStatus) => { setFilters(value); setStatus(nextStatus); setFilterOpen(false); }} />}
+    </FiltersPanel>
+    {filterOpen && <TipsterFeedFilters id={dialogId} leagues={page?.leagues ?? []} locale={locale} today={page?.today ?? today} value={filters} status={status}
+      period={period} dates={dates} sort={sort} oddsBand={oddsBand} onClose={() => setFilterOpen(false)}
+      onApply={(value, nextStatus, browse) => { setFilters(value); setStatus(nextStatus); setPeriod(browse.period); setDates(browse.dates);
+        setSort(browse.sort); setOddsBand(browse.oddsBand); setFilterOpen(false); }} />}
     {initialCode && unavailable === initialCode && <CriteriaPanel role="alert">This shared slip is unavailable.</CriteriaPanel>}
     {error && <CriteriaPanel role="alert"><p>{error}</p><Button type="button" variant="secondary" onClick={refresh}>Retry</Button></CriteriaPanel>}
     {visible.length > 0 && <SlipMatchRefreshProvider slips={watchedSlips} initialStates={initialStates}

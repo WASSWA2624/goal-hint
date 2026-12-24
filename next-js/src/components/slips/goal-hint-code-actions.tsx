@@ -38,14 +38,14 @@ export function GoalHintCodeAction({ id, locale, admin }: { id: string; locale: 
     setLoading(true); setError(null);
     try {
       const response = await fetch(api + "?slip=" + encodeURIComponent(id), { cache: "no-store" });
-      if (!response.ok) throw new Error("Slip codes are unavailable.");
+      if (!response.ok) throw new Error("Booking codes are unavailable.");
       const result = await response.json() as { codes: SlipBookmakerCodeView[] };
       setCodes(result.codes);
-    } catch (issue) { setError(issue instanceof Error ? issue.message : "Slip codes are unavailable."); }
+    } catch (issue) { setError(issue instanceof Error ? issue.message : "Booking codes are unavailable."); }
     finally { setLoading(false); }
   }
   return <Actions aria-busy={loading || undefined}><AppLoading active={loading} /><Button variant="secondary" type="button" aria-label={admin ? manageCodesLabel : undefined} disabled={loading} onClick={() => void open()}>
-    {admin ? "Betting Company Codes" : "Copy Slip Codes"}</Button>{error && <small role="alert">{error}</small>}
+    {admin ? "Booking Codes" : "Copy Booking Codes"}</Button>{error && <small role="alert">{error}</small>}
     {codes && <SlipBookmakerCodesDialog initial={codes} locale={locale} onClose={() => setCodes(null)}
       {...(admin && { onSave: async (entries: SlipBookmakerCodeView[]) => {
         const response = await fetch("/api/admin/bookmakers", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" },

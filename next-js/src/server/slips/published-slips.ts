@@ -1,16 +1,16 @@
 import "server-only";
 
-import { compareSlipProgress, slipKickoffPriority, type SlipKickoffRank } from "../../domain/slip-kickoff-order.ts";
+import { compareSlipProgress, isPostponedOrDelayedOnlyPendingSlip, slipKickoffPriority, type SlipKickoffRank } from "../../domain/slip-kickoff-order.ts";
 
 import { z } from "zod";
 import { getReportingDate, getReportingDayBounds, parseReportingDate, utcInstantFromEpochMilliseconds, validateReportingDateRange } from "../../domain/calendar.ts";
 import { bestSlipCombinationIdentity, bestSlipDailyCriteria, bestSlipExactTotal, bestSlipView, compareBestSlips, jointSlipProbability, qualifiedJointModel,
   scheduledBestSlipCriteria, type BestSlip, type BestSlipView, type BestSlipsResult, type JointSlipModel } from "../../domain/best-slips.ts";
 import { bestSlipBandRank, bestSlipExactRange, bestSlipOddsBands, bestSlipBandLimit, bestSlipOddsBandFor,
-  bestSlipBrowseBandFor, bestSlipBrowseBandForExactTotal, bestSlipBrowsePublicationBands, bestSlipBrowseStorageBands,
+  bestSlipBrowseBandFor, bestSlipBrowseBandForExactTotal, bestSlipBrowsePublicationBands, bestSlipBrowseStorageBands, bestSlipsBrowseBands,
   bestSlipPublicationBands, bestSlipPublicRank,
   dailyBestSlipBandLimit, defaultBestSlipOddsBand, defaultBestSlipsBrowseBand, maximumBestSlipLocalRank, maximumBestSlipPublicRank, scheduledBestSlipRange,
-  type BestSlipOddsBand, type BestSlipsBrowseBand } from "../../domain/best-slip-odds-bands.ts";
+  type BestSlipOddsBand, type BestSlipsBrowseFilterBand, type BestSlipsBrowseBand } from "../../domain/best-slip-odds-bands.ts";
 import { bestSlipsQueryRules, matchesBestSlipsRanges, matchesBestSlipsStatus, parseBestSlipsCursor, parseBestSlipsQuery, parseBestSlipsWindow,
   resolveBestSlipsDates, serializeBestSlipsQuery, type BestSlipsQuery, type BestSlipsWindow } from "../../domain/best-slips-query.ts";
 import type { ReportingDate } from "../../domain/calendar.ts";
@@ -724,7 +724,10 @@ export function createPublishedSlips(database: DatabaseRuntime, {
           outcome: ReturnType<typeof slipSnapshotOutcome>; status: ReturnType<typeof slipSnapshotStatus>; completed: boolean })[] = [];
         const { pageSize } = bestSlipsQueryRules, offset = (query.page - 1) * pageSize;
         for await (const entries of readOrderedBrowseBandPages(tx, parents, batches, requestedBand, legacyDailyOrder && !kickoffOrder)) {
-          if (allDates) scannedThrough = parseReportingDate(entries.at(-1)!.parent.day);
+          if (allDates) {
+            const throughDay = parseReportingDate(entries.at(-1)!.parent.day);
+            if (scannedThrough === null || throughDay < scannedThrough) scannedThrough = throughDay;
+          }
           const ordered = entries.filter(({ row, snapshot, publishedAt }) => {
             if (earlier && publishedAt < earlier.start && !earlier.ids.has(row.id)) return false;
             if (seen.has(row.id)) return false;
@@ -757,6 +760,14 @@ export function createPublishedSlips(database: DatabaseRuntime, {
             const category = slipStatusCategory(status);
             statistics.total++; statistics[category]++;
             if (!matchesBestSlipsStatus(category, query.status)) continue;
+            if (query.status === "all" && category === "pending") {
+              const states = slipMatchStatesFromResults(snapshot.slip.selections, slipResults);
+              const stateByFixture = new Map(states.map(state => [state.fixtureId, state]));
+              if (isPostponedOrDelayedOnlyPendingSlip(snapshot.slip.selections.map(selection => {
+                const state = stateByFixture.get(selection.fixtureId);
+                return { status: state?.status ?? "unknown", kickoff: selection.kickoffAt, outcome: state?.outcome ?? "pending" };
+              }), asOf)) continue;
+            }
             if (kickoffOrder) {
               const won = category === "won";
               if (allDates && (archivePhase === "won" && !won || archivePhase === "rest" && won)) continue;
@@ -935,7 +946,11 @@ async function* readOrderedBandPages(tx: Prisma.TransactionClient, parents: Read
 
 /** Browse buckets classify persisted slips by their quoted total, without changing publication IDs or ranks. */
 async function* readOrderedBrowseBandPages(tx: Prisma.TransactionClient, parents: ReadonlyMap<string, Publication>,
-  batches: ReadonlyMap<string, readonly AppendBatch[]>, band: BestSlipsBrowseBand, sortByProbability: boolean) {
+  batches: ReadonlyMap<string, readonly AppendBatch[]>, band: BestSlipsBrowseFilterBand, sortByProbability: boolean): AsyncGenerator<PublishedSlipEntry[], void, unknown> {
+  if (band === "all") {
+    for (const browseBand of bestSlipsBrowseBands) yield* readOrderedBrowseBandPages(tx, parents, batches, browseBand.id, sortByProbability);
+    return;
+  }
   const sourceBands = bestSlipBrowsePublicationBands(band);
   const days = new Map<string, Map<string, Publication>>();
   for (const [id, parent] of parents) {

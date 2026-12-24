@@ -5,6 +5,18 @@ import type { SlipStatus } from "./slip-status.ts";
 type Leg = { status: string; kickoff: number | null; finalAt?: number | undefined };
 type Result = Exclude<SlipStatus, "in-progress" | "not-started">;
 
+/** Hide a pending slip from the unfiltered feed when only postponed or delayed legs remain. */
+export function isPostponedOrDelayedOnlyPendingSlip(legs: readonly Readonly<{ status: string; kickoff: number | null; outcome: string }>[], asOf: number) {
+  let concluded = 0, deferred = 0;
+  for (const leg of legs) {
+    if (leg.outcome !== "pending") { concluded++; continue; }
+    if (leg.status === "postponed" || ((leg.status === "scheduled" || leg.status === "unknown")
+      && leg.kickoff !== null && leg.kickoff <= asOf)) { deferred++; continue; }
+    return false;
+  }
+  return concluded > 0 && deferred > 0;
+}
+
 /** Settlement takes precedence. A passed kickoff is never evidence of play. */
 export function slipProgress(outcome: Result, fixtures: readonly Leg[], asOf: number) {
   let live = Infinity, upcoming = Infinity, next = Infinity, settled = 0;

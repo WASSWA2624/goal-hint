@@ -110,7 +110,7 @@ function StandardCleanLedgerSelection({ selection, locale, result, matchStates, 
         <FeaturedProbability value={formatSlipProbability(selection.probability, m)} confidence={selection.confidence} messages={m} parenthesized /></>}
       odds={<span data-ledger-field="odds" data-leg-odds><span data-number-label>{m.text("slips.odds")}: </span><strong><SlipSelectionOdds selection={selection} /></strong></span>} />
     <span data-result data-stack-result data-mobile-result id={`${id}-result`}>
-      <MatchStatus slipClock status={status} outcome={outcome} messages={m} snapshot={!state && !!savedResult} liveClock={clock ?? null} />
+      <MatchStatus status={status} outcome={outcome} messages={m} snapshot={!state && !!savedResult} liveClock={clock ?? null} compactMatch={status === "live"} />
     </span>
     {analysisLinks && <Link data-match-analysis-link prefetch={false}
       href={matchHref(selection.fixtureId, canonicalMatchSlug(selection.homeTeam.name, selection.awayTeam.name), locale)}
@@ -163,8 +163,8 @@ function TipsterCleanLedgerSelection({ selection, locale, position, selectionAct
         </Scoreline> : undefined} />
       <MobileMatchPrediction id={`${rowId}-pick`} title={description} description={description} market={market} pick={pick}
         odds={<span data-ledger-field="odds" data-leg-odds><span data-number-label>Odds: </span><strong>{odds}</strong></span>} />
-      <span data-result data-stack-result data-mobile-result><MatchStatus slipClock liveClock={selection.liveClock ?? null} status={status} outcome={selection.selectionResult as "correct" | "incorrect" | "pending" | "void"}
-        messages={m} /></span>
+      <span data-result data-stack-result data-mobile-result><MatchStatus liveClock={selection.liveClock ?? null} status={status} outcome={selection.selectionResult as "correct" | "incorrect" | "pending" | "void"}
+        messages={m} compactMatch={status === "live"} /></span>
     </CleanLedgerRow>
     {selectionAction && <div data-selection-copy>{selectionAction}</div>}
   </li>;

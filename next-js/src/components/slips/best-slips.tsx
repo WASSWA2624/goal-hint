@@ -42,7 +42,8 @@ export function BestSlips({ result, locale, signedIn = false, initialRead = fals
     return params.toString();
   }, [content.slips]);
   const booking = useGoalHintCodeCounts(codeIds, browse.entitled);
-  const oddsRange = bestSlipsBrowseBand(browse.displayQuery.oddsBand ?? defaultBestSlipsBrowseBand).label, listWindow = content.browse;
+  const oddsRange = browse.displayQuery.oddsBand === "all" ? "All odds bands"
+    : bestSlipsBrowseBand(browse.displayQuery.oddsBand ?? defaultBestSlipsBrowseBand).label, listWindow = content.browse;
   const searchContinues = listWindow?.total === null && browse.hasMore;
   const pageOutOfBounds = listWindow?.total != null && listWindow.query.page > 1
     && (listWindow.query.page - 1) * listWindow.pageSize >= listWindow.total;

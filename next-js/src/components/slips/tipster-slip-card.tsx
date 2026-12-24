@@ -31,6 +31,7 @@ import { UnlockButton } from "@/components/members/prediction-unlock";
 import { GoalHintCodeAction } from "./goal-hint-code-actions";
 import { SlipMatchNumber } from "./slip-match-number";
 import { useRefreshedSlipMatchStates } from "./slip-match-refresh";
+import { BrandMark } from "@/components/ui/brand";
 
 export type TipsterCardData = {
   source?: "tipster" | "goalhint";
@@ -65,6 +66,11 @@ const Header = styled.div`
   display: grid; min-inline-size: 0; gap: var(--gh-spacing-0_5); padding: var(--gh-spacing-1_5);
   strong { overflow-wrap: anywhere; }
 `;
+const SystemIdentity = styled.div`
+  display: flex; align-items: center; gap: var(--gh-spacing-1); min-inline-size: 0;
+  > span { padding: 0; }
+  img { inline-size: var(--gh-size-6); block-size: var(--gh-size-6); }
+`;
 const Performance = styled.div`
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--gh-spacing-0_5) var(--gh-spacing-2);
   color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-caption);
@@ -86,6 +92,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
   const desktop = useDesktopLayout();
   const [detail, setDetail] = useState<Detail | null>(null), [expanded, setExpanded] = useState(restoreOpen || target);
   const [payment, setPayment] = useState(false), [codes, setCodes] = useState<"copy" | "manage" | null>(null);
+  const [startingNewPayment, setStartingNewPayment] = useState(false);
   const [resume, setResume] = useState<string | null>(null);
   const [methods, setMethods] = useState<string[]>([]);
   const [challenge, setChallenge] = useState<{ id: string; key: string; phone: string } | null>(null);
@@ -140,11 +147,11 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
     const fresh = await loadDetail();
     if (fresh && !fresh.locked && (mode === "copy" ? fresh.codes?.length : fresh.canManageCodes)) setCodes(mode);
   }
-  async function openPayment() {
+  async function openPayment(startNew = false) {
     setError(null);
     setChallenge(null);
     setResume(null);
-    if (card.paymentStatus === "pending") { setPayment(true); return; }
+    if (card.paymentStatus === "pending" && !startNew) { setStartingNewPayment(false); setPayment(true); return; }
     setBusy(true);
     try {
       const response = await fetch("/api/account/tipster?scope=payment-options", { cache: "no-store" });
@@ -154,6 +161,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
         options.cardAvailable && "card"].filter(Boolean);
       setMethods(available);
       setPayer(available[0] ?? "");
+      setStartingNewPayment(true);
       setPayment(true);
     } catch { setError("Payment options are temporarily unavailable."); }
     finally { setBusy(false); }
@@ -172,6 +180,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
       }
       const result = await postAction({ action: "buy-slip", code: slip.code, requestKey, payerRoute: payer,
         ...(challenge && { challengeId: challenge.id, otp: fields.get("otp") }), confirmed: fields.get("confirm") === "on" });
+      setStartingNewPayment(false);
       if (result.checkoutUrl && validFlutterwaveCheckoutUrl(result.checkoutUrl)) { window.location.assign(result.checkoutUrl); return; }
       const fresh = await loadDetail();
       if (fresh && !fresh.locked) { setPayment(false); toggle(true); onRefresh(); }
@@ -191,7 +200,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
   }
 
   const bookingCount = card.locked ? 0 : card.codeCount ?? detail?.codes?.length ?? 0;
-  const review = card.paymentStatus === "pending";
+  const review = card.paymentStatus === "pending" && !startingNewPayment;
   const messages = createMessages(locale);
   const action = systemGenerated && card.locked
     ? <UnlockButton locale={locale} signedIn={signedIn} returnTo={shareHref} target="slip" compact />
@@ -200,8 +209,8 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
       <LockIcon />{review ? "Payment Under Review" : "Unlock Slip – " + money(card.priceUgx)}</Button>
       : <ButtonLink data-slip-login={card.priceUgx ? "" : undefined} href={memberAuthPath("login", shareHref)}><LockIcon />{messages.text(card.priceUgx
         ? "paywall.signInToUnlock.slip" : "tipsterSlips.loginToViewFree")}</ButtonLink>
-    : card.canManageCodes ? <Button type="button" variant="secondary" aria-label={manageCodesLabel} disabled={loading} onClick={() => void openCodes("manage")}>Betting Company Codes</Button>
-      : bookingCount > 0 ? <Button type="button" variant="secondary" disabled={loading} onClick={() => void openCodes("copy")}>Copy Slip Codes</Button> : null;
+    : card.canManageCodes ? <Button type="button" variant="secondary" aria-label={manageCodesLabel} disabled={loading} onClick={() => void openCodes("manage")}>Booking Codes</Button>
+      : bookingCount > 0 ? <Button type="button" variant="secondary" disabled={loading} onClick={() => void openCodes("copy")}>Copy Booking Codes</Button> : null;
   const { performance } = card;
   const codeAction = systemGenerated && !card.locked && card.goalHintId && ((card.codeCount || 0) > 0 || card.codeAdmin)
     ? <GoalHintCodeAction id={card.goalHintId} locale={locale} admin={card.codeAdmin === true} /> : null;
@@ -214,7 +223,8 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
       collapsible={!card.locked || systemGenerated && !!card.preview?.length} expanded={expanded}
       ordinaryTipster={ordinary}
       onExpandedChange={toggle} headerAction={card.shareable ? <SlipShareAction publicHref={shareHref} locale={locale} iconOnly={!desktop} /> : null}
-      leadingContent={<Header><strong>{systemGenerated ? "Goal Hint" : `${card.tipsterCode} - ${card.tipsterNickname}`}</strong>
+      leadingContent={<Header>{systemGenerated ? <SystemIdentity><BrandMark alt="" /><strong>Goal Hint</strong></SystemIdentity>
+        : <strong>{`${card.tipsterCode} - ${card.tipsterNickname}`}</strong>}
         <Performance aria-label={systemGenerated ? "Goal Hint slip performance" : "Tipster performance over the last 30 days"}>
           {!systemGenerated && <span><CalendarIcon /><time dateTime={card.joinedAt}>{time.format(new Date(card.joinedAt))}</time></span>}
           <span><StarIcon />{performance.rating === null ? "No rating" : performance.rating.toFixed(1) + "/10"}</span>
@@ -245,6 +255,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
       {review ? <Stack $gap="sm"><p role="status">Waiting for provider confirmation.</p>
         {resume && <Button type="button" disabled={busy} onClick={() => window.location.assign(resume)}>Resume payment</Button>}
         <Button type="button" disabled={busy} onClick={() => void checkPayment()}>{busy ? "Checking…" : "Check payment status"}</Button>
+        <Button type="button" variant="secondary" disabled={busy} onClick={() => void openPayment(true)}>Start another payment</Button>
       </Stack> : !methods.length ? <p role="status">This UGX slip is unavailable for your registered number or payment method.</p> : <form onSubmit={buy}><Stack $gap="sm">
         {challenge ? <>
           <TextInput name="otp" label={`SMS code for phone ${challenge.phone}`} inputMode="numeric" autoComplete="one-time-code" required />

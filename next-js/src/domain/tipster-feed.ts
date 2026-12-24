@@ -6,6 +6,7 @@ import { tipsterPerformanceRangeDays } from "./tipster-performance-window.ts";
 export const tipsterFeedPageSize = 20;
 export const tipsterFiltersMaximumLength = 3000;
 export const tipsterFeedSorts = ["live-first", "recent", "win-rate", "price-low", "highest-odds"] as const;
+export type TipsterFeedSort = typeof tipsterFeedSorts[number];
 export const tipsterFeedStatuses = ["all", "won", "lost", "pending", "void", "cancelled"] as const;
 export type TipsterFeedStatus = typeof tipsterFeedStatuses[number];
 

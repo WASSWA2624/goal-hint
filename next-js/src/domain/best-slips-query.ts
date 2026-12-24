@@ -3,7 +3,7 @@ import { addReportingDays, parseReportingDate, validateReportingDateRange, type 
 import { matchesPredictionResult, predictionResultFilters, type PredictionResult } from "./performance-summary.ts";
 import { slipPageSize } from "./slip-pagination.ts";
 import { formatProbabilityValue, parseProbabilityValue } from "./feed-query.ts";
-import { bestSlipsBrowseBands, defaultBestSlipsBrowseBand, parseBestSlipPublicRank, type BestSlipsBrowseBand } from "./best-slip-odds-bands.ts";
+import { bestSlipsBrowseBands, defaultBestSlipsBrowseBand, parseBestSlipPublicRank, type BestSlipsBrowseFilterBand } from "./best-slip-odds-bands.ts";
 
 export const bestSlipsPeriods = ["today", "yesterday", "tomorrow", "last3", "last7", "last30", "next3", "next7", "next30", "all", "custom"] as const;
 export const bestSlipsStatuses = ["all", ...predictionResultFilters] as const;
@@ -14,7 +14,7 @@ export function matchesBestSlipsStatus(result: PredictionResult, filter: BestSli
 }
 export const bestSlipsQueryRules = Object.freeze({ maximumDays: 366, pageSize: slipPageSize, scanDays: 31, maximumPage: 9999, maximumWindowPages: 6 });
 export type BestSlipsQuery = Readonly<{
-  period: BestSlipsPeriod; status: BestSlipsStatus; oddsBand?: BestSlipsBrowseBand; from?: ReportingDate; to?: ReportingDate;
+  period: BestSlipsPeriod; status: BestSlipsStatus; oddsBand?: BestSlipsBrowseFilterBand; from?: ReportingDate; to?: ReportingDate;
   probMin?: number; probMax?: number; matchesMin?: number; matchesMax?: number;
   page: number; cursor?: string; summary?: "yesterday";
 }>;
@@ -121,7 +121,7 @@ export function parseBestSlipsQuery(input: URLSearchParams | Readonly<Record<str
   const rawOddsBand = value("oddsBand") ?? defaultBestSlipsBrowseBand;
   const oddsBand = rawOddsBand === "1.5-5" ? "2-5"
     : rawOddsBand === "50-100" || rawOddsBand === "100-200" ? "above-50" : rawOddsBand;
-  if (!bestSlipsBrowseBands.some(band => band.id === oddsBand)) return fail("invalid-query");
+  if (oddsBand !== "all" && !bestSlipsBrowseBands.some(band => band.id === oddsBand)) return fail("invalid-query");
   if (summary !== undefined && summary !== "yesterday") return fail("invalid-query");
   const page = Number(pageValue), cursor = value("cursor");
   if (page > bestSlipsQueryRules.maximumPage || cursor !== undefined && period !== "all") return fail("invalid-query");
@@ -139,7 +139,7 @@ export function parseBestSlipsQuery(input: URLSearchParams | Readonly<Record<str
     || (ranges.matchesMin ?? 1) > (ranges.matchesMax ?? Number.MAX_SAFE_INTEGER)) return fail("invalid-range");
   const scope = { period: period as BestSlipsPeriod, ...(dates?.from && dates.to ? { from: dates.from, to: dates.to } : {}) };
   const query: BestSlipsQuery = { ...scope, status: status === undefined ? defaultBestSlipsStatus(scope, today) : status as BestSlipsStatus,
-    oddsBand: oddsBand as BestSlipsBrowseBand, page, ...ranges,
+    oddsBand: oddsBand as BestSlipsBrowseFilterBand, page, ...ranges,
     ...(cursor === undefined ? {} : { cursor }), ...(summary ? { summary } : {}) };
   resolveBestSlipsDates(query, today);
   return query;

@@ -75,7 +75,9 @@ test('authorized Tipster details use the original numbered slip-row components w
   assert.match(mobileTipster, /data-leg-odds/u, 'mobile Tipster selections continue to show their stored odds');
   assert.match(detail, /<SlipCardSummary[^>]*averageProbability=\{average\}/u);
   assert.match(detail, /headerAction=\{card\.shareable \? <SlipShareAction publicHref=\{shareHref\}/u);
-  assert.match(detail, /expanded && !card\.locked && detail\?\.selections/u);
+  assert.match(detail, /expanded && !card\.locked && \(systemGenerated \? slip\.selections : detail\?\.selections\)/u);
+  assert.match(detail, /<BrandMark alt=""\s*\/>/u, 'system-generated slips show the adaptive app mark');
+  assert.match(detail, /Start another payment/u, 'a pending purchase retains status review and a separate payment action');
   assert.doesNotMatch(row, /SlipShareAction|Share this slip/u);
 });
 
@@ -139,10 +141,12 @@ test('Tipster feed ranks older live slips before slicing, counts the cohort and 
     publication: { publishedAt: new Date(now - (id + 1) * 86400000), totalOdds: 3, priceUgx: 500, selectionCount: id === 21 ? 2 : 1 },
   }));
   const legs = rows.map(({ id }) => ({ slipId: id, fixtureId: id, marketFamily: 'match-result', outcome: 'home-win',
-    probability: 0.72, fixture: { status: 'scheduled', kickoff: new Date(now + 3600000) } }));
-  legs.push({ ...legs[21], fixtureId: 'live', fixture: { status: 'live', kickoff: new Date(now - 120000) } });
+    probability: 0.72, competition: 'League', homeTeam: 'Home', awayTeam: 'Away', oddsDecimal: '2.00',
+    fixture: { status: 'scheduled', kickoff: new Date(now + 3600000), season: { competition: { id: 'league', country: 'UG' } } } }));
+  legs.push({ ...legs[21], fixtureId: 'live', fixture: { status: 'live', kickoff: new Date(now - 120000), season: { competition: { id: 'league', country: 'UG' } } } });
   const tx = {
     tipsterSettings: { findUnique: async () => ({ freeAccessPolicy: 'public' }) },
+    tipsterSlipBookmakerCode: { findMany: async () => [] },
     tipsterSlip: { findMany: async input => {
       if (input.where.profileId) return [];
       where = input.where.publication.is;
@@ -162,8 +166,9 @@ test('Tipster feed ranks older live slips before slicing, counts the cohort and 
   assert.ok(!('selections' in first.slips[0]));
   const more = await service.publicFeed({ cursor: first.nextCursor });
   assert.equal(new Set([...first.slips, ...more.slips].map(item => item.code)).size, 22);
-  assert.equal((await service.publicFeed({ sort: 'recent' })).slips[0].code, rows[0].code);
-  legs[21].fixture = { status: 'finished-regulation', regulationHome: 0, regulationAway: 1, regulationVerifiedAt: new Date(now) };
+  assert.equal((await service.publicFeed({ sort: 'recent' })).slips[0].code, rows[21].code,
+    'the selected sort stays within the in-progress category before upcoming slips');
+  legs[21].fixture = { ...legs[21].fixture, status: 'finished-regulation', regulationHome: 0, regulationAway: 1, regulationVerifiedAt: new Date(now) };
   const today = await service.publicFeed({ limit: 40 });
   assert.equal(today.statistics.total, 21);
   assert.equal(today.statistics.lost, 0);

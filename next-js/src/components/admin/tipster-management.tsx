@@ -225,9 +225,9 @@ export function TipsterSlipManagement({ id }: { id?: string }) {
     {focused && <FactList>
       <Fact label="Slip status">{actionLabel(focused.status)}</Fact><Fact label="Purchase records">{focused._count.purchases}</Fact>
       {focused.moderationReason && <Fact label="Moderation reason">{focused.moderationReason}</Fact>}
-      {focused.publication && <Fact label="Bookmaker codes"><Button type="button" variant="secondary" onClick={() => void readTipsterSlip(focused.code)
+      {focused.publication && <Fact label="Booking codes"><Button type="button" variant="secondary" onClick={() => void readTipsterSlip(focused.code)
         .then(value => { setDetail(value); setCodeDialog(true); }).catch(issue => setError(issue instanceof Error ? issue.message : "Unable to open slip."))}>
-        Manage Bookmaker Codes</Button></Fact>}
+        Manage Booking Codes</Button></Fact>}
     </FactList>}
     {operation && <TipsterActionDialog operation={operation} onClose={() => setOperation(null)} onDone={refresh} />}
     {codeDialog && focused && detail && <SlipBookmakerCodesDialog initial={detail.codes ?? []} locale="en" onClose={() => setCodeDialog(false)}

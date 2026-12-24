@@ -55,12 +55,12 @@ export function useBookmakerOptions(search: string, active: boolean) {
 
 function CopyBookmakerCode({ entry }: { entry: SlipBookmakerCodeView }) {
   const { copy, status } = useCopyFeedback(entry.code, 2_000);
-  return <Button type="button" variant="secondary" aria-label={`Copy ${entry.name} code`} onClick={() => void copy()}>
+  return <Button type="button" variant="secondary" aria-label={`Copy ${entry.name} booking code`} onClick={() => void copy()}>
     <CopyIcon /> <span role={status ? "status" : undefined}>{status === "copied" ? "Copied" : status === "failed" ? "Copy failed" : "Copy"}</span>
   </Button>;
 }
 
-export const manageCodesLabel = "Manage Betting Company Codes";
+export const manageCodesLabel = "Manage Booking Codes";
 
 export function SlipBookmakerCodesDialog({ initial, locale, onClose, onSave }: {
   initial: readonly SlipBookmakerCodeView[]; locale: string; onClose: () => void;
@@ -78,7 +78,7 @@ export function SlipBookmakerCodesDialog({ initial, locale, onClose, onSave }: {
   }
   function submitCode(event: FormEvent) {
     event.preventDefault();
-    if (!selected || !bookmakerBookingCode.safeParse(code).success) { setError("Enter a valid slip code."); return; }
+    if (!selected || !bookmakerBookingCode.safeParse(code).success) { setError("Enter a valid booking code."); return; }
     setValues(current => [...current.filter(entry => entry.id !== selected.id), { ...selected, code }]);
     reset();
   }
@@ -89,17 +89,17 @@ export function SlipBookmakerCodesDialog({ initial, locale, onClose, onSave }: {
     catch (issue) { setError(issue instanceof Error ? issue.message : "Unable to save codes."); }
     finally { setSaving(false); }
   }
-  return <CriteriaDialog id={id} open locale={locale} title={editing ? selected && values.some(item => item.id === selected.id) ? "Edit Slip Code" : "Add Slip Code"
-    : onSave ? manageCodesLabel : "Copy Slip Codes"} closeLabel="Close" onCancel={onClose}
+  return <CriteriaDialog id={id} open locale={locale} title={editing ? selected && values.some(item => item.id === selected.id) ? "Edit Booking Code" : "Add Booking Code"
+    : onSave ? manageCodesLabel : "Copy Booking Codes"} closeLabel="Close" onCancel={onClose}
     footer={editing ? <Button type="button" variant="quiet" onClick={reset}>Cancel</Button>
       : <><Button type="button" variant="quiet" onClick={onClose}>{onSave ? "Cancel" : "Close"}</Button>
         {onSave && <Button type="button" disabled={saving} onClick={() => void save()}>{saving ? "Saving…" : "Done"}</Button>}</>}>
     <Stack $gap="sm">
       {editing && selected ? <form onSubmit={submitCode}><Stack $gap="sm">
         <Inline>Betting company <BookmakerLogo bookmaker={selected} /><strong>{selected.name}</strong></Inline>
-        <TextInput label="Slip code" value={code} maxLength={128} autoComplete="off" onChange={event => setCode(event.target.value)} />
+        <TextInput label="Booking code" value={code} maxLength={128} autoComplete="off" onChange={event => setCode(event.target.value)} />
         <small>Manually supplied code. Odds and selections have not been independently verified.</small>
-        <Button type="submit">{values.some(item => item.id === selected.id) ? "Update code" : "Add Slip Code"}</Button>
+        <Button type="submit">{values.some(item => item.id === selected.id) ? "Update Booking Code" : "Add Booking Code"}</Button>
       </Stack></form> : editing ? <>
         <SearchBar label="Betting company" value={search} onChange={event => setSearch(event.target.value)} />
         <List aria-busy={options.busy}>{options.items.filter(item => !values.some(value => value.id === item.id)).map(item =>
@@ -112,12 +112,12 @@ export function SlipBookmakerCodesDialog({ initial, locale, onClose, onSave }: {
         <List>{shown.map(entry => <Row key={entry.id}><BookmakerLogo bookmaker={entry} />
           <div><strong>{entry.name}</strong><br /><code>{entry.code}</code></div>
           {onSave ? <><Button variant="secondary" type="button" onClick={() => choose(entry, entry.code)}>Edit</Button>
-            <Button variant="quiet" type="button" aria-label={`Remove ${entry.name} code`}
+            <Button variant="quiet" type="button" aria-label={`Remove ${entry.name} booking code`}
               onClick={() => {
-                if (window.confirm(`Remove the slip code for ${entry.name}?`)) setValues(current => current.filter(value => value.id !== entry.id));
+                if (window.confirm(`Remove the booking code for ${entry.name}?`)) setValues(current => current.filter(value => value.id !== entry.id));
               }}>Remove</Button></>
             : <CopyBookmakerCode entry={entry} />}</Row>)}</List>
-        {onSave && <Button type="button" variant="secondary" disabled={values.length >= 50} onClick={() => setEditing(true)}>Add Slip Code</Button>}
+        {onSave && <Button type="button" variant="secondary" disabled={values.length >= 50} onClick={() => setEditing(true)}>Add Booking Code</Button>}
       </>}
       {error && <p role="alert">{error}</p>}
     </Stack>

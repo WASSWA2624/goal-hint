@@ -21,6 +21,7 @@ export const bestSlipsBrowseBands = [
   { id: "above-50", label: "Above 50", minimumTotal: 5000, maximumTotal: null },
 ] as const;
 export type BestSlipsBrowseBand = typeof bestSlipsBrowseBands[number]["id"];
+export type BestSlipsBrowseFilterBand = BestSlipsBrowseBand | "all";
 export const browsableBestSlipOddsBands = bestSlipsBrowseBands;
 export const defaultBestSlipsBrowseBand: BestSlipsBrowseBand = "2-5";
 export const scheduledBestSlipBands = bestSlipsBrowseBands.map(band => ({
@@ -56,14 +57,15 @@ export function bestSlipBrowseBandForExactTotal(product: bigint, denominator: bi
     && (band.maximumTotal === null || scaled < BigInt(band.maximumTotal) * denominator))?.id ?? null;
 }
 
-export function bestSlipBrowseStorageBands(value: BestSlipsBrowseBand = defaultBestSlipsBrowseBand): readonly BestSlipOddsBand[] {
+export function bestSlipBrowseStorageBands(value: BestSlipsBrowseFilterBand = defaultBestSlipsBrowseBand): readonly BestSlipOddsBand[] {
+  if (value === "all") return bestSlipOddsBands.map(({ id }) => id);
   const browseBand = bestSlipsBrowseBand(value);
   return browseBand.id === "2-5" ? ["1.5-5"]
     : browseBand.id === "above-50" ? ["50-100", "100-200"] : [browseBand.id];
 }
 
 /** Include neighboring persisted families to safely classify older boundary quotes. */
-export function bestSlipBrowsePublicationBands(value: BestSlipsBrowseBand = defaultBestSlipsBrowseBand): readonly BestSlipOddsBand[] {
+export function bestSlipBrowsePublicationBands(value: BestSlipsBrowseFilterBand = defaultBestSlipsBrowseBand): readonly BestSlipOddsBand[] {
   const backingIds = bestSlipBrowseStorageBands(value);
   const indexes = backingIds.flatMap(id => {
     const index = bestSlipOddsBands.findIndex(band => band.id === id);

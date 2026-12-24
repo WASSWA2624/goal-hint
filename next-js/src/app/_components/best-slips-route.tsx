@@ -5,7 +5,7 @@ import { getDiscoveryPolicy } from "@/server/seo/policy";
 import { tipsterFeedCriteria } from "@/domain/tipster-feed";
 import { tipsterIdSchema } from "@/domain/tipster-id";
 import { parseBestSlipsQuery, resolveBestSlipsDates } from "@/domain/best-slips-query";
-import type { BestSlipsBrowseBand } from "@/domain/best-slip-odds-bands";
+import type { BestSlipsBrowseFilterBand } from "@/domain/best-slip-odds-bands";
 import type { BestSlipsPeriod } from "@/domain/best-slips-query";
 import { getShellInstant, PublicShell } from "./public-shell";
 import { TipsterSlips } from "@/components/slips/tipster-slips";
@@ -25,7 +25,7 @@ export function createBestSlipsRoute({ policy = getDiscoveryPolicy } = {}) {
       const today = getReportingDate(instant);
       const code = typeof values.slip === "string" && /^TS[A-F0-9]{16}$/u.test(values.slip) ? values.slip : undefined;
       const tipsterId = typeof values.tipster === "string" && tipsterIdSchema.safeParse(values.tipster).success ? values.tipster : undefined;
-      let initial = tipsterFeedCriteria(code ? {} : values), initialBestPage = 1, initialBand: BestSlipsBrowseBand = "2-5";
+      let initial = tipsterFeedCriteria(code ? {} : values), initialBestPage = 1, initialBand: BestSlipsBrowseFilterBand = "all";
       let initialPeriod: BestSlipsPeriod = "today";
       try {
         const query = parseBestSlipsQuery(values, today, "all"), range = resolveBestSlipsDates(query, today);
@@ -36,7 +36,7 @@ export function createBestSlipsRoute({ policy = getDiscoveryPolicy } = {}) {
             : range.from && range.to ? { from: range.from, to: range.to } : null };
         }
         initialBestPage = query.page;
-        initialBand = query.oddsBand ?? initialBand;
+        if (values.oddsBand !== undefined) initialBand = query.oddsBand ?? initialBand;
       } catch { /* Invalid legacy archive criteria keep the unified feed on today. */ }
       return <PublicShell locale={locale} today={today} current="best-slips" app compact>
         <TipsterSlips key={JSON.stringify([initial, initialBestPage, initialBand, initialPeriod, tipsterId, code])} initial={initial}

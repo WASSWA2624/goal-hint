@@ -2,15 +2,20 @@
 
 import { useState } from "react";
 import styled from "styled-components";
-import { AdvancedFilterDialog, FilterDialogContent, FilterDialogSection, FilterFieldRow, FilterSection } from "@/components/ui/advanced-filter-dialog";
+import { AdvancedFilterDialog, FilterDateTimeRow, FilterDialogContent, FilterDialogSection, FilterFieldRow, FilterSection } from "@/components/ui/advanced-filter-dialog";
 import { SelectInput, TextInput } from "@/components/ui/controls";
+import { DateTimeField } from "@/components/ui/date-time-field";
+import { MutedText, Stack } from "@/components/ui/layout";
 import { LocationFilters, useLocationOptions } from "@/components/match/location-options";
 import { compatibleLeagueIds } from "@/domain/feed-presentation";
 import type { MatchFeedResponse } from "@/domain/match-feed";
 import { createMessages } from "@/i18n/messages";
 import { SearchBar } from "@/components/ui/search-bar";
-import { Stack } from "@/components/ui/layout";
-import { tipsterFiltersSchema, tipsterFeedStatuses, type TipsterFeedStatus, type TipsterFilters } from "@/domain/tipster-feed";
+import { bestSlipsPeriods, bestSlipsQueryRules, type BestSlipsPeriod } from "@/domain/best-slips-query";
+import { bestSlipsBrowseBands, type BestSlipsBrowseFilterBand } from "@/domain/best-slip-odds-bands";
+import { parseReportingDate, type ReportingDate } from "@/domain/calendar";
+import { publicPolicy } from "@/domain/public-policy";
+import { tipsterFiltersSchema, tipsterFeedSorts, tipsterFeedStatuses, type TipsterFeedSort, type TipsterFeedStatus, type TipsterFilters } from "@/domain/tipster-feed";
 import { useBookmakerOptions } from "./slip-bookmaker-codes";
 
 const numericFields = ["ratingMin", "ratingMax", "winRateMin", "winRateMax", "membershipDays", "settledMin", "priceMin", "priceMax",
@@ -34,10 +39,17 @@ const TipsterFilterContent = styled(FilterDialogContent)`
 const max = { ratingMin: 10, ratingMax: 10, winRateMin: 100, winRateMax: 100, membershipDays: 36600, settledMin: 100000,
   priceMin: 100000, priceMax: 100000, oddsMin: 999999, oddsMax: 999999, matchesMin: 30, matchesMax: 30, probabilityMin: 100, probabilityMax: 100 };
 const statusNames = { all: "All", won: "Won", lost: "Lost", pending: "Pending", void: "Void", cancelled: "Cancelled" };
+const periodNames: Record<BestSlipsPeriod, string> = { today: "Today", yesterday: "Yesterday", tomorrow: "Tomorrow", last3: "Last 3 days",
+  last7: "Last 7 days", last30: "Last 30 days", next3: "Next 3 days", next7: "Next 7 days", next30: "Next 30 days", all: "All dates", custom: "Custom range" };
+const sortNames: Record<TipsterFeedSort, string> = { "live-first": "Status and tipster rank", recent: "Most recent", "win-rate": "Tipster win rate",
+  "price-low": "Price: low to high", "highest-odds": "Highest odds" };
 
-export function TipsterFeedFilters({ id, locale, value, status, leagues, onClose, onApply }: {
-  id: string; locale: string; leagues: MatchFeedResponse["leagues"]; value: TipsterFilters; status: TipsterFeedStatus; onClose: () => void;
-  onApply: (value: TipsterFilters, status: TipsterFeedStatus) => void;
+export function TipsterFeedFilters({ id, locale, today, value, status, period, dates, sort, oddsBand, leagues, onClose, onApply }: {
+  id: string; locale: string; today: ReportingDate; leagues: MatchFeedResponse["leagues"]; value: TipsterFilters; status: TipsterFeedStatus;
+  period: BestSlipsPeriod; dates: { from: ReportingDate; to: ReportingDate } | null | undefined; sort: TipsterFeedSort; oddsBand: BestSlipsBrowseFilterBand;
+  onClose: () => void;
+  onApply: (value: TipsterFilters, status: TipsterFeedStatus, browse: { period: BestSlipsPeriod; dates: { from: ReportingDate; to: ReportingDate } | undefined;
+    sort: TipsterFeedSort; oddsBand: BestSlipsBrowseFilterBand }) => void;
 }) {
   const messages = createMessages(locale);
   const [countries, setCountries] = useState(value.countries ?? []);
@@ -46,6 +58,8 @@ export function TipsterFeedFilters({ id, locale, value, status, leagues, onClose
   const [draft, setDraft] = useState<Record<string, string>>(() => Object.fromEntries(
     Object.entries(value).filter(([, field]) => field !== undefined && !Array.isArray(field)).map(([field, value]) => [field, String(value)])));
   const [outcome, setOutcome] = useState(status), [bookmakersOpen, setBookmakersOpen] = useState(false), [search, setSearch] = useState("");
+  const [browsePeriod, setBrowsePeriod] = useState(period), [browseSort, setBrowseSort] = useState(sort), [browseOddsBand, setBrowseOddsBand] = useState(oddsBand);
+  const [rangeFrom, setRangeFrom] = useState(dates ? dates.from : today), [rangeTo, setRangeTo] = useState(dates ? dates.to : today);
   const books = useBookmakerOptions(search, bookmakersOpen);
   const field = (name: string) => ({ value: draft[name] ?? "", onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setDraft(current => ({ ...current, [name]: event.target.value })) });
@@ -56,11 +70,47 @@ export function TipsterFeedFilters({ id, locale, value, status, leagues, onClose
     ...Object.fromEntries(Object.entries(draft).flatMap(([name, value]) => value.trim()
     ? [[name, numericFields.some(field => field === name) ? Number(value) : value.trim()]] : [])) });
   const option = (value: string, label: string) => <option key={value} value={value}>{label}</option>;
+  let dateError: string | undefined;
+  if (browsePeriod === "custom") {
+    try {
+      const from = parseReportingDate(rangeFrom), to = parseReportingDate(rangeTo);
+      if (from > to) dateError = "Choose a valid start and end date.";
+      else if ((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000 + 1 > bestSlipsQueryRules.maximumDays)
+        dateError = `Choose a range of ${bestSlipsQueryRules.maximumDays} days or fewer.`;
+    } catch { dateError = "Choose a valid start and end date."; }
+  }
   return <AdvancedFilterDialog id={id} open locale={locale} closeLabel="Close filters" onCancel={onClose}
-    onReset={() => { setDraft({}); setCountries([]); setLeagues([]); setOutcome("all"); setSearch(""); }} applyDisabled={!parsed.success}
-    applyError={parsed.success ? undefined : parsed.error.issues[0]?.message}
-    onApply={() => { if (parsed.success) onApply(parsed.data, outcome); }}>
+    onReset={() => { setDraft({}); setCountries([]); setLeagues([]); setOutcome("all"); setSearch(""); setBrowsePeriod("today");
+      setRangeFrom(today); setRangeTo(today); setBrowseSort("live-first"); setBrowseOddsBand("all"); }} applyDisabled={!parsed.success || !!dateError}
+    applyError={!parsed.success ? parsed.error.issues[0]?.message : dateError}
+    onApply={() => { if (parsed.success && !dateError) onApply(parsed.data, outcome, { period: browsePeriod,
+      dates: browsePeriod === "custom" ? { from: rangeFrom as ReportingDate, to: rangeTo as ReportingDate } : undefined,
+      sort: browseSort, oddsBand: browseOddsBand }); }}>
     <TipsterFilterContent>
+      <FilterDialogSection><FilterSection><legend>Feed</legend><Stack $gap="sm">
+        <FilterFieldRow>
+          <SelectInput label="Slip dates" value={browsePeriod} onChange={event => {
+            const next = event.target.value as BestSlipsPeriod;
+            if (next === "custom" && browsePeriod !== "custom") { setRangeFrom(today); setRangeTo(today); }
+            setBrowsePeriod(next);
+          }}>{bestSlipsPeriods.map(value => option(value, periodNames[value]))}</SelectInput>
+          <SelectInput label="Sort slips" value={browseSort} onChange={event => setBrowseSort(event.target.value as TipsterFeedSort)}>
+            {tipsterFeedSorts.map(value => option(value, sortNames[value]))}
+          </SelectInput>
+        </FilterFieldRow>
+        {browsePeriod === "custom" && <>
+          <FilterDateTimeRow>
+            <DateTimeField mode="date" name="from" label="From" locale={locale} timeZone={publicPolicy.reportingTimeZone}
+              value={rangeFrom} required onValueChange={value => setRangeFrom(value as ReportingDate)} />
+            <DateTimeField mode="date" name="to" label="To" locale={locale} timeZone={publicPolicy.reportingTimeZone}
+              value={rangeTo} required onValueChange={value => setRangeTo(value as ReportingDate)} />
+          </FilterDateTimeRow>
+          <MutedText>Choose up to {bestSlipsQueryRules.maximumDays} days.</MutedText>
+        </>}
+        <SelectInput label="Goal Hint odds" value={browseOddsBand} onChange={event => setBrowseOddsBand(event.target.value as BestSlipsBrowseFilterBand)}>
+          {option("all", "All odds bands")}{bestSlipsBrowseBands.map(({ id, label }) => option(id, label))}
+        </SelectInput>
+      </Stack></FilterSection></FilterDialogSection>
       <FilterDialogSection><FilterSection><legend>Tipster information</legend><Stack $gap="sm">
         <TextInput label="Tipster ID or name" aria-label="Tipster code or nickname" {...field("identity")} />
         <FilterFieldRow>{number("ratingMin")}{number("ratingMax")}{number("winRateMin")}{number("winRateMax")}
@@ -98,7 +148,7 @@ export function TipsterFeedFilters({ id, locale, value, status, leagues, onClose
       <FilterDialogSection><details><summary>Access and preferences</summary><FilterFieldRow>
         <SelectInput label="Access" {...field("access")}>{option("", "All")}{option("unlocked", "Unlocked")}{option("purchased", "Purchased")}
           {option("not-purchased", "Not purchased")}</SelectInput>
-        <SelectInput label="Bookmaker codes" {...field("codes")}>{option("", "Any")}{option("available", "Available")}{option("unavailable", "Unavailable")}</SelectInput>
+        <SelectInput label="Booking codes" {...field("codes")}>{option("", "Any")}{option("available", "Available")}{option("unavailable", "Unavailable")}</SelectInput>
       </FilterFieldRow></details></FilterDialogSection>
     </TipsterFilterContent>
   </AdvancedFilterDialog>;
