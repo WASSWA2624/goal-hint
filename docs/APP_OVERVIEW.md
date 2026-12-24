@@ -6,7 +6,7 @@ Goal Hint serves a global audience with an English interface for football inform
 
 | Surface | Last verified deployment |
 | --- | --- |
-| Web | Staging and production run commit `7dfe16b3d4fc7c06da0045d975a6ea3f469f747f` and Next build `XwdD3HZDCOyF02b-WhuTM`. Both verified the unchanged 113-migration inventory. Staging's Slips feed was empty; production's public Tipster card passed responsive checks in both themes. The production Goal Hint feed returned HTTP 503 during the historical-period check. [Release evidence](../implementation-docs/deployment-and-version-control.md#24-december-tipster-identity-and-booking-action-release). |
+| Web | Staging and production run commit `33c1f4cc50827ec722b66b9ff8f0501db1555c3f` and Next build `XwIOQnTDB-mMHRneT6_CX` from the same archive. Both verified the unchanged 113-migration inventory. Staging reported its expected zero-coverage fixture feed; production returned 71 Matches and 4 Slips with ready summaries. Both hosted Chrome checks reported zero page errors. [Release evidence](../implementation-docs/deployment-and-version-control.md#24-december-unified-slips-and-manual-builder-release). |
 | Android | Production offers the signed universal APK `1.0.0+8`. The public download matched the signed artifact, and a clean API 36 emulator opened live Matches. Staging showed an empty release catalog. [Download](https://goalhint.com/en/download), [native rollout](../implementation-docs/deployment-and-version-control.md#native-app-downloads). |
 | Scheduled jobs | Production pairs the football worker and Best Slips publisher at `af805963695cb3254a3309368b19c949ef6c9267`. The publisher checks all five bands at each half hour following the targeted odds refresh. [Publication and archive](../implementation-docs/automatic-slips.md), [rollout](../implementation-docs/deployment-and-version-control.md#19-december-filters-and-odds-rollout). |
 
@@ -63,8 +63,8 @@ kickoff range, with the existing subscriber and guest status ordering. Fixture
 rows align their competition, teams and actions horizontally when space allows.
 The fixture browser and slip editor use a theme-aware divider and visibly distinct
 surfaces. Add, edit and remove actions use compact accessible icon buttons;
-selected market details appear in the right slip editor only. This UI
-refinement is pending hosted verification and deployment.
+selected market details appear in the right slip editor only. Staging and
+production run this UI with the same verified web commit recorded above.
 
 Manual Build and Auto Build share a slip footer with the Tipster ID and daily
 publication count on one row. Price, **Booking codes**, **Save** and **Publish**

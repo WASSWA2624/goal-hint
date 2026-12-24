@@ -310,11 +310,12 @@ The fixture endpoint accepts an exact fixture ID and returns supported outcome q
 Manual Build and Auto Build use a shared draft footer with the Tipster ID,
 publication count, price and booking-code and publishing controls. The footer's
 short **Booking codes** label opens the existing code editor. The shared footer
-refinement is deployed to staging and production in web commit `b4de7edf`. The
-footer omits the selection/total-odds line and free-price hint and uses less
-padding. The current Manual Build panel separation, draft-state labels and compact
-left-side action padding are source changes pending hosted verification; its
-summary and footer stay fixed while its picks scroll.
+refinement was deployed in web commit `b4de7edf`. The footer omits the
+selection/total-odds line and free-price hint and uses less padding. The Manual
+Build panel separation, draft-state labels and compact left-side action padding
+are deployed in web commit
+`33c1f4cc50827ec722b66b9ff8f0501db1555c3f`; its summary and footer stay fixed
+while its picks scroll. [Release evidence](deployment-and-version-control.md#24-december-unified-slips-and-manual-builder-release).
 
 ## Canonical feed, management and bookmaker codes
 
