@@ -31,6 +31,7 @@ import { GoalHintCodeAction } from "./goal-hint-code-actions";
 import { SlipMatchNumber } from "./slip-match-number";
 import { useRefreshedSlipMatchStates } from "./slip-match-refresh";
 import { BrandMark } from "@/components/ui/brand";
+import { media } from "@/styles/theme";
 
 export type TipsterCardData = {
   source?: "tipster" | "goalhint";
@@ -62,8 +63,7 @@ async function postAction(body: Record<string, unknown>) {
 }
 
 const Header = styled.div`
-  display: grid; min-inline-size: 0; gap: var(--gh-spacing-0_25);
-  strong { overflow-wrap: anywhere; }
+  display: grid; grid-template-columns: minmax(0, 1fr); min-inline-size: 0; gap: var(--gh-spacing-0_25);
 `;
 const SystemIdentity = styled.div`
   display: flex; align-items: center; gap: var(--gh-spacing-1); min-inline-size: 0; font-size: var(--gh-font-emphasis); white-space: normal;
@@ -71,9 +71,15 @@ const SystemIdentity = styled.div`
   img { inline-size: 1em; block-size: 1em; }
 `;
 const TipsterIdentity = styled.strong`
-  display: inline-flex; align-items: center; gap: var(--gh-spacing-1); min-inline-size: 0; font-size: var(--gh-font-emphasis);
-  white-space: normal; overflow-wrap: anywhere; line-height: var(--gh-leading-label);
+  display: flex; align-items: center; gap: var(--gh-spacing-1); min-inline-size: 0; max-inline-size: 100%;
+  font-size: ${({ theme }) => theme.typography.scale.body}; white-space: nowrap; line-height: var(--gh-leading-label);
+  ${media.desktop} { font-size: inherit; }
   svg { flex: none; }
+  [data-tipster-code], [data-tipster-id-separator] { flex: none; }
+  [data-tipster-nickname] {
+    display: block; flex: 1 1 auto; min-inline-size: 0; max-inline-size: 100%;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
 `;
 const Performance = styled.div`
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--gh-spacing-0_5) var(--gh-spacing-1_5);
@@ -213,8 +219,8 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
   const rating = performance.rating !== null && Number.isFinite(performance.rating) ? performance.rating.toFixed(1) + "/10" : "-";
   const winRate = performance.winRate !== null && Number.isFinite(performance.winRate) ? `${Math.round(performance.winRate)}%` : "-";
   const messages = createMessages(locale);
-  const action = systemGenerated && card.locked
-    ? <UnlockButton locale={locale} signedIn={signedIn} returnTo={shareHref} target="slip" compact />
+  const action = systemGenerated
+    ? card.locked ? <UnlockButton locale={locale} signedIn={signedIn} returnTo={shareHref} target="slip" compact /> : null
     : card.locked
     ? signedIn && (card.purchaseRequired || review) ? <Button type="button" disabled={busy} onClick={() => void openPayment()}>
       <LockIcon />{review ? "Payment Under Review" : "Unlock Slip – " + money(card.priceUgx)}</Button>
@@ -233,13 +239,17 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
       ordinaryTipster={ordinary}
       onExpandedChange={toggle} headerAction={card.shareable ? <SlipShareAction publicHref={shareHref} locale={locale} iconOnly={!desktop} /> : null}
       leadingContent={<Header>{systemGenerated ? <SystemIdentity data-slip-source-identity><BrandMark alt="" /><strong>Goal Hint</strong></SystemIdentity>
-        : <TipsterIdentity data-slip-source-identity><UserIcon aria-hidden="true" />{`${card.tipsterCode} – ${card.tipsterNickname}`}</TipsterIdentity>}
+        : <TipsterIdentity data-slip-source-identity><UserIcon aria-hidden="true" />
+          <span data-tipster-code>{card.tipsterCode}</span><span data-tipster-id-separator aria-hidden="true">–</span>
+          <span data-tipster-nickname title={card.tipsterNickname}>{card.tipsterNickname}</span>
+        </TipsterIdentity>}
         <Performance aria-label={systemGenerated ? "Goal Hint slip performance" : "Tipster performance"}>
           <span aria-label={`Rating ${rating === "-" ? "unavailable" : rating}`}><StarIcon />{rating}</span>
           <span>Win rate: {winRate}</span>
         </Performance>
       </Header>}
-      afterMetadata={action || codeAction || error && !payment ? <Actions>{action}{codeAction}{error && !payment && <small role="alert">{error}</small>}</Actions> : null}>
+      afterMetadata={codeAction ?? (action || error && !payment
+        ? <Actions>{action}{error && !payment && <small role="alert">{error}</small>}</Actions> : null)}>
       {expanded && !card.locked && (systemGenerated ? slip.selections : detail?.selections) && <ol data-slip-selections aria-label="Slip selections">
         {(systemGenerated ? slip.selections : detail?.selections)?.map((selection, index) => {
           const state = systemGenerated && refreshedStates?.find(item => item.fixtureId === selection.fixtureId

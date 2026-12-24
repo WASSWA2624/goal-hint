@@ -6,13 +6,12 @@ import { getAdminSessionSnapshot, getServerAdminSessionSnapshot, subscribeMember
 import { AppLoading } from "@/components/navigation/navigation-progress";
 import { Button } from "@/components/ui/controls";
 import type { SlipBookmakerCodeView } from "@/domain/bookmaker-codes";
-import { media } from "@/styles/theme";
 import { manageCodesLabel, SlipBookmakerCodesDialog } from "./slip-bookmaker-codes";
 
 const Actions = styled.div`
-  display: flex; padding: var(--gh-spacing-1) var(--gh-spacing-1_5); gap: var(--gh-spacing-1);
-  ${media.desktop} { justify-content: flex-end; }
-  ${media.belowDesktop} { > button { flex: 1; } }
+  display: flex; box-sizing: border-box; inline-size: 100%; min-inline-size: 0;
+  padding: var(--gh-spacing-1) var(--gh-spacing-1_5); gap: var(--gh-spacing-1);
+  > button { flex: 1; inline-size: 100%; min-inline-size: 0; }
 `;
 
 const api = "/api/best-slips/bookmaker-codes";
@@ -44,7 +43,7 @@ export function GoalHintCodeAction({ id, locale, admin }: { id: string; locale: 
     } catch (issue) { setError(issue instanceof Error ? issue.message : "Booking codes are unavailable."); }
     finally { setLoading(false); }
   }
-  return <Actions aria-busy={loading || undefined}><AppLoading active={loading} /><Button variant="secondary" type="button" aria-label={admin ? manageCodesLabel : undefined} disabled={loading} onClick={() => void open()}>
+  return <Actions data-goal-hint-code-action aria-busy={loading || undefined}><AppLoading active={loading} /><Button variant="secondary" type="button" aria-label={admin ? manageCodesLabel : undefined} disabled={loading} onClick={() => void open()}>
     Booking Codes</Button>{error && <small role="alert">{error}</small>}
     {codes && <SlipBookmakerCodesDialog initial={codes} locale={locale} onClose={() => setCodes(null)}
       {...(admin && { onSave: async (entries: SlipBookmakerCodeView[]) => {
