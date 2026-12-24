@@ -8,14 +8,14 @@ provider and requires no visitor credentials, tokens or cookies.
 
 | Address | Contract |
 | --- | --- |
-| `/` | Permanent 308 redirect to `/en`, independent of browser language. |
-| `/en` | Permanent redirect to `/en/matches`, retaining the query. |
+| `/` | Permanent 308 redirect to `/en/slips`, independent of browser language. |
+| `/en` | Permanent redirect to `/en/slips`, retaining the query. |
 | `/en/matches` | Shared Matches feed, with status and date filters. |
 | `/en/matches?when=today&status=live` | Today's live matches in the shared feed. |
 | `/en/matches?date=YYYY-MM-DD&status=finished` | Completed matches for the selected day. |
 | `/en/predictions/YYYY-MM-DD` | One named EAT reporting day; `tz` selects that same calendar date in a browsing zone. |
 | `/en/predictions/YYYY-MM-DD?status=finished` | The same feed restricted to finished fixtures. |
-| `/en/slips` | Published Best Slips archive, with 2.50–5.00 selected by default. |
+| `/en/slips` | Default homepage and unified Goal Hint and Tipster publication feed. Goal Hint's 2–5 odds band is selected by default. |
 | `/en/slips/{day}/{rank}` | A published slip by reporting date and rank. |
 | `/en/builder` | Custom slip builder, starting with the standard Builder filters. |
 | `/en/best-slips` | Permanent redirect to `/en/slips`. Dated rank links and filter queries carry over. |

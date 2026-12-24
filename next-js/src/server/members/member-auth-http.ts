@@ -3,7 +3,7 @@ import "server-only";
 import { readReferralAttribution, referralCookieName } from "./referral-attribution.ts";
 
 import { memberAuthPath, memberHomePath, memberLandingPath, memberReturnPath, publishedSlipReturnPath, subscriptionReturnPath } from "../../domain/member-navigation.ts";
-import { matchesHref } from "../../domain/navigation-paths.ts";
+import { homeHref } from "../../domain/navigation-paths.ts";
 import { noCredit, type SubscriptionSummary } from "../../domain/subscription-summary.ts";
 import { effectiveSubscriptionSettings } from "../../domain/subscription-settings.ts";
 import { clientAddress, cookie, isSameOrigin, json, readCookie, readLimitedBody } from "../http/private-http.ts";
@@ -80,15 +80,15 @@ export function createMemberAuthHandler(action: AuthAction, source: MemberAuthSe
       if (result.status !== "authenticated") return failure(result);
       const locale = typeof body.locale === "string" ? body.locale : undefined;
       const slip = publishedSlipReturnPath(body.return);
-      const opensMatches = login || action === "register";
-      const checkout = !opensMatches && body.checkout === "1";
-      const returnTo = opensMatches ? undefined : checkout ? subscriptionReturnPath(body.return) : body.return;
+      const opensHome = login || action === "register";
+      const checkout = !opensHome && body.checkout === "1";
+      const returnTo = opensHome ? undefined : checkout ? subscriptionReturnPath(body.return) : body.return;
       const completesSignIn = action === "register" || action === "verify" || action === "reset";
       const stepReturn = slip ?? (checkout ? returnTo : completesSignIn ? memberLandingPath(false, returnTo, false, locale) : memberReturnPath(returnTo));
       const next = result.requiresPasswordChange ? memberAuthPath("new-password", stepReturn, checkout, locale)
         : result.requiresVerification ? memberAuthPath(action === "phone" ? "forgot" : "verify", stepReturn, checkout, locale)
         : slip && (login || completesSignIn) ? slip
-        : login ? matchesHref(locale)
+        : login ? homeHref(locale)
         : action === "register" ? memberHomePath
         : completesSignIn || result.administrator ? memberLandingPath(result.administrator, returnTo, checkout, locale)
         : memberReturnPath(returnTo) ?? (action === "phone" ? "/en/account?status=phone-changed"

@@ -23,7 +23,7 @@ import { DocumentButtonLink } from "@/components/ui/controls";
 import { SignOutIcon } from "@/components/ui/icons";
 import { AppLoading } from "@/components/navigation/navigation-progress";
 import { logoutUnconfirmedStatus, memberLandingPath, memberNextPath, memberReturnPath, passwordResetSuccessStatus, publishedSlipReturnPath, subscriptionReturnPath } from "@/domain/member-navigation";
-import { matchesHref } from "@/domain/navigation-paths";
+import { homeHref } from "@/domain/navigation-paths";
 import { memberCountry } from "@/server/members/payment-markets";
 import { publicSupportContactSettings } from "@/domain/public-subscription-settings";
 import { publicContactPageEmail } from "@/domain/contact-page";
@@ -111,7 +111,7 @@ export function createAccountRoute({ services = freshServices, plans = readPlans
       <MemberNavigationRecovery />{logoutWarning}{unavailablePanel}
     </Stack></PublicShell>;
     const member = session.kind === "member" ? session.member : null;
-    if (member && !member.blocked && parameters.view === "login") redirect(publishedSlipReturnPath(returnTo) ?? matchesHref(locale));
+    if (member && !member.blocked && parameters.view === "login") redirect(publishedSlipReturnPath(returnTo) ?? homeHref(locale));
     if (member && !member.blocked && member.administrator) redirect(memberLandingPath(true, returnTo, checkout));
     if (session.kind === "reset") return <PublicShell locale={locale} showAccount><MemberNavigationRecovery expectedPhone={null} />
       <Suspense fallback={<AppLoading />}><ServerThemeUntilHydrated><ResetForm phone={session.phone} /></ServerThemeUntilHydrated></Suspense>

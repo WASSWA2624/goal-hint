@@ -20,13 +20,28 @@ import { manageCodesLabel, SlipBookmakerCodesDialog } from "./slip-bookmaker-cod
 import { TipsterSlipSelectionRow, type TipsterSlipSelectionView } from "./tipster-slip-selection-row";
 import { displayMarketOddsPrice } from "@/domain/in-play-odds";
 import { createMessages } from "@/i18n/messages";
+import { MatchCard } from "@/components/match/match-card";
+import { MatchCardLayoutContext } from "@/components/match/match-card-layout";
+import { canonicalMatchSlug } from "@/domain/match-slug";
+import type { FixtureSnapshot } from "@/domain/fixture-snapshot";
+import type { CardSnapshotPick } from "@/domain/match-card";
+import type { BuiltSlip } from "@/domain/slip-builder";
+import type { SlipMatchState } from "@/domain/slip-match-state";
+import { UnlockButton } from "@/components/members/prediction-unlock";
+import { GoalHintCodeAction } from "./goal-hint-code-actions";
+import { SlipMatchNumber } from "./slip-match-number";
+import { useRefreshedSlipMatchStates } from "./slip-match-refresh";
 
 export type TipsterCardData = {
+  source?: "tipster" | "goalhint";
   code: string; tipsterNickname: string; tipsterCode: string; joinedAt: string; publishedAt: string; priceUgx: number;
   totalOdds: number | null; averageProbability: number | null; selectionCount: number; status: Exclude<TipsterFeedStatus, "all">; displayStatus?: SlipStatus;
   performance: { published: number; won: number; settledCount: number; winRate: number | null; rating: number | null };
   locked: boolean; purchaseRequired: boolean; paymentStatus: string | null; own: boolean; shareable: boolean;
-  canManageCodes: boolean; codeCount?: number | null;
+  canManageCodes: boolean; codeCount?: number | null; codeAdmin?: boolean; publicHref?: string; goalHintId?: string; goalHintRank?: number;
+  selections?: readonly TipsterSlipSelectionView[] | null;
+  preview?: readonly Readonly<{ fixture: FixtureSnapshot; pick: CardSnapshotPick | null }>[];
+  goalHintSlip?: BuiltSlip; matchStates?: readonly SlipMatchState[];
 };
 type Detail = TipsterCardData & { selections: TipsterSlipSelectionView[] | null; codes: SlipBookmakerCodeView[] | null };
 type Payment = { challengeId?: string; maskedPhone?: string; message?: string; status?: string; checkoutUrl?: string | null };
@@ -79,13 +94,20 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
   const request = useRef<AbortController | null>(null);
   const paymentId = useId();
   const card = detail?.locked ? detail : slip;
-  const shareHref = bestSlipsHref(locale) + "?source=tipster&slip=" + slip.code;
+  const systemGenerated = slip.source === "goalhint";
+  const refreshedStates = useRefreshedSlipMatchStates();
+  const shareHref = slip.publicHref ?? bestSlipsHref(locale) + "?source=tipster&slip=" + slip.code;
   const average = card.averageProbability;
   const status = card.status === "pending" ? card.displayStatus ?? card.status : card.status;
   const outcome = status === "won" || status === "lost" ? status : status === "void" || status === "cancelled" ? "void" : "pending";
   useEffect(() => () => request.current?.abort(), []);
 
   const loadDetail = useCallback(async (quiet = false) => {
+    if (systemGenerated) {
+      const fresh = { ...slip, selections: slip.selections ?? null, codes: [] } as Detail;
+      setDetail(fresh);
+      return fresh;
+    }
     request.current?.abort();
     const active = new AbortController();
     request.current = active;
@@ -99,16 +121,16 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
       if (!active.signal.aborted) { setDetail(null); setError(issue instanceof Error ? issue.message : "Unable to load this slip."); }
       return null;
     } finally { if (!active.signal.aborted) setLoading(false); }
-  }, [slip.code]);
+  }, [slip, systemGenerated]);
 
   useEffect(() => {
-    if (!expanded || slip.locked || codes || payment || busy) return;
+    if (!expanded || slip.locked || systemGenerated || codes || payment || busy) return;
     const initial = window.setTimeout(() => void loadDetail(), 0);
     const timer = window.setInterval(() => {
       if (!document.hidden) void loadDetail(true);
     }, 60_000);
     return () => { clearTimeout(initial); clearInterval(timer); };
-  }, [expanded, slip.locked, loadDetail, codes, payment, busy]);
+  }, [expanded, slip.locked, systemGenerated, loadDetail, codes, payment, busy]);
 
   function toggle(open: boolean) {
     setExpanded(open);
@@ -171,7 +193,9 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
   const bookingCount = card.locked ? 0 : card.codeCount ?? detail?.codes?.length ?? 0;
   const review = card.paymentStatus === "pending";
   const messages = createMessages(locale);
-  const action = card.locked
+  const action = systemGenerated && card.locked
+    ? <UnlockButton locale={locale} signedIn={signedIn} returnTo={shareHref} target="slip" compact />
+    : card.locked
     ? signedIn && (card.purchaseRequired || review) ? <Button type="button" disabled={busy} onClick={() => void openPayment()}>
       <LockIcon />{review ? "Payment Under Review" : "Unlock Slip – " + money(card.priceUgx)}</Button>
       : <ButtonLink data-slip-login={card.priceUgx ? "" : undefined} href={memberAuthPath("login", shareHref)}><LockIcon />{messages.text(card.priceUgx
@@ -179,27 +203,42 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
     : card.canManageCodes ? <Button type="button" variant="secondary" aria-label={manageCodesLabel} disabled={loading} onClick={() => void openCodes("manage")}>Betting Company Codes</Button>
       : bookingCount > 0 ? <Button type="button" variant="secondary" disabled={loading} onClick={() => void openCodes("copy")}>Copy Slip Codes</Button> : null;
   const { performance } = card;
+  const codeAction = systemGenerated && !card.locked && card.goalHintId && ((card.codeCount || 0) > 0 || card.codeAdmin)
+    ? <GoalHintCodeAction id={card.goalHintId} locale={locale} admin={card.codeAdmin === true} /> : null;
   const time = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Kampala", day: "2-digit", month: "short", year: "numeric" });
   return <>
     <AppLoading active={loading || busy} />
     <SlipCardSummary browseHeader totalOdds={card.totalOdds === null ? "Unavailable" : displayMarketOddsPrice(String(card.totalOdds))} averageProbability={average}
       selectionCount={card.selectionCount} index={0} locale={locale} publishedAt={Date.parse(card.publishedAt)}
-      status={status} outcome={outcome} showRank={false} showNumber={false} collapsible={!card.locked} expanded={expanded}
+      status={status} outcome={outcome} showRank={false} showNumber={false}
+      collapsible={!card.locked || systemGenerated && !!card.preview?.length} expanded={expanded}
       ordinaryTipster={ordinary}
       onExpandedChange={toggle} headerAction={card.shareable ? <SlipShareAction publicHref={shareHref} locale={locale} iconOnly={!desktop} /> : null}
-      leadingContent={<Header><strong>{card.tipsterCode} - {card.tipsterNickname}</strong>
-        <Performance aria-label="Tipster performance over the last 30 days">
-          <span><CalendarIcon /><time dateTime={card.joinedAt}>{time.format(new Date(card.joinedAt))}</time></span>
+      leadingContent={<Header><strong>{systemGenerated ? "Goal Hint" : `${card.tipsterCode} - ${card.tipsterNickname}`}</strong>
+        <Performance aria-label={systemGenerated ? "Goal Hint slip performance" : "Tipster performance over the last 30 days"}>
+          {!systemGenerated && <span><CalendarIcon /><time dateTime={card.joinedAt}>{time.format(new Date(card.joinedAt))}</time></span>}
           <span><StarIcon />{performance.rating === null ? "No rating" : performance.rating.toFixed(1) + "/10"}</span>
-          <span>{performance.published} slips · 30d</span><span>{performance.won} won</span>
+          <span>{performance.published} slips{systemGenerated ? "" : " · 30d"}</span><span>{performance.won} won</span>
           {performance.winRate !== null && <span>{performance.winRate}% · {performance.settledCount} settled</span>}
           {performance.winRate === null && <span>0 settled</span>}
         </Performance>
       </Header>}
-      afterMetadata={action || error && !payment ? <Actions>{action}{error && !payment && <small role="alert">{error}</small>}</Actions> : null}>
-      {expanded && !card.locked && detail?.selections && <ol data-slip-selections aria-label="Slip selections">
-        {detail.selections.map((selection, index) => <TipsterSlipSelectionRow key={selection.fixtureId} selection={selection} position={index + 1}
-          locale={locale} showForecastProbability />)}</ol>}
+      afterMetadata={action || codeAction || error && !payment ? <Actions>{action}{codeAction}{error && !payment && <small role="alert">{error}</small>}</Actions> : null}>
+      {expanded && !card.locked && (systemGenerated ? slip.selections : detail?.selections) && <ol data-slip-selections aria-label="Slip selections">
+        {(systemGenerated ? slip.selections : detail?.selections)?.map((selection, index) => {
+          const state = systemGenerated && refreshedStates?.find(item => item.fixtureId === selection.fixtureId
+            && item.family === selection.marketFamily && item.selection === selection.outcome);
+          const current = state ? { ...selection, fixtureStatus: state.status, liveClock: state.liveClock,
+            score: state.score, selectionResult: state.outcome } : selection;
+          return <TipsterSlipSelectionRow key={selection.fixtureId} selection={current} position={index + 1}
+            locale={locale} showForecastProbability />;
+        })}</ol>}
+      {expanded && systemGenerated && card.locked && card.preview && <MatchCardLayoutContext value={desktop}>
+        {card.preview.map(({ fixture, pick }, index) => <MatchCard key={fixture.fixtureId} fixture={fixture} locale={locale}
+          interactive={!desktop} signedIn={signedIn} accessReturnTo={shareHref} {...(desktop ? { desktopDatePrefix: <SlipMatchNumber position={index + 1} locale={locale} /> } : { position: index + 1 })}
+          headingLevel={3} lockedPrediction={pick === null} showCopyActions
+          analysisSlug={canonicalMatchSlug(fixture.homeTeam.name, fixture.awayTeam.name)} {...(pick ? { snapshotPick: pick } : {})} />)}
+      </MatchCardLayoutContext>}
     </SlipCardSummary>
     {payment && <CriteriaDialog id={paymentId} open locale={locale} title={review ? "Payment Under Review" : "Unlock Slip"}
       closeLabel="Close payment" onCancel={() => { if (!busy) { setPayment(false); setError(null); } }} busy={busy} hideFooter footer={null}>

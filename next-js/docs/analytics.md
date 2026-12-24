@@ -110,7 +110,7 @@ totals, distinct visitors, averages or CSV rows. The former `/en` archive and
 `/en/best-slips` appear under `/en/slips`, and old dated slip URLs use their
 corresponding `/en/slips` URLs. Stored content groups distinguish historical Builder
 visits to `/en/slips`, which appear under `/en/builder`. The site root transfers to
-Matches, and `/en/how-it-works` transfers to Help. Any recorded Subscribers,
+Slips, and `/en/how-it-works` transfers to Help. Any recorded Subscribers,
 Subscriber designs and Password Resets page views use Users, User designs and
 Password Requests respectively. Historical views for retired pages such as
 Forecasts and the banner design previews keep their paths and counts.
@@ -118,7 +118,7 @@ Forecasts and the banner design previews keep their paths and counts.
 The same paths apply to page and entry filters, transitions, journeys and live
 pages. Bookmarked filters with former paths match the combined cohort. Unambiguous
 internal click destinations follow the verified replacements. New collection records
-current paths, including Matches for today's locale landing redirect. Raw historical
+current paths, including Slips for today's locale landing redirect. Raw historical
 rows retain their stored paths.
 
 ## Access control

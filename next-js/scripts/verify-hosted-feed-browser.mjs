@@ -10,7 +10,6 @@ const documentStartupTimeout = 20_000;
 const phaseTimeout = 30_000;
 const initialRecoveryTimeout = 45_000;
 const totalTimeout = 115_000;
-const archiveUnavailableTitle = "Slips could not be loaded. Please try again.";
 let initialArchiveFailure;
 const isInitialArchive = (url, origin) => url.origin === origin && url.pathname === "/api/best-slips"
   && url.searchParams.get("period") === "today" && url.searchParams.get("status") === "all"
@@ -67,7 +66,8 @@ function feedState({ pathname, phase, staging, diagnose = false }) {
     return { failure: "matches-fixture-coverage-unavailable" };
   const empty = isMatches
     ? headings.some(text => text === "No fixtures confirmed" || text === "No matches for these filters")
-    : headings.some(text => text === "No slips match these filters" || /^No published slips in .+ band for these dates$/u.test(text));
+    : headings.some(text => text === "No slips match these filters" || /^No published slips in .+ band for these dates$/u.test(text))
+      || shown(region, '[role="status"]')?.textContent.trim() === "No slips match these filters.";
   const emptyDetail = isMatches ? "" : describe("No slips available yet") || describe("No Best Slips available yet");
   const noPublication = /^No slips have been published in the .+ band yet\.$/u.test(emptyDetail) ? "awaiting-publication"
     : staging && emptyDetail === "Best Slips need current bookmaker odds approved for display. You can still browse matches and results."
@@ -143,7 +143,7 @@ async function openBestSlips(page, origin) {
   // The app keeps its foreground progress indicator visible for 30 seconds
   // during client-side route changes. Match that window for the URL commit.
   await page.waitForURL(new URL(bestSlips, origin).href, { waitUntil: "commit", timeout: phaseTimeout });
-  await page.getByRole("tab", { name: "Goal Hint Slips", exact: true, selected: true }).waitFor({ timeout: navigationTimeout });
+  await page.locator("[data-unified-slips]:visible").waitFor({ timeout: navigationTimeout });
 }
 
 async function verifyStagingCoverage(page, origin, start) {
@@ -165,13 +165,13 @@ async function verifyBestSlipsList(page, origin, start, staging, document) {
     if (!(cause instanceof ReadinessError) || cause.message !== "best-slips-unavailable" || (!document && !initialArchiveFailure)) throw cause;
     const failure = initialArchiveFailure;
     const panel = page.locator('[data-best-slips-page] [role="alert"]')
-      .filter({ has: page.getByRole("heading", { name: archiveUnavailableTitle, exact: true }) });
+      .filter({ hasText: /(?:Goal Hint|Tipster) slips are temporarily unavailable\./u });
     if (!await panel.isVisible()) throw cause;
     diagnostic.phase = "best-slips-initial-retry";
     const retryAt = performance.now(), documentStart = await page.evaluate(() => performance.timeOrigin);
     const response = page.waitForResponse(value => failure ? value.url() === failure.href : isInitialArchive(new URL(value.url()), origin),
       { timeout: phaseTimeout });
-    const [reply] = await Promise.all([response, panel.getByRole("button", { name: "Try again", exact: true })
+    const [reply] = await Promise.all([response, panel.getByRole("button", { name: "Retry", exact: true })
       .click({ timeout: navigationTimeout })]);
     requireReady(reply.status() === 200, "best-slips-initial-retry-response");
     const list = await phaseState(page, bestSlips, "list", retryAt, staging);
@@ -270,22 +270,18 @@ async function verifyStagedSlipFault(page) {
   const figures = pageContainer.locator("[data-summary-count]");
   const rows = pageContainer.locator("[data-slip-key]");
   const previousFigures = await figures.allTextContents(), previousRows = await rows.count();
-  await pageContainer.locator("[data-best-slips-filter-trigger]").click({ timeout: remaining(start) });
-  const dialog = page.getByRole("dialog");
-  await dialog.locator("[data-slip-period-select]").click({ timeout: remaining(start) });
-  await dialog.getByRole("option", { name: "Yesterday", exact: true }).click({ timeout: remaining(start) });
-  await dialog.getByRole("combobox", { name: /^Status:/u }).click({ timeout: remaining(start) });
-  await dialog.getByRole("option", { name: "All slips", exact: true }).click({ timeout: remaining(start) });
   await page.route(api, route => route.fulfill({ status: 503, json: { error: "unavailable" } }), { times: 1 });
-  await dialog.getByRole("button", { name: "Apply Filters", exact: true }).click({ timeout: remaining(start) });
-  const failure = pageContainer.locator("[data-best-slips-update-failed]");
+  const date = pageContainer.getByRole("combobox", { name: "Slip dates" });
+  await date.click({ timeout: remaining(start) });
+  await page.getByRole("option", { name: "Yesterday", exact: true }).click({ timeout: remaining(start) });
+  const failure = pageContainer.locator('[role="alert"]').filter({ hasText: "Goal Hint slips are temporarily unavailable." });
   await failure.waitFor({ timeout: remaining(start) });
   requireReady(await rows.count() === previousRows && JSON.stringify(await figures.allTextContents()) === JSON.stringify(previousFigures),
     "staged-fault-discarded-accepted-content");
 
   diagnostic.phase = "best-slips-injected-503-retry";
   const response = page.waitForResponse(result => api(new URL(result.url())) && result.status() === 200, { timeout: remaining(start) });
-  await Promise.all([response, failure.getByRole("button", { name: "Try again", exact: true }).click({ timeout: remaining(start) })]);
+  await Promise.all([response, failure.getByRole("button", { name: "Retry", exact: true }).click({ timeout: remaining(start) })]);
   await failure.waitFor({ state: "hidden", timeout: remaining(start) });
   const list = await phaseState(page, bestSlips, "list", start, true);
   const summary = await phaseState(page, bestSlips, "summary", start, true);

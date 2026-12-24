@@ -18,7 +18,7 @@ import type { SubscriptionPlanView } from "@/domain/subscription-plans";
 import { validTopUp, walletRules } from "@/domain/wallet";
 import { createMessages } from "@/i18n/messages";
 import { subscriptionReturnPath } from "@/domain/member-navigation";
-import { localePath, matchesHref } from "@/domain/navigation-paths";
+import { homeHref, localePath } from "@/domain/navigation-paths";
 import { refreshMemberSession } from "./member-session";
 import { refreshNotificationUnread } from "./notification-state";
 import { PaymentWizard, WizardActions } from "./payment-wizard";
@@ -340,7 +340,7 @@ export function CheckoutFlow({ locale, plans, account, initialView, topUp = fals
     } finally { stopObserving(); }
   }
   const attempt = quote && selection && { selection, requestKey: draft.requestKey, quoteKey: quote.quoteKey };
-  const checkoutReturn = topUp ? null : subscriptionReturnPath(returnTo) ?? matchesHref(locale);
+  const checkoutReturn = topUp ? null : subscriptionReturnPath(returnTo) ?? homeHref(locale);
 
   function payOrSendCode(phone: string, network?: FlutterwaveNetwork) {
     if (!attempt || quotePending || !selectedRoute || (selectedRoute === "alternate" && !phone)) return;

@@ -5,16 +5,14 @@ import { feedDefaults } from "../../domain/feed-query.ts";
 import { feedHref, homeHref, informationHref, performanceHref } from "../../domain/navigation.ts";
 import type { TextKey } from "../../i18n/messages.ts";
 
-/** Root and locale entry points share Matches, retaining legacy feed bookmarks and native form fields.
- * Best Slips kept its filters in client state and API requests; its former home URL did not consume those filters. */
+/** Root and locale entry points share the Slips feed while retaining explicitly supplied query parameters. */
 export function redirectHomeQuery(locale: string, query: Readonly<Record<string, string | string[] | undefined>>): never {
   const parameters = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) for (const item of Array.isArray(value) ? value : value === undefined ? [] : [value]) parameters.append(key, item);
   permanentRedirect(`${homeHref(locale)}${parameters.size ? `?${parameters}` : ""}`);
 }
 
-/** Without slips the Best Slips page is nearly empty; plain links keep the nearby dated archives, help and results one step away.
- * Available slips need no extra links. */
+/** Without Goal Hint publications, nearby archive links keep the related dates and help easy to reach. */
 export function homeBrowseLinks(result: Readonly<{ day: ReportingDate; slips: readonly unknown[] }>, locale: string): ReadonlyArray<readonly [string, TextKey]> {
   if (result.slips.length > 0) return [];
   const day = (offset: number) => feedHref({ date: addReportingDays(result.day, offset), status: feedDefaults.today.status }, locale);

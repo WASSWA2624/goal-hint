@@ -12,7 +12,7 @@ import { averageTipsterProbability, tipsterFeedPageSize, tipsterFeedSorts, tipst
 import { slipBookmakerCodesSchema } from "../../domain/bookmaker-codes.ts";
 import { saveSlipBookmakerCodes, slipBookmakerCodes } from "../slips/bookmaker-codes.ts";
 import { BookmakerError, bookmakerOptions } from "../slips/bookmakers.ts";
-import { compareSlipWins, inTodaySlips } from "../../domain/slip-status.ts";
+import { inTodaySlips } from "../../domain/slip-status.ts";
 import { liveClockFromProvider } from "../../domain/match-card.ts";
 import { slipProgress, compareSlipProgress } from "../../domain/slip-kickoff-order.ts";
 import { fixtureResultMatchesCanonical, resultStatus } from "../results/result-read.ts";
@@ -796,7 +796,11 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
         return [{ row, publication: row.publication, tipsterCode, tipsterNickname, own, purchased, paymentStatus, visible }];
       });
       const performance = await profilePerformance(tx, [...new Set(candidates.map(({ row }) => row.profileId))], at);
-      const cards = [];
+      const cards: Array<{ code: string; tipsterNickname: string; tipsterCode: string; joinedAt: string; publishedAt: string;
+        priceUgx: number; totalOdds: number | null; averageProbability: number | null; selectionCount: number; status: string;
+        performance: { published: number; won: number; settledCount: number; winRate: number | null; rating: number | null };
+        locked: boolean; purchaseRequired: boolean; paymentStatus: string | null; own: boolean; shareable: boolean;
+        displayStatus: string; canManageCodes: boolean; codeCount: number | null }> = [];
       const ranks = new Map<string, ReturnType<typeof slipProgress> & { id: string }>();
       const leagues = new Map<string, { id: string; name: string; country: string | null; logoUrl: null; fixtures: number }>();
       const totals = { total: 0, won: 0, lost: 0, pending: 0, void: 0, cancelled: 0 };
@@ -858,7 +862,16 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
             paymentStatus, own, shareable: true, displayStatus: progress.status, canManageCodes: own || admin, codeCount: visible ? slipCodes.length : null });
         }
       }
-      cards.sort((left, right) => (wonFirst && compareSlipWins(left.status, right.status)) || (sort === "live-first" ? compareSlipProgress(ranks.get(left.code)!, ranks.get(right.code)!)
+      const statusPriority = (slip: typeof cards[number]) => {
+        if (slip.status === "won") return wonFirst ? 0 : 2;
+        if (slip.status === "lost" || slip.status === "void" || slip.status === "cancelled") return 3;
+        if (slip.displayStatus === "in-progress") return wonFirst ? 1 : 0;
+        return wonFirst ? 2 : 1;
+      };
+      cards.sort((left, right) => (sort === "live-first" ? statusPriority(left) - statusPriority(right)
+        || (right.performance.rating ?? -1) - (left.performance.rating ?? -1)
+        || (right.performance.winRate ?? -1) - (left.performance.winRate ?? -1)
+        || compareSlipProgress(ranks.get(left.code)!, ranks.get(right.code)!)
         : (sort === "price-low" ? left.priceUgx - right.priceUgx
         : sort === "highest-odds" ? (right.totalOdds ?? -1) - (left.totalOdds ?? -1)
           : sort === "win-rate" ? (right.performance.winRate ?? -1) - (left.performance.winRate ?? -1) : 0)

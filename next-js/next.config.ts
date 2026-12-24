@@ -61,12 +61,12 @@ const nextConfig: NextConfig = {
   },
   async redirects() {
     return [
-      // Resolve both the host and canonical Matches home in one hop, retaining queries.
+      // Resolve both the host and canonical Slips home in one hop, retaining queries.
       { source: "/", has: [{ type: "host", value: "www.goalhint.com" }],
-        destination: "https://goalhint.com/en/matches", permanent: true },
+        destination: "https://goalhint.com/en/slips", permanent: true },
       { source: "/:path*", has: [{ type: "host", value: "www.goalhint.com" }],
         destination: "https://goalhint.com/:path*", permanent: true },
-      { source: "/", destination: "/en/matches", permanent: true },
+      { source: "/", destination: "/en/slips", permanent: true },
       { source: "/en/best-slips", destination: "/en/slips", permanent: true },
       { source: `/en/best-slips${publishedSlipParameters}`, destination: "/en/slips/:day/:rank", permanent: true },
       { source: "/admin/subscribers/:path*", destination: "/admin/users/:path*", permanent: true },

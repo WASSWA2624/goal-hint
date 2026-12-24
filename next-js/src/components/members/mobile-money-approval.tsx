@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { useRouter } from "next/navigation";
 import type { CheckoutRequest } from "@/domain/checkout";
 import { flutterwaveSessionMinutes } from "@/domain/flutterwave-checkout";
-import { localePath, matchesHref } from "@/domain/navigation-paths";
+import { homeHref, localePath } from "@/domain/navigation-paths";
 import { startRequestDeadline } from "@/domain/request-deadline";
 import { formatUgx } from "@/domain/subscription-plans";
 import { createMessages } from "@/i18n/messages";
@@ -152,7 +152,7 @@ export function MobileMoneyApproval({ locale, initialRequest, contact }: {
       await refreshMemberSession();
       if (stillOpen() && !document.querySelector("[data-navigation-pending]")) {
         void refreshNotificationUnread({ afterMutation: true });
-        router.replace(matchesHref("en"));
+        router.replace(homeHref("en"));
       } else redirecting = false;
     };
     const retry = () => { void navigate(); };

@@ -19,7 +19,7 @@ export function matchesHref(locale?: string): string {
 }
 
 export function homeHref(locale?: string): string {
-  return matchesHref(locale);
+  return bestSlipsHref(locale);
 }
 
 export function bestSlipsHref(locale?: string): string {

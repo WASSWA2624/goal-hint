@@ -14,7 +14,7 @@ import { ButtonLink } from "@/components/ui/controls";
 import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { accountPaymentHref, accountSectionHref, paymentRequestId } from "@/domain/account-navigation";
 import { matchReturnPath, memberAuthPath, memberReturnPath, sharedSlipReturnPath, subscriptionBrowseReturn, subscriptionReturnPath } from "@/domain/member-navigation";
-import { matchesHref } from "@/domain/navigation-paths";
+import { homeHref } from "@/domain/navigation-paths";
 import { adminLandingPath } from "@/domain/admin-navigation";
 import { memberCountry } from "@/server/members/payment-markets";
 import { publicSupportContactSettings } from "@/domain/public-support-settings";
@@ -55,7 +55,7 @@ export function createSubscribeRoute({ services = () => getMemberServices({ fres
     const parameters = await searchParams;
     const topUp = parameters.add === "credit";
     const redeemDays = !topUp && parameters.redeem === "days";
-    const checkoutReturn = !topUp && !redeemDays && parameters.checkout === "1" ? subscriptionReturnPath(parameters.return) ?? matchesHref(locale) : null;
+    const checkoutReturn = !topUp && !redeemDays && parameters.checkout === "1" ? subscriptionReturnPath(parameters.return) ?? homeHref(locale) : null;
     const returnTo = checkoutReturn ?? memberReturnPath(parameters.return);
     const approvalId = paymentRequestId(parameters.approval);
     const previousPayment = paymentRequestId(parameters.receipt) ?? paymentRequestId(parameters.payment) ?? paymentRequestId(parameters.cancelled);

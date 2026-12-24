@@ -4,14 +4,14 @@ import { parseBestSlipPublicRank } from "./best-slip-odds-bands.ts";
 import { getReportingDate, parseReportingDate, utcInstantFromEpochMilliseconds } from "./calendar.ts";
 import { bestSlipsRangeFields, parseBestSlipsQuery } from "./best-slips-query.ts";
 import { feedQueryKeys, parseFeedPageGrouping, parseFeedQuery } from "./feed-query.ts";
-import { bestSlipsHref, builderHref, localePath, matchesHref } from "./navigation-paths.ts";
+import { bestSlipsHref, builderHref, homeHref, localePath } from "./navigation-paths.ts";
 import { publicBestSlipPath } from "./public-best-slip.ts";
 
 /** One phone-and-password sign-in page for every account role. */
 export const memberLoginPath = "/en/account?view=login";
-/** Authentication completes on the same matches page as the app's home entry. */
-export const memberHomePath = matchesHref();
-/** Ordinary logout keeps members and administrators browsing Matches with visitor access. */
+/** Authentication completes on the same Slips page as the app's home entry. */
+export const memberHomePath = homeHref();
+/** Ordinary logout keeps members and administrators browsing Slips with visitor access. */
 export const signedOutPath = memberHomePath;
 export const logoutUnconfirmedStatus = "logout-unconfirmed";
 export const passwordResetSuccessStatus = "password-reset";
@@ -29,9 +29,9 @@ export function memberAuthPath(view: MemberAuthView = "login", returnTo?: unknow
 export function memberLandingPath(administrator = false, returnTo?: unknown, checkout = false, locale?: string): string {
   if (checkout) {
     const target = subscriptionReturnPath(returnTo);
-    return target ? administrator ? target : memberNextPath("subscribe", target, undefined, true) : administrator ? adminLandingPath : matchesHref(locale);
+    return target ? administrator ? target : memberNextPath("subscribe", target, undefined, true) : administrator ? adminLandingPath : homeHref(locale);
   }
-  return administrator ? reviewReturnPath(returnTo) ?? adminLandingPath : sharedSlipReturnPath(returnTo) ?? matchesHref(locale);
+  return administrator ? reviewReturnPath(returnTo) ?? adminLandingPath : sharedSlipReturnPath(returnTo) ?? homeHref(locale);
 }
 
 /** Only known feeds, canonical matches/shared slips, or a validated payment review can be carried through authentication. */

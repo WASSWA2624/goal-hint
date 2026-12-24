@@ -10,7 +10,7 @@ export const analyticsSlipPaths = Object.freeze({
 });
 /** Verified replacements for historical page views. The old /en page rendered the Slips archive. */
 export const analyticsPathAliases = Object.freeze({
-  "/": "/en/matches",
+  "/": analyticsSlipPaths.current,
   "/en": analyticsSlipPaths.current,
   "/en/best-slips": analyticsSlipPaths.current,
   "/en/how-it-works": "/en/help",
@@ -19,7 +19,7 @@ export const analyticsPathAliases = Object.freeze({
   "/admin-subscriber-designs": "/admin-user-designs",
 } satisfies Record<string, string>);
 export const analyticsRouteAliases = Object.freeze({
-  "/": "/[locale]/matches",
+  "/": analyticsSlipPaths.storedSlipsRoute,
   "/[locale]": analyticsSlipPaths.storedBuilderRoute,
   "/[locale]/how-it-works": "/[locale]/help",
   "/admin/subscribers": "/admin/users",
@@ -42,7 +42,7 @@ export function canonicalAnalyticsPath(pathname: string): string {
 }
 
 export function canonicalCollectedAnalyticsPath(pathname: string): string {
-  // The retired /en archive has a different destination from the current locale landing redirect.
+  // The locale landing now shares the canonical Slips destination with the site root.
   return pathname === "/en" ? analyticsPathAliases["/"] : canonicalAnalyticsPath(pathname);
 }
 

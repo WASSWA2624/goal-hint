@@ -21,7 +21,7 @@ import { publicPolicy } from "../../domain/public-policy.ts";
 import { publishedSlipRules, type PublishedSlipHistory, type PublishedSlipHistoryQuery } from "../../domain/published-slips.ts";
 import { completedSlipFixtureIds, indexSlipResults, slipCompleted, slipSnapshotOutcome, slipSnapshotStatus, slipSnapshotSchema, slipResultView, type SlipResult } from "../../domain/slip-snapshot.ts";
 import { playedFinalFixtureStatuses } from "../../domain/market-settlement.ts";
-import { compareSlipWins, inTodaySlips, slipStatusCategory } from "../../domain/slip-status.ts";
+import { inTodaySlips, slipStatusCategory } from "../../domain/slip-status.ts";
 import { predictionResults } from "../../domain/performance-summary.ts";
 import { summarizeSlipPerformance } from "../../domain/slip-performance.ts";
 import { slipMatchStatesFromResults } from "../../domain/slip-match-state.ts";
@@ -773,7 +773,13 @@ export function createPublishedSlips(database: DatabaseRuntime, {
           if (allDates && views.length > pageSize) break;
         }
         if (kickoffOrder) {
-          let ordered = ranked.sort((a, b) => (prioritize && compareSlipWins(a.status, b.status)) || compareSlipProgress(a, b));
+          const statusPriority = (status: typeof ranked[number]["status"]) => {
+            if (status === "won") return wonFirst ? 0 : 2;
+            if (status === "lost" || status === "void" || status === "cancelled") return 3;
+            if (status === "in-progress") return wonFirst ? 1 : 0;
+            return wonFirst ? 2 : 1;
+          };
+          let ordered = ranked.sort((a, b) => statusPriority(a.status) - statusPriority(b.status) || compareSlipProgress(a, b));
           if (allDates) {
             // Reuse the same audited block until the cursor has consumed all of its ranks.
             if (cursor && cursor.rank !== maximumBestSlipPublicRank) {

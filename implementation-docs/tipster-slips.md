@@ -33,9 +33,9 @@ Production was activated under the owner's explicit direction while its
 published Best Slips cohort was empty; its populated-feed gate was not run.
 Manual production browser checks verified the responsive tabs and controls,
 and the API returned HTTP 200 for every odds band. Both feeds were empty during that rollout.
-The Slips source tabs fill the available width on desktop
-and compact screens. Goal Hint Slips opens by default at `/en/slips`.
-Tipster Slips opens at `/en/slips?source=tipster`.
+At that release, the Slips source tabs filled the available width on desktop
+and compact screens. Goal Hint Slips opened by default at `/en/slips`;
+Tipster Slips opened at `/en/slips?source=tipster`.
 
 Public Tipster IDs were deployed to staging and production in commit
 `b4d267cc2478e53b2359cda02a4d41cb4e0882b9`, Next build
@@ -51,6 +51,13 @@ feed and Best Slips archive had no published rows. Account-bound
 share controls and a real slip link could not be exercised without a published
 Tipster slip or authenticated creator session. Archive and publisher state
 are separate: this web release generated and published no Goal Hint slips.
+
+The current repository source removes the Goal Hint/Tipster source tabs and
+combines both publication feeds at `/en/slips`. This source change is not
+included in the hosted release recorded above. Tipster API filtering, purchase
+checks, and authorized selection reads remain source-specific. The combined
+view sorts by viewer status priority, then Tipster rating and win rate; Goal
+Hint publications display **Goal Hint** in the Tipster card template.
 The stored policy defaults free slip picks to authenticated members. The owner
 can switch that audience and configure reapplication, publication limits,
 price bounds and increments, earnings clearing days, and minimum payout.
@@ -133,19 +140,25 @@ account API and publication rules. [Builder](slip-builder.md).
 
 ## Discovery, privacy and settlement
 
-`/en/slips` opens Goal Hint Slips. Tipster Slips is the right tab.
-Existing links with Tipster parameters such as `slip` or `tipster` still select
-that feed when no source or Goal Hint filters are supplied. The Tipster calendar filters the feed by
-fixture kickoff, independently of the rolling 30-day performance figures.
+`/en/slips` combines Goal Hint and Tipster publications in one feed. Existing
+`source` query values no longer select a separate view. Tipster parameters such
+as `slip` and `tipster` still target the corresponding shared card. The common
+calendar filters both feeds by fixture kickoff; Tipster performance remains a
+separate rolling 30-day measure.
 The public API accepts inclusive `from` and `to` reporting dates up to 366 days.
-Omitting dates selects Today. Explicit `period=all` includes all dates. Saved Tipster links can restore search, sort,
-status, dates and validated filters. A direct slip link overrides conflicting criteria.
-The list returns published metadata only.
+Omitting dates selects Today. Explicit `period=all` includes all dates. Saved
+Tipster links can restore search, sort, status, dates and validated filters. A
+direct slip link overrides conflicting criteria. Tipster cards in the combined
+list still return published metadata only.
 `GET /api/tipster-slips/{code}` returns selections only for the creator, a
 confirmed buyer account, a free slip allowed by policy, or a signed-in member
 under the default free audience. Otherwise the response contains
 `selections: null`; metadata does not include fixture names or picks. API
-responses are private no-store. A copied URL never grants paid access. All six totals use the full filtered cohort before status selection and pagination. The server applies the requested sort before returning each page.
+responses are private no-store. A copied URL never grants paid access. All six
+totals use the full filtered cohort before status selection and pagination. For
+the default sort the server applies viewer status priority, then Tipster rating
+and win rate before returning each page. Goal Hint publications use the same
+viewer status priority in the combined list.
 
 In the current UI, locked slip details show the shared slip summary, public
 metadata, a neutral locked state and purchase controls. The client renders the

@@ -30,7 +30,7 @@ entry and the clean dated URLs already advertised in the sitemaps.
 
 `publicPolicy.origin` fixes the metadata base and canonical origin to
 `https://goalhint.com`. Request hosts and preview URLs never supply it. Root
-navigation and `/en` redirect permanently to `/en/matches`. The application configuration also
+navigation and `/en` redirect permanently to `/en/slips`. The application configuration also
 redirects `www.goalhint.com` to the canonical HTTPS origin, preserving path and
 query. Actual DNS, certificates and hosting rules still belong to deployment.
 
@@ -50,9 +50,8 @@ Shared `pageMetadata` supplies complete page-specific Open Graph and Twitter
 fields because Next metadata objects merge shallowly; `og:locale` is `en_US` and
 the Twitter image carries the same alt text. `/en/slips` uses
 `Slips — Daily football prediction slips | Goal Hint` as its browser, Open Graph
-and Twitter title. While no slips are available it also server-renders plain
-links to yesterday's, today's and tomorrow's dated archives, Help and Results &
-performance. `/en/matches` is the default match feed, titled
+and Twitter title. It is the default homepage and combines Goal Hint and Tipster
+publications. `/en/matches` remains the Today match feed, titled
 `Goal Hint | Daily Football Predictions`. Archive titles include the EAT day and
 pagination number; match titles include the teams, known kickoff's EAT date and
 Goal Hint suffix, and say "prediction" only when the page is indexable (a
@@ -69,8 +68,8 @@ Dated archives use `/en/predictions/YYYY-MM-DD` with only a page parameter when
 needed. The explicit rolling 30-day collection keeps its own query identity.
 Ordinary numbered links use these canonical URLs. API pagination pins the date
 range to prevent mixed cohorts across midnight. Other unfiltered single-day
-aliases use the corresponding dated collection. Legacy `/en` feed bookmarks
-redirect permanently to `/en/matches` with their query parameters preserved.
+aliases use the corresponding dated collection. Legacy `/en` landing links
+redirect permanently to `/en/slips` with their query parameters preserved.
 
 Every feed and archive card links its canonical match page for every viewer;
 locked panels on the match page offer sign-up. Only an unfinished fixture with a

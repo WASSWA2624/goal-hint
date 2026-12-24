@@ -14,7 +14,7 @@ Follow the Goal Hint WhatsApp channel for updates.
 
 https://whatsapp.com/channel/0029VbDklnJ3WHTQDdj5Cj3A
 
-## Matches homepage
+## Matches feed
 
 Browse football fixtures and scores on Goal Hint.
 

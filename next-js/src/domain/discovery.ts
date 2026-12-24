@@ -1,7 +1,7 @@
 import { activeFeedFilterCount, defaultFeedDatePreset, matchFeedPageDefaults, resolveFeedDates, feedQueryHref, feedQueryRules, type FeedQuery } from "./feed-query.ts";
 import type { ReportingDate } from "./calendar.ts";
 import { publicPolicy } from "./public-policy.ts";
-import { homeHref, localePath } from "./navigation-paths.ts";
+import { homeHref, localePath, matchesHref } from "./navigation-paths.ts";
 
 export type DiscoveryPolicy = Readonly<{ deployment: "development" | "staging" | "production"; index: boolean }>;
 export function resolveDiscoveryPolicy(input: { deployment?: string | undefined; runtime?: string | undefined; releaseVerified: boolean }): DiscoveryPolicy {
@@ -28,8 +28,8 @@ export function feedDiscovery(query: FeedQuery, today: ReportingDate) {
     query.pageSize !== feedQueryRules.pageSize || range.dayCount !== 1 && query.dates.kind !== defaultFeedDatePreset;
   const page = query.page === 1 ? "" : `?page=${query.page}`;
   const path = filtered || query.dates.kind === defaultFeedDatePreset ? feedQueryHref({ ...query, grouping: undefined }, today)
-    : matchesToday ? `${homeHref(query.locale)}${page}` : `${localePath(query.locale)}/predictions/${range.startDate}${page}`;
-  return { path, eligible: !filtered, home: !filtered && matchesToday && query.page === 1, matchesToday, range };
+    : matchesToday ? `${matchesHref(query.locale)}${page}` : `${localePath(query.locale)}/predictions/${range.startDate}${page}`;
+  return { path, eligible: !filtered, home: false, matchesToday, range };
 }
 
 export const discoveryRules = Object.freeze({ sitemapBatchSize: 2000 });
