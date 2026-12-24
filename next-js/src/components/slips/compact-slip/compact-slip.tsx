@@ -85,8 +85,9 @@ function SelectionRow({ selection, position, locale, result, matchStates, analys
 export function CompactSlipDisclosure({ totalOdds, averageProbability, averageProbabilityText, estimatedProbability, selectionCount, index, locale, variant = "clean-ledger", statusLabel,
   initiallyOpen = false, collapsible = true, showRank = true, slipId, headingId, outcome = "pending", status = outcome, publicationDay, publishedAt, updatedAt,
   fullProbabilityLabel = false, showProbability = true, showNumber = true, hasHeaderAction = false, action, children,
-  leadingContent, afterMetadata, expanded, onExpandedChange, ordinaryTipster = false, browseHeader = false, tipsterHeader = false }: {
+  leadingContent, afterMetadata, expanded, onExpandedChange, ordinaryTipster = false, browseHeader = false, tipsterHeader = false, selectionCountLabel }: {
   totalOdds: string; averageProbability: number | null; averageProbabilityText?: string; estimatedProbability?: number | undefined; selectionCount: number; index: number; locale: string;
+  selectionCountLabel?: string;
   statusLabel?: string;
   variant?: CompactSlipVariant; initiallyOpen?: boolean; collapsible?: boolean; showRank?: boolean; slipId?: string; headingId?: string; showProbability?: boolean;
   outcome?: SlipResultView["outcome"]; status?: SlipStatus; fullProbabilityLabel?: boolean; hasHeaderAction?: boolean; action?: ReactNode; children: ReactNode;
@@ -116,8 +117,9 @@ export function CompactSlipDisclosure({ totalOdds, averageProbability, averagePr
         {showProbability && <span data-summary-average data-summary-fact title={messages.text("slips.averageHint")}>
           <span data-fact-label aria-hidden="true">{messages.text(fullProbabilityLabel ? averageLabel : shortAverageLabel)}</span><VisuallyHidden>{messages.text(averageLabel)}: </VisuallyHidden>
           <strong>{averageProbabilityText ?? (averageProbability === null ? "Unavailable" : formatSlipProbability(averageProbability, messages))}</strong></span>}
-        <span data-summary-count><span aria-hidden="true">{messages.plural("slips.selections", selectionCount)}</span>
-          <VisuallyHidden>{messages.text("slips.selectionCount")}: {messages.number(selectionCount)}</VisuallyHidden></span>
+        <span data-summary-count><span aria-hidden="true">{selectionCountLabel ?? messages.plural("slips.selections", selectionCount)}</span>
+          <VisuallyHidden>{selectionCountLabel ? `${messages.text("slips.header.matches")}: ${messages.number(selectionCount)}`
+            : `${messages.text("slips.selectionCount")}: ${messages.number(selectionCount)}`}</VisuallyHidden></span>
         <span data-summary-status><SlipStatusBadge outcome={outcome} status={status} locale={locale} {...(statusLabel ? { label: statusLabel } : {})} /></span>
         {inlineAction ? <span data-slip-header-action>{inlineAction}</span> : hasHeaderAction && <span data-summary-action-space aria-hidden="true" />}
         {nativeDisclosure && <span data-toggle-chevron aria-hidden="true" />}

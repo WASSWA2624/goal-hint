@@ -1,22 +1,30 @@
 # Slip Builder
 
 On desktop, Manual Build places the fixture browser beside the current slip, with
-independent scrolling for each section. A theme-aware divider, inline spacing and
-a muted slip-panel surface make the two work areas distinct. Search and Filters share one row; date,
-country and league choices are in the shared filter dialog. Country selections
-narrow the available leagues and clear incompatible selections. Fixture rows keep
-competition, teams and actions on one line when the browser has room. Add, edit
-and remove buttons use compact padding; selected market, odds and available
-probability appear only in the right slip panel. The slip
-summary reports **Unsaved** until the draft is saved, then **Saved**; each label
-uses the shared status colors. The publishing footer stays fixed around the independently scrollable
-selections. Edit, remove and add actions retain accessible names.
+independent scrolling for each match list. A theme-aware divider, inline spacing
+and a muted slip-panel surface make the two work areas distinct. Search and
+Filters stay fixed above the left match list; date, country and league choices
+are in the shared filter dialog. Country selections narrow the available leagues
+and clear incompatible selections. The redundant Upcoming heading is omitted;
+only scheduled fixtures whose kickoff is still ahead are shown, grouped in
+chronological order. Fixture rows align competition, teams and actions. Add,
+edit and remove buttons use the same compact dimensions. The right slip header
+shows total odds to two decimal places, match count and the **Unsaved** or
+**Saved** status, without a slip number or update date. Selected fixtures are
+grouped under shared chronological date-and-time headings. Their competition,
+stacked teams, edit/remove actions and one-line market, pick, odds and available
+probability use compact rows. The publishing footer stays fixed below the
+independently scrollable selections and arranges Tipster ID/count, Price/Booking
+codes, then Save/Publish in three rows. Edit, remove and add actions retain
+accessible names. These changes apply to the desktop Manual Build only; mobile
+and Auto Build retain their existing layouts.
 
 Manual Build and each eligible Auto Build result share a slip footer showing the
 Tipster ID and daily publication count on one row, followed by price,
-**Booking codes**, **Save** and **Publish**. Desktop controls use one aligned row
-when the panel is wide and a compact grid in narrower panels. On smaller screens
-they keep the existing wrapping layout. The footer retains code editing, price
+**Booking codes**, **Save** and **Publish**. Manual Build uses the three-row
+desktop layout described above. Auto Build keeps its aligned row when the panel
+is wide and compact grid in narrower panels. On smaller screens both keep the
+existing wrapping layout. The footer retains code editing, price
 validation and publication review. The shared footer omits the selection/total-odds
 line and the free-price hint and uses less padding. Its button opens the existing
 booking-code editor. This UI refinement is in source and has not yet been verified

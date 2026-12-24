@@ -11,11 +11,14 @@ import { FeedPagination } from "@/components/match/feed-pagination";
 import { useFeedPagination } from "@/components/match/use-feed-pagination";
 import { useLiveFeedSearch } from "@/components/match/use-live-feed-search";
 import { usePublishedFeedMarkets } from "@/components/match/use-published-feed-markets";
+import { MobileMatchCompetition, MobileMatchPrediction, MobileMatchup } from "@/components/match/mobile-match-card";
+import { MatchCopyButton, TeamNameCopyButton } from "@/components/match/team-name-copy-button";
+import { TeamLogo } from "@/components/match/team-logo";
 import { Button } from "@/components/ui/controls";
 import { CloseIcon, PencilIcon, PlusIcon } from "@/components/ui/icons";
 import { CatalogueMarketPicker } from "@/components/ui/catalogue-market-picker";
 import { SlipCardSummary } from "@/components/slips/slip-card";
-import type { ReportingDate } from "@/domain/calendar";
+import { utcInstantFromEpochMilliseconds, type ReportingDate } from "@/domain/calendar";
 import { canonicalMatchSlug } from "@/domain/match-slug";
 import { groupFeedMatches } from "@/domain/feed-grouping";
 import { defaultFeedGrouping } from "@/domain/feed-grouping-preference";
@@ -35,6 +38,8 @@ import { media } from "@/styles/theme";
 import { TipsterSlipSelectionRow } from "./tipster-slip-selection-row";
 import type { TipsterSlipSelectionView } from "@/domain/tipster-slips";
 import { FeedStateProvider } from "@/state/provider";
+import { useDesktopLayout } from "@/components/ui/use-desktop-layout";
+import { tipsterMarketLabels, tipsterSelectionPick } from "./tipster-slip-selection-format";
 
 type MarketFamily = SlipMarketFamily;
 type MarketOption = { marketFamily: MarketFamily; outcome: string; odds: string | null; line: number | null; probability?: number | null; confidence?: number | null };
@@ -59,10 +64,9 @@ const ManualWorkspace = styled.div`
     gap: 0;
     block-size: calc(100dvh - var(--app-header-height, var(--gh-size-12)) - var(--gh-size-24));
     > [data-manual-fixture-browser] {
-      min-block-size: 0; overflow-y: auto; scrollbar-gutter: stable;
+      min-block-size: 0; overflow: hidden;
       padding-inline-end: var(--gh-spacing-4);
       border-inline-end: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};
-      overscroll-behavior-y: contain;
     }
     > [data-manual-current-slip] {
       min-block-size: 0; overflow: hidden; padding-inline-start: var(--gh-spacing-4);
@@ -97,12 +101,25 @@ const ManualFeedList = styled(FixtureResults)`
 `;
 
 const ManualBrowser = styled.div`
-  min-inline-size: 0;
+  min-inline-size: 0; min-block-size: 0;
   [data-manual-pick-actions] button { padding: var(--gh-spacing-0_75); }
   ${media.desktop} {
     container: manual-browser / inline-size;
+    block-size: 100%; overflow: hidden; display: grid; grid-template-rows: minmax(0, 1fr);
     && > [data-manual-browser-panel] {
-      display: grid; gap: var(--gh-spacing-2_5); padding: 0; border: 0; background: transparent;
+      display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--gh-spacing-2_5);
+      min-block-size: 0; block-size: 100%; overflow: hidden; padding: 0; border: 0; background: transparent;
+    }
+    && [data-manual-feed-area] { display: grid; grid-template-rows: minmax(0, 1fr); min-block-size: 0; overflow: hidden; }
+    && [data-manual-feed-pages] {
+      min-block-size: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain; scrollbar-gutter: stable;
+    }
+    && [data-manual-pick-actions] { gap: var(--gh-spacing-0_5); }
+    && [data-manual-pick-actions] button,
+    && [data-manual-builder-card] [data-row-status] > button[data-manual-add] {
+      inline-size: var(--gh-size-7); min-inline-size: var(--gh-size-7); block-size: var(--gh-size-7); min-block-size: var(--gh-size-7);
+      padding: var(--gh-spacing-0_5); justify-content: center;
+      svg { inline-size: var(--gh-size-3_5); block-size: var(--gh-size-3_5); }
     }
     && [data-manual-builder-card] > [data-desktop-row] {
       display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
@@ -117,8 +134,6 @@ const ManualBrowser = styled.div`
       [data-row-league] { grid-area: league; padding: 0; }
       [data-row-status] { grid-area: action; padding: 0; justify-content: end; }
       [data-row-status] > button[data-manual-add] {
-        inline-size: var(--form-control-height); min-inline-size: var(--form-control-height); padding-inline: var(--gh-spacing-0_75);
-        justify-content: center;
         > span { display: none; }
       }
       [data-row-teams] {
@@ -169,14 +184,16 @@ const ManualSlip = styled.div`
       display: grid; grid-template-rows: auto minmax(0, 1fr); min-block-size: 0; block-size: 100%;
     }
     &&&& [data-slip-summary] {
-      grid-template-columns: minmax(0, 1fr) auto auto auto;
-      grid-template-areas: "identity odds count status";
-      column-gap: var(--gh-spacing-2); row-gap: 0; padding: var(--gh-spacing-2) 0;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      grid-template-areas: "odds count status";
+      column-gap: var(--gh-spacing-2); row-gap: 0; padding: var(--gh-spacing-1_5) 0;
       border-block-end: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};
       background: transparent; cursor: default;
-      [data-summary-identity] { min-inline-size: 0; padding: 0; }
+      [data-summary-identity] { display: none; }
       [data-summary-odds] { max-inline-size: none; }
-      [data-summary-count], [data-summary-status] { justify-self: end; }
+      [data-summary-count], [data-summary-status] { justify-self: end; white-space: nowrap; }
+      [data-summary-count] { padding-inline-start: var(--gh-spacing-2); border-inline-start: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border}; }
+      [data-summary-status] { padding-inline-start: var(--gh-spacing-2); border-inline-start: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border}; }
     }
     && [data-slip-content] {
       display: grid; grid-template-rows: minmax(0, 1fr) auto; min-block-size: 0; overflow: hidden;
@@ -186,48 +203,70 @@ const ManualSlip = styled.div`
       min-block-size: 0; overflow-y: auto; overscroll-behavior-y: contain; scrollbar-gutter: stable;
     }
     && [data-summary-status] { white-space: nowrap; }
-    && [data-slip-selection] { border-block-end: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border}; }
-    && [data-slip-selection] [data-mobile-match-card] {
-      grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "meta status" "teams teams" "facts facts";
-      gap: var(--gh-spacing-2); padding: var(--gh-spacing-2_5);
-      [data-mobile-competition] { min-inline-size: 0; flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
-      [data-mobile-meta] {
-        display: flex; align-items: center; gap: var(--gh-spacing-2); min-inline-size: 0;
-        [data-mobile-kickoff] { flex: none; }
-        [data-mobile-competition] { flex: 1 1 auto; }
-      }
-      [data-country-name], [data-league-name] { min-inline-size: 0; }
-      [data-mobile-prediction-row] { flex-wrap: nowrap; padding-block-start: var(--gh-spacing-0_5); }
-      [data-mobile-prediction-row] > * { min-inline-size: 0; }
-      [data-mobile-prediction-row] > [data-ledger-field="prediction"] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      [data-mobile-prediction-row] > [data-leg-odds] { margin-inline-start: auto; }
-      [data-stack-result] { align-self: center; }
+    && [data-manual-kickoff-group] { min-inline-size: 0; }
+    && [data-manual-kickoff-heading] {
+      position: sticky; inset-block-start: 0; z-index: var(--gh-layer-raised);
+      display: flex; align-items: center; min-block-size: var(--gh-size-7); margin: 0;
+      padding: var(--gh-spacing-0_5) var(--gh-spacing-2);
+      background: ${({ theme }) => theme.color.brandSoft}; color: ${({ theme }) => theme.color.text};
+      font-size: var(--gh-font-secondary); font-weight: var(--gh-weight-semibold); font-variant-numeric: tabular-nums;
     }
-    @container manual-slip (min-width: ${({ theme }) => theme.viewport[32]}) {
-      && [data-slip-selection] [data-mobile-teams] {
-        grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-        grid-template-areas: "home versus away";
-        gap: var(--gh-spacing-2);
-        [data-team-side="home"] { justify-content: flex-end; text-align: end; }
-        [data-team-side="away"] { justify-content: flex-start; text-align: start; }
-        [data-mobile-score] { display: grid; grid-area: versus; place-items: center; }
-        [data-mobile-score] [data-ledger-versus] { display: inline; color: ${({ theme }) => theme.color.mutedText}; }
+    && [data-manual-kickoff-matches] { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+    && [data-manual-slip-selection] + [data-manual-slip-selection] { border-block-start: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border}; }
+    && [data-manual-slip-scroll] > [data-slip-selections] { gap: var(--gh-spacing-1_5); padding-block-end: var(--gh-spacing-1); }
+    && [data-manual-pick-actions] { grid-area: actions; flex-direction: column; align-self: center; gap: var(--gh-spacing-0_5); }
+    && [data-manual-slip-selection] {
+      display: grid; grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-areas: "competition competition" "teams actions" "prediction prediction";
+      align-items: center; gap: var(--gh-spacing-1) var(--gh-spacing-2); min-inline-size: 0;
+      padding: var(--gh-spacing-2) var(--gh-spacing-1_5);
+      [data-mobile-competition] {
+        grid-area: competition; display: flex; align-items: center; flex-wrap: nowrap;
+        gap: var(--gh-spacing-1); min-inline-size: 0; overflow: hidden; white-space: nowrap;
+        color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-caption);
       }
+      [data-mobile-country], [data-mobile-league] { display: flex; align-items: center; gap: var(--gh-spacing-0_75); min-inline-size: 0; }
+      [data-country-flag] { --gh-flag-width: var(--gh-size-4); --gh-flag-height: var(--gh-size-3); }
+      [data-competition-logo] { --gh-league-mark-size: var(--gh-size-4); }
+      [data-country-name], [data-league-name] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      [data-country-name] { flex: 0 1 auto; }
+      [data-league-name] { flex: 0 1 auto; }
+      [data-mobile-league] { flex: 1 1 auto; }
+      [data-team-name] { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      [data-team-side] { display: flex; align-items: center; justify-content: flex-start; gap: var(--gh-spacing-1); min-inline-size: 0; text-align: start; }
+      [data-team-logo] { --gh-logo-size: var(--gh-size-4_5); --gh-logo-font: var(--gh-size-2); }
+      [data-team-copy] { inline-size: var(--gh-size-4); min-block-size: var(--gh-size-4); block-size: var(--gh-size-4); }
+      [data-mobile-teams] {
+        grid-area: teams; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "home" "away";
+        row-gap: var(--gh-spacing-0_5); min-inline-size: 0; margin: 0;
+      }
+      [data-team-side="home"] { grid-area: home; }
+      [data-team-side="away"] { grid-area: away; }
+      [data-mobile-score] { display: none; }
+      [data-mobile-prediction-row] {
+        grid-area: prediction; display: flex; align-items: baseline; flex-wrap: nowrap; gap: var(--gh-spacing-0_5);
+        min-inline-size: 0; overflow: hidden; padding: 0; font-size: var(--gh-font-secondary); white-space: nowrap;
+      }
+      [data-ledger-field="market"] { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; color: ${({ theme }) => theme.color.mutedText}; }
+      [data-ledger-field="prediction"] { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+      [data-ledger-field="prediction"]::before, [data-leg-odds]::before { content: "·"; margin-inline-end: var(--gh-spacing-0_5); color: ${({ theme }) => theme.color.mutedText}; }
+      [data-leg-odds] { flex: none; margin-inline-start: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
     }
-    && [data-selection-copy] { padding: 0 var(--gh-spacing-2) var(--gh-spacing-1_5); }
-    && [data-manual-slip-scroll] [data-slip-selections] { padding-block-end: var(--gh-spacing-1); }
     && [data-slip-content] > section, && [data-slip-content] > div:not([data-slip-selections]) {
       border: 0; border-radius: ${({ theme }) => theme.radius.none}; background: transparent;
       padding: var(--gh-spacing-1_5) 0;
     }
     && [data-slip-content] > [data-tipster-footer] { padding: var(--gh-spacing-1_5) 0 0; }
-    @container manual-slip (max-width: ${({ theme }) => theme.viewport[40]}) {
-      &&&& [data-slip-summary] {
-        grid-template-columns: minmax(0, 1fr) auto;
-        grid-template-areas: "identity status" "odds count";
-        row-gap: var(--gh-spacing-1);
-        [data-summary-odds] { justify-self: start; }
-      }
+    && [data-tipster-footer] { display: grid; gap: var(--gh-spacing-1); }
+    && [data-tipster-account-summary] { gap: var(--gh-spacing-1); font-size: var(--gh-font-secondary); }
+    && [data-tipster-footer-controls] {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-areas: "price codes" "save publish"; align-items: end; gap: var(--gh-spacing-1); min-inline-size: 0;
+      > [data-control-field] { grid-area: price; min-inline-size: 0; }
+      > button { inline-size: 100%; min-inline-size: 0; justify-content: center; padding-inline: var(--gh-spacing-1); }
+      > button:nth-of-type(1) { grid-area: codes; }
+      > button:nth-of-type(2) { grid-area: save; }
+      > button:nth-of-type(3) { grid-area: publish; }
     }
   }
 `;
@@ -251,6 +290,47 @@ function forecastProbability(fixture: { forecast: MatchFeedRecord["forecast"] },
   return market ? (market.probabilities as Readonly<Record<string, number>>)[outcome] ?? null : null;
 }
 
+type ManualKickoffGroup = { kickoff: number | null; picks: Pick[] };
+
+function groupManualPicksByKickoff(picks: readonly Pick[]): ManualKickoffGroup[] {
+  const groups = new Map<number | null, Pick[]>();
+  for (const pick of picks) {
+    const parsed = Date.parse(pick.kickoffAt), kickoff = Number.isFinite(parsed) ? parsed : null;
+    const group = groups.get(kickoff);
+    if (group) group.push(pick);
+    else groups.set(kickoff, [pick]);
+  }
+  return [...groups].sort(([left], [right]) => left === null ? right === null ? 0 : 1 : right === null ? -1 : left - right)
+    .map(([kickoff, groupedPicks]) => ({ kickoff, picks: groupedPicks }));
+}
+
+function ManualSlipSelection({ selection, locale, showProbability, action }: {
+  selection: TipsterSlipSelectionView; locale: string; showProbability: boolean; action: ReactNode;
+}) {
+  const messages = useMemo(() => createMessages(locale), [locale]);
+  const home = selection.homeTeam ?? "Home team", away = selection.awayTeam ?? "Away team";
+  const market = tipsterMarketLabels[selection.marketFamily as keyof typeof tipsterMarketLabels] ?? "Market";
+  const pick = tipsterSelectionPick(selection);
+  const odds = selection.oddsDecimal ? displayMarketOddsPrice(selection.oddsDecimal) : "–";
+  const probability = showProbability && selection.probability !== null && selection.probability !== undefined
+    ? percent(messages, selection.probability) : "–";
+  const detailsLabel = `${market} · ${pick} · ${messages.text("details.odds")} ${odds} (${messages.text("details.probability")} ${probability})`;
+  return <li data-slip-selection={selection.fixtureId} data-compact-selection={selection.fixtureId} data-manual-slip-selection>
+    <MobileMatchCompetition league={selection.competition ?? "Competition"} country={selection.competitionCountry} logo={selection.competitionLogoUrl}
+      flag={selection.competitionCountryFlagUrl} copyAction={<MatchCopyButton home={home} away={away} country={selection.competitionCountry}
+        league={selection.competition} messages={messages} />} />
+    <MobileMatchup heading={`${home} versus ${away}`}
+      home={<span data-team-side="home"><TeamLogo name={home} url={selection.homeTeamLogoUrl ?? undefined} eager={false} size={18} />
+        <span data-team-name title={home}>{home}</span><TeamNameCopyButton name={home} messages={messages} embedded /></span>}
+      away={<span data-team-side="away"><TeamLogo name={away} url={selection.awayTeamLogoUrl ?? undefined} eager={false} size={18} />
+        <span data-team-name title={away}>{away}</span><TeamNameCopyButton name={away} messages={messages} embedded /></span>} />
+    {action}
+    <MobileMatchPrediction market={market} pick={pick} title={detailsLabel} description={detailsLabel}
+      odds={<span data-leg-odds aria-label={`${messages.text("details.odds")} ${odds}; ${messages.text("details.probability")} ${probability}`}>
+        {odds} ({probability})</span>} />
+  </li>;
+}
+
 const ignorePaginationStatus = () => {};
 
 function ManualFeedResults({ data, query, today, locale, picks, onOpen, onRemove, onRecords, onReset, pending }: {
@@ -258,6 +338,7 @@ function ManualFeedResults({ data, query, today, locale, picks, onOpen, onRemove
   onOpen: (fixture: MatchFeedRecord) => void; onRemove: (fixtureId: string) => void; onRecords: (records: readonly MatchFeedRecord[]) => void;
   onReset: () => void;
 }) {
+  const desktop = useDesktopLayout();
   const { view, phase, error, root, retry, showMore, appendError, appendRetryable, appendRetryAfter } =
     useFeedPagination({ data, query, today, enabled: !pending, onStatus: ignorePaginationStatus, embedded: true });
   const grouping = query.grouping ?? defaultFeedGrouping;
@@ -266,7 +347,7 @@ function ManualFeedResults({ data, query, today, locale, picks, onOpen, onRemove
   useEffect(() => { onRecords(view.records); }, [onRecords, view.records]);
   const messages = useMemo(() => createMessages(locale), [locale]);
   const foreground = phase === "refresh" || phase === "restore";
-  return <ManualFeedList ref={root} tabIndex={-1} role="region" aria-label={messages.text("feed.matchList")}
+  return <ManualFeedList ref={root} tabIndex={desktop ? 0 : -1} role="region" aria-label={messages.text("feed.matchList")}
     aria-busy={pending || foreground || undefined} data-manual-feed-pages data-first-page={view.firstPage} data-last-page={view.lastPage}>
     {groups.length > 0 && <MatchCardBoard locale={locale} rowNumberMaximum={(view.firstPage - 1) * data.pageSize + view.records.length}>
       {groups.map(group => <MatchFeedGroup key={group.key} group={group} locale={locale}>
@@ -354,11 +435,12 @@ function ManualFixtureBrowser({ providerOdds, initialQuery, initialFeed, today, 
       onMarketsOpen={marketCatalog.onMarketsOpen} onMarketsClose={marketCatalog.onMarketsClose} />
       {searchFailure && data && <p role="alert">{searchFailure} <Button type="button" variant="quiet" onClick={retrySearch}>Retry</Button></p>}
     </ManualFeedTools>
-    <h2>Upcoming</h2>
-    {!data && !initialFailure && <div aria-busy="true"><AppLoading /><p role="status">Loading upcoming fixtures…</p></div>}
-    {initialFailure && <p role="alert">Couldn&apos;t load upcoming matches. <Button type="button" variant="quiet" onClick={retrySearch}>Retry</Button></p>}
-    {data && <ManualFeedResults data={data} query={query} today={today} locale={locale} picks={picks} pending={pending}
-      onOpen={onOpen} onRemove={onRemove} onRecords={onRecords} onReset={reset} />}
+    <div data-manual-feed-area>
+      {!data && !initialFailure && <div aria-busy="true"><AppLoading /><p role="status">Loading upcoming fixtures…</p></div>}
+      {initialFailure && <p role="alert">Couldn&apos;t load upcoming matches. <Button type="button" variant="quiet" onClick={retrySearch}>Retry</Button></p>}
+      {data && <ManualFeedResults data={data} query={query} today={today} locale={locale} picks={picks} pending={pending}
+        onOpen={onOpen} onRemove={onRemove} onRecords={onRecords} onReset={reset} />}
+    </div>
   </>;
 }
 
@@ -368,6 +450,7 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
   const { account, picks, setPicks, price, setPrice, draftId, setDraftId, draftDirty, setDraftDirty, draftUpdatedAt, setDraftUpdatedAt, draftCode,
     setDraftCode, bookmakerCodes, setBookmakerCodes, codesDirty, setCodesDirty, setError, setNotice, busy, totalOddsLabel,
     feedback, actions } = useTipsterDraft(locale, [], initialDraftId);
+  const desktop = useDesktopLayout();
   const [fixtureCache, setFixtureCache] = useState<Record<string, MatchFeedRecord>>({});
   const [fullAccess, setFullAccess] = useState(false);
   const [sessionKey, setSessionKey] = useState<string | null>(null);
@@ -378,6 +461,8 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
   const [marketError, setMarketError] = useState<string | null>(null);
   const marketDialogId = useId();
   const messages = useMemo(() => createMessages(locale), [locale]);
+  const manualGroups = useMemo(() => groupManualPicksByKickoff(picks), [picks]);
+  const manualTotalOdds = useMemo(() => /^\d+(?:\.\d+)?$/u.test(totalOddsLabel) ? Number(totalOddsLabel).toFixed(2) : totalOddsLabel, [totalOddsLabel]);
   const closeMarketPicker = useCallback(() => {
     marketRequestId.current++;
     marketRequest.current?.abort();
@@ -514,26 +599,43 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
     <BuilderGrid>
       {feedback}
       <ManualWorkspace inert={busy}>
-      <ManualBrowser data-manual-fixture-browser role="region" aria-label="Browse matches" tabIndex={0}><CriteriaPanel data-manual-browser-panel>
+      <ManualBrowser data-manual-fixture-browser role="region" aria-label="Browse matches" tabIndex={-1}><CriteriaPanel data-manual-browser-panel>
         <FeedStateProvider initial={{ query: initialQuery, today, data: initialFeed.data }}>
           <ManualFixtureBrowser providerOdds={providerOdds} initialQuery={initialQuery} initialFeed={initialFeed} today={today} locale={locale} picks={picks}
             onOpen={openMarketPicker} onRemove={removePick} onRecords={onFixtureRecords} onAccess={setFullAccess} />
         </FeedStateProvider>
       </CriteriaPanel></ManualBrowser>
-      {picks.length > 0 && <ManualSlip data-manual-current-slip data-manual-draft-state={draftId && !draftDirty ? "saved" : "unsaved"} role="region" aria-label="Slip editor"><SlipCardSummary totalOdds={totalOddsLabel} averageProbability={null} showProbability={false}
-        selectionCount={picks.length} index={0} locale={locale} status="pending" outcome="pending" statusLabel={draftId && !draftDirty ? "Saved" : "Unsaved"}
+      {picks.length > 0 && <ManualSlip data-manual-current-slip data-manual-draft-state={draftId && !draftDirty ? "saved" : "unsaved"} role="region" aria-label="Slip editor"><SlipCardSummary totalOdds={desktop ? manualTotalOdds : totalOddsLabel} averageProbability={null} showProbability={false}
+        selectionCount={picks.length} {...(desktop ? { selectionCountLabel: messages.plural("slips.header.matchCount", picks.length) } : {})}
+        index={0} locale={locale} status="pending" outcome="pending" statusLabel={draftId && !draftDirty ? "Saved" : "Unsaved"}
         showRank={false} collapsible={false} {...(draftId ? { slipId: draftId } : {})}
-        {...(draftUpdatedAt !== null ? { updatedAt: draftUpdatedAt, codes: codesDirty ? bookmakerCodes : undefined } : {})} initiallyOpen={false}>
+        {...(!desktop && draftUpdatedAt !== null ? { updatedAt: draftUpdatedAt, codes: codesDirty ? bookmakerCodes : undefined } : {})}
+        showNumber={!desktop} initiallyOpen={false}>
           <div data-manual-slip-scroll role="region" aria-label="Slip selections" tabIndex={0}>
-          <ol data-slip-selections aria-label="Slip selections">
-            {picks.map((pick, index) => {
-              const fixture = fixturesById.get(pick.fixtureId);
-              const action: ReactNode = <ManualPickActions homeTeam={pick.homeTeam} awayTeam={pick.awayTeam}
-                onChange={() => openChange(pick)} onRemove={() => removePick(pick.fixtureId)} />;
-              return <TipsterSlipSelectionRow key={pick.fixtureId} selection={manualSlipSelection(pick, fixture)} compact showForecastProbability={fullAccess}
-                position={index + 1} locale={locale} selectionAction={action} />;
-            })}
-          </ol>
+            <ol data-slip-selections aria-label="Slip selections">
+              {desktop ? manualGroups.map(({ kickoff, picks: groupedPicks }) => {
+                const instant = kickoff === null ? null : utcInstantFromEpochMilliseconds(kickoff);
+                return <li key={kickoff ?? "unknown-kickoff"} data-manual-kickoff-group>
+                  <h4 data-manual-kickoff-heading>{instant === null ? messages.text("match.kickoffUnknown") : <time dateTime={new Date(kickoff!).toISOString()}>
+                    {messages.shortKickoffDate(instant, true, "weekday")} · {messages.kickoffTime(instant)}</time>}</h4>
+                  <ol data-manual-kickoff-matches>
+                    {groupedPicks.map(pick => {
+                      const fixture = fixturesById.get(pick.fixtureId);
+                      const action = <ManualPickActions homeTeam={pick.homeTeam} awayTeam={pick.awayTeam}
+                        onChange={() => openChange(pick)} onRemove={() => removePick(pick.fixtureId)} />;
+                      return <ManualSlipSelection key={pick.fixtureId} selection={manualSlipSelection(pick, fixture)} locale={locale}
+                        showProbability={fullAccess} action={action} />;
+                    })}
+                  </ol>
+                </li>;
+              }) : picks.map((pick, index) => {
+                const fixture = fixturesById.get(pick.fixtureId);
+                const action: ReactNode = <ManualPickActions homeTeam={pick.homeTeam} awayTeam={pick.awayTeam}
+                  onChange={() => openChange(pick)} onRemove={() => removePick(pick.fixtureId)} />;
+                return <TipsterSlipSelectionRow key={pick.fixtureId} selection={manualSlipSelection(pick, fixture)} compact showForecastProbability={fullAccess}
+                  position={index + 1} locale={locale} selectionAction={action} />;
+              })}
+            </ol>
           </div>
           {actions}
       </SlipCardSummary></ManualSlip>}

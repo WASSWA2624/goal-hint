@@ -13,6 +13,17 @@ The VPS serves production and staging through cPanel, Apache and Passenger. Both
 | Best Slips publisher | Production launches the stored publisher at minute 00 and 30 with a separate lock, database role and publication log. It uses the same release as the football worker and checks all five odds bands following the targeted odds refresh. The existing minimum kickoff lead remains 30 minutes. Staging has no dedicated hosted publisher runtime. [Rollout](deployment-and-version-control.md#19-december-filters-and-odds-rollout). |
 | Monitoring | Munin and sysstat track host resources. Separate `goalhint-watch@` timer instances sample HTTPS, database readiness and queue health every five minutes. |
 
+At 2026-12-24 21:05 UTC, a read of the public Best Slips archive returned four
+Goal Hint publications for Dec 21, one for Dec 22, and none for Dec 23 or Dec 24.
+This confirms the recent output gap but does not identify whether the publisher
+ran without eligible picks or failed before writing. A read-only SSH attempt to
+`server2.goalhint.com` failed because the host did not resolve from the workspace;
+the current cron and private publisher log therefore remain unverified. No
+eligibility or odds rules were changed. Recheck the schedule, matching worker
+pair, paired refresh and band outcomes from the authorized operator shell before
+calling future publication healthy. [Publisher runbook](../next-js/docs/daily-slip-publications.md#targeted-odds-refresh),
+[hosted launcher](../next-js/docs/deployment/how-to-deploy.md#vps-live-football-worker).
+
 The November host audit recorded Ubuntu 24.04.5, 12 vCPUs, about 24 GiB RAM and loopback Memcached. Application jobs use MariaDB. Identify the running web release from its receipt, the football process from its worker selector and ready event, and the publisher from its launcher and slot result. [Effective host settings](../next-js/docs/reports/vps-optimization-2026-11-28.md#privileged-host-inspection), [web receipt](deployment-and-version-control.md#phone-spacing-and-matches-recovery-rollout), [Passenger recovery](deployment-and-version-control.md#cpanel-passenger-recovery), [football and publisher handoff](deployment-and-version-control.md#forecast-readiness-and-result-recovery-promotion).
 
 ## Process and worker responsibilities
