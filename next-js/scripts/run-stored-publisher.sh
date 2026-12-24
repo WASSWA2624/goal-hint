@@ -153,8 +153,11 @@ fi
 
 compatible_web_profile=$(mktemp "$private/.publisher-web-profile.XXXXXXXX")
 trap 'rm -f -- "$compatible_web_profile"' EXIT
-# The stored publisher does not consume the site's separate ShuleKeeper settings.
-sed -E '/^[[:space:]]*(export[[:space:]]+)?GOAL_HINT_SHULEKEEPER_(ENABLED|API_KEY|WEBHOOK_SECRET|WEBHOOK_URL)[[:space:]]*=/d' \
+# The stored publisher does not consume the site's payment or ShuleKeeper settings.
+sed -E '
+  /^[[:space:]]*(export[[:space:]]+)?GOAL_HINT_SHULEKEEPER_(ENABLED|API_KEY|WEBHOOK_SECRET|WEBHOOK_URL)[[:space:]]*=/d
+  /^[[:space:]]*(export[[:space:]]+)?GOAL_HINT_FLUTTERWAVE_ACCOUNT_ID[[:space:]]*=/d
+' \
   "$web_profile" > "$compatible_web_profile"
 chmod 600 "$compatible_web_profile"
 

@@ -677,11 +677,15 @@ requires an explicit pair. Retain the compatible rollback pair and its
 packages. A missing pair stops the launcher and records the selected revision.
 Keeping the ordinary batch settings in the existing football `worker.env`
 allows versioned workers to inherit those settings at startup.
-The launcher removes only the four site-only `GOAL_HINT_SHULEKEEPER_*`
-settings from the shared web profile before starting the older publisher
-runtime. It writes the filtered profile with mode `0600` in the private
-directory and removes it when the invocation exits; do not filter publisher
-database, approval or odds-rights settings.
+The launcher removes the four site-only `GOAL_HINT_SHULEKEEPER_*` settings and
+`GOAL_HINT_FLUTTERWAVE_ACCOUNT_ID` from the shared web profile before starting
+the publisher runtime. The publisher does not consume either the site-only
+ShuleKeeper integration or the Flutterwave merchant ID, and older paired
+publisher releases may reject settings added by a newer web runtime. It writes
+the filtered profile with mode `0600` in the private directory and removes it
+when the invocation exits; do not filter publisher database, approval or
+odds-rights settings. Keep the unfiltered web profile intact for site payment
+processing.
 
 Build publisher packages from the exact source commit with the pinned Prisma
 generator, and include `src/server/generated/prisma`. Git archives omit this

@@ -1687,25 +1687,15 @@ Local verification passed 1,122 focused unit tests and five isolated MySQL integ
 ## 24 December unified Slips and Manual Builder release
 
 Staging and production activated web commit
-`33c1f4cc50827ec722b66b9ff8f0501db1555c3f`, Next build
-`XwIOQnTDB-mMHRneT6_CX`, from the same 53,265,322-byte archive. Its SHA-256 is
-`a19f5c841dcc46afc5cf67bb37c493bac601874162a5f60cb21a839747abc679`. Both
-previews reported 39 added, 355 changed and 39 obsolete files. Each receiver
-transferred 17,855,904 bytes across 394 files, verified the unchanged inventory
+`ebd1318670d9c19b594708dd50627325a5a42992`, Next build
+`TDTT25HOnA8KqZoBU8G7w`, from the same 53,269,932-byte archive. Its SHA-256 is
+`46c25b02c383f440099431e1d79998bf605d318d19295d458cdcdba66efc509c`. Both
+previews reported 35 added, 250 changed and 35 obsolete files. Each receiver
+transferred 8,098,998 bytes across 285 files, verified the unchanged inventory
 of 113 required MariaDB migrations, and passed HTTPS and build identity checks.
 No migration or worker release was applied.
 
-Staging passed the hosted Chrome gate with zero page errors. Its Matches feed
-reported the expected zero-coverage state; Best Slips returned a ready empty
-list and summary. Production passed the populated-feed Chrome gate with zero
-page errors. Matches returned 5 initial rows from a 71-match cohort (56 won,
-8 lost and 7 pending); history restoration loaded 50 rows and Load More reached
-all 71. Best Slips returned 4 rows (1 won, 2 lost and 1 pending) with ready
-summary counts. Both receipts reported the verified build identity.
-
-Local verification passed typecheck, ESLint, 23 focused Best Slips query,
-access and date tests, and the Manual Build browser acceptance run. The browser
-covered 320, 360, 390, 430, 768, 1024 and 1440px layouts in light and dark
-themes, including search, filters, selected-pick details, save-state labels,
-compact actions and the narrow desktop summary. The authenticated hosted creator,
-publication, purchase, webhook and payout flows were not exercised.
+Local verification passed TypeScript, ESLint on the changed UI files, and
+`git diff --check`. The deployment verifier confirmed the same build identity
+on staging and production. No browser acceptance suite was run for this
+release.
