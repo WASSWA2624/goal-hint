@@ -1716,3 +1716,32 @@ scheduled run after the launcher update completed at 22:31 UTC with a published
 terminal result. A signed-out public Best Slips API request for Dec 25 returned
 two slips and a summary total of two. No worker package, database schema, odds
 rule or slip eligibility rule changed.
+
+## 24 December desktop slip controls release
+
+Staging and production activated web commit
+`d0b887db16f048a1f35c84a115ca0ac943945c78`, Next build
+`y_cBsH_j0x_k4c7itJefc`, from the same 53,269,291-byte archive. Its SHA-256 is
+`46502f08324e46914a1027c2abc4529013966ab469ec91621aba8d9e29288b56`. Both
+previews reported 43 added, 262 changed and 45 obsolete files. Each receiver
+transferred 8,260,017 bytes across 305 files and verified the unchanged
+inventory of 113 required MariaDB migrations. No migration or worker release
+was applied.
+
+Staging's hosted Chrome gate passed at 1440×900 with zero page errors. The
+staging Matches feed had zero covered fixtures; Matches and Best Slips summary
+reads completed with zero counts. Production's hosted Chrome gate passed at
+1440×900 with zero page errors. Matches returned 46 rows on the cold load and
+86 in the summary, then loaded all 86 rows with **Load More**. Best Slips
+returned seven pending slips and a ready summary. Both receivers verified the
+same build identity.
+
+Local verification passed TypeScript, ESLint on changed files, 236 focused slip
+tests and theme rendering. The broader slip SSR verifier still exits at its
+assertion that Best Slips cards use native `<details>` disclosures; the current
+cards use controlled disclosures. This verifier did not qualify the release;
+the hosted Chrome gates passed. Authenticated administrator booking-code edits
+and authenticated Tipster publishing or payment flows were not exercised on
+the hosted sites. The clean standalone archive passed build and archive
+integrity checks and was used directly for both deployments after the local
+archive publication step did not complete.
