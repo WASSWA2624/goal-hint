@@ -1711,6 +1711,8 @@ is retained. The active launcher SHA-256 is
 `7064019a90244dc18eae1c4642278fcd031142355d8216de331c2cdf06d441ba`.
 
 The existing football/publisher release pair still verifies, and a sanitized
-read-only runtime-policy preflight passes with the filtered profile. No worker
-package, database schema, odds rule or slip eligibility rule changed. The
-first scheduled publication after the launcher update is not yet confirmed.
+read-only runtime-policy preflight passes with the filtered profile. The first
+scheduled run after the launcher update completed at 22:31 UTC with a published
+terminal result. A signed-out public Best Slips API request for Dec 25 returned
+two slips and a summary total of two. No worker package, database schema, odds
+rule or slip eligibility rule changed.
