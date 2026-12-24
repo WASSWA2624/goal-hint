@@ -6,7 +6,7 @@ Goal Hint serves a global audience with an English interface for football inform
 
 | Surface | Last verified deployment |
 | --- | --- |
-| Web | Staging and production run commit `db61a125cdb19ba68851673da5e94d591fbdce3a` and Next build `GAncta6TUib-Z6KMNPdJj`. Both verified the unchanged 113-migration inventory and passed the hosted Chrome gate. Production loaded 71 Matches and five Slips; staging had no populated fixture coverage or approved odds. [Release evidence](../implementation-docs/deployment-and-version-control.md#24-december-slips-ui-and-payment-transaction-release). |
+| Web | Staging and production run commit `b0277016c3251df31a1120cca904493301de8e6b` and Next build `hgFW6mqi277FLWidkuiAP`. Both verified the unchanged 113-migration inventory and passed the hosted Chrome gate. Production loaded 71 Matches and five Slips; staging had no populated fixture coverage or approved odds. [Release evidence](../implementation-docs/deployment-and-version-control.md#24-december-compact-slips-card-refinement). |
 | Android | Production offers the signed universal APK `1.0.0+8`. The public download matched the signed artifact, and a clean API 36 emulator opened live Matches. Staging showed an empty release catalog. [Download](https://goalhint.com/en/download), [native rollout](../implementation-docs/deployment-and-version-control.md#native-app-downloads). |
 | Scheduled jobs | Production pairs the football worker and Best Slips publisher at `af805963695cb3254a3309368b19c949ef6c9267`. The publisher checks all five bands at each half hour following the targeted odds refresh. [Publication and archive](../implementation-docs/automatic-slips.md), [rollout](../implementation-docs/deployment-and-version-control.md#19-december-filters-and-odds-rollout). |
 

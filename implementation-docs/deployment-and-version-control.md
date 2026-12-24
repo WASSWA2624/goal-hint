@@ -1,5 +1,27 @@
 # Deployment and version control
 
+## 24 December Compact Slips card refinement
+
+Staging and production activated web commit
+`b0277016c3251df31a1120cca904493301de8e6b`, Next build
+`hgFW6mqi277FLWidkuiAP`, from the same 53,261,423-byte archive. Its SHA-256 is
+`fd6c603ff0f41c5caf9c2c6e1400c17ccd566ed0946f8976b453a62f7e3e485c`. Both
+previews showed 45 added, 263 changed and 43 obsolete files. Each receiver
+transferred 8,282,223 bytes across 308 files, verified all 113 required
+migrations and reported no migration inventory change. No migration or worker
+release was applied.
+
+Both hosted Chrome gates passed at 1440×900 with zero page errors. Staging had
+no populated fixture coverage or approved odds; Matches and Slips were empty.
+Production reported 71 Matches (28 won, four lost, 39 pending), loaded all 71,
+and showed five Slips (one won, two lost, two pending). Post-deployment previews
+found zero added, changed or obsolete files on both hosts. Staging and production
+returned HTTP 200 for `/en/slips` and `/en/builder`.
+
+Pinned Node 24 type checking and ESLint passed. The production browser gate
+qualified the deployed unified feed; the card refinement itself was not checked
+against member-authenticated purchase or management flows.
+
 ## 24 December Slips UI and payment transaction release
 
 Staging and production activated web commit
