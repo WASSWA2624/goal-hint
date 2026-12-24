@@ -1,5 +1,28 @@
 # Deployment and version control
 
+## 24 December Tipster identity and Booking action release
+
+Staging and production activated web commit
+`7dfe16b3d4fc7c06da0045d975a6ea3f469f747f`, Next build
+`XwdD3HZDCOyF02b-WhuTM`, from the same 53,263,955-byte archive. Its SHA-256 is
+`7bab60d18918f6ea070802358432c9431a57a2527cef6620ccc82a41ac5eb1ef`. Both
+previews showed 35 added, 251 changed and 35 obsolete files. Each receiver
+transferred 8,040,708 bytes across 286 files, verified all 113 required
+migrations and reported no migration inventory change. No migration or worker
+release was applied.
+
+Staging `/en/slips` loaded with an empty feed and zero browser errors.
+Production's public Tipster card was checked at 390px and 1280px in light and
+dark themes. A long test nickname stayed on the ID row and was ellipsized on a
+narrow card; the identity font matched the Booking Codes label at both widths,
+with no horizontal page overflow. The historical-period Goal Hint API returned
+HTTP 503, so a populated system-generated card and its full-width Booking Codes
+action could not be checked in the hosted UI. TypeScript and focused ESLint
+passed.
+
+Windows denied replacement of the default generated ZIP. The verified artifact
+was retained under its commit-specific filename and used for both promotions.
+
 ## 24 December Slip card metadata and action layout release
 
 Staging and production activated web commit
