@@ -1699,3 +1699,18 @@ Local verification passed TypeScript, ESLint on the changed UI files, and
 `git diff --check`. The deployment verifier confirmed the same build identity
 on staging and production. No browser acceptance suite was run for this
 release.
+
+## 24 December Best Slips publisher profile hotfix
+
+Source commit `8e881c7c578e16c9db3dec05dfee64bccbefaba5` updates the stored
+publisher launcher to omit the site's unused Flutterwave merchant ID and
+ShuleKeeper settings from the launcher's temporary web profile. The active
+website profile remains unchanged. The production launcher was replaced
+atomically from that source while the publisher lock was free; its prior copy
+is retained. The active launcher SHA-256 is
+`7064019a90244dc18eae1c4642278fcd031142355d8216de331c2cdf06d441ba`.
+
+The existing football/publisher release pair still verifies, and a sanitized
+read-only runtime-policy preflight passes with the filtered profile. No worker
+package, database schema, odds rule or slip eligibility rule changed. The
+first scheduled publication after the launcher update is not yet confirmed.

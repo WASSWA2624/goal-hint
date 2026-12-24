@@ -23,12 +23,14 @@ A sanitized read-only preflight of the active publisher runtime reported
 `GOAL_HINT_FLUTTERWAVE_ACCOUNT_ID`. That merchant ID belongs to site payment
 processing and is not consumed by slip publication. A read-only preflight using
 the publisher's temporary profile with this one setting excluded passed policy
-validation. The version-controlled launcher now excludes that key along with
-the four unused ShuleKeeper settings; it leaves the unfiltered web profile and
-publisher database, approval and odds-rights settings intact. The production
-launcher install is held until the 00:00–02:30 Kampala publishing window closes.
-No post-fix scheduled publication has yet confirmed the next output. No
-eligibility or odds rules were changed. [Publisher runbook](../next-js/docs/daily-slip-publications.md#targeted-odds-refresh),
+validation. Source commit `8e881c7c578e16c9db3dec05dfee64bccbefaba5` excludes
+that key alongside the four unused ShuleKeeper settings. The production
+launcher was atomically replaced after confirming the publisher lock was free;
+its previous copy is retained for rollback. `bash -n`, the release-pair check,
+and the sanitized publisher policy preflight pass. The unfiltered web profile
+and publisher database, approval and odds-rights settings remain intact. The
+next scheduled publication has not yet confirmed output. No eligibility or
+odds rules were changed. [Publisher runbook](../next-js/docs/daily-slip-publications.md#targeted-odds-refresh),
 [hosted launcher](../next-js/docs/deployment/how-to-deploy.md#vps-live-football-worker).
 
 The November host audit recorded Ubuntu 24.04.5, 12 vCPUs, about 24 GiB RAM and loopback Memcached. Application jobs use MariaDB. Identify the running web release from its receipt, the football process from its worker selector and ready event, and the publisher from its launcher and slot result. [Effective host settings](../next-js/docs/reports/vps-optimization-2026-11-28.md#privileged-host-inspection), [web receipt](deployment-and-version-control.md#phone-spacing-and-matches-recovery-rollout), [Passenger recovery](deployment-and-version-control.md#cpanel-passenger-recovery), [football and publisher handoff](deployment-and-version-control.md#forecast-readiness-and-result-recovery-promotion).
