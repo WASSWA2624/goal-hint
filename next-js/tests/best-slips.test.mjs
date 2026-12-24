@@ -253,7 +253,7 @@ test('filtered API reads receive normalized dates and results, then confirm acce
     } });
   const response = await handler(new Request('https://goalhint.com/api/best-slips?period=today&status=won&page=1'));
   assert.equal(response.status, 200); assert.equal(checks, 2);
-  assert.deepEqual(received, { period: 'today', status: 'won', oddsBand: '2-5', page: 1 });
+  assert.deepEqual(received, { period: 'today', status: 'won', oddsBand: 'all', page: 1 });
   const data = await response.json();
   assert.equal(data.browse.query.status, 'won'); assert.equal(data.slips.length, 10);
   assert.ok(data.slips.every(view => view.preview.every(leg => leg.pick === null)));

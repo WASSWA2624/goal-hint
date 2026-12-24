@@ -93,7 +93,7 @@ test('odds bands have unambiguous boundaries and preserve their scope through da
   for(const {id:band} of bestSlipsBrowseBands){
     const query={...defaultBestSlipsQuery(),oddsBand:band,page:2};
     assert.deepEqual(parseBestSlipsQuery(serializeBestSlipsQuery(query),today),query);
-    assert.deepEqual(selectSlipSummaryResult(query,'won'),{period:'today',status:'won',oddsBand:band,page:1});
+    assert.deepEqual(selectSlipSummaryResult(query,'won'),{period:query.period,status:'won',oddsBand:band,page:1});
   }
   for(const [index,band] of bestSlipOddsBands.entries()){
     assert.equal(bestSlipBandCriteria(today,band.id).slips,20); assert.equal(bestSlipPublicRank(band.id,20),(index+1)*20);

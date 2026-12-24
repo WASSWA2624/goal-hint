@@ -12,8 +12,8 @@ const initialRecoveryTimeout = 45_000;
 const totalTimeout = 115_000;
 let initialArchiveFailure;
 const isInitialArchive = (url, origin) => url.origin === origin && url.pathname === "/api/best-slips"
-  && url.searchParams.get("period") === "today" && url.searchParams.get("status") === "all"
-  && url.searchParams.get("page") === "1" && url.searchParams.get("oddsBand") === "2-5";
+  && url.searchParams.get("period") === "upcoming" && url.searchParams.get("status") === "all"
+  && url.searchParams.get("page") === "1" && url.searchParams.get("oddsBand") === "all";
 
 class ReadinessError extends Error {}
 

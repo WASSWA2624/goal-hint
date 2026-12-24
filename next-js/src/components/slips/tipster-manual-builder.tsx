@@ -214,12 +214,19 @@ const ManualSlip = styled.div`
     && [data-manual-kickoff-matches] { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
     && [data-manual-slip-selection] + [data-manual-slip-selection] { border-block-start: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border}; }
     && [data-manual-slip-scroll] > [data-slip-selections] { gap: var(--gh-spacing-1_5); padding-block-end: var(--gh-spacing-1); }
-    && [data-manual-pick-actions] { grid-area: actions; flex-direction: column; align-self: center; gap: var(--gh-spacing-0_5); }
+    && [data-manual-pick-actions] {
+      grid-area: actions; flex-direction: row; align-self: start; justify-self: end; gap: var(--gh-spacing-0_5);
+    }
+    && [data-manual-pick-actions] button {
+      inline-size: var(--gh-size-7); min-inline-size: var(--gh-size-7); block-size: var(--gh-size-7); min-block-size: var(--gh-size-7);
+      padding: var(--gh-spacing-0_5); justify-content: center;
+      svg { inline-size: var(--gh-size-3_5); block-size: var(--gh-size-3_5); }
+    }
     && [data-manual-slip-selection] {
       display: grid; grid-template-columns: minmax(0, 1fr) auto;
-      grid-template-areas: "competition competition" "teams actions" "prediction prediction";
-      align-items: center; gap: var(--gh-spacing-1) var(--gh-spacing-2); min-inline-size: 0;
-      padding: var(--gh-spacing-2) var(--gh-spacing-1_5);
+      grid-template-areas: "competition actions" "teams teams" "prediction prediction";
+      align-items: start; gap: var(--gh-spacing-0_5) var(--gh-spacing-2); min-inline-size: 0;
+      padding: var(--gh-spacing-1_5) var(--gh-spacing-1_5);
       [data-mobile-competition] {
         grid-area: competition; display: flex; align-items: center; flex-wrap: nowrap;
         gap: var(--gh-spacing-1); min-inline-size: 0; overflow: hidden; white-space: nowrap;

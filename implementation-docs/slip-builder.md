@@ -8,7 +8,10 @@ are in the shared filter dialog. Country selections narrow the available leagues
 and clear incompatible selections. The redundant Upcoming heading is omitted;
 only scheduled fixtures whose kickoff is still ahead are shown, grouped in
 chronological order. Fixture rows align competition, teams and actions. Add,
-edit and remove buttons use the same compact dimensions. The right slip header
+edit and remove buttons use the same compact dimensions. Selected match cards
+place compact Edit and Remove actions horizontally at the top-right alongside
+competition details, with reduced spacing around team names and prediction
+details. The right slip header
 shows total odds to two decimal places, match count and the **Unsaved** or
 **Saved** status, without a slip number or update date. Selected fixtures are
 grouped under shared chronological date-and-time headings. Their competition,

@@ -219,17 +219,24 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
   const rating = performance.rating !== null && Number.isFinite(performance.rating) ? performance.rating.toFixed(1) + "/10" : "-";
   const winRate = performance.winRate !== null && Number.isFinite(performance.winRate) ? `${Math.round(performance.winRate)}%` : "-";
   const messages = createMessages(locale);
-  const action = systemGenerated
+  const accessAction = systemGenerated
     ? card.locked ? <UnlockButton locale={locale} signedIn={signedIn} returnTo={shareHref} target="slip" compact /> : null
     : card.locked
     ? signedIn && (card.purchaseRequired || review) ? <Button type="button" disabled={busy} onClick={() => void openPayment()}>
       <LockIcon />{review ? "Payment Under Review" : "Unlock Slip – " + money(card.priceUgx)}</Button>
       : <ButtonLink data-slip-login={card.priceUgx ? "" : undefined} href={memberAuthPath("login", shareHref)}><LockIcon />{messages.text(card.priceUgx
         ? "paywall.signInToUnlock.slip" : "tipsterSlips.loginToViewFree")}</ButtonLink>
-    : card.canManageCodes ? <Button type="button" variant="secondary" aria-label={manageCodesLabel} disabled={loading} onClick={() => void openCodes("manage")}>Booking Codes</Button>
-    : bookingCount > 0 ? <Button type="button" variant="secondary" disabled={loading} onClick={() => void openCodes("copy")}>Booking Codes</Button> : null;
+    : null;
+  const bookingAction = !systemGenerated && !card.locked
+    ? card.canManageCodes ? <Button type="button" variant="secondary" aria-label={manageCodesLabel} disabled={loading} onClick={() => void openCodes("manage")}>Booking Codes</Button>
+    : bookingCount > 0 ? <Button type="button" variant="secondary" disabled={loading} onClick={() => void openCodes("copy")}>Booking Codes</Button> : null
+    : null;
   const codeAction = systemGenerated && !card.locked && card.goalHintId && ((card.codeCount || 0) > 0 || card.codeAdmin)
-    ? <GoalHintCodeAction id={card.goalHintId} locale={locale} admin={card.codeAdmin === true} /> : null;
+    ? <GoalHintCodeAction id={card.goalHintId} locale={locale} admin={card.codeAdmin === true} compact={desktop} /> : null;
+  const mobileAfterMetadata = codeAction ?? (bookingAction || accessAction || error && !payment
+    ? <Actions>{bookingAction ?? accessAction}{error && !payment && <small role="alert">{error}</small>}</Actions> : null);
+  const desktopAfterMetadata = accessAction || error && !payment
+    ? <Actions>{accessAction}{error && !payment && <small role="alert">{error}</small>}</Actions> : null;
   return <>
     <AppLoading active={loading || busy} />
     <SlipCardSummary tipsterHeader totalOdds={odds} averageProbability={validAverage} averageProbabilityText={validAverage === null ? "–" : `${Math.round(validAverage * 100)}%`}
@@ -238,6 +245,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
       collapsible={!card.locked || systemGenerated && !!card.preview?.length} expanded={expanded}
       ordinaryTipster={ordinary}
       onExpandedChange={toggle} headerAction={card.shareable ? <SlipShareAction publicHref={shareHref} locale={locale} iconOnly={!desktop} /> : null}
+      desktopHeaderAction={desktop ? codeAction ?? bookingAction : undefined}
       leadingContent={<Header>{systemGenerated ? <SystemIdentity data-slip-source-identity><BrandMark alt="" /><strong>Goal Hint</strong></SystemIdentity>
         : <TipsterIdentity data-slip-source-identity><UserIcon aria-hidden="true" />
           <span data-tipster-code>{card.tipsterCode}</span><span data-tipster-id-separator aria-hidden="true">–</span>
@@ -248,8 +256,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
           <span>Win rate: {winRate}</span>
         </Performance>
       </Header>}
-      afterMetadata={codeAction ?? (action || error && !payment
-        ? <Actions>{action}{error && !payment && <small role="alert">{error}</small>}</Actions> : null)}>
+      afterMetadata={desktop ? desktopAfterMetadata : mobileAfterMetadata}>
       {expanded && !card.locked && (systemGenerated ? slip.selections : detail?.selections) && <ol data-slip-selections aria-label="Slip selections">
         {(systemGenerated ? slip.selections : detail?.selections)?.map((selection, index) => {
           const state = systemGenerated && refreshedStates?.find(item => item.fixtureId === selection.fixtureId

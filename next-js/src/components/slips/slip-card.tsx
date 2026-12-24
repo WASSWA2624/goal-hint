@@ -29,20 +29,20 @@ export type SlipCardProps = {
   results?: SlipResultView["results"]; matchStates?: readonly SlipMatchState[];
   publicShareHref?: string; shareSource?: ShareSlipSource; sharedSlip?: SharedSlip; initiallyOpen?: boolean; outcome?: SlipResultView["outcome"]; status?: SlipStatus;
   preMatchExpired?: boolean; footer?: ReactNode;
-  afterMetadata?: ReactNode; expanded?: boolean; onExpandedChange?: (open: boolean) => void;
+  afterMetadata?: ReactNode; desktopHeaderAction?: ReactNode; expanded?: boolean; onExpandedChange?: (open: boolean) => void;
 } & SlipHeaderPublication;
 
 /** The shared production slip card for Best Slips, the builder, history and shared snapshots. */
 export const SlipCard = memo(function SlipCard({ slip, index, locale, wholeSlipProbability, results, matchStates, shareSource, sharedSlip, initiallyOpen = true, publicShareHref,
-  publicationDay, publishedAt, outcome, status, preMatchExpired, footer, afterMetadata, expanded: controlledOpen, onExpandedChange }: SlipCardProps) {
+  publicationDay, publishedAt, outcome, status, preMatchExpired, footer, afterMetadata, desktopHeaderAction, expanded: controlledOpen, onExpandedChange }: SlipCardProps) {
   const desktop = useDesktopLayout();
   const [expanded, setExpanded] = useState(initiallyOpen);
-  const controls = afterMetadata || shareSource?.source === "best"
+  const controls = afterMetadata || desktopHeaderAction || shareSource?.source === "best"
     ? { afterMetadata, expanded: controlledOpen ?? expanded, onExpandedChange: onExpandedChange ?? setExpanded } : {};
   const publication = { ...(publicationDay ? { publicationDay } : {}), ...(publishedAt !== undefined ? { publishedAt } : {}),
     ...(outcome ? { outcome } : {}), ...(status ? { status } : {}), ...(preMatchExpired ? { preMatchExpired } : {}) };
   if (desktop) return <DesktopSlip slip={slip} index={index} locale={locale} initiallyOpen={initiallyOpen} estimatedProbability={wholeSlipProbability}
-    footer={footer} {...publication} {...controls} {...(publicShareHref ? { publicShareHref } : {})}
+    footer={footer} {...publication} {...controls} {...(desktopHeaderAction ? { desktopHeaderAction } : {})} {...(publicShareHref ? { publicShareHref } : {})}
     {...(shareSource ? { shareSource } : {})} {...(sharedSlip ? { sharedSlip } : {})} {...(results ? { results } : {})}
     {...(matchStates ? { matchStates } : {})} />;
   return <PhoneSlipFallback><CompactSlip slip={slip} index={index} locale={locale} variant="clean-ledger" initiallyOpen={initiallyOpen} showRank={!sharedSlip}
@@ -56,8 +56,8 @@ export const SlipCard = memo(function SlipCard({ slip, index, locale, wholeSlipP
 });
 
 /** Aggregate-only previews use the same responsive header and disclosure as complete slip cards. */
-export function SlipCardSummary({ children, collapsible = false, headerAction, ...props }: DesktopSlipDisclosureProps) {
+export function SlipCardSummary({ children, collapsible = false, headerAction, desktopHeaderAction, ...props }: DesktopSlipDisclosureProps) {
   const desktop = useDesktopLayout();
-  if (desktop) return <DesktopSlipDisclosure {...props} collapsible={collapsible} headerAction={headerAction}>{children}</DesktopSlipDisclosure>;
+  if (desktop) return <DesktopSlipDisclosure {...props} collapsible={collapsible} headerAction={headerAction} desktopHeaderAction={desktopHeaderAction}>{children}</DesktopSlipDisclosure>;
   return <PhoneSlipFallback><CompactSlipDisclosure {...props} collapsible={collapsible} action={headerAction}>{children}</CompactSlipDisclosure></PhoneSlipFallback>;
 }

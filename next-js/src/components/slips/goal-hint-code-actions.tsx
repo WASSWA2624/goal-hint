@@ -12,6 +12,10 @@ const Actions = styled.div`
   display: flex; box-sizing: border-box; inline-size: 100%; min-inline-size: 0;
   padding: var(--gh-spacing-1) var(--gh-spacing-1_5); gap: var(--gh-spacing-1);
   > button { flex: 1; inline-size: 100%; min-inline-size: 0; }
+  &[data-goal-hint-code-action="compact"] {
+    display: inline-flex; inline-size: auto; flex: 0 0 auto; padding: 0; gap: 0;
+    > button { flex: 0 0 auto; inline-size: auto; min-inline-size: var(--gh-size-7); padding-inline: var(--gh-spacing-1); white-space: nowrap; }
+  }
 `;
 
 const api = "/api/best-slips/bookmaker-codes";
@@ -30,7 +34,7 @@ export function useGoalHintCodeCounts(ids: string, entitled: boolean) {
   return entitled || admin ? data : null;
 }
 
-export function GoalHintCodeAction({ id, locale, admin }: { id: string; locale: string; admin: boolean }) {
+export function GoalHintCodeAction({ id, locale, admin, compact = false }: { id: string; locale: string; admin: boolean; compact?: boolean }) {
   const [codes, setCodes] = useState<SlipBookmakerCodeView[] | null>(null), [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   async function open() {
@@ -43,7 +47,7 @@ export function GoalHintCodeAction({ id, locale, admin }: { id: string; locale: 
     } catch (issue) { setError(issue instanceof Error ? issue.message : "Booking codes are unavailable."); }
     finally { setLoading(false); }
   }
-  return <Actions data-goal-hint-code-action aria-busy={loading || undefined}><AppLoading active={loading} /><Button variant="secondary" type="button" aria-label={admin ? manageCodesLabel : undefined} disabled={loading} onClick={() => void open()}>
+  return <Actions data-goal-hint-code-action={compact ? "compact" : undefined} aria-busy={loading || undefined}><AppLoading active={loading} /><Button variant="secondary" type="button" aria-label={admin ? manageCodesLabel : undefined} disabled={loading} onClick={() => void open()}>
     Booking Codes</Button>{error && <small role="alert">{error}</small>}
     {codes && <SlipBookmakerCodesDialog initial={codes} locale={locale} onClose={() => setCodes(null)}
       {...(admin && { onSave: async (entries: SlipBookmakerCodeView[]) => {

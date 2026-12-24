@@ -132,7 +132,7 @@ export const DesktopSlipBase = styled.div`
     position: absolute;
     inset-inline-end: calc(var(--slip-header-end) + var(--review-status-width, var(--gh-size-28)) + var(--slip-header-gap) + ${({ theme }) => theme.spacing[2]});
     inset-block-start: calc(var(--slip-header-action-inset) + ${({ theme }) => theme.spacing[2]});
-    block-size: var(--slip-header-action-size); display: flex; align-items: center;
+    block-size: var(--slip-header-action-size); display: flex; align-items: center; gap: var(--gh-spacing-1);
     z-index: var(--gh-layer-raised);
   }
 
