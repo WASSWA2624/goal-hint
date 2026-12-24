@@ -1,5 +1,24 @@
 # Deployment and version control
 
+## 24 December Slip card metadata and action layout release
+
+Staging and production activated web commit
+`19ee5db35d7c6b9390c36d36195a9a9a5f0840d0`, Next build
+`4I9Zpxb8hc_Vv9qjVK7ct`, from the same 53,263,774-byte archive. Its SHA-256 is
+`0d380f326e5e7f185c0935f8cbf275ec56b97e3f6813badcce266b171f591d0e`. Both
+previews showed 37 added, 253 changed and 37 obsolete files. Each receiver
+transferred 8,111,676 bytes across 290 files, verified all 113 required
+migrations and reported no migration inventory change. No migration or worker
+release was applied.
+
+The deployed cards were checked in hosted Chrome at 390px and 1280px in light
+and dark themes. The status, Share and disclosure controls each appeared once;
+date/time, odds with probability and Matches remained on one metadata row with
+no horizontal overflow. The Tipster feed rendered public cards on production.
+The production historical-period check returned HTTP 503 for the Goal Hint
+feed, so a populated Goal Hint card could not be verified there. Staging had no
+populated slip fixture. The deployed `/en/slips` route loaded on both hosts.
+
 ## 24 December Compact Slips card refinement
 
 Staging and production activated web commit
