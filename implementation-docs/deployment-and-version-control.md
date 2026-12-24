@@ -1,5 +1,28 @@
 # Deployment and version control
 
+## 24 December Unified Slips homepage release
+
+Staging and production activated web commit
+`076747809a25e923a1fb25f482076b669ff94cbc`, Next build
+`mBAE5xATbxAQpBgWEqQ2i`, from the same 53,252,755-byte archive. Its SHA-256 is
+`92aa88f7fcbfe24a4841e0704d0898df4fab0aa77b9d6753ac6361846f179f4f`. Both
+previews showed 118 added, 401 changed and 136 obsolete files. Each receiver
+transferred 9,857,118 bytes across 519 files, verified all 113 required
+migrations and reported no migration inventory change. No migration or worker
+release was applied.
+
+Both hosted Chrome gates passed at 1440×900 with zero page errors. Staging had
+no populated fixture coverage or approved odds; its Matches list and Slips feed
+were empty and their summary counts were zero. Production loaded 11 Matches
+initially from 72 total (two won, one lost, 69 pending) and five Slips (one
+lost, four pending). Post-deployment previews found zero added, changed or
+obsolete files on either host. Both `/` and `/en` return HTTP 308 to `/en/slips`,
+which returns HTTP 200 on staging and production.
+
+Windows denied replacement of the default generated ZIP because the existing
+file was locked. The completed archive was kept under a commit-specific name,
+checksum-verified and used for both promotions.
+
 ## 21 December Tipster builder footer refinement
 
 Staging and production activated web commit

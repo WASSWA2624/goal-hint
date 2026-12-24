@@ -56,10 +56,10 @@
 | ☑ Completed   | [043-recovery-watchdog.md](dev-plan/043-recovery-watchdog.md)                   | —                                                                                                   |
 | ☑ Completed   | [044-operations-monitoring.md](dev-plan/044-operations-monitoring.md)           | —                                                                                                   |
 | ☑ Completed   | [045-backup-restore.md](dev-plan/045-backup-restore.md)                         | —                                                                                                   |
-| ☐ Not started | [046-staging-deployment.md](dev-plan/046-staging-deployment.md)                 | Hosting decision (OP-32)                                                                            |
+| ◐ Partial     | [046-staging-deployment.md](dev-plan/046-staging-deployment.md)                 | Hosted staging website deployed; broader runtime, account-isolation and recovery acceptance remains |
 | ☐ Not started | [047-shadow-qualification.md](dev-plan/047-shadow-qualification.md)             | Quality qualification (OP-33); needs 011, 012 and 014                                               |
 | ☐ Not started | [048-release-readiness.md](dev-plan/048-release-readiness.md)                   | Release signoff (OP-34)                                                                             |
-| ◐ Partial     | [049-production-deployment.md](dev-plan/049-production-deployment.md)           | Staging release verified; production release is blocked by its populated Best Slips gate            |
+| ◐ Partial     | [049-production-deployment.md](dev-plan/049-production-deployment.md)           | Unified Slips release passed staging and production; plan-wide launch readiness remains incomplete  |
 | ☑ Completed   | [050-feed-query-extensions.md](dev-plan/050-feed-query-extensions.md)           | —                                                                                                   |
 | ◐ Partial     | [051-feed-screen-layout.md](dev-plan/051-feed-screen-layout.md)                 | Remaining browser acceptance checks                                                                |
 | ◐ Partial     | [052-provider-odds-import.md](dev-plan/052-provider-odds-import.md)             | Odds trial (API plan upgrade); odds display rights (OP-36)                                          |
@@ -114,7 +114,7 @@
 
 ## Not started rows
 
-- **046–049 Staging to production:** blocked by owner decisions on hosting (OP-32), quality qualification (OP-33, which also needs 011, 012 and 014), release signoff (OP-34) and the domain and production operation (OP-35).
+- **046–049 broader launch readiness:** the unified Slips web release was authorized and verified in staging and production on 24 December 2026. The plans' broader hosting and account-isolation (OP-32), quality qualification (OP-33; needs 011, 012 and 014), release-signoff (OP-34), and production-operations/domain (OP-35) acceptance remains incomplete.
 - **053–056:** not started. 055 and 056 now wait for 061–062.
 
 
