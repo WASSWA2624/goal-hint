@@ -259,3 +259,49 @@ export const CompactCard = styled.article`
   }
   ${joinedSlipSelections}
 `;
+
+/** Unified Tipster and Goal Hint card header, shared across phone and desktop layouts. */
+export const TipsterSlipHeader = styled.header`
+  display: grid; gap: var(--gh-spacing-1_25); min-inline-size: 0;
+  padding: var(--gh-spacing-1_5) var(--gh-spacing-2_25);
+  color: ${({ theme }) => theme.color.text}; background: var(--slip-edge);
+  [data-tipster-header-top] {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+    gap: var(--gh-spacing-1_5); min-inline-size: 0;
+  }
+  [data-tipster-profile] { min-inline-size: 0; }
+  [data-tipster-profile] > div { padding: 0; }
+  [data-tipster-controls] {
+    display: flex; align-items: center; justify-content: flex-end; gap: var(--gh-spacing-1_25);
+    min-inline-size: 0; white-space: nowrap;
+  }
+  [data-slip-status] { flex: none; }
+  [data-slip-card-actions] { display: inline-flex; align-items: center; gap: var(--gh-spacing-0_75); }
+  [data-slip-card-actions] > button, [data-tipster-controls] > [data-share-slip] {
+    min-inline-size: var(--gh-size-7); min-block-size: var(--gh-size-7); padding: var(--gh-spacing-0_5);
+  }
+  [data-tipster-metadata] {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center;
+    gap: var(--gh-spacing-1_5); min-inline-size: 0; padding-block-start: var(--gh-spacing-1_25);
+    border-block-start: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};
+    color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-caption); line-height: var(--gh-leading-label);
+    font-variant-numeric: tabular-nums;
+  }
+  [data-tipster-date] { min-inline-size: 0; white-space: nowrap; }
+  [data-slip-publication-date] { font-size: inherit; }
+  [data-tipster-odds], [data-tipster-count] { display: inline-flex; align-items: baseline; gap: var(--gh-spacing-0_5); white-space: nowrap; }
+  [data-tipster-odds] strong, [data-tipster-count] strong {
+    color: ${({ theme }) => theme.color.accent.blue.text}; font-weight: ${({ theme }) => theme.typography.weight.bold};
+  }
+  @container compact-slip (max-width: ${({ theme }) => theme.viewport[18]}) {
+    padding-inline: var(--gh-spacing-1_5);
+    [data-tipster-header-top] { gap: var(--gh-spacing-1); }
+    [data-tipster-controls] { gap: var(--gh-spacing-0_75); }
+    [data-tipster-metadata] { gap: var(--gh-spacing-1); }
+  }
+  @container compact-slip (max-width: ${({ theme }) => theme.viewport[16]}) {
+    [data-tipster-metadata] { gap: var(--gh-spacing-0_5); font-size: var(--gh-font-micro); }
+    [data-tipster-date] { overflow: hidden; text-overflow: ellipsis; }
+    [data-tipster-odds], [data-tipster-count] { gap: var(--gh-spacing-0_25); }
+  }
+`;

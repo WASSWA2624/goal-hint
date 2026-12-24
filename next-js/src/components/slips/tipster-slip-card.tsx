@@ -62,7 +62,7 @@ async function postAction(body: Record<string, unknown>) {
 }
 
 const Header = styled.div`
-  display: grid; min-inline-size: 0; gap: var(--gh-spacing-0_25); padding: var(--gh-spacing-1_25) var(--gh-spacing-1_5);
+  display: grid; min-inline-size: 0; gap: var(--gh-spacing-0_25);
   strong { overflow-wrap: anywhere; }
 `;
 const SystemIdentity = styled.div`
@@ -112,7 +112,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
   const average = card.averageProbability;
   const validAverage = average !== null && Number.isFinite(average) && average >= 0 && average <= 1 ? average : null;
   const odds = card.totalOdds !== null && Number.isFinite(card.totalOdds) && card.totalOdds >= 1.01 && card.totalOdds <= 999_999
-    ? card.totalOdds.toFixed(2) : "-";
+    ? card.totalOdds.toFixed(2) : "–";
   const status = card.status === "pending" ? card.displayStatus ?? card.status : card.status;
   const outcome = status === "won" || status === "lost" ? status : status === "void" || status === "cancelled" ? "void" : "pending";
   useEffect(() => () => request.current?.abort(), []);
@@ -226,7 +226,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
     ? <GoalHintCodeAction id={card.goalHintId} locale={locale} admin={card.codeAdmin === true} /> : null;
   return <>
     <AppLoading active={loading || busy} />
-    <SlipCardSummary browseHeader totalOdds={odds} averageProbability={validAverage} averageProbabilityText={validAverage === null ? "-" : `${Math.round(validAverage * 100)}%`}
+    <SlipCardSummary tipsterHeader totalOdds={odds} averageProbability={validAverage} averageProbabilityText={validAverage === null ? "–" : `${Math.round(validAverage * 100)}%`}
       selectionCount={card.selectionCount} index={0} locale={locale} publishedAt={Date.parse(card.publishedAt)}
       status={status} outcome={outcome} showRank={false} showNumber={false}
       collapsible={!card.locked || systemGenerated && !!card.preview?.length} expanded={expanded}
@@ -236,7 +236,6 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
         : <TipsterIdentity data-slip-source-identity><UserIcon aria-hidden="true" />{`${card.tipsterCode} – ${card.tipsterNickname}`}</TipsterIdentity>}
         <Performance aria-label={systemGenerated ? "Goal Hint slip performance" : "Tipster performance"}>
           <span aria-label={`Rating ${rating === "-" ? "unavailable" : rating}`}><StarIcon />{rating}</span>
-          <span>{performance.published} slips</span>
           <span>Win rate: {winRate}</span>
         </Performance>
       </Header>}
