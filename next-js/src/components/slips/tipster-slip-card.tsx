@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import styled from "styled-components";
 import { Button, ButtonLink, TextInput, TextLink } from "@/components/ui/controls";
 import { CriteriaDialog } from "@/components/ui/criteria-dialog";
@@ -32,6 +32,9 @@ import { SlipMatchNumber } from "./slip-match-number";
 import { useRefreshedSlipMatchStates } from "./slip-match-refresh";
 import { BrandMark } from "@/components/ui/brand";
 import { media } from "@/styles/theme";
+import { getAdminSessionSnapshot, getServerAdminSessionSnapshot, subscribeMemberSession } from "@/components/members/member-session";
+import { manageBetCodesAiEditorJson } from "@/domain/manage-bet-codes-ai-editor";
+import { SlipAiEditorCopyButton } from "./slip-ai-editor-copy-button";
 
 export type TipsterCardData = {
   source?: "tipster" | "goalhint";
@@ -104,6 +107,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
   slip: TipsterCardData; locale: string; signedIn: boolean; onRefresh: () => void; ordinary?: boolean; target?: boolean; restoreOpen?: boolean; onToggle?: (code: string, open: boolean) => void;
 }) {
   const desktop = useDesktopLayout();
+  const administrator = useSyncExternalStore(subscribeMemberSession, getAdminSessionSnapshot, getServerAdminSessionSnapshot);
   const [detail, setDetail] = useState<Detail | null>(null), [expanded, setExpanded] = useState(restoreOpen || target);
   const [payment, setPayment] = useState(false), [codes, setCodes] = useState<"copy" | "manage" | null>(null);
   const [startingNewPayment, setStartingNewPayment] = useState(false);
@@ -237,7 +241,18 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
     : null;
   const codeAction = systemGenerated && !card.locked && card.goalHintId && ((card.codeCount || 0) > 0 || card.codeAdmin)
     ? <GoalHintCodeAction id={card.goalHintId} locale={locale} admin={card.codeAdmin === true} compact={desktop}
+      {...(slip.goalHintSlip ? { slip: slip.goalHintSlip } : {})}
       onPartial={exclusions => setPartialExclusions(Object.fromEntries(exclusions.map(item => [item.fixtureId, item.reason])))} /> : null;
+  const copyAction = administrator && desktop && !systemGenerated && !card.locked && card.canManageCodes
+    ? <SlipAiEditorCopyButton getJson={async () => {
+      const fresh = detail?.selections?.length ? detail : await loadDetail();
+      if (!fresh?.selections?.length) throw new Error("Slip selections are unavailable.");
+      return manageBetCodesAiEditorJson(fresh.selections.map(selection => ({
+        fixtureId: selection.fixtureId, country: selection.competitionCountry, league: selection.competition,
+        homeTeam: selection.homeTeam, awayTeam: selection.awayTeam, kickoffAt: selection.kickoffAt,
+        marketFamily: selection.marketFamily, selection: selection.outcome, line: selection.line, oddsDecimal: selection.oddsDecimal,
+      })));
+    }} /> : null;
   const mobileAfterMetadata = codeAction ?? (bookingAction || accessAction || error && !payment
     ? <Actions>{bookingAction ?? accessAction}{error && !payment && <small role="alert">{error}</small>}</Actions> : null);
   const desktopAfterMetadata = accessAction || error && !payment
@@ -250,7 +265,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
       collapsible={!card.locked || systemGenerated && !!card.preview?.length} expanded={expanded}
       ordinaryTipster={ordinary}
       onExpandedChange={toggle} headerAction={card.shareable ? <SlipShareAction publicHref={shareHref} locale={locale} iconOnly={!desktop} /> : null}
-      desktopHeaderAction={desktop ? codeAction ?? bookingAction : undefined}
+      desktopHeaderAction={desktop ? codeAction ?? (copyAction ? <>{copyAction}{bookingAction}</> : bookingAction) : undefined}
       leadingContent={<Header>{systemGenerated ? <SystemIdentity data-slip-source-identity><BrandMark alt="" /><strong>Goal Hint</strong></SystemIdentity>
         : <TipsterIdentity data-slip-source-identity><UserIcon aria-hidden="true" />
           <span data-tipster-code>{card.tipsterCode}</span><span data-tipster-id-separator aria-hidden="true">–</span>

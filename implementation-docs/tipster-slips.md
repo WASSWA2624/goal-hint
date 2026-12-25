@@ -133,8 +133,9 @@ checking that same account ownership. The private records and their bookmaker co
 are not `TipsterSlip` rows, so they do not appear in public or tipster listings and
 cannot be shared, published or purchased. No Tipster application or profile is created for this workflow.
 Account → My private slips shows the latest 50 slips and lets the owner manage codes
-or delete a slip. The implementation is in source; the `MemberPrivateSlip` migration
-has not yet been deployed. [Private API](../next-js/src/app/api/account/private-slips/route.ts),
+or delete a slip. The implementation is in source. A failed staging migration left
+the hosted application on its previous release; the corrected `MemberPrivateSlip`
+migration and deployment are pending. [Private API](../next-js/src/app/api/account/private-slips/route.ts),
 [owner checks](../next-js/src/server/tipsters/tipster-service.ts).
 
 Odds stay as decimal strings from the stored four-place quote through fixture
@@ -365,3 +366,13 @@ The server reads `GOAL_HINT_MANAGE_BET_CODES_API_KEY` from the runtime secret po
 For partial results, Goal Hint maps each provider failure to an original fixture using returned fixture identity, team names or a pick index, and displays its reason in the dialog and as an asterisk tooltip on that slip leg. The public booking docs confirm `strict: false` failures but do not define each failure object's JSON shape. If a response cannot be mapped unambiguously, Goal Hint refuses to attach the code. The Generate result cannot be added until the user confirms the exclusions. Generation never changes the source pick list or replaces an excluded pick. Client pending state, a wallet request key and the API `Idempotency-Key` protect against repeated requests. Non-admins pay UGX 1,500 per generated code from spendable wallet credit; failed API calls append a refund entry. Administrators are not charged. An insufficient balance links to the existing wallet top-up checkout.
 
 The source and bookmaker migration are deployed to staging and production. Neither hosted runtime profile has `GOAL_HINT_MANAGE_BET_CODES_API_KEY` configured, so generation remains disabled while manual codes continue to work. The provider's [authentication terms](https://managebetcodes.app/docs/authentication) state that third-party access to API results requires separate written agreement, so multi-user production enablement is subject to that agreement. The provider documents direct pick booking, `strict: false` partial results, `verified` load-back and the keyless bookmaker capability catalog in its [booking](https://managebetcodes.app/docs/book), [bookmaker](https://managebetcodes.app/docs/bookmakers), and [capability](https://managebetcodes.app/docs/capabilities) references.
+
+Administrators can copy a Goal Hint or Tipster slip from the desktop `/en/slips`
+card header, immediately before **Booking Codes**. The JSON carries each stored
+country, league, fixture, kickoff, market family, exact selection, line where
+available and source odds, with an instruction to retain the selections and report
+unavailable picks. The Manage Bet Codes AI Editor documents text prompts and slip
+screenshots but does not publish a JSON input schema; this is structured prompt
+text for its input, not a REST API request. Private member slips remain owner-only
+and are not exposed by this administrator action. The copy control is in source;
+its staging and production release is pending.

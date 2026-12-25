@@ -7,14 +7,17 @@ import { AppLoading } from "@/components/navigation/navigation-progress";
 import { Button } from "@/components/ui/controls";
 import type { BookmakerOption, SlipBookmakerCodeView } from "@/domain/bookmaker-codes";
 import type { ManageBetCodesExclusion } from "@/domain/booking-code-generation";
+import type { BuiltSlip } from "@/domain/slip-builder";
+import { manageBetCodesAiEditorJson } from "@/domain/manage-bet-codes-ai-editor";
 import { manageCodesLabel, SlipBookmakerCodesDialog, type GeneratedBookingCode } from "./slip-bookmaker-codes";
+import { SlipAiEditorCopyButton } from "./slip-ai-editor-copy-button";
 
 const Actions = styled.div`
   display: flex; box-sizing: border-box; inline-size: 100%; min-inline-size: 0;
   padding: var(--gh-spacing-1) var(--gh-spacing-1_5); gap: var(--gh-spacing-1);
   > button { flex: 1; inline-size: 100%; min-inline-size: 0; }
   &[data-goal-hint-code-action="compact"] {
-    display: inline-flex; inline-size: auto; flex: 0 0 auto; padding: 0; gap: 0;
+    display: inline-flex; inline-size: auto; flex: 0 0 auto; padding: 0; gap: var(--gh-spacing-1);
     > button { flex: 0 0 auto; inline-size: auto; min-inline-size: var(--gh-size-7); padding-inline: var(--gh-spacing-1); white-space: nowrap; }
   }
 `;
@@ -35,7 +38,8 @@ export function useGoalHintCodeCounts(ids: string, entitled: boolean) {
   return entitled || admin ? data : null;
 }
 
-export function GoalHintCodeAction({ id, locale, admin, compact = false, onPartial }: { id: string; locale: string; admin: boolean; compact?: boolean;
+export function GoalHintCodeAction({ id, locale, admin, compact = false, slip, onPartial }: { id: string; locale: string; admin: boolean; compact?: boolean;
+  slip?: BuiltSlip;
   onPartial?: (exclusions: readonly ManageBetCodesExclusion[]) => void }) {
   const [codes, setCodes] = useState<SlipBookmakerCodeView[] | null>(null), [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -49,7 +53,13 @@ export function GoalHintCodeAction({ id, locale, admin, compact = false, onParti
     } catch (issue) { setError(issue instanceof Error ? issue.message : "Booking codes are unavailable."); }
     finally { setLoading(false); }
   }
-  return <Actions data-goal-hint-code-action={compact ? "compact" : undefined} aria-busy={loading || undefined}><AppLoading active={loading} /><Button variant="secondary" type="button" aria-label={admin ? manageCodesLabel : undefined} disabled={loading} onClick={() => void open()}>
+  return <Actions data-goal-hint-code-action={compact ? "compact" : undefined} aria-busy={loading || undefined}><AppLoading active={loading} />
+    {admin && compact && slip && <SlipAiEditorCopyButton getJson={() => manageBetCodesAiEditorJson(slip.selections.map(selection => ({
+      fixtureId: selection.fixtureId, country: selection.competition.country, league: selection.competition.name ?? "",
+      homeTeam: selection.homeTeam.name ?? "", awayTeam: selection.awayTeam.name ?? "", kickoffAt: new Date(selection.kickoffAt).toISOString(),
+      marketFamily: selection.family, selection: selection.selection, line: null, oddsDecimal: selection.odds,
+    })))} />}
+    <Button variant="secondary" type="button" aria-label={admin ? manageCodesLabel : undefined} disabled={loading} onClick={() => void open()}>
     Booking Codes</Button>{error && <small role="alert">{error}</small>}
     {codes && <SlipBookmakerCodesDialog initial={codes} locale={locale} onClose={() => setCodes(null)} {...(onPartial && { onPartial })}
       {...(admin && { onGenerate: async (bookmaker: BookmakerOption, requestId: string): Promise<GeneratedBookingCode> => {
