@@ -242,7 +242,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
       {...(slip.goalHintSlip ? { slip: slip.goalHintSlip } : {})}
       onPartial={exclusions => setPartialExclusions(Object.fromEntries(exclusions.map(item => [item.fixtureId, item.reason])))} /> : null;
   const copyAction = signedIn && !card.locked
-    ? <SlipAiEditorCopyButton getJson={async bookmaker => {
+    ? <SlipAiEditorCopyButton compactMobile getJson={async bookmaker => {
       if (systemGenerated && slip.goalHintSlip?.selections.length) return manageBetCodesAiEditorJson(bookmaker,
         slip.goalHintSlip.selections.map(selection => ({ country: selection.competition.country, league: selection.competition.name ?? "Competition",
           homeTeam: selection.homeTeam.name ?? "Home team", awayTeam: selection.awayTeam.name ?? "Away team",

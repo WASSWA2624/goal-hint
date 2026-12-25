@@ -83,11 +83,17 @@ test('authorized Tipster details use the original numbered slip-row components w
 
 test('signed members get the shared Copy Slip action and Tipster ownership actions preserve buyer access', async () => {
   const card = await readFile(new URL('../src/components/slips/tipster-slip-card.tsx', import.meta.url), 'utf8');
+  const copyButton = await readFile(new URL('../src/components/slips/slip-ai-editor-copy-button.tsx', import.meta.url), 'utf8');
   const account = await readFile(new URL('../src/components/members/private-slips-account.tsx', import.meta.url), 'utf8');
   const listing = await readFile(new URL('../src/components/slips/tipster-slips.tsx', import.meta.url), 'utf8');
   const service = await readFile(new URL('../src/server/tipsters/tipster-service.ts', import.meta.url), 'utf8');
   const http = await readFile(new URL('../src/server/tipsters/tipster-http.ts', import.meta.url), 'utf8');
   assert.match(card, /const copyAction = signedIn && !card\.locked/u);
+  assert.match(card, /<SlipAiEditorCopyButton compactMobile/u);
+  assert.match(copyButton, /\[data-compact-mobile\] > \[data-copy-slip-label\] \{ display: none; \}/u,
+    'the Slip card keeps Copy Slip as an accessible icon-only action on mobile');
+  assert.match(copyButton, /\[data-compact-mobile\] > \[data-copy-slip-icon\] \{ display: block;/u);
+  assert.match(copyButton, /aria-label=\{busy \|\| loading \? "Loading bookmakers" : copied \? "Slip copied" : "Copy Slip"\}/u);
   assert.match(listing, /signedIn=\{!!identity \|\| page\?\.signedIn === true\}/u,
     'a confirmed browser session can restore Copy Slip when the feed read started before session state loaded');
   assert.match(card, /slip\.goalHintSlip\.selections\.map/u);

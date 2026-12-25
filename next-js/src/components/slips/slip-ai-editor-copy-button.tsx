@@ -4,8 +4,10 @@ import { useId, useRef, useState } from "react";
 import styled from "styled-components";
 import { CriteriaDialog, CriteriaDialogButton } from "@/components/ui/criteria-dialog";
 import { Button } from "@/components/ui/controls";
+import { CopyIcon } from "@/components/ui/icons";
 import { SearchBar } from "@/components/ui/search-bar";
 import { Inline } from "@/components/ui/layout";
+import { media } from "@/styles/theme";
 import type { BookmakerOption } from "@/domain/bookmaker-codes";
 import type { ManageBetCodesAiEditorBookmaker } from "@/domain/manage-bet-codes-ai-editor";
 import { BookmakerLogo } from "./slip-bookmaker-codes";
@@ -24,8 +26,21 @@ const Choice = styled.button`
   > span:last-child { display: grid; gap: var(--gh-spacing-0_25); min-inline-size: 0; overflow-wrap: anywhere; }
   small { color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-caption); }
 `;
+const CopyAction = styled(Button)`
+  > [data-copy-slip-icon] { display: none; }
+  ${media.belowDesktop} {
+    &[data-compact-mobile] {
+      flex: 0 0 var(--form-control-height); inline-size: var(--form-control-height); min-inline-size: var(--form-control-height);
+      padding-inline: var(--gh-spacing-1);
+    }
+    &[data-compact-mobile] > [data-copy-slip-label] { display: none; }
+    &[data-compact-mobile] > [data-copy-slip-icon] { display: block; inline-size: var(--gh-size-4); block-size: var(--gh-size-4); }
+  }
+`;
 
-export function SlipAiEditorCopyButton({ getJson }: { getJson: (bookmaker: ManageBetCodesAiEditorBookmaker) => string | Promise<string> }) {
+export function SlipAiEditorCopyButton({ getJson, compactMobile = false }: {
+  getJson: (bookmaker: ManageBetCodesAiEditorBookmaker) => string | Promise<string>; compactMobile?: boolean;
+}) {
   const [open, setOpen] = useState(false), [loading, setLoading] = useState(false), [busy, setBusy] = useState(false);
   const [options, setOptions] = useState<BookmakerChoice[]>([]), [selected, setSelected] = useState(""), [search, setSearch] = useState("");
   const [copied, setCopied] = useState(false), [error, setError] = useState("");
@@ -66,9 +81,12 @@ export function SlipAiEditorCopyButton({ getJson }: { getJson: (bookmaker: Manag
   }
 
   return <>
-    <Button type="button" variant="secondary" disabled={busy || loading} title="Copy this slip for the Manage Bet Codes AI Editor" onClick={() => void openDialog()}>
-      {busy || loading ? "Loading…" : copied ? "Copied" : "Copy Slip"}
-    </Button>
+    <CopyAction type="button" variant="secondary" disabled={busy || loading} title="Copy this slip for the Manage Bet Codes AI Editor"
+      aria-label={busy || loading ? "Loading bookmakers" : copied ? "Slip copied" : "Copy Slip"}
+      {...(compactMobile ? { "data-compact-mobile": "" } : {})} onClick={() => void openDialog()}>
+      <CopyIcon data-copy-slip-icon />
+      <span data-copy-slip-label>{busy || loading ? "Loading…" : copied ? "Copied" : "Copy Slip"}</span>
+    </CopyAction>
     <CriteriaDialog id={id} title="Copy slip for AI Editor" open={open} closeLabel="Close bookmaker selection" onCancel={() => setOpen(false)}
       busy={loading || busy} footer={<><CriteriaDialogButton type="button" variant="secondary" disabled={loading || busy} onClick={() => setOpen(false)}>Cancel</CriteriaDialogButton>
         <CriteriaDialogButton type="button" disabled={loading || busy || !selected} onClick={() => void copy()}>Copy Slip</CriteriaDialogButton></>}>
