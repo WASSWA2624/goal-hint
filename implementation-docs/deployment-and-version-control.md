@@ -1745,3 +1745,27 @@ and authenticated Tipster publishing or payment flows were not exercised on
 the hosted sites. The clean standalone archive passed build and archive
 integrity checks and was used directly for both deployments after the local
 archive publication step did not complete.
+
+## 25 December administrator Tipster access and User menu release
+
+Staging and production activated web commit
+`e48e1b7b2e417da73fa22633671020934688b6cc`, Next build `oZDS1u03TV75hHoo88wiR`,
+from the same 53,270,954-byte archive. Its SHA-256 is
+`e36d9439e513f2b55ac87c449d584dcbeec64e2d01081e4a52b06dc50378bfe6`. Both
+previews reported 90 added, 306 changed and 90 obsolete files. Each receiver
+transferred 8,565,540 bytes across 396 files and verified the unchanged
+inventory of 113 required MariaDB migrations. No migration or worker release
+was applied.
+
+The staging Chrome gate passed at 1440×900 with zero page errors. Its fixture
+coverage and Best Slips feeds were empty as expected for staging. The production
+Chrome gate passed at 1440×900 with zero page errors. Its Matches summary
+reported 86 pending fixtures, Load More reached all 86 rows, and Best Slips
+showed seven pending slips. Both receivers verified the same build identity.
+
+Local verification passed TypeScript, ESLint on changed files, 42 focused
+navigation and administrator route checks, `git diff --check`, and the clean
+standalone package build. The broader existing Tipster Slips test file still
+reports source-contract and mock-shape failures in unaffected cases; it was not
+used as a release gate. Authenticated administrator slip publishing and
+booking-code edits were not exercised on the hosted sites.
