@@ -22,9 +22,10 @@ Let registered members without administrator or approved Tipster privileges save
 - [x] Prisma schema validation.
 - [x] TypeScript typecheck.
 - [x] Targeted ESLint on changed application files.
-- [ ] Verify the desktop copy action in light and dark themes at staging after deployment.
-- [ ] Apply the migration and deploy the source to staging and production.
+- [ ] Verify the authenticated desktop copy action in both themes; hosted browser gates covered the public feed.
+- [x] Apply the corrected migration and deploy the source to staging and production.
+- [x] Check signed-out Builder and Slips at desktop and phone widths in light and dark themes.
 - [ ] Verify the account panel and Auto Build controls at desktop and mobile widths in both themes.
-- [ ] Verify administrator copy and booking-code control order on Goal Hint and Tipster slip cards at staging.
+- [ ] Verify administrator copy and booking-code control order on authenticated Goal Hint and Tipster slip cards.
 
-The implementation is in source. The initial staging migration failed before table creation because the foreign-key column collation differed from the parent tables. A corrected migration uses the parent `utf8mb4_bin` collation and preserves the failed attempt as rolled back; it has not yet been applied. Hosted database migration and deployment status are pending; this plan does not claim the private-slip workflow or desktop copy action is live.
+The corrected `20261225133000_member_private_slips` migration and source are deployed to staging and production. The staging Chrome gate passed at 1440x900 with zero page errors and no fixtures or slips. Production passed with 85 pending matches and 10 Best Slips; Load More reached all 85 matches. The initial staging migration failed before table creation because the foreign-key column collation differed from the parent tables; its exact incomplete ledger row was marked rolled back before applying the corrected `utf8mb4_bin` migration. Authenticated member and administrator flows were not exercised by the hosted public browser gate.

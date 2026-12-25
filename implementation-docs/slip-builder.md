@@ -30,8 +30,9 @@ is wide and compact grid in narrower panels. On smaller screens both keep the
 existing wrapping layout. The footer retains code editing, price
 validation and publication review. The shared footer omits the selection/total-odds
 line and the free-price hint and uses less padding. Its button opens the existing
-booking-code editor. This UI refinement is in source and has not yet been verified
-on staging or production.
+booking-code editor. This UI refinement is deployed. Signed-out Builder and Slips routes passed
+responsive checks at 1440x900 and 390x844 in light and dark themes; authenticated
+member and administrator workflows were not directly exercised.
 
 Automatic results use the earliest qualifying half-hour kickoff pool, extending through successive windows with unused fixtures. Within a pool the selector ranks by combined probability, exact odds, fewer matches and kickoff proximity. Applied markets, probabilities, dates, prices and reuse still govern the Builder. Manual Tipster drafts can include one optional booking code per active registered bookmaker. [Shared ordering](../next-js/src/domain/slip-kickoff-flow.ts), [Builder selection](../next-js/src/domain/slip-builder.ts).
 
@@ -41,7 +42,7 @@ Automatic results use the earliest qualifying half-hour kickoff pool, extending 
 
 Approved Tipsters and administrators whose current member session and phone pass the server administrator allowlist can use Manual Build. First access by an authorized administrator creates or activates the existing Tipster application, profile and public ID automatically; no separate Tipster application is needed. Admins can create, save, publish and delete their own drafts and manage their own booking codes. The server rechecks admin authorization for each builder operation. Existing price and daily publication limits still apply, as do verified payout details for payout requests. [Tipster access](tipster-slips.md#manual-publication), [administrator allowlist](../next-js/src/server/members/member-admin.ts).
 
-Regular registered members without an approved Tipster profile can use Auto Build under the existing Builder entitlement rules. They can save generated combinations as owner-only private slips and manage their booking codes from Account → My private slips. These rows use a separate account-owned store; the member API checks ownership for reads, updates, code generation and deletion and rejects publication or sale. Private members do not get the Auto Build share action, and private slips do not enter the Tipster publication or purchase feed. This is implemented in source; its database migration has not yet been deployed. [Private slip access](tipster-slips.md#private-member-slips), [private slip API](../next-js/src/server/tipsters/tipster-http.ts).
+Regular registered members without an approved Tipster profile can use Auto Build under the existing Builder entitlement rules. They can save generated combinations as owner-only private slips and manage their booking codes from Account → My private slips. These rows use a separate account-owned store; the member API checks ownership for reads, updates, code generation and deletion and rejects publication or sale. Private members do not get the Auto Build share action, and private slips do not enter the Tipster publication or purchase feed. The private-slip database migration and workflow are deployed to staging and production. [Private slip access](tipster-slips.md#private-member-slips), [private slip API](../next-js/src/server/tipsters/tipster-http.ts).
 
 A dated pre-match batch becomes eligible for public Builder queries after its release time and verified processing receipt. The private slips generator can read the exact batch run before then to stage automatic publications. [Release visibility](../next-js/src/server/matches/forecast-embargo.ts), [Stored cohort](../next-js/src/server/slips/slip-cohort.ts).
 

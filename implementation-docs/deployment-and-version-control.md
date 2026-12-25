@@ -1792,3 +1792,42 @@ deployment, so automatic generation remains disabled. Manual booking-code
 entry is available. Configure the key only after confirming the provider's
 required written agreement for third-party access to API results. No worker
 release or unrelated grant change was applied.
+
+
+## 25 December private member slips and admin copy release
+
+Staging and production activated web commit
+`ee10b4b8a38254b12cf46aaf949ec2820daea99f`, Next build
+`oxKipkeDXQy2dC9ZORy-s`, from the same 49,520,455-byte verified ZIP. Its
+SHA-256 is `bac8d32a6c873145064bda9d54ba746d2b039ad70918b973d9fe7ec968dd9b37`.
+The migration inventory fingerprint is
+`742c217842946f98fe10fcc43876fa7d5223d7f097b345673d69da2d211cc306`. Both
+previews reported 96 added, 372 changed and 71 obsolete files. Each receiver
+transferred 19,190,775 bytes across 468 files, applied
+`20261225133000_member_private_slips`, and verified the 115-migration ledger.
+
+The first staging attempt had left one incomplete historical migration row and
+created no private-slip tables. After confirming the exact checksum and absent
+tables, the matching failed row was marked rolled back. The corrected binary-
+collation migration then applied in staging and production. The first local
+browser gate invocation used a CommonJS Playwright package as a named ES module;
+a local temporary export shim fixed the verifier invocation and did not change
+the repository artifact.
+
+The staging Chrome gate passed at 1440×900 with zero page errors and ready
+Matches and Best Slips summaries with empty staging data. The production gate
+passed at the same viewport with zero page errors; Matches returned 85 pending
+fixtures, Load More reached all 85, and Best Slips returned 10 pending slips.
+A separate signed-out Chromium pass loaded `/en/slips` and `/en/builder` at
+1440×900 and 390×844 in light and dark themes; all eight page/viewport/theme
+combinations returned 200 with no horizontal overflow or page errors. The hosted
+gates did not authenticate as a member or administrator, so the Account
+private-slip panel and administrator-only Copy Slip control were not directly
+exercised in an authenticated session. TypeScript, targeted ESLint and
+Prisma schema validation passed locally before release.
+
+The Manage Bet Codes generation runtime key remains absent from both hosted
+profiles, so automatic booking-code generation remains disabled until the
+server key and the provider's required written agreement are in place. Manual
+booking-code entry and the deployed private-slip and admin copy workflows are
+available.

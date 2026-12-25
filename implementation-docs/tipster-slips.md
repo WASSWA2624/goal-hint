@@ -133,9 +133,9 @@ checking that same account ownership. The private records and their bookmaker co
 are not `TipsterSlip` rows, so they do not appear in public or tipster listings and
 cannot be shared, published or purchased. No Tipster application or profile is created for this workflow.
 Account → My private slips shows the latest 50 slips and lets the owner manage codes
-or delete a slip. The implementation is in source. A failed staging migration left
-the hosted application on its previous release; the corrected `MemberPrivateSlip`
-migration and deployment are pending. [Private API](../next-js/src/app/api/account/private-slips/route.ts),
+or delete a slip. The corrected `20261225133000_member_private_slips` migration and private-slip workflow are deployed
+to staging and production. Owner-scoped reads and writes remain enforced by the
+member service. [Private API](../next-js/src/app/api/account/private-slips/route.ts),
 [owner checks](../next-js/src/server/tipsters/tipster-service.ts).
 
 Odds stay as decimal strings from the stored four-place quote through fixture
@@ -374,5 +374,4 @@ available and source odds, with an instruction to retain the selections and repo
 unavailable picks. The Manage Bet Codes AI Editor documents text prompts and slip
 screenshots but does not publish a JSON input schema; this is structured prompt
 text for its input, not a REST API request. Private member slips remain owner-only
-and are not exposed by this administrator action. The copy control is in source;
-its staging and production release is pending.
+and are not exposed by this administrator action. The copy control is deployed to staging and production.
