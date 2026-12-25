@@ -1831,3 +1831,22 @@ profiles, so automatic booking-code generation remains disabled until the
 server key and the provider's required written agreement are in place. Manual
 booking-code entry and the deployed private-slip and admin copy workflows are
 available.
+
+
+## 25 December release record alignment
+
+After the private-slip and administrator copy release, staging and production
+were advanced to docs-only commit
+`b53f810cdf3b427b25af72e65c2d065b012212bf`. It reused Next build
+`oxKipkeDXQy2dC9ZORy-s` and shipped as the same 53,590,140-byte archive to both
+environments. Its SHA-256 is
+`20268861282153916b37a9cc325930631d2af7b6a46d67b625f9ac4caff6181b`; the
+migration inventory remained
+`742c217842946f98fe10fcc43876fa7d5223d7f097b345673d69da2d211cc306`.
+
+Both previews reported zero added, one changed and zero obsolete files. Each
+receiver transferred 461 bytes, verified the 115-migration ledger and passed
+the 1440×900 hosted Chrome gate with zero page errors. Staging had empty Matches
+and Best Slips summaries. Production returned 85 pending fixtures and 10 pending
+slips; Load More reached all 85 fixtures. This follow-up updated release metadata
+and documentation only; the application bundle and migrations did not change.
