@@ -102,6 +102,7 @@ export async function getMemberServices({ freshSettings = false }: { freshSettin
     checkout,
     tipsters: database && keyed ? createTipsterService(database, {
       ...(flutterwave ? { flutterwave } : {}), ...(shulekeeper && { shulekeeper }), ...(checkout && { checkout }), config,
+      manageBetCodesApiKey: policy.secrets.manageBetCodesApiKey?.read() ?? null,
       ...(settings ? { receiptEmail: () => settings.readBusinessReceiptEmail() } : {}),
     }) : null,
     offer: database && checkout ? async (phone, override) => {

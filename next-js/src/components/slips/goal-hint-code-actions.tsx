@@ -5,8 +5,9 @@ import styled from "styled-components";
 import { getAdminSessionSnapshot, getServerAdminSessionSnapshot, subscribeMemberSession } from "@/components/members/member-session";
 import { AppLoading } from "@/components/navigation/navigation-progress";
 import { Button } from "@/components/ui/controls";
-import type { SlipBookmakerCodeView } from "@/domain/bookmaker-codes";
-import { manageCodesLabel, SlipBookmakerCodesDialog } from "./slip-bookmaker-codes";
+import type { BookmakerOption, SlipBookmakerCodeView } from "@/domain/bookmaker-codes";
+import type { ManageBetCodesExclusion } from "@/domain/booking-code-generation";
+import { manageCodesLabel, SlipBookmakerCodesDialog, type GeneratedBookingCode } from "./slip-bookmaker-codes";
 
 const Actions = styled.div`
   display: flex; box-sizing: border-box; inline-size: 100%; min-inline-size: 0;
@@ -34,7 +35,8 @@ export function useGoalHintCodeCounts(ids: string, entitled: boolean) {
   return entitled || admin ? data : null;
 }
 
-export function GoalHintCodeAction({ id, locale, admin, compact = false }: { id: string; locale: string; admin: boolean; compact?: boolean }) {
+export function GoalHintCodeAction({ id, locale, admin, compact = false, onPartial }: { id: string; locale: string; admin: boolean; compact?: boolean;
+  onPartial?: (exclusions: readonly ManageBetCodesExclusion[]) => void }) {
   const [codes, setCodes] = useState<SlipBookmakerCodeView[] | null>(null), [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   async function open() {
@@ -49,7 +51,14 @@ export function GoalHintCodeAction({ id, locale, admin, compact = false }: { id:
   }
   return <Actions data-goal-hint-code-action={compact ? "compact" : undefined} aria-busy={loading || undefined}><AppLoading active={loading} /><Button variant="secondary" type="button" aria-label={admin ? manageCodesLabel : undefined} disabled={loading} onClick={() => void open()}>
     Booking Codes</Button>{error && <small role="alert">{error}</small>}
-    {codes && <SlipBookmakerCodesDialog initial={codes} locale={locale} onClose={() => setCodes(null)}
+    {codes && <SlipBookmakerCodesDialog initial={codes} locale={locale} onClose={() => setCodes(null)} {...(onPartial && { onPartial })}
+      {...(admin && { onGenerate: async (bookmaker: BookmakerOption, requestId: string): Promise<GeneratedBookingCode> => {
+        const response = await fetch("/api/members/tipsters", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "generate-booking-code", bookmakerKey: bookmaker.manageBetCodesKey, requestId, goalHintSlipId: id }) });
+        const result = await response.json() as GeneratedBookingCode & { message?: string };
+        if (!response.ok) throw new Error(result.message ?? "Booking code generation failed.");
+        return result;
+      }, returnTo: `/${locale}/slips` })}
       {...(admin && { onSave: async (entries: SlipBookmakerCodeView[]) => {
         const response = await fetch("/api/admin/bookmakers", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" },
           body: JSON.stringify({ action: "goal-hint-codes", slipId: id, codes: entries.map(({ id, code }) => ({ bookmakerId: id, code })) }) });

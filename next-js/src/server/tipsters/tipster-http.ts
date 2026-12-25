@@ -12,7 +12,8 @@ import { isMemberAdminPhone } from "../members/member-admin.ts";
 
 function errorResponse(error: unknown) {
   if (TipsterError.is(error)) return json({ error: error.code, message: error.message },
-    error.code === "unavailable" ? 503 : error.code === "not-approved" || error.code === "not-entitled" ? 403
+    error.code === "unavailable" || error.code === "booking-failed" ? 503 : error.code === "insufficient-credit" ? 402
+      : error.code === "not-approved" || error.code === "not-entitled" ? 403
       : error.code === "not-found" ? 404 : error.code === "invalid-filter" ? 400 : 409);
   return json({ error: "unavailable", message: "Tipster services are temporarily unavailable." }, 503);
 }
@@ -63,6 +64,7 @@ export function createTipsterAccountHandlers(services: MemberServicesSource = ge
           }
           case "bookmaker-codes": return json(await resolved.tipsters.manageBookmakerCodes(member!.accountId, String(body.code ?? ""), body.codes,
             administrator));
+          case "generate-booking-code": return json(await resolved.tipsters.generateBookingCode(member!, body, administrator));
           case "delete-draft": return json(await resolved.tipsters.deleteDraft(member!, String(body.id ?? ""), administrator));
           case "request-payout": return json(await resolved.tipsters.requestPayout(member!, body.amountUgx, administrator));
           case "check-purchase": return json(await resolved.tipsters.checkPurchase(member!, String(body.code ?? "")));

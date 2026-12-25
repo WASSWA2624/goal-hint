@@ -25,11 +25,11 @@ export { TruncatedText } from "@/components/match/truncated-text";
 
 /** Slip-specific authorization and immutable selection binding feed the shared desktop match renderer. */
 type SharedSlipSelectionProps = { locale: string; result?: SlipResultView["results"][number]; matchStates?: readonly SlipMatchState[];
-  analysisLinks?: boolean; preview?: boolean; position?: number; clockInBadge?: boolean; selectionAction?: ReactNode; showForecastProbability?: boolean; hideOuterNumber?: boolean };
+  analysisLinks?: boolean; preview?: boolean; position?: number; clockInBadge?: boolean; selectionAction?: ReactNode; showForecastProbability?: boolean; hideOuterNumber?: boolean; partialReason?: string };
 type SlipRowSelection = ({ selection: SlipSelection; tipsterSelection?: never } | { selection?: never; tipsterSelection: TipsterSlipSelectionView }) & SharedSlipSelectionProps;
 
 export function DesktopSlipRow({ selection, tipsterSelection, locale, result, matchStates, analysisLinks = false, preview = false, position, clockInBadge = false,
-  selectionAction, showForecastProbability = false }: SlipRowSelection) {
+  selectionAction, showForecastProbability = false, partialReason }: SlipRowSelection) {
   if (tipsterSelection) {
     const kickoff = Date.parse(tipsterSelection.kickoffAt), market = tipsterMarketLabels[tipsterSelection.marketFamily];
     const status = settlementStatuses.includes(tipsterSelection.fixtureStatus as typeof settlementStatuses[number])
@@ -52,7 +52,8 @@ export function DesktopSlipRow({ selection, tipsterSelection, locale, result, ma
         marketFamily={tipsterSelection.marketFamily} marketDescription={description} odds={odds} probabilityInMarket
         copyActions {...(analysisLinks ? { analysisHref: matchHref(tipsterSelection.fixtureId, slug, locale) } : {})}
         {...(selectionAction ? { details: selectionAction } : {})}
-        {...(position !== undefined ? { datePrefix: <SlipMatchNumber position={position} locale={locale} /> } : {})}
+        {...(position !== undefined || partialReason ? { datePrefix: <>{position !== undefined && <SlipMatchNumber position={position} locale={locale} />}
+          {partialReason && <abbr title={partialReason} aria-label={`Excluded by bookmaker: ${partialReason}`}>*</abbr>}</> } : {})}
         savedScore={status !== "live" && tipsterSelection.score !== null} />
     </li>;
   }

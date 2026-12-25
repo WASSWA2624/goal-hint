@@ -31,13 +31,14 @@ import { tipsterMarketLabels, tipsterSelectionPick } from "../tipster-slip-selec
 
 /** The original pick remains separate from the current match observation. */
 type CleanLedgerSelectionProps = { locale: string; result?: SlipResultView["results"][number]; matchStates?: readonly SlipMatchState[]; analysisLinks?: boolean;
-  position?: number; selectionAction?: ReactNode; showForecastProbability?: boolean };
+  position?: number; selectionAction?: ReactNode; showForecastProbability?: boolean; partialReason?: string };
 type SelectionSource = ({ selection: SlipSelection; tipsterSelection?: never } | { selection?: never; tipsterSelection: TipsterSlipSelectionView }) & CleanLedgerSelectionProps;
 
 export function CleanLedgerSelection(props: SelectionSource) {
   if (props.tipsterSelection) return <TipsterCleanLedgerSelection selection={props.tipsterSelection} locale={props.locale}
     {...(props.position !== undefined ? { position: props.position } : {})}
     {...(props.selectionAction ? { selectionAction: props.selectionAction } : {})}
+    {...(props.partialReason ? { partialReason: props.partialReason } : {})}
     showForecastProbability={props.showForecastProbability ?? false} />;
   if (!props.selection) return null;
   return <StandardCleanLedgerSelection selection={props.selection} locale={props.locale}
@@ -121,8 +122,8 @@ function StandardCleanLedgerSelection({ selection, locale, result, matchStates, 
   </li>;
 }
 
-function TipsterCleanLedgerSelection({ selection, locale, position, selectionAction, showForecastProbability = false }: {
-  selection: TipsterSlipSelectionView; locale: string; position?: number; selectionAction?: ReactNode; showForecastProbability?: boolean;
+function TipsterCleanLedgerSelection({ selection, locale, position, selectionAction, showForecastProbability = false, partialReason }: {
+  selection: TipsterSlipSelectionView; locale: string; position?: number; selectionAction?: ReactNode; showForecastProbability?: boolean; partialReason?: string;
 }) {
   const m = useMessages(locale);
   const kickoff = Date.parse(selection.kickoffAt), kickoffAt = Number.isFinite(kickoff) ? utcInstantFromEpochMilliseconds(kickoff) : null;
@@ -141,7 +142,10 @@ function TipsterCleanLedgerSelection({ selection, locale, position, selectionAct
       data-market={selection.marketFamily} data-outcome={selection.selectionResult} data-status={status} data-match-state={status}
       aria-labelledby={`${rowId}-teams`} aria-describedby={`${rowId}-pick`}>
       <div data-ledger-meta data-mobile-meta>
-        <MobileMatchKickoff kickoff={kickoffAt} messages={m} prefix={position !== undefined && <SlipMatchNumber position={position} locale={locale} />} />
+        <MobileMatchKickoff kickoff={kickoffAt} messages={m} prefix={position !== undefined || partialReason ? <>
+          {position !== undefined && <SlipMatchNumber position={position} locale={locale} />}
+          {partialReason && <abbr title={partialReason} aria-label={`Excluded by bookmaker: ${partialReason}`}>*</abbr>}
+        </> : undefined} />
         <MobileMatchCompetition league={selection.competition} country={selection.competitionCountry}
           logo={cardMediaSource(selection.competitionLogoUrl)} flag={cardMediaSource(selection.competitionCountryFlagUrl) ?? null}
           copyAction={homeName && awayName && <MatchCopyButton home={homeName} away={awayName}

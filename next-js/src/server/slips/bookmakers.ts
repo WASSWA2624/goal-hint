@@ -10,6 +10,7 @@ import { appDownloadsRoot } from "../downloads/catalog.ts";
 import type { Bookmaker, Prisma } from "../generated/prisma/client.ts";
 import { imageInputFormat } from "../images/image-format.ts";
 import { resizeBadge } from "../images/provider-badge.ts";
+import { manageBetCodesBookmakers } from "./manage-bet-codes.ts";
 
 const logoFormat = /^[a-f0-9-]{36}\.webp$/u;
 export const bookmakerLogoMaxBytes = 2 * 1024 * 1024;
@@ -36,9 +37,35 @@ function logoPath(key: string) {
   return path.join(logoDirectory(), key);
 }
 
-export function bookmakerOption(bookmaker: Pick<Bookmaker, "id" | "name" | "shortName" | "logoKey">): BookmakerOption {
-  const { id, name, shortName, logoKey } = bookmaker;
-  return { id, name, shortName, logoUrl: logoKey ? `/api/bookmakers/logo/${id}?v=${logoKey}` : null };
+export function bookmakerOption(bookmaker: Pick<Bookmaker, "id" | "name" | "shortName" | "logoKey" | "manageBetCodesKey">): BookmakerOption {
+  const { id, name, shortName, logoKey, manageBetCodesKey } = bookmaker;
+  return { id, name, shortName, logoUrl: logoKey ? `/api/bookmakers/logo/${id}?v=${logoKey}` : null,
+    ...(manageBetCodesKey ? { manageBetCodesKey } : {}) };
+}
+
+export async function ensureManageBetCodesBookmaker(tx: Prisma.TransactionClient, key: string) {
+  const existing = await tx.bookmaker.findUnique({ where: { manageBetCodesKey: key } });
+  if (existing) {
+    if (!existing.active) throw new BookmakerError("This bookmaker is disabled in bookmaker management.", 409);
+    return existing;
+  }
+  const option = (await manageBetCodesBookmakers()).find(item => item.key === key);
+  if (!option) throw new BookmakerError("Choose a bookmaker that supports booking codes.");
+  const nameKey = bookmakerNameKey(option.name);
+  const nameRecord = await tx.bookmakerName.findUnique({ where: { nameKey } });
+  if (nameRecord) {
+    const sameName = await tx.bookmaker.findUnique({ where: { id: nameRecord.bookmakerId } });
+    if (sameName && !sameName.manageBetCodesKey) {
+      const linked = await tx.bookmaker.update({ where: { id: sameName.id }, data: { manageBetCodesKey: key, updatedAt: new Date() } });
+      if (!linked.active) throw new BookmakerError("This bookmaker is disabled in bookmaker management.", 409);
+      return linked;
+    }
+  }
+  const at = new Date();
+  const row = await tx.bookmaker.create({ data: { id: randomUUID(), name: option.name, shortName: null, logoKey: null,
+    manageBetCodesKey: key, active: true, createdAt: at, updatedAt: at } });
+  await tx.bookmakerName.createMany({ data: [{ nameKey, bookmakerId: row.id }], skipDuplicates: true });
+  return row;
 }
 
 export async function bookmakerOptions(tx: Prisma.TransactionClient, search: string) {

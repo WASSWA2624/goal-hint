@@ -455,7 +455,7 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
   draftId?: string; providerOdds?: boolean; locale?: string; today: ReportingDate; initialQuery: FeedQuery; initialFeed: InitialFeed;
 }) {
   const { account, picks, setPicks, price, setPrice, draftId, setDraftId, draftDirty, setDraftDirty, draftUpdatedAt, setDraftUpdatedAt, draftCode,
-    setDraftCode, bookmakerCodes, setBookmakerCodes, codesDirty, setCodesDirty, setError, setNotice, busy, totalOddsLabel,
+    setDraftCode, bookmakerCodes, setBookmakerCodes, codesDirty, setCodesDirty, partialExclusions, setError, setNotice, busy, totalOddsLabel,
     feedback, actions } = useTipsterDraft(locale, [], initialDraftId);
   const desktop = useDesktopLayout();
   const [fixtureCache, setFixtureCache] = useState<Record<string, MatchFeedRecord>>({});
@@ -640,7 +640,8 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
                 const action: ReactNode = <ManualPickActions homeTeam={pick.homeTeam} awayTeam={pick.awayTeam}
                   onChange={() => openChange(pick)} onRemove={() => removePick(pick.fixtureId)} />;
                 return <TipsterSlipSelectionRow key={pick.fixtureId} selection={manualSlipSelection(pick, fixture)} compact showForecastProbability={fullAccess}
-                  position={index + 1} locale={locale} selectionAction={action} />;
+                  position={index + 1} locale={locale} selectionAction={action}
+                  {...(partialExclusions[pick.fixtureId] ? { partialReason: partialExclusions[pick.fixtureId]! } : {})} />;
               })}
             </ol>
           </div>

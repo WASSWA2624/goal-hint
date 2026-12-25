@@ -19,7 +19,7 @@ import type { BuiltSlip } from "@/domain/slip-builder";
 import type { SlipMarketFamily } from "@/domain/slip-markets";
 import { CriteriaPanel } from "./slip-styles";
 import type { SlipBookmakerCodeView } from "@/domain/bookmaker-codes";
-import { BookmakerLogo, SlipBookmakerCodesDialog } from "./slip-bookmaker-codes";
+import { BookmakerLogo, SlipBookmakerCodesDialog, type GeneratedBookingCode } from "./slip-bookmaker-codes";
 
 export type BuilderPick = { fixtureId: string; kickoffAt: string; homeTeam: string; awayTeam: string; competition: string;
   marketFamily: SlipMarketFamily; outcome: string; line: number | null; oddsDecimal: string | null; probability?: number | null };
@@ -159,6 +159,7 @@ export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], ini
   const [draftUpdatedAt, setDraftUpdatedAt] = useState<number | null>(null);
   const [draftCode, setDraftCode] = useState<string | null>(null);
   const [bookmakerCodes, setBookmakerCodes] = useState<SlipBookmakerCodeView[]>([]);
+  const [partialExclusions, setPartialExclusions] = useState<Record<string, string>>({});
   const [codesDirty, setCodesDirty] = useState(false);
   const [codesOpen, setCodesOpen] = useState(false);
   const [publishReviewOpen, setPublishReviewOpen] = useState(false);
@@ -214,6 +215,20 @@ export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], ini
     try { await navigator.clipboard.writeText(url); setNotice("Slip link copied."); } catch { setNotice(url); }
   }
 
+  async function generateBookingCode(bookmaker: import("@/domain/bookmaker-codes").BookmakerOption, requestId: string) {
+    if (submitting.current) throw new Error("The slip is busy. Try again shortly.");
+    submitting.current = true;
+    setBusy(true);
+    try {
+      const result = await post({ action: "generate-booking-code", bookmakerKey: bookmaker.manageBetCodesKey, requestId,
+        picks: picks.map(({ fixtureId, marketFamily, outcome }) => ({ fixtureId, marketFamily, outcome })) });
+      return result as unknown as GeneratedBookingCode;
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  }
+
   const feedback = <>
     {publishedToday >= dailyLimit && <CriteriaPanel><p role="status">Daily publish limit reached. You can save a draft and publish again after the Kampala day resets.</p></CriteriaPanel>}
     {account.profile.publishingDisabled && <p role="status">New publication is disabled for this tipster.</p>}
@@ -241,7 +256,8 @@ export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], ini
       </FooterDetails>}
     </DraftFooter>
     {codesOpen && <SlipBookmakerCodesDialog initial={bookmakerCodes} locale={locale} onClose={() => setCodesOpen(false)}
-      onSave={value => { setBookmakerCodes(value); setCodesDirty(true); setDraftDirty(true); }} />}
+      onSave={value => { setBookmakerCodes(value); setCodesDirty(true); setDraftDirty(true); }} onGenerate={generateBookingCode}
+      onPartial={exclusions => setPartialExclusions(Object.fromEntries(exclusions.map(item => [item.fixtureId, item.reason])))} returnTo="/en/builder" />}
     <CriteriaDialog id={`${marketDialogId}-publish`} locale={locale} open={publishReviewOpen} onCancel={() => setPublishReviewOpen(false)}
       closeLabel="Close publication review" title={<CriteriaDialogTitle>Confirm publication</CriteriaDialogTitle>}
       onApply={() => void submit(true)} cancelLabel="Back to slip" applyLabel="Confirm and publish" applyDisabled={publishDisabled} busy={busy}>
@@ -260,7 +276,7 @@ export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], ini
     </CriteriaDialog>
   </>;
   return { account, picks, setPicks, price, setPrice, draftId, setDraftId, draftDirty, setDraftDirty, draftUpdatedAt, setDraftUpdatedAt, draftCode,
-    setDraftCode, bookmakerCodes, setBookmakerCodes, codesDirty, setCodesDirty, setError, setNotice, busy, totalOddsLabel, feedback, actions };
+    setDraftCode, bookmakerCodes, setBookmakerCodes, codesDirty, setCodesDirty, partialExclusions, setPartialExclusions, setError, setNotice, busy, totalOddsLabel, feedback, actions };
 }
 
 export function GeneratedSlipActions({ slip, locale }: { slip: BuiltSlip; locale: string }) {

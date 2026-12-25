@@ -281,3 +281,10 @@ See [314 — Tipster slips](314-tipster-slips.md) for the account, publishing,
 paid-access, ledger and payout implementation plan. This plan does not indicate
 that the feature is deployed or that unresolved product settings have been
 approved for production.
+
+## 317 Manage Bet Codes booking generation
+
+See [317 — Manage Bet Codes booking generation](317-manage-bet-codes-generation.md)
+for the shared booking-code dialog, server-side API integration, partial-result
+confirmation and UGX wallet billing. It records source implementation separately
+from the provider agreement and hosted rollout gates.

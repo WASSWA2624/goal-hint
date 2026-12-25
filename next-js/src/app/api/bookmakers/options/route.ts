@@ -4,6 +4,9 @@ import { json, readCookie } from "../../../../server/http/private-http.ts";
 import { bookmakerOptions } from "../../../../server/slips/bookmakers.ts";
 import { getDatabase } from "../../../../server/database/client.ts";
 import { slipsMessages } from "../../../../i18n/messages/slips.ts";
+import { manageBetCodesBookmakers } from "../../../../server/slips/manage-bet-codes.ts";
+import { bookmakerOption } from "../../../../server/slips/bookmakers.ts";
+import { getRuntimePolicy } from "../../../../server/config/runtime-policy.ts";
 
 export async function GET(request: Request) {
   try {
@@ -11,6 +14,28 @@ export async function GET(request: Request) {
     const member = await services.sessions?.verify(readCookie(request, memberCookieName(services.config.production)), { touch: false });
     if (!member || member.blocked) return json({ message: slipsMessages["tipsterSlips.loginToBrowseBookmakers"] }, 403);
     const search = new URL(request.url).searchParams.get("q")?.slice(0, 100) ?? "";
-    return json({ items: await getDatabase().query(tx => bookmakerOptions(tx, search)) });
+    const [local, catalog] = await Promise.all([
+      getDatabase().query(async tx => {
+        const items = await bookmakerOptions(tx, search);
+        const mapped = await tx.bookmaker.findMany({ where: { manageBetCodesKey: { not: null } }, select: {
+          id: true, name: true, shortName: true, logoKey: true, manageBetCodesKey: true, active: true,
+        } });
+        return { items, mapped };
+      }),
+      manageBetCodesBookmakers().catch(() => null),
+    ]);
+    if (!catalog) return json({ items: local.items, apiCatalog: false, generationEnabled: false });
+    const generationEnabled = !!getRuntimePolicy().secrets.manageBetCodesApiKey;
+    const key = search.trim().toLocaleLowerCase("en");
+    const byKey = new Map(local.mapped.map(item => [item.manageBetCodesKey, item]));
+    const apiItems = catalog.filter(item => !key || [item.key, item.name, ...item.aliases].some(value => value.toLocaleLowerCase("en").includes(key)))
+      .flatMap(item => {
+        const linked = byKey.get(item.key);
+        if (linked && !linked.active) return [];
+        return [{ ...(linked ? bookmakerOption(linked) : { id: `mbc:${item.key}`, name: item.name, shortName: null, logoUrl: null,
+          manageBetCodesKey: item.key }), countries: item.countries, global: item.global, supportsBook: item.supportsBook }];
+      });
+    const unique = new Map([...local.items, ...apiItems].map(item => [item.id, item]));
+    return json({ items: [...unique.values()].sort((left, right) => left.name.localeCompare(right.name, "en")), apiCatalog: true, generationEnabled });
   } catch { return json({ message: "Bookmakers are temporarily unavailable." }, 503); }
 }

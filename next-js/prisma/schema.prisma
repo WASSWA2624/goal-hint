@@ -2155,6 +2155,7 @@ model TipsterSlip {
 
 model Bookmaker {
   id            String    @id @db.Char(36)
+  manageBetCodesKey String? @unique @db.VarChar(64)
   name          String    @db.VarChar(100)
   shortName     String?   @db.VarChar(32)
   logoKey       String?   @unique @db.VarChar(48)

@@ -1,9 +1,9 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import styled from "styled-components";
-import { Button, TextInput } from "@/components/ui/controls";
+import { Button, ButtonLink, SelectInput, TextInput } from "@/components/ui/controls";
 import { CriteriaDialog } from "@/components/ui/criteria-dialog";
 import { CopyIcon } from "@/components/ui/icons";
 import { Inline, Stack } from "@/components/ui/layout";
@@ -11,6 +11,21 @@ import { SearchBar } from "@/components/ui/search-bar";
 import { useCopyFeedback } from "@/components/ui/use-copy-feedback";
 import { bookmakerBookingCode, type BookmakerOption, type SlipBookmakerCodeView } from "@/domain/bookmaker-codes";
 import { slipsMessages } from "@/i18n/messages/slips";
+import { walletTopUpHref } from "@/domain/account-navigation";
+import type { ManageBetCodesExclusion } from "@/domain/booking-code-generation";
+
+export type GeneratedBookingCode = Readonly<{ code: string; totalOdds: string; verified: true; exclusions: readonly ManageBetCodesExclusion[] }>;
+const countryLabels: Readonly<Record<string, string>> = { BW: "Botswana", GH: "Ghana", KE: "Kenya", MW: "Malawi", MZ: "Mozambique",
+  NG: "Nigeria", TZ: "Tanzania", ZM: "Zambia", ZA: "South Africa" };
+function combinedExclusions(records: Readonly<Record<string, readonly ManageBetCodesExclusion[]>>) {
+  const combined = new Map<string, { match: string; reasons: Set<string> }>();
+  for (const exclusion of Object.values(records).flat()) {
+    const current = combined.get(exclusion.fixtureId) ?? { match: exclusion.match, reasons: new Set<string>() };
+    current.reasons.add(exclusion.reason);
+    combined.set(exclusion.fixtureId, current);
+  }
+  return [...combined].map(([fixtureId, value]) => ({ fixtureId, match: value.match, reason: [...value.reasons].join("; ") }));
+}
 
 const Row = styled.li`
   display: flex; align-items: center; gap: var(--gh-spacing-2); min-inline-size: 0;
@@ -19,6 +34,19 @@ const Row = styled.li`
   > :is(img, span, button) { flex-shrink: 0; }
 `;
 const List = styled.ul`list-style: none; padding: 0; margin: 0;`;
+const InputRow = styled(Inline)`
+  inline-size: 100%; min-inline-size: 0; flex-wrap: wrap; align-items: end;
+  > [data-control-field] { flex: 1 1 var(--gh-size-40); min-inline-size: 0; }
+`;
+const CodeDetails = styled.div`
+  min-inline-size: 0; overflow-wrap: anywhere;
+  [data-booking-exclusions] { padding-inline-start: var(--gh-spacing-4); margin-block: var(--gh-spacing-1) 0; }
+  [data-booking-exclusions] li { margin-block: var(--gh-spacing-1); }
+`;
+const Company = styled(Inline)`
+  min-inline-size: 0; flex-wrap: wrap;
+  > strong { min-inline-size: 0; overflow-wrap: anywhere; }
+`;
 const Logo = styled.span`
   display: inline-grid; place-items: center; inline-size: var(--gh-size-7); block-size: var(--gh-size-7);
   background: ${({ theme }) => theme.color.field}; color: ${({ theme }) => theme.color.text};
@@ -31,6 +59,8 @@ export function BookmakerLogo({ bookmaker }: { bookmaker: BookmakerOption }) {
 
 export function useBookmakerOptions(search: string, active: boolean) {
   const [items, setItems] = useState<readonly BookmakerOption[]>([]), [error, setError] = useState<string | null>(null);
+  const [catalogAvailable, setCatalogAvailable] = useState(true);
+  const [generationEnabled, setGenerationEnabled] = useState(false);
   const [busy, setBusy] = useState(active);
   useEffect(() => {
     if (!active) return;
@@ -42,15 +72,15 @@ export function useBookmakerOptions(search: string, active: boolean) {
         const params = new URLSearchParams({ q: search });
         const response = await fetch("/api/bookmakers/options?" + params, { cache: "no-store", signal: request.signal });
         if (!response.ok) throw new Error(response.status === 403 ? slipsMessages["tipsterSlips.loginToBrowseBookmakers"] : "Bookmakers are temporarily unavailable.");
-        const data = await response.json() as { items: BookmakerOption[] };
-        if (!request.signal.aborted) setItems(data.items);
+        const data = await response.json() as { items: BookmakerOption[]; apiCatalog?: boolean; generationEnabled?: boolean };
+        if (!request.signal.aborted) { setItems(data.items); setCatalogAvailable(data.apiCatalog !== false); setGenerationEnabled(data.generationEnabled === true); }
       } catch (issue) {
-        if (!request.signal.aborted) setError(issue instanceof Error ? issue.message : "Bookmakers are temporarily unavailable.");
+        if (!request.signal.aborted) { setGenerationEnabled(false); setError(issue instanceof Error ? issue.message : "Bookmakers are temporarily unavailable."); }
       } finally { if (!request.signal.aborted) setBusy(false); }
     }, search ? 180 : 0);
     return () => { clearTimeout(timer); request.abort(); };
   }, [active, search]);
-  return { items, error, busy };
+  return { items, error, busy, catalogAvailable, generationEnabled };
 }
 
 function CopyBookmakerCode({ entry }: { entry: SlipBookmakerCodeView }) {
@@ -62,25 +92,66 @@ function CopyBookmakerCode({ entry }: { entry: SlipBookmakerCodeView }) {
 
 export const manageCodesLabel = "Manage Booking Codes";
 
-export function SlipBookmakerCodesDialog({ initial, locale, onClose, onSave }: {
+export function SlipBookmakerCodesDialog({ initial, locale, onClose, onSave, onGenerate, onPartial, returnTo }: {
   initial: readonly SlipBookmakerCodeView[]; locale: string; onClose: () => void;
   onSave?: (values: SlipBookmakerCodeView[]) => Promise<void> | void;
+  onGenerate?: (bookmaker: BookmakerOption, requestId: string) => Promise<GeneratedBookingCode>;
+  onPartial?: (exclusions: readonly ManageBetCodesExclusion[]) => void;
+  returnTo?: string;
 }) {
   const id = useId();
+  const generationLock = useRef(false);
   const [values, setValues] = useState([...initial]), [search, setSearch] = useState(""), [editing, setEditing] = useState(false);
   const [selected, setSelected] = useState<BookmakerOption | null>(null), [code, setCode] = useState("");
   const [saving, setSaving] = useState(false), [error, setError] = useState<string | null>(null);
-  const options = useBookmakerOptions(search, !!onSave && editing && !selected);
+  const [country, setCountry] = useState("all"), [generating, setGenerating] = useState(false);
+  const [generated, setGenerated] = useState<GeneratedBookingCode | null>(null), [partialConfirmed, setPartialConfirmed] = useState(false);
+  const [partialByBookmaker, setPartialByBookmaker] = useState<Record<string, readonly ManageBetCodesExclusion[]>>({});
+  const [topUp, setTopUp] = useState(false);
+  const options = useBookmakerOptions(search, !!onGenerate && editing);
+  const countries = [...new Set(options.items.flatMap(item => item.countries ?? []))].sort();
+  const selectable = options.items.filter(item => {
+    const alreadyAdded = values.some(value => value.id === item.id || !!item.manageBetCodesKey && value.manageBetCodesKey === item.manageBetCodesKey);
+    const inCountry = country === "all" || !item.manageBetCodesKey || item.global || item.countries?.includes(country);
+    return !alreadyAdded && inCountry;
+  });
   const shown = values.filter(item => `${item.name} ${item.shortName ?? ""}`.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
-  const reset = () => { setEditing(false); setSelected(null); setSearch(""); setCode(""); setError(null); };
+  const reset = () => { setEditing(false); setSelected(null); setSearch(""); setCode(""); setError(null); setGenerated(null); setPartialConfirmed(false); setTopUp(false); };
   function choose(bookmaker: BookmakerOption, previous = "") {
-    setSelected(bookmaker); setCode(previous); setEditing(true); setError(null);
+    setSelected(bookmaker); setCode(previous); setEditing(true); setError(null); setGenerated(null); setPartialConfirmed(false); setTopUp(false);
+  }
+  async function pasteCode() {
+    try { setCode(await navigator.clipboard.readText()); setError(null); }
+    catch { setError("Clipboard access is unavailable. Paste the code manually."); }
+  }
+  async function generateCode() {
+    if (!selected || !onGenerate || generationLock.current || !selected.manageBetCodesKey || selected.supportsBook === false) return;
+    generationLock.current = true;
+    setGenerating(true); setError(null); setTopUp(false); setGenerated(null); setPartialConfirmed(false);
+    try {
+      const result = await onGenerate(selected, crypto.randomUUID());
+      setCode(result.code); setGenerated(result);
+    } catch (issue) {
+      const message = issue instanceof Error ? issue.message : "Booking code generation failed.";
+      setError(message); setTopUp(message.toLocaleLowerCase("en").includes("wallet"));
+    } finally { generationLock.current = false; setGenerating(false); }
   }
   function submitCode(event: FormEvent) {
     event.preventDefault();
+    if (generated?.exclusions.length && !partialConfirmed) { setError("Confirm the excluded matches before adding this code."); return; }
     if (!selected || !bookmakerBookingCode.safeParse(code).success) { setError("Enter a valid booking code."); return; }
+    const nextPartial = { ...partialByBookmaker };
+    if (generated?.exclusions.length) nextPartial[selected.id] = generated.exclusions;
+    else delete nextPartial[selected.id];
+    setPartialByBookmaker(nextPartial);
+    onPartial?.(combinedExclusions(nextPartial));
     setValues(current => [...current.filter(entry => entry.id !== selected.id), { ...selected, code }]);
     reset();
+  }
+  function close() {
+    if (generating || saving) return;
+    onPartial?.([]);
+    onClose();
   }
   async function save() {
     if (!onSave || saving) return;
@@ -90,23 +161,50 @@ export function SlipBookmakerCodesDialog({ initial, locale, onClose, onSave }: {
     finally { setSaving(false); }
   }
   return <CriteriaDialog id={id} open locale={locale} title={editing ? selected && values.some(item => item.id === selected.id) ? "Edit Booking Code" : "Add Booking Code"
-    : onSave ? manageCodesLabel : "Booking Codes"} closeLabel="Close" onCancel={onClose}
-    footer={editing ? <Button type="button" variant="quiet" onClick={reset}>Cancel</Button>
-      : <><Button type="button" variant="quiet" onClick={onClose}>{onSave ? "Cancel" : "Close"}</Button>
+    : onSave ? manageCodesLabel : "Booking Codes"} closeLabel="Close" onCancel={close} busy={generating || saving}
+    footer={editing ? <Button type="button" variant="quiet" disabled={generating || saving} onClick={reset}>Cancel</Button>
+      : <><Button type="button" variant="quiet" disabled={generating || saving} onClick={close}>{onSave ? "Cancel" : "Close"}</Button>
         {onSave && <Button type="button" disabled={saving} onClick={() => void save()}>{saving ? "Saving…" : "Done"}</Button>}</>}>
     <Stack $gap="sm">
       {editing && selected ? <form onSubmit={submitCode}><Stack $gap="sm">
-        <Inline>Betting company <BookmakerLogo bookmaker={selected} /><strong>{selected.name}</strong></Inline>
-        <TextInput label="Booking code" value={code} maxLength={128} autoComplete="off" onChange={event => setCode(event.target.value)} />
-        <small>Manually supplied code. Odds and selections have not been independently verified.</small>
-        <Button type="submit">{values.some(item => item.id === selected.id) ? "Update Booking Code" : "Add Booking Code"}</Button>
+        <Company>Betting company <BookmakerLogo bookmaker={selected} /><strong>{selected.name}</strong></Company>
+        <InputRow>
+          <TextInput label="Booking code" value={code} maxLength={128} autoComplete="off" disabled={generating || saving} onChange={event => {
+            setCode(event.target.value); setGenerated(null); setPartialConfirmed(false); setError(null);
+          }} />
+          <Button type="button" variant="secondary" disabled={generating || saving} onClick={() => void pasteCode()}>Paste</Button>
+          {onGenerate && options.generationEnabled && <Button type="button" variant="secondary" disabled={generating || saving || !!generated || !selected.manageBetCodesKey || selected.supportsBook === false}
+            aria-busy={generating || undefined} onClick={() => void generateCode()}>{generating ? "Generating…" : "Generate"}</Button>}
+        </InputRow>
+        {onGenerate && options.generationEnabled && <small>UGX 1,500 per code for non-admins, debited from wallet. Top up by configured Mobile Money or card if needed. Failed generations are refunded.</small>}
+        {generated && <CodeDetails role="status" data-booking-code-result>
+          {generated.exclusions.length ? <>
+            <p>Partial code · returned odds {generated.totalOdds}</p>
+            <p>Excluded matches are marked * on the slip. Confirm before adding this code.</p>
+            <ul data-booking-exclusions>{generated.exclusions.map(item => <li key={item.fixtureId}><strong>* {item.match}</strong><br />{item.reason}</li>)}</ul>
+            <Button type="button" variant="secondary" disabled={partialConfirmed} onClick={() => setPartialConfirmed(true)}>
+              {partialConfirmed ? "Exclusions confirmed" : "Confirm partial code"}</Button>
+          </> : <p>Verified · returned odds {generated.totalOdds}</p>}
+        </CodeDetails>}
+        {selected.manageBetCodesKey && selected.supportsBook === false && <small>This bookmaker does not support automatic code generation.</small>}
+        {!onGenerate && <small>Manually supplied code. Odds and selections have not been independently verified.</small>}
+        {topUp && returnTo && <ButtonLink href={walletTopUpHref(locale, returnTo)} variant="secondary">Top up wallet</ButtonLink>}
+        <Button type="submit" disabled={generating || saving || !!generated?.exclusions.length && !partialConfirmed}>
+          {values.some(item => item.id === selected.id) ? "Update Booking Code" : "Add Booking Code"}</Button>
       </Stack></form> : editing ? <>
         <SearchBar label="Betting company" value={search} onChange={event => setSearch(event.target.value)} />
-        <List aria-busy={options.busy}>{options.items.filter(item => !values.some(value => value.id === item.id)).map(item =>
-          <Row key={item.id}><BookmakerLogo bookmaker={item} /><div>{item.name}{item.shortName && <small> · {item.shortName}</small>}</div>
+        {!options.catalogAvailable && <p role="status">Automatic bookmaker configurations are temporarily unavailable. Manual entries remain available.</p>}
+        <SelectInput label="Country" value={country} onChange={event => setCountry(event.target.value)}>
+          <option value="all">All configurations</option>
+          {countries.map(key => <option key={key} value={key}>{countryLabels[key] ?? key}</option>)}
+        </SelectInput>
+        <List aria-busy={options.busy}>{selectable.map(item =>
+          <Row key={item.id}><BookmakerLogo bookmaker={item} /><div>{item.name}{item.shortName && <small> · {item.shortName}</small>}
+            {item.manageBetCodesKey && <small> · {item.global ? "Global" : item.countries?.length ? item.countries.map(value => countryLabels[value] ?? value).join(", ") : "API configuration"}</small>}
+          </div>
             <Button type="button" variant="secondary" onClick={() => choose(item)}>Select</Button></Row>)}</List>
         {options.error && <p role="alert">{options.error}</p>}
-        {!options.busy && !options.error && !options.items.some(item => !values.some(value => value.id === item.id)) && <p>No matching bookmakers.</p>}
+        {!options.busy && !options.error && !selectable.length && <p>No matching bookmakers.</p>}
       </> : <>
         {!onSave && values.length > 4 && <SearchBar label="Search bookmakers" value={search} onChange={event => setSearch(event.target.value)} />}
         <List>{shown.map(entry => <Row key={entry.id}><BookmakerLogo bookmaker={entry} />
@@ -114,7 +212,11 @@ export function SlipBookmakerCodesDialog({ initial, locale, onClose, onSave }: {
           {onSave ? <><Button variant="secondary" type="button" onClick={() => choose(entry, entry.code)}>Edit</Button>
             <Button variant="quiet" type="button" aria-label={`Remove ${entry.name} booking code`}
               onClick={() => {
-                if (window.confirm(`Remove the booking code for ${entry.name}?`)) setValues(current => current.filter(value => value.id !== entry.id));
+                if (window.confirm(`Remove the booking code for ${entry.name}?`)) {
+                  const nextPartial = { ...partialByBookmaker }; delete nextPartial[entry.id]; setPartialByBookmaker(nextPartial);
+                  onPartial?.(combinedExclusions(nextPartial));
+                  setValues(current => current.filter(value => value.id !== entry.id));
+                }
               }}>Remove</Button></>
             : <CopyBookmakerCode entry={entry} />}</Row>)}</List>
         {onSave && <Button type="button" variant="secondary" disabled={values.length >= 50} onClick={() => setEditing(true)}>Add Booking Code</Button>}

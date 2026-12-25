@@ -16,7 +16,7 @@ import { bestSlipsHref } from "@/domain/navigation";
 import type { SlipBookmakerCodeView } from "@/domain/bookmaker-codes";
 import type { TipsterFeedStatus } from "@/domain/tipster-feed";
 import { SlipCardSummary } from "./slip-card";
-import { manageCodesLabel, SlipBookmakerCodesDialog } from "./slip-bookmaker-codes";
+import { manageCodesLabel, SlipBookmakerCodesDialog, type GeneratedBookingCode } from "./slip-bookmaker-codes";
 import { TipsterSlipSelectionRow, type TipsterSlipSelectionView } from "./tipster-slip-selection-row";
 import { createMessages } from "@/i18n/messages";
 import { MatchCard } from "@/components/match/match-card";
@@ -112,6 +112,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
   const [challenge, setChallenge] = useState<{ id: string; key: string; phone: string } | null>(null);
   const [payer, setPayer] = useState("registered"), [busy, setBusy] = useState(false), [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [partialExclusions, setPartialExclusions] = useState<Record<string, string>>({});
   const request = useRef<AbortController | null>(null);
   const paymentId = useId();
   const card = detail?.locked ? detail : slip;
@@ -235,7 +236,8 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
     : bookingCount > 0 ? <Button type="button" variant="secondary" disabled={loading} onClick={() => void openCodes("copy")}>Booking Codes</Button> : null
     : null;
   const codeAction = systemGenerated && !card.locked && card.goalHintId && ((card.codeCount || 0) > 0 || card.codeAdmin)
-    ? <GoalHintCodeAction id={card.goalHintId} locale={locale} admin={card.codeAdmin === true} compact={desktop} /> : null;
+    ? <GoalHintCodeAction id={card.goalHintId} locale={locale} admin={card.codeAdmin === true} compact={desktop}
+      onPartial={exclusions => setPartialExclusions(Object.fromEntries(exclusions.map(item => [item.fixtureId, item.reason])))} /> : null;
   const mobileAfterMetadata = codeAction ?? (bookingAction || accessAction || error && !payment
     ? <Actions>{bookingAction ?? accessAction}{error && !payment && <small role="alert">{error}</small>}</Actions> : null);
   const desktopAfterMetadata = accessAction || error && !payment
@@ -267,7 +269,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
           const current = state ? { ...selection, fixtureStatus: state.status, liveClock: state.liveClock,
             score: state.score, selectionResult: state.outcome } : selection;
           return <TipsterSlipSelectionRow key={selection.fixtureId} selection={current} position={index + 1}
-            locale={locale} showForecastProbability />;
+            locale={locale} showForecastProbability {...(partialExclusions[selection.fixtureId] ? { partialReason: partialExclusions[selection.fixtureId]! } : {})} />;
         })}</ol>}
       {expanded && systemGenerated && card.locked && card.preview && <MatchCardLayoutContext value={desktop}>
         {card.preview.map(({ fixture, pick }, index) => <MatchCard key={fixture.fixtureId} fixture={fixture} locale={locale}
@@ -299,6 +301,9 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
       {error && <p role="alert">{error}</p>}
     </CriteriaDialog>}
     {codes && detail && !card.locked && !detail.locked && <SlipBookmakerCodesDialog key={codes} initial={detail.codes ?? []} locale={locale} onClose={() => setCodes(null)}
+      {...(codes === "manage" && { onGenerate: async (bookmaker, requestId) => await postAction({ action: "generate-booking-code", bookmakerKey: bookmaker.manageBetCodesKey,
+        requestId, slipCode: slip.code }) as unknown as GeneratedBookingCode,
+        onPartial: exclusions => setPartialExclusions(Object.fromEntries(exclusions.map(item => [item.fixtureId, item.reason]))), returnTo: shareHref })}
       {...(codes === "manage" && { onSave: async (entries: SlipBookmakerCodeView[]) => {
         await postAction({ action: "bookmaker-codes", code: slip.code, codes: entries.map(({ id, code }) => ({ bookmakerId: id, code })) });
         await loadDetail();

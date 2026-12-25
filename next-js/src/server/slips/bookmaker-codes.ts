@@ -1,6 +1,6 @@
 import "server-only";
 
-import { BookmakerError, bookmakerOption } from "./bookmakers.ts";
+import { BookmakerError, bookmakerOption, ensureManageBetCodesBookmaker } from "./bookmakers.ts";
 import type { SlipBookmakerCode, SlipBookmakerCodeView } from "../../domain/bookmaker-codes.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 
@@ -17,8 +17,15 @@ export async function slipBookmakerCodes(tx: Prisma.TransactionClient, slip: Sli
 
 /** Call under the parent slip lock. Registry foreign keys protect every linked code. */
 export async function saveSlipBookmakerCodes(tx: Prisma.TransactionClient, slip: Slip, values: readonly SlipBookmakerCode[], at: Date, mayAdd: boolean) {
+  const resolved = await Promise.all(values.map(async ({ bookmakerId, code }) => {
+    if (!bookmakerId.startsWith("mbc:")) return { bookmakerId, code };
+    const key = bookmakerId.slice(4);
+    if (!/^[a-z0-9._-]{1,64}$/u.test(key)) throw new BookmakerError("Choose a valid API bookmaker.");
+    const bookmaker = await ensureManageBetCodesBookmaker(tx, key);
+    return { bookmakerId: bookmaker.id, code };
+  }));
   const existing = new Map((await codeRows(tx, slip)).map(row => [row.bookmakerId, row.code]));
-  const changes = values.filter(({ bookmakerId, code }) => existing.get(bookmakerId) !== code);
+  const changes = resolved.filter(({ bookmakerId, code }) => existing.get(bookmakerId) !== code);
   const additions = changes.filter(({ bookmakerId }) => !existing.has(bookmakerId));
   if (additions.length) {
     if (!mayAdd) throw new BookmakerError("Bookmaker codes can be added while at least one match is upcoming.");
@@ -27,7 +34,7 @@ export async function saveSlipBookmakerCodes(tx: Prisma.TransactionClient, slip:
       SELECT id FROM Bookmaker WHERE active = TRUE AND id IN (${Prisma.join(bookIds)}) ORDER BY id LOCK IN SHARE MODE`;
     if (active.length !== additions.length) throw new BookmakerError("Choose an active bookmaker for each new code.");
   }
-  const kept = values.map(({ bookmakerId }) => bookmakerId);
+  const kept = resolved.map(({ bookmakerId }) => bookmakerId);
   const deleted = [...existing.keys()].filter(id => !kept.includes(id));
   const where = { slipId: slip.id, bookmakerId: { in: deleted } };
   if (deleted.length) {
