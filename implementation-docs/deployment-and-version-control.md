@@ -1,5 +1,25 @@
 # Deployment and version control
 
+## 25 December Slip cards and Builder controls release
+
+Staging and production activated web commit
+`d18a034e3b1aa2a37243ddcb6d6ac98081148be3`, Next build
+`CjHCHLxYp1qDdMkhGpgpl`, from the same 54,411,887-byte archive. Its SHA-256 is
+`a5e33aa11c314df707051c2731919762ad49f5f651447a53229b5c89ea06361c`. Both
+previews showed 45 added, 327 changed and 45 obsolete files. Each receiver
+transferred 8,639,018 bytes across 372 files, verified all 115 required
+migrations and reported no migration inventory change. No migration or worker
+release was applied.
+
+The first cold Chrome pass on each host hit the Matches summary deadline with
+zero page errors. The recovery retry passed. Both hosted Chrome gates passed at
+1440×900 with zero page errors. Staging returned ready summaries with its empty
+fixture cohort. Production loaded 85 Matches and 10 Best Slips, and all feed
+scenarios returned ready summaries. Signed-out Builder routes opened on both
+hosts in light and dark themes with both tabs and without the temporary Tipster
+access message. A local Manual Build fixture verified the private desktop
+actions fit one equal-width row at 40px high in both themes.
+
 ## 25 December Builder recovery and mobile Copy Slip release
 
 Staging and production activated web commit
