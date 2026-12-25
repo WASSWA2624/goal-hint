@@ -84,9 +84,12 @@ test('authorized Tipster details use the original numbered slip-row components w
 test('signed members get the shared Copy Slip action and Tipster ownership actions preserve buyer access', async () => {
   const card = await readFile(new URL('../src/components/slips/tipster-slip-card.tsx', import.meta.url), 'utf8');
   const account = await readFile(new URL('../src/components/members/private-slips-account.tsx', import.meta.url), 'utf8');
+  const listing = await readFile(new URL('../src/components/slips/tipster-slips.tsx', import.meta.url), 'utf8');
   const service = await readFile(new URL('../src/server/tipsters/tipster-service.ts', import.meta.url), 'utf8');
   const http = await readFile(new URL('../src/server/tipsters/tipster-http.ts', import.meta.url), 'utf8');
   assert.match(card, /const copyAction = signedIn && !card\.locked/u);
+  assert.match(listing, /signedIn=\{!!identity \|\| page\?\.signedIn === true\}/u,
+    'a confirmed browser session can restore Copy Slip when the feed read started before session state loaded');
   assert.match(card, /slip\.goalHintSlip\.selections\.map/u);
   assert.match(account, /privateSlip=\$\{encodeURIComponent\(slip\.id\)\}/u);
   assert.match(service, /async function forkPublishedSlip/u);
@@ -95,6 +98,17 @@ test('signed members get the shared Copy Slip action and Tipster ownership actio
   assert.match(service, /async function readPrivateSlip/u);
   for (const action of ['copy-slip-to-draft', 'unpublish-slip', 'delete-slip']) assert.match(http, new RegExp(`case "${action}"`));
   assert.doesNotMatch(http, /Manual Build is for approved Tipsters/u);
+});
+
+test('Builder retries access failures and keeps fallback controls private until server authorization succeeds', async () => {
+  const actions = await readFile(new URL('../src/components/slips/tipster-builder-actions.tsx', import.meta.url), 'utf8');
+  const service = await readFile(new URL('../src/server/tipsters/tipster-service.ts', import.meta.url), 'utf8');
+  assert.match(actions, /getBuilderSessionIdentity/u);
+  assert.match(actions, /const availableAccount = account \?\? \(failed && sessionIdentity \? \{ role: "private"/u);
+  assert.match(actions, /retryTimer = setTimeout\(\(\) => \{ retryTimer = undefined; void refresh\(\); \}/u);
+  assert.match(actions, /Private slip controls remain available\./u);
+  assert.match(service, /const profile = administrator \? await approvedProfile\(tx, accountId, false, true\)/u,
+    'administrator publication access remains provisioned and decided by the server');
 });
 
 test('Manual Build selected rows use the shared numbered slip templates', async () => {

@@ -1,8 +1,9 @@
 "use client";
 
-import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import styled from "styled-components";
-import { getMemberSessionSnapshot, subscribeMemberSession } from "@/components/members/member-session";
+import { getAdminSessionSnapshot, getMemberSessionSnapshot, getServerAdminSessionSnapshot, getServerMemberSessionSnapshot,
+  hasConfirmedMemberSession, subscribeMemberSession } from "@/components/members/member-session";
 import { getReportingDate, getReportingDayBounds, utcInstantFromEpochMilliseconds } from "@/domain/calendar";
 import { AppLoading } from "@/components/navigation/navigation-progress";
 import { Button, ButtonLink, TextInput } from "@/components/ui/controls";
@@ -84,58 +85,122 @@ const FooterDetails = styled.div`
   color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-secondary);
 `;
 
+function getBuilderSessionIdentity() {
+  if (!hasConfirmedMemberSession()) return null;
+  const phone = getMemberSessionSnapshot();
+  if (getAdminSessionSnapshot()) return `administrator:${phone ?? "session"}`;
+  return phone ? `member:${phone}` : null;
+}
+const getServerBuilderSessionIdentity = () => {
+  const phone = getServerMemberSessionSnapshot();
+  return getServerAdminSessionSnapshot() ? `administrator:${phone ?? "session"}` : phone ? `member:${phone}` : null;
+};
+
+function builderAccount(value: unknown): Account | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const result = value as Record<string, unknown>;
+  if (result.role === "private" && result.profile === null) return { role: "private", profile: null };
+  const profile = result.profile as Record<string, unknown> | null;
+  const allowance = result.allowance as Record<string, unknown> | null;
+  const pricing = result.pricing as Record<string, unknown> | null;
+  if (result.role !== "publisher" || !profile || typeof profile.id !== "string" || typeof profile.publishingDisabled !== "boolean"
+    || !allowance || !Number.isSafeInteger(allowance.publishedToday) || !Number.isSafeInteger(allowance.dailyLimit)
+    || !pricing || !Number.isSafeInteger(pricing.minimumPriceUgx) || !Number.isSafeInteger(pricing.maximumPriceUgx)
+    || !Number.isSafeInteger(pricing.priceIncrementUgx)) return null;
+  return { role: "publisher", profile: { id: profile.id, publishingDisabled: profile.publishingDisabled },
+    allowance: { publishedToday: allowance.publishedToday as number, dailyLimit: allowance.dailyLimit as number },
+    pricing: { minimumPriceUgx: pricing.minimumPriceUgx as number, maximumPriceUgx: pricing.maximumPriceUgx as number,
+      priceIncrementUgx: pricing.priceIncrementUgx as number } };
+}
+
 export function BuilderAccess({ manualSelected, children }: { manualSelected: boolean; children: ReactNode }) {
-  const [account, setAccount] = useState<Account | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
+  const sessionIdentity = useSyncExternalStore(subscribeMemberSession, getBuilderSessionIdentity, getServerBuilderSessionIdentity);
+  const [accountState, setAccountState] = useState<{ identity: string | null; account: Account | null }>({ identity: null, account: null });
+  const [requestState, setRequestState] = useState<{ identity: string | null; loading: boolean; failed: boolean }>(
+    { identity: null, loading: true, failed: false });
+  const account = accountState.identity === sessionIdentity ? accountState.account : null;
+  const loading = requestState.identity !== sessionIdentity || requestState.loading;
+  const failed = requestState.identity === sessionIdentity && requestState.failed;
   const [attempt, retry] = useState(0);
   useEffect(() => {
-    const controller = new AbortController();
+    let active = true, running = false, retryCount = 0;
+    let requestController: AbortController | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let rolloverTimer: ReturnType<typeof setTimeout> | undefined;
     async function refresh() {
+      if (!active || running) return;
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
+      running = true;
+      const controller = new AbortController();
+      requestController = controller;
+      const deadline = setTimeout(() => controller.abort(), 12_000);
+      let shouldRetry = false;
       try {
-        const response = await fetch("/api/account/tipster?scope=builder", { cache: "no-store", signal: controller.signal });
-        if (!response.ok && ![401, 403].includes(response.status)) throw new Error();
-        const data = response.ok ? await response.json() as Account : null;
-        if (!controller.signal.aborted) { setAccount(data?.role === "publisher" || data?.role === "private" ? data : null); setFailed(false); }
+        const response = await fetch("/api/account/tipster?scope=builder", { cache: "no-store", credentials: "same-origin",
+          headers: { Accept: "application/json" }, signal: controller.signal });
+        if ([401, 403].includes(response.status)) {
+          if (active && !controller.signal.aborted) {
+            setAccountState({ identity: sessionIdentity, account: null });
+            setRequestState({ identity: sessionIdentity, loading: false, failed: false });
+          }
+          return;
+        }
+        if (!response.ok) throw new Error("Tipster access is unavailable.");
+        const account = builderAccount(await response.json());
+        if (!account) throw new Error("Tipster access returned an invalid response.");
+        if (active && !controller.signal.aborted) {
+          setAccountState({ identity: sessionIdentity, account });
+          setRequestState({ identity: sessionIdentity, loading: false, failed: false });
+        }
       } catch {
-        if (!controller.signal.aborted) setFailed(true);
+        if (active && requestController === controller) {
+          setRequestState({ identity: sessionIdentity, loading: false, failed: true });
+          shouldRetry = true;
+        }
       } finally {
-        if (!controller.signal.aborted) setLoading(false);
+        clearTimeout(deadline);
+        if (requestController === controller) requestController = null;
+        running = false;
+        if (shouldRetry && active) {
+          const delay = Math.min(30_000, 1_000 * 2 ** Math.min(retryCount++, 5));
+          retryTimer = setTimeout(() => { retryTimer = undefined; void refresh(); }, delay);
+        }
       }
     }
-    let timer: ReturnType<typeof setTimeout>;
-    let identity = getMemberSessionSnapshot();
-    const unsubscribe = subscribeMemberSession(() => {
-      const next = getMemberSessionSnapshot();
-      if (next === identity) return;
-      if (identity) setAccount(null);
-      identity = next;
-      retry(value => value + 1);
-    });
     const rollover = () => {
       const now = Date.now();
       const day = getReportingDate(utcInstantFromEpochMilliseconds(now));
-      timer = setTimeout(() => { void refresh(); rollover(); }, getReportingDayBounds(day).endExclusive - now);
+      rolloverTimer = setTimeout(() => { void refresh(); rollover(); }, getReportingDayBounds(day).endExclusive - now);
     };
     rollover();
     void refresh();
     window.addEventListener("focus", refresh);
+    window.addEventListener("online", refresh);
     return () => {
-      controller.abort(); clearTimeout(timer); unsubscribe(); window.removeEventListener("focus", refresh);
+      active = false;
+      requestController?.abort();
+      clearTimeout(retryTimer); clearTimeout(rolloverTimer);
+      window.removeEventListener("focus", refresh); window.removeEventListener("online", refresh);
     };
-  }, [attempt]);
+  }, [attempt, sessionIdentity]);
   function published(count: number) {
-    setAccount(current => current?.role === "publisher"
-      ? ({ ...current, allowance: { ...current.allowance, publishedToday: Math.max(count, current.allowance.publishedToday) } }) : current);
+    setAccountState(current => current.identity === sessionIdentity && current.account?.role === "publisher"
+      ? { ...current, account: { ...current.account, allowance: { ...current.account.allowance,
+        publishedToday: Math.max(count, current.account.allowance.publishedToday) } } } : current);
   }
-  return <Access.Provider value={account && { account, published }}>
+  const availableAccount = account ?? (failed && sessionIdentity ? { role: "private" as const, profile: null } : null);
+  return <Access.Provider value={availableAccount && { account: availableAccount, published }}>
     <UnderlinedTabs label="Builder mode" tabs={[
       { href: builderHref(), label: "Auto Build", active: !manualSelected },
       { href: `${builderHref()}?mode=manual`, label: "Manual Build", active: manualSelected },
     ]} />
-    {failed && <CriteriaPanel role="alert">Unable to load Tipster access.
+    {failed && <CriteriaPanel role={sessionIdentity ? "status" : "alert"}>{account
+      ? "Tipster access could not be refreshed. Previously loaded controls remain available."
+      : sessionIdentity ? "Tipster access is temporarily unavailable. Private slip controls remain available."
+        : "Unable to load Tipster access."}
       <Button type="button" variant="quiet" onClick={() => retry(value => value + 1)}>Retry</Button></CriteriaPanel>}
-    {!manualSelected ? children : loading ? <AppLoading /> : account ? children : !failed && <CriteriaPanel>
+    {!manualSelected ? children : availableAccount ? children : loading ? <AppLoading /> : <CriteriaPanel>
       <h2>Sign in to use Manual Build</h2><p>Saved slips stay private unless you have Tipster publishing access.</p>
       <ButtonLink href={memberAuthPath("login", `${builderHref()}?mode=manual`)}>Sign in</ButtonLink>
     </CriteriaPanel>}

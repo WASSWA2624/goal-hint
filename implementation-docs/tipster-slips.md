@@ -112,7 +112,10 @@ Approved tipsters can also save or publish one generated Auto Build slip through
 same draft, code and confirmation controls. `GET /api/account/tipster?scope=builder`
 returns the public profile ID, publication availability, shared daily allowance and
 pricing for an approved Tipster or authorized administrator. Other eligible accounts
-receive `{ role: "private", profile: null }`. Fixture search requires a signed-in,
+receive `{ role: "private", profile: null }`. The Builder uses a confirmed member
+session to keep private controls available during temporary lookup failures, retries
+the access read, and only exposes publishing controls from a valid server response.
+Fixture search requires a signed-in,
 unblocked account; Tipster draft and publication operations require current Tipster
 approval or current administrator authorization. Regular member draft operations use
 the separate private-slip API. Fixture browsing uses the shared Matches feed for scheduled future fixtures. Supported picks use the existing regulation

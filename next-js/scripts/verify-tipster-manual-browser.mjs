@@ -54,7 +54,6 @@ async function checkDraftFooter(footer, width) {
 try {
   {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-    await page.route("**/api/account/tipster?scope=builder", route => route.fulfill({ json: { profile: null } }));
     await page.goto(new URL("/en/builder", values.origin).href);
     await page.getByRole("tab", { name: "Auto Build", selected: true }).waitFor();
     await page.getByRole("button", { name: "Filters", exact: true }).click();
@@ -63,7 +62,7 @@ try {
     await page.getByRole("tab", { name: "Manual Build" }).click();
     await page.waitForURL(/mode=manual/u);
     await page.getByRole("tab", { name: "Manual Build", selected: true }).waitFor();
-    await page.getByRole("heading", { name: "Manual Build is for approved Tipsters" }).waitFor();
+    await page.getByLabel("Search matches").waitFor();
     await page.getByRole("tab", { name: "Auto Build" }).click();
     await page.waitForURL(/\/en\/builder$/u);
     await page.waitForFunction(() => document.querySelector("main")?.innerText.includes("Total slips\n8"));
@@ -71,6 +70,40 @@ try {
     await page.goto(new URL("/en/builder", values.origin).href);
     await page.waitForFunction(() => document.querySelector("main")?.innerText.includes("Total slips\n8"));
     console.log("Auto Build criteria survive tab changes and page navigation.");
+    await page.close();
+  }
+  {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    let accessAvailable = false;
+    await page.route("**/api/account/session", route => route.fulfill({ json: {
+      phone: "256700000001", administrator: true, subscription: null,
+    } }));
+    await page.route("**/api/account/tipster?scope=builder*", route => accessAvailable
+      ? route.fulfill({ json: { role: "publisher", profile: { id: "AA0001", publishingDisabled: false },
+        allowance: { publishedToday: 0, dailyLimit: 3 },
+        pricing: { minimumPriceUgx: 0, maximumPriceUgx: 100_000, priceIncrementUgx: 500 } } })
+      : route.fulfill({ status: 503, json: { message: "Synthetic temporary failure." } }));
+    await page.goto(new URL("/en/builder?mode=manual", values.origin).href, { waitUntil: "domcontentloaded" });
+    await page.getByText("Private slip controls remain available", { exact: false }).waitFor();
+    const search = page.getByLabel("Search matches");
+    await search.waitFor();
+    const first = page.locator(`[data-manual-builder-card] [data-fixture-id='${fixtureId(1)}']`).first();
+    await first.waitFor();
+    await first.getByRole("button", { name: /Add .* to slip/u }).click();
+    const market = page.getByRole("dialog");
+    await market.getByRole("radio").first().check();
+    await market.getByRole("button", { name: "Apply", exact: true }).click();
+    const slip = page.locator("[data-manual-current-slip]");
+    await slip.getByRole("button", { name: "Booking codes", exact: true }).waitFor();
+    await slip.getByRole("button", { name: "Copy Slip", exact: true }).waitFor();
+    await slip.getByRole("button", { name: "Save privately", exact: true }).waitFor();
+    assert.equal(await slip.getByRole("button", { name: "Publish", exact: true }).count(), 0,
+      "An access outage grants an administrator only the safe private controls until server Tipster access is confirmed.");
+    accessAvailable = true;
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    await slip.getByText("Tipster ID AA0001", { exact: true }).waitFor();
+    await slip.getByRole("button", { name: "Publish", exact: true }).waitFor();
+    console.log("Builder access outage keeps private slip controls available; server-confirmed administrator access restores Tipster publication controls.");
     await page.close();
   }
   {
@@ -297,7 +330,7 @@ try {
     await page.getByRole("heading", { name: "Builder · Manual Build" }).waitFor();
     assert.equal(await page.getByText("Tipster ID AA0001", { exact: true }).count(), 0);
     assert.equal(await page.locator("[data-date-strip-days]:visible").count(), 0, "Manual Build has no standalone date carousel.");
-    await page.getByRole("heading", { name: "Upcoming", exact: true }).waitFor();
+    await page.locator("[data-manual-fixture-browser]").waitFor();
     assert.equal(await page.locator("[data-manual-current-slip]").count(), 0,
       "An empty Current slip summary is hidden before the first pick.");
     const firstFixture = page.locator(`[data-manual-fixture-browser] [data-fixture-id='${fixtureId(1)}']`);
@@ -367,7 +400,7 @@ try {
     if (width === 1440) {
       await page.setViewportSize({ width, height: 420 });
       const scrolling = await page.evaluate(() => {
-        const left = document.querySelector("[data-manual-fixture-browser]");
+        const left = document.querySelector("[data-manual-feed-pages]");
         const right = document.querySelector("[data-manual-current-slip]");
         const picks = document.querySelector("[data-manual-slip-scroll]");
         left.scrollTop = 0;
