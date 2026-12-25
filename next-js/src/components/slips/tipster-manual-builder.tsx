@@ -519,7 +519,7 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
     return () => { active = false; };
   }, [initialDraftId, setBookmakerCodes, setDraftCode, setDraftDirty, setDraftId, setDraftUpdatedAt, setError, setPicks, setPrice]);
 
-  const profileId = account.profile.id;
+  const profileId = account.profile?.id ?? "private";
   // Keep the editable slip through mode switches and match-detail navigation in this tab.
   useEffect(() => {
     if (initialDraftId) return;

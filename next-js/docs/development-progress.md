@@ -1,5 +1,18 @@
 # Development progress
 
+## 318 — Private member Auto Build slips (25 December 2026)
+
+Regular registered members can now save Auto Build combinations to a separate
+account-owned table, view up to 50 of their latest private slips, edit their
+booking codes, generate codes through the existing billed endpoint, and delete
+their slips. Private members do not receive sharing, publication or sale
+controls. The private API enforces account ownership and rejects publish/sell
+actions; existing Tipster and administrator publication checks remain in place.
+
+Prisma validation, TypeScript, and targeted ESLint passed. No test suite or
+interactive browser check was run. Hosted migration and deployment are pending.
+See [plan 318](../dev-plan/318-private-member-auto-slips.md).
+
 ## 309 — Verified football history (12 November 2026)
 
 Implemented the first archive layers in the owned football database. The import

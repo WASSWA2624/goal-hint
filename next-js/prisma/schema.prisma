@@ -2030,6 +2030,7 @@ model MemberAccount {
   tipsterApplication TipsterApplication?
   tipsterProfile TipsterProfile?
   tipsterPurchases TipsterSlipPurchase[] @relation("TipsterBuyer")
+  privateSlips MemberPrivateSlip[]
 
   @@index([autoRenew])
   @@index([autoRenewPlanId])
@@ -2153,6 +2154,31 @@ model TipsterSlip {
   @@index([status, updatedAt])
 }
 
+// Auto Builder slips saved by ordinary members stay outside Tipster publication storage.
+model MemberPrivateSlip {
+  id        String   @id @db.Char(36)
+  accountId String   @db.Char(36)
+  draftJson Json
+  createdAt DateTime @db.DateTime(3)
+  updatedAt DateTime @db.DateTime(3)
+  account   MemberAccount @relation(fields: [accountId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  bookmakerCodes MemberPrivateSlipBookmakerCode[]
+
+  @@index([accountId, updatedAt])
+}
+
+model MemberPrivateSlipBookmakerCode {
+  slipId      String   @db.Char(36)
+  bookmakerId String   @db.Char(36)
+  code        String   @db.VarChar(128)
+  updatedAt   DateTime @db.DateTime(3)
+  slip        MemberPrivateSlip @relation(fields: [slipId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  bookmaker   Bookmaker @relation(fields: [bookmakerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([slipId, bookmakerId])
+  @@index([bookmakerId])
+}
+
 model Bookmaker {
   id            String    @id @db.Char(36)
   manageBetCodesKey String? @unique @db.VarChar(64)
@@ -2165,6 +2191,7 @@ model Bookmaker {
   names         BookmakerName[]
   tipsterCodes  TipsterSlipBookmakerCode[]
   goalHintCodes PublishedSlipBookmakerCode[]
+  privateCodes MemberPrivateSlipBookmakerCode[]
 
   @@index([active, name, id])
 }

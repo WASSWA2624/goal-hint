@@ -12,6 +12,7 @@ import { controlRow } from "@/components/ui/control-layout";
 import { media } from "@/styles/theme";
 import { UnderlinedTabs } from "@/components/ui/underlined-tabs";
 import { builderHref } from "@/domain/navigation";
+import { accountSectionHref } from "@/domain/account-navigation";
 import { displayMarketOddsPrice } from "@/domain/in-play-odds";
 import { eligiblePrice, totalTipsterOdds } from "@/domain/tipster-slips";
 import { tipsterMarketCatalogue } from "@/domain/tipster-market-catalogue";
@@ -24,12 +25,16 @@ import { BookmakerLogo, SlipBookmakerCodesDialog, type GeneratedBookingCode } fr
 export type BuilderPick = { fixtureId: string; kickoffAt: string; homeTeam: string; awayTeam: string; competition: string;
   marketFamily: SlipMarketFamily; outcome: string; line: number | null; oddsDecimal: string | null; probability?: number | null };
 
-type Account = {
+type PublisherAccount = {
+  role: "publisher";
   profile: { id: string; publishingDisabled: boolean };
   allowance: { publishedToday: number; dailyLimit: number };
   pricing: { minimumPriceUgx: number; maximumPriceUgx: number; priceIncrementUgx: number };
 };
+type PrivateAccount = { role: "private"; profile: null };
+type Account = PublisherAccount | PrivateAccount;
 const Access = createContext<{ account: Account; published: (count: number) => void } | null>(null);
+export function useBuilderPublisherAccess() { return useContext(Access)?.account.role === "publisher"; }
 const money = (value: number) => `UGX ${new Intl.NumberFormat("en-UG", { maximumFractionDigits: 0 }).format(value)}`;
 const DraftFooter = styled.footer`
   display: grid; gap: var(--gh-spacing-2); min-inline-size: 0;
@@ -68,6 +73,7 @@ const FooterControls = styled.div`
       grid-template-columns: repeat(3, minmax(0, 1fr));
       > [data-control-field] { grid-column: 1 / -1; }
     }
+    &&[data-private-slip-controls] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
 `;
 const FooterDetails = styled.div`
@@ -87,7 +93,7 @@ export function BuilderAccess({ manualSelected, children }: { manualSelected: bo
         const response = await fetch("/api/account/tipster?scope=builder", { cache: "no-store", signal: controller.signal });
         if (!response.ok && ![401, 403].includes(response.status)) throw new Error();
         const data = response.ok ? await response.json() as Account : null;
-        if (!controller.signal.aborted) { setAccount(data?.profile ? data : null); setFailed(false); }
+        if (!controller.signal.aborted) { setAccount(data?.role === "publisher" || data?.role === "private" ? data : null); setFailed(false); }
       } catch {
         if (!controller.signal.aborted) setFailed(true);
       } finally {
@@ -116,7 +122,8 @@ export function BuilderAccess({ manualSelected, children }: { manualSelected: bo
     };
   }, [attempt]);
   function published(count: number) {
-    setAccount(current => current && ({ ...current, allowance: { ...current.allowance, publishedToday: Math.max(count, current.allowance.publishedToday) } }));
+    setAccount(current => current?.role === "publisher"
+      ? ({ ...current, allowance: { ...current.allowance, publishedToday: Math.max(count, current.allowance.publishedToday) } }) : current);
   }
   return <Access.Provider value={account && { account, published }}>
     <UnderlinedTabs label="Builder mode" tabs={[
@@ -125,17 +132,17 @@ export function BuilderAccess({ manualSelected, children }: { manualSelected: bo
     ]} />
     {failed && <CriteriaPanel role="alert">Unable to load Tipster access.
       <Button type="button" variant="quiet" onClick={() => retry(value => value + 1)}>Retry</Button></CriteriaPanel>}
-    {!manualSelected || account ? children : loading ? <AppLoading /> : !failed && <CriteriaPanel>
+    {!manualSelected || account?.role === "publisher" ? children : loading ? <AppLoading /> : !failed && <CriteriaPanel>
       <h2>Manual Build is for approved Tipsters</h2><p>Continue using Auto Build, or apply for Tipster access from your account.</p>
       <ButtonLink href="/en/account?section=tipster">Become a Tipster</ButtonLink>
     </CriteriaPanel>}
   </Access.Provider>;
 }
 
-async function post(body: Record<string, unknown>) {
+async function post(body: Record<string, unknown>, path = "/api/account/tipster") {
   let response: Response, result: { message?: string };
   try {
-    response = await fetch("/api/account/tipster", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    response = await fetch(path, { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     result = await response.json() as { message?: string };
   } catch (issue) {
     console.error("Tipster request failed", issue);
@@ -166,34 +173,50 @@ export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], ini
   const [error, setError] = useState<string | null>(null), [notice, setNotice] = useState<string | null>(null);
   const [publishedHref, setPublishedHref] = useState<string | null>(null);
   const totalOdds = useMemo(() => totalTipsterOdds(picks.map(pick => pick.oddsDecimal)), [picks]);
-  if (!access) throw new Error("Tipster draft requires an approved builder account.");
+  if (!access) throw new Error("Builder actions require a signed-in account.");
   const { account, published } = access;
+  const publisherAccount = account.role === "publisher" ? account : null;
+  const publisher = publisherAccount !== null;
   const totalOddsLabel = totalOdds ? displayMarketOddsPrice(totalOdds) : (picks.some(pick => pick.oddsDecimal === null) && picks.some(pick => pick.oddsDecimal !== null)
     ? "Partial odds" : "Unavailable");
-  const publishedToday = account.allowance.publishedToday, dailyLimit = account.allowance.dailyLimit;
-  const priceIsValid = eligiblePrice(price, account.pricing);
-  const publishDisabled = busy || account.profile.publishingDisabled || !picks.length || !priceIsValid || publishedToday >= dailyLimit;
+  const publishedToday = publisherAccount?.allowance.publishedToday ?? 0;
+  const dailyLimit = publisherAccount?.allowance.dailyLimit ?? 0;
+  const priceIsValid = publisherAccount ? eligiblePrice(price, publisherAccount.pricing) : true;
+  const publishDisabled = !publisherAccount || busy || publisherAccount.profile.publishingDisabled || !picks.length || !priceIsValid || publishedToday >= dailyLimit;
   const countLabel = `${picks.length} ${picks.length === 1 ? "selection" : "selections"}`;
+  const excludedPicks = picks.filter(pick => partialExclusions[pick.fixtureId]);
+  const exclusionsNotice = excludedPicks.length > 0 && <FooterDetails role="status" aria-label="Excluded matches">
+    <strong>Excluded matches</strong>
+    {excludedPicks.map(pick => <span key={pick.fixtureId} role="img"
+      aria-label={`${pick.homeTeam} vs ${pick.awayTeam}: ${partialExclusions[pick.fixtureId]}`} title={partialExclusions[pick.fixtureId]}>
+      {pick.homeTeam} vs {pick.awayTeam} *
+    </span>)}
+  </FooterDetails>;
   function draftPayload() {
     return { priceUgx: price, selections: picks.map(({ fixtureId, marketFamily, outcome, line }) => ({ fixtureId, marketFamily, outcome, line })) };
   }
   const codesPayload = () => codesDirty ? { codes: bookmakerCodes.map(({ id, code }) => ({ bookmakerId: id, code })) } : {};
 
   async function submit(confirm = false) {
-    if (submitting.current || !picks.length || (confirm && publishDisabled)) return;
+    if (submitting.current || !picks.length || confirm && (!publisher || publishDisabled)) return;
     submitting.current = true;
     setBusy(true); setError(null); setNotice(null);
     try {
-      const saved = await post({ action: "save-draft", ...(draftId ? { id: draftId } : {}), draft: draftPayload(), ...codesPayload() });
+      const saved = publisher
+        ? await post({ action: "save-draft", ...(draftId ? { id: draftId } : {}), draft: draftPayload(), ...codesPayload() })
+        : await post({ action: "save", ...(draftId ? { id: draftId } : {}), selections: draftPayload().selections, ...codesPayload() }, "/api/account/private-slips");
       setCodesDirty(false);
-      setDraftId(String(saved.id)); setDraftCode(String(saved.code));
+      setDraftId(String(saved.id));
+      if (publisher) setDraftCode(String(saved.code));
       setDraftDirty(false);
       const savedAt = typeof saved.updatedAt === "string" ? Date.parse(saved.updatedAt) : NaN;
       setDraftUpdatedAt(Number.isFinite(savedAt) ? savedAt : null);
       if (Array.isArray(saved.selections)) setPicks((saved.selections as BuilderPick[]).map(selection => ({ ...selection,
         probability: picks.find(pick => pick.fixtureId === selection.fixtureId && pick.marketFamily === selection.marketFamily && pick.outcome === selection.outcome)?.probability ?? null })));
+      if (Array.isArray(saved.codes)) setBookmakerCodes(saved.codes as SlipBookmakerCodeView[]);
       if (!confirm) {
-        setNotice("Draft saved. Prices and fixture eligibility are refreshed from the server.");
+        setNotice(publisher ? "Draft saved. Prices and fixture eligibility are refreshed from the server."
+          : "Private slip saved. Only your account can view it.");
         return;
       }
       const result = await post({ action: "publish", id: saved.id, confirmed: true });
@@ -221,7 +244,8 @@ export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], ini
     setBusy(true);
     try {
       const result = await post({ action: "generate-booking-code", bookmakerKey: bookmaker.manageBetCodesKey, requestId,
-        picks: picks.map(({ fixtureId, marketFamily, outcome }) => ({ fixtureId, marketFamily, outcome })) });
+        ...(account.role === "private" && draftId ? { privateSlipId: draftId }
+          : { picks: picks.map(({ fixtureId, marketFamily, outcome }) => ({ fixtureId, marketFamily, outcome })) }) });
       return result as unknown as GeneratedBookingCode;
     } finally {
       submitting.current = false;
@@ -230,22 +254,24 @@ export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], ini
   }
 
   const feedback = <>
-    {publishedToday >= dailyLimit && <CriteriaPanel><p role="status">Daily publish limit reached. You can save a draft and publish again after the Kampala day resets.</p></CriteriaPanel>}
-    {account.profile.publishingDisabled && <p role="status">New publication is disabled for this tipster.</p>}
+    {publisher && publishedToday >= dailyLimit && <CriteriaPanel><p role="status">Daily publish limit reached. You can save a draft and publish again after the Kampala day resets.</p></CriteriaPanel>}
+    {publisherAccount?.profile.publishingDisabled && <p role="status">New publication is disabled for this tipster.</p>}
     {error && !publishReviewOpen && <CriteriaPanel role="alert"><p>{error}</p></CriteriaPanel>}
     {notice && <CriteriaPanel role="status"><p>{notice}</p>
       {publishedHref && <Inline><ButtonLink href={publishedHref}>View published slip</ButtonLink>
         <Button type="button" variant="secondary" onClick={() => void copyShareLink()}>Copy sale link</Button></Inline>}
+      {draftId && !publisher && <ButtonLink href={accountSectionHref(locale, "private-slips")}>View private slips</ButtonLink>}
     </CriteriaPanel>}
   </>;
-  const actions = <>
+  const publisherActions = <>
     <DraftFooter data-tipster-footer>
-      <AccountSummary data-tipster-account-summary><strong>{`Tipster ID ${account.profile.id}`}</strong>
+      <AccountSummary data-tipster-account-summary><strong>{`Tipster ID ${publisherAccount?.profile.id ?? ""}`}</strong>
         <span>{`Published today: ${publishedToday} of ${dailyLimit}`}</span>
       </AccountSummary>
       <FooterControls data-tipster-footer-controls role="region" aria-label="Slip publishing controls" tabIndex={0}>
-        <TextInput label="Price (UGX)" type="number" min="0" max={account.pricing.maximumPriceUgx}
-          step={account.pricing.priceIncrementUgx} value={price} disabled={busy} onChange={event => { setPrice(Number(event.target.value) || 0); setDraftDirty(true); }} required />
+        <TextInput label="Price (UGX)" type="number" min="0" max={publisherAccount?.pricing.maximumPriceUgx ?? 0}
+          disabled={!publisherAccount || busy}
+          step={publisherAccount?.pricing.priceIncrementUgx ?? 1} value={price} onChange={event => { setPrice(Number(event.target.value) || 0); setDraftDirty(true); }} required />
         <Button type="button" variant="secondary" disabled={busy} onClick={() => setCodesOpen(true)}>Booking codes</Button>
         <Button type="button" variant="secondary" disabled={busy || !picks.length} onClick={() => void submit()}>Save</Button>
         <Button type="button" disabled={publishDisabled} onClick={() => { setError(null); setPublishReviewOpen(true); }}>Publish</Button>
@@ -254,6 +280,7 @@ export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], ini
         {bookmakerCodes.map(item => <Inline key={item.id}><BookmakerLogo bookmaker={item} /><strong>{item.name}</strong><code>{item.code}</code></Inline>)}
         {!priceIsValid && <p role="alert">Enter a price allowed by the current Tipster price settings.</p>}
       </FooterDetails>}
+      {exclusionsNotice}
     </DraftFooter>
     {codesOpen && <SlipBookmakerCodesDialog initial={bookmakerCodes} locale={locale} onClose={() => setCodesOpen(false)}
       onSave={value => { setBookmakerCodes(value); setCodesDirty(true); setDraftDirty(true); }} onGenerate={generateBookingCode}
@@ -275,13 +302,30 @@ export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], ini
       </div>
     </CriteriaDialog>
   </>;
+  const privateActions = <>
+    <DraftFooter data-private-slip-footer>
+      <AccountSummary data-private-slip-summary><strong>Private slip</strong><span>Only you can view this slip</span></AccountSummary>
+      <FooterControls data-private-slip-controls role="region" aria-label="Private slip controls" tabIndex={0}>
+        <Button type="button" variant="secondary" disabled={busy} onClick={() => setCodesOpen(true)}>Booking codes</Button>
+        <Button type="button" disabled={busy || !picks.length} onClick={() => void submit()}>Save privately</Button>
+      </FooterControls>
+      {bookmakerCodes.length > 0 && <FooterDetails>
+        {bookmakerCodes.map(item => <Inline key={item.id}><BookmakerLogo bookmaker={item} /><strong>{item.name}</strong><code>{item.code}</code></Inline>)}
+      </FooterDetails>}
+      {exclusionsNotice}
+    </DraftFooter>
+    {codesOpen && <SlipBookmakerCodesDialog initial={bookmakerCodes} locale={locale} onClose={() => setCodesOpen(false)}
+      onSave={value => { setBookmakerCodes(value); setCodesDirty(true); setDraftDirty(true); }} onGenerate={generateBookingCode}
+      onPartial={exclusions => setPartialExclusions(Object.fromEntries(exclusions.map(item => [item.fixtureId, item.reason])))} returnTo={builderHref(locale)} />}
+  </>;
+  const actions = publisher ? publisherActions : privateActions;
   return { account, picks, setPicks, price, setPrice, draftId, setDraftId, draftDirty, setDraftDirty, draftUpdatedAt, setDraftUpdatedAt, draftCode,
     setDraftCode, bookmakerCodes, setBookmakerCodes, codesDirty, setCodesDirty, partialExclusions, setPartialExclusions, setError, setNotice, busy, totalOddsLabel, feedback, actions };
 }
 
 export function GeneratedSlipActions({ slip, locale }: { slip: BuiltSlip; locale: string }) {
   const access = useContext(Access);
-  return access && <GeneratedDraft key={access.account.profile.id} slip={slip} locale={locale} />;
+  return access && <GeneratedDraft key={access.account.profile?.id ?? "private-member"} slip={slip} locale={locale} />;
 }
 
 function GeneratedDraft({ slip, locale }: { slip: BuiltSlip; locale: string }) {
@@ -292,11 +336,13 @@ function GeneratedDraft({ slip, locale }: { slip: BuiltSlip; locale: string }) {
     line: tipsterMarketCatalogue.find(entry => entry.marketFamily === selection.family && entry.outcome === selection.selection)?.line ?? null,
     oddsDecimal: selection.odds, probability: selection.probability,
   })), [slip.selections]);
-  const { feedback, actions, busy, picks, draftId } = useTipsterDraft(locale, initialPicks);
+  const { account, feedback, actions, busy, picks, draftId } = useTipsterDraft(locale, initialPicks);
   return <CriteriaPanel aria-busy={busy || undefined} data-generated-draft>
     <AppLoading active={busy} />
     {feedback}
-    {draftId && <ButtonLink variant="secondary" href={`${builderHref()}?mode=manual&draft=${encodeURIComponent(draftId)}`}>Open saved draft</ButtonLink>}
+    {draftId && (account.role === "private"
+      ? <ButtonLink variant="secondary" href={accountSectionHref(locale, "private-slips")}>View private slips</ButtonLink>
+      : <ButtonLink variant="secondary" href={`${builderHref(locale)}?mode=manual&draft=${encodeURIComponent(draftId)}`}>Open saved draft</ButtonLink>)}
     {picks.length > 30 ? <p role="alert">A slip can contain up to 30 selections.</p> : picks.length > 0 && actions}
   </CriteriaPanel>;
 }

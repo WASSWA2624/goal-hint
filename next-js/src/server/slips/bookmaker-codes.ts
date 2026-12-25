@@ -4,11 +4,13 @@ import { BookmakerError, bookmakerOption, ensureManageBetCodesBookmaker } from "
 import type { SlipBookmakerCode, SlipBookmakerCodeView } from "../../domain/bookmaker-codes.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 
-type Slip = Readonly<{ kind: "tipster" | "goalhint"; id: string }>;
+type Slip = Readonly<{ kind: "tipster" | "goalhint" | "private"; id: string }>;
 
 async function codeRows(tx: Prisma.TransactionClient, { kind, id }: Slip) {
   const query = { where: { slipId: id }, include: { bookmaker: true }, orderBy: { bookmaker: { name: "asc" } } } as const;
-  return kind === "tipster" ? tx.tipsterSlipBookmakerCode.findMany(query) : tx.publishedSlipBookmakerCode.findMany(query);
+  if (kind === "tipster") return tx.tipsterSlipBookmakerCode.findMany(query);
+  if (kind === "private") return tx.memberPrivateSlipBookmakerCode.findMany(query);
+  return tx.publishedSlipBookmakerCode.findMany(query);
 }
 
 export async function slipBookmakerCodes(tx: Prisma.TransactionClient, slip: Slip): Promise<SlipBookmakerCodeView[]> {
@@ -39,12 +41,14 @@ export async function saveSlipBookmakerCodes(tx: Prisma.TransactionClient, slip:
   const where = { slipId: slip.id, bookmakerId: { in: deleted } };
   if (deleted.length) {
     if (slip.kind === "tipster") await tx.tipsterSlipBookmakerCode.deleteMany({ where });
+    else if (slip.kind === "private") await tx.memberPrivateSlipBookmakerCode.deleteMany({ where });
     else await tx.publishedSlipBookmakerCode.deleteMany({ where });
   }
   for (const { bookmakerId, code } of changes) {
     const create = { slipId: slip.id, bookmakerId, code, updatedAt: at };
     const task = { where: { slipId_bookmakerId: { slipId: slip.id, bookmakerId } }, create, update: { code, updatedAt: at } };
     if (slip.kind === "tipster") await tx.tipsterSlipBookmakerCode.upsert(task);
+    else if (slip.kind === "private") await tx.memberPrivateSlipBookmakerCode.upsert(task);
     else await tx.publishedSlipBookmakerCode.upsert(task);
   }
   return { added: additions.map(({ bookmakerId }) => bookmakerId), updated: changes.filter(({ bookmakerId }) => existing.has(bookmakerId)).map(({ bookmakerId }) => bookmakerId),

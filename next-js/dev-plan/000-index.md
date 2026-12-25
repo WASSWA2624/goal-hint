@@ -288,3 +288,9 @@ See [317 — Manage Bet Codes booking generation](317-manage-bet-codes-generatio
 for the shared booking-code dialog, server-side API integration, partial-result
 confirmation and UGX wallet billing. It records source implementation separately
 from the provider agreement and hosted rollout gates.
+
+## 318 Private member Auto Build slips
+
+See [318 — Private member Auto Build slips](318-private-member-auto-slips.md)
+for owner-scoped storage and controls for regular members. The plan distinguishes
+source implementation from migration and hosted rollout status.

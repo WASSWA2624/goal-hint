@@ -1,7 +1,7 @@
 import { resolveLocale } from "../i18n/locales.ts";
 import { memberReturnPath, subscriptionReturnPath } from "./member-navigation.ts";
 
-export const accountSections = ["overview", "subscription", "wallet", "referrals", "tipster", "payments", "phone", "password", "devices", "notifications", "activity"] as const;
+export const accountSections = ["overview", "subscription", "wallet", "referrals", "private-slips", "tipster", "payments", "phone", "password", "devices", "notifications", "activity"] as const;
 export type AccountSection = typeof accountSections[number];
 export function accountSection(value: unknown): AccountSection {
   return accountSections.find(section => section === value) ?? "overview";

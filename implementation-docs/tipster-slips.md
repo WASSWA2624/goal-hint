@@ -111,7 +111,7 @@ Approved tipsters can also save or publish one generated Auto Build slip through
 same draft, code and confirmation controls. `GET /api/account/tipster?scope=builder`
 returns the public profile ID, publication availability, shared daily allowance and
 pricing for an approved Tipster or authorized administrator. Other eligible accounts
-receive a null profile. Manual fixture search and draft operations require current
+receive `{ role: "private", profile: null }`. Manual fixture search and draft operations require current
 Tipster approval or current administrator authorization. Fixture browsing uses the shared Matches
 feed for scheduled future fixtures. Supported picks use the existing regulation
 settlement definitions for result, double chance, match and team goals, BTTS and
@@ -121,6 +121,21 @@ checks the same public odds permission, occurrence and verified selection as
 Match Details. Picker, draft and publication prefer the highest eligible price
 and use the exact stored bookmaker projection when no full quote is available. Publication rechecks the fixtures, price policy,
 future kickoff and Kampala calendar-day limit in a profile-locked transaction.
+
+## Private member slips
+
+Registered members without an approved Tipster profile can save Auto Build results
+to `MemberPrivateSlip`, a distinct account-owned store. `GET` and `POST
+/api/account/private-slips` list, save, update and delete only rows belonging to the
+verified member; the route rejects publish and sell actions. `POST
+/api/account/tipster` booking-code generation accepts a private slip ID only after
+checking that same account ownership. The private records and their bookmaker codes
+are not `TipsterSlip` rows, so they do not appear in public or tipster listings and
+cannot be shared, published or purchased. No Tipster application or profile is created for this workflow.
+Account → My private slips shows the latest 50 slips and lets the owner manage codes
+or delete a slip. The implementation is in source; the `MemberPrivateSlip` migration
+has not yet been deployed. [Private API](../next-js/src/app/api/account/private-slips/route.ts),
+[owner checks](../next-js/src/server/tipsters/tipster-service.ts).
 
 Odds stay as decimal strings from the stored four-place quote through fixture
 search, draft view and authorized desktop/mobile slip rows. Combined odds use

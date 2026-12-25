@@ -9,9 +9,11 @@ export const bookingCodeGenerationSchema = z.strictObject({
   slipCode: z.string().regex(/^TS[A-F0-9]{16}$/u).optional(),
   goalHintSlipId: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
   draftId: z.uuid().optional(),
+  privateSlipId: z.uuid().optional(),
   picks: z.array(pick).min(1).max(30).optional(),
 }).superRefine((input, context) => {
-  if (Number(!!input.slipCode) + Number(!!input.goalHintSlipId) + Number(!!input.draftId) + Number(!!input.picks) !== 1)
+  if (Number(!!input.slipCode) + Number(!!input.goalHintSlipId) + Number(!!input.draftId) +
+      Number(!!input.privateSlipId) + Number(!!input.picks) !== 1)
     context.addIssue({ code: "custom", path: ["draftId"], message: "Choose one slip source." });
   const fixtures = new Set<string>();
   for (const [index, item] of (input.picks ?? []).entries()) {

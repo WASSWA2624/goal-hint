@@ -5,6 +5,7 @@ export const accountDashboardMessages = {
   "account.section.overview": "Overview",
   "account.section.subscription": "Subscription",
   "account.section.wallet": "Wallet",
+  "account.section.private-slips": "My private slips",
   "account.section.tipster": "Tipster",
   "account.section.referrals": "Referrals",
   "referrals.link": "Your invitation link",

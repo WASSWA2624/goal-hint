@@ -16,6 +16,7 @@ import { AccountActivity } from "@/components/members/account-activity";
 import { AccountReferrals, AccountReferralSummary } from "@/components/members/account-referrals";
 import { AccountReferralReviews } from "@/components/members/account-referral-reviews";
 import { PurchasedTipsterSlips, TipsterAccount } from "@/components/members/tipster-account";
+import { PrivateSlipsAccount } from "@/components/members/private-slips-account";
 import { AccountVerificationForm, LegacyPasswordCodeForm } from "@/components/members/account-verification";
 import { ApprovalRefresh } from "@/components/members/payment-status";
 import { Stack } from "@/components/ui/layout";
@@ -252,6 +253,7 @@ export function createAccountRoute({ services = freshServices, plans = readPlans
               locale={locale} initial={notifications} returnTo={returnTo} before={notificationBefore} />}
             {section === "activity" && <AccountActivity locale={locale} dashboard={dashboard} />}
             {section === "tipster" && <TipsterAccount />}
+            {section === "private-slips" && <PrivateSlipsAccount locale={locale} />}
         </>;
       }
       return <PublicShell locale={locale} showAccount workspace>

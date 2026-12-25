@@ -84,6 +84,38 @@ export function createTipsterAccountHandlers(services: MemberServicesSource = ge
   };
 }
 
+export function createPrivateSlipHandlers(services: MemberServicesSource = getMemberServices) {
+  return {
+    GET: memberRoute(async ({ services: resolved, member }) => {
+      if (member!.blocked || !resolved.tipsters) return json({ message: "Private slips are unavailable." }, 403);
+      try { return json({ slips: await resolved.tipsters.privateSlips(member!.accountId) }); }
+      catch (error) { return errorResponse(error); }
+    }, { services, access: "account" }),
+    POST: memberRoute(async ({ request, services: resolved, member }) => {
+      if (member!.blocked || !resolved.tipsters) return json({ message: "Private slips are unavailable." }, 403);
+      let body: Record<string, unknown>;
+      try {
+        const bytes = await readLimitedBody(request, 32 * 1024, { deadlineMs: 5_000 });
+        if (!bytes) return json({ message: "The request is too large." }, 413);
+        const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+        if (!value || typeof value !== "object" || Array.isArray(value)) return json({ message: "Send a JSON object." }, 400);
+        body = value as Record<string, unknown>;
+      } catch (error) {
+        return json({ message: error instanceof BodyDeadlineError ? "The request timed out." : "Send a valid JSON object." },
+          error instanceof BodyDeadlineError ? 408 : 400);
+      }
+      try {
+        if (body.action === "save") return json(await resolved.tipsters.savePrivateSlip(member!, body.selections,
+          typeof body.id === "string" ? body.id : undefined, body.codes));
+        if (body.action === "delete") return json(await resolved.tipsters.deletePrivateSlip(member!, String(body.id ?? "")));
+        if (body.action === "publish" || body.action === "sell")
+          return json({ message: "Private slips cannot be published or sold." }, 403);
+        return json({ message: "Unknown private-slip action." }, 400);
+      } catch (error) { return errorResponse(error); }
+    }, { services, access: "account" }),
+  };
+}
+
 export function createTipsterSlipFeedHandler(services: MemberServicesSource = getMemberServices, access = viewerContentAccessFromRequest) {
   return async (request: Request): Promise<Response> => {
     try {
