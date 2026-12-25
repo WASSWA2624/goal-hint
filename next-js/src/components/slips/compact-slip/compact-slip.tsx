@@ -85,13 +85,13 @@ function SelectionRow({ selection, position, locale, result, matchStates, analys
 export function CompactSlipDisclosure({ totalOdds, averageProbability, averageProbabilityText, estimatedProbability, selectionCount, index, locale, variant = "clean-ledger", statusLabel,
   initiallyOpen = false, collapsible = true, showRank = true, slipId, headingId, outcome = "pending", status = outcome, publicationDay, publishedAt, updatedAt,
   fullProbabilityLabel = false, showProbability = true, showNumber = true, hasHeaderAction = false, action, children,
-  leadingContent, afterMetadata, expanded, onExpandedChange, ordinaryTipster = false, browseHeader = false, tipsterHeader = false, selectionCountLabel }: {
+  leadingContent, afterMetadata, metadataContent, expanded, onExpandedChange, ordinaryTipster = false, browseHeader = false, tipsterHeader = false, selectionCountLabel }: {
   totalOdds: string; averageProbability: number | null; averageProbabilityText?: string; estimatedProbability?: number | undefined; selectionCount: number; index: number; locale: string;
   selectionCountLabel?: string;
   statusLabel?: string;
   variant?: CompactSlipVariant; initiallyOpen?: boolean; collapsible?: boolean; showRank?: boolean; slipId?: string; headingId?: string; showProbability?: boolean;
   outcome?: SlipResultView["outcome"]; status?: SlipStatus; fullProbabilityLabel?: boolean; hasHeaderAction?: boolean; action?: ReactNode; children: ReactNode;
-  showNumber?: boolean; leadingContent?: ReactNode; afterMetadata?: ReactNode; expanded?: boolean; onExpandedChange?: (open: boolean) => void;
+  showNumber?: boolean; leadingContent?: ReactNode; afterMetadata?: ReactNode; metadataContent?: ReactNode; expanded?: boolean; onExpandedChange?: (open: boolean) => void;
   ordinaryTipster?: boolean; browseHeader?: boolean; tipsterHeader?: boolean;
 } & SlipHeaderPublication) {
   const messages = createMessages(locale), id = useId();
@@ -136,6 +136,7 @@ export function CompactSlipDisclosure({ totalOdds, averageProbability, averagePr
     <div data-tipster-metadata>
       <span data-tipster-date><SlipHeaderDate locale={locale} {...(publicationDay ? { publicationDay } : {})}
         {...(publishedAt !== undefined ? { publishedAt } : {})} {...(updatedAt !== undefined ? { updatedAt } : {})} /></span>
+      {metadataContent}
       <span data-tipster-odds aria-label={`${messages.text("slips.odds")} ${totalOdds}${showProbability ? `, ${messages.text("slips.probability")} ${averageProbabilityText ?? (averageProbability === null ? "–" : formatSlipProbability(averageProbability, messages))}` : ""}`}>
         <span>{messages.text("slips.odds")}</span><strong>{totalOdds}</strong>{showProbability && <span>({averageProbabilityText ?? (averageProbability === null ? "–" : formatSlipProbability(averageProbability, messages))})</span>}
       </span>

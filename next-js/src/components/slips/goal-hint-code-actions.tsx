@@ -7,10 +7,7 @@ import { AppLoading } from "@/components/navigation/navigation-progress";
 import { Button } from "@/components/ui/controls";
 import type { BookmakerOption, SlipBookmakerCodeView } from "@/domain/bookmaker-codes";
 import type { ManageBetCodesExclusion } from "@/domain/booking-code-generation";
-import type { BuiltSlip } from "@/domain/slip-builder";
-import { manageBetCodesAiEditorJson } from "@/domain/manage-bet-codes-ai-editor";
 import { manageCodesLabel, SlipBookmakerCodesDialog, type GeneratedBookingCode } from "./slip-bookmaker-codes";
-import { SlipAiEditorCopyButton } from "./slip-ai-editor-copy-button";
 
 const Actions = styled.div`
   display: flex; box-sizing: border-box; inline-size: 100%; min-inline-size: 0;
@@ -38,8 +35,7 @@ export function useGoalHintCodeCounts(ids: string, entitled: boolean) {
   return entitled || admin ? data : null;
 }
 
-export function GoalHintCodeAction({ id, locale, admin, compact = false, slip, onPartial }: { id: string; locale: string; admin: boolean; compact?: boolean;
-  slip?: BuiltSlip;
+export function GoalHintCodeAction({ id, locale, admin, compact = false, onPartial }: { id: string; locale: string; admin: boolean; compact?: boolean;
   onPartial?: (exclusions: readonly ManageBetCodesExclusion[]) => void }) {
   const [codes, setCodes] = useState<SlipBookmakerCodeView[] | null>(null), [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -54,11 +50,6 @@ export function GoalHintCodeAction({ id, locale, admin, compact = false, slip, o
     finally { setLoading(false); }
   }
   return <Actions data-goal-hint-code-action={compact ? "compact" : undefined} aria-busy={loading || undefined}><AppLoading active={loading} />
-    {admin && compact && slip && <SlipAiEditorCopyButton getJson={bookmaker => manageBetCodesAiEditorJson(bookmaker, slip.selections.map(selection => ({
-      country: selection.competition.country, league: selection.competition.name ?? "",
-      homeTeam: selection.homeTeam.name ?? "", awayTeam: selection.awayTeam.name ?? "", kickoffAt: new Date(selection.kickoffAt).toISOString(),
-      marketFamily: selection.family, selection: selection.selection, oddsDecimal: selection.odds,
-    })))} />}
     <Button variant="secondary" type="button" aria-label={admin ? manageCodesLabel : undefined} disabled={loading} onClick={() => void open()}>
     Booking Codes</Button>{error && <small role="alert">{error}</small>}
     {codes && <SlipBookmakerCodesDialog initial={codes} locale={locale} onClose={() => setCodes(null)} {...(onPartial && { onPartial })}

@@ -49,8 +49,8 @@ test('progress uses recorded original states rather than kickoff time or display
 
 test('published headers follow the ranked progress for a mixed slip and preserve a confirmed loss', () => {
   const mixed = [state(0, 'finished-regulation', 'correct'), state(1, 'scheduled')];
-  assert.equal(slipHeaderState(slip, undefined, mixed, 'pending', 'not-started', false, true).status, 'not-started');
-  assert.equal(slipHeaderState(slip, undefined, mixed, 'pending', 'not-started', true, true).status, 'pending');
+  assert.equal(slipHeaderState(slip, undefined, mixed, 'pending', 'not-started', false, true).status, 'in-progress');
+  assert.equal(slipHeaderState(slip, undefined, mixed, 'pending', 'not-started', true, true).status, 'in-progress');
   assert.equal(slipHeaderState(slip, undefined, [state(0, 'live')], 'lost', 'lost', false, true).status, 'lost');
 });
 
@@ -109,7 +109,7 @@ test('browse priority uses fixture evidence, ordered settlement times and a stab
     row('live-b', [live]), row('live-a', [live, future]),
   ];
   rows.sort(compareSlipProgress);
-  assert.deepEqual(rows.map(item => item.id), ['live-a','live-b','earlier','later','delayed','unknown','won','lost']);
+  assert.deepEqual(rows.map(item => item.id), ['earlier','live-a','live-b','later','delayed','unknown','won','lost']);
   assert.deepEqual(rows.map(item => slipStatusCategory(item.status)), [...Array(6).fill('pending'),'won','lost']);
   const updated = [row('live-a', [live, { status: 'finished-regulation', finalAt: 100 }], 'lost'), ...rows.slice(1)].sort(compareSlipProgress);
   assert.deepEqual(updated.slice(4).map(item => item.id), ['unknown','live-a','won','lost']);

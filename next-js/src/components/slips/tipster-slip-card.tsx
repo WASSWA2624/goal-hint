@@ -89,6 +89,13 @@ const Performance = styled.div`
   > span { display: inline-flex; gap: var(--gh-spacing-0_5); align-items: center; }
   svg { inline-size: var(--gh-font-caption); block-size: var(--gh-font-caption); }
 `;
+const ActionPair = styled.div`
+  display: flex; align-items: center; justify-content: flex-end; gap: var(--gh-spacing-1);
+  flex: 1 1 auto; min-inline-size: 0;
+  [data-goal-hint-code-action="compact"] { flex: 0 0 auto; }
+  > button { min-block-size: var(--form-control-height); }
+  @media (max-width: ${({ theme }) => theme.viewport[40]}) { inline-size: 100%; }
+`;
 const Actions = styled.div`
   > [data-slip-login] { inline-size: 100%; text-align: center; justify-content: center; white-space: normal; }
   display: flex; justify-content: flex-end; gap: var(--gh-spacing-1); padding: var(--gh-spacing-1) var(--gh-spacing-1_5);
@@ -224,6 +231,10 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
   const { performance } = card;
   const rating = performance.rating !== null && Number.isFinite(performance.rating) ? performance.rating.toFixed(1) + "/10" : "-";
   const winRate = performance.winRate !== null && Number.isFinite(performance.winRate) ? `${Math.round(performance.winRate)}%` : "-";
+  const performanceMetrics = <Performance data-tipster-performance aria-label={systemGenerated ? "Goal Hint slip performance" : "Tipster performance"}>
+    <span aria-label={`Rating ${rating === "-" ? "unavailable" : rating}`}><StarIcon />{rating}</span>
+    <span>Win rate: {winRate}</span>
+  </Performance>;
   const messages = createMessages(locale);
   const accessAction = systemGenerated
     ? card.locked ? <UnlockButton locale={locale} signedIn={signedIn} returnTo={shareHref} target="slip" compact /> : null
@@ -238,8 +249,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
     : bookingCount > 0 ? <Button type="button" variant="secondary" disabled={loading} onClick={() => void openCodes("copy")}>Booking Codes</Button> : null
     : null;
   const codeAction = systemGenerated && !card.locked && card.goalHintId && ((card.codeCount || 0) > 0 || card.codeAdmin)
-    ? <GoalHintCodeAction id={card.goalHintId} locale={locale} admin={card.codeAdmin === true} compact={desktop}
-      {...(slip.goalHintSlip ? { slip: slip.goalHintSlip } : {})}
+    ? <GoalHintCodeAction id={card.goalHintId} locale={locale} admin={card.codeAdmin === true} compact
       onPartial={exclusions => setPartialExclusions(Object.fromEntries(exclusions.map(item => [item.fixtureId, item.reason])))} /> : null;
   const copyAction = signedIn && !card.locked
     ? <SlipAiEditorCopyButton compactMobile getJson={async bookmaker => {
@@ -257,8 +267,10 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
         marketFamily: selection.marketFamily, selection: selection.outcome, oddsDecimal: selection.oddsDecimal,
       })));
     }} /> : null;
-  const mobileAfterMetadata = codeAction || copyAction || bookingAction || accessAction || error && !payment
-    ? <Actions>{codeAction}{copyAction}{bookingAction}{accessAction}{error && !payment && <small role="alert">{error}</small>}</Actions> : null;
+  const mobileCardActions = codeAction || bookingAction || copyAction
+    ? <ActionPair>{codeAction}{bookingAction}{copyAction}</ActionPair> : null;
+  const mobileAfterMetadata = mobileCardActions || accessAction || error && !payment
+    ? <Actions>{accessAction}{mobileCardActions}{error && !payment && <small role="alert">{error}</small>}</Actions> : null;
   const desktopAfterMetadata = accessAction || error && !payment
     ? <Actions>{accessAction}{error && !payment && <small role="alert">{error}</small>}</Actions> : null;
   return <>
@@ -270,15 +282,13 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
       ordinaryTipster={ordinary}
       onExpandedChange={toggle} headerAction={card.shareable ? <SlipShareAction publicHref={shareHref} locale={locale} iconOnly={!desktop} /> : null}
       desktopHeaderAction={desktop ? <>{copyAction}{codeAction}{bookingAction}</> : undefined}
+      metadataContent={desktop && !systemGenerated ? performanceMetrics : null}
       leadingContent={<Header>{systemGenerated ? <SystemIdentity data-slip-source-identity><BrandMark alt="" /><strong>Goal Hint</strong></SystemIdentity>
         : <TipsterIdentity data-slip-source-identity><UserIcon aria-hidden="true" />
           <span data-tipster-code>{card.tipsterCode}</span><span data-tipster-id-separator aria-hidden="true">–</span>
           <span data-tipster-nickname title={card.tipsterNickname}>{card.tipsterNickname}</span>
         </TipsterIdentity>}
-        <Performance aria-label={systemGenerated ? "Goal Hint slip performance" : "Tipster performance"}>
-          <span aria-label={`Rating ${rating === "-" ? "unavailable" : rating}`}><StarIcon />{rating}</span>
-          <span>Win rate: {winRate}</span>
-        </Performance>
+        {!desktop && performanceMetrics}
       </Header>}
       afterMetadata={desktop ? desktopAfterMetadata : mobileAfterMetadata}>
       {expanded && !card.locked && (systemGenerated ? slip.selections : detail?.selections) && <ol data-slip-selections aria-label="Slip selections">

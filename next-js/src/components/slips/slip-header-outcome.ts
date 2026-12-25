@@ -21,7 +21,8 @@ export function slipHeaderState(slip: BuiltSlip, results?: SlipResultView["resul
   fallbackOutcome: SlipResultView["outcome"] = "pending", fallbackStatus?: SlipStatus, preMatchExpired = false, published = false) {
   const outcome = fallbackOutcome !== "pending" ? fallbackOutcome : slipHeaderOutcome(slip, results, states, fallbackOutcome);
   // Published cards use the same progress that ranked the feed, including finished + upcoming legs.
-  const status = published && fallbackStatus && outcome === fallbackOutcome
-    ? fallbackStatus : slipStatus(slip, states, outcome, fallbackStatus);
+  const observedStatus = slipStatus(slip, states, outcome, fallbackStatus);
+  const status = published && fallbackStatus && outcome === fallbackOutcome && observedStatus !== "in-progress"
+    ? fallbackStatus : observedStatus;
   return { outcome, status: preMatchExpired && status === "not-started" ? "pending" as const : status };
 }

@@ -23,6 +23,7 @@ export type DesktopSlipDisclosureProps = {
   desktopHeaderAction?: ReactNode;
   outcome?: SlipResultView["outcome"]; status?: SlipStatus; showNumber?: boolean;
   leadingContent?: ReactNode; afterMetadata?: ReactNode; expanded?: boolean; onExpandedChange?: (open: boolean) => void;
+  metadataContent?: ReactNode;
   ordinaryTipster?: boolean; browseHeader?: boolean; tipsterHeader?: boolean;
 } & SlipHeaderPublication;
 

@@ -77,7 +77,7 @@ const FooterControls = styled.div`
       grid-template-columns: repeat(3, minmax(0, 1fr));
       > [data-control-field] { grid-column: 1 / -1; }
     }
-    &&[data-private-slip-controls] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    &&[data-private-slip-controls] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   }
 `;
 const FooterDetails = styled.div`
@@ -121,7 +121,6 @@ export function BuilderAccess({ manualSelected, children }: { manualSelected: bo
   const account = accountState.identity === sessionIdentity ? accountState.account : null;
   const loading = requestState.identity !== sessionIdentity || requestState.loading;
   const failed = requestState.identity === sessionIdentity && requestState.failed;
-  const [attempt, retry] = useState(0);
   useEffect(() => {
     let active = true, running = false, retryCount = 0;
     let requestController: AbortController | null = null;
@@ -183,7 +182,7 @@ export function BuilderAccess({ manualSelected, children }: { manualSelected: bo
       clearTimeout(retryTimer); clearTimeout(rolloverTimer);
       window.removeEventListener("focus", refresh); window.removeEventListener("online", refresh);
     };
-  }, [attempt, sessionIdentity]);
+  }, [sessionIdentity]);
   function published(count: number) {
     setAccountState(current => current.identity === sessionIdentity && current.account?.role === "publisher"
       ? { ...current, account: { ...current.account, allowance: { ...current.account.allowance,
@@ -195,11 +194,6 @@ export function BuilderAccess({ manualSelected, children }: { manualSelected: bo
       { href: builderHref(), label: "Auto Build", active: !manualSelected },
       { href: `${builderHref()}?mode=manual`, label: "Manual Build", active: manualSelected },
     ]} />
-    {failed && <CriteriaPanel role={sessionIdentity ? "status" : "alert"}>{account
-      ? "Tipster access could not be refreshed. Previously loaded controls remain available."
-      : sessionIdentity ? "Tipster access is temporarily unavailable. Private slip controls remain available."
-        : "Unable to load Tipster access."}
-      <Button type="button" variant="quiet" onClick={() => retry(value => value + 1)}>Retry</Button></CriteriaPanel>}
     {!manualSelected ? children : availableAccount ? children : loading ? <AppLoading /> : <CriteriaPanel>
       <h2>Sign in to use Manual Build</h2><p>Saved slips stay private unless you have Tipster publishing access.</p>
       <ButtonLink href={memberAuthPath("login", `${builderHref()}?mode=manual`)}>Sign in</ButtonLink>
@@ -381,7 +375,7 @@ export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], ini
       <FooterControls data-private-slip-controls role="region" aria-label="Private slip controls" tabIndex={0}>
         <Button type="button" variant="secondary" disabled={busy} onClick={() => setCodesOpen(true)}>Booking codes</Button>
         {copySlip}
-        <Button type="button" disabled={busy || !picks.length} onClick={() => void submit()}>Save privately</Button>
+        <Button type="button" disabled={busy || !picks.length} onClick={() => void submit()} aria-label="Save privately">Save</Button>
       </FooterControls>
       {bookmakerCodes.length > 0 && <FooterDetails>
         {bookmakerCodes.map(item => <Inline key={item.id}><BookmakerLogo bookmaker={item} /><strong>{item.name}</strong><code>{item.code}</code></Inline>)}

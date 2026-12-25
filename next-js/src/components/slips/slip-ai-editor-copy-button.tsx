@@ -31,6 +31,7 @@ const CopyAction = styled(Button)`
   ${media.belowDesktop} {
     &[data-compact-mobile] {
       flex: 0 0 var(--form-control-height); inline-size: var(--form-control-height); min-inline-size: var(--form-control-height);
+      block-size: var(--form-control-height); min-block-size: var(--form-control-height);
       padding-inline: var(--gh-spacing-1);
     }
     &[data-compact-mobile] > [data-copy-slip-label] { display: none; }
