@@ -65,7 +65,8 @@ export function createSlipsRoute({ read = readPublicSlipBuild, instant = getShel
       const today = getReportingDate(at);
       const { configuration, ...query } = rawQuery;
       if (query.mode === "manual") {
-        const draftId = slipConfigurationIdSchema.safeParse(query.draft).success ? query.draft as string : undefined;
+        const privateSlipId = slipConfigurationIdSchema.safeParse(query.privateSlip).success ? query.privateSlip as string : undefined;
+        const draftId = !privateSlipId && slipConfigurationIdSchema.safeParse(query.draft).success ? query.draft as string : undefined;
         const parameters = new URLSearchParams({ from: today, to: addReportingDays(today, 29), status: "scheduled", picks: "all", futureOnly: "1",
           pageSize: "50", sort: "kickoff", dir: "asc" });
         const providerOdds = publicOddsEnabled();
@@ -75,7 +76,8 @@ export function createSlipsRoute({ read = readPublicSlipBuild, instant = getShel
         const initialFeed = { data: null, error: null };
         return <PublicShell locale={locale} today={today} current="slips" app compact>
           <BuilderAccess manualSelected>
-            <TipsterManualBuilder key={draftId} providerOdds={providerOdds} {...(draftId ? { draftId } : {})} locale={locale} today={today} initialQuery={initialQuery} initialFeed={initialFeed} />
+            <TipsterManualBuilder key={privateSlipId ?? draftId} providerOdds={providerOdds} {...(draftId ? { draftId } : {})}
+              {...(privateSlipId ? { privateSlipId } : {})} locale={locale} today={today} initialQuery={initialQuery} initialFeed={initialFeed} />
           </BuilderAccess>
         </PublicShell>;
       }

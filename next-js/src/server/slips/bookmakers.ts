@@ -10,7 +10,7 @@ import { appDownloadsRoot } from "../downloads/catalog.ts";
 import type { Bookmaker, Prisma } from "../generated/prisma/client.ts";
 import { imageInputFormat } from "../images/image-format.ts";
 import { resizeBadge } from "../images/provider-badge.ts";
-import { manageBetCodesBookmakers, type ManageBetCodesBookmaker } from "./manage-bet-codes.ts";
+import { manageBetCodesBookmakers, manageBetCodesLogoUrl, type ManageBetCodesBookmaker } from "./manage-bet-codes.ts";
 
 const logoFormat = /^[a-f0-9-]{36}\.webp$/u;
 export const bookmakerLogoMaxBytes = 2 * 1024 * 1024;
@@ -85,7 +85,7 @@ async function syncManageBetCodesCatalog(database: DatabaseRuntime, catalog: rea
 
 export function bookmakerOption(bookmaker: Pick<Bookmaker, "id" | "name" | "shortName" | "logoKey" | "manageBetCodesKey">): BookmakerOption {
   const { id, name, shortName, logoKey, manageBetCodesKey } = bookmaker;
-  return { id, name, shortName, logoUrl: logoKey ? `/api/bookmakers/logo/${id}?v=${logoKey}` : null,
+  return { id, name, shortName, logoUrl: logoKey ? `/api/bookmakers/logo/${id}?v=${logoKey}` : manageBetCodesKey ? manageBetCodesLogoUrl(manageBetCodesKey) : null,
     ...(manageBetCodesKey ? { manageBetCodesKey } : {}) };
 }
 
@@ -150,19 +150,19 @@ async function removeLogo(key: string | null | undefined) {
 
 export function createBookmakerRegistry(database: DatabaseRuntime) {
   return {
-    async manageBetCodesOptions(search: string) {
+    async manageBetCodesOptions(search: string, country: string | null = null) {
       const catalog = await manageBetCodesBookmakers();
       await syncManageBetCodesCatalog(database, catalog);
       const normalized = search.trim().toLocaleLowerCase("en");
-      const matches = catalog.filter(item => item.supportsBook && (!normalized || [item.key, item.name, ...item.aliases]
-        .some(value => value.toLocaleLowerCase("en").includes(normalized))));
+      const matches = catalog.filter(item => item.supportsBook && (item.global || !!country && item.countries.includes(country))
+        && (!normalized || [item.key, item.name, ...item.aliases].some(value => value.toLocaleLowerCase("en").includes(normalized))));
       if (!matches.length) return [];
       const rows = await database.query(tx => tx.bookmaker.findMany({ where: { active: true,
-        manageBetCodesKey: { in: matches.map(item => item.key) } }, select: { id: true, name: true, manageBetCodesKey: true } }));
+        manageBetCodesKey: { in: matches.map(item => item.key) } }, select: { id: true, name: true, shortName: true, logoKey: true, manageBetCodesKey: true } }));
       const byKey = new Map(rows.map(row => [row.manageBetCodesKey, row]));
       return matches.flatMap(item => {
         const row = byKey.get(item.key);
-        return row ? [{ key: item.key, name: row.name, countries: item.countries, global: item.global }] : [];
+        return row ? [{ ...bookmakerOption(row), key: item.key, countries: item.countries, global: item.global, supportsBook: true }] : [];
       }).sort((left, right) => left.name.localeCompare(right.name, "en"));
     },
     async list({ search, active, page }: { search: string; active?: boolean; page: number }) {

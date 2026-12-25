@@ -66,6 +66,9 @@ export function createTipsterAccountHandlers(services: MemberServicesSource = ge
             administrator));
           case "generate-booking-code": return json(await resolved.tipsters.generateBookingCode(member!, body, administrator));
           case "delete-draft": return json(await resolved.tipsters.deleteDraft(member!, String(body.id ?? ""), administrator));
+          case "copy-slip-to-draft": return json(await resolved.tipsters.forkPublishedSlip(member!, String(body.code ?? ""), administrator));
+          case "unpublish-slip": return json(await resolved.tipsters.unpublishOwnedSlip(member!, String(body.code ?? ""), administrator));
+          case "delete-slip": return json(await resolved.tipsters.deleteOwnedSlip(member!, String(body.code ?? ""), administrator));
           case "request-payout": return json(await resolved.tipsters.requestPayout(member!, body.amountUgx, administrator));
           case "check-purchase": return json(await resolved.tipsters.checkPurchase(member!, String(body.code ?? "")));
           case "slip-code": {
@@ -86,9 +89,13 @@ export function createTipsterAccountHandlers(services: MemberServicesSource = ge
 
 export function createPrivateSlipHandlers(services: MemberServicesSource = getMemberServices) {
   return {
-    GET: memberRoute(async ({ services: resolved, member }) => {
+    GET: memberRoute(async ({ request, services: resolved, member }) => {
       if (member!.blocked || !resolved.tipsters) return json({ message: "Private slips are unavailable." }, 403);
-      try { return json({ slips: await resolved.tipsters.privateSlips(member!.accountId) }); }
+      try {
+        const id = new URL(request.url).searchParams.get("id");
+        if (id) return json(await resolved.tipsters.readPrivateSlip(member!, id));
+        return json({ slips: await resolved.tipsters.privateSlips(member!.accountId) });
+      }
       catch (error) { return errorResponse(error); }
     }, { services, access: "account" }),
     POST: memberRoute(async ({ request, services: resolved, member }) => {
@@ -145,9 +152,7 @@ export function createTipsterFixtureSearchHandler(services: MemberServicesSource
       const { tipsters, sessions, config } = await services();
       if (!tipsters) return json({ message: "Fixture search is unavailable." }, 503);
       const member = await sessions?.verify(readCookie(request, memberCookieName(config.production)), { touch: false });
-      const administrator = !!member && member.administrator === true && isMemberAdminPhone(member.phone);
-      if (!member || member.blocked || !(await tipsters.builderAccess(member.accountId, administrator)).profile)
-        return json({ message: "Manual Build is for approved Tipsters." }, 403);
+      if (!member || member.blocked) return json({ message: "Sign in to use Manual Build." }, 403);
       const query = new URL(request.url).searchParams;
       const id = query.get("id"), revisionId = query.get("revision"), cycleId = query.get("cycle");
       const uuid = /^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/iu;

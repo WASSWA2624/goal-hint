@@ -8,6 +8,26 @@ const countryByName: Readonly<Record<string, string>> = {
   botswana: "BW", ghana: "GH", kenya: "KE", malawi: "MW", mozambique: "MZ", nigeria: "NG",
   "south africa": "ZA", tanzania: "TZ", zambia: "ZM",
 };
+const logoFiles: Readonly<Record<string, string>> = {
+  "1xbit": "1xbit.png", "22bet": "22bet.webp", "888starz": "888starz.png", accessbet: "accessbet.png",
+  afropari: "afropari.png", bangbet: "bangbet.png", bcgame: "bcgame.png", bet9ja: "bet9ja.png", betika: "betika.webp",
+  betjam: "betjam.png", betkadio: "betkadio.png", betking: "betking.jpg", betpawa: "betpawa.png", betpikr: "betpikr.png",
+  betway: "betway.png", betwinner: "betwinner.png", betyou: "betyou.png", dbbet: "dbbet.png", easybet: "easybet.png",
+  fansport: "fansport.svg", fastpari: "fastpari.png", football: "football.webp", goka: "goka.png", goldpari: "goldpari.webp",
+  helabet: "helabet.jpg", linebet: "linebet.png", livescore: "livescorebet.png", luckypari: "luckypari.png", megapari: "megapari.png",
+  melbet: "melbet.png", msport: "msport.png", nairabet: "nairabet.png", onewin: "onewin.png", onexbet: "1xbet_global.png",
+  paripesa: "paripesa.webp", paripulse: "paripulse.png", planbet: "planbet.png", razed: "razed.png", spade: "spade.png",
+  sportpesa: "sportpesa.png", sportybet: "sportybet.png", stake: "stake.png", winwinbet: "winwinbet.png", xparibet: "xparibet.png",
+};
+
+export function manageBetCodesLogoUrl(key: string) {
+  const family = key.startsWith("onexbet") ? "onexbet" : key.startsWith("afropari") ? "afropari"
+    : key.startsWith("betway") ? "betway" : key.startsWith("football.com") ? "football"
+    : key.startsWith("goka") ? "goka" : key.startsWith("msport") ? "msport"
+    : key.startsWith("sportybet") ? "sportybet" : key;
+  const file = logoFiles[family];
+  return file ? `/bookmaker-logos/${file}` : null;
+}
 
 const bookmakerSchema = z.object({
   key: z.string().min(1).max(64),
@@ -42,10 +62,13 @@ export async function manageBetCodesBookmakers(): Promise<ManageBetCodesBookmake
   if (!response.ok) throw new Error("Manage Bet Codes bookmaker catalog is unavailable.");
   const parsed = catalogSchema.safeParse(await response.json());
   if (!parsed.success) throw new Error("Manage Bet Codes bookmaker catalog is invalid.");
-  return parsed.data.bookmakers.map(item => ({ key: item.key, name: item.name, aliases: item.aliases,
-    countries: countryCodes(item.key, item.countries).length ? countryCodes(item.key, item.countries) : countryCodes(item.name, item.countries),
-    global: /(?:^|_)global$/iu.test(item.key) || /\bglobal\b/iu.test(item.name),
-    supportsBook: item.supports_book, supportsMarkets: item.supports_markets }))
+  return parsed.data.bookmakers.map(item => {
+    const countries = countryCodes(item.key, item.countries).length ? countryCodes(item.key, item.countries) : countryCodes(item.name, item.countries);
+    return { key: item.key, name: item.name, aliases: item.aliases, countries,
+      // The API uses an empty countries array for configurations with no regional restriction.
+      global: countries.length === 0 || /(?:^|_)global$/iu.test(item.key) || /\bglobal\b/iu.test(item.name),
+      supportsBook: item.supports_book, supportsMarkets: item.supports_markets };
+  })
     .sort((left, right) => left.name.localeCompare(right.name, "en"));
 }
 

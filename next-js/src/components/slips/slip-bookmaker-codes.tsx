@@ -53,7 +53,7 @@ const Logo = styled.span`
 `;
 
 export function BookmakerLogo({ bookmaker }: { bookmaker: BookmakerOption }) {
-  return bookmaker.logoUrl ? <Image src={bookmaker.logoUrl} alt="" width={28} height={28} unoptimized />
+  return bookmaker.logoUrl ? <Image src={bookmaker.logoUrl} alt="" width={28} height={28} unoptimized style={{ objectFit: "contain" }} />
     : <Logo aria-hidden="true">{(bookmaker.shortName || bookmaker.name).slice(0, 2)}</Logo>;
 }
 

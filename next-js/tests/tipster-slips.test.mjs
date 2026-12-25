@@ -73,7 +73,7 @@ test('authorized Tipster details use the original numbered slip-row components w
   assert.match(mobileTipster, /showForecastProbability = false/u);
   assert.match(desktopTipster, /odds=/u, 'desktop Tipster selections continue to show their stored odds');
   assert.match(mobileTipster, /data-leg-odds/u, 'mobile Tipster selections continue to show their stored odds');
-  assert.match(detail, /<SlipCardSummary[^>]*averageProbability=\{average\}/u);
+  assert.match(detail, /<SlipCardSummary tipsterHeader totalOdds=\{odds\} averageProbability=\{validAverage\}/u);
   assert.match(detail, /headerAction=\{card\.shareable \? <SlipShareAction publicHref=\{shareHref\}/u);
   assert.match(detail, /expanded && !card\.locked && \(systemGenerated \? slip\.selections : detail\?\.selections\)/u);
   assert.match(detail, /<BrandMark alt=""\s*\/>/u, 'system-generated slips show the adaptive app mark');
@@ -81,14 +81,30 @@ test('authorized Tipster details use the original numbered slip-row components w
   assert.doesNotMatch(row, /SlipShareAction|Share this slip/u);
 });
 
+test('signed members get the shared Copy Slip action and Tipster ownership actions preserve buyer access', async () => {
+  const card = await readFile(new URL('../src/components/slips/tipster-slip-card.tsx', import.meta.url), 'utf8');
+  const account = await readFile(new URL('../src/components/members/private-slips-account.tsx', import.meta.url), 'utf8');
+  const service = await readFile(new URL('../src/server/tipsters/tipster-service.ts', import.meta.url), 'utf8');
+  const http = await readFile(new URL('../src/server/tipsters/tipster-http.ts', import.meta.url), 'utf8');
+  assert.match(card, /const copyAction = signedIn && !card\.locked/u);
+  assert.match(card, /slip\.goalHintSlip\.selections\.map/u);
+  assert.match(account, /privateSlip=\$\{encodeURIComponent\(slip\.id\)\}/u);
+  assert.match(service, /async function forkPublishedSlip/u);
+  assert.match(service, /async function unpublishOwnedSlip/u);
+  assert.match(service, /preservedBuyerAccess: true/u);
+  assert.match(service, /async function readPrivateSlip/u);
+  for (const action of ['copy-slip-to-draft', 'unpublish-slip', 'delete-slip']) assert.match(http, new RegExp(`case "${action}"`));
+  assert.doesNotMatch(http, /Manual Build is for approved Tipsters/u);
+});
+
 test('Manual Build selected rows use the shared numbered slip templates', async () => {
   const builder = await readFile(new URL('../src/components/slips/tipster-manual-builder.tsx', import.meta.url), 'utf8');
-  const start = builder.indexOf('<div data-manual-current-slip>');
+  const start = builder.indexOf('<ManualSlip data-manual-current-slip');
   const end = builder.indexOf('</SlipCardSummary>', start);
   const currentSlip = builder.slice(start, end);
-  assert.ok(currentSlip.includes('<TipsterSlipSelectionRow'), 'the selected rows use the shared slip row adapter');
+  assert.ok(currentSlip.includes('<ManualSlipSelection'), 'desktop selected rows use the shared desktop slip row adapter');
   assert.match(currentSlip, /<TipsterSlipSelectionRow[^>]*\bcompact\b/u, 'the narrow side panel uses the original compact responsive row template');
-  assert.match(currentSlip, /showForecastProbability/u, 'only the editable slip opts into forecast probabilities');
+  assert.match(currentSlip, /showProbability=\{fullAccess\}/u, 'the editable desktop slip retains access-aware forecast probabilities');
   assert.ok(currentSlip.includes('data-slip-selections'), 'the rows remain inside the shared numbered selection list');
   assert.doesNotMatch(currentSlip, /<MatchCard\b/u, 'Matches cards stay in the fixture browser rather than replacing slip rows');
   assert.match(currentSlip, /Change/u);
@@ -96,7 +112,7 @@ test('Manual Build selected rows use the shared numbered slip templates', async 
   assert.match(currentSlip, /showProbability=\{false\}/u);
   assert.ok(currentSlip.indexOf('data-slip-selections') < currentSlip.indexOf('{actions}'),
     'Save draft and Publish remain after the expanded selection rows');
-  assert.match(builder, /\{picks\.length > 0 && <div data-manual-current-slip>/u,
+  assert.match(builder, /\{picks\.length > 0 && <ManualSlip data-manual-current-slip/u,
     'the current-slip card is absent until at least one selection exists');
 });
 
@@ -151,7 +167,7 @@ test('Tipster feed ranks older live slips before slicing, counts the cohort and 
       if (input.where.profileId) return [];
       where = input.where.publication.is;
       return rows;
-    } },
+    }, groupBy: async () => [{ profileId: 'tipster', _count: { _all: rows.length } }] },
     tipsterSlipSelection: { findMany: async () => legs },
   };
   const service = createTipsterService({ transaction: run => run(tx) }, { now: () => now });

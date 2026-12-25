@@ -12,7 +12,7 @@ import { media } from "@/styles/theme";
 type Application = { status: string; nickname?: string | null; payoutProvider?: "mtn" | "airtel" | null; payoutPhone?: string | null;
   payoutAccountHolder?: string | null; payoutVerifiedAt?: string | null; decisionReason?: string | null };
 type Dashboard = { application: Application; profile: { id: string } | null; drafts: { id: string; code: string; updatedAt: string }[];
-  slips: { code: string; status: string; priceUgx: number; totalOdds: number | null; selectionCount: number; publishedAt: string | null }[];
+  slips: { code: string; status: string; editable: boolean; buyerCount: number; priceUgx: number; totalOdds: number | null; selectionCount: number; publishedAt: string | null }[];
   earnings: { pendingUgx: number; availableUgx: number; paidOutUgx: number; reservedUgx: number } | null;
   payouts: { id: string; amountUgx: number; provider: string; status: string; requestedAt: string; transactionRef: string | null; reason: string | null }[];
   ledgerEntries?: { id: string; purchaseId: string | null; payoutId: string | null; kind: string; bucket: string; amountUgx: number; feeUgx: number; createdAt: string }[];
@@ -59,12 +59,14 @@ async function post(body: Record<string, unknown>) {
   const response = await fetch("/api/account/tipster", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const value = await response.json() as { message?: string };
   if (!response.ok) throw new Error(value.message ?? "Unable to save this change.");
+  return value as Record<string, unknown>;
 }
 
 export function TipsterAccount() {
   const [data, setData] = useState<Dashboard | null>(null), [tab, setTab] = useState("Overview"), [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null), [notice, setNotice] = useState<string | null>(null);
+  const [draftHref, setDraftHref] = useState<string | null>(null);
   const load = useCallback(async () => {
     const response = await fetch("/api/account/tipster", { cache: "no-store" });
     if (!response.ok) throw new Error("Tipster information is temporarily unavailable.");
@@ -117,6 +119,34 @@ export function TipsterAccount() {
     catch (issue) { setError(issue instanceof Error ? issue.message : "Unable to delete this draft."); }
     finally { setBusy(false); }
   }
+  async function editPublishedSlip(code: string) {
+    setBusy(true); setError(null); setNotice(null); setDraftHref(null);
+    try {
+      const result = await post({ action: "copy-slip-to-draft", code });
+      setData(await load()); setDraftHref(`/en/builder?mode=manual&draft=${encodeURIComponent(String(result.id))}`);
+      setNotice("A new draft was created. The original slip and buyer access are unchanged.");
+    } catch (issue) { setError(issue instanceof Error ? issue.message : "Unable to create a draft copy."); }
+    finally { setBusy(false); }
+  }
+  async function unpublishSlip(code: string) {
+    if (!window.confirm("Unpublish this slip? It will stop appearing publicly and stop new sales. Existing buyers keep access.")) return;
+    setBusy(true); setError(null); setNotice(null);
+    try { await post({ action: "unpublish-slip", code }); setData(await load()); setNotice("Slip unpublished. Existing buyers keep access."); }
+    catch (issue) { setError(issue instanceof Error ? issue.message : "Unable to unpublish this slip."); }
+    finally { setBusy(false); }
+  }
+  async function deleteSlip(slip: Dashboard["slips"][number]) {
+    const message = slip.buyerCount > 0
+      ? "Delete this slip from public listings? Buyer and payment records will be preserved, and existing buyers will keep access."
+      : "Delete this slip? If it has started or has fixture history, it will be archived and retained.";
+    if (!window.confirm(message)) return;
+    setBusy(true); setError(null); setNotice(null);
+    try {
+      const result = await post({ action: "delete-slip", code: slip.code }); setData(await load());
+      setNotice(result.archived === true ? "Slip archived. Existing buyer and payment records remain available." : "Slip deleted.");
+    } catch (issue) { setError(issue instanceof Error ? issue.message : "Unable to delete this slip."); }
+    finally { setBusy(false); }
+  }
 
   if (!data) return <AccountPanel title="Tipster" aria-busy={loading || undefined}><p role={loading ? "status" : "alert"}>{error ?? "Loading Tipster details…"}</p></AccountPanel>;
   const application = data.application, approved = application?.status === "approved";
@@ -124,7 +154,7 @@ export function TipsterAccount() {
     {application?.status === "pending" && <p role="status">Your application is waiting for admin review.</p>}
     {application?.status === "rejected" && <p role="alert">Application declined. {application.decisionReason ?? "You can update your details and reapply if applications are open."}</p>}
     {application?.status === "suspended" && <p role="alert">Tipster publishing is suspended. Contact support if you need help.</p>}
-    {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
+    {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice} {draftHref && <ButtonLink variant="secondary" href={draftHref}>Open draft</ButtonLink>}</p>}
     <Fine>Applications are free for now. Your payout phone and account holder details stay private and are shown only to you and authorized reviewers.</Fine>
     {application?.status !== "suspended" && <form onSubmit={submitApplication}>
       <FieldRow><TextInput name="nickname" label="Public nickname" minLength={2} maxLength={48} required defaultValue={application?.nickname ?? ""} />
@@ -140,7 +170,7 @@ export function TipsterAccount() {
 
   const earnings = data.earnings;
   return <PanelStack aria-busy={busy || undefined}>
-    {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
+    {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice} {draftHref && <ButtonLink variant="secondary" href={draftHref}>Open draft</ButtonLink>}</p>}
     <AccountPanel title={`${application.nickname ?? "Tipster"} · ID ${data.profile.id}`}>
       <Grid><div><strong>Publication allowance</strong><p>{data.allowance?.publishedToday ?? 0} of {data.allowance?.dailyLimit ?? 3} published today</p></div>
         <div><strong>Payout details</strong><p>{application.payoutProvider?.toUpperCase()} · {application.payoutPhone ? formatPhone(application.payoutPhone) : "Not set"}</p>
@@ -170,7 +200,10 @@ export function TipsterAccount() {
           <span><ButtonLink variant="quiet" href={`/en/builder?mode=manual&draft=${draft.id}`}>Edit draft</ButtonLink>
             <Button type="button" variant="quiet" disabled={busy} onClick={() => void deleteDraft(draft.id)}>Delete</Button></span></Row>)}</List>
         <List>{data.slips.map((slip) => <Row key={slip.code}><span>{slip.code} · {slip.selectionCount} selections · {slip.totalOdds == null ? "Odds unavailable" : displayMarketOddsPrice(String(slip.totalOdds))}</span>
-          <span>{slip.priceUgx === 0 ? "Free" : formatUgx(slip.priceUgx)} · {slip.status}</span></Row>)}</List>
+          <span>{slip.priceUgx === 0 ? "Free" : formatUgx(slip.priceUgx)} · {slip.status} · {slip.buyerCount} buyers
+            {slip.editable && <Button type="button" variant="quiet" disabled={busy} onClick={() => void editPublishedSlip(slip.code)}>Edit as draft</Button>}
+            {slip.status === "published" && <Button type="button" variant="quiet" disabled={busy} onClick={() => void unpublishSlip(slip.code)}>Unpublish</Button>}
+            <Button type="button" variant="quiet" disabled={busy} onClick={() => void deleteSlip(slip)}>Delete</Button></span></Row>)}</List>
         {!data.slips.length && <Muted>No published slips yet.</Muted>}</>}
       {tab === "Earnings" && <><Grid><div><strong>Pending</strong><p>{formatUgx(earnings?.pendingUgx ?? 0)}</p></div><div><strong>Available / cleared</strong><p>{formatUgx(earnings?.availableUgx ?? 0)}</p></div><div><strong>Paid out</strong><p>{formatUgx(earnings?.paidOutUgx ?? 0)}</p></div></Grid>
         <Fine>Processor fees are recorded when the provider exposes a verified fee; the current verification response does not return one.</Fine>

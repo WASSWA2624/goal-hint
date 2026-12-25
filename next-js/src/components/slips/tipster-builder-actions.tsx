@@ -13,17 +13,20 @@ import { media } from "@/styles/theme";
 import { UnderlinedTabs } from "@/components/ui/underlined-tabs";
 import { builderHref } from "@/domain/navigation";
 import { accountSectionHref } from "@/domain/account-navigation";
+import { memberAuthPath } from "@/domain/member-navigation";
 import { displayMarketOddsPrice } from "@/domain/in-play-odds";
 import { eligiblePrice, totalTipsterOdds } from "@/domain/tipster-slips";
+import { manageBetCodesAiEditorJson } from "@/domain/manage-bet-codes-ai-editor";
 import { tipsterMarketCatalogue } from "@/domain/tipster-market-catalogue";
 import type { BuiltSlip } from "@/domain/slip-builder";
 import type { SlipMarketFamily } from "@/domain/slip-markets";
 import { CriteriaPanel } from "./slip-styles";
 import type { SlipBookmakerCodeView } from "@/domain/bookmaker-codes";
 import { BookmakerLogo, SlipBookmakerCodesDialog, type GeneratedBookingCode } from "./slip-bookmaker-codes";
+import { SlipAiEditorCopyButton } from "./slip-ai-editor-copy-button";
 
 export type BuilderPick = { fixtureId: string; kickoffAt: string; homeTeam: string; awayTeam: string; competition: string;
-  marketFamily: SlipMarketFamily; outcome: string; line: number | null; oddsDecimal: string | null; probability?: number | null };
+  country?: string | null; marketFamily: SlipMarketFamily; outcome: string; line: number | null; oddsDecimal: string | null; probability?: number | null };
 
 type PublisherAccount = {
   role: "publisher";
@@ -60,7 +63,7 @@ const FooterControls = styled.div`
   > [data-control-field] { flex: 1 1 var(--gh-size-40); min-inline-size: 0; }
   > button { flex: 1 0 auto; white-space: nowrap; }
   ${media.desktop} {
-    display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto;
+    display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto auto;
     gap: var(--gh-spacing-1);
     > [data-control-field] { min-inline-size: 0; }
     > button { min-inline-size: 0; }
@@ -132,9 +135,9 @@ export function BuilderAccess({ manualSelected, children }: { manualSelected: bo
     ]} />
     {failed && <CriteriaPanel role="alert">Unable to load Tipster access.
       <Button type="button" variant="quiet" onClick={() => retry(value => value + 1)}>Retry</Button></CriteriaPanel>}
-    {!manualSelected || account?.role === "publisher" ? children : loading ? <AppLoading /> : !failed && <CriteriaPanel>
-      <h2>Manual Build is for approved Tipsters</h2><p>Continue using Auto Build, or apply for Tipster access from your account.</p>
-      <ButtonLink href="/en/account?section=tipster">Become a Tipster</ButtonLink>
+    {!manualSelected ? children : loading ? <AppLoading /> : account ? children : !failed && <CriteriaPanel>
+      <h2>Sign in to use Manual Build</h2><p>Saved slips stay private unless you have Tipster publishing access.</p>
+      <ButtonLink href={memberAuthPath("login", `${builderHref()}?mode=manual`)}>Sign in</ButtonLink>
     </CriteriaPanel>}
   </Access.Provider>;
 }
@@ -196,6 +199,10 @@ export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], ini
     return { priceUgx: price, selections: picks.map(({ fixtureId, marketFamily, outcome, line }) => ({ fixtureId, marketFamily, outcome, line })) };
   }
   const codesPayload = () => codesDirty ? { codes: bookmakerCodes.map(({ id, code }) => ({ bookmakerId: id, code })) } : {};
+  const copySlip = <SlipAiEditorCopyButton getJson={bookmaker => manageBetCodesAiEditorJson(bookmaker, picks.map(pick => ({
+    country: pick.country ?? null, league: pick.competition, homeTeam: pick.homeTeam, awayTeam: pick.awayTeam, kickoffAt: pick.kickoffAt,
+    marketFamily: pick.marketFamily, selection: pick.outcome, oddsDecimal: pick.oddsDecimal,
+  })))} />;
 
   async function submit(confirm = false) {
     if (submitting.current || !picks.length || confirm && (!publisher || publishDisabled)) return;
@@ -273,6 +280,7 @@ export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], ini
           disabled={!publisherAccount || busy}
           step={publisherAccount?.pricing.priceIncrementUgx ?? 1} value={price} onChange={event => { setPrice(Number(event.target.value) || 0); setDraftDirty(true); }} required />
         <Button type="button" variant="secondary" disabled={busy} onClick={() => setCodesOpen(true)}>Booking codes</Button>
+        {copySlip}
         <Button type="button" variant="secondary" disabled={busy || !picks.length} onClick={() => void submit()}>Save</Button>
         <Button type="button" disabled={publishDisabled} onClick={() => { setError(null); setPublishReviewOpen(true); }}>Publish</Button>
       </FooterControls>
@@ -307,6 +315,7 @@ export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], ini
       <AccountSummary data-private-slip-summary><strong>Private slip</strong><span>Only you can view this slip</span></AccountSummary>
       <FooterControls data-private-slip-controls role="region" aria-label="Private slip controls" tabIndex={0}>
         <Button type="button" variant="secondary" disabled={busy} onClick={() => setCodesOpen(true)}>Booking codes</Button>
+        {copySlip}
         <Button type="button" disabled={busy || !picks.length} onClick={() => void submit()}>Save privately</Button>
       </FooterControls>
       {bookmakerCodes.length > 0 && <FooterDetails>
@@ -332,7 +341,7 @@ function GeneratedDraft({ slip, locale }: { slip: BuiltSlip; locale: string }) {
   const initialPicks = useMemo(() => slip.selections.map(selection => ({
     fixtureId: selection.fixtureId, kickoffAt: new Date(selection.kickoffAt).toISOString(),
     homeTeam: selection.homeTeam.name ?? "Home team", awayTeam: selection.awayTeam.name ?? "Away team",
-    competition: selection.competition.name ?? "Competition", marketFamily: selection.family, outcome: selection.selection,
+    competition: selection.competition.name ?? "Competition", country: selection.competition.country, marketFamily: selection.family, outcome: selection.selection,
     line: tipsterMarketCatalogue.find(entry => entry.marketFamily === selection.family && entry.outcome === selection.selection)?.line ?? null,
     oddsDecimal: selection.odds, probability: selection.probability,
   })), [slip.selections]);

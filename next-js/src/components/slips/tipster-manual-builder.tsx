@@ -46,7 +46,7 @@ type MarketOption = { marketFamily: MarketFamily; outcome: string; odds: string 
 type FixtureOptions = { id: string; prices: MarketOption[] };
 type ManualFixtureBase = {
   fixtureId: string; kickoffAt: number | null; homeTeam: { name: string | null }; awayTeam: { name: string | null };
-  competition: { name: string | null }; forecast: MatchFeedRecord["forecast"]; cycleId: string | null;
+  competition: { name: string | null; country?: string | null }; forecast: MatchFeedRecord["forecast"]; cycleId: string | null;
 };
 type ManualFixture = ManualFixtureBase & { manualPrices: MarketOption[] };
 type InitialFeed = { data: MatchFeedResponse | null; error: null };
@@ -451,8 +451,8 @@ function ManualFixtureBrowser({ providerOdds, initialQuery, initialFeed, today, 
   </>;
 }
 
-export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", today, initialQuery, initialFeed, providerOdds = false }: {
-  draftId?: string; providerOdds?: boolean; locale?: string; today: ReportingDate; initialQuery: FeedQuery; initialFeed: InitialFeed;
+export function TipsterManualBuilder({ draftId: initialDraftId, privateSlipId: initialPrivateSlipId, locale = "en", today, initialQuery, initialFeed, providerOdds = false }: {
+  draftId?: string; privateSlipId?: string; providerOdds?: boolean; locale?: string; today: ReportingDate; initialQuery: FeedQuery; initialFeed: InitialFeed;
 }) {
   const { account, picks, setPicks, price, setPrice, draftId, setDraftId, draftDirty, setDraftDirty, draftUpdatedAt, setDraftUpdatedAt, draftCode,
     setDraftCode, bookmakerCodes, setBookmakerCodes, codesDirty, setCodesDirty, partialExclusions, setError, setNotice, busy, totalOddsLabel,
@@ -507,22 +507,24 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
   useEffect(() => () => marketRequest.current?.abort(), []);
 
   useEffect(() => {
-    if (!initialDraftId) return;
+    if (!initialDraftId && !initialPrivateSlipId) return;
     let active = true;
-    fetch(`/api/account/tipster?scope=draft&id=${encodeURIComponent(initialDraftId)}`, { cache: "no-store" }).then(async response => {
+    const endpoint = initialPrivateSlipId ? `/api/account/private-slips?id=${encodeURIComponent(initialPrivateSlipId)}`
+      : `/api/account/tipster?scope=draft&id=${encodeURIComponent(initialDraftId!)}`;
+    fetch(endpoint, { cache: "no-store" }).then(async response => {
       if (!response.ok) throw new Error("This draft is unavailable.");
-      return response.json() as Promise<{ id: string; code: string; priceUgx: number; updatedAt: string; selections: Pick[]; codes?: SlipBookmakerCodeView[] }>;
+      return response.json() as Promise<{ id: string; code?: string | null; priceUgx?: number; updatedAt: string; selections: Pick[]; codes?: SlipBookmakerCodeView[] }>;
     }).then(value => { if (active) { const savedAt = Date.parse(value.updatedAt);
-      setDraftId(value.id); setDraftCode(value.code); setDraftUpdatedAt(Number.isFinite(savedAt) ? savedAt : null);
-      setPrice(value.priceUgx); setPicks(value.selections); setBookmakerCodes(value.codes ?? []); setDraftDirty(false); } })
+      setDraftId(value.id); setDraftCode(value.code ?? null); setDraftUpdatedAt(Number.isFinite(savedAt) ? savedAt : null);
+      setPrice(value.priceUgx ?? 0); setPicks(value.selections); setBookmakerCodes(value.codes ?? []); setDraftDirty(false); } })
       .catch(issue => { if (active) setError(friendlyError(issue, "Unable to open this draft.")); });
     return () => { active = false; };
-  }, [initialDraftId, setBookmakerCodes, setDraftCode, setDraftDirty, setDraftId, setDraftUpdatedAt, setError, setPicks, setPrice]);
+  }, [initialDraftId, initialPrivateSlipId, setBookmakerCodes, setDraftCode, setDraftDirty, setDraftId, setDraftUpdatedAt, setError, setPicks, setPrice]);
 
   const profileId = account.profile?.id ?? "private";
   // Keep the editable slip through mode switches and match-detail navigation in this tab.
   useEffect(() => {
-    if (initialDraftId) return;
+    if (initialDraftId || initialPrivateSlipId) return;
     let active = true;
     queueMicrotask(() => {
       if (!active) return;
@@ -550,7 +552,7 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
       setSessionKey(key);
     });
     return () => { active = false; };
-  }, [profileId, initialDraftId, setBookmakerCodes, setCodesDirty, setDraftCode, setDraftDirty, setDraftId, setDraftUpdatedAt, setPicks, setPrice]);
+  }, [profileId, initialDraftId, initialPrivateSlipId, setBookmakerCodes, setCodesDirty, setDraftCode, setDraftDirty, setDraftId, setDraftUpdatedAt, setPicks, setPrice]);
 
   useEffect(() => {
     if (!sessionKey) return;
@@ -587,7 +589,7 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
     const pick: Pick = { fixtureId: editor.fixtureId,
       kickoffAt: editor.kickoffAt === null ? "" : new Date(editor.kickoffAt).toISOString(),
       homeTeam: editor.homeTeam.name ?? "Home team", awayTeam: editor.awayTeam.name ?? "Away team",
-      competition: editor.competition.name ?? "Competition", marketFamily: choice.marketFamily, outcome: choice.outcome,
+      competition: editor.competition.name ?? "Competition", country: editor.competition.country ?? null, marketFamily: choice.marketFamily, outcome: choice.outcome,
       line: choice.line ?? null, oddsDecimal: choice.odds, probability: choice.probability ?? null };
     setError(null); setPicks(current => current.some(existing => existing.fixtureId === pick.fixtureId)
       ? current.map(existing => existing.fixtureId === pick.fixtureId ? pick : existing) : [...current, pick]);
@@ -597,7 +599,7 @@ export function TipsterManualBuilder({ draftId: initialDraftId, locale = "en", t
   function openChange(pick: Pick) {
     const fixture = fixturesById.get(pick.fixtureId);
     void openMarketPicker(fixture ?? { fixtureId: pick.fixtureId, kickoffAt: Date.parse(pick.kickoffAt) || null,
-      homeTeam: { name: pick.homeTeam }, awayTeam: { name: pick.awayTeam }, competition: { name: pick.competition },
+      homeTeam: { name: pick.homeTeam }, awayTeam: { name: pick.awayTeam }, competition: { name: pick.competition, country: pick.country ?? null },
       forecast: null, cycleId: null });
   }
 

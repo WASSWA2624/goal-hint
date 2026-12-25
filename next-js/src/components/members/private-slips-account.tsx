@@ -3,12 +3,15 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import styled from "styled-components";
 import { AccountPanel, AccountSectionActions } from "./account-workspace";
-import { Button } from "@/components/ui/controls";
+import { Button, ButtonLink } from "@/components/ui/controls";
 import { CriteriaDialog, CriteriaDialogTitle } from "@/components/ui/criteria-dialog";
 import { SlipBookmakerCodesDialog, type GeneratedBookingCode } from "@/components/slips/slip-bookmaker-codes";
 import type { BuilderPick } from "@/components/slips/tipster-builder-actions";
 import type { SlipBookmakerCodeView, BookmakerOption } from "@/domain/bookmaker-codes";
 import { totalTipsterOdds } from "@/domain/tipster-slips";
+import { builderHref } from "@/domain/navigation";
+import { manageBetCodesAiEditorJson } from "@/domain/manage-bet-codes-ai-editor";
+import { SlipAiEditorCopyButton } from "@/components/slips/slip-ai-editor-copy-button";
 
 type PrivateSlip = Readonly<{
   id: string; createdAt: string; updatedAt: string; selectionCount: number; selections: BuilderPick[];
@@ -144,6 +147,11 @@ export function PrivateSlipsAccount({ locale }: { locale: string }) {
               </li>;
             })}</Picks>}
           <AccountSectionActions>
+            {!slip.unavailable && <ButtonLink variant="secondary" href={`${builderHref(locale)}?mode=manual&privateSlip=${encodeURIComponent(slip.id)}`}>Edit slip</ButtonLink>}
+            {!slip.unavailable && <SlipAiEditorCopyButton getJson={bookmaker => manageBetCodesAiEditorJson(bookmaker, slip.selections.map(selection => ({
+              country: selection.country ?? null, league: selection.competition, homeTeam: selection.homeTeam, awayTeam: selection.awayTeam,
+              kickoffAt: selection.kickoffAt, marketFamily: selection.marketFamily, selection: selection.outcome, oddsDecimal: selection.oddsDecimal,
+            })))} />}
             <Button type="button" variant="secondary" disabled={!!busyId || slip.unavailable} onClick={() => {
               setError(null); setExclusions(current => { const next = { ...current }; delete next[slip.id]; return next; }); setEditing(slip);
             }}>Booking codes</Button>

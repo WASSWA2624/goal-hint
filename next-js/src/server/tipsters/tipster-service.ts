@@ -240,7 +240,7 @@ async function approvedProfile(tx: Tx, accountId: string, lock = false, administ
 type FixtureForPick = {
   id: string; kickoff: Date | null; status: string; regulationHome: number | null; regulationAway: number | null; regulationVerifiedAt: Date | null;
   homeTeam: { name: string | null }; awayTeam: { name: string | null };
-  season: { competition: { name: string | null } };
+  season: { competition: { name: string | null; country: string | null } };
 };
 
 async function fixturesForDraft(tx: Tx, draft: TipsterDraft, now: Date, forPublication: boolean) {
@@ -248,7 +248,7 @@ async function fixturesForDraft(tx: Tx, draft: TipsterDraft, now: Date, forPubli
   const fixtures = await tx.footballFixture.findMany({ where: { id: { in: ids } }, select: {
     id: true, kickoff: true, status: true, regulationHome: true, regulationAway: true, regulationVerifiedAt: true,
     homeTeam: { select: { name: true } }, awayTeam: { select: { name: true } },
-    season: { select: { competition: { select: { name: true } } } },
+    season: { select: { competition: { select: { name: true, country: true } } } },
   } });
   const byId = new Map(fixtures.map((fixture) => [fixture.id, fixture as FixtureForPick]));
   if (fixtures.length !== ids.length) throw new TipsterError("fixture-unavailable", "One or more fixtures are no longer available.");
@@ -262,6 +262,7 @@ async function fixturesForDraft(tx: Tx, draft: TipsterDraft, now: Date, forPubli
     return {
       fixtureId: fixture.id, kickoffAt: fixture.kickoff, homeTeam: fixture.homeTeam.name?.trim() || "Home team",
       awayTeam: fixture.awayTeam.name?.trim() || "Away team", competition: fixture.season.competition.name?.trim() || "Competition",
+      country: fixture.season.competition.country,
       marketFamily: selection.marketFamily, outcome: selection.outcome,
       line: tipsterMarketCatalogue.find(entry => entry.marketFamily === selection.marketFamily && entry.outcome === selection.outcome)?.line ?? null,
       oddsDecimal: price,
@@ -613,7 +614,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
           { season: { competition: { nameSearch: { contains: term.toLocaleLowerCase("en") } } } }] }),
       }, orderBy: [{ kickoff: "asc" }, { id: "asc" }], take: Math.min(Math.max(limit, 1), 30), select: {
         id: true, kickoff: true, homeTeam: { select: { name: true } }, awayTeam: { select: { name: true } },
-        season: { select: { competition: { select: { name: true } } } },
+        season: { select: { competition: { select: { name: true, country: true } } } },
       } });
       const prices = await tipsterQuotes(tx, fixtures.map(fixture => ({ fixtureId: fixture.id, kickoffAt: fixture.kickoff?.getTime() ?? null })), at.getTime());
       let reference = typeof requestedReference === "object" ? requestedReference : undefined;
@@ -629,6 +630,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       return fixtures.map((fixture) => ({ id: fixture.id, kickoff: fixture.kickoff?.toISOString() ?? null,
         home: fixture.homeTeam.name ?? "Home team", away: fixture.awayTeam.name ?? "Away team",
         competition: fixture.season.competition.name ?? "Competition",
+        country: fixture.season.competition.country,
         prices: tipsterMarketCatalogue.map(({ marketFamily, outcome, line }) => ({ marketFamily, outcome, line,
           odds: prices.get(fixture.id)?.get(marketFamily + ":" + outcome) ?? null,
           ...(estimates?.get(marketFamily + ":" + outcome) ?? { probability: null, confidence: null }) })),
@@ -704,6 +706,28 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
             ...selection, kickoffAt: selection.kickoffAt.toISOString() })), codes, unavailable });
       }
       return slips;
+    });
+  }
+
+  async function readPrivateSlip(member: MemberIdentity, id: string) {
+    if (member.blocked) throw new TipsterError("not-approved", "This account cannot manage private slips.");
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(id)) throw new TipsterError("not-found", "Private slip not found.");
+    return database.query(async tx => {
+      const row = await tx.memberPrivateSlip.findFirst({ where: { id, accountId: member.accountId },
+        select: { id: true, draftJson: true, updatedAt: true } });
+      if (!row) throw new TipsterError("not-found", "Private slip not found.");
+      const parsed = tipsterDraftSchema.safeParse(row.draftJson);
+      if (!parsed.success) throw new TipsterError("invalid-draft", "This private slip cannot be edited.");
+      const at = await atFromDatabase(tx);
+      const codes = await slipBookmakerCodes(tx, { kind: "private", id: row.id });
+      try {
+        const { selections } = await fixturesForDraft(tx, parsed.data, at, false);
+        return { id: row.id, code: null, priceUgx: 0, updatedAt: row.updatedAt.toISOString(),
+          selections: selections.map(item => ({ ...item, kickoffAt: item.kickoffAt.toISOString() })), codes };
+      } catch (error) {
+        if (!(error instanceof TipsterError)) throw error;
+        throw new TipsterError("fixture-unavailable", "Some saved fixture details are no longer available; edit is unavailable.");
+      }
     });
   }
 
@@ -1406,6 +1430,68 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     });
   }
 
+  async function forkPublishedSlip(member: MemberIdentity, code: string, administrator = false) {
+    return database.transaction(async tx => {
+      const profile = await approvedProfile(tx, member.accountId, true, administrator);
+      await tx.$queryRaw`SELECT id FROM TipsterSlip WHERE code=${code} AND profileId=${profile.id} FOR UPDATE`;
+      const source = await tx.tipsterSlip.findFirst({ where: { code, profileId: profile.id, publication: { isNot: null },
+        OR: [{ status: "published" }, { status: "hidden", moderatedAt: null }] }, select: { id: true, draftJson: true } });
+      if (!source) throw new TipsterError("not-found", "This published slip cannot be edited from this account.");
+      const parsed = tipsterDraftSchema.safeParse(source.draftJson);
+      if (!parsed.success) throw new TipsterError("invalid-draft", "The original slip cannot be copied into a draft.");
+      const at = await atFromDatabase(tx), id = randomUUID(), draftCode = slipCode();
+      const draft = await tx.tipsterSlip.create({ data: { id, profileId: profile.id, code: draftCode, status: "draft",
+        draftJson: parsed.data as unknown as Prisma.InputJsonValue, createdAt: at, updatedAt: at } });
+      await audit(tx, member.accountId, member.accountId, "published-slip-copied-to-draft", source.id,
+        { sourceCode: code, draftCode }, at);
+      return { id: draft.id, code: draft.code, updatedAt: draft.updatedAt.toISOString() };
+    }, { isolationLevel: "ReadCommitted" });
+  }
+
+  async function unpublishOwnedSlip(member: MemberIdentity, code: string, administrator = false) {
+    return database.transaction(async tx => {
+      const profile = await approvedProfile(tx, member.accountId, true, administrator);
+      await tx.$queryRaw`SELECT id FROM TipsterSlip WHERE code=${code} AND profileId=${profile.id} FOR UPDATE`;
+      const slip = await tx.tipsterSlip.findFirst({ where: { code, profileId: profile.id, status: "published", publication: { isNot: null } },
+        select: { id: true, status: true } });
+      if (!slip) throw new TipsterError("not-found", "Published slip not found.");
+      const at = await atFromDatabase(tx);
+      await tx.tipsterSlip.update({ where: { id: slip.id }, data: { status: "hidden", updatedAt: at } });
+      await audit(tx, member.accountId, member.accountId, "slip-unpublished", slip.id, { code, preservedBuyerAccess: true }, at);
+      return { code, status: "hidden", preservedBuyerAccess: true };
+    }, { isolationLevel: "ReadCommitted" });
+  }
+
+  async function deleteOwnedSlip(member: MemberIdentity, code: string, administrator = false) {
+    const profile = await database.query(tx => approvedProfile(tx, member.accountId, false, administrator));
+    const owned = await database.query(tx => tx.tipsterSlip.findFirst({ where: { code, profileId: profile.id }, select: { id: true, status: true, moderatedAt: true,
+      publication: { select: { slipId: true } } } }));
+    if (!owned) throw new TipsterError("not-found", "Slip not found.");
+    if (!owned.publication) {
+      await deleteDraft(member, owned.id, administrator);
+      return { code, deleted: true, archived: false };
+    }
+    if (!owned.moderatedAt) {
+      try {
+        await eraseSlip(member.accountId, code, "Owner deleted slip.");
+        return { code, deleted: true, archived: false };
+      } catch (error) {
+        if (!TipsterError.is(error) || error.code !== "invalid-transition") throw error;
+      }
+    }
+    return database.transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM TipsterSlip WHERE code=${code} AND profileId=${profile.id} FOR UPDATE`;
+      const slip = await tx.tipsterSlip.findFirst({ where: { code, profileId: profile.id, publication: { isNot: null } },
+        select: { id: true, status: true } });
+      if (!slip) throw new TipsterError("not-found", "Slip not found.");
+      const at = await atFromDatabase(tx);
+      if (slip.status === "published") await tx.tipsterSlip.update({ where: { id: slip.id }, data: { status: "hidden", updatedAt: at } });
+      await audit(tx, member.accountId, member.accountId, "slip-archived", slip.id,
+        { code, preservedBuyerAccess: true, reason: "Buyer records or fixture history require retention." }, at);
+      return { code, deleted: true, archived: true, status: "hidden", preservedBuyerAccess: true };
+    }, { isolationLevel: "ReadCommitted" });
+  }
+
   async function dashboard(member: MemberIdentity, administrator = false) {
     return database.transaction(async (tx) => {
       if (administrator) await approvedProfile(tx, member.accountId, false, true);
@@ -1439,7 +1525,8 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
         tx.tipsterSlip.findMany({ where: { profileId: profile.id, status: "draft" }, orderBy: { updatedAt: "desc" }, take: 20,
           select: { id: true, code: true, updatedAt: true, draftJson: true } }),
         tx.tipsterSlip.findMany({ where: { profileId: profile.id, publication: { isNot: null } }, orderBy: { publication: { publishedAt: "desc" } }, take: 40,
-          select: { id: true, code: true, status: true, publication: { select: { priceUgx: true, totalOdds: true, selectionCount: true, publishedAt: true } } } }),
+          select: { id: true, code: true, status: true, moderatedAt: true, _count: { select: { purchases: true } },
+            publication: { select: { priceUgx: true, totalOdds: true, selectionCount: true, publishedAt: true } } } }),
         tx.tipsterLedgerEntry.findMany({ where: { profileId: profile.id }, orderBy: { createdAt: "desc" }, take: 100,
           select: { id: true, purchaseId: true, payoutId: true, kind: true, bucket: true, amountUgx: true, feeUgx: true, createdAt: true } }),
       ]);
@@ -1451,7 +1538,8 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
           payoutVerifiedAt: profile.application.payoutVerifiedAt?.toISOString() ?? null },
         profile: { id: publicTipsterId(profile.publicIdentity) },
         drafts: drafts.map(({ id, code, updatedAt }) => ({ id, code, updatedAt: updatedAt.toISOString() })),
-        slips: published.map(({ code, status, publication }) => ({ code, status, priceUgx: publication?.priceUgx ?? 0,
+        slips: published.map(({ code, status, moderatedAt, _count, publication }) => ({ code, status, editable: !moderatedAt,
+          buyerCount: _count.purchases, priceUgx: publication?.priceUgx ?? 0,
           totalOdds: publication?.totalOdds == null ? null : Number(publication.totalOdds), selectionCount: publication?.selectionCount ?? 0,
           publishedAt: publication?.publishedAt.toISOString() ?? null })),
         earnings: { pendingUgx: sums.pending ?? 0, availableUgx: Math.max(0, (sums.available ?? 0) - reserved), paidOutUgx: sums["paid-out"] ?? 0,
@@ -1560,6 +1648,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
   }
 
   return Object.freeze({ submitApplication, readApplication, readAdminApplications, reviewApplication, searchFixtures, searchBookmakers, manageBookmakerCodes, generateBookingCode,
-    saveDraft, savePrivateSlip, privateSlips, deletePrivateSlip, readDraft, publishDraft, deleteDraft, builderAccess, publicFeed, readSlip, purchasedSlips, paymentOptions, purchaseSlip, checkPurchase, reconcileFlutterwave, reconcileShulekeeper, dashboard, requestPayout, reviewPayout,
-    readAdminPayouts, readSettings, moderateSlip, updateSettings, hasPublicId, readAdminDetail, readAdminSlips, setProfileControl, eraseSlips, deleteProfile });
+    saveDraft, savePrivateSlip, privateSlips, readPrivateSlip, deletePrivateSlip, readDraft, publishDraft, deleteDraft, builderAccess, publicFeed, readSlip, purchasedSlips, paymentOptions, purchaseSlip, checkPurchase, reconcileFlutterwave, reconcileShulekeeper, dashboard, requestPayout, reviewPayout,
+    readAdminPayouts, readSettings, moderateSlip, updateSettings, hasPublicId, readAdminDetail, readAdminSlips, setProfileControl, eraseSlips, deleteProfile,
+    forkPublishedSlip, unpublishOwnedSlip, deleteOwnedSlip });
 }

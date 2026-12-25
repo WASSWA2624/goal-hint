@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import styled from "styled-components";
 import { Button, ButtonLink, TextInput, TextLink } from "@/components/ui/controls";
 import { CriteriaDialog } from "@/components/ui/criteria-dialog";
@@ -32,7 +32,6 @@ import { SlipMatchNumber } from "./slip-match-number";
 import { useRefreshedSlipMatchStates } from "./slip-match-refresh";
 import { BrandMark } from "@/components/ui/brand";
 import { media } from "@/styles/theme";
-import { getAdminSessionSnapshot, getServerAdminSessionSnapshot, subscribeMemberSession } from "@/components/members/member-session";
 import { manageBetCodesAiEditorJson } from "@/domain/manage-bet-codes-ai-editor";
 import { SlipAiEditorCopyButton } from "./slip-ai-editor-copy-button";
 
@@ -107,7 +106,6 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
   slip: TipsterCardData; locale: string; signedIn: boolean; onRefresh: () => void; ordinary?: boolean; target?: boolean; restoreOpen?: boolean; onToggle?: (code: string, open: boolean) => void;
 }) {
   const desktop = useDesktopLayout();
-  const administrator = useSyncExternalStore(subscribeMemberSession, getAdminSessionSnapshot, getServerAdminSessionSnapshot);
   const [detail, setDetail] = useState<Detail | null>(null), [expanded, setExpanded] = useState(restoreOpen || target);
   const [payment, setPayment] = useState(false), [codes, setCodes] = useState<"copy" | "manage" | null>(null);
   const [startingNewPayment, setStartingNewPayment] = useState(false);
@@ -243,18 +241,24 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
     ? <GoalHintCodeAction id={card.goalHintId} locale={locale} admin={card.codeAdmin === true} compact={desktop}
       {...(slip.goalHintSlip ? { slip: slip.goalHintSlip } : {})}
       onPartial={exclusions => setPartialExclusions(Object.fromEntries(exclusions.map(item => [item.fixtureId, item.reason])))} /> : null;
-  const copyAction = administrator && desktop && !systemGenerated && !card.locked && card.canManageCodes
+  const copyAction = signedIn && !card.locked
     ? <SlipAiEditorCopyButton getJson={async bookmaker => {
+      if (systemGenerated && slip.goalHintSlip?.selections.length) return manageBetCodesAiEditorJson(bookmaker,
+        slip.goalHintSlip.selections.map(selection => ({ country: selection.competition.country, league: selection.competition.name ?? "Competition",
+          homeTeam: selection.homeTeam.name ?? "Home team", awayTeam: selection.awayTeam.name ?? "Away team",
+          kickoffAt: new Date(selection.kickoffAt).toISOString(), marketFamily: selection.family,
+          selection: selection.selection, oddsDecimal: selection.odds })));
       const fresh = detail?.selections?.length ? detail : await loadDetail();
-      if (!fresh?.selections?.length) throw new Error("Slip selections are unavailable.");
-      return manageBetCodesAiEditorJson(bookmaker, fresh.selections.map(selection => ({
+      const selections = fresh?.selections;
+      if (!selections?.length) throw new Error("Slip selections are unavailable.");
+      return manageBetCodesAiEditorJson(bookmaker, selections.map(selection => ({
         country: selection.competitionCountry, league: selection.competition,
         homeTeam: selection.homeTeam, awayTeam: selection.awayTeam, kickoffAt: selection.kickoffAt,
         marketFamily: selection.marketFamily, selection: selection.outcome, oddsDecimal: selection.oddsDecimal,
       })));
     }} /> : null;
-  const mobileAfterMetadata = codeAction ?? (bookingAction || accessAction || error && !payment
-    ? <Actions>{bookingAction ?? accessAction}{error && !payment && <small role="alert">{error}</small>}</Actions> : null);
+  const mobileAfterMetadata = codeAction || copyAction || bookingAction || accessAction || error && !payment
+    ? <Actions>{codeAction}{copyAction}{bookingAction}{accessAction}{error && !payment && <small role="alert">{error}</small>}</Actions> : null;
   const desktopAfterMetadata = accessAction || error && !payment
     ? <Actions>{accessAction}{error && !payment && <small role="alert">{error}</small>}</Actions> : null;
   return <>
@@ -265,7 +269,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
       collapsible={!card.locked || systemGenerated && !!card.preview?.length} expanded={expanded}
       ordinaryTipster={ordinary}
       onExpandedChange={toggle} headerAction={card.shareable ? <SlipShareAction publicHref={shareHref} locale={locale} iconOnly={!desktop} /> : null}
-      desktopHeaderAction={desktop ? codeAction ?? (copyAction ? <>{copyAction}{bookingAction}</> : bookingAction) : undefined}
+      desktopHeaderAction={desktop ? <>{copyAction}{codeAction}{bookingAction}</> : undefined}
       leadingContent={<Header>{systemGenerated ? <SystemIdentity data-slip-source-identity><BrandMark alt="" /><strong>Goal Hint</strong></SystemIdentity>
         : <TipsterIdentity data-slip-source-identity><UserIcon aria-hidden="true" />
           <span data-tipster-code>{card.tipsterCode}</span><span data-tipster-id-separator aria-hidden="true">–</span>

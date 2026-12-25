@@ -99,8 +99,9 @@ save or publish through the approved-owner service.
 
 ## Manual publication
 
-`/en/builder` shows both tabs and opens Auto Build by default. Approved tipsters and
-allowlisted administrators can edit a slip at `/en/builder?mode=manual`. On first
+`/en/builder` shows both tabs and opens Auto Build by default. Registered members can
+edit a slip at `/en/builder?mode=manual`; ordinary accounts save private slips, while
+approved tipsters and allowlisted administrators can save drafts for publication. On first
 administrator builder or Tipster-account access, the server provisions an approved
 Tipster application/profile and public ID for that administrator; no separate Tipster
 application is required. Administrators can also save, publish and delete their own
@@ -111,9 +112,10 @@ Approved tipsters can also save or publish one generated Auto Build slip through
 same draft, code and confirmation controls. `GET /api/account/tipster?scope=builder`
 returns the public profile ID, publication availability, shared daily allowance and
 pricing for an approved Tipster or authorized administrator. Other eligible accounts
-receive `{ role: "private", profile: null }`. Manual fixture search and draft operations require current
-Tipster approval or current administrator authorization. Fixture browsing uses the shared Matches
-feed for scheduled future fixtures. Supported picks use the existing regulation
+receive `{ role: "private", profile: null }`. Fixture search requires a signed-in,
+unblocked account; Tipster draft and publication operations require current Tipster
+approval or current administrator authorization. Regular member draft operations use
+the separate private-slip API. Fixture browsing uses the shared Matches feed for scheduled future fixtures. Supported picks use the existing regulation
 settlement definitions for result, double chance, match and team goals, BTTS and
 the supported result/total and double-chance/total combinations. One outcome
 per fixture is enforced. The [price reader](../next-js/src/server/tipsters/tipster-prices.ts)
@@ -132,9 +134,13 @@ verified member; the route rejects publish and sell actions. `POST
 checking that same account ownership. The private records and their bookmaker codes
 are not `TipsterSlip` rows, so they do not appear in public or tipster listings and
 cannot be shared, published or purchased. No Tipster application or profile is created for this workflow.
-Account → My private slips shows the latest 50 slips and lets the owner manage codes
-or delete a slip. The corrected `20261225133000_member_private_slips` migration and private-slip workflow are deployed
-to staging and production. Owner-scoped reads and writes remain enforced by the
+Account → My private slips shows the latest 50 slips and lets the owner manage codes,
+reopen an available slip in Manual Build, copy its exact picks to the AI Editor, or
+delete it. `GET /api/account/private-slips?id={id}` checks the verified member account
+and returns only that owner's current fixture-backed draft. Booking-code edits and
+deletion remain owner-scoped. The corrected `20261225133000_member_private_slips`
+migration and earlier private-slip workflow are deployed to staging and production;
+the editor and copy additions are source changes until this rollout is recorded. Owner-scoped reads and writes remain enforced by the
 member service. [Private API](../next-js/src/app/api/account/private-slips/route.ts),
 [owner checks](../next-js/src/server/tipsters/tipster-service.ts).
 
@@ -152,9 +158,14 @@ this lookup to infer private picks.
 Draft JSON is mutable and can be edited or deleted by its creator. Publication
 creates an append-only `TipsterSlipPublication` and immutable ordered
 `TipsterSlipSelection` rows with a copied team, competition, kickoff, market,
-outcome, price and price amount. A published slip cannot be deleted or edited.
-Owner moderation can hide or suspend it while preserving confirmed buyer
-access. The default allowance is three publications per Africa/Kampala day;
+outcome, price and price amount. Editing a published slip creates a separate draft
+from the original draft JSON and leaves the immutable publication intact.
+Unpublishing changes its public status to hidden, which blocks public access and
+new sales while confirmed buyers retain access. Deletion removes a published row
+only when it has no purchase records and every fixture remains eligible; otherwise
+it archives the slip as hidden and retains buyer, payment and settlement records.
+These owner actions are account-scoped and audited. Owner moderation can hide or
+suspend a slip while preserving confirmed buyer access. The default allowance is three publications per Africa/Kampala day;
 the profile lock prevents concurrent requests from bypassing the cap.
 
 Manual Build reuses the Matches card, search, filters and pagination. It

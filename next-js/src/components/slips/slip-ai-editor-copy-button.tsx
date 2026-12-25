@@ -1,68 +1,89 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import styled from "styled-components";
 import { CriteriaDialog, CriteriaDialogButton } from "@/components/ui/criteria-dialog";
-import { Button, SelectInput } from "@/components/ui/controls";
-import { visuallyHidden } from "@/components/admin/desk-styles";
+import { Button } from "@/components/ui/controls";
+import { SearchBar } from "@/components/ui/search-bar";
+import { Inline } from "@/components/ui/layout";
+import type { BookmakerOption } from "@/domain/bookmaker-codes";
 import type { ManageBetCodesAiEditorBookmaker } from "@/domain/manage-bet-codes-ai-editor";
+import { BookmakerLogo } from "./slip-bookmaker-codes";
 
-const Status = styled.span`${visuallyHidden}`;
-type BookmakerChoice = ManageBetCodesAiEditorBookmaker & { countries: readonly string[]; global: boolean };
+type BookmakerChoice = BookmakerOption & ManageBetCodesAiEditorBookmaker & { countries: readonly string[]; global: boolean };
+const Choices = styled.ul`
+  display: grid; gap: var(--gh-spacing-1); max-block-size: min(52dvh, var(--gh-size-80)); overflow-y: auto;
+  list-style: none; padding: 0; margin: 0; min-inline-size: 0;
+`;
+const Choice = styled.button`
+  display: flex; align-items: center; gap: var(--gh-spacing-2); inline-size: 100%; min-inline-size: 0;
+  padding: var(--gh-spacing-1_5); border: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};
+  border-radius: ${({ theme }) => theme.radius.control}; color: ${({ theme }) => theme.color.text};
+  background: ${({ theme }) => theme.color.surface}; text-align: start; cursor: pointer;
+  &[aria-pressed="true"] { border-color: ${({ theme }) => theme.color.link}; background: ${({ theme }) => theme.color.selection.background}; }
+  > span:last-child { display: grid; gap: var(--gh-spacing-0_25); min-inline-size: 0; overflow-wrap: anywhere; }
+  small { color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-caption); }
+`;
 
 export function SlipAiEditorCopyButton({ getJson }: { getJson: (bookmaker: ManageBetCodesAiEditorBookmaker) => string | Promise<string> }) {
   const [open, setOpen] = useState(false), [loading, setLoading] = useState(false), [busy, setBusy] = useState(false);
-  const [options, setOptions] = useState<BookmakerChoice[]>([]), [selected, setSelected] = useState(""), [copied, setCopied] = useState(false);
-  const [error, setError] = useState(""), id = useId();
+  const [options, setOptions] = useState<BookmakerChoice[]>([]), [selected, setSelected] = useState(""), [search, setSearch] = useState("");
+  const [copied, setCopied] = useState(false), [error, setError] = useState("");
+  const copyLock = useRef(false), id = useId();
+  const shown = options.filter(item => `${item.name} ${item.key} ${item.countries.join(" ")}`.toLocaleLowerCase("en").includes(search.trim().toLocaleLowerCase("en")));
+  const countryNames = new Intl.DisplayNames(["en"], { type: "region" });
 
   async function openDialog() {
     if (loading || busy) return;
-    setError(""); setOpen(true);
+    setError(""); setCopied(false); setOpen(true);
     if (options.length) return;
     setLoading(true);
     try {
-      const response = await fetch("/api/admin/bookmakers?catalog=manage-bet-codes", { cache: "no-store" });
+      const response = await fetch("/api/bookmakers/options?purpose=slip-copy", { cache: "no-store" });
       const result = await response.json() as { items?: BookmakerChoice[]; message?: string };
       if (!response.ok) throw new Error(result.message ?? "ManageBetCodes bookmakers are unavailable.");
       const items = Array.isArray(result.items) ? result.items : [];
-      const preferred = items.find(item => /betpawa/iu.test(`${item.key} ${item.name}`));
-      setOptions(items); setSelected(preferred?.key ?? "");
-      if (!items.length) setError("No active bookmakers support booking code generation.");
-      else if (!preferred) setError("BetPawa is not available in the current API catalog. Select another bookmaker.");
+      setOptions(items);
+      const preferred = items.find(item => item.key === "betpawa");
+      setSelected(preferred?.id ?? items[0]?.id ?? "");
+      if (!items.length) setError("No active bookmakers support booking code generation in your country.");
     } catch (issue) { setError(issue instanceof Error ? issue.message : "ManageBetCodes bookmakers are unavailable."); }
     finally { setLoading(false); }
   }
 
   async function copy() {
-    if (busy || loading) return;
-    const bookmaker = options.find(item => item.key === selected);
-    if (!bookmaker) { setError("Select a bookmaker."); return; }
-    setBusy(true); setError("");
+    if (copyLock.current || loading) return;
+    const bookmaker = options.find(item => item.id === selected);
+    if (!bookmaker?.key) { setError("Select a bookmaker."); return; }
+    copyLock.current = true; setBusy(true); setError("");
     try {
       const json = await getJson({ key: bookmaker.key, name: bookmaker.name });
       if (!json || !navigator.clipboard?.writeText) throw new Error("Clipboard access is unavailable.");
       await navigator.clipboard.writeText(json);
       setCopied(true); setOpen(false);
     } catch (issue) { setError(issue instanceof Error ? issue.message : "Unable to copy slip JSON."); }
-    finally { setBusy(false); }
+    finally { copyLock.current = false; setBusy(false); }
   }
 
   return <>
-    <Button type="button" variant="secondary" disabled={busy || loading} title="Copy slip JSON for the Manage Bet Codes AI Editor" onClick={() => void openDialog()}>
+    <Button type="button" variant="secondary" disabled={busy || loading} title="Copy this slip for the Manage Bet Codes AI Editor" onClick={() => void openDialog()}>
       {busy || loading ? "Loading…" : copied ? "Copied" : "Copy Slip"}
     </Button>
-    {copied && <Status role="status" aria-live="polite">Slip JSON copied.</Status>}
     <CriteriaDialog id={id} title="Copy slip for AI Editor" open={open} closeLabel="Close bookmaker selection" onCancel={() => setOpen(false)}
       busy={loading || busy} footer={<><CriteriaDialogButton type="button" variant="secondary" disabled={loading || busy} onClick={() => setOpen(false)}>Cancel</CriteriaDialogButton>
         <CriteriaDialogButton type="button" disabled={loading || busy || !selected} onClick={() => void copy()}>Copy Slip</CriteriaDialogButton></>}>
-      {loading ? <p role="status">Loading bookmakers…</p> : options.length > 0 && <SelectInput label="Bookmaker" value={selected}
-        onChange={event => setSelected(event.currentTarget.value)}>
-        <option value="">Select a bookmaker</option>
-        {options.map(option => <option key={option.key} value={option.key}>
-          {option.name} · {option.global ? "Global" : option.countries.join(", ")}
-        </option>)}
-      </SelectInput>}
+      {loading ? <p role="status">Loading bookmakers…</p> : options.length > 0 && <>
+        <SearchBar label="Search bookmakers" value={search} onChange={event => setSearch(event.currentTarget.value)} />
+        <Choices aria-label="Available bookmakers">
+          {shown.map(option => <li key={option.id}><Choice type="button" aria-pressed={selected === option.id} onClick={() => setSelected(option.id)}>
+            <BookmakerLogo bookmaker={option} />
+            <span><strong>{option.name}</strong><small>{option.global ? "Global" : option.countries.map(code => countryNames.of(code) ?? code).join(", ")}</small></span>
+          </Choice></li>)}
+        </Choices>
+        {!shown.length && <p role="status">No matching bookmakers.</p>}
+      </>}
       {error && <p role="alert">{error}</p>}
+      {selected && shown.length > 0 && <Inline><small>{options.find(item => item.id === selected)?.name} selected</small></Inline>}
     </CriteriaDialog>
   </>;
 }
