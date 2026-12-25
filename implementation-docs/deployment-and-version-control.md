@@ -1,5 +1,34 @@
 # Deployment and version control
 
+## 25 December Independent Best Slips generation release
+
+The web release for commit `a5fdfafb08df5bde0c11f83064f3b7aa0145d09f` is
+active in staging and production with Next build `VxXZ4uNku0mSQ-etE-GTe`. Both
+promotions used the same 54,413,548-byte commit-specific archive, SHA-256
+`e6af756e15bf172f26a714082c9ab0150e6571e9e0aa25c18cf80f4573fa2f5d`. The
+previews showed 35 added, 301 changed and 35 obsolete files. Both hosts
+verified the 115-entry migration ledger; the migration inventory was unchanged
+and no migrations were applied. Windows denied replacing the default generated
+ZIP, so the verified commit-specific archive was used for both promotions.
+
+Staging `/en/slips` and its Best Slips API returned successfully with the
+expected empty fixture feed. `/en/matches` returned its expected unavailable
+fixture state while the summary API returned HTTP 200. Production `/en/slips`
+showed six articles and `/en/matches` showed 309 matches; both summary APIs
+returned HTTP 200. These routes had no browser console errors.
+
+The source tests for the slip behavior passed (139 tests), and lint and
+typecheck passed. The full `npm run check` test stage still has unrelated
+failures, including Node `next/cache` resolution and localization/route
+assertions.
+
+The stored publisher was not promoted. Staging has no dedicated publisher
+runtime, and the deployment runbook requires candidate qualification with an
+isolated staging fixture database before changing the production publisher
+pair. Production still verifies football and publisher pair
+`af805963695cb3254a3309368b19c949ef6c9267`; automatic generation changes in
+this web release therefore await publisher qualification and activation.
+
 ## 25 December Slip cards and Builder controls release
 
 Staging and production activated web commit
