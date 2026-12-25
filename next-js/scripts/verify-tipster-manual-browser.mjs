@@ -108,6 +108,25 @@ try {
   }
   {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await page.goto(new URL("/copy-slip", values.origin).href);
+    const button = page.getByRole("button", { name: "Copy Slip", exact: true });
+    await button.waitFor();
+    const mobile = await button.evaluate(node => ({ width: node.getBoundingClientRect().width,
+      icon: getComputedStyle(node.querySelector("[data-copy-slip-icon]")).display,
+      label: getComputedStyle(node.querySelector("[data-copy-slip-label]")).display }));
+    assert.ok(mobile.width < 60 && mobile.icon !== "none" && mobile.label === "none",
+      `Mobile Copy Slip is a compact copy icon: ${JSON.stringify(mobile)}`);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const desktop = await button.evaluate(node => ({ width: node.getBoundingClientRect().width,
+      icon: getComputedStyle(node.querySelector("[data-copy-slip-icon]")).display,
+      label: getComputedStyle(node.querySelector("[data-copy-slip-label]")).display }));
+    assert.ok(desktop.width > 60 && desktop.icon === "none" && desktop.label !== "none",
+      `Desktop Copy Slip keeps its text label: ${JSON.stringify(desktop)}`);
+    console.log("Slip Copy Slip switches from an accessible mobile icon to its desktop text label.");
+    await page.close();
+  }
+  {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     const requests = [];
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
