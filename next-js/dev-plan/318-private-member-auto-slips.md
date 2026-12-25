@@ -6,7 +6,7 @@ Let registered members without administrator or approved Tipster privileges save
 
 ## Implementation
 
-- [x] Add a distinct account-owned private slip table and bookmaker-code table with a migration.
+- [x] Add distinct account-owned private slip and bookmaker-code tables, using the parent ID collation in MySQL and a matching MariaDB overlay.
 - [x] Give eligible signed-in non-publishers a private Auto Build save and code-generation path without creating a Tipster profile.
 - [x] Add an Account panel to view, update codes for and delete private slips.
 - [x] Enforce owner-scoped reads, writes, code generation and deletion in the server service; reject publish and sell actions at the private API.

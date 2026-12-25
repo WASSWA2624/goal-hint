@@ -9,7 +9,7 @@ CREATE TABLE `MemberPrivateSlip` (
   CONSTRAINT `MemberPrivateSlip_accountId_fkey`
     FOREIGN KEY (`accountId`) REFERENCES `MemberAccount` (`id`)
     ON DELETE CASCADE ON UPDATE RESTRICT
-) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
 
 CREATE TABLE `MemberPrivateSlipBookmakerCode` (
   `slipId` CHAR(36) NOT NULL,
@@ -24,4 +24,4 @@ CREATE TABLE `MemberPrivateSlipBookmakerCode` (
   CONSTRAINT `MemberPrivateSlipBookmakerCode_bookmakerId_fkey`
     FOREIGN KEY (`bookmakerId`) REFERENCES `Bookmaker` (`id`)
     ON DELETE RESTRICT ON UPDATE RESTRICT
-) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
