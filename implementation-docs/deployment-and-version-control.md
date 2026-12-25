@@ -1,5 +1,27 @@
 # Deployment and version control
 
+## 25 December Shared Slip Copy and owner management release
+
+Staging and production activated web commit
+`eb03653c8501c4ddc43bafca129a651b3f739caf`, Next build
+`eeshUiiLJyoB13qi0ke6I`, from the same 54,418,362-byte archive. Its SHA-256 is
+`2395fe9555b58828fbe240a021e41d2c88e96ee6bdf0d445ce7e26f0297b2c04`. Both
+previews showed 94 added, 293 changed and 47 obsolete files. Each receiver
+transferred 9,476,069 bytes across 387 files, verified all 115 required
+migrations and reported no migration inventory change. No migration or worker
+release was applied.
+
+Hosted Chrome gates passed at 1440×900 with zero page errors. Staging had no
+fixture or slip rows. Production loaded 85 Matches and 10 Best Slips. Direct
+signed-out checks returned HTTP 200 for `/en/slips` and `/en/builder` on both
+hosts at 1440×900 and 390×844; document width matched each viewport and no page
+errors occurred. Authenticated copy, owner-management, and buyer-preservation
+flows were not exercised against hosted member accounts.
+
+The signed-out layout checks passed against the deployed routes; theme rendering
+and contract checks passed locally. The release archive was retained under its
+commit-specific filename and used for both promotions.
+
 ## 24 December Tipster identity and Booking action release
 
 Staging and production activated web commit

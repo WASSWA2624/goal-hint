@@ -139,9 +139,10 @@ reopen an available slip in Manual Build, copy its exact picks to the AI Editor,
 delete it. `GET /api/account/private-slips?id={id}` checks the verified member account
 and returns only that owner's current fixture-backed draft. Booking-code edits and
 deletion remain owner-scoped. The corrected `20261225133000_member_private_slips`
-migration and earlier private-slip workflow are deployed to staging and production;
-the editor and copy additions are source changes until this rollout is recorded. Owner-scoped reads and writes remain enforced by the
-member service. [Private API](../next-js/src/app/api/account/private-slips/route.ts),
+migration and private-slip workflow are deployed to staging and production in
+commit `eb03653c8501c4ddc43bafca129a651b3f739caf`. Owner-scoped reads and writes
+remain enforced by the member service; hosted authenticated management flows
+were not exercised. [Private API](../next-js/src/app/api/account/private-slips/route.ts),
 [owner checks](../next-js/src/server/tipsters/tipster-service.ts).
 
 Odds stay as decimal strings from the stored four-place quote through fixture
@@ -378,11 +379,16 @@ For partial results, Goal Hint maps each provider failure to an original fixture
 
 The source and bookmaker migration are deployed to staging and production. Neither hosted runtime profile has `GOAL_HINT_MANAGE_BET_CODES_API_KEY` configured, so generation remains disabled while manual codes continue to work. The provider's [authentication terms](https://managebetcodes.app/docs/authentication) state that third-party access to API results requires separate written agreement, so multi-user production enablement is subject to that agreement. The provider documents direct pick booking, `strict: false` partial results, `verified` load-back and the keyless bookmaker capability catalog in its [booking](https://managebetcodes.app/docs/book), [bookmaker](https://managebetcodes.app/docs/bookmakers), and [capability](https://managebetcodes.app/docs/capabilities) references.
 
-Administrators can copy a Goal Hint or Tipster slip from the desktop `/en/slips`
-card header, immediately before **Booking Codes**. The JSON carries each stored
-country, league, fixture, kickoff, market family, exact selection, line where
-available and source odds, with an instruction to retain the selections and report
-unavailable picks. The Manage Bet Codes AI Editor documents text prompts and slip
-screenshots but does not publish a JSON input schema; this is structured prompt
-text for its input, not a REST API request. Private member slips remain owner-only
-and are not exposed by this administrator action. The previous copy control is deployed to staging and production. Current source asks the administrator to select an active API-supported bookmaker before copying, defaults to BetPawa when available, includes the selected API key and name in the prompt, removes fixture IDs and line values, and asks the AI Editor to list included and excluded matches with reasons while treating source odds as references. This prompt and bookmaker-picker update is not deployed.
+Signed-in members can copy Goal Hint and Tipster slips from `/en/slips`, Auto
+Build, Manual Build, and their saved private slips. The searchable dialog lists
+active ManageBetCodes bookmakers configured globally or for the member's country,
+shows their logos, and defaults to BetPawa when available. The JSON carries the
+selected bookmaker key and name plus each original country's fixture, league,
+kickoff, market and exact selection; source odds are references and fixture IDs
+and a separate line field are omitted. It asks the AI Editor to identify which
+matches were included and excluded, with reasons. The AI Editor documents text
+prompts and slip screenshots but does not publish a JSON input schema; this is
+structured prompt text, not a REST API request. Private slips remain owner-only.
+The shared workflow is deployed in commit
+`eb03653c8501c4ddc43bafca129a651b3f739caf`; hosted authenticated workflows were
+not exercised.
