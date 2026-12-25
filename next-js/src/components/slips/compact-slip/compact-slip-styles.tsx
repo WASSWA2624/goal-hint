@@ -277,7 +277,8 @@ export const TipsterSlipHeader = styled.header`
   }
   [data-slip-status] { flex: none; }
   [data-slip-card-actions] { display: inline-flex; align-items: center; gap: var(--gh-spacing-0_75); }
-  [data-slip-card-actions] > button, [data-tipster-controls] > [data-share-slip] {
+  [data-slip-card-actions] > button, [data-tipster-controls] > [data-share-slip],
+  [data-tipster-controls] [data-goal-hint-code-action="compact"] > button {
     min-inline-size: var(--gh-size-7); min-block-size: var(--gh-size-7); padding: var(--gh-spacing-0_5);
   }
   [data-tipster-metadata] {

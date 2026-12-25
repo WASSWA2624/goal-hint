@@ -308,11 +308,16 @@ export async function verifyAuthenticationJourneys(page, { origin } = {}) {
   await credentials("700000991", "Synthetic admin password");
   await submit();
   await home();
-  await page.locator('[data-nav-key="dashboard"]').first().waitFor({ state: "attached" });
-  assert.equal(await page.locator('[data-nav-key="dashboard"]').first().getAttribute("href"), "/admin");
-  if (!await page.locator('[data-nav-key="dashboard"]:visible').count())
-    await page.locator('[data-nav-more] summary:visible').first().click();
-  await page.locator('[data-nav-key="dashboard"]:visible').first().click();
+  assert.equal(await page.locator('[data-nav-key="dashboard"]').count(), 0, "Dashboard is absent from app navigation");
+  const accountMenu = page.locator("[data-account-menu]");
+  await accountMenu.locator("summary").click();
+  const dashboard = accountMenu.locator("nav a").first();
+  await dashboard.waitFor({ state: "visible" });
+  assert.equal(await dashboard.getAttribute("href"), "/admin");
+  assert.equal((await dashboard.innerText()).trim(), "Dashboard");
+  for (const href of ["/admin/codes", "/admin/referrals", "/admin/audit"])
+    assert.equal(await accountMenu.locator(`nav a[href="${href}"]`).count(), 0, `${href} is hidden from the User menu`);
+  await dashboard.click();
   await page.waitForURL(origin + "/admin");
   const adminTab = await context.newPage();
   let releaseSession, sessionStarted;
@@ -341,6 +346,6 @@ export async function verifyAuthenticationJourneys(page, { origin } = {}) {
   await page.goBack({ waitUntil: "domcontentloaded" });
   await page.locator('[data-header-auth="login"]:visible').first().waitFor();
   assert.equal(await page.locator("[data-fixture-admin]").count(), 0);
-  checks.push("Administrator login opens Matches and Dashboard opens Overview. Logout, initial identity-read races and Back do not restore access");
+  checks.push("Administrator login opens Matches and the User menu Dashboard opens Overview; logout, identity-read races and Back do not restore access");
   return { passed: true, checks };
 }

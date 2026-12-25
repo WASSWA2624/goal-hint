@@ -7,12 +7,12 @@ import {
 import { getLocaleRedirect, isSupportedLocale, resolveLocale } from "../src/i18n/locales.ts";
 import { createMessages } from "../src/i18n/messages.ts";
 import { fitNavigationItems } from "../src/components/navigation/navigation-fit.ts";
-import { dashboardDestination, navigationDestinations } from "../src/components/navigation/navigation-destinations.ts";
+import { navigationDestinations } from "../src/components/navigation/navigation-destinations.ts";
 
-test("regular and admin headers share complete destinations, with Dashboard added for administrators", () => {
+test("app navigation shares public destinations and keeps admin Dashboard out of the app menu", () => {
   const date = parseReportingDate("2026-10-25"), destinations = navigationDestinations(date, "en");
   assert.deepEqual(destinations.map(item => item.key), ["today", "best-slips", "slips", "community", "invite-friends", "performance", "download", "contact", "help", "privacy", "terms"]);
-  assert.deepEqual(destinations.map(item => item.href), [homeHref("en"), "/en/slips", "/en/builder", undefined, "/en/account?section=referrals", "/en/performance", "/en/download", "/en/contact", "/en/help", "/en/privacy", "/en/terms"]);
+  assert.deepEqual(destinations.map(item => item.href), [matchesHref("en"), "/en/slips", "/en/builder", undefined, "/en/account?section=referrals", "/en/performance", "/en/download", "/en/contact", "/en/help", "/en/privacy", "/en/terms"]);
   const labels = ["Matches", "Slips", "Builder", "Community", "Invite friends", "Performance", "Download app", "Contact", "Help", "Privacy", "Terms"];
   assert.deepEqual(destinations.map(item => item.label), labels);
   assert.deepEqual(destinations.map(item => item.tab), labels, "desktop and mobile share menu names and order");
@@ -20,11 +20,9 @@ test("regular and admin headers share complete destinations, with Dashboard adde
   assert.equal(createMessages("en").text("performance.title"), "Results & performance");
   assert.equal(createMessages("en").text("slips.title"), "Slip builder");
   assert.equal(destinations.find(item => item.key === "download").label, "Download app");
-  const ownerDestinations = [...destinations, dashboardDestination("Dashboard")];
-  assert.deepEqual(ownerDestinations.slice(0, -1), destinations);
-  assert.deepEqual(ownerDestinations.at(-1), { key: "dashboard", href: "/admin", label: "Dashboard", tab: "Dashboard", icon: "dashboard", tone: "blue" });
+  assert.equal(destinations.some(item => item.key === "dashboard"), false, "admin Dashboard belongs in the User menu");
   const zoned = navigationDestinations(date, "en", "Africa/Kampala");
-  assert.equal(zoned.find(item => item.key === "today").href, homeHref("en"));
+  assert.equal(zoned.find(item => item.key === "today").href, "/en/matches");
 });
 
 test("legacy Live and Results sections select Matches while other destinations retain their identity", () => {
@@ -98,8 +96,8 @@ test("English is the only published locale and all other message/link locales fa
   for (const locale of [undefined, "fr", "en-US", "EN", "__proto__", "en/../fr"]) {
     assert.equal(resolveLocale(locale), "en");
     assert.equal(localePath(locale), "/en");
-    assert.equal(homeHref(locale), "/en/matches");
-    assert.equal(matchesHref(locale), homeHref(locale));
+    assert.equal(homeHref(locale), "/en/slips");
+    assert.equal(matchesHref(locale), "/en/matches");
     assert.equal(bestSlipsHref(locale), "/en/slips");
     assert.equal(performanceHref(locale), "/en/performance");
     assert.equal(builderHref(locale), "/en/builder");

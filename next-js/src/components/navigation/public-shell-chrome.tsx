@@ -40,7 +40,7 @@ export const PublicHeader = memo(function PublicHeader({ locale, current, destin
         <HeaderBrand alt="" />
       </HomeLink>
       <DesktopNav aria-label={messages.text("navigation.primary")}>
-        <SessionNavigation locale={locale} destinations={destinations} dashboardLabel={messages.text("navigation.dashboard")}
+        <SessionNavigation locale={locale} destinations={destinations}
           moreLabel={messages.text("navigation.more")} {...(current ? { current } : {})} />
       </DesktopNav>
       <HeaderActions><AccountLinks locale={locale} showAccount={showAccount} {...(administratorName ? { administratorName } : {})} /></HeaderActions>
@@ -52,7 +52,7 @@ export const PublicHeader = memo(function PublicHeader({ locale, current, destin
 export const PublicTabs = memo(function PublicTabs({ locale, current, destinations }: NavigationProps) {
   const messages = createMessages(locale);
   return <TabBar aria-label={messages.text("navigation.tabs")}>
-    <SessionNavigation mobile locale={locale} destinations={destinations} dashboardLabel={messages.text("navigation.dashboard")}
+    <SessionNavigation mobile locale={locale} destinations={destinations}
       moreLabel={messages.text("navigation.more")} {...(current ? { current } : {})} />
   </TabBar>;
 });

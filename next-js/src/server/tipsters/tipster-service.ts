@@ -181,7 +181,48 @@ async function audit(tx: Tx, accountId: string, actorId: string | null, action: 
   await tx.tipsterAuditEvent.create({ data: { id: randomUUID(), accountId, actorId, action, subjectId, ...(details ? { details } : {}), createdAt: at ?? await atFromDatabase(tx) } });
 }
 
-async function approvedProfile(tx: Tx, accountId: string, lock = false) {
+async function ensureAdministratorTipsterProfile(tx: Tx, accountId: string) {
+  await policyFor(tx, true);
+  await tx.$queryRaw`SELECT id FROM MemberAccount WHERE id = ${accountId} FOR UPDATE`;
+  const at = await atFromDatabase(tx);
+  let application = await tx.tipsterApplication.findUnique({ where: { accountId } });
+  const previousStatus = application?.status ?? "not_applied";
+  if (!application) {
+    application = await tx.tipsterApplication.create({ data: { id: randomUUID(), accountId, status: "approved",
+      nickname: "Administrator", decidedAt: at, decidedBy: accountId } });
+  } else if (application.status !== "approved") {
+    application = await tx.tipsterApplication.update({ where: { id: application.id }, data: {
+      status: "approved", decidedAt: at, decidedBy: accountId, decisionReason: null,
+    } });
+  }
+
+  let profile = await tx.tipsterProfile.findUnique({ where: { accountId }, include: { publicIdentity: true } });
+  let identityProvisioned = false;
+  if (!profile) {
+    const profileId = randomUUID(), publicId = await allocatePublicTipsterId(tx);
+    profile = await tx.tipsterProfile.create({ data: { id: profileId, applicationId: application.id, accountId,
+      code: tipsterCode(), createdAt: at, publicIdentity: { create: { publicId, createdAt: at } } }, include: { publicIdentity: true } });
+    identityProvisioned = true;
+  } else if (!profile.publicIdentity) {
+    const publicId = await allocatePublicTipsterId(tx);
+    profile = await tx.tipsterProfile.update({ where: { id: profile.id }, data: {
+      publicIdentity: { create: { publicId, createdAt: at } },
+    }, include: { publicIdentity: true } });
+    identityProvisioned = true;
+  }
+
+  if (previousStatus !== "approved" || identityProvisioned) {
+    await tx.tipsterApplicationEvent.create({ data: { id: randomUUID(), applicationId: application.id,
+      action: "administrator-access", actorId: accountId,
+      reason: "Default Tipster permissions assigned to administrator.", createdAt: at } });
+    await audit(tx, accountId, accountId, "administrator-tipster-enabled", profile.id,
+      { previousStatus, status: "approved", publicId: profile.publicIdentity?.publicId ?? null }, at);
+  }
+  return profile;
+}
+
+async function approvedProfile(tx: Tx, accountId: string, lock = false, administrator = false) {
+  if (administrator) await ensureAdministratorTipsterProfile(tx, accountId);
   if (lock) await tx.$queryRaw`SELECT id FROM TipsterProfile WHERE accountId = ${accountId} FOR UPDATE`;
   const profile = await tx.tipsterProfile.findUnique({ where: { accountId }, include: { publicIdentity: true } });
   if (!profile) throw new TipsterError("not-approved", "Only approved tipsters can publish slips.");
@@ -339,8 +380,9 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     }, { isolationLevel: "ReadCommitted", timeout: 10_000 });
   }
 
-  async function readApplication(accountId: string) {
-    return database.query(async (tx) => {
+  async function readApplication(accountId: string, administrator = false) {
+    const read = async (tx: Tx) => {
+      if (administrator) await approvedProfile(tx, accountId, false, true);
       const application = await tx.tipsterApplication.findUnique({ where: { accountId }, select: {
         status: true, nickname: true, payoutProvider: true, payoutPhone: true, payoutAccountHolder: true,
         payoutVerifiedAt: true, submittedAt: true, decisionReason: true,
@@ -348,7 +390,8 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       const profile = await tx.tipsterProfile.findUnique({ where: { accountId }, select: { id: true, publicIdentity: { select: { publicId: true } } } });
       return { application: application ?? { status: "not_applied" },
         profile: profile?.publicIdentity ? { id: profile.publicIdentity.publicId } : null };
-    });
+    };
+    return administrator ? database.transaction(read) : database.query(read);
   }
 
   async function purchasedSlips(member: MemberIdentity) {
@@ -588,13 +631,13 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     });
   }
 
-  async function saveDraft(member: MemberIdentity, input: unknown, id?: string, codeInput?: unknown) {
+  async function saveDraft(member: MemberIdentity, input: unknown, id?: string, codeInput?: unknown, administrator = false) {
     const parsed = tipsterDraftSchema.safeParse(input);
     if (!parsed.success) throw new TipsterError("invalid-draft", "Review the fixtures, picks and price.");
     const draft = parsed.data;
     const codes = codeInput === undefined ? undefined : validatedBookingCodes(codeInput);
     return database.transaction(async (tx) => {
-      const at = await atFromDatabase(tx), profile = await approvedProfile(tx, member.accountId);
+      const at = await atFromDatabase(tx), profile = await approvedProfile(tx, member.accountId, false, administrator);
       const settings = await policyFor(tx);
       if (!eligiblePrice(draft.priceUgx, settings)) throw new TipsterError("price-unavailable", "Choose a supported price increment.");
       const { selections } = await fixturesForDraft(tx, draft, at, false);
@@ -611,9 +654,9 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     }, { isolationLevel: "ReadCommitted", timeout: 10_000 });
   }
 
-  async function readDraft(member: MemberIdentity, id: string, includeForecasts = false) {
-    return database.query(async (tx) => {
-      const profile = await approvedProfile(tx, member.accountId);
+  async function readDraft(member: MemberIdentity, id: string, includeForecasts = false, administrator = false) {
+    const read = async (tx: Tx) => {
+      const profile = await approvedProfile(tx, member.accountId, false, administrator);
       const row = await tx.tipsterSlip.findFirst({ where: { id, profileId: profile.id, status: "draft", publication: null },
         select: { id: true, code: true, draftJson: true, updatedAt: true } });
       if (!row) throw new TipsterError("not-found", "Draft not found.");
@@ -632,7 +675,8 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
         codes: await slipBookmakerCodes(tx, { kind: "tipster", id: row.id }),
         selections: selections.map((selection) => ({ ...selection, kickoffAt: selection.kickoffAt.toISOString(),
           ...(includeForecasts ? { probability: probabilities.get(selection.fixtureId)?.get(`${selection.marketFamily}:${selection.outcome}`)?.probability ?? null } : {}) })) };
-    });
+    };
+    return administrator ? database.transaction(read) : database.query(read);
   }
 
   async function countPublishedToday(tx: Tx, profileId: string, at: Date) {
@@ -643,11 +687,11 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     return Number(row?.count ?? 0n);
   }
 
-  async function publishDraft(member: MemberIdentity, id: string, confirmed: boolean, includeForecasts = false) {
+  async function publishDraft(member: MemberIdentity, id: string, confirmed: boolean, includeForecasts = false, administrator = false) {
     if (!confirmed) throw new TipsterError("invalid-draft", "Confirm the original picks and price before publishing.");
     return database.transaction(async (tx) => {
-      const profile = await approvedProfile(tx, member.accountId, true), settings = await policyFor(tx, true), at = await atFromDatabase(tx);
-      if (profile.publishingDisabledAt) throw new TipsterError("not-approved", "New publication is disabled for this tipster.");
+      const profile = await approvedProfile(tx, member.accountId, true, administrator), settings = await policyFor(tx, true), at = await atFromDatabase(tx);
+      if (profile.publishingDisabledAt && !administrator) throw new TipsterError("not-approved", "New publication is disabled for this tipster.");
       await tx.$queryRaw`SELECT id FROM TipsterSlip WHERE id=${id} AND profileId=${profile.id} FOR UPDATE`;
       const publishedToday = await countPublishedToday(tx, profile.id, at);
       if (publishedToday >= settings.dailyPublishLimit) throw new TipsterError("daily-limit", "The daily publication limit has been reached.");
@@ -680,17 +724,20 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     }, { isolationLevel: "ReadCommitted", timeout: 15_000 });
   }
 
-  async function builderAccess(accountId: string) {
-    return database.query(async (tx) => {
-      const profile = await tx.tipsterProfile.findUnique({ where: { accountId },
-        include: { application: { select: { status: true } }, publicIdentity: true } });
-      if (!profile?.publicIdentity || profile.application.status !== "approved") return { profile: null };
+  async function builderAccess(accountId: string, administrator = false) {
+    const read = async (tx: Tx) => {
+      const profile = administrator ? await approvedProfile(tx, accountId, false, true)
+        : await tx.tipsterProfile.findUnique({ where: { accountId }, include: { publicIdentity: true } });
+      if (!profile) return { profile: null };
+      if (!profile.publicIdentity) return { profile: null };
+      if (!administrator && (await tx.tipsterApplication.findUnique({ where: { accountId }, select: { status: true } }))?.status !== "approved") return { profile: null };
       const settings = await policyFor(tx), at = await atFromDatabase(tx);
       const publishedToday = await countPublishedToday(tx, profile.id, at);
-      return { profile: { id: publicTipsterId(profile.publicIdentity), publishingDisabled: !!profile.publishingDisabledAt },
+      return { profile: { id: publicTipsterId(profile.publicIdentity), publishingDisabled: !administrator && !!profile.publishingDisabledAt },
         pricing: { minimumPriceUgx: settings.minimumPriceUgx, maximumPriceUgx: settings.maximumPriceUgx, priceIncrementUgx: settings.priceIncrementUgx },
         allowance: { publishedToday, dailyLimit: settings.dailyPublishLimit } };
-    });
+    };
+    return administrator ? database.transaction(read) : database.query(read);
   }
 
   function validatedBookingCodes(input: unknown) {
@@ -731,11 +778,12 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     }, { isolationLevel: "ReadCommitted" });
   }
 
-  async function searchBookmakers(accountId: string, search: string) {
-    return database.query(async tx => {
-      await approvedProfile(tx, accountId);
+  async function searchBookmakers(accountId: string, search: string, administrator = false) {
+    const read = async (tx: Tx) => {
+      await approvedProfile(tx, accountId, false, administrator);
       return bookmakerOptions(tx, search);
-    });
+    };
+    return administrator ? database.transaction(read) : database.query(read);
   }
 
   async function hasPublicId(id: string) {
@@ -1170,9 +1218,9 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     return { status: updated?.status ?? purchase.status, checkoutUrl: updated ? resumableLink(updated) : null };
   }
 
-  async function deleteDraft(member: MemberIdentity, id: string) {
+  async function deleteDraft(member: MemberIdentity, id: string, administrator = false) {
     return database.transaction(async (tx) => {
-      const profile = await approvedProfile(tx, member.accountId), at = await atFromDatabase(tx);
+      const profile = await approvedProfile(tx, member.accountId, false, administrator), at = await atFromDatabase(tx);
       const result = await tx.tipsterSlip.deleteMany({ where: { id, profileId: profile.id, status: "draft", publication: null } });
       if (result.count !== 1) throw new TipsterError("not-found", "Draft not found.");
       await audit(tx, member.accountId, member.accountId, "draft-deleted", id, undefined, at);
@@ -1180,8 +1228,9 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     });
   }
 
-  async function dashboard(member: MemberIdentity) {
+  async function dashboard(member: MemberIdentity, administrator = false) {
     return database.transaction(async (tx) => {
+      if (administrator) await approvedProfile(tx, member.accountId, false, true);
       const profile = await tx.tipsterProfile.findUnique({ where: { accountId: member.accountId }, include: { application: true, publicIdentity: true } });
       if (!profile) {
         const application = await tx.tipsterApplication.findUnique({ where: { accountId: member.accountId }, select: {
@@ -1235,10 +1284,10 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     }, { isolationLevel: "ReadCommitted", timeout: 15_000 });
   }
 
-  async function requestPayout(member: MemberIdentity, amountUgx: unknown) {
+  async function requestPayout(member: MemberIdentity, amountUgx: unknown, administrator = false) {
     if (!Number.isSafeInteger(amountUgx) || (amountUgx as number) < 1) throw new TipsterError("payout-unavailable", "Enter a valid payout amount.");
     return database.transaction(async (tx) => {
-      const at = await atFromDatabase(tx), profile = await approvedProfile(tx, member.accountId, true), settings = await policyFor(tx);
+      const at = await atFromDatabase(tx), profile = await approvedProfile(tx, member.accountId, true, administrator), settings = await policyFor(tx);
       const application = await tx.tipsterApplication.findUniqueOrThrow({ where: { accountId: member.accountId } });
       if (profile.payoutsRestrictedAt) throw new TipsterError("payout-unavailable", "Payout requests are restricted for this tipster.");
       if (!application.payoutVerifiedAt || !application.payoutPhone || !application.payoutProvider) throw new TipsterError("payout-unavailable", "Verify payout details before requesting a withdrawal.");

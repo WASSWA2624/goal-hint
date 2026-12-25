@@ -90,7 +90,10 @@ const Performance = styled.div`
 const Actions = styled.div`
   > [data-slip-login] { inline-size: 100%; text-align: center; justify-content: center; white-space: normal; }
   display: flex; justify-content: flex-end; gap: var(--gh-spacing-1); padding: var(--gh-spacing-1) var(--gh-spacing-1_5);
-  @media (max-width: ${({ theme }) => theme.viewport[40]}) { > :is(button, a) { flex: 1; } }
+  @media (max-width: ${({ theme }) => theme.viewport[40]}) {
+    inline-size: 100%; box-sizing: border-box;
+    > :is(button, a) { flex: 1; inline-size: 100%; }
+  }
 `;
 const PaymentRoutes = styled.fieldset`
   display: grid; gap: var(--gh-spacing-1); border: 0; padding: 0; margin: 0;

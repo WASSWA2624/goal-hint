@@ -192,8 +192,8 @@ test("every guarded /api/admin handler refuses missing sessions (401) and cross-
         assert.equal(response.headers.get("cache-control"), "no-store", label);
         assert.equal(response.headers.get("x-robots-tag"), "noindex, nofollow", label);
         if (route === signOutRoute && refusal.status === 401) {
-          // Sign-out needs no verifiable session: whatever cookie arrived is cleared and the owner keeps browsing the matches.
-          assert.equal(response.status, 303, label); assert.equal(response.headers.get("location"), "/en/matches", label);
+          // Sign-out needs no verifiable session: whatever cookie arrived is cleared and the owner returns to the default landing page.
+          assert.equal(response.status, 303, label); assert.equal(response.headers.get("location"), "/en/slips", label);
           assert.match(response.headers.get("set-cookie"), /^goal-hint-analytics=; .*Max-Age=0/, label);
           // Its only session read names the owner for the audit (058) and never extends the session.
           assert.ok(calls.verify.slice(before.verify).every((options) => options.touch === false), `${label} never extends a session`);
@@ -224,7 +224,7 @@ test("retired login routes redirect without credential checks or audits; logout 
   assert.equal(calls.login.length, attempts);
   assert.equal(calls.audit.length, audited, "Retired credential endpoints do not create sign-in audit records.");
   const { POST: logout } = await import(pathToFileURL(path.join(root, signOutRoute)).href);
-  for (const [label, value, next] of [["a live legacy session", token, "/en/matches"],
+  for (const [label, value, next] of [["a live legacy session", token, "/en/slips"],
     ["legacy storage cannot respond", unreachable, "/en/account?view=login&status=logout-unconfirmed"]]) {
     const before = calls.logout.length;
     const out = await logout(request(signOutRoute, "POST", { ...sameOrigin, cookie: `goal-hint-analytics=${value}` }));

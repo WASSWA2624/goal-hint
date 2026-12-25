@@ -159,9 +159,9 @@ function AccountMenu({ locale, phone, administrator }: { locale: string; phone: 
         ? <strong>{messages.text("account.administrator")}</strong>
         : <><small>{messages.text("account.registeredNumber")}</small><strong>+{formatPhone((phone ?? "").replace(/^\+/, ""))}</strong></>}</div></Identity>
       <nav aria-label={messages.text("account.title")} onClick={dismiss}>
-        {administrator ? adminSections.filter(section => section.key !== "overview").map(({ key, href, label }) => {
+        {administrator ? adminSections.filter(({ key }) => !["codes", "referrals", "audit"].includes(key)).map(({ key, href, label }) => {
           const Icon = adminSectionIcons[key];
-          return <Destination key={key} href={href} prefetch={false}><Icon />{label}<ChevronRightIcon /></Destination>;
+          return <Destination key={key} href={href} prefetch={false}><Icon />{key === "overview" ? messages.text("navigation.dashboard") : label}<ChevronRightIcon /></Destination>;
         }) : (["overview", "subscription", "notifications", "payments", "phone", "password"] satisfies AccountSection[]).map(section => {
           const Icon = accountSectionIcons[section];
           return <Destination key={section} href={accountSectionHref(locale, section)} prefetch={false}><Icon />

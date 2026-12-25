@@ -7,7 +7,7 @@ import { MemberNavigationRecovery } from "@/components/members/member-controls";
 import { NavigationProgress } from "@/components/navigation/navigation-progress";
 import { DesktopNav, Header, HeaderActions, HomeLink, SkipLink, TabBar } from "@/components/navigation/shell-styles";
 import { SessionNavigation } from "@/components/navigation/session-navigation";
-import { dashboardDestination, navigationDestinations } from "@/components/navigation/navigation-destinations";
+import { navigationDestinations } from "@/components/navigation/navigation-destinations";
 import { getShellDate } from "@/app/_components/shell-time";
 import { homeHref } from "@/domain/navigation";
 import { createMessages } from "@/i18n/messages";
@@ -19,8 +19,7 @@ import { AdminHeaderContent, AdminMark, AdminSectionMenu, AdminShellFrame, Admin
  */
 export async function AdminShell({ username, ...props }: ComponentProps<typeof AdminWorkspace> & { username: string }) {
   const messages = createMessages("en");
-  const dashboardLabel = messages.text("navigation.dashboard");
-  const destinations = [...navigationDestinations(await getShellDate(), "en"), dashboardDestination(dashboardLabel)];
+  const destinations = navigationDestinations(await getShellDate(), "en");
   return (
     <AdminShellFrame data-admin-shell>
       <MemberNavigationRecovery expectedAdministrator />
@@ -32,7 +31,7 @@ export async function AdminShell({ username, ...props }: ComponentProps<typeof A
           </HomeLink>
           <AdminMark>Admin</AdminMark>
           <DesktopNav aria-label={messages.text("navigation.primary")}>
-            <SessionNavigation locale="en" destinations={destinations} current="dashboard" dashboardLabel={dashboardLabel} moreLabel={messages.text("navigation.more")} />
+            <SessionNavigation locale="en" destinations={destinations} moreLabel={messages.text("navigation.more")} />
           </DesktopNav>
           <HeaderActions><AccountLinks locale="en" administratorName={username} /></HeaderActions>
         </AdminHeaderContent>
@@ -41,7 +40,7 @@ export async function AdminShell({ username, ...props }: ComponentProps<typeof A
       </Header>
       <AdminWorkspace {...props} />
       <TabBar aria-label={messages.text("navigation.tabs")}>
-        <SessionNavigation mobile locale="en" destinations={destinations} current="dashboard" dashboardLabel={dashboardLabel} moreLabel={messages.text("navigation.more")} />
+        <SessionNavigation mobile locale="en" destinations={destinations} moreLabel={messages.text("navigation.more")} />
       </TabBar>
     </AdminShellFrame>
   );

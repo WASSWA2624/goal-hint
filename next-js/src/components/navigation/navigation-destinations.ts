@@ -1,6 +1,5 @@
 import type { ReportingDate } from "../../domain/calendar.ts";
 import { deviceFeedEntryHref } from "../../domain/device-feed.ts";
-import { adminLandingPath } from "../../domain/admin-navigation.ts";
 import { accountSectionHref } from "../../domain/account-navigation.ts";
 import { appDownloadsHref } from "../../domain/app-downloads.ts";
 import { bestSlipsHref, builderHref, matchesHref, informationHref, informationPages, performanceHref } from "../../domain/navigation.ts";
@@ -20,8 +19,4 @@ export function navigationDestinations(today: ReportingDate, locale: string, zon
     { key: "download", href: appDownloadsHref(locale), label: messages.text("downloads.header"), tab: messages.text("downloads.header"), icon: "download", tone: "blue" },
     ...informationPages.map(page => ({ key: page, href: informationHref(page, locale), label: messages.text(`navigation.${page}`), tab: messages.text(`navigation.${page}`), icon: page, tone: "blue" as const })),
   ];
-}
-
-export function dashboardDestination(label: string): NavigationDestination {
-  return { key: "dashboard", href: adminLandingPath, label, tab: label, icon: "dashboard", tone: "blue" };
 }

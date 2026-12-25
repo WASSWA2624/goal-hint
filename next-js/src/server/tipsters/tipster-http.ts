@@ -22,18 +22,19 @@ export function createTipsterAccountHandlers(services: MemberServicesSource = ge
     GET: memberRoute(async ({ request, services: resolved, member }) => {
       if (member!.blocked || !resolved.tipsters) return json({ message: "Tipster services are unavailable." }, 403);
       try {
+        const administrator = member!.administrator === true && isMemberAdminPhone(member!.phone);
         const scope = new URL(request.url).searchParams.get("scope");
         const query = new URL(request.url).searchParams;
         if (scope === "payment-options") return json(await resolved.tipsters.paymentOptions(member!));
-        if (scope === "builder") return json(await resolved.tipsters.builderAccess(member!.accountId));
-        if (scope === "application") return json(await resolved.tipsters.readApplication(member!.accountId));
+        if (scope === "builder") return json(await resolved.tipsters.builderAccess(member!.accountId, administrator));
+        if (scope === "application") return json(await resolved.tipsters.readApplication(member!.accountId, administrator));
         if (scope === "purchases") return json({ purchases: await resolved.tipsters.purchasedSlips(member!) });
-        if (scope === "bookmakers") return json({ items: await resolved.tipsters.searchBookmakers(member!.accountId, query.get("q") ?? "") });
+        if (scope === "bookmakers") return json({ items: await resolved.tipsters.searchBookmakers(member!.accountId, query.get("q") ?? "", administrator) });
         if (scope === "draft") {
           const access = await viewerContentAccessFromRequest(request);
-          return json(await resolved.tipsters.readDraft(member!, query.get("id") ?? "", access.tier === "full"));
+          return json(await resolved.tipsters.readDraft(member!, query.get("id") ?? "", access.tier === "full", administrator));
         }
-        return json(await resolved.tipsters.dashboard(member!));
+        return json(await resolved.tipsters.dashboard(member!, administrator));
       } catch (error) { return errorResponse(error); }
     }, { services, access: "account" }),
     POST: memberRoute(async ({ request, services: resolved, member }) => {
@@ -52,17 +53,18 @@ export function createTipsterAccountHandlers(services: MemberServicesSource = ge
       if ((body.action === "buy-slip" || body.action === "slip-code") && resolved.checkout && !await resolved.checkout.allow(member!, clientAddress(request.headers)))
         return json({ message: "Too many checkout attempts. Try later." }, 429);
       try {
+        const administrator = member!.administrator === true && isMemberAdminPhone(member!.phone);
         switch (body.action) {
           case "apply": return json(await resolved.tipsters.submitApplication(member!, body.application));
-          case "save-draft": return json(await resolved.tipsters.saveDraft(member!, body.draft, typeof body.id === "string" ? body.id : undefined, body.codes));
+          case "save-draft": return json(await resolved.tipsters.saveDraft(member!, body.draft, typeof body.id === "string" ? body.id : undefined, body.codes, administrator));
           case "publish": {
             const access = await viewerContentAccessFromRequest(request);
-            return json(await resolved.tipsters.publishDraft(member!, String(body.id ?? ""), body.confirmed === true, access.tier === "full"));
+            return json(await resolved.tipsters.publishDraft(member!, String(body.id ?? ""), body.confirmed === true, access.tier === "full", administrator));
           }
           case "bookmaker-codes": return json(await resolved.tipsters.manageBookmakerCodes(member!.accountId, String(body.code ?? ""), body.codes,
-            member!.administrator && isMemberAdminPhone(member!.phone)));
-          case "delete-draft": return json(await resolved.tipsters.deleteDraft(member!, String(body.id ?? "")));
-          case "request-payout": return json(await resolved.tipsters.requestPayout(member!, body.amountUgx));
+            administrator));
+          case "delete-draft": return json(await resolved.tipsters.deleteDraft(member!, String(body.id ?? ""), administrator));
+          case "request-payout": return json(await resolved.tipsters.requestPayout(member!, body.amountUgx, administrator));
           case "check-purchase": return json(await resolved.tipsters.checkPurchase(member!, String(body.code ?? "")));
           case "slip-code": {
             if (!resolved.checkout || typeof body.code !== "string" || typeof body.requestKey !== "string"
@@ -109,7 +111,8 @@ export function createTipsterFixtureSearchHandler(services: MemberServicesSource
       const { tipsters, sessions, config } = await services();
       if (!tipsters) return json({ message: "Fixture search is unavailable." }, 503);
       const member = await sessions?.verify(readCookie(request, memberCookieName(config.production)), { touch: false });
-      if (!member || member.blocked || !(await tipsters.builderAccess(member.accountId)).profile)
+      const administrator = !!member && member.administrator === true && isMemberAdminPhone(member.phone);
+      if (!member || member.blocked || !(await tipsters.builderAccess(member.accountId, administrator)).profile)
         return json({ message: "Manual Build is for approved Tipsters." }, 403);
       const query = new URL(request.url).searchParams;
       const id = query.get("id"), revisionId = query.get("revision"), cycleId = query.get("cycle");

@@ -39,6 +39,8 @@ Automatic results use the earliest qualifying half-hour kickoff pool, extending 
 
 **Builder** at `/en/builder` generates transient slips on request from stored forecasts and eligible bookmaker offers. An initial visit opens the standard criteria. Match reuse applies within the returned set, so later builds and automatic publications can still use the same fixture. **Slips** at `/en/slips` opens the separate publication archive. [Builder route](../next-js/src/app/_components/slips-route.tsx), [Automatic slips](automatic-slips.md), [Shared interface](ui-implementation.md), [Worker operations](server-management-and-worker-optimization.md).
 
+Approved Tipsters and administrators whose current member session and phone pass the server administrator allowlist can use Manual Build. First access by an authorized administrator creates or activates the existing Tipster application, profile and public ID automatically; no separate Tipster application is needed. Admins can create, save, publish and delete their own drafts and manage their own booking codes. The server rechecks admin authorization for each builder operation. Existing price and daily publication limits still apply, as do verified payout details for payout requests. [Tipster access](tipster-slips.md#manual-publication), [administrator allowlist](../next-js/src/server/members/member-admin.ts).
+
 A dated pre-match batch becomes eligible for public Builder queries after its release time and verified processing receipt. The private slips generator can read the exact batch run before then to stage automatic publications. [Release visibility](../next-js/src/server/matches/forecast-embargo.ts), [Stored cohort](../next-js/src/server/slips/slip-cohort.ts).
 
 ## Inputs and validation
@@ -105,7 +107,7 @@ The verified-price cohort passed 202 focused tests, including exact odds, probab
 
 ## Tipster actions in both modes
 
-Approved tipsters can manage betting company codes, set the price, save a private draft or review publication on each expanded Auto Build result. Each combination owns its edits. The selected fixture IDs, market families, outcomes and lines go to the Manual draft service, which refreshes the prices and checks eligibility. Opening a saved draft in Manual Build leaves the separate unfinished session slip intact. The server checks current approval and ownership on submission.
+Approved tipsters and authorized administrators can manage booking codes, set the price, save a private draft or review publication on each expanded Auto Build result. Each combination owns its edits. The selected fixture IDs, market families, outcomes and lines go to the Manual draft service, which refreshes the prices and checks eligibility. Opening a saved draft in Manual Build leaves the separate unfinished session slip intact. The server checks current Tipster approval or administrator authorization and ownership on submission.
 
 The [shared actions](../next-js/src/components/slips/tipster-builder-actions.tsx) save before confirmed publication and retain the saved ID if publication fails. The [publication transaction](../next-js/src/server/tipsters/tipster-service.ts) locks the tipster profile and counts publication rows by publication time from Kampala midnight up to the next midnight. Both modes share the configured daily limit, normally three. Drafts and generation do not count. Auto Build keeps its existing request limit of 100 generated slips and its default of five.
 
@@ -113,7 +115,8 @@ The [shared actions](../next-js/src/components/slips/tipster-builder-actions.tsx
 
 Everyone sees the Auto Build and Manual Build tabs while access loads and after it resolves.
 `/en/builder` starts on Auto Build. Manual Build shows an access notice for visitors
-without approval. Approved Tipsters can open
+without Tipster approval or administrator authorization. Approved Tipsters and
+allowlisted administrators can open
 `/en/builder?mode=manual` for one editable slip. Manual Build uses the shared
 [Matches search](../next-js/src/components/match/use-live-feed-search.ts),
 [pagination](../next-js/src/components/match/use-feed-pagination.ts),
