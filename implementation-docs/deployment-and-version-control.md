@@ -1769,3 +1769,26 @@ standalone package build. The broader existing Tipster Slips test file still
 reports source-contract and mock-shape failures in unaffected cases; it was not
 used as a release gate. Authenticated administrator slip publishing and
 booking-code edits were not exercised on the hosted sites.
+
+## 25 December Manage Bet Codes booking generation release
+
+Staging and production activated web commit
+`b4df42984508dc2992aa6b61d625ca3736b0deec`, Next build
+`f3uOe_6BBN_FUdhe3Blp6`, from the same 53,328,301-byte ZIP. Its SHA-256 is
+`d26e7529798bd83a6e5a70e13c48541014593165ef7d1633488ea4a91b880457`. Both
+previews reported 122 added, 423 changed and 117 obsolete files. Each receiver
+transferred 21,269,157 bytes across 545 files, applied
+`20261225120000_manage_bet_codes_bookmakers`, and verified all 114 required
+MariaDB migrations.
+
+The staging Chrome gate passed at 1440×900 with zero page errors. Matches and
+Best Slips both returned ready summaries with the expected empty staging
+coverage. The production Chrome gate passed at 1440×900 with zero page errors.
+Matches returned 85 rows after continuation from 50; Best Slips returned 10
+rows. Both receivers verified the same build identity.
+
+The Manage Bet Codes API key was absent from both hosted runtime profiles at
+deployment, so automatic generation remains disabled. Manual booking-code
+entry is available. Configure the key only after confirming the provider's
+required written agreement for third-party access to API results. No worker
+release or unrelated grant change was applied.
