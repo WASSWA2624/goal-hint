@@ -71,7 +71,7 @@ const Header = styled.div`
 const SystemIdentity = styled.div`
   display: flex; align-items: center; gap: var(--gh-spacing-1); min-inline-size: 0; font-size: var(--gh-font-emphasis); white-space: normal;
   > span { padding: 0; }
-  img { inline-size: 1em; block-size: 1em; }
+  img { inline-size: var(--gh-font-emphasis); block-size: var(--gh-font-emphasis); }
 `;
 const TipsterIdentity = styled.strong`
   display: flex; align-items: center; gap: var(--gh-spacing-1); min-inline-size: 0; max-inline-size: 100%;
@@ -88,7 +88,7 @@ const Performance = styled.div`
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--gh-spacing-0_5) var(--gh-spacing-1_5);
   color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-caption);
   > span { display: inline-flex; gap: var(--gh-spacing-0_5); align-items: center; }
-  svg { inline-size: 1em; block-size: 1em; }
+  svg { inline-size: var(--gh-font-caption); block-size: var(--gh-font-caption); }
 `;
 const Actions = styled.div`
   > [data-slip-login] { inline-size: 100%; text-align: center; justify-content: center; white-space: normal; }
@@ -244,13 +244,13 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
       {...(slip.goalHintSlip ? { slip: slip.goalHintSlip } : {})}
       onPartial={exclusions => setPartialExclusions(Object.fromEntries(exclusions.map(item => [item.fixtureId, item.reason])))} /> : null;
   const copyAction = administrator && desktop && !systemGenerated && !card.locked && card.canManageCodes
-    ? <SlipAiEditorCopyButton getJson={async () => {
+    ? <SlipAiEditorCopyButton getJson={async bookmaker => {
       const fresh = detail?.selections?.length ? detail : await loadDetail();
       if (!fresh?.selections?.length) throw new Error("Slip selections are unavailable.");
-      return manageBetCodesAiEditorJson(fresh.selections.map(selection => ({
-        fixtureId: selection.fixtureId, country: selection.competitionCountry, league: selection.competition,
+      return manageBetCodesAiEditorJson(bookmaker, fresh.selections.map(selection => ({
+        country: selection.competitionCountry, league: selection.competition,
         homeTeam: selection.homeTeam, awayTeam: selection.awayTeam, kickoffAt: selection.kickoffAt,
-        marketFamily: selection.marketFamily, selection: selection.outcome, line: selection.line, oddsDecimal: selection.oddsDecimal,
+        marketFamily: selection.marketFamily, selection: selection.outcome, oddsDecimal: selection.oddsDecimal,
       })));
     }} /> : null;
   const mobileAfterMetadata = codeAction ?? (bookingAction || accessAction || error && !payment

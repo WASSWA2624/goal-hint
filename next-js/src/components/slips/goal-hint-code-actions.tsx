@@ -54,10 +54,10 @@ export function GoalHintCodeAction({ id, locale, admin, compact = false, slip, o
     finally { setLoading(false); }
   }
   return <Actions data-goal-hint-code-action={compact ? "compact" : undefined} aria-busy={loading || undefined}><AppLoading active={loading} />
-    {admin && compact && slip && <SlipAiEditorCopyButton getJson={() => manageBetCodesAiEditorJson(slip.selections.map(selection => ({
-      fixtureId: selection.fixtureId, country: selection.competition.country, league: selection.competition.name ?? "",
+    {admin && compact && slip && <SlipAiEditorCopyButton getJson={bookmaker => manageBetCodesAiEditorJson(bookmaker, slip.selections.map(selection => ({
+      country: selection.competition.country, league: selection.competition.name ?? "",
       homeTeam: selection.homeTeam.name ?? "", awayTeam: selection.awayTeam.name ?? "", kickoffAt: new Date(selection.kickoffAt).toISOString(),
-      marketFamily: selection.family, selection: selection.selection, line: null, oddsDecimal: selection.odds,
+      marketFamily: selection.family, selection: selection.selection, oddsDecimal: selection.odds,
     })))} />}
     <Button variant="secondary" type="button" aria-label={admin ? manageCodesLabel : undefined} disabled={loading} onClick={() => void open()}>
     Booking Codes</Button>{error && <small role="alert">{error}</small>}

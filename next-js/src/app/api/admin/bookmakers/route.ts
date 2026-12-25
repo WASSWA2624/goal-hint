@@ -8,7 +8,13 @@ const idSchema = z.uuid();
 
 export const GET = adminRoute(async ({ request, services }) => {
   const query = new URL(request.url).searchParams;
+  const catalog = query.get("catalog");
   const active = query.get("active"), page = Number(query.get("page") ?? 1);
+  if (catalog === "manage-bet-codes") {
+    try { return json({ items: await createBookmakerRegistry(services.database!).manageBetCodesOptions(query.get("q")?.slice(0, 100) ?? "") }); }
+    catch { return json({ message: "ManageBetCodes bookmakers are temporarily unavailable." }, 503); }
+  }
+  if (catalog !== null) return json({ message: "Invalid bookmaker catalog." }, 400);
   if (!Number.isSafeInteger(page) || page < 1 || page > 10_000 || active !== null && active !== "true" && active !== "false") {
     return json({ message: "Invalid bookmaker filters." }, 400);
   }

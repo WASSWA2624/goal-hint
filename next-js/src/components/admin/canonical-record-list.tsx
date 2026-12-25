@@ -15,9 +15,9 @@ const Row = styled.li`
 const CountRow = styled(Inline)`justify-content: space-between;`;
 
 export function CanonicalRecordList<T>({ items, identify, summary, count, label, toolbar, selected, focused, onSelect, onOpen,
-  hasMore, page, onPage, busy }: {
+  hasMore, page, onPage, busy, footer }: {
   items: readonly T[]; identify: (item: T) => string; summary: (item: T) => { title: ReactNode; label: string; detail?: ReactNode; end?: ReactNode; icon?: ReactNode };
-  count: number; label: string; toolbar: ReactNode; selected?: ReadonlySet<string>; focused?: string | null;
+  count: number; label: string; toolbar?: ReactNode; footer?: ReactNode; selected?: ReadonlySet<string>; focused?: string | null;
   onSelect?: (selection: ReadonlySet<string>) => void; onOpen: (item: T, event: MouseEvent<HTMLButtonElement>) => void;
   hasMore: boolean; page: number; onPage: (page: number) => void; busy: boolean;
 }) {
@@ -46,7 +46,7 @@ export function CanonicalRecordList<T>({ items, identify, summary, count, label,
       })}
       {!items.length && !busy && <li>No {label.toLocaleLowerCase("en")} found.</li>}
     </RecordListScroll>
-    {(page > 1 || hasMore) && <RecordListFooter><Inline>
+    {(footer || page > 1 || hasMore) && <RecordListFooter>{footer}<Inline>
       {page > 1 && <Button variant="secondary" type="button" disabled={busy} onClick={() => onPage(page - 1)}>Previous</Button>}
       {hasMore && <Button variant="secondary" type="button" disabled={busy} onClick={() => onPage(page + 1)}>Next</Button>}
     </Inline></RecordListFooter>}

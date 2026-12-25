@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useState, type FormEvent } from "react";
+import styled from "styled-components";
 import { AppLoading } from "@/components/navigation/navigation-progress";
 import { readTipsterSlip } from "@/components/slips/tipster-slip-card";
 import { SlipBookmakerCodesDialog } from "@/components/slips/slip-bookmaker-codes";
@@ -14,10 +15,11 @@ import { CanonicalRecordList } from "./canonical-record-list";
 import { FactList, Segmented } from "./desk-styles";
 import { RecordBack, RecordBody, RecordCard, RecordDetailHead, RecordDetails, RecordEmpty, RecordFeedback, RecordFooter,
   RecordScroll, RecordWorkspace, useRecordView } from "./record-workspace";
-import { RecordFormDialog, RecordToolbar } from "./record-toolbar";
+import { RecordFormDialog, RecordPrimaryAction, RecordToolbar } from "./record-toolbar";
 
 const api = "/api/admin/tipsters";
 const statuses = ["All", "Pending", "Approved", "Rejected", "Suspended"] as const;
+export type TipsterSection = "Applications" | "Payouts" | "Settings" | "Slip moderation";
 const tabs = ["Overview", "Application", "Slips", "Earnings", "Activity"] as const;
 const money = (value: number) => "UGX " + new Intl.NumberFormat("en-UG", { maximumFractionDigits: 0 }).format(value);
 const date = (value: string | null | undefined) => value ? new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Kampala", dateStyle: "medium" }).format(new Date(value)) : "—";
@@ -38,12 +40,24 @@ type Slip = { code: string; status: string; createdAt: string; moderationReason:
 };
 type SlipPage = { items: Slip[]; total: number; hasMore: boolean };
 type Operation = { title: string; options: { label: string; body: Record<string, unknown> | Record<string, unknown>[]; destructive?: boolean }[] };
+const ToolbarActions = styled.div`display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--gh-spacing-1_5); min-inline-size: 0;
+  > [data-search-bar] { min-inline-size: 0; }`;
 
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return <div><dt>{label}</dt><dd>{children}</dd></div>;
 }
 function TipsterName({ item }: { item: Application }) {
   return <>{item.profile?.publicIdentity ? item.profile.publicIdentity.publicId + " - " : ""}{item.nickname ?? "Unnamed applicant"}</>;
+}
+
+export function TipsterAdminToolbar({ section, onSectionChange, onSettings, children }: {
+  section: TipsterSection; onSectionChange: (section: TipsterSection) => void; onSettings: () => void; children?: React.ReactNode;
+}) {
+  return <RecordToolbar><h1>Tipsters</h1><ToolbarActions>{children}<RecordPrimaryAction icon={<GearIcon />} label="Settings" onClick={onSettings} /></ToolbarActions>
+    <Segmented role="tablist" aria-label="Tipster administration">
+    {(["Applications", "Payouts", "Slip moderation"] as const).map(value => <button key={value} type="button" role="tab"
+      aria-selected={section === value} data-selected={section === value || undefined} onClick={() => onSectionChange(value)}>{value}</button>)}
+  </Segmented></RecordToolbar>;
 }
 
 function TipsterActionDialog({ operation, onClose, onDone }: {
@@ -98,8 +112,8 @@ function profileActions(item: Application): Operation {
   return { title: "Manage Tipster Actions", options };
 }
 
-export function TipsterManagement() {
-  const [status, setStatus] = useState("all"), [search, setSearch] = useState(""), [page, setPage] = useState(1);
+export function TipsterManagement({ onSectionChange, onSettings }: { onSectionChange: (section: TipsterSection) => void; onSettings: () => void }) {
+  const [status, setStatus] = useState("all"), [draftStatus, setDraftStatus] = useState("all"), [search, setSearch] = useState(""), [page, setPage] = useState(1);
   const [applied, setApplied] = useState({ verified: "", joinedSince: "", publication: "" }), [draft, setDraft] = useState(applied);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set()), [id, setId] = useState<string | null>(null);
   const [tab, setTab] = useState<typeof tabs[number]>("Overview"), [showFilters, setShowFilters] = useState(false), [revision, setRevision] = useState(0);
@@ -111,7 +125,7 @@ export function TipsterManagement() {
   const item = detail.data?.application;
   const update = () => setRevision(value => value + 1);
   const resetList = () => { setSelected(new Set()); setPage(1); };
-  const filters = Object.values(applied).filter(Boolean).length;
+  const filters = Object.values(applied).filter(Boolean).length + Number(status !== "all");
   const matchingSelected = (list.data?.applications ?? []).filter(row => row.profile && selected.has(row.id));
   const bulk = () => setOperation({ title: "Manage Selected Tipsters", options: [true, false].map(restricted => ({
     label: restricted ? "Disable publishing" : "Restore publishing", body: matchingSelected.map(row => ({
@@ -119,7 +133,11 @@ export function TipsterManagement() {
     })),
   })) });
   return <RecordWorkspace $compact $detailOpen={view.detailOpen}>
-    <RecordToolbar><h2>Applications</h2></RecordToolbar><RecordFeedback>
+    <TipsterAdminToolbar section="Applications" onSectionChange={onSectionChange} onSettings={onSettings}>
+      <SearchBar label="Search tipsters" value={search}
+        onChange={event => { setSearch(event.currentTarget.value); resetList(); }} onSearch={update}
+        filters={{ label: "Filters", dialogId: filterId, open: showFilters, count: filters, onOpen: () => { setDraft(applied); setDraftStatus(status); setShowFilters(true); } }} />
+    </TipsterAdminToolbar><RecordFeedback>
       <AppLoading active={list.pending || detail.pending} />
       {(list.error || detail.error) && <p role="alert">{list.error ?? detail.error}</p>}
     </RecordFeedback>
@@ -129,13 +147,9 @@ export function TipsterManagement() {
       count={list.previous?.total ?? 0} selected={selected} onSelect={setSelected} focused={id}
       page={page} hasMore={list.previous?.hasMore ?? false} onPage={next => { setSelected(new Set()); setPage(next); }} busy={list.pending}
       onOpen={(item, event) => { setId(item.id); setTab("Overview"); view.openDetail(event.currentTarget); }}
-      toolbar={<Stack $gap="sm"><SearchBar label="Search tipsters" value={search}
-        onChange={event => { setSearch(event.currentTarget.value); resetList(); }} onSearch={update}
-        filters={{ label: "Filters", dialogId: filterId, open: showFilters, count: filters, onOpen: () => { setDraft(applied); setShowFilters(true); } }}
-        actions={[{ label: "Manage selected tipsters", icon: <GearIcon />, onClick: bulk, disabled: matchingSelected.length === 0 }]} />
-        <Inline><SelectInput label="Status" value={status} onChange={event => { setStatus(event.currentTarget.value); resetList(); }}>
-          {statuses.map(value => <option key={value} value={value.toLowerCase()}>{value}</option>)}
-        </SelectInput></Inline></Stack>} />
+      toolbar={null} footer={<Button type="button" variant="secondary" disabled={!matchingSelected.length || list.pending} onClick={bulk}>
+        Manage Selected Tipsters{matchingSelected.length ? ` (${matchingSelected.length})` : ""}
+      </Button>} />
     <RecordDetails>{item && detail.data ? <RecordCard><RecordScroll>
       <RecordDetailHead><RecordBack onClick={view.closeDetail}>Tipsters</RecordBack><h2><TipsterName item={item} /></h2></RecordDetailHead>
       <RecordBody><Segmented role="tablist" aria-label="Tipster details">{tabs.map(value => <button type="button" key={value}
@@ -176,9 +190,12 @@ export function TipsterManagement() {
       ] })}>Delete or Erase</Button>}
     </RecordFooter></RecordCard> : <RecordEmpty>{detail.pending ? "Loading tipster…" : "Select a tipster."}</RecordEmpty>}</RecordDetails>
     {showFilters && <AdvancedFilterDialog id={filterId} open closeLabel="Close filters" onCancel={() => setShowFilters(false)}
-      onReset={() => setDraft({ verified: "", joinedSince: "", publication: "" })}
-      onApply={() => { setApplied(draft); resetList(); setShowFilters(false); }}>
+      onReset={() => { setDraft({ verified: "", joinedSince: "", publication: "" }); setDraftStatus("all"); }}
+      onApply={() => { setApplied(draft); setStatus(draftStatus); resetList(); setShowFilters(false); }}>
       <FilterDialogContent><FilterFieldRow>
+        <SelectInput label="Status" value={draftStatus} onChange={event => setDraftStatus(event.currentTarget.value)}>
+          {statuses.map(value => <option key={value} value={value.toLowerCase()}>{value}</option>)}
+        </SelectInput>
         <SelectInput label="Payout verification" value={draft.verified} onChange={event => setDraft({ ...draft, verified: event.currentTarget.value })}>
           <option value="">All</option><option value="yes">Verified</option><option value="no">Unverified</option></SelectInput>
         <SelectInput label="Publication" value={draft.publication} onChange={event => setDraft({ ...draft, publication: event.currentTarget.value })}>
@@ -190,11 +207,12 @@ export function TipsterManagement() {
   </RecordWorkspace>;
 }
 
-export function TipsterSlipManagement({ id }: { id?: string }) {
+export function TipsterSlipManagement({ id, onSectionChange, onSettings }: { id?: string; onSectionChange?: (section: TipsterSection) => void; onSettings?: () => void }) {
   const [search, setSearch] = useState(""), [state, setState] = useState("all"), [page, setPage] = useState(1), [revision, setRevision] = useState(0);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set()), [operation, setOperation] = useState<Operation | null>(null);
   const [focused, setFocused] = useState<Slip | null>(null), [detail, setDetail] = useState<Awaited<ReturnType<typeof readTipsterSlip>> | null>(null);
   const [error, setError] = useState<string | null>(null), [codeDialog, setCodeDialog] = useState(false);
+  const workspace = !id && !!onSectionChange && !!onSettings, view = useRecordView();
   const query = new URLSearchParams({ scope: "slips", q: search, status: state, page: String(page), ...(id && { id }) });
   const list = useAdminRecords<SlipPage>(api + "?" + query, revision, 160);
   const refresh = () => { setRevision(value => value + 1); setSelected(new Set()); };
@@ -204,15 +222,19 @@ export function TipsterSlipManagement({ id }: { id?: string }) {
     { label: "Restore selected slips", body: { action: "moderate-slips", status: "published", codes } },
     { label: "Suspend selected slips", body: { action: "moderate-slips", status: "suspended", codes } },
   ] });
-  return <Stack $gap="sm">
-    <AppLoading active={list.pending} />{(error || list.error) && <p role="alert">{error ?? list.error}</p>}
-    <CanonicalRecordList label="Slips" items={list.previous?.items ?? []} identify={slip => slip.code}
+  const listContent = <CanonicalRecordList label="Slips" items={list.previous?.items ?? []} identify={slip => slip.code}
       summary={slip => ({ title: date(slip.publication?.publishedAt ?? slip.createdAt), label: date(slip.createdAt) + " " + actionLabel(slip.status),
         detail: [slip.profile.application.nickname, actionLabel(slip.status), slip.publication ? slip.publication.selectionCount + " matches" : "Draft"].filter(Boolean).join(" · ") })}
       count={list.previous?.total ?? 0} selected={selected} onSelect={setSelected} focused={focused?.code ?? null}
       page={page} hasMore={list.previous?.hasMore ?? false} onPage={next => { setPage(next); setSelected(new Set()); }} busy={list.pending}
-      onOpen={slip => { setFocused(slip); setDetail(null); }}
-      toolbar={<Stack $gap="sm"><SearchBar label="Search slips by code" value={search} onChange={event => {
+      onOpen={(slip, event) => { setFocused(slip); setDetail(null); if (workspace) view.openDetail(event.currentTarget); }}
+      footer={workspace ? <><Button type="button" variant="secondary" disabled={!selected.size || list.pending} onClick={() => moderate(selectedCodes)}>Hide / Restore</Button>
+        <Button type="button" variant="quiet" disabled={!selected.size || list.pending} onClick={() => setOperation({ title: "Delete or Erase", options: [
+          { label: "Selected slips", destructive: true, body: { action: "erase-slips", scope: "selected", codes: selectedCodes } },
+        ] })}>Delete or Erase</Button></> : undefined}
+      toolbar={workspace ? <Inline><SelectInput label="Slip status" value={state} onChange={event => { setState(event.currentTarget.value); setPage(1); setSelected(new Set()); }}>
+        {["all", "published", "hidden", "suspended", "draft"].map(value => <option key={value} value={value}>{actionLabel(value)}</option>)}
+      </SelectInput></Inline> : <Stack $gap="sm"><SearchBar label="Search slips by code" value={search} onChange={event => {
         setSearch(event.currentTarget.value); setPage(1); setSelected(new Set());
       }} onSearch={refresh} />
         <Inline><SelectInput label="Slip status" value={state} onChange={event => { setState(event.currentTarget.value); setPage(1); setSelected(new Set()); }}>
@@ -222,13 +244,33 @@ export function TipsterSlipManagement({ id }: { id?: string }) {
             ...(selected.size ? [{ label: "Selected slips", destructive: true, body: { action: "erase-slips", scope: "selected", codes: selectedCodes, ...(id && { id }) } }] : []),
             ...(id ? [{ label: "All eligible slips", destructive: true, body: { action: "erase-slips", scope: "all", id, codes: [] } }] : []),
           ] })}>Delete or Erase</Button></Inline></Stack>} />
-    {focused && <FactList>
-      <Fact label="Slip status">{actionLabel(focused.status)}</Fact><Fact label="Purchase records">{focused._count.purchases}</Fact>
-      {focused.moderationReason && <Fact label="Moderation reason">{focused.moderationReason}</Fact>}
-      {focused.publication && <Fact label="Booking codes"><Button type="button" variant="secondary" onClick={() => void readTipsterSlip(focused.code)
-        .then(value => { setDetail(value); setCodeDialog(true); }).catch(issue => setError(issue instanceof Error ? issue.message : "Unable to open slip."))}>
-        Manage Booking Codes</Button></Fact>}
-    </FactList>}
+  const detailContent = focused && <FactList>
+    <Fact label="Slip status">{actionLabel(focused.status)}</Fact><Fact label="Purchase records">{focused._count.purchases}</Fact>
+    {focused.moderationReason && <Fact label="Moderation reason">{focused.moderationReason}</Fact>}
+    {focused.publication && <Fact label="Published selection count">{focused.publication.selectionCount}</Fact>}
+    {focused.publication && <Fact label="Booking codes"><Button type="button" variant="secondary" onClick={() => void readTipsterSlip(focused.code)
+      .then(value => { setDetail(value); setCodeDialog(true); }).catch(issue => setError(issue instanceof Error ? issue.message : "Unable to open slip."))}>
+      Manage Booking Codes</Button></Fact>}
+  </FactList>;
+  return workspace ? <RecordWorkspace $compact $detailOpen={view.detailOpen} aria-busy={list.pending || undefined}>
+    <TipsterAdminToolbar section="Slip moderation" onSectionChange={onSectionChange!} onSettings={onSettings!}>
+      <SearchBar label="Search slips by code" value={search} onChange={event => { setSearch(event.currentTarget.value); setPage(1); setSelected(new Set()); }} onSearch={refresh} />
+    </TipsterAdminToolbar>
+    <RecordFeedback><AppLoading active={list.pending} />{(error || list.error) && <p role="alert">{error ?? list.error}</p>}</RecordFeedback>
+    {listContent}
+    <RecordDetails>{focused ? <RecordCard><RecordScroll><RecordDetailHead><RecordBack onClick={view.closeDetail}>Slips</RecordBack>
+      <h2>{date(focused.publication?.publishedAt ?? focused.createdAt)} · {focused.profile.application.nickname}</h2></RecordDetailHead>
+      <RecordBody>{detailContent}</RecordBody></RecordScroll><RecordFooter>
+        {focused.publication && <Button type="button" variant="secondary" onClick={() => void readTipsterSlip(focused.code)
+          .then(value => { setDetail(value); setCodeDialog(true); }).catch(issue => setError(issue instanceof Error ? issue.message : "Unable to open slip."))}>Manage Booking Codes</Button>}
+      </RecordFooter></RecordCard> : <RecordEmpty>Select a slip.</RecordEmpty>}</RecordDetails>
+    {operation && <TipsterActionDialog operation={operation} onClose={() => setOperation(null)} onDone={refresh} />}
+    {codeDialog && focused && detail && <SlipBookmakerCodesDialog initial={detail.codes ?? []} locale="en" onClose={() => setCodeDialog(false)}
+      onSave={async values => { await adminRecordAction(api, { action: "bookmaker-codes", code: focused.code,
+        codes: values.map(({ id, code }) => ({ bookmakerId: id, code })) }); }} />}
+  </RecordWorkspace> : <Stack $gap="sm">
+    <AppLoading active={list.pending} />{(error || list.error) && <p role="alert">{error ?? list.error}</p>}
+    {listContent}{detailContent}
     {operation && <TipsterActionDialog operation={operation} onClose={() => setOperation(null)} onDone={refresh} />}
     {codeDialog && focused && detail && <SlipBookmakerCodesDialog initial={detail.codes ?? []} locale="en" onClose={() => setCodeDialog(false)}
       onSave={async values => { await adminRecordAction(api, { action: "bookmaker-codes", code: focused.code,

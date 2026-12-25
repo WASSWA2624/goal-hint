@@ -54,7 +54,7 @@ export const BrowseHeader = styled.header`
   [data-browse-profile] { min-inline-size: 0; overflow-wrap: anywhere; }
   h3 { margin: 0; font-size: var(--gh-font-reading); }
   [data-browse-date] { display: flex; align-items: center; gap: var(--gh-spacing-0_75); margin-block-start: var(--gh-spacing-0_75); }
-  [data-browse-date] > svg { flex: none; inline-size: 1em; block-size: 1em; color: ${({ theme }) => theme.color.mutedText}; }
+  [data-browse-date] > svg { flex: none; inline-size: var(--gh-font-body); block-size: var(--gh-font-body); color: ${({ theme }) => theme.color.mutedText}; }
   [data-browse-date] [data-slip-publication-date] { white-space: normal; }
   [data-browse-facts] { display: grid; justify-items: start; gap: var(--gh-spacing-1); min-inline-size: 0; }
   [data-browse-metrics] {

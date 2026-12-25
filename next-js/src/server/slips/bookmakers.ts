@@ -10,7 +10,7 @@ import { appDownloadsRoot } from "../downloads/catalog.ts";
 import type { Bookmaker, Prisma } from "../generated/prisma/client.ts";
 import { imageInputFormat } from "../images/image-format.ts";
 import { resizeBadge } from "../images/provider-badge.ts";
-import { manageBetCodesBookmakers } from "./manage-bet-codes.ts";
+import { manageBetCodesBookmakers, type ManageBetCodesBookmaker } from "./manage-bet-codes.ts";
 
 const logoFormat = /^[a-f0-9-]{36}\.webp$/u;
 export const bookmakerLogoMaxBytes = 2 * 1024 * 1024;
@@ -35,6 +35,52 @@ const logoDirectory = () => path.join(appDownloadsRoot(), "bookmakers");
 function logoPath(key: string) {
   if (!logoFormat.test(key)) throw new RangeError("Invalid logo reference.");
   return path.join(logoDirectory(), key);
+}
+
+function scopedBookmakerName(name: string, scope: string) {
+  const suffix = ` (${scope})`;
+  const room = Math.max(1, 100 - [...suffix].length);
+  return `${[...name].slice(0, room).join("").trimEnd()}${suffix}`;
+}
+
+async function syncManageBetCodesCatalog(database: DatabaseRuntime, catalog: readonly ManageBetCodesBookmaker[]) {
+  if (!catalog.length) return;
+  const sync = () => database.transaction(async tx => {
+    const rows = await tx.bookmaker.findMany({ include: { names: true } });
+    const byKey = new Map<string, Bookmaker>(rows.flatMap(row => row.manageBetCodesKey ? [[row.manageBetCodesKey, row] as const] : []));
+    const byName = new Map<string, Bookmaker>(rows.flatMap(row => row.names.map(name => [name.nameKey, row] as const)));
+    const at = new Date();
+    for (const config of catalog) {
+      if (byKey.has(config.key)) continue;
+      const aliasKeys = [config.name, ...config.aliases].map(bookmakerNameKey);
+      const match = aliasKeys.map(key => byName.get(key)).find(row => row && !row.manageBetCodesKey);
+      if (match) {
+        const linked = await tx.bookmaker.update({ where: { id: match.id }, data: { manageBetCodesKey: config.key, updatedAt: at } });
+        byKey.set(config.key, linked);
+        for (const candidate of aliasKeys) if (byName.get(candidate)?.id === match.id) byName.set(candidate, linked);
+        continue;
+      }
+      const scope = config.global ? "Global" : config.countries.length ? config.countries.join(", ") : config.key;
+      const displayScope = [...scope].slice(0, 28).join("");
+      const baseName = config.name;
+      const nameCandidates = [baseName, scopedBookmakerName(baseName, displayScope), scopedBookmakerName(baseName, config.key),
+        scopedBookmakerName(baseName, `${displayScope} ${config.key}`)];
+      for (let suffix = 2; suffix < 100; suffix++) nameCandidates.push(scopedBookmakerName(baseName, `${config.key}-${suffix}`));
+      const name = nameCandidates.find(candidate => !byName.has(bookmakerNameKey(candidate)));
+      if (!name) throw new BookmakerError("The ManageBetCodes catalog contains duplicate bookmaker identities.", 503);
+      const key = bookmakerNameKey(name);
+      const row = await tx.bookmaker.create({ data: { id: randomUUID(), name, shortName: null, logoKey: null,
+        manageBetCodesKey: config.key, active: true, createdAt: at, updatedAt: at } });
+      await tx.bookmakerName.create({ data: { nameKey: key, bookmakerId: row.id } });
+      byKey.set(config.key, row);
+      byName.set(key, row);
+    }
+  }, { isolationLevel: "RepeatableRead" });
+  try { await sync(); }
+  catch (error) {
+    if (!(error && typeof error === "object" && "code" in error && error.code === "P2002")) throw error;
+    await sync();
+  }
 }
 
 export function bookmakerOption(bookmaker: Pick<Bookmaker, "id" | "name" | "shortName" | "logoKey" | "manageBetCodesKey">): BookmakerOption {
@@ -104,17 +150,40 @@ async function removeLogo(key: string | null | undefined) {
 
 export function createBookmakerRegistry(database: DatabaseRuntime) {
   return {
+    async manageBetCodesOptions(search: string) {
+      const catalog = await manageBetCodesBookmakers();
+      await syncManageBetCodesCatalog(database, catalog);
+      const normalized = search.trim().toLocaleLowerCase("en");
+      const matches = catalog.filter(item => item.supportsBook && (!normalized || [item.key, item.name, ...item.aliases]
+        .some(value => value.toLocaleLowerCase("en").includes(normalized))));
+      if (!matches.length) return [];
+      const rows = await database.query(tx => tx.bookmaker.findMany({ where: { active: true,
+        manageBetCodesKey: { in: matches.map(item => item.key) } }, select: { id: true, name: true, manageBetCodesKey: true } }));
+      const byKey = new Map(rows.map(row => [row.manageBetCodesKey, row]));
+      return matches.flatMap(item => {
+        const row = byKey.get(item.key);
+        return row ? [{ key: item.key, name: row.name, countries: item.countries, global: item.global }] : [];
+      }).sort((left, right) => left.name.localeCompare(right.name, "en"));
+    },
     async list({ search, active, page }: { search: string; active?: boolean; page: number }) {
+      const catalog = await manageBetCodesBookmakers().catch(() => null);
+      if (catalog) await syncManageBetCodesCatalog(database, catalog);
+      const configurations = new Map(catalog?.map(item => [item.key, item]) ?? []);
       const key = bookmakerNameKey(search).slice(0, 100);
       const where: Prisma.BookmakerWhereInput = { ...(active !== undefined && { active }),
-        ...(key && { names: { some: { nameKey: { contains: key } } } }) };
+        ...(key && { OR: [{ names: { some: { nameKey: { contains: key } } } }, { manageBetCodesKey: { contains: search.trim() } }] }) };
       return database.transaction(async tx => {
         const [rows, count] = await Promise.all([
           tx.bookmaker.findMany({ where, orderBy: [{ name: "asc" }, { id: "asc" }], skip: (page - 1) * pageSize, take: pageSize,
-            include: { _count: { select: { tipsterCodes: true, goalHintCodes: true } } } }),
+            include: { _count: { select: { tipsterCodes: true, goalHintCodes: true, privateCodes: true } } } }),
           tx.bookmaker.count({ where }),
         ]);
-        return { items: rows.map(row => ({ ...bookmakerOption(row), active: row.active, linkedSlips: row._count.tipsterCodes + row._count.goalHintCodes })),
+        return { items: rows.map(row => ({ ...bookmakerOption(row),
+          ...(row.manageBetCodesKey && configurations.has(row.manageBetCodesKey) ? {
+            countries: configurations.get(row.manageBetCodesKey)!.countries,
+            global: configurations.get(row.manageBetCodesKey)!.global,
+          supportsBook: configurations.get(row.manageBetCodesKey)!.supportsBook,
+          } : {}), active: row.active, linkedSlips: row._count.tipsterCodes + row._count.goalHintCodes + row._count.privateCodes })),
           count, page, hasMore: page * pageSize < count };
       }, { isolationLevel: "RepeatableRead" });
     },
@@ -163,14 +232,16 @@ export function createBookmakerRegistry(database: DatabaseRuntime) {
       const at = new Date();
       const result = await database.transaction(async tx => {
         await tx.$queryRaw`SELECT id FROM Bookmaker WHERE id=${id} FOR UPDATE`;
-        const row = await tx.bookmaker.findUnique({ where: { id }, include: { _count: { select: { tipsterCodes: true, goalHintCodes: true } } } });
+        const row = await tx.bookmaker.findUnique({ where: { id }, include: { _count: { select: { tipsterCodes: true, goalHintCodes: true, privateCodes: true } } } });
         if (!row) throw new BookmakerError("Bookmaker unavailable.");
-        const linkedSlips = row._count.tipsterCodes + row._count.goalHintCodes;
-        if (linkedSlips) await tx.bookmaker.update({ where: { id }, data: { active: false, updatedAt: at } });
+        const linkedSlips = row._count.tipsterCodes + row._count.goalHintCodes + row._count.privateCodes;
+        if (linkedSlips || row.manageBetCodesKey) await tx.bookmaker.update({ where: { id }, data: { active: false, updatedAt: at } });
         else await tx.bookmaker.delete({ where: { id } });
-        await writeOwnerAudit(tx, { at, actor, action: linkedSlips ? "bookmaker_deactivated" : "bookmaker_deleted",
-          targetType: "bookmaker", targetId: id, details: { name: row.name, previousActive: row.active, linkedSlips, reason } });
-        return { deactivated: linkedSlips > 0, logoKey: row.logoKey };
+        const deactivated = linkedSlips > 0 || !!row.manageBetCodesKey;
+        await writeOwnerAudit(tx, { at, actor, action: deactivated ? "bookmaker_deactivated" : "bookmaker_deleted",
+          targetType: "bookmaker", targetId: id, details: { name: row.name, previousActive: row.active, linkedSlips,
+            manageBetCodesKey: row.manageBetCodesKey, reason } });
+        return { deactivated, logoKey: row.logoKey };
       });
       if (!result.deactivated) await removeLogo(result.logoKey);
       return { deactivated: result.deactivated };

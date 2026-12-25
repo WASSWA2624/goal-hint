@@ -56,23 +56,30 @@ export function BookmakersEditor() {
     finally { setBusy(false); }
   }
   return <RecordWorkspace $compact $detailOpen={view.detailOpen} aria-busy={listing.pending || busy}>
-    <RecordToolbar><h1>Bookmakers</h1></RecordToolbar><RecordFeedback>
+    <RecordToolbar><h1>Bookmakers</h1><SearchBar label="Search bookmakers" value={search}
+      onChange={event => { setSearch(event.currentTarget.value); setPage(1); }} onSearch={() => setRevision(value => value + 1)}
+      filters={{ label: "Filters", dialogId: filterId, open: filters, count: Number(!!status),
+        onOpen: () => { setDraftStatus(status); setFilters(true); } }}
+      trailingAction={<RecordPrimaryAction icon={<PlusIcon />} label="Add Bookmaker" onClick={() => setMode("add")} />} />
+    </RecordToolbar><RecordFeedback>
       <AppLoading active={listing.pending || busy} />{listing.error && <p role="alert">{listing.error}</p>}{notice && <p role="status">{notice}</p>}
     </RecordFeedback>
     <CanonicalRecordList label="Bookmakers" items={data?.items ?? []} identify={item => item.id} focused={item?.id ?? null}
       summary={item => ({ title: item.name, label: item.name, icon: <BookmakerLogo bookmaker={item} />,
-        detail: [item.shortName, item.active ? "Active" : "Inactive"].filter(Boolean).join(" · ") })}
+        detail: [item.shortName, item.active ? "Active" : "Inactive", item.manageBetCodesKey
+          ? item.global ? "Global" : item.countries?.length ? item.countries.join(", ") : "API mapped" : null].filter(Boolean).join(" · ") })}
       count={data?.count ?? 0} busy={listing.pending} page={page} hasMore={data?.hasMore ?? false} onPage={setPage}
       onOpen={(item, event) => { setSelected(item); view.openDetail(event.currentTarget); }}
-      toolbar={<SearchBar label="Search bookmakers" value={search} onChange={event => { setSearch(event.currentTarget.value); setPage(1); }}
-        onSearch={() => setRevision(value => value + 1)}
-        filters={{ label: "Filters", dialogId: filterId, open: filters, count: Number(!!status), onOpen: () => { setDraftStatus(status); setFilters(true); } }}
-        trailingAction={<RecordPrimaryAction icon={<PlusIcon />} label="Add Bookmaker" onClick={() => setMode("add")} />} />} />
+      toolbar={null} />
     <RecordDetails>{item ? <RecordCard><RecordScroll>
       <RecordDetailHead><RecordBack onClick={view.closeDetail}>Bookmakers</RecordBack><h2>{item.name}</h2></RecordDetailHead>
       <RecordBody><FactList>
         <div><dt>Logo</dt><dd><BookmakerLogo bookmaker={item} /></dd></div><div><dt>Full name</dt><dd>{item.name}</dd></div>
         <div><dt>Short name</dt><dd>{item.shortName ?? "—"}</dd></div><div><dt>Status</dt><dd>{item.active ? "Active" : "Inactive"}</dd></div>
+        <div><dt>ManageBetCodes API mapping</dt><dd>{item.manageBetCodesKey ?? "Not mapped"}</dd></div>
+        {item.manageBetCodesKey && <><div><dt>Availability</dt><dd>{item.global ? "Global" : item.countries?.length
+          ? item.countries.map(code => new Intl.DisplayNames(["en"], { type: "region" }).of(code) ?? code).join(", ") : "Catalog scope unavailable"}</dd></div>
+          <div><dt>Booking support</dt><dd>{item.supportsBook === undefined ? "Catalog status unavailable" : item.supportsBook ? "Supported" : "Not supported"}</dd></div></>}
         <div><dt>Linked slips</dt><dd>{item.linkedSlips}</dd></div>
       </FactList></RecordBody>
     </RecordScroll><RecordFooter><Button type="button" variant="secondary" onClick={() => setMode("edit")}>Edit</Button>
@@ -86,9 +93,11 @@ export function BookmakersEditor() {
     </AdvancedFilterDialog>}
     {mode && <RecordFormDialog id={dialogId} formId={formId} busy={busy} onClose={close}
       title={mode === "add" ? "Add Bookmaker" : mode === "edit" ? "Edit Bookmaker" : "Delete or Deactivate"}
-      submitLabel={mode === "delete" ? item?.linkedSlips ? "Deactivate" : "Delete" : "Save"}>
+      submitLabel={mode === "delete" ? (item?.linkedSlips || item?.manageBetCodesKey ? "Deactivate" : "Delete") : "Save"}>
       <form id={formId} onSubmit={submit}><Stack $gap="sm">
-        {mode === "delete" ? <><p>{item?.linkedSlips ? "Linked slips will keep this bookmaker and its logo." : "This permanently removes the unused bookmaker."}</p>
+        {mode === "delete" ? <><p>{item?.linkedSlips || item?.manageBetCodesKey
+          ? "Linked slips or the API mapping will keep this bookmaker and its logo inactive."
+          : "This permanently removes the unused bookmaker."}</p>
           <TextInput name="reason" label="Reason" required maxLength={200} /><TextInput name="confirmation" label="Type DELETE to confirm" required /></>
           : <><TextInput name="name" label="Full name" required maxLength={100} defaultValue={mode === "edit" ? item?.name : ""} />
             <TextInput name="shortName" label="Short name (optional)" maxLength={32} defaultValue={mode === "edit" ? item?.shortName ?? "" : ""} />

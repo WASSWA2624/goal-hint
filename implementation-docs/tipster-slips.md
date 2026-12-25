@@ -374,4 +374,4 @@ available and source odds, with an instruction to retain the selections and repo
 unavailable picks. The Manage Bet Codes AI Editor documents text prompts and slip
 screenshots but does not publish a JSON input schema; this is structured prompt
 text for its input, not a REST API request. Private member slips remain owner-only
-and are not exposed by this administrator action. The copy control is deployed to staging and production.
+and are not exposed by this administrator action. The previous copy control is deployed to staging and production. Current source asks the administrator to select an active API-supported bookmaker before copying, defaults to BetPawa when available, includes the selected API key and name in the prompt, removes fixture IDs and line values, and asks the AI Editor to list included and excluded matches with reasons while treating source odds as references. This prompt and bookmaker-picker update is not deployed.
