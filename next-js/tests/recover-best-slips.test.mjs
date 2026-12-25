@@ -13,7 +13,7 @@ const at = getReportingDayBounds(day).startInclusive + 485 * minute;
 const nextSlot = at + 25 * minute;
 const signal = new AbortController().signal;
 const plan = { day, runId: '4a67bb42-813a-4015-af2a-cf35fe6a52e5', version: 3, batches: [] };
-const bandIds = ['5-10', '10-20', '20-50', '50-100'];
+const bandIds = ['1.5-5', '5-10', '10-20', '20-50', '50-100'];
 
 function harness({ databaseAt = at, selections, append, completed = plan } = {}) {
   const approval = evidenceFingerprint(completed);
@@ -22,9 +22,9 @@ function harness({ databaseAt = at, selections, append, completed = plan } = {})
   const pairedOffers = (prices, kickoffAt, offset) => prices.map((odds, index) => pricedEditorialSelection(offset + index,
     { odds, kickoffAt, at, bookmakerId: 8 }));
   const candidates = [
-    ...pairedOffers(['2.00', '3.00', '6.00', '12.00', '30.00'], at + 55 * minute, 10),
-    ...pairedOffers(['2.00', '3.00', '6.00', '12.00', '30.00'], at + 15 * minute, 20),
-    ...pairedOffers(['2.00', '3.00', '6.00', '12.00', '30.00'], at + 115 * minute, 30)
+    ...pairedOffers(['3.00', '6.00', '12.00', '30.00', '60.00'], at + 55 * minute, 10),
+    ...pairedOffers(['3.00', '6.00', '12.00', '30.00', '60.00'], at + 15 * minute, 20),
+    ...pairedOffers(['3.00', '6.00', '12.00', '30.00', '60.00'], at + 115 * minute, 30)
       .map(selection => ({ ...selection, offer: { ...selection.offer,
         checkedAt: at - 24 * 60 * minute, observedAt: at - 24 * 60 * minute } })),
   ];
@@ -75,7 +75,7 @@ test('same-day recovery previews all supported bands and appends once using the 
 
   const replay = await recoverBestSlips(deps, window, signal, approval);
   assert.ok(replay.bands.every(({ published, existing, status }) => published === 0 && existing === 1 && status === 'already-published'));
-  assert.equal(writes.length, 4);
+  assert.equal(writes.length, 5);
   assert.equal(reads(), 2);
 });
 
@@ -92,7 +92,7 @@ test('same-day recovery declines invalid timing and seals and reports empty or r
   await assert.rejects(() => recoverBestSlips({ ...deps, readCompletedPlan: async () => null }, window, signal), /unavailable/u);
   assert.equal(writes.length, 0);
   const applied = await recoverBestSlips(deps, window, signal, approval);
-  assert.deepEqual(applied.bands[1], { oddsBand: '10-20', generated: 1, existing: 0, published: 0, status: 'no-qualifying' });
+  assert.deepEqual(applied.bands[2], { oddsBand: '10-20', generated: 1, existing: 0, published: 0, status: 'no-qualifying' });
 
   const { deps: empty } = harness({ selections: [] });
   const emptyPreview = await recoverBestSlips(empty, window, signal);
@@ -100,7 +100,7 @@ test('same-day recovery declines invalid timing and seals and reports empty or r
 });
 
 test('recovery uses rolling mixed-book candidates only for the version-four sealed run', async () => {
-  const selections = ['1.50', '1.60', '2.50'].map((odds, index) => pricedEditorialSelection(index + 1, {
+  const selections = ['1.80', '1.80', '1.80'].map((odds, index) => pricedEditorialSelection(index + 1, {
     odds, kickoffAt: at + (35 + index * 30) * minute, at, bookmakerId: [8, 11, 19][index],
   }));
   const legacy = harness({ selections });
@@ -108,11 +108,11 @@ test('recovery uses rolling mixed-book candidates only for the version-four seal
   assert.ok(legacyPreview.bands.every(({ generated }) => generated === 0));
   const current = harness({ selections, completed: { ...plan, version: 4 } });
   const currentPreview = await recoverBestSlips(current.deps, window, signal);
-  assert.equal(currentPreview.bands[0].generated, 1);
+  assert.equal(currentPreview.bands.find(({ oddsBand }) => oddsBand === '5-10').generated, 1);
   assert.equal(current.writes.length, 0);
   const applied = await recoverBestSlips(current.deps, window, signal, current.approval);
   assert.equal(applied.bands[0].published, 1);
-  const [first] = current.writes;
+  const first = current.writes.find(({ oddsBand }) => oddsBand === '5-10');
   assert.equal(first.stagedVersion, 4);
   assert.equal(first.runId, plan.runId);
   assert.deepEqual(first.slips[0].selections.map(({ bookmaker }) => bookmaker.id), [8, 11, 19]);

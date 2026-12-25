@@ -1,6 +1,6 @@
 import { automaticBestSlipOddsBands, type BestSlipOddsBand } from "./best-slip-odds-bands.ts";
 import { bestSlipKickoffBufferMs, bestSlipPublicationIntervalMs, stagedBestSlipBandCapacity } from "./best-slip-publication-hour.ts";
-import { buildHourlyBestSlips } from "./best-slips.ts";
+import { automaticSlipMinimumProbability, buildHourlyBestSlips } from "./best-slips.ts";
 import type { PreMatchBatchWindow } from "./pre-match-batch.ts";
 import type { BuiltSlip, SlipSelection } from "./slip-builder.ts";
 import type { UtcInstant } from "./calendar.ts";
@@ -21,15 +21,19 @@ const bandIds = automaticBestSlipOddsBands.map(({ id }) => id);
 const interval = bestSlipPublicationIntervalMs;
 const maximumBandSearchNodes = 15_000;
 const emptyCombinations: ReadonlySet<string> = new Set();
+const persistedBands = (band: BestSlipOddsBand): readonly BestSlipOddsBand[] =>
+  band === "50-100" ? ["50-100", "100-200"] : [band];
 
 /** Plan a globally ranked disjoint batch per eligible band from the verified official offers. */
 export function buildStagedBestSlips({ window, asOf, selections, oddsBands, priorFixtures, priorCombinations,
   hasTime, legacyRules = false }: StagedSearch) {
   const { date, firstKickoffAt, endKickoffExclusive } = window;
-  const bands = bandIds.filter(id => !oddsBands || oddsBands.includes(id)).map(oddsBand => ({
-    batch: { oddsBand, slips: [] as BuiltSlip[], searchLimited: false },
-    usedFixtures: new Set(priorFixtures?.get(oddsBand)), combinations: priorCombinations?.get(oddsBand) ?? emptyCombinations,
-  }));
+  const bands = bandIds.filter(id => !oddsBands || oddsBands.includes(id)).map(oddsBand => {
+    const backingBands = persistedBands(oddsBand);
+    return { batch: { oddsBand, slips: [] as BuiltSlip[], searchLimited: false },
+      usedFixtures: new Set(backingBands.flatMap(id => [...(priorFixtures?.get(id) ?? [])])),
+      combinations: new Set(backingBands.flatMap(id => [...(priorCombinations?.get(id) ?? emptyCombinations)])) };
+  });
   const windows: { startsAt: number; eligibleFixtures: number; slips: number; searchLimited: boolean }[] = [];
   let timedOut = false, searchLimited = false;
   const hasTimeRemaining = () => !(timedOut ||= hasTime?.() === false);
@@ -44,6 +48,7 @@ export function buildStagedBestSlips({ window, asOf, selections, oddsBands, prio
     const { kickoffAt, source, forecast, bookmaker, offer } = candidate;
     return source === "local-engine" && forecast && bookmaker && offer && candidate.oddsBasis === "bookmaker"
       && bookmaker.id === offer.bookmakerId && isEditorialSlipOfferFresh(offer, asOf)
+      && candidate.probability >= automaticSlipMinimumProbability && candidate.probability <= 1
       && kickoffAt >= firstKickoffAt && kickoffAt < endKickoffExclusive && kickoffAt - asOf >= bestSlipKickoffBufferMs;
   });
   const offersByWindow = groupSlipKickoffs(eligible, ({ kickoffAt }) => kickoffAt, firstKickoffAt);
@@ -63,7 +68,7 @@ export function buildStagedBestSlips({ window, asOf, selections, oddsBands, prio
       const found = buildHourlyBestSlips(date, batch.oddsBand, stagedBestSlipBandCapacity, asOf, {
         selections: eligible, priorFixtures: usedFixtures,
         maximumSearchNodes: maximumBandSearchNodes, shouldContinue: hasTimeRemaining,
-      }, combinations, endKickoffExclusive - asOf, { independentBands: true, allowMixedBookmakers: true });
+      }, combinations, endKickoffExclusive - asOf, { independentBands: true, allowMixedBookmakers: true, scheduledBand: true });
       batch.slips.push(...found.slips);
       batch.searchLimited ||= found.searchLimited;
       searchLimited ||= found.searchLimited;
@@ -95,7 +100,7 @@ export function buildStagedBestSlips({ window, asOf, selections, oddsBands, prio
           preferFewerLaterLegs: legacyRules, rankSingleByLowerBound: true,
           maximumSearchNodes: remainingWork, recordSearchWork: work => { if (!legacyRules) remainingWork -= work; },
           shouldContinue: hasTimeRemaining }, combinations, latestFirstKickoffAt - asOf,
-        { independentBands: true, allowMixedBookmakers: !legacyRules });
+        { independentBands: true, allowMixedBookmakers: !legacyRules, scheduledBand: true });
         if (found.searchLimited) searchLimited = batch.searchLimited = true;
         const slip = found.slips[0];
         if (slip) windowStats.get(anchorStart)!.slips++;

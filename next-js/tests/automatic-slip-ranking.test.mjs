@@ -137,8 +137,10 @@ test('shorter span decides equal bounds ahead of stronger constituents, more boo
 });
 
 test('kickoff proximity breaks a tie on a zero joint lower bound and equal odds', () => {
-  const stronger = [selection(1, 240, '2.40', 0.46), selection(2, 360, '2.40', 0.51)];
-  const nearer = [selection(3, 240, '2.40', 0.39, { bookmakerId: 9 }), selection(4, 240, '2.40', 0.55, { bookmakerId: 9 })];
+  const stronger = [selection(1, 240, '1.50', 0.75), selection(2, 360, '1.50', 0.75),
+    selection(5, 480, '1.50', 0.75), selection(6, 600, '1.50', 0.75)];
+  const nearer = [selection(3, 240, '1.50', 0.75, { bookmakerId: 9 }), selection(4, 240, '1.50', 0.75, { bookmakerId: 9 }),
+    selection(7, 240, '1.50', 0.75, { bookmakerId: 9 }), selection(8, 240, '1.50', 0.75, { bookmakerId: 9 })];
   const { slips } = buildHourlyBestSlips(day, '5-10', 1, midnight, { selections: [...nearer, ...stronger] }, new Set());
   assert.deepEqual(fixtureIds(slips), [ids(...nearer)]);
   assert.equal(automaticBestSlipPriority(slips[0]).lowerBound, 0);

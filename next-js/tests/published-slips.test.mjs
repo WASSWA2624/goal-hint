@@ -160,15 +160,18 @@ test('published share lookup reads the selected slip with an unsigned raw rank',
   assert.deepEqual(result.slips.map(view => [view.slip.id, view.rank]), [[selected.id, 2]]);
 });
 
-test('daily publication seals verified legs below 75 percent with the original probabilities', async () => {
+test('daily publication rejects legs below 75 percent and retains exact-threshold probabilities', async () => {
   const f = fixture(), probability = 0.62, original = slip();
-  assert.equal(await f.publish({ model: { ...model, estimate: () => probability }, slips: [{ ...original,
-    averageProbability: probability, estimatedProbability: probability, selections: [{ ...original.selections[0], probability }] }] }),
-  'published');
+  await assert.rejects(() => f.publish({ model: { ...model, estimate: () => probability }, slips: [{ ...original,
+    averageProbability: probability, estimatedProbability: probability, selections: [{ ...original.selections[0], probability }] }] }));
+  assert.equal(f.rows.length, 0);
+  const accepted = { ...original, averageProbability: 0.75, estimatedProbability: 0.75,
+    selections: [{ ...original.selections[0], probability: 0.75 }] };
+  assert.equal(await f.publish({ model: { ...model, estimate: () => 0.75 }, slips: [accepted] }), 'published');
   const [view] = (await f.store.day(today)).slips;
-  assert.equal(view.estimatedProbability, probability);
-  assert.equal(f.rows[0].snapshotJson.slip.selections[0].probability, probability);
-  assert.equal(new URLSearchParams(f.parents[0].bodyJson.criteria).get('probMin'), '0');
+  assert.equal(view.estimatedProbability, 0.75);
+  assert.equal(f.rows[0].snapshotJson.slip.selections[0].probability, 0.75);
+  assert.equal(new URLSearchParams(f.parents[0].bodyJson.criteria).get('probMin'), '75');
 });
 
 test('six version-three bands publish at most ten each, retain stable public ranks and read old twenty-slip bands', async () => {
@@ -413,6 +416,41 @@ test('automatic append seals a wide qualifying pair across Kampala midnight', as
   assert.deepEqual(f.rows[0], sealed);
 });
 
+test('automatic append rejects selections below 75 percent and accepts the exact threshold', async () => {
+  const build = probability => {
+    const slip = modelFreeSlip([17], { at: bestSlipPublicationHour(now).hourAt, probability });
+    return { ...slip, averageProbability: probability,
+      selections: slip.selections.map(selection => ({ ...selection, probability })) };
+  };
+  const weak = fixture(), at = bestSlipPublicationHour(now).hourAt;
+  weak.advance(at);
+  await assert.rejects(() => weak.store.append(hourlyInput(at, [build(0.74999)])), /invalid-input/u);
+  assert.deepEqual([weak.parents.length, weak.batches.length, weak.rows.length], [0, 0, 0]);
+
+  const exact = fixture();
+  exact.advance(at);
+  assert.deepEqual(await exact.store.append(hourlyInput(at, [build(0.75)])), { status: 'published', appended: 1 });
+});
+
+test('previously published rolling slips remain readable after the new selection floor', async () => {
+  const f = fixture(), at = getReportingDayBounds(today).startInclusive + 60 * 60_000;
+  const { startInclusive } = bestSlipFixtureWindow(today);
+  f.advance(at);
+  const slip = modelFreeSlip([17], { at, kickoffAt: startInclusive + 6 * 60 * 60_000 });
+  assert.deepEqual(await f.store.append({ ...hourlyInput(at, [slip]), staged: true, independentBands: true,
+    stagedVersion: 4, runId: fixtureId(98), commitBefore: at + bestSlipPublicationIntervalMs }), { status: 'published', appended: 1 });
+
+  const row = f.rows[0];
+  row.snapshotJson.slip.averageProbability = 0.74;
+  row.snapshotJson.slip.selections = row.snapshotJson.slip.selections.map(selection => ({ ...selection,
+    probability: 0.74, forecast: { ...selection.forecast, publishedAt: at - 100 } }));
+  row.id = evidenceFingerprint({ publicationId: row.publicationId, rank: row.rank, snapshot: row.snapshotJson });
+  for (const leg of f.legs) leg.slipId = row.id;
+
+  const [published] = (await f.store.day(today)).slips;
+  assert.equal(published.slip.selections[0].probability, 0.74);
+});
+
 test('automatic append drops a proposal when the locked forecast cannot bind its original kickoff', async () => {
   const f = fixture(), at = bestSlipPublicationHour(now).hourAt + 300_000;
   f.advance(at);
@@ -644,17 +682,18 @@ for (const version of [1, 2, 3]) test(`exception slip plan v${version} binds the
   const batches = await publisher.prepareBatch(window, runId);
   assert.equal(reads, 1);
   assert.equal(prepared.rows.length, 0);
-  assert.deepEqual(batches.map(({ oddsBand }) => oddsBand), ['5-10', '10-20']);
-  assert.deepEqual(batches[0].slips[0].selections.map(({ fixtureId, odds }) => [fixtureId, odds]),
+  assert.ok(batches.some(({ oddsBand }) => oddsBand === '1.5-5'));
+  const fiveToTen = batches.find(({ oddsBand }) => oddsBand === '5-10');
+  assert.ok(fiveToTen);
+  assert.deepEqual(fiveToTen.slips[0].selections.map(({ fixtureId, odds }) => [fixtureId, odds]),
     [[first.fixtureId, '2.80'], [second.fixtureId, '2.40']]);
-  assert.deepEqual(batches[1].slips[0].selections.map(({ fixtureId }) => fixtureId),
+  assert.deepEqual(batches.find(({ oddsBand }) => oddsBand === '10-20').slips[0].selections.map(({ fixtureId }) => fixtureId),
     [second.fixtureId, allocated.fixtureId]);
 
   const processJobId = durableJobId(preMatchBatchStageEnvelope(window, 'process'));
   const plan = { version, day: date, processJobId, runId, preparedAt, startAt: window.startAt,
     deadlineAt: window.deadlineAt, releaseAt: window.releaseAt, firstKickoffAt: window.firstKickoffAt,
-    endKickoffExclusive: window.endKickoffExclusive, batches: [batches[0],
-      ...(version === 3 ? [{ ...batches[0], oddsBand: '1.5-5' }] : [])] };
+    endKickoffExclusive: window.endKickoffExclusive, batches: [fiveToTen] };
   let jobState = 'running', valid = 1, stagedReads = 0;
   const stagedDatabase = { query: (callback) => callback({ durableJob: { findUnique: async ({ where }) => {
     assert.equal(where.id, processJobId);
@@ -690,11 +729,12 @@ for (const version of [1, 2, 3]) test(`exception slip plan v${version} binds the
   const published = await activate();
   assert.equal(published.status, 'published');
   assert.deepEqual(published.stagedBandResults.map(({ band, planned, published, reason }) => [band, planned, published, reason]), [
+    ['1.5-5', 0, 0, 'no-planned-slip'],
     ['5-10', 1, 1, 'published'], ['10-20', 0, 0, 'no-planned-slip'], ['20-50', 0, 0, 'no-planned-slip'],
     ['50-100', 0, 0, 'no-planned-slip'],
   ]);
   assert.deepEqual(prepared.rows[0].snapshotJson.slip.selections.map(({ forecast, offer }) => [forecast, offer]),
-    batches[0].slips[0].selections.map(({ forecast, offer }) => [forecast, offer]));
+    fiveToTen.slips[0].selections.map(({ forecast, offer }) => [forecast, offer]));
   assert.equal((await activate()).status, 'already-published');
   assert.equal(prepared.rows.length, 1);
   const readsBeforeArchive = stagedReads;

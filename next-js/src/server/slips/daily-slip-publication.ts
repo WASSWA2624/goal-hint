@@ -86,7 +86,9 @@ function mergeKickoffWindows(windows: readonly SlipKickoffWindow[]) {
 
 /** Allocate the strongest offers first, using the batch's intervals to resolve equal-quality choices. */
 function allocateBandSlips(plans: readonly BandPlan[], hourAt: number, releaseCutoff: number,
-  priorWindows: readonly SlipKickoffWindow[], buildUpcoming: (band: BestSlipOddsBand) => UpcomingProofs) {
+  priorWindows: ReadonlyMap<BestSlipOddsBand, readonly SlipKickoffWindow[]>,
+  priorFixtures: ReadonlyMap<BestSlipOddsBand, ReadonlySet<string>>,
+  buildUpcoming: (band: BestSlipOddsBand) => UpcomingProofs) {
   const rotation = Math.floor(hourAt / bestSlipPublicationIntervalMs) % automaticBestSlipOddsBands.length;
   const bandOrder = (band: BestSlipOddsBand) => (automaticBestSlipOddsBands.findIndex(({ id }) => id === band)
     + automaticBestSlipOddsBands.length - rotation) % automaticBestSlipOddsBands.length;
@@ -94,15 +96,17 @@ function allocateBandSlips(plans: readonly BandPlan[], hourAt: number, releaseCu
     const order = bandOrder(band);
     return candidates.map(slip => ({ band, order, slip, priority: automaticBestSlipPriority(slip) }));
   }).sort((a, b) => compareAutomaticBestSlipPriority(a.priority, b.priority) || a.order - b.order);
-  const selected = new Map(plans.map(({ band }) => [band, new Set<BuiltSlip>()])), fixtures = new Set<string>();
+  const selected = new Map(plans.map(({ band }) => [band, new Set<BuiltSlip>()]));
+  const fixtures = new Map(plans.map(({ band }) => [band, new Set(priorFixtures.get(band))]));
   const futureByBand = new Map<BestSlipOddsBand, UpcomingProofs>();
-  let coveredWindows = mergeKickoffWindows(priorWindows);
+  const coveredWindows = new Map(plans.map(({ band }) => [band, mergeKickoffWindows(priorWindows.get(band) ?? [])]));
   type RankedSlip = typeof ranked[number];
-  const canSelect = ({ band, slip }: RankedSlip) => selected.get(band)!.size < bestSlipAppendBatchSize && !usesFixtures(slip, fixtures);
+  const canSelect = ({ band, slip }: RankedSlip) => selected.get(band)!.size < bestSlipAppendBatchSize
+    && !usesFixtures(slip, fixtures.get(band)!);
   const select = ({ band, slip, priority: { window } }: RankedSlip) => {
     selected.get(band)!.add(slip);
-    for (const { fixtureId } of slip.selections) fixtures.add(fixtureId);
-    coveredWindows = mergeKickoffWindows([...coveredWindows, window]);
+    for (const { fixtureId } of slip.selections) fixtures.get(band)!.add(fixtureId);
+    coveredWindows.set(band, mergeKickoffWindows([...coveredWindows.get(band)!, window]));
   };
   function protectsUpcoming({ band, slip, priority }: RankedSlip) {
     if (priority.window.end <= releaseCutoff) return false;
@@ -114,7 +118,7 @@ function allocateBandSlips(plans: readonly BandPlan[], hourAt: number, releaseCu
       && upcoming.byFixture.get(fixtureId)?.some(({ slip: later, priority: laterPriority }) => {
         const quality = compareAutomaticBestSlipPriority(laterPriority, priority);
         return (quality < 0 || quality === 0 && laterPriority.span < priority.span)
-          && laterPriority.window.start - lastReleased > laterPriority.span && !usesFixtures(later, fixtures);
+          && laterPriority.window.start - lastReleased > laterPriority.span && !usesFixtures(later, fixtures.get(band)!);
       }));
   }
   function pickComparable(candidates: readonly RankedSlip[], onHeld: (candidate: RankedSlip) => void) {
@@ -132,7 +136,7 @@ function allocateBandSlips(plans: readonly BandPlan[], hourAt: number, releaseCu
         for (const [index, candidate] of comparable.entries()) {
           if (!canSelect(candidate)) continue;
           const { start, end } = candidate.priority.window;
-          const overlap = coveredWindows.reduce((sum, window) =>
+          const overlap = coveredWindows.get(candidate.band)!.reduce((sum, window) =>
             sum + Math.max(0, Math.min(end, window.end) - Math.max(start, window.start)), 0);
           if (overlap < bestOverlap || overlap === bestOverlap &&
             compareAutomaticBestSlipTiming(candidate.priority, comparable[bestIndex]!.priority) < 0) {
@@ -270,11 +274,11 @@ export function createDailySlipPublisher({ database, competitionIds, verifyPubli
       return { day, status: "no-qualifying", bandResults: summarize() };
     }
     let stored = await store.hourlyState(day);
-    let fixtures = new Set(stored.fixtures), combinations = new Set(stored.combinations);
+    let bandFixtures = new Map(stored.bandFixtures ?? []), bandCombinations = new Map(stored.bandCombinations ?? []);
     const reload = async () => {
       stored = await store.hourlyState(day);
-      fixtures = new Set(stored.fixtures);
-      combinations = new Set(stored.combinations);
+      bandFixtures = new Map(stored.bandFixtures ?? []);
+      bandCombinations = new Map(stored.bandCombinations ?? []);
     };
     const canAppend = (id: BestSlipOddsBand) => !stored.closed.has(id) && !stored.publishedHours.get(id)?.has(slot.hourAt);
     const openBands = automaticBestSlipOddsBands.filter(({ id }) => canAppend(id));
@@ -283,19 +287,24 @@ export function createDailySlipPublisher({ database, competitionIds, verifyPubli
 
     const cohort = await readPublicationCohort(storedRead, day, slot.day, asOf);
     const evaluatedAt = now();
-    const selections = cohort.selections.filter(({ fixtureId, kickoffAt }) => !fixtures.has(fixtureId)
-      && kickoffAt - evaluatedAt >= bestSlipKickoffBufferMs);
-    const eligibleSelections = new Set(selections.map(({ fixtureId }) => fixtureId)).size;
+    const selections = cohort.selections.filter(({ kickoffAt }) => kickoffAt - evaluatedAt >= bestSlipKickoffBufferMs);
+    const selectionsByBand = new Map(openBands.map(({ id: band }) => [band, selections.filter(({ fixtureId }) =>
+      !scheduledBandReservations(bandFixtures, band).has(fixtureId))]));
+    const eligibleSelections = new Set([...selectionsByBand.values()].flat().map(({ fixtureId }) => fixtureId)).size;
     const pricedFixtures = new Set(cohort.selections.map(({ fixtureId }) => fixtureId));
-    const observed = { eligibleFixtures: eligibleSelections, exactOffers: selections.length,
-      fixturesWithoutForecast: cohort.fixtures - cohort.forecastFixtures,
-      forecastFixturesWithoutQualifiedOffer: Math.max(0, cohort.forecastFixtures - pricedFixtures.size),
-      priorFixtureConflicts: [...pricedFixtures].filter(id => fixtures.has(id)).length, searchLimited: cohort.searchLimited };
+    const observedForBand = (band: BestSlipOddsBand) => {
+      const eligible = selectionsByBand.get(band) ?? [];
+      const reserved = scheduledBandReservations(bandFixtures, band);
+      return { eligibleFixtures: new Set(eligible.map(({ fixtureId }) => fixtureId)).size, exactOffers: eligible.length,
+        fixturesWithoutForecast: cohort.fixtures - cohort.forecastFixtures,
+        forecastFixturesWithoutQualifiedOffer: Math.max(0, cohort.forecastFixtures - pricedFixtures.size),
+        priorFixtureConflicts: [...pricedFixtures].filter(id => reserved.has(id)).length, searchLimited: cohort.searchLimited };
+    };
     const earlyReason = !canProcessAt(evaluatedAt) ? "unavailable"
       : !eligibleSelections ? cohort.forecastFixtures && !pricedFixtures.size ? "no-eligible-prices" : "no-eligible-fixtures"
       : null;
     if (earlyReason) {
-      for (const { id } of openBands) report(id, earlyReason, observed);
+      for (const { id } of openBands) report(id, earlyReason, observedForBand(id));
       const status = earlyReason === "unavailable" ? "unavailable" : earlyReason === "no-eligible-prices" ? "odds-unavailable" : "no-qualifying";
       return { day, status, eligibleSelections, searchLimited: cohort.searchLimited, bandResults: summarize() };
     }
@@ -304,12 +313,16 @@ export function createDailySlipPublisher({ database, competitionIds, verifyPubli
     const releaseLookaheadMs = Math.max(0, releaseCutoff - evaluatedAt);
     // Evaluate every open band at the same clock against the same unallocated pool.
     const plans = openBands.map(({ id: band }): BandPlan => {
-      const search = buildHourlyBestSlips(day, band, bestSlipAppendBatchSize, evaluatedAt, { selections }, combinations,
-        releaseLookaheadMs, { includeAlternatives: true });
+      const search = buildHourlyBestSlips(day, band, bestSlipAppendBatchSize, evaluatedAt, {
+        selections: selectionsByBand.get(band) ?? [], priorFixtures: scheduledBandReservations(bandFixtures, band),
+      }, scheduledBandReservations(bandCombinations, band), releaseLookaheadMs, { includeAlternatives: true, scheduledBand: true });
       return { band, search, candidates: search.alternatives ?? search.slips };
     });
-    const allocation = allocateBandSlips(plans, slot.hourAt, releaseCutoff, stored.kickoffWindows ?? [],
-      band => buildUpcomingBestSlipProofs(day, band, evaluatedAt, selections, combinations, releaseLookaheadMs));
+    const windowsByBand = new Map(openBands.map(({ id }) => [id, stored.bandKickoffWindows?.get(id) ?? []]));
+    const priorFixturesByBand = new Map(openBands.map(({ id }) => [id, scheduledBandReservations(bandFixtures, id)]));
+    const allocation = allocateBandSlips(plans, slot.hourAt, releaseCutoff, windowsByBand, priorFixturesByBand,
+      band => buildUpcomingBestSlipProofs(day, band, evaluatedAt, selectionsByBand.get(band) ?? [],
+        scheduledBandReservations(bandCombinations, band), releaseLookaheadMs));
     let searchLimited = cohort.searchLimited;
 
     let newBands = 0, newSlips = 0, alreadyPublished = false, unavailable = false;
@@ -320,8 +333,8 @@ export function createDailySlipPublisher({ database, competitionIds, verifyPubli
       const limited = search.searchLimited || search.slips.length === bestSlipAppendBatchSize;
       const upcoming = allocation.futureByBand.get(band);
       searchLimited ||= limited;
-      const details = { ...observed, feasibleBeforeAllocation: candidates.length, selected: chosen.length,
-        fixtureConflicts: candidates.filter(slip => !picks?.has(slip) && usesFixtures(slip, allocation.fixtures)).length,
+      const details = { ...observedForBand(band), feasibleBeforeAllocation: candidates.length, selected: chosen.length,
+        fixtureConflicts: candidates.filter(slip => !picks?.has(slip) && usesFixtures(slip, allocation.fixtures.get(band)!)).length,
         deferredForUpcoming: allocation.deferred.get(band) ?? 0, ...(upcoming ? { upcomingSearchLimited: upcoming.searchLimited } : {}),
         searchLimited: cohort.searchLimited || limited, search: search.searchDiagnostics };
       if (!chosen.length) {
@@ -336,11 +349,13 @@ export function createDailySlipPublisher({ database, competitionIds, verifyPubli
         continue;
       }
       if (!canAppend(band)) { alreadyPublished = true; report(band, "already-published", details); continue; }
-      const slips = chosen.filter(slip => !usesFixtures(slip, fixtures) && !combinations.has(bestSlipCombinationIdentity(slip.selections))
+      const bandUsedFixtures = scheduledBandReservations(bandFixtures, band);
+      const bandUsedCombinations = scheduledBandReservations(bandCombinations, band);
+      const slips = chosen.filter(slip => !usesFixtures(slip, bandUsedFixtures) && !bandUsedCombinations.has(bestSlipCombinationIdentity(slip.selections))
         && slip.selections.every(({ kickoffAt }) => kickoffAt - current >= bestSlipKickoffBufferMs));
       if (!slips.length) { report(band, "eligibility-recheck", details); continue; }
       try {
-        const appended = await store.append({ day, oddsBand: band, hourAt: slot.hourAt, slips, verifyPublicOdds,
+        const appended = await store.append({ day, oddsBand: band, hourAt: slot.hourAt, slips, verifyPublicOdds, scheduled: true,
           searchLimited: details.searchLimited, partialCoverage: cohort.partialCoverage });
         if (appended.status === "published") {
           newBands++;
@@ -349,8 +364,8 @@ export function createDailySlipPublisher({ database, competitionIds, verifyPubli
           if (appended.appended !== slips.length) await reload();
           else {
             for (const slip of slips) {
-              combinations.add(bestSlipCombinationIdentity(slip.selections));
-              for (const { fixtureId } of slip.selections) fixtures.add(fixtureId);
+              bandUsedCombinations.add(bestSlipCombinationIdentity(slip.selections));
+              for (const { fixtureId } of slip.selections) bandUsedFixtures.add(fixtureId);
             }
           }
         } else if (appended.status !== "no-qualifying") {

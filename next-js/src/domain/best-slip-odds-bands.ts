@@ -8,8 +8,6 @@ export const bestSlipOddsBands = [
   { id: "100-200", label: "100.00–200.00", minimumTotal: 10000, maximumTotal: 20000 },
 ] as const;
 export type BestSlipOddsBand = typeof bestSlipOddsBands[number]["id"];
-/** Automatic publication ranges retain stable stored IDs. */
-export const automaticBestSlipOddsBands = bestSlipOddsBands.filter(({ id }) => id !== "1.5-5" && id !== "100-200");
 export const defaultBestSlipOddsBand: BestSlipOddsBand = "1.5-5";
 
 /** Public browse ranges are independent of the persisted publication-band IDs. */
@@ -29,6 +27,8 @@ export const scheduledBestSlipBands = bestSlipsBrowseBands.map(band => ({
   ...band,
   storageId: bestSlipBrowseStorageBands(band.id)[0]!,
 }));
+/** Automatic generation follows every configured public range while retaining its stable storage ID. */
+export const automaticBestSlipOddsBands = scheduledBestSlipBands.map(({ storageId }) => bestSlipOddsBands.find(({ id }) => id === storageId)!);
 
 export function scheduledBestSlipRange(storageId: BestSlipOddsBand): Readonly<{ minimum: number; maximum: number | undefined; exclusiveMaximum: boolean }> {
   const band = scheduledBestSlipBands.find(band => band.storageId === storageId);

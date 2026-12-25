@@ -78,18 +78,26 @@ test('the legacy planner ranks the strongest local slip in each populated window
   ]);
 });
 
-test('daily generation checks all four supported ranges and ignores explicitly requested retired bands', () => {
-  const picks = ['4.9999', '5.00', '10.00', '20.00', '50.00', '100.00']
+test('daily generation checks every public band with stable storage IDs and exact boundaries', () => {
+  const picks = ['3.00', '5.00', '10.00', '20.00', '50.00', '100.00']
     .map((odds, index) => priced(index + 1, 0, { odds, bookmakerId: index + 1 }));
   const result = plan(picks);
   assert.deepEqual(result.batches.map(({ oddsBand, slips }) => [oddsBand, slips[0].totalOdds]), [
-    ['5-10', '5.00'], ['10-20', '10.00'], ['20-50', '20.00'], ['50-100', '50.00'],
+    ['1.5-5', '3.00'], ['5-10', '5.00'], ['10-20', '10.00'], ['20-50', '20.00'], ['50-100', '100.00'],
   ]);
-  assert.deepEqual(plan(picks, { oddsBands: ['1.5-5', '100-200'] }).batches, []);
+  assert.deepEqual(plan(picks, { oddsBands: ['100-200'] }).batches, []);
   assert.deepEqual(plan(picks.slice(0, 1)).bandSearchResults.map(({ oddsBand, selected, searchLimited }) =>
     [oddsBand, selected, searchLimited]), [
-    ['5-10', 0, false], ['10-20', 0, false], ['20-50', 0, false], ['50-100', 0, false],
+    ['1.5-5', 1, false], ['5-10', 0, false], ['10-20', 0, false], ['20-50', 0, false], ['50-100', 0, false],
   ]);
+});
+
+test('the 75 percent selection threshold is inclusive and removes weaker candidates from every band', () => {
+  const below = priced(1, 0, { odds: '6.00', probability: 0.74999 });
+  const exact = priced(2, 1, { odds: '6.00', probability: 0.75 });
+  const result = plan([below, exact], { oddsBands: ['5-10'] });
+  assert.deepEqual(result.batches[0].slips.map(ids), [[exact.fixtureId]]);
+  assert.equal(result.bandSearchResults.find(({ oddsBand }) => oddsBand === '5-10').selected, 1);
 });
 
 test('each band globally ranks its own qualifying slips across kickoff windows', () => {
@@ -103,7 +111,7 @@ test('each band globally ranks its own qualifying slips across kickoff windows',
 });
 
 test('legacy borrowing minimizes next-window legs and processes that window with its remaining picks', () => {
-  const early = [priced(1, 0, { probability: 0.63 }), priced(2, 1, { probability: 0.64 })];
+  const early = [priced(1, 0, { probability: 0.76 }), priced(2, 1, { probability: 0.77 })];
   const later = Array.from({ length: 4 }, (_, index) => priced(index + 3, 30 + index, { probability: 0.99 - index * 0.01 }));
   const result = plan([...later, ...early], { oddsBands: ['5-10'], legacyRules: true });
   assert.deepEqual(result.batches[0].slips.map(ids), [
@@ -123,7 +131,7 @@ test('a later-only combination must wait for its own anchor', () => {
 
 test('rolling generation chooses the strongest unused qualifying combinations globally', () => {
   const anchor = priced(1, 10, { odds: '3.00' });
-  const weak = priced(2, 60, { odds: '3.00', probability: 0.7 });
+  const weak = priced(2, 60, { odds: '3.00', probability: 0.75 });
   const strong = priced(3, 80, { odds: '3.00', probability: 0.8 });
   const strongest = priced(4, 120, { odds: '3.00', probability: 0.99 });
   const options = { oddsBands: ['5-10'] };
@@ -156,7 +164,7 @@ test('rolling combinations cannot borrow across the operational day boundary', (
 });
 
 test('bounded reachability finds a qualifying long slip and prefers closer kickoffs at a tie', () => {
-  const anchors = [priced(1, 0, { odds: '6.40' }), priced(2, 1, { odds: '6.40', probability: 0.6 })];
+  const anchors = [priced(1, 0, { odds: '6.40' }), priced(2, 1, { odds: '6.40', probability: 0.75 })];
   const later = Array.from({ length: 45 }, (_, index) => priced(index + 3, 30 + index, { odds: '1.01', bookmakerId: 2 }));
   const result = plan([...anchors, ...later], { oddsBands: ['10-20'] });
   assert.deepEqual(result.batches[0].slips.map(ids), [[anchors[1], ...later].map(({ fixtureId }) => fixtureId)]);
