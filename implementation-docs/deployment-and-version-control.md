@@ -1,5 +1,25 @@
 # Deployment and version control
 
+## 25 December Builder recovery and mobile Copy Slip release
+
+Staging and production activated web commit
+`c9ced02f60691ea13027802ed22c0aa8885470b4`, Next build
+`Nm6CAIHVs6-EbAskxbtea`, from the same 54,425,938-byte archive. Its SHA-256 is
+`0647e4be9f3e6ec4b6c97dbf6fff6eb343555456f714a10e86f31305d442fb72`. Both
+previews showed 41 added, 257 changed and 40 obsolete files. Each receiver
+transferred 8,444,912 bytes across 298 files, verified all 115 required
+migrations and reported no migration inventory change. No migration or worker
+release was applied.
+
+Both hosted Chrome gates passed at 1440×900 with zero page errors. Staging had
+no fixture rows. Production loaded 85 Matches and 10 Best Slips. Local browser
+checks verified private slip actions remain available through a transient
+Builder access lookup failure, server-confirmed administrator access restores
+Tipster publication controls, and the Copy Slip control is an accessible icon
+on mobile and labeled text on desktop. Local responsive checks covered 320px
+through 1440px. Hosted member-authenticated create, copy, and management flows
+were not exercised.
+
 ## 25 December Shared Slip Copy and owner management release
 
 Staging and production activated web commit
