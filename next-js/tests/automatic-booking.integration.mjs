@@ -23,7 +23,7 @@ test("isolated MySQL combines discovery, preserves old slots and scopes warmed p
     CREATE TABLE Bookmaker (id CHAR(36) PRIMARY KEY, name VARCHAR(100), manageBetCodesKey VARCHAR(64) UNIQUE, active BOOLEAN);`);
   await root.query(await readFile(new URL("../prisma/migrations/20261226110000_bookmaker_availability/migration.sql", import.meta.url), "utf8"));
   await root.query("INSERT INTO Bookmaker VALUES (?, 'BetPawa', 'betpawa', TRUE)", [editorialFixtureId(99)]);
-  for (const table of ["Bookmaker", "BookmakerDefault", "BookmakerVerification", "BookmakerAvailability", "BookmakerDiscoveryLease"])
+  for (const table of ["Bookmaker", "BookmakerDefault", "BookmakerVerification", "BookmakerAvailability", "BookmakerDiscoveryLease", "AutomaticBudget"])
     await root.query("GRANT SELECT, INSERT, UPDATE, DELETE ON " + instance.databaseName + "." + table + " TO 'paid_application'@'127.0.0.1'");
   assert.equal((await root.query("SELECT chunkId FROM DailyBestSlipAppendBatch"))[0].chunkId, "");
   assert.deepEqual(await database.query(tx => bookingTargets(tx)), []);

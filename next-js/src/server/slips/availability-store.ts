@@ -84,6 +84,11 @@ export async function checkpointDiscovery(database: DatabaseRuntime, day: string
   const owner = randomUUID(), version = availabilityVersion, footballDay = new Date(day);
   const ids = new Map(fixtures.map(({ fixtureId, kickoffAt }) => [fixtureId, evidenceFingerprint({ day, targetId: target.id, version, fixtureId, kickoffAt })]));
   const batch = await database.transaction(async tx => {
+    // INSERT IGNORE on an existing lease can conflict with expiry pruning in
+    // another transaction. Serialize admission and release the lock before lookup.
+    const leaseLock = "leases";
+    await tx.$executeRaw`INSERT IGNORE INTO AutomaticBudget (month) VALUES (${leaseLock})`;
+    await tx.$queryRaw`SELECT month FROM AutomaticBudget WHERE month=${leaseLock} FOR UPDATE`;
     await tx.bookmakerDiscoveryLease.deleteMany({ where: { expiresAt: { lte: new Date(now()) } } });
     await tx.bookmakerDiscoveryLease.createMany({ data: [...ids.values()].sort().map(id => ({ id, owner, expiresAt: new Date(now() + 300_000) })),
       skipDuplicates: true });
