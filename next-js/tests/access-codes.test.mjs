@@ -110,5 +110,5 @@ test("viewer access resolves in order, avoids absent owner cookies, checks a mem
   assert.equal((await resolver(cookies({ owner: "yes" }))).tier, "full");
   source = "last-good";
   assert.deepEqual(await guest(), { tier: "free", signedIn: false, mode: "free" });
-  assert.deepEqual(await member(), { tier: "free", signedIn: true, mode: "free" });
+  assert.deepEqual(await member(), { tier: "free", signedIn: true, country: "UG", mode: "free" });
 });
