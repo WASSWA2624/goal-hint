@@ -7,10 +7,11 @@ have separate workflows.
 
 ## Publication boundary
 
-**Source status.** These changes require a compatible web reader, football
-worker, publisher and launcher. Hosted rollout and the first overnight run
-remain unverified. Earlier release observations appear under [historical
-verification](#historical-verification).
+Staging and production serve the compatible archive reader. Production
+activated the publisher on 26 December after the isolated staging
+qualification. The first scheduled production window opens on 27 December at
+00:00 Kampala. [Release verification](../../implementation-docs/deployment-and-version-control.md#26-december-overnight-slip-publication-release),
+[historical verification](#historical-verification).
 
 Use the [configured reporting timezone](../src/domain/public-policy.ts),
 Africa/Kampala. The [publication clock](../src/domain/best-slip-publication-hour.ts)

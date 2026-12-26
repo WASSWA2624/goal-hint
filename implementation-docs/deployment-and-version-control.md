@@ -1,15 +1,44 @@
 # Deployment and version control
 
-## Overnight slip publication source changes
+## 26 December overnight slip publication release
 
-**Pending rollout.** The standalone publisher now marks new version-three append batches with `scheduledVersion: 2`. Promote and verify the [compatible web archive reader](../next-js/src/server/slips/published-slips.ts) before switching the football worker, publisher pair and [launcher](../next-js/scripts/run-stored-publisher.sh). An older strict reader rejects the added field. Keep a compatible reader after writes even if the publisher is rolled back. Existing canonical slip migrations and stable rank addresses are unchanged.
+Staging and production activated the archive reader at commit
+`a2c9e69af88963491264541c0fce10f0c9c0066b`, Next build `GSYM5O-kFslNiXd5cn7Yg`.
+Both promotions used the same 54,423,587-byte commit-specific ZIP with SHA-256
+`230acec263c3ef186d5a3a30f608ed778bf3df554a236f5f4bd1e30fac76efa2`.
+Each host verified the 115-entry migration ledger. Both Chrome gates passed
+with zero page errors, and all five archive band queries returned HTTP 200
+on both hosts. For the `last7` archive query, staging returned 0, 0, 0, 0, 0
+slips and production returned 20, 15, 2, 0, 0 in ascending band order. These
+are existing archive counts. Production Chrome showed seven slips and 306
+matches.
 
-Qualify the pair against an isolated fixture database and check the overnight slots, current-day audit and band diagnostics in the [publisher runbook](../next-js/docs/daily-slip-publications.md). Local MySQL checks used synthetic forecasts and offers. They establish no hosted activation or live publication result.
+The publisher candidate passed the launcher and band tests in an isolated
+staging layout on the host. It also passed a read-only check against the
+staging database using that environment's TLS and approval settings. Staging
+uses the isolated layout for publisher qualification. After verifying both
+readers, production activated the matching publisher and launcher at
+08:24 Kampala and paired them with football worker
+`af805963695cb3254a3309368b19c949ef6c9267`. The former launcher and pair were
+retained for rollback.
+
+The isolated MySQL suite verified publication across all five bands and
+duplicate prevention on retry. A read-only replay from the active production
+package for the 26 December 02:15 Kampala slot evaluated all five bands and
+reported `no-eligible-prices` in each. The first scheduled production window
+for the new publisher opens on 27 December at 00:00 Kampala. Confirm its
+actual outcomes in the next overnight log and band run records.
+
+The standalone publisher marks new version-three append batches with
+`scheduledVersion: 2`. Keep a compatible archive reader in service after
+those writes, including during a publisher rollback. An older reader rejects
+the added field. [Archive reader](../next-js/src/server/slips/published-slips.ts),
+[publisher runbook](../next-js/docs/daily-slip-publications.md).
 
 ## 25 December Independent Best Slips generation release
 
-The web release for commit `a5fdfafb08df5bde0c11f83064f3b7aa0145d09f` is
-active in staging and production with Next build `VxXZ4uNku0mSQ-etE-GTe`. Both
+Staging and production activated commit
+`a5fdfafb08df5bde0c11f83064f3b7aa0145d09f` with Next build `VxXZ4uNku0mSQ-etE-GTe`. Both
 promotions used the same 54,413,548-byte commit-specific archive, SHA-256
 `e6af756e15bf172f26a714082c9ab0150e6571e9e0aa25c18cf80f4573fa2f5d`. The
 previews showed 35 added, 301 changed and 35 obsolete files. Both hosts
@@ -28,12 +57,10 @@ typecheck passed. The full `npm run check` test stage still has unrelated
 failures, including Node `next/cache` resolution and localization/route
 assertions.
 
-The stored publisher was not promoted. Staging has no dedicated publisher
-runtime, and the deployment runbook requires candidate qualification with an
-isolated staging fixture database before changing the production publisher
-pair. Production still verifies football and publisher pair
-`af805963695cb3254a3309368b19c949ef6c9267`; automatic generation changes in
-this web release therefore await publisher qualification and activation.
+This release record covered the web promotion. Before the 26 December rollout,
+the production launcher reported football worker
+`af805963695cb3254a3309368b19c949ef6c9267` paired with publisher
+`a5fdfafb08df5bde0c11f83064f3b7aa0145d09f`.
 
 ## 25 December Slip cards and Builder controls release
 
