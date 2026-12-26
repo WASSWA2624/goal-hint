@@ -5,7 +5,7 @@ import { evidenceFingerprint, evidenceSerialize } from "../src/server/evidence/e
 import { frozenLocalFeaturedPickSchema } from "../src/server/matches/frozen-featured-picks.ts";
 import { fixtureResultFromRow } from "../src/server/results/result-read.ts";
 import { settlementRevisionFromRow } from "../src/server/settlement/settlement-read.ts";
-import { assessBestSlipHistory, readBestSlipHistory } from "../src/server/slips/best-slip-history.ts";
+import { assessBestSlipHistory, readAutomaticSlipWinRates, readBestSlipHistory } from "../src/server/slips/best-slip-history.ts";
 
 const day = 86_400_000;
 const asOf = Date.parse("2026-11-21T08:00:00Z");
@@ -24,6 +24,44 @@ const separated = (heldOutWinsForOver = 22, heldOutWinsForUnder = 7) => [
   ...samples("over-2.5", 34, 36, 35), ...samples("under-2.5", 34, 36, 10),
   ...samples("over-2.5", 3, 24, heldOutWinsForOver), ...samples("under-2.5", 3, 24, heldOutWinsForUnder),
 ];
+
+test("automatic rates use the exact competition, outcome, probability and offer context with both sampling minima", () => {
+  const competition = { id: "league" };
+  const historyFor = (training, validation, status = "complete") => {
+    const rows = [...samples("home-under-2.5", 34, training, 25), ...samples("home-under-2.5", 3, validation, 15)]
+      .map(row => ({ ...row, family: "team-goals", competition }));
+    return assessBestSlipHistory(rows, asOf, rows.length, status);
+  };
+  const selection = { ...candidate("a", "home-under-2.5"), fixtureId: "a", family: "team-goals", competition, confidence: 80 };
+  const history = historyFor(30, 20);
+  assert.equal(history.winRate(selection), 40 / 50);
+  for (const change of [{ competition: { id: "other" } }, { selection: "away-under-2.5" }, { selection: "home-under-3.5" },
+    { selection: "home-over-2.5" }, { probability: 0.86 }, { offer: { decimal: "1.29" } }, { source: "ai" }]) {
+    assert.equal(history.winRate({ ...selection, ...change }), undefined);
+  }
+  for (const unsupported of [historyFor(29, 20), historyFor(30, 19), historyFor(30, 20, "limited"), historyFor(30, 20, "unavailable")])
+    assert.equal(unsupported.winRate(selection), undefined);
+});
+
+test("one automatic history read serves only tied peers and stays neutral when the database is unavailable", async () => {
+  const competition = { id: "league" };
+  const pick = (fixtureId, selection, props) => ({ ...candidate(fixtureId, selection), fixtureId, competition, confidence: 70, ...props });
+  const over = pick("a", "over-2.5"), under = pick("b", "under-2.5");
+  const same = pick("c", "over-2.5"), otherProbability = pick("d", "over-2.5", { probability: 0.811 });
+  const otherConfidence = pick("e", "under-2.5", { confidence: 71 });
+  const baseline = [over, same, otherProbability, otherConfidence, { ...over, probability: 0.749 }, { ...under, probability: 0.749 }];
+  const reads = [];
+  const read = async (_db, at, ids, targets) => {
+    reads.push({ at, ids, targets });
+    return assessBestSlipHistory(separated().map(row => ({ ...row, competition })), at);
+  };
+  assert.deepEqual(await readAutomaticSlipWinRates({}, asOf, [39], baseline, read), new Map());
+  assert.equal(reads.length, 0);
+  const rates = await readAutomaticSlipWinRates({}, asOf, [39], [...baseline, under], read);
+  assert.deepEqual(reads, [{ at: asOf, ids: [39], targets: ["league"] }]);
+  assert.deepEqual(rates, new Map([["a", 57 / 60], ["c", 57 / 60], ["b", 17 / 60]]));
+  assert.deepEqual(await readAutomaticSlipWinRates({}, asOf, [39], [over, under]), new Map());
+});
 
 test("point-in-time hit evidence breaks only exact model probability and price ties for comparable markets", () => {
   const history = assessBestSlipHistory(separated(), asOf);
@@ -132,6 +170,12 @@ test("the sealed featured selection is graded on the original occurrence even wh
   assert.equal(report.settledDecisions, 1);
   assert.equal(report.profiles[0].selection, "over-2.5");
   assert.equal(report.profiles[0].validation.wins, 1);
+  const scoped = { ...decisionRow, competitionId: "league", competitionExternalId: 39n };
+  const observed = { ...resultRow, lifecycleCompetitionExternalId: "39" };
+  const scopedHistory = await readBestSlipHistory(db(observed, scoped), asOf, [39], ["league"]);
+  assert.equal(scopedHistory.report.profiles[0].competitionId, "league");
+  const wrongLeague = await readBestSlipHistory(db({ ...observed, lifecycleCompetitionExternalId: "40" }, scoped), asOf, [39], ["league"]);
+  assert.equal(wrongLeague.report.settledDecisions, 0);
   const mismatched = await readBestSlipHistory(db({ ...resultRow, lifecycleKickoffAt: String(kickoffAt + day) }), asOf, [39]);
   assert.equal(mismatched.report.settledDecisions, 0);
   const corrupted = await readBestSlipHistory(db(resultRow, { ...decisionRow, validDecision: false }), asOf, [39]);

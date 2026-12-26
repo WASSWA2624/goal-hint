@@ -6,7 +6,6 @@ football_root="$HOME/goal-hint-worker"
 root="$HOME/goal-hint-slip-publisher"
 private="$root/private"
 revision_pattern='^[0-9a-f]{40}$'
-exception=2026-12-05
 
 fail() {
   printf 'Best Slips publisher: %s\n' "$1" >&2
@@ -26,24 +25,21 @@ case "$mode" in
   *) exit 64 ;;
 esac
 
-if [[ "$mode" != --check && "$mode" != --recover-day ]]; then
+if [[ "$mode" != --check ]]; then
   read -r eat_day hour minute second < <(TZ=Africa/Kampala date '+%F %H %M %S')
   seconds_since_midnight=$((3600 * 10#$hour + 60 * 10#$minute + 10#$second))
 fi
 
 if [[ "$mode" == --audit-window ]]; then
-  [[ "$eat_day" == "$exception" ]] && exit 0
   ((seconds_since_midnight >= 155 * 60)) || fail 'The ordinary publication audit runs after 02:35 Kampala.'
   exec python3 - "$private/publisher.log" "$eat_day" <<'PY'
 import json
 import os
 import sys
-from datetime import date, timedelta
 
 path, day = sys.argv[1:]
-scheduled_day = (date.fromisoformat(day) - timedelta(days=1)).isoformat()
 outcome = "no-terminal-result"
-evaluated = {"already-published", "no-eligible-fixtures", "no-eligible-prices", "no-eligible-slip"}
+evaluated = {"already-published", "no-eligible-fixtures", "no-eligible-prices", "no-eligible-slip", "fixture-conflict", "eligibility-recheck"}
 band_outcomes = {}
 try:
     with open(path, "rb") as log:
@@ -59,7 +55,7 @@ try:
                 continue
             if not isinstance(event, dict):
                 continue
-            bands = [band for band in event.get("bandResults", []) if isinstance(band, dict) and band.get("day") == scheduled_day]
+            bands = [band for band in event.get("bandResults", []) if isinstance(band, dict) and band.get("day") == day]
             if bands:
                 for band in bands:
                     key = band.get("band")
@@ -80,7 +76,6 @@ except OSError:
     outcome = "log-unavailable"
 
 if band_outcomes:
-    day = scheduled_day
     if "published" in band_outcomes.values():
         outcome = "published"
     elif len(band_outcomes) == 5 and all(reason in evaluated for reason in band_outcomes.values()):
@@ -90,6 +85,11 @@ if band_outcomes:
 print(json.dumps({"event": "best-slips-window-audit", "day": day, "outcome": outcome}))
 sys.exit(1 if outcome in ("deadline", "log-unavailable", "no-terminal-result") else 0)
 PY
+fi
+
+if [[ "$mode" != --check ]] && ((seconds_since_midnight >= 150 * 60)); then
+  [[ "$mode" != --recover-day ]] || fail 'Same-day recovery closes at 02:30 Kampala.'
+  exit 0
 fi
 
 if [[ "$mode" == --check && $# -eq 2 ]]; then
@@ -143,14 +143,6 @@ batch=$(/usr/bin/awk -F= '/^[[:space:]]*(export[[:space:]]+)?GOAL_HINT_PRE_MATCH
   gsub(/[[:space:]"\047]/, "", $2); value=$2
 } END { print (value == "true" ? "true" : "false") }' "$web_profile" "$profile")
 if [[ "$mode" == --daily-window && "$batch" == false ]]; then exit 0; fi
-if [[ "$batch" == true && "$mode" != --recover-day ]]; then
-  if [[ "$eat_day" == "$exception" ]]; then
-    [[ "$mode" == --daily-window ]] && exit 0
-  elif ((seconds_since_midnight >= 150 * 60)); then
-    exit 0
-  fi
-fi
-
 compatible_web_profile=$(mktemp "$private/.publisher-web-profile.XXXXXXXX")
 trap 'rm -f -- "$compatible_web_profile"' EXIT
 # The stored publisher does not consume the site's payment or ShuleKeeper settings.
@@ -171,7 +163,7 @@ if [[ "$mode" == --recover-day ]]; then
     --signal=TERM --kill-after=15s 420s "${worker[@]}" "$@" || exit $?
   exit 0
 fi
-if [[ "$batch" == false || "$mode" == --once || "$eat_day" == "$exception" ]]; then
+if [[ "$batch" == false || "$mode" == --once ]]; then
   /usr/bin/flock -w 120 -E 75 "$private/publisher.lock" /usr/bin/timeout \
     --signal=TERM --kill-after=15s 420s "${worker[@]}" --once || exit $?
   exit 0

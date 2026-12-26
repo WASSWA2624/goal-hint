@@ -19,7 +19,7 @@ import { pricedEditorialSelection } from './helpers/best-slip-publication-fixtur
 import { slipForecastFixture } from './helpers/slip-forecast-fixtures.mjs';
 import { addReportingDays, getPublicationDeadline, getReportingDate, getReportingDayBounds } from '../src/domain/calendar.ts';
 
-import { bestSlipActivePublicationDays, bestSlipFixtureWindow } from '../src/domain/best-slip-publication-hour.ts';
+import { bestSlipActivePublicationDays, bestSlipFixtureWindow, bestSlipGenerationOpen, bestSlipGenerationWindow } from '../src/domain/best-slip-publication-hour.ts';
 
 test('the targeted odds refresh starts five minutes before each Kampala publisher slot', () => {
   for (const publication of ['2026-11-27T00:00:00+03:00', '2026-11-27T00:30:00+03:00']) {
@@ -101,7 +101,7 @@ test('odds bands have unambiguous boundaries and preserve their scope through da
   assert.notEqual(bestSlipsRangeKey({...defaultBestSlipsQuery(),oddsBand:'10-20'},today),bestSlipsRangeKey(defaultBestSlipsQuery(),today));
   assert.throws(()=>parseBestSlipsQuery({oddsBand:'5-500'},today));
 });
-test('midnight checks both Kampala sets and continues to append beyond ten per band', async () => {
+test('midnight publishes only the current Kampala date and continues to append beyond ten per band', async () => {
   const start = getReportingDayBounds(today).startInclusive, previous = addReportingDays(today, -1);
   const tomorrow = addReportingDays(today, 1), calls = [], reads = [], byDay = new Map();
   let clock = start;
@@ -110,12 +110,15 @@ test('midnight checks both Kampala sets and continues to append beyond ten per b
   let offered = [pick(1, start + 3_600_000), pick(2, start + 3 * 3_600_000)];
   const state = (day) => {
     if (!byDay.has(day)) byDay.set(day, { counts: new Map([['5-10', 10]]), publishedHours: new Map(),
-      fixtures: new Set(), combinations: new Set(), closed: new Set() });
+      bandFixtures: new Map(), bandCombinations: new Map(), closed: new Set() });
     return byDay.get(day);
   };
   const options = { database: {}, competitionIds: [], now: () => clock, verifyPublicOdds: () => true,
     store: { hourlyState: async day => state(day), async append(input) {
-      const { counts, publishedHours, fixtures, combinations } = state(input.day);
+      const { counts, publishedHours, bandFixtures, bandCombinations } = state(input.day);
+      const fixtures = bandFixtures.get(input.oddsBand) ?? new Set(), combinations = bandCombinations.get(input.oddsBand) ?? new Set();
+      bandFixtures.set(input.oddsBand, fixtures);
+      bandCombinations.set(input.oddsBand, combinations);
       calls.push(input);
       counts.set(input.oddsBand, (counts.get(input.oddsBand) ?? 0) + input.slips.length);
       const hours = publishedHours.get(input.oddsBand) ?? new Set();
@@ -140,23 +143,23 @@ test('midnight checks both Kampala sets and continues to append beyond ten per b
   const publisher = createDailySlipPublisher(options);
   const first = await publisher.publish(start);
   assert.equal(first.status, 'published');
-  assert.equal(first.newSlips, 2);
-  assert.deepEqual(reads, [previous, today]);
+  assert.equal(first.newSlips, 1);
+  assert.deepEqual(reads, [today]);
   assert.deepEqual(calls.map(({ day, hourAt, slips }) => [day, hourAt, slips[0].selections[0].fixtureId]),
-    [[previous, start, offered[0].fixtureId], [today, start, offered[1].fixtureId]]);
+    [[today, start, offered[1].fixtureId]]);
   assert.equal(state(today).counts.get('5-10'), 11);
   assert.ok(calls.every(({ slips }) => !Object.hasOwn(slips[0], 'estimatedProbability')));
-  const original = structuredClone(calls[1].slips);
+  const original = structuredClone(calls[0].slips);
 
   clock += 1_800_000;
   offered = [pick(3, start + 4 * 3_600_000), pick(4, start + 4 * 3_600_000, '99.00'),
     pick(5, start + 4 * 3_600_000, '4.99'), pick(6, start + 4 * 3_600_000, '100.00')];
   const second = await publisher.publish(clock);
   assert.equal(second.status, 'published');
-  assert.equal(second.newSlips, 4);
+  assert.equal(second.newSlips, 5);
   assert.equal(state(today).counts.get('5-10'), 12);
   assert.equal(calls.at(-1).oddsBand, '50-100');
-  assert.deepEqual(calls[1].slips, original);
+  assert.deepEqual(calls[0].slips, original);
   assert.equal(await publisher.publish(start).then(({ status }) => status), 'unavailable');
   assert.equal((await publisher.publish(clock)).newSlips, 0);
   assert.equal(calls.length, 5);
@@ -168,8 +171,8 @@ test('midnight checks both Kampala sets and continues to append beyond ten per b
   assert.deepEqual(bestSlipActivePublicationDays(start + 3 * 3_600_000), [today]);
 });
 
-test('scheduled publication retries a failed band independently across the active and upcoming days', async () => {
-  const at = bestSlipFixtureWindow(today).startInclusive + 1_800_000;
+test('scheduled publication retries a failed band independently for the current date', async () => {
+  const at = getReportingDayBounds(today).startInclusive + 1_800_000;
   const states = new Map();
   const outcomes = new Map();
   let failBand = true;
@@ -197,144 +200,176 @@ test('scheduled publication retries a failed band independently across the activ
       return { today, asOf: clock.now(), range, records: [], featuredSelections, searchLimited: false, partialCoverage: false };
     } });
   const first = await publisher.publish(at);
-  assert.equal(first.newSlips, 19);
-  assert.equal(outcomes.size, 20);
+  assert.equal(first.newBands, 4);
+  assert.equal(outcomes.size, 5);
+  assert.deepEqual([...states.keys()], [today]);
   assert.equal(outcomes.get(`${today}/5-10`).reason, 'unavailable');
-  assert.equal(outcomes.get(`${addReportingDays(today, 3)}/50-100`).reason, 'published');
+  assert.equal(outcomes.get(`${today}/50-100`).reason, 'published');
   failBand = false;
   assert.equal((await publisher.publish(at)).newSlips, 1);
   assert.equal((await publisher.publish(at)).newSlips, 0);
 });
 
+test('only 00:00 through 02:29:59.999 is open, including restarts and one-shot runs', async () => {
+  const start = Date.parse(today + 'T00:00:00+03:00'), end = Date.parse(today + 'T02:30:00+03:00');
+  assert.deepEqual(bestSlipGenerationWindow(today), { startInclusive: start, endExclusive: end });
+  assert.deepEqual([start - 1, start, end - 1, end].map(at => bestSlipGenerationOpen(today, at)), [false, true, true, false]);
+  for (const at of [end, end + 7_200_000, start - 1]) {
+    const publisher = createDailySlipPublisher({ database: {}, competitionIds: [], now: () => at,
+      verifyPublicOdds: () => assert.fail('closed slot must not read prices') });
+    assert.equal((await publisher.publish()).unavailableReason, 'outside-window');
+    const outputs = [];
+    await runDailySlipPublisher({ publish: () => assert.fail('closed slot must not run') }, new AbortController().signal,
+      result => outputs.push(result), true, { now: () => at });
+    assert.equal(outputs[0].unavailableReason, 'outside-window');
+  }
+  const controller = new AbortController(), calls = [];
+  let at = end - 1;
+  await runDailySlipPublisher({ publish: async slot => {
+    calls.push(slot);
+    if (calls.length === 2) controller.abort();
+    return { day: getReportingDate(slot), status: 'no-qualifying' };
+  } }, controller.signal, () => {}, false, { now: () => at, wait: async delay => { at += delay; } });
+  assert.deepEqual(calls, [end - 1_800_000, getReportingDayBounds(today).endExclusive]);
+});
+
 test('automatic reads advance a bounded kickoff cursor before reporting no candidates', async () => {
-  const start = bestSlipFixtureWindow(today).startInclusive, at = start + 1_800_000;
-  const selection = pricedEditorialSelection(99, { at, kickoffAt: at + 3_600_000, odds: '6.00' });
-  const cursorRecord = liveRecord({ fixtureId: 'first-page-tail', kickoffAt: at + 1_800_000 });
+  const start = bestSlipFixtureWindow(today).startInclusive, at = getReportingDayBounds(today).startInclusive;
+  const selection = pricedEditorialSelection(99, { at, kickoffAt: start + 3_600_000, odds: '6.00' });
+  const cursorRecords = Array.from({ length: 6 }, (_, index) => liveRecord({ fixtureId: `page-tail-${index}`, kickoffAt: start + index * 60_000 }));
   const pages = [], calls = [];
   const publisher = createDailySlipPublisher({ database: {}, competitionIds: [], now: () => at, verifyPublicOdds: () => true,
-    store: { hourlyState: async () => ({ publishedHours: new Map(), closed: new Set(), fixtures: new Set(), combinations: new Set() }),
+    store: { hourlyState: async () => ({ publishedHours: new Map(), closed: new Set(), bandFixtures: new Map(), bandCombinations: new Map() }),
       async append(input) { calls.push(input); return { status: 'published', appended: input.slips.length }; } },
     read: async (_params, { automaticPage }, clock) => {
       pages.push(automaticPage);
-      return { today, asOf: clock.now(), range: bestSlipFixtureWindow(today), records: [cursorRecord],
-        featuredSelections: automaticPage.after ? [selection] : [], searchLimited: !automaticPage.after, partialCoverage: false };
+      const more = pages.length <= cursorRecords.length;
+      return { today, asOf: clock.now(), range: bestSlipFixtureWindow(today), records: more ? [cursorRecords[pages.length - 1]] : [],
+        featuredSelections: more ? [] : [selection], searchLimited: more, partialCoverage: false };
     } });
   const result = await publisher.publish(at);
-  assert.deepEqual(pages, [{ day: today }, { day: today, after: { kickoffAt: cursorRecord.kickoffAt, fixtureId: cursorRecord.fixtureId } }]);
+  assert.deepEqual(pages, [{ day: today }, ...cursorRecords.map(({ kickoffAt, fixtureId }) => ({ day: today, after: { kickoffAt, fixtureId } }))]);
   assert.equal(result.status, 'published');
   assert.equal(calls.length, 1);
   assert.equal(calls[0].slips[0].selections[0].fixtureId, selection.fixtureId);
 });
 
 test('automatic publishing submits the available 2, 10, or 24 qualifying slips in a band', async () => {
-  const range = bestSlipFixtureWindow(today), at = range.startInclusive;
+  const range = bestSlipFixtureWindow(today), at = getReportingDayBounds(today).startInclusive;
   for (const count of [2, 10, 24]) {
     const selections = Array.from({ length: count }, (_, index) => pricedEditorialSelection(index + 1,
-      { at, kickoffAt: at + 3_600_000 + index * 60_000, bookmakerId: index + 1, odds: '6.00' }));
+      { at, kickoffAt: range.startInclusive + index * 60_000, bookmakerId: index + 1, odds: '6.00' }));
     const batches = [];
     const publisher = createDailySlipPublisher({ database: {}, competitionIds: [], now: () => at, verifyPublicOdds: () => true,
       store: { hourlyState: async () => ({ counts: new Map([['5-10', 10]]), publishedHours: new Map(),
-        closed: new Set(), fixtures: new Set(), combinations: new Set() }),
+        closed: new Set(), bandFixtures: new Map(), bandCombinations: new Map() }),
       async append(input) { batches.push(input); return { status: 'published', appended: input.slips.length }; } },
       read: async () => ({ today, asOf: at, range, records: [], featuredSelections: selections,
         searchLimited: false, partialCoverage: false }) });
-    assert.equal((await publisher.publish()).newSlips, count);
-    assert.equal(batches.length, 1);
+    const result = await publisher.publish();
+    assert.equal(result.bandResults.find(({ band }) => band === '5-10').published, count);
     assert.equal(batches[0].oddsBand, '5-10');
     assert.deepEqual(batches[0].slips.map(slip => slip.selections[0].fixtureId), selections.map(selection => selection.fixtureId));
   }
 });
 
 test('each configured band searches the same cohort and fixture reservations stay band-local', async () => {
-  const range = bestSlipFixtureWindow(today), at = range.startInclusive;
+  const range = bestSlipFixtureWindow(today), at = getReportingDayBounds(today).startInclusive;
   const pick = (id, odds, bookmakerId, probability) => pricedEditorialSelection(id,
-    { at, kickoffAt: at + 3_600_000, odds, bookmakerId, probability });
+    { at, kickoffAt: range.startInclusive + 3_600_000, odds, bookmakerId, probability });
   const selections = [pick(1, '6.00', 8, 0.96), pick(2, '6.25', 8, 0.94), pick(3, '5.60', 9, 0.93)];
+  const rejected = pick(4, '2.00', 8, 0.749999);
   const batches = [];
   const publisher = createDailySlipPublisher({ database: {}, competitionIds: [], now: () => at, verifyPublicOdds: () => true,
     store: { hourlyState: async () => ({ counts: new Map(), publishedHours: new Map(),
-      closed: new Set(), fixtures: new Set(), combinations: new Set() }),
+      closed: new Set(), bandFixtures: new Map(), bandCombinations: new Map() }),
     async append(input) { batches.push(input); return { status: 'published', appended: input.slips.length }; } },
-    read: async () => ({ today, asOf: at, range, records: [], featuredSelections: selections,
+    read: async () => ({ today, asOf: at, range, records: [], featuredSelections: [...selections, rejected],
       searchLimited: false, partialCoverage: false }) });
 
   const result = await publisher.publish();
-  assert.equal(result.newSlips, 4);
+  assert.equal(result.newSlips, 5);
+  assert.equal(result.eligibleSelections, 3);
+  assert.equal(result.bandResults.find(({ band }) => band === '5-10').search.rejectedSelections, 1);
   assert.deepEqual(batches.map(({ oddsBand, slips }) => [oddsBand, slips.map(slip => slip.totalOdds)]),
-    [['5-10', ['6.00', '6.25', '5.60']], ['20-50', ['37.50']]]);
+    [['5-10', ['6.00', '6.25', '5.60']], ['20-50', ['37.50']], ['50-100', ['210.00']]]);
   assert.deepEqual(result.bandResults.map(({ band, eligibleFixtures, exactOffers, feasibleBeforeAllocation, selected, published, reason }) =>
     [band, eligibleFixtures, exactOffers, feasibleBeforeAllocation, selected, published, reason]), [
     ['1.5-5', 3, 3, 0, 0, 0, 'no-eligible-slip'],
     ['5-10', 3, 3, 3, 3, 3, 'published'],
     ['10-20', 3, 3, 0, 0, 0, 'no-eligible-slip'],
-    ['20-50', 3, 3, 1, 1, 1, 'published'],
-    ['50-100', 3, 3, 0, 0, 0, 'no-eligible-slip'],
+    ['20-50', 3, 3, 3, 1, 1, 'published'],
+    ['50-100', 3, 3, 1, 1, 1, 'published'],
   ]);
-  assert.equal(result.bandResults.find(({ band }) => band === '20-50').fixtureConflicts, 0);
+  assert.equal(result.bandResults.find(({ band }) => band === '20-50').fixtureConflicts, 2);
   const fixtures = batches.flatMap(({ slips }) => slips.flatMap(({ selections }) => selections.map(({ fixtureId }) => fixtureId)));
   assert.deepEqual(new Set(fixtures), new Set(selections.map(({ fixtureId }) => fixtureId)));
-  assert.equal(fixtures.length, 5);
+  assert.equal(fixtures.length, 8);
 });
 
 test('strong selections may appear in independently optimized higher odds bands', async () => {
-  const range = bestSlipFixtureWindow(today), at = range.startInclusive;
+  const range = bestSlipFixtureWindow(today), at = getReportingDayBounds(today).startInclusive;
   const pick = (id, odds, probability, kickoffMinutes, bookmakerId = 8) => pricedEditorialSelection(id,
-    { at, kickoffAt: at + kickoffMinutes * 60_000, odds, bookmakerId, probability });
+    { at, kickoffAt: range.startInclusive + kickoffMinutes * 60_000, odds, bookmakerId, probability });
   const selections = [pick(1, '3.40', 0.99, 60), pick(2, '3.40', 0.98, 75), pick(3, '1.60', 0.80, 60), pick(4, '5.70', 0.91, 60, 9)];
   const batches = [];
   const publisher = createDailySlipPublisher({ database: {}, competitionIds: [], now: () => at, verifyPublicOdds: () => true,
     store: { hourlyState: async () => ({ counts: new Map(), publishedHours: new Map(),
-      closed: new Set(), fixtures: new Set(), combinations: new Set() }),
-    async append(input) { batches.push(input); return { status: 'published', appended: input.slips.length }; } },
-    read: async () => ({ today, asOf: at, range, records: [], featuredSelections: selections,
-      searchLimited: false, partialCoverage: false }) });
-
-  const result = await publisher.publish();
-  assert.equal(result.newSlips, 5);
-  assert.deepEqual(batches.map(({ oddsBand, slips }) => [oddsBand, slips.map(slip => slip.totalOdds)]), [
-    ['1.5-5', ['3.40', '3.40']], ['5-10', ['5.70', '5.44']], ['10-20', ['11.56']],
-  ]);
-  assert.deepEqual(batches[2].slips[0].selections.map(({ fixtureId }) => fixtureId), selections.slice(0, 2).map(({ fixtureId }) => fixtureId));
-  assert.equal(result.bandResults[0].fixtureConflicts, 0);
-});
-
-test('allocation carries stronger wider slips ahead of the shortest available pair', async () => {
-  const range = bestSlipFixtureWindow(today), at = range.startInclusive;
-  const pick = (id, odds, probability, kickoffMinutes, bookmakerId) => pricedEditorialSelection(id,
-    { at, kickoffAt: at + kickoffMinutes * 60_000, odds, bookmakerId, probability });
-  const selections = [pick(1, '3.40', 0.99, 60, 8), pick(2, '1.60', 0.80, 60, 8), pick(3, '3.40', 0.98, 105, 8),
-    pick(4, '2.40', 0.91, 120, 9), pick(5, '2.40', 0.90, 165, 9)];
-  const batches = [];
-  const publisher = createDailySlipPublisher({ database: {}, competitionIds: [], now: () => at, verifyPublicOdds: () => true,
-    store: { hourlyState: async () => ({ counts: new Map(), publishedHours: new Map(),
-      closed: new Set(), fixtures: new Set(), combinations: new Set() }),
+      closed: new Set(), bandFixtures: new Map(), bandCombinations: new Map() }),
     async append(input) { batches.push(input); return { status: 'published', appended: input.slips.length }; } },
     read: async () => ({ today, asOf: at, range, records: [], featuredSelections: selections,
       searchLimited: false, partialCoverage: false }) });
 
   const result = await publisher.publish();
   assert.equal(result.newSlips, 7);
+  assert.deepEqual(batches.map(({ oddsBand, slips }) => [oddsBand, slips.map(slip => slip.totalOdds)]), [
+    ['1.5-5', ['3.40', '3.40']], ['5-10', ['5.70', '5.44']], ['10-20', ['11.56']],
+    ['20-50', ['31.01']], ['50-100', ['65.89']],
+  ]);
+  assert.deepEqual(batches[2].slips[0].selections.map(({ fixtureId }) => fixtureId), selections.slice(0, 2).map(({ fixtureId }) => fixtureId));
+  assert.equal(result.bandResults[0].fixtureConflicts, 0);
+});
+
+test('allocation carries stronger wider slips ahead of the shortest available pair', async () => {
+  const range = bestSlipFixtureWindow(today), at = getReportingDayBounds(today).startInclusive;
+  const pick = (id, odds, probability, kickoffMinutes, bookmakerId) => pricedEditorialSelection(id,
+    { at, kickoffAt: range.startInclusive + kickoffMinutes * 60_000, odds, bookmakerId, probability });
+  const selections = [pick(1, '3.40', 0.99, 60, 8), pick(2, '1.60', 0.80, 60, 8), pick(3, '3.40', 0.98, 105, 8),
+    pick(4, '2.40', 0.91, 120, 9), pick(5, '2.40', 0.90, 165, 9)];
+  const batches = [];
+  const publisher = createDailySlipPublisher({ database: {}, competitionIds: [], now: () => at, verifyPublicOdds: () => true,
+    store: { hourlyState: async () => ({ counts: new Map(), publishedHours: new Map(),
+      closed: new Set(), bandFixtures: new Map(), bandCombinations: new Map() }),
+    async append(input) { batches.push(input); return { status: 'published', appended: input.slips.length }; } },
+    read: async () => ({ today, asOf: at, range, records: [], featuredSelections: selections,
+      searchLimited: false, partialCoverage: false }) });
+
+  const result = await publisher.publish();
+  assert.equal(result.newSlips, 9);
   assert.deepEqual(batches.map(({ oddsBand, slips }) => [oddsBand, slips.map(slip => slip.totalOdds)]),
-    [['1.5-5', ['3.40', '3.40', '2.40', '2.40']], ['5-10', ['5.44', '5.76']], ['10-20', ['11.56']]]);
+    [['1.5-5', ['3.40', '3.40', '2.40', '2.40']], ['5-10', ['8.16', '8.16']], ['10-20', ['11.56']],
+      ['20-50', ['27.74']], ['50-100', ['66.59']]]);
   assert.deepEqual(publishedLookaheadFixtures(batches), [selections[0], selections[2], selections[3], selections[4],
-    [selections[0], selections[1]], [selections[3], selections[4]], [selections[0], selections[2]]]
+    [selections[0], selections[3]], [selections[2], selections[4]], [selections[0], selections[2]],
+    [selections[0], selections[2], selections[3]], [selections[0], selections[2], selections[3], selections[4]]]
     .map(group => (Array.isArray(group) ? group : [group]).map(({ fixtureId }) => fixtureId)));
 });
 
 const minute = 60_000;
 const lookaheadRange = bestSlipFixtureWindow(today);
+const publicationStart = getReportingDayBounds(today).startInclusive;
 
 function lookaheadPick(id, minutes, probability, odds = '2.40', bookmakerId = 8) {
-  const at = lookaheadRange.startInclusive;
-  return pricedEditorialSelection(id, { at, kickoffAt: at + minutes * minute, odds, probability, bookmakerId });
+  return pricedEditorialSelection(id, { at: publicationStart, kickoffAt: lookaheadRange.startInclusive + minutes * minute, odds, probability, bookmakerId });
 }
 
 function lookaheadPublisher(selections, openBands = ['5-10']) {
-  let at = lookaheadRange.startInclusive;
+  let at = publicationStart;
   const batches = [], kickoffWindows = [], fixtures = new Set(), combinations = new Set(), publishedHours = new Map();
   const closed = new Set(bestSlipOddsBands.map(({ id }) => id).filter(id => !openBands.includes(id)));
   const publisher = createDailySlipPublisher({ database: {}, competitionIds: [], now: () => at, verifyPublicOdds: () => true,
-    store: { hourlyState: async () => ({ publishedHours, closed, fixtures, combinations, kickoffWindows }), async append(input) {
+    store: { hourlyState: async () => ({ publishedHours, closed, fixtures, combinations, kickoffWindows,
+      bandFixtures: new Map(), bandCombinations: new Map() }), async append(input) {
       batches.push(input);
       const hours = publishedHours.get(input.oddsBand) ?? new Set();
       hours.add(input.hourAt);
@@ -350,7 +385,7 @@ function lookaheadPublisher(selections, openBands = ['5-10']) {
       featuredSelections: typeof selections === 'function' ? selections(at) : selections,
       searchLimited: false, partialCoverage: false }) });
   return { batches, fixtures, publish(minutes = 0) {
-    at = lookaheadRange.startInclusive + minutes * minute;
+    at = publicationStart + minutes * minute;
     return publisher.publish(at);
   } };
 }
@@ -363,7 +398,7 @@ test('a weaker future-only pair does not defer the stronger released slip', asyn
   const { batches, publish } = lookaheadPublisher([early, first, last]);
   const result = await publish();
   assert.equal(result.status, 'published');
-  assert.equal(result.bandResults.find(({ band }) => band === '5-10').deferredForUpcoming, 0);
+  assert.equal(result.bandResults.find(({ band }) => band === '5-10').reason, 'published');
   assert.deepEqual(publishedLookaheadFixtures(batches), [[early.fixtureId, first.fixtureId]]);
 });
 
@@ -375,18 +410,18 @@ test('full-day ranking selects the strongest future-only pair without a release-
     const band = result.bandResults.find(({ band }) => band === '5-10');
     assert.equal(result.status, 'published');
     assert.equal(band.reason, 'published');
-    assert.deepEqual([band.feasibleBeforeAllocation, band.deferredForUpcoming, band.selected, band.published], [3, 0, 1, 1]);
+    assert.deepEqual([band.feasibleBeforeAllocation, band.selected, band.published], [3, 1, 1]);
     assert.equal(batches.length, 1);
     assert.deepEqual(publishedLookaheadFixtures(batches), [[first.fixtureId, last.fixtureId]]);
     assert.equal(fixtures.has(early.fixtureId), false);
   }
 });
 
-test('quotes from different books cannot prove a future-only pair', async () => {
+test('quotes from different verified books can supply the strongest later pair', async () => {
   const [early, first, last] = [lookaheadPick(1, 120, 0.86), lookaheadPick(2, 390, 0.94), lookaheadPick(3, 400, 0.93, '2.40', 9)];
   const { batches, publish } = lookaheadPublisher([early, first, last]);
   assert.equal((await publish()).newSlips, 1);
-  assert.deepEqual(publishedLookaheadFixtures(batches), [[early.fixtureId, first.fixtureId]]);
+  assert.deepEqual(publishedLookaheadFixtures(batches), [[first.fixtureId, last.fixtureId]]);
 });
 
 test('full-day cross-band allocation compares future picks without a six-hour gate', async () => {
@@ -412,8 +447,8 @@ test('full-day allocation ranks the strongest and tightest candidate before fixt
   const nearer = lookaheadPick(4, 355, 0.96, '2.40', 9);
   const otherBook = lookaheadPick(3, 375, 0.98, '2.40', 9);
   const { batches, publish } = lookaheadPublisher([early, first, last, nearer, otherBook]);
-  assert.equal((await publish()).newSlips, 1);
-  assert.deepEqual(publishedLookaheadFixtures(batches), [[first.fixtureId, last.fixtureId]]);
+  assert.equal((await publish()).newSlips, 2);
+  assert.deepEqual(publishedLookaheadFixtures(batches), [[early.fixtureId, nearer.fixtureId], [first.fixtureId, last.fixtureId]]);
 });
 
 test('equal probability, odds and count favor the closer kickoff span before utilization tie-breaks', async () => {
@@ -425,7 +460,7 @@ test('equal probability, odds and count favor the closer kickoff span before uti
   assert.equal((await batch.publish()).newSlips, 2);
   assert.deepEqual(publishedLookaheadFixtures(batch.batches), expected);
 
-  const laterSlot = lookaheadPublisher(at => at === lookaheadRange.startInclusive ? first : second);
+  const laterSlot = lookaheadPublisher(at => at === publicationStart ? first : second);
   assert.equal((await laterSlot.publish()).newSlips, 1);
   assert.equal((await laterSlot.publish(30)).newSlips, 1);
   assert.deepEqual(publishedLookaheadFixtures(laterSlot.batches), expected);
@@ -451,9 +486,9 @@ test('full-day optimization selects the strongest candidate across all kickoff w
   const nearer = lookaheadPick(4, 360, 0.88, '2.40', 9);
   const otherBook = lookaheadPick(3, 380, 0.96, '2.40', 9);
   const { batches, fixtures, publish } = lookaheadPublisher([early, first, last, nearer, otherBook]);
-  assert.equal((await publish()).newSlips, 1);
-  assert.deepEqual(publishedLookaheadFixtures(batches), [[first.fixtureId, last.fixtureId]]);
-  assert.equal(fixtures.size, 2);
+  assert.equal((await publish()).newSlips, 2);
+  assert.deepEqual(publishedLookaheadFixtures(batches), [[early.fixtureId, nearer.fixtureId], [first.fixtureId, last.fixtureId]]);
+  assert.equal(fixtures.size, 4);
 });
 
 test('sparse odds bands stop at the eligible disjoint count and respect prior membership', () => {
@@ -504,8 +539,8 @@ test('supervised loop keeps checking the next Kampala half-hour without a filled
     wait: async delay => { delays.push(delay); clock += delay; },
   });
   assert.deepEqual(calls.map(at => new Date(at).toISOString()),
-    ['2026-11-21T20:30:00.000Z', '2026-11-21T21:00:00.000Z', '2026-11-21T21:30:00.000Z']);
-  assert.deepEqual(delays, [23 * 60_000, 1_800_000, 1_800_000]);
+    ['2026-11-21T21:00:00.000Z', '2026-11-21T21:30:00.000Z', '2026-11-21T22:00:00.000Z']);
+  assert.deepEqual(delays, [53 * 60_000, 1_800_000, 1_800_000]);
 });
 
 test('Best Slips enforces the strict per-selection 75 percent minimum', () => {

@@ -1,5 +1,6 @@
 import "server-only";
 
+import { automaticSlipMinimumProbability } from "../../domain/best-slips.ts";
 import { getPublicationDeadline, utcInstantFromEpochMilliseconds } from "../../domain/calendar.ts";
 import { total15MarketKey } from "../../domain/extended-markets.ts";
 import { legacyForecastMarketKey, legacyForecastOutcome } from "../../domain/legacy-goal-market-identities.ts";
@@ -9,7 +10,9 @@ import { isPlayedFinalStatus } from "../../domain/market-settlement.ts";
 import { isMarketFamily, isMarketSelection, marketRules, type MarketFamily, type MarketSource } from "../../domain/markets.ts";
 import { parseDecimalOdds } from "../../domain/odds.ts";
 import { preMatchReferenceOddsFreshMs } from "../../domain/reference-odds.ts";
-import { isTotal15SlipSelection, type SlipMarketFamily, type SlipMarketSelection } from "../../domain/slip-markets.ts";
+import type { SlipSelection } from "../../domain/slip-builder.ts";
+import { additionalSlipGoalMarket, additionalSlipGoalSelection, isTotal15SlipSelection,
+  type SlipMarketFamily, type SlipMarketSelection } from "../../domain/slip-markets.ts";
 import { settleSlipSelection } from "../../domain/slip-settlement.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import { wilson } from "../evaluation/evaluation-metrics.ts";
@@ -32,9 +35,10 @@ const minimumValidation = 20;
 const priorWeight = 20;
 
 export type BestSlipHistoryCandidate = Readonly<{ family: SlipMarketFamily; selection: SlipMarketSelection;
-  probability: number; odds: string; offer?: Readonly<{ decimal?: string }>; source?: MarketSource }>;
+  probability: number; odds: string; offer?: Readonly<{ decimal?: string }>; source?: MarketSource;
+  competition?: Readonly<{ id: string }> }>;
 
-type Comparable = Readonly<{ family: MarketFamily; line: number | null; selection: SlipMarketSelection;
+type Comparable = Readonly<{ competitionId?: string; family: SlipMarketFamily; line: number | null; selection: SlipMarketSelection;
   probabilityFloor: number; oddsFloor: string }>;
 type HistoricalSample = BestSlipHistoryCandidate & Readonly<{
   fixtureId: string; kickoffAt: number; decisionAt: number; decisionRecordedAt: number;
@@ -52,17 +56,21 @@ function reviewedSelection(family: MarketFamily, selection: string): selection i
 }
 
 function comparable(candidate: BestSlipHistoryCandidate): Comparable | null {
-  const { family, selection, probability, odds, offer, source } = candidate;
+  const { family, selection, probability, odds, offer, source, competition } = candidate;
   const price = parseDecimalOdds(offer?.decimal ?? odds);
-  if (source !== "local-engine" || !price || !Number.isFinite(probability) || probability < 0 || probability > 1 ||
-    !isMarketFamily(family) || !reviewedSelection(family, selection)) return null;
-  const line = family === "total-goals" ? (isTotal15SlipSelection(selection) ? 1.5 : marketRules.totalGoalsLine) : null;
-  return { family, line, selection, probabilityFloor: probabilityFloors.find((floor) => floor <= probability)!,
+  // The unscoped historical study covers only its original markets. Automatic profiles
+  // also support exact match and team lines in the verified competition.
+  const extension = competition?.id ? additionalSlipGoalSelection(selection) : undefined;
+  if (source !== "local-engine" || !price || !Number.isFinite(probability) || probability < 0 || probability > 1) return null;
+  if (extension ? extension.family !== family : !isMarketFamily(family) || !reviewedSelection(family, selection)) return null;
+  const line = extension?.line ?? (family === "total-goals" ? (isTotal15SlipSelection(selection) ? 1.5 : marketRules.totalGoalsLine) : null);
+  return { ...(competition?.id && { competitionId: competition.id }), family, line, selection,
+    probabilityFloor: probabilityFloors.find((floor) => floor <= probability)!,
     oddsFloor: oddsFloors[oddsFloorValues.findIndex((floor) => floor <= price.scaled)]! };
 }
 
-const comparableKey = ({ family, line, probabilityFloor, oddsFloor }: Comparable) =>
-  JSON.stringify([family, line, probabilityFloor, oddsFloor]);
+const comparableKey = ({ competitionId, family, line, probabilityFloor, oddsFloor }: Comparable) =>
+  JSON.stringify([competitionId, family, line, probabilityFloor, oddsFloor]);
 const profileKey = (group: Comparable) => JSON.stringify([comparableKey(group), group.selection]);
 const exactPrice = (candidate: BestSlipHistoryCandidate) => parseDecimalOdds(candidate.offer?.decimal ?? candidate.odds)?.text;
 const counts = (rows: readonly HistoricalSample[]): SampleCounts => ({
@@ -108,8 +116,13 @@ export function assessBestSlipHistory(samples: readonly HistoricalSample[], asOf
   }));
   type Profile = typeof profiles[number];
   const peers = new Map<string, Profile[]>();
+  const winRates = new Map<string, number>();
   for (const profile of profiles) {
     if (profile.training.samples < minimumTraining || profile.validation.samples < minimumValidation) continue;
+    // Observed per-profile frequencies are separate from the study's cross-outcome lift test.
+    const { training, validation } = profile;
+    if (scan === "complete" && profile.competitionId)
+      winRates.set(profileKey(profile), (training.wins + validation.wins) / (training.samples + validation.samples));
     const key = comparableKey(profile);
     const group = peers.get(key) ?? [];
     group.push(profile);
@@ -132,6 +145,10 @@ export function assessBestSlipHistory(samples: readonly HistoricalSample[], asOf
     status: scan === "complete" ? (supported.size ? "ready" : "insufficient") : scan, scannedDecisions, settledDecisions, profiles });
   return Object.freeze({
     report,
+    winRate(candidate: BestSlipHistoryCandidate) {
+      const bucket = comparable(candidate);
+      return bucket ? winRates.get(profileKey(bucket)) : undefined;
+    },
     /** Reorder only equal exact probability/price peers of the same market. Retain the remaining candidates' slots. */
     order<T extends BestSlipHistoryCandidate>(baselineOrdered: readonly T[]): T[] {
       const ordered = [...baselineOrdered];
@@ -157,6 +174,7 @@ export function assessBestSlipHistory(samples: readonly HistoricalSample[], asOf
 }
 
 type DecisionRow = Readonly<{ fixtureId: string; cycleId: string; revisionId: string; decisionJson: unknown; validDecision: unknown;
+  competitionId?: string; competitionExternalId?: bigint;
   validClose: unknown; validRevision: unknown; effectiveCloseAt: string; kickoffAt: Date; cutoffAt: Date; scheduleObservedAt: Date;
   homeTeamId: string; awayTeamId: string; homeExternalId: string; awayExternalId: string;
   decisionRecordedAt: Date; revisionPublishedAt: Date; revisionRecordedAt: Date;
@@ -164,6 +182,9 @@ type DecisionRow = Readonly<{ fixtureId: string; cycleId: string; revisionId: st
 
 /** Return only exact, supported full-time choices. Historic forecast aliases share the same regulation identity. */
 function originalChoice(marketKey: string, selection: string) {
+  const extension = additionalSlipGoalMarket(marketKey);
+  if (extension && (selection === "over" || selection === "under"))
+    return { family: extension.family, selection: selection === "over" ? extension.over : extension.under };
   if (marketKey === total15MarketKey && (selection === "over" || selection === "under"))
     return { family: "total-goals" as const, selection: `${selection}-1.5` as const };
   if (marketKey === legacyForecastMarketKey("total-goals") && (selection === "over" || selection === "under"))
@@ -202,13 +223,16 @@ function sampleFromRows(row: DecisionRow, settlementRow: HistoryRow | undefined,
     if (decision === null) return null;
     const settlement = settlementRevisionFromRow(settlementRow), result = fixtureResultFromRow(resultRow);
     const startedAt = resultRow.lifecycleStartedAt;
-    if (settlement.fixtureId !== row.fixtureId || settlement.cycleId !== row.cycleId || settlement.family !== decision.family ||
+    // Extended team totals share the same original verified regulation score proof.
+    const proofFamily = decision.family === "team-goals" ? "total-goals" : decision.family;
+    if (settlement.fixtureId !== row.fixtureId || settlement.cycleId !== row.cycleId || settlement.family !== proofFamily ||
       settlement.lockedSetId !== row.revisionId || settlement.resultId !== result.id || result.fixtureId !== row.fixtureId ||
       settlement.cycleState !== "closed" || !settlement.resultUsable || (settlement.status !== "correct" && settlement.status !== "incorrect") ||
       !isPlayedFinalStatus(result.status) || !result.regulation.verified || result.regulation.home === null || result.regulation.away === null ||
       resultRow.lifecycleCycleId !== row.cycleId || Number(resultRow.lifecycleKickoffAt) !== decision.kickoffAt ||
       resultRow.lifecycleHomeId !== row.homeExternalId || resultRow.lifecycleAwayId !== row.awayExternalId ||
       resultRow.lifecycleStatus !== result.status ||
+      row.competitionId && resultRow.lifecycleCompetitionExternalId !== String(row.competitionExternalId) ||
       startedAt !== null && startedAt !== "null" && !(Number(startedAt) > decision.decisionAt && Number(startedAt) <= result.observedAt) ||
       result.providerUpdatedAt !== null && result.providerUpdatedAt > result.observedAt) return null;
     const context = { status: result.status, cycleEligibility: { eligible: true as const }, regulationScore: { verified: true as const,
@@ -216,7 +240,8 @@ function sampleFromRows(row: DecisionRow, settlementRow: HistoryRow | undefined,
     // The stored settlement is a proof for the occurrence; grade the actual featured selection on the proven score.
     const grade = settleSlipSelection(decision.family, decision.selection, context);
     if (grade.status !== "correct" && grade.status !== "incorrect") return null;
-    return { ...decision, won: grade.status === "correct", settledAt: settlement.at, resultObservedAt: result.observedAt,
+    return { ...decision, ...(row.competitionId && { competition: { id: row.competitionId } }),
+      won: grade.status === "correct", settledAt: settlement.at, resultObservedAt: result.observedAt,
       resultRecordedAt: historyTime(resultRow.recordedAt) };
   } catch { return null; }
 }
@@ -227,6 +252,7 @@ export async function readVerifiedSlipResultRows(tx: Prisma.TransactionClient, r
   if (!resultIds.length || !competitionIds.length) return [];
   return tx.$queryRaw<HistoryRow[]>(Prisma.sql`
     SELECT r.*, event.at AS recordedAt, life.cycleId AS lifecycleCycleId,
+      JSON_UNQUOTE(JSON_EXTRACT(life.receiptJson, '$.observation.competitionExternalId')) AS lifecycleCompetitionExternalId,
       JSON_UNQUOTE(JSON_EXTRACT(life.receiptJson, '$.observation.kickoffAt')) AS lifecycleKickoffAt,
       JSON_UNQUOTE(JSON_EXTRACT(life.receiptJson, '$.observation.homeExternalId')) AS lifecycleHomeId,
       JSON_UNQUOTE(JSON_EXTRACT(life.receiptJson, '$.observation.awayExternalId')) AS lifecycleAwayId,
@@ -251,8 +277,8 @@ export async function readVerifiedSlipResultRows(tx: Prisma.TransactionClient, r
 
 /** Study first-party cutoff captures. Versions reconstructed later by replay, recovered prices, and mutable pointers are excluded. */
 export async function readBestSlipHistory(database: Pick<DatabaseRuntime, "transaction">, asOf: number,
-  competitionIds: readonly number[]) {
-  if (!competitionIds.length || !Number.isSafeInteger(asOf) || asOf <= lookbackMs)
+  competitionIds: readonly number[], targetCompetitions?: readonly string[]) {
+  if (!competitionIds.length || targetCompetitions?.length === 0 || !Number.isSafeInteger(asOf) || asOf <= lookbackMs)
     return assessBestSlipHistory([], asOf, 0, "unavailable");
   const start = new Date(asOf - lookbackMs), split = new Date(asOf - validationMs), through = new Date(asOf);
   try {
@@ -260,6 +286,7 @@ export async function readBestSlipHistory(database: Pick<DatabaseRuntime, "trans
       async function readWindow(from: Date, before: Date) {
         return tx.$queryRaw<DecisionRow[]>(Prisma.sql`
         SELECT o.fixtureId, o.cycleId, o.revisionId, o.featuredDecisionJson AS decisionJson, o.at AS decisionRecordedAt,
+          ${targetCompetitions ? Prisma.sql`fs.competitionId, cp.externalId AS competitionExternalId,` : Prisma.empty}
           o.featuredDecisionIntegrity = SHA2(CAST(o.featuredDecisionJson AS CHAR CHARACTER SET utf8mb4), 256) AS validDecision,
           o.integrity = SHA2(CAST(o.operationJson AS CHAR), 256) AS validClose,
           p.integrity = SHA2(CONCAT(p.id, ':', p.requestHash, ':', CAST(p.candidateJson AS CHAR)), 256) AS validRevision,
@@ -281,6 +308,11 @@ export async function readBestSlipHistory(database: Pick<DatabaseRuntime, "trans
         FROM PredictionSet p
         JOIN PredictionSchedule ps ON ps.cycleId = p.cycleId AND ps.version = p.scheduleVersion AND ps.fixtureId = p.fixtureId
         JOIN PredictionCycleOperation o ON o.cycleId = p.cycleId AND o.fixtureId = p.fixtureId AND o.revisionId = p.id AND o.kind = 'close'
+        ${targetCompetitions ? Prisma.sql`
+          JOIN FootballFixture f ON f.id = p.fixtureId AND f.provider = 'api-football'
+          JOIN FootballSeason fs ON fs.id = f.seasonId AND fs.competitionId IN (${Prisma.join(targetCompetitions)})
+          JOIN FootballCompetitionProvider cp ON cp.competitionId = fs.competitionId AND cp.provider = f.provider
+            AND cp.externalId IN (${Prisma.join(competitionIds)}) AND cp.mappedAt < ${before}` : Prisma.empty}
         WHERE p.publishedAt >= ${new Date(from.getTime() - 14 * dayMs)} AND p.publishedAt < ${before}
           AND ps.kickoffAt >= ${from} AND ps.kickoffAt < ${before} AND o.at < ${before}
           AND JSON_UNQUOTE(JSON_EXTRACT(o.featuredDecisionJson, '$.decision.status')) = 'priced'
@@ -318,4 +350,31 @@ export async function readBestSlipHistory(database: Pick<DatabaseRuntime, "trans
   } catch {
     return assessBestSlipHistory([], asOf, 0, "unavailable");
   }
+}
+
+/** Share one bounded read across the day's bands. Only equal probability/confidence
+ * peers with different profiles can benefit. Keep this evidence out of sealed legs. */
+export async function readAutomaticSlipWinRates(database: Pick<DatabaseRuntime, "transaction">, asOf: number,
+  competitionIds: readonly number[], selections: readonly SlipSelection[], read = readBestSlipHistory): Promise<ReadonlyMap<string, number>> {
+  const rates = new Map<string, number>();
+  const groups = new Map<string, { first: string; different: boolean; peers: SlipSelection[] }>();
+  for (const selection of selections) {
+    if (!selection.competition?.id || selection.probability < automaticSlipMinimumProbability) continue;
+    const profile = comparable(selection);
+    if (!profile) continue;
+    const key = JSON.stringify([selection.probability, selection.confidence ?? 0]), identity = profileKey(profile);
+    const group = groups.get(key) ?? { first: identity, different: false, peers: [] };
+    group.different ||= group.first !== identity;
+    group.peers.push(selection);
+    groups.set(key, group);
+  }
+  const peers = [...groups.values()].flatMap(group => group.different ? group.peers : []);
+  if (!peers.length) return rates;
+  const competitions = [...new Set(peers.map(({ competition }) => competition.id))];
+  const history = await read(database, asOf, competitionIds, competitions);
+  for (const selection of peers) {
+    const rate = history.winRate(selection);
+    if (rate !== undefined) rates.set(selection.fixtureId, rate);
+  }
+  return rates;
 }

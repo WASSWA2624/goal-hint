@@ -1,5 +1,5 @@
-import { bestSlipFixtureWindow, bestSlipKickoffBufferMs } from "./best-slip-publication-hour.ts";
-import { getReportingDayBounds, utcInstantFromEpochMilliseconds, type ReportingDate, type UtcInstant } from "./calendar.ts";
+import { bestSlipFixtureWindow, bestSlipGenerationWindow, bestSlipKickoffBufferMs } from "./best-slip-publication-hour.ts";
+import { utcInstantFromEpochMilliseconds, type ReportingDate, type UtcInstant } from "./calendar.ts";
 
 const minute = 60_000;
 export const preMatchBatchProcessReserve = Object.freeze({ minimumMinutes: 15, maximumMinutes: 120, defaultMinutes: 45 });
@@ -21,11 +21,12 @@ export function preMatchBatchWindow(date: ReportingDate, exceptionDate?: string,
   processReserveMinutes: number = preMatchBatchProcessReserve.defaultMinutes): PreMatchBatchWindow {
   if (!Number.isInteger(processReserveMinutes) || processReserveMinutes < preMatchBatchProcessReserve.minimumMinutes ||
       processReserveMinutes > preMatchBatchProcessReserve.maximumMinutes) throw new RangeError("Invalid pre-match processing reserve.");
-  const { startInclusive: midnight } = getReportingDayBounds(date);
+  const generation = bestSlipGenerationWindow(date);
   const fixtures = bestSlipFixtureWindow(date);
   const exception = date === exceptionDate;
-  const startAt = utcInstantFromEpochMilliseconds(midnight + (exception ? 4 * 60 * minute : 0));
-  const deadlineAt = utcInstantFromEpochMilliseconds(startAt + 150 * minute);
+  const delay = exception ? 4 * 60 * minute : 0;
+  const startAt = utcInstantFromEpochMilliseconds(generation.startInclusive + delay);
+  const deadlineAt = utcInstantFromEpochMilliseconds(generation.endExclusive + delay);
   const prepareDeadlineAt = utcInstantFromEpochMilliseconds(deadlineAt - processReserveMinutes * minute);
   const releaseAt = exception ? utcInstantFromEpochMilliseconds(deadlineAt + 30 * minute) : deadlineAt;
   return Object.freeze({ date, mode: exception ? "exception" : "daily", startAt, prepareDeadlineAt, deadlineAt, processReserveMinutes, releaseAt,

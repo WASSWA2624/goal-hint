@@ -8,13 +8,13 @@ import { automaticSlipMinimumProbability, automaticSlipSelectionsEligible, bestS
   scheduledBestSlipCriteria, type BestSlip, type BestSlipView, type BestSlipsResult, type JointSlipModel } from "../../domain/best-slips.ts";
 import { bestSlipBandRank, bestSlipExactRange, bestSlipOddsBands, bestSlipBandLimit, bestSlipOddsBandFor,
   bestSlipBrowseBandFor, bestSlipBrowseBandForExactTotal, bestSlipBrowsePublicationBands, bestSlipBrowseStorageBands, bestSlipsBrowseBands,
-  bestSlipPublicationBands, bestSlipPublicRank,
+  bestSlipPublicationBands, bestSlipPublicRank, scheduledBandReservations,
   dailyBestSlipBandLimit, defaultBestSlipOddsBand, defaultBestSlipsBrowseFilterBand, maximumBestSlipLocalRank, maximumBestSlipPublicRank, scheduledBestSlipRange,
   type BestSlipOddsBand, type BestSlipsBrowseFilterBand, type BestSlipsBrowseBand } from "../../domain/best-slip-odds-bands.ts";
 import { bestSlipsQueryRules, matchesBestSlipsRanges, matchesBestSlipsStatus, parseBestSlipsCursor, parseBestSlipsQuery, parseBestSlipsWindow,
   resolveBestSlipsDates, serializeBestSlipsQuery, type BestSlipsQuery, type BestSlipsWindow } from "../../domain/best-slips-query.ts";
 import type { ReportingDate } from "../../domain/calendar.ts";
-import { bestSlipActivePublicationDays, bestSlipAppendBatchSize, bestSlipFixtureInterval, bestSlipFixtureWindow, bestSlipKickoffBufferMs,
+import { bestSlipActivePublicationDays, bestSlipAppendBatchSize, bestSlipFixtureInterval, bestSlipFixtureWindow, bestSlipGenerationOpen, bestSlipKickoffBufferMs,
   bestSlipPublicationHour, bestSlipPublicationIntervalMs, rollingStagedSlipKickoffAnchor, rollingStagedSlipPlanVersion,
   scheduledBestSlipDays, stagedBestSlipBandCapacity, stagedSlipKickoffAnchor } from "../../domain/best-slip-publication-hour.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
@@ -64,10 +64,13 @@ const appendBatchSchema = z.strictObject({ version: z.literal([1, 2, 3]), hourAt
   firstRank: z.number().int().positive().max(maximumBestSlipLocalRank), count: z.number().int().positive().max(maximumBestSlipLocalRank),
   searchLimited: z.boolean(), partialCoverage: z.boolean(),
   stagedPlan: z.strictObject({ version: z.literal(rollingStagedSlipPlanVersion), runId: z.uuid() }).optional(),
-}).refine(({ version, hourAt, publishedAt, firstRank, count, stagedPlan }) => hourAt % bestSlipPublicationIntervalMs === 0 && publishedAt >= hourAt
+  // Earlier scheduled batches carry the original eight-leg, same-book evidence rules.
+  scheduledVersion: z.literal(2).optional(),
+}).refine(({ version, hourAt, publishedAt, firstRank, count, stagedPlan, scheduledVersion }) => hourAt % bestSlipPublicationIntervalMs === 0 && publishedAt >= hourAt
   && publishedAt - hourAt < (version === 1 && hourAt % 3_600_000 === 0 ? 3_600_000 : bestSlipPublicationIntervalMs)
   && firstRank + count - 1 <= (version === 1 ? dailyBestSlipBandLimit : maximumBestSlipLocalRank)
-  && (!stagedPlan || version === 2 && count <= stagedBestSlipBandCapacity));
+  && (!stagedPlan || version === 2 && count <= stagedBestSlipBandCapacity)
+  && (!scheduledVersion || version === 3 && count <= bestSlipAppendBatchSize));
 type Publication = z.infer<typeof publicationSchema> & Readonly<{ bounds: SlipCriteria | null }>;
 type PublicationRow = { id: string; eatDate: Date; oddsBand?: string; publishedAt: Date; modelId: string | null; bodyJson: unknown; validIntegrity: unknown };
 type SlipRow = { id: string; publicationId: string; appendBatchId?: string | null; rank: number; snapshotJson: unknown; validIntegrity: unknown };
@@ -119,7 +122,8 @@ async function readAppendBatches(tx: Prisma.TransactionClient, parents: Readonly
     if (!parent || parent.version < 3 || row.id !== appendBatchIdentity(row.publicationId, batch.hourAt)
       || row.hourAt.getTime() !== batch.hourAt || row.publishedAt.getTime() !== batch.publishedAt
       || Number(row.firstRank) !== batch.firstRank || Number(row.count) !== batch.count
-      || (batch.version === 3 ? !scheduledBestSlipDays(batch.hourAt).includes(parseReportingDate(parent.day))
+      || (batch.scheduledVersion ? !bestSlipGenerationOpen(parseReportingDate(parent.day), batch.publishedAt)
+        : batch.version === 3 ? !scheduledBestSlipDays(batch.hourAt).includes(parseReportingDate(parent.day))
         : batch.version === 1 ? parent.version >= 5 || getReportingDate(utcInstantFromEpochMilliseconds(batch.publishedAt)) !== parent.day
         : !bestSlipActivePublicationDays(batch.hourAt).includes(parseReportingDate(parent.day)))
       || asOf !== undefined && batch.publishedAt > asOf) return fail("unavailable");
@@ -164,20 +168,19 @@ function exactSlipOdds(slip: BuiltSlip, { minimum, maximum, exclusiveMaximum }: 
 
 /** Stored version-two bounds and public rank addresses remain valid for the original archive. */
 function verifyPublishedOdds(parent: Publication, slip: BuiltSlip, publishedAt: number, appendBatch?: AppendBatch): BestSlipOddsBand | null {
-  if (appendBatch?.version === 3) {
+  // A recovered pre-v4 plan still uses one bookmaker, but its Above 50 range has no ceiling.
+  const openEnded = appendBatch?.version === 2 && parent.oddsBand === "50-100" && parent.bounds?.totalMax === undefined
+    && parent.bounds?.totalMin === scheduledBestSlipRange(parent.oddsBand).minimum;
+  if (appendBatch?.version === 3 || appendBatch?.stagedPlan || openEnded) {
     if (!parent.oddsBand || !exactSlipOdds(slip, scheduledBestSlipRange(parent.oddsBand))
-      || !reviewedSlipOffers(slip, publishedAt) || !accurateAverage(slip)) return fail("unavailable");
-    return parent.oddsBand;
-  }
-  if (appendBatch?.stagedPlan) {
-    if (!parent.oddsBand || !exactSlipOdds(slip, scheduledBestSlipRange(parent.oddsBand))
-      || !reviewedSlipOffers(slip, publishedAt, true) || !accurateAverage(slip)) return fail("unavailable");
+      || !reviewedSlipOffers(slip, publishedAt, Boolean(appendBatch.scheduledVersion || appendBatch.stagedPlan))
+      || !accurateAverage(slip)) return fail("unavailable");
     return parent.oddsBand;
   }
   if (parent.version >= 3) {
     if (!parent.oddsBand || !parent.bounds || parent.bounds.totalMax === undefined || !exactSlipOdds(slip, {
       minimum: parent.bounds.totalMin, maximum: parent.bounds.totalMax, exclusiveMaximum: parent.oddsBand !== "100-200",
-    }) || !reviewedSlipOffers(slip, publishedAt, Boolean(appendBatch?.stagedPlan))) return fail("unavailable");
+    }) || !reviewedSlipOffers(slip, publishedAt)) return fail("unavailable");
     return parent.oddsBand;
   }
   const value = BigInt(slip.totalOdds.replace(".", ""));
@@ -205,7 +208,7 @@ function belongsToBrowseBand(parent: Publication, slip: BuiltSlip, band: BestSli
 
 /** The snapshot parser binds each quoted decimal and bookmaker to its own offer before this check. */
 export function validRollingStagedSlip(slip: BuiltSlip, day: ReportingDate, band: BestSlipOddsBand, at: number) {
-  const { teamsMin, teamsMax } = scheduledBestSlipCriteria(day, band, { independentBands: true });
+  const { teamsMin, teamsMax } = scheduledBestSlipCriteria(day, band);
   return slip.selections.length >= teamsMin && (teamsMax === undefined || slip.selections.length <= teamsMax)
     && reviewedSlipOffers(slip, at, true) && slip.selections.every(({ forecast }) => forecast!.publishedAt <= at)
     && exactSlipOdds(slip, scheduledBestSlipRange(band)) && accurateAverage(slip);
@@ -243,9 +246,6 @@ const publicationConflict = (error: unknown) => error instanceof DatabaseOperati
 
 const publicationDate = (day: ReportingDate) => new Date(`${day}T00:00:00Z`);
 const adjacentPublicationDates = (day: ReportingDate) => [publicationDate(addReportingDays(day, -1)), publicationDate(addReportingDays(day, 1))] as const;
-export function scheduledBandReservations(index: ReadonlyMap<BestSlipOddsBand, ReadonlySet<string>>, band: BestSlipOddsBand) {
-  return new Set([...(index.get(band) ?? []), ...(band === "50-100" ? index.get("100-200") ?? [] : [])]);
-}
 
 /** Overlapping next-key locks make competing writes retry before a fixture can be allocated twice. */
 async function lockPublicationDay(tx: Prisma.TransactionClient, day: ReportingDate) {
@@ -350,21 +350,20 @@ export function createPublishedSlips(database: DatabaseRuntime, {
         Readonly<{ staged: true; scheduled?: never; independentBands?: true; stagedVersion?: typeof rollingStagedSlipPlanVersion; runId: string; commitBefore: number }>)) {
       const oddsBand = oddsBandSchema.parse(input.oddsBand), slot = bestSlipPublicationHour(input.hourAt);
       const independentBands = input.scheduled || input.independentBands === true;
-      const activeDays = input.scheduled ? scheduledBestSlipDays : bestSlipActivePublicationDays;
       const rolling = input.staged && input.stagedVersion === rollingStagedSlipPlanVersion;
       const capacity = input.staged ? stagedBestSlipBandCapacity : bestSlipAppendBatchSize;
-      if (!activeDays(input.hourAt).includes(input.day) || slot.hourAt !== input.hourAt
+      if (!bestSlipGenerationOpen(input.day, input.hourAt) || slot.hourAt !== input.hourAt
         || input.independentBands && !input.staged || input.stagedVersion !== undefined && (!rolling || !independentBands)
         || input.staged && (input.commitBefore === undefined || !z.uuid().safeParse(input.runId).success)
         || input.commitBefore !== undefined && (!Number.isSafeInteger(input.commitBefore) || input.commitBefore <= input.hourAt)
         || !input.slips.length || input.slips.length > capacity)
         return fail("invalid-input");
-      const range = input.scheduled || independentBands ? scheduledBestSlipRange(oddsBand) : bestSlipExactRange(oddsBand);
+      const range = independentBands ? scheduledBestSlipRange(oddsBand) : bestSlipExactRange(oddsBand);
       const window = bestSlipFixtureWindow(input.day), interval = bestSlipFixtureInterval(input.day);
-      const criteria = { ...(input.scheduled || independentBands
-        ? scheduledBestSlipCriteria(input.day, oddsBand, independentBands ? { independentBands: true } : undefined)
+      const criteria = { ...(independentBands
+        ? scheduledBestSlipCriteria(input.day, oddsBand)
         : bestSlipDailyCriteria(input.day, oddsBand)),
-        slips: capacity, dateTo: addReportingDays(input.day, 1),
+        slips: capacity, probMin: automaticSlipMinimumProbability * 100, dateTo: addReportingDays(input.day, 1),
         timeFrom: interval.from.slice(11), timeTo: interval.to.slice(11), interval: { ...interval, zone: publicPolicy.reportingTimeZone } };
       const publicationId = slipPublicationIdentity(input.day, oddsBand), date = publicationDate(input.day);
       const batchId = appendBatchIdentity(publicationId, input.hourAt), hourAt = new Date(input.hourAt);
@@ -373,16 +372,17 @@ export function createPublishedSlips(database: DatabaseRuntime, {
       for (const slip of input.slips) {
         const snapshot = snapshotSchema.parse({ slip }).slip;
         const key = bestSlipCombinationIdentity(snapshot.selections);
-        if (input.independentBands) {
-          const anchor = rolling ? rollingStagedSlipKickoffAnchor(snapshot.selections, window.startInclusive, window.endExclusive)
-            : stagedSlipKickoffAnchor(snapshot.selections, window.startInclusive);
+        if (rolling || input.scheduled) {
+          if (rollingStagedSlipKickoffAnchor(snapshot.selections, window.startInclusive, window.endExclusive) === null) return fail("invalid-input");
+        } else if (input.independentBands) {
+          const anchor = stagedSlipKickoffAnchor(snapshot.selections, window.startInclusive);
           if (anchor === null || proposedAnchors.has(anchor)) return fail("invalid-input");
           proposedAnchors.add(anchor);
         }
         if (proposed.has(key) || snapshot.selections.length < criteria.teamsMin
           || criteria.teamsMax !== undefined && snapshot.selections.length > criteria.teamsMax
           || !automaticSlipSelectionsEligible(snapshot) || !exactSlipOdds(snapshot, range)
-          || !reviewedSlipOffers(snapshot, Number.MAX_SAFE_INTEGER, Boolean(rolling))
+          || !reviewedSlipOffers(snapshot, Number.MAX_SAFE_INTEGER, Boolean(rolling || input.scheduled))
           || !accurateAverage(snapshot)
           || snapshot.selections.some(({ fixtureId, kickoffAt }) => proposedFixtures.has(fixtureId)
             || kickoffAt < window.startInclusive || kickoffAt >= window.endExclusive))
@@ -394,7 +394,7 @@ export function createPublishedSlips(database: DatabaseRuntime, {
       if (input.staged) ranked.sort(([, left], [, right]) => compareKickoffWindows(slipKickoffWindow(left), slipKickoffWindow(right)));
       const authorized = (at: number) => {
         if (!provenTrue(input.verifyPublicOdds)) fail("unauthorized");
-        return bestSlipPublicationHour(at).hourAt === input.hourAt && activeDays(at).includes(input.day)
+        return bestSlipPublicationHour(at).hourAt === input.hourAt && bestSlipGenerationOpen(input.day, at)
           && (input.commitBefore === undefined || at < input.commitBefore);
       };
       // Return a retry status after throwing through the transaction boundary so every provisional row rolls back.
@@ -412,10 +412,8 @@ export function createPublishedSlips(database: DatabaseRuntime, {
           const parent = state.parents.get(publicationId), count = state.counts.get(oddsBand) ?? 0;
           if (state.publishedHours.get(oddsBand)?.has(input.hourAt)) return emptyAppend("already-published");
           if (state.closed.has(oddsBand)) return emptyAppend("full");
-          const reservedFixtures = input.scheduled ? scheduledBandReservations(state.bandFixtures, oddsBand)
-            : independentBands ? state.bandFixtures.get(oddsBand)! : state.fixtures;
-          const reservedCombinations = input.scheduled ? scheduledBandReservations(state.bandCombinations, oddsBand)
-            : independentBands ? state.bandCombinations.get(oddsBand)! : state.combinations;
+          const reservedFixtures = independentBands ? scheduledBandReservations(state.bandFixtures, oddsBand) : state.fixtures;
+          const reservedCombinations = independentBands ? scheduledBandReservations(state.bandCombinations, oddsBand) : state.combinations;
           const advancing = ranked.filter(([key, { selections }]) => !reservedCombinations.has(key)
             && selections.every(({ fixtureId }) => locked.has(fixtureId) && !reservedFixtures.has(fixtureId)));
           if (!advancing.length) return emptyAppend("no-qualifying");
@@ -423,7 +421,7 @@ export function createPublishedSlips(database: DatabaseRuntime, {
           const eligible: BuiltSlip[] = [];
           for (const [, slip] of advancing) {
             const bindAt = await databaseTime(tx);
-            if (input.staged && !authorized(bindAt)) return emptyAppend("stale");
+            if (!authorized(bindAt)) return emptyAppend("stale");
             const bound = await bindForecasts(tx, slip, bindAt);
             if (bound) eligible.push(bound);
           }
@@ -438,7 +436,7 @@ export function createPublishedSlips(database: DatabaseRuntime, {
             }
           }
           if (!publishable.length) return emptyAppend("no-qualifying");
-          if (input.staged && !authorized(await databaseTime(tx))) return emptyAppend("stale");
+          if (!authorized(await databaseTime(tx))) return emptyAppend("stale");
 
           if (!parent) {
             const body = publicationSchema.parse({ version: input.scheduled ? 6 : 5, oddsBand, day: input.day, publishedAt: at, model: null,
@@ -457,6 +455,7 @@ export function createPublishedSlips(database: DatabaseRuntime, {
           const firstRank = count + 1;
           const body = appendBatchSchema.parse({ version: input.scheduled ? 3 : 2, hourAt: input.hourAt, publishedAt: at, firstRank,
             count: publishable.length, searchLimited: input.searchLimited, partialCoverage: input.partialCoverage,
+            ...(input.scheduled && { scheduledVersion: 2 }),
             ...(rolling && { stagedPlan: { version: rollingStagedSlipPlanVersion, runId: input.runId } }) });
           const json = JSON.stringify(body);
           const inserted = await tx.$executeRaw`INSERT IGNORE INTO DailyBestSlipAppendBatch
@@ -521,9 +520,10 @@ export function createPublishedSlips(database: DatabaseRuntime, {
     async publish(input: Readonly<{ day: string; slips: readonly BestSlip[]; model: JointSlipModel; oddsBand?: BestSlipOddsBand;
       searchLimited: boolean; partialCoverage: boolean; verifyModel: (model: JointSlipModel) => boolean;
       verifyPublicOdds: () => boolean }>): Promise<"published" | "already-published"> {
+      const day = parseReportingDate(input.day), window = bestSlipFixtureWindow(day);
       const authorized = (at: number) => {
         if (!provenTrue(() => input.verifyModel(input.model)) || !provenTrue(() => input.verifyPublicOdds())) fail("unauthorized");
-        if (!qualifiedJointModel(input.model, at) || getReportingDate(utcInstantFromEpochMilliseconds(at)) !== input.day) fail("invalid-input");
+        if (!qualifiedJointModel(input.model, at) || !bestSlipGenerationOpen(day, at)) fail("invalid-input");
       };
       const oddsBand = oddsBandSchema.parse(input.oddsBand ?? defaultBestSlipOddsBand);
       const range = bestSlipExactRange(oddsBand), criteria = { ...bestSlipDailyCriteria(input.day, oddsBand),
@@ -542,12 +542,12 @@ export function createPublishedSlips(database: DatabaseRuntime, {
           || !automaticSlipSelectionsEligible(original) || !exactSlipOdds(original, range) || !reviewedSlipOffers(original, Number.MAX_SAFE_INTEGER)
           || Math.abs(average - snapshot.averageProbability) > Number.EPSILON * snapshot.selections.length * 2) fail("invalid-input");
         for (const selection of snapshot.selections) {
-          if (ids.has(selection.fixtureId) || getReportingDate(utcInstantFromEpochMilliseconds(selection.kickoffAt)) !== input.day) fail("invalid-input");
+          if (ids.has(selection.fixtureId) || selection.kickoffAt < window.startInclusive || selection.kickoffAt >= window.endExclusive) fail("invalid-input");
           ids.add(selection.fixtureId);
         }
         return { slip: snapshot as BuiltSlip, estimatedProbability };
       });
-      const day = parseReportingDate(input.day), id = slipPublicationIdentity(day, oddsBand), dayDate = new Date(`${day}T00:00:00Z`);
+      const id = slipPublicationIdentity(day, oddsBand), dayDate = new Date(`${day}T00:00:00Z`);
       const write = () => transaction(async (tx): Promise<"published" | "already-published"> => {
         await lockPublicationDay(tx, day);
         const locked = await lockPublicationFixtures(tx, [...ids]);
@@ -1075,7 +1075,9 @@ async function readAuditedPublicationSnapshots(tx: Prisma.TransactionClient, par
       const window = windows.get(day) ?? bestSlipFixtureWindow(parseReportingDate(day));
       windows.set(day, window);
       const { startInclusive, endExclusive } = window;
-      if (membership.appendBatch.stagedPlan) {
+      if (membership.appendBatch.stagedPlan || membership.appendBatch.scheduledVersion) {
+        if (membership.appendBatch.scheduledVersion && (!automaticSlipSelectionsEligible(snapshot.slip)
+          || !snapshot.slip.selections.every(selection => offerStillEligible(selection, membership.publishedAt)))) fail("unavailable");
         if (!membership.parent.oddsBand || rollingStagedSlipKickoffAnchor(snapshot.slip.selections, startInclusive, endExclusive) === null
           || !validRollingStagedSlip(snapshot.slip, parseReportingDate(day), membership.parent.oddsBand, membership.publishedAt)) fail("unavailable");
       } else if (snapshot.slip.selections.some(({ kickoffAt }) => kickoffAt < startInclusive || kickoffAt >= endExclusive)

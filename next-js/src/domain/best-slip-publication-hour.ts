@@ -50,12 +50,24 @@ export function bestSlipFixtureWindow(day: ReportingDate) {
   return dateTimeIntervalRange(bestSlipFixtureInterval(day), publicPolicy.reportingTimeZone, 2).window;
 }
 
+/** Today's batch must finish before 02:30, leaving the full lead before the first 03:00 kickoff. */
+export function bestSlipGenerationWindow(day: ReportingDate) {
+  const { startInclusive } = getReportingDayBounds(day);
+  const endExclusive = utcInstantFromEpochMilliseconds(bestSlipFixtureWindow(day).startInclusive - bestSlipKickoffBufferMs);
+  return { startInclusive, endExclusive };
+}
+
+export function bestSlipGenerationOpen(day: ReportingDate, at: number): boolean {
+  const { startInclusive, endExclusive } = bestSlipGenerationWindow(day);
+  return at >= startInclusive && at < endExclusive;
+}
+
 export function goalHintBusinessDay(now: number): ReportingDate {
   const civilDay = getReportingDate(utcInstantFromEpochMilliseconds(now));
   return now < bestSlipFixtureWindow(civilDay).startInclusive ? addReportingDays(civilDay, -1) : civilDay;
 }
 
-/** Search the active business day and the dates already supported by the Next 3 preset. */
+/** Preserve the original four-date scope when auditing archived scheduled publications. */
 export function scheduledBestSlipDays(now: number): readonly ReportingDate[] {
   const today = goalHintBusinessDay(now);
   return [today, addReportingDays(today, 1), addReportingDays(today, 2), addReportingDays(today, 3)];
@@ -72,7 +84,7 @@ export function goalHintRefreshInterval(now: number, interval: number): number {
   return Math.min(interval, bestSlipFixtureWindow(goalHintBusinessDay(now)).endExclusive - now);
 }
 
-/** A new set begins at midnight. The preceding set has a final window until 03:00. */
+/** Browsing and archived batches retain the preceding set until the kickoff handoff at 03:00. */
 export function bestSlipActivePublicationDays(value: number): readonly ReportingDate[] {
   const at = utcInstantFromEpochMilliseconds(value), day = getReportingDate(at);
   return at < bestSlipFixtureWindow(day).startInclusive ? [addReportingDays(day, -1), day] : [day];

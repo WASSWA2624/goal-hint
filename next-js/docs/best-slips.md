@@ -1,7 +1,10 @@
 # Best Slips (30 October 2026)
 
-This records the October design. See [current bands and browsing](best-slip-odds-bands.md)
-and [daily publications](daily-slip-publications.md) for the current behavior.
+**Historical design.** The routes, odds target and allocation rules below
+describe October 2026. Current automatic slips use [five independent odds
+bands](best-slip-odds-bands.md) and a [nightly publication window](daily-slip-publications.md).
+See [reader compatibility and rollout](daily-slip-publications.md#schema-and-operation)
+before deploying the updated publisher.
 
 `/en` is Best Slips; `/en/matches` preserves the match feed and `/en/slips` keeps
 the editable builder. Old feed-query bookmarks redirect to Matches. Public

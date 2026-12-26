@@ -11,17 +11,18 @@ import { createDailySlipPublisher, runDailySlipPublisher } from '../src/server/s
 import { activateBestSlipPlan, runPreMatchSlipPublisher } from '../src/server/slips/staged-best-slip-plan.ts';
 import { preMatchBatchStageEnvelope } from '../src/server/football/pre-match-batch-job.ts';
 import { durableJobId } from '../src/server/jobs/job-input.ts';
-import { now, today } from './helpers/live-refresh-fixtures.mjs';
+import { today } from './helpers/live-refresh-fixtures.mjs';
 import { evidenceFingerprint } from '../src/server/evidence/evidence-input.ts';
 import { pricedEditorialSelection } from './helpers/best-slip-publication-fixtures.mjs';
 import { parseDecimalOdds } from '../src/domain/odds.ts';
 
+const now = getReportingDayBounds(today).startInclusive;
 const model = { calibrationReference: 'synthetic-calibration', correlationReference: 'synthetic-correlation',
   validFrom: now - 1000, validUntil: now + 86_400_000, estimate: () => 0.75 };
 const fixtureId = (last) => `10000000-0000-4000-8000-${String(last).padStart(12, '0')}`;
 function slip(last = 1) {
   return { id: `original-${last}`, totalOdds: '4.00', oddsBasis: 'bookmaker', averageProbability: 0.75, estimatedProbability: 0.75,
-    selections: [pricedEditorialSelection(last, { cycleId: fixtureId(90), revisionId: fixtureId(91), at: now + 900 })] };
+    selections: [pricedEditorialSelection(last, { cycleId: fixtureId(90), revisionId: fixtureId(91), at: now + 900, kickoffAt: bestSlipFixtureWindow(today).startInclusive })] };
 }
 const priceSelection = (selection, odds) => ({ ...selection, odds, offer: { ...selection.offer, decimal: parseDecimalOdds(odds).text } });
 function fixture(overrides = {}) {
@@ -275,7 +276,7 @@ test('rolling anchor accepts later half-hours only within the strict Kampala kic
   }
 });
 
-test('only a sealed version-four append can store and read a mixed-book rolling slip', async () => {
+test('a sealed version-four append can store and read a mixed-book rolling slip', async () => {
   const at = getReportingDayBounds(today).startInclusive + 60 * 60_000;
   const { startInclusive, endExclusive } = bestSlipFixtureWindow(today);
   const runId = fixtureId(98), prices = ['1.50', '1.60', '2.50'], books = [8, 11, 19];
@@ -319,7 +320,7 @@ test('only a sealed version-four append can store and read a mixed-book rolling 
 test('incremental publication grows past ten and twenty through sealed batches while preserving the archive', async () => {
   const f = fixture(); await f.publish();
   const previous = structuredClone(f.rows[0]), parent = structuredClone(f.parents[0]);
-  const later = bestSlipPublicationHour(now).nextAt; f.advance(later + 30_000);
+  const later = bestSlipPublicationHour(now).hourAt; f.advance(later + 30_000);
   const one = modelFreeSlip([2, 3], { oddsPerLeg: '2.00', at: later });
   assert.deepEqual(await f.store.append(hourlyInput(later, [one])), { status: 'published', appended: 1 });
   assert.deepEqual(f.rows[0], previous); assert.deepEqual(f.parents[0], parent);
@@ -330,10 +331,10 @@ test('incremental publication grows past ten and twenty through sealed batches w
   assert.deepEqual(await f.store.append(hourlyInput(later, [modelFreeSlip([3], { at: later })])), { status: 'already-published', appended: 0 });
   assert.equal((await f.store.hourlyState(today)).counts.get('1.5-5'), 2);
 
-  const next = later + 3_600_000; f.advance(next + 30_000);
+  const next = later + bestSlipPublicationIntervalMs; f.advance(next + 30_000);
   const proposals = Array.from({ length: 10 }, (_, i) => modelFreeSlip([i + 10], { at: next }));
   assert.deepEqual(await f.store.append(hourlyInput(next, proposals)), { status: 'published', appended: 10 });
-  const subsequent = next + 3_600_000;
+  const subsequent = next + bestSlipPublicationIntervalMs;
   f.advance(subsequent + 30_000);
   const additions = Array.from({ length: 20 }, (_, i) => modelFreeSlip([i + 31], { at: subsequent }));
   assert.deepEqual(await f.store.append(hourlyInput(subsequent, additions)), { status: 'published', appended: 20 });
@@ -350,17 +351,21 @@ test('incremental publication grows past ten and twenty through sealed batches w
   assert.equal((await f.store.hourlyState(today)).counts.get('1.5-5'), 65);
 });
 
-test('midnight appends to both operational dates without reusing a rescheduled fixture', async () => {
+test('midnight only opens the new date and keeps adjacent reservations for a rescheduled fixture', async () => {
   const f = fixture(), previous = addReportingDays(today, -1);
   const at = getReportingDayBounds(today).startInclusive, { startInclusive, endExclusive } = bestSlipFixtureWindow(today);
   f.advance(at);
   await assert.rejects(() => f.store.append(hourlyInput(at, [modelFreeSlip([1], { at, kickoffAt: startInclusive - 1 })])), /invalid-input/u);
   await assert.rejects(() => f.store.append(hourlyInput(at, [modelFreeSlip([1], { at, kickoffAt: endExclusive })])), /invalid-input/u);
-  const early = modelFreeSlip([1], { at, kickoffAt: startInclusive - 1 });
-  assert.deepEqual(await f.store.append({ ...hourlyInput(at, [early]), day: previous }), { status: 'published', appended: 1 });
+  const priorSlot = getReportingDayBounds(previous).startInclusive;
+  const early = modelFreeSlip([1], { at: priorSlot, kickoffAt: startInclusive - 1 });
+  await assert.rejects(() => f.store.append({ ...hourlyInput(at, [early]), day: previous }), /invalid-input/u);
+  f.advance(priorSlot);
+  assert.deepEqual(await f.store.append(hourlyInput(priorSlot, [early])), { status: 'published', appended: 1 });
+  f.advance(at);
   assert.equal(f.parents[0].bodyJson.version, 5);
   assert.equal(f.parents[0].bodyJson.day, previous);
-  assert.equal(f.parents[0].publishedAt.getTime(), at);
+  assert.equal(f.parents[0].publishedAt.getTime(), priorSlot);
   const moved = modelFreeSlip([1], { at, kickoffAt: startInclusive });
   assert.deepEqual(await f.store.append(hourlyInput(at, [moved])), { status: 'no-qualifying', appended: 0 });
   const opening = modelFreeSlip([2], { at, kickoffAt: startInclusive });
@@ -399,7 +404,7 @@ test('incremental batches reject any repeated fixture within a batch and across 
 });
 
 test('automatic append seals a wide qualifying pair across Kampala midnight', async () => {
-  const f = fixture(), midnight = getReportingDayBounds(today).endExclusive, at = midnight - 7_200_000;
+  const f = fixture(), midnight = getReportingDayBounds(today).endExclusive, at = now;
   f.advance(at);
   const ready = modelFreeSlip([1, 2], { oddsPerLeg: '2.00', at, kickoffAt: midnight - 3_600_000 });
   const [early, late] = ready.selections;
@@ -473,14 +478,16 @@ test('crossing a Kampala half-hour slot after durable writes rolls back the new 
   assert.deepEqual(await f.store.append(hourlyInput(nextAt, [ready])), { status: 'published', appended: 1 });
 });
 
-test('a delayed automatic write rolls back when the kickoff lead falls below 30 minutes', async () => {
-  const f = fixture(), at = bestSlipPublicationHour(now).hourAt + 300_000; f.advance(at);
-  const ready = modelFreeSlip([17], { at });
-  const close = { ...ready, selections: ready.selections.map(selection => ({ ...selection, kickoffAt: at + 1_800_000 })) };
-  f.afterMembership(() => f.advance(at + 1));
-  assert.deepEqual(await f.store.append(hourlyInput(at, [close])), { status: 'stale', appended: 0 });
+test('02:30 closes automatic publication even with a later requested commit deadline', async () => {
+  const f = fixture(), cutoff = preMatchBatchWindow(today).deadlineAt, at = cutoff - 1;
+  f.advance(at);
+  const close = modelFreeSlip([17], { at, kickoffAt: bestSlipFixtureWindow(today).startInclusive });
+  f.afterMembership(() => f.advance(cutoff));
+  assert.deepEqual(await f.store.append({ ...hourlyInput(at, [close]), scheduled: true, commitBefore: cutoff + 60_000 }),
+    { status: 'stale', appended: 0 });
   assert.deepEqual([f.parents.length, f.batches.length, f.rows.length, f.legs.length], [0, 0, 0, 0]);
-  assert.deepEqual(await f.store.append(hourlyInput(at, [close])), { status: 'no-qualifying', appended: 0 });
+  await assert.rejects(() => f.store.append(hourlyInput(cutoff, [close])), /invalid-input/u);
+  await assert.rejects(() => f.publish(), /invalid-input/u);
 });
 
 test('first qualified publication preserves quotes, model evidence and original references; retries never replace it', async () => {
@@ -595,7 +602,7 @@ test('publication refuses overlaps, invalid probability, revoked authority, late
     { verifyModel: () => Promise.reject(new Error('synthetic asynchronous approval')) }]) {
     const f = fixture(); await assert.rejects(() => f.publish(changes)); assert.equal(f.rows.length, 0);
   }
-  const late = fixture(); late.advance(now + 3_600_000); await assert.rejects(() => late.publish()); assert.equal(late.parents.length, 0);
+  const late = fixture(); late.advance(now + 3 * 3_600_000); await assert.rejects(() => late.publish()); assert.equal(late.parents.length, 0);
   const f = fixture(); await f.publish(); f.corrupt(); await assert.rejects(() => f.store.day(today));
   await assert.rejects(() => f.store.history(query));
   for (const change of [{ from: '2026-01-01' }, { page: 0 }, { pageSize: 51 }])
@@ -613,7 +620,7 @@ test('hourly publisher skips frozen legacy days and checks retained odds rights 
   assert.equal((await createDailySlipPublisher({ ...options, verifyPublicOdds: () => false }).publish()).status, 'odds-unavailable');
   assert.equal(reads, 0); assert.equal(writes, 0);
   const output = [], controller = new AbortController();
-  await runDailySlipPublisher({ async publish() { return { day: today, status: 'no-qualifying' }; } }, controller.signal, value => output.push(value), true);
+  await runDailySlipPublisher({ async publish() { return { day: today, status: 'no-qualifying' }; } }, controller.signal, value => output.push(value), true, { now: () => now });
   assert.deepEqual(output, [{ day: today, status: 'no-qualifying' }]);
   controller.abort(); await runDailySlipPublisher(options.store, controller.signal, () => assert.fail('aborted worker'), true);
 });
@@ -651,9 +658,18 @@ test('ordinary version-four plans activate under the original run and reject an 
   assert.equal(writes, 1);
 });
 
-for (const version of [1, 2, 3]) test(`exception slip plan v${version} binds the scoped batch run and rechecks before release`, async () => {
+test('a dated forecast exception cannot prepare or publish slips outside the nightly window', async () => {
   const date = '2026-12-05', window = preMatchBatchWindow(date, date);
-  const preparedAt = window.deadlineAt - 60_000, runId = fixtureId(95);
+  const database = { query: () => assert.fail('Exception dates must not access the slip plan') };
+  const publisher = createDailySlipPublisher({ database, competitionIds: [39], verifyPublicOdds: () => true, now: () => window.startAt });
+  assert.equal(await publisher.prepareBatch(window, fixtureId(95)), null);
+  const result = await activateBestSlipPlan({ database, verifyPublicOdds: () => true, now: () => window.releaseAt }, window);
+  assert.equal(result.unavailableReason, 'outside-window');
+});
+
+for (const version of [1, 2, 3]) test(`archived plan v${version} binds the scoped batch run and rechecks before release`, async () => {
+  const date = '2026-12-05', window = preMatchBatchWindow(date);
+  const preparedAt = window.deadlineAt - 120_000, runId = fixtureId(95);
   const first = pricedEditorialSelection(1, { odds: '2.80', kickoffAt: window.firstKickoffAt, at: preparedAt });
   const second = pricedEditorialSelection(2, { odds: '2.40', kickoffAt: window.firstKickoffAt + bestSlipPublicationIntervalMs, at: preparedAt });
   const early = pricedEditorialSelection(3, { odds: '3.50', kickoffAt: window.firstKickoffAt - 60_000, at: preparedAt });
@@ -665,7 +681,8 @@ for (const version of [1, 2, 3]) test(`exception slip plan v${version} binds the
   const publisher = createDailySlipPublisher({ database: {}, competitionIds: [39], verifyPublicOdds: () => true, now: () => at,
     async read(parameters, context, clock) {
       reads++;
-      assert.equal(parameters.get('start'), `${date}T07:30`);
+      assert.equal(parameters.get('start'), `${date}T03:00`);
+      assert.equal(context.independentBands, true);
       assert.equal(parameters.get('end'), '2026-12-06T02:59');
       assert.ok(context.currentForecastsOnly);
       assert.equal(context.officialFeaturedOnly, true);
@@ -715,16 +732,17 @@ for (const version of [1, 2, 3]) test(`exception slip plan v${version} binds the
   assert.equal(stagedReads, 0);
   at = window.deadlineAt;
   assert.equal(await publisher.prepareBatch(window, runId), null);
-  at = window.releaseAt;
+  assert.equal((await activate()).unavailableReason, 'outside-window');
+  at = preparedAt + 2_000;
   assert.equal((await activate()).unavailableReason, 'process-incomplete');
   jobState = 'succeeded';
   valid = 0;
   await assert.rejects(activate, /Invalid|unavailable/i);
   valid = 1;
 
-  prepared.advance(at + 1);
-  assert.equal((await activate()).status, 'no-qualifying');
-  assert.equal(prepared.rows.length, 0, 'Actual commit needs the full 30-minute lead.');
+  prepared.advance(window.deadlineAt);
+  assert.equal((await activate()).status, 'unavailable');
+  assert.equal(prepared.rows.length, 0, 'Actual commit needs the correct database clock.');
   prepared.advance(at);
   const published = await activate();
   assert.equal(published.status, 'published');
@@ -738,9 +756,9 @@ for (const version of [1, 2, 3]) test(`exception slip plan v${version} binds the
   assert.equal((await activate()).status, 'already-published');
   assert.equal(prepared.rows.length, 1);
   const readsBeforeArchive = stagedReads;
-  at = window.endKickoffExclusive;
+  at = window.deadlineAt;
   assert.equal((await activate()).status, 'unavailable');
-  assert.equal(stagedReads, readsBeforeArchive, 'The previous plan is closed at 03:00 Kampala.');
+  assert.equal(stagedReads, readsBeforeArchive, 'The daily plan is closed at 02:30 Kampala.');
   assert.equal(prepared.rows.length, 1);
 });
 
@@ -815,11 +833,11 @@ test('an ordinary batch append crossing its processing deadline rolls back the p
   assert.equal(f.batches.length, 0);
 });
 
-test('supervised ordinary release checks again promptly within its window while the dated exception waits until 07:00', async () => {
+test('supervised release checks again promptly within its window and skips dated forecast exceptions', async () => {
   const date = '2026-12-06';
   for (const exception of [date, undefined]) {
-    const window = preMatchBatchWindow(date, exception), start = exception ? window.releaseAt : window.startAt;
-    let at = start - 1000;
+    const window = preMatchBatchWindow(date, exception), start = exception ? preMatchBatchWindow(addReportingDays(date, 1)).startAt : window.startAt;
+    let at = (exception ? window.startAt : start) - 1000;
     const controller = new AbortController(), activations = [], results = [], waits = [];
     await runPreMatchSlipPublisher({ windowForDate: day => preMatchBatchWindow(day, exception), signal: controller.signal, once: false,
       onResult: result => results.push(result.status), now: () => at, activate: async () => {
@@ -830,7 +848,7 @@ test('supervised ordinary release checks again promptly within its window while 
       }, wait: async duration => { waits.push(duration); at += duration; } });
     assert.deepEqual(activations, exception ? [start] : [start, start + 5000]);
     assert.deepEqual(results, exception ? ['published'] : ['unavailable', 'published']);
-    assert.deepEqual(waits.slice(0, exception ? 1 : 2), exception ? [1000] : [1000, 5000]);
+    assert.deepEqual(waits.slice(0, exception ? 1 : 2), exception ? [start - window.startAt + 1000] : [1000, 5000]);
   }
 });
 
@@ -857,7 +875,7 @@ test('an ignored non-duplicate insert is unavailable and a slow write crossing c
   const ignored = fixture(); ignored.ignoreInsert();
   await assert.rejects(() => ignored.publish(), error => error.reason === 'unavailable');
   assert.equal(ignored.parents.length, 0); assert.equal(ignored.rows.length, 0);
-  const late = fixture(); late.afterMembership(() => late.advance(now + 3_600_000));
+  const late = fixture(); late.afterMembership(() => late.advance(now + 3 * 3_600_000));
   await assert.rejects(() => late.publish(), error => error.reason === 'invalid-input');
   assert.equal(late.parents.length, 0); assert.equal(late.rows.length, 0); assert.equal(late.legs.length, 0);
 });

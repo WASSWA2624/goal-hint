@@ -3,10 +3,10 @@ import "server-only";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import { automaticBestSlipOddsBands, bestSlipOddsBands } from "../../domain/best-slip-odds-bands.ts";
-import { bestSlipAppendBatchSize, bestSlipFixtureWindow, bestSlipPublicationHour, stagedBestSlipBandCapacity,
+import { bestSlipAppendBatchSize, bestSlipFixtureWindow, bestSlipGenerationOpen, bestSlipPublicationHour, stagedBestSlipBandCapacity,
   rollingStagedSlipKickoffAnchor, rollingStagedSlipPlanVersion, stagedSlipKickoffAnchor } from "../../domain/best-slip-publication-hour.ts";
 import { addReportingDays, getReportingDate, utcInstantFromEpochMilliseconds, type ReportingDate } from "../../domain/calendar.ts";
-import { preMatchBatchAllowsWork, preMatchBatchIncludesKickoff, preMatchBatchMayRelease, type PreMatchBatchWindow } from "../../domain/pre-match-batch.ts";
+import { preMatchBatchAllowsWork, preMatchBatchIncludesKickoff, type PreMatchBatchWindow } from "../../domain/pre-match-batch.ts";
 import type { BuiltSlip } from "../../domain/slip-builder.ts";
 import { slipSnapshotSchema } from "../../domain/slip-snapshot.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
@@ -59,7 +59,8 @@ function parsePlan(input: unknown, window: PreMatchBatchWindow, jobId: string): 
       if (plan.version >= 2) {
         const anchor = rolling ? rollingStagedSlipKickoffAnchor(selections, startInclusive, endExclusive)
           : stagedSlipKickoffAnchor(selections, startInclusive);
-        if (anchor === null || anchor <= previousAnchor)
+        // Rolling batches are ranked by quality and may contain several slips in one window.
+        if (anchor === null || !rolling && anchor <= previousAnchor)
           throw new Error("Invalid pre-match slip kickoff windows.");
         previousAnchor = anchor;
       }
@@ -103,6 +104,35 @@ export async function readCompletedBestSlipPlan(database: DatabaseRuntime, windo
 
 class SlipPlanDeadlinePassed extends Error {}
 
+/** Retain ranked prefixes fairly across bands if the sealed JSON would exceed the database limit. */
+export function fitStagedSlipPlan(plan: Plan, maximumBytes = maximumPlanBytes): string {
+  const text = evidenceSerialize(plan);
+  if (Buffer.byteLength(text) <= maximumBytes) return text;
+  const batches = plan.batches.map(batch => ({ ...batch, searchLimited: true, slips: [] as typeof batch.slips }));
+  let remaining = maximumBytes - Buffer.byteLength(evidenceSerialize({ ...plan, batches: [] }));
+  let included = 0;
+  for (let rank = 0; rank < stagedBestSlipBandCapacity; rank++) {
+    for (const [index, batch] of batches.entries()) {
+      const slip = plan.batches[index]!.slips[rank];
+      if (!slip || batch.slips.length !== rank) continue;
+      const cost = rank ? 1 + Buffer.byteLength(evidenceSerialize(slip))
+        : Number(included > 0) + Buffer.byteLength(evidenceSerialize({ ...batch, slips: [slip] }));
+      if (cost > remaining) continue;
+      if (!rank) included++;
+      batch.slips.push(slip);
+      remaining -= cost;
+    }
+  }
+  if (!included) throw new Error("Pre-match slip plan exceeds its storage limit.");
+  for (const [index, batch] of batches.entries()) {
+    if (batch.slips.length === plan.batches[index]!.slips.length && remaining > 0 && !plan.batches[index]!.searchLimited) {
+      batch.searchLimited = false;
+      remaining--; // The JSON literal false takes one extra byte.
+    }
+  }
+  return evidenceSerialize({ ...plan, batches: batches.filter(batch => batch.slips.length) });
+}
+
 async function savePlan(dependencies: ProcessDependencies, window: PreMatchBatchWindow,
   context: JobHandlerContext, batches: readonly StagedBestSlipBatch[]) {
   const { database, queue } = dependencies;
@@ -116,8 +146,7 @@ async function savePlan(dependencies: ProcessDependencies, window: PreMatchBatch
     const plan = parsePlan({ version, day: window.date, processJobId: context.lease.jobId, runId: dependencies.runId, preparedAt, startAt: window.startAt,
       deadlineAt: window.deadlineAt, releaseAt: window.releaseAt, firstKickoffAt: window.firstKickoffAt, endKickoffExclusive: window.endKickoffExclusive,
       batches }, window, processJobId(window));
-    const text = evidenceSerialize(plan);
-    if (Buffer.byteLength(text, "utf8") > maximumPlanBytes) throw new Error("Pre-match slip plan exceeds its storage limit.");
+    const text = fitStagedSlipPlan(plan);
     await tx.$executeRaw`INSERT INTO StagedBestSlipPlan (reportingDate, processJobId, preparedAt, deadlineAt, releaseAt, planText, integrity)
       VALUES (${reportingDate(window)}, ${plan.processJobId}, ${new Date(preparedAt)}, ${new Date(window.deadlineAt)}, ${new Date(window.releaseAt)},
         ${text}, SHA2(CONVERT(${text} USING utf8mb4), 256))`;
@@ -129,7 +158,7 @@ async function savePlan(dependencies: ProcessDependencies, window: PreMatchBatch
 export async function processBestSlipBatch(dependencies: ProcessDependencies,
   window: PreMatchBatchWindow, context: JobHandlerContext): Promise<JobOutcome> {
   await context.checkpoint();
-  if (!provenTrue(dependencies.verifyPublicOdds)) return { status: "succeeded" };
+  if (window.mode !== "daily" || !provenTrue(dependencies.verifyPublicOdds)) return { status: "succeeded" };
   const publisher = createDailySlipPublisher(dependencies);
   if (context.lease.jobId !== processJobId(window)) return { status: "failed", reason: "invalid-payload", retryable: false };
   const existing = await dependencies.database.query(tx => readPlan(tx, window));
@@ -152,8 +181,8 @@ export async function activateBestSlipPlan({ database, verifyPublicOdds, now = D
 }>, window: PreMatchBatchWindow, requestedSlot?: number): Promise<DailySlipPublicationResult> {
   const at = now(), slot = bestSlipPublicationHour(at);
   const unavailable = { day: window.date, status: "unavailable" } as const;
-  const canRelease = (checkedAt: number) => window.mode === "daily" ? preMatchBatchAllowsWork(window, checkedAt)
-    : slot.hourAt >= window.releaseAt && preMatchBatchMayRelease(window, checkedAt);
+  const canRelease = (checkedAt: number) => window.mode === "daily" && preMatchBatchAllowsWork(window, checkedAt)
+    && bestSlipGenerationOpen(window.date, checkedAt);
   if (requestedSlot !== undefined && requestedSlot !== slot.hourAt || !canRelease(at)) {
     return { ...unavailable, unavailableReason: "outside-window" };
   }
@@ -176,7 +205,7 @@ export async function activateBestSlipPlan({ database, verifyPublicOdds, now = D
     }
     try {
       const input = { ...batch, day: window.date, hourAt: slot.hourAt, slips: batch.slips as BuiltSlip[],
-        verifyPublicOdds, commitBefore: window.mode === "daily" ? window.deadlineAt : window.endKickoffExclusive };
+        verifyPublicOdds, commitBefore: window.deadlineAt };
       const result = await store.append(plan.version === 1 ? input : { ...input, staged: true, runId: plan.runId,
         ...(plan.version >= 3 && { independentBands: true }),
         ...(plan.version === rollingStagedSlipPlanVersion && { stagedVersion: rollingStagedSlipPlanVersion }) });
@@ -209,20 +238,17 @@ export async function runPreMatchSlipPublisher({ windowForDate, activate, signal
   let completed: ReportingDate | undefined, previous: DailySlipPublicationResult | undefined;
   while (!signal.aborted) {
     const at = now(), date = getReportingDate(utcInstantFromEpochMilliseconds(at)), window = windowForDate(date);
-    const start = window.mode === "daily" ? window.startAt : window.releaseAt;
-    const end = window.mode === "daily" ? window.deadlineAt : window.endKickoffExclusive;
+    const { startAt: start, deadlineAt: end } = window;
     const next = windowForDate(addReportingDays(date, 1));
-    const nextStart = next.mode === "daily" ? next.startAt : next.releaseAt;
-    let due: number = at < start ? start : nextStart;
-    if (at >= start && at < end && completed !== date) {
+    let due: number = at < start && window.mode === "daily" ? start : next.startAt;
+    if (window.mode === "daily" && at >= start && at < end && completed !== date) {
       const result = await activate(window).catch((): DailySlipPublicationResult => ({
         day: date, status: "unavailable", newSlips: 0, unavailableReason: "activation-failed",
       }));
       if (once || result.day !== previous?.day || result.status !== previous.status
         || result.unavailableReason !== previous.unavailableReason || result.newSlips) onResult(result);
       if (result.status === "unavailable") {
-        const retryAt = window.mode === "daily" ? at + 5_000 : bestSlipPublicationHour(at).nextAt;
-        due = Math.min(retryAt, end);
+        due = Math.min(at + 5_000, end);
       } else completed = date;
       previous = result;
     } else if (once) onResult({ day: date, status: "unavailable", unavailableReason: "outside-window" });

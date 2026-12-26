@@ -29,6 +29,28 @@ test('the daily sweep covers 48 half-hour windows, respects the band cap and exc
   assert.deepEqual(plan([...outer, ...slate.toReversed()], options), result);
 });
 
+test('a very low-price slate reaches the upper bands even beyond the weighted enumeration budget', () => {
+  const slate = Array.from({ length: 400 }, (_, i) => priced(i + 1, i % 48 * 30, { odds: '1.01', probability: 0.88 }));
+  const result = plan(slate);
+  assert.deepEqual(result.batches.map(({ slips }) => slips[0].selections.length), [70, 162, 232, 302, 394]);
+  assert.ok(result.bandSearchResults.every(({ reason }) => reason === 'selected'));
+  assert.equal(result.searchLimited, true);
+});
+
+test('one failed band retains a diagnostic and leaves every other band eligible', () => {
+  const picks = ['3.00', '5.00', '10.00', '20.00', '50.00'].map((odds, i) => priced(i + 1, 0, { odds }));
+  const jointModel = { calibrationReference: 'test', correlationReference: 'test', validFrom: asOf, validUntil: firstKickoffAt,
+    estimate: selections => {
+      if (selections.length === 1 && selections[0].odds === '10.00') throw new Error('synthetic model failure');
+      return null;
+    } };
+  const result = plan(picks, { jointModel });
+  assert.deepEqual(result.bandSearchResults.map(({ reason }) => reason),
+    ['selected', 'selected', 'search-failed', 'selected', 'selected']);
+  assert.deepEqual(result.batches.map(({ oddsBand }) => oddsBand), ['1.5-5', '5-10', '20-50', '50-100']);
+  assert.equal(plan([picks[0]]).bandSearchResults.at(-1).reason, 'unreachable-band');
+});
+
 test('each new automatic slip globally ranks every still-unused pick', () => {
   const first = [priced(1, 0, { odds: '6.00', probability: 0.98 }), priced(2, 1, { odds: '7.00', probability: 0.96 })];
   const later = priced(3, 60, { odds: '6.00', probability: 0.99 });
@@ -37,7 +59,7 @@ test('each new automatic slip globally ranks every still-unused pick', () => {
   assert.deepEqual(result.windows.slice(0, 3).map(({ slips }) => slips), [2, 0, 1]);
 });
 
-test('automatic ranking orders combined probability, total odds, match count and kickoff proximity', () => {
+test('automatic ranking favors fewer selections at equal probability before price', () => {
   const first = (picks) => ids(plan(picks, { oddsBands: ['5-10'] }).batches[0].slips[0]);
   const highProbability = priced(1, 0, { odds: '6.00', probability: 0.95 });
   const higherOddsLowProbability = [
@@ -49,7 +71,7 @@ test('automatic ranking orders combined probability, total odds, match count and
   const higherPricePair = [
     priced(5, 1, { odds: '2.50', probability: 0.9 }), priced(6, 2, { odds: '2.50', probability: 0.9 }),
   ];
-  assert.deepEqual(first([lowerPriceSingle, ...higherPricePair]), higherPricePair.map(({ fixtureId }) => fixtureId));
+  assert.deepEqual(first([lowerPriceSingle, ...higherPricePair]), [lowerPriceSingle.fixtureId]);
 
   const equalPriceSingle = priced(7, 0, { odds: '6.25', probability: 0.8 });
   const equalPricePair = [

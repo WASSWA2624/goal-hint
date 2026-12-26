@@ -12,7 +12,7 @@ export type SlipGenerationPriority = Readonly<{
   kickoff: SlipKickoffProximity;
 }>;
 
-/** Shared ordering for the Builder and automatic Best Slips generation. */
+/** Builder ordering. Published Best Slips use their own quality and evidence rules. */
 export function compareSlipGenerationPriority(left: SlipGenerationPriority, right: SlipGenerationPriority): number {
   const odds = left.oddsProduct * right.oddsDenominator - right.oddsProduct * left.oddsDenominator;
   return right.probability - left.probability || (odds > 0n ? -1 : odds < 0n ? 1 : 0)

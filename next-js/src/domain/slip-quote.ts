@@ -16,6 +16,6 @@ export const editorialSlipOfferSchema = localFeaturedQuoteSchema.safeExtend({
 export type EditorialSlipOffer = Readonly<z.infer<typeof editorialSlipOfferSchema>>;
 
 export function isEditorialSlipOfferFresh(offer: EditorialSlipOffer, at: number): boolean {
-  return offer.checkedAt <= at && at - offer.observedAt <= preMatchReferenceOddsFreshMs
-    && (offer.providerUpdatedAt === null || at - offer.providerUpdatedAt <= preMatchReferenceOddsFreshMs);
+  return offer.observedAt <= offer.checkedAt && offer.checkedAt <= at && at - offer.observedAt <= preMatchReferenceOddsFreshMs
+    && (offer.providerUpdatedAt === null || offer.providerUpdatedAt <= offer.checkedAt && at - offer.providerUpdatedAt <= preMatchReferenceOddsFreshMs);
 }

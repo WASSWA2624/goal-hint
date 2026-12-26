@@ -1,5 +1,11 @@
 # Deployment and version control
 
+## Overnight slip publication source changes
+
+**Pending rollout.** The standalone publisher now marks new version-three append batches with `scheduledVersion: 2`. Promote and verify the [compatible web archive reader](../next-js/src/server/slips/published-slips.ts) before switching the football worker, publisher pair and [launcher](../next-js/scripts/run-stored-publisher.sh). An older strict reader rejects the added field. Keep a compatible reader after writes even if the publisher is rolled back. Existing canonical slip migrations and stable rank addresses are unchanged.
+
+Qualify the pair against an isolated fixture database and check the overnight slots, current-day audit and band diagnostics in the [publisher runbook](../next-js/docs/daily-slip-publications.md). Local MySQL checks used synthetic forecasts and offers. They establish no hosted activation or live publication result.
+
 ## 25 December Independent Best Slips generation release
 
 The web release for commit `a5fdfafb08df5bde0c11f83064f3b7aa0145d09f` is

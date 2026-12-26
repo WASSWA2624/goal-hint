@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bestSlipKickoffSpanMs, goalHintBusinessDay, scheduledBestSlipDays } from '../src/domain/best-slip-publication-hour.ts';
 import { automaticBestSlipPriority, buildHourlyBestSlips } from '../src/domain/best-slips.ts';
+import { scheduledBestSlipBands } from '../src/domain/best-slip-odds-bands.ts';
 import { getReportingDayBounds } from '../src/domain/calendar.ts';
 import { pricedEditorialSelection } from './helpers/best-slip-publication-fixtures.mjs';
 
@@ -15,6 +16,70 @@ const build = (selections, capacity = 1, asOf = midnight, priorFixtures) => buil
   asOf, { selections, priorFixtures }, new Set()).slips;
 const fixtureIds = (slips) => slips.map(({ selections }) => selections.map(({ fixtureId }) => fixtureId));
 const ids = (...selections) => selections.map(({ fixtureId }) => fixtureId);
+const scheduled = (band, selections, extra = {}) => buildHourlyBestSlips(day, band, 32, midnight,
+  { selections, ...extra }, new Set(), undefined, { scheduled: true });
+
+test('48 modest prices that cannot reach 5 in eight legs populate all five independent bands', () => {
+  const slate = Array.from({ length: 48 }, (_, i) => selection(i + 1, 180 + 30 * i, '1.20', 0.88));
+  const results = scheduledBestSlipBands.map(({ storageId }) => scheduled(storageId, slate));
+  assert.deepEqual(results.map(({ slips }) => slips.length), [12, 5, 3, 2, 2]);
+  assert.deepEqual(results.map(({ slips }) => slips[0].selections.length), [4, 9, 13, 17, 22]);
+  for (const { slips } of results) {
+    const fixtures = fixtureIds(slips).flat();
+    assert.equal(new Set(fixtures).size, fixtures.length);
+    assert.ok(fixtures.includes(slate[0].fixtureId));
+  }
+});
+
+test('confidence, supported win rate and proximity break equal forecast ties in that order', () => {
+  const anchor = selection(1, 180, '3.00', 0.99);
+  const candidates = [181, 210, 270].map((at, i) => ({ ...selection(i + 2, at, '2.00', 0.9), confidence: 84 }));
+  const [near, middle, far] = candidates;
+  const run = (picks, historicalWinRates) => fixtureIds(scheduled('5-10', [anchor, ...picks], { historicalWinRates }).slips)[0];
+  const rates = new Map([[near.fixtureId, 0.83], [middle.fixtureId, 0.95], [far.fixtureId, 0.91]]);
+  assert.deepEqual(run(candidates), ids(anchor, near));
+  assert.deepEqual(run(candidates, rates), ids(anchor, middle));
+  assert.deepEqual(run([near, middle, { ...far, confidence: 85 }], rates), ids(anchor, far));
+  assert.deepEqual(run([near, middle, { ...far, confidence: 60, probability: 0.91 }], rates), ids(anchor, far));
+});
+
+test('an alternative assignment avoids stranding fixtures without sacrificing the best quality', () => {
+  const picks = ['3.00', '3.00', '2.00', '2.00'].map((odds, i) => selection(i + 1, 180, odds, 0.91));
+  const result = scheduled('5-10', picks);
+  // Using 3 × 3 first strands 2 × 2 below the band. Both 3 × 2 pairs have identical quality.
+  assert.deepEqual(result.slips.map(slip => slip.totalOdds), ['6.00', '6.00']);
+  assert.equal(new Set(fixtureIds(result.slips).flat()).size, 4);
+  assert.deepEqual(scheduled('5-10', picks.toReversed()).slips, result.slips);
+  const stronger = picks.map((pick, i) => i < 2 ? { ...pick, probability: 0.99 } : pick);
+  assert.deepEqual(fixtureIds(scheduled('5-10', stronger).slips), [ids(picks[0], picks[1])]);
+});
+
+test('a current joint estimator can change the preferred pair and impossible estimates cannot', () => {
+  const anchor = selection(1, 180, '3.00', 0.92);
+  const near = selection(2, 181, '2.00', 0.90);
+  const far = selection(3, 350, '2.00', 0.89);
+  const jointModel = { calibrationReference: 'test', correlationReference: 'test', validFrom: midnight, validUntil: nextMidnight,
+    estimate: picks => picks.some(pick => pick.fixtureId === far.fixtureId) ? 0.88 : 0.83 };
+  const run = model => fixtureIds(scheduled('5-10', [anchor, near, far], { jointModel: model }).slips);
+  assert.deepEqual(run(jointModel), [ids(anchor, far)]);
+  assert.deepEqual(run({ ...jointModel, validUntil: midnight }), [ids(anchor, near)]);
+  assert.deepEqual(run({ ...jointModel, estimate: () => 0.99 }), [ids(anchor, near)]);
+});
+
+test('malformed prices, future or stale quotes, invalid probabilities and invalid kickoff times are never selected', () => {
+  const pick = selection(1, 180, '2.00', 0.75);
+  const bad = [NaN, Infinity, 1.01, 0.749999].map((probability, i) => selection(i + 2, 181, '2.00', probability));
+  const base = selection(6, 181, '2.00', 0.99);
+  const candidates = [...bad, { ...base, odds: '1.00' }, { ...base, odds: 'not-odds' }, { ...base, odds: '3.00' },
+    { ...base, kickoffAt: NaN }, { ...base, forecast: { ...base.forecast, publishedAt: midnight + 1 } },
+    selection(7, 185, '2.00', 0.95, { at: midnight - 86_400_000 }),
+    { ...base, offer: { ...base.offer, observedAt: midnight + 1 } },
+    { ...base, offer: { ...base.offer, providerUpdatedAt: midnight + 1 } },
+    { ...base, offer: { ...base.offer, checkedAt: midnight + 1 } }];
+  const result = scheduled('1.5-5', [...candidates, pick]);
+  assert.deepEqual(fixtureIds(result.slips), [ids(pick)]);
+  assert.equal(result.searchDiagnostics.rejectedSelections, candidates.length);
+});
 
 test('scheduled bands own exact disjoint boundaries and continue beyond the historical upper range', () => {
   const picks = ['1.99', '2.00', '4.99', '5.00', '10.00', '20.00', '50.00', '255.00'].map((odds, index) =>
@@ -25,14 +90,14 @@ test('scheduled bands own exact disjoint boundaries and continue beyond the hist
   [['4.99', '2.00'], ['5.00'], ['10.00'], ['20.00'], ['255.00', '50.00']]);
 });
 
-test('scheduled generation exhausts each half-hour window and carries remaining same-book fixtures forward', () => {
+test('scheduled generation compares later verified offers before committing an earlier window', () => {
   const offer = (index, time, probability, bookmakerId = 8) => selection(index, time, '2.50', probability, { bookmakerId });
   const picks = [offer(1, 241, 0.96), offer(2, 244, 0.95), offer(3, 248, 0.91), offer(4, 250, 0.88),
     offer(5, 254, 0.86), offer(6, 282, 0.99), offer(7, 280, 0.99, 9)];
   const run = priorFixtures => buildHourlyBestSlips(day, '5-10', 32, midnight, { selections: picks, priorFixtures },
     new Set(), undefined, { scheduled: true }).slips;
-  assert.deepEqual(fixtureIds(run()), [ids(picks[0], picks[1]), ids(picks[2], picks[3]), ids(picks[4], picks[5])]);
-  assert.deepEqual(fixtureIds(run(new Set(ids(picks[0], picks[1])))), [ids(picks[2], picks[3]), ids(picks[4], picks[5])]);
+  assert.deepEqual(fixtureIds(run()), [ids(picks[6], picks[5]), ids(picks[0], picks[1]), ids(picks[2], picks[3])]);
+  assert.deepEqual(fixtureIds(run(new Set(ids(picks[0], picks[1])))), [ids(picks[6], picks[5]), ids(picks[2], picks[3])]);
 });
 
 test('scheduled business dates stay on the same day through midnight and roll at 03:00 Kampala', () => {
@@ -128,12 +193,12 @@ test('used fixtures are excluded and remaining fixtures can form wider slips', (
   assert.deepEqual(slips.map(slip => automaticBestSlipPriority(slip).span), [8 * minute, 45 * minute]);
 });
 
-test('shorter span decides equal bounds ahead of stronger constituents, more bookmakers and price', () => {
+test('consistent probabilities beat a shorter span and higher odds at the same joint bound', () => {
   const nearby = [selection(1, 240, '2.10', 0.9375), selection(2, 255, '2.10', 0.8125)];
   const wide = [selection(3, 240, '1.80', 0.875, { bookmakerId: 9 }), selection(4, 840, '1.80', 0.875, { bookmakerId: 9 })];
   const extraOffers = [selection(3, 240, '1.80', 0.875, { bookmakerId: 10 }),
     selection(4, 840, '1.80', 0.875, { bookmakerId: 10 })];
-  assert.deepEqual(fixtureIds(build([...wide, ...extraOffers, ...nearby], 2)), [ids(...nearby), ids(...wide)]);
+  assert.deepEqual(fixtureIds(build([...wide, ...extraOffers, ...nearby], 2)), [ids(...wide), ids(...nearby)]);
 });
 
 test('kickoff proximity breaks a tie on a zero joint lower bound and equal odds', () => {

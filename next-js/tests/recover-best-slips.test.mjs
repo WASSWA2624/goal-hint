@@ -9,7 +9,7 @@ import { pricedEditorialSelection } from './helpers/best-slip-publication-fixtur
 const day = parseReportingDate('2026-12-07');
 const window = preMatchBatchWindow(day);
 const minute = 60_000;
-const at = getReportingDayBounds(day).startInclusive + 485 * minute;
+const at = getReportingDayBounds(day).startInclusive + 125 * minute;
 const nextSlot = at + 25 * minute;
 const signal = new AbortController().signal;
 const plan = { day, runId: '4a67bb42-813a-4015-af2a-cf35fe6a52e5', version: 3, batches: [] };
@@ -35,13 +35,12 @@ function harness({ databaseAt = at, selections, append, completed = plan } = {})
       assert.equal(requestedWindow, window);
       return completed;
     },
-    readCohort: async (_read, cohortDay, calendarDay, asOf, batch) => {
+    readCohort: async (_read, cohortDay, asOf, hasTime, batch) => {
       cohortReads++;
       assert.equal(cohortDay, day);
-      assert.equal(calendarDay, day);
       assert.equal(asOf, at);
       assert.equal(batch.runId, plan.runId);
-      assert.ok(batch.hasTime());
+      assert.ok(hasTime());
       return { selections: selections ?? candidates, partialCoverage: false, searchLimited: false };
     },
     store: {
@@ -80,8 +79,8 @@ test('same-day recovery previews all supported bands and appends once using the 
 });
 
 test('same-day recovery declines invalid timing and seals and reports empty or rechecked bands', async () => {
-  const { deps: early } = harness({ databaseAt: window.deadlineAt - 1 });
-  const { deps: late } = harness({ databaseAt: getReportingDayBounds(day).endExclusive });
+  const { deps: early } = harness({ databaseAt: window.startAt - 1 });
+  const { deps: late } = harness({ databaseAt: window.deadlineAt });
   await assert.rejects(() => recoverBestSlips(early, window, signal), /invalid-input/u);
   await assert.rejects(() => recoverBestSlips(late, window, signal), /invalid-input/u);
 
@@ -101,7 +100,7 @@ test('same-day recovery declines invalid timing and seals and reports empty or r
 
 test('recovery uses rolling mixed-book candidates only for the version-four sealed run', async () => {
   const selections = ['1.80', '1.80', '1.80'].map((odds, index) => pricedEditorialSelection(index + 1, {
-    odds, kickoffAt: at + (35 + index * 30) * minute, at, bookmakerId: [8, 11, 19][index],
+    odds, kickoffAt: at + (55 + index * 30) * minute, at, bookmakerId: [8, 11, 19][index],
   }));
   const legacy = harness({ selections });
   const legacyPreview = await recoverBestSlips(legacy.deps, window, signal);

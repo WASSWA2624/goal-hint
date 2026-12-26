@@ -5,9 +5,10 @@ import test from 'node:test';
 import { getReportingDate, getReportingDayBounds, addReportingDays, utcInstantFromEpochMilliseconds } from '../src/domain/calendar.ts';
 import { defaultBestSlipsQuery } from '../src/domain/best-slips-query.ts';
 import { bestSlipFixtureWindow, bestSlipPublicationHour, bestSlipPublicationIntervalMs, stagedBestSlipBandCapacity } from '../src/domain/best-slip-publication-hour.ts';
-import { bestSlipPublicRank } from '../src/domain/best-slip-odds-bands.ts';
+import { bestSlipPublicRank, scheduledBestSlipBands } from '../src/domain/best-slip-odds-bands.ts';
 import { preMatchBatchWindow } from '../src/domain/pre-match-batch.ts';
 import { createPublishedSlips, slipPublicationIdentity } from '../src/server/slips/published-slips.ts';
+import { createDailySlipPublisher } from '../src/server/slips/daily-slip-publication.ts';
 import { recoverBestSlips } from '../src/server/slips/recover-best-slips.ts';
 import { evidenceFingerprint } from '../src/server/evidence/evidence-input.ts';
 import { liveRecord } from './helpers/live-refresh-fixtures.mjs';
@@ -36,7 +37,7 @@ test('MySQL preserves legacy slips and seals independent staged bands before cut
   // Read an epoch to keep the raw connector's host-local DATETIME decoding out of the EAT clock.
   const realAt = Number((await root.query('SELECT UNIX_TIMESTAMP(UTC_TIMESTAMP(3))*1000 AS epoch'))[0].epoch);
   const day = getReportingDate(utcInstantFromEpochMilliseconds(realAt)), yesterday = addReportingDays(day,-1);
-  const at = Date.parse(`${day}T10:35:00Z`);
+  const at = getReportingDayBounds(day).startInclusive + 35 * 60_000;
   const fixtureId = randomUUID(), cycleId = randomUUID(), revisionId = randomUUID(), accountId = randomUUID();
   await root.query('INSERT INTO FootballFixture(id) VALUES (?)', [fixtureId]);
   await root.query('INSERT INTO PredictionSet(id,cycleId,fixtureId) VALUES (?,?,?)', [revisionId,cycleId,fixtureId]);
@@ -67,6 +68,9 @@ test('MySQL preserves legacy slips and seals independent staged bands before cut
   await root.query(await migration('20261124120000_half_hour_best_slip_appends'));
   await root.query(await migration('20261126120000_operational_best_slip_windows'));
   await root.query(await migration('20261206120000_longer_automatic_slips'));
+  // paidDatabase already adds the two TipsterProfile columns. Apply the remaining publisher controls and guards.
+  const controls = await migration('20261218190000_canonical_slip_controls');
+  await root.query(controls.replace(/ALTER TABLE `TipsterProfile`[^;]+;/u, ''));
   assert.deepEqual(await root.query('SELECT bodyJson,integrity FROM DailySlipPublication'),before);
   assert.equal((await root.query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('SavedSlip','SavedSlipFixture')")).length,0);
   assert.equal(await database.query(tx=>tx.slipConfiguration.count()),1);
@@ -75,6 +79,7 @@ test('MySQL preserves legacy slips and seals independent staged bands before cut
   for (const table of ['DailySlipPublication','PublishedSlip','PublishedSlipLeg','DailyBestSlipCombination','DailyBestSlipAppendBatch','SharedSlip']) await root.query(`GRANT SELECT, INSERT ON goal_hint_test.${table} TO 'paid_application'@'127.0.0.1'`);
   for (const table of ['FootballFixture','FixtureOddsState','PredictionCycle','FixtureLifecycleState','FixtureResultState','FixtureResult'])
     await root.query(`GRANT SELECT ON goal_hint_test.${table} TO 'paid_application'@'127.0.0.1'`);
+  await root.query("GRANT SELECT, INSERT, UPDATE ON goal_hint_test.DailyBestSlipBandRun TO 'paid_application'@'127.0.0.1'");
   // Keep the genuine transactions and role, with a deterministic database clock inside a :30 slot.
   let decisionAt = at;
   const clockedDatabase = { transaction: (run, options) => database.transaction(tx => run(new Proxy(tx, {
@@ -89,7 +94,7 @@ test('MySQL preserves legacy slips and seals independent staged bands before cut
   assert.equal((await store.day(yesterday)).slips[0].id,rowId); assert.deepEqual(await store.publishedBands(yesterday),['legacy']);
   await root.query("INSERT INTO PredictionCycle VALUES (?, 'open')", [cycleId]);
   const pendingStore = createPublishedSlips(clockedDatabase, { resolveResults: async () => [] });
-  const todayQuery = { ...defaultBestSlipsQuery(), status: 'all' };
+  const todayQuery = { ...defaultBestSlipsQuery(), period: 'today', status: 'all' };
   assert.deepEqual((await pendingStore.browse(todayQuery, day)).slips.map(row => row.id), [rowId]);
   await root.query("UPDATE PredictionCycle SET state='closed' WHERE id=?", [cycleId]);
   await root.query("UPDATE FootballFixture SET activeCycleId=?,status='finished-regulation',regulationVerifiedAt=UTC_TIMESTAMP(3),regulationHome=0,regulationAway=1 WHERE id=?", [cycleId, fixtureId]);
@@ -99,7 +104,7 @@ test('MySQL preserves legacy slips and seals independent staged bands before cut
   assert.equal((await pendingStore.browse(todayQuery, day)).slips.length, 0);
   for(const table of ['DailySlipPublication','PublishedSlip','PublishedSlipLeg','SharedSlip']) await assert.rejects(root.query(`DELETE FROM ${table}`),/append-only|permanent/);
   const kickoffAt=Date.parse(`${day}T20:59:00Z`);
-  const probability = 0.68;
+  const probability = 0.84;
   const scheduledFixture = async () => {
     const occurrence = { fixtureId: randomUUID(), cycleId: randomUUID(), revisionId: randomUUID() };
     await root.query('INSERT INTO FootballFixture(id) VALUES (?)', [occurrence.fixtureId]);
@@ -119,7 +124,7 @@ test('MySQL preserves legacy slips and seals independent staged bands before cut
   const upperDay = await store.day(day, false, '100-200');
   assert.equal(upperDay.slips[0].rank, 101); assert.equal(upperDay.slips[0].totalOdds, '150.00');
   assert.deepEqual((await Promise.all([store.publish(input),store.publish(input)])).sort(),['already-published','published']);
-  assert.equal((await store.browse({ ...defaultBestSlipsQuery(), oddsBand: '1.5-5', status: 'all' }, day)).slips.length, 1);
+  assert.equal((await store.browse({ ...defaultBestSlipsQuery(), oddsBand: '2-5', status: 'all' }, day)).slips.length, 1);
   assert.equal((await store.history({from:day,to:day,page:1,pageSize:10})).records[0].outcome,'lost');
   const high={...current,totalOdds:'7.00',selections:[pricedEditorialSelection(1,{odds:'7.00',kickoffAt,at,...scheduled,probability})]};
   await assert.rejects(() => store.publish({...input,oddsBand:'5-10',slips:[high]}));
@@ -138,7 +143,7 @@ test('MySQL preserves legacy slips and seals independent staged bands before cut
   assert.equal(raced.filter(({ status }) => status === 'published').length, 1);
   assert.ok(raced.some(({ status }) => status === 'already-published' || status === 'stale'));
   const entries = (await store.day(day, false, '1.5-5')).slips;
-  assert.deepEqual(entries.map(({ rank, estimatedProbability }) => [rank, estimatedProbability]), [[1, 0.68], [2, undefined]]);
+  assert.deepEqual(entries.map(({ rank, estimatedProbability }) => [rank, estimatedProbability]), [[1, probability], [2, undefined]]);
   assert.deepEqual(entries[1].slip.selections.map(({ kickoffAt }) => kickoffAt), [kickoffAt, laterKickoff]);
   assert.equal(await database.query(tx => tx.dailyBestSlipAppendBatch.count()), 1);
   assert.equal((await store.hourlyState(day)).counts.get('1.5-5'), 2);
@@ -170,20 +175,23 @@ test('MySQL preserves legacy slips and seals independent staged bands before cut
   assert.equal((await store.day(day, false, '1.5-5')).slips.at(-1).rank, 127);
   assert.deepEqual((await store.day(day, false, '1.5-5')).slips.slice(0, 2), entries);
 
-  // Two workers saw opposite sides of a reschedule at the midnight handoff.
+  // A rescheduled fixture remains reserved in its band after the next midnight handoff.
   const nextDay = addReportingDays(day, 2), previousDay = addReportingDays(nextDay, -1);
   const crossover = await scheduledFixture();
-  decisionAt = getReportingDayBounds(nextDay).startInclusive + 60_000;
-  const { startInclusive } = bestSlipFixtureWindow(nextDay), hourAt = bestSlipPublicationHour(decisionAt).hourAt;
-  const adjacentClaims = [[previousDay, startInclusive - 1], [nextDay, startInclusive]].map(([publicationDay, kickoff]) => ({
-    ...hourly, day: publicationDay, hourAt, slips: [{ ...additionalSlip, id: `handoff-${publicationDay}`,
+  const { startInclusive } = bestSlipFixtureWindow(nextDay);
+  const claimCrossover = (date, kickoff) => ({
+    ...hourly, day: date, hourAt: bestSlipPublicationHour(decisionAt).hourAt, scheduled: true,
+    slips: [{ ...additionalSlip, id: `handoff-${date}`,
       selections: [pricedEditorialSelection(27, { kickoffAt: kickoff, at: decisionAt, ...crossover, probability })] }],
-  }));
-  const concurrent = await Promise.all(adjacentClaims.map(input => store.append(input)));
+  });
+  decisionAt = getReportingDayBounds(previousDay).startInclusive + 60_000;
+  const original = claimCrossover(previousDay, startInclusive - 1);
+  const concurrent = await Promise.all([store.append(original), store.append(original)]);
   assert.equal(concurrent.filter(({ status }) => status === 'published').length, 1);
-  assert.ok(concurrent.some(({ status }) => status === 'no-qualifying' || status === 'stale'));
-  const retried = await Promise.all(adjacentClaims.map(input => store.append(input)));
-  assert.deepEqual(retried.map(({ status }) => status).sort(), ['already-published', 'no-qualifying']);
+  assert.ok(concurrent.some(({ status }) => status === 'already-published' || status === 'stale'));
+  decisionAt = getReportingDayBounds(nextDay).startInclusive + 60_000;
+  await assert.rejects(() => store.append(claimCrossover(previousDay, startInclusive - 1)), /invalid-input/u);
+  assert.deepEqual(await store.append(claimCrossover(nextDay, startInclusive)), { status: 'no-qualifying', appended: 0 });
   assert.equal((await root.query('SELECT fixtureId FROM PublishedSlipLeg WHERE fixtureId=?', [crossover.fixtureId])).length, 1);
 
   const stagedDay = addReportingDays(day, 3);
@@ -218,7 +226,7 @@ test('MySQL preserves legacy slips and seals independent staged bands before cut
   const published = (await stagedStore.day(stagedDay, false, '1.5-5')).slips;
   assert.equal(published.length, 48);
   assert.deepEqual(published.map(({ slip }) => slip.id), stagedSlips.map(({ id }) => id));
-  const query = { ...defaultBestSlipsQuery(), oddsBand: '1.5-5', status: 'all' };
+  const query = { ...defaultBestSlipsQuery(), oddsBand: '2-5', status: 'all' };
   const pageRanks = [];
   for (let page = 1; page <= 3; page++) {
     const result = await stagedStore.browse({ ...query, page }, stagedDay);
@@ -243,10 +251,10 @@ test('MySQL preserves legacy slips and seals independent staged bands before cut
   assert.deepEqual(await cutoffStore.append({ ...cutoffInput, independentBands: true }), { status: 'stale', appended: 0 });
   assert.equal(await cutoffStore.day(cutoffDay), null);
 
-  // The same guarded path also refuses a slip when fewer than 30 minutes remain to kickoff.
+  // A later caller-supplied deadline cannot reopen the closed window.
   decisionAt = cutoff + 1;
-  assert.deepEqual(await cutoffStore.append({ ...cutoffInput,
-    hourAt: bestSlipPublicationHour(decisionAt).hourAt, commitBefore: decisionAt + 60_000 }), { status: 'no-qualifying', appended: 0 });
+  await assert.rejects(() => cutoffStore.append({ ...cutoffInput,
+    hourAt: bestSlipPublicationHour(decisionAt).hourAt, commitBefore: decisionAt + 60_000 }), /invalid-input/u);
 
   const independentDay = addReportingDays(cutoffDay, 1), independentStart = getReportingDayBounds(independentDay).startInclusive;
   const independentKickoff = bestSlipFixtureWindow(independentDay).startInclusive;
@@ -264,10 +272,10 @@ test('MySQL preserves legacy slips and seals independent staged bands before cut
   const lower = { ...additionalSlip, id: 'cross-band-fixtures', totalOdds: '3.14', selections: lowLegs };
   const independent = { ...hourly, day: independentDay, hourAt: bestSlipPublicationHour(decisionAt).hourAt,
     staged: true, independentBands: true, runId, commitBefore: independentStart + 150 * 60_000 };
-  const low = { ...independent, oddsBand: '1.5-5', slips: [lower] };
-  const highBand = { ...independent, oddsBand: '100-200', slips: [longer] };
+  const low = { ...independent, stagedVersion: 4, oddsBand: '1.5-5', slips: [lower] };
+  const highBand = { ...independent, stagedVersion: 4, oddsBand: '50-100', slips: [longer] };
   await assert.rejects(() => store.append({ ...highBand, independentBands: undefined }), /invalid-input/u);
-  await assert.rejects(() => store.append({ ...highBand, slips: [{ ...longer, selections: [...highLegs.slice(0, -1), {
+  await assert.rejects(() => store.append({ ...highBand, stagedVersion: undefined, slips: [{ ...longer, selections: [...highLegs.slice(0, -1), {
     ...highLegs.at(-1), kickoffAt: independentKickoff + 2 * bestSlipPublicationIntervalMs,
   }] }] }), /invalid-input/u);
   const sameWindow = [highLegs.slice(0, 6), highLegs.slice(6)].map((group, index) => ({
@@ -282,9 +290,11 @@ test('MySQL preserves legacy slips and seals independent staged bands before cut
     assert.equal((await store.day(independentDay, false, input.oddsBand)).slips[0].slip.selections.length, 12);
   }
   assert.equal((await root.query('SELECT fixtureId FROM PublishedSlipLeg WHERE fixtureId=?', [occurrences[0].fixtureId])).length, 2);
+  assert.deepEqual(await store.append({ ...independent, stagedVersion: 4, oddsBand: '10-20', slips: sameWindow }),
+    { status: 'published', appended: 2 });
   const reservations = await store.hourlyState(independentDay);
-  assert.deepEqual(reservations.bandFixtures.get('1.5-5'), reservations.bandFixtures.get('100-200'));
-  assert.deepEqual(reservations.bandCombinations.get('1.5-5'), reservations.bandCombinations.get('100-200'));
+  assert.deepEqual(reservations.bandFixtures.get('1.5-5'), reservations.bandFixtures.get('50-100'));
+  assert.deepEqual(reservations.bandCombinations.get('1.5-5'), reservations.bandCombinations.get('50-100'));
 
   decisionAt += bestSlipPublicationIntervalMs;
   assert.deepEqual(await store.append({ ...low, hourAt: bestSlipPublicationHour(decisionAt).hourAt }),
@@ -303,13 +313,13 @@ test('MySQL preserves legacy slips and seals independent staged bands before cut
     { status: 'published', appended: 1 });
 
   const recoveryDay = addReportingDays(followingDay, 1), recoveryWindow = preMatchBatchWindow(recoveryDay);
-  decisionAt = recoveryWindow.deadlineAt + 5 * 60_000;
+  decisionAt = recoveryWindow.deadlineAt - 5 * 60_000;
   const recoverySlot = bestSlipPublicationHour(decisionAt);
   const recoverySelections = [];
   for (const [index, odds] of ['2.00', '3.00', '6.00', '12.00', '30.00'].entries()) {
     const selection = pricedEditorialSelection(index, { ...await scheduledFixture(), odds, at: decisionAt, probability,
       kickoffAt: recoveryWindow.firstKickoffAt + bestSlipPublicationIntervalMs });
-    recoverySelections.push({ ...selection, forecast: { ...selection.forecast, publishedAt: recoveryWindow.deadlineAt - 60_000 } });
+    recoverySelections.push({ ...selection, forecast: { ...selection.forecast, publishedAt: decisionAt - 60_000 } });
   }
   const recoveryDatabase = { ...clockedDatabase,
     query: run => run({ $queryRaw: async () => [{ at: new Date(decisionAt) }] }) };
@@ -327,7 +337,7 @@ test('MySQL preserves legacy slips and seals independent staged bands before cut
   const preview = await recoverBestSlips(recovery, recoveryWindow, recoverySignal);
   assert.deepEqual(await recoveryStore.publishedBands(recoveryDay), []);
   const recovered = await recoverBestSlips(recovery, recoveryWindow, recoverySignal, preview.planHash);
-  const recoveryBands = ['5-10', '10-20', '20-50', '50-100'];
+  const recoveryBands = ['1.5-5', '5-10', '10-20', '20-50', '50-100'];
   assert.deepEqual(recovered.bands.map(({ oddsBand, published }) => [oddsBand, published]),
     recoveryBands.map(oddsBand => [oddsBand, 1]));
   for (const band of recoveryBands) {
@@ -359,6 +369,56 @@ test('MySQL preserves legacy slips and seals independent staged bands before cut
     JSON_UNQUOTE(JSON_EXTRACT(bodyJson,'$.stagedPlan.version')) AS version FROM DailyBestSlipAppendBatch WHERE publicationId = ?`,
     [slipPublicationIdentity(rollingDay, '5-10')]);
   assert.deepEqual({ ...seal }, { runId, version: '4' });
+
+  // Run the standalone selector and writer together, with an isolated failure between successful bands.
+  const scheduledDay = addReportingDays(rollingDay, 1), range = bestSlipFixtureWindow(scheduledDay);
+  decisionAt = getReportingDayBounds(scheduledDay).startInclusive + 60_000;
+  const selections = [];
+  for (let index = 0; index < 12; index++) {
+    selections.push(pricedEditorialSelection(index, { ...await scheduledFixture(), odds: '1.50', probability,
+      at: decisionAt, bookmakerId: index + 1, kickoffAt: range.startInclusive }));
+  }
+  const freshPublisher = (destination = store) => createDailySlipPublisher({
+    database: clockedDatabase, competitionIds: [1], scheduled: true, verifyPublicOdds: () => true,
+    store: destination, now: () => decisionAt,
+    read: async (_params, context, clock) => {
+      assert.equal(context.automaticPage.day, scheduledDay);
+      assert.equal(context.independentBands, true);
+      return { today: scheduledDay, asOf: clock.now(), range, records: [], featuredSelections: selections,
+        partialCoverage: false, searchLimited: false };
+    },
+  });
+  const interrupted = await freshPublisher({ ...store, append: async input => {
+    if (input.oddsBand === '10-20') throw new Error('Simulated interrupted band');
+    return store.append(input);
+  } }).publish();
+  assert.equal(interrupted.newBands, 4);
+  assert.equal(interrupted.bandResults.find(result => result.band === '10-20').reason, 'unavailable');
+  assert.equal((await freshPublisher().publish()).newBands, 1);
+  assert.equal((await freshPublisher().publish()).newSlips, 0);
+  const state = await store.hourlyState(scheduledDay);
+  const expectedCounts = [6, 3, 2, 1, 1], expectedLegs = [2, 4, 6, 8, 10];
+  for (const [index, { id, storageId }] of scheduledBestSlipBands.entries()) {
+    const result = await store.browse({ ...defaultBestSlipsQuery(), oddsBand: id }, scheduledDay);
+    assert.equal(result.slips.length, expectedCounts[index]);
+    assert.equal(state.counts.get(storageId), expectedCounts[index]);
+    const reserved = state.bandFixtures.get(storageId);
+    assert.equal(selections.filter(({ fixtureId }) => reserved.has(fixtureId)).length, expectedCounts[index] * expectedLegs[index]);
+    for (const { slip } of result.slips) {
+      assert.equal(slip.selections.length, expectedLegs[index]);
+      assert.equal(new Set(slip.selections.map(({ bookmaker }) => bookmaker.id)).size, expectedLegs[index]);
+    }
+  }
+  const [scheduledSeal] = await root.query(`SELECT COUNT(*) AS count FROM DailyBestSlipAppendBatch b
+    JOIN DailySlipPublication p ON p.id=b.publicationId WHERE p.eatDate=?
+      AND JSON_EXTRACT(b.bodyJson,'$.scheduledVersion')=2 AND JSON_EXTRACT(b.bodyJson,'$.version')=3`, [scheduledDay]);
+  assert.equal(Number(scheduledSeal.count), scheduledBestSlipBands.length);
+  const logged = await root.query('SELECT oddsBand, published FROM DailyBestSlipBandRun WHERE eatDate=?', [scheduledDay]);
+  const byBand = new Map(logged.map(({ oddsBand, published }) => [oddsBand, published]));
+  assert.deepEqual(scheduledBestSlipBands.map(({ storageId }) => byBand.get(storageId)), expectedCounts);
+  decisionAt += bestSlipPublicationIntervalMs;
+  assert.equal((await freshPublisher().publish()).newSlips, 0);
+  assert.deepEqual((await store.hourlyState(scheduledDay)).counts, state.counts);
 
   await assert.rejects(root.query('DELETE FROM DailyBestSlipAppendBatch'), /batches are immutable/u);
   await assert.rejects(root.query('DELETE FROM DailyBestSlipCombination'), /membership is immutable/u);

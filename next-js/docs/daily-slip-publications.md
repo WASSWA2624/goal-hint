@@ -1,115 +1,95 @@
 # Immutable daily slip publications
 
-The public Best Slips page reads the immutable published slips for each
-Kampala reporting day and combined-odds band. Page/API reads do not generate or publish slips. Completed
-editorial slips appear on `/en/performance`, independently of member saves and
-account erasure. Personal saved slips retain their separate privacy lifecycle.
+The [Slips feed](../src/app/_components/best-slips-route.tsx) at `/en/slips`
+and the archive API read committed Goal Hint publications. The dedicated
+publisher writes them. Personal builds, private slips and Tipster publications
+have separate workflows.
 
 ## Publication boundary
 
-### Shared source selector and production incident (16 December 2026)
+**Source status.** These changes require a compatible web reader, football
+worker, publisher and launcher. Hosted rollout and the first overnight run
+remain unverified. Earlier release observations appear under [historical
+verification](#historical-verification).
 
-Staged Best Slips groups the accepted day's selections into successive
-30-minute kickoff windows and evaluates the full 03:00–02:59 Kampala set in
-one bounded search per odds band. Builder applies the same shared generation
-priority to its full eligible cohort and requested filters. Each result batch
-is globally ranked by combined win probability, exact total odds, fewer matches,
-then kickoff proximity, with fixture reuse controlled by the existing mode.
-Unused picks from every window remain eligible until selected. Current quote,
-qualification, daily allocation, band capacity, reuse, deadline, and search
-bounds still apply. [Shared priority](../src/domain/slip-kickoff-flow.ts),
-[staged planner](../src/domain/staged-best-slips.ts), [Builder](slip-builder.md).
+Use the [configured reporting timezone](../src/domain/public-policy.ts),
+Africa/Kampala. The [publication clock](../src/domain/best-slip-publication-hour.ts)
+allows generation and publication for the current civil date from 00:00
+inclusive until 02:30 exclusive. That date owns kickoffs from 03:00 inclusive
+until the next 03:00 exclusive. Earlier and future dates cannot receive new
+automatic slips. Browsing may still show pending slips from a preceding date.
 
-The 16 December production run initially failed to start because the active
-football revision had no reviewed package in the private publisher-pair
-register. The publisher release is now installed and paired with the active
-c045 football release. Standalone selection covers the remaining operational
-kickoff set without a six-hour first-kickoff limit; the 30-minute kickoff buffer
-and verified-price gates remain. The missed run had no sealed plan or appended
-slips. A late one-shot at 18:38 Kampala could not use the 18:30 slot because
-its five-minute paired-refresh window had expired. Production's public page
-and four band APIs still showed zero slips for the date at that check.
-The 19:01 one-shot used a successful 19:00 refresh and evaluated the full
-remaining selection set, but found zero eligible selections and zero exact
-offers in every band; search limits were not reached and no slips were added.
-Same-day recovery cannot synthesize the missing batch plan. Staging provider
-jobs remain disabled and there is no separate hosted staging publisher
-runtime. [Promotion and live evidence](../../../implementation-docs/deployment-and-version-control.md#16-december-best-slips-publisher-incident).
+The [publisher](../src/server/slips/daily-slip-publication.ts) pages through
+stored fixtures in kickoff order. Each leg needs a current, supported Local
+Engine pick with finite win probability from 75% through 100%, a matching
+verified bookmaker offer and at least 30 minutes of kickoff lead. Prices must
+match the fixture occurrence, market, line, side, selection and bookmaker.
+Different legs may use different bookmakers. Scheduled status, open cycle,
+forecast identity, rights, price freshness and trusted early-start evidence
+are checked again before publication. A missed deadline or insufficient lead
+at the final database check rolls the transaction back.
 
-`createDailySlipPublisher` reads the stored Matches forecasts and exact featured
-picks in kickoff order. It follows a bounded kickoff cursor. The selector checks
-prior membership when allocating fixtures. Forecast and quote rights,
-original-cycle settlement support, and verified bookmaker offers still apply.
-The automatic publisher accepts exact featured full-time match and team goal
-totals on the lines supported by Builder when the Local Engine forecast and
-the same bookmaker offer can be verified. The original goal line, team and
-selection are retained through settlement.
-New slips require scheduled fixtures at least 30 minutes from kickoff at
-selection and commit. A closed or expired prediction cycle, a sealed early-play
-barrier, or a trusted start in that occurrence rules out the fixture even if
-the fixture feed still says scheduled. The worker uses prices from one verified
-bookmaker per slip. It considers eligible priced picks without adding a
-minimum pick probability. Combined odds are a guide for band placement.
+### Band selection
 
-New automatic slips use the four browsing bands from 5.00 inclusive to 100.00
-exclusive. Their exact boundaries are 5.00, 10.00, 20.00, 50.00 and 100.00.
-The retired 2.50–5.00 and 100.00–200.00 bands retain their archive identities
-and ranks. The engine multiplies leg prices before rounding the displayed
-total. It ranks eligible new combinations by the conservative whole-slip
-probability bound derived from the original pick probabilities, then exact
-total odds, fewer matches, and kickoff proximity. No assumption of independence
-is needed, and the bound is used internally for ranking. Each fixture can
-appear once per band in the same operational set under staged plan versions 3
-and 4. Standalone and earlier staged plans reserve fixtures across all bands.
-Adjacent sets retain the applicable fixture claims when a fixture is rescheduled
-across a boundary. Earlier published appearances count even if a slip later
-becomes unavailable or void. Historical overlap remains in the archive.
+The [five public bands](best-slip-odds-bands.md) use exact decimal products
+with inclusive lower bounds at 2, 5, 10, 20 and 50. A finite upper boundary
+belongs to the next band. Only the displayed total is rounded. Each band owns
+its fixture and combination reservations. Published fixtures remain reserved
+in that band across retries, including claims on adjacent dates for rescheduled
+fixtures. Different bands may reuse the same match.
 
-At midnight in Kampala the worker begins the new dated set. Its fixture
-window runs from 03:00 inclusive through the next day's 03:00 exclusive.
-It checks both open sets before 03:00, starting with the closing set,
-and continues to check every half hour. The Today view can include still
-actionable rows from the closing set with their original day and rank.
-Explicit dates continue to browse their original publications.
+The previous standalone selector inherited an eight-leg limit and required
+one bookmaker per slip. With all prices at 1.20, even eight legs reached only
+4.29981696. The [current search](../src/domain/best-slips.ts) derives feasible
+lengths from exact prices. Across 48 successive half-hours, the
+[combination search](../src/domain/slip-builder.ts) carries unfinished groups
+forward and compares them with alternatives from the full day. It evaluates
+compatible batches before committing fixtures. Multiple slips can start in the
+same window. A later, stronger candidate can displace an early proposal.
 
-In standalone half-hour mode, the earliest leg can start anywhere in the
-remaining operational set through its 03:00 Kampala cutoff; there is no
-six-hour first-kickoff gate. Every selected leg must still be at least 30
-minutes from kickoff at selection and commit. One bounded search per exact odds
-band considers same-book combinations across the remaining day, including
-across midnight.
-For each new slip, the current selector searches unused qualifying selections
-from the earliest remaining anchor window, then extends its prefix by successive
-30-minute windows only if required. It re-evaluates remaining selections from
-earlier windows even after a slip has been generated there. Shared ranking uses
-the conservative whole-slip bound, exact total odds, fewer matches and kickoff
-proximity. Odds-band precedence rotates at exact ties. Each commit appends up to
-32 slips per band and slot in first-kickoff order
-to bound transaction work. The daily set has no publication quota. Later
-checks can append new qualifying slips after any prior count. Search limits
-are reported in the run and recorded on affected batches. Private `bandResults`
-record the selected and committed counts, the retained feasible alternatives
-before allocation, fixture conflicts, and why a band did not publish. Branch
-counts describe bounded search work and can include repeated branches.
+Individual picks rank by probability, then forecast confidence and supported
+historical win rate. The [history reader](../src/server/slips/best-slip-history.ts)
+checks distinct settled fixtures known at decision time for the same competition,
+market, selection, line, probability range and price range. It reads once
+when picks with different profiles tie on probability and confidence.
+A complete 90-day scan needs at least 30 matches in the first 60 days and
+20 in the last 30 days. The scan is limited to 2,000 decisions.
+Missing, limited or insufficient evidence leaves the forecast unadjusted.
 
-All currently qualifying combinations in the remaining operational day are
-ranked together, so a later candidate competes on the same probability, exact
-odds, match-count and kickoff-proximity priorities as an earlier candidate.
-The first-kickoff horizon alone cannot defer or exclude a candidate. Each later
-slot re-evaluates current fixture and price evidence for unused matches.
+Candidate slips rank by combined win probability, fewer selections, a higher
+minimum leg probability and a narrower probability spread. Confidence and history
+break remaining quality ties, then the largest adjacent kickoff gap and total
+span favor closer matches. The batch comparison favors more slips only after
+matching quality. Search limits can leave feasible combinations unexplored.
+An empty band never lowers the 75% threshold.
 
-The first anchor, the append batch, slip snapshots and normalized original
-forecast membership commit together. Each band can commit one nonempty
-batch per half-hour slot. The transaction checks the slot, current fixture
-eligibility and verified kickoff, odds rights, exact stored offers, and existing daily
-fixture membership before committing. The automatic append locks the set and
-its adjacent dates in the existing indexed combination ledger before reading
-prior membership. A conflicting transaction rolls back with its batch and fixture
-allocations. The combination identity also guards exact duplicates.
-Settlement uses the original sealed picks and updates visible outcomes.
-New slips show combined odds and average pick probability. Archived
-slips keep their previously verified whole-slip estimate and rank. The
-private model qualification study continues separately.
+A verified, current [joint model](../src/server/slips/joint-model.ts) can
+account for dependence. The source binds none. The fallback ranks by the
+Fréchet lower bound, `max(0, sum of probabilities − (leg count − 1))`, which
+holds under arbitrary dependence. For zero-bound ties only, the product of
+individual probabilities provides a secondary comparison under an independence
+assumption. Neither fallback is published as a calibrated win estimate.
+The card's arithmetic mean describes the individual forecasts.
+
+### Publication and diagnostics
+
+The [append transaction](../src/server/slips/published-slips.ts) locks the
+publication date and adjacent dates, fixture rows and current odds. It
+rechecks prior allocations and exact prices, then commits the publication
+record, batch, original forecasts, membership and combination identities
+together. One nonempty batch can commit per date, band and half-hour slot.
+Each slip's selections remain in kickoff order. Published ranks, quotes and
+forecast identities are immutable. Replaying a successful slot or restarting
+the worker cannot duplicate a committed batch.
+
+Inspect each band even when the overall run published some slips. The standalone
+worker logs `bandResults` and records slot outcomes in `DailyBestSlipBandRun`.
+The staged planner logs `best-slips-plan` with individual search results.
+The publisher reports `stagedBandResults` for activation. Compare rejected
+selection counts, unreachable ranges, search limits, fixture conflicts,
+selected and published counts, and eligibility rechecks. A failure in one
+band leaves the others eligible. Missing source data, incomplete coverage and
+`searchLimited` warrant separate investigation.
 
 ## Schema and operation
 
@@ -129,107 +109,89 @@ original addresses. Extended ranks use numeric addresses after the reserved
 rank range. Legacy batches retain their original validation. The migration
 changes constraints and trigger definitions while preserving the sealed rows.
 
-Use the verified migration role and a current backup of the affected archive
-tables. The dedicated publisher needs SELECT and INSERT on
-`DailySlipPublication`, `DailyBestSlipAppendBatch`, `PublishedSlip`,
-`PublishedSlipLeg` and `DailyBestSlipCombination`, plus SELECT on the
-required forecast, odds and fixture evidence. The web role needs read access
-to the batch table. Archive triggers also enforce immutability.
+The staged plan, longer slip and canonical controls migrations supply the
+current storage and guards. This change introduces no new migration.
+**Upgrade readers first.** New standalone version-three append batches add
+`scheduledVersion: 2` to their sealed JSON. Earlier readers reject the new
+field and apply the old eight-leg and single-bookmaker rules. Updated readers
+retain those checks on unmarked version-three batches. Keep the compatible
+reader active after any new writes, including during worker rollback. Preserve
+all archive rows and migration records.
 
-Run the stored-data publisher from a matching source release with the
-approved database profile and private owner approvals. The one-shot service
-uses the first-party binding and invokes the current Kampala slot.
+Verify the publisher's read and insert grants on `DailySlipPublication`,
+`DailyBestSlipAppendBatch`, `PublishedSlip`, `PublishedSlipLeg` and
+`DailyBestSlipCombination`, plus read access to the forecast, odds, fixture
+and result evidence. The standalone publisher also writes and updates
+`DailyBestSlipBandRun`. Verify the web role can read the archive. Review
+the [staged plan grants](deployment/staged-best-slip-grants.sql) for batch mode.
+
+Use the approved database profile, configured competition IDs, verified public
+odds rights and private approval register. Verify the reviewed release pair
+with the [hosted launcher](../scripts/run-stored-publisher.sh) using `--check`.
+The stored publisher consumes no provider quota. Run a single check from
+`next-js/` with the matching environment loaded.
 
 ```sh
 node --conditions=react-server src/workers/slips.ts --stored --once
 ```
 
-The stored binding verifies database approval and public odds rights against
-the private register. The worker reads existing data and consumes no provider
-quota. A trusted local binding can be supplied with `--binding` instead.
-With the opt-in batch disabled, schedule the one-shot command at `*-*-* *:00,30:00 Africa/Kampala`. A continuous
-`--stored` process waits for the same boundaries throughout the day. Pause the old publisher before changing
-the trigger and switching writers. Verify both boundaries and archive reads
-on staging before enabling the production schedule. Archive pages and APIs
-read committed data.
-
-To roll back cadence alone, return the one-shot timer to `:00` and keep the
-updated publisher and readers. To roll back generation behavior, pause the
-publisher and keep the readers running until a compatible writer is ready.
-After version-two batches are published, keep the compatible reader active
-during a worker rollback. Preserve the
-archive, fixture membership and migration ledger during rollback.
-For the early-start eligibility release, the previous append-aware web and
-publisher releases can also be restored using their existing release link and
-launcher. The change adds no migration and writes no historical records.
+With the opt-in batch disabled, use standalone starts at 00:00, 00:30,
+01:00, 01:30 and 02:00 Kampala. Continuous `--stored` can retry the current
+open slot on startup and sleeps until the next overnight run after cutoff.
+Each slot can append up to 32 slips per band using the latest eligible unused
+fixtures. The hosted launcher skips daytime starts. Its `--audit-window`
+mode reads the current date's publisher log from 02:35 onward. Compare the
+audit with the individual band results and archive reads.
 
 ## Opt-in batch launcher
 
-Before enabling `GOAL_HINT_PRE_MATCH_BATCH_ENABLED` on the matching football and slips profiles, qualify the staged plan migration and worker grants. Keep one supervised stored publisher under the existing writer lock. Run `node --conditions=react-server src/workers/slips.ts --stored` to let it check every five seconds for an ordinary process receipt between 00:00 and 02:30 Kampala time. One-shot `--stored --once` checks once. A half-hour one-shot launcher can miss a plan completed after 02:00 because the next check at 02:30 is too late. [Migration](../prisma/mariadb/20261205120000_staged_best_slip_plans.sql), [Worker grants](deployment/staged-best-slip-grants.sql), [Publisher command](../src/server/slips/slip-publication-command.ts), [Staged publisher](../src/server/slips/staged-best-slip-plan.ts).
+Set `GOAL_HINT_PRE_MATCH_BATCH_ENABLED` consistently in the football and
+publisher profiles. Use one supervised `--stored` publisher under the writer
+lock. The [staged publisher](../src/server/slips/staged-best-slip-plan.ts)
+can check every five seconds for the successful process receipt. A half-hour
+one-shot launcher can miss a receipt arriving after 02:00. The next check
+at 02:30 falls outside the publication window.
 
-The batch planner starts after all linked forecast jobs reach terminal state. Version 4 uses verified offers for the accepted run’s official Local Engine Best Picks. For each band, it starts with one half-hour window and adds successive later windows until it finds an eligible combination or reaches a search bound. Every slip includes an anchor leg and stays in the 03:00 through 02:59 Kampala kickoff set. Exact prices can come from one or more bookmakers. Each fixture can appear once per band, each anchor can contribute one slip per band, and each daily append can publish up to 48 per band. Ordinary planning stops by 02:29 and the publisher enforces 02:30 at commit. The reader and publisher retain versions 1–3 with their original rules. Publish the compatible web reader before enabling the worker pair that can append version 4. [Chronological selector](../src/domain/staged-best-slips.ts), [Append and archive](../src/server/slips/published-slips.ts).
-
-A local replay planned 48 windows from 1,056 priced picks with a simulated 02:25 start. An isolated MySQL check published and browsed 48 chronological slips and rejected an append that crossed 02:30. Verify the actual job receipt and append times after promotion. [Planner regression](../tests/published-slips.test.mjs), [MySQL publication regression](../tests/published-slips.integration.mjs).
-
-The dated exception requires a matching successful process receipt within its 04:00–06:30 work window and the sealed plan before any append from 07:00. The publisher uses that plan's exact combinations and retries against existing archive membership. A 07:30 kickoff can have a released forecast, while its staged slip needs the final database check to occur by 07:00 to retain the full 30-minute lead. A changed forecast, quote or kickoff can also make a staged combination ineligible. Verify the process receipt and the append result independently. [Batch window](../src/domain/pre-match-batch.ts), [Forecast release](../src/server/matches/forecast-embargo.ts), [Archive commit checks](../src/server/slips/published-slips.ts).
+The [version-four planner](../src/domain/staged-best-slips.ts) uses only
+official Best Picks from its accepted daily forecast run. Planning stops
+by 02:29 to leave time for publication. The private plan can hold up to 48
+slips per band. If serialized data exceeds the 4 MiB database limit, the
+writer takes the highest-ranked slip from each band in turn before adding
+lower-ranked choices that fit. It marks truncated batches `searchLimited`.
+Activation validates the seal, process receipt, run and fixture identities,
+then submits the original combinations for current eligibility checks.
+Older plans retain their versioned validation. A dated exception for football
+processing cannot authorize a later slip run.
 
 ## Same-day publication recovery
 
-The private publisher launcher accepts `--recover-day YYYY-MM-DD` after the
-ordinary cutoff on the affected Kampala date. The read-only preview verifies
-the original successful process receipt and sealed plan, then reports current
-eligibility in all four bands. It uses exact stored prices and does not call
-the provider. A recovery apply takes the preview's `planHash` with
-`--apply-plan`, rechecks current selections, and appends through the existing
-publisher lock and live slot. The original process receipt and plan remain
-intact, and archive timestamps record the actual commit.
-
-Recovery is same-day only: it rejects a prior reporting day, and it cannot
-create a missing process receipt or sealed plan. Once the reporting day has
-closed, do not backdate or manually append a replacement publication.
-
-The append still checks the exact bookmaker quote, current forecast, scheduled
-status and 30-minute kickoff lead. An already published band remains in the
-archive. A retry can recover a remaining band within the approved date. Compare
-the report with the database append receipts and live Slips filter for each
-supported band. [Recovery implementation](../src/server/slips/recover-best-slips.ts).
-
-Committed slips are historical publication records. A later stored pass may
-append newly eligible combinations under the same checks, but it must not
-delete or replace a committed slip to rerun generation.
-
-When pre-match batch mode is disabled, the standalone stored `--once` path
-checks the current Kampala publication slot using the stored forecast and odds
-cohort; it does not need a sealed batch plan and does not call the provider.
-It still applies the current publication window, exact-offer freshness,
-fixture, and kickoff-lead checks at append time. Each odds band is searched
-independently, and a `searchLimited` or `partialCoverage` result means an empty
-band is not proof that every possible combination was examined. This path is
-for the current slot, not a way to recreate a closed reporting day.
-
-The hosted publisher can use a late one-shot only while the matching
-half-hour odds-refresh job is still inside that slot's five-minute deadline.
-After the slot expires, it reports timed-out and appends nothing; wait for a
-valid future slot rather than bypassing the paired-refresh gate or backdating
-the missed slot.
+With batch mode enabled, use `--recover-day YYYY-MM-DD` on the private launcher
+only for the current ordinary reporting date **before 02:30 Kampala**.
+The read-only preview requires a successful original process receipt and
+intact sealed plan. It re-evaluates bands with no publications using current
+prices and the same accepted forecast run. Review the per-band results and
+`planHash`. To apply an approved recovery, repeat the command with
+`--apply-plan <planHash>` under the writer lock. The
+[recovery worker](../src/server/slips/recover-best-slips.ts) checks the plan,
+rebuilds candidates and enforces the current slot and overnight deadline.
+A missing plan or a closed window cannot be recovered. Existing publications
+remain intact.
 
 ## Targeted odds refresh
 
-Set `GOAL_HINT_SLIP_ODDS_REFRESH_ENABLED=true` in the football worker and stored
-slip publisher profiles. The football worker schedules one durable targeted
-refresh at `:25` and `:55` Kampala time. It uses the shared odds quota and
-existing odds-write permissions. The publisher stays on its `:00` and `:30`
-schedule and reads the exact slot's job ID and state in `DurableJob`. It starts
-publication after the job succeeds and skips with a logged outcome if the
-refresh fails or remains incomplete five minutes into the slot. A successful
-refresh can return zero candidates. The job's requests use existing odds rights.
+For paired standalone checks, set `GOAL_HINT_SLIP_ODDS_REFRESH_ENABLED=true`
+in both worker profiles. The football worker schedules a targeted refresh at
+`:25` and `:55` using existing odds rights and quota. Only the overnight
+publication slots can append. For example, the 23:55 refresh serves the
+00:00 slot. The [publisher](../src/server/slips/slip-publication-command.ts)
+checks the matching durable job and skips publication if it fails or the
+five-minute wait expires. A successful refresh may have zero candidates.
 
-For rollout, prepare matching football and publisher source releases. Verify
-the publisher role can read `DurableJob.id` and `DurableJob.state`. Enable the
-football worker first and check `slip-odds-refresh-scheduled`. Enable the
-publisher check and confirm its log records `oddsRefresh.status` for the same
-slot. Roll back by disabling the publisher check before disabling the refresh.
-The database schema and both cron schedules are compatible with either setting.
+Verify the publisher role can read `DurableJob.id` and `DurableJob.state`.
+Enable the football worker first and check `slip-odds-refresh-scheduled`.
+Enable the publisher check and confirm its log records `oddsRefresh.status`
+for the same slot. To roll back pairing, disable the publisher check before
+disabling the refresh.
 
 ## Original-cycle results and public access
 
@@ -237,7 +199,7 @@ New personal saves and editorial publications carry original forecast identity.
 Outcome resolution grades the saved selection at its saved probability, even
 when another pre-cutoff revision later became the locked forecast. Cutoff
 eligibility still applies. Original void cycles stay void during replacement
-scheduled/live matches; their replacement scores cannot regrade old selections.
+scheduled or live matches. Replacement scores cannot regrade old selections.
 The latest unresolved correction keeps previously published history visible as
 pending without restoring an older winning score. The stored slip stays visible
 after kickoff. Its operational status also reflects an early start when a
@@ -250,21 +212,20 @@ a bookmaker refund, multiplier, or effective settled price.
 Legacy personal snapshots remain explicitly unbound. Their missing identities
 are not guessed or backfilled from current forecasts.
 
-The active Best Slips page and API show every viewer each slip's rank, selection
-count, total odds and estimated joint probability. Those aggregate facts remain
-public when route/API access is checked again. The expanded match list, fixture
-identifiers, individual predictions, per-match prices and probabilities remain
-restricted to viewers with full access.
+The [viewer projection](../src/server/slips/slip-preview.ts) exposes summary
+information including rank, selection count, total odds and average pick
+probability. Archived estimates are included when available. A locked preview
+can show fixtures and verified completed picks. Active picks remain restricted
+to viewers with full access.
 
-Public completed history has its own release boundary: every original leg must
-be terminal before its match details and original quotes are included. Pending
-aggregate counts are allowed; pending/void quotes are excluded from return and
+Completed history releases match details and original quotes once every
+original leg is terminal and the canonical fixtures are complete. Pending
+aggregate counts are allowed. Pending and void quotes are excluded from return and
 average-odds statistics. Making the daily slip summary public does not release
 an active slip's match details through the completed-history response.
 
 History accepts at most 31 EAT publication dates and reads up to 120 legacy
-banded slips per day,
-then paginates completed records. Statistics use the whole selected period,
+banded slips per day, then paginates completed records. Statistics use the whole selected period,
 including pending counts, before slicing the page. A corrupt seal, inconsistent
 membership or incomplete publication produces unavailable, never a fabricated
 empty or winning history. See [public performance](public-performance-dashboard.md)
@@ -276,6 +237,42 @@ existing history validators. This avoids a separate database round trip for
 every market of every original slip leg.
 
 ## Verification
+
+Run the focused regression suites from `next-js/` and check the new reader
+against both marked and legacy batches before enabling the updated writer.
+
+```sh
+node --conditions=react-server --test tests/automatic-slip-ranking.test.mjs tests/automatic-slip-plan.test.mjs tests/staged-best-slips.test.mjs tests/best-slip-history.test.mjs tests/best-slip-odds-bands.test.mjs tests/published-slips.test.mjs tests/recover-best-slips.test.mjs
+```
+
+## Historical verification
+
+The observations below describe earlier releases. Their schedules, band
+definitions, allocation rules and hosted outcomes belong to those releases.
+
+An earlier local replay planned 48 windows from 1,056 priced picks with a
+simulated 02:25 start. An isolated MySQL check published and browsed 48
+chronological slips and rejected an append that crossed 02:30. See the
+[planner regression](../tests/published-slips.test.mjs) and
+[MySQL publication regression](../tests/published-slips.integration.mjs).
+
+### Shared source selector and production incident (16 December 2026)
+
+The 16 December production run initially failed to start because the active
+football revision had no reviewed package in the private publisher-pair
+register. The publisher release was installed and paired with the active
+c045 football release. Standalone selection covered the remaining operational
+kickoff set without a six-hour first-kickoff limit; the 30-minute kickoff buffer
+and verified-price gates remained. The missed run had no sealed plan or appended
+slips. A late one-shot at 18:38 Kampala could not use the 18:30 slot because
+its five-minute paired-refresh window had expired. Production's public page
+and four band APIs still showed zero slips for the date at that check.
+The 19:01 one-shot used a successful 19:00 refresh and evaluated the full
+remaining selection set, but found zero eligible selections and zero exact
+offers in every band; search limits were not reached and no slips were added.
+Same-day recovery could not synthesize the missing batch plan. Staging provider
+jobs were disabled and there was no separate hosted staging publisher
+runtime. [Promotion and live evidence](../../implementation-docs/deployment-and-version-control.md#16-december-best-slips-publisher-incident).
 
 ### Operational window addendum audit
 

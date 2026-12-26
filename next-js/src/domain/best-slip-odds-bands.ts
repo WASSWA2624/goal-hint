@@ -28,7 +28,15 @@ export const scheduledBestSlipBands = bestSlipsBrowseBands.map(band => ({
   storageId: bestSlipBrowseStorageBands(band.id)[0]!,
 }));
 /** Automatic generation follows every configured public range while retaining its stable storage ID. */
-export const automaticBestSlipOddsBands = scheduledBestSlipBands.map(({ storageId }) => bestSlipOddsBands.find(({ id }) => id === storageId)!);
+export const automaticBestSlipOddsBands = scheduledBestSlipBands.map(({ storageId, label, minimumTotal, maximumTotal }) =>
+  ({ id: storageId, label, minimumTotal, maximumTotal }));
+
+/** The open-ended public band owns both historical storage families, including on retries. */
+export function scheduledBandReservations(index: ReadonlyMap<BestSlipOddsBand, ReadonlySet<string>> | undefined, band: BestSlipOddsBand) {
+  const scheduled = scheduledBestSlipBands.find(value => value.storageId === band);
+  const keys = scheduled ? bestSlipBrowseStorageBands(scheduled.id) : [band];
+  return new Set(keys.flatMap(key => [...(index?.get(key) ?? [])]));
+}
 
 export function scheduledBestSlipRange(storageId: BestSlipOddsBand): Readonly<{ minimum: number; maximum: number | undefined; exclusiveMaximum: boolean }> {
   const band = scheduledBestSlipBands.find(band => band.storageId === storageId);

@@ -8,7 +8,7 @@ import { formatOddsHundredths, oddsRules, parseDecimalOdds } from "./odds.ts";
 import { compareDisplayOdds } from "./reference-odds.ts";
 import { publicPolicy } from "./public-policy.ts";
 import type { SlipForecastReference } from "./slip-forecast-reference.ts";
-import { buildSuccessiveKickoffSlips, compareKickoffWindows, compareSlipGenerationPriority,
+import { buildSuccessiveKickoffSlips, compareKickoffWindows, compareSlipGenerationPriority, groupSlipKickoffs,
   kickoffOverlap, slipKickoffIntervalMs, slipKickoffProximity, slipKickoffWindow } from "./slip-kickoff-flow.ts";
 import { slipProbabilityLowerBound } from "./slip-probability.ts";
 import type { EditorialSlipOffer, SlipBookmaker } from "./slip-quote.ts";
@@ -92,6 +92,8 @@ export type SlipBuildResult = Readonly<{
 export type SlipRanking = Readonly<{
   accepts: (slip: BuiltSlip) => boolean;
   compare?: (left: BuiltSlip, right: BuiltSlip) => number;
+  /** Compare editorial quality without price, ID or other deterministic ordering tie-breaks. */
+  compareQuality?: (left: BuiltSlip, right: BuiltSlip) => number;
   probability?: (slip: BuiltSlip) => number | null;
 }>;
 
@@ -377,6 +379,57 @@ function combination(selected: readonly Candidate[], product: bigint, laterLegs:
       oddsBasis: selections[0]!.oddsBasis, averageProbability: probabilitySum / selections.length } };
 }
 
+/**
+ * Carry unfinished groups into the next kickoff window. Keep these proposals alongside
+ * full-day alternatives so enumeration limits cannot exhaust the budget on one early
+ * window or one slip length. No proposal reserves a fixture before batch comparison.
+ */
+function progressiveCombinations(candidates: readonly Candidate[], origin: number, minimum: number, maximum: number | undefined,
+  accepts: (slip: BuiltSlip) => boolean, shouldContinue?: () => boolean) {
+  const windows = groupSlipKickoffs(candidates, item => item.selection.kickoffAt, origin);
+  const accumulated: Candidate[] = [];
+  const proposals = new Map<string, Combination>();
+  const floor = BigInt(minimum), ceiling = maximum === undefined ? undefined : BigInt(maximum);
+  const draft: Candidate[] = [], fixtures = new Set<string>();
+  let product = 1n, denominator = 1n;
+  function reset() {
+    draft.length = 0;
+    fixtures.clear();
+    product = denominator = 1n;
+  }
+  function extend(values: readonly Candidate[]) {
+    for (const candidate of values) {
+      if (fixtures.has(candidate.selection.fixtureId)) continue;
+      draft.push(candidate);
+      fixtures.add(candidate.selection.fixtureId);
+      product *= candidate.scaledOdds;
+      denominator *= SCALE;
+      while (ceiling !== undefined && product * 100n >= ceiling * denominator) {
+        const first = draft.shift()!;
+        product /= first.scaledOdds;
+        denominator /= SCALE;
+        fixtures.delete(first.selection.fixtureId);
+      }
+      if (product * 100n < floor * denominator) continue;
+      const value = combination(draft, product, 0);
+      if (!proposals.has(value.key) && accepts(value.slip)) proposals.set(value.key, value);
+      reset();
+    }
+  }
+  for (const start of [...windows.keys()].sort((a, b) => a - b)) {
+    if (shouldContinue?.() === false) return [];
+    const current = windows.get(start)!;
+    extend(current);
+    accumulated.push(...current);
+  }
+  // Also cover stronger later picks and the shortest reachable depths even on very low prices.
+  reset();
+  extend(candidates);
+  reset();
+  extend(accumulated.sort((a, b) => Number(b.scaledOdds - a.scaledOdds)));
+  return [...proposals.values()];
+}
+
 type CompletionBounds = Readonly<{ minimum: (start: number, count: number) => bigint | undefined;
   maximum: (start: number, count: number) => bigint | undefined;
   fitsTwoPrices?: (start: number, count: number, minimum: bigint, maximum: bigint) => boolean }>;
@@ -435,27 +488,30 @@ function completionBounds(candidates: readonly Candidate[], checkTwoPrices = fal
     ...(checkTwoPrices && prices.length === 2 && { fitsTwoPrices }) };
 }
 
-/** Maximize the requested count, then compare ordered quality. Builder explores equal-quality schedules for a better kickoff flow. */
+/** The Builder maximizes count first. Editorial batches can only gain volume at equal or better quality. */
 function compatibleBatch(combinations: readonly Combination[], requested: number, seed: readonly Combination[],
-  options?: Readonly<{ compareQuality: (left: Combination, right: Combination) => number; reuse: boolean }>,
+  options?: Readonly<{ compareQuality: (left: Combination, right: Combination) => number; reuse: boolean;
+    qualityFirst?: boolean; shouldContinue?: () => boolean }>,
   maximumNodes: number = slipBuilderRules.maximumBatchNodes): { slips: BuiltSlip[]; limited: boolean; nodes: number } {
   const order = new Map(combinations.map((item, index) => [item.key, index]));
   let best = [...seed].sort((left, right) => order.get(left.key)! - order.get(right.key)!), nodes = 0, limited = false, complete = false;
   const selected: Combination[] = [], fixtures = new Set<string>();
   const compareQuality = options?.compareQuality;
-  const windows = new Map(compareQuality ? combinations.map(({ key, slip }) => [key, slipKickoffWindow(slip)] as const) : []);
+  const qualityFirst = options?.qualityFirst;
+  const windows = new Map(compareQuality && !qualityFirst ? combinations.map(({ key, slip }) => [key, slipKickoffWindow(slip)] as const) : []);
   function kickoffCost(batch: readonly Combination[]) {
     const intervals = batch.map(({ key }) => windows.get(key)!);
     return { overlap: kickoffOverlap(intervals), span: intervals.reduce((sum, { start, end }) => sum + end - start, 0) };
   }
-  let bestKickoff = compareQuality ? kickoffCost(best) : null;
+  let bestKickoff = compareQuality && !qualityFirst ? kickoffCost(best) : null;
   function betterBatch() {
-    if (selected.length !== best.length) return selected.length > best.length;
+    if (!qualityFirst && selected.length !== best.length) return selected.length > best.length;
     if (compareQuality) {
-      for (let index = 0; index < selected.length; index++) {
+      for (let index = 0; index < Math.min(selected.length, best.length); index++) {
         const difference = compareQuality(selected[index]!, best[index]!);
         if (difference !== 0) return difference < 0;
       }
+      if (qualityFirst) return selected.length > best.length;
       const current = kickoffCost(selected);
       const difference = current.overlap - bestKickoff!.overlap || current.span - bestKickoff!.span;
       if (difference !== 0) return difference < 0;
@@ -464,20 +520,21 @@ function compatibleBatch(combinations: readonly Combination[], requested: number
     return firstDifferent >= 0 && order.get(selected[firstDifferent]!.key)! < order.get(best[firstDifferent]!.key)!;
   }
   function couldMatchBest(start: number) {
-    if (selected.length + combinations.length - start < best.length) return false;
-    if (!compareQuality || best.length < requested) return true;
+    const available = selected.length + combinations.length - start;
+    if (!qualityFirst && available < best.length) return false;
+    if (!compareQuality || !qualityFirst && best.length < requested) return true;
     // The suffix's first candidates are an upper bound even when some of their fixtures conflict.
-    for (let index = 0; index < best.length; index++) {
+    for (let index = 0; index < Math.min(available, best.length); index++) {
       const candidate = selected[index] ?? combinations[start + index - selected.length]!;
       const difference = compareQuality(candidate, best[index]!);
       if (difference !== 0) return difference < 0;
     }
-    return true;
+    return !qualityFirst || best.length < requested && available > best.length;
   }
   function visit(start: number) {
     if (betterBatch()) {
       best = [...selected];
-      if (compareQuality) bestKickoff = kickoffCost(best);
+      if (bestKickoff) bestKickoff = kickoffCost(best);
     }
     if (selected.length === requested) {
       if (!compareQuality) { best = [...selected]; complete = true; }
@@ -486,7 +543,7 @@ function compatibleBatch(combinations: readonly Combination[], requested: number
     if (!couldMatchBest(start)) return;
     for (let index = start; index < combinations.length && !complete && !limited; index++) {
       if (!couldMatchBest(index)) break;
-      if (nodes >= maximumNodes) { limited = true; break; }
+      if (nodes >= maximumNodes || nodes % 256 === 0 && options?.shouldContinue?.() === false) { limited = true; break; }
       nodes++;
       const current = combinations[index]!;
       if (!options?.reuse) {
@@ -511,7 +568,8 @@ export type EditorialSlipSearch = Readonly<{
   priorFixtures?: ReadonlySet<string>;
   order?: (values: readonly SlipSelection[]) => readonly SlipSelection[];
   combinationIdentity?: (values: readonly SlipSelection[]) => string;
-  prioritizeRank?: boolean;
+  /** Seed the full-day search from each 30-minute window, using this day's kickoff origin. */
+  progressiveKickoffOrigin?: number;
   latestFirstKickoffAt?: number;
   /** Search the full eligible window, keeping bookmaker pools separate by default. */
   searchAcrossKickoffs?: boolean;
@@ -660,6 +718,9 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
   const rankSingleByLowerBound = singleKickoffSlip && !ranking?.probability ||
     options.editorial?.rankSingleByLowerBound === true && criteria.slips === 1 && !options.editorial.includeAlternatives;
   const shouldContinue = options.editorial?.shouldContinue;
+  const origin = options.editorial?.progressiveKickoffOrigin;
+  const progressive = origin !== undefined && ranking && !sameBookmaker && options.editorial?.exclusiveMaximum
+    ? progressiveCombinations(candidates, origin, criteria.totalMin, criteria.totalMax, ranking.accepts, shouldContinue) : [];
   if (latestFirstKickoffAt !== undefined && (!searchAcrossKickoffs || !sameBookmaker || preferFewerLaterLegs)) {
     // Put first legs inside the release horizon ahead of later legs. Preserve candidate order within both groups.
     candidates.sort((left, right) => Number(left.selection.kickoffAt > latestFirstKickoffAt)
@@ -892,7 +953,7 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
     return false;
   }
   function select(limit = criteria.slips, excludedSlipIdentities: ReadonlySet<string> = new Set()): BuiltSlip[] {
-    let combinations = [...new Map([...retained, ...diversified].map((item) => [item.key, item])).values()];
+    let combinations = [...new Map([...retained, ...diversified, ...progressive].map((item) => [item.key, item])).values()];
     if (excludedSlipIdentities.size) combinations = combinations.filter(({ slip }) => !excludedSlipIdentities.has(slip.id));
     const prior = options.editorial?.priorFixtures;
     const overlaps = new Map(prior?.size ? combinations.map((item) => [item,
@@ -924,15 +985,20 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
       return batch.slips.sort((left, right) => compareKickoffWindows(slipKickoffWindow(left), slipKickoffWindow(right)));
     }
     if (criteria.reuse) return combinations.slice(0, limit).map((item) => item.slip);
-    if (options.editorial?.prioritizeRank) {
-      const used = new Set<string>(), slips: BuiltSlip[] = [];
-      for (const { slip } of combinations) {
+    const editorialQuality = ranking?.compareQuality;
+    if (editorialQuality) {
+      const used = new Set<string>(), initial: Combination[] = [];
+      for (const item of combinations) {
+        const { slip } = item;
         if (slip.selections.some(({ fixtureId }) => used.has(fixtureId))) continue;
         slip.selections.forEach(({ fixtureId }) => used.add(fixtureId));
-        slips.push(slip);
-        if (slips.length === limit) break;
+        initial.push(item);
+        if (initial.length === limit) break;
       }
-      return slips;
+      const batch = compatibleBatch(combinations, limit, initial, { qualityFirst: true, reuse: false,
+        compareQuality: (a, b) => editorialQuality(a.slip, b.slip), ...(shouldContinue && { shouldContinue }) });
+      searchLimited ||= batch.limited;
+      return batch.slips;
     }
     const batch = compatibleBatch(combinations, limit, seed.slice(0, limit), generationPriority
       ? { compareQuality: compareGeneration, reuse: criteria.reuse } : undefined, remainingBatchNodes);

@@ -210,7 +210,7 @@ test('server-source replacement cannot reuse old query snapshots and a different
 });
 
 test('equivalent explicit date ranges can reuse a complete cohort, while unrelated ranges remain isolated', () => {
-  const source = daily();
+  const source = page(daily(), query());
   const custom = query({ period: 'custom', from: day, to: day, status: 'won' });
   assert.equal(bestSlipsRangeKey(query(), day), bestSlipsRangeKey(custom, day));
   const visible = findBestSlipsSnapshot(emptyCache(source), source, true, custom);
@@ -240,7 +240,7 @@ test('snapshot reuse keeps different probability and match-count denominators is
 });
 
 test('the complete daily All source remains available while every rendered page is limited to 20 slips', () => {
-  const source = daily(Array.from({ length: 83 }, () => 'pending'));
+  const source = page(daily(Array.from({ length: 83 }, () => 'pending')), query());
   const accepted = projectBestSlipsSnapshot({ query: query(), data: source }, query());
   const cache = rememberBestSlipsSnapshot(emptyCache(source), source, query(), accepted.data);
   const visible = findBestSlipsSnapshot(cache, source, true, query());

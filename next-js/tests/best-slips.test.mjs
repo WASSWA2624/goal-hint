@@ -96,7 +96,7 @@ test('joint probability takes priority; tied estimates prefer more matches then 
   assert.deepEqual(tied.slips.map(slip => slip.selections.length), [2, 1, 1]);
 });
 
-test('automatic publication ranking compares probability, exact odds, match count, then kickoff proximity', () => {
+test('automatic publication ranking compares probability, match count and kickoff proximity', () => {
   const slip = (id, prices, probabilities, minutes) => ({ id, selections: prices.map((odds, index) => ({
     fixtureId: `${id}-${index}`, odds, probability: probabilities[index], kickoffAt: now + minutes[index] * 60_000,
   })) });

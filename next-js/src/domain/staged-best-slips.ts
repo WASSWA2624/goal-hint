@@ -1,13 +1,12 @@
-import { automaticBestSlipOddsBands, type BestSlipOddsBand } from "./best-slip-odds-bands.ts";
-import { bestSlipKickoffBufferMs, bestSlipPublicationIntervalMs, stagedBestSlipBandCapacity } from "./best-slip-publication-hour.ts";
-import { automaticSlipMinimumProbability, buildHourlyBestSlips } from "./best-slips.ts";
+import { automaticBestSlipOddsBands, scheduledBandReservations, type BestSlipOddsBand } from "./best-slip-odds-bands.ts";
+import { bestSlipPublicationIntervalMs, stagedBestSlipBandCapacity } from "./best-slip-publication-hour.ts";
+import { automaticSelectionPrice, buildHourlyBestSlips, type AutomaticSlipEvidence } from "./best-slips.ts";
 import type { PreMatchBatchWindow } from "./pre-match-batch.ts";
 import type { BuiltSlip, SlipSelection } from "./slip-builder.ts";
 import type { UtcInstant } from "./calendar.ts";
 import { buildSuccessiveKickoffSlips, groupSlipKickoffs, slipKickoffWindowStart } from "./slip-kickoff-flow.ts";
-import { isEditorialSlipOfferFresh } from "./slip-quote.ts";
 
-type StagedSearch = Readonly<{
+type StagedSearch = AutomaticSlipEvidence & Readonly<{
   window: Pick<PreMatchBatchWindow, "date" | "firstKickoffAt" | "endKickoffExclusive">;
   asOf: UtcInstant;
   selections: readonly SlipSelection[];
@@ -19,106 +18,87 @@ type StagedSearch = Readonly<{
 }>;
 const bandIds = automaticBestSlipOddsBands.map(({ id }) => id);
 const interval = bestSlipPublicationIntervalMs;
-const maximumBandSearchNodes = 15_000;
-const emptyCombinations: ReadonlySet<string> = new Set();
-const persistedBands = (band: BestSlipOddsBand): readonly BestSlipOddsBand[] =>
-  band === "50-100" ? ["50-100", "100-200"] : [band];
+type BandSearch = ReturnType<typeof buildHourlyBestSlips>;
+type BandResult = Readonly<{
+  oddsBand: BestSlipOddsBand; selected: number; searchLimited: boolean;
+  reason: "selected" | "no-eligible-offers" | "unreachable-band" | "no-eligible-slip" | "search-limited" | "deadline" | "search-failed";
+  rejectedSelections?: number; search?: BandSearch["searchDiagnostics"];
+}>;
+
+/** Pre-v4 sealed plans allow a single slip per anchor and one adjacent borrowing window. */
+function legacyBatch(window: StagedSearch["window"], asOf: UtcInstant, selections: readonly SlipSelection[], band: BestSlipOddsBand,
+  priorFixtures: ReadonlySet<string>, priorCombinations: ReadonlySet<string>, hasTime: () => boolean) {
+  const result = buildSuccessiveKickoffSlips<SlipSelection, BuiltSlip>(selections, {
+    kickoffAt: ({ kickoffAt }) => kickoffAt,
+    fixtureId: ({ fixtureId }) => fixtureId,
+    origin: window.firstKickoffAt,
+    initialUsedFixtures: priorFixtures,
+    maximumSlips: stagedBestSlipBandCapacity,
+    maximumSlipsPerAnchor: 1, maximumWindowCount: 2, hasTime,
+    buildBest: (offers, start) => {
+      const through = Math.min(start + interval, window.endKickoffExclusive) - 1;
+      const found = buildHourlyBestSlips(window.date, band, 1, asOf, { selections: offers,
+        preferFewerLaterLegs: true, rankSingleByLowerBound: true,
+        shouldContinue: hasTime }, priorCombinations, through - asOf, { independentBands: true, scheduledBand: true });
+      const slip = found.slips[0];
+      return { ...(slip && { slip }), searchLimited: found.searchLimited, timedOut: !hasTime() };
+    },
+  });
+  return { slips: result.slips.map(({ slip }) => slip), searchLimited: result.searchLimited || result.timedOut };
+}
 
 /** Plan a globally ranked disjoint batch per eligible band from the verified official offers. */
 export function buildStagedBestSlips({ window, asOf, selections, oddsBands, priorFixtures, priorCombinations,
-  hasTime, legacyRules = false }: StagedSearch) {
+  hasTime, legacyRules = false, ...evidence }: StagedSearch) {
   const { date, firstKickoffAt, endKickoffExclusive } = window;
-  const bands = bandIds.filter(id => !oddsBands || oddsBands.includes(id)).map(oddsBand => {
-    const backingBands = persistedBands(oddsBand);
-    return { batch: { oddsBand, slips: [] as BuiltSlip[], searchLimited: false },
-      usedFixtures: new Set(backingBands.flatMap(id => [...(priorFixtures?.get(id) ?? [])])),
-      combinations: new Set(backingBands.flatMap(id => [...(priorCombinations?.get(id) ?? emptyCombinations)])) };
-  });
+  const bands = bandIds.filter(id => !oddsBands || oddsBands.includes(id));
+  const batches: { oddsBand: BestSlipOddsBand; slips: readonly BuiltSlip[]; searchLimited: boolean }[] = [];
+  const bandSearchResults: BandResult[] = [];
   const windows: { startsAt: number; eligibleFixtures: number; slips: number; searchLimited: boolean }[] = [];
-  let timedOut = false, searchLimited = false;
+  let timedOut = false;
   const hasTimeRemaining = () => !(timedOut ||= hasTime?.() === false);
-
-  if (!hasTimeRemaining()) {
-    const batches = bands.map(({ batch }) => ({ ...batch, searchLimited: true }));
-    return { batches: [], bandSearchResults: batches.map(({ oddsBand }) => ({ oddsBand, selected: 0, searchLimited: true })),
-      windows, timedOut: true, searchLimited: true };
-  }
-
-  const eligible = selections.filter(candidate => {
-    const { kickoffAt, source, forecast, bookmaker, offer } = candidate;
-    return source === "local-engine" && forecast && bookmaker && offer && candidate.oddsBasis === "bookmaker"
-      && bookmaker.id === offer.bookmakerId && isEditorialSlipOfferFresh(offer, asOf)
-      && candidate.probability >= automaticSlipMinimumProbability && candidate.probability <= 1
-      && kickoffAt >= firstKickoffAt && kickoffAt < endKickoffExclusive && kickoffAt - asOf >= bestSlipKickoffBufferMs;
-  });
+  const eligible = hasTimeRemaining() ? selections.filter(pick =>
+    automaticSelectionPrice(pick, asOf, firstKickoffAt, endKickoffExclusive) !== null) : [];
   const offersByWindow = groupSlipKickoffs(eligible, ({ kickoffAt }) => kickoffAt, firstKickoffAt);
-  const availableByWindow = new Map<number, number>();
-  for (let startsAt: number = firstKickoffAt; startsAt < endKickoffExclusive; startsAt += interval) {
-    const current = offersByWindow.get(startsAt) ?? [];
-    availableByWindow.set(startsAt, new Set(current.filter(({ fixtureId }) => bands.some(({ usedFixtures }) =>
-      !usedFixtures.has(fixtureId))).map(({ fixtureId }) => fixtureId)).size);
-    windows.push({ startsAt, eligibleFixtures: availableByWindow.get(startsAt)!, slips: 0, searchLimited: false });
+  const reserved = new Map(bands.map(band => [band, scheduledBandReservations(priorFixtures, band)]));
+  for (let startsAt: number = firstKickoffAt; !timedOut && startsAt < endKickoffExclusive; startsAt += interval) {
+    const picks = offersByWindow.get(startsAt) ?? [];
+    const available = picks.filter(({ fixtureId }) => bands.some(band => !reserved.get(band)!.has(fixtureId)));
+    windows.push({ startsAt, eligibleFixtures: new Set(available.map(pick => pick.fixtureId)).size, slips: 0, searchLimited: false });
   }
   const windowStats = new Map(windows.map(value => [value.startsAt, value]));
 
-  for (const { batch, usedFixtures, combinations } of bands) {
-    if (!hasTimeRemaining()) break;
-    if (!legacyRules) {
-      // Score every successive kickoff window together so a weaker early slip cannot outrank a stronger later one.
-      const found = buildHourlyBestSlips(date, batch.oddsBand, stagedBestSlipBandCapacity, asOf, {
-        selections: eligible, priorFixtures: usedFixtures,
-        maximumSearchNodes: maximumBandSearchNodes, shouldContinue: hasTimeRemaining,
-      }, combinations, endKickoffExclusive - asOf, { independentBands: true, allowMixedBookmakers: true, scheduledBand: true });
-      batch.slips.push(...found.slips);
-      batch.searchLimited ||= found.searchLimited;
-      searchLimited ||= found.searchLimited;
-      for (const slip of found.slips) {
-        for (const { fixtureId } of slip.selections) usedFixtures.add(fixtureId);
-        const anchor = slipKickoffWindowStart(slip.selections[0]!.kickoffAt, firstKickoffAt);
-        const stats = windowStats.get(anchor);
-        if (stats) stats.slips++;
-      }
-      if (!hasTimeRemaining()) timedOut = true;
+  for (const oddsBand of bands) {
+    if (!hasTimeRemaining()) {
+      bandSearchResults.push({ oddsBand, selected: 0, searchLimited: true, reason: "deadline" });
       continue;
     }
-    let remainingWork = maximumBandSearchNodes;
-    const result = buildSuccessiveKickoffSlips<SlipSelection, BuiltSlip>(eligible, {
-      kickoffAt: ({ kickoffAt }) => kickoffAt,
-      fixtureId: ({ fixtureId }) => fixtureId,
-      origin: firstKickoffAt,
-      initialUsedFixtures: usedFixtures,
-      maximumSlips: stagedBestSlipBandCapacity,
-      ...(legacyRules && { maximumSlipsPerAnchor: 1, maximumWindowCount: 2 }),
-      hasTime: hasTimeRemaining,
-      buildBest: (offers, anchorStart) => {
-        if (remainingWork <= 0) {
-          searchLimited = batch.searchLimited = true;
-          return { searchLimited: true, stop: true };
+    try {
+      const fixtures = reserved.get(oddsBand)!, combinations = scheduledBandReservations(priorCombinations, oddsBand);
+      const found = legacyRules ? legacyBatch(window, asOf, eligible, oddsBand, fixtures, combinations, hasTimeRemaining)
+        : buildHourlyBestSlips(date, oddsBand, stagedBestSlipBandCapacity, asOf, {
+          ...evidence, selections: eligible, priorFixtures: fixtures, shouldContinue: hasTimeRemaining,
+        }, combinations, endKickoffExclusive - asOf, { scheduled: true });
+      const { slips, searchLimited } = found;
+      const search = "searchDiagnostics" in found ? found.searchDiagnostics : undefined;
+      if (slips.length) batches.push({ oddsBand, slips, searchLimited });
+      for (const slip of slips) {
+        const anchor = slipKickoffWindowStart(slip.selections[0]!.kickoffAt, firstKickoffAt);
+        const stats = windowStats.get(anchor);
+        if (stats) {
+          stats.slips++;
+          stats.searchLimited ||= searchLimited;
         }
-        const latestFirstKickoffAt = Math.min(anchorStart + interval, endKickoffExclusive) - 1;
-        const found = buildHourlyBestSlips(date, batch.oddsBand, 1, asOf, { selections: offers,
-          preferFewerLaterLegs: legacyRules, rankSingleByLowerBound: true,
-          maximumSearchNodes: remainingWork, recordSearchWork: work => { if (!legacyRules) remainingWork -= work; },
-          shouldContinue: hasTimeRemaining }, combinations, latestFirstKickoffAt - asOf,
-        { independentBands: true, allowMixedBookmakers: !legacyRules, scheduledBand: true });
-        if (found.searchLimited) searchLimited = batch.searchLimited = true;
-        const slip = found.slips[0];
-        if (slip) windowStats.get(anchorStart)!.slips++;
-        return { ...(slip ? { slip } : {}), searchLimited: found.searchLimited,
-          timedOut: !hasTimeRemaining(), stop: !slip && found.searchLimited && !legacyRules };
-      },
-    });
-    searchLimited ||= result.searchLimited;
-    if (result.timedOut) timedOut = true;
-    batch.searchLimited ||= result.searchLimited || result.timedOut;
-    batch.slips.push(...result.slips.map(({ slip }) => slip));
-    result.usedFixtures.forEach(fixtureId => usedFixtures.add(fixtureId));
+      }
+      bandSearchResults.push({ oddsBand, selected: slips.length, searchLimited, ...(search && { search }),
+        rejectedSelections: selections.length - eligible.length,
+        reason: slips.length ? "selected" : !eligible.length ? "no-eligible-offers" : searchLimited ? "search-limited"
+          : search?.unreachable ? "unreachable-band" : "no-eligible-slip" });
+    } catch {
+      bandSearchResults.push({ oddsBand, selected: 0, searchLimited: true, reason: "search-failed" });
+    }
   }
-
-  const batches = bands.map(({ batch }) => batch);
-  const bandSearchResults = batches.map(({ oddsBand, slips, searchLimited }) => ({
-    oddsBand, selected: slips.length, searchLimited: searchLimited || timedOut,
-  }));
-  return { batches: batches.filter(({ slips }) => slips.length), bandSearchResults, windows, timedOut,
+  const searchLimited = bandSearchResults.some(result => result.searchLimited);
+  return { batches, bandSearchResults, windows, timedOut: !hasTimeRemaining(),
     searchLimited: searchLimited || timedOut };
 }
