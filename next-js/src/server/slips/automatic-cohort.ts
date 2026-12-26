@@ -2,7 +2,7 @@ import "server-only";
 import { bestSlipFixtureInterval, bestSlipFixtureWindow, bestSlipKickoffBufferMs } from "../../domain/best-slip-publication-hour.ts";
 import { automaticSlipMinimumProbability } from "../../domain/best-slips.ts";
 import { outcomeByKey, type BookingTarget } from "../../domain/bookmaker-availability.ts";
-import { utcInstantFromEpochMilliseconds, type ReportingDate } from "../../domain/calendar.ts";
+import { getPublicationDeadline, utcInstantFromEpochMilliseconds, type ReportingDate } from "../../domain/calendar.ts";
 import { localFeaturedBookmakerBetIds } from "../../domain/local-featured-decision.ts";
 import type { StoredMatchFeedRecord } from "../../domain/match-feed.ts";
 import { officialBestPickQuoteIsEligible } from "../../domain/official-best-pick.ts";
@@ -29,16 +29,21 @@ export type TargetPool = { target: BookingTarget; selections: SlipSelection[]; p
 
 async function forecastFixtures(tx: Prisma.TransactionClient, records: readonly StoredMatchFeedRecord[], at: number, runId?: string) {
   const current = records.flatMap(record => {
-    const ref = currentFeaturedSlipForecast(record, at);
-    return ref && record.forecast && (!runId || record.forecast.runId === runId) ? [{ record, ref }] : [];
+    const { forecast, kickoffAt } = record;
+    if (!forecast || kickoffAt === null || !record.cycleId || record.cycle?.state !== "open" ||
+      record.cycle.mode !== "current" || record.status !== "scheduled" || forecast.publishedAt > at ||
+      at >= getPublicationDeadline(kickoffAt) || runId && forecast.runId !== runId) return [];
+    // A visible forecast can identify markets while its next revision is delayed.
+    // Only the fully current reference can supply automatic slip selections.
+    return [{ record, kickoffAt, revisionId: forecast.revisionId, ref: currentFeaturedSlipForecast(record, at) }];
   });
   if (!current.length) return [];
-  const ids = current.map(({ ref }) => ref.forecast.revisionId);
+  const ids = current.map(item => item.revisionId);
   const [picks, revisions, extensions, quotes, decisions] = await Promise.all([
     tx.fixturePickPrediction.findMany({ where: { revisionId: { in: ids }, status: "estimated", probability: { not: null } },
       select: { revisionId: true, marketKey: true, pickKey: true, probability: true, confidence: true, source: true } }),
     storedRevisions(tx, ids), readSlipGoalExtensions(tx, ids),
-    storedCurrentBookmakerQuotes(tx, current.map(item => item.ref), at, localFeaturedBookmakerBetIds),
+    storedCurrentBookmakerQuotes(tx, current.map(item => item.record), at, localFeaturedBookmakerBetIds),
     runId ? readSlipBatchDecisions(tx, records, runId, at) : readOfficialFeaturedDecisions(tx, ids, at),
   ]);
   const byRevision = new Map<string, typeof picks>();
@@ -48,9 +53,9 @@ async function forecastFixtures(tx: Prisma.TransactionClient, records: readonly 
     byRevision.set(pick.revisionId, list);
   }
   const fixtures: Fixture[] = [];
-  for (const { record, ref } of current) {
-    const { fixtureId, kickoffAt, forecast: { revisionId } } = ref;
-    const home = ref.homeTeam.name, away = ref.awayTeam.name, league = record.competition.name;
+  for (const { record, ref, kickoffAt, revisionId } of current) {
+    const { fixtureId } = record;
+    const home = record.homeTeam.name, away = record.awayTeam.name, league = record.competition.name;
     const prices = quotes.get(fixtureId);
     if (!home || !away || !league || !prices || prices.kickoffAt !== kickoffAt || !prices.bookmakers.some(book => book.offers.length)) continue;
     const official = decisions.get(revisionId), alternatives = new Map<string, Alternative>(), keys = new Set<string>();
@@ -59,7 +64,7 @@ async function forecastFixtures(tx: Prisma.TransactionClient, records: readonly 
       if (!item || pick.probability === null) continue;
       keys.add(key);
       if (item.legacy && record.forecast?.markets.some(m => m.market.family === item.legacy!.family && m.outcome && m.outcome.status !== "pending")) continue;
-      if (pick.source !== "local-engine" || pick.probability < automaticSlipMinimumProbability || !item.binding ||
+      if (!ref || pick.source !== "local-engine" || pick.probability < automaticSlipMinimumProbability || !item.binding ||
         (runId || official) && official?.status !== "priced") continue;
       const offer = exactOffer(prices, ref, item.marketKey, item.pickKey, at);
       if (!offer || official && !officialBestPickQuoteIsEligible(offer, at, official.policy)) continue;
