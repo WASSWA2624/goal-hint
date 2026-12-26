@@ -109,8 +109,8 @@ test('MySQL keeps legacy links and atomically attaches verified country codes wi
   const target = { id: 1, country: 'UG', name: 'BetPawa', providerKey: 'betpawa', legLimit: 50, bookmakerId, evidence: 'b'.repeat(64) };
   await root.query(`INSERT INTO Bookmaker (id,name,shortName,active,createdAt,updatedAt,manageBetCodesKey)
     VALUES (?, 'BetPawa', 'BetPawa', TRUE, ?, ?, 'betpawa')`, [bookmakerId,new Date(at),new Date(at)]);
-  await root.query(`INSERT INTO BookmakerVerification (id,country,providerKey,verifiedAt,evidence,legLimit,active)
-    VALUES (1,'UG','betpawa',?,?,50,TRUE)`, [new Date(at),target.evidence]);
+  await root.query(`UPDATE BookmakerVerification SET verifiedAt=?,evidence=?,legLimit=50,active=TRUE
+    WHERE country='UG' AND providerKey='betpawa'`, [new Date(at),target.evidence]);
   for (const table of ['Bookmaker','BookmakerDefault','BookmakerVerification','BookmakerAvailability','AutomaticPickClaim'])
     await root.query(`GRANT SELECT ON goal_hint_test.${table} TO 'paid_application'@'127.0.0.1'`);
   for (const table of ['AutomaticBooking','PublishedSlipBookmakerCode','AutomaticBudget'])

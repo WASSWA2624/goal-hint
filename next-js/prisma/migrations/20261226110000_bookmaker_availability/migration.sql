@@ -136,3 +136,8 @@ CREATE TABLE `AutomaticPlanChunk` (
 -- The controlled 26 December code loaded the exact selections in Uganda.
 -- The global provider key is scoped to UG here.
 INSERT INTO BookmakerDefault (country,providerKey,enabled,updatedAt) VALUES ('UG','betpawa',TRUE,UTC_TIMESTAMP(3));
+
+-- The verified code and BetPawa Uganda readback supported these exact picks;
+-- keep their private readback digest instead of the code or provider payload.
+INSERT INTO BookmakerVerification (country,providerKey,verifiedAt,evidence,legLimit,active)
+VALUES ('UG','betpawa','2026-12-26 16:28:00.000','34fc33d60fb83b9aef5e36600812a5a5282f606c9dd6a37ec95bccc3f1a73ca5',50,TRUE);

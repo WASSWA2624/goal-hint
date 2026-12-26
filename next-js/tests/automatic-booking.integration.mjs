@@ -26,10 +26,11 @@ test("isolated MySQL combines discovery, preserves old slots and scopes warmed p
   for (const table of ["Bookmaker", "BookmakerDefault", "BookmakerVerification", "BookmakerAvailability", "BookmakerDiscoveryLease", "AutomaticBudget"])
     await root.query("GRANT SELECT, INSERT, UPDATE, DELETE ON " + instance.databaseName + "." + table + " TO 'paid_application'@'127.0.0.1'");
   assert.equal((await root.query("SELECT chunkId FROM DailyBestSlipAppendBatch"))[0].chunkId, "");
-  assert.deepEqual(await database.query(tx => bookingTargets(tx)), []);
-  await root.query("INSERT INTO BookmakerVerification (country,providerKey,verifiedAt,evidence,legLimit,active) VALUES ('UG','betpawa',UTC_TIMESTAMP(3),?,50,TRUE)", ["a".repeat(64)]);
   const [target] = await database.query(tx => bookingTargets(tx));
   assert.equal(target.country, "UG");
+  assert.equal(target.providerKey, "betpawa");
+  assert.equal(target.legLimit, 50);
+  assert.equal(target.evidence, "34fc33d60fb83b9aef5e36600812a5a5282f606c9dd6a37ec95bccc3f1a73ca5");
   const day = "2026-12-27", now = Date.parse("2026-12-26T21:15:00Z");
   const [key, item] = [...outcomeByKey].find(([, value]) => value.outcome === "home-win");
   const market = providerMarket(item.marketFamily, item.outcome);
