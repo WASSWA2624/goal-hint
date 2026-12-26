@@ -148,7 +148,7 @@ test('MySQL keeps legacy links and atomically attaches verified country codes wi
   const first = await verified('home-win','CODE-A'), second = await verified('draw','CODE-B');
   await assert.rejects(() => store.append({ ...first, booking: undefined }));
   const raced = await Promise.all([store.append(first), store.append(first)]);
-  assert.equal(raced.filter(({ status }) => status === 'published').length, 1);
+  assert.equal(raced.filter(({ status }) => status === 'published').length, 1, JSON.stringify(raced));
   assert.equal((await store.append(second)).status, 'published');
   const views = (await store.day(day)).slips;
   assert.deepEqual(views.map(({ bookingCountry, rank }) => [bookingCountry, rank]), [['UG',1],['UG',2]]);

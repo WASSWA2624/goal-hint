@@ -18,7 +18,7 @@ export async function bookingTargets(tx: Prisma.TransactionClient, country?: str
     ${country === undefined ? Prisma.empty : Prisma.sql`AND d.country IN (${country ?? ""},'*')`}
     ORDER BY ${country === undefined ? Prisma.sql`d.country` : Prisma.sql`(d.country=${country ?? ""}) DESC`} ${lock ? Prisma.sql`LOCK IN SHARE MODE` : Prisma.empty}`);
   return rows.flatMap(row => {
-    const target = targetSchema.safeParse({ ...row, legLimit: Math.min(50, Number(row.legLimit)) });
+    const target = targetSchema.safeParse({ ...row, id: Number(row.id), legLimit: Math.min(50, Number(row.legLimit)) });
     return target.success && (isCountry(row.country) || row.country === "*") ? [target.data] : [];
   });
 }
