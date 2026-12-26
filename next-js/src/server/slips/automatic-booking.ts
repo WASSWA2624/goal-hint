@@ -149,23 +149,19 @@ async function bookingOperation(call: ProviderCall, request: BookingRequest) {
   if (!op || op.target.key !== request.body.bookmaker) throw new ProviderStop("inconclusive");
   if (op.status === "failed") throw new ProviderStop("book_failed");
   if (op.status !== "succeeded" || !op.destination_code) throw new ProviderStop("inconclusive");
-  return { code: op.destination_code, direct: !!page?.items };
+  return { code: op.destination_code };
 }
 
 export async function reconcile(call: ProviderCall, request: BookingRequest, slip: BuiltSlip) {
   const op = await bookingOperation(call, request);
-  if (op.direct) {
-    const history = z.object({ items: z.array(z.unknown()) }).safeParse(await call("history", "/books?limit=50&offset=0", 0)).data;
-    const receipt = z.object({ code: z.literal(op.code), success: z.literal(true), verified: z.literal(true),
-      bookmaker: z.object({ key: z.literal(request.body.bookmaker) }), picks_count: z.literal(request.body.picks.length) });
-    if (!history?.items.some(item => receipt.safeParse(item).success)) throw new ProviderStop("inconclusive");
-    return verifyReadback(op.code, request, slip, call);
-  }
+  const receipt = z.object({ code: z.literal(op.code), success: z.literal(true), verified: z.literal(true),
+    bookmaker: z.object({ key: z.literal(request.body.bookmaker) }), picks_count: z.literal(request.body.picks.length) });
   let offset = 0;
   for (;;) {
-    const history = z.object({ books: z.array(z.unknown()), next_offset: z.number().int().nullish() })
-      .safeParse(await call("history", "/books?limit=50&offset=" + offset, 0)).data;
-    const result = history?.books.find(item => booked.safeParse(item).data?.code === op.code);
+    const history = z.object({ items: z.array(z.unknown()).optional(), books: z.array(z.unknown()).optional(),
+      next_offset: z.number().int().nullish() }).safeParse(await call("history", "/books?limit=50&offset=" + offset, 0)).data;
+    if (history?.items?.some(item => receipt.safeParse(item).success)) return verifyReadback(op.code, request, slip, call);
+    const result = history?.books?.find(item => booked.safeParse(item).data?.code === op.code);
     if (result) return proveContents(result, request, slip, call);
     if (!history?.next_offset || history.next_offset <= offset) throw new ProviderStop("inconclusive");
     offset = history.next_offset;

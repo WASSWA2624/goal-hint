@@ -35,6 +35,27 @@ function competition(name: string, providerName: string, teams: Record<string, s
 competition("Primera Divisi\u00f3n", "Primera Division, Apertura", {
   "LD Alajuelense": "Liga Deportiva Alajuelense"
 });
+competition("Serie B", "Serie B", {
+  Modena: "Modena FC", Palermo: "Palermo FC", Catanzaro: "US Catanzaro", Empoli: "Empoli FC",
+  Arezzo: "SS Arezzo", "Vicenza Virtus": "L.R. Vicenza", Sudtirol: "FC Sudtirol Bolzano",
+  Carrarese: "Carrarese Calcio", Benevento: "Benevento Calcio", Mantova: "Mantova 1911",
+  Padova: "Calcio Padova", Cremonese: "US Cremonese", Ascoli: "Ascoli Calcio 1898",
+  Cesena: "Cesena FC", Pisa: "Pisa SC", Sampdoria: "Sampdoria Genoa",
+});
+competition("Thai League 1", "Thai League 1", {
+  Ratchaburi: "Ratchaburi FC", "Rasi Salai United": "Rasisalai United", "Sisaket United": "Sisaket United FC",
+  Pattani: "Pattani FC", "Lamphun Warrior": "Lamphun Warriors FC",
+});
+competition("Thai League 2", "Thai League 2", {
+  "Khon Kaen United": "Khon Kaen United FC", Uttaradit: "Uttaradit Saksiam FC",
+  Satun: "PT Satun FC", Songkhla: "Songkhla FC",
+});
+competition("Division 1", "Division 1", {
+  "Dibba Al-Fujairah": "Dibba Al Fujairah", "Al Urooba": "Al Urooba (UAE)", "Dubai City": "Dubai City FC",
+  Ittifaq: "AL Ittifaq", "Al Fujairah SC": "Fujairah FC",
+});
+competition("Division 2", "Second Division", { "Al Najoom": "AL Nojoom FC" });
+competition("Liga 1", "Liga 1", { "Bhayangkara FC": "Bhayangkara Presisi Lampung FC" });
 competition("A-League Women", "A-League, Women", {
   "Melbourne City W": "Melbourne City FC Women",
   "Sydney FC W": "Sydney FC Women"
@@ -61,6 +82,7 @@ competition("Premiership", "Premiership", {
   "Hibernian": "Hibernian FC"
 });
 competition("Premier League", "Premier League", {
+  "Welayta Dicha": "Wolaita Dicha SC",
   "Fasil Ketema": "Fasil Kenema SC",
   "Coventry": "Coventry City",
   "Chelsea": "Chelsea FC",
