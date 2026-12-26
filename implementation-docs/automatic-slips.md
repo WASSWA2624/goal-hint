@@ -2,7 +2,7 @@
 
 ## Current source and earlier releases
 
-The local verified-booking publisher and availability UI await qualification. Earlier operating rules and measurements below describe their original releases. Deploy compatible archive readers before using the new writer. [Runbook](../next-js/docs/daily-slip-publications.md).
+The current source uses the verified-booking publisher and bookmaker availability UI. Production runs the publisher once daily at 02:00 Kampala, after the ordinary forecast/odds cadence and matching targeted odds refresh. The 22:45 `--daily-window` cron exits without work while pre-match batch mode is disabled. The standalone command still accepts the other open half-hour slots for controlled recovery before the 02:30 cutoff. Staging has no hosted publisher runtime; publisher changes are qualified by isolated launcher tests. [Runbook](../next-js/docs/daily-slip-publications.md).
 
 ## Shared selector update and 16 December run incident
 
@@ -100,6 +100,7 @@ The current [publication clock](../next-js/src/domain/best-slip-publication-hour
 - Standalone runs can publish at 00:00, 00:30, 01:00, 01:30 and 02:00. A restart can retry the current open slot. With `GOAL_HINT_SLIP_ODDS_REFRESH_ENABLED` on both workers the matching targeted refresh must succeed within its existing five-minute allowance. [Worker command](../next-js/src/server/slips/slip-publication-command.ts), [refresh policy](odds-and-market-updates.md).
 - With the pre-match batch enabled, the plan and new candidate reservations must be sealed before 02:29. The supervised publisher checks for the successful process receipt every five seconds while it is outstanding. [Launcher](../next-js/docs/daily-slip-publications.md#opt-in-batch-launcher).
 - The publisher requires approved database access, configured competitions and verified odds rights. It pages the scheduled cohort and discovers all forecast outcomes on fixtures with current odds. Each automatic leg needs an open cycle, qualified Local Engine forecast, a finite 75% to 100% win probability, an exact fresh source offer, a supported default-bookmaker quote and at least 30 minutes of lead. [Cohort](../next-js/src/server/slips/automatic-cohort.ts).
+- Production's daily publisher invocation uses the successful exact-slot odds refresh. It reads saved forecast and current odds records, completes bookmaker discovery for the eligible stored cohort, then walks countries and all five bands. A missing qualifying combination leaves that band empty; it does not stop later bands. A failed or expired refresh fails closed. The 27 December manual retry ran after the 23:00 UTC refresh's five-minute validity window and therefore produced no replacement slips before the 02:30 Kampala cutoff. The current pipeline does not guarantee that every scheduled fixture has both a current forecast and odds before discovery.
 
 ## Combination search and publication
 
@@ -109,6 +110,7 @@ Admin assigns one active default per country. Uganda uses the global provider ke
 
 1. The five independent [bands](../next-js/src/domain/best-slip-odds-bands.ts) are **[2,5)**, **[5,10)**, **[10,20)**, **[20,50)** and **[50,∞)**. Classification uses exact products before display rounding. The first and final storage IDs remain `1.5-5` and `50-100`. Historical `100-200` fixtures and combinations count toward the final band.
 2. The selector computes feasible lengths with the lower of the target's leg limit and 50. It uses one bookmaker and at most one outcome from each fixture in a slip. Across slips the same canonical outcome cannot recur in a band for the day and scope. Adjacent-day checks protect rescheduled fixtures. The search rotates through bounded passes and continues while combinations, time and credit remain. [Selector](../next-js/src/domain/best-slips.ts).
+   Automatic publication searches overlapping 30-minute kickoff buckets, with each candidate restricted to a strict span under 60 minutes. It examines buckets in kickoff order and keeps distinct combinations per band. This keeps each published slip's fixtures close together while still allowing an eligible pick near a bucket boundary to participate in either adjacent bucket. [Automatic selector](../next-js/src/server/slips/automatic-publication.ts).
 3. A current approved joint estimator can account for dependencies. None is currently bound. The fallback uses the Fréchet lower bound, valid under arbitrary dependence. A product assuming independence distinguishes zero-bound ties only. Neither fallback is published as a calibrated estimate. The card's mean is a display statistic. Fewer selections, higher minimum probability, narrower probability spread, confidence, supported historical win rate, smaller maximum kickoff gap and shorter span resolve quality ties. Exact price and stable identifiers can order otherwise equivalent choices.
 4. The [history reader](../next-js/src/server/slips/best-slip-history.ts) compares different profiles tied on probability and confidence using competition, outcome, line, side, probability and price range. Only verified results available at decision time count. It requires at least 30 settled fixtures in the earlier 60 days and 20 in the latest 30 days. An incomplete scan, more than 2,000 decisions or insufficient evidence leaves the original forecast unadjusted.
 5. Claims and a sealed proposal precede strict booking. The writer requires a verified code with the exact target, event and outcome keys, odds and total. Commit rechecks forecast, quote, rights, scope, claims and cutoff. It links the code with the immutable snapshot and shared day rank in one transaction. [Booking](../next-js/src/server/slips/automatic-booking.ts), [archive](../next-js/src/server/slips/published-slips.ts).
@@ -159,6 +161,26 @@ Public summaries include total odds, arithmetic average leg probability and any 
 Public links use `/en/slips/{day}/{rank}`. Previously issued `/en/best-slips/{day}/{rank}` links redirect to the same day and rank at the new URL. The route validates the reporting date and public rank, reads the audited original publication and rechecks access and completion. All viewers can share the canonical link. The recipient opens the focused, expanded Goal Hint card and can return to the combined Slips feed, subject to fresh access checks. Both sources offer the native share sheet, then WhatsApp, Telegram, Facebook and Copy link when unavailable. Cancelling closes the sheet quietly. Clipboard failure exposes the URL for manual copying. Builder and saved snapshot exports retain their separate image workflow. [Public rank route](../next-js/src/app/_components/public-best-slip-route.tsx), [Publication reader](../next-js/src/server/slips/published-slips.ts), [Share handler](../next-js/src/server/slips/shared-slips-http.ts), [Slip sharing](../next-js/docs/slip-sharing.md).
 
 ## Verification and limits
+
+### 27 December kickoff-window publisher update
+
+Publisher commit `aa4847969414ff89b3a9305cf383645f077f7562` is active in
+production with football release `af805963695cb3254a3309368b19c949ef6c9267`.
+Its production crontab invokes the publisher once daily at 23:00 UTC (02:00
+Kampala); the daily-window preparation remains at 22:45 UTC and the archive
+audit at 23:36 UTC. Staging has no hosted publisher runtime. The focused local
+automatic-booking and ranking suites passed 38 tests; the publication suite
+passed 129 tests with two MySQL-only tests skipped because no MySQL server
+binary was configured. TypeScript and touched-file ESLint passed.
+
+At the owner's request, the 27 December Kampala archive was cleared: 23
+published slips, their publication records and 50 related automatic booking
+rows were removed. Discovery evidence and usage history were retained, and all
+five no-delete triggers were restored. The 02:21 Kampala regeneration attempt
+failed closed because its exact 23:00 UTC odds refresh had expired. The window
+then closed at 02:30 with zero publications for the date. The temporary daily
+credit cap of 160 was restored to 80; the monthly cap remains 2,400 and reserve
+20. Historical provider usage is not reversed by deleting publications.
 
 ### Overnight generation regression checks
 

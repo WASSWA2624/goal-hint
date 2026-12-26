@@ -1,6 +1,6 @@
 # Deployment and version control
 
-The local bookmaker availability migration and verified publisher await qualification. Deploy the compatible reader and grants before any writer with positive API budgets. The one-month Scale plan was confirmed on the configured key. The global `betpawa` code loaded the exact selections in BetPawa Uganda. The owner approved selection support and accepted the odds difference on reload. [Activation and rollback](../next-js/docs/daily-slip-publications.md#configuration-and-activation).
+The bookmaker availability migration, verified publisher and global BetPawa provider are active in production. The one-month Scale plan was confirmed on the configured key. The global `betpawa` code loaded the exact selections in BetPawa Uganda. The owner approved selection support and accepted the odds difference on reload. Current publisher and data readiness are described in [activation and rollback](../next-js/docs/daily-slip-publications.md#configuration-and-activation) and the [27 December publisher update](#27-december-kickoff-window-publisher-update).
 
 ## 26 December overnight slip publication release
 
@@ -1993,3 +1993,35 @@ The focused publication suite passed all 129 tests, including both MySQL 8.4.13 
 Staging and production served web commit `1d2fa187fbf6597b86f8822c68afda7040e95d4d`, build `zBE1fL_eo9E1PNzgot7QK`, from the 58,896,183-byte archive with SHA-256 `486652a4e683599987561079b5008c93db76be3b8c2d3af24acef9673b3e87d1`. Both verified 117 migrations and passed Chrome with zero page errors. The separately deployed production publisher advanced to `7ba3ef5cce6265f4bc28c4348d4ea1db1beecfae` after nine hosted staging tests and 130 local publication tests including MySQL. The additional publisher change admits visible forecasts with delayed updates for discovery only.
 
 The first 47-fixture replay matched 34 events after local competition and name checks. Before the change five events matched and only three supplied supported outcomes. Filtered event requests now cover every matched event with gaps, subject to budget and time. A subsequent inventory of 134 scheduled fixtures found 70 with both a forecast and odds, 49 with just a forecast, ten with just odds and five with neither. All 54 missing odds had a completed individual check. Thirteen of the 70 forecasts awaited updates during the inventory.
+
+## 27 December kickoff-window publisher update
+
+Publisher source commit `aa4847969414ff89b3a9305cf383645f077f7562` is active
+in production, paired with football worker
+`af805963695cb3254a3309368b19c949ef6c9267`. The publisher searches overlapping
+30-minute kickoff buckets and accepts only combinations spanning less than 60
+minutes. A single invocation walks the five odds bands in order, preserving
+independent attempts per band. Local validation passed 38 focused automatic
+booking/ranking tests, 129 publication tests (two MySQL-only cases skipped
+without a configured MySQL server binary), TypeScript typecheck and ESLint for
+the touched publisher and test files. Hosted staging has no publisher runtime;
+the isolated publisher launcher suite passed before production activation.
+
+The production publisher cron now runs once daily at 23:00 UTC (02:00 Kampala),
+after the ordinary forecast/odds cadence and before the 23:36 UTC archive
+audit. The 22:45 UTC `--daily-window` line remains installed but exits without
+work while pre-match batch mode is disabled. Earlier half-hour publisher cron
+entries were removed. The public web release is unchanged by this publisher-
+only deployment. The publisher reads saved current forecasts and odds; it does
+not guarantee that every scheduled fixture has both before bookmaker discovery.
+
+At the owner's request, all 23 slips published for 27 December Kampala were
+removed with their publication records and 50 associated automatic-booking
+rows. Discovery cache and provider usage ledgers were retained, and the five
+no-delete triggers were restored. A regeneration attempt at 02:21 Kampala
+failed closed because the exact 23:00 UTC odds refresh had passed its
+five-minute validity window. The 02:30 publication cutoff then closed with no
+replacement publications. Read-only database verification found zero
+publication and slip rows for that date. The daily API credit cap was restored
+to 80 after the one-day increase to 160; the monthly cap remains 2,400 and the
+booking reserve remains 20. Deleting slips does not reverse provider charges.

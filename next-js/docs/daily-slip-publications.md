@@ -9,6 +9,17 @@ have separate workflows.
 
 Automatic booking is deployed. The first Uganda slot on 27 December Kampala time evaluated all five bands and found no qualifying combination. [Rollout and fixture audit](../../implementation-docs/deployment-and-version-control.md#27-december-betpawa-uganda-rollout).
 
+Production currently invokes the publisher once daily at 02:00 Kampala after
+the ordinary forecast/odds cadence and successful targeted odds refresh for
+that exact slot. Staging has no hosted publisher runtime. The invocation reads
+saved forecast and current odds records, completes discovery for its eligible
+stored cohort, then searches overlapping 30-minute kickoff buckets. It only
+accepts a combination whose first-to-last kickoff span is under 60 minutes.
+All five bands are attempted in the same pass; a band can remain empty if no
+combination qualifies. The current pipeline does not guarantee a current
+forecast and odds quote for every scheduled fixture. The publication cutoff
+remains 02:30 Kampala.
+
 In Africa/Kampala the [publication clock](../src/domain/best-slip-publication-hour.ts) admits writes from midnight through 02:30 exclusive for kickoffs from 03:00 through 03:00 the next day exclusive. The [stored cohort](../src/server/slips/automatic-cohort.ts) pages by kickoff and fixture. Each leg requires a current qualified Local Engine forecast, at least 75% win probability, a verified fresh source offer and 30 minutes of lead. Official decision checks, competition, lifecycle, schedule, price and rights checks still apply. The separate default bookmaker quote sets the actual leg price.
 
 ### Band selection
@@ -21,7 +32,7 @@ BetPawa searches omit the remote league filter. Discovery and booking verificati
 
 [Discovery](../src/server/slips/bookmaker-discovery.ts) searches up to 20 fixtures at a time. Events require ordered teams, league and the same instant. Only native exact outcomes qualify. Ambiguous matches and missing lines in a partial response stay unverified. Working entries expire at kickoff, with a five-minute lifetime for inconclusive evidence. Discovery leases combine concurrent work. Completed batches remain available to later slots.
 
-[Publication](../src/server/slips/automatic-publication.ts) rotates through countries and bands. It searches bounded groups and removes claimed picks between passes. Twelve proposals per pass is a working size. The worker can continue beyond 100 results. Watch `automatic-discovery`, `automatic-publication`, `DailyBestSlipBandRun` and the usage ledger. The run usage repeated on band lines is cumulative. Never sum repeated totals.
+[Publication](../src/server/slips/automatic-publication.ts) rotates through countries and bands, searching overlapping 30-minute kickoff buckets with a strict 60-minute maximum span. It searches bounded groups and removes claimed picks between passes. Twelve proposals per pass is a working size. The worker can continue beyond 100 results. Watch `automatic-discovery`, `automatic-publication`, `DailyBestSlipBandRun` and the usage ledger. The run usage repeated on band lines is cumulative. Never sum repeated totals.
 
 [Reservations](../src/server/slips/automatic-booking.ts) seal the proposal, then release locks before strict direct booking. The provider limit is the smaller of 50 and the verified leg limit. The request hash covers target, day, country and sorted event, outcome and price payload. The code must prove target, total, exact legs and prices with no failures. Any readback must also prove the same identities. An uncertain attempt stays pending for reconciliation by idempotency key and booking history. Never clear a pending claim to retry a charge. Confirmed failures release claims. The final transaction links code, verification time, scope, shared rank, immutable snapshot, legs and combination. Public cards receive no native keys.
 
