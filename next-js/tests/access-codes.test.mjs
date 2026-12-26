@@ -100,10 +100,10 @@ test("viewer access resolves in order, avoids absent owner cookies, checks a mem
   fail = false;
   row.entitled = 0;
   assert.deepEqual(await guest(), { tier: "free", signedIn: false, mode: "off" });
-  assert.deepEqual(await member(), { tier: "full", signedIn: true, subscribed: false, mode: "off" });
+  assert.deepEqual(await member(), { tier: "full", signedIn: true, country: "UG", subscribed: false, mode: "off" });
   row.phoneVerifiedAt = null;
   row.memberAdmittedAt = at;
-  assert.deepEqual(await member(), { tier: "full", signedIn: true, subscribed: false, mode: "off" });
+  assert.deepEqual(await member(), { tier: "full", signedIn: true, country: "UG", subscribed: false, mode: "off" });
   row.blockedAt = at;
   assert.deepEqual(await member(), { tier: "free", signedIn: true, mode: "off" });
   row.blockedAt = null;

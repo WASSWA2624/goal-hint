@@ -195,6 +195,10 @@ export function createStoredSlipCohort(options: Readonly<{
             for (const { fixtureId } of batch) selectionPrices[fixtureId] = [];
             continue;
           }
+          if (allBookmakerPrices && !criteria) {
+            records.push(...batch);
+            continue;
+          }
           const goals = extensionKeys.length ? await storedSlipGoalForecasts(tx, batch, asOf, !!total15, additionalGoals?.keys ?? []) : {};
           const storedPrices = await storedSlipPricePools(tx, batch, asOf, primaryOnly ? { enabled, primaryBookmakerOnly: true }
             : { enabled, families, ...goals, ...(additionalGoals ? { additionalGoalKeys: additionalGoals.keys } : {}) });
@@ -232,6 +236,13 @@ export function createStoredSlipCohort(options: Readonly<{
         if (rows.length <= limit) break;
         if (!criteria) { searchLimited = true; break; }
         rows = await readPage((page + 1) * limit);
+      }
+      if (allBookmakerPrices && !criteria) {
+        const goals = extensionKeys.length ? await storedSlipGoalForecasts(tx, records, asOf, !!total15, additionalGoals?.keys ?? []) : {};
+        Object.assign(selectionPrices, await storedSlipPricePools(tx, records, asOf,
+          { enabled, families, ...goals, ...(additionalGoals ? { additionalGoalKeys: additionalGoals.keys } : {}) }));
+        Object.assign(total15Forecasts, goals.total15Forecasts);
+        Object.assign(additionalGoalForecasts, goals.additionalGoalForecasts);
       }
       return freezeEvidence(slipCohortSchema.parse({ records, selectionPrices, asOf, today,
         ...(total15 && { total15Forecasts }), ...(additionalGoals && { additionalGoalForecasts }),
