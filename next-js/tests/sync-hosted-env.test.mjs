@@ -57,6 +57,20 @@ test("invalid targets, sensitive policy keys, duplicate assignments and wrong Fl
   assert.throws(() => localChanges(staging, "staging", [], ["GOAL_HINT_ANALYTICS_SECRET"]), /cannot be cleared/u);
 });
 
+test("Manage Bet Codes settings can be synced privately within the Scale package ceiling", () => {
+  const key = "GOAL_HINT_MANAGE_BET_CODES_API_KEY";
+  const keys = [key, "GOAL_HINT_BOOKING_DAILY_CREDITS", "GOAL_HINT_BOOKING_MONTHLY_CREDITS", "GOAL_HINT_BOOKING_RESERVE_CREDITS"];
+  const values = ["synthetic-scale-api-key-0123456789", "80", "2400", "20"];
+  const local = production + keys.map((name, index) => `${name}=${values[index]}\n`).join("");
+  assert.deepEqual(localChanges(local, "production", keys, []), keys.map((name, index) => ({ key: name, action: "set", value: values[index] })));
+  for (const [name, value] of [[key, "short"], [key, "bad key value"],
+    ["GOAL_HINT_BOOKING_DAILY_CREDITS", "3001"], ["GOAL_HINT_BOOKING_MONTHLY_CREDITS", "-1"],
+    ["GOAL_HINT_BOOKING_RESERVE_CREDITS", "0"]]) {
+    assert.throws(() => localChanges(production + `${name}=${value}\n`, "production", [name], []),
+      error => error.message === `${name} has an invalid value.`);
+  }
+});
+
 test("Flutterwave sync accepts only credentials and the webhook URL for the selected environment", () => {
   const [publicKey, secretKey, encryptionKey, webhookSecret, webhookUrl] = ["PUBLIC_KEY", "SECRET_KEY", "ENCRYPTION_KEY", "WEBHOOK_SECRET", "WEBHOOK_URL"]
     .map(key => `GOAL_HINT_FLUTTERWAVE_${key}`);

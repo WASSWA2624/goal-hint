@@ -21,6 +21,8 @@ const shulekeeperApiKey = "GOAL_HINT_SHULEKEEPER_API_KEY";
 const shulekeeperWebhookSecretKey = "GOAL_HINT_SHULEKEEPER_WEBHOOK_SECRET";
 const webKeys = new Set([
   "YOOLA_SMS_API_KEY", "YOOLA_SMS_SENDER",
+  "GOAL_HINT_MANAGE_BET_CODES_API_KEY", "GOAL_HINT_BOOKING_DAILY_CREDITS",
+  "GOAL_HINT_BOOKING_MONTHLY_CREDITS", "GOAL_HINT_BOOKING_RESERVE_CREDITS",
   "GOAL_HINT_ADMIN_PHONES", "GOAL_HINT_ADMIN_PASSWORD",
   "GOAL_HINT_ANALYTICS_ENABLED", "GOAL_HINT_ANALYTICS_SECRET", "GOAL_HINT_ANALYTICS_RETENTION_DAYS",
   "GOAL_HINT_ANALYTICS_GEO_SOURCE",
@@ -98,6 +100,10 @@ function validateValue(target, key, value) {
   const rules = {
     YOOLA_SMS_API_KEY: token.test(value),
     YOOLA_SMS_SENDER: /^[a-z\d]+$/iu.test(value),
+    GOAL_HINT_MANAGE_BET_CODES_API_KEY: value.length >= 16 && token.test(value),
+    GOAL_HINT_BOOKING_DAILY_CREDITS: /^(?:0|[1-9]\d{0,3})$/u.test(value) && Number(value) <= 3000,
+    GOAL_HINT_BOOKING_MONTHLY_CREDITS: /^(?:0|[1-9]\d{0,3})$/u.test(value) && Number(value) <= 3000,
+    GOAL_HINT_BOOKING_RESERVE_CREDITS: /^[1-9]\d{0,3}$/u.test(value) && Number(value) <= 3000,
     GOAL_HINT_ADMIN_PASSWORD: value.length >= 8 && value.length <= 128,
     GOAL_HINT_ANALYTICS_SECRET: value.length >= 32 && token.test(value),
     GOAL_HINT_ANALYTICS_ENABLED: /^(?:true|false)$/u.test(value),

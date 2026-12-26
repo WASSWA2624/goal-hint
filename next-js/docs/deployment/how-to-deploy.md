@@ -539,6 +539,17 @@ It checks that staging and production use different webhook secrets. Configure
 the matching URL and secret in the Flutterwave dashboard for each mode.
 [Flutterwave authentication](https://developer.flutterwave.com/docs/authentication).
 
+For automatic Best Slips, `env:sync` also accepts the server-only
+`GOAL_HINT_MANAGE_BET_CODES_API_KEY` and the three booking credit settings.
+The API credential remains in the hosted private/effective environment files and
+is inherited by the paired publisher through the existing protected profile.
+The daily and monthly application budgets allow zero to disable calls and cap
+positive values at 3,000 credits. Keep staging budgets at zero. Production
+budgets must fit inside the provider's current Scale allowance, with headroom
+for any other use of the global key. The reserve setting must be a positive
+integer. Review the key names in the dry-run output; the secret value is never
+printed.
+
 Follow the [payment market release gates](../../../implementation-docs/deployment-and-version-control.md#payment-market-release-gates)
 before syncing `GOAL_HINT_FLUTTERWAVE_ACCOUNT_ID` for the target. Activate the
 compatible application first. Check the release receipt before syncing the ID
